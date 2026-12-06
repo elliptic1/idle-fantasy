@@ -174,6 +174,7 @@ function refreshHud() {
   if (hintTimer && performance.now() > hintTimer) hideHint();
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
+  if (panel === 'shop') setPool('pool-shop', game.gold);
 }
 
 function selectTab(name: string) {
@@ -240,6 +241,28 @@ function maybeHint(key: string, tabId: string, text: string) {
   hintTimer = performance.now() + 7000;
 }
 
+/**
+ * Pinned pool header (sticky at the top of the sheet while its list scrolls): icon + abbreviated
+ * number + label, styled like the slim HUD. Returns the bar; the number lives in #<id>.
+ */
+function poolBar(id: string, kind: 'xp' | 'gold', label: string) {
+  const top = node('div', 'pool-bar');
+  const pool = node('div', `pool ${kind === 'xp' ? 'xp-pool' : ''}`);
+  const num = node('strong', '', format(kind === 'xp' ? game.xp : game.gold));
+  num.id = id;
+  pool.append(node('span', kind === 'xp' ? 'xp-gem' : 'coin'), num, node('small', '', label));
+  pool.setAttribute('aria-live', 'polite');
+  top.append(pool);
+  return top;
+}
+
+function setPool(id: string, value: number) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const text = format(value);
+  if (el.textContent !== text) el.textContent = text;
+}
+
 // ---- Heroes (spend XP) ----------------------------------------------------------
 function heroRow(i: number) {
   const h = game.heroes[i];
@@ -273,9 +296,8 @@ function heroRow(i: number) {
 }
 
 function updateHeroes() {
-  const pool = document.getElementById('pool-xp');
-  if (!pool) return;
-  pool.textContent = `${format(game.xp)} XP to spend`;
+  if (!document.getElementById('pool-xp')) return;
+  setPool('pool-xp', game.xp);
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !canLevel(game, i);
@@ -285,9 +307,7 @@ function updateHeroes() {
 
 function showHeroes() {
   showSheet('heroes', 'Heroes');
-  const top = node('div', 'pool-bar');
-  const pool = node('strong', 'pool xp-pool');
-  pool.id = 'pool-xp';
+  const top = poolBar('pool-xp', 'xp', 'XP to spend');
   const all = button('Level all', 'gold-button small', () => {
     const before = game.heroes.map(h => h.level);
     const n = levelAll(game);
@@ -299,7 +319,7 @@ function showHeroes() {
     showHeroes();
   });
   all.id = 'level-all';
-  top.append(pool, all);
+  top.append(all);
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises as you relight Waystones.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
   content.append(node('h2', 'hero-label', 'Jobs'));
@@ -353,9 +373,8 @@ function gearRow(i: number) {
 }
 
 function updateGear() {
-  const pool = document.getElementById('pool-gold');
-  if (!pool) return;
-  pool.textContent = `${format(game.gold)} gold to spend`;
+  if (!document.getElementById('pool-gold')) return;
+  setPool('pool-gold', game.gold);
   const best = bestUpgrade(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
@@ -367,9 +386,7 @@ function updateGear() {
 
 function showGear() {
   showSheet('gear', 'Gear');
-  const top = node('div', 'pool-bar');
-  const pool = node('strong', 'pool');
-  pool.id = 'pool-gold';
+  const top = poolBar('pool-gold', 'gold', 'gold to spend');
   const best = button('Upgrade best', 'gold-button small', () => {
     const n = upgradeBest(game);
     if (!n) return;
@@ -379,7 +396,7 @@ function showGear() {
     showGear();
   });
   best.id = 'upgrade-best';
-  top.append(pool, best);
+  top.append(best);
   const looks = node('section', 'looks');
   looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
   const grid = node('div', 'look-grid');
@@ -459,7 +476,7 @@ function showShop() {
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
     : 'Optional boosts if you would rather not wait. Packs scale with your current region, go into your XP and gold pools, and never skip a guardian.';
-  content.append(node('p', 'panel-meta shop-intro', intro));
+  content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   for (const p of PRODUCTS) {
     const row = node('div', 'shop-row');
     const info = node('div', 'row-info');

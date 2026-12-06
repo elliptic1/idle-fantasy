@@ -188,8 +188,21 @@ h1, h2, p { margin: 0; }
 .notice.level strong { color: #a8f0c6; }
 .notice.region strong, .notice.boss strong { color: #ffc27a; }
 .notice.region { border-color: #ffc27a; }
-.pool-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2.4cqw; }
-.pool { color: var(--gold); font: bold clamp(13px, 3.6cqw, 21px) ui-monospace, monospace; white-space: nowrap; }
+/* Pinned pool header: stays at the top of the sheet while the list scrolls. */
+.pool-bar {
+  position: sticky; top: -3.4cqw; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: -3.4cqw -4cqw 2.4cqw; padding: 2.2cqw 4cqw; background: var(--ink); border-bottom: 1px solid var(--border);
+  box-shadow: 0 6px 8px -6px #0008;
+}
+#sheet[data-panel="heroes"] .pool-bar { background: #1f2a2a; border-bottom-color: #4e7564; }
+#sheet[data-panel="gear"] .pool-bar { background: #2a2622; border-bottom-color: #6b5a44; }
+.pool {
+  display: flex; align-items: center; gap: 7px; min-width: 0; height: 40px; padding: 0 10px;
+  border: 1px solid #b4a39973; border-radius: 10px; background: #2a2c40e6; white-space: nowrap;
+  color: var(--gold);
+}
+.pool strong { font: bold clamp(15px, 4.6cqw, 24px)/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+.pool small { color: var(--subtle); font-size: clamp(11px, 3cqw, 16px); overflow: hidden; text-overflow: ellipsis; }
 .pool.xp-pool { color: #a8f0c6; }
 .gold-button.small { min-height: 44px; padding: .5em 1em; font-size: clamp(13px, 3.4cqw, 19px); }
 .gold-button:disabled { filter: grayscale(1) brightness(.75); }
