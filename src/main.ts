@@ -3,9 +3,9 @@ import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import { REGIONS, SPELLS } from './content';
 import {
-  attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
+  attack, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
   interval, jobs, KILLS_FOR_BOSS, levelAll, levelCap, levelCost, levelUp, MAX_EFFECTIVE_HOURS, nextSpell, rates,
-  readSave, SAVE_KEY, settleAbsence, slots, spells, travel, upgrade, upgradeBest, upgradeCost, type Row,
+  readSave, SAVE_KEY, settleAbsence, slots, spells, travel, upgrade, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
 import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
@@ -278,13 +278,10 @@ function updateGear() {
   const pool = document.getElementById('pool-gold');
   if (!pool) return;
   pool.textContent = `${format(game.gold)} gold to spend`;
-  const best = bestUpgrade(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !canUpgrade(game, i);
-    document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
-  byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
 }
 
 function showGear() {
@@ -292,16 +289,7 @@ function showGear() {
   const top = node('div', 'pool-bar');
   const pool = node('strong', 'pool');
   pool.id = 'pool-gold';
-  const best = button('Upgrade best', 'gold-button small', () => {
-    const n = upgradeBest(game);
-    if (!n) return;
-    sfx('upgrade');
-    showNotice({ title: `${n} upgrade${n > 1 ? 's' : ''} forged`, detail: 'Gold spent on the best-value gear.' });
-    save();
-    showGear();
-  });
-  best.id = 'upgrade-best';
-  top.append(pool, best);
+  top.append(pool);
   const looks = node('section', 'looks');
   looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
   const grid = node('div', 'look-grid');

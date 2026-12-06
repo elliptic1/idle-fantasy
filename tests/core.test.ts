@@ -51,7 +51,7 @@ test('XP levels heroes only when tapped; gold upgrades items only when tapped', 
   assert.equal(g.gear[0].level, 2);
 });
 
-test('Level all and Upgrade best drain pools but respect region caps', () => {
+test('Level all and the upgradeBest sim helper drain pools but respect region caps', () => {
   const g = E.newGame(0, 2);
   E.earnXp(g, 1e9); E.earnGold(g, 1e9);
   assert.ok(E.levelAll(g) > 0);
