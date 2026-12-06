@@ -34,6 +34,13 @@ android {
         }
     }
     buildTypes {
+        // Side-by-side dev install: com.tbse.idlefantasy.debug, "Idle Fantasy (dev)" (label in
+        // src/debug/res), signed with the default Android debug keystore. Play Billing does not
+        // work in this variant; the release applicationId and IAP product ids are unchanged.
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-dev"
+        }
         release {
             minifyEnabled true
             shrinkResources true
