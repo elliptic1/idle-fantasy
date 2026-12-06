@@ -52,3 +52,48 @@ To stop a 10–15 day absence from finishing the game:
 ## 6. Shipping order
 
 Keep https://elliptic1.github.io/idle-fantasy/play/ working (GitHub Pages serves `/docs` from `main`; the game build lives in `docs/play/`). Ship a playable iteration there first, then retake store screenshots and only then finalize the signed Play AAB and listing copy so the store matches this loop: idle roam/fight/loot, XP to level heroes, gold to upgrade items.
+
+## 7. As built in v1.0 (numbers live in `src/economy.ts`, tuned with `tools/sim.ts`)
+
+**Loop.** On open: title screen, then the prologue on first launch only (skippable; Settings → Replay the prologue), then the party is already roaming. Autopilot steers toward chests and foes and back to the road. A drag or ←/→ overrides it for 2.5 s.
+
+**Pools (t170u).** Battles add **XP** (primary, big green number on the HUD with a per-minute rate) and **gold**. Nothing is auto-spent.
+- *Heroes* screen: tap a hero to buy one level (`8·L^1.5·1.14^L` XP), or **Level all** (always buys the cheapest level next). Levels raise ATK and teach five original spells/skills per job at fixed levels. Spells cast automatically every 4th action.
+- *Gear* screen: tap to upgrade a slot with gold (`base·L^1.25·1.15^L·1.6^(tier-1)`), or **Upgrade best** (greedy best power-per-gold). Weapon = attack, armor = speed, trinket = XP/gold find. sprite-forge art changes every 5 levels and on tier jumps.
+- Loot from chests and rare monster drops auto-equips if it is a higher tier; otherwise it is salvaged for gold.
+
+**Regions.** Ten regions around the planet (Sunpetal Downs → The Veilward Rim), each with its own palette, flora, monster roster (16 original archetypes × hue × size) and a guardian.
+- After 24 kills in the frontier region, its guardian (size 3, 14× HP) appears. Beat it within 40 s to relight the Waystone and unlock the next region. If time runs out it retreats, and 6 more kills bring it back.
+- Hero level cap is `12 + 10·unlocked`, gear level cap is `15 + 12·unlocked`, and loot tier is capped by region.
+- Map screen: travel to any unlocked region.
+
+**Pacing (sim, greedy spender).** Region 2 in about 4 min, R5 in about 30 min, R7 in about 2.6 h, R8 in about 8 h, R9 in about 26 h of active-equivalent play. At the end XP is about 6.4K/s; nothing approaches billions.
+
+**Offline.** Rewards use the expected kill rate in the current region. Equivalent time:
+- the first 8 h count in full;
+- 8–24 h count at 60%;
+- 24–48 h count at 30%;
+- nothing counts after 48 h.
+
+This gives a **hard cap of 24.8 equivalent hours**. The taper is computed over the whole absence, so peeking doesn't reset it. Offline kills fill the gate counter but never fight the guardian, so no region unlocks while away. "While you were away" shows the XP and gold added to the pools (applied on Collect), foes, the region and any loot. The high-water timestamp blocks clock rollback.
+
+**Audio.** `src/audio.ts` is an original WebAudio chiptune engine with pulse/triangle/noise voices, echo and generated reverb. Tracks: title, overworld, battle (guardians), camp (away card), prologue. Plus about 13 SFX. Sound and music toggles are in Settings.
+
+## 8. Optional Google Play purchases
+
+The catalog lives in `src/iap/catalog.ts`. Packs and the time skip are consumable. The Starter Bundle is a one-time purchase. Android displays localized prices supplied by Play. Development placeholders are proposals for Todd to approve. The production web Shop displays the catalog with purchases unavailable.
+
+| Product | Proposed USD | Hours at the current rate | Example at Region 4 |
+|---|---:|---|---:|
+| Gold Sack | $0.99 | 2 h gold | 115,200 gold |
+| Gold Chest | $2.99 | 8 h gold | 460,800 gold |
+| Gold Vault | $4.99 | 24 h gold | 1,382,400 gold |
+| XP Scroll | $0.99 | 2 h XP | 172,800 XP |
+| XP Tome | $2.99 | 8 h XP | 691,200 XP |
+| XP Grimoire | $4.99 | 24 h XP | 2,073,600 XP |
+| 4-Hour Time Skip | $2.99 | 4 h XP and gold, plus eligible gear | 345,600 XP and 230,400 gold |
+| Starter Bundle | $7.99 | 8 h XP and gold plus a 4 h skip | 1,036,800 XP and 691,200 gold |
+
+Examples use 24 XP/s and 16 gold/s rounded from the Region 4 simulation. The Starter Bundle proposal is below the $8.97 standalone total. Gold and XP go to the existing pools for manual spending. A skip uses the current region's idle kill rate, fills the guardian counter at most, and equips the first eligible slot at a fixed tier allowed by the region. It grants no randomized gear. The 4 h grant is within the full-rate offline window. Free offline rewards keep their separate taper and cap. All regions, gear tiers and guardians remain available through free play.
+
+Pending purchases are displayed without awarding resources. Once Play reports completion, the game saves the grant and token together before consumption or acknowledgement. Startup, reconnect and resume recheck Play ownership. An already acknowledged Starter Bundle appears owned after reinstall. This local-only design does not restore spent currency or a deleted save. Play Console setup and license testing are separate from this implementation.

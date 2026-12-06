@@ -1,16 +1,22 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
+import { REGIONS, SPELLS } from './content';
 import {
-  biomes, buy, collect, cost, format, gearLevel, gearType, heroes,
-  income, jobs, MAX_LEVEL, output, rate, readSave, regionProgress,
-  SAVE_KEY, settleAbsence, slots, type Row,
+  attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
+  interval, jobs, KILLS_FOR_BOSS, levelAll, levelCap, levelCost, levelUp, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  readSave, SAVE_KEY, settleAbsence, slots, spells, travel, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { World } from './world';
+import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
+import { playPrologue, showTitle } from './intro';
+import { World, type Notice } from './world';
+import { Shop } from './iap/billing';
+import { PRODUCTS } from './iap/catalog';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const root = byId('game');
 const canvas = byId<HTMLCanvasElement>('world');
 const sheet = byId<HTMLDialogElement>('sheet');
 const content = byId('sheet-content');
@@ -23,13 +29,15 @@ const keys = new Set<string>();
 let panel = '';
 let active = !document.hidden;
 let androidActive = true;
+let playing = false;           // false while title/prologue overlays are up
 let noticeTime = 0;
 let hudTime = 0;
 let lastSave = 0;
-let audio: AudioContext | undefined;
 let dragging: { id: number; x: number } | undefined;
 let steer = 0;
 let storageError = false;
+let track: Track = 'title';
+const queue: Notice[] = [];
 
 function readStored() {
   try { return localStorage.getItem(SAVE_KEY); } catch { return null; }
@@ -40,19 +48,32 @@ function save() {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(game));
     lastSave = performance.now();
+    return true;
   } catch {
     if (!storageError) {
       storageError = true;
-      showNotice({ title: 'Progress could not be saved', detail: 'Allow browser storage to keep this expedition.' });
+      showNotice({ title: 'Progress could not be saved', detail: 'Allow site storage to keep this journey.' });
     }
+    return false;
   }
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  return el;
+}
+
+function button(label: string, className: string, onClick: () => void) {
+  const b = node('button', className, label);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function music(t: Track) {
+  track = t;
+  setMusic(t);
 }
 
 function gearName(i: number, row: Row = game.gear[i]) {
@@ -60,208 +81,359 @@ function gearName(i: number, row: Row = game.gear[i]) {
 }
 
 function gearPicture(i: number, row?: Row) {
-  const preview = node('canvas', 'gear');
-  preview.width = preview.height = 24;
-  preview.getContext('2d')!.drawImage(item(game, i, row), 0, 0);
-  return preview;
+  const c = node('canvas', 'gear');
+  c.width = c.height = 24;
+  c.getContext('2d')!.drawImage(item(game, i, row), 0, 0);
+  return c;
 }
 
 function portrait(job: number) {
-  const px = node('canvas', 'portrait');
-  px.width = px.height = 30;
-  const ctx = px.getContext('2d')!;
-  ctx.translate(15, 28);
+  const c = node('canvas', 'portrait');
+  c.width = c.height = 32;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(16, 29);
   avatar(ctx, job, 0);
-  return px;
+  return c;
 }
 
-function showNotice({ title, detail, gear }: { title: string; detail: string; gear?: number }) {
+function showNotice(n: Notice) {
+  if (!notice.hidden && performance.now() < noticeTime - 1200) { queue.push(n); return; }
   const copy = node('div');
-  copy.append(node('strong', '', title));
-  if (gear !== undefined) copy.append(node('small', '', `${heroes[Math.floor(gear / 3)]} · ${gearName(gear)}`));
-  copy.append(node('small', '', detail));
-  notice.replaceChildren(...(gear === undefined ? [] : [gearPicture(gear)]), copy);
-  notice.classList.toggle('loot', gear !== undefined);
+  copy.append(node('strong', '', n.title));
+  if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
+  copy.append(node('small', '', n.detail));
+  notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
+  notice.className = `notice ${n.tone ?? ''}`;
   notice.hidden = false;
-  noticeTime = performance.now() + (gear === undefined ? 2200 : 5200);
+  noticeTime = performance.now() + (n.gear !== undefined || n.tone ? 4200 : 2400);
 }
 
-function playSound(type: 'hit' | 'magic' | 'coin' | 'forge') {
-  if (!audio || game.muted || audio.state !== 'running') return;
-  const when = audio.currentTime;
-  const notes = { hit: [106, 76], magic: [350, 466, 698], coin: [659, 880, 1175], forge: [262, 392, 523] }[type];
-  notes.forEach((frequency, i) => {
-    const osc = audio!.createOscillator();
-    const gain = audio!.createGain();
-    const start = when + i * 0.064;
-    osc.type = type === 'hit' ? 'triangle' : 'square';
-    osc.frequency.value = frequency;
-    gain.gain.setValueAtTime(0.028, start);
-    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
-    osc.connect(gain).connect(audio!.destination);
-    osc.start(start);
-    osc.stop(start + 0.09);
-  });
-}
+const world = new World(canvas, game, {
+  toast: showNotice,
+  sound: sfx,
+  music,
+  save,
+  region: () => { refreshHud(); if (panel === 'map') showMap(); },
+});
 
-function unlockAudio() {
-  if (game.muted) return;
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === 'suspended') void audio.resume().catch(() => {});
-  } catch { /* Sound is optional on devices without Web Audio. */ }
-}
+const shop = new Shop(game, {
+  granted: (p, r) => {
+    sfx('loot');
+    const extra = r.loot.find(l => l.equipped);
+    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools`, gear: extra?.slot, tone: 'loot' });
+    refreshHud();
+    if (panel === 'shop') showShop();
+  },
+  pending: p => { if (panel === 'shop') showShop(); void p; },
+  canceled: () => { if (panel === 'shop') showShop(); },
+  error: message => showNotice({ title: 'Store', detail: message }),
+  changed: () => { if (panel === 'shop') showShop(); },
+  save,
+});
 
-const world = new World(canvas, game, { toast: showNotice, sound: playSound, save });
-
+// ---- HUD --------------------------------------------------------------------
 function refreshHud() {
-  byId('coins').textContent = format(game.coins);
-  byId('rate').textContent = `${rate(income(game))}/s`;
-  byId('biome').textContent = biomes[world.area];
-  byId('distance').textContent = `${format(game.distance)} m`;
-  byId<HTMLProgressElement>('journey').value = regionProgress(game);
-  const status = world.status;
-  encounter.hidden = !status.label;
-  encounter.textContent = status.label;
-  encounter.classList.toggle('battle', status.battle);
-  const affordable = game.gear.map((row, i) => row.level < MAX_LEVEL && game.coins >= cost(i, row.level));
-  byId('ready').hidden = !affordable.some(Boolean);
-  if (panel === 'forge') {
-    byId('forge-coins').textContent = `${format(game.coins)} coins`;
-    byId('forge-rate').textContent = `${rate(income(game))}/s gear income`;
-    let best = -1;
-    let bestValue = -1;
-    game.gear.forEach((row, i) => {
-      byId<HTMLButtonElement>(`buy-${i}`).disabled = !affordable[i];
-      const gain = output(i, { ...row, level: row.level + 1 }) - output(i, row);
-      const value = gain / cost(i, row.level);
-      if (affordable[i] && value > bestValue) {
-        bestValue = value;
-        best = i;
-      }
-    });
-    game.gear.forEach((_, i) => byId(`row-${i}`).classList.toggle('best', i === best));
-  }
+  byId('xp').textContent = format(game.xp);
+  byId('gold').textContent = format(game.gold);
+  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
+  byId('biome').textContent = REGIONS[game.region].name;
+  const k = game.kills[game.region];
+  const last = game.unlocked >= REGIONS.length - 1 && game.region === game.unlocked;
+  byId('gate').textContent = game.region < game.unlocked ? 'Cleared' : last ? 'The far edge' : k >= KILLS_FOR_BOSS ? 'Guardian awaits' : `${k} / ${KILLS_FOR_BOSS} foes`;
+  byId<HTMLProgressElement>('journey').value = game.region < game.unlocked || last ? 1 : k / KILLS_FOR_BOSS;
+  const s = world.status;
+  encounter.hidden = !s.label || !playing;
+  encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
+  encounter.classList.toggle('battle', s.battle);
+  encounter.classList.toggle('boss', s.boss);
+  byId('heroes-ready').hidden = !game.heroes.some((_, i) => canLevel(game, i));
+  byId('gear-ready').hidden = !game.gear.some((_, i) => canUpgrade(game, i));
+  if (panel === 'heroes') updateHeroes();
+  if (panel === 'gear') updateGear();
 }
 
 function showSheet(name: string, title: string) {
   panel = name;
   byId('sheet-title').textContent = title;
-  close.hidden = name === 'offline';
+  close.hidden = name === 'away';
   content.replaceChildren();
   content.scrollTop = 0;
   if (!sheet.open) sheet.showModal();
 }
 
-function renderRow(i: number) {
-  const row = game.gear[i];
-  const holder = node('div', 'forge-row');
-  holder.id = `row-${i}`;
-  const description = node('div', 'row-info');
-  const gear = row.level ? gearName(i) : slots[i % 3];
-  description.append(
-    node('strong', '', gear),
-    node('small', '', row.level ? `${slots[i % 3]} · Lv ${row.level} · ${rate(output(i, row))}/s` : `Unforged · +${rate(output(i, { ...row, level: 1 }))}/s`),
+// ---- Heroes (spend XP) ----------------------------------------------------------
+function heroRow(i: number) {
+  const h = game.heroes[i];
+  const row = node('div', 'party-row');
+  row.id = `hero-${i}`;
+  const info = node('div', 'row-info');
+  const known = spells(h);
+  const next = nextSpell(h);
+  info.append(
+    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level}`),
+    node('small', '', `ATK ${format(attack(game, i))} · SPD ${(1 / interval(game, i)).toFixed(2)}/s`),
+    node('small', 'spells', known.length ? `Spells: ${known.map(s => s.name).join(', ')}` : 'No spells yet'),
   );
-  const button = node('button', 'buy', row.level >= MAX_LEVEL ? 'Max' : format(cost(i, row.level)));
-  button.id = `buy-${i}`;
-  button.setAttribute('aria-label', `Upgrade ${heroes[Math.floor(i / 3)]}’s ${slots[i % 3].toLowerCase()}`);
-  button.addEventListener('click', () => {
-    if (!buy(game, i)) return;
-    playSound('forge');
+  if (next) info.append(node('small', 'next', `Learns ${next.name} at Lv ${next.level}`));
+  const capped = h.level >= levelCap(game);
+  const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
+    if (!levelUp(game, i)) return;
+    const learned = SPELLS[h.job].find(s => s.level === h.level);
+    sfx('levelup');
+    if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
     save();
-    const replacement = renderRow(i);
-    replacement.classList.add('just-forged');
-    holder.replaceWith(replacement);
+    const fresh = heroRow(i);
+    fresh.classList.add('just-forged');
+    row.replaceWith(fresh);
     refreshHud();
-    if (button.matches(':focus-visible')) replacement.querySelector('button')?.focus({ preventScroll: true });
   });
-  holder.append(gearPicture(i), description, button);
-  return holder;
+  b.id = `level-${i}`;
+  b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
+  row.append(portrait(h.job), info, b);
+  return row;
 }
 
-function showForge() {
-  showSheet('forge', 'The Forge');
-  const summary = node('div', 'forge-summary');
-  const purse = node('strong');
-  purse.id = 'forge-coins';
-  const production = node('span', 'panel-meta');
-  production.id = 'forge-rate';
-  summary.append(purse, production);
-  const looks = node('section', 'looks');
-  looks.append(node('strong', '', `${heroes[0]}’s ${gearType(game, 0)} progression`));
-  const grid = node('div', 'look-grid');
-  for (const level of [1, 5, 25, 100]) {
-    const swatch = node('div');
-    swatch.append(gearPicture(0, { level, tier: 1 }), node('small', '', `Lv ${level}`));
-    grid.append(swatch);
-  }
-  looks.append(grid);
-  content.append(summary, looks);
-  heroes.forEach((hero, h) => {
-    const label = node('h2', 'hero-label', hero);
-    label.append(node('span', '', jobs[game.jobs[h]].name));
-    content.append(label);
-    for (let slot = 0; slot < 3; slot++) content.append(renderRow(h * 3 + slot));
+function updateHeroes() {
+  const pool = document.getElementById('pool-xp');
+  if (!pool) return;
+  pool.textContent = `${format(game.xp)} XP to spend`;
+  game.heroes.forEach((_, i) => {
+    const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
+    if (b) b.disabled = !canLevel(game, i);
   });
-  refreshHud();
+  byId<HTMLButtonElement>('level-all').disabled = !game.heroes.some((_, i) => canLevel(game, i));
+}
+
+function showHeroes() {
+  showSheet('heroes', 'Heroes');
+  const top = node('div', 'pool-bar');
+  const pool = node('strong', 'pool xp-pool');
+  pool.id = 'pool-xp';
+  const all = button('Level all', 'gold-button small', () => {
+    const before = game.heroes.map(h => h.level);
+    const n = levelAll(game);
+    if (!n) return;
+    sfx('levelup');
+    const learned = game.heroes.flatMap((h, i) => SPELLS[h.job].filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
+    showNotice({ title: `${n} level${n > 1 ? 's' : ''} gained!`, detail: learned.length ? `New: ${learned.join(', ')}` : 'Your party grows stronger.', tone: 'level' });
+    save();
+    showHeroes();
+  });
+  all.id = 'level-all';
+  top.append(pool, all);
+  content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises as you relight Waystones.`));
+  game.heroes.forEach((_, i) => content.append(heroRow(i)));
+  content.append(node('h2', 'hero-label', 'Jobs'));
+  game.heroes.forEach((h, i) => {
+    const r = node('div', 'job-row');
+    const select = node('select');
+    select.setAttribute('aria-label', `${heroNames[i]}’s job`);
+    jobs.forEach((job, j) => {
+      const o = node('option', '', job.name);
+      o.value = String(j);
+      select.append(o);
+    });
+    select.value = String(h.job);
+    select.addEventListener('change', () => {
+      h.job = Number(select.value);
+      sfx('select');
+      save();
+      showHeroes();
+    });
+    r.append(node('span', '', `${heroNames[i]} · ${jobs[h.job].perk}`), select);
+    content.append(r);
+  });
+  updateHeroes();
   close.focus();
 }
 
-function showParty() {
-  showSheet('party', 'Your Party');
-  heroes.forEach((hero, i) => {
-    const row = node('div', 'party-row');
-    const copy = node('div', 'row-info');
-    const perkLabel = node('small', '', jobs[game.jobs[i]].perk);
-    copy.append(node('strong', '', hero), perkLabel);
-    const pic = portrait(game.jobs[i]);
-    const select = node('select');
-    select.setAttribute('aria-label', `${hero}’s job`);
-    jobs.forEach((job, j) => {
-      const option = node('option', '', job.name);
-      option.value = String(j);
-      select.append(option);
-    });
-    select.value = String(game.jobs[i]);
-    select.addEventListener('change', () => {
-      game.jobs[i] = Number(select.value);
-      row.querySelector('canvas')?.replaceWith(portrait(game.jobs[i]));
-      perkLabel.textContent = jobs[game.jobs[i]].perk;
-      playSound('forge');
+// ---- Gear (spend gold) -------------------------------------------------------------
+function gearRow(i: number) {
+  const row = game.gear[i];
+  const holder = node('div', 'forge-row');
+  holder.id = `row-${i}`;
+  const info = node('div', 'row-info');
+  const effect = i % 3 === 0 ? 'attack' : i % 3 === 1 ? 'speed' : 'XP & gold';
+  info.append(node('strong', '', gearName(i)), node('small', '', `${slots[i % 3]} · Lv ${row.level} · Tier ${row.tier} · +${effect}`));
+  const capped = row.level >= gearCap(game);
+  const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
+    const look = gearLevel(row);
+    if (!upgrade(game, i)) return;
+    sfx('upgrade');
+    if (Math.floor(gearLevel(row) / 5) !== Math.floor(look / 5)) showNotice({ title: 'Reforged!', detail: 'A new look for a stronger item.', gear: i, tone: 'loot' });
+    save();
+    const fresh = gearRow(i);
+    fresh.classList.add('just-forged');
+    holder.replaceWith(fresh);
+    refreshHud();
+  });
+  b.id = `buy-${i}`;
+  b.setAttribute('aria-label', `Upgrade ${heroNames[Math.floor(i / 3)]}’s ${slots[i % 3].toLowerCase()}`);
+  holder.append(gearPicture(i), info, b);
+  return holder;
+}
+
+function updateGear() {
+  const pool = document.getElementById('pool-gold');
+  if (!pool) return;
+  pool.textContent = `${format(game.gold)} gold to spend`;
+  const best = bestUpgrade(game);
+  game.gear.forEach((_, i) => {
+    const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
+    if (b) b.disabled = !canUpgrade(game, i);
+    document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
+  });
+  byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
+}
+
+function showGear() {
+  showSheet('gear', 'Gear');
+  const top = node('div', 'pool-bar');
+  const pool = node('strong', 'pool');
+  pool.id = 'pool-gold';
+  const best = button('Upgrade best', 'gold-button small', () => {
+    const n = upgradeBest(game);
+    if (!n) return;
+    sfx('upgrade');
+    showNotice({ title: `${n} upgrade${n > 1 ? 's' : ''} forged`, detail: 'Gold spent on the best-value gear.' });
+    save();
+    showGear();
+  });
+  best.id = 'upgrade-best';
+  top.append(pool, best);
+  const looks = node('section', 'looks');
+  looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
+  const grid = node('div', 'look-grid');
+  for (const level of [1, 5, 10, 25, 50, 100]) {
+    const sw = node('div');
+    sw.append(gearPicture(0, { level, tier: 1 }), node('small', '', `Lv ${level}`));
+    grid.append(sw);
+  }
+  looks.append(grid);
+  content.append(top, looks);
+  game.heroes.forEach((h, idx) => {
+    const label = node('h2', 'hero-label', heroNames[idx]);
+    label.append(node('span', '', jobs[h.job].name));
+    content.append(label);
+    for (let s = 0; s < 3; s++) content.append(gearRow(idx * 3 + s));
+  });
+  content.append(node('p', 'panel-meta', `Found loot is equipped automatically when it is a higher tier. Upgrade cap Lv ${gearCap(game)}.`));
+  updateGear();
+  close.focus();
+}
+
+// ---- Map ---------------------------------------------------------------------------
+const MAP_COLORS = ['#7cc66a', '#3f8a5a', '#e0b063', '#5a7f86', '#e6f2f6', '#b25a3a', '#5fd0c4', '#9a7ad0', '#e070c8', '#6a5a9a'];
+function showMap() {
+  showSheet('map', 'World Map');
+  const planet = node('canvas', 'planet');
+  planet.width = planet.height = 160;
+  const ctx = planet.getContext('2d')!;
+  const cx = 80, cy = 80, r = 64;
+  for (let y = -r; y <= r; y++) {
+    const w = Math.floor(Math.sqrt(r * r - y * y));
+    ctx.fillStyle = y < -r * 0.45 ? '#5a8fca' : y < r * 0.35 ? '#46719f' : '#355a86';
+    ctx.fillRect(cx - w, cy + y, w * 2, 1);
+  }
+  REGIONS.forEach((_, i) => {
+    const a = -Math.PI / 2 + i * (Math.PI * 2 / REGIONS.length);
+    const x = Math.round(cx + Math.cos(a) * r * 0.66);
+    const y = Math.round(cy + Math.sin(a) * r * 0.66);
+    const open = i <= game.unlocked;
+    ctx.fillStyle = '#1e2433';
+    ctx.fillRect(x - 8, y - 6, 16, 12);
+    ctx.fillRect(x - 6, y - 8, 12, 16);
+    ctx.fillStyle = open ? MAP_COLORS[i] : '#9aa0b4';
+    ctx.fillRect(x - 7, y - 5, 14, 10);
+    ctx.fillRect(x - 5, y - 7, 10, 14);
+    if (!open) { ctx.fillStyle = '#ffffff66'; ctx.fillRect(x - 6, y - 3, 12, 2); ctx.fillRect(x - 4, y + 1, 9, 2); }
+    if (i === game.region) { ctx.fillStyle = '#1e2433'; ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillStyle = '#ffe066'; ctx.fillRect(x - 2, y - 2, 4, 4); }
+  });
+  content.append(planet, node('p', 'panel-meta', 'Your party roams on its own. Send them to any unlocked region. Defeat each guardian to relight its Waystone and lift the mist from the next region.'));
+  REGIONS.forEach((reg, i) => {
+    const open = i <= game.unlocked;
+    const row = node('div', `map-row${i === game.region ? ' here' : ''}`);
+    const info = node('div', 'row-info');
+    info.append(node('strong', '', open ? reg.name : '??? Misty region'), node('small', '', open ? `${reg.lore}${i < game.unlocked ? ' · Waystone lit' : ''}` : 'Defeat the previous guardian to reveal it.'));
+    const b = button(i === game.region ? 'Here' : open ? 'Travel' : 'Locked', 'buy', () => {
+      if (!travel(game, i)) return;
+      world.reset();
+      sfx('region');
       save();
+      sheet.close();
+      refreshHud();
     });
-    row.append(pic, copy, select);
+    b.disabled = !open || i === game.region;
+    row.append(node('span', 'map-index', String(i + 1)), info, b);
     content.append(row);
   });
   close.focus();
 }
 
+// ---- Shop (Google Play in-app purchases; unavailable on the web build) -------------------
+function showShop() {
+  const scroll = panel === 'shop' ? content.scrollTop : 0;
+  showSheet('shop', 'Shop');
+  const r = rates(game);
+  const intro = shop.state === 'web'
+    ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
+    : shop.state === 'connecting' ? 'Connecting to Google Play…'
+    : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
+    : 'Optional boosts if you would rather not wait. Packs scale with your current region, go into your XP and gold pools, and never skip a guardian.';
+  content.append(node('p', 'panel-meta shop-intro', intro));
+  for (const p of PRODUCTS) {
+    const row = node('div', 'shop-row');
+    const info = node('div', 'row-info');
+    const xp = Math.floor(((p.grant.xpHours ?? 0) + (p.grant.skipHours ?? 0)) * 3600 * r.xp);
+    const gold = Math.floor(((p.grant.goldHours ?? 0) + (p.grant.skipHours ?? 0)) * 3600 * r.gold);
+    const now = [xp ? `≈${format(xp)} XP` : '', gold ? `≈${format(gold)} gold` : ''].filter(Boolean).join(' · ');
+    info.append(node('strong', '', p.name), node('small', '', p.blurb), node('small', 'shop-now', `Right now: ${now}`));
+    const owned = !p.consumable && shop.owned(p.id);
+    const pending = shop.pendingIds.has(p.id);
+    const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : '—');
+    const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
+    const b = button(label, 'buy shop-buy', () => { sfx('select'); void shop.buy(p.id); });
+    b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id);
+    row.append(node('span', `shop-icon ${p.id.split('.')[3]}`, ''), info, b);
+    content.append(row);
+  }
+  if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
+  content.append(node('p', 'panel-meta', 'No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
+  content.scrollTop = scroll;
+  close.focus();
+}
+
+// ---- Settings ---------------------------------------------------------------------
 function showSettings() {
   showSheet('settings', 'Settings');
   const body = node('div', 'settings-body');
-  const mute = node('button', 'nav-action', game.muted ? 'Sound off' : 'Sound on');
-  mute.setAttribute('aria-pressed', String(game.muted));
-  mute.addEventListener('click', () => {
-    game.muted = !game.muted;
-    mute.textContent = game.muted ? 'Sound off' : 'Sound on';
-    mute.setAttribute('aria-pressed', String(game.muted));
-    unlockAudio();
-    playSound('coin');
-    save();
-  });
+  const toggle = (label: () => string, act: () => void) => {
+    const b = button(label(), 'nav-action', () => { act(); b.textContent = label(); save(); });
+    return b;
+  };
+  body.append(
+    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); }),
+    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
+    button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
+    node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
+    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours. Guardians only fall while you watch.`),
+  );
   const privacy = node('a', '', 'Privacy policy ↗');
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
-  body.append(mute, node('p', 'panel-meta', 'Steer with a horizontal drag, ← / →, or A / D.'), privacy);
+  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.'));
   content.append(body);
   close.focus();
 }
 
-function showOffline() {
-  if (!game.pending) return;
-  showSheet('offline', 'Welcome Back');
+// ---- While you were away -----------------------------------------------------------
+function showAway() {
+  const p = game.pending;
+  if (!p) return;
+  showSheet('away', 'While you were away');
+  music('camp');
   const body = node('div', 'offline');
   const scene = node('canvas');
   scene.width = 80;
@@ -273,35 +445,87 @@ function showOffline() {
   ctx.restore();
   for (let i = 0; i < 4; i++) {
     ctx.save();
-    ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 31 : 28);
-    avatar(ctx, game.jobs[i], 0);
+    ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 36 : 33);
+    ctx.scale(0.8, 0.8);
+    avatar(ctx, game.heroes[i].job, 0);
     ctx.restore();
   }
-  const minutes = Math.floor(game.pending.seconds / 60);
-  const time = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  const button = node('button', 'gold-button', 'Collect');
-  button.addEventListener('click', () => {
-    if (collect(game)) {
-      save();
-      playSound('coin');
-    }
+  const lines = node('div', 'away-lines');
+  const line = (label: string, value: string, cls = '') => {
+    const d = node('div', `away-line ${cls}`);
+    d.append(node('span', '', label), node('strong', '', value));
+    lines.append(d);
+  };
+  line('Experience', `+${format(p.xp)} XP`, 'xp');
+  line('Gold', `+${format(p.gold)} G`, 'gold');
+  line('Foes defeated', format(p.kills));
+  line('Explored', REGIONS[p.region].name);
+  if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
+  const note = p.effective < p.seconds - 60
+    ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
+    : `Away ${duration(p.seconds)}.`;
+  const go = button('Collect', 'gold-button', () => {
+    const found = collect(game) ?? [];
+    sfx('coin');
+    save();
     sheet.close();
+    music('overworld');
+    const best = found.find(f => f.equipped);
+    if (best) showNotice({ title: 'New gear equipped!', detail: `Found while away · Tier ${best.tier}`, gear: best.slot, tone: 'loot' });
+    else showNotice({ title: 'Pools refilled', detail: 'Spend XP on Heroes and gold on Gear.' });
     refreshHud();
   });
-  body.append(scene, node('p', 'panel-meta', `Your party earned gear income for ${time} at camp.`),
-    node('p', 'reward', `+${format(game.pending.coins)} coins`), button);
+  body.append(scene, node('p', 'panel-meta', note), lines, node('p', 'panel-meta', 'Added to your pools, ready to spend.'), go);
   content.append(body);
-  button.focus();
+  go.focus();
 }
 
-byId('forge').addEventListener('click', showForge);
-byId('party').addEventListener('click', showParty);
-byId('settings').addEventListener('click', showSettings);
+// ---- intro flow ---------------------------------------------------------------------
+function startGame() {
+  playing = true;
+  music(game.pending ? 'camp' : 'overworld');
+  refreshHud();
+  if (game.pending) showAway();
+}
+
+function startPrologue() {
+  playing = false;
+  music('prologue');
+  playPrologue(root, {
+    onDone: () => {
+      game.introSeen = true;
+      save();
+      startGame();
+    },
+  });
+}
+
+function boot() {
+  setMuted(game.muted);
+  setMusicEnabled(game.music);
+  music('title');
+  showTitle(root, {
+    continuing: game.introSeen,
+    onStart: () => {
+      initAudio();
+      sfx('select');
+      if (!game.introSeen) startPrologue();
+      else startGame();
+    },
+  });
+}
+
+// ---- input --------------------------------------------------------------------------
+byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
+byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
+byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
+byId('shop').addEventListener('click', () => { sfx('select'); showShop(); void shop.restore(); });
+byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });
 close.addEventListener('click', () => sheet.close());
-sheet.addEventListener('cancel', event => { if (panel === 'offline') event.preventDefault(); });
+sheet.addEventListener('cancel', e => { if (panel === 'away') e.preventDefault(); });
 sheet.addEventListener('close', () => { if (!sheet.open) panel = ''; });
-document.addEventListener('pointerdown', unlockAudio);
-document.addEventListener('keydown', unlockAudio);
+document.addEventListener('pointerdown', () => initAudio());
+document.addEventListener('keydown', () => initAudio());
 
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary) return;
@@ -319,7 +543,7 @@ function release(e: PointerEvent) {
 for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(name, release);
 const steering = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'];
 window.addEventListener('keydown', e => {
-  if (!sheet.open && steering.includes(e.code)) {
+  if (playing && !sheet.open && steering.includes(e.code)) {
     e.preventDefault();
     keys.add(e.code);
   }
@@ -335,12 +559,13 @@ function updateActivity() {
   if (open) {
     settleAbsence(game, Date.now());
     previous = performance.now();
-    if (game.pending) showOffline();
+    if (!game.muted) resumeAudio();
+    if (playing && game.pending) showAway();
   } else {
     keys.clear();
     steer = 0;
     dragging = undefined;
-    if (audio?.state === 'running') void audio.suspend().catch(() => {});
+    suspendAudio();
   }
   save();
 }
@@ -349,11 +574,12 @@ window.addEventListener('pagehide', () => { if (active) save(); });
 if (native) {
   void App.addListener('appStateChange', state => {
     androidActive = state.isActive;
+    if (state.isActive) void shop.restore();
     updateActivity();
   });
   void App.addListener('backButton', () => {
     if (sheet.open) {
-      if (panel !== 'offline') sheet.close();
+      if (panel !== 'away') sheet.close();
     } else {
       save();
       void App.minimizeApp();
@@ -361,26 +587,36 @@ if (native) {
   });
 }
 
-if (matchMedia('(pointer: coarse)').matches) byId('control-label').textContent = 'Slide to steer';
+if (matchMedia('(pointer: coarse)').matches) byId('control-label').textContent = 'Auto-exploring · slide to nudge';
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
   previous = now;
-  if (active && panel !== 'offline') {
+  if (!active) return;
+  if (panel !== 'away') {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
-    world.update(dt, sheet.open ? 0 : steer || Number(right) - Number(left));
-    world.draw();
+    world.update(dt, playing && !sheet.open ? steer || Number(right) - Number(left) : 0);
   }
-  if (active && now >= hudTime) {
+  world.draw();
+  if (playing && track !== 'camp') {
+    const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
+    if (want !== track) music(want);
+  }
+  if (now >= hudTime) {
     refreshHud();
-    if (noticeTime <= now) notice.hidden = true;
+    if (noticeTime <= now) {
+      notice.hidden = true;
+      const next = queue.shift();
+      if (next) showNotice(next);
+    }
     if (now - lastSave > 5_000) save();
-    hudTime = now + 140;
+    hudTime = now + 150;
   }
 }
 world.draw();
-if (game.pending) showOffline();
 save();
 refreshHud();
+boot();
+void shop.start();
 requestAnimationFrame(frame);

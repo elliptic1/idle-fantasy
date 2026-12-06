@@ -1,155 +1,1371 @@
+// 16-bit style pixel art for Idle Fantasy. Everything is original and procedural:
+// sprites are composed from lit primitives on a small grid (4-shade ramps, Bayer
+// dithering, selective dark outlines), rendered once to offscreen canvases and cached.
 import { generate } from './sprite-forge.js';
 import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
+import { BIOMES } from './palettes';
 
 type Context = CanvasRenderingContext2D;
-const itemCache = new Map<string, HTMLCanvasElement>();
-const palette = ['#efad52', '#75d6cc', '#c5a6fe', '#f38696', '#aed777'];
-export const ink = '#202638';
+type RGB = [number, number, number];
+
+export const ink = '#1c1830';
 
 export function box(ctx: Context, color: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
+// ---------------------------------------------------------------- colour
+
+const clamp = (v: number, a: number, b: number) => v < a ? a : v > b ? b : v;
+const quant = (v: number) => clamp(Math.round(v / 8) * 8, 0, 255);
+
+function hsl(h: number, s: number, l: number): RGB {
+  h = ((h % 360) + 360) % 360;
+  s = clamp(s, 0, 1);
+  l = clamp(l, 0, 1);
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [quant((r + m) * 255), quant((g + m) * 255), quant((b + m) * 255)];
+}
+
+function hexRgb(hex: string): RGB {
+  const n = parseInt(hex.slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+
+function rgbHsl([r, g, b]: RGB): [number, number, number] {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function toward(h: number, target: number, amount: number) {
+  const d = ((target - h + 540) % 360) - 180;
+  return h + Math.sign(d) * Math.min(Math.abs(d), amount);
+}
+
+/** A 4-shade hue-shifted ramp (dark, mid, light, highlight): shadows cool, highlights warm. */
+function ramp(h: number, s: number, l = 0.5): RGB[] {
+  return [
+    hsl(toward(h, 250, 22), s * 0.9, l - 0.25),
+    hsl(toward(h, 250, 8), s, l - 0.1),
+    hsl(toward(h, 55, 6), s * 0.95, l + 0.07),
+    hsl(toward(h, 55, 18), s * 0.75, l + 0.26),
+  ];
+}
+
+const rampHex = (...c: string[]): RGB[] => c.map(hexRgb);
+
+function rampFrom(hex: string, dl = 0) {
+  const [h, s, l] = rgbHsl(hexRgb(hex));
+  return ramp(h, Math.max(0.35, s), clamp(l - 0.08 + dl, 0.3, 0.7));
+}
+
+function lineOf(r: RGB[]): RGB {
+  const [h, s, l] = rgbHsl(r[0]);
+  return hsl(toward(h, 255, 18), s * 0.7, Math.max(0.05, l * 0.42));
+}
+
+const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+function rng(seed: number) {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------- pixel builder
+
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const LX = -0.48, LY = -0.62, LZ = 0.62;
+interface Opt { rim?: boolean; bias?: number; spec?: boolean }
+type Lum = number | ((x: number, y: number) => number);
+
+/** A small paletted grid. Coordinates are in sprite units relative to the origin, scaled by k. */
+class Pix {
+  data: Int16Array;
+  pal: RGB[] = [];
+  constructor(public w: number, public h: number, public ox: number, public oy: number, public k = 1) {
+    this.data = new Int16Array(w * h).fill(-1);
+  }
+
+  mat(r: RGB[]) {
+    const i = this.pal.length / 5;
+    this.pal.push(lineOf(r), r[0], r[1], r[2], r[3]);
+    return i;
+  }
+
+  private get(gx: number, gy: number) {
+    return gx < 0 || gy < 0 || gx >= this.w || gy >= this.h ? -1 : this.data[gy * this.w + gx];
+  }
+
+  private put(gx: number, gy: number, v: number) {
+    if (gx >= 0 && gy >= 0 && gx < this.w && gy < this.h) this.data[gy * this.w + gx] = v;
+  }
+
+  /** Fill a region in scaled pixel space; lumAt returns lighting (null = outside the shape). */
+  private fill(x0: number, y0: number, x1: number, y1: number, lumAt: (x: number, y: number) => number | null, m: number, o: Opt) {
+    const xs = Math.floor(x0), ys = Math.floor(y0), xe = Math.ceil(x1), ye = Math.ceil(y1);
+    const bw = xe - xs + 1, bh = ye - ys + 1;
+    if (bw <= 0 || bh <= 0) return;
+    const mask = new Int8Array(bw * bh).fill(-1);
+    const spec = o.spec !== false;
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const px = xs + x, py = ys + y;
+        const l = lumAt(px + 0.5, py + 0.5);
+        if (l === null) continue;
+        const gx = px + this.ox, gy = py + this.oy;
+        const v = l + (o.bias ?? 0) + (BAYER[(gy & 3) * 4 + (gx & 3)] / 16 - 0.47) * 0.2;
+        mask[y * bw + x] = v > 0.86 && spec ? 4 : v > 0.5 ? 3 : v > 0.14 ? 2 : 1;
+      }
+    }
+    const rim = o.rim !== false;
+    const writes: number[] = [];
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        let s = mask[y * bw + x];
+        if (s < 0) continue;
+        const gx = xs + x + this.ox, gy = ys + y + this.oy;
+        if (rim) {
+          for (const [dx, dy] of N4) {
+            const nx = x + dx, ny = y + dy;
+            const inside = nx >= 0 && ny >= 0 && nx < bw && ny < bh && mask[ny * bw + nx] >= 0;
+            if (inside) continue;
+            const prev = this.get(gx + dx, gy + dy);
+            if (prev >= 0 && Math.floor(prev / 5) !== m) { s = 0; break; }
+          }
+        }
+        writes.push(gx, gy, m * 5 + s);
+      }
+    }
+    for (let i = 0; i < writes.length; i += 3) this.put(writes[i], writes[i + 1], writes[i + 2]);
+  }
+
+  ell(cx: number, cy: number, rx: number, ry: number, m: number, o: Opt = {}) {
+    const k = this.k, X = cx * k, Y = cy * k, RX = Math.max(0.6, rx * k), RY = Math.max(0.6, ry * k);
+    this.fill(X - RX, Y - RY, X + RX, Y + RY, (x, y) => {
+      const nx = (x - X) / RX, ny = (y - Y) / RY, d = nx * nx + ny * ny;
+      if (d > 1) return null;
+      return nx * LX + ny * LY + Math.sqrt(1 - d) * LZ;
+    }, m, o);
+  }
+
+  cyl(x: number, y: number, w: number, h: number, m: number, o: Opt = {}) {
+    const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
+    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    this.fill(X0, Y0, X0 + W - 1, Y0 + H - 1, (px, py) => {
+      if (px < X0 || px > X0 + W || py < Y0 || py > Y0 + H) return null;
+      const nx = clamp((px - X0 - W / 2) / (W / 2), -1, 1);
+      return nx * LX + Math.sqrt(1 - nx * nx) * LZ + (0.5 - (py - Y0) / H) * 0.32 - 0.04;
+    }, m, o);
+  }
+
+  poly(pts: number[], m: number, lum: Lum = 0.4, o: Opt = {}) {
+    const k = this.k, p = pts.map(v => v * k);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < p.length; i += 2) {
+      x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
+      y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]);
+    }
+    this.fill(x0, y0, x1, y1, (x, y) => {
+      let inside = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+      }
+      if (!inside) return null;
+      return typeof lum === 'number' ? lum : lum(x / k, y / k);
+    }, m, o);
+  }
+
+  rect(x: number, y: number, w: number, h: number, m: number, s: number) {
+    const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
+    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) this.put(X0 + xx + this.ox, Y0 + yy + this.oy, m * 5 + s);
+  }
+
+  dot(x: number, y: number, m: number, s: number, size = 0) {
+    const n = size || Math.max(1, Math.round(this.k * 0.8));
+    const X = Math.round(x * this.k), Y = Math.round(y * this.k);
+    for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) this.put(X + xx + this.ox, Y + yy + this.oy, m * 5 + s);
+  }
+
+  line(x0: number, y0: number, x1: number, y1: number, m: number, s: number, t = 1) {
+    const k = this.k, T = Math.max(1, Math.round(t * k));
+    const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * k) + 1;
+    const off = Math.floor(T / 2);
+    for (let i = 0; i <= steps; i++) {
+      const X = Math.round((x0 + (x1 - x0) * i / steps) * k) - off;
+      const Y = Math.round((y0 + (y1 - y0) * i / steps) * k) - off;
+      for (let yy = 0; yy < T; yy++) for (let xx = 0; xx < T; xx++) {
+        const edge = T > 1 && (xx === 0 || yy === 0);
+        this.put(X + xx + this.ox, Y + yy + this.oy, m * 5 + (edge ? Math.min(4, s + 1) : s));
+      }
+    }
+  }
+
+  /** A thick shaded limb from a to b (round-ish capsule). */
+  limb(x0: number, y0: number, x1: number, y1: number, r: number, m: number, o: Opt = {}) {
+    const k = this.k, ax = x0 * k, ay = y0 * k, bx = x1 * k, by = y1 * k, R = Math.max(0.7, r * k);
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
+    this.fill(Math.min(ax, bx) - R, Math.min(ay, by) - R, Math.max(ax, bx) + R, Math.max(ay, by) + R, (x, y) => {
+      const t = clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
+      const nx = (x - ax - dx * t) / R, ny = (y - ay - dy * t) / R, d = nx * nx + ny * ny;
+      if (d > 1) return null;
+      return nx * LX + ny * LY + Math.sqrt(1 - d) * LZ;
+    }, m, o);
+  }
+
+  outline() {
+    const src = this.data.slice();
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        if (src[y * this.w + x] >= 0) continue;
+        let best = -1;
+        for (const [dx, dy] of N4) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
+          const v = src[ny * this.w + nx];
+          if (v >= 0) { best = v; if (dy === -1) break; }
+        }
+        if (best >= 0) this.data[y * this.w + x] = Math.floor(best / 5) * 5;
+      }
+    }
+  }
+
+  canvas() {
+    const c = document.createElement('canvas');
+    c.width = this.w;
+    c.height = this.h;
+    const ctx = c.getContext('2d')!;
+    const img = ctx.createImageData(this.w, this.h);
+    for (let i = 0; i < this.data.length; i++) {
+      const v = this.data[i];
+      if (v < 0) continue;
+      const col = this.pal[v];
+      img.data[i * 4] = col[0];
+      img.data[i * 4 + 1] = col[1];
+      img.data[i * 4 + 2] = col[2];
+      img.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+}
+const N4 = [[0, -1], [-1, 0], [1, 0], [0, 1]] as const;
+
+interface Sprite { c: HTMLCanvasElement; ox: number; oy: number }
+
+function remember<T>(map: Map<string, T>, key: string, cap: number, make: () => T): T {
+  let v = map.get(key);
+  if (v === undefined) {
+    v = make();
+    if (map.size >= cap) map.delete(map.keys().next().value!);
+    map.set(key, v);
+  }
+  return v;
+}
+
+function sprite(p: Pix): Sprite {
+  p.outline();
+  return { c: p.canvas(), ox: p.ox, oy: p.oy };
+}
+
+function blit(ctx: Context, s: Sprite) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(s.c, -s.ox, -s.oy);
+}
+
+// Fixed material ramps
+const BONE = rampHex('#7c5c4c', '#c4a07c', '#ecd4a8', '#fff8e0');
+const METAL = rampHex('#3a4460', '#6a7896', '#a8b6cc', '#eef4fa');
+const WHITE = rampHex('#7c809c', '#bcc2d6', '#e8ecf4', '#ffffff');
+const GOLD = rampHex('#6a4214', '#b07a28', '#e8b848', '#fff0a0');
+const LEATHER = rampHex('#3c2228', '#64382e', '#8c5838', '#b8804c');
+const BARK = rampHex('#2e1e22', '#553630', '#7c5038', '#a8784c');
+const SKIN = rampHex('#7c4434', '#c27c5c', '#ecaa80', '#ffd8b0');
+const CRIMSON = rampHex('#4c0c1c', '#a01830', '#e03848', '#ff9c9c');
+const EYES = [
+  rampHex('#7c3c00', '#e09000', '#ffd040', '#fff8c0'),
+  rampHex('#600c18', '#c81830', '#ff5050', '#ffc0c0'),
+  rampHex('#0c4c5c', '#18a0b8', '#58e8f0', '#e0ffff'),
+  rampHex('#304808', '#78b018', '#c0f040', '#f0ffc0'),
+  rampHex('#481870', '#9040d0', '#d088ff', '#f8e0ff'),
+];
+
+// ---------------------------------------------------------------- gear icon (sprite-forge, unchanged pixels)
+
+const itemCache = new Map<string, HTMLCanvasElement>();
+const temper = ['#efad52', '#75d6cc', '#c5a6fe', '#f38696', '#aed777'];
+
 export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
   const type = gearType(g, i);
   const key = [g.seed, i, type, row.level, row.tier, detail].join('|');
-  const cached = itemCache.get(key);
-  if (cached) return cached;
-  const result = generate(`${g.seed}:${i}`, type, gearLevel(row));
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 24;
-  const ctx = canvas.getContext('2d')!;
-  ctx.putImageData(new ImageData(result.pixels, 24, 24), 0, 0);
-  if (detail && row.level > 0) {
-    // Preserve the reference silhouette and add a visible temper mark at every level.
-    const mark = palette[row.level % palette.length];
-    box(ctx, '#241d33', 1, 18, 2, 6);
-    box(ctx, mark, 1, 23 - row.level % 5, 2, 1 + row.level % 5);
-    if (row.tier > 1) box(ctx, '#ffe4a1', 20, 2, 2, 2);
-  }
-  if (itemCache.size >= 144) itemCache.delete(itemCache.keys().next().value!);
-  itemCache.set(key, canvas);
-  return canvas;
-}
-
-export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, facing = true) {
-  const c = jobs[job].color;
-  const shadow = ['#863e40', '#365781', '#47734d', '#664e99'][job];
-  const hair = ['#7c3d37', '#d8b27e', '#593a42', '#ebc8e0'][job];
-  const skin = ['#e9aa80', '#e6b28d', '#be805d', '#f1c6a1'][job];
-  const step = Math.floor(phase * 8) % 2;
-  box(ctx, ink, -5, -5, 4, step ? 5 : 4);
-  box(ctx, ink, 1, -5, 4, step ? 4 : 5);
-  box(ctx, '#75555e', -4, -3, 2, 2);
-  box(ctx, '#75555e', 2, -3 + step, 2, 2);
-  box(ctx, ink, -7, -15, 14, 9);
-  box(ctx, shadow, -6, -14, 12, 8);
-  box(ctx, c, -5, -14, 10, 5);
-  box(ctx, '#f9d787', -1, -10, 2, 2);
-  box(ctx, ink, -5, -23, 10, 10);
-  box(ctx, hair, -4, -22, 8, 4);
-  box(ctx, skin, -4, -18, 8, 4);
-  box(ctx, '#403349', -3, facing ? -17 : -18, 1, 1);
-  box(ctx, '#403349', 2, facing ? -17 : -18, 1, 1);
-  box(ctx, '#f7caa0', -1, -16, 2, 1);
-  if (job === 1) {
-    box(ctx, ink, -6, -22, 12, 4);
-    box(ctx, '#a8c7d4', -5, -23, 10, 4);
-    box(ctx, '#eef3df', -4, -23, 4, 1);
-    box(ctx, '#bc6266', 1, -26, 5, 2);
-  }
-  if (job === 2) {
-    box(ctx, shadow, -6, -21, 12, 2);
-    box(ctx, c, -5, -22, 10, 3);
-    box(ctx, shadow, -6, -19, 2, 6);
-  }
-  if (job === 3) {
-    box(ctx, ink, -7, -20, 14, 2);
-    box(ctx, c, -4, -24, 8, 4);
-    box(ctx, c, -2, -26, 4, 3);
-    box(ctx, '#f4d78f', -4, -21, 8, 1);
-  }
-  if (gear) {
-    ctx.save();
-    ctx.translate(6, -12);
-    ctx.rotate(-attack * 1.4);
-    ctx.drawImage(gear, -4, -11, 19, 19);
-    ctx.restore();
-  }
-}
-
-export function tree(ctx: Context, x: number, y: number, scale: number, biome: number, variation: number) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(scale, scale);
-  const dark = ['#285455', '#254950', '#856048', '#345261', '#456276', '#605169'][biome];
-  const mid = ['#3b784f', '#36645a', '#ae8054', '#526d63', '#7099a1', '#8d6b77'][biome];
-  const hi = ['#70a057', '#5b9065', '#e4ac6f', '#7e9a71', '#d6e1d9', '#bc9191'][biome];
-  box(ctx, '#493d48', -2, -9, 4, 9);
-  if (biome === 2 || biome === 5) {
-    box(ctx, dark, -7, -12, 14, 10);
-    box(ctx, mid, -6, -14, 10, 10);
-    box(ctx, hi, -4, -15, 6, 2);
-  } else {
-    box(ctx, dark, -8, -19, 16, 13);
-    box(ctx, dark, -5, -24, 10, 16);
-    box(ctx, mid, -7, -22, 13, 11);
-    box(ctx, mid, -4, -26, 8, 12);
-    box(ctx, hi, -4, -25, 7, 4);
-    box(ctx, hi, -6, -20, 6, 3);
-    box(ctx, mid, 1, -16, 6, 4);
-    if (variation % 3 === 0) {
-      box(ctx, biome === 4 ? '#fbf6e5' : '#e4a970', -4, -15, 2, 2);
-      box(ctx, biome === 4 ? '#fbf6e5' : '#e4a970', 3, -18, 2, 2);
+  return remember(itemCache, key, 144, () => {
+    const result = generate(`${g.seed}:${i}`, type, gearLevel(row));
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    const ctx = canvas.getContext('2d')!;
+    ctx.putImageData(new ImageData(result.pixels, 24, 24), 0, 0);
+    if (detail && row.level > 0) {
+      const mark = temper[row.level % temper.length];
+      const pips = 1 + row.level % 5;
+      box(ctx, '#1c1830', 0, 23 - pips * 2, 3, pips * 2 + 1);
+      for (let p = 0; p < pips; p++) box(ctx, mark, 1, 22 - p * 2, 1, 1);
+      if (row.tier > 1) {
+        box(ctx, '#1c1830', 19, 1, 4, 4);
+        box(ctx, '#ffe4a1', 20, 2, 2, 2);
+        box(ctx, '#ffffff', 20, 2, 1, 1);
+      }
     }
+    return canvas;
+  });
+}
+
+// ---------------------------------------------------------------- party avatar
+
+const heroCache = new Map<string, Sprite>();
+interface Pose { bob: number; liftL: number; liftR: number; armL: number; armR: number; up: boolean; hand: [number, number] }
+
+function pose(p: number): Pose {
+  if (p === 4) return { bob: 0, liftL: 0, liftR: 0, armL: 0, armR: 0, up: true, hand: [5, -21] };
+  if (p === 5) return { bob: -1, liftL: 0, liftR: 1, armL: 1, armR: -4, up: false, hand: [5, -13] };
+  const bob = [0, 1, 0, 1][p];
+  const swing = [1, 0, -1, 0][p];
+  return { bob, liftL: [2, 1, 0, 0][p], liftR: [0, 0, 2, 1][p], armL: swing, armR: -swing, up: false, hand: [5, -8 + bob - swing] };
+}
+
+function buildHero(job: number, p: number): Sprite {
+  const b = new Pix(24, 32, 12, 30);
+  const P = pose(p);
+  const main = b.mat(rampFrom(jobs[job].color));
+  const deep = b.mat(rampFrom(jobs[job].color, -0.14));
+  const skin = b.mat(SKIN);
+  const metal = b.mat(METAL);
+  const leather = b.mat(LEATHER);
+  const gold = b.mat(GOLD);
+  const hair = b.mat([rampHex('#5c1c14', '#a8401c', '#e07030', '#ffb060'), rampHex('#4a3420', '#8a6034', '#c09450', '#ecc880'), rampHex('#1e1626', '#3a2838', '#5c3c4c', '#86606c'), rampHex('#3c3460', '#6c6094', '#9c90c0', '#d0c8ec')][job]);
+  const accent = b.mat([CRIMSON, CRIMSON, rampHex('#0c4848', '#188078', '#38b4a0', '#90e8cc'), GOLD][job]);
+  const y = P.bob;
+  const robe = job === 3;
+  const legMat = job === 1 ? metal : leather;
+  const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
+
+  // legs
+  if (!robe) {
+    for (const [x, lift] of [[-4, P.liftL], [1, P.liftR]] as const) {
+      b.cyl(x, -7 + y, 3, 7 - y - lift, legMat);
+      b.cyl(x, -2 - lift, 3, 2, job === 1 ? metal : leather, { bias: -0.15 });
+      if (lift > 0) b.rect(x, -1 - lift, 3, 1, leather, 1);
+    }
+  } else {
+    b.cyl(-4, -2 - P.liftL, 3, 2, leather);
+    b.cyl(1, -2 - P.liftR, 3, 2, leather);
+  }
+
+  // arms (behind torso when swinging back)
+  const armMat = job === 1 ? metal : job === 3 ? main : skin;
+  const drawArm = (x: number, top: number, len: number) => {
+    b.cyl(x, top, 2, len, armMat);
+    b.rect(x, top + len, 2, 1, job === 1 ? metal : skin, 2);
+    if (job === 0) b.rect(x, top + len - 2, 2, 1, metal, 3);
+  };
+  if (P.up) {
+    drawArm(-6, -20, 6);
+    drawArm(4, -20, 6);
+  }
+
+  // torso
+  if (robe) {
+    b.poly([-4, -14 + y, 4, -14 + y, 6 + sway * 0.5, -1, -6 + sway * 0.5, -1], main, (px, py) => 0.5 - px * 0.08 - (py + 14) * 0.012);
+    b.rect(-6, -2, 12, 1, gold, 2);
+    b.line(-1, -13 + y, -1, -3, deep, 2);
+  } else {
+    b.cyl(-4, -14 + y, 8, 8, job === 2 ? leather : main);
+    b.rect(-4, -8 + y, 8, 1, leather, 1);
+    b.dot(-1, -8 + y, gold, 3, 1);
+  }
+
+  if (!P.up) {
+    drawArm(-6, -13 + y + P.armL, 5);
+    drawArm(4, -13 + y + P.armR, 5 + (p === 5 ? 0 : 0));
+  }
+
+  // job silhouettes
+  if (job === 0) {
+    // Warrior: flowing cape, steel pauldrons, swept-up hair
+    b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -4, -5 + sway, -4], main, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
+    b.line(-1 + sway * 0.5, -12 + y, -1 + sway, -5, deep, 1);
+    b.rect(-5 + sway, -5, 10, 1, accent, 1);
+    b.ell(-4.5, -13.5 + y, 2.2, 1.8, metal);
+    b.ell(4.5, -13.5 + y, 2.2, 1.8, metal);
+  } else if (job === 1) {
+    b.cyl(-4, -14 + y, 8, 6, main);
+    b.rect(-1, -14 + y, 2, 6, gold, 2);
+    b.ell(-4.5, -13 + y, 2.6, 2.2, metal);
+    b.ell(4.5, -13 + y, 2.6, 2.2, metal);
+  } else if (job === 2) {
+    b.ell(0, -12.5 + y, 5.5, 2.5, main);
+    b.poly([-2, -13 + y, 2, -13 + y, 0, -9 + y], main, 0.3);
+    // scarf tail streaming
+    b.line(2, -14 + y, 5, -13 + y + sway, accent, 2, 1);
+    b.line(5, -13 + y + sway, 8, -12 + y - sway, accent, 2, 1);
+  }
+
+  // head (back view)
+  const hy = -18 + y;
+  b.rect(-1, hy + 3, 2, 1, skin, 1);
+  if (job === 1) {
+    b.ell(0, hy, 4.4, 4.2, metal);
+    b.rect(-4, hy + 1, 8, 1, metal, 1);
+    b.cyl(-1, hy - 6, 2, 6, accent);
+    b.line(1, hy - 5, 3, hy - 3, accent, 2);
+  } else if (job === 2) {
+    b.dot(-4, hy + 0.5, skin, 2, 1);
+    b.ell(0, hy, 4.6, 4.4, main);
+    b.ell(0, hy - 1, 3.4, 3, main, { rim: false, bias: 0.2 });
+    b.line(0, hy - 3, 0, hy + 3, deep, 1);
+    b.line(-3, hy + 3, 3, hy + 3, deep, 2);
+  } else if (job === 3) {
+    b.cyl(-3, hy - 1, 6, 4, hair, { bias: -0.2 });
+    b.ell(0, hy - 1.5, 6.5, 1.8, deep);
+    b.poly([-3.5, hy - 2, 3.5, hy - 2, 2, hy - 7, 4 + sway * 0.5, hy - 10, 0, hy - 7.5], main, (px, py) => 0.55 - px * 0.1 - (py - hy) * -0.01);
+    b.rect(-3, hy - 3, 6, 1, gold, 2);
+  } else {
+    b.dot(-5, hy, skin, 2, 1);
+    b.dot(4, hy, skin, 2, 1);
+    b.ell(0, hy, 4, 4, hair);
+    b.ell(-2.5, hy - 3, 2, 1.8, hair, { rim: false, bias: 0.15 });
+    b.ell(1.5, hy - 3.5, 2.2, 2, hair, { rim: false, bias: 0.05 });
+    b.poly([-1, hy - 4, 1, hy - 7, 2, hy - 4], hair, 0.6);
+    b.line(-4, hy + 1, -6, hy + 3, accent, 2);
+    b.rect(-4, hy + 1, 8, 1, accent, 2);
+  }
+  return sprite(b);
+}
+
+export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0) {
+  const j = ((job % 4) + 4) % 4;
+  const frame = Math.floor(Math.max(0, phase) * 8) % 4;
+  const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
+  const s = remember(heroCache, `${j}|${p}`, 64, () => buildHero(j, p));
+  const P = pose(p);
+  ctx.save();
+  if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));
+  blit(ctx, s);
+  const [hx, hy] = P.hand;
+  if (gear) {
+    let angle = 0;
+    if (p === 5) {
+      const a = Math.min(1, attack);
+      if (a > 0.7) angle = -1.3 * (1 - a) / 0.3;
+      else {
+        const t = (0.7 - a) / 0.7;
+        angle = t < 0.5 ? -1.3 + 2.9 * (t * 2) * (2 - t * 2) : 1.6 * (1 - (t - 0.5) * 2);
+      }
+    } else if (p === 4) angle = -Math.PI / 4;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(angle);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(gear, -4.5, -13.5, 18, 18);
+    ctx.restore();
+    if (p === 5 && attack < 0.6 && attack > 0.15) {
+      ctx.globalAlpha = 0.5;
+      for (let i = 0; i < 6; i++) box(ctx, '#fff6d0', hx + 2 + i * 2, hy - 15 + i * i * 0.5, 2, 1);
+      ctx.globalAlpha = 1;
+    }
+  }
+  if (p === 4) {
+    const pulse = Math.floor(phase * 12) % 2;
+    const r = 1 + Math.round(Math.min(1, cast) * 2) + pulse;
+    const gx = hx - (gear ? 0 : 1), gy = hy - 2;
+    ctx.globalAlpha = 0.5;
+    box(ctx, jobs[j].color, gx - r - 1, gy - r - 1, r * 2 + 2, r * 2 + 2);
+    ctx.globalAlpha = 0.9;
+    box(ctx, '#fff4c8', gx - r, gy, r * 2, 1);
+    box(ctx, '#fff4c8', gx, gy - r, 1, r * 2);
+    box(ctx, '#ffffff', gx - 1, gy - 1, 2, 2);
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }
 
-export function chest(ctx: Context, open = false) {
-  box(ctx, '#232234', -11, -14, 22, 14);
-  box(ctx, '#743b3e', -9, -9, 18, 8);
-  box(ctx, '#c67d48', -9, -7, 18, 3);
-  box(ctx, '#f1b65c', -9, -10, 18, 2);
-  box(ctx, '#ffe29a', -2, -10, 4, 5);
-  box(ctx, '#582f37', -1, -9, 2, 2);
-  box(ctx, '#a95944', -9, open ? -18 : -14, 18, 4);
-  box(ctx, '#efb762', -7, open ? -20 : -16, 14, 2);
-  box(ctx, '#ffe892', -6, open ? -20 : -16, 3, 1);
+// ---------------------------------------------------------------- monsters
+
+export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number }
+export const ARCHETYPES: string[] = [
+  'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
+  'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',
+];
+
+interface Mats { A: number; B: number; D: number; bone: number; eye: number; metal: number; white: number; red: number; dark: number; hue: number }
+type Draw = (b: Pix, M: Mats, f: number, r: () => number) => void;
+
+const BOB = [0, -1, -1, 0];
+
+const MONSTERS: Draw[] = [
+  // 0 Slime: a round gel with a floating nucleus
+  (b, M, f, r) => {
+    const sq = [0, 1, 0, -1][f] * 0.8;
+    const rx = 9 + sq, ry = 7 - sq;
+    b.ell(0, -ry, rx, ry, M.A, { bias: 0.05 });
+    b.ell(1.5, -ry + 1.5, 3, 2.2, M.B, { rim: false, bias: -0.1 });
+    b.dot(2, -ry + 0.5, M.B, 4);
+    b.rect(-rx + 2, -1, 2, 1, M.A, 1);
+    b.rect(rx - 4, -1, 2, 1, M.A, 1);
+    b.rect(-3, -ry - 1, 1, 2, M.dark, 0);
+    b.rect(2, -ry - 1, 1, 2, M.dark, 0);
+    b.dot(-6, -ry - 3, M.white, 4, Math.max(2, Math.round(b.k * 1.4)));
+    b.dot(-4, -ry - 4.5, M.white, 3);
+    if (r() < 0.5) { b.dot(5, -ry + 2, M.B, 3); b.dot(-5, -2.5, M.B, 3); }
+  },
+  // 1 Beetle: domed carapace with a single tall horn
+  (b, M, f, r) => {
+    const step = f % 2;
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
+      b.line(s * 5, -4 - i * 1.5, s * (9.5 + (i === 1 ? 1.5 : 0)), (i === 1 && step ? -1 : 0), M.D, 1, 1.2);
+    }
+    b.ell(0, -8, 10, 6.5, M.A);
+    b.line(0, -14, 0, -7, M.A, 0);
+    b.ell(0, -4.5, 5, 3.5, M.D);
+    b.limb(0, -6, 0, -14, 1.2, M.D);
+    if (r() < 0.5) { b.limb(0, -14, -2.5, -18, 0.9, M.D); b.limb(0, -14, 2.5, -18, 0.9, M.D); }
+    else { b.limb(0, -14, -1.5, -18, 0.9, M.D); b.limb(-1.5, -18, -4, -19, 0.7, M.D); }
+    b.dot(-3, -5, M.eye, 4);
+    b.dot(2, -5, M.eye, 4);
+    b.dot(-3, -1.5, M.bone, 3);
+    b.dot(2, -1.5, M.bone, 3);
+    for (let i = 0; i < 3; i++) b.dot((r() - 0.5) * 12, -9 - r() * 3, M.B, 3);
+  },
+  // 2 Wisp: lantern-flame spirit with a trailing tail
+  (b, M, f) => {
+    const cy = -12 + [0, -1, -2, -1][f];
+    const w = [0, 1, 0, -1][f];
+    b.poly([-4, cy + 6, -1 + w, cy + 10, 1, cy + 6], M.A, 0.3);
+    b.poly([-6, cy, -5 - w, cy - 7, -2, cy - 3, 0 + w, cy - 12, 2, cy - 3, 5 - w, cy - 8, 6, cy], M.B, (x, y) => 0.95 - (y - cy) * -0.03 - x * 0.04);
+    b.ell(0, cy, 6, 5.5, M.A, { bias: 0.15 });
+    b.ell(0.5, cy + 0.5, 3.5, 3, M.B, { rim: false, bias: 0.45 });
+    b.rect(-3, cy - 1, 1, 2, M.dark, 0);
+    b.rect(2, cy - 1, 1, 2, M.dark, 0);
+    b.dot(-8 + w, cy - 4 - f, M.B, 4, 1);
+    b.dot(7, cy - 9 + f, M.B, 3, 1);
+    b.dot(2 - w, cy + 11, M.A, 3, 1);
+  },
+  // 3 Wolf: lean prowler facing left
+  (b, M, f, r) => {
+    const st = f % 2;
+    b.limb(7, -10, 11, -15 - st, 1.4, M.A);
+    b.cyl(4, -6, 2, 6, M.D);
+    b.cyl(-5, -6, 2, 6 - st, M.D);
+    b.ell(1, -9, 7.5, 4.5, M.A);
+    b.cyl(6, -7, 2.5, 7 - st, M.A);
+    b.cyl(-3, -7, 2.5, 7 - (1 - st), M.A);
+    b.ell(-5, -11.5, 4, 4.2, r() < 0.5 ? M.B : M.D);
+    b.poly([-8, -15, -7, -19.5, -5, -15], M.A, 0.6);
+    b.poly([-5.5, -15, -4, -19, -3, -14.5], M.D, 0.3);
+    b.ell(-7, -13, 3.5, 3, M.A);
+    b.ell(-10, -11.5, 2.6, 1.7, M.A);
+    b.dot(-13, -12.5, M.dark, 0, 1);
+    b.dot(-8, -14, M.eye, 4);
+    b.dot(-10, -10, M.bone, 4, 1);
+  },
+  // 4 Mushroom: cap walker on stubby feet
+  (b, M, f, r) => {
+    const st = f % 2;
+    b.ell(-3, -1.5 - st, 2.5, 1.6, M.D);
+    b.ell(3, -1.5 - (1 - st), 2.5, 1.6, M.D);
+    b.limb(-4, -6, -7, -4 + st, 0.9, M.bone);
+    b.limb(3, -6, 6, -4 + (1 - st), 0.9, M.bone);
+    b.cyl(-4, -10, 8, 8, M.bone);
+    b.rect(-2, -7, 1, 2, M.dark, 0);
+    b.rect(1, -7, 1, 2, M.dark, 0);
+    b.rect(-1, -4, 2, 1, M.dark, 0);
+    b.ell(0, -13 + BOB[f] * 0.5, 10, 5.5, M.A);
+    b.rect(-7, -9 + BOB[f] * 0.5, 14, 1, M.bone, 1);
+    const n = 3 + Math.floor(r() * 3);
+    for (let i = 0; i < n; i++) b.ell(-6 + r() * 12, -16 + r() * 4, 1.4, 1.1, M.white, { rim: false, bias: 0.3 });
+  },
+  // 5 Bat: leathery flier
+  (b, M, f) => {
+    const cy = -13 + [0, -1, -2, -1][f];
+    const tip = [-8, -3, 3, -3][f];
+    for (const s of [-1, 1]) {
+      b.poly([s * 2, cy - 2, s * 12, cy + tip, s * 11, cy + tip + 5, s * 8.5, cy + 2, s * 6, cy + 4, s * 3.5, cy + 3],
+        M.D, (x, y) => 0.55 - Math.abs(x) * 0.03 - (y - cy) * 0.04);
+      b.line(s * 2, cy - 2, s * 12, cy + tip, M.A, 2);
+    }
+    b.ell(0, cy, 4, 4.5, M.A);
+    b.poly([-3.5, cy - 2, -3, cy - 8, -1, cy - 3.5], M.A, 0.6);
+    b.poly([0.5, cy - 3.5, 2.5, cy - 8, 3, cy - 2], M.A, 0.3);
+    b.dot(-2, cy - 1, M.eye, 4);
+    b.dot(1, cy - 1, M.eye, 4);
+    b.dot(-1, cy + 2, M.white, 3, 1);
+    b.dot(0, cy + 2, M.white, 3, 1);
+    b.dot(-2, cy + 4.5, M.D, 1, 1);
+    b.dot(1, cy + 4.5, M.D, 1, 1);
+  },
+  // 6 Serpent: coiled with a raised head
+  (b, M, f, r) => {
+    const hb = BOB[f];
+    b.ell(0, -2.8, 9, 3, M.A);
+    b.rect(-6, -1, 12, 1, M.B, 2);
+    b.ell(1, -6, 7, 2.8, M.A);
+    b.rect(-3, -4.5, 9, 1, M.B, 2);
+    b.ell(-1, -9, 5, 2.5, M.A);
+    b.limb(-1, -10, -3, -14 + hb, 2.2, M.A);
+    if (r() < 0.5) b.ell(-3, -14.5 + hb, 5, 3.5, M.D);
+    b.ell(-4, -16 + hb, 4.2, 3, M.A);
+    b.ell(-7, -15.5 + hb, 2.2, 1.6, M.A);
+    b.dot(-6, -17.5 + hb, M.eye, 4);
+    if (f < 2) { b.line(-9, -15 + hb, -11.5, -15 + hb, M.red, 2); b.dot(-12.5, -16 + hb, M.red, 2, 1); b.dot(-12.5, -14 + hb, M.red, 2, 1); }
+    for (let i = 0; i < 4; i++) b.dot(-6 + i * 3.5, -4 + (i % 2) * -3.5, M.D, 2);
+  },
+  // 7 Crab: armoured shell with snapping claws
+  (b, M, f) => {
+    const open = f % 2;
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 5, -5 + i, s * (10 + i * 0.5), -(i === 1 ? open : 0), M.D, 1, 1.2);
+    b.limb(-3, -10, -3, -14, 0.7, M.A);
+    b.limb(2, -10, 2, -14, 0.7, M.A);
+    b.ell(0, -7, 9, 5, M.A);
+    for (const s of [-1, 1]) {
+      b.limb(s * 6, -7, s * 9.5, -10.5, 1.2, M.A);
+      b.ell(s * 11, -12.5, 3.5, 3, M.A);
+      b.ell(s * 12, -16.5 - open, 2.4, 1.4, M.A);
+    }
+    b.dot(-4, -16, M.white, 4);
+    b.dot(2, -16, M.white, 4);
+    b.dot(-3.5, -15.5, M.dark, 0, 1);
+    b.dot(2.5, -15.5, M.dark, 0, 1);
+    b.rect(-2, -4, 4, 1, M.dark, 0);
+    b.dot(-5, -9, M.B, 3);
+    b.dot(4, -9, M.B, 3);
+  },
+  // 8 Imp: small horned trickster with a spade tail
+  (b, M, f) => {
+    const cy = BOB[f] - 1;
+    const fl = f % 2;
+    for (const s of [-1, 1]) b.poly([s * 3, -10 + cy, s * 10, -16 + cy - fl * 2, s * 9, -10 + cy, s * 6, -8 + cy], M.D, 0.35);
+    b.limb(3, -4 + cy, 8, -7 + cy, 0.6, M.D);
+    b.limb(8, -7 + cy, 9, -11 + cy, 0.6, M.D);
+    b.poly([7.5, -11 + cy, 9, -14 + cy, 10.5, -11 + cy, 9, -10 + cy], M.D, 0.5);
+    b.cyl(-3, -5 + cy, 2, 4, M.A);
+    b.cyl(1, -5 + cy, 2, 4, M.A);
+    b.ell(0, -7 + cy, 4, 3.5, M.A);
+    b.limb(-3, -8 + cy, -6, -5 + cy - fl, 0.7, M.A);
+    b.limb(2, -8 + cy, 5, -5 + cy + fl - 1, 0.7, M.A);
+    b.poly([-4, -14 + cy, -9, -16 + cy, -4.5, -11.5 + cy], M.A, 0.6);
+    b.poly([3.5, -14 + cy, 8.5, -16 + cy, 4, -11.5 + cy], M.A, 0.3);
+    b.ell(0, -13 + cy, 5, 4.2, M.A);
+    b.poly([-3, -16 + cy, -3.5, -20 + cy, -1, -16.5 + cy], M.bone, 0.6);
+    b.poly([0.5, -16.5 + cy, 3, -20 + cy, 2.5, -16 + cy], M.bone, 0.4);
+    b.dot(-3, -14 + cy, M.eye, 4);
+    b.dot(1, -14 + cy, M.eye, 4);
+    b.rect(-2, -11 + cy, 4, 1, M.dark, 0);
+    b.dot(-1, -11 + cy, M.white, 4, 1);
+  },
+  // 9 Golem: stacked stone with glowing runes
+  (b, M, f, r) => {
+    const st = f % 2;
+    b.cyl(-6, -7, 4.5, 7 - st, M.D);
+    b.cyl(1.5, -7, 4.5, 7 - (1 - st), M.D);
+    b.ell(-10, -12 + st * 0.5, 3.2, 4.6, M.D);
+    b.ell(10, -12 + (1 - st) * 0.5, 3.2, 4.6, M.D);
+    b.poly([-9, -15, -7, -18, 7, -18, 9, -15, 8, -7, -8, -7], M.D, (x, y) => 0.62 - x * 0.05 - (y + 18) * 0.035);
+    b.line(-3, -16, -1, -12, M.D, 0);
+    b.line(4, -11, 6, -9, M.D, 0);
+    b.ell(-10.5, -6.5, 3, 2.6, M.D);
+    b.ell(10.5, -6.5, 3, 2.6, M.D);
+    b.cyl(-3.5, -22, 7, 5, M.D);
+    b.rect(-2, -20, 1, 1, M.B, 4);
+    b.rect(1, -20, 1, 1, M.B, 4);
+    b.dot(-1, -14, M.B, 4);
+    b.dot(-1, -11, M.B, 3);
+    b.dot(-3, -12.5, M.B, 3);
+    b.dot(1, -12.5, M.B, 3);
+    if (r() < 0.6) { b.dot(-8, -17, M.A, 2); b.dot(-7, -18, M.A, 3); b.dot(6, -18, M.A, 2); }
+  },
+  // 10 Treant: walking tree with branch arms
+  (b, M, f, r) => {
+    const st = f % 2;
+    b.limb(-2, -4, -6, 0 - st, 1.1, M.D);
+    b.limb(2, -4, 6, 0 - (1 - st), 1.1, M.D);
+    b.limb(0, -4, 1, 0, 1, M.D);
+    b.cyl(-5, -15, 10, 12, M.D);
+    b.line(-2, -14, -2, -5, M.D, 1);
+    b.line(2, -13, 2, -6, M.D, 1);
+    b.limb(-4, -11, -9, -14 + st, 1, M.D);
+    b.limb(-9, -14 + st, -11, -18 + st, 0.8, M.D);
+    b.limb(4, -11, 9, -13 - st, 1, M.D);
+    b.limb(9, -13 - st, 12, -17 - st, 0.8, M.D);
+    b.ell(-11, -19 + st, 3, 2.5, M.A);
+    b.ell(12, -18 - st, 3, 2.5, M.A);
+    b.ell(-5, -18, 4.5, 3.5, M.A);
+    b.ell(5, -18, 4.5, 3.5, M.A);
+    b.ell(0, -21, 6.5, 4.5, M.A);
+    b.rect(-3, -11, 2, 2, M.dark, 0);
+    b.rect(1, -11, 2, 2, M.dark, 0);
+    b.dot(-2, -10, M.eye, 4, 1);
+    b.dot(2, -10, M.eye, 4, 1);
+    b.rect(-1, -7, 3, 1, M.dark, 0);
+    if (r() < 0.5) { b.dot(-3, -21, M.red, 3); b.dot(3, -19, M.red, 3); b.dot(-6, -17, M.red, 3); }
+  },
+  // 11 Crystal: faceted shardling with orbiting fragments
+  (b, M, f, r) => {
+    const cy = -12 + [0, -1, -2, -1][f];
+    const tw = r() < 0.5 ? 1 : -1;
+    const orbit = (front: boolean) => {
+      for (let i = 0; i < 3; i++) {
+        const a = (f * Math.PI) / 6 * tw + i * 2.094;
+        const sx = Math.cos(a) * 10, sy = cy + Math.sin(a) * 3;
+        if ((Math.sin(a) > 0) !== front) continue;
+        b.poly([sx, sy - 3, sx + 1.6, sy, sx, sy + 3, sx - 1.6, sy], M.B, 0.7);
+      }
+    };
+    orbit(false);
+    const c = [0, cy + 1];
+    b.poly([0, cy - 10, -6, cy - 2, c[0], c[1]], M.A, 0.95, { rim: false });
+    b.poly([0, cy - 10, 6, cy - 2, c[0], c[1]], M.A, 0.5, { rim: false });
+    b.poly([-6, cy - 2, -3, cy + 8, c[0], c[1]], M.A, 0.3, { rim: false });
+    b.poly([6, cy - 2, 3, cy + 8, c[0], c[1]], M.A, 0.05, { rim: false });
+    b.poly([-3, cy + 8, 3, cy + 8, c[0], c[1]], M.A, 0.15, { rim: false });
+    b.line(0, cy - 9, -4, cy - 2, M.A, 4);
+    b.ell(0, cy, 2.4, 2.2, M.white, { rim: true });
+    b.dot(0, cy, M.eye, 2);
+    orbit(true);
+  },
+  // 12 Moth: eyeball body on patterned wings
+  (b, M, f) => {
+    const cy = -12 + [0, -1, -2, -1][f];
+    const up = [0, -3, 0, 3][f];
+    for (const s of [-1, 1]) {
+      b.poly([s * 2, cy - 1, s * 11, cy - 9 + up, s * 12, cy - 2 + up * 0.5, s * 6, cy + 2], M.A, (x, y) => 0.6 - Math.abs(x) * 0.02 - (y - cy) * 0.03);
+      b.poly([s * 2, cy + 1, s * 8, cy + 3 - up * 0.3, s * 6, cy + 8, s * 2, cy + 5], M.D, 0.35);
+      b.ell(s * 7.5, cy - 3.5 + up * 0.5, 1.8, 1.6, M.bone, { bias: 0.2 });
+      b.dot(s * 7.5 - (s > 0 ? 0 : 1) * 0, cy - 3.5 + up * 0.5, M.dark, 0, 1);
+    }
+    b.limb(-1.5, cy - 4, -4, cy - 10, 0.4, M.D);
+    b.limb(1.5, cy - 4, 4, cy - 10, 0.4, M.D);
+    b.dot(-5, cy - 11, M.B, 3, 1);
+    b.dot(4, cy - 11, M.B, 3, 1);
+    b.ell(0, cy + 6, 2, 2.5, M.D);
+    b.ell(0, cy, 5, 5, M.white);
+    b.ell(-0.5, cy + 0.5, 2.8, 2.8, M.eye, { rim: false });
+    b.rect(-1, cy, 1, 2, M.dark, 0);
+    b.dot(-2, cy - 1.5, M.white, 4, 1);
+  },
+  // 13 Scorpion: segmented tail arched over its back
+  (b, M, f) => {
+    const sw = [0, 0.5, 1, 0.5][f];
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 4, -4 + i * 0.5, s * (9 + i), -((i + f) % 2), M.D, 1, 1.1);
+    const seg: [number, number][] = [[2, -7], [4, -11], [4.5 + sw, -15], [3 + sw, -18.5], [0 + sw, -20.5]];
+    seg.forEach(([x, y], i) => b.ell(x, y, 2.8 - i * 0.3, 2.3 - i * 0.2, M.A));
+    b.poly([-1 + sw, -21.5, -4 + sw, -18, -1.5 + sw, -19], M.bone, 0.6);
+    b.ell(0, -5, 7, 3.5, M.A);
+    for (const s of [-1, 1]) {
+      b.limb(s * 5, -5, s * 8.5, -7.5, 1, M.A);
+      b.ell(s * 10, -8.5, 3, 2.2, M.A);
+      b.ell(s * 11.5, -11, 1.8, 1.1, M.A);
+    }
+    b.ell(0, -4, 4, 2.4, M.D);
+    b.dot(-2, -5, M.eye, 4, 1);
+    b.dot(1, -5, M.eye, 4, 1);
+  },
+  // 14 Boar: armoured charger facing left
+  (b, M, f, r) => {
+    const st = f % 2;
+    b.cyl(5, -6, 2.5, 6 - st, M.D);
+    b.cyl(-4, -6, 2.5, 6 - (1 - st), M.D);
+    b.ell(1, -9, 8, 5.5, M.A);
+    b.ell(2, -12, 6.5, 3, M.metal);
+    b.line(-1, -14.5, -1, -10, M.metal, 1);
+    b.line(3, -15, 3, -10, M.metal, 1);
+    b.line(7, -14, 7, -10, M.metal, 1);
+    for (let i = 0; i < 4; i++) b.dot(-4 + i * 3, -16 + (i % 2) * 0.5, M.D, 1, 1);
+    b.cyl(7, -6, 2.5, 6 - (1 - st), M.A);
+    b.cyl(-2, -6, 2.5, 6 - st, M.A);
+    b.ell(-7, -9.5, 4, 3.8, M.A);
+    b.poly([-6, -12.5, -4, -16, -3.5, -11.5], M.D, 0.4);
+    b.ell(-10.5, -8, 2, 2, M.B);
+    b.dot(-12, -8.5, M.dark, 0, 1);
+    b.poly([-10, -6, -12, -9.5, -11, -6], M.bone, 0.8);
+    b.dot(-8, -11, M.red, 4);
+    b.dot(9.5, -11, M.D, 2, 1);
+    if (r() < 0.5) b.dot(1, -12, M.B, 4);
+  },
+  // 15 Drake: small winged dragon facing left
+  (b, M, f, r) => {
+    const fl = [0, -3, -5, -3][f];
+    const cy = BOB[f];
+    b.poly([3, -12 + cy, 10, -20 + cy + fl, 13, -15 + cy + fl * 0.5, 7, -10 + cy], M.D, 0.3);
+    b.limb(6, -7 + cy, 10, -6 + cy, 1.4, M.A);
+    b.limb(10, -6 + cy, 13, -9 + cy, 1, M.A);
+    b.poly([12, -9 + cy, 14.5, -12 + cy, 15, -8 + cy], M.D, 0.4);
+    b.cyl(4, -5 + cy, 2.5, 5 - cy, M.D);
+    b.ell(2, -8.5 + cy, 6, 4.5, M.A);
+    b.ell(0.5, -7 + cy, 4, 2.4, M.B, { rim: false });
+    b.cyl(-1, -5 + cy, 2.5, 5 - cy, M.A);
+    b.limb(-1.5, -10 + cy, -3.5, -14 + cy, 2.2, M.A);
+    b.ell(-5, -16.5 + cy, 3.6, 2.8, M.A);
+    b.ell(-8, -15.5 + cy, 2.5, 1.8, M.A);
+    b.limb(-4, -18.5 + cy, -1, -21 + cy, 0.5, M.bone);
+    if (r() < 0.5) b.limb(-6, -18.5 + cy, -5, -21.5 + cy, 0.5, M.bone);
+    b.dot(-6, -17.5 + cy, M.eye, 4);
+    b.dot(-10, -16 + cy, M.dark, 0, 1);
+    b.poly([0, -12 + cy, -2, -21 + cy + fl, 6, -17 + cy + fl * 0.6, 5, -11 + cy], M.B, (x, y) => 0.75 - (y + 12) * -0.02 - x * 0.03);
+    b.line(0, -12 + cy, -2, -21 + cy + fl, M.D, 1);
+    b.line(1, -12 + cy, 3, -19 + cy + fl * 0.8, M.D, 1);
+  },
+];
+
+const SIZE_K = { 1: 1, 2: 1.4, 3: 2 } as const;
+const monsterCache = new Map<string, Sprite>();
+
+function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean): Sprite {
+  if (flash) {
+    const base = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|0`, 640, () => buildMonster(arch, hue, size, f, seed, false));
+    const c = document.createElement('canvas');
+    c.width = base.c.width;
+    c.height = base.c.height;
+    const x = c.getContext('2d')!;
+    x.drawImage(base.c, 0, 0);
+    x.globalCompositeOperation = 'source-atop';
+    x.fillStyle = '#fff8e0';
+    x.fillRect(0, 0, c.width, c.height);
+    return { c, ox: base.ox, oy: base.oy };
+  }
+  const k = SIZE_K[size];
+  const W = Math.ceil(32 * k) + 4, H = Math.ceil(28 * k) + 6;
+  const b = new Pix(W, H, Math.floor(W / 2), H - 3, k);
+  const r = rng(seed * 7919 + arch * 131 + 17);
+  const M: Mats = {
+    hue,
+    A: b.mat(arch === 10 ? ramp(hue, 0.55, 0.46) : ramp(hue, 0.62, 0.52)),
+    B: b.mat(arch === 9 ? ramp(hue, 0.9, 0.62) : ramp(toward(hue, 55, 30), 0.6, 0.64)),
+    D: b.mat(arch === 9 ? ramp(hue, 0.12, 0.5) : arch === 10 ? BARK : ramp(toward(hue, 250, 20), 0.42, 0.36)),
+    bone: b.mat(BONE),
+    eye: b.mat(EYES[Math.floor(r() * EYES.length)]),
+    metal: b.mat(METAL),
+    white: b.mat(WHITE),
+    red: b.mat(CRIMSON),
+    dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
+  };
+  MONSTERS[arch](b, M, f, r);
+  return sprite(b);
 }
 
-export function monster(ctx: Context, biome: number, phase: number, flash: boolean) {
-  const shade = ['#704765', '#604366', '#935149', '#476871', '#545d87', '#723c5b'][biome];
-  const mid = ['#b6627d', '#9d6394', '#dd8d58', '#61a092', '#8aa6c5', '#ca6c83'][biome];
-  const hi = ['#e78b98', '#cb90b2', '#f2bb81', '#9ec397', '#b7d8dc', '#f1a5a0'][biome];
-  const bob = Math.floor(phase * 5) % 2;
-  ctx.translate(0, bob);
-  box(ctx, ink, -12, -13, 24, 10);
-  box(ctx, ink, -9, -20, 18, 15);
-  box(ctx, flash ? '#fff3c2' : shade, -11, -12, 22, 7);
-  box(ctx, flash ? '#fff3c2' : mid, -8, -19, 16, 12);
-  box(ctx, hi, -7, -19, 9, 3);
-  box(ctx, '#f9d88f', -9, -22, 4, 5);
-  box(ctx, '#f9d88f', 5, -22, 4, 5);
-  box(ctx, '#ffe3a5', -6, -14, 4, 3);
-  box(ctx, '#ffe3a5', 2, -14, 4, 3);
-  box(ctx, ink, -4, -14, 2, 3);
-  box(ctx, ink, 2, -14, 2, 3);
-  box(ctx, ink, -2, -8, 4, 2);
-  box(ctx, shade, -10, -4, 5, 3);
-  box(ctx, shade, 5, -4, 5, 3);
+export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean) {
+  const arch = ((Math.floor(kind.archetype) % 16) + 16) % 16;
+  const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
+  const size = kind.size === 2 || kind.size === 3 ? kind.size : 1;
+  const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
+  const f = Math.floor(Math.max(0, phase) * fast) % 4;
+  const seed = (kind.seed >>> 0) & 15;
+  const s = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}`, 640,
+    () => buildMonster(arch, hue, size, f, seed, flash));
+  blit(ctx, s);
+}
+
+// ---------------------------------------------------------------- flora
+
+const floraCache = new Map<string, Sprite>();
+type Flora = (b: Pix, v: number, r: () => number) => void;
+
+function pine(b: Pix, v: number, leaf: number, snow: number | null, trunk: number) {
+  const t = v === 1 ? 1.25 : v === 2 ? 0.8 : 1;
+  b.cyl(-1, -5, 2, 5, trunk);
+  const tiers = [[8, -5, -14], [6.5, -10, -19], [5, -15, -24]];
+  for (const [w, y0, y1] of tiers) {
+    const ya = y0 * t, yb = y1 * t;
+    b.poly([-w, ya, -w * 0.6, ya - 1, w * 0.6, ya - 1, w, ya, 0, yb], leaf, (x, y) => 0.62 - x * 0.07 - (y - yb) * 0.02);
+    if (snow !== null) b.poly([-w * 0.45, (ya + yb) / 2 + 1, 0, yb, w * 0.35, (ya + yb) / 2, 0, (ya + yb) / 2 - 1], snow, (x) => 0.7 - x * 0.05);
+  }
+}
+
+const FLORA: Record<string, Flora> = {
+  round(b, v, r) {
+    const bark = b.mat(BARK), leaf = b.mat(rampHex('#1c4c38', '#2e7a44', '#5cac4c', '#a8dc6c')), bloom = b.mat(v === 1 ? CRIMSON : rampHex('#a04c7c', '#e47ca8', '#ffb4cc', '#fff0f4'));
+    if (v === 2) {
+      b.ell(0, -5, 7.5, 5, leaf);
+      b.ell(-3, -7.5, 4, 3.5, leaf, { bias: 0.1 });
+      for (let i = 0; i < 4; i++) b.dot(-5 + r() * 10, -8 + r() * 5, bloom, 3, 1);
+      return;
+    }
+    b.cyl(-1.5, -10, 3, 10, bark);
+    b.limb(0, -8, 3, -12, 0.6, bark);
+    b.ell(-4, -13, 5, 4.5, leaf);
+    b.ell(4, -14, 5, 4.5, leaf);
+    b.ell(0, -19, 6.5, 5.5, leaf, { bias: 0.08 });
+    for (let i = 0; i < (v === 1 ? 4 : 3); i++) b.dot(-6 + r() * 12, -21 + r() * 10, bloom, v === 1 ? 2 : 4, 1);
+  },
+  pine(b, v) {
+    const leaf = b.mat(rampHex('#0c2c2c', '#164c3c', '#2c7448', '#5ca05c'));
+    pine(b, v, leaf, null, b.mat(BARK));
+    if (v === 2) { const cap = b.mat(CRIMSON); b.ell(5, -2, 2.2, 1.5, cap); b.rect(4.5, -1, 1, 1, b.mat(BONE), 2); }
+  },
+  snowpine(b, v) {
+    pine(b, v, b.mat(rampHex('#14304c', '#1e4c5c', '#346c6c', '#5c9484')), b.mat(WHITE), b.mat(BARK));
+  },
+  cactus(b, v, r) {
+    const g = b.mat(rampHex('#1c4c34', '#34784a', '#5ca85c', '#a0d888'));
+    const spine = b.mat(BONE);
+    if (v === 2) {
+      b.ell(0, -5, 5, 5, g);
+      for (const x of [-2.5, 0, 2.5]) b.line(x, -9, x, -1, g, 1);
+      b.ell(0, -10, 2, 1.4, b.mat(rampHex('#a03c50', '#e86c78', '#ffacb0', '#fff0e8')));
+      return;
+    }
+    const h = v === 1 ? 22 : 17;
+    b.cyl(-2.5, -h, 5, h, g);
+    b.ell(0, -h, 2.5, 2, g, { bias: 0.15 });
+    b.cyl(-7, -h + 4, 3, 6, g);
+    b.ell(-5.5, -h + 4, 1.5, 1.2, g);
+    b.cyl(-5, -h + 8, 3, 2.5, g);
+    b.cyl(4, -h + 7, 3, 5, g);
+    b.ell(5.5, -h + 7, 1.5, 1.2, g);
+    b.cyl(2, -h + 10, 3, 2.5, g);
+    for (let i = 0; i < 6; i++) b.dot(-2 + r() * 4, -h + 2 + r() * (h - 3), spine, 4, 1);
+  },
+  reed(b, v, r) {
+    if (v === 2) {
+      const cap = b.mat(rampHex('#145c6c', '#20a0a8', '#60e0d4', '#e0fff4')), stem = b.mat(rampHex('#3c3c5c', '#6c6c8c', '#a4a4c0', '#dcdcec'));
+      for (const [x, h, w] of [[-3, 7, 3.5], [3, 5, 2.5], [0, 10, 4.5]]) { b.cyl(x - 0.5, -h, 1.5, h, stem); b.ell(x, -h, w, w * 0.55, cap, { bias: 0.2 }); }
+      return;
+    }
+    if (v === 1) {
+      const bark = b.mat(rampHex('#1c1c24', '#363440', '#565060', '#7c7484')), leaf = b.mat(rampHex('#14281c', '#284434', '#406448', '#6c8c5c')), moss = b.mat(rampHex('#2c3c2c', '#4c6444', '#74905c', '#a4bc7c'));
+      b.limb(0, 0, -1, -10, 1.6, bark);
+      b.limb(-1, -10, 3, -16, 1.1, bark);
+      b.limb(-1, -9, -5, -13, 0.8, bark);
+      b.ell(1, -17, 7, 3.5, leaf);
+      b.ell(-5, -14, 3.5, 2.5, leaf);
+      for (const x of [-6, -2, 3, 6]) b.line(x, -14, x, -9 - r() * 3, moss, 2);
+      return;
+    }
+    const stalk = b.mat(rampHex('#24402c', '#3c6440', '#64904c', '#9cbc6c')), head = b.mat(LEATHER);
+    for (let i = 0; i < 6; i++) {
+      const x = -5 + i * 2 + (r() - 0.5), h = 8 + r() * 9, lean = (r() - 0.5) * 3;
+      b.line(x, 0, x + lean, -h, stalk, 1 + (i % 2));
+      if (i % 2 === 0) b.cyl(x + lean - 0.5, -h - 1, 2, 4, head);
+    }
+  },
+  deadtree(b, v, r) {
+    const char = b.mat(rampHex('#140c10', '#2c1c1e', '#48302c', '#6c4c40')), ember = b.mat(rampHex('#7c1c08', '#e04c10', '#ffa030', '#fff0a0'));
+    if (v === 2) {
+      b.poly([-5, 0, -3, -9, 0, -13, 2, -8, 5, 0], char, (x, y) => 0.5 - x * 0.06 - (y + 13) * 0.01);
+      b.line(-1, -9, 1, -3, ember, 3);
+      b.line(1, -3, 3, -1, ember, 2);
+      return;
+    }
+    const h = v === 1 ? 10 : 16;
+    b.limb(0, 0, 0, -h, 1.6, char);
+    b.limb(0, -h * 0.55, -6, -h - 2, 0.9, char);
+    b.limb(0, -h * 0.75, 5, -h - 4, 0.8, char);
+    b.limb(-6, -h - 2, -8, -h - 5, 0.5, char);
+    b.limb(0, -h, 1, -h - 6, 0.6, char);
+    for (let i = 0; i < 4; i++) b.dot(-1 + r() * 2, -2 - r() * (h - 2), ember, 3 + (i % 2), 1);
+    if (v === 1) b.rect(-2, -h - 1, 4, 1, ember, 2);
+  },
+  coral(b, v, r) {
+    if (v === 2) {
+      const bark = b.mat(rampHex('#5c3c28', '#8c6440', '#bc9458', '#e8c888')), frond = b.mat(rampHex('#145c4c', '#20906c', '#4cc488', '#a8f0b0'));
+      b.limb(0, 0, 2, -12, 1.2, bark);
+      b.limb(2, -12, 3, -22, 1, bark);
+      for (const [dx, dy] of [[-9, -18], [-7, -26], [3, -29], [10, -24], [11, -18]]) b.line(3, -22, 3 + dx * 0.9, -22 + (dy + 22) * 0.9 + 2, frond, 2, 1.4);
+      b.ell(3, -22, 2, 1.6, frond);
+      return;
+    }
+    const pink = b.mat(v === 1 ? rampHex('#7c2c50', '#c8487c', '#f084a8', '#ffd4e0') : rampHex('#8c3c1c', '#e06c34', '#ffa45c', '#ffe4b0'));
+    if (v === 1) {
+      b.ell(0, -8, 7, 7, pink);
+      for (let i = 0; i < 7; i++) b.dot(-5 + r() * 10, -14 + r() * 11, pink, 0, 1);
+      b.cyl(-1, -2, 2, 2, pink);
+      return;
+    }
+    const branch = (x: number, y: number, a: number, len: number, d: number) => {
+      const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+      b.limb(x, y, ex, ey, 1.1 - d * 0.2, pink);
+      if (d < 2) { branch(ex, ey, a - 0.5 - r() * 0.3, len * 0.75, d + 1); branch(ex, ey, a + 0.5 + r() * 0.3, len * 0.75, d + 1); }
+      else b.ell(ex, ey, 1.4, 1.4, pink, { bias: 0.2 });
+    };
+    branch(0, 0, -Math.PI / 2, 7, 0);
+  },
+  spire(b, v, r) {
+    const stone = b.mat(rampHex('#3c3058', '#645478', '#8c7c98', '#c4b4c0')), grass = b.mat(rampHex('#3c4c2c', '#68743c', '#9ca04c', '#d8d07c'));
+    if (v === 1) {
+      const dark = b.mat(rampHex('#14202c', '#243c3c', '#3c5c4c', '#68845c'));
+      b.cyl(-0.5, -3, 1, 3, b.mat(BARK));
+      b.ell(0, -13, 3.5, 11, dark);
+      return;
+    }
+    if (v === 2) {
+      for (let i = 0; i < 7; i++) b.line(-4 + i * 1.3, 0, -4 + i * 1.3 + 3 + r() * 2, -6 - r() * 5, grass, 2 + (i % 2));
+      return;
+    }
+    b.poly([-5, 0, -4, -12, -2.5, -24, 1.5, -26, 3, -14, 5, 0], stone, (x, y) => 0.6 - x * 0.09 + (y + 26) * -0.004);
+    b.line(-1, -20, 0, -8, stone, 1);
+    b.ell(0, -26, 3.5, 1.6, grass, { bias: 0.2 });
+    b.line(-2, -25, -3, -21, grass, 2);
+  },
+  crystal(b, v, r) {
+    const col = b.mat(v === 1 ? rampHex('#1c3c7c', '#2c78c8', '#64c4f4', '#e4fcff') : rampHex('#5c1460', '#a02c9c', '#e468d4', '#ffd4f8'));
+    const base = b.mat(rampHex('#24182c', '#3c2c44', '#5c4864', '#806c88'));
+    b.ell(0, -1.5, 6, 2, base);
+    const shards = v === 2 ? [[0, 9, 2.5, 0]] : [[-4, 9, 2, -0.35], [3, 12, 2.2, 0.3], [0, 18, 3, 0]];
+    for (const [x, h, w, lean] of shards) {
+      const tx = x + lean * h, ty = -h - 2;
+      b.poly([x - w, -1, x - w + lean * h * 0.8, ty + 3, tx, ty, x + lean * h * 0.8 + w, ty + 3, x + w, -1], col, (px) => px < x + lean * (h / 2) ? 0.85 : 0.25, {});
+      b.line(x, -2, tx, ty + 1, col, 4);
+    }
+    if (v === 2) for (let i = 0; i < 3; i++) b.dot(-5 + r() * 10, -12 - r() * 8, col, 4, 1);
+  },
+  veil(b, v, r) {
+    const bark = b.mat(rampHex('#080c18', '#141c30', '#24304c', '#3c4c6c')), leaf = b.mat(rampHex('#0c1430', '#1c2c54', '#2c4878', '#486ca0')), glow = b.mat(rampHex('#0c6c5c', '#1cb498', '#5cf0c8', '#e4fff4'));
+    if (v === 1) {
+      b.poly([-3, 0, -2.5, -16, 0, -19, 2.5, -16, 3, 0], bark, (x) => 0.6 - x * 0.12);
+      b.line(0, -15, 0, -4, glow, 3);
+      b.line(-1, -11, 1, -11, glow, 3);
+      b.dot(0, -17, glow, 4, 1);
+      return;
+    }
+    if (v === 2) {
+      for (let i = 0; i < 5; i++) { const x = -4 + i * 2; const h = 5 + r() * 7; b.line(x, 0, x + 1, -h, leaf, 2); b.dot(x + 1, -h - 1, glow, 4, 1); }
+      return;
+    }
+    b.limb(0, 0, -1, -9, 1.5, bark);
+    b.limb(-1, -9, 2, -15, 1, bark);
+    b.ell(1, -17, 7.5, 4, leaf);
+    b.ell(-4, -14, 4, 2.5, leaf);
+    for (const x of [-6, -3, 1, 4, 7]) { const len = 3 + r() * 5; b.line(x, -14, x, -14 + len, glow, 2); b.dot(x, -13 + len, glow, 4, 1); }
+  },
+};
+
+export function tree(ctx: Context, x: number, y: number, scale: number, biome: number, variation: number) {
+  const bi = ((Math.floor(biome) % BIOMES.length) + BIOMES.length) % BIOMES.length;
+  const flora = BIOMES[bi].flora;
+  const v = (variation >>> 5) % 3;
+  const seed = (variation >>> 9) & 3;
+  const s = remember(floraCache, `${flora}|${v}|${seed}`, 160, () => {
+    const b = new Pix(36, 38, 18, 35);
+    FLORA[flora](b, v, rng(seed * 977 + v * 31 + 5));
+    return sprite(b);
+  });
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale((variation >>> 12) & 1 ? -scale : scale, scale);
+  blit(ctx, s);
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- rocks
+
+const ROCKS = [
+  rampHex('#3c4c4c', '#647468', '#94a088', '#c8ccac'),
+  rampHex('#28343c', '#44545c', '#687c78', '#98ac98'),
+  rampHex('#6c4430', '#a46c44', '#d09c64', '#f4d094'),
+  rampHex('#28283c', '#44445c', '#686480', '#9490a4'),
+  rampHex('#4c5c84', '#7c90b4', '#b4c4dc', '#f0f8ff'),
+  rampHex('#140c14', '#2c1c24', '#4c3438', '#745450'),
+  rampHex('#7c6c5c', '#b4a084', '#dccca4', '#fff4d8'),
+  rampHex('#3c3058', '#645478', '#8c7c98', '#c4b4c0'),
+  rampHex('#28183c', '#48305c', '#6c4c80', '#9c7ca8'),
+  rampHex('#0c141c', '#1c2a38', '#304454', '#4c6474'),
+];
+const rockCache = new Map<string, Sprite>();
+
+export function rock(ctx: Context, biome: number, variation: number) {
+  const bi = ((Math.floor(biome) % BIOMES.length) + BIOMES.length) % BIOMES.length;
+  const v = (variation >>> 3) % 3;
+  const s = remember(rockCache, `${bi}|${v}`, 60, () => {
+    const b = new Pix(22, 16, 11, 14);
+    const st = b.mat(ROCKS[bi]);
+    const [r, g, bl] = BIOMES[bi].turf;
+    const [h, sa, l] = rgbHsl([r, g, bl]);
+    const tuft = b.mat(ramp(h, Math.max(0.3, sa), clamp(l, 0.35, 0.6)));
+    if (v === 0) {
+      b.ell(0, -3.5, 5.5, 4, st);
+      b.ell(-0.5, -1, 5.5, 1.5, st, { rim: false, bias: -0.35 });
+      b.line(1, -6, 2, -3, st, 1);
+      if (bi === 4) b.ell(-1, -6, 3.5, 1.4, b.mat(WHITE), { rim: false, bias: 0.3 });
+    } else if (v === 1) {
+      b.ell(-3, -2, 3, 2.2, st);
+      b.ell(3, -1.5, 2.2, 1.6, st);
+      b.line(-1, 0, -1, -3, tuft, 2);
+      b.line(0, 0, 1, -4, tuft, 3);
+    } else {
+      b.ell(0, -1.5, 6, 1.8, st, { bias: 0.1 });
+      for (const x of [-5, -4, 4, 5]) b.line(x, 0, x + (x > 0 ? 1 : -1), -3, tuft, 2 + (x & 1));
+      if (bi === 5) b.dot(1, -2, b.mat(rampHex('#7c1c08', '#e04c10', '#ffa030', '#fff0a0')), 3, 1);
+      if (bi === 8 || bi === 9) b.dot(-1, -2, b.mat(bi === 8 ? EYES[4] : EYES[2]), 4, 1);
+    }
+    return sprite(b);
+  });
+  blit(ctx, s);
+}
+
+// ---------------------------------------------------------------- chest
+
+const CHEST_TIERS: [RGB[], RGB[]][] = [
+  [rampHex('#3c2020', '#6c3c2c', '#9c5c38', '#c8844c'), rampHex('#24242c', '#44444c', '#686874', '#9494a0')],
+  [rampHex('#2c1c1c', '#543024', '#7c4830', '#a46840'), METAL],
+  [METAL, rampHex('#18305c', '#2c5ca0', '#4c8cd4', '#9ccaf4')],
+  [rampHex('#4a1422', '#842838', '#bc4048', '#e8706a'), GOLD],
+  [rampHex('#103830', '#206c58', '#38a078', '#7cd4a4'), GOLD],
+  [rampHex('#1c386c', '#3474b4', '#68b4e4', '#d0f4ff'), WHITE],
+  [rampHex('#1c1424', '#382640', '#5a3c64', '#86608c'), CRIMSON],
+  [rampHex('#24104a', '#4a2a8a', '#7a54c8', '#b8a0f4'), GOLD],
+];
+const chestCache = new Map<string, Sprite>();
+
+export function chest(ctx: Context, open = false, tier = 1) {
+  const t = clamp(Math.floor(tier) || 1, 1, 8) - 1;
+  const s = remember(chestCache, `${t}|${open}`, 32, () => {
+    const b = new Pix(28, 28, 14, 25);
+    const body = b.mat(CHEST_TIERS[t][0]);
+    const band = b.mat(CHEST_TIERS[t][1]);
+    const gold = b.mat(GOLD);
+    const dark = b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68'));
+    if (open) {
+      b.cyl(-10, -20, 20, 6, body, { bias: -0.2 });
+      b.cyl(-8, -20, 2, 6, band);
+      b.cyl(6, -20, 2, 6, band);
+      b.rect(-9, -14, 18, 3, dark, 1);
+      for (let i = 0; i < 5; i++) b.dot(-7 + i * 3.2, -13 - (i % 2), gold, 3 + (i % 2), 2);
+    }
+    b.cyl(-10, -10, 20, 10, body);
+    b.line(-9, -6, 8, -6, body, 1);
+    b.cyl(-8, -10, 2, 10, band);
+    b.cyl(6, -10, 2, 10, band);
+    b.rect(-10, -1, 20, 1, band, 1);
+    if (!open) {
+      b.cyl(-10, -15, 20, 5, body, { bias: 0.1 });
+      b.ell(-0.5, -14.5, 9.8, 1.8, body, { rim: false, bias: 0.25 });
+      b.cyl(-8, -16, 2, 6, band);
+      b.cyl(6, -16, 2, 6, band);
+      b.rect(-10, -10, 20, 1, band, 1);
+    }
+    b.cyl(-2, open ? -10 : -12, 4, 5, gold);
+    b.rect(-1, open ? -8 : -10, 1, 2, dark, 0);
+    if (t >= 4) { b.dot(-9, -8, gold, 4, 1); b.dot(8, -8, gold, 4, 1); }
+    return sprite(b);
+  });
+  blit(ctx, s);
+  if (t >= 5 && !open) {
+    const tw = Math.floor(performance.now() / 160) % 6;
+    if (tw < 2) box(ctx, '#ffffff', -7 + tw * 9, -16 + tw * 4, 1, 1);
+  }
+}
+
+// ---------------------------------------------------------------- camp
+
+let campBase: Sprite | null = null;
+const flameCache: Sprite[] = [];
+
+function buildFlame(f: number): Sprite {
+  const b = new Pix(20, 22, 10, 20);
+  const fire = b.mat(rampHex('#a8200c', '#e8501c', '#ffa83c', '#fff4b0'));
+  const core = b.mat(rampHex('#e8701c', '#ffb43c', '#ffe47c', '#ffffff'));
+  const w = [0, 1, -1][f];
+  b.poly([-6, 0, -5 + w, -7, -3, -4, -1 - w, -14, 1, -6, 3 + w, -11, 4, -4, 6, 0], fire, (x, y) => 0.25 - y * 0.05 - Math.abs(x) * 0.04, { rim: false });
+  b.poly([-3, 0, -1 + w, -8, 1, -4, 2 - w, -7, 3, 0], core, (x, y) => 0.5 - y * 0.06, { rim: false });
+  return { c: b.canvas(), ox: b.ox, oy: b.oy };
 }
 
 export function camp(ctx: Context) {
-  box(ctx, '#3e4c52', 3, 24, 42, 4);
-  box(ctx, '#63706a', 10, 22, 28, 7);
-  box(ctx, '#51343d', 16, 21, 16, 5);
-  box(ctx, '#82534b', 14, 22, 20, 2);
-  box(ctx, '#cd5c48', 17, 12, 15, 9);
-  box(ctx, '#ed8e50', 20, 9, 9, 13);
-  box(ctx, '#ffca68', 22, 5, 4, 16);
-  box(ctx, '#fff1ae', 22, 15, 5, 6);
-  box(ctx, '#e6ac69', 16, 6, 2, 2);
-  box(ctx, '#e6ac69', 31, 7, 2, 2);
+  if (!campBase) {
+    const b = new Pix(48, 30, 0, 0);
+    const glow = b.mat(rampHex('#3c3c34', '#5c5440', '#8c7448', '#c09c58'));
+    const stone = b.mat(rampHex('#2c3038', '#525864', '#848c94', '#bcc4c4'));
+    const wood = b.mat(BARK);
+    b.ell(24, 25.5, 17, 3.5, glow, { rim: false, bias: -0.1 });
+    b.limb(15, 25, 33, 21, 1.6, wood);
+    b.limb(16, 21, 33, 25.5, 1.6, wood);
+    for (let i = 0; i < 7; i++) {
+      const a = Math.PI * (0.05 + i * 0.15);
+      b.ell(24 + Math.cos(a) * 12, 24 + Math.sin(a) * 2.8, 2.3, 1.8, stone);
+    }
+    b.ell(11, 23.5, 2.3, 1.8, stone);
+    b.ell(37, 23.5, 2.3, 1.8, stone);
+    b.outline();
+    campBase = { c: b.canvas(), ox: 0, oy: 0 };
+    for (let f = 0; f < 3; f++) flameCache.push(buildFlame(f));
+  }
+  const now = performance.now();
+  const f = Math.floor(now / 110) % 3;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(campBase.c, 0, 0);
+  const fl = flameCache[f];
+  ctx.drawImage(fl.c, 24 - fl.ox, 23 - fl.oy);
+  for (let i = 0; i < 3; i++) {
+    const t = ((now / 900 + i / 3) % 1);
+    box(ctx, t < 0.5 ? '#ffe48c' : '#e8701c', 22 + Math.sin(i * 2.3 + t * 6) * 4, 10 - t * 10, 1, 1);
+  }
+}
+
+// ---------------------------------------------------------------- spell effects
+
+const FX_SEEDS = { fire: 1, ice: 2, storm: 3, holy: 4, shadow: 5, earth: 6, slash: 7 } as const;
+const fxParticles = new Map<string, number[]>();
+
+function particles(el: string, n: number) {
+  return remember(fxParticles, el, 16, () => {
+    const r = rng(FX_SEEDS[el as keyof typeof FX_SEEDS] * 4999);
+    return Array.from({ length: n * 4 }, r);
+  });
+}
+
+/** Element burst centred on the origin (the target's middle), about 30px tall; t runs 0..1. */
+export function spellFx(ctx: Context, element: 'fire' | 'ice' | 'storm' | 'holy' | 'shadow' | 'earth' | 'slash', t: number) {
+  t = clamp(t, 0, 1);
+  const fade = t < 0.75 ? 1 : (1 - t) / 0.25;
+  const P = particles(element, 16);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  const px = (c: string, x: number, y: number, w = 1, h = 1) => box(ctx, c, x, y, w, h);
+
+  if (element === 'fire') {
+    const pal = ['#fff6b0', '#ffc048', '#f06a28', '#b82c24', '#4c3040'];
+    const grow = Math.min(1, t * 3);
+    for (let j = 0; j < 6; j++) {
+      const w = Math.max(1, Math.round((7 - j) * 1.6 * grow * (1 - t * 0.4)));
+      const flick = Math.round(Math.sin(t * 40 + j) * 1);
+      px(pal[Math.min(4, Math.floor(j / 2 + t * 2))], -w / 2 + flick, 8 - j * 3 - t * 6, w, 3);
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = P[i * 4] * Math.PI * 2, d = (4 + P[i * 4 + 1] * 10) * Math.min(1, t * 2.5);
+      const x = Math.cos(a) * d, y = Math.sin(a) * d * 0.6 - t * 14 * P[i * 4 + 2];
+      const sz = t < 0.5 ? 3 : 2;
+      px(pal[Math.min(4, Math.floor(t * 4 + P[i * 4 + 3]))], x - 1, y - 1, sz, sz);
+    }
+  } else if (element === 'ice') {
+    const shard = (x: number, y: number, h: number) => {
+      px('#2c5ca8', x - 2, y - h / 2 + 1, 5, h - 2);
+      px('#8cd0f4', x - 1, y - h / 2, 3, h);
+      px('#e8f8ff', x - 1, y - h / 2 + 1, 1, h - 3);
+    };
+    if (t < 0.5) {
+      const d = 16 * (1 - t / 0.5);
+      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + 0.3; shard(Math.cos(a) * d, Math.sin(a) * d * 0.8, 7); }
+      const h = Math.round(20 * t / 0.5);
+      if (h > 2) shard(0, 4 - h / 2, h);
+    } else {
+      shard(0, -6, 20);
+      const d = (t - 0.5) * 34;
+      for (let i = 0; i < 12; i++) {
+        const a = P[i * 4] * Math.PI * 2;
+        px(i % 2 ? '#e8f8ff' : '#8cd0f4', Math.cos(a) * d * (0.6 + P[i * 4 + 1]), Math.sin(a) * d * 0.8 - 4, 2, 2);
+      }
+      for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; px('#c4ecff', Math.cos(a) * d * 0.7, 10 + Math.sin(a) * d * 0.2, 1, 1); }
+    }
+  } else if (element === 'storm') {
+    const on = Math.floor(t * 14) % 3 !== 2 && t < 0.8;
+    if (on) {
+      const r = rng(1 + Math.floor(t * 10) * 71);
+      let x = Math.round((r() - 0.5) * 6), y = -28;
+      while (y < 8) {
+        const nx = x + Math.round((r() - 0.5) * 8), ny = y + 4 + Math.round(r() * 3);
+        const steps = ny - y;
+        for (let s = 0; s < steps; s++) {
+          const cx = Math.round(x + (nx - x) * s / steps);
+          px('#f8d040', cx - 1, y + s, 3, 1);
+          px('#ffffff', cx, y + s, 1, 1);
+        }
+        x = nx; y = ny;
+      }
+      px('#fff4b0', -3, 6, 7, 2);
+      px('#ffffff', -1, 6, 3, 1);
+    }
+    const d = t * 18;
+    for (let i = 0; i < 10; i++) {
+      const a = Math.PI + P[i * 4] * Math.PI;
+      px(i % 2 ? '#fff4b0' : '#80c8ff', Math.cos(a) * d * (0.5 + P[i * 4 + 1]), 8 + Math.sin(a) * d * 0.5, 1, 2);
+    }
+  } else if (element === 'holy') {
+    const w = Math.round(10 * Math.sin(Math.PI * Math.min(1, t * 1.3)));
+    if (w > 0) {
+      ctx.globalAlpha = fade * 0.45;
+      px('#fff0a8', -w / 2 - 2, -30, w + 4, 42);
+      ctx.globalAlpha = fade * 0.8;
+      px('#fffbe0', -w / 2, -30, w, 42);
+      ctx.globalAlpha = fade;
+      px('#ffffff', -1, -30, 2, 42);
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = (P[i * 4] - 0.5) * 22, y = 12 - ((t * 30 + P[i * 4 + 1] * 30) % 30);
+      px('#fff4b0', x - 1, y, 3, 1);
+      px('#fff4b0', x, y - 1, 1, 3);
+      px('#ffffff', x, y, 1, 1);
+    }
+    const rr = t * 16;
+    for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; px('#ffe48c', Math.cos(a) * rr, 11 + Math.sin(a) * rr * 0.25, 1, 1); }
+  } else if (element === 'shadow') {
+    const core = Math.round(2 + t * 6);
+    px('#1c0c2c', -core, -core, core * 2, core * 2);
+    px('#4c1c6c', -core + 1, -core + 1, core * 2 - 2, core * 2 - 2);
+    px('#120818', -core + 2, -core + 2, Math.max(1, core * 2 - 4), Math.max(1, core * 2 - 4));
+    const rr = 16 * (1 - t);
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2 + t * 7;
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr * 0.8;
+      px('#2c1040', x - 2, y - 2, 4, 4);
+      px('#9a5ad8', x - 1, y - 1, 2, 2);
+      px('#e0b4ff', x - 1, y - 1, 1, 1);
+    }
+    if (t > 0.7) {
+      const d = (t - 0.7) * 50;
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.4; px('#b07ae8', Math.cos(a) * d, Math.sin(a) * d * 0.8, 2, 2); }
+    }
+  } else if (element === 'earth') {
+    const rise = t < 0.7 ? Math.min(1, t * 4) : 1 - (t - 0.7) / 0.3;
+    const xs = [-10, -5, 0, 5, 10];
+    xs.forEach((x0, i) => {
+      const h = Math.round((8 + P[i * 4] * 10 + (i === 2 ? 6 : 0)) * rise);
+      for (let row = 0; row < h; row++) {
+        const w = Math.max(1, Math.round((h - row) / h * 5));
+        const y = 12 - row;
+        px('#3c2820', x0 - Math.floor(w / 2) - 1, y, w + 2, 1);
+        px(row > h - 3 ? '#e8c894' : '#a07448', x0 - Math.floor(w / 2), y, w, 1);
+        px('#d0a46c', x0 - Math.floor(w / 2), y, 1, 1);
+      }
+    });
+    for (let i = 0; i < 8; i++) {
+      const vx = (P[i * 4 + 1] - 0.5) * 30, vy = -20 - P[i * 4 + 2] * 14;
+      const x = vx * t, y = 10 + vy * t + 40 * t * t;
+      px('#3c2820', x - 1, y - 1, 3, 3);
+      px('#a07448', x - 1, y - 1, 2, 2);
+    }
+  } else {
+    const slashLine = (x0: number, y0: number, x1: number, y1: number, prog: number, glow: string) => {
+      const n = Math.round(Math.hypot(x1 - x0, y1 - y0) * prog);
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      for (let i = 0; i < n; i++) {
+        const x = x0 + (x1 - x0) * i / len, y = y0 + (y1 - y0) * i / len;
+        const thick = Math.sin(Math.PI * i / Math.max(1, len)) * 2.5;
+        px(glow, x - thick, y - thick, thick * 2 + 1, thick * 2 + 1);
+        px('#ffffff', x, y, 1, 1);
+      }
+    };
+    slashLine(-13, -13, 13, 13, Math.min(1, t * 4), '#a0e8ff');
+    if (t > 0.18) slashLine(13, -11, -11, 13, Math.min(1, (t - 0.18) * 4), '#ffe48c');
+    if (t > 0.3) for (let i = 0; i < 8; i++) {
+      const a = P[i * 4] * Math.PI * 2, d = (t - 0.3) * 30;
+      px('#ffffff', Math.cos(a) * d, Math.sin(a) * d, 1, 1);
+    }
+  }
+  ctx.restore();
 }

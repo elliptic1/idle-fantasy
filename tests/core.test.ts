@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
-import { bounty, buy, collect, cost, income, newGame, output, readSave, region, settleAbsence } from '../src/economy';
+import * as E from '../src/economy';
+import { REGIONS, SPELLS } from '../src/content';
 
 test('forge matches the reference pixels, kind buffer, and names for all tiers', () => {
   const html = readFileSync(new URL('../design/sprite-forge.html', import.meta.url), 'utf8');
@@ -33,43 +34,139 @@ test('forge matches the reference pixels, kind buffer, and names for all tiers',
   }
 });
 
-test('buying charges one row and applies economy milestones and gear tiers', () => {
-  const game = newGame(100);
-  assert.equal(cost(0, 1), 12);
-  assert.equal(income(game), 0.02);
-  assert.ok(buy(game, 0));
-  assert.equal(game.coins, 12);
-  assert.equal(income(game), 0.04);
-  assert.equal(buy(game, 0), false);
-  assert.equal(output(0, { level: 25, tier: 2 }), 1.5);
-  game.total = 9_999;
-  assert.equal(region(game), 0);
-  assert.equal(bounty(game), 1.25);
-  game.total++;
-  assert.equal(region(game), 1);
-  assert.equal(bounty(game), 5);
+
+test('XP levels heroes only when tapped; gold upgrades items only when tapped', () => {
+  const g = E.newGame(0, 1);
+  E.earnXp(g, 10_000); E.earnGold(g, 10_000);
+  assert.equal(g.heroes[0].level, 1, 'earning never auto-levels');
+  assert.equal(g.gear[0].level, 1, 'earning never auto-upgrades');
+  const cost = E.levelCost(1);
+  assert.ok(E.levelUp(g, 0));
+  assert.equal(g.heroes[0].level, 2);
+  assert.equal(g.xp, 10_000 - cost);
+  assert.equal(g.gold, 10_000, 'levelling spends XP, not gold');
+  const gc = E.upgradeCost(0, g.gear[0]);
+  assert.ok(E.upgrade(g, 0));
+  assert.equal(g.gold, 10_000 - gc);
+  assert.equal(g.gear[0].level, 2);
 });
 
-test('offline cap applies, pending earnings survive reload, and Collect is idempotent', () => {
-  const game = newGame(1_000);
-  assert.ok(buy(game, 0));
-  settleAbsence(game, 120_000);
-  assert.equal(game.pending, null);
-  const then = 40_000_000;
-  settleAbsence(game, then);
-  assert.deepEqual(game.pending, { seconds: 7200, coins: 172 });
-  const loaded = readSave(JSON.stringify(game), then);
-  assert.deepEqual(loaded.pending, game.pending);
-  assert.ok(collect(loaded));
-  assert.ok(!collect(loaded));
-  assert.equal(loaded.coins, 184);
-  assert.equal(readSave(JSON.stringify(loaded), then).pending, null);
+test('Level all and Upgrade best drain pools but respect region caps', () => {
+  const g = E.newGame(0, 2);
+  E.earnXp(g, 1e9); E.earnGold(g, 1e9);
+  assert.ok(E.levelAll(g) > 0);
+  assert.ok(g.heroes.every(h => h.level === E.levelCap(g)));
+  assert.ok(E.upgradeBest(g) > 0);
+  assert.ok(g.gear.every(r => r.level === E.gearCap(g)));
+  assert.equal(E.levelAll(g), 0);
+  assert.equal(E.upgradeBest(g), 0);
 });
 
-test('backwards clock leaves the high-water timestamp intact', () => {
-  const game = newGame(450_000);
-  settleAbsence(game, 1);
-  assert.equal(game.stamp, 450_000);
-  assert.equal(game.pending, null);
-  assert.equal(readSave('{', 321).stamp, 321);
+test('spells unlock with hero level and every name is original to this game', () => {
+  const h = { job: 3, level: 1 };
+  assert.equal(E.spells(h).length, 0);
+  h.level = 30;
+  assert.deepEqual(E.spells(h).map(s => s.name), ['Ember Dart', 'Frost Needle', 'Storm Lash', 'Starfall']);
+  const banned = /(aga|ara)$|^(fire|blizzard|thunder|cure|holy|flare|ultima|meteor)$/i;
+  for (const s of SPELLS.flat()) assert.ok(!banned.test(s.name), s.name);
+  assert.equal(REGIONS.length, 10);
+});
+
+test('boss gate: only the watched party can unlock a region', () => {
+  const g = E.newGame(0, 3);
+  for (let i = 0; i < E.KILLS_FOR_BOSS; i++) E.recordKill(g, 1);
+  assert.ok(E.bossReady(g));
+  E.bossRetreat(g);
+  assert.ok(!E.bossReady(g));
+  for (let i = 0; i < 10; i++) E.recordKill(g, 1);
+  assert.ok(E.defeatBoss(g));
+  assert.equal(g.unlocked, 1);
+  assert.equal(g.region, 1);
+  assert.ok(E.travel(g, 0));
+  assert.ok(!E.travel(g, 2));
+});
+
+test('offline: full 8h, tapering, hard cap at 48h away (24.8 equivalent hours)', () => {
+  const H = 3600;
+  assert.equal(E.effectiveSeconds(4 * H), 4 * H);
+  assert.equal(E.effectiveSeconds(8 * H), 8 * H);
+  assert.ok(Math.abs(E.effectiveSeconds(24 * H) - 17.6 * H) < 1e-6);
+  assert.ok(Math.abs(E.MAX_EFFECTIVE_HOURS - 24.8) < 1e-9);
+  assert.equal(E.effectiveSeconds(15 * 24 * H), E.effectiveSeconds(48 * H));
+});
+
+test('15 days away never unlocks a region or applies levels; pools are added on collect', () => {
+  const g = E.newGame(0, 4);
+  const day = 86_400_000;
+  E.settleAbsence(g, 15 * day);
+  const p = g.pending!;
+  assert.ok(p && p.capped);
+  assert.ok(Math.abs(p.effective - E.MAX_EFFECTIVE_HOURS * 3600) < 1e-6);
+  assert.equal(g.unlocked, 0);
+  assert.ok(g.kills[0] <= E.KILLS_FOR_BOSS);
+  assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1]);
+  const xp = p.xp;
+  const loaded = E.readSave(JSON.stringify(g), 15 * day);
+  assert.deepEqual(loaded.pending, g.pending);
+  assert.ok(E.collect(loaded));
+  assert.equal(loaded.xp, xp);
+  assert.equal(E.collect(loaded), null);
+  assert.deepEqual(loaded.heroes.map(h => h.level), [1, 1, 1, 1]);
+});
+
+test('repeated peeks cannot reset the offline taper', () => {
+  const day = 86_400_000;
+  const a = E.newGame(0, 5);
+  E.settleAbsence(a, 3 * day);
+  const b = E.newGame(0, 5);
+  for (let t = 6 * 3_600_000; t <= 3 * day; t += 6 * 3_600_000) E.settleAbsence(b, t);
+  assert.ok(Math.abs(a.pending!.effective - b.pending!.effective) < 1);
+});
+
+test('backwards clock leaves the high-water timestamp intact; bad saves reset', () => {
+  const g = E.newGame(450_000);
+  E.settleAbsence(g, 1);
+  assert.equal(g.stamp, 450_000);
+  assert.equal(g.pending, null);
+  assert.equal(E.readSave('{', 321).stamp, 321);
+  assert.equal(E.readSave(JSON.stringify({ ...g, region: 5 }), 450_000).region, 0);
+});
+
+test('loot auto-equips higher tiers and salvages the rest; numbers stay readable', () => {
+  const g = E.newGame(0, 6);
+  assert.deepEqual(E.loot(g, 0, 2), { equipped: true, gold: 0 });
+  assert.equal(g.gear[0].tier, 2);
+  const r = E.loot(g, 0, 1);
+  assert.ok(!r.equipped && r.gold > 0);
+  assert.ok(E.lootTier(0, 0) <= E.tierCap(0));
+  assert.ok(E.monsterXp(g, 9, 3) < 1e9, 'endgame boss XP stays far below billions');
+  assert.equal(E.format(1234), '1,234');
+  assert.equal(E.format(2_320_000), '2.32M');
+  assert.equal(E.format(193_137), '193K');
+  assert.equal(E.format(99_999), '99,999');
+  assert.equal(E.format(1_000_000), '1M');
+});
+
+test('IAP: grants fill pools only, never spend, never pass gates; tokens grant once', async () => {
+  const { PRODUCTS, productById } = await import('../src/iap/catalog');
+  assert.equal(new Set(PRODUCTS.map(p => p.id)).size, PRODUCTS.length);
+  assert.ok(PRODUCTS.every(p => p.id.startsWith('com.tbse.idlefantasy.')));
+  assert.equal(PRODUCTS.filter(p => !p.consumable).map(p => p.id).join(), 'com.tbse.idlefantasy.bundle.starter');
+  const g = E.newGame(0, 9);
+  const before = E.rates(g);
+  const tome = E.applyGrant(g, productById('com.tbse.idlefantasy.xp.tome')!.grant);
+  assert.equal(tome.xp, Math.floor(8 * 3600 * before.xp));
+  assert.equal(tome.gold, 0);
+  assert.equal(g.xp, tome.xp);
+  assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1], 'purchased XP is not auto-spent');
+  for (let i = 0; i < 20; i++) E.applyGrant(g, { skipHours: 4 });
+  assert.equal(g.unlocked, 0, 'time skips never unlock regions');
+  assert.ok(g.kills[0] <= E.KILLS_FOR_BOSS);
+  assert.ok(g.gear.every(r => r.tier <= E.tierCap(0)), 'loot from skips respects tier caps');
+  assert.ok(E.markGranted(g, 'tok-1'));
+  assert.ok(!E.markGranted(g, 'tok-1'));
+  const loaded = E.readSave(JSON.stringify(g), 0);
+  assert.ok(!E.markGranted(loaded, 'tok-1'), 'ledger survives reload');
+  const legacy = JSON.parse(JSON.stringify(g)); delete legacy.iap;
+  assert.deepEqual(E.readSave(JSON.stringify(legacy), 0).iap, { granted: [], owned: [] });
 });

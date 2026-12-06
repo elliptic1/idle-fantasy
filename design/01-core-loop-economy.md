@@ -1,5 +1,7 @@
 # 01: Core Loop and Economy
 
+> **Superseded in part (2026-12-06):** the shipped loop is XP-first and idle-first. See `05-idle-first-16bit.md` §4–§7 for the currencies, offline taper/cap and region gates actually implemented. The tuning notes below remain as background.
+
 Scope: what the player does, what they buy, how numbers grow, offline rules, why steering matters, and monetization. All numbers come from `econ_sim.py` in this folder. Change the tunables at the top of that file and re-run it; it asserts the guardrails.
 
 Naming: all names here are placeholders and original. Coins are the only currency in v1. The prestige layer is called **Legacy**.

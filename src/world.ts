@@ -1,9 +1,15 @@
-import { avatar, box, chest, ink, item, monster, tree } from './art';
-import { bounty, earn, gearLevel, income, perk, region, type Game } from './economy';
+import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
+import { BIOMES } from './palettes';
+import { ADJECTIVES, REGIONS, type Element } from './content';
+import {
+  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
+  lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
+} from './economy';
+import type { Sfx, Track } from './audio';
 
 const W = 180;
 const H = 320;
-const R = 36;
+const R = 34;
 const ALT = 3.7;
 const F = 152;
 const PITCH = 0.81;
@@ -12,27 +18,18 @@ const SIN = Math.sin(PITCH);
 const COS = Math.cos(PITCH);
 const PARTY_Z = 2.9;
 const SPEED = 2.25;
-const terrain = [
-  { turf: [93, 130, 78], sky: ['#485c85', '#d7aca6', '#f8cc9e'], ridge: ['#8a8296', '#597481'] },
-  { turf: [59, 99, 73], sky: ['#3b5a6c', '#95aba0', '#ead6a6'], ridge: ['#788a83', '#4f746e'] },
-  { turf: [183, 125, 76], sky: ['#675375', '#eea583', '#ffe5a5'], ridge: ['#b28081', '#a76f71'] },
-  { turf: [73, 104, 100], sky: ['#40365f', '#8c83a1', '#d9acc0'], ridge: ['#706783', '#535d77'] },
-  { turf: [158, 185, 187], sky: ['#4e6189', '#a3bed0', '#f0dfc6'], ridge: ['#8695af', '#728ca5'] },
-  { turf: [120, 91, 103], sky: ['#4f4166', '#aa7790', '#ffc099'], ridge: ['#856281', '#6e526f'] },
-];
-const names = ['Thornling', 'Brambleback', 'Dune Snapper', 'Fen Glimmer', 'Rimehorn', 'Ash Golem'];
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
 
 export function hash(seed: number, x: number, z: number) {
-  let value = (seed ^ Math.imul(x, 0x45d9f3b) ^ Math.imul(z, 0x27d4eb2d)) >>> 0;
-  value = Math.imul(value ^ value >>> 16, 0x7feb352d);
-  value = Math.imul(value ^ value >>> 15, 0x846ca68b);
-  return (value ^ value >>> 16) >>> 0;
+  let v = (seed ^ Math.imul(x, 0x45d9f3b) ^ Math.imul(z, 0x27d4eb2d)) >>> 0;
+  v = Math.imul(v ^ v >>> 16, 0x7feb352d);
+  v = Math.imul(v ^ v >>> 15, 0x846ca68b);
+  return (v ^ v >>> 16) >>> 0;
 }
 
-// At this fixed resolution the ray-sphere intersection is invariant. Bake its inverse
-// mapping once, then sample the infinite plane using the unwrapped arc coordinates.
+// The ray-sphere intersection is invariant at this resolution: bake the inverse map once,
+// then sample the endless seeded plane in unwrapped arc coordinates (curved little planet).
 const rays = Array.from({ length: W * H }, (_, i) => {
   const px = i % W - W / 2;
   const py = CENTER_Y - Math.floor(i / W);
@@ -45,7 +42,7 @@ const rays = Array.from({ length: W * H }, (_, i) => {
   if (b > 0 || disc < 0) return null;
   const t = -b - Math.sqrt(disc);
   const y = R + ALT + t * dy;
-  return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.65 };
+  return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
 });
 
 function project(side: number, fwd: number) {
@@ -56,49 +53,79 @@ function project(side: number, fwd: number) {
   const depth = y * z * COS - v * SIN;
   if (depth <= 1 || z < 0 || (R + ALT) * y < R * R) return null;
   const sx = Math.round(W / 2 + F * x * y / depth);
-  if (sx < -34 || sx >= W + 34) return null;
+  if (sx < -40 || sx >= W + 40) return null;
   const sy = Math.round(CENTER_Y - F * (v * COS + y * z * SIN) / depth);
   return { x: sx, y: sy, depth, scale: clamp(Math.round(6 / depth * 4) / 4, 0.25, 1.5) };
 }
 
-function pathX(z: number) {
+export function pathX(z: number) {
   return Math.sin(z * 0.045) * 1.45 + Math.sin(z * 0.011) * 1.8;
 }
 
-function drawSky(ctx: Context, biome: number, shift: number) {
-  const t = terrain[biome];
-  const grad = ctx.createLinearGradient(0, 0, 0, 157);
-  t.sky.forEach((color, i) => grad.addColorStop(i / 2, color));
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
-  const sun = 126;
-  const rise = 86;
-  for (let i = -15; i <= 15; i++) {
-    const radius = Math.floor(Math.sqrt(225 - i * i));
-    box(ctx, i < 8 ? '#ffdeaa' : '#f5be91', sun - radius, rise + i, radius * 2 + 1, 1);
+function drawSky(ctx: Context, region: number, shift: number) {
+  const t = BIOMES[region];
+  // Dithered banded gradient for a 16-bit sky.
+  const bands = 14;
+  const lerp = (a: string, b: string, k: number) => {
+    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+    const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  };
+  const colorAt = (k: number) => k < 0.5 ? lerp(t.sky[0], t.sky[1], k * 2) : lerp(t.sky[1], t.sky[2], (k - 0.5) * 2);
+  const top = 160;
+  for (let i = 0; i < bands; i++) {
+    const y0 = Math.floor(i * top / bands), y1 = Math.floor((i + 1) * top / bands);
+    box(ctx, colorAt(i / (bands - 1)), 0, y0, W, y1 - y0);
+    if (i < bands - 1) {
+      ctx.fillStyle = colorAt((i + 1) / (bands - 1));
+      for (let x = (i % 2); x < W; x += 2) ctx.fillRect(x, y1 - 1, 1, 1);
+    }
   }
-  for (const [x, y, width] of [[16, 90, 44], [111, 112, 49], [65, 73, 28], [139, 61, 24], [-6, 119, 48]]) {
-    const moved = x - shift % 13;
-    box(ctx, '#ead0be', moved, y, width, 2);
-    box(ctx, '#f7dbbf', moved + 7, y - 3, width - 14, 3);
-    box(ctx, '#d5b6b8', moved + 3, y + 2, width - 11, 1);
+  box(ctx, t.sky[2], 0, top, W, H - top);
+  // Sun / moon.
+  const night = region === 3 || region === 8 || region === 9;
+  const sx = 128, sy = 70;
+  for (let i = -12; i <= 12; i++) {
+    const r = Math.floor(Math.sqrt(144 - i * i));
+    box(ctx, night ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
+  }
+  if (night) {
+    for (let k = 0; k < 40; k++) {
+      const h = hash(region * 77, k, 3);
+      box(ctx, k % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
+    }
+  }
+  for (const [x, y, w] of [[16, 92, 44], [104, 108, 50], [60, 74, 28], [146, 52, 24], [-10, 118, 48]]) {
+    const m = ((x - shift * 0.6) % 220 + 220) % 220 - 30;
+    box(ctx, night ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
+    box(ctx, night ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
   }
   for (let layer = 0; layer < 2; layer++) {
     for (let x = 0; x < W; x += 2) {
       const n = x + layer * 18 + shift * (layer + 1) * 0.17;
-      const y = (layer ? 133 : 122) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
-      box(ctx, t.ridge[layer], x, y, 2, 45);
+      const y = (layer ? 136 : 126) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
+      box(ctx, t.ridge[layer], x, y, 2, 50);
+      if (layer === 0) box(ctx, t.sky[2], x, y, 1, 1);
     }
   }
 }
 
-interface Target { x: number; z: number; big: boolean }
-interface Battle { time: number; hit: number; elapsed: number; hp: number; big: boolean; next: number; damage: number }
-interface Notice { title: string; detail: string; gear?: number }
-interface Signals {
-  toast: (notice: Notice) => void;
-  sound: (type: 'hit' | 'magic' | 'coin') => void;
+export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss' }
+export interface Signals {
+  toast: (n: Notice) => void;
+  sound: (s: Sfx) => void;
+  music: (t: Track) => void;
   save: () => void;
+  region: () => void;
+}
+
+interface Target { x: number; z: number; look: MonsterLook; name: string; boss: boolean }
+interface Float { text: string; color: string; age: number; x: number; y: number }
+interface Fx { element: Element; age: number }
+interface Battle {
+  foe: Target; hp: number; max: number; elapsed: number;
+  next: number[]; actions: number[]; swing: number[]; cast: number[];
+  floats: Float[]; fx: Fx[]; flash: number; done: number;
 }
 
 export class World {
@@ -106,18 +133,17 @@ export class World {
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
   private readonly sky: HTMLCanvasElement;
-  private skyBiome = -1;
-  private skyShift = NaN;
+  private skyKey = '';
   private clock = 0;
   private velocity = 0;
-  private nextEnemy = 0;
-  private nextChest = 9;
+  private nextEnemy = 1.5;
+  private nextChest = 14;
   private enemy: Target | null = null;
-  private treasure: Target | null = null;
+  private treasure: { x: number; z: number; tier: number } | null = null;
   private battle: Battle | null = null;
-  private coinFlash = 0;
-  private rateAccumulator = 0;
-  private biome = 0;
+  private rewardFloats: Float[] = [];
+  private manualUntil = 0;
+  private spawnCount = 0;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -130,100 +156,195 @@ export class World {
   }
 
   get status() {
-    if (this.battle) return { label: names[this.biome], battle: true };
-    if (this.treasure) {
-      const dx = this.treasure.x - this.game.x;
-      return { label: dx < -0.65 ? 'Chest  ←' : dx > 0.65 ? 'Chest  →' : 'Chest ahead', battle: false };
-    }
-    return { label: '', battle: false };
+    const b = this.battle;
+    if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
+    if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
+    if (this.treasure) return { label: 'Treasure spotted', battle: false, boss: false, timer: 0 };
+    return { label: '', battle: false, boss: false, timer: 0 };
   }
 
-  get area() {
-    return this.biome;
+  get fighting() { return !!this.battle; }
+
+  /** Called when the region changes (travel or unlock): clear encounters. */
+  reset() {
+    this.enemy = null;
+    this.treasure = null;
+    this.battle = null;
+    this.nextEnemy = this.clock + 2;
+    this.skyKey = '';
   }
 
   update(dt: number, steer: number) {
     const g = this.game;
     this.clock += dt;
-    this.coinFlash = Math.max(0, this.coinFlash - dt);
-    this.rateAccumulator += dt;
-    if (this.rateAccumulator >= 0.2) {
-      earn(g, income(g) * this.rateAccumulator);
-      this.rateAccumulator = 0;
+    if (steer) this.manualUntil = this.clock + 2.5;
+    let want = steer;
+    if (!steer && this.clock >= this.manualUntil) {
+      // Autopilot: head for treasure, then the next foe, else drift back to the road.
+      const goal = this.treasure && this.treasure.z > g.z ? this.treasure.x
+        : this.enemy && this.enemy.z > g.z ? this.enemy.x
+        : pathX(g.z + 2);
+      want = clamp((goal - g.x) * 1.6, -1, 1);
+      if (Math.abs(goal - g.x) < 0.08) want = 0;
     }
-    this.biome = (((Math.floor(g.z / 260) + region(g)) % terrain.length) + terrain.length) % terrain.length;
-    this.velocity += (steer * 2.8 - this.velocity) * Math.min(1, dt * 9);
-    const speed = this.battle ? SPEED * 0.23 : SPEED;
-    g.x += this.velocity * dt * (this.battle ? 0.45 : 1);
+    this.velocity += (want * 2.8 - this.velocity) * Math.min(1, dt * 9);
+    const speed = this.battle ? 0 : SPEED;
+    g.x += this.velocity * dt * (this.battle ? 0 : 1);
     g.z += speed * dt;
     g.distance += speed * dt * 4;
+    for (const f of this.rewardFloats) f.age += dt;
+    this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
-    if (this.battle) {
-      const b = this.battle;
-      b.elapsed += dt;
-      if (b.hit < b.next && b.elapsed >= 0.32 + b.hit * b.time / b.next) {
-        b.hit++;
-        const weapon = g.gear[((b.hit - 1) % 4) * 3];
-        b.damage = Math.round(b.hp / b.next) + Math.floor(Math.log2(1 + weapon.level) * 2);
-        this.signals.sound(g.jobs[(b.hit - 1) % 4] === 3 ? 'magic' : 'hit');
-      }
-      if (b.elapsed >= b.time + 0.3) {
-        const coins = Math.ceil(bounty(g) * (b.big ? 17 : 8));
-        earn(g, coins);
-        g.battles++;
-        this.coinFlash = 1.1;
-        this.battle = null;
-        this.nextEnemy = this.clock + (b.big ? 8 : 3);
-        this.signals.toast({ title: `+${coins.toLocaleString('en-US')} coins`, detail: `${names[this.biome]} defeated` });
-        this.signals.sound('coin');
-        this.signals.save();
-      }
-    } else {
-      if (!this.enemy && this.clock >= this.nextEnemy) {
-        const roll = hash(g.seed, g.battles, Math.floor(g.z / 8));
-        this.enemy = { x: g.x, z: g.z + (g.battles === 0 ? 10 : 9), big: g.battles > 1 && roll % 4 === 0 };
-      }
-      if (this.enemy && g.z + 0.9 >= this.enemy.z) {
-        if (Math.abs(g.x - this.enemy.x) < 1.45) {
-          const big = this.enemy.big;
-          this.battle = { time: (big ? 4.6 : 2.95) / (1 + 0.22 * perk(g, 1)), hit: 0, elapsed: 0, hp: big ? 160 : 56, big, next: big ? 8 : 4, damage: 0 };
-        } else {
-          this.nextEnemy = this.clock + 0.7;
-        }
-        this.enemy = null;
-      }
-    }
+    if (this.battle) this.fight(dt);
+    else this.explore();
 
-    if (!this.treasure && this.clock >= this.nextChest) {
-      const direction = g.chests === 0 ? 1 : hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
-      this.treasure = { x: g.x + direction * 1.9, z: g.z + 10, big: false };
+    if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
+      const dir = hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
+      this.treasure = { x: g.x + dir * 1.7, z: g.z + 11, tier: lootTier(g.region, hash(g.seed, g.chests, 9)) };
     }
     if (this.treasure && g.z + 0.4 >= this.treasure.z) {
-      const aligned = Math.abs(g.x - this.treasure.x) <= 0.94;
-      if (aligned) this.openChest();
+      const t = this.treasure;
       this.treasure = null;
-      this.nextChest = this.clock + (g.chests ? 108 / (1 + 0.3 * perk(g, 2)) : 17);
+      this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
+      if (Math.abs(g.x - t.x) <= 1.0) this.openChest(t.tier);
     }
   }
 
-  private openChest() {
+  private explore() {
     const g = this.game;
-    const first = g.chests === 0;
-    const roll = hash(g.seed, g.chests, Math.floor(g.z / 6));
-    const tier = Math.min(8, Math.max(2, region(g) + 1));
-    const eligible = g.gear.map((row, i) => row.tier < tier ? i : -1).filter(i => i >= 0);
-    g.chests++;
-    if (eligible.length && (first || roll % 4 === 0)) {
-      const i = first ? 0 : eligible[roll % eligible.length];
-      g.gear[i].tier = tier;
-      g.gear[i].level = Math.max(1, g.gear[i].level);
-      this.signals.toast({ title: 'Gear found!', detail: 'New forge tier · gear income doubled', gear: i });
-    } else {
-      const reward = Math.ceil(90 * (bounty(g) + income(g)));
-      earn(g, reward);
-      this.signals.toast({ title: 'Treasure cache', detail: `+${reward.toLocaleString('en-US')} coins` });
+    if (!this.enemy && this.clock >= this.nextEnemy) {
+      const info = REGIONS[g.region];
+      const roll = hash(g.seed, ++this.spawnCount, g.region);
+      const boss = bossReady(g);
+      const pick = roll % info.roster.length;
+      const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
+      const archetype = boss ? info.boss : info.roster[pick];
+      const hue = boss ? (info.hue[0] + 180) % 360 : info.hue[pick];
+      const adj = ADJECTIVES[g.region][(roll >>> 12) % 4];
+      const name = boss ? info.bossName : `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
+      this.enemy = { x: g.x + ((roll >>> 16) % 3 - 1) * 0.6, z: g.z + 10, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
+      if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
     }
-    this.signals.sound('coin');
+    if (this.enemy && g.z + 1.2 >= this.enemy.z) {
+      if (Math.abs(g.x - this.enemy.x) < 1.6 || this.enemy.boss) this.startBattle(this.enemy);
+      else this.nextEnemy = this.clock + 0.8;
+      this.enemy = null;
+    }
+  }
+
+  private startBattle(foe: Target) {
+    const max = monsterHp(this.game.region, foe.look.size);
+    this.battle = {
+      foe, hp: max, max, elapsed: 0,
+      next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
+      floats: [], fx: [], flash: 0, done: 0,
+    };
+    if (foe.boss) this.signals.music('battle');
+  }
+
+  private fight(dt: number) {
+    const g = this.game;
+    const b = this.battle!;
+    b.elapsed += dt;
+    b.flash = Math.max(0, b.flash - dt);
+    for (const f of b.floats) f.age += dt;
+    for (const f of b.fx) f.age += dt;
+    b.floats = b.floats.filter(f => f.age < 0.9);
+    b.fx = b.fx.filter(f => f.age < 0.55);
+    for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
+    if (b.done) {
+      b.done -= dt;
+      if (b.done <= 0) this.finish(true);
+      return;
+    }
+    for (let i = 0; i < 4 && b.hp > 0; i++) {
+      if (b.elapsed < b.next[i]) continue;
+      b.next[i] += interval(g, i);
+      b.actions[i]++;
+      const h = g.heroes[i];
+      const known = spells(h);
+      const spell = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
+      const crit = hash(g.seed, b.actions[i] * 7 + i, Math.floor(b.elapsed * 10)) % 10 === 0;
+      const dmg = Math.max(1, Math.round(attack(g, i) * (spell ? spell.power : 1) * (crit ? 2 : 1) * (0.9 + (hash(i, b.actions[i], 5) % 21) / 100)));
+      b.hp = Math.max(0, b.hp - dmg);
+      b.flash = 0.09;
+      const x = (hash(i, b.actions[i], 1) % 21) - 10;
+      if (spell) {
+        b.cast[i] = 0;
+        b.fx.push({ element: spell.element, age: 0 });
+        b.floats.push({ text: spell.name, color: '#bfe8ff', age: 0, x: 0, y: -50 });
+        this.signals.sound(spell.element === 'slash' || spell.element === 'earth' ? 'crit' : 'spell');
+      } else {
+        b.swing[i] = 0;
+        this.signals.sound(crit ? 'crit' : 'hit');
+      }
+      b.floats.push({ text: crit ? `${dmg}!` : String(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
+    }
+    if (b.hp <= 0) { b.done = 0.45; return; }
+    if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
+  }
+
+  private finish(won: boolean) {
+    const g = this.game;
+    const b = this.battle!;
+    this.battle = null;
+    const size = b.foe.look.size;
+    if (!won) {
+      bossRetreat(g);
+      this.nextEnemy = this.clock + 3;
+      this.signals.music('overworld');
+      this.signals.toast({ title: `${b.foe.name} retreats`, detail: 'Level up your heroes and upgrade gear, then try again.', tone: 'boss' });
+      this.signals.save();
+      return;
+    }
+    const xp = monsterXp(g, g.region, size);
+    const gold = monsterGold(g, g.region, size);
+    earnXp(g, xp);
+    earnGold(g, gold);
+    recordKill(g, size);
+    this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.signals.sound('xp');
+    this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
+    if (size === 3) {
+      const from = REGIONS[g.region].name;
+      if (defeatBoss(g)) {
+        this.signals.sound('region');
+        this.signals.toast({ title: 'Waystone relit!', detail: `${from} is clear. The mist lifts over ${REGIONS[g.region].name}.`, tone: 'region' });
+        this.signals.region();
+        this.reset();
+      }
+      this.signals.music('overworld');
+    } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
+      this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
+    }
+    this.signals.save();
+  }
+
+  private dropLoot(tier: number, source: string) {
+    const g = this.game;
+    const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
+    const r = loot(g, slot, tier);
+    if (r.equipped) {
+      this.signals.sound('loot');
+      this.signals.toast({ title: 'New gear equipped!', detail: `${source} · Tier ${tier}`, gear: slot, tone: 'loot' });
+    } else {
+      this.signals.sound('coin');
+      this.signals.toast({ title: 'Loot salvaged', detail: `Tier ${tier} spare sold for ${r.gold.toLocaleString('en-US')} gold` });
+    }
+  }
+
+  private openChest(tier: number) {
+    const g = this.game;
+    g.chests++;
+    this.signals.sound('chest');
+    if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
+      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest');
+    } else {
+      const gold = monsterGold(g, g.region, 2) * 3;
+      earnGold(g, gold);
+      this.rewardFloats.push({ text: `+${gold} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      this.signals.toast({ title: 'Treasure chest', detail: `+${gold.toLocaleString('en-US')} gold` });
+    }
     this.signals.save();
   }
 
@@ -232,26 +353,26 @@ export class World {
     const ctx = this.ctx;
     const cameraZ = g.z - PARTY_Z;
     const cameraX = g.x;
-    const b = this.biome;
-    const shift = Math.floor(cameraX);
-    if (b !== this.skyBiome || shift !== this.skyShift) {
-      drawSky(this.sky.getContext('2d')!, b, shift);
-      this.skyBiome = b;
-      this.skyShift = shift;
+    const region = g.region;
+    const shift = Math.floor(cameraX * 3);
+    const key = `${region}:${shift}`;
+    if (key !== this.skyKey) {
+      drawSky(this.sky.getContext('2d')!, region, shift);
+      this.skyKey = key;
     }
     ctx.drawImage(this.sky, 0, 0);
     this.drawGround(cameraX, cameraZ);
     ctx.drawImage(this.buffer, 0, 0);
 
     const objects: { depth: number; draw: () => void }[] = [];
-    const at = (x: number, z: number, render: (scale: number) => void) => {
+    const at = (x: number, z: number, render: () => void) => {
       const p = project(x - cameraX, z - cameraZ);
       if (!p) return;
       objects.push({ depth: p.depth, draw: () => {
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.scale(p.scale, p.scale);
-        render(p.scale);
+        render();
         ctx.restore();
       } });
     };
@@ -261,90 +382,88 @@ export class World {
         const roll = hash(g.seed ^ 619, x, z);
         const tx = x + (roll >>> 9 & 7) / 7;
         const tz = z + (roll >>> 12 & 7) / 7;
-        if (Math.abs(pathX(tz) - tx) < 1.8 || Math.abs(tx - g.x) < 1.5) continue;
-        if (roll % 10 < 4) {
-          at(tx, tz, () => {
-            box(ctx, '#374f52', -7, -1, 14, 2);
-            tree(ctx, 0, 0, 0.75 + (roll >>> 16 & 3) / 10, b, roll);
-          });
-        } else if (roll % 10 === 4) {
-          at(tx, tz, () => {
-            box(ctx, '#536052', -3, -3, 7, 3);
-            box(ctx, '#a5a488', -2, -4, 4, 2);
-          });
-        }
+        if (Math.abs(pathX(tz) - tx) < 1.8 || Math.abs(tx - g.x) < 1.4) continue;
+        if (roll % 10 < 4) at(tx, tz, () => tree(ctx, 0, 0, 0.8 + (roll >>> 16 & 3) / 10, region, roll));
+        else if (roll % 10 === 4) at(tx, tz, () => rock(ctx, region, roll));
       }
     }
 
     if (this.enemy) {
-      at(this.enemy.x, this.enemy.z, () => monster(ctx, b, this.clock, false));
-      if (this.enemy.big) at(this.enemy.x + 0.55, this.enemy.z + 0.2, () => monster(ctx, b, this.clock, false));
+      const e = this.enemy;
+      at(e.x, e.z, () => monster(ctx, e.look, this.clock, false));
     }
     if (this.treasure) {
-      at(this.treasure.x, this.treasure.z, () => {
-        chest(ctx);
-        const height = 22 + Math.floor(Math.sin(this.clock * 6) * 3);
-        box(ctx, '#ffeb9f', -1, -height - 3, 2, 7);
-        box(ctx, '#fff6c2', -3, -height - 1, 6, 2);
+      const t = this.treasure;
+      at(t.x, t.z, () => {
+        chest(ctx, false, t.tier);
+        const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
+        box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
+        box(ctx, '#fff6c2', -3, -hgt - 1, 6, 2);
       });
     }
 
-    const battle = this.battle;
-    const since = battle && battle.hit ? battle.elapsed - (0.32 + (battle.hit - 1) * battle.time / battle.next) : 10;
-    if (battle) {
-      const fightX = g.x + 0.06;
-      const fightZ = g.z + 1.24;
-      at(fightX, fightZ, () => {
-        box(ctx, '#2f424a', -13, 0, 26, 3);
-        monster(ctx, b, this.clock, since < 0.09);
-        box(ctx, ink, -15, -32, 30, 4);
-        const hp = Math.ceil(28 * (1 - battle.hit / battle.next));
-        box(ctx, '#9b455c', -14, -31, 28, 2);
-        if (hp) box(ctx, '#b6d375', -14, -31, hp, 2);
-        if (since < 0.55) {
-          const spell = g.jobs[(battle.hit - 1) % 4] === 3;
-          const t = since * 14;
-          ctx.globalAlpha = 1 - since * 1.5;
-          box(ctx, spell ? '#bdaeef' : '#ffde92', -17 - t, -16 - t, 5, 2);
-          box(ctx, spell ? '#e3c8ff' : '#fff1b8', 12 + t, -10 - t, 3, 4);
-          ctx.font = 'bold 11px monospace';
-          ctx.textAlign = 'center';
-          ctx.strokeStyle = ink;
-          ctx.lineWidth = 2;
-          ctx.strokeText(String(battle.damage), 6, -38 - t);
-          ctx.fillStyle = spell ? '#ead1ff' : '#fff1af';
-          ctx.fillText(String(battle.damage), 6, -38 - t);
+    const b = this.battle;
+    if (b) {
+      at(g.x + 0.04, g.z + (b.foe.look.size === 3 ? 1.8 : 1.3), () => {
+        box(ctx, '#00000040', -14, -1, 28, 3);
+        monster(ctx, b.foe.look, this.clock, b.flash > 0);
+        const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
+        box(ctx, ink, -16, top, 32, 5);
+        box(ctx, '#7a2f45', -15, top + 1, 30, 3);
+        const w = Math.ceil(30 * b.hp / b.max);
+        if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
+        for (const f of b.fx) spellFx(ctx, f.element, f.age / 0.55);
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = ink;
+        for (const f of b.floats) {
+          ctx.globalAlpha = clamp(1.4 - f.age * 1.6, 0, 1);
+          const y = top + f.y + 28 - f.age * 22;
+          ctx.strokeText(f.text, f.x, y);
+          ctx.fillStyle = f.color;
+          ctx.fillText(f.text, f.x, y);
         }
+        ctx.globalAlpha = 1;
       });
     }
 
     for (let i = 0; i < 4; i++) {
-      const lunge = battle && (battle.hit - 1) % 4 === i ? Math.max(0, 1 - since * 4.4) : 0;
-      at(g.x + (i - 1.5) * 0.55, g.z - (i % 2) * 0.17 + lunge * 0.7, () => {
-        box(ctx, '#405747', -7, -1, 14, 3);
-        const lift = battle ? lunge * 2 : Math.floor((this.clock * 8 + i * 0.5) % 2);
-        ctx.translate(0, -lift);
-        avatar(ctx, g.jobs[i], this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), lunge);
+      const swing = b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
+      const cast = b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
+      at(g.x + (i - 1.5) * 0.55, g.z - (i % 2) * 0.17 + swing * 0.5, () => {
+        box(ctx, '#00000038', -6, -1, 12, 3);
+        avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, cast);
       });
     }
 
-    objects.sort((a, b) => b.depth - a.depth).forEach(object => object.draw());
-    if (this.coinFlash > 0) {
-      for (let i = 0; i < 7; i++) {
-        const t = 1.1 - this.coinFlash;
-        const x = 90 + (i - 3) * (3 + 8 * t);
-        const y = 213 - Math.sin(Math.min(1, t) * Math.PI) * (22 + i * 2) - t * 12;
-        box(ctx, '#8c563b', x, y, 4, 5);
-        box(ctx, '#f9cd74', x, y, 3, 4);
-      }
+    objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = ink;
+    for (const f of this.rewardFloats) {
+      if (f.age < 0) continue;
+      ctx.globalAlpha = clamp(1.5 - f.age, 0, 1);
+      const y = 196 + f.y - f.age * 26;
+      ctx.strokeText(f.text, 90, y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, 90, y);
     }
+    ctx.globalAlpha = 1;
   }
 
   private drawGround(cameraX: number, cameraZ: number) {
-    const [r, g, b] = terrain[this.biome].turf;
+    const biome = BIOMES[this.game.region];
+    const [r, g, b] = biome.turf;
+    const [pr, pg, pb] = biome.path;
+    const [wr, wg, wb] = biome.water;
+    const [fr, fg, fb] = biome.fog;
     const data = this.ground.data;
     const seed = this.game.seed;
     const roads = new Map<number, number>();
+    const ripple = Math.floor(this.clock * 3);
     for (let i = 0; i < rays.length; i++) {
       const ray = rays[i];
       if (!ray) continue;
@@ -352,25 +471,31 @@ export class World {
       const wz = ray.z + cameraZ;
       const z = Math.floor(wz * 6);
       let path = roads.get(z);
-      if (path === undefined) {
-        path = pathX(z / 6);
-        roads.set(z, path);
-      }
-      const noise = hash(seed, Math.floor(wx * 6), z);
+      if (path === undefined) { path = pathX(z / 6); roads.set(z, path); }
+      const cx = Math.floor(wx * 6);
+      const noise = hash(seed, cx, z);
       const patch = hash(seed, Math.floor(wx * 0.67), Math.floor(wz * 0.67));
       const edge = Math.abs(wx - path);
       const water = Math.abs(wx - path - 5.6) < 0.62;
-      const road = edge < 1.02 || edge < 1.24 && noise % 6 < 2;
-      const flower = !road && !water && ray.fog < 0.1 && noise % 115 < 2;
-      const v = (patch % 19 - 9) + (noise % 13 - 6);
-      const shade = ray.fog;
+      const shore = !water && Math.abs(wx - path - 5.6) < 0.74;
+      const road = edge < 1.02 || (edge < 1.24 && noise % 6 < 2);
+      const flower = !road && !water && ray.fog < 0.1 && noise % 97 < 2;
+      // 16-bit style: quantize turf shading into a few bands plus checker dithering.
+      const band = ((patch % 5) - 2) * 7 + (((cx + z) & 1) && noise % 3 === 0 ? 5 : 0);
+      const v = band + (noise % 7 - 3);
+      let rr: number, gg: number, bb: number;
+      if (water) {
+        const glint = (hash(seed, cx, z + ripple) % 23) === 0 ? 50 : 0;
+        rr = wr + v + glint; gg = wg + v + glint; bb = wb + v + glint;
+      } else if (shore) { rr = pr + 20; gg = pg + 18; bb = pb + 10; }
+      else if (road) { rr = pr + v; gg = pg + v; bb = pb + v; if (edge > 0.9) { rr -= 18; gg -= 18; bb -= 14; } }
+      else if (flower) { const c = noise % 3; rr = [250, 255, 240][c]; gg = [230, 150, 240][c]; bb = [120, 190, 255][c]; }
+      else { rr = r + v; gg = g + v; bb = b + v; }
+      const s = ray.fog;
       const a = i * 4;
-      const rr = water ? 70 + v : road ? 166 + v : flower ? 221 : r + v;
-      const gg = water ? 124 + v : road ? 142 + v : flower ? 181 : g + v;
-      const bb = water ? 126 + v : road ? 96 + v : flower ? 113 : b + v;
-      data[a] = rr + (137 - rr) * shade;
-      data[a + 1] = gg + (154 - gg) * shade;
-      data[a + 2] = bb + (126 - bb) * shade;
+      data[a] = rr + (fr - rr) * s;
+      data[a + 1] = gg + (fg - gg) * s;
+      data[a + 2] = bb + (fb - bb) * s;
       data[a + 3] = 255;
     }
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);

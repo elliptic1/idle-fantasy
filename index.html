@@ -12,28 +12,29 @@
 </head>
 <body>
   <main id="game" aria-label="Idle Fantasy">
-    <canvas id="world" width="180" height="320" aria-label="Overworld. Drag or use the arrow keys to steer."></canvas>
+    <canvas id="world" width="180" height="320" aria-label="Overworld. Your party explores on its own. Drag or use the arrow keys to nudge it."></canvas>
     <header class="hud">
       <div class="masthead">
         <div class="title"><span aria-hidden="true">✦</span> Idle Fantasy</div>
-        <button id="settings" class="icon-button" aria-label="Settings">⚙</button>
+        <div class="mast-actions"><button id="shop" class="icon-button shop-button" aria-label="Shop">🜚<span>Shop</span></button><button id="settings" class="icon-button" aria-label="Settings">⚙</button></div>
       </div>
       <div class="ledger">
-        <div><span class="coin" aria-hidden="true"></span><strong id="coins">24</strong><small>coins</small></div>
-        <div><strong id="rate">0.02/s</strong><small>gear income</small></div>
+        <div class="xp-cell"><span class="xp-gem" aria-hidden="true"></span><strong id="xp">0</strong><small>XP <em id="xp-rate"></em></small></div>
+        <div><span class="coin" aria-hidden="true"></span><strong id="gold">0</strong><small>gold</small></div>
       </div>
       <div class="journey">
-        <div><span id="biome">Sunpetal Downs</span><span id="distance">0 m</span></div>
-        <progress id="journey" max="1" value="0" aria-label="Progress to the next gear region"></progress>
+        <div><span id="biome">Sunpetal Downs</span><span id="gate">0 / 24</span></div>
+        <progress id="journey" max="1" value="0" aria-label="Progress to this region's guardian"></progress>
       </div>
     </header>
     <div id="encounter" class="encounter" hidden></div>
     <div id="notice" class="notice" role="status" hidden></div>
     <footer class="controls">
-      <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Drag to steer</span><span>→</span></div>
+      <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Auto-exploring · drag to nudge</span><span>→</span></div>
       <nav aria-label="Expedition">
-        <button id="forge" class="nav-action primary"><span aria-hidden="true">⚒</span><span>Forge</span><i id="ready" aria-hidden="true"></i></button>
-        <button id="party" class="nav-action"><span aria-hidden="true">◆</span><span>Party</span></button>
+        <button id="heroes" class="nav-action primary"><span aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="dot" aria-hidden="true" hidden></i></button>
+        <button id="gear" class="nav-action"><span aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="dot" aria-hidden="true" hidden></i></button>
+        <button id="map" class="nav-action"><span aria-hidden="true">◎</span><span>Map</span></button>
       </nav>
     </footer>
     <dialog id="sheet" aria-labelledby="sheet-title">

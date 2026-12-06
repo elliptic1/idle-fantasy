@@ -1,0 +1,230 @@
+/* Title screen and prologue overlays. Everything is scoped under .intro-*. */
+
+.intro-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  background: #0b0a1f;
+  color: #fff;
+  font-family: system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.intro-layer *, .intro-layer *::before, .intro-layer *::after { box-sizing: border-box; }
+.intro-title { z-index: 41; }
+.intro-layer.intro-out {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+.intro-sr {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0; border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Title ---------- */
+
+.intro-canvas,
+.intro-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.intro-art { image-rendering: auto; }
+
+.intro-hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+.intro-hit:focus,
+.intro-hit:focus-visible { outline: none; }
+
+/* ---------- Prologue ---------- */
+
+.intro-prologue {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding:
+    max(12px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background:
+    radial-gradient(120% 60% at 50% 0%, #1d1a4a 0%, transparent 70%),
+    radial-gradient(90% 50% at 50% 100%, #1a1238 0%, transparent 75%),
+    #090a1a;
+  cursor: pointer;
+  animation: intro-fade-in 0.45s ease both;
+}
+
+.intro-topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+.intro-chapter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #c8cdf5;
+  font: 700 12px/1 ui-monospace, monospace;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.intro-dots {
+  display: flex;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.intro-dots li {
+  width: 7px;
+  height: 7px;
+  background: #343a6e;
+  box-shadow: 0 0 0 1px #0b0d24;
+}
+.intro-dots li.is-done { background: #8d93c9; }
+.intro-dots li.is-on { background: #f3c575; box-shadow: 0 0 0 1px #0b0d24, 0 0 6px #f3c57599; }
+
+.intro-skip {
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 2px solid #dfe4ff;
+  border-radius: 6px;
+  background: linear-gradient(#2c3c97, #151c55);
+  box-shadow: 0 0 0 2px #080a22, inset 0 0 0 1px #080a22;
+  color: #fff;
+  font: 700 15px/1 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  text-shadow: 1px 1px 0 #080a22;
+  cursor: pointer;
+}
+.intro-skip:hover { background: linear-gradient(#3a4cb3, #1d2670); }
+.intro-skip:focus-visible { outline: 2px solid #aee1cf; outline-offset: 3px; }
+
+.intro-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(14px, 4cqw, 26px);
+}
+
+.intro-frame {
+  position: relative;
+  width: min(100%, calc(52dvh * 1.2));
+  aspect-ratio: 180 / 150;
+  margin-inline: auto;
+  border: 3px solid #e9ecff;
+  border-radius: 4px;
+  background: #000;
+  box-shadow:
+    0 0 0 3px #0a0c26,
+    inset 0 0 0 2px #0a0c26,
+    0 10px 30px #00000080;
+}
+.intro-vignette {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.intro-frame.intro-card-in { animation: intro-card-in 0.42s ease both; }
+
+.intro-window {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: clamp(12px, 3.6cqw, 20px) clamp(14px, 4.2cqw, 24px) clamp(22px, 6cqw, 32px);
+  border: 3px solid #f2f4ff;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2e42a8 0%, #1b2677 48%, #0f1549 100%);
+  box-shadow:
+    0 0 0 3px #090c28,
+    inset 0 0 0 2px #090c28,
+    inset 0 3px 0 2px #ffffff1c,
+    0 10px 28px #00000080;
+  color: #fff;
+  text-align: left;
+  font: 600 clamp(16px, 4.5cqw, 24px)/1.5 system-ui, sans-serif;
+  text-shadow: 2px 2px 0 #080b26;
+  cursor: pointer;
+  appearance: none;
+}
+.intro-window:focus,
+.intro-window:focus-visible { outline: none; }
+.intro-window:focus-visible { border-color: #f3c575; }
+.intro-window .intro-name {
+  display: block;
+  margin-bottom: 0.2em;
+  color: #f3c575;
+  font: 700 clamp(11px, 3cqw, 15px)/1.2 ui-monospace, monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.intro-rest { opacity: 0; }
+.intro-caret {
+  position: absolute;
+  right: clamp(12px, 3.6cqw, 20px);
+  bottom: clamp(7px, 2cqw, 12px);
+  color: #f3c575;
+  font-size: 0.7em;
+  line-height: 1;
+  opacity: 0;
+}
+.intro-window.is-done .intro-caret {
+  opacity: 1;
+  animation: intro-caret 0.9s steps(2, jump-none) infinite;
+}
+
+@keyframes intro-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes intro-card-in {
+  from { opacity: 0; filter: brightness(2.2); }
+  to { opacity: 1; filter: none; }
+}
+@keyframes intro-caret {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-prologue,
+  .intro-frame.intro-card-in,
+  .intro-window.is-done .intro-caret { animation: none; }
+  .intro-layer.intro-out { transition-duration: 0.2s; }
+}

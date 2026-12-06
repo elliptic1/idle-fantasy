@@ -1,0 +1,124 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { applyGrant, markGranted, type Game, type PurchaseGrant } from '../economy';
+import { PRODUCTS, productById, type Product } from './catalog';
+
+// Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
+// Rewards are granted only for purchases Play reports as PURCHASED. Tokens are recorded in the
+// save *before* the purchase is acknowledged/consumed, so a crash between the two never grants
+// twice, and unfinished purchases are retried on every connect.
+
+export interface NativePurchase {
+  token: string; orderId: string | null; productIds: string[];
+  state: 'purchased' | 'pending' | 'unspecified'; acknowledged: boolean; quantity: number; purchaseTime: number;
+}
+interface NativeProduct { id: string; title: string; name: string; description: string; price: string; priceMicros: number; currency: string }
+interface IdleBillingPlugin {
+  connect(): Promise<{ available: boolean; responseCode: number }>;
+  queryProducts(o: { ids: string[] }): Promise<{ products: NativeProduct[] }>;
+  purchase(o: { id: string }): Promise<{ launched: boolean; responseCode: number }>;
+  getPurchases(): Promise<{ purchases: NativePurchase[] }>;
+  finish(o: { token: string; consume: boolean }): Promise<{ ok: boolean; responseCode: number }>;
+  addListener(event: 'purchasesUpdated', fn: (e: { purchases: NativePurchase[]; canceled?: boolean; error?: number }) => void): Promise<PluginListenerHandle>;
+}
+
+const IdleBilling = registerPlugin<IdleBillingPlugin>('IdleBilling');
+
+export type ShopState = 'web' | 'connecting' | 'ready' | 'unavailable';
+export interface ShopEvents {
+  granted: (p: Product, g: PurchaseGrant) => void;
+  pending: (p: Product) => void;
+  canceled: () => void;
+  error: (message: string) => void;
+  changed: () => void;
+  save: () => boolean;
+}
+
+export class Shop {
+  state: ShopState = Capacitor.getPlatform() === 'android' ? 'connecting' : 'web';
+  prices = new Map<string, string>();
+  pendingIds = new Set<string>();
+  private busy = false;
+
+  constructor(private readonly game: Game, private readonly events: ShopEvents) {}
+
+  /** True when real purchases are possible (native Android with Play Billing connected). */
+  get available() { return this.state === 'ready'; }
+
+  owned(id: string) { return this.game.iap.owned.includes(id); }
+
+  async start() {
+    if (this.state === 'web') return;
+    try {
+      await IdleBilling.addListener('purchasesUpdated', e => {
+        if (e.canceled) this.events.canceled();
+        else if (e.error !== undefined) this.events.error(`Purchase failed (code ${e.error}).`);
+        void this.process(e.purchases ?? []);
+      });
+      const c = await IdleBilling.connect();
+      if (!c.available) { this.state = 'unavailable'; this.events.changed(); return; }
+      const { products } = await IdleBilling.queryProducts({ ids: PRODUCTS.map(p => p.id) });
+      for (const p of products) this.prices.set(p.id, p.price);
+      this.state = 'ready';
+      this.events.changed();
+      await this.restore();
+    } catch {
+      this.state = 'unavailable';
+      this.events.changed();
+    }
+  }
+
+  async restore() {
+    if (this.state !== 'ready') return;
+    try { await this.process((await IdleBilling.getPurchases()).purchases); } catch { /* retried on next connect */ }
+  }
+
+  async buy(id: string) {
+    const p = productById(id);
+    if (!p || !this.available || this.busy) return;
+    if (!p.consumable && this.owned(id)) return;
+    this.busy = true;
+    try {
+      const r = await IdleBilling.purchase({ id });
+      if (!r.launched) this.events.error('The store could not start this purchase.');
+    } catch {
+      this.events.error('The store is not available right now.');
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Grant + finish every PURCHASED purchase; remember PENDING ones to show them as pending. */
+  private async process(list: NativePurchase[]) {
+    const g = this.game;
+    this.pendingIds.clear();
+    for (const pu of list) {
+      for (const id of pu.productIds) {
+        const product = productById(id);
+        if (!product) continue;
+        if (pu.state === 'pending') { this.pendingIds.add(id); this.events.pending(product); continue; }
+        if (pu.state !== 'purchased') continue;
+        const before = structuredClone(g);
+        let fresh = false;
+        if (!product.consumable && pu.acknowledged && !g.iap.granted.includes(pu.token)) {
+          // Already acknowledged on another install / before data was cleared: show as owned,
+          // never grant a second time.
+          g.iap.granted.push(pu.token);
+        } else if (markGranted(g, pu.token)) {
+          fresh = true;
+        }
+        if (!product.consumable && !g.iap.owned.includes(id)) g.iap.owned.push(id);
+        const result = fresh ? applyGrant(g, product.grant) : null;
+        if (!this.events.save()) {
+          Object.assign(g, before);
+          this.events.error('Purchase will be retried when progress can be saved.');
+          continue;
+        }
+        if (result) this.events.granted(product, result);
+        try {
+          await IdleBilling.finish({ token: pu.token, consume: product.consumable });
+        } catch { /* retried via restore() on the next connect */ }
+      }
+    }
+    this.events.changed();
+  }
+}
