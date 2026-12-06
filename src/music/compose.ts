@@ -214,11 +214,29 @@ export function compileTheme(def: ThemeDef): Score {
       events.push(alt ? { t: base + swingT(t), d: dd, ch, midi, vel, alt } : { t: base + swingT(t), d: dd, ch, midi, vel });
     };
 
+    /** Extend a note on `ch` with this pitch that ends exactly at `t` (within
+     *  this section or carried over from the previous one). */
+    const tie = (ch: number, t: number, d: number, midi: number): boolean => {
+      const at = base + t;
+      for (let i = events.length - 1; i >= 0 && i >= events.length - 1500; i--) {
+        const e = events[i];
+        if (e.ch !== ch || !('midi' in e)) continue;
+        if (e.midi === midi && Math.abs(e.t + e.d - at) < 1e-6) {
+          e.d += Math.min(d, len - t);
+          return true;
+        }
+      }
+      return false;
+    };
+
     // ---- pad
     if (padCh >= 0 && s.pad !== '-') {
       const pat = s.pad ?? 'hold';
       if (pat === 'hold') {
-        for (const c of voiced) for (const m of c.voices) push(padCh, c.t, c.d, m, 0.9);
+        // Common tones between successive chords are tied, not re-struck.
+        for (const c of voiced) for (const m of c.voices) {
+          if (!tie(padCh, c.t, c.d, m)) push(padCh, c.t, c.d, m, 0.9);
+        }
       } else {
         forEachBarToken(pat, s.bars, spb, `${id}/${where} pad`, (t, d, tok) => {
           if (tok === '.') return;
@@ -236,6 +254,12 @@ export function compileTheme(def: ThemeDef): Score {
       let lastBass: ScoreEv | null = null;
       forEachBarToken(s.bass, s.bars, spb, `${id}/${where} bass`, (t, d, tok, ext) => {
         if (tok === '.') { lastBass = null; return; }
+        // A held pedal ('P' or 'R' filling whole bars) continues instead of re-striking.
+        if ((tok === 'P' || tok === 'R') && d >= spb) {
+          const { c } = chordAt(t);
+          const m0 = tok === 'P' ? pedal : c.bass;
+          if (tie(bassCh, t, d, m0)) { lastBass = null; return; }
+        }
         if (tok === '-') {
           // Tie: lengthen the previous bass note.
           if (lastBass && 'd' in lastBass) lastBass.d = Math.min(lastBass.d + d, len - (lastBass.t - base));
@@ -350,7 +374,11 @@ export function compileTheme(def: ThemeDef): Score {
       const line = parseLine(s.drone, scaleLen, spb, `${id}/${where} drone`);
       const ll = lineLength(line);
       for (let off = 0; off < len; off += ll) {
-        for (const n of line) if (n.step !== null) push(droneCh, off + n.t, n.d, stepMidi(k, n.step, n.chroma, dOct), 0.9);
+        for (const n of line) {
+          if (n.step === null) continue;
+          const m = stepMidi(k, n.step, n.chroma, dOct);
+          if (!tie(droneCh, off + n.t, n.d, m)) push(droneCh, off + n.t, n.d, m, 0.9);
+        }
       }
     }
 

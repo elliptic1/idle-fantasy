@@ -134,7 +134,9 @@ export function playNote(
   midi: number, t: number, holdSec: number, vel: number, vib?: AudioNode | null,
 ): number {
   const f = mtof(midi);
-  let hold = holdSec * inst.gate;
+  // Gate is articulation: the gap before the next note scales with short
+  // notes but is capped, so long tied notes and pedals hold their full length.
+  let hold = holdSec - (1 - inst.gate) * Math.min(holdSec, 0.4);
   if (inst.maxHold !== undefined) hold = Math.min(hold, inst.maxHold);
   hold = Math.max(hold, inst.a + 0.01);
   const end = t + hold;
