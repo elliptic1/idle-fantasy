@@ -5,13 +5,13 @@ import { BLOCKED, danger, planet, regionAt, Tile, WATER, type Planet, type PoiKi
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite } from './bigworld/sprites';
-import { cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, SHARD_CAP } from './bigworld/explore';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
-  format, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
+  attack, BIG_CHANCE, BOSS_TIME, earnGold, earnXp, encounterLevel, interval, loot,
+  format, gearCap, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
 
@@ -196,7 +196,7 @@ export class World {
   private pathAt = -99;
   private nextDangerCheck = 0;
   private warnedRegion = -1;
-  readonly explorer: Explorer;
+  explorer: Explorer;
   private nextReveal = 0;
   private delve: { poi: ChartPoi; left: number; next: number } | null = null;
   private lairBlock = new Map<string, number>();
@@ -219,7 +219,7 @@ export class World {
     const w = game.world;
     const valid = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
     if (!w || !valid(w.p) || !valid(w.f)) {
-      const at = placeForRegion(game.seed, game.region);
+      const at = placeForRegion(game.seed, Math.round(game.legacy?.region ?? 0));
       game.world = { p: at.p, f: at.f };
     } else {
       w.p = norm(w.p);
@@ -259,10 +259,13 @@ export class World {
     this.skyKey = '';
   }
 
-  /** v1 map travel: jump to the planet region that stands in for v1 region r. */
-  travelTo(r: number) {
-    const at = placeForRegion(this.game.seed, r);
-    this.jump(at.p, at.f);
+  /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
+  resync() {
+    const w = this.game.world!;
+    if (this.chart.toChart(w.p) && angle(w.p, this.chart.anchor) * RADIUS < 8 && this.pole === w.pole) return;
+    // The offline walk wrote fog/journal into the save: reload them before revealing more.
+    this.explorer = new Explorer(this.game.seed, w);
+    this.jump(w.p, w.f);
   }
 
   /** Teleport (fast travel / v1 map). Keeps fog, journal and found places. */
@@ -327,6 +330,8 @@ export class World {
   private checkRegion(quiet = false) {
     const id = regionAt(this.game.seed, this.pos);
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
+    this.power = partyPower(this.game);
+    this.game.level = encounterLevel(this.placeLevel, this.power);
     if (id === this.region) return;
     this.region = id;
     const reg = this.planet.regions[id];
@@ -398,7 +403,7 @@ export class World {
     if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
       const p = this.ahead(11, dir * 1.7);
-      if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.region, hash(g.seed, g.chests, 9)) };
+      if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
       else this.nextChest = this.clock + 2;
     }
     if (this.treasure) {
@@ -578,7 +583,7 @@ export class World {
         ex.record(entry); ex.mark(q.id, now);
         this.signals.sound('chest');
         g.chests++;
-        this.dropLoot(Math.max(1, tierCap(g.region)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
+        this.dropLoot(Math.max(1, tierCap(g.level)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
         break;
       }
       case 'dungeon': {
@@ -598,7 +603,7 @@ export class World {
           ? { archetype: [6, 7, 15][q.region % 3], hue: 190, size: 3, seed: q.region }
           : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
         this.enemy = null;
-        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: g.region + 1 });
+        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: Math.max(reg.level, g.level) + 1 });
         this.signals.toast({ title: `${reg.guardian} awakens!`, detail: 'An optional guardian. Win within 40 s for a great reward.', tone: 'boss' });
         break;
       }
@@ -617,7 +622,7 @@ export class World {
     this.startBattle({
       p: d.poi.p, look: { archetype, hue: info.hue[pick], size: 2, seed: roll },
       name: `Delve ${4 - d.left}/3 · ${ADJECTIVES[reg.palette][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false,
-      delve: d.poi.id, level: g.region + 0.5,
+      delve: d.poi.id, level: g.level + 0.5,
     });
   }
 
@@ -636,13 +641,13 @@ export class World {
   private explore() {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
-      const roll = hash(g.seed, ++this.spawnCount, g.region);
+      const roll = hash(g.seed, ++this.spawnCount, this.region);
       const side = ((roll >>> 16) % 3 - 1) * 0.6;
       const p = this.ahead(10, side);
       if (this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
-      const info = REGIONS[g.region];
-      const boss = bossReady(g);
-      const sea = !boss && this.chart.water(p);
+      const info = REGIONS[this.palette];
+      const boss = false;
+      const sea = this.chart.water(p);
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       let archetype: number, hue: number, name: string;
       if (boss) {
@@ -656,8 +661,7 @@ export class World {
         const adj = ADJECTIVES[this.palette][(roll >>> 12) % 4];
         name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       }
-      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
-      if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
+      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss, level: g.level };
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
@@ -673,7 +677,7 @@ export class World {
   }
 
   private startBattle(foe: Target) {
-    const max = monsterHp(foe.level ?? this.game.region, foe.look.size);
+    const max = monsterHp(foe.level ?? this.game.level, foe.look.size);
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
@@ -730,7 +734,7 @@ export class World {
     const b = this.battle!;
     this.battle = null;
     const size = b.foe.look.size;
-    const lvl = b.foe.level ?? g.region;
+    const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
     if (!won && b.foe.delve) {
       this.delve = null;
@@ -744,19 +748,14 @@ export class World {
       this.avoidDanger(true);
       return;
     }
-    if (!won) {
-      bossRetreat(g);
-      this.nextEnemy = this.clock + 3;
-      this.signals.music('overworld');
-      this.signals.toast({ title: `${b.foe.name} retreats`, detail: 'Level up your heroes and upgrade gear, then try again.', tone: 'boss' });
-      this.signals.save();
-      return;
-    }
+    if (!won) return;
     const xp = monsterXp(g, lvl, size);
     const gold = monsterGold(g, lvl, size);
     earnXp(g, xp);
     earnGold(g, gold);
-    recordKill(g, size);
+    if (recordKill(g, lvl)) {
+      this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
+    }
     this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
@@ -769,19 +768,10 @@ export class World {
         this.explorer.mark(d.poi.id, Date.now());
         g.chests++;
         this.signals.sound('chest');
-        this.dropLoot(Math.max(1, tierCap(g.region)), `Treasure room of ${d.poi.name}`);
+        this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure room of ${d.poi.name}`);
       }
-    } else if (size === 3) {
-      const from = REGIONS[g.region].name;
-      if (defeatBoss(g)) {
-        this.signals.sound('region');
-        this.signals.toast({ title: 'Waystone relit!', detail: `${from} is clear. The mist lifts over ${REGIONS[g.region].name}.`, tone: 'region' });
-        this.signals.region();
-        this.reset();
-      }
-      this.signals.music('overworld');
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
-      this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
+      this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
     }
     this.signals.save();
   }
@@ -799,12 +789,12 @@ export class World {
     const r = rates(g);
     const xp = Math.ceil(r.xp * 600), gold = Math.ceil(r.gold * 600);
     earnXp(g, xp); earnGold(g, gold);
-    g.totalKills++;
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('region');
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
-    this.dropLoot(Math.max(1, tierCap(g.region + 1)), `Guarded by the ${b.foe.name}`);
+    this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
+    recordKill(g, b.foe.level ?? g.level);
     this.signals.save();
   }
 
@@ -828,7 +818,7 @@ export class World {
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest');
     } else {
-      const gold = monsterGold(g, g.region, 2) * 3;
+      const gold = monsterGold(g, g.level, 2) * 3;
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${gold} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.signals.toast({ title: 'Treasure chest', detail: `+${gold.toLocaleString('en-US')} gold` });

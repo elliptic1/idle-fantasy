@@ -1,6 +1,7 @@
 import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
+import { offlineWalk, OFFLINE_MAX_TILES, OFFLINE_SPEED } from './bigworld/offline';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
@@ -8,8 +9,11 @@ import type { WorldSave } from './bigworld/explore';
 //  - Gold is the item pool: tap to upgrade weapon / armor / trinket.
 //  - Nothing is auto-spent. Found loot auto-equips if it is a higher tier.
 //  - Offline: full rate 8 h, 60% for the next 16 h, 30% for the next 24 h, nothing
-//    after 48 h away -> hard cap of 24.8 equivalent hours. Offline kills never pass a
-//    region's boss gate, and hero/gear levels are capped by the unlocked region.
+//    after 48 h away -> hard cap of 24.8 equivalent hours.
+//  - Big World (1.1, design docs/big-world-design.md §4): monsters scale with a continuous
+//    encounter level L = max(danger where the party stands, party power - 1.5). Renown (the
+//    highest level beaten while watched) sets the hero/gear caps, so offline time and
+//    purchases can never skip the adventure.
 // ---------------------------------------------------------------------------
 
 export const jobs = [
@@ -31,18 +35,23 @@ export interface Row { level: number; tier: number }
 export interface Hero { job: number; level: number }
 export interface Away {
   seconds: number; effective: number; xp: number; gold: number; kills: number;
-  loot: { slot: number; tier: number }[]; region: number; capped: boolean;
+  loot: { slot: number; tier: number }[]; level: number; capped: boolean;
+  /** Offline walk: tiles walked and names of places found on the way. */
+  walked?: number; found?: string[];
 }
+/** 1.0 fields kept for the record after migration (unused by 1.1). */
+export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
 export interface Game {
-  version: 2;
+  version: 3;
   seed: number;
   xp: number; gold: number; xpTotal: number; goldTotal: number;
-  distance: number; x: number; z: number;
+  distance: number;
   heroes: Hero[];
   gear: Row[];
-  region: number;      // region the party is exploring
-  unlocked: number;    // highest region unlocked
-  kills: number[];     // kills per region (boss gate progress)
+  /** Current encounter level L (continuous; design §4.2). */
+  level: number;
+  /** Highest floor(L) defeated while watched. Sets the level and gear caps. */
+  renown: number;
   totalKills: number;
   chests: number;
   muted: boolean; music: boolean; introSeen: boolean;
@@ -52,23 +61,28 @@ export interface Game {
   iap: { granted: string[]; owned: string[] };
   /** Big World: party position (unit vector) and heading on the planet. */
   world?: WorldSave;
+  legacy?: Legacy;
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
   return {
-    version: 2, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0, x: 0, z: 0,
+    version: 3, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0,
     heroes: [0, 1, 2, 3].map(job => ({ job, level: 1 })),
     gear: Array.from({ length: 12 }, () => ({ level: 1, tier: 1 })),
-    region: 0, unlocked: 0, kills: Array(REGIONS.length).fill(0), totalKills: 0, chests: 0,
+    level: 0, renown: 0, totalKills: 0, chests: 0,
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
     iap: { granted: [], owned: [] },
   };
 }
 
-// ---- caps & gates ---------------------------------------------------------
-export const levelCap = (g: Game) => 12 + 10 * g.unlocked;
-export const gearCap = (g: Game) => 15 + 12 * g.unlocked;
-export const tierCap = (region: number) => Math.min(8, 1 + Math.floor(region * 0.8));
+// ---- caps ---------------------------------------------------------------------
+export const levelCap = (g: Game) => 12 + 10 * g.renown;
+export const gearCap = (g: Game) => 15 + 12 * g.renown;
+/** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
+export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
+export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) * 0.8));
+/** Encounter level from the local danger and party power (design §4.2). */
+export const encounterLevel = (danger: number, power: number) => Math.max(0, danger, power - 1.5);
 
 // ---- heroes -----------------------------------------------------------------
 export function levelCost(level: number) {
@@ -132,26 +146,27 @@ export function partyDps(g: Game) {
 
 /** Party power P: the level at which a normal foe falls in about 4 s (design §4.2). */
 export function partyPower(g: Game) {
-  return Math.log(Math.max(1e-9, partyDps(g) * 4 / 28)) / Math.log(3.4);
+  const e = Math.log(Math.max(1e-9, partyDps(g) * 4 / 28)) / Math.log(3.4);
+  return e <= 9 ? e : 9 + (e - 9) / 0.6; // invert eff()
 }
 
 // ---- monsters & rewards -----------------------------------------------------
 export const SIZE_HP = [0, 1, 2.6, 14];
-export function monsterHp(region: number, size: number) {
-  return Math.ceil(28 * 3.4 ** region * SIZE_HP[size]);
+export function monsterHp(level: number, size: number) {
+  return Math.ceil(28 * 3.4 ** eff(level) * SIZE_HP[size]);
 }
-export function monsterXp(g: Game, region: number, size: number) {
-  return Math.ceil(5 * 2.6 ** region * SIZE_HP[size] * (1 + 0.15 * perk(g, 3)) * rewardBonus(g));
+export function monsterXp(g: Game, level: number, size: number) {
+  return Math.ceil(5 * 2.6 ** eff(level) * SIZE_HP[size] * (1 + 0.15 * perk(g, 3)) * rewardBonus(g));
 }
-export function monsterGold(g: Game, region: number, size: number) {
-  return Math.ceil(3 * 2.5 ** region * SIZE_HP[size] * (1 + 0.2 * perk(g, 0)) * rewardBonus(g));
+export function monsterGold(g: Game, level: number, size: number) {
+  return Math.ceil(3 * 2.5 ** eff(level) * SIZE_HP[size] * (1 + 0.2 * perk(g, 0)) * rewardBonus(g));
 }
 
 export const TRAVEL = 3.2;      // seconds of walking between encounters
 export const BIG_CHANCE = 0.18;
 
-/** Expected kill rate, XP/s and gold/s while exploring a region (used for offline). */
-export function rates(g: Game, region = g.region) {
+/** Expected kill rate, XP/s and gold/s at an encounter level (used for offline and packs). */
+export function rates(g: Game, region = g.level) {
   const dps = partyDps(g);
   const avgSize = 1 + BIG_CHANCE * (SIZE_HP[2] - 1);
   const fight = monsterHp(region, 1) * avgSize / dps;
@@ -257,7 +272,7 @@ export function loot(g: Game, slot: number, tier: number) {
     row.tier = tier;
     return { equipped: true, gold: 0 };
   }
-  const gold = Math.ceil(monsterGold(g, g.region, 1) * 4 * tier);
+  const gold = Math.ceil(monsterGold(g, g.level, 1) * 4 * tier);
   earnGold(g, gold);
   return { equipped: false, gold };
 }
@@ -267,31 +282,13 @@ export function lootTier(region: number, roll: number) {
   return Math.max(1, cap - (roll % 3 === 0 ? 1 : 0) - (roll % 7 === 0 ? 1 : 0));
 }
 
-// ---- regions ----------------------------------------------------------------
-export function bossReady(g: Game) {
-  return g.region === g.unlocked && g.unlocked < REGIONS.length - 1 && g.kills[g.region] >= KILLS_FOR_BOSS;
-}
-
-export function recordKill(g: Game, size: number) {
+// ---- kills & renown -------------------------------------------------------------
+/** A watched win at encounter level `level` (live play only; offline never calls this). */
+export function recordKill(g: Game, level: number) {
   g.totalKills++;
-  if (size < 3) g.kills[g.region] = Math.min(KILLS_FOR_BOSS, g.kills[g.region] + 1);
-}
-
-export function defeatBoss(g: Game) {
-  if (g.region !== g.unlocked || g.unlocked >= REGIONS.length - 1) return false;
-  g.unlocked++;
-  g.region = g.unlocked;
-  return true;
-}
-
-export function bossRetreat(g: Game) {
-  g.kills[g.region] = Math.max(0, KILLS_FOR_BOSS - 6);
-}
-
-export function travel(g: Game, region: number) {
-  if (region < 0 || region > g.unlocked) return false;
-  g.region = region;
-  return true;
+  const r = Math.floor(Math.max(0, level) + 1e-9);
+  if (r > g.renown) { g.renown = r; return true; }
+  return false;
 }
 
 // ---- offline ------------------------------------------------------------------
@@ -304,26 +301,25 @@ export function effectiveSeconds(seconds: number) {
 export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 24.8
 
 /**
- * Rewards for `eff` seconds of full-rate idle play in the current region. Kills only fill the
- * current region's guardian gate (guardians need the party to be watched), and loot tiers are
- * capped by region, so no amount of idle time (offline or purchased) skips content.
+ * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
+ * the level caps) never moves, and loot tiers are capped by level, so no amount of idle time
+ * (offline or purchased) skips content.
  */
 export function idleRewards(g: Game, eff: number) {
   const r = rates(g);
   const kills = Math.floor(eff * r.kps);
-  g.kills[g.region] = Math.min(KILLS_FOR_BOSS, g.kills[g.region] + kills);
   g.totalKills += kills;
   const found: { slot: number; tier: number }[] = [];
   const finds = Math.min(3, Math.floor(eff / 5400));
   for (let k = 0; k < finds; k++) {
     const roll = (g.seed ^ Math.imul(g.totalKills + k, 2654435761)) >>> 0;
-    found.push({ slot: roll % 12, tier: lootTier(g.region, roll >>> 4) });
+    found.push({ slot: roll % 12, tier: lootTier(g.level, roll >>> 4) });
   }
   return { xp: Math.floor(eff * r.xp), gold: Math.floor(eff * r.gold), kills, loot: found };
 }
 
 // ---- purchases ----------------------------------------------------------------------
-export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[] }
+export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[] }
 
 /**
  * Apply a paid grant (hours of the current-region idle rate). XP and gold go into the pools;
@@ -340,7 +336,12 @@ export function applyGrant(g: Game, grant: { xpHours?: number; goldHours?: numbe
     out.xp += s.xp;
     out.gold += s.gold;
     out.kills = s.kills;
-    const tier = Math.max(1, tierCap(g.region) - 1);
+    // The skip also walks the party on, exactly like time away (capped, avoiding danger).
+    if (g.world) {
+      const w = offlineWalk(g.seed, g.world, grant.skipHours * 3600 * OFFLINE_SPEED, partyPower(g), Date.now());
+      out.walked = w.walked; out.found = w.found;
+    }
+    const tier = Math.max(1, tierCap(g.level) - 1);
     const slot = g.gear.findIndex(row => row.tier < tier);
     if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier) });
   }
@@ -371,11 +372,14 @@ export function settleAbsence(g: Game, now: number) {
   }
   const { xp, gold, kills, loot: found } = idleRewards(g, eff);
   if (xp < 1 && !prior) return;
+  const walkedBefore = prior?.walked ?? 0;
+  const trip = g.world ? offlineWalk(g.seed, g.world, Math.min(eff * OFFLINE_SPEED, OFFLINE_MAX_TILES - walkedBefore), partyPower(g), now) : null;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,
     xp: (prior?.xp ?? 0) + xp, gold: (prior?.gold ?? 0) + gold, kills: (prior?.kills ?? 0) + kills,
-    loot: lootFound, region: g.region, capped: totalAway >= MAX_AWAY_HOURS * 3600,
+    loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600,
+    walked: walkedBefore + (trip?.walked ?? 0), found: [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40),
   };
 }
 
@@ -391,31 +395,77 @@ export function collect(g: Game) {
 }
 
 // ---- save -----------------------------------------------------------------------
-export function readSave(raw: string | null, now: number): Game {
+export const BACKUP_KEY = 'idle-fantasy.v2.bak';
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER;
+const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+const vec = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(num) && Math.hypot(...(v as number[])) > 0.5;
+
+/** Fields shared by v2 and v3 saves. */
+function commonOk(g: any) {
+  return [g.xp, g.gold, g.xpTotal, g.goldTotal, g.distance, g.stamp].every(v => num(v) && v >= 0) &&
+    int(g.seed, 0, 2 ** 32 - 1) &&
+    int(g.totalKills, 0, Number.MAX_SAFE_INTEGER) && int(g.chests, 0, Number.MAX_SAFE_INTEGER) &&
+    Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every((h: Hero) => int(h.job, 0, 3) && int(h.level, 1, 1000)) &&
+    Array.isArray(g.gear) && g.gear.length === 12 && g.gear.every((r: Row) => int(r.level, 1, 1000) && int(r.tier, 1, 8)) &&
+    g.iap && Array.isArray(g.iap.granted) && g.iap.granted.every((t: unknown) => typeof t === 'string') &&
+    Array.isArray(g.iap.owned) && g.iap.owned.every((t: unknown) => typeof t === 'string') &&
+    typeof g.muted === 'boolean' && typeof g.music === 'boolean' && typeof g.introSeen === 'boolean' &&
+    (g.pending === null || (typeof g.pending === 'object' && num(g.pending.xp) && num(g.pending.gold) && num(g.pending.seconds) && Array.isArray(g.pending.loot)));
+}
+
+function v2Ok(g: any) {
+  return g && g.version === 2 && commonOk(g) && num(g.x) && num(g.z) &&
+    int(g.unlocked, 0, REGIONS.length - 1) && int(g.region, 0, g.unlocked) &&
+    Array.isArray(g.kills) && g.kills.length === REGIONS.length && g.kills.every((k: unknown) => int(k, 0, KILLS_FOR_BOSS));
+}
+
+function v3Ok(g: any) {
+  const w = g?.world;
+  return g && g.version === 3 && commonOk(g) && num(g.level) && g.level >= 0 && int(g.renown, 0, 100_000) &&
+    (w === undefined || (w && typeof w === 'object' && vec(w.p) && vec(w.f)));
+}
+
+/**
+ * v2 (1.0) -> v3 (1.1). Every 1.0 field that still means something is kept as-is (heroes, pools,
+ * totals, gear, chests, kills total, IAP ledger, settings, intro flag, stamp, pending away summary).
+ * Renown = unlocked, so the caps are unchanged. The party is placed by `place` (the world module
+ * picks a region of matching level/biome); the old region/kills/x/z are kept under `legacy`.
+ */
+export function migrateV2toV3(v2: any, place?: (region: number, seed: number) => WorldSave): Game {
+  const { region, unlocked, kills, x, z, ...rest } = v2;
+  const g = { ...rest, version: 3, level: region, renown: unlocked } as Game;
+  g.legacy = { region, unlocked, kills: [...kills], x, z, distance: v2.distance };
+  if (g.pending) {
+    const p = g.pending as Away & { region?: number };
+    p.level = p.region ?? region;
+    delete p.region;
+  }
+  if (place) g.world = place(region, v2.seed);
+  return g;
+}
+
+export function readSave(raw: string | null, now: number, place?: (region: number, seed: number) => WorldSave): Game {
   if (!raw) return newGame(now);
   try {
-    const g = JSON.parse(raw) as Game;
+    let g = JSON.parse(raw);
     if (g && typeof g === 'object' && !g.iap) g.iap = { granted: [], owned: [] };
-    const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER;
-    const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
-    const ok = g && g.version === 2 &&
-      [g.xp, g.gold, g.xpTotal, g.goldTotal, g.distance, g.stamp].every(v => num(v) && v >= 0) &&
-      num(g.x) && num(g.z) && int(g.seed, 0, 2 ** 32 - 1) &&
-      int(g.unlocked, 0, REGIONS.length - 1) && int(g.region, 0, g.unlocked) &&
-      Array.isArray(g.kills) && g.kills.length === REGIONS.length && g.kills.every(k => int(k, 0, KILLS_FOR_BOSS)) &&
-      int(g.totalKills, 0, Number.MAX_SAFE_INTEGER) && int(g.chests, 0, Number.MAX_SAFE_INTEGER) &&
-      Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every(h => int(h.job, 0, 3) && int(h.level, 1, 1000)) &&
-      Array.isArray(g.gear) && g.gear.length === 12 && g.gear.every(r => int(r.level, 1, 1000) && int(r.tier, 1, 8)) &&
-      Array.isArray(g.iap.granted) && g.iap.granted.every(t => typeof t === 'string') &&
-      Array.isArray(g.iap.owned) && g.iap.owned.every(t => typeof t === 'string') &&
-      typeof g.muted === 'boolean' && typeof g.music === 'boolean' && typeof g.introSeen === 'boolean' &&
-      (g.pending === null || (typeof g.pending === 'object' && num(g.pending.xp) && num(g.pending.gold) && num(g.pending.seconds) && Array.isArray(g.pending.loot)));
-    if (!ok) return newGame(now);
+    if (v2Ok(g)) g = migrateV2toV3(g, place);
+    if (!v3Ok(g)) return newGame(now);
     settleAbsence(g, now);
-    return g;
+    return g as Game;
   } catch {
     return newGame(now);
   }
+}
+
+/** Read the save from storage, backing up a 1.0 (v2) save once before it is ever rewritten. */
+export function loadSave(storage: { getItem(k: string): string | null; setItem(k: string, v: string): void }, now: number, place?: (region: number, seed: number) => WorldSave) {
+  let raw: string | null = null;
+  try { raw = storage.getItem(SAVE_KEY); } catch { /* unavailable storage: new game */ }
+  try {
+    if (raw && JSON.parse(raw)?.version === 2 && !storage.getItem(BACKUP_KEY)) storage.setItem(BACKUP_KEY, raw);
+  } catch { /* backup is best effort; the original stays in place until the next save */ }
+  return readSave(raw, now, place);
 }
 
 // ---- formatting -----------------------------------------------------------------

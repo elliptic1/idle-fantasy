@@ -222,3 +222,5 @@ h1, h2, p { margin: 0; }
 .map-filters { display: flex; flex-wrap: wrap; gap: 1.4cqw; margin: 2cqw 0; }
 .chip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 0.35em 0.9em; font: inherit; font-size: clamp(12px, 3cqw, 16px); }
 .chip.on { border-color: #ffe066; color: #ffe066; }
+#gate[data-danger="mid"] { color: #ffd166; }
+#gate[data-danger="high"] { color: #ff7a7a; }

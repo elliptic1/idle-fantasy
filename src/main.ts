@@ -1,11 +1,11 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
-import { REGIONS, SPELLS } from './content';
+import { SPELLS } from './content';
 import {
   attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  interval, jobs, KILLS_FOR_BOSS, levelAll, levelCap, levelCost, levelUp, MAX_EFFECTIVE_HOURS, nextSpell, rates,
-  readSave, SAVE_KEY, settleAbsence, slots, spells, travel, upgrade, upgradeBest, upgradeCost, type Row,
+  interval, jobs, levelAll, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
 import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
@@ -14,6 +14,7 @@ import { World, type Notice } from './world';
 import { hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, type GlobeView } from './bigworld/mapview';
 import type { JournalEntry } from './bigworld/explore';
 import { angle, RADIUS } from './bigworld/sphere';
+import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
@@ -26,7 +27,12 @@ const content = byId('sheet-content');
 const close = byId<HTMLButtonElement>('close-sheet');
 const notice = byId('notice');
 const encounter = byId('encounter');
-const game = readSave(readStored(), Date.now());
+const storage = {
+  getItem: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  setItem: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* best effort */ } },
+};
+// 1.0 saves are backed up once to idle-fantasy.v2.bak, then migrated (party placed on the planet).
+const game = loadSave(storage, Date.now(), (region, seed) => ({ ...placeForRegion(seed, region) }));
 const native = Capacitor.isNativePlatform();
 const keys = new Set<string>();
 let panel = '';
@@ -41,10 +47,6 @@ let steer = 0;
 let storageError = false;
 let track: Track = 'title';
 const queue: Notice[] = [];
-
-function readStored() {
-  try { return localStorage.getItem(SAVE_KEY); } catch { return null; }
-}
 
 function save() {
   game.stamp = Math.max(game.stamp, Date.now());
@@ -126,7 +128,8 @@ const shop = new Shop(game, {
   granted: (p, r) => {
     sfx('loot');
     const extra = r.loot.find(l => l.equipped);
-    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools`, gear: extra?.slot, tone: 'loot' });
+    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools${r.walked ? ` · walked ${r.walked} tiles` : ''}`, gear: extra?.slot, tone: 'loot' });
+    if (r.walked) world.resync();
     refreshHud();
     if (panel === 'shop') showShop();
   },
@@ -143,10 +146,12 @@ function refreshHud() {
   byId('gold').textContent = format(game.gold);
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
   byId('biome').textContent = `${world.placeName} · Lv ${Math.round(world.placeLevel)}`;
-  const k = game.kills[game.region];
-  const last = game.unlocked >= REGIONS.length - 1 && game.region === game.unlocked;
-  byId('gate').textContent = game.region < game.unlocked ? 'Cleared' : last ? 'The far edge' : k >= KILLS_FOR_BOSS ? 'Guardian awaits' : `${k} / ${KILLS_FOR_BOSS} foes`;
-  byId<HTMLProgressElement>('journey').value = game.region < game.unlocked || last ? 1 : k / KILLS_FOR_BOSS;
+  // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
+  const over = world.placeLevel - world.power;
+  const gate = byId('gate');
+  gate.textContent = over > 1 ? 'Dangerous' : over > 0 ? 'Challenging' : `Renown ${game.renown}`;
+  gate.dataset.danger = over > 1 ? 'high' : over > 0 ? 'mid' : 'low';
+  byId<HTMLProgressElement>('journey').value = Math.max(0, Math.min(1, world.power - Math.floor(world.power)));
   const s = world.status;
   encounter.hidden = !s.label || !playing;
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
@@ -227,7 +232,7 @@ function showHeroes() {
   });
   all.id = 'level-all';
   top.append(pool, all);
-  content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises as you relight Waystones.`));
+  content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
   content.append(node('h2', 'hero-label', 'Jobs'));
   game.heroes.forEach((h, i) => {
@@ -455,7 +460,7 @@ function showShop() {
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Optional boosts if you would rather not wait. Packs scale with your current region, go into your XP and gold pools, and never skip a guardian.';
+    : 'Optional boosts if you would rather not wait. Packs scale with the lands you are exploring, go into your XP and gold pools, and never raise your Renown.';
   content.append(node('p', 'panel-meta shop-intro', intro));
   for (const p of PRODUCTS) {
     const row = node('div', 'shop-row');
@@ -492,7 +497,7 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
-    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours. Guardians only fall while you watch.`),
+    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
   );
   const privacy = node('a', '', 'Privacy policy ↗');
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
@@ -534,7 +539,9 @@ function showAway() {
   line('Experience', `+${format(p.xp)} XP`, 'xp');
   line('Gold', `+${format(p.gold)} G`, 'gold');
   line('Foes defeated', format(p.kills));
-  line('Explored', REGIONS[p.region].name);
+  line('Explored', `${world.placeName} · Lv ${Math.round(p.level)}`);
+  if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
+  if (p.found?.length) line('Found', p.found.slice(0, 4).join(', ') + (p.found.length > 4 ? ` +${p.found.length - 4}` : ''));
   if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
   const note = p.effective < p.seconds - 60
     ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
@@ -633,6 +640,7 @@ function updateActivity() {
   active = open;
   if (open) {
     settleAbsence(game, Date.now());
+    world.resync();
     previous = performance.now();
     if (!game.muted) resumeAudio();
     if (playing && game.pending) showAway();

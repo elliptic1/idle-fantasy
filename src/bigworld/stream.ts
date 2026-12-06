@@ -43,6 +43,14 @@ export class Chart {
 
   get cached() { return this.cache.size; }
 
+  /** Tile and palette under p straight from the chunk cache (no chart; used by the offline walk). */
+  globalTile(p: V3) {
+    const t = tileOf(p);
+    const c = this.chunk(t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
+    const k = (t.j - c.cy * CHUNK) * CHUNK + (t.i - c.cx * CHUNK);
+    return { tile: c.tiles[k], palette: c.biome[k], chunk: c };
+  }
+
   /** Recentre when needed and warm the cache (at most one new chunk per call). */
   update(p: V3) {
     const c = this.built ? this.toChart(p) : null;
