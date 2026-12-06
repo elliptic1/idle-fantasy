@@ -1,4 +1,4 @@
-import { box, chest, ink, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
+import { box, chest, ink, monster, rock, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
@@ -6,7 +6,12 @@ import {
   lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
-import { drawHero, drawShots, foeHits, foePose, partyFrame, partyFwd, partySide } from './party';
+import {
+  drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueTurn, setNumberFormat,
+  shownHp, stepTurns, turnsBusy,
+} from './party';
+
+setNumberFormat(format);
 
 const W = 180;
 const H = 320;
@@ -247,6 +252,7 @@ export class World {
     const g = this.game;
     const b = this.battle!;
     b.elapsed += dt;
+    stepTurns(b, dt, this.signals.sound);
     b.flash = Math.max(0, b.flash - dt);
     for (const f of b.floats) f.age += dt;
     for (const f of b.fx) f.age += dt;
@@ -254,6 +260,7 @@ export class World {
     b.fx = b.fx.filter(f => f.age < 0.55);
     for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
     if (b.done) {
+      if (turnsBusy(b)) return;  // let the last queued turns play out before the payout
       b.done -= dt;
       if (b.done <= 0) this.finish(true);
       return;
@@ -269,17 +276,10 @@ export class World {
       const dmg = Math.max(1, Math.round(attack(g, i) * (spell ? spell.power : 1) * (crit ? 2 : 1) * (0.9 + (hash(i, b.actions[i], 5) % 21) / 100)));
       b.hp = Math.max(0, b.hp - dmg);
       b.flash = 0.09;
-      const x = (hash(i, b.actions[i], 1) % 21) - 10;
-      if (spell) {
-        b.cast[i] = 0;
-        b.fx.push({ element: spell.element, age: 0 });
-        b.floats.push({ text: spell.name, color: '#bfe8ff', age: 0, x: 0, y: -50 });
-        this.signals.sound(spell.element === 'slash' || spell.element === 'earth' ? 'crit' : 'spell');
-      } else {
-        b.swing[i] = 0;
-        this.signals.sound(crit ? 'crit' : 'hit');
-      }
-      b.floats.push({ text: crit ? `${format(dmg)}!` : format(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
+      if (spell) b.cast[i] = 0;
+      else b.swing[i] = 0;
+      // Presentation (turn order, floating text, sound) is sequenced by party.ts.
+      queueTurn(b, i, dmg, crit, spell ? spell.name : null, spell ? spell.element : null);
     }
     if (b.hp <= 0) { b.done = 0.45; return; }
     if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
@@ -405,28 +405,16 @@ export class World {
 
     const b = this.battle;
     if (b) {
-      at(g.x + 0.04, g.z + (b.foe.look.size === 3 ? 1.8 : 1.3), () => {
+      at(g.x + 0.04, g.z + foeDistance(b), () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
         foePose(ctx, b);
-        monster(ctx, b.foe.look, this.clock, b.flash > 0.06);
+        monster(ctx, b.foe.look, this.clock, false);  // no white flash: knockback + sparks instead
         foeHits(ctx, b);
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-        const w = Math.ceil(30 * b.hp / b.max);
+        const w = Math.ceil(30 * shownHp(b) / b.max);
         if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-        for (const f of b.fx) spellFx(ctx, f.element, f.age / 0.55);
-        ctx.font = 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = ink;
-        for (const f of b.floats) {
-          ctx.globalAlpha = clamp(1.4 - f.age * 1.6, 0, 1);
-          const y = top + f.y + 28 - f.age * 22;
-          ctx.strokeText(f.text, f.x, y);
-          ctx.fillStyle = f.color;
-          ctx.fillText(f.text, f.x, y);
-        }
         ctx.globalAlpha = 1;
       });
     }
