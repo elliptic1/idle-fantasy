@@ -8,6 +8,7 @@ import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/spr
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, SHARD_CAP } from './bigworld/explore';
+import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, earnGold, earnXp, encounterLevel, interval, loot,
@@ -255,6 +256,12 @@ export class World {
   placeName = '';
   placeLevel = 0;
   palette = 0;
+  /** World events for optional modules (quests); see bigworld/events.ts. */
+  readonly events = new EventBus();
+  private seaTiles = 0;
+  private arrived = new Map<string, number>();
+  /** Optional heading bias from a module: a target point the autopilot drifts toward (drag overrides). */
+  bias: V3 | null = null;
   /** Smoothed palette weights at the party (sky, fog, weather). */
   private amb = new Float32Array(BIOMES.length);
   private ambSnap = true;
@@ -262,7 +269,7 @@ export class World {
   private inTown = false;
   private placeKey = '';
   /** Fast travel walk-out / arrival (design §2.8). */
-  private travel: { name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
+  private travel: { id: string; port: boolean; region: number; name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -349,7 +356,7 @@ export class World {
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
     this.enemy = null; this.treasure = null;
-    this.travel = { name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
+    this.travel = { id: e.id, port: e.kind === 'port', region: e.region, name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
     this.signals.sound('region');
     return true;
   }
@@ -401,6 +408,7 @@ export class World {
     const reg = this.planet.regions[id];
     this.placeName = reg.name;
     this.palette = reg.palette;
+    if (!quiet) this.events.emit('region_entered', { regionId: id, name: reg.name, biome: reg.palette, sea: reg.sea, level: reg.level });
     if (!quiet) {
       this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${Math.round(reg.level)}`, tone: 'region' });
       this.signals.region();
@@ -538,6 +546,8 @@ export class World {
       this.jump(back, bearingTo(back, tr.p));
       this.manualUntil = this.clock + 4;
       this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
+      this.arrived.set(tr.id, this.clock);
+      this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
       tr.phase = 'in'; tr.t = 0;
     } else if (tr.phase === 'in' && tr.t >= TRAVEL_FADE) this.travel = null;
   }
@@ -595,6 +605,12 @@ export class World {
       this.nextDangerCheck = this.clock + 1;
       this.power = partyPower(this.game);
       if (idle) this.avoidDanger();
+      if (idle && this.bias && angle(this.pos, this.bias) * RADIUS > 3) {
+        // A module's heading bias drifts the intended circle a little each second; drag overrides.
+        const want = norm(cross(this.pos, bearingTo(this.pos, this.bias)));
+        this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.94 + want[i] * 0.06) as V3);
+        this.game.world!.pole = this.pole;
+      }
     }
     let target: V3 = this.intendedPoint(40);
     if (idle) {
@@ -677,6 +693,10 @@ export class World {
     switch (q.kind) {
       case 'town':
       case 'port': {
+        if ((this.arrived.get(q.id) ?? -1e9) < this.clock - 60) {
+          this.arrived.set(q.id, this.clock);
+          this.events.emit(q.kind === 'port' ? 'port_arrived' : 'town_arrived', { id: q.id, name: q.name, regionId: q.region, first: isNew, fastTravel: false });
+        }
         if (now - last < 30 * 60_000) { if (isNew) ex.record(entry); return; }
         ex.record(entry); ex.mark(q.id, now);
         const b = burst(90, true);
@@ -687,6 +707,7 @@ export class World {
       case 'landmark': case 'island': case 'marvel': {
         if (!isNew) return;
         ex.record(entry); ex.mark(q.id, now);
+        this.events.emit('landmark_reached', { id: q.id, kind: q.kind, name: q.name, regionId: q.region });
         const b = burst(30, false);
         this.signals.sound('region');
         this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
@@ -696,6 +717,7 @@ export class World {
         if (!isNew) return;
         ex.record(entry); ex.mark(q.id, now);
         const got = ex.addShard();
+        this.events.emit('shard_found', { id: q.id, name: q.name, counted: got, total: ex.shards });
         this.signals.sound('loot');
         this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
         break;
@@ -706,6 +728,7 @@ export class World {
         this.signals.sound('chest');
         g.chests++;
         this.dropLoot(Math.max(1, tierCap(g.level)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
+        this.events.emit('wreck_cleared', { id: q.id, name: q.name, regionId: q.region });
         break;
       }
       case 'dungeon': {
@@ -757,12 +780,15 @@ export class World {
     } else if (this.boat && !under && !a1 && !a2) {
       this.boat = false;
       this.signals.sound('land');
+      if (this.seaTiles >= 1) this.events.emit('ocean_crossed', { distance: Math.round(this.seaTiles) });
+      this.seaTiles = 0;
     }
     if (this.boat && this.clock >= this.nextWave) {
       this.nextWave = this.clock + 3.2 + (hash(this.game.seed, Math.floor(this.clock), 5) % 100) / 40;
       this.signals.sound('wave');
     }
     this.boatT = clamp(this.boatT + (this.boat ? dt : -dt) / 0.6, 0, 1);
+    if (this.boat && this.moving) this.seaTiles += SPEED * dt;
   }
 
   private explore() {
@@ -881,6 +907,10 @@ export class World {
       return;
     }
     if (!won) return;
+    const type = b.foe.look.special ?? ARCHETYPES[b.foe.look.archetype] ?? 'Beast';
+    const tier = Math.floor(lvl);
+    this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size });
+    if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     const xp = monsterXp(g, lvl, size);
     const gold = monsterGold(g, lvl, size);
     earnXp(g, xp);
@@ -901,6 +931,7 @@ export class World {
         g.chests++;
         this.signals.sound('chest');
         this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure room of ${d.poi.name}`);
+        this.events.emit('dungeon_cleared', { id: d.poi.id, name: d.poi.name, regionId: d.poi.region });
       }
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
       this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
@@ -926,6 +957,9 @@ export class World {
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
     recordKill(g, b.foe.level ?? g.level);
+    const lair = this.chart.pois.find(q => q.id === id);
+    const regionId = lair?.region ?? this.region;
+    this.events.emit('boss_defeated', { id, name: b.foe.name, regionId, sea: !!this.planet.regions[regionId]?.sea, level: b.foe.level ?? g.level });
     this.signals.save();
   }
 

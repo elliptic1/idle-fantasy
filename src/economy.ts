@@ -62,6 +62,8 @@ export interface Game {
   /** Big World: party position (unit vector) and heading on the planet. */
   world?: WorldSave;
   legacy?: Legacy;
+  /** Saved state of optional modules (quests…), keyed by module name; see moduleState(). */
+  modules?: Record<string, unknown>;
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
@@ -182,6 +184,30 @@ export function rates(g: Game, region = g.level) {
 // ---- earning & spending ------------------------------------------------------
 export function earnXp(g: Game, n: number) { g.xp += n; g.xpTotal += n; }
 export function earnGold(g: Game, n: number) { g.gold += n; g.goldTotal += n; }
+
+// ---- reward API for optional modules (quests) --------------------------------------------
+export const grantXp = (g: Game, n: number) => earnXp(g, Math.max(0, Math.floor(n)));
+export const grantGold = (g: Game, n: number) => earnGold(g, Math.max(0, Math.floor(n)));
+/** Grant one item of `tier` (clamped to 1..8) into `slot` (0..11, default: weakest row); equips if better. */
+export function grantGear(g: Game, tier: number, slot?: number) {
+  const s = slot ?? g.gear.reduce((m, r, i) => gearLevel(r) < gearLevel(g.gear[m]) ? i : m, 0);
+  return loot(g, Math.max(0, Math.min(11, Math.floor(s))), Math.max(1, Math.min(8, Math.floor(tier))));
+}
+
+/**
+ * Versioned, defaulted state for an optional module. Missing or older state is merged over
+ * `defaults` (new fields get their defaults), `version` is bumped, and the object is stored in the save.
+ */
+export function moduleState<T extends object>(g: Game, key: string, version: number, defaults: T, migrate?: (old: any, from: number) => Partial<T>): T & { version: number } {
+  g.modules ??= {};
+  const old = g.modules[key] as (Partial<T> & { version?: number }) | undefined;
+  let st: T & { version: number };
+  if (!old || typeof old !== 'object') st = { ...structuredClone(defaults), version };
+  else if ((old.version ?? 0) < version) st = { ...structuredClone(defaults), ...old, ...(migrate?.(old, old.version ?? 0) ?? {}), version };
+  else st = { ...structuredClone(defaults), ...old } as T & { version: number };
+  g.modules[key] = st;
+  return st;
+}
 
 export function canLevel(g: Game, i: number) {
   const h = g.heroes[i];

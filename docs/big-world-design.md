@@ -139,6 +139,24 @@ Todd's 1.0 feedback was that the cut after a region boss felt abrupt. In 1.1 the
   - **Arrival (≈1.2 s).** The party is placed 6 tiles before the town, facing it. The view fades in with the party already walking toward the town gate.
 - Offline and timeskip are unaffected (no rendering).
 
+### 2.9 Hooks for optional modules (quests)
+
+Quests are built in a separate module (branch `quests`, docs/quests-design.md). Big World only exposes narrow hooks for it:
+- **Events:** `world.events.on(type, fn)` returns an unsubscribe function, and a handler that throws can't break the game (src/bigworld/events.ts). The events are:
+  - `kill` and `sea_monster_killed` (monster type, region, danger tier);
+  - `region_entered`;
+  - `landmark_reached` (landmarks, islands and sea marvels);
+  - `town_arrived` and `port_arrived` (first visit or not, fast travel or not; at most once a minute per town);
+  - `dungeon_cleared`, `wreck_cleared` and `boss_defeated`;
+  - `ocean_crossed` (distance in tiles, emitted on landing);
+  - `shard_found`.
+- **Rewards:** `grantXp`, `grantGold` and `grantGear(tier, slot?)` in economy.ts. Titles and cosmetics live in the module's own state.
+- **Read access:**
+  - the world: `game.seed`, `world.pos`, `world.heading`, `world.region`, `world.placeLevel` and `world.ambience`;
+  - the planet: `regionAt`, `regionBlend` and `danger` from gen.ts, `world.planet.regions`, `world.chart.pois` for nearby places, and the journal.
+- **Heading bias:** set `world.bias` to a target point. While the autopilot is idle, it drifts the intended circle toward that point by about 6% a second. Drag steering always overrides, and `null` clears it.
+- **Saves:** `moduleState(game, key, version, defaults, migrate?)` keeps versioned module state under `game.modules[key]`. New fields get their defaults, and older versions are merged and migrated.
+
 ## 3. Steering and movement
 
 - **Input is drag only, as in 1.0.** Horizontal drag turns at up to 2.4 rad/s, proportional to the drag offset. ←/→ and A/D keys work too. There is no tap-to-walk.

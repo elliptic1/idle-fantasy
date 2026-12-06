@@ -240,3 +240,33 @@ test('offline walk: capped at 600 tiles, reveals fog, never enters much harder l
   const stuck = offlineWalk(seed, far, 600, 0, 0);
   assert.ok(stuck.walked < 30, 'refuses to walk deeper into lands far above its power');
 });
+
+test('module hooks: event bus isolates handlers, rewards and versioned module state', async () => {
+  const { EventBus } = await import('../src/bigworld/events');
+  const bus = new EventBus();
+  const seen: number[] = [];
+  const off = bus.on('kill', e => seen.push(e.dangerTier));
+  bus.on('kill', () => { throw new Error('bad handler'); });
+  const err = console.error; console.error = () => {};
+  bus.emit('kill', { monsterType: 'Slime', regionId: 1, dangerTier: 3, atSea: false, size: 1 });
+  off();
+  bus.emit('kill', { monsterType: 'Slime', regionId: 1, dangerTier: 4, atSea: false, size: 1 });
+  console.error = err;
+  assert.deepEqual(seen, [3]);
+
+  const g = E.newGame(0, 5);
+  E.grantXp(g, 10.7); E.grantGold(g, -5);
+  assert.equal(g.xp, 10); assert.equal(g.gold, 0);
+  const r = E.grantGear(g, 99);
+  assert.ok(r.equipped || r.gold >= 0);
+
+  const a = E.moduleState(g, 'quests', 1, { done: [] as string[] });
+  a.done.push('q1');
+  const json = JSON.parse(JSON.stringify(g));
+  const b = E.moduleState(json, 'quests', 2, { done: [] as string[], titles: [] as string[] });
+  assert.deepEqual(b.done, ['q1']);
+  assert.deepEqual(b.titles, []);
+  assert.equal(b.version, 2);
+  const back = E.readSave(JSON.stringify(json), Date.now());
+  assert.deepEqual((back.modules!.quests as { done: string[] }).done, ['q1']);
+});
