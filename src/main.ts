@@ -700,6 +700,7 @@ function frame(now: number) {
     }
   }
   world.draw();
+  canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);
