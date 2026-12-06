@@ -2,7 +2,7 @@ A bronze sword is only the beginning. Guide four heroes over the curve of a tiny
 
 Your party runs on its own. Drag left or right to steer across an endless overworld, and when you run into monsters, your heroes fight automatically.
 
-Spend the coins you earn to reforge your equipment. Each upgrade adds a visible forge mark, and every five levels the item sprite changes shape. Watch a humble blade gain gold fittings, gems, and an elemental glow.
+Spend the coins you earn to reforge your equipment. Every upgrade changes the forge mark on your item. As your gear reaches higher levels and tiers, the forge draws new pixel art. Watch a humble blade gain gold fittings, gems, and an elemental glow.
 
 When you close the game, your party earns a limited amount of coins while you’re away. Collect them the next time you open the game and put them toward your next upgrade.
 
