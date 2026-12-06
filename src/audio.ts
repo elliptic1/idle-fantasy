@@ -53,6 +53,7 @@ const MAX_SFX_VOICES = 24;
 const state: MusicContext = { ...DEFAULT_CONTEXT };
 const director = new Director();
 let lastEnergy = -1;
+let lastPresence = 1;
 /** Audition override from the music lab (debug only). */
 let audition: { theme: ThemeId | null; energy: number } | null = null;
 
@@ -186,6 +187,7 @@ function tick(): void {
     let theme: ThemeId;
     let energy: number;
     let kind: TransitionKind;
+    let presence = 1;
     if (audition) {
       if (!audition.theme) { if (e.theme) e.stop(0.4); e.schedule(c.currentTime + LOOKAHEAD); return; }
       theme = audition.theme;
@@ -196,7 +198,9 @@ function tick(): void {
       theme = d.theme;
       energy = d.energy;
       kind = d.transition;
+      presence = d.presence;
     }
+    if (Math.abs(presence - lastPresence) > 0.01) { lastPresence = presence; e.setPresence(presence); }
     if (Math.abs(energy - lastEnergy) > 0.01) { lastEnergy = energy; e.setEnergy(energy); }
     if (e.theme !== theme) e.play(theme, e.theme ? kind : 'cut');
     e.schedule(c.currentTime + LOOKAHEAD);
@@ -367,7 +371,8 @@ export function setMusic(track: Track | null): void {
 /** Feed the music director with world state. Partial updates merge; cheap to
  *  call every frame. Fields: scene, area (region index or biome name), biome,
  *  danger 0..1, atSea, inTown, port, inDungeon, dread, inBattle, battleKind,
- *  boss. See docs/music-design.md for the selection and transition rules. */
+ *  boss, blend ({ to, mix } across a border band, or null). See
+ *  docs/music-design.md for the selection and transition rules. */
 export function setMusicContext(next: Partial<MusicContext>): void {
   try {
     for (const k of Object.keys(next) as Array<keyof MusicContext>) {
@@ -420,6 +425,8 @@ export const musicLab = {
     try { engine?.play(theme, kind); } catch { /* ignore */ }
   },
   setEnergy(e: number): void { if (audition) audition.energy = e; },
+  /** Texture fullness 0.4..1 (what a border blend does near the handover). */
+  setPresence(p: number): void { try { engine?.setPresence(p); } catch { /* ignore */ } },
   /** Give control back to the game's director. */
   release(): void { audition = null; },
   info(): EngineInfo | null { return engine ? engine.info() : null; },

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, BATTLE_THEME_AFTER, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
+import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, presenceFor, BATTLE_THEME_AFTER, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
 
 const ctx = (o: Partial<MusicContext>): MusicContext => ({ ...DEFAULT_CONTEXT, scene: 'world', ...o });
 
@@ -66,4 +66,46 @@ test('scenes switch immediately and danger maps to energy', () => {
   assert.equal(d.update(ctx({ area: 5, danger: 0.8 }), 0.2).theme, 'volcanic');
   assert.equal(d.update(ctx({ area: 5, danger: 0.8 }), 0.3).energy, 0.8);
   assert.equal(d.update({ ...DEFAULT_CONTEXT, scene: 'camp' }, 0.4).theme, 'camp');
+});
+
+test('border blend: thins toward the handover, switches at 0.6, hands back below 0.4', () => {
+  const d = new Director();
+  const at = (mix: number, now: number) => d.update(ctx({ area: 0, blend: { to: 'forest', mix } }), now);
+  let r = at(0, 0);
+  assert.equal(r.theme, 'meadow');
+  assert.equal(r.presence, 1);
+  r = at(0.3, 1);
+  assert.equal(r.theme, 'meadow');
+  assert.ok(r.presence < 1 && r.presence > 0.4, `presence ${r.presence}`);
+  assert.equal(at(0.5, 1.5).presence, 0.4);
+  r = at(0.59, 2);
+  assert.equal(r.theme, 'meadow');
+  r = at(0.61, 3);
+  assert.equal(r.theme, 'forest'); // immediate: the weight carries its own hysteresis
+  assert.equal(r.transition, 'bar');
+  assert.ok(r.presence < 0.45, 'incoming theme arrives thin');
+  assert.equal(at(0.5, 4).theme, 'forest'); // inside the dead band: no flip back
+  assert.equal(at(0.41, 5).theme, 'forest');
+  assert.equal(at(0.39, 6).theme, 'meadow');
+  assert.equal(at(1, 7).theme, 'forest');
+  assert.equal(at(1, 8).presence, 1);
+  // The world may flip `area` at the border and invert the mix: still forest.
+  assert.equal(d.update(ctx({ area: 1, blend: { to: 0, mix: 0.2 } }), 9).theme, 'forest');
+  // Same theme on both sides: no thinning.
+  assert.equal(d.update(ctx({ area: 1, blend: { to: 'Briarwood', mix: 0.5 } }), 10).presence, 1);
+});
+
+test('presence curve is smooth, symmetric and bounded', () => {
+  assert.equal(presenceFor(0), 1);
+  assert.equal(presenceFor(1), 1);
+  assert.equal(presenceFor(0.5), 0.4);
+  let prev = presenceFor(0);
+  for (let m = 0; m <= 1.0001; m += 0.05) {
+    const p = presenceFor(m);
+    assert.ok(p >= 0.4 && p <= 1);
+    assert.ok(Math.abs(prev - p) <= 0.11, 'no jumps');
+    assert.ok(Math.abs(p - presenceFor(1 - m)) < 1e-9, 'symmetric');
+    if (m <= 0.5) assert.ok(p <= prev + 1e-9);
+    prev = p;
+  }
 });

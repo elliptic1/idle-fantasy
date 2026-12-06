@@ -28,11 +28,15 @@ export interface MusicContext {
   battleKind: BattleKind;
   /** Guardian / boss fight (legacy flag; same as battleKind 'guardian'). */
   boss: boolean;
+  /** Wide border band between areas: `to` is the neighbouring area/biome
+   *  (index or name, like `area`) and `mix` 0..1 how far the party is toward
+   *  it (0 = fully in `area`, 1 = fully in `to`). null/omitted = no border. */
+  blend?: { to: number | string; mix: number } | null;
 }
 
 export const DEFAULT_CONTEXT: MusicContext = {
   scene: 'title', area: 0, danger: 0, atSea: false, inTown: false, port: false,
-  inDungeon: false, dread: false, inBattle: false, battleKind: 'normal', boss: false,
+  inDungeon: false, dread: false, inBattle: false, battleKind: 'normal', boss: false, blend: null,
 };
 
 /** 1.0 region / big-world biome palette order. */
@@ -83,7 +87,24 @@ export function battleTheme(c: MusicContext): ThemeId {
   return sea ? 'seaBattle' : 'battle';
 }
 
-export interface Decision { theme: ThemeId; energy: number; transition: TransitionKind }
+export interface Decision {
+  theme: ThemeId;
+  energy: number;
+  transition: TransitionKind;
+  /** 0.4..1 texture fullness: themes thin out toward a border handover. */
+  presence: number;
+}
+
+/** Border hysteresis: hand over at mix 0.6, hand back below 0.4. */
+export const BLEND_OUT = 0.6;
+export const BLEND_BACK = 0.4;
+
+/** Texture fullness across a border band: full at either side, thinnest
+ *  (0.4) through the 0.4..0.6 handover zone, so the outgoing theme leaves
+ *  thin and the incoming one arrives thin and fills in. Continuous in mix. */
+export function presenceFor(mix: number): number {
+  return 0.4 + 0.6 * Math.max(0, Math.min(1, (Math.abs(mix - 0.5) - 0.1) / 0.3));
+}
 
 /** Fights shorter than this keep the area theme (with a combat layer). */
 export const BATTLE_THEME_AFTER = 9;
@@ -107,6 +128,8 @@ export class Director {
 
     let want: ThemeId;
     let kind: TransitionKind = 'bar';
+    let presence = 1;
+    let blended = false;
     if (c.scene !== 'world') {
       want = c.scene;
     } else if (guardian || longFight) {
@@ -115,25 +138,39 @@ export class Director {
     } else {
       want = exploreTheme(c);
       if (this.inBattleTheme) kind = 'resume';
+      const b = c.blend;
+      if (b && Number.isFinite(b.mix)) {
+        const mix = Math.max(0, Math.min(1, b.mix));
+        const home = want;
+        const other = exploreTheme({ ...c, area: b.to, biome: undefined });
+        if (other !== home) {
+          blended = true;
+          if (this.current === home) want = mix >= BLEND_OUT ? other : home;
+          else if (this.current === other) want = mix <= BLEND_BACK ? home : other;
+          else want = mix >= 0.5 ? other : home;
+          presence = presenceFor(mix);
+        }
+      }
     }
 
     if (want === this.current) {
       this.pending = null;
-      return { theme: want, energy, transition: kind };
+      return { theme: want, energy, transition: kind, presence };
     }
     // Area changes settle before switching; scene changes, battles and
     // returns from battle are immediate.
-    const immediate = c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
+    // A blend weight already carries its own hysteresis, so it hands over at once.
+    const immediate = blended || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
     if (!immediate) {
       if (!this.pending || this.pending.theme !== want) this.pending = { theme: want, since: now };
       if (now - this.pending.since < AREA_SETTLE) {
-        return { theme: this.current!, energy, transition: 'bar' };
+        return { theme: this.current!, energy, transition: 'bar', presence };
       }
     }
     this.pending = null;
     this.current = want;
     this.inBattleTheme = BATTLE_THEMES.has(want);
-    return { theme: want, energy, transition: kind };
+    return { theme: want, energy, transition: kind, presence };
   }
 }
 

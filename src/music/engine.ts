@@ -20,6 +20,7 @@ interface Chan {
   alt: InstDef | null;
   role: Role;
   low: boolean;
+  vol: number;
 }
 
 interface Player {
@@ -81,6 +82,7 @@ export class MusicEngine {
   private current: Player | null = null;
   private voiceEnds: number[] = [];
   private energy = 0;
+  private presence = 1;
   private lastTransition = '';
   /** Remembered section start (steps) per theme, for resuming after battles. */
   private memory = new Map<ThemeId, { step: number; when: number }>();
@@ -162,6 +164,22 @@ export class MusicEngine {
   setEnergy(e: number): void {
     this.energy = Math.max(0, Math.min(1, e));
     if (this.current) this.applyEnergy(this.current, this.ctx.currentTime, 1.4);
+  }
+
+  /** 0.4..1: texture fullness. Near a border handover the melody, counter,
+   *  arpeggio and danger layers recede so the change of theme is gentle. */
+  setPresence(p: number): void {
+    this.presence = Math.max(0.4, Math.min(1, p));
+    if (this.current) this.applyPresence(this.current, this.ctx.currentTime, 1.0);
+  }
+
+  private applyPresence(p: Player, t: number, tau: number): void {
+    const pr = this.presence;
+    for (const ch of p.chans) {
+      const thin = ch.role === 'lead' || ch.role === 'counter' || ch.role === 'arp' || ch.role === 'perc';
+      ch.input.gain.cancelScheduledValues(t);
+      ch.input.gain.setTargetAtTime(ch.vol * (thin ? pr : 0.8 + 0.2 * pr), t, tau);
+    }
   }
 
   /** Schedule every event up to `until` (context time). */
@@ -295,7 +313,7 @@ export class MusicEngine {
         lfo.start(t);
         nodes.push(lfo, vib);
       }
-      return { input: vol, nodes, lfo, vib, inst, alt: cd.alt ? INSTS[cd.alt] : null, role: cd.role, low: LOW_PRIORITY.includes(cd.role) || (cd.layer ?? 0) > 0 };
+      return { input: vol, nodes, lfo, vib, inst, alt: cd.alt ? INSTS[cd.alt] : null, role: cd.role, low: LOW_PRIORITY.includes(cd.role) || (cd.layer ?? 0) > 0, vol: cd.vol ?? 1 };
     });
     let start = t;
     let idx = 0;
@@ -309,6 +327,7 @@ export class MusicEngine {
       tonicMidi: 36 + pcOf(def.tonic),
     };
     this.applyEnergy(p, t, 0.01);
+    this.applyPresence(p, t, 0.01);
     if (this.verbSend) this.verbSend.gain.setTargetAtTime(def.verb ?? 0.22, t, 0.5);
     if (this.echoSend) this.echoSend.gain.setTargetAtTime(def.echo ?? 0.14, t, 0.5);
     this.players.push(p);

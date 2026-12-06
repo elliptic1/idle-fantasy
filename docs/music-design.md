@@ -438,6 +438,7 @@ setMusicContext({
   dread: false,              // Dread zone (Maelstrom waters when atSea)
   inBattle: false, battleKind: 'normal', // 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian'
   boss: false,
+  blend: null,               // or { to: neighbourAreaOrBiome, mix: 0..1 } inside a border band
 });
 ```
 
@@ -461,6 +462,12 @@ Partial updates merge, and it's cheap to call every frame. On big-world today, `
   3. otherwise the **dominant of the new key**.
 
   The bridge is a warm pad, sub bass and a soft glass bell. The new theme fades in halfway through it.
+- **Across a wide border band** (`blend`): the world passes `blend: { to: neighbourArea, mix }`, sampled as the party walks; 0 means fully in `area`, 1 fully in `to`. The two themes never play over each other: different keys and tempos would clash. Instead:
+  - **Thinning.** Texture fullness follows `presenceFor(mix)`: full at either side, thinnest (0.4) through the 0.4–0.6 zone. The melody, counter-line, arpeggio and percussion layers recede, while the pad and bass stay (1 s ramps).
+  - **Handover.** At `mix ≥ 0.6` the theme hands over at the next bar line through the pivot-chord bridge above. It hands back only below 0.4. With this dead band, wandering along a border never flip-flops, and the 2.5 s settle isn't needed.
+  - **Arrival.** The incoming theme arrives thin and fills in as `mix` moves toward 1.
+  - **Flipping sides.** If the world flips `area` to the neighbour at the border and inverts the mix, the choice stays stable.
+  - **Clearing.** Send `blend: null` to clear it. Without a blend, plain `area` changes use the 2.5 s settle described above.
 - **Into battle** (`stinger`): an immediate diminished-seventh run on the new key's leading tone resolves to a V chord with a crash, and the battle theme enters right after it, about half a second later.
 - **Out of battle** (`resume`): the area theme comes back from the start of the section it was playing (remembered for 3 minutes) with a 1.6 s fade-in, JRPG-style.
 - **Danger / energy** (0..1) ramps two layers with a 1.4 s time constant, so there are no jumps. Layer 1 fades in from 0.25 to 0.55; it's usually busier percussion (`drumsHi`) and sometimes a doubling. Layer 2 fades in from 0.62 to 0.92; it's a theme-specific threat voice: a low drone, an octave doubling, a minor or diminished colour line, or tom ostinati.
@@ -469,7 +476,7 @@ Partial updates merge, and it's cheap to call every frame. On big-world today, `
 ## Auditioning
 
 - **Web:** run `npm run dev` and open `http://localhost:5173/?music-debug` (or add `#music`). The music lab shows:
-  - a theme picker with Play/Stop and a danger slider;
+  - a theme picker with Play/Stop, a danger slider and a border thin→full (presence) slider;
   - a battle toggle (stinger in, resume out) and a Guardian button;
   - buttons to transition to the selected theme by pivot, cut, stinger or resume;
   - a live readout of key/mode, tempo, meter, section and ops, chord symbol, bar, loop length, the last transition, mood and the leitmotif treatment.
@@ -484,6 +491,6 @@ Partial updates merge, and it's cheap to call every frame. On big-world today, `
 
 - `tests/music-theory.test.ts`: modes, Roman numerals (secondary, borrowed, N6, It/Fr/Ger6), voice leading, pivots, the leitmotif transforms and the token parser.
 - `tests/music-themes.test.ts`: every theme compiles with every bar adding up. It also checks loop length, note ranges, polyphony and that no parallel 5ths/8ves appear in the pad/bass voice-leading. Each theme must contain at least one secondary/borrowed/Neapolitan/aug-6 chord, a modulation, varied repeats, a danger layer, and a key/mode/meter signature of its own.
-- `tests/music-director.test.ts`: theme selection, battle hysteresis, border debounce and resume.
+- `tests/music-director.test.ts`: theme selection, battle hysteresis, border debounce, resume, and the border blend (thinning, handover at 0.6, hand-back below 0.4, the presence curve).
 - `tests/music-render.test.ts`: an offline render of every theme must be audible, unclipped, and within ±3 dB of the median loudness. A full-chain render with stinger, resume and pivot transitions at maximum danger must not clip.
 - `tests/audio.test.ts`: the public API is a safe no-op without an AudioContext.

@@ -81,6 +81,11 @@ export function openMusicLab(): void {
   sv.textContent = '0.00';
   slider.addEventListener('input', () => { energy = Number(slider.value); sv.textContent = energy.toFixed(2); musicLab.setEnergy(energy); });
   row3.append(document.createTextNode('Danger'), slider, sv);
+  const pres = document.createElement('input');
+  pres.type = 'range'; pres.min = '0.4'; pres.max = '1'; pres.step = '0.05'; pres.value = '1';
+  pres.setAttribute('aria-label', 'Border presence');
+  pres.addEventListener('input', () => musicLab.setPresence(Number(pres.value)));
+  row3.append(document.createTextNode('Border thin→full'), pres);
   const row4 = div('row');
   const battle = btn('⚔ Battle: off', () => {
     const info = musicLab.info();
