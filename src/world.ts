@@ -6,6 +6,7 @@ import {
   lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
+import { partyFrame, partyFwd, partySide } from './party';
 
 const W = 180;
 const H = 320;
@@ -428,10 +429,11 @@ export class World {
       });
     }
 
+    partyFrame(this.clock, g, b);
     for (let i = 0; i < 4; i++) {
       const swing = b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
       const cast = b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
-      at(g.x + (i - 1.5) * 0.55, g.z - (i % 2) * 0.17 + swing * 0.5, () => {
+      at(g.x + partySide(i), g.z + partyFwd(i, b), () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
         avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, cast);
       });
