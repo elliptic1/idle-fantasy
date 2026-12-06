@@ -51,7 +51,7 @@ test('XP levels heroes only when tapped; gold upgrades items only when tapped', 
   assert.equal(g.gear[0].level, 2);
 });
 
-test('Level all and Upgrade best drain pools but respect region caps', () => {
+test('Level all and Upgrade best drain pools but respect renown caps', () => {
   const g = E.newGame(0, 2);
   E.earnXp(g, 1e9); E.earnGold(g, 1e9);
   assert.ok(E.levelAll(g) > 0);
@@ -72,18 +72,22 @@ test('spells unlock with hero level and every name is original to this game', ()
   assert.equal(REGIONS.length, 10);
 });
 
-test('boss gate: only the watched party can unlock a region', () => {
+test('renown: watched wins raise the caps; levels are continuous and stay readable', () => {
   const g = E.newGame(0, 3);
-  for (let i = 0; i < E.KILLS_FOR_BOSS; i++) E.recordKill(g, 1);
-  assert.ok(E.bossReady(g));
-  E.bossRetreat(g);
-  assert.ok(!E.bossReady(g));
-  for (let i = 0; i < 10; i++) E.recordKill(g, 1);
-  assert.ok(E.defeatBoss(g));
-  assert.equal(g.unlocked, 1);
-  assert.equal(g.region, 1);
-  assert.ok(E.travel(g, 0));
-  assert.ok(!E.travel(g, 2));
+  assert.equal(E.levelCap(g), 12);
+  assert.ok(!E.recordKill(g, 0.7));
+  assert.ok(E.recordKill(g, 2.4));
+  assert.equal(g.renown, 2);
+  assert.equal(E.levelCap(g), 32);
+  assert.ok(!E.recordKill(g, 1.9), 'renown never drops');
+  assert.equal(E.encounterLevel(3, 2), 3);
+  assert.equal(E.encounterLevel(1, 6), 4.5, 'party floor keeps old lands worth fighting');
+  assert.ok(E.monsterHp(2.5, 1) > E.monsterHp(2, 1) && E.monsterHp(2.5, 1) < E.monsterHp(3, 1));
+  assert.ok(E.monsterHp(30, 3) < Number.MAX_SAFE_INTEGER, 'deep levels stay finite');
+  // Party power: a normal foe at level P falls in about 4 s.
+  E.earnXp(g, 1e7); E.levelAll(g);
+  const P = E.partyPower(g);
+  assert.ok(Math.abs(E.monsterHp(P, 1) / E.partyDps(g) - 4) < 0.05);
 });
 
 test('offline: full 8h, tapering, hard cap at 48h away (24.8 equivalent hours)', () => {
@@ -95,15 +99,14 @@ test('offline: full 8h, tapering, hard cap at 48h away (24.8 equivalent hours)',
   assert.equal(E.effectiveSeconds(15 * 24 * H), E.effectiveSeconds(48 * H));
 });
 
-test('15 days away never unlocks a region or applies levels; pools are added on collect', () => {
+test('15 days away never raises renown or applies levels; pools are added on collect', () => {
   const g = E.newGame(0, 4);
   const day = 86_400_000;
   E.settleAbsence(g, 15 * day);
   const p = g.pending!;
   assert.ok(p && p.capped);
   assert.ok(Math.abs(p.effective - E.MAX_EFFECTIVE_HOURS * 3600) < 1e-6);
-  assert.equal(g.unlocked, 0);
-  assert.ok(g.kills[0] <= E.KILLS_FOR_BOSS);
+  assert.equal(g.renown, 0);
   assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1]);
   const xp = p.xp;
   const loaded = E.readSave(JSON.stringify(g), 15 * day);
@@ -129,7 +132,8 @@ test('backwards clock leaves the high-water timestamp intact; bad saves reset', 
   assert.equal(g.stamp, 450_000);
   assert.equal(g.pending, null);
   assert.equal(E.readSave('{', 321).stamp, 321);
-  assert.equal(E.readSave(JSON.stringify({ ...g, region: 5 }), 450_000).region, 0);
+  assert.equal(E.readSave(JSON.stringify({ ...g, renown: -1 }), 450_000).renown, 0);
+  assert.equal(E.readSave(JSON.stringify({ ...g, world: { p: [0, 0, 0], f: [1, 0, 0] } }), 450_000).xp, 0, 'corrupt world block resets safely');
 });
 
 test('loot auto-equips higher tiers and salvages the rest; numbers stay readable', () => {
@@ -165,8 +169,7 @@ test('IAP: grants fill pools only, never spend, never pass gates; tokens grant o
   assert.equal(g.xp, tome.xp);
   assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1], 'purchased XP is not auto-spent');
   for (let i = 0; i < 20; i++) E.applyGrant(g, { skipHours: 4 });
-  assert.equal(g.unlocked, 0, 'time skips never unlock regions');
-  assert.ok(g.kills[0] <= E.KILLS_FOR_BOSS);
+  assert.equal(g.renown, 0, 'time skips never raise renown');
   assert.ok(g.gear.every(r => r.tier <= E.tierCap(0)), 'loot from skips respects tier caps');
   assert.ok(E.markGranted(g, 'tok-1'));
   assert.ok(!E.markGranted(g, 'tok-1'));
@@ -174,4 +177,66 @@ test('IAP: grants fill pools only, never spend, never pass gates; tokens grant o
   assert.ok(!E.markGranted(loaded, 'tok-1'), 'ledger survives reload');
   const legacy = JSON.parse(JSON.stringify(g)); delete legacy.iap;
   assert.deepEqual(E.readSave(JSON.stringify(legacy), 0).iap, { granted: [], owned: [] });
+});
+
+test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backup written once', async () => {
+  const { placeForRegion } = await import('../src/bigworld/place');
+  const { terrain, planet, BLOCKED, WATER, danger } = await import('../src/bigworld/gen');
+  const v2 = {
+    version: 2, seed: 1337, xp: 48250, gold: 21300, xpTotal: 900000, goldTotal: 500000, distance: 9120, x: 0.4, z: 2280,
+    heroes: [{ job: 0, level: 31 }, { job: 1, level: 30 }, { job: 2, level: 29 }, { job: 3, level: 31 }],
+    gear: Array.from({ length: 12 }, (_, i) => ({ level: 10 + i, tier: 1 + (i % 4) })),
+    region: 4, unlocked: 4, kills: [24, 24, 24, 24, 13, 0, 0, 0, 0, 0], totalKills: 340, chests: 22,
+    muted: true, music: false, introSeen: true, stamp: 1000, pending: null,
+    iap: { granted: ['tok-a', 'tok-b'], owned: ['com.tbse.idlefantasy.bundle.starter'] },
+  };
+  const raw = JSON.stringify(v2);
+  const store = new Map<string, string>([[E.SAVE_KEY, raw]]);
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  const place = (r: number, seed: number) => ({ ...placeForRegion(seed, r) });
+  const g = E.loadSave(storage, 1000, place);
+  assert.equal(store.get(E.BACKUP_KEY), raw, 'raw v2 JSON backed up');
+  assert.equal(g.version, 3);
+  for (const k of ['seed', 'xp', 'gold', 'xpTotal', 'goldTotal', 'distance', 'totalKills', 'chests', 'muted', 'music', 'introSeen', 'stamp'] as const) {
+    assert.deepEqual(g[k], v2[k], k);
+  }
+  assert.deepEqual(g.heroes, v2.heroes);
+  assert.deepEqual(g.gear, v2.gear);
+  assert.deepEqual(g.iap, v2.iap, 'IAP ledger untouched');
+  assert.equal(g.renown, 4, 'renown = unlocked, so caps are unchanged');
+  assert.equal(E.levelCap(g), 12 + 10 * 4);
+  assert.deepEqual(g.legacy, { region: 4, unlocked: 4, kills: v2.kills, x: 0.4, z: 2280, distance: 9120 });
+  const t = terrain(1337, g.world!.p);
+  assert.ok(!BLOCKED[t] && !WATER[t], 'placed on walkable land');
+  const lvl = danger(1337, g.world!.p, planet(1337).spawn);
+  assert.ok(Math.abs(lvl - 4) <= 1.25, `placed at a level near 4 (got ${lvl.toFixed(2)})`);
+  // A second load (now v3) keeps the backup and round-trips.
+  store.set(E.SAVE_KEY, JSON.stringify(g));
+  store.set(E.BACKUP_KEY, 'original');
+  const again = E.loadSave(storage, 1000, place);
+  assert.equal(store.get(E.BACKUP_KEY), 'original', 'backup is written only once');
+  assert.deepEqual(again.world!.p, g.world!.p);
+  assert.deepEqual(again.iap, v2.iap);
+  // Pending away summaries survive migration.
+  const away = E.readSave(JSON.stringify({ ...v2, pending: { seconds: 7200, effective: 7200, xp: 10, gold: 5, kills: 3, loot: [], region: 4, capped: false } }), 1000, place);
+  assert.equal(away.pending!.level, 4);
+  assert.ok(E.collect(away));
+});
+
+test('offline walk: capped at 600 tiles, reveals fog, never enters much harder lands', async () => {
+  const { offlineWalk } = await import('../src/bigworld/offline');
+  const { planet, danger } = await import('../src/bigworld/gen');
+  const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
+  const seed = 2024;
+  const pl = planet(seed);
+  const w = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
+  const r = offlineWalk(seed, w, 10_000, 0.5, 0);
+  assert.ok(r.walked <= 600 && r.walked > 50, `walked ${r.walked}`);
+  assert.ok(r.cells > 50);
+  assert.ok(angle(w.p, pl.spawn) * RADIUS <= 601);
+  assert.ok(danger(seed, w.p, pl.spawn) <= 0.5 + 0.5 + 0.6, 'ends in lands the party can handle');
+  // A weak party facing only dangerous lands stops instead of walking in.
+  const far = { p: [-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]] as [number, number, number], f: tangent([-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]], [1, 0, 0]) };
+  const stuck = offlineWalk(seed, far, 600, 0, 0);
+  assert.ok(stuck.walked < 30, 'refuses to walk deeper into lands far above its power');
 });

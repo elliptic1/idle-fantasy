@@ -508,7 +508,7 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
 
 // ---------------------------------------------------------------- monsters
 
-export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number }
+export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost' }
 export const ARCHETYPES: string[] = [
   'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
   'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',

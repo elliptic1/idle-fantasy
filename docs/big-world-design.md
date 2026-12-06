@@ -1,0 +1,253 @@
+# Idle Fantasy 1.1.0 — "Big World" design (rev 2: the planet)
+
+Status: rev 2, 2026-12-06, branch `big-world`. **This replaces rev 1** (infinite flat plane, distance rings, mist walls, tap-to-walk). v1.0.0 (vc1, tag `v1.0.0` = `19a27b3`) is untouched.
+
+> Todd: "I wanted it to be procedurally huge with lots of places to explore, the player would steer them."
+> Correction: one huge procedurally generated **sphere**; always walking forward; drag-only steering; fully open, no gates; **oceans crossed by boat**.
+
+## 1. What the player sees
+
+- 1.0's tiny round world becomes **one huge seeded planet**. It wraps seamlessly in every direction: there is no edge and no end. Walking straight, you eventually come back round to where you started.
+- The party is **always walking forward** on its own, auto-fighting, looting and visiting places it passes.
+- **Steering is drag-only, as in 1.0.** Drag left/right (or ←/→) to turn the heading. There is no tap-to-walk. Let go and the party keeps walking along the new heading.
+- The party **avoids terrain on its own**, but only **cliffs and mountains**. It walks around them, then returns to its heading.
+- **Water is not an obstacle.** A meaningful share of the planet is **ocean**, with continents and islands. When the forward walk reaches the shore, the four heroes **board a boat**, with a smooth embark animation, and keep going. They fight **sea monsters** at sea, find islands and wrecks, and disembark smoothly on the far shore.
+- **Fully open.** No gates, no mist walls, nothing to unlock. Guardians remain as optional big fights with big rewards.
+- Difficulty comes from **where you are**. Each region of the planet has a danger level. Danger grows with distance from where you started, and there are tough pockets you can steer around. Your party's strength also lifts the floor (§4).
+- New: towns and ports (free fast travel), dungeons, landmarks, islands, wrecks, rare Star Shards, fog of war, a **globe map** and a journal of discovered places.
+
+Unchanged from 1.0:
+- The XP and gold pools, tap-to-spend, Level all / Upgrade best, and auto-equipping loot.
+- The 8 IAP products and their purchase handling.
+- No ads, analytics, network use or new permissions.
+
+Deferred: town shops; the store listing refresh (done later by Todd's team).
+
+## 2. The planet
+
+### 2.1 Size
+
+| | Value |
+| --- | --- |
+| Tile | 1 world unit. The party walks 2.25 tiles/s, as in 1.0. |
+| Circumference | **32,768 tiles** (cube-sphere face edge N = 8,192; 4 faces round = 4N). |
+| Radius | R = C / 2π ≈ **5,215 tiles** (1.0's planet was 34). |
+| Walk all the way round | ≈ **4.0 h** of pure walking, or about 7–8 h with fights and detours. |
+| Farthest point (antipode) | ≈ 2 h of walking. |
+| Surface | 6 · 8,192² ≈ 4.0 × 10⁸ tiles = 393,216 chunks of 32×32. |
+
+About 40% of the surface is ocean, so the land alone is about 2.4 × 10⁸ tiles. That's big enough that circling it takes an evening, and no one will "finish" it. It's also small enough that the planet's shape matters: you can come round to your own fog trail, and the antipode is a real destination.
+
+### 2.2 Coordinates: an equi-angular cube-sphere
+
+- A surface point is a unit vector **p**. Tiles live on 6 cube faces, each N×N, indexed `(face, i, j)`.
+- The mapping from p to a tile is: pick the face by the largest |component|, then `i = N·(atan(a)·4/π + 1)/2`, and the same for j. This is the *equi-angular* cube map: tiles stay within about 1.3× of each other in size, with no poles and no singularities.
+- Chunks are 32×32 tiles per face (256×256 chunks per face), with key `face:cx:cy`.
+- **Seamless by construction.** Every terrain field is a function of the 3D point `p·R`, so face edges show no seams. Only bookkeeping (chunks, fog cells, POI ids) uses face coordinates.
+
+### 2.3 Party position and motion
+
+- The state is a position **p** (unit vector) and a heading **f** (a unit tangent at p). The side vector is r = f × p.
+- Walking s tiles is a rotation along the great circle: `p' = p·cos(s/R) + f·sin(s/R)`, `f' = f·cos(s/R) − p·sin(s/R)`. Both are renormalised every frame.
+- Turning rotates f about p.
+- On a sphere a straight line is a great circle, so "keep walking forward" really does go round the world.
+
+### 2.4 Local chart: render and pathfinding stay as cheap as the flat version
+
+- Around an anchor point we keep a **96×96-tile local tangent chart**, aligned to the anchor face's (i, j) axes. Each cell is filled with the global tile under its 3D position.
+- Away from face edges this is an exact 1:1 copy of the face tiles. Within 48 tiles of an edge or corner, cells are nearest-sampled across the seam. That's a tiny fraction of the surface, and it's visually fine.
+- The chart is rebuilt when the party moves more than 16 tiles from the anchor.
+- Ground rendering, collisions, props and A* all work in chart coordinates, so per-pixel cost is the same as the flat prototype. Distortion over ±48 tiles on R = 5,215 is below 0.01 tile.
+
+### 2.5 Terrain (per tile, from 3D value noise)
+
+- **Continents and oceans.** A low-frequency continental field (period ~6,000 tiles), with mid-frequency detail and domain warping, sets the elevation. Sea level is placed so that **about 40% of the surface is ocean**.
+  - The result is several continents, archipelagos and scattered islands, plus inland lakes. The spawn is always inland on a continent, away from the coast.
+  - **Water tiles:** `Sea` (deep) and `Shallows` (coast and reefs, within about 3 tiles of land). Lakes use the same tiles. **All water is passable by boat.**
+- **Mountains and cliffs** are the only impassable terrain.
+  - Ridged noise raises mountain ranges, which are cut by **passes** wherever a second low-frequency field dips, so a range is never a closed wall.
+  - **Cliffs** are escarpments where the elevation step between neighbouring tiles is steep. Some coasts are cliffed, but a coast always has landing beaches within about 40 tiles.
+- **Land tiles:** ground, forest, flowers, sand (beaches), road. Moisture picks variants inside the local biome palette: meadow, marsh, dune and so on. A trail field carves roads between towns and ports.
+- **Spawn safety.** Spawn is a seeded inland walkable point. Nothing impassable is generated within 6 tiles of it, and an elevation lift keeps the first ~30 tiles open.
+- **Verified by tests:**
+  - determinism;
+  - seamless values across all 12 cube edges and the 8 corners;
+  - the ocean share is 35–45% over 20k random sample points;
+  - a flood fill from spawn over a 512×512 chart, land and water together, reaches at least 95% of non-mountain tiles;
+  - random forward walks with avoidance never get stuck for more than 10 s.
+
+### 2.5.1 Boats and the shoreline
+
+- **The rule.** The party is "at sea" while the tile under it is water.
+- **Embark.** About 1.5 tiles before the shoreline, a 0.6 s transition plays. The boat sprite (a 16-bit pixel boat with a sail, tinted by the region palette) slides in under the four heroes. The heroes hop into their seats and the bob animation starts. They keep moving the whole time.
+- **Disembark** plays the reverse when land comes within 1.5 tiles ahead. The boat beaches, the heroes hop off, and the boat fades.
+- **Hysteresis.** A single water or land tile does not toggle the state. It takes 2 consecutive tiles of the other kind, so the party doesn't flicker over a stream or a sandbar.
+- **Speed.** Boat speed equals walking speed (2.25 tiles/s), so offline walk distance needs no special case.
+- **At sea:** wave glints, foam at the bow and gull sprites. The ground renderer draws animated water. Shallows show sand and reef texture through the water.
+- **Battles at sea** stage the foe on the water in front of the boat, and the heroes attack from the boat.
+
+### 2.6 Regions and biomes
+
+- The planet is split into **~400 named regions**: a spherical Voronoi of seeded, jittered Fibonacci-sphere points, with noise-warped borders.
+  - Average region area is about 10⁶ tiles (~1,000×1,000), so a region takes about 7 min to walk across.
+  - Lookup uses a coarse 32×32-per-face bucket grid of nearby seeds.
+- Each region has: a name (generated, e.g. "Amberwick Downs", "The Hollow Briars"), a biome palette (one of 1.0's ten), a hue variant, a **level** (§4) and one guardian lair.
+- **Ocean regions.** A region whose seed point lies in ocean is an ocean region, named like "The Glass Sea" or "Kesh Deeps".
+  - Its guardian is a great sea monster whose lair is a whirlpool or reef.
+  - Its water uses its palette's water colour with a deep-sea tint.
+  - Coastal tiles of land regions keep their land region.
+- **Biome follows danger.** palette ≈ level × 0.8, plus or minus one from a moisture/climate jitter.
+  - The start is Sunpetal-like meadow. The world grows stranger the farther you go, through Briarwood, Ashlands and so on, out to Veil-like lands near the antipode.
+  - 1.0's region order keeps its meaning, which also makes save migration natural (§7).
+
+### 2.7 Points of interest
+
+Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mostly land; ocean kinds roll in chunks that are mostly sea.
+- A POI is placed only on a walkable tile, at least 10 tiles from any other POI.
+- POI ids are stable: `face:cx:cy:k`.
+
+| Kind | Rate | Reaching it |
+| --- | --- | --- |
+| Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. |
+| Dungeon | 1 / 8 chunks | A **delve**: 3 fights at local level +0.5, then a guaranteed loot-tier item. Active play only. Re-delve after 10 min. |
+| Landmark | 1 / 5 chunks | Journal entry, a flavour line and a small XP burst. |
+| Star Shard | 1 / 120 chunks | A permanent +1% XP and gold, up to +25%. Not sold. Active play only. It can lie on land or float at sea. |
+| Port | Towns on a coast | A town with a pier. Same effect as a town, plus a fast-travel point. |
+| Island | 1 / 12 ocean chunks | A small seeded island with a name ("Gull's Rest"). Journal entry and a small XP burst. Most also hold a landmark or a chest. |
+| Wreck | 1 / 10 ocean chunks | A ghost-ship hull on the reef. A chest with a guaranteed loot-tier item, opened once. Active play only. |
+| Sea marvel | 1 / 8 ocean chunks | Ocean landmarks such as the Drowned Bell, a Coral Arch, the Leviathan's Rib or a Lighthouse. Journal entry, flavour line and a small XP burst. |
+| Guardian lair | 1 per region | Optional boss fight (§4.3). |
+
+A straight walk sweeps about 1.3 chunks every 14 s, so a POI comes into view about every 20–25 s. Autopilot makes short detours (≤14 tiles) to things in view. Collecting 25 shards takes roughly 30–40 h of play.
+
+## 3. Steering and movement
+
+- **Input is drag only, as in 1.0.** Horizontal drag turns at up to 2.4 rad/s, proportional to the drag offset. ←/→ and A/D keys work too. There is no tap-to-walk.
+- The party **always moves forward**, on land or by boat. It stops only for fights, delves and chests. Drag steering works the same at sea.
+- **Intended heading.** The player's last steer (or the autopilot's choice) sets an intended great-circle heading.
+  - Obstacle avoidance (mountains and cliffs only; water is never avoided) can bend the path temporarily, and the party then rejoins the intended line.
+  - Concretely: a goal point is projected 40 tiles ahead along the intended heading. When whisker probes (1.5 and 3 tiles at 0° and ±25°) see a mountain or cliff, A* runs on the chart toward the goal. The A* uses 8 neighbours, an octile heuristic and a cap of 6,000 nodes; it falls back to the best partial node, replans every 3 s or when blocked, and smooths the path by line of sight.
+- **Autopilot** takes over after 6 s with no input. It keeps the intended heading, with these adjustments:
+  1. Short detours to a foe, chest or undiscovered POI within 14 tiles.
+  2. **Danger avoidance.** It samples level 40 tiles ahead at 0° and ±35°. If the level ahead is more than 1.0 above party power (§4), it bends toward the lowest-danger direction and shows a toast: "The Hollow Briars look too dangerous, turning aside".
+  3. **Novelty.** If more than 85% of the chart is already explored, it drifts the heading up to 30° toward unexplored fog.
+- **Fast travel**: from the journal or map, **Travel** to any discovered town is free and instant. Tapping any other discovered place offers **Head there**, which sets the intended heading along the great circle to it. The party still walks forward; there's still no tap-to-walk.
+- A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
+
+## 4. Difficulty: a danger field plus a party floor
+
+This is the cleanest fit for a sphere. **Danger is a smooth field over the planet**, and the **party's own strength sets a floor**.
+
+### 4.1 Danger field
+
+`D(p) = 11 · smooth(θ / π) + w(θ) · (2 · (n(p) − 0.5) + 3 · dread(p))`
+
+- θ is the great-circle angle from the spawn point. That gives 0 at spawn, about 5.5 at the equator from spawn, and 11 at the antipode.
+- `n` is low-frequency noise (period ~1,500 tiles), which adds ±1 level of local variation.
+- `dread` is ridged noise, thresholded into **Dread zones** (~8% of the surface) that add up to +3. They're marked red on the map. At sea they show as Maelstrom waters. These are the tough zones you steer around.
+- `w(θ)` ramps from 0 to 1 over the first 800 tiles, so the start is always calm.
+- A region's displayed level is D at its seed point. Encounters use D where the encounter happens, so levels change smoothly across borders.
+
+### 4.2 Party power and encounter level
+
+- **Party power P** is the level at which the party kills a normal foe in about 4 s: `P = log₃.₄(partyDps · 4 / 28)`.
+- **Encounter level** is `L = max(D(p), P − 1.5)`. The party floor keeps old zones worth fighting in, so walking forever stays interesting. Zones above the floor are where the challenge is.
+- Economy formulas take a continuous level instead of 1.0's integer region:
+  - `monsterHp = 28 · 3.4^e(L) · SIZE_HP[size]`, plus the 1.0 XP and gold formulas;
+  - `e(L) = L` up to 9, then `9 + 0.6 (L − 9)`, so numbers stay readable forever;
+  - loot tier ≤ `tierCap(e(L))`.
+- **Fights can fail.** A normal fight that lasts 30 s ends with "The party retreats", with no penalty; then autopilot turns away. At L = P + 2 a fight takes about 46 s, so zones more than about two levels above you are effectively walls. They're soft walls you outgrow, not gates.
+- **Renown** replaces 1.0's `unlocked` for the caps. It is the highest floor(L) of a foe defeated **while watched**:
+  - `levelCap = 12 + 10·renown`, `gearCap = 15 + 12·renown`.
+  - Offline time and purchases never raise renown, so they can't skip the adventure.
+- The HUD shows region name · Lv N, and a colour against party power: green ≤ P, yellow ≤ P+1, red above.
+
+### 4.3 Sea monsters
+
+- At sea, encounters roll from a **separate sea roster** rather than the region's land roster, scaled by the same encounter level L.
+- The roster (as shipped in 1.1.0): Kraken, Ghost Ship, Sea Serpent, Giant Crab, Drift Jelly, Storm Ray, Reef Golem and Brine Drake. Kraken and Ghost Ship are new hand-drawn sprites. The others reuse 1.0's monster forge archetypes with sea hues.
+- Ocean region guardians are giant krakens or ghost ships, named per region.
+- Audio cues at sea: a splash and sail sound on embark, a thump on landing, and a soft wave swell every 3–6 s while afloat.
+- Sea fights use the same rules, rewards and 30 s retreat. Chests at sea are floating crates.
+
+### 4.4 Guardians (optional)
+
+- Each region's lair holds its guardian, using 1.0's boss art and rules: level = region level + 1, a 40 s timer, and retreat with no penalty.
+- **Reward**: ≈10 min of income, a guaranteed top-tier item and a journal entry. It respawns after 24 h.
+- Guardians gate nothing. 1.0's "24 kills to summon the boss" is gone.
+
+## 5. Exploration UI
+
+- **Fog of war** covers land and sea alike. Cells are 4×4 face tiles, so a chunk is 64 bits, saved as base64 per touched chunk under `face:cx:cy`. The party reveals a radius of 10 tiles.
+- **Journal.** Discovered places with name, kind, region, level and distance, filterable by kind, with Travel (towns) or Head there. It counts towns and ports, dungeons, landmarks, islands, wrecks, sea marvels, shards and guardians.
+- **Map** is a single zoomable globe (as built; the separate local chart view was dropped because the zoomed globe covers it):
+  - An orthographic planet. Drag rotates it; the zoom buttons (or wheel) go from the whole planet to about 1 px per fog cell, and the map opens zoomed in on the party. Explored cells are drawn in biome colour (sea in blue tones) and unexplored ones dark, so coastlines appear as you explore. It shows Dread zones, discovered POI icons, the start point, the party with its heading arrow, and the intended great circle. It's rendered per pixel at 180×180 from fog.
+  - **Party** recentres the map. Tapping a POI (on the globe or in the journal list) selects it, with Travel / Head there.
+
+## 6. Offline progress and timeskip
+
+- **Rewards follow 1.0's rules:** full rate for 8 h, 60% from 8 to 24 h, 30% from 24 to 48 h, a cap of 24.8 equivalent hours, computed over the whole absence. The rate is evaluated at the encounter level where the party stands.
+- **The walk.** The party continues forward along its heading for `min(eff × 2.25 × 0.25, 600)` tiles, along the great circle.
+  - It uses the pure `tileAt(p)` for terrain, and bends around mountains and cliffs with a coarse probe.
+  - It **crosses oceans by boat** like the live walk.
+  - It **refuses to enter zones above P + 0.5** (stricter than online): it turns toward lower danger, or stops.
+- It reveals fog and discovers the **towns, ports, landmarks, islands and sea marvels** it passes. Dungeons, wrecks, guardians and Star Shards need active play. Offline time never raises renown.
+- The away summary adds "Walked N tiles · Found: Mossgate (town), …".
+- **timeskip.4h** grants 4 h of idle rewards through `idleRewards` (unchanged), plus the same 4 h offline walk.
+
+## 7. Save migration (v2 → v3)
+
+- `Game.version` becomes 3. The save key stays `idle-fantasy.v2`.
+- The raw v2 JSON is backed up once to `idle-fantasy.v2.bak` before the first v3 write.
+- New `world` block:
+  - `seed`;
+  - `p` [x, y, z] and `f` [x, y, z], renormalised on load;
+  - `intended` heading;
+  - `fog`;
+  - `journal` (≤ 500);
+  - `found` (resolved POI ids, delve/guardian timestamps; ≤ 4,000);
+  - `shards`, `renown`, `tutorial`.
+- **Preserved as-is:**
+  - heroes, XP, gold and their totals;
+  - gear, chests, totalKills;
+  - the IAP ledger (`granted`, `owned`);
+  - settings, `introSeen`, `stamp`;
+  - a pending away summary (collected normally).
+- **Placement.** `renown = v2.unlocked`.
+  - A v2 player in region r is placed in the region whose level is closest to r, preferring one with 1.0 region r's biome. They start at that region's nearest town, or its seed point snapped to walkable.
+  - A fresh or region-0 player starts at spawn.
+  - Old `kills`, `region`, `x` and `z` are kept, unused, for the record.
+- **Unit tests:**
+  - round trip;
+  - IAP ledger untouched;
+  - backup written;
+  - placed on a walkable tile at a level within ±1.25 of r (the region grid is coarse, so the nearest matching region can be a quarter level off);
+  - renown equals unlocked, so caps are unchanged;
+  - corrupt or missing world block falls back safely.
+
+## 8. Rendering and performance (mid-range phone, 60 fps)
+
+- **Same look as 1.0.** It's the same 180×320 canvas, baked ray table, dithered sky and sprites.
+  - True curvature at R = 5,215 would look flat, so the horizon keeps a **stylised view curvature** (the ray table's visual radius goes from 34 to about 60, which pushes the horizon a little farther out). The ray table returns local arc coordinates (side, forward) in tiles, which map through the chart.
+  - Sky parallax follows accumulated heading.
+- **Ground.** Each pixel costs one 2×2 transform plus a chart lookup (~57.6k per frame). Tile type and biome come from Uint8Arrays.
+- **Chunk cache.** An LRU of 64 chunks, about 100 KiB. Chunks are prefetched within a radius of 2, at most 2 generated per frame, and the chart is rebuilt every 16 tiles.
+- **Props.** At most 90 drawn, nearest first: trees on forest, peaks on mountains, palms on beaches, rocks and reefs in the shallows. At most 6 POI sprites, 1 roaming foe, 1 chest, and the boat when at sea.
+- **Saved state** is capped: fog at 8,000 chunks (oldest dropped, which only re-fogs them), journal at 500, found at 4,000.
+- **Globe map** is 32k pixels, cached and redrawn only while rotating.
+
+## 9. Build stages (each one buildable and playable, committed and pushed)
+
+- **(a)** Cube-sphere geometry, 3D-noise terrain with continents and oceans, regions, the danger field, chunk cache and local chart, the new renderer, great-circle motion, and the boat with embark/disembark.
+- **(b)** Drag steering, intended heading, whisker avoidance, chart A*, autopilot detours, danger avoidance and fight retreat.
+- **(c)** Fog of war, journal, globe and local map, fast travel and Head there.
+- **(d)** Level-based economy and renown, offline walk and timeskip, v2→v3 migration, and tests (migration, determinism, seams, connectivity).
+- **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
+
+## 10. Open questions for Todd (defaults are used until answered)
+
+1. **Size**: about 4 h of walking to circle the planet (R ≈ 5,215 tiles). Bigger or smaller?
+2. **Danger shape**: grows toward the antipode, plus Dread zones. Or would you prefer a few high-danger "continents" scattered around?
+3. **Party floor** `P − 1.5`: should old areas stay this relevant, or be allowed to become trivially easy?
+4. **Head there** (map-chosen heading): OK as a steering aid, or should the only steering be drag?
+5. **Ocean share**: about 40% (proposed). More sea for longer voyages, or less?

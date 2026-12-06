@@ -1,0 +1,134 @@
+// Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
+import { BLOCKED, CHUNK, chunkKey, dread, offset, WATER, type PoiKind } from './gen';
+import { tileOf, type V3 } from './sphere';
+
+export interface JournalEntry { id: string; kind: PoiKind; name: string; region: number; p: V3; at: number }
+export interface WorldSave {
+  p: V3; f: V3; pole?: V3;
+  /** chunkKey -> base64 of a 33-byte record: seen, water, blocked, dread masks (8 bytes each) + palette. */
+  fog?: Record<string, string>;
+  journal?: JournalEntry[];
+  /** POI id -> last resolved time (ms). */
+  found?: Record<string, number>;
+  shards?: number;
+  tutorial?: number;
+}
+
+export const REC = 33;
+export const FOG_CAP = 8000;
+export const JOURNAL_CAP = 500;
+export const FOUND_CAP = 4000;
+export const SHARD_CAP = 25;
+export const REVEAL_RADIUS = 10;
+
+const enc = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+const dec = (s: string) => {
+  try {
+    const bin = atob(s);
+    if (bin.length !== REC) return null;
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  } catch { return null; }
+};
+
+export interface CellInfo { seen: boolean; water: boolean; blocked: boolean; dread: boolean; palette: number }
+export interface TileSource { tileAt(p: V3): number; paletteAt(p: V3): number }
+
+export class Explorer {
+  private recs = new Map<string, Uint8Array>();
+  cellsSeen = 0;
+
+  constructor(readonly seed: number, readonly save: WorldSave) {
+    save.fog ??= {};
+    save.journal ??= [];
+    save.found ??= {};
+    save.shards ??= 0;
+    save.tutorial ??= 0;
+    for (const [k, v] of Object.entries(save.fog)) {
+      const r = dec(v);
+      if (r) { this.recs.set(k, r); this.cellsSeen += popcount(r, 0); } else delete save.fog[k];
+    }
+  }
+
+  get journal() { return this.save.journal!; }
+  get found() { return this.save.found!; }
+  get shards() { return this.save.shards!; }
+
+  /** Reveal cells within REVEAL_RADIUS of p. Returns the number of newly seen cells. */
+  reveal(p: V3, src: TileSource) {
+    let fresh = 0;
+    const touched = new Set<string>();
+    for (let dy = -REVEAL_RADIUS; dy <= REVEAL_RADIUS; dy += 2) {
+      for (let dx = -REVEAL_RADIUS; dx <= REVEAL_RADIUS; dx += 2) {
+        if (dx * dx + dy * dy > REVEAL_RADIUS * REVEAL_RADIUS) continue;
+        const q = offset(p, dx, dy);
+        const t = tileOf(q);
+        const key = chunkKey(t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
+        const bit = ((t.j % CHUNK) >> 2) * 8 + ((t.i % CHUNK) >> 2);
+        let r = this.recs.get(key);
+        if (!r) { r = new Uint8Array(REC); r[32] = src.paletteAt(q); this.recs.set(key, r); }
+        const byte = bit >> 3, mask = 1 << (bit & 7);
+        if (r[byte] & mask) continue;
+        const tile = src.tileAt(q);
+        r[byte] |= mask;
+        if (WATER[tile]) r[8 + byte] |= mask;
+        if (BLOCKED[tile]) r[16 + byte] |= mask;
+        if (dread(this.seed, q) > 0.3) r[24 + byte] |= mask;
+        fresh++;
+        touched.add(key);
+      }
+    }
+    for (const key of touched) {
+      // Re-insert to keep the most recently touched chunks at the end (oldest dropped first).
+      delete this.save.fog![key];
+      this.save.fog![key] = enc(this.recs.get(key)!);
+    }
+    this.cellsSeen += fresh;
+    const keys = Object.keys(this.save.fog!);
+    for (let k = 0; k < keys.length - FOG_CAP; k++) {
+      this.cellsSeen -= popcount(this.recs.get(keys[k])!, 0);
+      this.recs.delete(keys[k]);
+      delete this.save.fog![keys[k]];
+    }
+    return fresh;
+  }
+
+  cell(face: number, i: number, j: number): CellInfo | null {
+    const r = this.recs.get(chunkKey(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK)));
+    if (!r) return null;
+    const b = ((j % CHUNK) >> 2) * 8 + ((i % CHUNK) >> 2);
+    const byte = b >> 3, mask = 1 << (b & 7);
+    if (!(r[byte] & mask)) return null;
+    return { seen: true, water: !!(r[8 + byte] & mask), blocked: !!(r[16 + byte] & mask), dread: !!(r[24 + byte] & mask), palette: r[32] };
+  }
+
+  /** Record a place in the journal (once). Returns true if it is new. */
+  record(e: JournalEntry) {
+    const j = this.journal;
+    if (j.some(x => x.id === e.id)) return false;
+    j.unshift({ ...e, p: e.p.map(v => Math.round(v * 1e7) / 1e7) as V3 });
+    if (j.length > JOURNAL_CAP) j.length = JOURNAL_CAP;
+    return true;
+  }
+
+  known(id: string) { return this.journal.some(x => x.id === id); }
+
+  mark(id: string, now: number) {
+    const f = this.found;
+    delete f[id];
+    f[id] = now;
+    const keys = Object.keys(f);
+    for (let k = 0; k < keys.length - FOUND_CAP; k++) delete f[keys[k]];
+  }
+
+  addShard() {
+    if (this.save.shards! >= SHARD_CAP) return false;
+    this.save.shards!++;
+    return true;
+  }
+}
+
+function popcount(r: Uint8Array, from: number) {
+  let n = 0;
+  for (let k = from; k < from + 8; k++) { let v = r[k]; while (v) { n += v & 1; v >>= 1; } }
+  return n;
+}

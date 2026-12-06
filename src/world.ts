@@ -1,9 +1,17 @@
 import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
+import { BLOCKED, danger, planet, regionAt, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { Chart, WIN } from './bigworld/stream';
+import { placeForRegion } from './bigworld/place';
+import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
+import { angle, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { astar, lineClear } from './bigworld/path';
+import { Explorer, SHARD_CAP } from './bigworld/explore';
+import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
-  lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
+  attack, BIG_CHANCE, BOSS_TIME, earnGold, earnXp, encounterLevel, interval, loot,
+  format, gearCap, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
 
@@ -44,6 +52,11 @@ const rays = Array.from({ length: W * H }, (_, i) => {
   const y = R + ALT + t * dy;
   return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
 });
+// Flat copies of the ray table for the per-pixel ground loop.
+const RAY_IDX = Int32Array.from(rays.flatMap((r, i) => r ? [i] : []));
+const RAY_X = Float32Array.from(RAY_IDX, i => rays[i]!.x);
+const RAY_Z = Float32Array.from(RAY_IDX, i => rays[i]!.z);
+const RAY_FOG = Float32Array.from(RAY_IDX, i => rays[i]!.fog);
 
 function project(side: number, fwd: number) {
   const x = Math.tan(side / R);
@@ -58,9 +71,41 @@ function project(side: number, fwd: number) {
   return { x: sx, y: sy, depth, scale: clamp(Math.round(6 / depth * 4) / 4, 0.25, 1.5) };
 }
 
-export function pathX(z: number) {
-  return Math.sin(z * 0.045) * 1.45 + Math.sin(z * 0.011) * 1.8;
+const TURN_RATE = 2.4;
+/** Seconds without input before autopilot detours and danger avoidance resume. */
+const IDLE_AUTOPILOT = 6;
+const FIGHT_LIMIT = 30;
+/** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
+function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
+  if (look.special) seaMonster(ctx, look.special, look.size, clock, flash);
+  else monster(ctx, look, clock, flash);
 }
+
+const SEA_ROSTER: { archetype: number; name: string; hue: number; special?: 'kraken' | 'ghost' }[] = [
+  { archetype: 6, name: 'Kraken', hue: 280, special: 'kraken' }, { archetype: 9, name: 'Ghost Ship', hue: 150, special: 'ghost' },
+  { archetype: 6, name: 'Sea Serpent', hue: 175 }, { archetype: 7, name: 'Giant Crab', hue: 8 },
+  { archetype: 0, name: 'Drift Jelly', hue: 300 }, { archetype: 5, name: 'Storm Ray', hue: 205 },
+  { archetype: 9, name: 'Reef Golem', hue: 165 }, { archetype: 15, name: 'Brine Drake', hue: 190 },
+];
+
+// Ground colours per (palette, tile type).
+const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
+const COLORS: number[][] = [];
+BIOMES.forEach(b => {
+  const grey = [118, 116, 128];
+  COLORS.push(
+    b.turf,                                   // Ground
+    b.path,                                   // Road
+    mix(b.water, [236, 226, 180], 0.32),      // Shallows
+    mix(b.water, [10, 20, 60], 0.28),         // Sea
+    mix(b.path, grey, 0.62).map(v => v - 18), // Mountain
+    b.turf.map(v => Math.round(v * 0.72)),    // Forest
+    b.turf,                                   // Flowers
+    mix(b.path, [250, 240, 200], 0.4),        // Sand
+    mix(b.path, grey, 0.5).map(v => v - 34),  // Cliff
+  );
+});
+const COLOR_FLAT = Int16Array.from(COLORS.flat());
 
 function drawSky(ctx: Context, region: number, shift: number) {
   const t = BIOMES[region];
@@ -119,7 +164,7 @@ export interface Signals {
   region: () => void;
 }
 
-interface Target { x: number; z: number; look: MonsterLook; name: string; boss: boolean }
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; delve?: string; guardian?: string }
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
@@ -130,20 +175,44 @@ interface Battle {
 
 export class World {
   readonly ctx: Context;
+  readonly planet: Planet;
+  readonly chart: Chart;
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
   private readonly sky: HTMLCanvasElement;
   private skyKey = '';
   private clock = 0;
-  private velocity = 0;
+  private turned = 0;
   private nextEnemy = 1.5;
   private nextChest = 14;
   private enemy: Target | null = null;
-  private treasure: { x: number; z: number; tier: number } | null = null;
+  private treasure: { p: V3; tier: number } | null = null;
   private battle: Battle | null = null;
   private rewardFloats: Float[] = [];
   private manualUntil = 0;
   private spawnCount = 0;
+  private nextRegionCheck = 0;
+  private moving = false;
+  /** Boat state: target (at sea or not) and embark progress 0..1. */
+  private boat = false;
+  private boatT = 0;
+  private nextWave = 0;
+  /** Pole of the intended great circle (pole x p = intended heading). */
+  private pole: V3 = [0, 0, 1];
+  private path: V3[] = [];
+  private pathTarget: V3 | null = null;
+  private pathAt = -99;
+  private nextDangerCheck = 0;
+  private warnedRegion = -1;
+  explorer: Explorer;
+  private nextReveal = 0;
+  private delve: { poi: ChartPoi; left: number; next: number } | null = null;
+  private lairBlock = new Map<string, number>();
+  power = 0;
+  region = -1;
+  placeName = '';
+  placeLevel = 0;
+  palette = 0;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -153,19 +222,43 @@ export class World {
     this.sky = document.createElement('canvas');
     this.buffer.width = this.sky.width = W;
     this.buffer.height = this.sky.height = H;
+    this.planet = planet(game.seed);
+    this.chart = new Chart(game.seed);
+    const w = game.world;
+    const valid = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
+    if (!w || !valid(w.p) || !valid(w.f)) {
+      const at = placeForRegion(game.seed, Math.round(game.legacy?.region ?? 0));
+      game.world = { p: at.p, f: at.f };
+    } else {
+      w.p = norm(w.p);
+      w.f = tangent(w.p, w.f);
+    }
+    this.explorer = new Explorer(game.seed, game.world!);
+    const pole = game.world!.pole;
+    this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
+    game.world!.pole = this.pole;
+    this.chart.rebuild(this.pos);
+    this.boat = this.chart.water(this.pos);
+    this.boatT = this.boat ? 1 : 0;
+    this.checkRegion(true);
   }
+
+  get pos(): V3 { return this.game.world!.p; }
+  get heading(): V3 { return this.game.world!.f; }
+  get atSea() { return this.boat; }
+  get intendedPole(): V3 { return this.pole; }
 
   get status() {
     const b = this.battle;
     if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
-    if (this.treasure) return { label: 'Treasure spotted', battle: false, boss: false, timer: 0 };
+    if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
   get fighting() { return !!this.battle; }
 
-  /** Called when the region changes (travel or unlock): clear encounters. */
+  /** Clear encounters (after travel or a region unlock). */
   reset() {
     this.enemy = null;
     this.treasure = null;
@@ -174,24 +267,141 @@ export class World {
     this.skyKey = '';
   }
 
+  /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
+  resync() {
+    const w = this.game.world!;
+    if (this.chart.toChart(w.p) && angle(w.p, this.chart.anchor) * RADIUS < 8 && this.pole === w.pole) return;
+    // The offline walk wrote fog/journal into the save: reload them before revealing more.
+    this.explorer = new Explorer(this.game.seed, w);
+    this.jump(w.p, w.f);
+  }
+
+  /** Teleport (fast travel / v1 map). Keeps fog, journal and found places. */
+  jump(p: V3, f: V3) {
+    const w = this.game.world!;
+    w.p = p; w.f = tangent(p, f);
+    this.pole = norm(cross(w.p, w.f));
+    w.pole = this.pole;
+    this.path = [];
+    this.delve = null;
+    this.chart.rebuild(p);
+    this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
+    this.reset();
+    this.checkRegion(true);
+    this.explorer.reveal(p, this.tileSource);
+  }
+
+  /** Free fast travel to a discovered town or port. */
+  fastTravel(id: string) {
+    const e = this.explorer.journal.find(x => x.id === id);
+    if (!e || (e.kind !== 'town' && e.kind !== 'port')) return false;
+    this.jump(e.p, this.heading);
+    // Arriving in town does not re-trigger its rest bonus.
+    this.explorer.mark(id, Date.now());
+    this.signals.sound('region');
+    this.signals.toast({ title: `Arrived at ${e.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
+    return true;
+  }
+
+  /** Point the intended heading along the great circle toward a place ("Head there"). */
+  headToward(target: V3, name: string) {
+    const p = this.pos;
+    const f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
+    this.pole = norm(cross(p, f));
+    this.game.world!.pole = this.pole;
+    this.path = [];
+    this.manualUntil = 0;
+    this.signals.toast({ title: `Heading for ${name}`, detail: 'The party will walk there on its own. Drag to change course.' });
+  }
+
+  get tileSource() {
+    return { tileAt: (q: V3) => this.chart.tileAt(q), paletteAt: (q: V3) => this.chart.paletteAt(q) };
+  }
+
+  /** Local (side, forward) offset in tiles from the party to a surface point. */
+  local(q: V3) {
+    const p = this.pos, f = this.heading, r = rightOf(p, f);
+    const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    return { side: dot(d, r) * RADIUS, fwd: dot(d, f) * RADIUS };
+  }
+
+  /** Surface point at a local (side, forward) offset from the party. */
+  ahead(fwd: number, side = 0): V3 {
+    const p = this.pos, f = this.heading, r = rightOf(p, f);
+    return norm([
+      p[0] + (f[0] * fwd + r[0] * side) / RADIUS,
+      p[1] + (f[1] * fwd + r[1] * side) / RADIUS,
+      p[2] + (f[2] * fwd + r[2] * side) / RADIUS,
+    ]);
+  }
+
+  private checkRegion(quiet = false) {
+    const id = regionAt(this.game.seed, this.pos);
+    this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
+    this.power = partyPower(this.game);
+    this.game.level = encounterLevel(this.placeLevel, this.power);
+    if (id === this.region) return;
+    this.region = id;
+    const reg = this.planet.regions[id];
+    this.placeName = reg.name;
+    this.palette = reg.palette;
+    this.skyKey = '';
+    if (!quiet) {
+      this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${Math.round(reg.level)}`, tone: 'region' });
+      this.signals.region();
+    }
+  }
+
   update(dt: number, steer: number) {
     const g = this.game;
+    const w = g.world!;
     this.clock += dt;
-    if (steer) this.manualUntil = this.clock + 2.5;
-    let want = steer;
-    if (!steer && this.clock >= this.manualUntil) {
-      // Autopilot: head for treasure, then the next foe, else drift back to the road.
-      const goal = this.treasure && this.treasure.z > g.z ? this.treasure.x
-        : this.enemy && this.enemy.z > g.z ? this.enemy.x
-        : pathX(g.z + 2);
-      want = clamp((goal - g.x) * 1.6, -1, 1);
-      if (Math.abs(goal - g.x) < 0.08) want = 0;
+    this.chart.update(w.p);
+    if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
+
+    let turnBy = 0;
+    if (steer) {
+      // Drag steers the heading; the intended great circle follows it.
+      this.manualUntil = this.clock + IDLE_AUTOPILOT;
+      turnBy = steer * TURN_RATE * dt;
+      this.path = [];
+    } else if (!this.battle) {
+      turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
     }
-    this.velocity += (want * 2.8 - this.velocity) * Math.min(1, dt * 9);
-    const speed = this.battle ? 0 : SPEED;
-    g.x += this.velocity * dt * (this.battle ? 0 : 1);
-    g.z += speed * dt;
-    g.distance += speed * dt * 4;
+    if (turnBy) { w.f = turn(w.p, w.f, turnBy); this.turned += turnBy; }
+    if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
+
+    this.moving = false;
+    if (!this.battle) {
+      const step = SPEED * dt;
+      let next = walk(w.p, w.f, step);
+      if (this.chart.blocked(next.p)) {
+        // Slide along the obstacle: try small deflections, else turn in place.
+        let moved = false;
+        for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3]) {
+          const f2 = turn(w.p, w.f, a);
+          const n2 = walk(w.p, f2, step);
+          if (!this.chart.blocked(n2.p)) {
+            next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
+            moved = true;
+            break;
+          }
+        }
+        if (!moved) { w.f = turn(w.p, w.f, TURN_RATE * dt); this.turned += TURN_RATE * dt; next = { p: w.p, f: w.f }; }
+      }
+      if (next.p !== w.p) {
+        w.p = next.p; w.f = next.f;
+        g.distance += step * 4;
+        this.moving = true;
+      }
+    }
+    this.updateBoat(dt);
+    if (this.clock >= this.nextReveal) {
+      this.nextReveal = this.clock + 0.5;
+      this.explorer.reveal(w.p, this.tileSource);
+      if (!this.battle) this.checkPlaces();
+    }
+    if (this.delve && !this.battle && this.clock >= this.delve.next) this.delveFight();
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
@@ -199,41 +409,289 @@ export class World {
     else this.explore();
 
     if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
-      const dir = hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
-      this.treasure = { x: g.x + dir * 1.7, z: g.z + 11, tier: lootTier(g.region, hash(g.seed, g.chests, 9)) };
+      const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
+      const p = this.ahead(11, dir * 1.7);
+      if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+      else this.nextChest = this.clock + 2;
     }
-    if (this.treasure && g.z + 0.4 >= this.treasure.z) {
+    if (this.treasure) {
       const t = this.treasure;
-      this.treasure = null;
-      this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
-      if (Math.abs(g.x - t.x) <= 1.0) this.openChest(t.tier);
+      const l = this.local(t.p);
+      if (l.fwd < 0.4 && Math.abs(l.side) <= 1.0) {
+        this.treasure = null;
+        this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
+        this.openChest(t.tier);
+      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+        this.treasure = null;
+        this.nextChest = this.clock + 20;
+      }
     }
+  }
+
+  /** Point on the intended great circle `ahead` tiles beyond the party's projection onto it. */
+  private intendedPoint(ahead: number): V3 {
+    const p = this.pos, n = this.pole;
+    const pc = norm([p[0] - n[0] * dot(p, n), p[1] - n[1] * dot(p, n), p[2] - n[2] * dot(p, n)]);
+    return walk(pc, norm(cross(n, pc)), ahead).p;
+  }
+
+  /** Bend the intended circle away from zones well above party power (design §3, §4). */
+  private avoidDanger(force = false) {
+    const seed = this.game.seed, spawn = this.planet.spawn;
+    const p = this.pos;
+    const fi = norm(cross(this.pole, p));
+    const at = (a: number) => {
+      const f = turn(p, fi, a);
+      return { a, d: danger(seed, walk(p, f, 40).p, spawn), f };
+    };
+    const ahead = at(0);
+    if (!force && ahead.d <= this.power + 1) return;
+    const options = [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI].map(at);
+    const best = options.reduce((m, o) => o.d < m.d ? o : m, options[0]);
+    if (!force && best.d >= ahead.d) return;
+    this.pole = norm(cross(p, best.f));
+    this.game.world!.pole = this.pole;
+    this.path = [];
+    const reg = regionAt(seed, walk(p, fi, 40).p);
+    if (reg !== this.warnedRegion) {
+      this.warnedRegion = reg;
+      this.signals.toast({ title: 'Turning aside', detail: `${this.planet.regions[reg].name} looks too dangerous (Lv ${Math.round(ahead.d)}).`, tone: 'boss' });
+    }
+  }
+
+  /** Nearest unvisited place within 14 tiles that lies roughly ahead. */
+  private nearbyPoi() {
+    let best: { id: string; p: V3 } | null = null, bd = 14;
+    for (const q of this.chart.pois) {
+      if (this.explorer.known(q.id) || q.kind === 'lair') continue;
+      const l = this.local(q.p);
+      const d = Math.hypot(l.side, l.fwd);
+      if (l.fwd > -2 && d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  /**
+   * Turn request in [-1, 1]. Always: steer around mountains and cliffs (A* on the chart when the
+   * straight line is blocked). When idle: short detours to foes, chests and places, and bend the
+   * intended heading away from zones that are too dangerous.
+   */
+  private autopilot(idle: boolean) {
+    if (this.clock >= this.nextDangerCheck) {
+      this.nextDangerCheck = this.clock + 1;
+      this.power = partyPower(this.game);
+      if (idle) this.avoidDanger();
+    }
+    let target: V3 = this.intendedPoint(40);
+    if (idle) {
+      const goal = this.enemy ?? this.treasure ?? this.nearbyPoi();
+      if (goal && this.local(goal.p).fwd > -2) target = goal.p;
+    }
+    return this.steerToward(target);
+  }
+
+  private steerToward(target: V3) {
+    const chart = this.chart;
+    const pc = chart.toChart(this.pos);
+    let aim = target;
+    if (pc) {
+      const tc = chart.toChart(target);
+      // Look at most 14 tiles along the line for obstacles.
+      const lt = this.local(target);
+      const dist = Math.hypot(lt.side, lt.fwd);
+      const k = Math.min(1, 14 / Math.max(dist, 0.001));
+      const probe = tc ? { x: pc.x + (tc.x - pc.x) * k, y: pc.y + (tc.y - pc.y) * k } : null;
+      const clear = probe && lineClear(chart.tiles, WIN, pc.x, pc.y, probe.x, probe.y);
+      if (!clear && tc) {
+        const stale = this.clock - this.pathAt > 3 || !this.path.length || !this.pathTarget || dot(this.pathTarget, target) < Math.cos(4 / RADIUS);
+        if (stale) this.plan(pc, tc, target);
+        // Aim at the farthest path node in clear line of sight.
+        let pick: V3 | null = null;
+        for (let i = this.path.length - 1; i >= 0; i--) {
+          const c = chart.toChart(this.path[i]);
+          if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y)) { pick = this.path[i]; break; }
+        }
+        if (pick) aim = pick;
+      } else if (clear) {
+        this.path = [];
+      }
+    }
+    const l = this.local(aim);
+    if (Math.hypot(l.side, l.fwd) < 0.3) return 0;
+    return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
+  }
+
+  private plan(pc: { x: number; y: number }, tc: { x: number; y: number }, target: V3) {
+    const chart = this.chart;
+    const clampC = (v: number) => Math.max(1, Math.min(WIN - 2, Math.floor(v)));
+    const start = { x: clampC(pc.x), y: clampC(pc.y) };
+    // Goal: the target cell, or where the line to it leaves the chart.
+    let gx = tc.x, gy = tc.y;
+    const m = Math.max(Math.abs(gx - pc.x), Math.abs(gy - pc.y));
+    const lim = WIN / 2 - 3;
+    if (m > lim) { gx = pc.x + (gx - pc.x) * lim / m; gy = pc.y + (gy - pc.y) * lim / m; }
+    const goal = { x: clampC(gx), y: clampC(gy) };
+    const cells = astar(chart.tiles, WIN, start, goal, 6000);
+    this.path = cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
+    this.pathTarget = target;
+    this.pathAt = this.clock;
+  }
+
+  /** Resolve places the party is standing at (design §2.7). */
+  private checkPlaces() {
+    const now = Date.now();
+    for (const q of this.chart.pois) {
+      const l = this.local(q.p);
+      if (Math.hypot(l.side, l.fwd) > 1.6) continue;
+      this.discover(q, now);
+    }
+  }
+
+  private discover(q: ChartPoi, now: number) {
+    const g = this.game, ex = this.explorer;
+    const last = ex.found[q.id] ?? 0;
+    const isNew = !ex.known(q.id);
+    const entry = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now };
+    const r = rates(g);
+    const burst = (sec: number, gold: boolean) => {
+      const xp = Math.ceil(r.xp * sec), gd = gold ? Math.ceil(r.gold * sec) : 0;
+      earnXp(g, xp); if (gd) earnGold(g, gd);
+      this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      if (gd) this.rewardFloats.push({ text: `+${gd} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+      return { xp, gd };
+    };
+    switch (q.kind) {
+      case 'town':
+      case 'port': {
+        if (now - last < 30 * 60_000) { if (isNew) ex.record(entry); return; }
+        ex.record(entry); ex.mark(q.id, now);
+        const b = burst(90, true);
+        this.signals.sound('chest');
+        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        break;
+      }
+      case 'landmark': case 'island': case 'marvel': {
+        if (!isNew) return;
+        ex.record(entry); ex.mark(q.id, now);
+        const b = burst(30, false);
+        this.signals.sound('region');
+        this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
+        break;
+      }
+      case 'shard': {
+        if (!isNew) return;
+        ex.record(entry); ex.mark(q.id, now);
+        const got = ex.addShard();
+        this.signals.sound('loot');
+        this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
+        break;
+      }
+      case 'wreck': {
+        if (last) { if (isNew) ex.record(entry); return; }
+        ex.record(entry); ex.mark(q.id, now);
+        this.signals.sound('chest');
+        g.chests++;
+        this.dropLoot(Math.max(1, tierCap(g.level)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
+        break;
+      }
+      case 'dungeon': {
+        ex.record(entry);
+        if (this.delve || now - last < 10 * 60_000) return;
+        this.delve = { poi: q, left: 3, next: this.clock + 0.6 };
+        this.signals.toast({ title: `Delving into ${q.name}`, detail: 'Three fights, then the treasure room.', tone: 'boss' });
+        break;
+      }
+      case 'lair': {
+        ex.record(entry);
+        if (now - last < 24 * 3600_000 || (this.lairBlock.get(q.id) ?? 0) > this.clock || this.battle) return;
+        const reg = this.planet.regions[q.region];
+        const info = REGIONS[reg.palette];
+        const sea = reg.sea;
+        const look: MonsterLook = sea
+          ? { archetype: 6, hue: 190, size: 3, seed: q.region, special: q.region % 2 ? 'kraken' : 'ghost' }
+          : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
+        this.enemy = null;
+        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: Math.max(reg.level, g.level) + 1 });
+        this.signals.toast({ title: `${reg.guardian} awakens!`, detail: 'An optional guardian. Win within 40 s for a great reward.', tone: 'boss' });
+        break;
+      }
+    }
+    this.signals.save();
+  }
+
+  private delveFight() {
+    const d = this.delve!;
+    const g = this.game;
+    const reg = this.planet.regions[d.poi.region];
+    const info = REGIONS[reg.palette];
+    const roll = hash(g.seed, d.left * 31 + this.spawnCount++, 7);
+    const pick = roll % info.roster.length;
+    const archetype = info.roster[pick];
+    this.startBattle({
+      p: d.poi.p, look: { archetype, hue: info.hue[pick], size: 2, seed: roll },
+      name: `Delve ${4 - d.left}/3 · ${ADJECTIVES[reg.palette][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false,
+      delve: d.poi.id, level: g.level + 0.5,
+    });
+  }
+
+  private updateBoat(dt: number) {
+    const under = this.chart.water(this.pos);
+    const a1 = this.chart.water(this.ahead(1.5)), a2 = this.chart.water(this.ahead(2.5));
+    if (!this.boat && (under || (a1 && a2))) {
+      this.boat = true;
+      this.signals.sound('embark');
+    } else if (this.boat && !under && !a1 && !a2) {
+      this.boat = false;
+      this.signals.sound('land');
+    }
+    if (this.boat && this.clock >= this.nextWave) {
+      this.nextWave = this.clock + 3.2 + (hash(this.game.seed, Math.floor(this.clock), 5) % 100) / 40;
+      this.signals.sound('wave');
+    }
+    this.boatT = clamp(this.boatT + (this.boat ? dt : -dt) / 0.6, 0, 1);
   }
 
   private explore() {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
-      const info = REGIONS[g.region];
-      const roll = hash(g.seed, ++this.spawnCount, g.region);
-      const boss = bossReady(g);
-      const pick = roll % info.roster.length;
+      const roll = hash(g.seed, ++this.spawnCount, this.region);
+      const side = ((roll >>> 16) % 3 - 1) * 0.6;
+      const p = this.ahead(10, side);
+      if (this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
+      const info = REGIONS[this.palette];
+      const boss = false;
+      const sea = this.chart.water(p);
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
-      const archetype = boss ? info.boss : info.roster[pick];
-      const hue = boss ? (info.hue[0] + 180) % 360 : info.hue[pick];
-      const adj = ADJECTIVES[g.region][(roll >>> 12) % 4];
-      const name = boss ? info.bossName : `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
-      this.enemy = { x: g.x + ((roll >>> 16) % 3 - 1) * 0.6, z: g.z + 10, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
-      if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
+      let archetype: number, hue: number, name: string, special: MonsterLook['special'];
+      if (boss) {
+        archetype = info.boss; hue = (info.hue[0] + 180) % 360; name = info.bossName;
+      } else if (sea) {
+        const m = SEA_ROSTER[roll % SEA_ROSTER.length];
+        archetype = m.archetype; hue = (m.hue + (roll >>> 20) % 30) % 360; name = `${size === 2 ? 'Great ' : ''}${m.name}`;
+        special = m.special;
+      } else {
+        const pick = roll % info.roster.length;
+        archetype = info.roster[pick]; hue = info.hue[pick];
+        const adj = ADJECTIVES[this.palette][(roll >>> 12) % 4];
+        name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
+      }
+      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level };
     }
-    if (this.enemy && g.z + 1.2 >= this.enemy.z) {
-      if (Math.abs(g.x - this.enemy.x) < 1.6 || this.enemy.boss) this.startBattle(this.enemy);
-      else this.nextEnemy = this.clock + 0.8;
-      this.enemy = null;
+    if (this.enemy) {
+      const l = this.local(this.enemy.p);
+      const near = l.fwd < 1.3 && (Math.abs(l.side) < 1.6 || (this.enemy.boss && Math.abs(l.side) < 3));
+      if (near && l.fwd > -1) {
+        this.startBattle(this.enemy);
+        this.enemy = null;
+      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+        this.enemy = null;
+        this.nextEnemy = this.clock + 0.8;
+      }
     }
   }
 
   private startBattle(foe: Target) {
-    const max = monsterHp(this.game.region, foe.look.size);
+    const max = monsterHp(foe.level ?? this.game.level, foe.look.size);
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
@@ -282,6 +740,7 @@ export class World {
     }
     if (b.hp <= 0) { b.done = 0.45; return; }
     if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
+    else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
   }
 
   private finish(won: boolean) {
@@ -289,34 +748,67 @@ export class World {
     const b = this.battle!;
     this.battle = null;
     const size = b.foe.look.size;
-    if (!won) {
-      bossRetreat(g);
-      this.nextEnemy = this.clock + 3;
-      this.signals.music('overworld');
-      this.signals.toast({ title: `${b.foe.name} retreats`, detail: 'Level up your heroes and upgrade gear, then try again.', tone: 'boss' });
-      this.signals.save();
+    const lvl = b.foe.level ?? g.level;
+    if (b.foe.guardian) { this.finishGuardian(b, won); return; }
+    if (!won && b.foe.delve) {
+      this.delve = null;
+      this.nextEnemy = this.clock + 4;
+      this.signals.toast({ title: 'The delve is too deep', detail: 'The party climbs back out. Level up and return in a while.', tone: 'boss' });
       return;
     }
-    const xp = monsterXp(g, g.region, size);
-    const gold = monsterGold(g, g.region, size);
+    if (!won && !b.foe.boss) {
+      this.nextEnemy = this.clock + 4;
+      this.signals.toast({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
+      this.avoidDanger(true);
+      return;
+    }
+    if (!won) return;
+    const xp = monsterXp(g, lvl, size);
+    const gold = monsterGold(g, lvl, size);
     earnXp(g, xp);
     earnGold(g, gold);
-    recordKill(g, size);
+    if (recordKill(g, lvl)) {
+      this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
+    }
     this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
-    if (size === 3) {
-      const from = REGIONS[g.region].name;
-      if (defeatBoss(g)) {
-        this.signals.sound('region');
-        this.signals.toast({ title: 'Waystone relit!', detail: `${from} is clear. The mist lifts over ${REGIONS[g.region].name}.`, tone: 'region' });
-        this.signals.region();
-        this.reset();
+    if (b.foe.delve && this.delve) {
+      const d = this.delve;
+      d.left--;
+      if (d.left > 0) d.next = this.clock + 0.8;
+      else {
+        this.delve = null;
+        this.explorer.mark(d.poi.id, Date.now());
+        g.chests++;
+        this.signals.sound('chest');
+        this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure room of ${d.poi.name}`);
       }
-      this.signals.music('overworld');
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
-      this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
+      this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
     }
+    this.signals.save();
+  }
+
+  private finishGuardian(b: Battle, won: boolean) {
+    const g = this.game;
+    const id = b.foe.guardian!;
+    this.signals.music('overworld');
+    if (!won) {
+      this.lairBlock.set(id, this.clock + 60);
+      this.signals.toast({ title: `${b.foe.name} holds its ground`, detail: 'Guardians are optional. Grow stronger and come back.', tone: 'boss' });
+      this.signals.save();
+      return;
+    }
+    const r = rates(g);
+    const xp = Math.ceil(r.xp * 600), gold = Math.ceil(r.gold * 600);
+    earnXp(g, xp); earnGold(g, gold);
+    this.explorer.mark(id, Date.now());
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.signals.sound('region');
+    this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
+    this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
+    recordKill(g, b.foe.level ?? g.level);
     this.signals.save();
   }
 
@@ -340,7 +832,7 @@ export class World {
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest');
     } else {
-      const gold = monsterGold(g, g.region, 2) * 3;
+      const gold = monsterGold(g, g.level, 2) * 3;
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${gold} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.signals.toast({ title: 'Treasure chest', detail: `+${gold.toLocaleString('en-US')} gold` });
@@ -351,50 +843,54 @@ export class World {
   draw() {
     const g = this.game;
     const ctx = this.ctx;
-    const cameraZ = g.z - PARTY_Z;
-    const cameraX = g.x;
-    const region = g.region;
-    const shift = Math.floor(cameraX * 3);
-    const key = `${region}:${shift}`;
+    const p = this.pos, f = this.heading, r = rightOf(p, f);
+    const palette = this.palette;
+    const shift = Math.floor(this.turned * 35);
+    const key = `${palette}:${shift}`;
     if (key !== this.skyKey) {
-      drawSky(this.sky.getContext('2d')!, region, shift);
+      drawSky(this.sky.getContext('2d')!, palette, shift);
       this.skyKey = key;
     }
     ctx.drawImage(this.sky, 0, 0);
-    this.drawGround(cameraX, cameraZ);
+    this.drawGround(p, f, r);
     ctx.drawImage(this.buffer, 0, 0);
 
     const objects: { depth: number; draw: () => void }[] = [];
-    const at = (x: number, z: number, render: () => void) => {
-      const p = project(x - cameraX, z - cameraZ);
-      if (!p) return;
-      objects.push({ depth: p.depth, draw: () => {
+    const place = (side: number, fwd: number, render: () => void, bias = 0) => {
+      const q = project(side, fwd + PARTY_Z);
+      if (!q) return;
+      objects.push({ depth: q.depth + bias, draw: () => {
         ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.scale(p.scale, p.scale);
+        ctx.translate(q.x, q.y);
+        ctx.scale(q.scale, q.scale);
         render();
         ctx.restore();
       } });
     };
+    const at = (q: V3, render: () => void) => { const l = this.local(q); place(l.side, l.fwd, render); };
 
-    for (let z = Math.floor(cameraZ / 2) * 2; z < cameraZ + 22; z += 2) {
-      for (let x = Math.floor(cameraX / 2) * 2 - 10; x <= cameraX + 11; x += 2) {
-        const roll = hash(g.seed ^ 619, x, z);
-        const tx = x + (roll >>> 9 & 7) / 7;
-        const tz = z + (roll >>> 12 & 7) / 7;
-        if (Math.abs(pathX(tz) - tx) < 1.8 || Math.abs(tx - g.x) < 1.4) continue;
-        if (roll % 10 < 4) at(tx, tz, () => tree(ctx, 0, 0, 0.8 + (roll >>> 16 & 3) / 10, region, roll));
-        else if (roll % 10 === 4) at(tx, tz, () => rock(ctx, region, roll));
-      }
+    this.drawProps(place, p, f, r);
+
+    for (const poi of this.chart.pois) {
+      const l = this.local(this.chart.fromChart(poi.cx, poi.cy));
+      if (l.fwd < -PARTY_Z || l.fwd > 24 || Math.abs(l.side) > 14) continue;
+      const pal = this.planet.regions[poi.region]?.palette ?? palette;
+      // Fade places the party is walking through so they never hide the heroes.
+      const through = l.fwd < 1 && Math.abs(l.side) < 2.5;
+      place(l.side, l.fwd, () => {
+        if (through) ctx.globalAlpha = 0.35;
+        poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, false);
+        ctx.globalAlpha = 1;
+      });
     }
 
     if (this.enemy) {
       const e = this.enemy;
-      at(e.x, e.z, () => monster(ctx, e.look, this.clock, false));
+      at(e.p, () => foe(ctx, e.look, this.clock, false));
     }
     if (this.treasure) {
       const t = this.treasure;
-      at(t.x, t.z, () => {
+      at(t.p, () => {
         chest(ctx, false, t.tier);
         const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
         box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
@@ -404,37 +900,65 @@ export class World {
 
     const b = this.battle;
     if (b) {
-      at(g.x + 0.04, g.z + (b.foe.look.size === 3 ? 1.8 : 1.3), () => {
+      place(0.04, b.foe.look.size === 3 ? 1.8 : 1.3, () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
-        monster(ctx, b.foe.look, this.clock, b.flash > 0);
+        foe(ctx, b.foe.look, this.clock, b.flash > 0);
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
         const w = Math.ceil(30 * b.hp / b.max);
         if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-        for (const f of b.fx) spellFx(ctx, f.element, f.age / 0.55);
+        for (const fx of b.fx) spellFx(ctx, fx.element, fx.age / 0.55);
         ctx.font = 'bold 10px monospace';
         ctx.textAlign = 'center';
         ctx.lineWidth = 3;
         ctx.strokeStyle = ink;
-        for (const f of b.floats) {
-          ctx.globalAlpha = clamp(1.4 - f.age * 1.6, 0, 1);
-          const y = top + f.y + 28 - f.age * 22;
-          ctx.strokeText(f.text, f.x, y);
-          ctx.fillStyle = f.color;
-          ctx.fillText(f.text, f.x, y);
+        for (const fl of b.floats) {
+          ctx.globalAlpha = clamp(1.4 - fl.age * 1.6, 0, 1);
+          const y = top + fl.y + 28 - fl.age * 22;
+          ctx.strokeText(fl.text, fl.x, y);
+          ctx.fillStyle = fl.color;
+          ctx.fillText(fl.text, fl.x, y);
         }
         ctx.globalAlpha = 1;
       });
     }
 
-    for (let i = 0; i < 4; i++) {
-      const swing = b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
-      const cast = b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
-      at(g.x + (i - 1.5) * 0.55, g.z - (i % 2) * 0.17 + swing * 0.5, () => {
-        box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, cast);
+    const swingOf = (i: number) => b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
+    const castOf = (i: number) => b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
+    const t = this.boatT;
+    if (t > 0) {
+      // In the boat: back (mast, deck), the four heroes seated, then the hull front.
+      place(0, 0.05, () => {
+        const rise = Math.round((1 - t) * 10);
+        ctx.globalAlpha = Math.min(1, t * 1.6);
+        ctx.translate(0, rise);
+        boatBack(ctx, this.clock);
+        ctx.globalAlpha = 1;
+        if (t > 0.5) {
+          const hop = Math.round(Math.sin(Math.min(1, (t - 0.5) * 2) * Math.PI) * 6);
+          for (let i = 0; i < 4; i++) {
+            ctx.save();
+            ctx.translate((i - 1.5) * 11, -5 - hop + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+            avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swingOf(i), castOf(i));
+            ctx.restore();
+          }
+        }
+        ctx.globalAlpha = Math.min(1, t * 1.6);
+        boatFront(ctx, this.clock, this.moving);
+        ctx.globalAlpha = 1;
       });
+    }
+    if (t <= 0.5) {
+      for (let i = 0; i < 4; i++) {
+        const swing = swingOf(i);
+        const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8) : 0;
+        place((i - 1.5) * 0.55, -(i % 2) * 0.17 + swing * 0.5, () => {
+          box(ctx, '#00000038', -6, -1, 12, 3);
+          ctx.translate(0, -hop);
+          avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, castOf(i));
+        });
+      }
     }
 
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
@@ -443,55 +967,111 @@ export class World {
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = ink;
-    for (const f of this.rewardFloats) {
-      if (f.age < 0) continue;
-      ctx.globalAlpha = clamp(1.5 - f.age, 0, 1);
-      const y = 196 + f.y - f.age * 26;
-      ctx.strokeText(f.text, 90, y);
-      ctx.fillStyle = f.color;
-      ctx.fillText(f.text, 90, y);
+    for (const fl of this.rewardFloats) {
+      if (fl.age < 0) continue;
+      ctx.globalAlpha = clamp(1.5 - fl.age, 0, 1);
+      const y = 196 + fl.y - fl.age * 26;
+      ctx.strokeText(fl.text, 90, y);
+      ctx.fillStyle = fl.color;
+      ctx.fillText(fl.text, 90, y);
     }
     ctx.globalAlpha = 1;
   }
 
-  private drawGround(cameraX: number, cameraZ: number) {
-    const biome = BIOMES[this.game.region];
-    const [r, g, b] = biome.turf;
-    const [pr, pg, pb] = biome.path;
-    const [wr, wg, wb] = biome.water;
-    const [fr, fg, fb] = biome.fog;
+  /** Trees, peaks, rocks and reefs from the chart cells in view (nearest 90). */
+  private drawProps(place: (side: number, fwd: number, render: () => void) => void, p: V3, f: V3, r: V3) {
+    const ctx = this.ctx;
+    const chart = this.chart;
+    const pc = chart.toChart(p);
+    if (!pc) return;
+    const sxx = dot(chart.ex, r), sxy = dot(chart.ey, r), fxx = dot(chart.ex, f), fxy = dot(chart.ey, f);
+    const rc = chart.dir(r), fc = chart.dir(f);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [s, w] of [[-13, -PARTY_Z - 1], [13, -PARTY_Z - 1], [-15, 23], [15, 23]]) {
+      const x = pc.x + s * rc.x + w * fc.x, y = pc.y + s * rc.y + w * fc.y;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const cand: { side: number; fwd: number; d: number; t: number; h: number; pal: number }[] = [];
+    for (let cy = Math.max(0, Math.floor(y0)); cy <= Math.min(WIN - 1, Math.floor(y1)); cy++) {
+      for (let cx = Math.max(0, Math.floor(x0)); cx <= Math.min(WIN - 1, Math.floor(x1)); cx++) {
+        const idx = cy * WIN + cx;
+        const t = chart.tiles[idx];
+        const h = chart.tid[idx];
+        const want = t === Tile.Forest ? h % 3 !== 0
+          : t === Tile.Mountain ? true
+          : t === Tile.Cliff ? h % 2 === 0
+          : t === Tile.Ground ? h % 23 === 0 || h % 37 === 1
+          : t === Tile.Sand ? h % 29 === 0
+          : t === Tile.Shallows ? h % 41 === 0
+          : false;
+        if (!want) continue;
+        const dx = cx + 0.2 + ((h >>> 9) & 7) / 7 * 0.6 - pc.x, dy = cy + 0.2 + ((h >>> 12) & 7) / 7 * 0.6 - pc.y;
+        const side = dx * sxx + dy * sxy, fwd = dx * fxx + dy * fxy;
+        if (fwd < -PARTY_Z + 0.3 || fwd > 22 || Math.abs(side) > 12 + fwd * 0.2) continue;
+        if (Math.abs(side) < 1.6 && fwd > -PARTY_Z && fwd < 1.2) continue;
+        cand.push({ side, fwd, d: Math.hypot(side, fwd), t, h, pal: chart.biome[idx] });
+      }
+    }
+    cand.sort((a, c) => a.d - c.d);
+    for (const c of cand.slice(0, 90)) {
+      const { t, h, pal } = c;
+      if (t === Tile.Mountain) place(c.side, c.fwd, () => peak(ctx, pal, h));
+      else if (t === Tile.Cliff) place(c.side, c.fwd, () => { ctx.scale(1.4, 1.4); rock(ctx, pal, h); });
+      else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h));
+      else if (t === Tile.Sand) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8, 6, h));
+      else place(c.side, c.fwd, () => rock(ctx, pal, h));
+    }
+  }
+
+  private drawGround(p: V3, f: V3, r: V3) {
+    const chart = this.chart;
+    const pc = chart.toChart(p) ?? { x: WIN / 2, y: WIN / 2 };
+    const rc = chart.dir(r), fc = chart.dir(f);
+    const camX = pc.x - PARTY_Z * fc.x, camY = pc.y - PARTY_Z * fc.y;
+    const fog = BIOMES[this.palette].fog;
+    const [fr, fg, fb] = fog;
     const data = this.ground.data;
-    const seed = this.game.seed;
-    const roads = new Map<number, number>();
+    const tiles = chart.tiles, biome = chart.biome, tid = chart.tid;
     const ripple = Math.floor(this.clock * 3);
-    for (let i = 0; i < rays.length; i++) {
-      const ray = rays[i];
-      if (!ray) continue;
-      const wx = ray.x + cameraX;
-      const wz = ray.z + cameraZ;
-      const z = Math.floor(wz * 6);
-      let path = roads.get(z);
-      if (path === undefined) { path = pathX(z / 6); roads.set(z, path); }
-      const cx = Math.floor(wx * 6);
-      const noise = hash(seed, cx, z);
-      const patch = hash(seed, Math.floor(wx * 0.67), Math.floor(wz * 0.67));
-      const edge = Math.abs(wx - path);
-      const water = Math.abs(wx - path - 5.6) < 0.62;
-      const shore = !water && Math.abs(wx - path - 5.6) < 0.74;
-      const road = edge < 1.02 || (edge < 1.24 && noise % 6 < 2);
-      const flower = !road && !water && ray.fog < 0.1 && noise % 97 < 2;
-      // 16-bit style: quantize turf shading into a few bands plus checker dithering.
-      const band = ((patch % 5) - 2) * 7 + (((cx + z) & 1) && noise % 3 === 0 ? 5 : 0);
-      const v = band + (noise % 7 - 3);
+    const rcx = rc.x, rcy = rc.y, fcx = fc.x, fcy = fc.y;
+    for (let k = 0; k < RAY_IDX.length; k++) {
+      const i = RAY_IDX[k];
+      const rx = RAY_X[k], rz = RAY_Z[k];
+      const x = camX + rx * rcx + rz * fcx;
+      const y = camY + rx * rcy + rz * fcy;
+      const cx = Math.floor(x), cy = Math.floor(y);
       let rr: number, gg: number, bb: number;
-      if (water) {
-        const glint = (hash(seed, cx, z + ripple) % 23) === 0 ? 50 : 0;
-        rr = wr + v + glint; gg = wg + v + glint; bb = wb + v + glint;
-      } else if (shore) { rr = pr + 20; gg = pg + 18; bb = pb + 10; }
-      else if (road) { rr = pr + v; gg = pg + v; bb = pb + v; if (edge > 0.9) { rr -= 18; gg -= 18; bb -= 14; } }
-      else if (flower) { const c = noise % 3; rr = [250, 255, 240][c]; gg = [230, 150, 240][c]; bb = [120, 190, 255][c]; }
-      else { rr = r + v; gg = g + v; bb = b + v; }
-      const s = ray.fog;
+      if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
+        rr = fr; gg = fg; bb = fb;
+      } else {
+        const idx = cy * WIN + cx;
+        const t = tiles[idx];
+        const ci3 = (biome[idx] * 9 + t) * 3;
+        const c0 = COLOR_FLAT[ci3], c1 = COLOR_FLAT[ci3 + 1], c2 = COLOR_FLAT[ci3 + 2];
+        const sx = Math.floor((x - cx) * 6), sy = Math.floor((y - cy) * 6);
+        const noise = hash(tid[idx], sx, sy);
+        const band = ((tid[idx] % 5) - 2) * 2 + (((sx + sy) & 1) && noise % 3 === 0 ? 4 : 0);
+        let v = band + (noise % 7 - 3);
+        if (WATER[t]) {
+          v = (noise % 5) - 2;
+          const glint = hash(tid[idx] ^ ripple, sx, sy) % 29 === 0 ? 46 : 0;
+          rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
+          if (t === Tile.Shallows && noise % 31 === 0) { rr += 30; gg += 26; bb += 10; }
+        } else if (t === Tile.Flowers && noise % 9 === 0) {
+          const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
+        } else {
+          if (BLOCKED[t]) v *= 2;
+          if (t === Tile.Road) {
+            // Darken road edges against non-road neighbours.
+            const fx = x - cx, fy = y - cy;
+            const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
+              || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
+            if (edge) v -= 16;
+          }
+          rr = c0 + v; gg = c1 + v; bb = c2 + v;
+        }
+      }
+      const s = RAY_FOG[k];
       const a = i * 4;
       data[a] = rr + (fr - rr) * s;
       data[a + 1] = gg + (fg - gg) * s;
