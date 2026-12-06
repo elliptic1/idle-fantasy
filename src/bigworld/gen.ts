@@ -228,22 +228,37 @@ function candidates(pl: Planet, p: V3) {
   return list;
 }
 
-/** Region id at p (noise-warped Voronoi). */
-export function regionAt(seed: number, p: V3) {
+/** Width in tiles of the blend band centred on each region border (design §2.8). */
+export const BLEND_BAND = 48;
+
+/** Nearest region `a`, second-nearest `b` and the mix `t` toward b (0.5 on the border, 0 beyond half a band). */
+export function regionBlend(seed: number, p: V3) {
   const pl = planet(seed);
+  const q = warpRegion(seed, p);
+  let a = -1, b = -1, da = -2, db = -2;
+  for (const id of candidates(pl, q)) {
+    const d = dot(pl.regions[id].p, q);
+    if (d > da) { b = a; db = da; a = id; da = d; } else if (d > db) { b = id; db = d; }
+  }
+  // Distance (tiles) from q to the bisector of a and b, approximately half the angular gap.
+  const gap = (Math.acos(Math.min(1, db)) - Math.acos(Math.min(1, da))) / 2 * RADIUS;
+  const s = Math.min(1, gap / (BLEND_BAND / 2));
+  return { a, b, t: 0.5 * (1 - s * s * (3 - 2 * s)) };
+}
+
+function warpRegion(seed: number, p: V3): V3 {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
   const k = 70 / RADIUS;
-  const q = norm([
+  return norm([
     p[0] + (fbm3(seed ^ 0x111, x / 400, y / 400, z / 400, 2) - 0.5) * k,
     p[1] + (fbm3(seed ^ 0x222, x / 400, y / 400, z / 400, 2) - 0.5) * k,
     p[2] + (fbm3(seed ^ 0x333, x / 400, y / 400, z / 400, 2) - 0.5) * k,
   ]);
-  let best = -1, bd = -2;
-  for (const id of candidates(pl, q)) {
-    const d = dot(pl.regions[id].p, q);
-    if (d > bd) { bd = d; best = id; }
-  }
-  return best;
+}
+
+/** Region id at p (noise-warped Voronoi). */
+export function regionAt(seed: number, p: V3) {
+  return regionBlend(seed, p).a;
 }
 
 /** Guardian lair of a region: the walkable tile nearest its seed (water for sea regions). */
@@ -268,7 +283,15 @@ export function lairOf(seed: number, id: number): V3 {
 }
 
 // ---- chunks ------------------------------------------------------------------------------
-export interface Chunk { face: number; cx: number; cy: number; tiles: Uint8Array; biome: Uint8Array; pois: Poi[] }
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+export interface Chunk {
+  face: number; cx: number; cy: number; tiles: Uint8Array;
+  /** Dithered palette per tile (props, tile identity). */
+  biome: Uint8Array;
+  /** Blend per tile: palette A, palette B, and mix toward B in 0..255 (ground colour lerp). */
+  palA: Uint8Array; palB: Uint8Array; mix: Uint8Array;
+  pois: Poi[];
+}
 export const chunkKey = (face: number, cx: number, cy: number) => `${face}:${cx}:${cy}`;
 
 const TOWN_A = ['Moss', 'Brindle', 'Amber', 'Lantern', 'Frost', 'Cinder', 'Coral', 'Wind', 'Star', 'Veil', 'Oak', 'Thistle', 'Copper', 'Willow', 'Raven', 'Hearth'];
@@ -324,17 +347,42 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       water += WATER[t];
     }
   }
-  // Biome palette from the region, sampled on a 4-tile grid (regions are ~1000 tiles across).
-  const grid: number[] = [];
-  for (let gj = 0; gj <= 2; gj++) for (let gi = 0; gi <= 2; gi++) {
-    grid.push(pl.regions[regionAt(seed, fromFace(face, i0 + gi * 16, j0 + gj * 16))].palette);
+  // Biome blend (design §2.8): region blends sampled every 8 tiles, turned into palette weights
+  // and interpolated per tile; the two strongest palettes and their mix give a seamless band.
+  const G = 5, STEP = CHUNK / (G - 1);
+  const gw: Map<number, number>[] = [];
+  for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
+    const bl = regionBlend(seed, fromFace(face, i0 + gi * STEP, j0 + gj * STEP));
+    const m = new Map<number, number>();
+    const pa = pl.regions[bl.a].palette, pb = bl.b >= 0 ? pl.regions[bl.b].palette : pa;
+    m.set(pa, 1 - bl.t);
+    m.set(pb, (m.get(pb) ?? 0) + bl.t);
+    gw.push(m);
   }
+  const palA = new Uint8Array(CHUNK * CHUNK), palB = new Uint8Array(CHUNK * CHUNK), mixArr = new Uint8Array(CHUNK * CHUNK);
+  const acc = new Map<number, number>();
   for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) {
-    // Ragged borders: jitter which grid sample a tile takes.
-    const hj = ihash(seed ^ 0xb10e, i0 + i, j0 + j);
-    const gi = Math.max(0, Math.min(2, Math.round((i + (hj & 15) - 7.5) / 16)));
-    const gj = Math.max(0, Math.min(2, Math.round((j + (hj >>> 4 & 15) - 7.5) / 16)));
-    biome[j * CHUNK + i] = grid[gj * 3 + gi];
+    const fx = i / STEP, fy = j / STEP;
+    const gi = Math.min(G - 2, Math.floor(fx)), gj = Math.min(G - 2, Math.floor(fy));
+    const u = fx - gi, v = fy - gj;
+    acc.clear();
+    const add = (m: Map<number, number>, w: number) => { if (w > 0) for (const [k, x] of m) acc.set(k, (acc.get(k) ?? 0) + x * w); };
+    add(gw[gj * G + gi], (1 - u) * (1 - v));
+    add(gw[gj * G + gi + 1], u * (1 - v));
+    add(gw[(gj + 1) * G + gi], (1 - u) * v);
+    add(gw[(gj + 1) * G + gi + 1], u * v);
+    let a = 0, wa = -1, b = 0, wb = -1;
+    for (const [k, w] of acc) {
+      if (w > wa) { b = a; wb = wa; a = k; wa = w; } else if (w > wb) { b = k; wb = w; }
+    }
+    if (wb < 0) { b = a; wb = 0; }
+    const t = wb / (wa + wb);
+    const k = j * CHUNK + i;
+    palA[k] = a; palB[k] = b; mixArr[k] = Math.round(t * 255);
+    // Ordered dither (4x4 Bayer + per-tile hash) picks which palette the tile itself belongs to.
+    const bayer = BAYER[((j0 + j) & 3) * 4 + ((i0 + i) & 3)];
+    const jitter = (ihash(seed ^ 0xb10e, i0 + i, j0 + j) & 255) / 255;
+    biome[k] = t > (bayer + 0.5) / 16 * 0.7 + jitter * 0.3 ? b : a;
   }
 
   const pois: Poi[] = [];
@@ -386,7 +434,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       pois.push({ id: `lair:${id}`, kind: 'lair', p: l, name: poiName('lair', 0, pl.regions[id]), region: id });
     }
   }
-  return { face, cx, cy, tiles, biome, pois };
+  return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, pois };
 }
 
 /** Nearest walkable land tile to p, searched in rings (used for spawns and placement). */

@@ -15,6 +15,9 @@ export interface ChartPoi extends Poi { cx: number; cy: number }
 export class Chart {
   readonly tiles = new Uint8Array(WIN * WIN);
   readonly biome = new Uint8Array(WIN * WIN);
+  readonly palA = new Uint8Array(WIN * WIN);
+  readonly palB = new Uint8Array(WIN * WIN);
+  readonly mix = new Uint8Array(WIN * WIN);
   readonly tid = new Uint32Array(WIN * WIN);
   pois: ChartPoi[] = [];
   anchor: V3 = [0, 0, 1];
@@ -110,6 +113,9 @@ export class Chart {
         const d = cj * WIN + ci;
         this.tiles[d] = c.tiles[s];
         this.biome[d] = c.biome[s];
+        this.palA[d] = c.palA[s];
+        this.palB[d] = c.palB[s];
+        this.mix[d] = c.mix[s];
         this.tid[d] = ihash(fs, i, j);
       }
     }
@@ -160,6 +166,16 @@ export class Chart {
       if (x >= 0 && y >= 0 && x < WIN && y < WIN) return this.biome[y * WIN + x];
     }
     return 0;
+  }
+
+  /** Palette blend under a surface point: { a, b, t } (t toward b), or null outside the chart. */
+  blendAt(p: V3) {
+    const c = this.toChart(p);
+    if (!c) return null;
+    const x = Math.floor(c.x), y = Math.floor(c.y);
+    if (x < 0 || y < 0 || x >= WIN || y >= WIN) return null;
+    const k = y * WIN + x;
+    return { a: this.palA[k], b: this.palB[k], t: this.mix[k] / 255 };
   }
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }

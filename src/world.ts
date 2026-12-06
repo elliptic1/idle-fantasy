@@ -1,11 +1,11 @@
 import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
-import { BLOCKED, danger, planet, regionAt, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, danger, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
-import { angle, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, SHARD_CAP } from './bigworld/explore';
 import type { ChartPoi } from './bigworld/stream';
@@ -72,6 +72,8 @@ function project(side: number, fwd: number) {
 }
 
 const TURN_RATE = 2.4;
+const TRAVEL_FADE = 1.2;
+const VICTORY_BEAT = 1.5;
 /** Seconds without input before autopilot detours and danger avoidance resume. */
 const IDLE_AUTOPILOT = 6;
 const FIGHT_LIMIT = 30;
@@ -106,17 +108,25 @@ BIOMES.forEach(b => {
   );
 });
 const COLOR_FLAT = Int16Array.from(COLORS.flat());
+/** Relative tree density per palette (Sunpetal … Veilward). */
+const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75];
 
-function drawSky(ctx: Context, region: number, shift: number) {
-  const t = BIOMES[region];
+const hexRgb = (h: string) => { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
+const mixHex = (a: string, b: string, k: number) => { const x = hexRgb(a), y = hexRgb(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(',')})`; };
+const NIGHT = (pal: number) => pal === 3 || pal === 8 || pal === 9;
+
+/** Sky for a blend of two palettes (design §2.8): every colour lerps, sun and moon crossfade. */
+function drawSky(ctx: Context, pa: number, pb: number, k: number, shift: number) {
+  const A = BIOMES[pa], B = BIOMES[pb];
+  const sky = [0, 1, 2].map(i => mixHex(A.sky[i], B.sky[i], k));
+  const ridge = [0, 1].map(i => mixHex(A.ridge[i], B.ridge[i], k));
   // Dithered banded gradient for a 16-bit sky.
   const bands = 14;
-  const lerp = (a: string, b: string, k: number) => {
-    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-    const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
-    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  const lerp = (a: string, b: string, t: number) => {
+    const x = a.match(/\d+/g)!.map(Number), y = b.match(/\d+/g)!.map(Number);
+    return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
   };
-  const colorAt = (k: number) => k < 0.5 ? lerp(t.sky[0], t.sky[1], k * 2) : lerp(t.sky[1], t.sky[2], (k - 0.5) * 2);
+  const colorAt = (t: number) => t < 0.5 ? lerp(sky[0], sky[1], t * 2) : lerp(sky[1], sky[2], (t - 0.5) * 2);
   const top = 160;
   for (let i = 0; i < bands; i++) {
     const y0 = Math.floor(i * top / bands), y1 = Math.floor((i + 1) * top / bands);
@@ -126,33 +136,63 @@ function drawSky(ctx: Context, region: number, shift: number) {
       for (let x = (i % 2); x < W; x += 2) ctx.fillRect(x, y1 - 1, 1, 1);
     }
   }
-  box(ctx, t.sky[2], 0, top, W, H - top);
-  // Sun / moon.
-  const night = region === 3 || region === 8 || region === 9;
+  box(ctx, sky[2], 0, top, W, H - top);
+  const night = (NIGHT(pa) ? 1 - k : 0) + (NIGHT(pb) ? k : 0);
+  // Sun and moon crossfade.
   const sx = 128, sy = 70;
-  for (let i = -12; i <= 12; i++) {
-    const r = Math.floor(Math.sqrt(144 - i * i));
-    box(ctx, night ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
-  }
-  if (night) {
-    for (let k = 0; k < 40; k++) {
-      const h = hash(region * 77, k, 3);
-      box(ctx, k % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
+  for (const [alpha, moon] of [[1 - night, false], [night, true]] as const) {
+    if (alpha < 0.03) continue;
+    ctx.globalAlpha = alpha;
+    for (let i = -12; i <= 12; i++) {
+      const r = Math.floor(Math.sqrt(144 - i * i));
+      box(ctx, moon ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
     }
   }
+  if (night > 0.03) {
+    ctx.globalAlpha = night;
+    for (let s = 0; s < 40; s++) {
+      const h = hash(77, s, 3);
+      box(ctx, s % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
+    }
+  }
+  ctx.globalAlpha = 1;
+  const cloud = night > 0.5;
   for (const [x, y, w] of [[16, 92, 44], [104, 108, 50], [60, 74, 28], [146, 52, 24], [-10, 118, 48]]) {
     const m = ((x - shift * 0.6) % 220 + 220) % 220 - 30;
-    box(ctx, night ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
-    box(ctx, night ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
+    box(ctx, cloud ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
+    box(ctx, cloud ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
   }
   for (let layer = 0; layer < 2; layer++) {
     for (let x = 0; x < W; x += 2) {
       const n = x + layer * 18 + shift * (layer + 1) * 0.17;
       const y = (layer ? 136 : 126) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
-      box(ctx, t.ridge[layer], x, y, 2, 50);
-      if (layer === 0) box(ctx, t.sky[2], x, y, 1, 1);
+      box(ctx, ridge[layer], x, y, 2, 50);
+      if (layer === 0) box(ctx, sky[2], x, y, 1, 1);
     }
   }
+}
+
+/** Ambient weather per palette: particles whose count follows that palette's share of the blend. */
+const WEATHER: { color: string; fall: number; drift: number; size: number; twinkle?: boolean }[] = [
+  { color: '#ffc8dc', fall: 9, drift: 6, size: 1 },          // Sunpetal: petals
+  { color: '#9cc872', fall: 7, drift: 9, size: 1 },          // Briarwood: leaves
+  { color: '#f4dca0', fall: 1, drift: 22, size: 1 },         // Amber Dunes: blown sand
+  { color: '#d8ff8a', fall: -3, drift: 3, size: 1, twinkle: true }, // Moonfen: fireflies
+  { color: '#ffffff', fall: 12, drift: 4, size: 1 },         // Rimecrest: snow
+  { color: '#b8a8a0', fall: 5, drift: 5, size: 1 },          // Ember Ruins: ash
+  { color: '#d8fff4', fall: -6, drift: 2, size: 1 },         // Glasscoral: bubbles/spray
+  { color: '#ffe0c0', fall: 2, drift: 14, size: 1 },         // Skyspire: seeds on the wind
+  { color: '#c0f0ff', fall: -2, drift: 2, size: 1, twinkle: true }, // Starfall: sparkles
+  { color: '#c8a8ff', fall: -4, drift: 3, size: 1, twinkle: true }, // Veilward: motes
+];
+const WEATHER_COUNT = 22;
+
+export interface Ambience {
+  region: number; neighbor: number; biome: number; neighborBiome: number;
+  /** 0..1 toward the neighbour region (0.5 on the border). */
+  mix: number;
+  danger: number; atSea: boolean; inTown: boolean; inBattle: boolean;
+  battleKind: 'none' | 'normal' | 'delve' | 'guardian'; boss: boolean;
 }
 
 export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss' }
@@ -162,6 +202,8 @@ export interface Signals {
   music: (t: Track) => void;
   save: () => void;
   region: () => void;
+  /** Place context changed (region, biome, sea, town, battle): for the music layer (design §2.8). */
+  place?: (a: Ambience) => void;
 }
 
 interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; delve?: string; guardian?: string }
@@ -213,6 +255,14 @@ export class World {
   placeName = '';
   placeLevel = 0;
   palette = 0;
+  /** Smoothed palette weights at the party (sky, fog, weather). */
+  private amb = new Float32Array(BIOMES.length);
+  private ambSnap = true;
+  private blend = { a: 0, b: 0, t: 0 };
+  private inTown = false;
+  private placeKey = '';
+  /** Fast travel walk-out / arrival (design §2.8). */
+  private travel: { name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -288,20 +338,22 @@ export class World {
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
     this.reset();
     this.checkRegion(true);
+    this.ambSnap = true;
     this.explorer.reveal(p, this.tileSource);
   }
 
-  /** Free fast travel to a discovered town or port. */
+  /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
   fastTravel(id: string) {
     const e = this.explorer.journal.find(x => x.id === id);
-    if (!e || (e.kind !== 'town' && e.kind !== 'port')) return false;
-    this.jump(e.p, this.heading);
+    if (!e || (e.kind !== 'town' && e.kind !== 'port') || this.travel) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
+    this.enemy = null; this.treasure = null;
+    this.travel = { name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
     this.signals.sound('region');
-    this.signals.toast({ title: `Arrived at ${e.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
     return true;
   }
+
 
   /** Point the intended heading along the great circle toward a place ("Head there"). */
   headToward(target: V3, name: string) {
@@ -336,7 +388,11 @@ export class World {
   }
 
   private checkRegion(quiet = false) {
-    const id = regionAt(this.game.seed, this.pos);
+    const bl = regionBlend(this.game.seed, this.pos);
+    this.blend = bl;
+    // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
+    const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
+    this.inTown = this.chart.pois.some(q => (q.kind === 'town' || q.kind === 'port') && angle(q.p, this.pos) * RADIUS < 7);
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
     this.power = partyPower(this.game);
     this.game.level = encounterLevel(this.placeLevel, this.power);
@@ -345,7 +401,6 @@ export class World {
     const reg = this.planet.regions[id];
     this.placeName = reg.name;
     this.palette = reg.palette;
-    this.skyKey = '';
     if (!quiet) {
       this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${Math.round(reg.level)}`, tone: 'region' });
       this.signals.region();
@@ -358,6 +413,8 @@ export class World {
     this.clock += dt;
     this.chart.update(w.p);
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
+    this.updateAmbient(dt);
+    this.updateTravel(dt);
 
     let turnBy = 0;
     if (steer) {
@@ -399,16 +456,17 @@ export class World {
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
       this.explorer.reveal(w.p, this.tileSource);
-      if (!this.battle) this.checkPlaces();
+      if (!this.battle && !this.travel) this.checkPlaces();
     }
-    if (this.delve && !this.battle && this.clock >= this.delve.next) this.delveFight();
+    if (this.delve && !this.battle && !this.travel && this.clock >= this.delve.next) this.delveFight();
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
     if (this.battle) this.fight(dt);
-    else this.explore();
+    else if (!this.travel) this.explore();
+    this.emitPlace();
 
-    if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
+    if (!this.treasure && !this.battle && !this.travel && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
       const p = this.ahead(11, dir * 1.7);
       if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
@@ -426,6 +484,62 @@ export class World {
         this.nextChest = this.clock + 20;
       }
     }
+  }
+
+  /** Smooth the palette weights toward what is under and ahead of the party (≈2 s time constant). */
+  private updateAmbient(dt: number) {
+    const target = new Float32Array(BIOMES.length);
+    for (const q of [this.pos, this.ahead(20)]) {
+      const bl = this.chart.blendAt(q);
+      if (bl) { target[bl.a] += 0.5 * (1 - bl.t); target[bl.b] += 0.5 * bl.t; } else target[this.palette] += 0.5;
+    }
+    const k = this.ambSnap ? 1 : Math.min(1, dt / 2);
+    this.ambSnap = false;
+    for (let i = 0; i < target.length; i++) this.amb[i] += (target[i] - this.amb[i]) * k;
+  }
+
+  /** The two strongest ambient palettes and the mix toward the second. */
+  get ambient() {
+    let a = this.palette, wa = -1, b = this.palette, wb = -1;
+    this.amb.forEach((w, i) => { if (w > wa) { b = a; wb = wa; a = i; wa = w; } else if (w > wb) { b = i; wb = w; } });
+    if (wb <= 0.004) return { a, b: a, k: 0 };
+    return { a, b, k: wb / (wa + wb) };
+  }
+
+  /** Continuous place context for the music layer (design §2.8). */
+  get ambience(): Ambience {
+    const bl = this.blend, reg = this.planet.regions;
+    const other = bl.a === this.region ? bl.b : bl.a;
+    const mix = bl.a === this.region ? bl.t : 1 - bl.t;
+    const b = this.battle;
+    return {
+      region: this.region, neighbor: other, biome: this.palette, neighborBiome: reg[other]?.palette ?? this.palette,
+      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, atSea: this.boat, inTown: this.inTown,
+      inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.delve ? 'delve' : 'normal', boss: !!b?.foe.boss,
+    };
+  }
+
+  private emitPlace() {
+    if (!this.signals.place) return;
+    const a = this.ambience;
+    const key = `${a.region}|${a.biome}|${a.atSea}|${a.inTown}|${a.battleKind}`;
+    if (key === this.placeKey) return;
+    this.placeKey = key;
+    this.signals.place(a);
+  }
+
+  private updateTravel(dt: number) {
+    const tr = this.travel;
+    if (!tr) return;
+    tr.t += dt;
+    if (tr.phase === 'out' && tr.t >= TRAVEL_FADE) {
+      // Arrive 6 tiles before the town, facing it, already walking in.
+      const back = walk(tr.p, this.heading, -6).p;
+      this.jump(back, bearingTo(back, tr.p));
+      this.manualUntil = this.clock + 4;
+      this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
+      tr.phase = 'in'; tr.t = 0;
+    } else if (tr.phase === 'in' && tr.t >= TRAVEL_FADE) this.travel = null;
   }
 
   /** Point on the intended great circle `ahead` tiles beyond the party's projection onto it. */
@@ -738,7 +852,11 @@ export class World {
       }
       b.floats.push({ text: crit ? `${dmg}!` : String(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
     }
-    if (b.hp <= 0) { b.done = 0.45; return; }
+    if (b.hp <= 0) {
+      b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
+      if (b.foe.boss) this.signals.sound('victory');
+      return;
+    }
     if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
     else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
   }
@@ -805,7 +923,6 @@ export class World {
     earnXp(g, xp); earnGold(g, gold);
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
-    this.signals.sound('region');
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
     recordKill(g, b.foe.level ?? g.level);
@@ -846,9 +963,11 @@ export class World {
     const p = this.pos, f = this.heading, r = rightOf(p, f);
     const palette = this.palette;
     const shift = Math.floor(this.turned * 35);
-    const key = `${palette}:${shift}`;
+    const amb = this.ambient;
+    const kq = Math.round(amb.k * 32) / 32;
+    const key = `${amb.a}:${amb.b}:${kq}:${shift}`;
     if (key !== this.skyKey) {
-      drawSky(this.sky.getContext('2d')!, palette, shift);
+      drawSky(this.sky.getContext('2d')!, amb.a, amb.b, kq, shift);
       this.skyKey = key;
     }
     ctx.drawImage(this.sky, 0, 0);
@@ -902,7 +1021,10 @@ export class World {
     if (b) {
       place(0.04, b.foe.look.size === 3 ? 1.8 : 1.3, () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
+        const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+        ctx.globalAlpha = beat;
         foe(ctx, b.foe.look, this.clock, b.flash > 0);
+        ctx.globalAlpha = 1;
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
@@ -949,10 +1071,13 @@ export class World {
         ctx.globalAlpha = 1;
       });
     }
+    // Victory beat after a guardian: the party hops in turn, then simply walks on.
+    const cheer = b && b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
     if (t <= 0.5) {
       for (let i = 0; i < 4; i++) {
         const swing = swingOf(i);
-        const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8) : 0;
+        const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8)
+          : cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
         place((i - 1.5) * 0.55, -(i % 2) * 0.17 + swing * 0.5, () => {
           box(ctx, '#00000038', -6, -1, 12, 3);
           ctx.translate(0, -hop);
@@ -962,6 +1087,15 @@ export class World {
     }
 
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+    this.drawWeather();
+    const tr = this.travel;
+    if (tr) {
+      const k = tr.phase === 'out' ? tr.t / TRAVEL_FADE : 1 - tr.t / TRAVEL_FADE;
+      ctx.globalAlpha = clamp(k * k * (3 - 2 * k), 0, 1);
+      ctx.fillStyle = BIOMES[tr.palette].sky[2];
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
 
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
@@ -974,6 +1108,29 @@ export class World {
       ctx.strokeText(fl.text, 90, y);
       ctx.fillStyle = fl.color;
       ctx.fillText(fl.text, 90, y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Weather particles; each palette's count and alpha follow its share of the ambient blend. */
+  private drawWeather() {
+    const ctx = this.ctx;
+    const amb = this.ambient;
+    const parts: [number, number][] = [[amb.a, 1 - amb.k], [amb.b, amb.k]];
+    for (const [pal, w] of parts) {
+      if (w < 0.03) continue;
+      const wx = WEATHER[pal];
+      const n = Math.round(WEATHER_COUNT * w);
+      for (let i = 0; i < n; i++) {
+        const h = hash(pal * 131, i, 9);
+        const speed = 0.6 + (h % 50) / 100;
+        const x = (((h % W) + this.clock * wx.drift * speed + this.turned * 60) % W + W) % W;
+        const y = ((((h >>> 8) % 260) + this.clock * wx.fall * speed * 2) % 260 + 260) % 260 + 20;
+        let a = 0.55 + 0.45 * Math.min(1, w * 1.6);
+        if (wx.twinkle) a *= 0.4 + 0.6 * Math.abs(Math.sin(this.clock * 2 + i));
+        ctx.globalAlpha = a;
+        box(ctx, wx.color, Math.floor(x), Math.floor(y), wx.size + (i % 4 === 0 ? 1 : 0), wx.size);
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -997,10 +1154,12 @@ export class World {
         const idx = cy * WIN + cx;
         const t = chart.tiles[idx];
         const h = chart.tid[idx];
-        const want = t === Tile.Forest ? h % 3 !== 0
+        // Tree density crossfades between the two palettes of the blend.
+        const dens = FLORA_DENSITY[chart.palA[idx]] + (FLORA_DENSITY[chart.palB[idx]] - FLORA_DENSITY[chart.palA[idx]]) * chart.mix[idx] / 255;
+        const want = t === Tile.Forest ? (h % 1000) < 667 * Math.min(1.3, dens)
           : t === Tile.Mountain ? true
           : t === Tile.Cliff ? h % 2 === 0
-          : t === Tile.Ground ? h % 23 === 0 || h % 37 === 1
+          : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
           : t === Tile.Sand ? h % 29 === 0
           : t === Tile.Shallows ? h % 41 === 0
           : false;
@@ -1028,10 +1187,11 @@ export class World {
     const pc = chart.toChart(p) ?? { x: WIN / 2, y: WIN / 2 };
     const rc = chart.dir(r), fc = chart.dir(f);
     const camX = pc.x - PARTY_Z * fc.x, camY = pc.y - PARTY_Z * fc.y;
-    const fog = BIOMES[this.palette].fog;
-    const [fr, fg, fb] = fog;
+    const amb = this.ambient;
+    const fa = BIOMES[amb.a].fog, fbb = BIOMES[amb.b].fog;
+    const fr = fa[0] + (fbb[0] - fa[0]) * amb.k, fg = fa[1] + (fbb[1] - fa[1]) * amb.k, fb = fa[2] + (fbb[2] - fa[2]) * amb.k;
     const data = this.ground.data;
-    const tiles = chart.tiles, biome = chart.biome, tid = chart.tid;
+    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid;
     const ripple = Math.floor(this.clock * 3);
     const rcx = rc.x, rcy = rc.y, fcx = fc.x, fcy = fc.y;
     for (let k = 0; k < RAY_IDX.length; k++) {
@@ -1046,8 +1206,11 @@ export class World {
       } else {
         const idx = cy * WIN + cx;
         const t = tiles[idx];
-        const ci3 = (biome[idx] * 9 + t) * 3;
-        const c0 = COLOR_FLAT[ci3], c1 = COLOR_FLAT[ci3 + 1], c2 = COLOR_FLAT[ci3 + 2];
+        // Ground colour lerps between the two palettes of the blend band (design §2.8).
+        const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
+        const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
+        const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
+        const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
         const sx = Math.floor((x - cx) * 6), sy = Math.floor((y - cy) * 6);
         const noise = hash(tid[idx], sx, sy);
         const band = ((tid[idx] % 5) - 2) * 2 + (((sx + sy) & 1) && noise % 3 === 0 ? 4 : 0);

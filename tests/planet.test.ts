@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BLOCKED, CHUNK, generateChunk, offset, planet, regionAt, terrain, tileAt, WATER } from '../src/bigworld/gen';
+import { BLEND_BAND, BLOCKED, CHUNK, generateChunk, offset, planet, regionAt, regionBlend, terrain, tileAt, WATER } from '../src/bigworld/gen';
 import { ihash, u01 } from '../src/bigworld/noise';
 import { angle, FACES, fromFace, N, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 
@@ -100,4 +100,49 @@ test('fog of war reveals, round-trips through the save and respects caps', async
   for (let k = 0; k < 30; k++) ex.addShard();
   assert.equal(ex.shards, SHARD_CAP);
   assert.ok(FOG_CAP >= 8000);
+});
+
+test('region borders blend over a wide band with no seams (design §2.8)', () => {
+  const seed = 4242, pl = planet(seed);
+  let crossings = 0;
+  for (let k = 0; k < 40 && crossings < 6; k++) {
+    const p0 = unit(seed + 9, k);
+    const f0 = tangent(p0, unit(seed + 10, k));
+    // Walk 3000 tiles: the mix never jumps, and palette changes happen only where both sides are near 0.5.
+    let pos = p0, f = f0, prev = regionBlend(seed, pos);
+    for (let s = 0; s < 3000; s++) {
+      const n = walk(pos, f, 1); pos = n.p; f = n.f;
+      const bl = regionBlend(seed, pos);
+      assert.ok(bl.t >= 0 && bl.t <= 0.5 + 1e-9);
+      // Mix moves at most a few percent per tile: no hard jumps.
+      if (bl.a === prev.a && bl.b === prev.b) assert.ok(Math.abs(bl.t - prev.t) < 0.12, `jump ${prev.t} -> ${bl.t}`);
+      if (bl.a !== prev.a && pl.regions[bl.a].palette !== pl.regions[prev.a].palette) {
+        crossings++;
+        // On a palette change both sides are near the border, so both mixes are near 0.5.
+        assert.ok(bl.t > 0.3 && prev.t > 0.3, `seam at crossing: ${prev.t} / ${bl.t}`);
+      }
+      prev = bl;
+    }
+  }
+  assert.ok(crossings >= 2, `found ${crossings} palette crossings`);
+  assert.equal(BLEND_BAND, 48);
+});
+
+test('chunk blend data is continuous across chunk edges and matches regionAt', () => {
+  const seed = 4242;
+  for (let cx = 60; cx < 76; cx++) {
+    const a = generateChunk(seed, 1, cx, 50), b = generateChunk(seed, 1, cx + 1, 50);
+    for (let j = 0; j < CHUNK; j++) {
+      const ka = j * CHUNK + CHUNK - 1, kb = j * CHUNK;
+      // Effective weight of b's dominant palette on both sides of the edge.
+      const w = (c: typeof a, k: number, pal: number) => (c.palA[k] === pal ? 1 - c.mix[k] / 255 : 0) + (c.palB[k] === pal ? c.mix[k] / 255 : 0);
+      const pal = b.palA[kb];
+      assert.ok(Math.abs(w(a, ka, pal) - w(b, kb, pal)) < 0.2, `edge weight jump at chunk ${cx} row ${j}`);
+    }
+    for (let k = 0; k < 8; k++) {
+      const i = ihash(3, k, cx) % CHUNK, j = ihash(4, k, cx) % CHUNK;
+      const p = fromFace(1, cx * CHUNK + i + 0.5, 50 * CHUNK + j + 0.5);
+      assert.equal(regionAt(seed, p), regionBlend(seed, p).a);
+    }
+  }
 });
