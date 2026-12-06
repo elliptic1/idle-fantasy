@@ -1,0 +1,39 @@
+// Maps World.ambience to the music director's context shape (branch music-themes, MusicContext in
+// src/music/director.ts). Structural only: no import from audio, so big-world builds without it.
+// After the merge, main.ts calls: setMusicContext(musicContextOf(world.ambience)).
+import type { Ambience } from '../world';
+
+export type MusicBattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian';
+
+export interface WorldMusicContext {
+  scene: 'world';
+  area: number;
+  biome: number;
+  danger: number;
+  atSea: boolean;
+  inTown: boolean;
+  port: boolean;
+  inDungeon: boolean;
+  dread: boolean;
+  inBattle: boolean;
+  battleKind: MusicBattleKind;
+  boss: boolean;
+  blend: { to: number; mix: number } | null;
+}
+
+export function musicContextOf(a: Ambience): WorldMusicContext {
+  const guardian = a.battleKind === 'guardian';
+  const battleKind: MusicBattleKind = guardian ? (a.atSea ? 'seaGuardian' : 'guardian')
+    : a.atSea ? 'sea'
+    : a.foeSize >= 2 || a.battleKind === 'delve' ? 'elite'
+    : 'normal';
+  // Danger 0..1 relative to the party: 0 when the land is at or below party power, 1 when 2+ levels above.
+  const danger = Math.max(0, Math.min(1, (a.danger - a.power + 1) / 3));
+  // The director's `mix` runs 0..1 across the whole band (0.5 at the border), like Ambience.mix.
+  const blend = a.neighborBiome !== a.biome && a.mix > 0.02 ? { to: a.neighborBiome, mix: a.mix } : null;
+  return {
+    scene: 'world', area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
+    atSea: a.atSea, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
+    inBattle: a.inBattle, battleKind, boss: a.boss, blend,
+  };
+}

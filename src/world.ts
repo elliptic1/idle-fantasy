@@ -1,7 +1,7 @@
 import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
-import { BLOCKED, danger, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
@@ -192,8 +192,10 @@ export interface Ambience {
   region: number; neighbor: number; biome: number; neighborBiome: number;
   /** 0..1 toward the neighbour region (0.5 on the border). */
   mix: number;
-  danger: number; atSea: boolean; inTown: boolean; inBattle: boolean;
-  battleKind: 'none' | 'normal' | 'delve' | 'guardian'; boss: boolean;
+  danger: number; power: number; atSea: boolean; inTown: boolean; port: boolean; inDungeon: boolean; dread: boolean;
+  inBattle: boolean; battleKind: 'none' | 'normal' | 'delve' | 'guardian'; boss: boolean;
+  /** Foe size (1 normal, 2 great, 3 guardian) when in battle. */
+  foeSize: number;
 }
 
 export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss' }
@@ -267,6 +269,8 @@ export class World {
   private ambSnap = true;
   private blend = { a: 0, b: 0, t: 0 };
   private inTown = false;
+  private inPort = false;
+  private inDread = false;
   private placeKey = '';
   /** Fast travel walk-out / arrival (design §2.8). */
   private travel: { id: string; port: boolean; region: number; name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
@@ -399,7 +403,10 @@ export class World {
     this.blend = bl;
     // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
     const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
-    this.inTown = this.chart.pois.some(q => (q.kind === 'town' || q.kind === 'port') && angle(q.p, this.pos) * RADIUS < 7);
+    const town = this.chart.pois.find(q => (q.kind === 'town' || q.kind === 'port') && angle(q.p, this.pos) * RADIUS < 7);
+    this.inTown = !!town;
+    this.inPort = town?.kind === 'port';
+    this.inDread = dread(this.game.seed, this.pos) > 0.3;
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
     this.power = partyPower(this.game);
     this.game.level = encounterLevel(this.placeLevel, this.power);
@@ -522,15 +529,17 @@ export class World {
     const b = this.battle;
     return {
       region: this.region, neighbor: other, biome: this.palette, neighborBiome: reg[other]?.palette ?? this.palette,
-      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, atSea: this.boat, inTown: this.inTown,
+      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat, inTown: this.inTown,
+      port: this.inPort, inDungeon: !!this.delve, dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.delve ? 'delve' : 'normal', boss: !!b?.foe.boss,
+      foeSize: b?.foe.look.size ?? 0,
     };
   }
 
   private emitPlace() {
     if (!this.signals.place) return;
     const a = this.ambience;
-    const key = `${a.region}|${a.biome}|${a.atSea}|${a.inTown}|${a.battleKind}`;
+    const key = `${a.region}|${a.biome}|${a.atSea}|${a.inTown}|${a.inDungeon}|${a.dread}|${a.battleKind}`;
     if (key === this.placeKey) return;
     this.placeKey = key;
     this.signals.place(a);
