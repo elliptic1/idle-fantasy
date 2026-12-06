@@ -350,13 +350,28 @@ function pose(p: number): Pose {
   return { bob, liftL: [2, 1, 0, 0][p], liftR: [0, 0, 2, 1][p], armL: swing, armR: -swing, up: false, hand: [5, -8 + bob - swing] };
 }
 
-function buildHero(job: number, p: number): Sprite {
+/**
+ * Armour looks, from the equipped armour's tier and level (see armorLook): iron, steel,
+ * silver, gold, mythril and royal. Better armour also grows pauldrons, gains trim and a plume.
+ */
+const ARMOR_METALS: RGB[][] = [
+  METAL,
+  rampHex('#3c4a6a', '#7888a8', '#b8c8dc', '#f4f8ff'),
+  rampHex('#40507a', '#8aa0c8', '#c8daf0', '#ffffff'),
+  GOLD,
+  rampHex('#0c4848', '#20908a', '#5ad8c8', '#d0fff4'),
+  rampHex('#3c1c6c', '#7c48c8', '#c098ff', '#f4e8ff'),
+];
+export const ARMOR_LOOKS = ARMOR_METALS.length;
+
+function buildHero(job: number, p: number, look = 0): Sprite {
   const b = new Pix(24, 32, 12, 30);
   const P = pose(p);
   const main = b.mat(rampFrom(jobs[job].color));
   const deep = b.mat(rampFrom(jobs[job].color, -0.14));
   const skin = b.mat(SKIN);
-  const metal = b.mat(METAL);
+  const metal = b.mat(ARMOR_METALS[clamp(look, 0, ARMOR_LOOKS - 1)]);
+  const trim = b.mat(look >= 3 ? GOLD : look >= 1 ? ARMOR_METALS[look] : LEATHER);
   const leather = b.mat(LEATHER);
   const gold = b.mat(GOLD);
   const hair = b.mat([rampHex('#5c1c14', '#a8401c', '#e07030', '#ffb060'), rampHex('#4a3420', '#8a6034', '#c09450', '#ecc880'), rampHex('#1e1626', '#3a2838', '#5c3c4c', '#86606c'), rampHex('#3c3460', '#6c6094', '#9c90c0', '#d0c8ec')][job]);
@@ -397,9 +412,10 @@ function buildHero(job: number, p: number): Sprite {
     b.line(-1, -13 + y, -1, -3, deep, 2);
   } else {
     b.cyl(-4, -14 + y, 8, 8, job === 2 ? leather : main);
-    b.rect(-4, -8 + y, 8, 1, leather, 1);
+    b.rect(-4, -8 + y, 8, 1, look >= 1 ? trim : leather, 1);
     b.dot(-1, -8 + y, gold, 3, 1);
   }
+  if (robe && look >= 1) b.rect(-6, -3, 12, 1, trim, 3);
 
   if (!P.up) {
     drawArm(-6, -13 + y + P.armL, 5);
@@ -427,14 +443,26 @@ function buildHero(job: number, p: number): Sprite {
     b.line(5, -13 + y + sway, 8, -12 + y - sway, accent, 2, 1);
   }
 
+  // armour upgrades: bigger pauldrons, trim, and a plume / mantle at the top tiers
+  if (look >= 2) {
+    const r = job === 3 ? 1.8 : 2.8;
+    b.ell(-4.8, -13.6 + y, r, r * 0.8, metal);
+    b.ell(4.8, -13.6 + y, r, r * 0.8, metal);
+    if (look >= 3) { b.rect(-6, -12 + y, 2, 1, trim, 3); b.rect(4, -12 + y, 2, 1, trim, 3); }
+  }
+  if (job === 2 && look >= 1) { b.rect(-6, -10 + y + P.armL, 2, 2, metal, 2); b.rect(4, -10 + y + P.armR, 2, 2, metal, 2); }
+  if (job === 0 && look >= 1) { b.rect(-4, -7 + y, 3, 2, metal, 2); b.rect(1, -7 + y, 3, 2, metal, 2); }
+  if (look >= 4 && job !== 3) b.poly([-3, -14 + y, 3, -14 + y, 4 + sway, -3, -4 + sway, -3], trim, (px, py) => 0.55 - px * 0.06 - (py + 14) * 0.02, { rim: false });
+
   // head (back view)
   const hy = -18 + y;
   b.rect(-1, hy + 3, 2, 1, skin, 1);
   if (job === 1) {
     b.ell(0, hy, 4.4, 4.2, metal);
     b.rect(-4, hy + 1, 8, 1, metal, 1);
-    b.cyl(-1, hy - 6, 2, 6, accent);
+    b.cyl(-1, hy - 6, 2, 6, look >= 4 ? trim : accent);
     b.line(1, hy - 5, 3, hy - 3, accent, 2);
+    if (look >= 3) b.rect(-4, hy - 1, 8, 1, trim, 3);
   } else if (job === 2) {
     b.dot(-4, hy + 0.5, skin, 2, 1);
     b.ell(0, hy, 4.6, 4.4, main);
@@ -454,16 +482,56 @@ function buildHero(job: number, p: number): Sprite {
     b.ell(1.5, hy - 3.5, 2.2, 2, hair, { rim: false, bias: 0.05 });
     b.poly([-1, hy - 4, 1, hy - 7, 2, hy - 4], hair, 0.6);
     b.line(-4, hy + 1, -6, hy + 3, accent, 2);
-    b.rect(-4, hy + 1, 8, 1, accent, 2);
+    b.rect(-4, hy + 1, 8, 1, look >= 3 ? trim : accent, 2);
   }
   return sprite(b);
 }
+
+/** A white silhouette of a sprite, for the hit flash. */
+function whiteOf(s: Sprite): Sprite {
+  const c = document.createElement('canvas');
+  c.width = s.c.width;
+  c.height = s.c.height;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(s.c, 0, 0);
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  return { c, ox: s.ox, oy: s.oy };
+}
+
+/** Hand position (weapon grip) for a pose: 0-3 walk frames, 4 cast, 5 attack. */
+export function heroHand(p: number): readonly [number, number] {
+  return pose(p).hand;
+}
+
+/** Map an armour row to a look index 0..ARMOR_LOOKS-1: tier first, then every 25 levels. */
+export function armorLook(row: Row) {
+  return clamp(row.tier - 1 + Math.floor(row.level / 25), 0, ARMOR_LOOKS - 1);
+}
+
+/**
+ * Draw just the hero body (cached per job, pose, armour look and flash). Weapons, shields and
+ * effects are layered on top by the caller (party.ts).
+ */
+export function heroBody(ctx: Context, job: number, p: number, look = 0, flash = false) {
+  const j = ((job % 4) + 4) % 4;
+  const base = remember(heroCache, `${j}|${p}|${look}`, 256, () => buildHero(j, p, look));
+  blit(ctx, base);
+  if (flash) {
+    // Hit flash: a translucent white wash keeps the silhouette and outline readable.
+    ctx.globalAlpha = 0.7;
+    blit(ctx, remember(heroFlashCache, `${j}|${p}|${look}`, 64, () => whiteOf(base)));
+    ctx.globalAlpha = 1;
+  }
+}
+const heroFlashCache = new Map<string, Sprite>();
 
 export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0) {
   const j = ((job % 4) + 4) % 4;
   const frame = Math.floor(Math.max(0, phase) * 8) % 4;
   const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}`, 64, () => buildHero(j, p));
+  const s = remember(heroCache, `${j}|${p}|0`, 256, () => buildHero(j, p));
   const P = pose(p);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));

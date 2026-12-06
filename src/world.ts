@@ -1,4 +1,4 @@
-import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
+import { box, chest, ink, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
@@ -6,7 +6,7 @@ import {
   lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
-import { partyFrame, partyFwd, partySide } from './party';
+import { drawHero, drawShots, foeHits, foePose, partyFrame, partyFwd, partySide } from './party';
 
 const W = 180;
 const H = 320;
@@ -407,7 +407,9 @@ export class World {
     if (b) {
       at(g.x + 0.04, g.z + (b.foe.look.size === 3 ? 1.8 : 1.3), () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
-        monster(ctx, b.foe.look, this.clock, b.flash > 0);
+        foePose(ctx, b);
+        monster(ctx, b.foe.look, this.clock, b.flash > 0.06);
+        foeHits(ctx, b);
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
@@ -430,16 +432,10 @@ export class World {
     }
 
     partyFrame(this.clock, g, b);
-    for (let i = 0; i < 4; i++) {
-      const swing = b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
-      const cast = b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
-      at(g.x + partySide(i), g.z + partyFwd(i, b), () => {
-        box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, cast);
-      });
-    }
+    for (let i = 0; i < 4; i++) at(g.x + partySide(i), g.z + partyFwd(i, b), () => drawHero(ctx, g, i, b, this.clock));
 
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+    drawShots(ctx);
 
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';

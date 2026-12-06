@@ -675,6 +675,7 @@ function frame(now: number) {
     world.update(dt, playing && !sheet.open ? steer || Number(right) - Number(left) : 0);
   }
   world.draw();
+  canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);
