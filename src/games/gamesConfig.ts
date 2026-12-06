@@ -43,7 +43,7 @@ export type Glyph =
   | 'sword' | 'skull' | 'crown' | 'house' | 'star' | 'chevron' | 'boat' | 'fish' | 'tentacle'
   | 'tree' | 'dune' | 'lantern' | 'snow' | 'flame' | 'shell' | 'pillar' | 'crater' | 'eye'
   | 'coin' | 'coins' | 'chest' | 'anvil' | 'shield' | 'flag' | 'moon' | 'shard' | 'spark'
-  | 'sun' | 'calendar' | 'banner' | 'globe' | 'trophy';
+  | 'sun' | 'calendar' | 'banner' | 'globe' | 'trophy' | 'rank' | 'swords';
 
 export interface Biome { index: number; key: string; name: string; glyph: Glyph; color: string; points: number }
 
@@ -72,12 +72,12 @@ export const ACHIEVEMENTS: Achievement[] = [
   a('first_kill', 'Steel Christened', 'Defeat your first foe.', 5, { stat: 'totalKills', gte: 1 }, 'sword', '#c0504a'),
   a('first_boss', 'Waystone Relit', 'Defeat your first guardian.', 20, { stat: 'bossesDefeated', gte: 1 }, 'skull', '#8a3a3a'),
   a('first_town', 'Warm Hearth', 'Reach your first town.', 10, { stat: 'towns', gte: 1 }, 'house', '#c08040'),
-  a('hero_level_10', 'Seasoned', 'Raise a hero to level 10.', 10, { stat: 'maxHeroLevel', gte: 10 }, 'chevron', '#5f9de0'),
+  a('hero_level_10', 'Seasoned', 'Raise a hero to level 10.', 10, { stat: 'maxHeroLevel', gte: 10 }, 'rank', '#5f9de0'),
   a('hero_level_25', 'Veteran', 'Raise a hero to level 25.', 20, { stat: 'maxHeroLevel', gte: 25 }, 'chevron', '#4a7cc0'),
   a('hero_level_50', 'Champion', 'Raise a hero to level 50.', 40, { stat: 'maxHeroLevel', gte: 50 }, 'star', '#3a5ca0'),
   a('hero_level_100', 'Living Legend', 'Raise a hero to level 100.', 80, { stat: 'maxHeroLevel', gte: 100 }, 'crown', '#2a3c80'),
   a('party_level_100', 'Fellowship Rising', 'Reach a total party level of 100.', 20, { stat: 'partyLevel', gte: 100 }, 'banner', '#6a8a40'),
-  a('party_level_400', 'Banner of Four', 'Reach a total party level of 400.', 60, { stat: 'partyLevel', gte: 400 }, 'banner', '#4a6a2a'),
+  a('party_level_400', 'Banner of Four', 'Reach a total party level of 400.', 60, { stat: 'partyLevel', gte: 400 }, 'swords', '#4a6a2a'),
   a('first_ocean_crossing', 'Over the Horizon', 'Cross an ocean by boat.', 25, { stat: 'oceanCrossings', gte: 1 }, 'boat', '#3a70b0'),
   a('first_sea_monster', 'Deep Water', 'Defeat a sea monster.', 15, { stat: 'seaMonsterKills', gte: 1 }, 'fish', '#2a5a90'),
   a('first_kraken', 'Tentacle Tamer', 'Defeat a Kraken.', 40, { stat: 'krakenKills', gte: 1 }, 'tentacle', '#5a3a80', { hidden: true }),
@@ -94,7 +94,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   a('first_shard', 'Starstruck', 'Find a Star Shard.', 25, { stat: 'shards', gte: 1 }, 'shard', '#d070d0'),
   a('first_spell', 'First Spell', 'Teach a hero their first spell.', 5, { stat: 'spellsKnown', gte: 1 }, 'spark', '#b07ef0'),
   a('streak_3', 'Three Days on the Road', 'Play on 3 days in a row.', 10, { stat: 'streakDays', gte: 3 }, 'calendar', '#4a9a8a'),
-  a('streak_7', 'A Week of Wandering', 'Play on 7 days in a row.', 25, { stat: 'streakDays', gte: 7 }, 'calendar', '#2a7a6a', { type: 'incremental', steps: 7 }),
+  a('streak_7', 'A Week of Wandering', 'Play on 7 days in a row.', 25, { stat: 'streakDays', gte: 7 }, 'sun', '#2a7a6a', { type: 'incremental', steps: 7 }),
 ];
 
 export interface Leaderboard {
