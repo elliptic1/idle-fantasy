@@ -1,0 +1,599 @@
+// Generator from design/sprite-forge.html. Preserve the reference pixel output.
+// ---------- constants ----------
+const N = 24, C = N - 1, CX = 11;
+const LEVEL_TIERS = [1, 5, 10, 25, 50, 100, 200, 500];
+const LOOK_EVERY = 5;
+const TYPES = ['sword', 'dagger', 'axe', 'spear', 'staff', 'shield', 'helmet', 'armor', 'ring'];
+const OUTLINE = '#140e1e';
+
+// palettes: [dark, mid, light, shine]
+const PAL = {
+  bronze: ['#4a2610', '#8f5224', '#c98a3e', '#f2c47c'],
+  iron: ['#33363f', '#636976', '#959dab', '#cdd3dc'],
+  steel: ['#2c3c52', '#58738f', '#97b2ca', '#e2eef8'],
+  silver: ['#4e5872', '#949fb8', '#cbd4e6', '#ffffff'],
+  gold: ['#6e4006', '#b8820e', '#eec22c', '#fff2a0'],
+  azure: ['#16306e', '#2a64c8', '#5ca8f6', '#c8f0ff'],
+  crimson: ['#4e0816', '#981630', '#dc3c4e', '#ffb4b0'],
+  obsidian: ['#100a1c', '#2a2042', '#56467c', '#a492d4'],
+  crystal: ['#2a6488', '#56bcd6', '#a6eef0', '#ffffff'],
+  flint: ['#2e2c34', '#5c5a66', '#8e8c98', '#c6c4cc'],
+  wood: ['#3a210e', '#6a401e', '#966432', '#c48e56'],
+  leather: ['#36190e', '#66321e', '#924e2c', '#bc7848'],
+  bone: ['#5e5038', '#a8946c', '#dcceA6', '#fffaf0'],
+  feather: ['#5c6280', '#a6aecb', '#e2e7f6', '#ffffff'],
+  leaf: ['#123a14', '#246e22', '#46a836', '#9ee070'],
+  cloth_red: ['#4e0c0c', '#9a1e1e', '#d63e3e', '#f88a7a'],
+  cloth_blue: ['#0e1856', '#1e3e9e', '#3e70de', '#92b8ff'],
+  cloth_green: ['#0c3618', '#1c6c2e', '#36a44c', '#92de8a'],
+  cloth_purple: ['#280c48', '#56208c', '#8e4ecc', '#d0a2ff'],
+  ruby: ['#5a0010', '#bc0e2e', '#ff4060', '#ffd6dc'],
+  sapphire: ['#081868', '#1846d0', '#4a90ff', '#d6eaff'],
+  emerald: ['#044420', '#0e9c3e', '#3ee070', '#d4ffe0'],
+  amethyst: ['#360856', '#7c1ebe', '#c060ff', '#f2d6ff'],
+  topaz: ['#663600', '#dc8600', '#ffc830', '#fff2b4'],
+  diamond: ['#56789a', '#a6cef0', '#e6f8ff', '#ffffff'],
+  el_fire: ['#7a1600', '#e04600', '#ffa020', '#fff27a'],
+  el_ice: ['#184688', '#56a6e8', '#a8e8ff', '#ffffff'],
+  el_storm: ['#584600', '#ccae00', '#fff040', '#ffffff'],
+  el_shadow: ['#1a0830', '#481a80', '#9050e0', '#e4c6ff'],
+  el_holy: ['#7c5c1c', '#e4c45c', '#fff4b0', '#ffffff'],
+  el_venom: ['#183808', '#3e9e16', '#8ee03e', '#e8ffb0'],
+};
+const ELEMENTS = {
+  fire:   { glow: '#ff6a1a', gem: 'ruby',     adj: ['Blazing', 'Infernal', 'Cinderborn'], first: ['Ember', 'Cinder', 'Pyre', 'Ash', 'Sunfire'] },
+  ice:    { glow: '#7fe4ff', gem: 'sapphire', adj: ['Frostbound', 'Glacial', 'Rimeforged'], first: ['Frost', 'Rime', 'Winter', 'Glacier', 'Hoar'] },
+  storm:  { glow: '#fff35a', gem: 'topaz',    adj: ['Thundering', 'Stormforged', 'Crackling'], first: ['Storm', 'Thunder', 'Gale', 'Spark', 'Tempest'] },
+  shadow: { glow: '#b46bff', gem: 'amethyst', adj: ['Umbral', 'Nightborn', 'Hollow'], first: ['Dusk', 'Night', 'Void', 'Grave', 'Shade'] },
+  holy:   { glow: '#fff6b8', gem: 'diamond',  adj: ['Radiant', 'Hallowed', 'Dawnlit'], first: ['Dawn', 'Halo', 'Bright', 'Star', 'Lumen'] },
+  venom:  { glow: '#9dff3a', gem: 'emerald',  adj: ['Venomous', 'Blighted', 'Thorned'], first: ['Thorn', 'Viper', 'Blight', 'Moss', 'Bile'] },
+};
+const ELEMENT_KEYS = Object.keys(ELEMENTS);
+const GEM_KEYS = ['ruby', 'sapphire', 'emerald', 'amethyst', 'topaz'];
+const CLOTH_KEYS = ['cloth_red', 'cloth_blue', 'cloth_green', 'cloth_purple'];
+const METAL_BY_TIER = [['bronze'], ['iron'], ['steel', 'iron'], ['silver', 'steel'], ['silver', 'steel'], ['azure', 'crimson', 'azure'], ['obsidian', 'crimson', 'azure'], ['crystal', 'azure', 'obsidian']];
+const FIT_BY_TIER = [['iron'], ['bronze', 'iron'], ['iron', 'bronze'], ['gold', 'bronze', 'silver'], ['gold'], ['gold', 'silver'], ['gold', 'obsidian'], ['gold', 'diamond']];
+const MAT_WORD = { bronze: 'Bronze', iron: 'Iron', steel: 'Steel', silver: 'Silver', gold: 'Golden', azure: 'Azurite', crimson: 'Crimson', obsidian: 'Obsidian', crystal: 'Crystal', flint: 'Flint', wood: 'Oaken', leather: 'Leather' };
+
+// ---------- seeded RNG ----------
+function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function mulberry32(a) { return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function makeRng(key) {
+  const f = mulberry32(hashStr(key));
+  return { f, int: (a, b) => a + Math.floor(f() * (b - a + 1)), pick: (arr) => arr[Math.floor(f() * arr.length)], chance: (p) => f() < p };
+}
+
+// ---------- helpers ----------
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const r2 = (x) => Math.round(x * 2) / 2;
+function tierOf(level) { let t = 0; LEVEL_TIERS.forEach((L, i) => { if (level >= L) t = i; }); return t; }
+function lookIndex(level) { return Math.floor(level / LOOK_EVERY); }
+
+function Grid() { this.m = new Array(N * N).fill(null); this.t = new Int8Array(N * N).fill(-1); this.p = new Int16Array(N * N).fill(-1); this.part = 0; }
+Grid.prototype.newPart = function () { return ++this.part; };
+Grid.prototype.set = function (x, y, mat, tone) {
+  if (x < 0 || y < 0 || x >= N || y >= N) return;
+  const i = y * N + x; this.m[i] = mat; this.t[i] = tone == null ? -1 : tone; this.p[i] = this.part;
+};
+Grid.prototype.clear = function (x, y) { if (x < 0 || y < 0 || x >= N || y >= N) return; const i = y * N + x; this.m[i] = null; this.p[i] = -1; };
+Grid.prototype.has = function (x, y) { return x >= 0 && y >= 0 && x < N && y < N && this.m[y * N + x] !== null; };
+
+// Diagonal space: weapons run from bottom-left to top-right.
+// s = position along the axis (half steps), v = across (negative = upper-left, the lit side).
+function diag(fn) { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) fn(x, y, (x - y) / 2, x + y - C); }
+function d2p(s, v) { return [Math.round((2 * s + v + C) / 2), Math.round((v + C - 2 * s) / 2)]; }
+function disc(g, cx, cy, r, mat, toneFn) {
+  for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++)
+    for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++)
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) g.set(x, y, mat, toneFn ? toneFn(x, y) : null);
+}
+function grad(x, y, cx, cy, rx, ry) { const d = (x - cx) / rx * 0.8 + (y - cy) / ry * 0.6; return d < -0.5 ? 3 : d < 0.15 ? 2 : d < 0.65 ? 1 : 0; }
+// Gem centered on (x,y): size 1 = dot, 2 = 2x2, 3 = 3x3 cut gem.
+function gem(g, x, y, size, mat) {
+  g.newPart();
+  if (size <= 1) { g.set(x, y, mat, 2); return; }
+  if (size === 2) { g.set(x, y, mat, 3); g.set(x + 1, y, mat, 2); g.set(x, y + 1, mat, 2); g.set(x + 1, y + 1, mat, 0); return; }
+  const T = [[1, 3, 1], [3, 2, 1], [1, 1, 0]];
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) g.set(x - 1 + i, y - 1 + j, mat, T[j][i]);
+}
+
+// ---------- item builders ----------
+function buildSword(g, c, dagger) {
+  const R = c.R, t = c.tier, f = c.f;
+  const blade = c.elMat || c.metal;
+  const bladeLen = dagger ? 4.5 + r2(f * 3) + R.int(0, 1) * 0.5 : 7 + r2(f * 4) + R.int(0, 2) * 0.5;
+  const grip = dagger ? 2.5 : 2.5 + R.int(0, 1) * 0.5;
+  const pomLen = t >= 4 ? 1.5 : 1;
+  const guardT = t >= 4 && !dagger ? 1.5 : 1;
+  const total = pomLen + grip + guardT + bladeLen;
+  const s0 = r2(-total / 2), p1 = s0 + pomLen, g0 = p1 + grip, b0 = g0 + guardT;
+  let b1 = b0 + bladeLen; if ((2 * b1 + C) % 2 !== 0) b1 -= 0.5;
+
+  let shapes = t === 0 ? ['straight'] : t < 3 ? ['straight', 'taper', 'leaf'] : t < 5 ? ['straight', 'taper', 'leaf', 'broad', 'saber'] : ['broad', 'leaf', 'saber', 'flame', 'taper'];
+  if (dagger) shapes = t < 3 ? ['straight', 'taper'] : ['taper', 'leaf', 'saber', 'straight'];
+  const shape = R.pick(shapes);
+  const baseW = shape === 'broad' ? 2 : (shape === 'straight' && t >= 3 && R.chance(0.5)) ? 2 : 1;
+  const fuller = t >= 1 && R.chance(t >= 5 ? 1 : 0.5);
+  const serrate = t >= 3 && shape !== 'flame' && R.chance(0.3);
+  const wAt = (rel) => shape === 'taper' ? (rel < 0.5 ? 2 : 1) : shape === 'leaf' ? (rel > 0.4 && rel < 0.85 ? 2 : 1) : shape === 'flame' ? 2 : baseW;
+  const offAt = (rel) => shape === 'saber' ? -Math.round(2.4 * rel * rel) : shape === 'flame' ? Math.round(Math.sin(rel * Math.PI * 4) * 0.9) * (rel < 0.85 ? 1 : 0) : 0;
+
+  // blade
+  g.newPart();
+  diag((x, y, s, v) => {
+    if (s < b0 || s > b1) return;
+    const rel = (s - b0) / (b1 - b0), w = wAt(rel), vv = v - offAt(rel);
+    const tipLen = w >= 2 ? 2 : 1.25;
+    let allowed = w;
+    if (s > b1 - tipLen) allowed = Math.min(w, Math.floor((b1 - s) / tipLen * (w + 1)));
+    if (Math.abs(vv) > allowed) return;
+    if (serrate && vv === w && rel < 0.8 && ((x - y) % 4 === 0)) return;
+    let tone = null;
+    if (fuller && w >= 2 && vv === 0 && rel > 0.04 && rel < 0.7) tone = 1;
+    if (fuller && w >= 2 && vv === 0 && rel > 0.04 && rel < 0.7 && t >= 7 && (x - y) % 4 === 0) tone = 3;
+    g.set(x, y, blade, tone);
+  });
+  // grip
+  g.newPart();
+  diag((x, y, s, v) => {
+    if (s < p1 || s >= g0 || (v !== -1 && v !== 0)) return;
+    if (t === 0) g.set(x, y, 'wood');
+    else { const band = (x - y) % 2 === 0; g.set(x, y, c.wrap, v < 0 ? (band ? 3 : 2) : (band ? 1 : 0)); }
+  });
+  // pommel
+  g.newPart();
+  const pc = s0 + pomLen / 2 - 0.25; const [px, py] = d2p(pc, 0);
+  if (t < 2) diag((x, y, s, v) => { if (s >= s0 && s < p1 && Math.abs(v) <= 1) g.set(x, y, c.fit); });
+  else {
+    disc(g, px, py, t >= 4 ? 1.9 : 1.5, c.fit);
+    if (t >= 3 && t < 4) { g.set(px - 2, py + 2, c.fit); }
+  }
+  // guard
+  g.newPart();
+  const gh = dagger ? 2 + (t >= 4 ? 1 : 0) : 2 + Math.round(f * 2) + R.int(0, 1);
+  const guards = t === 0 ? ['bar'] : t < 3 ? ['bar', 'up', 'down', 'knob'] : t < 4 ? ['up', 'down', 'knob'] : ['up', 'knob', 'wing', 'wing'];
+  const gs = R.pick(guards);
+  diag((x, y, s, v) => {
+    const av = Math.abs(v); if (av > gh + (gs === 'wing' ? 1 : 0)) return;
+    let sh = 0;
+    if (gs === 'up' && av >= gh - 1) sh = 0.5;
+    if (gs === 'down' && av >= gh - 1) sh = -0.5;
+    if (gs === 'wing') sh = Math.floor(av / 2) * 0.5;
+    if (s >= g0 + sh && s < g0 + guardT + sh) g.set(x, y, c.fit);
+    if (gs === 'knob' && av >= gh - 1 && av <= gh && (s === g0 - 0.5 || s === g0 + guardT)) g.set(x, y, c.fit);
+  });
+  // gems
+  if (t >= 4 || (t === 3 && R.chance(0.5))) {
+    const [gx, gy] = d2p(g0 + (guardT - 0.5) / 2, 0);
+    gem(g, gx, gy - (t >= 6 && !dagger ? 0 : 1), t >= 6 && !dagger ? 3 : 2, c.gem);
+  }
+  if (t >= 4) gem(g, px, py - 1, 2, c.gem);
+  c.parts = { shape, guard: gs };
+}
+
+function buildAxe(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const head = c.elMat || (t === 0 ? 'flint' : c.metal);
+  const hb = -9, ht = r2(4.5 + f * 2);
+  const hc = ht - 2;
+  const L = 4 + Math.round(f * 2.5) + R.int(0, 1);
+  const H = 2.5 + r2(f * 1.5) + R.int(0, 1) * 0.5;
+  const p = R.pick([1.5, 2, 2.5]);
+  const curv = t >= 2 ? R.pick([1, 1.5]) : 1;
+  const double = t >= 6 || (t >= 4 && R.chance(0.5));
+  const topSpike = t >= 3 && R.chance(0.7);
+  // haft
+  g.newPart();
+  const haftMat = t >= 5 ? 'iron' : 'wood';
+  diag((x, y, s, v) => { if (s >= hb && s <= ht && (v === -1 || v === 0)) g.set(x, y, haftMat); });
+  if (t >= 1) { g.newPart(); diag((x, y, s, v) => { if (s >= hb + 0.5 && s < hb + 3 && (v === -1 || v === 0)) g.set(x, y, c.wrap, v < 0 ? ((x - y) % 2 ? 3 : 2) : ((x - y) % 2 ? 1 : 0)); }); }
+  if (t >= 2) { g.newPart(); diag((x, y, s, v) => { if (s >= hb && s < hb + 0.5 && Math.abs(v) <= 1) g.set(x, y, c.fit); }); }
+  // head
+  g.newPart();
+  // returns 0 = outside, 1 = body, 2 = cutting edge
+  const bit = (d, s, LL) => {
+    if (d < 1 || d > LL) return 0;
+    const hs = 0.5 + (H - 0.5) * Math.pow(d / LL, p);
+    const ds = s - hc, dmax = LL - curv * (ds / H) * (ds / H) + 0.3;
+    if (Math.abs(ds) > hs || d > dmax) return 0;
+    return d > dmax - 1 ? 2 : 1;
+  };
+  diag((x, y, s, v) => {
+    const a = v <= -2 ? bit(-v - 1, s, L) : 0, b = double && v >= 1 ? bit(v, s, L - 1) : 0;
+    if (a) g.set(x, y, head, a === 2 ? 3 : null);
+    if (b) g.set(x, y, head, b === 2 ? 1 : null);
+  });
+  g.newPart();
+  diag((x, y, s, v) => {
+    if (s >= hc - 0.5 && s <= hc + 0.5 && v >= -2 && v <= 1) g.set(x, y, t === 0 ? 'leather' : c.fit);
+    if (!double && t < 3 && v >= 1 && v <= 2 && Math.abs(s - hc) <= 0.5) g.set(x, y, c.fit);
+    if (!double && t >= 3 && v >= 1 && v <= 3 && Math.abs(s - hc) <= 0.75 - (v - 1) * 0.3) g.set(x, y, head);
+  });
+  if (topSpike) { g.newPart(); diag((x, y, s, v) => { if (s > ht && s <= ht + 1.5 && (v === 0 || (v === -1 && s <= ht + 1))) g.set(x, y, head); }); }
+  if (t >= 4) { const [gx, gy] = d2p(hc, -Math.round(L / 2) - 2); gem(g, gx, gy, t >= 6 ? 3 : 2, c.gem); }
+  c.parts = { double, topSpike };
+}
+
+function buildSpear(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const head = c.elMat || c.metal;
+  const tip = 9.5, hl = r2(3 + f * 3) + R.int(0, 1) * 0.5, sh = tip - hl;
+  const wmax = t >= 3 && R.chance(0.6) ? 2 : 1;
+  const style = t < 2 ? 'leaf' : R.pick(['leaf', 'leaf', 'blade', 'barb']);
+  g.newPart();
+  diag((x, y, s, v) => { if (s >= -9.5 && s < sh && (v === -1 || v === 0)) g.set(x, y, t >= 5 ? 'obsidian' : 'wood'); });
+  g.newPart();
+  diag((x, y, s, v) => {
+    if (s < sh || s > tip) return;
+    const rel = (s - sh) / hl;
+    let hw = style === 'blade' ? (rel < 0.7 ? wmax : wmax * (1 - rel) / 0.3) : wmax * 1.4 * (rel < 0.35 ? rel / 0.35 : (1 - rel) / 0.65);
+    if (style === 'barb' && rel < 0.25) hw = wmax + 1 - rel * 4;
+    if (Math.abs(v) <= Math.round(hw)) g.set(x, y, head);
+  });
+  g.newPart();
+  diag((x, y, s, v) => { if (s >= sh - 1 && s < sh && Math.abs(v) <= 1) g.set(x, y, c.fit); });
+  if (t >= 3) { g.newPart(); const wl = 2 + (t >= 5 ? 1 : 0); diag((x, y, s, v) => { if (s >= sh - 1.5 && s < sh - 1 + (Math.abs(v) >= wl ? 0.5 : 0) && Math.abs(v) <= wl) g.set(x, y, c.fit); }); }
+  if (t >= 2) { g.newPart(); const [qx, qy] = d2p(sh - 1, 0); [[1, 1], [1, 2], [2, 2], [1, 3], [2, 3], [2, 4]].forEach(([dx, dy]) => g.set(qx + dx, qy + dy, c.cloth)); }
+  if (t >= 4) { g.newPart(); diag((x, y, s, v) => { if (s >= -10 && s < -9 && v === 0) g.set(x, y, c.fit); }); const [gx, gy] = d2p(sh - 0.75, 0); gem(g, gx, gy, 2, c.gem); }
+  c.parts = { style };
+}
+
+function buildStaff(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const st = t < 2 ? 5 : t < 5 ? 3.5 : 3;
+  g.newPart();
+  const shaft = t >= 5 ? c.fit : 'wood';
+  const sb = t >= 2 ? -8.5 : -9.5;
+  diag((x, y, s, v) => { if (s >= sb && s <= st && (v === -1 || v === 0)) g.set(x, y, shaft); });
+  if (t === 0) { g.newPart(); diag((x, y, s, v) => { if ((s === -3 && v === 1) || (s === 1.5 && v === -2)) g.set(x, y, 'wood'); }); }
+  if (t >= 2) { g.newPart(); diag((x, y, s, v) => { if ((Math.abs(s + 3) < 0.6 || (s >= sb && s <= sb + 0.5)) && Math.abs(v) <= 1) g.set(x, y, c.fit); }); }
+  const orbMat = c.elMat || c.gem;
+  let kind = t === 0 ? 'knob' : t === 1 ? 'rod' : t < 4 ? R.pick(['orb', 'crystal']) : R.pick(['orb', 'ring', 'crystal']);
+  if (kind === 'knob') {
+    g.newPart(); const [hx, hy] = d2p(st + 1, 0); disc(g, hx, hy, 1.6, 'wood');
+    g.newPart(); g.set(hx + 2, hy - 1, 'leaf', 2); g.set(hx + 3, hy - 2, 'leaf', 3); g.set(hx + 2, hy - 2, 'leaf', 1);
+  } else if (kind === 'rod') {
+    g.newPart(); diag((x, y, s, v) => { if (s >= st - 0.5 && s <= st + 0.5 && Math.abs(v) <= 1) g.set(x, y, c.fit); });
+    const [hx, hy] = d2p(st + 1.5, 0); gem(g, hx - 1, hy, 2, orbMat);
+  } else if (kind === 'orb') {
+    const r = 1.6 + f * 1.4; const [hx, hy] = d2p(st + r + 0.75, 0);
+    g.newPart();
+    for (let y = hy - 5; y <= hy + 5; y++) for (let x = hx - 5; x <= hx + 5; x++) {
+      const dx = x - hx, dy = y - hy, d = Math.hypot(dx, dy);
+      if (d > r + 0.4 && d <= r + 1.4 && (dy - dx) >= -r * (t >= 5 ? 1.2 : 0.4)) g.set(x, y, c.fit);
+    }
+    g.newPart(); disc(g, hx, hy, r, orbMat, (x, y) => (x === Math.round(hx - r / 2) && y === Math.round(hy - r / 2)) ? 3 : grad(x, y, hx, hy, r, r));
+  } else if (kind === 'crystal') {
+    g.newPart(); diag((x, y, s, v) => { if (s >= st - 0.5 && s <= st + 0.5 && Math.abs(v) <= 2) g.set(x, y, c.fit); });
+    g.newPart(); const len = 2.5 + f * 2.5, w = t >= 5 ? 3 : 2, mid = st + 0.5 + len / 2;
+    diag((x, y, s, v) => { if (s > st + 0.5 && s <= st + 0.5 + len && Math.abs(v) <= Math.round(w * (1 - Math.abs(s - mid) / (len / 2 + 0.3)))) g.set(x, y, orbMat); });
+  } else { // ring
+    const [hx, hy] = d2p(st + 2.8, 0);
+    g.newPart();
+    for (let y = hy - 5; y <= hy + 5; y++) for (let x = hx - 5; x <= hx + 5; x++) { const d = Math.hypot(x - hx, y - hy); if (d >= 2.2 && d <= 3.4) g.set(x, y, c.fit); }
+    gem(g, hx, hy, 3, orbMat);
+    if (t >= 5) { g.newPart(); [[-4, -4], [4, 4]].forEach(([dx, dy]) => g.set(hx + Math.sign(dx) * 3 + Math.sign(dx), hy + Math.sign(dy) * 3 + Math.sign(dy), c.fit)); }
+  }
+  c.parts = { kind };
+}
+
+function buildShield(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const shape = R.pick(t === 0 ? ['round'] : t < 3 ? ['round', 'heater', 'kite'] : ['heater', 'kite', 'tower', 'round']);
+  const hw = 6 + Math.round(f * 2) + (shape === 'tower' ? 0 : R.int(0, 1));
+  let top = 3, bot = 20, prof;
+  if (shape === 'round') { const r = 6 + Math.round(f * 2.5); top = 11 - r; bot = 11 + r; prof = (y) => Math.sqrt(Math.max(0, r * r - (y - 11) * (y - 11))) + 0.35; }
+  else if (shape === 'heater') { top = 2; bot = 21; prof = (y) => { const k = (y - top) / (bot - top); if (k < 0.42) return hw - (y === top ? 1 : 0); const q = (k - 0.42) / 0.58; return hw * Math.sqrt(1 - q * q) + 0.2; }; }
+  else if (shape === 'kite') { top = 1; bot = 22; prof = (y) => { const k = (y - top) / (bot - top); if (k < 0.2) { const q = (0.2 - k) / 0.2; return hw * Math.sqrt(1 - q * q) + 0.3; } return hw * Math.pow(1 - (k - 0.2) / 0.8, 0.85) + 0.2; }; }
+  else { top = 2; bot = 21; prof = (y) => hw - ((y === top || y === bot) ? 1 : 0); }
+  const inside = (x, y) => y >= top && y <= bot && Math.abs(x - CX) <= prof(y);
+  const rimW = t >= 4 ? 2 : 1;
+  const isRim = (x, y) => { for (let d = 1; d <= rimW; d++) if (!inside(x - d, y) || !inside(x + d, y) || !inside(x, y - d) || !inside(x, y + d)) return true; return false; };
+  const field = t <= 1 ? 'wood' : t === 2 ? c.metal : t >= 6 ? c.elMat : t === 5 && R.chance(0.5) ? c.metal : c.cloth;
+  const rim = t === 0 ? 'iron' : c.fit;
+  const cy = Math.round((top + bot) / 2) - (shape === 'round' ? 0 : 1);
+  g.newPart();
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!inside(x, y) || isRim(x, y)) continue;
+    const lx = (x - CX) / hw;
+    let tone = lx < -0.45 ? 3 : lx < 0.15 ? 2 : 1;
+    if (field === 'wood') tone = Math.abs(x - CX) % 3 === 2 ? 0 : (lx < -0.3 ? 2 : 1);
+    if (y > bot - 3 && tone > 1) tone--;
+    if (t >= 6 && tone > 0 && (c.el === 'holy' || c.el === 'storm' || c.el === 'ice')) tone--;
+    g.set(x, y, field, tone);
+  }
+  g.newPart();
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!inside(x, y) || !isRim(x, y)) continue;
+    const stud = t >= 5 && (x + y) % 3 === 0 && (Math.abs(x - CX) > 1);
+    g.set(x, y, rim, stud ? 3 : null);
+  }
+  // emblem
+  const emblem = t >= 3 ? R.pick(['cross', 'chevron', 'pale', 'roundel', 'bend', 'saltire']) : 'none';
+  if (emblem !== 'none') {
+    g.newPart();
+    const em = c.fit === 'gold' || t >= 5 ? 'gold' : 'silver';
+    for (let y = top + rimW + 1; y <= bot - rimW - 1; y++) for (let x = CX - hw; x <= CX + hw; x++) {
+      if (!inside(x, y) || isRim(x, y)) continue;
+      const ax = Math.abs(x - CX), dy = y - cy;
+      let on = false;
+      if (emblem === 'cross') on = ax === 0 || (dy === -2 && ax <= hw - 2);
+      if (emblem === 'pale') on = ax <= 1;
+      if (emblem === 'chevron') on = (dy + ax === 1 || dy + ax === 2) && ax <= hw - 2;
+      if (emblem === 'roundel') on = ax * ax + dy * dy <= 8;
+      if (emblem === 'bend') on = Math.abs((x - CX) - dy) <= 1;
+      if (emblem === 'saltire') on = Math.abs(ax - Math.abs(dy)) === 0 && ax <= 4;
+      if (on) g.set(x, y, em, x < CX ? 3 : 2);
+    }
+  }
+  // boss
+  if (t >= 4) { g.newPart(); disc(g, CX, cy, 2.3, c.fit); gem(g, CX, cy, 3, c.gem); }
+  else if (t <= 2 || emblem === 'pale') { g.newPart(); disc(g, CX, cy, 1.5, rim, (x, y) => grad(x, y, CX, cy, 1.5, 1.5)); }
+  c.parts = { shape, emblem };
+}
+
+function buildHelmet(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const mat = t === 0 ? R.pick(['leather', 'bronze']) : (c.elMat && R.chance(0.5)) ? c.elMat : c.metal;
+  const style = t === 0 ? 'cap' : t === 1 ? R.pick(['nasal', 'cap']) : t === 2 ? R.pick(['nasal', 'barbute']) : R.pick(['barbute', 'visor', 'nasal']);
+  const deco = t < 2 ? 'none' : t < 3 ? R.pick(['none', 'plume', 'ridge']) : t < 5 ? R.pick(['plume', 'horns', 'ridge', 'horns']) : t < 7 ? R.pick(['wings', 'crown', 'horns']) : R.pick(['wings', 'crown']);
+  let rx = 6 + Math.round(f * 1.5); if (deco === 'horns' || deco === 'wings') rx = Math.min(rx, 6);
+  const ry = 5 + R.int(0, 1) + Math.round(f), dy = 11;
+  g.newPart();
+  for (let y = dy - ry - 1; y <= dy; y++) for (let x = CX - rx - 1; x <= CX + rx + 1; x++) {
+    const ex = (x - CX) / (rx + 0.45), ey = (y - dy) / (ry + 0.45);
+    if (ex * ex + ey * ey <= 1) g.set(x, y, mat, grad(x, y, CX, dy - ry / 2, rx, ry));
+  }
+  const face = style === 'cap' ? 3 : style === 'nasal' ? 5 : 7;
+  for (let y = dy + 1; y <= dy + face; y++) for (let x = CX - rx; x <= CX + rx; x++) {
+    const ax = Math.abs(x - CX), k = y - dy;
+    let on = false;
+    if (style === 'cap') on = ax >= rx - 2 && k <= 3 - (ax === rx - 2 ? 1 : 0);
+    if (style === 'nasal') on = (ax >= rx - 2 - (k < 3 ? 1 : 0) && k <= 5 - (ax === rx ? 1 : 0)) || (ax === 0 && k <= 4);
+    if (style === 'barbute') on = ax <= rx - (k >= face - 1 ? 1 : 0) && !(k >= 2 && k <= face - 1 && ax === 0) && !(k === 2 && ax <= rx - 2);
+    if (style === 'visor') on = ax <= rx - (k >= face - 1 ? 1 : 0) && !(k === 2 && ax >= 1 && ax <= rx - 2) && !(k === 4 && ax >= 2 && ax <= rx - 3 && ax % 2 === 0);
+    if (on) g.set(x, y, mat, ax === 0 ? 3 : grad(x, y, CX, dy - ry / 2, rx, ry + 4));
+  }
+  // brow band
+  g.newPart();
+  const band = t === 0 ? (mat === 'leather' ? 'bronze' : 'leather') : c.fit;
+  for (let x = CX - rx; x <= CX + rx; x++) if (g.has(x, dy)) g.set(x, dy, band, x < CX - 2 ? 3 : x > CX + 2 ? 1 : 2);
+  // crest / plume / horns / wings / crown
+  const topY = dy - ry - 1;
+  if (deco === 'ridge') { g.newPart(); for (let y = topY - 1; y <= dy - 2; y++) g.set(CX, y, c.fit, 3); g.set(CX, topY - 2, c.fit, 3); }
+  if (deco === 'plume') {
+    g.newPart();
+    const pts = [[0, -1], [0, -2], [1, -2], [1, -3], [2, -3], [2, -4], [3, -4], [3, -3], [4, -3], [4, -2], [5, -2], [5, -1], [-1, -1], [-1, -2], [0, -3], [1, -4]];
+    pts.forEach(([dx, dyy]) => g.set(CX + dx, topY + 1 + dyy, c.cloth, dx < 2 ? 3 : dx < 4 ? 2 : 1));
+  }
+  if (deco === 'horns') {
+    g.newPart();
+    const hm = t >= 5 ? c.fit : 'bone';
+    const pts = [[0, 0], [1, 0], [1, -1], [2, -1], [2, -2], [3, -2], [3, -3], [3, -4], [3, -5]];
+    pts.forEach(([dx, dyy]) => { const yy = dy - 2 + dyy; g.set(CX - rx - dx, yy, hm, 3 - (dx > 2 ? 1 : 0)); g.set(CX + rx + dx, yy, hm, 1); });
+  }
+  if (deco === 'wings') {
+    g.newPart();
+    for (let i = 0; i < 4; i++) for (let j = 0; j <= 4 - i; j++) {
+      const yy = dy - 1 - i - j, xo = rx + 1 + i;
+      const tone = j === 4 - i ? 3 : (i % 2 ? 1 : 2);
+      g.set(CX - xo, yy, 'feather', tone); g.set(CX + xo, yy, 'feather', tone === 3 ? 2 : tone);
+    }
+  }
+  if (deco === 'crown') {
+    g.newPart();
+    [-4, -2, 0, 2, 4].forEach((dx) => { const ys = topY + 2 + Math.round(Math.abs(dx) * 0.5), hgt = dx === 0 ? 4 : Math.abs(dx) === 2 ? 2 : 3; for (let k = 0; k < hgt; k++) g.set(CX + dx, ys - k, c.fit, dx < 0 ? 3 : 2); });
+    for (let x = CX - 4; x <= CX + 4; x++) g.set(x, topY + 3, c.fit, x < CX ? 3 : 1);
+  }
+  if (t >= 4) gem(g, CX, dy, t >= 6 ? 3 : 1, c.gem);
+  c.parts = { style, deco };
+}
+
+function buildArmor(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const style = t === 0 ? 'padded' : t === 1 ? 'chain' : t === 2 ? R.pick(['scale', 'chain']) : 'plate';
+  const mat = t === 0 ? 'leather' : t >= 6 && R.chance(0.5) ? c.elMat : c.metal;
+  const top = 4, bot = 20, sw = 5 + Math.round(f) ;
+  const hwAt = (y) => y < 7 ? sw : y < 14 ? sw - (y - 7) * 0.2 : y < 16 ? sw - 1.4 : sw - 1.4 + (y - 15) * 0.5;
+  g.newPart();
+  for (let y = top; y <= bot; y++) for (let x = 0; x < N; x++) {
+    const ax = Math.abs(x - CX);
+    if (ax > hwAt(y)) continue;
+    if (y <= top + 2 && ax <= 2 - (y - top === 2 ? 1 : 0)) continue; // neck opening
+    if (y >= 17 && ax === 0) continue; // split skirt
+    let tone = grad(x, y, CX, 10, sw, 8);
+    if (style === 'chain') tone = (x + y) % 2 ? Math.max(0, tone - 1) : tone;
+    if (style === 'scale') tone = (y % 2 === 0) ? Math.max(0, tone - 1) : ((x + (y >> 1)) % 2 ? tone : Math.min(3, tone + 1) );
+    if (style === 'padded') tone = (ax % 3 === 1 && y < 15) ? 1 : tone;
+    if (style === 'plate' && ax === 0 && y < 15) tone = 3;
+    g.set(x, y, mat, tone);
+  }
+  // belt
+  g.newPart();
+  for (let x = 0; x < N; x++) if (g.has(x, 15)) g.set(x, 15, 'leather', x < CX ? 2 : 1);
+  g.set(CX, 15, c.fit, 3); g.set(CX - 1, 15, c.fit, 2); g.set(CX + 1, 15, c.fit, 1);
+  // pauldrons
+  g.newPart();
+  const pm = t >= 3 ? c.fit === 'gold' && t < 5 ? c.metal : c.fit : t === 0 ? 'leather' : c.metal;
+  [-1, 1].forEach((sgn) => {
+    const pcx = CX + sgn * (sw + 1), pcy = 6;
+    for (let y = pcy - 3; y <= pcy + 3; y++) for (let x = pcx - 4; x <= pcx + 4; x++) {
+      const ex = (x - pcx) / 3.2, ey = (y - pcy) / 2.4;
+      if (ex * ex + ey * ey <= 1) g.set(x, y, pm, grad(x, y, pcx, pcy, 3, 2.4));
+    }
+    if (t >= 5) { g.set(pcx + sgn, pcy - 3, pm, 3); g.set(pcx + sgn * 2, pcy - 4, pm, 3); }
+  });
+  // trim + gem
+  if (t >= 4) {
+    g.newPart();
+    for (let y = top; y < 15; y++) for (let x = 0; x < N; x++) {
+      if (!g.has(x, y) || g.m[y * N + x] !== mat) continue;
+      const edge = !g.has(x - 1, y) || !g.has(x + 1, y) || !g.has(x, y - 1);
+      if (edge) g.set(x, y, 'gold', x < CX ? 3 : 1);
+    }
+    gem(g, CX, 10, t >= 6 ? 3 : 2, c.gem);
+  }
+  c.parts = { style };
+}
+
+function buildRing(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const band = t === 0 ? 'bronze' : t === 1 ? 'iron' : t === 2 ? 'silver' : c.fit === 'diamond' ? 'gold' : c.fit === 'obsidian' ? 'silver' : t >= 4 ? 'gold' : R.pick(['silver', 'gold']);
+  const ro = 5 + (t >= 4 ? 0.6 : 0), ri = 3.3, cy = 14;
+  g.newPart();
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const d = Math.hypot(x - CX, y - cy);
+    if (d <= ro && d >= ri) {
+      let tone = grad(x, y, CX, cy, ro, ro);
+      if (t >= 3 && (x + y) % 3 === 0) tone = Math.min(3, tone + 1); // engraving
+      g.set(x, y, band, tone);
+    }
+  }
+  const stone = c.elMat || c.gem;
+  const sy = Math.round(cy - ro) - (t >= 4 ? 1 : 0);
+  if (t >= 1) {
+    g.newPart();
+    const br = t >= 4 ? 2.6 : t >= 2 ? 2 : 1.4;
+    disc(g, CX, sy, br, band, (x, y) => grad(x, y, CX, sy, br, br));
+    if (t >= 5) { [[-3, -1], [3, -1], [-2, -3], [2, -3]].forEach(([dx, dy]) => g.set(CX + dx, sy + dy, band, 3)); }
+    gem(g, CX, sy, t >= 4 ? 3 : t >= 2 ? 2 : 1, stone);
+    if (t >= 4) { gem(g, CX - 4, sy + 2, 1, stone); gem(g, CX + 4, sy + 2, 1, stone); }
+  }
+  c.parts = { band };
+}
+
+const BUILDERS = { sword: (g, c) => buildSword(g, c, false), dagger: (g, c) => buildSword(g, c, true), axe: buildAxe, spear: buildSpear, staff: buildStaff, shield: buildShield, helmet: buildHelmet, armor: buildArmor, ring: buildRing };
+
+// ---------- names ----------
+const NOUNS = {
+  sword: ['Sword', 'Blade', 'Longsword'], dagger: ['Dagger', 'Knife', 'Dirk'], axe: ['Axe', 'Hatchet', 'Cleaver'], spear: ['Spear', 'Pike', 'Lance'],
+  staff: ['Staff', 'Rod', 'Scepter'], shield: ['Shield', 'Buckler', 'Kite'], helmet: ['Helm', 'Cap', 'Casque'], armor: ['Mail', 'Cuirass', 'Hauberk'], ring: ['Ring', 'Band', 'Signet'],
+};
+const SUFFIX = {
+  sword: ['fang', 'brand', 'edge', 'bane', 'song', 'reaver'], dagger: ['tooth', 'sting', 'whisper', 'needle'], axe: ['cleaver', 'splitter', 'maw', 'bite'],
+  spear: ['lance', 'spire', 'talon', 'reach'], staff: ['call', 'spire', 'root', 'heart'], shield: ['ward', 'wall', 'bulwark', 'guard'],
+  helmet: ['crown', 'crest', 'visage', 'brow'], armor: ['mantle', 'plate', 'shell', 'heart'], ring: ['loop', 'eye', 'seal', 'coil'],
+};
+const QUALITY = [['Plain', 'Crude', 'Simple', 'Rough'], ['Sturdy', 'Forged', 'Trusty'], ['Tempered', 'Honed', 'Keen'], ['Fine', 'Polished', 'Engraved'], ['Gilded', 'Jeweled', 'Ornate'], ['Runed', 'Exalted', 'Masterwork']];
+const FIRST = ['Wyrm', 'Dawn', 'Dusk', 'Star', 'Moon', 'Raven', 'Lion', 'Rune', 'Oath', 'Gale', 'Iron', 'Wolf'];
+const EPITHET = ['of the Last Dawn', 'of Seven Winters', 'the Unbroken', 'of the Hollow King', 'the Oathkeeper', 'of the Drowned Sun', 'the Worldsplitter', 'of Falling Stars'];
+function makeName(c) {
+  const R = c.R, t = c.tier, type = c.type;
+  let noun = R.pick(NOUNS[type]);
+  const p = c.parts || {};
+  if (type === 'shield') noun = p.shape === 'round' ? 'Buckler' : p.shape === 'tower' ? 'Tower Shield' : p.shape === 'kite' ? 'Kite Shield' : 'Shield';
+  if (type === 'sword' && p.shape === 'saber') noun = 'Saber';
+  if (type === 'sword' && p.shape === 'broad') noun = 'Broadsword';
+  if (type === 'sword' && p.shape === 'flame') noun = 'Flamberge';
+  if (type === 'axe' && p.double) noun = 'Battleaxe';
+  if (type === 'armor') noun = { padded: 'Jerkin', chain: 'Chainmail', scale: 'Scale Mail', plate: R.pick(['Breastplate', 'Cuirass']) }[p.style];
+  if (type === 'helmet') noun = p.deco === 'horns' ? 'Horned Helm' : p.deco === 'wings' ? 'Winged Helm' : p.style === 'cap' ? 'Cap' : p.style === 'barbute' ? 'Barbute' : 'Helm';
+  if (type === 'staff' && t === 0) noun = 'Walking Staff';
+  let matKey = c.metal;
+  if (type === 'shield' && t <= 1) matKey = 'wood';
+  if ((type === 'helmet' || type === 'armor') && t === 0) matKey = 'leather';
+  if (type === 'staff' && t < 5) matKey = 'wood';
+  if (type === 'ring') matKey = p.band;
+  if (type === 'axe' && t === 0) matKey = 'flint';
+  const word = MAT_WORD[matKey] || 'Iron';
+  const compound = (firsts) => R.pick(firsts) + R.pick(SUFFIX[type]);
+  if (t <= 3) return `${R.pick(QUALITY[t])} ${word} ${noun}`;
+  if (t <= 5) return R.chance(0.5) ? `${R.pick(QUALITY[t])} ${word} ${noun}` : `${R.pick(QUALITY[t])} ${compound(FIRST)}`;
+  const E = ELEMENTS[c.el];
+  if (t === 6) return `${R.pick(E.adj)} ${compound(E.first)}`;
+  return `${compound(E.first)} ${R.pick(EPITHET)}`;
+}
+
+// ---------- finishing: center, shade, outline, glow ----------
+function hexRgb(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
+const RGB = {}; for (const k in PAL) RGB[k] = PAL[k].map(hexRgb);
+const OUT_RGB = hexRgb(OUTLINE);
+
+function finish(g, c) {
+  // center the bounding box
+  let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (g.has(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const dx = Math.floor((N - (x0 + x1 + 1)) / 2), dy = Math.floor((N - (y0 + y1 + 1)) / 2);
+  if (dx || dy) {
+    const m = g.m.slice(), t = g.t.slice(), p = g.p.slice();
+    g.m.fill(null); g.t.fill(-1); g.p.fill(-1);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, nx = x + dx, ny = y + dy;
+      if (m[i] === null || nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
+      const j = ny * N + nx; g.m[j] = m[i]; g.t[j] = t[i]; g.p[j] = p[i];
+    }
+  }
+  // auto-shade: light comes from the upper-left
+  const tone = new Int8Array(N * N);
+  const diff = (x, y, part) => (x < 0 || y < 0 || x >= N || y >= N || g.p[y * N + x] !== part) ? 1 : 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x; if (g.m[i] === null) continue;
+    if (g.t[i] >= 0) { tone[i] = g.t[i]; continue; }
+    const part = g.p[i];
+    const sc = diff(x - 1, y, part) + diff(x, y - 1, part) - diff(x + 1, y, part) - diff(x, y + 1, part);
+    tone[i] = sc >= 1 ? 3 : sc === 0 ? 2 : sc === -1 ? 1 : 0;
+  }
+  // rgba
+  const px = new Uint8ClampedArray(N * N * 4);
+  const put = (i, rgb, a) => { px[i * 4] = rgb[0]; px[i * 4 + 1] = rgb[1]; px[i * 4 + 2] = rgb[2]; px[i * 4 + 3] = a; };
+  const kind = new Uint8Array(N * N); // 0 empty, 1 body, 2 outline, 3 glow
+  for (let i = 0; i < N * N; i++) if (g.m[i] !== null) { put(i, RGB[g.m[i]][tone[i]], 255); kind[i] = 1; }
+  // metal glints at high tiers
+  if (c.tier >= 5) { let n = 0; for (let i = 0; i < N * N && n < 2; i++) if (kind[i] === 1 && tone[i] === 3 && (i * 7 + c.look) % 11 === 0) { put(i, [255, 255, 255], 255); n++; } }
+  // outline (4-neighbour)
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x; if (kind[i]) continue;
+    if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const xx = x + a, yy = y + b; return xx >= 0 && yy >= 0 && xx < N && yy < N && kind[yy * N + xx] === 1; })) { put(i, OUT_RGB, 255); kind[i] = 2; }
+  }
+  // elemental glow + sparkles
+  if (c.el) {
+    const glow = hexRgb(ELEMENTS[c.el].glow);
+    const ring = (from, alpha, dither) => {
+      const add = [];
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const i = y * N + x; if (kind[i]) continue;
+        if (dither && (x + y) % 2) continue;
+        let near = false;
+        for (let b = -1; b <= 1 && !near; b++) for (let a = -1; a <= 1; a++) { const xx = x + a, yy = y + b; if (xx >= 0 && yy >= 0 && xx < N && yy < N && kind[yy * N + xx] === from) { near = true; break; } }
+        if (near) add.push(i);
+      }
+      add.forEach((i) => { put(i, glow, alpha); kind[i] = 3; });
+    };
+    ring(2, 150, false);
+    if (c.tier >= 7) ring(3, 90, true);
+    const S = makeRng(`${c.seed}|${c.type}|spark|${c.look}`);
+    const count = c.tier >= 7 ? 3 : 2;
+    for (let k = 0, tries = 0; k < count && tries < 200; tries++) {
+      const x = S.int(1, N - 2), y = S.int(1, N - 2);
+      let free = true;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (kind[(y + b) * N + x + a] === 1 || kind[(y + b) * N + x + a] === 2) free = false;
+      if (!free) continue;
+      put(y * N + x, [255, 255, 255], 255);
+      if (c.tier >= 7) [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => put((y + b) * N + x + a, glow, 255));
+      k++;
+    }
+  }
+  return { px, kind };
+}
+
+// ---------- public API ----------
+function generate(seed, type, level) {
+  level = clamp(Math.floor(level), 1, 999);
+  const tier = tierOf(level), look = lookIndex(level);
+  const L = makeRng(`${seed}|${type}|line`);           // identity of this item line (stable across levels)
+  const R = makeRng(`${seed}|${type}|look|${look}`);    // the current look (rerolls every LOOK_EVERY levels)
+  const element = L.pick(ELEMENT_KEYS), cloth = L.pick(CLOTH_KEYS), lineGem = L.pick(GEM_KEYS);
+  const el = tier >= 6 ? element : null;
+  const c = {
+    seed, type, level, tier, look, R, el, cloth,
+    f: clamp(Math.log(level) / Math.log(500), 0, 1),
+    metal: R.pick(METAL_BY_TIER[tier]), fit: R.pick(FIT_BY_TIER[tier]),
+    elMat: el ? 'el_' + el : null, gem: el ? ELEMENTS[el].gem : lineGem,
+  };
+  c.wrap = tier <= 2 ? 'leather' : cloth;
+  const g = new Grid();
+  BUILDERS[type](g, c);
+  const name = makeName(c);
+  const out = finish(g, c);
+  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look, element: el, material: c.metal, parts: c.parts };
+}export { generate, TYPES, LEVEL_TIERS };

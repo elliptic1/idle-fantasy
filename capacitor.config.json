@@ -1,0 +1,6 @@
+{
+  "appId": "com.tbse.idlefantasy",
+  "appName": "Idle Fantasy",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#20232e" }
+}

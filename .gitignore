@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.playwright/
+*.aab
+*.apk
+*.jks
+*.keystore
+*upload.properties
+keystore.properties

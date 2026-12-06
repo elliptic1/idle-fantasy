@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#20232e">
+  <meta name="description" content="Lead four heroes across an endless pixel world in Idle Fantasy.">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <title>Idle Fantasy</title>
+</head>
+<body>
+  <main id="game" aria-label="Idle Fantasy">
+    <canvas id="world" width="180" height="320" aria-label="Overworld. Drag or use the arrow keys to steer."></canvas>
+    <header class="hud">
+      <div class="masthead">
+        <div class="title"><span aria-hidden="true">✦</span> Idle Fantasy</div>
+        <button id="settings" class="icon-button" aria-label="Settings">⚙</button>
+      </div>
+      <div class="ledger">
+        <div><span class="coin" aria-hidden="true"></span><strong id="coins">24</strong><small>coins</small></div>
+        <div><strong id="rate">0.02/s</strong><small>gear income</small></div>
+      </div>
+      <div class="journey">
+        <div><span id="biome">Sunpetal Downs</span><span id="distance">0 m</span></div>
+        <progress id="journey" max="1" value="0" aria-label="Progress to the next gear region"></progress>
+      </div>
+    </header>
+    <div id="encounter" class="encounter" hidden></div>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <footer class="controls">
+      <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Drag to steer</span><span>→</span></div>
+      <nav aria-label="Expedition">
+        <button id="forge" class="nav-action primary"><span aria-hidden="true">⚒</span><span>Forge</span><i id="ready" aria-hidden="true"></i></button>
+        <button id="party" class="nav-action"><span aria-hidden="true">◆</span><span>Party</span></button>
+      </nav>
+    </footer>
+    <dialog id="sheet" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <h1 id="sheet-title"></h1>
+        <button id="close-sheet" class="icon-button" aria-label="Close">×</button>
+      </div>
+      <div id="sheet-content"></div>
+    </dialog>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
