@@ -31,15 +31,18 @@
     <div id="notice" class="notice" role="status" hidden></div>
     <footer class="controls">
       <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Auto-exploring · drag to nudge</span><span>→</span></div>
-      <nav aria-label="Expedition">
-        <button id="heroes" class="nav-action primary"><span aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="gear" class="nav-action"><span aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="map" class="nav-action"><span aria-hidden="true">◎</span><span>Map</span></button>
+      <div id="hint" class="hint" role="status" hidden></div>
+      <nav aria-label="Expedition" class="tabs">
+        <button id="world-tab" class="nav-action tab" aria-current="page"><span class="tab-icon" aria-hidden="true">◈</span><span>World</span></button>
+        <button id="heroes" class="nav-action tab"><span class="tab-icon" aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="pip xp-pip" hidden>Level up!</i></button>
+        <button id="gear" class="nav-action tab"><span class="tab-icon" aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="pip" hidden>Upgrade!</i></button>
+        <button id="map" class="nav-action tab"><span class="tab-icon" aria-hidden="true">◎</span><span>Map</span></button>
       </nav>
     </footer>
+    <div id="scrim" class="scrim" hidden></div>
     <dialog id="sheet" aria-labelledby="sheet-title">
       <div class="sheet-head">
-        <h1 id="sheet-title"></h1>
+        <div class="sheet-titles"><h1 id="sheet-title"></h1><p id="sheet-sub" class="sheet-sub"></p></div>
         <button id="close-sheet" class="icon-button" aria-label="Close">×</button>
       </div>
       <div id="sheet-content"></div>

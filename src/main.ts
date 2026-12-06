@@ -23,6 +23,9 @@ const content = byId('sheet-content');
 const close = byId<HTMLButtonElement>('close-sheet');
 const notice = byId('notice');
 const encounter = byId('encounter');
+const scrim = byId('scrim');
+const footer = document.querySelector<HTMLElement>('.controls')!;
+const hint = byId('hint');
 const game = readSave(readStored(), Date.now());
 const native = Capacitor.isNativePlatform();
 const keys = new Set<string>();
@@ -37,6 +40,18 @@ let dragging: { id: number; x: number } | undefined;
 let steer = 0;
 let storageError = false;
 let track: Track = 'title';
+let hintTimer = 0;
+const HINTS_KEY = 'idle-fantasy.hints';
+// Tabs and the page each one selects. The world view is selected whenever no sheet is open.
+const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', gear: 'gear', map: 'map', shop: 'shop', settings: 'settings' };
+const SUBTITLES: Record<string, string> = {
+  heroes: 'Spend XP to level up your party',
+  gear: 'Spend gold to upgrade each item',
+  map: 'Send the party to any unlocked region',
+  shop: 'Optional boosts',
+  settings: '',
+  away: '',
+};
 const queue: Notice[] = [];
 
 function readStored() {
@@ -147,19 +162,81 @@ function refreshHud() {
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
-  byId('heroes-ready').hidden = !game.heroes.some((_, i) => canLevel(game, i));
-  byId('gear-ready').hidden = !game.gear.some((_, i) => canUpgrade(game, i));
+  const levelReady = game.heroes.some((_, i) => canLevel(game, i));
+  const gearReady = game.gear.some((_, i) => canUpgrade(game, i));
+  byId('heroes-ready').hidden = !levelReady;
+  byId('gear-ready').hidden = !gearReady;
+  byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
+  byId('gear').setAttribute('aria-label', gearReady ? 'Gear, upgrade available' : 'Gear');
+  if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
+  else if (gearReady) maybeHint('gold', 'gear', 'Enough gold for an upgrade! Tap Gear.');
+  if (hintTimer && performance.now() > hintTimer) hideHint();
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
+}
+
+function selectTab(name: string) {
+  for (const [tab, id] of Object.entries(TABS)) {
+    const el = byId(id);
+    const on = tab === name;
+    el.classList.toggle('selected', on);
+    if (on) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  root.dataset.panel = name;
+}
+
+/** Keep the sheet between the masthead and the tab bar so the tabs stay visible and tappable. */
+function measureChrome() {
+  const box = root.getBoundingClientRect();
+  const nav = document.querySelector('.tabs')!.getBoundingClientRect();
+  const mast = document.querySelector('.masthead')!.getBoundingClientRect();
+  root.style.setProperty('--nav-h', `${Math.round(box.bottom - nav.top + 8)}px`);
+  root.style.setProperty('--top-h', `${Math.round(mast.bottom - box.top + 8)}px`);
 }
 
 function showSheet(name: string, title: string) {
   panel = name;
   byId('sheet-title').textContent = title;
+  byId('sheet-sub').textContent = SUBTITLES[name] ?? '';
   close.hidden = name === 'away';
   content.replaceChildren();
   content.scrollTop = 0;
-  if (!sheet.open) sheet.showModal();
+  sheet.dataset.panel = name;
+  selectTab(name);
+  hideHint();
+  measureChrome();
+  footer.inert = name === 'away';
+  scrim.hidden = false;
+  if (!sheet.open) sheet.show();
+}
+
+function closeSheet() {
+  if (sheet.open && panel !== 'away') sheet.close();
+}
+
+// ---- one-time hints pointing at a tab ----------------------------------------------------
+function hintsSeen(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(HINTS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+}
+
+function hideHint() {
+  hint.hidden = true;
+  hintTimer = 0;
+}
+
+function maybeHint(key: string, tabId: string, text: string) {
+  if (!playing || sheet.open || !hint.hidden) return;
+  const seen = hintsSeen();
+  if (seen[key]) return;
+  seen[key] = true;
+  try { localStorage.setItem(HINTS_KEY, JSON.stringify(seen)); } catch { /* hint may repeat next session */ }
+  const tab = byId(tabId).getBoundingClientRect();
+  const foot = footer.getBoundingClientRect();
+  hint.textContent = text;
+  hint.style.setProperty('--arrow-x', `${Math.round(tab.left + tab.width / 2 - foot.left)}px`);
+  hint.hidden = false;
+  hintTimer = performance.now() + 7000;
 }
 
 // ---- Heroes (spend XP) ----------------------------------------------------------
@@ -509,9 +586,20 @@ byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
 byId('shop').addEventListener('click', () => { sfx('select'); showShop(); void shop.restore(); });
 byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });
+byId('world-tab').addEventListener('click', () => { if (sheet.open) { sfx('select'); closeSheet(); } });
 close.addEventListener('click', () => sheet.close());
-sheet.addEventListener('cancel', e => { if (panel === 'away') e.preventDefault(); });
-sheet.addEventListener('close', () => { if (!sheet.open) panel = ''; });
+scrim.addEventListener('click', closeSheet);
+hint.addEventListener('click', hideHint);
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.open) { e.preventDefault(); closeSheet(); } });
+window.addEventListener('resize', () => { if (sheet.open) measureChrome(); });
+sheet.addEventListener('close', () => {
+  if (sheet.open) return;
+  panel = '';
+  scrim.hidden = true;
+  footer.inert = false;
+  delete sheet.dataset.panel;
+  selectTab('world');
+});
 document.addEventListener('pointerdown', () => initAudio());
 document.addEventListener('keydown', () => initAudio());
 
@@ -604,6 +692,7 @@ function frame(now: number) {
 }
 world.draw();
 save();
+selectTab('world');
 refreshHud();
 boot();
 void shop.start();
