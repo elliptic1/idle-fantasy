@@ -94,6 +94,12 @@ progress::-moz-progress-bar { background: #efbf75; }
   font-size: clamp(11px, 3cqw, 18px); color: #ece4cf;
 }
 .steer span:first-child, .steer span:last-child { color: var(--gold); font-weight: 700; }
+.steer.teach { background: #3a3424ef; box-shadow: 0 0 0 1px var(--gold); }
+.steer.teach span:first-child { animation: nudge-l 1.1s ease-in-out infinite; }
+.steer.teach span:last-child { animation: nudge-r 1.1s ease-in-out infinite; }
+@keyframes nudge-l { 50% { transform: translateX(-5px); } }
+@keyframes nudge-r { 50% { transform: translateX(5px); } }
+@media (prefers-reduced-motion: reduce) { .steer.teach span { animation: none; } }
 nav { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 2.3cqw; }
 .nav-action, .gold-button {
   pointer-events: auto; border-radius: 9px; border: 1px solid #99919b; background: #34394c;

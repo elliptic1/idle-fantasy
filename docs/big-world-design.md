@@ -132,7 +132,7 @@ A straight walk sweeps about 1.3 chunks every 14 s, so a POI comes into view abo
   2. **Danger avoidance.** It samples level 40 tiles ahead at 0° and ±35°. If the level ahead is more than 1.0 above party power (§4), it bends toward the lowest-danger direction and shows a toast: "The Hollow Briars look too dangerous, turning aside".
   3. **Novelty.** If more than 85% of the chart is already explored, it drifts the heading up to 30° toward unexplored fog.
 - **Fast travel**: from the journal or map, **Travel** to any discovered town is free and instant. Tapping any other discovered place offers **Head there**, which sets the intended heading along the great circle to it. The party still walks forward; there's still no tap-to-walk.
-- A tutorial hint, "Drag to turn · the party walks on its own", appears until the first drag, or for 3 sessions.
+- A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
 
 ## 4. Difficulty: a danger field plus a party floor
 
@@ -165,8 +165,9 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 ### 4.3 Sea monsters
 
 - At sea, encounters roll from a **separate sea roster** rather than the region's land roster, scaled by the same encounter level L.
-- The roster: Sea Serpent, Giant Crab, Kraken, Ghost Ship, Drift Jelly, Reef Golem, Storm Ray and Angler Leviathan. Serpent and Crab reuse 1.0's archetypes with sea hues; the other six are new 16-bit sprites.
-- Ocean region guardians are giant versions: Kraken Matriarch, the Hollow Galleon, Abyssal Leviathan and others.
+- The roster (as shipped in 1.1.0): Kraken, Ghost Ship, Sea Serpent, Giant Crab, Drift Jelly, Storm Ray, Reef Golem and Brine Drake. Kraken and Ghost Ship are new hand-drawn sprites. The others reuse 1.0's monster forge archetypes with sea hues.
+- Ocean region guardians are giant krakens or ghost ships, named per region.
+- Audio cues at sea: a splash and sail sound on embark, a thump on landing, and a soft wave swell every 3–6 s while afloat.
 - Sea fights use the same rules, rewards and 30 s retreat. Chests at sea are floating crates.
 
 ### 4.4 Guardians (optional)
@@ -179,10 +180,9 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 
 - **Fog of war** covers land and sea alike. Cells are 4×4 face tiles, so a chunk is 64 bits, saved as base64 per touched chunk under `face:cx:cy`. The party reveals a radius of 10 tiles.
 - **Journal.** Discovered places with name, kind, region, level and distance, filterable by kind, with Travel (towns) or Head there. It counts towns and ports, dungeons, landmarks, islands, wrecks, sea marvels, shards and guardians.
-- **Map** has two views:
-  - **Globe**: an orthographic planet. Drag rotates it, pinch or wheel zooms it. Explored cells are drawn in biome colour (sea in blue tones) and unexplored ones dark, so coastlines appear as you explore. It shows Dread zones, discovered POI icons, the party with its heading arrow, and the intended great circle. It's rendered per pixel at 180×180 from fog, and cached until rotated.
-  - **Local**: an azimuthal chart centred on the party at 1, 2, 4 or 8 px per cell, with pan and zoom.
-  - Double-tap or **Party** recentres the map. Tapping a POI shows its card with Travel / Head there.
+- **Map** is a single zoomable globe (as built; the separate local chart view was dropped because the zoomed globe covers it):
+  - An orthographic planet. Drag rotates it; the zoom buttons (or wheel) go from the whole planet to about 1 px per fog cell, and the map opens zoomed in on the party. Explored cells are drawn in biome colour (sea in blue tones) and unexplored ones dark, so coastlines appear as you explore. It shows Dread zones, discovered POI icons, the start point, the party with its heading arrow, and the intended great circle. It's rendered per pixel at 180×180 from fog.
+  - **Party** recentres the map. Tapping a POI (on the globe or in the journal list) selects it, with Travel / Head there.
 
 ## 6. Offline progress and timeskip
 
@@ -221,7 +221,7 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
   - round trip;
   - IAP ledger untouched;
   - backup written;
-  - placed on a walkable tile at a level within ±1 of r;
+  - placed on a walkable tile at a level within ±1.25 of r (the region grid is coarse, so the nearest matching region can be a quarter level off);
   - renown equals unlocked, so caps are unchanged;
   - corrupt or missing world block falls back safely.
 

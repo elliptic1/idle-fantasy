@@ -145,3 +145,61 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
     }
   }
 }
+
+/** Sea monsters drawn by hand (not from the monster forge): a kraken and a ghost ship. */
+export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, clock: number, flash: boolean) {
+  const k = size === 3 ? 1.7 : size === 2 ? 1.3 : 1;
+  ctx.save();
+  ctx.scale(k, k);
+  const bob = Math.round(Math.sin(clock * 2.4) * 1.5);
+  if (kind === 'kraken') {
+    const body = flash ? '#ffffff' : '#7a3c8c', dark = flash ? '#e8e0f0' : '#4e2260', lite = flash ? '#ffffff' : '#a860b8';
+    // Tentacles: segmented columns swaying out of the water.
+    for (const [x0, ph, h] of [[-20, 0, 20], [-12, 1.7, 26], [12, 3.1, 25], [20, 4.4, 19]] as const) {
+      for (let y = 0; y < h; y++) {
+        const sway = Math.round(Math.sin(clock * 3 + ph + y * 0.22) * (y / h) * 4);
+        const w = Math.max(2, Math.round(4 - y / h * 2));
+        box(ctx, ink, x0 + sway - 1, -y - 1 + bob, w + 2, 1);
+        box(ctx, y % 4 === 1 ? lite : body, x0 + sway, -y - 1 + bob, w, 1);
+      }
+    }
+    // Head dome.
+    for (let y = 0; y < 22; y++) {
+      const half = Math.round(Math.sqrt(Math.max(0, 1 - ((y - 2) / 21) ** 2)) * 11);
+      if (!half) continue;
+      box(ctx, ink, -half - 1, -y - 1 + bob, half * 2 + 2, 1);
+      box(ctx, y > 14 ? lite : body, -half, -y - 1 + bob, half * 2, 1);
+      box(ctx, dark, -half, -y - 1 + bob, Math.max(1, Math.round(half * 0.5)), 1);
+    }
+    const blink = Math.floor(clock * 1.3) % 7 === 0;
+    box(ctx, '#ffe066', -7, -9 + bob, 4, blink ? 1 : 3);
+    box(ctx, '#ffe066', 3, -9 + bob, 4, blink ? 1 : 3);
+    if (!blink) { box(ctx, ink, -6, -8 + bob, 2, 2); box(ctx, ink, 4, -8 + bob, 2, 2); }
+  } else {
+    // Ghost ship: pale translucent hull, torn sails, green lanterns.
+    ctx.globalAlpha *= 0.85 + Math.sin(clock * 1.7) * 0.1;
+    const hull = flash ? '#ffffff' : '#7e9a94', hullD = flash ? '#f0f0f0' : '#56706c', sail = flash ? '#ffffff' : '#c8dcd4';
+    box(ctx, '#3a2c24', -1, -40 + bob, 2, 32);
+    box(ctx, '#3a2c24', 12, -30 + bob, 2, 22);
+    for (let y = 0; y < 15; y++) {
+      const torn = (y * 7 + 3) % 5 === 0 ? 4 : 0;
+      box(ctx, sail, 1, -38 + y + bob, 13 - torn, 1);
+      if (y < 10) box(ctx, sail, 14, -28 + y + bob, 8 - ((y * 3) % 4 === 0 ? 3 : 0), 1);
+    }
+    box(ctx, ink, -24, -12 + bob, 48, 12);
+    box(ctx, hull, -23, -11 + bob, 46, 10);
+    box(ctx, hullD, -23, -6 + bob, 46, 2);
+    box(ctx, ink, -27, -16 + bob, 8, 5);
+    box(ctx, hull, -26, -15 + bob, 6, 3);
+    for (let x = -18; x < 20; x += 8) box(ctx, '#1a2420', x, -9 + bob, 3, 2);
+    const g = Math.floor(clock * 3) & 1;
+    box(ctx, g ? '#9fffb0' : '#5cff8a', -21, -20 + bob, 2, 3);
+    box(ctx, g ? '#5cff8a' : '#9fffb0', 20, -16 + bob, 2, 3);
+    box(ctx, '#9fffb055', -26, -1, 52, 1);
+  }
+  ctx.restore();
+  // Waterline foam.
+  const f = Math.floor(clock * 6) & 1;
+  box(ctx, '#ffffffaa', Math.round(-22 * k) - f, -1, Math.round(10 * k), 1);
+  box(ctx, '#ffffffaa', Math.round(12 * k) + f, -1, Math.round(10 * k), 1);
+}

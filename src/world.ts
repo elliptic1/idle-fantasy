@@ -4,7 +4,7 @@ import { ADJECTIVES, REGIONS, type Element } from './content';
 import { BLOCKED, danger, planet, regionAt, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
-import { boatBack, boatFront, peak, poiSprite } from './bigworld/sprites';
+import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
 import { angle, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, SHARD_CAP } from './bigworld/explore';
@@ -75,7 +75,14 @@ const TURN_RATE = 2.4;
 /** Seconds without input before autopilot detours and danger avoidance resume. */
 const IDLE_AUTOPILOT = 6;
 const FIGHT_LIMIT = 30;
-const SEA_ROSTER: { archetype: number; name: string; hue: number }[] = [
+/** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
+function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
+  if (look.special) seaMonster(ctx, look.special, look.size, clock, flash);
+  else monster(ctx, look, clock, flash);
+}
+
+const SEA_ROSTER: { archetype: number; name: string; hue: number; special?: 'kraken' | 'ghost' }[] = [
+  { archetype: 6, name: 'Kraken', hue: 280, special: 'kraken' }, { archetype: 9, name: 'Ghost Ship', hue: 150, special: 'ghost' },
   { archetype: 6, name: 'Sea Serpent', hue: 175 }, { archetype: 7, name: 'Giant Crab', hue: 8 },
   { archetype: 0, name: 'Drift Jelly', hue: 300 }, { archetype: 5, name: 'Storm Ray', hue: 205 },
   { archetype: 9, name: 'Reef Golem', hue: 165 }, { archetype: 15, name: 'Brine Drake', hue: 190 },
@@ -189,6 +196,7 @@ export class World {
   /** Boat state: target (at sea or not) and embark progress 0..1. */
   private boat = false;
   private boatT = 0;
+  private nextWave = 0;
   /** Pole of the intended great circle (pole x p = intended heading). */
   private pole: V3 = [0, 0, 1];
   private path: V3[] = [];
@@ -600,7 +608,7 @@ export class World {
         const info = REGIONS[reg.palette];
         const sea = reg.sea;
         const look: MonsterLook = sea
-          ? { archetype: [6, 7, 15][q.region % 3], hue: 190, size: 3, seed: q.region }
+          ? { archetype: 6, hue: 190, size: 3, seed: q.region, special: q.region % 2 ? 'kraken' : 'ghost' }
           : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
         this.enemy = null;
         this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: Math.max(reg.level, g.level) + 1 });
@@ -631,9 +639,14 @@ export class World {
     const a1 = this.chart.water(this.ahead(1.5)), a2 = this.chart.water(this.ahead(2.5));
     if (!this.boat && (under || (a1 && a2))) {
       this.boat = true;
-      this.signals.sound('chest');
+      this.signals.sound('embark');
     } else if (this.boat && !under && !a1 && !a2) {
       this.boat = false;
+      this.signals.sound('land');
+    }
+    if (this.boat && this.clock >= this.nextWave) {
+      this.nextWave = this.clock + 3.2 + (hash(this.game.seed, Math.floor(this.clock), 5) % 100) / 40;
+      this.signals.sound('wave');
     }
     this.boatT = clamp(this.boatT + (this.boat ? dt : -dt) / 0.6, 0, 1);
   }
@@ -649,19 +662,20 @@ export class World {
       const boss = false;
       const sea = this.chart.water(p);
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
-      let archetype: number, hue: number, name: string;
+      let archetype: number, hue: number, name: string, special: MonsterLook['special'];
       if (boss) {
         archetype = info.boss; hue = (info.hue[0] + 180) % 360; name = info.bossName;
       } else if (sea) {
         const m = SEA_ROSTER[roll % SEA_ROSTER.length];
         archetype = m.archetype; hue = (m.hue + (roll >>> 20) % 30) % 360; name = `${size === 2 ? 'Great ' : ''}${m.name}`;
+        special = m.special;
       } else {
         const pick = roll % info.roster.length;
         archetype = info.roster[pick]; hue = info.hue[pick];
         const adj = ADJECTIVES[this.palette][(roll >>> 12) % 4];
         name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       }
-      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss, level: g.level };
+      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level };
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
@@ -861,12 +875,18 @@ export class World {
       const l = this.local(this.chart.fromChart(poi.cx, poi.cy));
       if (l.fwd < -PARTY_Z || l.fwd > 24 || Math.abs(l.side) > 14) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? palette;
-      place(l.side, l.fwd, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, false));
+      // Fade places the party is walking through so they never hide the heroes.
+      const through = l.fwd < 1 && Math.abs(l.side) < 2.5;
+      place(l.side, l.fwd, () => {
+        if (through) ctx.globalAlpha = 0.35;
+        poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, false);
+        ctx.globalAlpha = 1;
+      });
     }
 
     if (this.enemy) {
       const e = this.enemy;
-      at(e.p, () => monster(ctx, e.look, this.clock, false));
+      at(e.p, () => foe(ctx, e.look, this.clock, false));
     }
     if (this.treasure) {
       const t = this.treasure;
@@ -882,7 +902,7 @@ export class World {
     if (b) {
       place(0.04, b.foe.look.size === 3 ? 1.8 : 1.3, () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
-        monster(ctx, b.foe.look, this.clock, b.flash > 0);
+        foe(ctx, b.foe.look, this.clock, b.flash > 0);
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
@@ -1030,7 +1050,7 @@ export class World {
         const c0 = COLOR_FLAT[ci3], c1 = COLOR_FLAT[ci3 + 1], c2 = COLOR_FLAT[ci3 + 2];
         const sx = Math.floor((x - cx) * 6), sy = Math.floor((y - cy) * 6);
         const noise = hash(tid[idx], sx, sy);
-        const band = ((tid[idx] % 5) - 2) * 4 + (((sx + sy) & 1) && noise % 3 === 0 ? 5 : 0);
+        const band = ((tid[idx] % 5) - 2) * 2 + (((sx + sy) & 1) && noise % 3 === 0 ? 4 : 0);
         let v = band + (noise % 7 - 3);
         if (WATER[t]) {
           v = (noise % 5) - 2;

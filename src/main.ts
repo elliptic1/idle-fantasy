@@ -670,7 +670,19 @@ if (native) {
   });
 }
 
-if (matchMedia('(pointer: coarse)').matches) byId('control-label').textContent = 'Auto-exploring · slide to nudge';
+// Steering tutorial (design §3): until the player has turned for a moment, the hint pulses.
+const touch = matchMedia('(pointer: coarse)').matches;
+const controlLabel = byId('control-label');
+const steerBar = document.querySelector<HTMLElement>('.steer')!;
+let taught = 0;
+function steerHint() {
+  const learning = (world.explorer.save.tutorial ?? 0) < 1;
+  steerBar.classList.toggle('teach', learning);
+  controlLabel.textContent = learning
+    ? (touch ? 'Drag left or right to turn' : 'Drag or press ← → to turn')
+    : (touch ? 'Drag to turn · the party walks on its own' : 'Drag or ← → to turn · the party walks on its own');
+}
+steerHint();
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
@@ -679,7 +691,13 @@ function frame(now: number) {
   if (panel !== 'away') {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
-    world.update(dt, playing && !sheet.open ? steer || Number(right) - Number(left) : 0);
+    const input = playing && !sheet.open ? steer || Number(right) - Number(left) : 0;
+    world.update(dt, input);
+    if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
+      world.explorer.save.tutorial = 1;
+      steerHint();
+      showNotice({ title: 'Nice steering!', detail: 'Let go and the party keeps walking on its own, around the whole world.' });
+    }
   }
   world.draw();
   if (playing && track !== 'camp') {

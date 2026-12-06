@@ -78,16 +78,21 @@ export class Chart {
     this.g00 = dot(this.ex, this.ex); this.g01 = dot(this.ex, this.ey); this.g11 = dot(this.ey, this.ey);
     this.det = this.g00 * this.g11 - this.g01 * this.g01;
     this.built = true;
-    const seen = new Set<string>();
+    // Chunks touched by this rebuild, keyed numerically (avoids a string key per cell).
+    const local = new Map<number, Chunk>();
     const pois: ChartPoi[] = [];
-    const take = (c: Chunk) => {
-      const key = chunkKey(c.face, c.cx, c.cy);
-      if (seen.has(key)) return;
-      seen.add(key);
-      for (const q of c.pois) {
-        const cc = this.toChart(q.p);
-        if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < WIN && cc.y < WIN) pois.push({ ...q, cx: cc.x, cy: cc.y });
+    const get = (face: number, cx: number, cy: number) => {
+      const key = (face * 256 + cx) * 256 + cy;
+      let c = local.get(key);
+      if (!c) {
+        c = this.chunk(face, cx, cy);
+        local.set(key, c);
+        for (const q of c.pois) {
+          const cc = this.toChart(q.p);
+          if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < WIN && cc.y < WIN) pois.push({ ...q, cx: cc.x, cy: cc.y });
+        }
       }
+      return c;
     };
     const seedFace = this.seed ^ Math.imul(this.face + 1, 0x9e3779b1);
     for (let cj = 0; cj < WIN; cj++) {
@@ -100,8 +105,7 @@ export class Chart {
           face = q.face; i = q.i; j = q.j;
           fs = this.seed ^ Math.imul(face + 1, 0x9e3779b1);
         }
-        const c = this.chunk(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
-        take(c);
+        const c = get(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
         const s = (j - c.cy * CHUNK) * CHUNK + (i - c.cx * CHUNK);
         const d = cj * WIN + ci;
         this.tiles[d] = c.tiles[s];

@@ -8,7 +8,8 @@
 export type Track = 'title' | 'overworld' | 'battle' | 'camp' | 'prologue';
 export type Sfx =
   | 'hit' | 'crit' | 'spell' | 'heal' | 'coin' | 'xp' | 'levelup'
-  | 'loot' | 'chest' | 'select' | 'upgrade' | 'region' | 'victory';
+  | 'loot' | 'chest' | 'select' | 'upgrade' | 'region' | 'victory'
+  | 'embark' | 'land' | 'wave';
 
 // ---------------------------------------------------------------------------
 // Pattern data
@@ -513,7 +514,7 @@ function voice(
 /** Filtered noise burst. */
 function noise(
   c: Ctx, dest: AudioNode, t: number, dur: number, type: BiquadFilterType, freq: number,
-  peak: number, kind: 'music' | 'sfx', freqTo?: number, q = 1,
+  peak: number, kind: 'music' | 'sfx', freqTo?: number, q = 1, attack = 0,
 ): void {
   if (!noiseBuf) return;
   if (kind === 'music' ? musicVoices >= MAX_MUSIC_VOICES : sfxVoices >= MAX_SFX_VOICES) return;
@@ -525,7 +526,10 @@ function noise(
   f.Q.value = q;
   if (freqTo) f.frequency.exponentialRampToValueAtTime(freqTo, t + dur);
   const g = c.createGain();
-  g.gain.setValueAtTime(peak, t);
+  if (attack > 0) {
+    g.gain.setValueAtTime(0.0008, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+  } else g.gain.setValueAtTime(peak, t);
   g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
   src.connect(f);
   f.connect(g);
@@ -745,6 +749,22 @@ function playSfx(c: Ctx, out: AudioNode, name: Sfx): void {
       bell('A6', 0.3, 0.12, 0.6);
       break;
     }
+    case 'embark':
+      // Splash, hull knock, a rising sail flutter.
+      noise(c, out, t, 0.45, 'lowpass', 1800, 0.35, 'sfx', 300);
+      tone('triangle', 'G3', 0.02, 0.05, 0.3, { a: 0.002, d: 0.1, s: 0, r: 0.05 });
+      tone('triangle', 'D3', 0.12, 0.05, 0.25, { a: 0.002, d: 0.1, s: 0, r: 0.05 });
+      ['G5', 'B5', 'D6'].forEach((m, i) => bell(m, 0.18 + i * 0.06, 0.1, 0.3));
+      break;
+    case 'land':
+      noise(c, out, t, 0.25, 'lowpass', 900, 0.25, 'sfx', 200);
+      tone('triangle', 'C3', 0.04, 0.06, 0.3, { a: 0.002, d: 0.12, s: 0, r: 0.05 });
+      break;
+    case 'wave':
+      // Soft swell: band noise rising then falling.
+      noise(c, out, t, 1.6, 'bandpass', 380, 0.09, 'sfx', 900, 0.6, 0.7);
+      noise(c, out, t + 0.6, 1.3, 'lowpass', 1200, 0.06, 'sfx', 250, 1, 0.3);
+      break;
     case 'victory': {
       ['C5', 'E5', 'A5', 'G5'].forEach((m, i) => tone('p25', m, i * 0.09, 0.07, 0.24));
       const s1: Env = { a: 0.003, d: 0.15, s: 0.6, r: 0.06 };
