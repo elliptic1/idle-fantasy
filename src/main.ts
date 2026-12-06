@@ -151,7 +151,7 @@ const shop = new Shop(game, {
 function refreshHud() {
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
-  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
+  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
   byId('biome').textContent = REGIONS[game.region].name;
   const k = game.kills[game.region];
   const last = game.unlocked >= REGIONS.length - 1 && game.region === game.unlocked;

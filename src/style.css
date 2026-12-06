@@ -32,50 +32,42 @@ button:disabled { cursor: default; }
 #world { transform-origin: 50% 64%; transition: transform .45s ease-out; }
 #world.battle-zoom { transform: scale(1.1); }
 @media (prefers-reduced-motion: reduce) { #world { transition: none; } #world.battle-zoom { transform: none; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 1.1: one slim bar (counters + Shop/Settings) and a thin region/progress strip; no in-game
+   title, so the world view gets the space. Roughly 8-10% of a phone screen plus the safe area. */
 .hud {
-  pointer-events: none; position: absolute; inset: 0 0 auto; padding: max(var(--pad), env(safe-area-inset-top)) var(--pad) 0;
-  background: linear-gradient(#242839d9, #24283982 75%, transparent);
+  pointer-events: none; position: absolute; inset: 0 0 auto;
+  padding: max(6px, env(safe-area-inset-top)) var(--pad) 0;
+  background: linear-gradient(#242839e0, #24283999 70%, transparent);
 }
-.masthead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2.2cqw; }
-.title {
-  font: bold clamp(22px, 6.4cqw, 42px)/1.08 Georgia, serif;
-  letter-spacing: -0.04em; text-shadow: 0 2px #262337;
-}
-.title span { color: var(--gold); margin-right: .4em; font-size: .58em; vertical-align: .15em; }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .icon-button {
-  pointer-events: auto; display: grid; place-items: center; min-width: 44px; height: 44px;
+  pointer-events: auto; display: grid; place-items: center; min-width: 40px; height: 40px;
   padding: 0 6px; border-radius: 10px; border: 1px solid #89818d;
-  background: #2b2d40; font-size: 24px; line-height: 1;
+  background: #2b2d40; font-size: 21px; line-height: 1;
 }
 .icon-button:hover { background: #454359; }
-.ledger {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
-  border: 1px solid #b4a39973; background: #7b7384; border-radius: 11px; overflow: hidden;
-  box-shadow: 0 3px #2425374d;
+.ledger { display: flex; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.stat {
+  /* Icon + number on one nowrap, vertically centred row. */
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 40px; padding: 0 10px;
+  border: 1px solid #b4a39973; border-radius: 10px; background: #2a2c40e6; box-shadow: 0 2px #2425374d;
+  white-space: nowrap;
 }
-.ledger > div {
-  /* Icon and number always share one row (never wrap); the label sits on its own row below,
-     so the layout is identical for "12" and "4.56M". */
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
-  gap: 1cqw 2cqw; min-width: 0; padding: 2.2cqw 3cqw; background: #2a2c40;
-}
-.ledger strong {
-  font: bold clamp(15px, 5.1cqw, 29px)/1 ui-monospace, monospace; font-variant-numeric: tabular-nums;
+.stat strong {
+  font: bold clamp(15px, 4.6cqw, 24px)/1 ui-monospace, monospace; font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: clip; min-width: 0;
 }
-.ledger small {
-  grid-column: 1 / -1; font-size: clamp(10px, 2.55cqw, 15px); color: #d7c9c7;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
-}
 .coin {
-  display: inline-block; align-self: center; width: 11px; height: 13px; border-radius: 4px;
+  flex: 0 0 auto; display: inline-block; width: 11px; height: 13px; border-radius: 4px;
   background: #edbd6d; box-shadow: inset 2px 0 #fff1ae, inset -2px -2px #a37145, 0 1px 0 #7a513d;
 }
-.journey { margin: 2cqw 0 0; padding: 1.8cqw 2.7cqw; border-radius: 8px; background: #232a39e8; }
-.journey div { display: flex; justify-content: space-between; gap: 8px; font-size: clamp(11px, 3cqw, 18px); }
-#biome { color: #ffd792; font-weight: 700; }
-#distance { color: #ded5ca; font-variant-numeric: tabular-nums; }
-progress { display: block; width: 100%; height: 4px; margin-top: 1.4cqw; appearance: none; }
+.journey { margin: 5px 0 0; padding: 0 2px; }
+.journey > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: clamp(10px, 2.8cqw, 15px); line-height: 1.2; text-shadow: 0 1px #1c1830; white-space: nowrap; }
+.journey > div > span:last-child { display: flex; gap: .8em; min-width: 0; }
+#xp-rate { font-style: normal; color: #9fd8b8; }
+#biome { color: #ffd792; font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+progress { display: block; width: 100%; height: 3px; margin-top: 3px; appearance: none; border: 0; }
 progress::-webkit-progress-bar { background: #4a515c; border-radius: 2px; }
 progress::-webkit-progress-value { background: #efbf75; border-radius: 2px; }
 progress::-moz-progress-bar { background: #efbf75; }
@@ -186,9 +178,8 @@ h1, h2, p { margin: 0; }
 
 /* ---- v1.0 idle-first additions ---- */
 .xp-cell strong { color: #a8f0c6; }
-.xp-cell small em { font-style: normal; color: #9fd8b8; }
 .xp-gem {
-  display: inline-block; align-self: center; width: 11px; height: 11px; transform: rotate(45deg);
+  flex: 0 0 auto; display: inline-block; width: 11px; height: 11px; transform: rotate(45deg);
   background: #6fdc9a; box-shadow: inset 2px 2px #d8ffe8, inset -2px -2px #2f8a5a, 0 0 0 1px #1d3b2c;
 }
 #gate { color: #ded5ca; font-variant-numeric: tabular-nums; }
@@ -220,7 +211,8 @@ h1, h2, p { margin: 0; }
 .away-line.gold strong { color: var(--gold); font-size: 1.15em; }
 
 .mast-actions { display: flex; gap: 8px; }
-.shop-button { gap: 4px; display: flex; padding: 0 10px; font-size: 18px; color: var(--gold); }
+.shop-button { gap: 4px; display: flex; align-items: center; padding: 0 10px; font-size: 18px; color: var(--gold); }
+@container (max-width: 380px) { .shop-button span { display: none; } .shop-button { padding: 0 6px; } .stat { padding: 0 8px; } }
 .shop-button span { font-size: 14px; font-weight: 750; color: var(--cream); }
 .shop-row { display: flex; align-items: center; gap: 2.2cqw; padding: 1.6cqw; margin-bottom: 1.3cqw; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
 .shop-row .shop-now { color: #a8f0c6; }
