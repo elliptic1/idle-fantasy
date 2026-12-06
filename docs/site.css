@@ -1,0 +1,170 @@
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  text-underline-offset: 0.2em;
+}
+
+a:focus-visible {
+  outline: 2px solid #a058ce;
+  outline-offset: 4px;
+}
+
+.home {
+  background: radial-gradient(ellipse at 50% 0, #30234a, #15172b 65%);
+  color: #eee7f6;
+  min-height: 100vh;
+}
+
+.home-main,
+.home-footer {
+  max-width: 860px;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 5vw, 2rem);
+}
+
+.home-main {
+  padding-top: clamp(1rem, 5vw, 3.5rem);
+}
+
+.cover {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  outline: 1px solid #a48abe60;
+  border-radius: 0.8rem;
+  image-rendering: pixelated;
+}
+
+.intro {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.8rem, 3vw, 1.4rem);
+  margin-block: 1.8rem 1.2rem;
+}
+
+.app-icon {
+  flex: none;
+  width: clamp(3.75rem, 14vw, 5.75rem);
+  height: auto;
+  border-radius: 16%;
+  image-rendering: pixelated;
+}
+
+.home h1 {
+  margin: 0;
+  color: #fff0cc;
+  font-size: clamp(1.7rem, 1.1rem + 3vw, 3rem);
+  line-height: 1.1;
+}
+
+.intro p {
+  margin: 0.55rem 0 0;
+  max-width: 50ch;
+  color: #d4c7df;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.action {
+  padding: 0.65em 1.1em;
+  border: 1px solid #a48abe85;
+  border-radius: 0.4rem;
+  color: #fff0cc;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.action:hover {
+  background: #392e52;
+}
+
+.primary {
+  background: #ffde9b;
+  border-color: transparent;
+  color: #271a2e;
+}
+
+.primary:hover {
+  background: #fff0cc;
+}
+
+.availability,
+.home-footer {
+  color: #c3b5d2;
+  font-size: 0.9rem;
+}
+
+.home-footer {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 1.6rem;
+}
+
+.home-footer a {
+  color: inherit;
+}
+
+.policy {
+  background: #fff;
+  color: #373541;
+}
+
+.policy-layout {
+  max-width: 880px;
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 2rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 5vw, 3rem);
+}
+
+.policy a {
+  color: #215b8b;
+}
+
+.policy a:hover {
+  color: #123e65;
+}
+
+.policy-brand,
+.policy h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  font-weight: 700;
+}
+
+.policy h1 {
+  margin-top: 0;
+}
+
+.policy h2 {
+  line-height: 1.3;
+  font-size: 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.policy code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 650px) {
+  .policy-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .policy-layout header {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #e3e0e7;
+  }
+}
