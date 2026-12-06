@@ -144,6 +144,7 @@ h1, h2, p { margin: 0; }
   display: flex; align-items: center; gap: 2.2cqw; padding: 1.55cqw;
   margin-bottom: 1.3cqw; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
 }
+.forge-row.best { border-color: #c39c60; }
 .forge-row.just-forged { animation: temper .7s ease-out; }
 @keyframes temper { from { background: #665348; } to { background: var(--surface); } }
 .gear, .portrait { flex: 0 0 auto; width: clamp(34px, 9.5cqw, 57px); height: clamp(34px, 9.5cqw, 57px); image-rendering: pixelated; background: #383b51; border-radius: 5px; }

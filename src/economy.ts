@@ -202,7 +202,7 @@ export function upgrade(g: Game, i: number) {
   return true;
 }
 
-/** Relative power gain per gold of upgrading slot i (balance tools and tests only). */
+/** Relative power gain per gold of upgrading slot i (used by Upgrade best). */
 export function upgradeValue(g: Game, i: number) {
   const before = partyDps(g) * rewardBonus(g);
   g.gear[i].level++;
@@ -222,11 +222,7 @@ export function bestUpgrade(g: Game) {
   return best;
 }
 
-/**
- * Spend the gold pool on the best-value upgrades. Returns upgrades bought.
- * Balance simulation only (tools/sim.ts, tools/iap-ref.ts, tests): players pick
- * upgrades themselves, so nothing in the game UI calls this.
- */
+/** Spend the gold pool on the best-value upgrades. Returns upgrades bought. */
 export function upgradeBest(g: Game) {
   let bought = 0;
   for (let best = bestUpgrade(g); best >= 0 && upgrade(g, best); best = bestUpgrade(g)) bought++;

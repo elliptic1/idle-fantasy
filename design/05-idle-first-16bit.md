@@ -19,7 +19,7 @@ What the player **does** tap — and these taps should feel good, not like a cho
 
 - **Experience** accrues automatically into a pool (including capped offline earnings). The player taps to **spend XP to level up team members**: hero levels, stats, skills, and spells.
 - **Gold / money** comes from fights and loot. The player taps to **spend gold to upgrade items**: weapons, armor, and accessories (procedural gear art still changes as an item is upgraded).
-- Offer **Level all** (spend XP across the party in a sensible order). Gear has no auto-upgrade button (removed in 1.1): players choose each item upgrade themselves.
+- Offer simple convenience actions such as **Level all** (spend XP across the party in a sensible order) and **Upgrade best** (spend gold on the best available item upgrade). The player can still level or upgrade one thing at a time.
 
 Do **not** auto-spend XP or gold, and do not auto-level heroes or auto-upgrade items in the shop. Unspent pools just grow until the player spends them (subject to the offline cap on how fast they accrue).
 
@@ -35,7 +35,7 @@ Optional light control besides spending: pick a destination or target on the pla
 
 - **Experience** is the pool for **heroes**. It is the main number you watch go up while idle. Spend it to level up party members (levels, stats, skills, spells).
 - **Gold** is the pool for **items**. Earn it from fights and loot; spend it to upgrade weapons, armor, and accessories.
-- Show both on the HUD. Do not make the player tap every tiny increment — the Level all shortcut lets a returning player cash in a large XP pool in one tap; gold is spent item by item, then go back to watching.
+- Show both on the HUD. Do not make the player tap every tiny increment — the Level all / Upgrade best shortcuts exist so a returning player can cash in a large pool in one or two taps, then go back to watching.
 
 ## 5. Offline progress
 
@@ -59,7 +59,7 @@ Keep https://elliptic1.github.io/idle-fantasy/play/ working (GitHub Pages serves
 
 **Pools (t170u).** Battles add **XP** (primary, big green number on the HUD with a per-minute rate) and **gold**. Nothing is auto-spent.
 - *Heroes* screen: tap a hero to buy one level (`8·L^1.5·1.14^L` XP), or **Level all** (always buys the cheapest level next). Levels raise ATK and teach five original spells/skills per job at fixed levels. Spells cast automatically every 4th action.
-- *Gear* screen: tap to upgrade a slot with gold (`base·L^1.25·1.15^L·1.6^(tier-1)`). Weapon = attack, armor = speed, trinket = XP/gold find. sprite-forge art changes every 5 levels and on tier jumps.
+- *Gear* screen: tap to upgrade a slot with gold (`base·L^1.25·1.15^L·1.6^(tier-1)`), or **Upgrade best** (greedy best power-per-gold). Weapon = attack, armor = speed, trinket = XP/gold find. sprite-forge art changes every 5 levels and on tier jumps.
 - Loot from chests and rare monster drops auto-equips if it is a higher tier; otherwise it is salvaged for gold.
 
 **Regions.** Ten regions around the planet (Sunpetal Downs → The Veilward Rim), each with its own palette, flora, monster roster (16 original archetypes × hue × size) and a guardian.
