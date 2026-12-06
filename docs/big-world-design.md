@@ -120,6 +120,25 @@ Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mos
 
 A straight walk sweeps about 1.3 chunks every 14 s, so a POI comes into view about every 20–25 s. Autopilot makes short detours (≤14 tiles) to things in view. Collecting 25 shards takes roughly 30–40 h of play.
 
+### 2.8 Seamless region transitions (no scene cuts)
+
+Todd's 1.0 feedback was that the cut after a region boss felt abrupt. In 1.1 there are no levels, only one continuous planet. So every change of place must read as the party walking there.
+
+- **Blend band.** Each tile knows its nearest region A, its second-nearest region B and a mix weight `t`. `t` is a smoothstep across a **48-tile band** centred on the (noise-warped) border between A and B: 0.5 on the border, 0 or 1 at the band edges. The weight is computed in the generator, so the chart, the offline walk and the map all agree.
+  - **Ground.** Each tile takes palette A or B by ordered dithering: a 4×4 Bayer threshold plus a per-tile hash compared against `t`. Each pixel's colour is also lerped between A's and B's colour for that tile type, so the band shows scattered tiles that drift from one colour to the other, with no seam line.
+  - **Props.** Prop density and kind crossfade the same way. Each biome's density curve is weighted by `t`, and the kind (pine, palm, cactus, crystal…) is picked by the dither, so trees thin out into cacti across the band.
+  - **Sky, fog and ambient light.** These are not switched per tile. They come from a continuous `ambient` blend sampled at the party and 20 tiles ahead, smoothed with a ~2 s time constant. Sky gradient, fog colour, sun tint and cloud colour all lerp. Sea tint at sea works the same way.
+  - **Weather and particles.** Weather per biome (petals, ash, snow, spores, motes) has an intensity equal to that biome's share of the blend, so one fades out as the next fades in.
+  - **HUD.** The region name changes, with the region toast, when the dominant region flips (`t` crosses 0.5, with a little hysteresis). The level shown is the continuous danger value, so it never jumps.
+- **Music context for the music thread.** World exposes `world.ambience`, sampled every frame. It is a plain object: `{ region, neighbor, biome, neighborBiome, mix (0..1 toward neighbor), danger, atSea, inTown, inBattle, battleKind ('normal'|'delve'|'guardian'), boss }`.
+  - It also emits `signals.place(ambience)` when the dominant region or biome changes, or when at-sea, town or battle flips.
+  - The music layer (branch `music-themes`, via `setMusicContext`) owns the crossfade and samples `mix` for it. World never cuts the music itself.
+- **After a guardian or delve win.** A 1.5 s victory beat follows: party pose, loot pop and the victory sting. The foe sprite fades, and then the party simply walks on from where it stands. There is no teleport, no camera cut and no fade to black.
+- **Fast travel** may keep a fade, but bookends it with motion:
+  - **Walk-out (≈1.2 s).** The party keeps walking while the screen tints toward the destination's sky colour and fades.
+  - **Arrival (≈1.2 s).** The party is placed 6 tiles before the town, facing it. The view fades in with the party already walking toward the town gate.
+- Offline and timeskip are unaffected (no rendering).
+
 ## 3. Steering and movement
 
 - **Input is drag only, as in 1.0.** Horizontal drag turns at up to 2.4 rad/s, proportional to the drag offset. ←/→ and A/D keys work too. There is no tap-to-walk.
@@ -243,6 +262,7 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 - **(c)** Fog of war, journal, globe and local map, fast travel and Head there.
 - **(d)** Level-based economy and renown, offline walk and timeskip, v2→v3 migration, and tests (migration, determinism, seams, connectivity).
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
+- **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)
 
