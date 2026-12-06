@@ -49,7 +49,7 @@ Reasons:
 ## 2. Overworld rendering: the curved planet
 
 ### Pick: **an analytic ray-sphere shader on a full-screen quad, drawn into a low-res FBO**
-- Render the world at a fixed **internal resolution of 180×320** (portrait, 9:16). Integer-upscale with `GL_NEAREST` and letterbox the remainder. That's 57.6k fragments per frame, which is trivial even on low-end GPUs and keeps every pixel chunky and NES-honest.
+- Render the world at a fixed **internal resolution of 180×320** (portrait, 9:16). Integer-upscale with `GL_NEAREST` and letterbox the remainder. That's 57.6k fragments per frame, which is trivial even on low-end GPUs and keeps every pixel chunky and 8-bit-honest.
 - The **logical world is an infinite flat tilemap.** The planet exists only in the renderer. Each screen ray is intersected with a sphere of radius `R` under the camera, and the hit point is "unwrapped" back to flat map coordinates by arc length. Rays that miss the sphere are sky, which gives a correctly curved horizon for free, and distant things rise over the horizon like ships at sea.
 - Why not the alternatives:
   - **Per-scanline Mode 7 (HDMA style)** fakes curvature with a per-row term. It's cheaper but can't curve the horizon *sideways*. Keep it as a fallback (formula below).
@@ -148,7 +148,7 @@ Classification:
   - Hot and wet, or low and wet → **Swamp**
   - Temperate and wet → **Forest**
   - Temperate and dry → **Grassland**
-- Tile variant = `hash(x, y) % variants`. Edges use simple 4-neighbor autotile (marching squares) so coasts and forest borders look hand-placed.
+- Tile variant = `hash(x, y) % variants`. Edges use simple 4-neighbor autotile (bitmask lookup) so coasts and forest borders look hand-placed.
 
 ### Points of interest
 - **Jittered-grid placement** gives even spacing without Poisson bookkeeping:
@@ -176,7 +176,7 @@ The player expresses a *desired* heading. The party follows the best walkable he
 
 ### Flow
 1. Contact radius of 3 tiles. The party **slows to about 25%** rather than stopping, so the world keeps gently scrolling. Monsters lock to a formation slot ahead of the party.
-2. The battle **sim runs at a fixed 10 Hz** with ATB-style timers (`speed` → gauge fill). Each actor acts when its gauge fills: attack, skill, or spell, with a target chosen by simple job AI (White Mage heals when anyone is under 40% HP, Black Mage AoEs when there are 3+ enemies, Thief steals or crits, Knight taunts).
+2. The battle **sim runs at a fixed 10 Hz** with gauge-based turn timers (`speed` → gauge fill). Each actor acts when its gauge fills: attack, skill, or spell, with a target chosen by simple job AI (Arcanist heals when anyone is under 40% HP or casts area spells when there are 3+ enemies, Rogue crits, Knight taunts).
 3. Target duration is 2–6 s. Victory gives coins, XP, and a loot roll, and the party speeds back up. A wipe makes the party "retreat" to the last town for a 10 s respawn and loses nothing permanent. It's an idle game, so failure is soft.
 
 ### Sim vs. what's shown

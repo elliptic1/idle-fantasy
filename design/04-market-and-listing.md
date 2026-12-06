@@ -1,6 +1,6 @@
 # 04 - Market Research, Naming, and Google Play Listing
 
-Prepared 2026-12-06. Download and rating figures come from Play Store snapshots and third-party trackers (AppGoblin, Grand Screen, AppFollow). Trackers disagree with each other, so treat every number as approximate and check the live listing before quoting it publicly.
+Prepared 2026-12-06. Download and rating figures come from Play Store snapshots and third-party trackers. Trackers disagree with each other, so treat every number as approximate and check the live listings before quoting them publicly.
 
 ---
 
@@ -8,25 +8,25 @@ Prepared 2026-12-06. Download and rating figures come from Play Store snapshots 
 
 | # | Game (developer) | Google Play downloads / rating | Monetization | What players praise | What players complain about |
 |---|---|---|---|---|---|
-| 1 | **Idle Slayer** (Pablo Leban) | 5M+ tier (trackers estimate ~6.9M), 4.6 stars, ~125-128K reviews | Free, ads (mostly rewarded) + IAP. Also on Steam (85% positive, ~8.6K reviews) | Auto-running feel, jump timing, huge content depth, generous offline earnings, active dev | Idle earnings were nerfed more than once and players pushed back (one nerf was reverted). Ascension tree feels grindy in the middle. "Nothing left to do" threads at endgame. Fixed side-scroll path, no steering |
-| 2 | **Tap Ninja - Idle Game** (Broken Glass) | ~270K installs (tracker), 4.4 stars, ~1.8K ratings. Steam: Very Positive (~9.8K) | Free, ads + IAP | Clean pixel art, satisfying runner loop. Widely described as an Idle Slayer-style runner | Grind is "central and often tedious"; monetization called overly aggressive (Game Brain aggregate, 79% score) |
-| 3 | **Legend of Slime: Idle RPG War** (LoadComplete) | 10M+ tier (trackers ~16-18M), ~4.0 stars, ~177K reviews, rated Everyone 10+ | Free, heavy IAP + ads, events, passes | Cute pixel style, easy idle progression, big scale | Pay-to-win perception, progress gated by ads and microtransactions, "very grinding with annoying ads" |
-| 4 | **Pixel Heroes: Tales of Emond** (HaoPlay) | ~680K installs, 4.3 stars, ~32K reviews | Free, gacha hero collection + IAP | Closest "classic JRPG pixel" feel on the store, offline loot collection | Standard gacha complaints: pull rates, power walls, frequent paid-pack popups |
-| 5 | **Abyss Hunters** (F5 Game) | 100K+, 4.3 stars, ~3.3-3.4K reviews, Everyone 10+ | Free, IAP + ads | Bright 16-bit-style art, "easy to start, easy to maintain" (PocketGamer), camp town as a break from auto-battles | Joins a crowded pile of look-alike pixel idle RPGs; little that sets it apart |
-| 6 | **32 Heroes: Retro RPG** (Lunosoft) | 100K+, 4.1-4.4 stars, ~900 reviews | Free, IAP + ads | Big retro party (8 heroes), nostalgic presentation | Small audience; mixed ratings between listing versions suggest balance and monetization friction |
-| 7 | **Dunidle** (Aratnon / Armii Games) | ~8K reviews, ~4.0 stars on Android (iOS 4.7) | Free, ads + IAP | Simple 8-bit dungeon crawler, works offline | Shallow over time, slow updates (some regional listings last updated 2021) |
-| 8 | **Realms of Pixel: Idle RPG** | Newer; small review base | Free, event-driven IAP | Classic pixel RPG look | Review cited "weird writing, clunky UI, endless events trying to get me to buy things" |
+| 1 | **Leading side-scrolling idle runner** (solo developer) | 5M+ tier (trackers estimate ~6.9M), 4.6 stars, ~125-128K reviews | Free, ads (mostly rewarded) + IAP. Also on PC (85% positive, ~8.6K reviews) | Auto-running feel, jump timing, huge content depth, generous offline earnings, active dev | Idle earnings were nerfed more than once and players pushed back (one nerf was reverted). Ascension tree feels grindy in the middle. "Nothing left to do" threads at endgame. Fixed side-scroll path, no steering |
+| 2 | **Popular pixel idle runner** (small studio) | ~270K installs (tracker), 4.4 stars, ~1.8K ratings. PC: Very Positive (~9.8K) | Free, ads + IAP | Clean pixel art, satisfying runner loop. Widely described as a clone-style take on the leading side-scrolling idle runner | Grind is "central and often tedious"; monetization called overly aggressive (aggregate score 79%) |
+| 3 | **Slime-themed idle RPG** (mobile studio) | 10M+ tier (trackers ~16-18M), ~4.0 stars, ~177K reviews, rated Everyone 10+ | Free, heavy IAP + ads, events, passes | Cute pixel style, easy idle progression, big scale | Pay-to-win perception, progress gated by ads and microtransactions, "very grinding with annoying ads" |
+| 4 | **Gacha pixel hero collector** (mobile studio) | ~680K installs, 4.3 stars, ~32K reviews | Free, gacha hero collection + IAP | Closest "classic 8-bit JRPG pixel" feel on the store, offline loot collection | Standard gacha complaints: pull rates, power walls, frequent paid-pack popups |
+| 5 | **16-bit-style pixel idle RPG** (mobile studio) | 100K+, 4.3 stars, ~3.3-3.4K reviews, Everyone 10+ | Free, IAP + ads | Bright 16-bit-style art, "easy to start, easy to maintain" (press review), camp town as a break from auto-battles | Joins a crowded pile of look-alike pixel idle RPGs; little that sets it apart |
+| 6 | **Retro party idle RPG** (small studio) | 100K+, 4.1-4.4 stars, ~900 reviews | Free, IAP + ads | Big retro party (8 heroes), nostalgic presentation | Small audience; mixed ratings between listing versions suggest balance and monetization friction |
+| 7 | **8-bit dungeon idle crawler** (small studio) | ~8K reviews, ~4.0 stars on Android (iOS 4.7) | Free, ads + IAP | Simple 8-bit dungeon crawler, works offline | Shallow over time, slow updates (some regional listings last updated 2021) |
+| 8 | **Event-driven pixel idle RPG** (newer title) | Newer; small review base | Free, event-driven IAP | Classic pixel RPG look | Review cited "weird writing, clunky UI, endless events trying to get me to buy things" |
 
 ### Patterns across reviews
 - **Ads are the number one complaint** in this genre. Rewarded ads players choose to watch are tolerated. Forced or progress-gating ads are what tank ratings.
-- **Gacha and event spam** sour players on otherwise good-looking pixel RPGs (Legend of Slime, Realms of Pixel, Pixel Heroes).
+- **Gacha and event spam** sour players on otherwise good-looking pixel RPGs (the slime-themed, event-driven and gacha titles above).
 - **Mid-game grind walls** and **nerfs to idle income** drive the angriest reviews, even for the category leader.
 - **Visual sameness**: most new pixel idle RPGs look and play alike.
 
 ### The gap this game fills
 No current Play Store title combines all of the following:
-1. **Steerable endless running** across a top-down overworld with a curved horizon. Idle Slayer and Tap Ninja run on a fixed side-scroll lane.
-2. **A classic four-job party** (Warrior, Knight, Thief, White Mage, Black Mage, switchable) in an idle loop, without hero gacha.
+1. **Steerable endless running** across a top-down overworld with a curved horizon. The leading idle runners run on a fixed side-scroll lane.
+2. **A four-job party** (Warrior, Knight, Rogue and Arcanist, switchable) in an idle loop, without hero gacha.
 3. **Gear that visibly changes every upgrade.** Competitors reuse one icon per item for hundreds of levels. Here the sword or staff gets new procedural pixel art as it levels, so every upgrade is something you can see.
 4. **Slower, more meaningful number growth**, so the game reads as an adventure rather than a scientific-notation counter.
 
@@ -36,7 +36,7 @@ No current Play Store title combines all of the following:
 
 ## 2. Name
 
-Ruled out: anything with "Final" or "Fantasy" (Square Enix), anything near "Idle Slayer," and "Horizon" (Sony's Horizon franchise).
+Ruled out: names that echo existing franchises or leading idle games.
 
 | # | Title | Tagline |
 |---|---|---|
@@ -55,20 +55,20 @@ Ruled out: anything with "Final" or "Fantasy" (Square Enix), anything near "Idle
 
 **1. Questward** (top pick)
 - Short, memorable, a coined word, and it describes the core mechanic (always moving forward on a quest).
-- Conflict check: no Google Play or Steam app with this name found. One hit: a small free PICO-8 puzzle prototype called "Questward" on itch.io (12penguins, beta April 2025). Different genre and platform, not a commercial store release. **Risk: low.** Store title "Questward: Idle Pixel RPG" sets it apart further.
+- Conflict check: no Google Play or Steam app with this name found. One hit: a small free PICO-8 puzzle prototype called "Questward" on a hobbyist game site (beta April 2025). Different genre and platform, not a commercial store release. **Risk: low.** Store title "Questward: Idle Pixel RPG" sets it apart further.
 - To do before launch: search USPTO TESS/WIPO Global Brand Database for "QUESTWARD" in Class 9/41, and confirm the matching domain and social handles.
 
 **2. Roundworld Quest**
 - Points straight at the curved-globe horizon.
-- Conflict check: no Play Store or Steam game by this name found. Only loose matches: an itch.io prototype "round world" (sideloaded APK, unrelated mechanic) and the unrelated "Roundguard." **Note:** "Roundworld" is a term from Terry Pratchett's *Science of Discworld* books. Probably not a trademark issue for a game, but fans of the books will notice. **Risk: low to moderate.**
+- Conflict check: no Play Store or Steam game by this name found. Only loose matches: a hobbyist-site prototype "round world" (sideloaded APK, unrelated mechanic). **Note:** "Roundworld" is also a term from a published book series. Probably not a trademark issue for a game, but fans of the books will notice. **Risk: low to moderate.**
 
 **3. Pixel Pilgrims**
 - Friendly, alliterative, says "pixel" and "journey."
-- Conflict check: no app named "Pixel Pilgrims" found. Amanita Design's adventure game **"Pilgrims"** is on Android/iOS/Epic. It is a different game, but the word overlap could cause search confusion. **Risk: low to moderate.**
+- Conflict check: no app named "Pixel Pilgrims" found. An existing adventure game titled **"Pilgrims"** is on several stores. It is a different game, but the word overlap could cause search confusion. **Risk: low to moderate.**
 
 Dropped from the top 3: **Wanderbound**, because an upcoming Steam game with that exact name exists (store page shows "coming soon" with playtest signup). Direct collision risk.
 
-**Side note on job names:** Warrior, Knight, Thief, White Mage, and Black Mage are generic RPG terms used across many games and are not trademarks. "White Mage / Black Mage" together does call 8-bit-era JRPGs to mind, which is the point. Keep the art, sprites, and spell names fully original. If Todd wants extra distance, "Light Mage / Dark Mage" works as an alternative.
+**Side note on job names:** The shipped jobs are Warrior, Knight, Rogue and Arcanist. These are generic RPG terms used across many games and are not trademarks. Keep the art, sprites, and spell names fully original.
 
 ---
 
@@ -94,7 +94,7 @@ WATCH YOUR GEAR GROW
 Every time you upgrade a sword, shield, staff, or helmet, it gets a brand-new pixel-art look. A rusty blade turns into a glowing greatsword. A plain wooden staff sprouts crystals and runes. Hundreds of upgrades, and each one changes how your heroes look.
 
 BUILD YOUR PARTY
-Pick four heroes from five classic jobs: Warrior, Knight, Thief, White Mage, and Black Mage. Switch jobs any time to try new team combinations. Tanky front line, sneaky thieves, healing magic, or pure fire power: find the mix that suits your run.
+Pick four heroes from four original jobs: Warrior, Knight, Rogue and Arcanist. Switch jobs any time to try new team combinations. Tanky front line, sneaky rogues, healing magic, or pure fire power: find the mix that suits your run.
 
 A WORLD THAT NEVER RUNS OUT
 The overworld is generated as you go, so the road ahead is always new. Steer toward treasure, around danger, or straight into the biggest monster you can find.
@@ -109,7 +109,7 @@ FEATURES
 - Endless, procedurally generated pixel overworld with a curved horizon
 - Simple one-thumb steering, playable one-handed
 - Automatic battles against a growing bestiary of monsters
-- Five switchable jobs and a party of four
+- Four switchable jobs and a party of four
 - New procedural pixel art for gear at every upgrade
 - Offline earnings so your adventure keeps going while you rest
 - Retro chiptune soundtrack
@@ -135,7 +135,7 @@ Notes for Todd: confirm "Play offline, no account needed" and "Retro chiptune so
 - User interaction / chat / user-generated content: none.
 - Shares location: no.
 - Digital purchases: yes.
-- Expected result: **ESRB Everyone or Everyone 10+ (Fantasy Violence), PEGI 7, with "In-Game Purchases."** Legend of Slime and Abyss Hunters, the closest comparables, both rate Everyone 10+.
+- Expected result: **ESRB Everyone or Everyone 10+ (Fantasy Violence), PEGI 7, with "In-Game Purchases."** The closest comparables (rows 3 and 5 above) both rate Everyone 10+.
 
 **Target audience:** pick **13+** (13-15, 16-17, 18+). Choosing any under-13 age group pulls the app into Google Play's Families policy, which restricts ad networks and adds extra review.
 
@@ -147,7 +147,7 @@ Notes for Todd: confirm "Play offline, no account needed" and "Retro chiptune so
 
 **Asset specs:** phone screenshots 1080x1920 portrait (9:16), PNG or JPEG, 2-8 allowed. Use all 8, because 4+ at 1080p or higher is needed for some Play promotion slots. Feature graphic 1024x500, JPEG or 24-bit PNG with no transparency. App icon 512x512 32-bit PNG.
 
-**Style:** real gameplay capture with a pixel-font caption band at the top (about 18% of the height) in a dark navy band with cream text and a gold accent, NES palette. Captions should be readable at thumbnail size, about 6 words max.
+**Style:** real gameplay capture with a pixel-font caption band at the top (about 18% of the height) in a dark navy band with cream text and a gold accent, 8-bit-era palette. Captions should be readable at thumbnail size, about 6 words max.
 
 | # | Screenshot concept | Caption |
 |---|---|---|
@@ -215,7 +215,7 @@ WATCH YOUR GEAR GROW
 Every time you upgrade a sword, shield, staff, or helmet, it gets a brand-new pixel-art look. A rusty blade turns into a glowing greatsword. A plain wooden staff sprouts crystals and runes. Hundreds of upgrades, and each one changes how your heroes look.
 
 BUILD YOUR PARTY
-Pick four heroes from five classic jobs: Warrior, Knight, Thief, White Mage, and Black Mage. Switch jobs any time to try new team combinations. Tanky front line, sneaky thieves, healing magic, or pure fire power: find the mix that suits your run.
+Pick four heroes from four original jobs: Warrior, Knight, Rogue and Arcanist. Switch jobs any time to try new team combinations. Tanky front line, sneaky rogues, healing magic, or pure fire power: find the mix that suits your run.
 
 A WORLD THAT NEVER RUNS OUT
 The overworld is generated as you go, so the road ahead is always new. Steer toward treasure, around danger, or straight into the biggest monster you can find.
@@ -230,7 +230,7 @@ FEATURES
 - Endless, procedurally generated pixel overworld with a curved horizon
 - Simple one-thumb steering, playable one-handed
 - Automatic battles against a growing bestiary of monsters
-- Five switchable jobs and a party of four
+- Four switchable jobs and a party of four
 - New procedural pixel art for gear at every upgrade
 - Offline earnings so your adventure keeps going while you rest
 - Retro chiptune soundtrack
@@ -297,12 +297,4 @@ Reply with:
 ---
 
 ### Sources
-- [Idle Slayer - AppGoblin](https://appgoblin.info/apps/com.pabloleban.IdleSlayer), [Idle Slayer - App Pricing Lab](https://apppricinglab.com/app/google_play/com.pabloleban.IdleSlayer), [Idle Slayer - Steam](https://store.steampowered.com/app/1353300/Idle_Slayer), [Idle Slayer - Steam discussions](https://steamcommunity.com/app/1353300/discussions), [Idle Slayer - App Store](https://apps.apple.com/us/app/id1526599527?l=en-us)
-- [Tap Ninja - AppGoblin](https://appgoblin.info/apps/com.BrokenGlass.TapNinja), [Tap Ninja - Game Brain](https://gamebrain.co/game/tap-ninja-idle-game)
-- [Legend of Slime - Grand Screen](https://grand-screen.com/games/legend-of-slime-idle-rpg-war/), [Legend of Slime - AppGoblin](https://appgoblin.info/apps/com.loadcomplete.slimeidle/trends), [Legend of Slime - Game Brain](https://gamebrain.co/game/legend-of-slime-idle-rpg-war)
-- [Pixel Heroes: Tales of Emond - Grand Screen](https://grand-screen.com/games/pixel-heroes-tales-of-emond/), [Pixel Heroes - AppGoblin](https://appgoblin.info/apps/com.haoplay.game.and.hero)
-- [Abyss Hunters - AppGoblin](https://appgoblin.info/apps/com.f5game.ah), [Abyss Hunters Android launch - PocketGamer](https://www.pocketgamer.com/abyss-hunters/android-launch)
-- [32 Heroes - AppGoblin](https://appgoblin.info/apps/com.lunosoft.ttheroes.android/keywords)
-- [Dunidle - AppFollow](https://apps.appfollow.io/android/dunidle-idle-rpg-pixel-8-bit-2d-afk-dungeon-games/aratnon.pixel.idle.dungeon.dunidle?country=hu)
-- [Realms of Pixel - Google Play](https://play.google.com/store/apps/eventdetails/4829530676746560455)
-- Name checks: [Questward - itch.io (12penguins)](https://12penguins.itch.io/questward), [Wanderbound - Steam](https://store.steampowered.com/app/5078910/), [round world - itch.io](https://lunarduck.itch.io/round-world), [Pilgrims - Epic Games Store](https://store.epicgames.com/p/pilgrims-6d250f)
+- Source links to individual competitor listings and trackers were removed from this public document. Re-run the store and tracker lookups before quoting any figure.

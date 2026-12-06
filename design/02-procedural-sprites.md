@@ -24,7 +24,7 @@ Prototype: `sprite-forge.html` (open in any browser). Headless check and preview
    - Organics: wood, leather, flint, bone, feather, cloth ×4.
    - Gems: ×6.
    - Elements: fire, ice, storm, shadow, holy, venom.
-   - Plus one shared outline color. That's NES-like: about 4–5 colors per part, under ~16 per sprite.
+   - Plus one shared outline color. That's 8-bit-era-like: about 4–5 colors per part, under ~16 per sprite.
 6. **Names** come from the same RNG: `{Quality} {Material} {Noun}` up to tier 3 ("Tempered Iron Blade"), then compounds ("Gilded Wyrmfang", "Runed Starneedle"), then elemental ("Blazing Ashneedle"), then epithets at Lv 500 ("Staredge of the Last Dawn"). Shape-aware nouns: a saber blade is named "Saber", a double-bit axe "Battleaxe", a round shield "Buckler". Every word list is our own.
 
 ## Level → look rule
@@ -61,7 +61,7 @@ To tune pacing, change `LOOK_EVERY` and `LEVEL_TIERS`. Nothing else depends on t
 - **Diagonal granularity.** Blade width jumps in coarse steps (1.4, 2.1, 3.5 px), so mid-tier swords can look alike. Lv 25 and Lv 50 sometimes differ mostly in color and guard. More blade profiles, or a 32×32 tier for endgame, would help.
 - **Same-hue merging.** When fitting and body share a hue (gold crown on a holy-gold helmet, bronze on wood), parts blur together. Fixed for tier 0 by using flint and iron. A general contrast check (reject a fitting palette too close to the body palette) is the real fix.
 - **Rule-bound variety.** Within a tier, looks vary by recombination, not new silhouettes. After about 50 rerolls a player will spot the parts. Adding 2–3 part variants per tier per type is the cheapest content win and fits the existing design.
-- **Glow alpha isn't strictly NES.** It's a stylistic exception. Swap in dithered solid pixels if we want purity.
+- **Glow alpha isn't strictly 8-bit-era.** It's a stylistic exception. Swap in dithered solid pixels if we want purity.
 - **Armor and rings** are the least distinctive types: the silhouette barely changes, only materials and trim. They need a few more silhouettes (robes, ringmail, signets).
 - **Names** can collide ("Moonward" twice). Add a per-line suffix memory if uniqueness matters.
 - **Art-direction ceiling:** a good pixel artist will still beat this on any single icon. The real value is coverage, not peak quality. Plan for hand-authored overrides for bosses and legendary drops, keyed by seed.

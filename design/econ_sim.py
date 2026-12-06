@@ -11,7 +11,7 @@ Run:  python3 econ_sim.py   (prints a no-ads and a 1-ad/day scenario; asserts gu
 import random
 
 # ---------------- tunables (everything the doc refers to) ----------------
-COST_GROWTH = 1.12          # cost x per level (Idle Slayer ~1.15; LOWER here = FASTER numbers, see doc)
+COST_GROWTH = 1.12          # cost x per level (a leading idle runner ~1.15; LOWER here = FASTER numbers, see doc)
 MILESTONE_EVERY = 25        # levels per milestone
 MILESTONE_MULT = 1.5        # output x per milestone
 SLOTS = {                   # slot: (base cost, base CpS per level)

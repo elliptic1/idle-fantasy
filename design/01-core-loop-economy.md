@@ -46,9 +46,8 @@ That covers the whole skill floor: steer toward shiny things, tap glowing button
 **Job perks** (one line each, all economic):
 - Warrior: +25% monster coin drops.
 - Knight: beats big packs 30% faster, so more drops per minute in tough areas.
-- Thief: chests appear 30% more often and show on the map from farther away.
-- White Mage: offline rate 50% -> 60%.
-- Black Mage: area spells hit whole packs, giving +1 extra coin burst per pack.
+- Rogue: chests appear 30% more often and show on the map from farther away.
+- Arcanist: offline rate 50% -> 60%, and area spells hit whole packs, giving +1 extra coin burst per pack.
 
 Stacking the same job is allowed but has diminishing returns (the second copy of a perk is worth half). That pushes players toward a mixed party without forcing it.
 
@@ -71,13 +70,13 @@ region n+1 at  = all-time coins >= 1e4 * 40^(n-1)
 Base values: Weapon 10 coins / +0.02 CpS, Armor 40 / +0.05, Trinket 160 / +0.12.
 
 ### How the climb is slowed (and why "lower cost multiplier" is a trap)
-The obvious lever is backwards. Idle Slayer raises costs ~15% per level, but output **doubles** at milestones, so the deciding factor is the gap between cost growth and output growth. Dropping cost growth to 1.09 made numbers *faster*: the first sim run hit 2.6M CpS on day 1. What actually works, in order of impact:
+The obvious lever is backwards. A leading side-scrolling idle runner raises costs ~15% per level, but output **doubles** at milestones, so the deciding factor is the gap between cost growth and output growth. Dropping cost growth to 1.09 made numbers *faster*: the first sim run hit 2.6M CpS on day 1. What actually works, in order of impact:
 
 1. **Small idle output per level, with a flat "bounty" while playing.** Monsters dropping coins (the thing you watch) gives a flat 1 coin/s early, so the first buys come every few seconds. Gear CpS starts tiny, so offline lumps stay modest. This alone cut day-1 CpS from about 1M to about 40.
-2. **Weak milestones (x1.5 per 25 levels, not x2)** against 1.12 cost growth. Each row's payback time grows about 6% per level, so idle CpS grows roughly like the square root of time within a run.
+2. **Weak milestones (x1.5 per 25 levels, not x2)** against 1.12 cost growth. Each row's payback time grows about 6% per level, so idle CpS grows roughly like the sqrt of time within a run.
 3. **Big jumps happen only at meaningful moments:** a new region (x4 bounty), found gear (x2 for one slot), a recruit, or a Legacy. Each gets a fanfare, so growth feels earned instead of constant inflation.
 4. **Offline cap grows with regions** (2h -> 8h). This stops day-1 overnight payouts from skipping the early game.
-5. **Cube-root prestige.** Square root blew up (trillions by day 14 in testing). Cube root plus "only reset if it doubles your bonus" keeps it to 4 resets a month.
+5. **Cube-root prestige.** A sqrt curve blew up (trillions by day 14 in testing). Cube root plus "only reset if it doubles your bonus" keeps it to 4 resets a month.
 6. **Ad coins don't count toward Legacy points.** Without that rule, ad watchers snowballed to 2.5x and more.
 
 **Number display:** show exact integers with commas up to 999,999 (players see real numbers like "36,273" for the first several days), then `1.23M`, `4.56B`. Under 10, show one decimal (`3.4/s`).
@@ -107,13 +106,13 @@ guardrails OK
 ```
 (Day-7 CpS of 87 is a snapshot taken right after the first Legacy reset. The peak column shows the real level.)
 
-**What it feels like:** day 1 is hundreds to thousands of coins with income in the tens. Shop prices and Welcome Back payouts reach **millions around day 7** (1.7K CpS x 50% x 5h cap ≈ 15M). Billions come in week 2 to 3, and the bank sits in the hundreds of millions by day 30. That is weeks, compared with the hour Todd sees in Idle Slayer.
+**What it feels like:** day 1 is hundreds to thousands of coins with income in the tens. Shop prices and Welcome Back payouts reach **millions around day 7** (1.7K CpS x 50% x 5h cap ≈ 15M). Billions come in week 2 to 3, and the bank sits in the hundreds of millions by day 30. That is weeks, compared with the hour Todd sees in a popular idle runner.
 
 ---
 
 ## 4. Offline earnings
 
-- **Rate:** 50% of idle CpS (60% with a White Mage). No bounty while away, which is the reason to open the app.
+- **Rate:** 50% of idle CpS (60% with an Arcanist). No bounty while away, which is the reason to open the app.
 - **Cap:** 2h at start, +1h per region reached ("campfires" seen on the map as you cross each region), up to 8h. One night's sleep fills the cap by mid-game, so checking in once in the morning and once in the evening is never punished.
 - **Minimum:** nothing under 2 minutes away (avoids a Welcome Back card on every app switch).
 - **Welcome Back card:** the party sits around a campfire. *"While you were away (5h 12m): 14,820,000 coins. 312 monsters defeated."* Two buttons: **[Collect]** (big, default) and **[Watch ad: x2]** (smaller, once a day). One tap and you're back on the map. No chained popups.
@@ -157,4 +156,4 @@ Tuning lever: the sim's chest rate stands for a player who steers. If playtests 
 
 ### Open questions for the team
 - Should region progress be all-time coins (as simulated, simple) or distance walked (more on-theme, but needs a speed stat)? Recommendation: show it as distance on screen and compute it from coins.
-- "White Mage" and "Black Mage" read as strongly tied to one famous franchise. Consider original job names before art lock (for example, Cleric / Hexer).
+- The shipped job names are Warrior, Knight, Rogue and Arcanist, all original and generic RPG terms.
