@@ -116,6 +116,8 @@ const world = new World(canvas, game, {
   save,
   region: () => { refreshHud(); if (panel === 'map') showMap(); },
 });
+// Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -137,7 +139,7 @@ function refreshHud() {
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
-  byId('biome').textContent = REGIONS[game.region].name;
+  byId('biome').textContent = `${world.placeName} · Lv ${Math.round(world.placeLevel)}`;
   const k = game.kills[game.region];
   const last = game.unlocked >= REGIONS.length - 1 && game.region === game.unlocked;
   byId('gate').textContent = game.region < game.unlocked ? 'Cleared' : last ? 'The far edge' : k >= KILLS_FOR_BOSS ? 'Guardian awaits' : `${k} / ${KILLS_FOR_BOSS} foes`;
@@ -358,7 +360,7 @@ function showMap() {
     info.append(node('strong', '', open ? reg.name : '??? Misty region'), node('small', '', open ? `${reg.lore}${i < game.unlocked ? ' · Waystone lit' : ''}` : 'Defeat the previous guardian to reveal it.'));
     const b = button(i === game.region ? 'Here' : open ? 'Travel' : 'Locked', 'buy', () => {
       if (!travel(game, i)) return;
-      world.reset();
+      world.travelTo(i);
       sfx('region');
       save();
       sheet.close();

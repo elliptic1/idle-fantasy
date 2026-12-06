@@ -49,6 +49,8 @@ export interface Game {
   pending: Away | null;
   /** IAP ledger: purchase tokens already granted (prevents double grants) and one-time ownership. */
   iap: { granted: string[]; owned: string[] };
+  /** Big World: party position (unit vector) and heading on the planet. */
+  world?: { p: [number, number, number]; f: [number, number, number] };
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {

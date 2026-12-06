@@ -1,0 +1,147 @@
+// Pixel sprites for the planet: mountain peaks, the party's boat and places of interest.
+// Origin is the ground contact point; sprites draw upward (negative y). Original art.
+import { box, ink } from '../art';
+import { BIOMES } from '../palettes';
+import type { PoiKind } from './gen';
+
+type Ctx = CanvasRenderingContext2D;
+const rgb = (c: number[], k = 0) => `rgb(${Math.max(0, Math.min(255, c[0] + k))},${Math.max(0, Math.min(255, c[1] + k))},${Math.max(0, Math.min(255, c[2] + k))})`;
+
+/** A stepped mountain peak with a snowcap (mountain tiles). */
+export function peak(ctx: Ctx, palette: number, variation: number) {
+  const b = BIOMES[palette];
+  const base = [Math.round(b.path[0] * 0.45 + 70), Math.round(b.path[1] * 0.45 + 66), Math.round(b.path[2] * 0.45 + 74)];
+  const h = 26 + (variation % 12);
+  const w = 17 + ((variation >>> 4) % 6);
+  const lean = ((variation >>> 8) % 5) - 2;
+  for (let y = 0; y < h; y++) {
+    const k = y / h;
+    const half = Math.max(1, Math.round(w * (1 - k)));
+    const cx = Math.round(lean * k);
+    box(ctx, rgb(base, -26), cx - half, -y - 1, half, 1);
+    box(ctx, rgb(base, 8), cx, -y - 1, half, 1);
+    if (k > 0.68) box(ctx, k > 0.8 ? '#f4f6ff' : '#d8deef', cx - half + (y & 1), -y - 1, half * 2 - (y & 1), 1);
+  }
+  box(ctx, rgb(base, -40), -w, -1, w * 2, 1);
+}
+
+/** The party's boat, back half (drawn before the heroes). `t` is the embark progress 0..1. */
+export function boatBack(ctx: Ctx, clock: number) {
+  const bob = Math.round(Math.sin(clock * 3) * 1);
+  // Mast and sail.
+  box(ctx, '#5a3c26', -1, -40 + bob, 2, 34);
+  box(ctx, '#f2ead2', 1, -38 + bob, 14, 16);
+  box(ctx, '#d8ccae', 1, -24 + bob, 14, 2);
+  box(ctx, '#c8463e', 1, -34 + bob, 14, 3);
+  box(ctx, '#6e4a2e', -24, -9 + bob, 48, 4);
+}
+
+/** The boat's hull front (drawn over the heroes' legs), with bow foam. */
+export function boatFront(ctx: Ctx, clock: number, moving: boolean) {
+  const bob = Math.round(Math.sin(clock * 3) * 1);
+  box(ctx, ink, -27, -8 + bob, 54, 9);
+  box(ctx, '#8a5a34', -26, -7 + bob, 52, 6);
+  box(ctx, '#a8703f', -26, -7 + bob, 52, 2);
+  box(ctx, '#5e3c22', -22, -2 + bob, 44, 2);
+  box(ctx, '#e8c25a', -18, -5 + bob, 3, 2);
+  box(ctx, '#e8c25a', 15, -5 + bob, 3, 2);
+  if (moving) {
+    const f = Math.floor(clock * 8) & 1;
+    box(ctx, '#ffffffcc', -30 - f, -1, 6, 2);
+    box(ctx, '#ffffffcc', 24 + f, -1, 6, 2);
+    box(ctx, '#ffffff88', -8 + f * 3, 1, 16, 1);
+  }
+}
+
+/** Sprite for a place of interest. */
+export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: number, seen: boolean) {
+  const b = BIOMES[palette];
+  switch (kind) {
+    case 'town':
+    case 'port': {
+      for (const [x, w, h, roof] of [[-14, 12, 10, '#b8483c'], [2, 14, 13, '#3c6cb8'], [-4, 9, 8, '#c8a03c']] as const) {
+        box(ctx, ink, x - 1, -h - 1, w + 2, h + 1);
+        box(ctx, '#e8dcc0', x, -h, w, h);
+        box(ctx, '#5a3c26', x + Math.floor(w / 2) - 1, -4, 3, 4);
+        box(ctx, '#ffe9a0', x + 2, -h + 3, 2, 2);
+        for (let k = 0; k < 6; k++) box(ctx, roof, x - 1 + k, -h - 1 - k, w + 2 - k * 2, 1);
+      }
+      if (kind === 'port') {
+        box(ctx, '#6e4a2e', 14, -3, 16, 3);
+        box(ctx, '#4a3020', 16, 0, 2, 3);
+        box(ctx, '#4a3020', 26, 0, 2, 3);
+      }
+      box(ctx, '#2a2a2a', -1, -30, 1, 10);
+      box(ctx, seen ? '#9ff0c8' : '#ffe066', 0, -30, 6, 4);
+      break;
+    }
+    case 'dungeon': {
+      box(ctx, ink, -15, -19, 30, 19);
+      box(ctx, '#6c6878', -14, -18, 28, 18);
+      box(ctx, '#8c889c', -14, -18, 28, 3);
+      box(ctx, '#141020', -7, -13, 14, 13);
+      box(ctx, '#141020', -5, -15, 10, 2);
+      const glow = Math.floor(clock * 4) % 2;
+      box(ctx, glow ? '#ff8a3c' : '#ffb85c', -9, -16, 2, 3);
+      box(ctx, glow ? '#ffb85c' : '#ff8a3c', 7, -16, 2, 3);
+      break;
+    }
+    case 'landmark': {
+      box(ctx, ink, -6, -32, 12, 32);
+      box(ctx, '#a8a4b8', -5, -31, 10, 31);
+      box(ctx, '#c8c4d8', -5, -31, 3, 31);
+      box(ctx, '#7a7690', 2, -31, 3, 31);
+      box(ctx, '#7ad8ff', -2, -24, 4, 4);
+      box(ctx, '#5a5670', -8, -2, 16, 2);
+      break;
+    }
+    case 'shard': {
+      const y = -14 + Math.round(Math.sin(clock * 3) * 2);
+      box(ctx, '#fff6c2', -1, y - 8, 2, 16);
+      box(ctx, '#fff6c2', -8, y - 1, 16, 2);
+      box(ctx, '#ffe066', -3, y - 3, 6, 6);
+      box(ctx, '#ffffff', -1, y - 1, 2, 2);
+      box(ctx, '#00000030', -5, -1, 10, 2);
+      break;
+    }
+    case 'lair': {
+      box(ctx, ink, -10, -40, 20, 40);
+      box(ctx, '#3c2c48', -9, -39, 18, 39);
+      box(ctx, '#5c4468', -9, -39, 5, 39);
+      for (let k = -9; k < 9; k += 4) box(ctx, '#3c2c48', k, -43, 2, 4);
+      box(ctx, '#ff4a4a', -2, -30, 4, 3);
+      box(ctx, '#ff4a4a', -2, -18, 4, 3);
+      box(ctx, '#100818', -4, -8, 8, 8);
+      break;
+    }
+    case 'island': {
+      box(ctx, '#5a3c26', -1, -26, 2, 24);
+      box(ctx, '#3c9a4a', -10, -28, 20, 3);
+      box(ctx, '#2c7a3a', -7, -31, 14, 3);
+      box(ctx, '#3c9a4a', -12, -25, 5, 2);
+      box(ctx, '#3c9a4a', 7, -25, 5, 2);
+      box(ctx, '#e8d8a0', -16, -3, 32, 3);
+      box(ctx, '#f8ecc0', -12, -4, 24, 1);
+      break;
+    }
+    case 'wreck': {
+      box(ctx, ink, -18, -12, 34, 12);
+      box(ctx, '#4a3a30', -17, -11, 32, 10);
+      box(ctx, '#3a2c24', -17, -6, 32, 2);
+      box(ctx, '#2a2420', 2, -30, 2, 20);
+      box(ctx, '#c8c0b0', 4, -28, 9, 7);
+      box(ctx, '#a8a090', 6, -21, 6, 3);
+      box(ctx, '#7ad8ff', -20, -1, 8, 1);
+      box(ctx, '#7ad8ff', 12, -1, 8, 1);
+      break;
+    }
+    case 'marvel': {
+      box(ctx, ink, -14, -26, 28, 26);
+      box(ctx, rgb(b.water, 60), -13, -25, 26, 25);
+      box(ctx, rgb(b.water, -30), -8, -18, 16, 18);
+      box(ctx, '#f4f0ff', -13, -25, 26, 3);
+      box(ctx, '#ffe066', -2, -14, 4, 4);
+      break;
+    }
+  }
+}

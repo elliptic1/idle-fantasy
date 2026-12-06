@@ -1,0 +1,145 @@
+// Chunk cache + a 96x96 local tangent chart around the party (design §2.4).
+// Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
+// 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
+import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, WATER, type Chunk, type Poi } from './gen';
+import { ihash } from './noise';
+import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
+
+export const WIN = 96;
+const HALF = WIN / 2 + 0.5;
+const RECENTER = 16;
+const CACHE_MAX = 64;
+
+export interface ChartPoi extends Poi { cx: number; cy: number }
+
+export class Chart {
+  readonly tiles = new Uint8Array(WIN * WIN);
+  readonly biome = new Uint8Array(WIN * WIN);
+  readonly tid = new Uint32Array(WIN * WIN);
+  pois: ChartPoi[] = [];
+  anchor: V3 = [0, 0, 1];
+  face = 4; ai = 0; aj = 0;
+  /** Tangent vectors (in tiles) of one step in i and in j at the anchor. */
+  ex: V3 = [1, 0, 0]; ey: V3 = [0, 1, 0];
+  private g00 = 1; private g01 = 0; private g11 = 1; private det = 1;
+  private cache = new Map<string, Chunk>();
+  private built = false;
+
+  constructor(readonly seed: number) {}
+
+  chunk(face: number, cx: number, cy: number) {
+    const key = chunkKey(face, cx, cy);
+    let c = this.cache.get(key);
+    if (c) {
+      this.cache.delete(key);
+      this.cache.set(key, c);
+      return c;
+    }
+    c = generateChunk(this.seed, face, cx, cy);
+    this.cache.set(key, c);
+    while (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value!);
+    return c;
+  }
+
+  get cached() { return this.cache.size; }
+
+  /** Recentre when needed and warm the cache (at most one new chunk per call). */
+  update(p: V3) {
+    const c = this.built ? this.toChart(p) : null;
+    if (!c || Math.abs(c.x - HALF) > RECENTER || Math.abs(c.y - HALF) > RECENTER) { this.rebuild(p); return; }
+    const t = tileOf(p);
+    const cx = Math.floor(t.i / CHUNK), cy = Math.floor(t.j / CHUNK);
+    for (let r = 1; r <= 2; r++) {
+      for (let j = -r; j <= r; j++) {
+        for (let i = -r; i <= r; i++) {
+          if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+          const x = cx + i, y = cy + j;
+          if (x < 0 || y < 0 || x >= N / CHUNK || y >= N / CHUNK) continue;
+          if (!this.cache.has(chunkKey(t.face, x, y))) { this.chunk(t.face, x, y); return; }
+        }
+      }
+    }
+  }
+
+  rebuild(p: V3) {
+    const t = tileOf(p);
+    this.face = t.face; this.ai = t.i; this.aj = t.j;
+    this.anchor = fromFace(t.face, t.i + 0.5, t.j + 0.5);
+    this.ex = scale(sub(fromFace(t.face, t.i + 1, t.j + 0.5), fromFace(t.face, t.i, t.j + 0.5)), RADIUS);
+    this.ey = scale(sub(fromFace(t.face, t.i + 0.5, t.j + 1), fromFace(t.face, t.i + 0.5, t.j)), RADIUS);
+    this.g00 = dot(this.ex, this.ex); this.g01 = dot(this.ex, this.ey); this.g11 = dot(this.ey, this.ey);
+    this.det = this.g00 * this.g11 - this.g01 * this.g01;
+    this.built = true;
+    const seen = new Set<string>();
+    const pois: ChartPoi[] = [];
+    const take = (c: Chunk) => {
+      const key = chunkKey(c.face, c.cx, c.cy);
+      if (seen.has(key)) return;
+      seen.add(key);
+      for (const q of c.pois) {
+        const cc = this.toChart(q.p);
+        if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < WIN && cc.y < WIN) pois.push({ ...q, cx: cc.x, cy: cc.y });
+      }
+    };
+    const seedFace = this.seed ^ Math.imul(this.face + 1, 0x9e3779b1);
+    for (let cj = 0; cj < WIN; cj++) {
+      for (let ci = 0; ci < WIN; ci++) {
+        let face = this.face;
+        let i = this.ai + ci - WIN / 2, j = this.aj + cj - WIN / 2;
+        let fs = seedFace;
+        if (i < 0 || j < 0 || i >= N || j >= N) {
+          const q = tileOf(this.fromChart(ci + 0.5, cj + 0.5));
+          face = q.face; i = q.i; j = q.j;
+          fs = this.seed ^ Math.imul(face + 1, 0x9e3779b1);
+        }
+        const c = this.chunk(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+        take(c);
+        const s = (j - c.cy * CHUNK) * CHUNK + (i - c.cx * CHUNK);
+        const d = cj * WIN + ci;
+        this.tiles[d] = c.tiles[s];
+        this.biome[d] = c.biome[s];
+        this.tid[d] = ihash(fs, i, j);
+      }
+    }
+    this.pois = pois;
+  }
+
+  /** Chart coordinates of a surface point (cell (ci, cj) covers [ci, ci+1) x [cj, cj+1)). */
+  toChart(p: V3) {
+    const k = dot(p, this.anchor);
+    if (k <= 0.5) return null;
+    const d: V3 = [(p[0] / k - this.anchor[0]) * RADIUS, (p[1] / k - this.anchor[1]) * RADIUS, (p[2] / k - this.anchor[2]) * RADIUS];
+    const v = this.dir(d);
+    return { x: HALF + v.x, y: HALF + v.y };
+  }
+
+  /** Chart-space components of a tangent vector given in tiles. */
+  dir(t: V3) {
+    const a = dot(t, this.ex), b = dot(t, this.ey);
+    return { x: (a * this.g11 - b * this.g01) / this.det, y: (b * this.g00 - a * this.g01) / this.det };
+  }
+
+  fromChart(x: number, y: number): V3 {
+    const u = x - HALF, v = y - HALF;
+    const q: V3 = [
+      this.anchor[0] + (this.ex[0] * u + this.ey[0] * v) / RADIUS,
+      this.anchor[1] + (this.ex[1] * u + this.ey[1] * v) / RADIUS,
+      this.anchor[2] + (this.ex[2] * u + this.ey[2] * v) / RADIUS,
+    ];
+    const l = Math.hypot(q[0], q[1], q[2]);
+    return [q[0] / l, q[1] / l, q[2] / l];
+  }
+
+  /** Tile type under a surface point (falls back to the pure generator outside the chart). */
+  tileAt(p: V3): number {
+    const c = this.toChart(p);
+    if (c) {
+      const x = Math.floor(c.x), y = Math.floor(c.y);
+      if (x >= 0 && y >= 0 && x < WIN && y < WIN) return this.tiles[y * WIN + x];
+    }
+    return terrain(this.seed, p);
+  }
+
+  blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }
+  water(p: V3) { return WATER[this.tileAt(p)] === 1; }
+}
