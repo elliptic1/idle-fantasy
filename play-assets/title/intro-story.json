@@ -1,0 +1,31 @@
+{
+  "planet": "Orrin",
+  "cards": [
+    {
+      "text": "The world of Orrin is small. Walk far enough and you come home from the other side.",
+      "seconds": 7.5
+    },
+    {
+      "text": "For an age, the Starforge at its heart lit every road and warmed every blade.",
+      "seconds": 7.5
+    },
+    {
+      "text": "Then the forge-light dimmed. Mist rolled over the far regions, and strange beasts walked out of it.",
+      "seconds": 7.5
+    },
+    {
+      "text": "Four friends from Sunpetal Downs set out with a bronze sword, a spear, a knife and a crooked staff.",
+      "seconds": 7.5
+    },
+    {
+      "text": "Every battle teaches them something. Every coin can reforge their gear.",
+      "seconds": 7.5
+    },
+    {
+      "text": "They will keep walking, even while you rest. Watch over them.",
+      "seconds": 7.5
+    }
+  ],
+  "totalSeconds": 45.0,
+  "skip": "Tap SKIP (top right) or press Back at any time; tap anywhere else to advance a card."
+}

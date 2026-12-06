@@ -26,7 +26,7 @@ Email **elliptic1@gmail.com**. Select **Game**.
 
 | Question topic | Answer |
 | --- | --- |
-| Violence | Yes. Cartoon pixel-art battles against fantasy monsters. Use the applicable fantasy/non-realistic options. |
+| Violence | Yes. Cartoon 16-bit pixel battles and spells against fantasy monsters. Defeated monsters vanish. Use the applicable fantasy or non-realistic options. |
 | Realistic violence, blood or gore | No |
 | Sexual content, nudity, profanity, drugs, alcohol, tobacco | No |
 | Real-money or simulated gambling, paid random items | No |
@@ -50,8 +50,9 @@ Recommend **13–15**, **16–17**, and **18 and over**, given the intended audi
 | Data shared | None |
 | Account creation | No accounts |
 | Data deletion request | Not applicable. Progress is stored locally. Players can clear it from Android’s App info → Storage → Clear storage. |
+| Is data encrypted in transit? | Not applicable (nothing is transmitted) |
 
-The game has no analytics, advertising or cloud-save integration. Local game progress does not leave the Android app. [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469)
+The game has no analytics, advertising, crash reporting, or cloud-save integration, and the merged manifest has no INTERNET permission (lead confirmed, main@3c63406). The manifest sets `android:allowBackup="true"`, so Android Auto Backup may include the local save in the user’s own Google backup. That transfer is handled by Android, and the developer never receives the data, so “No data collected” is still my reading of Google’s guidance. If Todd wants no ambiguity at all, the lead can set `allowBackup="false"`. [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469)
 
 ### Other declarations
 
@@ -61,8 +62,8 @@ The game has no analytics, advertising or cloud-save integration. Local game pro
 | Financial features | My app doesn’t provide any financial features. |
 | Health features | My app doesn’t provide any health features. |
 | News or magazine app | No |
-| Foreground services | None expected |
-| Special, sensitive, or restricted permissions | None expected |
+| Foreground services | None. The manifest declares no foreground service. |
+| Special, sensitive, or restricted permissions | None. The merged manifest has no permissions except AndroidX’s library-internal `com.tbse.idlefantasy.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which is a signature-level permission scoped to this app and needs no declaration. INTERNET was removed. |
 
 ## 3. Grow users → Store presence → Store settings
 
@@ -81,12 +82,15 @@ The game has no analytics, advertising or cloud-save integration. Local game pro
 - **Full description** — paste [full.txt](play-assets/full.txt).
 - **App icon** — use [icon-512.png](play-assets/icon-512.png).
 - **Feature graphic** — use [feature-graphic-1024x500.png](play-assets/feature-graphic-1024x500.png).
-- **Listing images made using AI image generation** — No. The icon and feature graphic were drawn in code on pixel grids and scaled with nearest-neighbor sampling. The icon blade follows the game’s reference forge design. The feature graphic combines original bitmap lettering, procedurally drawn scenery, hand-specified hero sprites, and four sample swords from the deterministic game-design sprite forge.
+- **Listing images made using AI image generation** — No. The icon and feature graphic were drawn by Python code (`play-assets/pixelkit.py`, `play-assets/render-art.py`, using Pillow) on small pixel grids, then scaled up with nearest-neighbour sampling. The planet, sky and clouds are procedural. Swords are carved from shape functions with per-pixel bevel shading. The four hero sprites are hand-typed 20 × 22 material maps that the code shades. The logo uses original bitmap glyphs defined in the same code. No AI image generation or editing tool, stock art, or external font was used.
+- **Screenshots** — captured by the lead from the release build.
 
 ## 5. Release notes · 1.0.0
 
 ```text
 <en-US>
-The first release of Idle Fantasy. Guide four heroes over a curved pixel world, battle monsters automatically, and watch your gear change as you upgrade. Earn coins while you’re away.
+The first release of Idle Fantasy. Four heroes roam a tiny 16-bit world on their own, fighting monsters and finding loot. Spend experience to level up your heroes and gold to reforge their gear. Your party keeps exploring while you're away.
 </en-US>
 ```
+
+Only use this note once the XP pool, gold upgrades, and offline summary are in the build. Otherwise, trim it to match the claims checklist in [store-listing.md](play-assets/store-listing.md).

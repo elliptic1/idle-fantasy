@@ -1,9 +1,20 @@
-A bronze sword is only the beginning. Guide four heroes over the curve of a tiny pixel world and see what their gear becomes.
+Four heroes. One tiny world. No tapping required.
 
-Your party runs on its own. Drag left or right to steer across an endless overworld, and when you run into monsters, your heroes fight automatically.
+Idle Fantasy is a relaxed 16-bit pixel RPG that plays itself. Your party of four (a Warrior, a Knight, a Rogue and an Arcanist) roams a small, round planet on its own. They fight the monsters they meet, open chests, and equip better loot as they find it. You can simply watch.
 
-Spend the coins you earn to reforge your equipment. Every upgrade changes the forge mark on your item. As your gear reaches higher levels and tiers, the forge draws new pixel art. Watch a humble blade gain gold fittings, gems, and an elemental glow.
+GROW YOUR HEROES WITH EXPERIENCE
+Every battle adds experience to your party's pool. When you're ready, spend it to level up your heroes and improve their stats, skills and spells. Level one hero at a time, or tap Level All to spend the pool across the party.
 
-When you close the game, your party earns a limited amount of coins while you’re away. Collect them the next time you open the game and put them toward your next upgrade.
+REFORGE YOUR GEAR WITH GOLD
+Monsters and chests drop gold. Spend it to upgrade weapons, armor and accessories, and the forge redraws each item's pixel art as it improves. A plain bronze sword gains gold fittings, then gems, then an elemental glow. Upgrade Best puts your gold into the strongest upgrade available.
 
-Idle Fantasy is free to play and works offline. There are no ads, in-app purchases, or accounts.
+A WORLD THAT CURVES AWAY
+Look ahead and the horizon bends. Walk far enough and you come back around. New regions open as your party grows stronger, each with its own monsters. If you like, nudge the party left or right, or choose where to explore next.
+
+WHILE YOU WERE AWAY
+Your heroes keep exploring while the game is closed. When you return, a summary shows the experience and gold they earned, ready for you to spend. Offline earnings slow down after several hours and stop at a cap, and new regions still have to be reached in play, so a long break won't skip the adventure.
+
+A short prologue introduces the world of Orrin, and you can skip it at any time. An original chiptune soundtrack plays along, and you can mute it in Settings.
+
+FREE, OFFLINE, NO ADS
+Idle Fantasy is free. It has no ads, no in-app purchases, no accounts and no data collection. It works fully offline, and your progress is saved on your device.
