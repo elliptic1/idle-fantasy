@@ -411,8 +411,9 @@ export function readSave(raw: string | null, now: number): Game {
 
 // ---- formatting -----------------------------------------------------------------
 export function format(n: number) {
-  const scales = [[1e12, 1e12, 'T'], [1e9, 1e9, 'B'], [1e6, 1e6, 'M'], [1e5, 1e3, 'K']] as const;
+  const scales = [[1e12, 1e12, 'T'], [1e9, 1e9, 'B'], [1e6, 1e6, 'M']] as const;
   for (const [min, d, s] of scales) if (n >= min) return (n / d).toPrecision(3).replace(/\.0+$|(\.\d*?)0+$/, '$1') + s;
+  if (n >= 100_000) return `${Math.floor(n / 1000)}K`;
   return Math.floor(n).toLocaleString('en-US');
 }
 

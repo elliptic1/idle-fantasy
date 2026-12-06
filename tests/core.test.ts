@@ -140,9 +140,14 @@ test('loot auto-equips higher tiers and salvages the rest; numbers stay readable
   assert.ok(!r.equipped && r.gold > 0);
   assert.ok(E.lootTier(0, 0) <= E.tierCap(0));
   assert.ok(E.monsterXp(g, 9, 3) < 1e9, 'endgame boss XP stays far below billions');
+});
+
+test('format abbreviates six-digit values without scientific notation or rounding into the next unit', () => {
   assert.equal(E.format(1234), '1,234');
   assert.equal(E.format(2_320_000), '2.32M');
+  assert.equal(E.format(100_000), '100K');
   assert.equal(E.format(193_137), '193K');
+  assert.equal(E.format(999_999), '999K');
   assert.equal(E.format(99_999), '99,999');
   assert.equal(E.format(1_000_000), '1M');
 });
