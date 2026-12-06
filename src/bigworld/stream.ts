@@ -140,6 +140,16 @@ export class Chart {
     return terrain(this.seed, p);
   }
 
+  /** Biome palette under a surface point (chart only; 0 outside). */
+  paletteAt(p: V3): number {
+    const c = this.toChart(p);
+    if (c) {
+      const x = Math.floor(c.x), y = Math.floor(c.y);
+      if (x >= 0 && y >= 0 && x < WIN && y < WIN) return this.biome[y * WIN + x];
+    }
+    return 0;
+  }
+
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }
   water(p: V3) { return WATER[this.tileAt(p)] === 1; }
 }

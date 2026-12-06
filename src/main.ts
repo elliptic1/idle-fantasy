@@ -11,6 +11,9 @@ import { generate } from './sprite-forge.js';
 import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
+import { hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, type GlobeView } from './bigworld/mapview';
+import type { JournalEntry } from './bigworld/explore';
+import { angle, RADIUS } from './bigworld/sphere';
 import { Shop } from './iap/billing';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
@@ -326,51 +329,121 @@ function showGear() {
 }
 
 // ---- Map ---------------------------------------------------------------------------
-const MAP_COLORS = ['#7cc66a', '#3f8a5a', '#e0b063', '#5a7f86', '#e6f2f6', '#b25a3a', '#5fd0c4', '#9a7ad0', '#e070c8', '#6a5a9a'];
+// ---- Map: fogged globe + journal (Big World) ------------------------------------------------
+const KIND_LABEL: Record<string, string> = {
+  town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
+  lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel',
+};
+const FILTERS: [string, string[]][] = [
+  ['All', []], ['Towns', ['town', 'port']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island']],
+  ['Wrecks', ['wreck']], ['Shards', ['shard']], ['Guardians', ['lair']],
+];
+let mapView: GlobeView | null = null;
+let mapFilter = 'All';
+let mapSelected: string | undefined;
+
 function showMap() {
   showSheet('map', 'World Map');
-  const planet = node('canvas', 'planet');
-  planet.width = planet.height = 160;
-  const ctx = planet.getContext('2d')!;
-  const cx = 80, cy = 80, r = 64;
-  for (let y = -r; y <= r; y++) {
-    const w = Math.floor(Math.sqrt(r * r - y * y));
-    ctx.fillStyle = y < -r * 0.45 ? '#5a8fca' : y < r * 0.35 ? '#46719f' : '#355a86';
-    ctx.fillRect(cx - w, cy + y, w * 2, 1);
-  }
-  REGIONS.forEach((_, i) => {
-    const a = -Math.PI / 2 + i * (Math.PI * 2 / REGIONS.length);
-    const x = Math.round(cx + Math.cos(a) * r * 0.66);
-    const y = Math.round(cy + Math.sin(a) * r * 0.66);
-    const open = i <= game.unlocked;
-    ctx.fillStyle = '#1e2433';
-    ctx.fillRect(x - 8, y - 6, 16, 12);
-    ctx.fillRect(x - 6, y - 8, 12, 16);
-    ctx.fillStyle = open ? MAP_COLORS[i] : '#9aa0b4';
-    ctx.fillRect(x - 7, y - 5, 14, 10);
-    ctx.fillRect(x - 5, y - 7, 10, 14);
-    if (!open) { ctx.fillStyle = '#ffffff66'; ctx.fillRect(x - 6, y - 3, 12, 2); ctx.fillRect(x - 4, y + 1, 9, 2); }
-    if (i === game.region) { ctx.fillStyle = '#1e2433'; ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillStyle = '#ffe066'; ctx.fillRect(x - 2, y - 2, 4, 4); }
-  });
-  content.append(planet, node('p', 'panel-meta', 'Your party roams on its own. Send them to any unlocked region. Defeat each guardian to relight its Waystone and lift the mist from the next region.'));
-  REGIONS.forEach((reg, i) => {
-    const open = i <= game.unlocked;
-    const row = node('div', `map-row${i === game.region ? ' here' : ''}`);
-    const info = node('div', 'row-info');
-    info.append(node('strong', '', open ? reg.name : '??? Misty region'), node('small', '', open ? `${reg.lore}${i < game.unlocked ? ' · Waystone lit' : ''}` : 'Defeat the previous guardian to reveal it.'));
-    const b = button(i === game.region ? 'Here' : open ? 'Travel' : 'Locked', 'buy', () => {
-      if (!travel(game, i)) return;
-      world.travelTo(i);
-      sfx('region');
-      save();
-      sheet.close();
-      refreshHud();
+  const ex = world.explorer;
+  const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 48 };
+  mapView = view;
+  const canvas = node('canvas', 'planet globe');
+  canvas.width = canvas.height = MAP_PX;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(MAP_PX, MAP_PX);
+  let queued = false;
+  const draw = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      renderGlobe(ctx, img, view, { explorer: ex, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn, selected: mapSelected });
     });
-    b.disabled = !open || i === game.region;
-    row.append(node('span', 'map-index', String(i + 1)), info, b);
-    content.append(row);
+  };
+  // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
+  const pts = new Map<number, { x: number; y: number }>();
+  let moved = 0, pinch = 0;
+  const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
+  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointermove', e => {
+    const last = pts.get(e.pointerId);
+    if (!last) return;
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      const before = Math.hypot(a.x - b.x, a.y - b.y);
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const [c, d] = [...pts.values()];
+      const after = Math.hypot(c.x - d.x, c.y - d.y);
+      if (before > 0) { view.zoom = Math.max(1, Math.min(256, view.zoom * after / before)); pinch++; draw(); }
+      return;
+    }
+    const dx = (e.clientX - last.x) * scale(), dy = (e.clientY - last.y) * scale();
+    moved += Math.abs(dx) + Math.abs(dy);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    rotateGlobe(view, dx, dy);
+    draw();
   });
+  const up = (e: PointerEvent) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (moved < 4 && !pinch) {
+      const r = canvas.getBoundingClientRect();
+      const hit = hitGlobe(view, ex.journal, (e.clientX - r.left) * scale(), (e.clientY - r.top) * scale());
+      mapSelected = hit?.id;
+      showMap();
+    }
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('wheel', e => { e.preventDefault(); view.zoom = Math.max(1, Math.min(256, view.zoom * (e.deltaY < 0 ? 1.25 : 0.8))); draw(); }, { passive: false });
+  canvas.addEventListener('dblclick', () => { view.c = world.pos; view.u = world.heading; draw(); });
+
+  const tools = node('div', 'map-tools');
+  tools.append(
+    button('−', 'buy', () => { view.zoom = Math.max(1, view.zoom / 2); draw(); }),
+    button('Party', 'buy', () => { view.c = world.pos; view.u = world.heading; draw(); }),
+    button('+', 'buy', () => { view.zoom = Math.min(256, view.zoom * 2); draw(); }),
+  );
+  const counts = (kinds: string[]) => ex.journal.filter(j => kinds.includes(j.kind)).length;
+  const meta = node('p', 'panel-meta',
+    `${world.placeName} · Lv ${Math.round(world.placeLevel)} · ${(ex.cellsSeen * 16).toLocaleString('en-US')} tiles explored · ` +
+    `Towns ${counts(['town', 'port'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island'])} · Shards ${ex.shards}/25`);
+  content.append(canvas, tools, meta);
+
+  const sel = ex.journal.find(j => j.id === mapSelected);
+  if (sel) content.append(placeRow(sel, true));
+
+  const chips = node('div', 'map-filters');
+  for (const [name] of FILTERS) {
+    const c = button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); });
+    chips.append(c);
+  }
+  content.append(chips);
+  const kinds = FILTERS.find(f => f[0] === mapFilter)![1];
+  const list = ex.journal.filter(j => !kinds.length || kinds.includes(j.kind));
+  if (!list.length) content.append(node('p', 'panel-meta', 'Nothing here yet. Places appear in the journal when your party reaches them.'));
+  for (const j of list.slice(0, 120)) content.append(placeRow(j, false));
+  draw();
   close.focus();
+}
+
+function placeRow(j: JournalEntry, selected: boolean) {
+  const row = node('div', `map-row${selected ? ' here' : ''}`);
+  const info = node('div', 'row-info');
+  const reg = world.planet.regions[j.region];
+  const dist = Math.round(angle(world.pos, j.p) * RADIUS);
+  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away`));
+  const town = j.kind === 'town' || j.kind === 'port';
+  const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
+    if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
+    else { world.headToward(j.p, j.name); sheet.close(); }
+  });
+  b.disabled = dist < 2;
+  const dot = node('span', 'map-index', '◆');
+  dot.style.color = KIND_COLOR[j.kind];
+  row.append(dot, info, b);
+  row.addEventListener('click', e => { if (e.target === b) return; mapSelected = j.id; if (mapView) { mapView.c = j.p; } showMap(); });
+  return row;
 }
 
 // ---- Shop (Google Play in-app purchases; unavailable on the web build) -------------------

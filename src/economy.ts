@@ -1,5 +1,6 @@
 import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
+import type { WorldSave } from './bigworld/explore';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
@@ -50,7 +51,7 @@ export interface Game {
   /** IAP ledger: purchase tokens already granted (prevents double grants) and one-time ownership. */
   iap: { granted: string[]; owned: string[] };
   /** Big World: party position (unit vector) and heading on the planet. */
-  world?: { p: [number, number, number]; f: [number, number, number]; pole?: [number, number, number] };
+  world?: WorldSave;
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
@@ -115,7 +116,8 @@ export function luck(g: Game, i: number) {
 }
 
 export function rewardBonus(g: Game) {
-  return 1 + g.heroes.reduce((sum, _, i) => sum + luck(g, i), 0) / 4;
+  const shards = Math.min(25, Math.max(0, g.world?.shards ?? 0));
+  return (1 + g.heroes.reduce((sum, _, i) => sum + luck(g, i), 0) / 4) * (1 + 0.01 * shards);
 }
 
 /** Average damage multiplier from spells: every 4th action casts the best known spell. */

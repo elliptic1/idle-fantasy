@@ -77,3 +77,27 @@ test('A* walks around a wall and falls back to the best partial path', async () 
   const partial = astar(tiles, S, { x: 4, y: 4 }, { x: 28, y: 4 });
   assert.ok(partial.at(-1)!.x === 15, 'best partial node is next to the wall');
 });
+
+test('fog of war reveals, round-trips through the save and respects caps', async () => {
+  const { Explorer, FOG_CAP, JOURNAL_CAP, SHARD_CAP } = await import('../src/bigworld/explore');
+  const seed = 31337;
+  const pl = planet(seed);
+  const save = { p: pl.spawn, f: [1, 0, 0] as V3 };
+  const ex = new Explorer(seed, save);
+  const src = { tileAt: (q: V3) => terrain(seed, q), paletteAt: () => 0 };
+  const fresh = ex.reveal(pl.spawn, src);
+  assert.ok(fresh > 10);
+  assert.equal(ex.reveal(pl.spawn, src), 0, 'revealing the same spot again finds nothing new');
+  const t = tileOf(pl.spawn);
+  assert.ok(ex.cell(t.face, t.i, t.j)?.seen);
+  const copy = JSON.parse(JSON.stringify(save));
+  const ex2 = new Explorer(seed, copy);
+  assert.equal(ex2.cellsSeen, ex.cellsSeen);
+  assert.deepEqual(ex2.cell(t.face, t.i, t.j), ex.cell(t.face, t.i, t.j));
+  for (let k = 0; k < JOURNAL_CAP + 20; k++) ex.record({ id: `x${k}`, kind: 'landmark', name: 'L', region: 0, p: pl.spawn, at: k });
+  assert.equal(ex.journal.length, JOURNAL_CAP);
+  assert.equal(ex.record({ id: `x${JOURNAL_CAP + 19}`, kind: 'landmark', name: 'L', region: 0, p: pl.spawn, at: 0 }), false, 'no duplicates');
+  for (let k = 0; k < 30; k++) ex.addShard();
+  assert.equal(ex.shards, SHARD_CAP);
+  assert.ok(FOG_CAP >= 8000);
+});

@@ -215,3 +215,10 @@ h1, h2, p { margin: 0; }
 .shop-icon.timeskip::after { background: #9fb8ff; box-shadow: inset 3px 3px #e6ecff, inset -3px -3px #4a5fa8; border-radius: 50%; transform: none; }
 .shop-icon.bundle::after { background: #e070c8; box-shadow: inset 3px 3px #ffd6f4, inset -3px -3px #8a3a7a; }
 .shop-intro { margin-bottom: 2.4cqw; }
+
+.globe { width: min(72cqw, 340px); border-radius: 50%; touch-action: none; cursor: grab; }
+.map-tools { display: flex; justify-content: center; gap: 2cqw; margin: 0 0 2cqw; }
+.map-tools .buy { min-width: 4.2em; }
+.map-filters { display: flex; flex-wrap: wrap; gap: 1.4cqw; margin: 2cqw 0; }
+.chip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 0.35em 0.9em; font: inherit; font-size: clamp(12px, 3cqw, 16px); }
+.chip.on { border-color: #ffe066; color: #ffe066; }

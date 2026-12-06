@@ -7,9 +7,11 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite } from './bigworld/sprites';
 import { cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
+import { Explorer, SHARD_CAP } from './bigworld/explore';
+import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
-  lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, recordKill, spells, type Game,
+  format, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
 
@@ -155,7 +157,7 @@ export interface Signals {
   region: () => void;
 }
 
-interface Target { p: V3; look: MonsterLook; name: string; boss: boolean }
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; delve?: string; guardian?: string }
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
@@ -194,7 +196,10 @@ export class World {
   private pathAt = -99;
   private nextDangerCheck = 0;
   private warnedRegion = -1;
-  private visited = new Set<string>();
+  readonly explorer: Explorer;
+  private nextReveal = 0;
+  private delve: { poi: ChartPoi; left: number; next: number } | null = null;
+  private lairBlock = new Map<string, number>();
   power = 0;
   region = -1;
   placeName = '';
@@ -220,6 +225,7 @@ export class World {
       w.p = norm(w.p);
       w.f = tangent(w.p, w.f);
     }
+    this.explorer = new Explorer(game.seed, game.world!);
     const pole = game.world!.pole;
     this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
     game.world!.pole = this.pole;
@@ -232,6 +238,7 @@ export class World {
   get pos(): V3 { return this.game.world!.p; }
   get heading(): V3 { return this.game.world!.f; }
   get atSea() { return this.boat; }
+  get intendedPole(): V3 { return this.pole; }
 
   get status() {
     const b = this.battle;
@@ -255,13 +262,49 @@ export class World {
   /** v1 map travel: jump to the planet region that stands in for v1 region r. */
   travelTo(r: number) {
     const at = placeForRegion(this.game.seed, r);
-    this.pole = norm(cross(at.p, at.f));
-    this.game.world = { p: at.p, f: at.f, pole: this.pole };
+    this.jump(at.p, at.f);
+  }
+
+  /** Teleport (fast travel / v1 map). Keeps fog, journal and found places. */
+  jump(p: V3, f: V3) {
+    const w = this.game.world!;
+    w.p = p; w.f = tangent(p, f);
+    this.pole = norm(cross(w.p, w.f));
+    w.pole = this.pole;
     this.path = [];
-    this.chart.rebuild(at.p);
-    this.boat = false; this.boatT = 0;
+    this.delve = null;
+    this.chart.rebuild(p);
+    this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
     this.reset();
     this.checkRegion(true);
+    this.explorer.reveal(p, this.tileSource);
+  }
+
+  /** Free fast travel to a discovered town or port. */
+  fastTravel(id: string) {
+    const e = this.explorer.journal.find(x => x.id === id);
+    if (!e || (e.kind !== 'town' && e.kind !== 'port')) return false;
+    this.jump(e.p, this.heading);
+    // Arriving in town does not re-trigger its rest bonus.
+    this.explorer.mark(id, Date.now());
+    this.signals.sound('region');
+    this.signals.toast({ title: `Arrived at ${e.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
+    return true;
+  }
+
+  /** Point the intended heading along the great circle toward a place ("Head there"). */
+  headToward(target: V3, name: string) {
+    const p = this.pos;
+    const f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
+    this.pole = norm(cross(p, f));
+    this.game.world!.pole = this.pole;
+    this.path = [];
+    this.manualUntil = 0;
+    this.signals.toast({ title: `Heading for ${name}`, detail: 'The party will walk there on its own. Drag to change course.' });
+  }
+
+  get tileSource() {
+    return { tileAt: (q: V3) => this.chart.tileAt(q), paletteAt: (q: V3) => this.chart.paletteAt(q) };
   }
 
   /** Local (side, forward) offset in tiles from the party to a surface point. */
@@ -340,6 +383,12 @@ export class World {
       }
     }
     this.updateBoat(dt);
+    if (this.clock >= this.nextReveal) {
+      this.nextReveal = this.clock + 0.5;
+      this.explorer.reveal(w.p, this.tileSource);
+      if (!this.battle) this.checkPlaces();
+    }
+    if (this.delve && !this.battle && this.clock >= this.delve.next) this.delveFight();
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
@@ -401,10 +450,9 @@ export class World {
   private nearbyPoi() {
     let best: { id: string; p: V3 } | null = null, bd = 14;
     for (const q of this.chart.pois) {
-      if (this.visited.has(q.id) || q.kind === 'lair') continue;
+      if (this.explorer.known(q.id) || q.kind === 'lair') continue;
       const l = this.local(q.p);
       const d = Math.hypot(l.side, l.fwd);
-      if (d < 1.5) { this.visited.add(q.id); continue; }
       if (l.fwd > -2 && d < bd) { bd = d; best = q; }
     }
     return best;
@@ -476,6 +524,103 @@ export class World {
     this.pathAt = this.clock;
   }
 
+  /** Resolve places the party is standing at (design §2.7). */
+  private checkPlaces() {
+    const now = Date.now();
+    for (const q of this.chart.pois) {
+      const l = this.local(q.p);
+      if (Math.hypot(l.side, l.fwd) > 1.6) continue;
+      this.discover(q, now);
+    }
+  }
+
+  private discover(q: ChartPoi, now: number) {
+    const g = this.game, ex = this.explorer;
+    const last = ex.found[q.id] ?? 0;
+    const isNew = !ex.known(q.id);
+    const entry = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now };
+    const r = rates(g);
+    const burst = (sec: number, gold: boolean) => {
+      const xp = Math.ceil(r.xp * sec), gd = gold ? Math.ceil(r.gold * sec) : 0;
+      earnXp(g, xp); if (gd) earnGold(g, gd);
+      this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      if (gd) this.rewardFloats.push({ text: `+${gd} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+      return { xp, gd };
+    };
+    switch (q.kind) {
+      case 'town':
+      case 'port': {
+        if (now - last < 30 * 60_000) { if (isNew) ex.record(entry); return; }
+        ex.record(entry); ex.mark(q.id, now);
+        const b = burst(90, true);
+        this.signals.sound('chest');
+        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        break;
+      }
+      case 'landmark': case 'island': case 'marvel': {
+        if (!isNew) return;
+        ex.record(entry); ex.mark(q.id, now);
+        const b = burst(30, false);
+        this.signals.sound('region');
+        this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
+        break;
+      }
+      case 'shard': {
+        if (!isNew) return;
+        ex.record(entry); ex.mark(q.id, now);
+        const got = ex.addShard();
+        this.signals.sound('loot');
+        this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
+        break;
+      }
+      case 'wreck': {
+        if (last) { if (isNew) ex.record(entry); return; }
+        ex.record(entry); ex.mark(q.id, now);
+        this.signals.sound('chest');
+        g.chests++;
+        this.dropLoot(Math.max(1, tierCap(g.region)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
+        break;
+      }
+      case 'dungeon': {
+        ex.record(entry);
+        if (this.delve || now - last < 10 * 60_000) return;
+        this.delve = { poi: q, left: 3, next: this.clock + 0.6 };
+        this.signals.toast({ title: `Delving into ${q.name}`, detail: 'Three fights, then the treasure room.', tone: 'boss' });
+        break;
+      }
+      case 'lair': {
+        ex.record(entry);
+        if (now - last < 24 * 3600_000 || (this.lairBlock.get(q.id) ?? 0) > this.clock || this.battle) return;
+        const reg = this.planet.regions[q.region];
+        const info = REGIONS[reg.palette];
+        const sea = reg.sea;
+        const look: MonsterLook = sea
+          ? { archetype: [6, 7, 15][q.region % 3], hue: 190, size: 3, seed: q.region }
+          : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
+        this.enemy = null;
+        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: g.region + 1 });
+        this.signals.toast({ title: `${reg.guardian} awakens!`, detail: 'An optional guardian. Win within 40 s for a great reward.', tone: 'boss' });
+        break;
+      }
+    }
+    this.signals.save();
+  }
+
+  private delveFight() {
+    const d = this.delve!;
+    const g = this.game;
+    const reg = this.planet.regions[d.poi.region];
+    const info = REGIONS[reg.palette];
+    const roll = hash(g.seed, d.left * 31 + this.spawnCount++, 7);
+    const pick = roll % info.roster.length;
+    const archetype = info.roster[pick];
+    this.startBattle({
+      p: d.poi.p, look: { archetype, hue: info.hue[pick], size: 2, seed: roll },
+      name: `Delve ${4 - d.left}/3 · ${ADJECTIVES[reg.palette][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false,
+      delve: d.poi.id, level: g.region + 0.5,
+    });
+  }
+
   private updateBoat(dt: number) {
     const under = this.chart.water(this.pos);
     const a1 = this.chart.water(this.ahead(1.5)), a2 = this.chart.water(this.ahead(2.5));
@@ -528,7 +673,7 @@ export class World {
   }
 
   private startBattle(foe: Target) {
-    const max = monsterHp(this.game.region, foe.look.size);
+    const max = monsterHp(foe.level ?? this.game.region, foe.look.size);
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
@@ -585,6 +730,14 @@ export class World {
     const b = this.battle!;
     this.battle = null;
     const size = b.foe.look.size;
+    const lvl = b.foe.level ?? g.region;
+    if (b.foe.guardian) { this.finishGuardian(b, won); return; }
+    if (!won && b.foe.delve) {
+      this.delve = null;
+      this.nextEnemy = this.clock + 4;
+      this.signals.toast({ title: 'The delve is too deep', detail: 'The party climbs back out. Level up and return in a while.', tone: 'boss' });
+      return;
+    }
     if (!won && !b.foe.boss) {
       this.nextEnemy = this.clock + 4;
       this.signals.toast({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
@@ -599,15 +752,26 @@ export class World {
       this.signals.save();
       return;
     }
-    const xp = monsterXp(g, g.region, size);
-    const gold = monsterGold(g, g.region, size);
+    const xp = monsterXp(g, lvl, size);
+    const gold = monsterGold(g, lvl, size);
     earnXp(g, xp);
     earnGold(g, gold);
     recordKill(g, size);
     this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
-    if (size === 3) {
+    if (b.foe.delve && this.delve) {
+      const d = this.delve;
+      d.left--;
+      if (d.left > 0) d.next = this.clock + 0.8;
+      else {
+        this.delve = null;
+        this.explorer.mark(d.poi.id, Date.now());
+        g.chests++;
+        this.signals.sound('chest');
+        this.dropLoot(Math.max(1, tierCap(g.region)), `Treasure room of ${d.poi.name}`);
+      }
+    } else if (size === 3) {
       const from = REGIONS[g.region].name;
       if (defeatBoss(g)) {
         this.signals.sound('region');
@@ -619,6 +783,28 @@ export class World {
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
       this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
     }
+    this.signals.save();
+  }
+
+  private finishGuardian(b: Battle, won: boolean) {
+    const g = this.game;
+    const id = b.foe.guardian!;
+    this.signals.music('overworld');
+    if (!won) {
+      this.lairBlock.set(id, this.clock + 60);
+      this.signals.toast({ title: `${b.foe.name} holds its ground`, detail: 'Guardians are optional. Grow stronger and come back.', tone: 'boss' });
+      this.signals.save();
+      return;
+    }
+    const r = rates(g);
+    const xp = Math.ceil(r.xp * 600), gold = Math.ceil(r.gold * 600);
+    earnXp(g, xp); earnGold(g, gold);
+    g.totalKills++;
+    this.explorer.mark(id, Date.now());
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.signals.sound('region');
+    this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
+    this.dropLoot(Math.max(1, tierCap(g.region + 1)), `Guarded by the ${b.foe.name}`);
     this.signals.save();
   }
 
