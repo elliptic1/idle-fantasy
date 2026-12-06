@@ -16,6 +16,7 @@ import type { JournalEntry } from './bigworld/explore';
 import { angle, RADIUS } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
+import { combatPace, cycleCombatPace } from './party';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
 
@@ -495,6 +496,7 @@ function showSettings() {
   body.append(
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
+    toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
