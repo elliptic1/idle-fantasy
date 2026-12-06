@@ -18,7 +18,7 @@ interface IdleBillingPlugin {
   purchase(o: { id: string }): Promise<{ launched: boolean; responseCode: number }>;
   getPurchases(): Promise<{ purchases: NativePurchase[] }>;
   finish(o: { token: string; consume: boolean }): Promise<{ ok: boolean; responseCode: number }>;
-  addListener(event: 'purchasesUpdated', fn: (e: { purchases: NativePurchase[]; canceled?: boolean; error?: number }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'purchasesUpdated', fn: (e: { purchases: NativePurchase[]; snapshot?: boolean; canceled?: boolean; error?: number }) => void): Promise<PluginListenerHandle>;
 }
 
 const IdleBilling = registerPlugin<IdleBillingPlugin>('IdleBilling');
@@ -38,6 +38,8 @@ export class Shop {
   prices = new Map<string, string>();
   pendingIds = new Set<string>();
   private busy = false;
+  private connecting = false;
+  private listening = false;
 
   constructor(private readonly game: Game, private readonly events: ShopEvents) {}
 
@@ -47,16 +49,23 @@ export class Shop {
   owned(id: string) { return this.game.iap.owned.includes(id); }
 
   async start() {
-    if (this.state === 'web') return;
+    if (this.state === 'web' || this.connecting) return;
+    this.connecting = true;
+    this.state = 'connecting';
+    this.events.changed();
     try {
-      await IdleBilling.addListener('purchasesUpdated', e => {
-        if (e.canceled) this.events.canceled();
-        else if (e.error !== undefined) this.events.error(`Purchase failed (code ${e.error}).`);
-        void this.process(e.purchases ?? []);
-      });
+      if (!this.listening) {
+        await IdleBilling.addListener('purchasesUpdated', e => {
+          if (e.canceled) this.events.canceled();
+          else if (e.error !== undefined) this.events.error(`Purchase failed (code ${e.error}).`);
+          else void this.process(e.purchases ?? [], e.snapshot === true);
+        });
+        this.listening = true;
+      }
       const c = await IdleBilling.connect();
       if (!c.available) { this.state = 'unavailable'; this.events.changed(); return; }
       const { products } = await IdleBilling.queryProducts({ ids: PRODUCTS.map(p => p.id) });
+      this.prices.clear();
       for (const p of products) this.prices.set(p.id, p.price);
       this.state = 'ready';
       this.events.changed();
@@ -64,12 +73,15 @@ export class Shop {
     } catch {
       this.state = 'unavailable';
       this.events.changed();
+    } finally {
+      this.connecting = false;
     }
   }
 
   async restore() {
+    if (this.state === 'unavailable') return this.start();
     if (this.state !== 'ready') return;
-    try { await this.process((await IdleBilling.getPurchases()).purchases); } catch { /* retried on next connect */ }
+    try { await this.process((await IdleBilling.getPurchases()).purchases, true); } catch { /* retried on next connect */ }
   }
 
   async buy(id: string) {
@@ -88,15 +100,16 @@ export class Shop {
   }
 
   /** Grant + finish every PURCHASED purchase; remember PENDING ones to show them as pending. */
-  private async process(list: NativePurchase[]) {
+  private async process(list: NativePurchase[], snapshot: boolean) {
     const g = this.game;
-    this.pendingIds.clear();
+    if (snapshot) this.pendingIds.clear();
     for (const pu of list) {
       for (const id of pu.productIds) {
         const product = productById(id);
         if (!product) continue;
         if (pu.state === 'pending') { this.pendingIds.add(id); this.events.pending(product); continue; }
         if (pu.state !== 'purchased') continue;
+        this.pendingIds.delete(id);
         const before = structuredClone(g);
         let fresh = false;
         if (!product.consumable && pu.acknowledged && !g.iap.granted.includes(pu.token)) {

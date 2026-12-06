@@ -118,6 +118,7 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                     return;
                 }
                 JSObject ev = new JSObject();
+                ev.put("snapshot", true);
                 ev.put("purchases", toJsArray(purchases));
                 notifyListeners(EVENT, ev);
             }
