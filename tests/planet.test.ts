@@ -62,3 +62,18 @@ test('about 40% of the planet is ocean; spawn is open land', () => {
     assert.equal(pl.regions[regionAt(seed, pl.spawn)].level, 0);
   }
 });
+
+test('A* walks around a wall and falls back to the best partial path', async () => {
+  const { astar, lineClear } = await import('../src/bigworld/path');
+  const S = 32;
+  const tiles = new Uint8Array(S * S);
+  for (let y = 0; y < 28; y++) tiles[y * S + 16] = 4; // mountain wall with a gap at the bottom
+  const path = astar(tiles, S, { x: 4, y: 4 }, { x: 28, y: 4 });
+  assert.deepEqual(path.at(-1), { x: 28, y: 4 });
+  assert.ok(path.every(c => tiles[c.y * S + c.x] !== 4));
+  assert.ok(path.some(c => c.y >= 28), 'goes through the gap');
+  assert.equal(lineClear(tiles, S, 4.5, 4.5, 28.5, 4.5), false);
+  for (let y = 28; y < S; y++) tiles[y * S + 16] = 8; // close the gap with cliffs
+  const partial = astar(tiles, S, { x: 4, y: 4 }, { x: 28, y: 4 });
+  assert.ok(partial.at(-1)!.x === 15, 'best partial node is next to the wall');
+});

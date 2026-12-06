@@ -50,7 +50,7 @@ export interface Game {
   /** IAP ledger: purchase tokens already granted (prevents double grants) and one-time ownership. */
   iap: { granted: string[]; owned: string[] };
   /** Big World: party position (unit vector) and heading on the planet. */
-  world?: { p: [number, number, number]; f: [number, number, number] };
+  world?: { p: [number, number, number]; f: [number, number, number]; pole?: [number, number, number] };
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
@@ -126,6 +126,11 @@ export function spellMult(h: Hero) {
 
 export function partyDps(g: Game) {
   return g.heroes.reduce((sum, h, i) => sum + attack(g, i) * spellMult(h) * 1.1 / interval(g, i), 0);
+}
+
+/** Party power P: the level at which a normal foe falls in about 4 s (design §4.2). */
+export function partyPower(g: Game) {
+  return Math.log(Math.max(1e-9, partyDps(g) * 4 / 28)) / Math.log(3.4);
 }
 
 // ---- monsters & rewards -----------------------------------------------------

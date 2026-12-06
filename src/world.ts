@@ -5,10 +5,11 @@ import { BLOCKED, danger, planet, regionAt, Tile, WATER, type Planet, type PoiKi
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite } from './bigworld/sprites';
-import { dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { astar, lineClear } from './bigworld/path';
 import {
   attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
-  lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
+  lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, recordKill, spells, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
 
@@ -69,6 +70,9 @@ function project(side: number, fwd: number) {
 }
 
 const TURN_RATE = 2.4;
+/** Seconds without input before autopilot detours and danger avoidance resume. */
+const IDLE_AUTOPILOT = 6;
+const FIGHT_LIMIT = 30;
 const SEA_ROSTER: { archetype: number; name: string; hue: number }[] = [
   { archetype: 6, name: 'Sea Serpent', hue: 175 }, { archetype: 7, name: 'Giant Crab', hue: 8 },
   { archetype: 0, name: 'Drift Jelly', hue: 300 }, { archetype: 5, name: 'Storm Ray', hue: 205 },
@@ -183,6 +187,15 @@ export class World {
   /** Boat state: target (at sea or not) and embark progress 0..1. */
   private boat = false;
   private boatT = 0;
+  /** Pole of the intended great circle (pole x p = intended heading). */
+  private pole: V3 = [0, 0, 1];
+  private path: V3[] = [];
+  private pathTarget: V3 | null = null;
+  private pathAt = -99;
+  private nextDangerCheck = 0;
+  private warnedRegion = -1;
+  private visited = new Set<string>();
+  power = 0;
   region = -1;
   placeName = '';
   placeLevel = 0;
@@ -207,6 +220,9 @@ export class World {
       w.p = norm(w.p);
       w.f = tangent(w.p, w.f);
     }
+    const pole = game.world!.pole;
+    this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
+    game.world!.pole = this.pole;
     this.chart.rebuild(this.pos);
     this.boat = this.chart.water(this.pos);
     this.boatT = this.boat ? 1 : 0;
@@ -239,7 +255,9 @@ export class World {
   /** v1 map travel: jump to the planet region that stands in for v1 region r. */
   travelTo(r: number) {
     const at = placeForRegion(this.game.seed, r);
-    this.game.world = { p: at.p, f: at.f };
+    this.pole = norm(cross(at.p, at.f));
+    this.game.world = { p: at.p, f: at.f, pole: this.pole };
+    this.path = [];
     this.chart.rebuild(at.p);
     this.boat = false; this.boatT = 0;
     this.reset();
@@ -287,12 +305,15 @@ export class World {
 
     let turnBy = 0;
     if (steer) {
-      this.manualUntil = this.clock + 2.5;
+      // Drag steers the heading; the intended great circle follows it.
+      this.manualUntil = this.clock + IDLE_AUTOPILOT;
       turnBy = steer * TURN_RATE * dt;
-    } else if (this.clock >= this.manualUntil && !this.battle) {
-      turnBy = clamp(this.autopilot(), -1, 1) * TURN_RATE * dt;
+      this.path = [];
+    } else if (!this.battle) {
+      turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
     }
     if (turnBy) { w.f = turn(w.p, w.f, turnBy); this.turned += turnBy; }
+    if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
     if (!this.battle) {
@@ -345,20 +366,114 @@ export class World {
     }
   }
 
-  /** Autopilot turn request in [-1, 1]: head for foes and treasure, avoid mountains and cliffs. */
-  private autopilot() {
-    const goal = this.enemy ?? this.treasure;
-    if (goal) {
-      const l = this.local(goal.p);
-      if (l.fwd > 0.5) return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
-    }
-    const free = (a: number) => {
-      const s = Math.sin(a), c = Math.cos(a);
-      return !this.chart.blocked(this.ahead(c * 1.6, s * 1.6)) && !this.chart.blocked(this.ahead(c * 3.2, s * 3.2));
+  /** Point on the intended great circle `ahead` tiles beyond the party's projection onto it. */
+  private intendedPoint(ahead: number): V3 {
+    const p = this.pos, n = this.pole;
+    const pc = norm([p[0] - n[0] * dot(p, n), p[1] - n[1] * dot(p, n), p[2] - n[2] * dot(p, n)]);
+    return walk(pc, norm(cross(n, pc)), ahead).p;
+  }
+
+  /** Bend the intended circle away from zones well above party power (design §3, §4). */
+  private avoidDanger(force = false) {
+    const seed = this.game.seed, spawn = this.planet.spawn;
+    const p = this.pos;
+    const fi = norm(cross(this.pole, p));
+    const at = (a: number) => {
+      const f = turn(p, fi, a);
+      return { a, d: danger(seed, walk(p, f, 40).p, spawn), f };
     };
-    if (free(0)) return 0;
-    for (const a of [0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.9, -1.9, 2.6, -2.6]) if (free(a)) return Math.sign(a);
-    return 1;
+    const ahead = at(0);
+    if (!force && ahead.d <= this.power + 1) return;
+    const options = [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI].map(at);
+    const best = options.reduce((m, o) => o.d < m.d ? o : m, options[0]);
+    if (!force && best.d >= ahead.d) return;
+    this.pole = norm(cross(p, best.f));
+    this.game.world!.pole = this.pole;
+    this.path = [];
+    const reg = regionAt(seed, walk(p, fi, 40).p);
+    if (reg !== this.warnedRegion) {
+      this.warnedRegion = reg;
+      this.signals.toast({ title: 'Turning aside', detail: `${this.planet.regions[reg].name} looks too dangerous (Lv ${Math.round(ahead.d)}).`, tone: 'boss' });
+    }
+  }
+
+  /** Nearest unvisited place within 14 tiles that lies roughly ahead. */
+  private nearbyPoi() {
+    let best: { id: string; p: V3 } | null = null, bd = 14;
+    for (const q of this.chart.pois) {
+      if (this.visited.has(q.id) || q.kind === 'lair') continue;
+      const l = this.local(q.p);
+      const d = Math.hypot(l.side, l.fwd);
+      if (d < 1.5) { this.visited.add(q.id); continue; }
+      if (l.fwd > -2 && d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
+
+  /**
+   * Turn request in [-1, 1]. Always: steer around mountains and cliffs (A* on the chart when the
+   * straight line is blocked). When idle: short detours to foes, chests and places, and bend the
+   * intended heading away from zones that are too dangerous.
+   */
+  private autopilot(idle: boolean) {
+    if (this.clock >= this.nextDangerCheck) {
+      this.nextDangerCheck = this.clock + 1;
+      this.power = partyPower(this.game);
+      if (idle) this.avoidDanger();
+    }
+    let target: V3 = this.intendedPoint(40);
+    if (idle) {
+      const goal = this.enemy ?? this.treasure ?? this.nearbyPoi();
+      if (goal && this.local(goal.p).fwd > -2) target = goal.p;
+    }
+    return this.steerToward(target);
+  }
+
+  private steerToward(target: V3) {
+    const chart = this.chart;
+    const pc = chart.toChart(this.pos);
+    let aim = target;
+    if (pc) {
+      const tc = chart.toChart(target);
+      // Look at most 14 tiles along the line for obstacles.
+      const lt = this.local(target);
+      const dist = Math.hypot(lt.side, lt.fwd);
+      const k = Math.min(1, 14 / Math.max(dist, 0.001));
+      const probe = tc ? { x: pc.x + (tc.x - pc.x) * k, y: pc.y + (tc.y - pc.y) * k } : null;
+      const clear = probe && lineClear(chart.tiles, WIN, pc.x, pc.y, probe.x, probe.y);
+      if (!clear && tc) {
+        const stale = this.clock - this.pathAt > 3 || !this.path.length || !this.pathTarget || dot(this.pathTarget, target) < Math.cos(4 / RADIUS);
+        if (stale) this.plan(pc, tc, target);
+        // Aim at the farthest path node in clear line of sight.
+        let pick: V3 | null = null;
+        for (let i = this.path.length - 1; i >= 0; i--) {
+          const c = chart.toChart(this.path[i]);
+          if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y)) { pick = this.path[i]; break; }
+        }
+        if (pick) aim = pick;
+      } else if (clear) {
+        this.path = [];
+      }
+    }
+    const l = this.local(aim);
+    if (Math.hypot(l.side, l.fwd) < 0.3) return 0;
+    return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
+  }
+
+  private plan(pc: { x: number; y: number }, tc: { x: number; y: number }, target: V3) {
+    const chart = this.chart;
+    const clampC = (v: number) => Math.max(1, Math.min(WIN - 2, Math.floor(v)));
+    const start = { x: clampC(pc.x), y: clampC(pc.y) };
+    // Goal: the target cell, or where the line to it leaves the chart.
+    let gx = tc.x, gy = tc.y;
+    const m = Math.max(Math.abs(gx - pc.x), Math.abs(gy - pc.y));
+    const lim = WIN / 2 - 3;
+    if (m > lim) { gx = pc.x + (gx - pc.x) * lim / m; gy = pc.y + (gy - pc.y) * lim / m; }
+    const goal = { x: clampC(gx), y: clampC(gy) };
+    const cells = astar(chart.tiles, WIN, start, goal, 6000);
+    this.path = cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
+    this.pathTarget = target;
+    this.pathAt = this.clock;
   }
 
   private updateBoat(dt: number) {
@@ -462,6 +577,7 @@ export class World {
     }
     if (b.hp <= 0) { b.done = 0.45; return; }
     if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
+    else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
   }
 
   private finish(won: boolean) {
@@ -469,6 +585,12 @@ export class World {
     const b = this.battle!;
     this.battle = null;
     const size = b.foe.look.size;
+    if (!won && !b.foe.boss) {
+      this.nextEnemy = this.clock + 4;
+      this.signals.toast({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
+      this.avoidDanger(true);
+      return;
+    }
     if (!won) {
       bossRetreat(g);
       this.nextEnemy = this.clock + 3;
