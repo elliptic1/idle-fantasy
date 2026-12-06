@@ -157,12 +157,6 @@ h1, h2, p { margin: 0; }
   font-size: clamp(11px, 3cqw, 17px); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .buy:disabled { border-color: #666474; background: #383c4f; color: #ccc1c5; }
-.looks { margin: 2cqw 0 3.2cqw; border: 1px solid #6b6274; border-radius: 9px; padding: 2cqw; background: #302f42; }
-.looks > strong { display: block; color: #ffe0a1; font: bold clamp(15px, 4.1cqw, 23px) Georgia, serif; }
-.look-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.6cqw; padding-top: 1.8cqw; }
-.look-grid div { display: grid; justify-items: center; gap: 3px; }
-.look-grid canvas { width: min(12cqw, 64px); height: auto; }
-.look-grid small { color: #dbd0c8; font-size: clamp(10px, 2.6cqw, 15px); }
 .party-row { padding: 2.5cqw 2cqw; margin-bottom: 2.4cqw; }
 .party-row select {
   background: #3e4256; color: #fff0d3; border: 1px solid #777287; border-radius: 7px;

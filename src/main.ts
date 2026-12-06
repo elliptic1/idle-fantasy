@@ -397,16 +397,8 @@ function showGear() {
   });
   best.id = 'upgrade-best';
   top.append(best);
-  const looks = node('section', 'looks');
-  looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
-  const grid = node('div', 'look-grid');
-  for (const level of [1, 5, 10, 25, 50, 100]) {
-    const sw = node('div');
-    sw.append(gearPicture(0, { level, tier: 1 }), node('small', '', `Lv ${level}`));
-    grid.append(sw);
-  }
-  looks.append(grid);
-  content.append(top, looks);
+  // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
+  content.append(top);
   game.heroes.forEach((h, idx) => {
     const label = node('h2', 'hero-label', heroNames[idx]);
     label.append(node('span', '', jobs[h.job].name));
