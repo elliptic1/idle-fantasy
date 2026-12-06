@@ -7,7 +7,7 @@
 | App name | Idle Fantasy: Pixel Quest |
 | Default language | English (United States), en-US |
 | App or game | Game |
-| Free or paid | Free |
+| Free or paid | Free (contains optional in-app purchases through Google Play Billing) |
 | Package in the Android build | `com.tbse.idlefantasy` |
 
 Todd reviews and confirms the Play Console account and legal declarations himself.
@@ -19,6 +19,7 @@ Todd reviews and confirms the Play Console account and legal declarations himsel
 | Privacy policy URL | https://elliptic1.github.io/idle-fantasy/privacy.html |
 | App access | All functionality is available without special access. No login, credentials, or special instructions. |
 | Ads | No, my app does not contain ads. |
+| In-app purchases | Yes. Optional digital goods sold only through Google Play Billing (see §2a). |
 
 ### Content rating
 
@@ -29,10 +30,10 @@ Email **elliptic1@gmail.com**. Select **Game**.
 | Violence | Yes. Cartoon 16-bit pixel battles and spells against fantasy monsters. Defeated monsters vanish. Use the applicable fantasy or non-realistic options. |
 | Realistic violence, blood or gore | No |
 | Sexual content, nudity, profanity, drugs, alcohol, tobacco | No |
-| Real-money or simulated gambling, paid random items | No |
+| Real-money or simulated gambling, paid random items (loot boxes) | No. Every paid product has a fixed, stated reward. |
 | User interaction, chat, or user-generated content | No |
 | Shares precise location with other users | No |
-| Digital or in-app purchases | No |
+| Digital or in-app purchases | Yes (digital goods through Google Play Billing) |
 | Unrestricted web access | No |
 
 Expected rating is **ESRB Everyone 10+ (Fantasy Violence)** and **PEGI 7** for mild, non-realistic combat. This is an estimate. Verify the calculated territory ratings in the IARC Summary. [Play rating instructions](https://support.google.com/googleplay/android-developer/answer/9859655), [ESRB guide](https://www.esrb.org/ratings-guide/), [PEGI labels](https://pegi.info/what-do-the-labels-mean)
@@ -43,6 +44,8 @@ Recommend **13–15**, **16–17**, and **18 and over**, given the intended audi
 
 ### Data safety
 
+Build: `com.tbse.idlefantasy` 1.0.0 (versionCode 1), commit `19a27b3`.
+
 | Field | Answer |
 | --- | --- |
 | Does the app collect or share any required user data types? | No |
@@ -50,20 +53,42 @@ Recommend **13–15**, **16–17**, and **18 and over**, given the intended audi
 | Data shared | None |
 | Account creation | No accounts |
 | Data deletion request | Not applicable. Progress is stored locally. Players can clear it from Android’s App info → Storage → Clear storage. |
-| Is data encrypted in transit? | Not applicable (nothing is transmitted) |
+| Is data encrypted in transit? | Not applicable. The app itself sends no user data off the device. Google Play Billing traffic is handled by Google Play over its own encrypted connection. |
 
-The game has no analytics, advertising, crash reporting, or cloud-save integration, and the merged manifest has no INTERNET permission (lead confirmed, main@3c63406). The manifest sets `android:allowBackup="true"`, so Android Auto Backup may include the local save in the user’s own Google backup. That transfer is handled by Android, and the developer never receives the data, so “No data collected” is still my reading of Google’s guidance. If Todd wants no ambiguity at all, the lead can set `allowBackup="false"`. [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469)
+What actually happens:
+- **Purchases.** Payments and purchase history are handled by Google Play, under Google's privacy policy. The developer has no server and receives no payment details. The app gets the purchase token and product ID from Play on the device. It stores the tokens in the local save so a purchase can't be granted twice, then acknowledges or consumes the purchase through Play. That on-device processing is not "collection" under Google's data-safety definitions, since nothing is sent to the developer.
+- **Manifest.** The merged manifest has `com.android.vending.BILLING`, `INTERNET` and `ACCESS_NETWORK_STATE`. All three come from the Google Play Billing Library, which needs them to talk to the Play Store app and Google's servers. The game itself makes no network requests. It has no analytics, advertising, crash-reporting or cloud-save SDKs.
+- **Backup.** `android:allowBackup="true"` means Android Auto Backup may include the local save, purchase-token ledger included, in the user's own Google backup. That transfer is handled by Android and the developer never receives it.
+
+Todd should confirm the "No data collected" reading against current guidance before submitting: [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
+
+### 2a. In-app products (create in Play Console → Monetize → Products → In-app products)
+
+All eight are one-time ("managed") products. Prices were approved by Todd. Grants scale with the player's current region, go into the XP and gold pools (nothing is auto-spent), and never unlock regions or bypass the offline cap and region gates. There are no loot boxes and no randomized paid rewards, and the game can be completed without paying.
+
+| Product ID | Name | Type | Price (USD) |
+| --- | --- | --- | --- |
+| com.tbse.idlefantasy.gold.sack | Gold Sack (2h of gold) | Consumable | $0.99 |
+| com.tbse.idlefantasy.gold.chest | Gold Chest (8h of gold) | Consumable | $2.99 |
+| com.tbse.idlefantasy.gold.vault | Gold Vault (24h of gold) | Consumable | $4.99 |
+| com.tbse.idlefantasy.xp.scroll | XP Scroll (2h of XP) | Consumable | $0.99 |
+| com.tbse.idlefantasy.xp.tome | XP Tome (8h of XP) | Consumable | $2.99 |
+| com.tbse.idlefantasy.xp.grimoire | XP Grimoire (24h of XP) | Consumable | $4.99 |
+| com.tbse.idlefantasy.timeskip.4h | 4-Hour Time Skip | Consumable | $2.99 |
+| com.tbse.idlefantasy.bundle.starter | Starter Bundle (8h gold + 8h XP + 4h skip) | Non-consumable, one per account | $9.99 |
+
+The shop shows Play's localized prices. Before release, test with a license tester on the internal track.
 
 ### Other declarations
 
 | Field | Answer |
 | --- | --- |
 | Government app | No |
-| Financial features | My app doesn’t provide any financial features. |
+| Financial features | My app doesn’t provide any financial features. (Play Billing in-app purchases are not a financial feature.) |
 | Health features | My app doesn’t provide any health features. |
 | News or magazine app | No |
 | Foreground services | None. The manifest declares no foreground service. |
-| Special, sensitive, or restricted permissions | None. The merged manifest has no permissions except AndroidX’s library-internal `com.tbse.idlefantasy.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which is a signature-level permission scoped to this app and needs no declaration. INTERNET was removed. |
+| Special, sensitive, or restricted permissions | None. The merged manifest has these normal permissions: `com.android.vending.BILLING`, `INTERNET` and `ACCESS_NETWORK_STATE` (all from the Play Billing Library). It also has AndroidX’s signature-level `com.tbse.idlefantasy.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. None needs a declaration form. |
 
 ## 3. Grow users → Store presence → Store settings
 
@@ -83,14 +108,12 @@ The game has no analytics, advertising, crash reporting, or cloud-save integrati
 - **App icon** — use [icon-512.png](play-assets/icon-512.png).
 - **Feature graphic** — use [feature-graphic-1024x500.png](play-assets/feature-graphic-1024x500.png).
 - **Listing images made using AI image generation** — No. The icon and feature graphic were drawn by Python code (`play-assets/pixelkit.py`, `play-assets/render-art.py`, using Pillow) on small pixel grids, then scaled up with nearest-neighbour sampling. The planet, sky and clouds are procedural. Swords are carved from shape functions with per-pixel bevel shading. The four hero sprites are hand-typed 20 × 22 material maps that the code shades. The logo uses original bitmap glyphs defined in the same code. No AI image generation or editing tool, stock art, or external font was used.
-- **Screenshots** — captured by the lead from the release build.
+- **Screenshots** — `play-assets/screenshots/` (1080×1920), captured from the commit `19a27b3` web build at phone size, which runs the same game code as the AAB. `04-shop.png` shows the web build's "Unavailable" shop state. Recapture it on an Android device after the in-app products exist in Play Console, or leave it out.
 
 ## 5. Release notes · 1.0.0
 
 ```text
 <en-US>
-The first release of Idle Fantasy. Four heroes roam a tiny 16-bit world on their own, fighting monsters and finding loot. Spend experience to level up your heroes and gold to reforge their gear. Your party keeps exploring while you're away.
+The first release of Idle Fantasy. Four heroes roam a tiny 16-bit world on their own, fighting monsters and finding loot. Spend experience to level up your heroes and gold to upgrade their gear. Your party keeps exploring while you're away. Optional in-app purchases are available.
 </en-US>
 ```
-
-Only use this note once the XP pool, gold upgrades, and offline summary are in the build. Otherwise, trim it to match the claims checklist in [store-listing.md](play-assets/store-listing.md).

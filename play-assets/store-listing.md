@@ -6,7 +6,7 @@
 | Default language | English (United States), en-US |
 | Package | `com.tbse.idlefantasy` |
 | Type / category | Game / Role Playing |
-| Price | Free (no ads, no in-app purchases) |
+| Price | Free, no ads. Contains optional in-app purchases (Google Play Billing; eight products, see play-console-answers.md §2a) |
 | Store support email | elliptic1@gmail.com |
 | Website | https://elliptic1.github.io/idle-fantasy/ |
 | Privacy policy | https://elliptic1.github.io/idle-fantasy/privacy.html |
@@ -23,27 +23,25 @@ A US Play search for “Idle Fantasy” on December 6, 2026 returned similar nam
 - [App icon](icon-512.png) · 512 × 512, 32-bit PNG, full bleed
 - [Feature graphic](feature-graphic-1024x500.png) · 1024 × 500, 24-bit PNG, no alpha
 - [Icon comparisons](../icon-options/contact-sheet.png) · three variants at 96 and 48 px with launcher masks
-- Phone screenshots come from the lead's release build (`play-assets/screenshots/`).
+- Phone screenshots: `play-assets/screenshots/01-title.png` … `09-chest-loot.png`, 1080 × 1920. They were captured from the commit `19a27b3` web build at phone size. `04-shop.png` shows the web build's "Unavailable" shop state; recapture it on Android once the in-app products exist in Play Console, or leave it out.
 
 ## Claims to confirm before release
 
-The copy describes the idle-first design (design/05, t169u and t170u). Each line below must be true in the build that gets uploaded. If a feature misses 1.0.0, delete or soften its sentence in `full.txt`. The status column was last checked against `main` at 93e23bc.
+Checked against the commit `19a27b3` build (`com.tbse.idlefantasy` 1.0.0, versionCode 1) by running it at phone size. Lines that were only partly live have been softened in `full.txt`.
 
-| Claim in full.txt | Feature it needs | Status |
-| --- | --- | --- |
-| “plays itself”, “roams on its own”, “No tapping required” | Party roams and fights with zero input | Partly live: the party auto-runs and auto-fights. Auto-roam with no steering is pending. |
-| “open chests, and equip better loot as they find it” | Chests plus auto-equip of found loot | Partly live: chests drop coins. Loot items and auto-equip are pending. |
-| “experience to your party's pool … spend it to level up … stats, skills and spells” | XP pool, tap to level heroes, skills and spells | Pending |
-| “Level All” | Convenience button | Pending |
-| “Spend [gold] to upgrade weapons, armor and accessories … the forge redraws each item's pixel art” | Gold pool, tap to upgrade items, art changes | Partly live: coins upgrade gear and art changes at milestones. Gold naming and armor/accessory slots are pending. |
-| “Upgrade Best” | Convenience button | Pending |
-| “New regions open … each with its own monsters”, “choose where to explore next” | Region gates, monster sets, planet map | Partly live: six biomes exist. Gating, distinct monster sets and map selection are pending. |
-| “nudge the party left or right” | Optional steering | Live |
-| “summary shows the experience and gold … slow down after several hours and stop at a cap … regions still have to be reached in play” | While-you-were-away summary, taper, hard cap, zone gating | Pending. Live build has a simple capped coin payout. |
-| “A short prologue … skip it at any time” | Story intro under 60 s, skippable | Pending (text and art delivered in `play-assets/title/`) |
-| “An original chiptune soundtrack … mute it in Settings” | Music plus mute toggle | Pending |
-| “16-bit pixel RPG” | 16-bit art pass in game | Pending in game. Store art is 16-bit now. |
-| “free … no ads, no in-app purchases, no accounts and no data collection … fully offline … saved on your device” | No SDKs, no INTERNET permission, localStorage save | Live (lead confirmed the merged manifest has no INTERNET permission) |
+| Claim in full.txt | Status in 19a27b3 |
+| --- | --- |
+| Party roams, fights, casts spells and opens chests with no input | Live. The autopilot steers toward foes and chests. |
+| Equips better loot as they find it | Live. Higher-tier drops auto-equip; lower ones are sold for gold. |
+| XP pool, tap to level heroes, Level All, spells and skills | Live (Heroes screen) |
+| Gold pool, weapon/armor/trinket upgrades, art redraws every few levels, Upgrade Best | Live (Gear screen) |
+| Guardians open the next region, each with its own scenery and monsters, plus a map to travel | Live: 10 regions, 16 monster types and a map screen |
+| Nudge left or right | Live |
+| While-you-were-away summary, taper, cap, guardians only while watching | Live: full rate for 8 h, then tapering, capped at 24.8 h equivalent |
+| Short skippable prologue | Live, with a Skip button. Softened to one sentence. |
+| Chiptune music and sound effects you can turn off | In the build (synthesized WebAudio, Sound and Music toggles in Settings). Not checked by ear in this pass, so the wording is kept modest. |
+| "pixel RPG" | Live. The 16-bit art is not claimed by name in full.txt. |
+| Free, no ads, no accounts, optional in-app purchases, saved on the device | Live. The old "no in-app purchases / fully offline / no data collection" wording was removed: the build includes Play Billing, which needs the network. |
 
 ## Artwork
 
