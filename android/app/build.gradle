@@ -64,6 +64,9 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.android.billingclient:billing:9.1.0"
+    // Firebase Analytics only (no Crashlytics / Perf / Ads). Config: app/google-services.json.
+    implementation platform("com.google.firebase:firebase-bom:35.2.0")
+    implementation "com.google.firebase:firebase-analytics"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
@@ -78,5 +81,5 @@ try {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    logger.warn("google-services.json not found, google-services plugin not applied. Firebase Analytics will be a no-op.")
 }
