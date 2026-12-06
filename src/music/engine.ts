@@ -6,6 +6,7 @@ import { compileTheme } from './compose';
 import { INSTS, makeRes, playDrum, playNote, type InstDef, type SynthRes } from './synth';
 import { MODES, PC_NAMES, bassNote, pcOf, pivotChords, commonTones, voiceChord, mtof, type Chord, type Key, type ModeName } from './theory';
 import { THEMES } from './themes';
+import { LEVELS } from './levels';
 import type { Role, Score, ThemeDef, ThemeId } from './types';
 
 export type TransitionKind = 'cut' | 'bar' | 'stinger' | 'resume';
@@ -258,7 +259,7 @@ export class MusicEngine {
     const def = THEMES[id];
     const score = getScore(id);
     const out = c.createGain();
-    const trim = def.gain ?? 1;
+    const trim = (def.gain ?? 1) * (LEVELS[id] ?? 1);
     out.gain.setValueAtTime(0, c.currentTime);
     out.gain.setValueAtTime(0.0001, t);
     out.gain.linearRampToValueAtTime(trim, t + fadeIn);
@@ -343,7 +344,7 @@ export class MusicEngine {
   private bridge(a: Key, b: Key, t: number, len: number, to: ThemeDef): string {
     const c = this.ctx;
     const out = c.createGain();
-    out.gain.value = 0.9 * (to.gain ?? 1);
+    out.gain.value = 0.9 * (to.gain ?? 1) * (LEVELS[to.id] ?? 1);
     out.connect(this.dest);
     const pad = INSTS.warmpad;
     const bass = INSTS.subbass;

@@ -6,6 +6,9 @@ import { MusicEngine } from './engine';
 import { buildOutput, MUSIC_LEVEL } from './mixer';
 import type { ThemeId } from './types';
 
+/** Raw renders are attenuated by this factor (multiply stats back). */
+export const RAW_SCALE = 4;
+
 export type OfflineCtor = new (channels: number, length: number, sampleRate: number) => OfflineAudioContext;
 
 export interface RenderOpts {
@@ -26,7 +29,10 @@ export async function renderTheme(Ctor: OfflineCtor, id: ThemeId, o: RenderOpts)
   let dest: AudioNode;
   let sends: { verb?: GainNode; echo?: GainNode } | undefined;
   if (o.raw) {
+    // Measure at -12 dB so the destination's [-1, 1] clamp can't hide overs;
+    // stats() callers scale back with RAW_SCALE.
     const g = ctx.createGain();
+    g.gain.value = 1 / RAW_SCALE;
     g.connect(ctx.destination);
     dest = g;
   } else {
@@ -57,6 +63,10 @@ export async function renderTheme(Ctor: OfflineCtor, id: ThemeId, o: RenderOpts)
       }
       eng.schedule(t + chunk + 0.2);
       void ctx.resume();
+    }).catch(() => {
+      // Suspend points can be rejected if rendering already passed them;
+      // fall back to scheduling ahead so the render is never silent.
+      eng.schedule(t + chunk + 0.2);
     });
   }
   return ctx.startRendering();

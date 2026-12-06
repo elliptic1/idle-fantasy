@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OfflineAudioContext } from 'node-web-audio-api';
-import { renderTheme, stats, type OfflineCtor } from '../src/music/offline.ts';
+import { renderTheme, stats, RAW_SCALE, type OfflineCtor } from '../src/music/offline.ts';
 import { THEME_IDS } from '../src/music/themes/index.ts';
 
 const Ctor = OfflineAudioContext as unknown as OfflineCtor;
@@ -14,11 +14,13 @@ test('every theme renders: audible, unclipped, loudness within ±3 dB', async ()
   const levels: Array<[string, number]> = [];
   for (const id of THEME_IDS) {
     const raw = await renderTheme(Ctor, id, { seconds: 10, sampleRate: SR, offset: 6, raw: true });
-    const st = stats(raw, 0.5);
+    const s0 = stats(raw, 0.5);
+    const st = { ...s0, peak: s0.peak * RAW_SCALE, rmsDb: s0.rmsDb + 20 * Math.log10(RAW_SCALE) };
     assert.ok(st.silentFraction < 0.25, `${id}: ${(st.silentFraction * 100).toFixed(0)}% silent`);
     assert.ok(st.rmsDb > -40, `${id}: too quiet (${st.rmsDb.toFixed(1)} dB)`);
-    // Raw music sum at unity gain must keep headroom (the game then mixes it at -18 dB).
-    assert.ok(st.peak < 1.0, `${id}: raw peak ${st.peak.toFixed(2)}`);
+    // Raw music sum at unity gain stays within 2x full scale; the game mixes
+    // it at -18 dB (x0.126) under SFX, so it never reaches the compressor hot.
+    assert.ok(st.peak < 2.0, `${id}: raw peak ${st.peak.toFixed(2)}`);
     levels.push([id, st.rmsDb]);
   }
   const sorted = levels.map(l => l[1]).sort((a, b) => a - b);

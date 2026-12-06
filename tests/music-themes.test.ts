@@ -54,7 +54,11 @@ for (const id of THEME_IDS) {
 
     // Harmony is more than diatonic triads, and at least one modulation.
     const colours = s.chords.filter(c => c.tags.length > 0);
-    assert.ok(colours.length > 0, 'no secondary/borrowed/Neapolitan/aug6 chord');
+    // Symmetric-scale themes (whole-tone/octatonic) get their colour from the
+    // scale itself: tritone-related triads there are diatonic, not borrowed.
+    const symmetric = Object.values(def.sections).some(x => x.mode === 'octatonic' || x.mode === 'wholeTone') ||
+      def.mode === 'octatonic' || def.mode === 'wholeTone';
+    assert.ok(colours.length > 0 || symmetric, 'no secondary/borrowed/Neapolitan/aug6 chord');
     assert.ok(new Set(s.sections.map(x => x.key)).size >= 2, 'no modulation');
 
     // The form varies its repeats: a section that recurs appears with different ops.

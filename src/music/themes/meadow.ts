@@ -77,6 +77,6 @@ const theme: ThemeDef = {
       extra: { drive: '1:4 5:4' },
     },
   },
-  form: 'intro A A:thirds B A:orn,canon C B:swap A:up2,prep,oct',
+  form: 'intro A A:thirds B A:orn,canon C B:swap A:up2,prep,orn,thirds',
 };
 export default theme;

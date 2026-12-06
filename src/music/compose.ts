@@ -233,9 +233,15 @@ export function compileTheme(def: ThemeDef): Score {
     const bassCh = anyChan('bass');
     if (bassCh >= 0 && s.bass && s.bass !== '-' && !ops.has('motifbass')) {
       const pedal = bassNote(k.tonic, 31, 45, null);
+      let lastBass: ScoreEv | null = null;
       forEachBarToken(s.bass, s.bars, spb, `${id}/${where} bass`, (t, d, tok, ext) => {
-        if (tok === '.') return;
-        if (tok === '-') { ext(); return; }
+        if (tok === '.') { lastBass = null; return; }
+        if (tok === '-') {
+          // Tie: lengthen the previous bass note.
+          if (lastBass && 'd' in lastBass) lastBass.d = Math.min(lastBass.d + d, len - (lastBass.t - base));
+          void ext;
+          return;
+        }
         const { c, i } = chordAt(t);
         let oct = 0;
         for (const ch of tok.slice(1)) oct += ch === "'" ? 12 : ch === ',' ? -12 : 0;
@@ -256,6 +262,7 @@ export function compileTheme(def: ThemeDef): Score {
           default: throw err(id, where, `bad bass token ${tok}`);
         }
         push(bassCh, t, d, m + oct, velAt(t));
+        lastBass = events[events.length - 1];
       });
     }
 
