@@ -21,6 +21,9 @@ import { PRODUCTS } from './iap/catalog';
 import { installQuests } from './quests'; // [quests]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
 import { setTrackSink } from './bigworld/track';
+import { gamesServices, playGamesRow } from './games'; // [play-games]
+/** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
+const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
 import { jobsSection } from './jobs/ui';
 import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -589,6 +592,7 @@ function showSettings() {
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
+    ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
   );
@@ -831,4 +835,5 @@ save();
 refreshHud();
 boot();
 void shop.start();
+if (PLAY_GAMES_ENABLED) gamesServices.start({ game, save, toast: showNotice });
 requestAnimationFrame(frame);
