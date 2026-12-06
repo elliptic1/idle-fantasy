@@ -2,7 +2,7 @@ import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, interval, loot,
+  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, interval, loot,
   lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
@@ -278,7 +278,7 @@ export class World {
         b.swing[i] = 0;
         this.signals.sound(crit ? 'crit' : 'hit');
       }
-      b.floats.push({ text: crit ? `${dmg}!` : String(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
+      b.floats.push({ text: crit ? `${format(dmg)}!` : format(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
     }
     if (b.hp <= 0) { b.done = 0.45; return; }
     if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
@@ -302,7 +302,7 @@ export class World {
     earnXp(g, xp);
     earnGold(g, gold);
     recordKill(g, size);
-    this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
     if (size === 3) {
@@ -329,7 +329,7 @@ export class World {
       this.signals.toast({ title: 'New gear equipped!', detail: `${source} · Tier ${tier}`, gear: slot, tone: 'loot' });
     } else {
       this.signals.sound('coin');
-      this.signals.toast({ title: 'Loot salvaged', detail: `Tier ${tier} spare sold for ${r.gold.toLocaleString('en-US')} gold` });
+      this.signals.toast({ title: 'Loot salvaged', detail: `Tier ${tier} spare sold for ${format(r.gold)} gold` });
     }
   }
 
@@ -342,8 +342,8 @@ export class World {
     } else {
       const gold = monsterGold(g, g.region, 2) * 3;
       earnGold(g, gold);
-      this.rewardFloats.push({ text: `+${gold} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
-      this.signals.toast({ title: 'Treasure chest', detail: `+${gold.toLocaleString('en-US')} gold` });
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      this.signals.toast({ title: 'Treasure chest', detail: `+${format(gold)} gold` });
     }
     this.signals.save();
   }

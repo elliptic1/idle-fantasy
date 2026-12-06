@@ -410,11 +410,28 @@ export function readSave(raw: string | null, now: number): Game {
 }
 
 // ---- formatting -----------------------------------------------------------------
+const SUFFIXES = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+/**
+ * Short, fixed-width numbers for the HUD, buttons and floats: up to 9,999 in full,
+ * then three significant digits with a suffix (12.3K, 456K, 4.56M, 1.2B, 7T, 3.1Qa...).
+ * Always rounds down so a price never looks affordable when it is not.
+ */
 export function format(n: number) {
-  const scales = [[1e12, 1e12, 'T'], [1e9, 1e9, 'B'], [1e6, 1e6, 'M']] as const;
-  for (const [min, d, s] of scales) if (n >= min) return (n / d).toPrecision(3).replace(/\.0+$|(\.\d*?)0+$/, '$1') + s;
-  if (n >= 100_000) return `${Math.floor(n / 1000)}K`;
-  return Math.floor(n).toLocaleString('en-US');
+  if (Number.isNaN(n)) return '0';
+  const sign = n < 0 ? '-' : '';
+  n = Math.abs(n);
+  if (n < 10_000) return sign + Math.floor(n).toLocaleString('en-US');
+  if (!Number.isFinite(n)) return sign + '∞';
+  let e = Math.floor(Math.log10(n) / 3);
+  if (e >= SUFFIXES.length) return sign + n.toExponential(2).replace('+', '');
+  let v = n / 1000 ** e;
+  if (v >= 1000 && e + 1 < SUFFIXES.length) { e++; v /= 1000; }
+  if (v < 1) { e--; v *= 1000; }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  const f = 10 ** digits;
+  let text = (Math.floor(v * f * (1 + 1e-12)) / f).toFixed(digits);
+  if (digits) text = text.replace(/\.?0+$/, '');
+  return sign + text + SUFFIXES[e];
 }
 
 export function duration(seconds: number) {

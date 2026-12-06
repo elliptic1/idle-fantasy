@@ -148,7 +148,16 @@ test('format abbreviates six-digit values without scientific notation or roundin
   assert.equal(E.format(100_000), '100K');
   assert.equal(E.format(193_137), '193K');
   assert.equal(E.format(999_999), '999K');
-  assert.equal(E.format(99_999), '99,999');
+  assert.equal(E.format(99_999), '99.9K');
+  assert.equal(E.format(9_999), '9,999');
+  assert.equal(E.format(12_345), '12.3K');
+  assert.equal(E.format(4_567_890), '4.56M');
+  assert.equal(E.format(1_200_000_000), '1.2B');
+  assert.equal(E.format(7e12), '7T');
+  assert.equal(E.format(3.14e15), '3.14Qa');
+  assert.equal(E.format(999_999_999), '999M');
+  assert.equal(E.format(-12_345), '-12.3K');
+  assert.ok(E.format(1e40).length <= 8);
   assert.equal(E.format(1_000_000), '1M');
 });
 

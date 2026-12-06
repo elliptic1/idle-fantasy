@@ -49,9 +49,20 @@ button:disabled { cursor: default; }
   border: 1px solid #b4a39973; background: #7b7384; border-radius: 11px; overflow: hidden;
   box-shadow: 0 3px #2425374d;
 }
-.ledger > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1cqw 2cqw; padding: 2.2cqw 3cqw; background: #2a2c40; }
-.ledger strong { font: bold clamp(15px, 5.1cqw, 29px)/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
-.ledger small { font-size: clamp(10px, 2.55cqw, 15px); color: #d7c9c7; }
+.ledger > div {
+  /* Icon and number always share one row (never wrap); the label sits on its own row below,
+     so the layout is identical for "12" and "4.56M". */
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: 1cqw 2cqw; min-width: 0; padding: 2.2cqw 3cqw; background: #2a2c40;
+}
+.ledger strong {
+  font: bold clamp(15px, 5.1cqw, 29px)/1 ui-monospace, monospace; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: clip; min-width: 0;
+}
+.ledger small {
+  grid-column: 1 / -1; font-size: clamp(10px, 2.55cqw, 15px); color: #d7c9c7;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
 .coin {
   display: inline-block; align-self: center; width: 11px; height: 13px; border-radius: 4px;
   background: #edbd6d; box-shadow: inset 2px 0 #fff1ae, inset -2px -2px #a37145, 0 1px 0 #7a513d;
@@ -142,7 +153,7 @@ h1, h2, p { margin: 0; }
 .buy {
   min-width: 13.5cqw; min-height: 44px; padding: 4px 6px;
   border: 1px solid #e2b976; background: #ebbd74; color: #2e2932; border-radius: 6px; font-weight: 750;
-  font-size: clamp(11px, 3cqw, 17px); font-variant-numeric: tabular-nums;
+  font-size: clamp(11px, 3cqw, 17px); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .buy:disabled { border-color: #666474; background: #383c4f; color: #ccc1c5; }
 .looks { margin: 2cqw 0 3.2cqw; border: 1px solid #6b6274; border-radius: 9px; padding: 2cqw; background: #302f42; }
@@ -164,7 +175,6 @@ h1, h2, p { margin: 0; }
 .offline canvas { margin: 0 auto; width: 52%; max-width: 240px; image-rendering: pixelated; background: #32384a; border-radius: 10px; }
 .offline .reward { color: var(--gold); font: bold clamp(24px, 6.6cqw, 42px) Georgia, serif; }
 @media (prefers-reduced-motion: reduce) { .forge-row { animation: none !important; } }
-@media (max-width: 350px) { .ledger small { width: 100%; } }
 
 /* ---- v1.0 idle-first additions ---- */
 .xp-cell strong { color: #a8f0c6; }
@@ -179,7 +189,7 @@ h1, h2, p { margin: 0; }
 .notice.region strong, .notice.boss strong { color: #ffc27a; }
 .notice.region { border-color: #ffc27a; }
 .pool-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2.4cqw; }
-.pool { color: var(--gold); font: bold clamp(13px, 3.6cqw, 21px) ui-monospace, monospace; }
+.pool { color: var(--gold); font: bold clamp(13px, 3.6cqw, 21px) ui-monospace, monospace; white-space: nowrap; }
 .pool.xp-pool { color: #a8f0c6; }
 .gold-button.small { min-height: 44px; padding: .5em 1em; font-size: clamp(13px, 3.4cqw, 19px); }
 .gold-button:disabled { filter: grayscale(1) brightness(.75); }
@@ -196,7 +206,7 @@ h1, h2, p { margin: 0; }
 .map-row.here { border-color: #ffe066; }
 .map-index { flex: 0 0 auto; width: 2em; text-align: center; color: var(--gold); font: bold clamp(14px, 3.6cqw, 20px) ui-monospace, monospace; }
 .away-lines { display: grid; gap: 1.2cqw; text-align: left; padding: 2cqw 3cqw; border-radius: 9px; background: #2b2f42; border: 1px solid #4d5066; }
-.away-line { display: flex; justify-content: space-between; gap: 8px; font-size: clamp(13px, 3.4cqw, 19px); }
+.away-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; font-size: clamp(13px, 3.4cqw, 19px); }
 .away-line span { color: var(--subtle); }
 .away-line.xp strong { color: #a8f0c6; font-size: 1.25em; }
 .away-line.gold strong { color: var(--gold); font-size: 1.15em; }
