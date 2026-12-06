@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, BATTLE_THEME_AFTER, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
+
+const ctx = (o: Partial<MusicContext>): MusicContext => ({ ...DEFAULT_CONTEXT, scene: 'world', ...o });
+
+test('area mapping covers the ten biomes and names', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(areaTheme),
+    ['meadow', 'forest', 'desert', 'swamp', 'snow', 'volcanic', 'shoals', 'steppe', 'crater', 'veil']);
+  assert.equal(areaTheme('Amber Dunes'), 'desert');
+  assert.equal(areaTheme('The Hollow Briars'), 'meadow'); // unknown words fall back
+  assert.equal(areaTheme('Briarwood'), 'forest');
+  assert.equal(areaTheme(14), 'snow'); // wraps
+});
+
+test('place and danger precedence', () => {
+  assert.equal(exploreTheme(ctx({ area: 2, inTown: true })), 'town');
+  assert.equal(exploreTheme(ctx({ area: 2, inTown: true, port: true })), 'port');
+  assert.equal(exploreTheme(ctx({ area: 2, inDungeon: true })), 'dungeon');
+  assert.equal(exploreTheme(ctx({ area: 2, dread: true })), 'dread');
+  assert.equal(exploreTheme(ctx({ atSea: true, dread: true })), 'maelstrom');
+  assert.equal(exploreTheme(ctx({ atSea: true })), 'ocean');
+  assert.equal(exploreTheme(ctx({ area: 0, biome: 'snow' })), 'snow');
+  assert.equal(battleTheme(ctx({ atSea: true })), 'seaBattle');
+  assert.equal(battleTheme(ctx({ boss: true })), 'guardian');
+  assert.equal(battleTheme(ctx({ atSea: true, battleKind: 'seaGuardian' })), 'seaGuardian');
+});
+
+test('short fights keep the area theme with a combat layer; long fights switch with a stinger and resume after', () => {
+  const d = new Director();
+  let r = d.update(ctx({ area: 1 }), 0);
+  assert.equal(r.theme, 'forest');
+  r = d.update(ctx({ area: 1, inBattle: true }), 1);
+  assert.equal(r.theme, 'forest');
+  assert.ok(r.energy >= 0.55);
+  r = d.update(ctx({ area: 1, inBattle: true }), 1 + BATTLE_THEME_AFTER + 0.1);
+  assert.equal(r.theme, 'battle');
+  assert.equal(r.transition, 'stinger');
+  r = d.update(ctx({ area: 1 }), 20);
+  assert.equal(r.theme, 'forest');
+  assert.equal(r.transition, 'resume');
+  assert.equal(r.energy, 0);
+});
+
+test('guardians switch immediately', () => {
+  const d = new Director();
+  d.update(ctx({ area: 4 }), 0);
+  const r = d.update(ctx({ area: 4, inBattle: true, boss: true }), 0.1);
+  assert.equal(r.theme, 'guardian');
+  assert.equal(r.transition, 'stinger');
+});
+
+test('area changes settle before switching (no flip-flop at borders)', () => {
+  const d = new Director();
+  d.update(ctx({ area: 0 }), 0);
+  assert.equal(d.update(ctx({ area: 1 }), 1).theme, 'meadow');
+  assert.equal(d.update(ctx({ area: 0 }), 1.5).theme, 'meadow');
+  assert.equal(d.update(ctx({ area: 1 }), 2).theme, 'meadow');
+  assert.equal(d.update(ctx({ area: 1 }), 2 + AREA_SETTLE + 0.01).theme, 'forest');
+});
+
+test('scenes switch immediately and danger maps to energy', () => {
+  const d = new Director();
+  assert.equal(d.update({ ...DEFAULT_CONTEXT, scene: 'title' }, 0).theme, 'title');
+  assert.equal(d.update({ ...DEFAULT_CONTEXT, scene: 'prologue' }, 0.1).theme, 'prologue');
+  assert.equal(d.update(ctx({ area: 5, danger: 0.8 }), 0.2).theme, 'volcanic');
+  assert.equal(d.update(ctx({ area: 5, danger: 0.8 }), 0.3).energy, 0.8);
+  assert.equal(d.update({ ...DEFAULT_CONTEXT, scene: 'camp' }, 0.4).theme, 'camp');
+});

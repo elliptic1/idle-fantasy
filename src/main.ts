@@ -8,7 +8,7 @@ import {
   readSave, SAVE_KEY, settleAbsence, slots, spells, travel, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
+import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
 import { Shop } from './iap/billing';
@@ -424,6 +424,8 @@ function showSettings() {
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
   body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.'));
+  // music-themes: audition overlay, debug builds / ?music-debug only.
+  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); })); });
   content.append(body);
   close.focus();
 }
@@ -603,6 +605,8 @@ function frame(now: number) {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);
   }
+  // music-themes: feed region and battle state to the music director (area themes, battle layers).
+  if (playing) setMusicContext({ area: game.region, inBattle: world.fighting, boss: world.status.boss && world.fighting });
   if (now >= hudTime) {
     refreshHud();
     if (noticeTime <= now) {

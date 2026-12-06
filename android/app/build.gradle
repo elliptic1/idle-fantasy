@@ -34,6 +34,12 @@ android {
         }
     }
     buildTypes {
+        // Debug APKs install beside the Play build (com.tbse.idlefantasy) without conflict.
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+            resValue "string", "app_name", "Idle Fantasy Debug"
+        }
         release {
             minifyEnabled true
             shrinkResources true
