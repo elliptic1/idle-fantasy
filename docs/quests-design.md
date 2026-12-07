@@ -299,3 +299,24 @@ Every event carries `quest_id`, `quest_type`, `danger_tier` and `source` (board/
 9. **Bias.** With autopilot on, `world.bias` is the tracked objective's point. Off, it is cleared.
 
 Commands: `npm test` (tsx --test) and `npm run build` (tsc + vite).
+
+## 11. Implementation status (rev 1, branch `quests`)
+
+**Implemented**
+- `src/quests/` holds the module:
+  - `types.ts`, `rng.ts` and `calendar.ts`;
+  - `generate.ts` (boards, dailies, weeklies), `story.ts` (11 chapters plus dialogue) and `side.ts` (10 chains);
+  - `engine.ts` (QuestSystem), `adapter.ts` (QuestWorld / QuestEconomy and the real adapters) and `analytics.ts` (the stub sink);
+  - `ui.ts` with `quests.css`, and `index.ts` (installQuests).
+- `main.ts` has four call sites, all marked `// [quests]`: install, `refreshHud` → `quests.refresh()`, `updateActivity` → `quests.syncOffline()`, and `showMap` draw → `quests.drawGlobe()`. No other Big World file is touched.
+- `tests/quests.test.ts` covers determinism (fake and real planet), events → progress, filters, the board limit, abandon and re-offer, claim, rollover (New York and Lord Howe DST, Monday weeks, backwards clock), streak, offline caps and idempotence, save migration (v2 save, v3 save without quests, v0 state, garbage), the story and side data, and the bias.
+
+**Stubbed / deferred**
+- Analytics is a no-op until the `analytics` branch calls `setQuestAnalyticsSink`.
+- `banner:<family>` and `banner:star` cosmetics are recorded but not drawn (they need art). Titles are shown and worn in the Quests tab only.
+- Story shard steps aim at the chapter's family region, not at an actual shard (needs `nearestPoi`, §5.5).
+
+**For the lead (from big-world §4.5, stage g)**
+- **Farm mode should win over the quest bias.** While in farm mode, World should ignore `world.bias`, or clamp it so it never leads above P − 0.2, the same as its own danger avoidance. Outside farm mode, danger avoidance already bends away from zones above P + 0.6, so the bias can never walk the party into a wipe loop.
+- **Gear rewards** go through `grantGear`. If loot moves to a stash (no auto-equip), quest gear follows automatically. Nothing changes in the module.
+- **Optional:** a `party_wiped` event would allow "survive" objectives later. It isn't needed now.
