@@ -14,6 +14,12 @@
         <meta-data
             android:name="com.google.android.gms.games.APP_ID"
             android:value="@string/game_services_project_id" />
+        <!-- PGS auto-init provider removed: MainActivity calls PlayGamesPlugin.initialize(), which runs
+             PlayGamesSdk.initialize() only once games_ids.xml has a real project id (placeholder = no-op). -->
+        <provider
+            android:name="com.google.android.gms.games.provider.PlayGamesInitProvider"
+            android:authorities="${applicationId}.playgamesinitprovider"
+            tools:node="remove" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
