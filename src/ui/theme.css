@@ -147,6 +147,10 @@ img, canvas { image-rendering: pixelated; }
 .px-icon--hand { background-image: var(--icon-hand); width: calc(8 * var(--px)); height: calc(5.5 * var(--px)); }
 .px-icon--more { background-image: var(--icon-more); width: calc(3.5 * var(--px)); height: calc(2.5 * var(--px)); }
 .px-icon--sparkle { background-image: var(--icon-sparkle); width: calc(3.5 * var(--px)); height: calc(3.5 * var(--px)); }
+.px-icon--crystal { background-image: var(--icon-crystal); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--boot { background-image: var(--icon-boot); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+/* Warp / Walk there buttons: icon then label on one line. */
+.travel-btn { display: inline-flex; align-items: center; gap: calc(1.5 * var(--px)); }
 
 /* ---- PixelBar: outlined meter with a lit top row ------------------------------------------- */
 .px-bar {
@@ -187,3 +191,21 @@ select option { background: #1a2a80; color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .px-btn::before, .px-dialog-more { animation: none !important; }
 }
+
+/* ---- PixelModal ------------------------------------------------------------------------ */
+.px-modal-back {
+  position: absolute; inset: 0; z-index: 30; display: grid; place-items: center;
+  padding: calc(4 * var(--px)); background: #05061acc;
+}
+.px-modal {
+  width: min(100%, 560px); max-height: calc(100% - 8 * var(--px)); display: flex; flex-direction: column; min-width: 0;
+}
+.px-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px));
+  padding: calc(3 * var(--px)) calc(4 * var(--px)) calc(2 * var(--px)); border-bottom: var(--px) solid #ffffff55;
+}
+.px-modal-head h2 { min-width: 0; font: 700 var(--fs-l)/1.1 var(--font); color: var(--gold-hi); overflow-wrap: anywhere; }
+.px-modal-x .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.px-modal-body { min-width: 0; overflow: hidden auto; padding: calc(3 * var(--px)) calc(4 * var(--px)) calc(4 * var(--px)); overscroll-behavior: contain; }
+.px-modal-body p { margin: 0 0 calc(3 * var(--px)); color: var(--text); font-size: var(--fs-s); line-height: 1.4; }
+.px-modal-body ul { margin: 0 0 calc(3 * var(--px)); padding-left: calc(5 * var(--px)); font-size: var(--fs-s); line-height: 1.4; }

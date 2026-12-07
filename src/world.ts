@@ -485,10 +485,21 @@ export class World {
     this.explorer.reveal(p, this.tileSource);
   }
 
+  /** Why a warp to `id` cannot start right now, or null if it can (the Map / quest board toast it). */
+  warpBlocker(id: string): string | null {
+    const e = this.explorer.journal.find(x => x.id === id);
+    if (!e) return 'You can only warp to places you have visited.';
+    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') return 'Only towns, ports and castles can be warped to. Walk there instead.';
+    if (this.travel) return 'Already warping. Hold on a moment.';
+    if (this.inside) return `Leave ${this.inside.plan.name} first: warps start from the overworld.`;
+    if (this.battle) return 'Not during a battle. Finish the fight first.';
+    return null;
+  }
+
   /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
   fastTravel(id: string) {
     const e = this.explorer.journal.find(x => x.id === id);
-    if (!e || (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') || this.travel || this.inside) return false;
+    if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
     this.enemy = null; this.treasure = null;
@@ -1307,6 +1318,7 @@ export class World {
         if (b.foe.boss ? b.round >= BOSS_ROUNDS : b.sim >= FIGHT_LIMIT) { this.finish(false); return; }
       }
       b.round++;
+      jb.newRound();   // [ai] heal reservations and "has acted" reset each round
       turnOrder(g, b.archetypes, Math.min(9, lvl), b.foe.boss, b.order);
       b.pos = 0;
       if (b.round > 1) { b.pause = roundPause(); return; }
@@ -1349,7 +1361,7 @@ export class World {
     // One round of this hero's attacks (combat.heroActionDamage): attack x roundSim / interval.
     const atk = attack(g, i) * b.roundSim * jb.speed() / interval(g, i);
     const lead = this.firstStanding();
-    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size) }, b.hp / b.max);
+    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size), foeHp: b.foes[lead]?.hp }, b.hp / b.max);
     if (r.skip) return false;
     if (r.gold) earnGold(g, r.gold);
     // [jobs] heals and life costs land on the heroes; fight() syncs the pool g.hp from them.
@@ -1384,7 +1396,8 @@ export class World {
     if (r.spell) b.cast[i] = 0;
     else b.swing[i] = 0;
     queueTurn(b, i, dmg, crit && !r.support, r.name, r.element, Math.max(0, t), splash, applied,
-      { support: r.support, weak: r.weak, gold: r.gold, physical, vfx: r.vfx, heals });
+      { support: r.support, weak: r.weak, gold: r.gold, physical, vfx: r.vfx, heals,
+        aura: r.choice === 'protect' ? 'shield' : r.choice === 'cover' ? 'cover' : undefined, auraOn: r.coverTarget });
     return r.flee;
   }
   private readonly applied = new Float64Array(6);
@@ -1479,6 +1492,7 @@ export class World {
       }
       const move = bossMove(b.bossTurn++, b.bossLast, b.enraged);
       b.bossLast = move;
+      jb.telegraph = move === 'windup';   // [ai] healers / Cover / Protect brace for the blow
       if (b.enraged && move !== 'big') pain *= BOSS_ENRAGE;
       if (move === 'windup') {
         // Telegraphed a turn ahead: the HUD label reads "<boss> gathers power!" until the blow.

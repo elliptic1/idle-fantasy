@@ -239,6 +239,28 @@ export const ICONS = {
     '..kwk..',
     '...k...',
   ],
+  /** Warp (fast travel to a visited town): a warp crystal. */
+  crystal: [
+    '...kk...',
+    '..kwck..',
+    '.kwccbk.',
+    'kwccbbBk',
+    'kccbbBBk',
+    '.kcbBBk.',
+    '..kbBk..',
+    '...kk...',
+  ],
+  /** Walk there (set the party's heading): a travelling boot. */
+  boot: [
+    '..kkkk..',
+    '..knnk..',
+    '..knnk..',
+    '..knnk..',
+    '.kknnkk.',
+    'knnnnnNk',
+    'kNNNNNNk',
+    'kkkkkkkk',
+  ],
 } satisfies Record<string, string[]>;
 
 export type IconName = keyof typeof ICONS;

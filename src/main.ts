@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import {
-  attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
+  attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
   equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
@@ -24,8 +24,10 @@ import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
-import { jobsSection } from './jobs/ui';
-import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { jobsSection, openJobPicker, type JobsUi } from './jobs/ui';
+import { openHeroView } from './ui/heroView';
+import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobLevel, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
@@ -34,6 +36,7 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
+import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { foundSummary } from './ui/away';
 import './style.css';
 
@@ -110,6 +113,24 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 /** Every screen's buttons are PixelButtons (src/ui/pixel.ts); `className` picks the variant. */
 function button(label: string, className: string, onClick: () => void) {
   return pixelButtonFor(label, className, onClick);
+}
+
+/** Warp / Walk there button: pixel icon + label (ui/travel.ts wording, shared with the quest board). */
+function travelButton(kind: TravelKind, onClick: () => void) {
+  const b = button(travelLabel(kind), 'buy travel-btn', onClick);
+  b.prepend(PixelIcon(TRAVEL[kind].icon));
+  b.setAttribute('aria-label', TRAVEL[kind].hint);
+  return b;
+}
+/** Warp to a visited town; a toast says why when it cannot start (never a silent no-op). */
+function warpTo(id: string) {
+  const why = world.warpBlocker(id);
+  if (why || !world.fastTravel(id)) {
+    showNotice({ title: 'Can\u2019t warp right now', detail: why ?? 'Try again in a moment.', tone: 'boss' });
+    return false;
+  }
+  save(); sheet.close(); refreshHud();
+  return true;
 }
 
 function music(t: Track) {
@@ -211,7 +232,7 @@ quests = installQuests({
     toast: showNotice,
     sfx,
     save: () => { save(); },
-    travel: id => { if (!world.fastTravel(id)) return false; save(); sheet.close(); refreshHud(); return true; },
+    travel: id => warpTo(id),
   },
 });
 
@@ -222,6 +243,19 @@ if (ANALYTICS_ENABLED) {
 }
 
 // ---- HUD --------------------------------------------------------------------
+/** Steady badge; one pulse only when its count rises (something newly affordable). */
+const badgeCounts: Record<string, number> = {};
+const narrow = matchMedia('(max-width: 400px)');
+function setBadge(id: string, text: string | null, n: number) {
+  const el = byId(id);
+  const was = badgeCounts[id] ?? 0;
+  badgeCounts[id] = text ? n : 0;
+  el.hidden = !text;
+  if (!text) return;
+  if (el.textContent !== text) el.textContent = text;
+  if (n > was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+}
+
 function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
@@ -240,14 +274,14 @@ function refreshHud() {
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
   // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
+  // Badges come only from afford.ts (the same checks the buttons use): shown only when an action
+  // is affordable now, with the count. Farm mode outlines the tabs (.needs) but never fakes a badge.
   const need = world.needsUpgrades;
-  const levelReady = game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
-  const foundReady = stashed(game).length > 0;
-  const gearReady = foundReady || game.gear.some((_, i) => canUpgrade(game, i));
-  byId('heroes-ready').hidden = !need && !levelReady;
-  byId('gear-ready').hidden = !need && !gearReady;
-  byId('heroes-ready').textContent = need && !levelReady ? 'Upgrade!' : 'Level up!';
-  byId('gear-ready').textContent = foundReady ? 'Equip!' : 'Upgrade!';
+  const can = affordable(game);
+  const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
+  const short = narrow.matches && can.heroes > 0 && can.gear > 0;
+  setBadge('heroes-ready', badgeText('heroes', can, short), can.heroes);
+  setBadge('gear-ready', badgeText('gear', can, short), can.gear);
   byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
   byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
@@ -388,32 +422,89 @@ function heroRow(i: number) {
   if (next) info.append(node('small', 'next', `Learns ${next.name} at Lv ${next.level}`));
   const capped = h.level >= levelCap(game);
   const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
-    const before = game.heroes.map(x => x.level), xp0 = game.xp;
-    if (!levelUp(game, i)) return;
-    if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
-    const learned = skillList(h.job).find(s => s.level === h.level);
-    sfx('levelup');
-    if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
-    save();
+    if (!heroLevelUp(i)) return;
     const fresh = heroRow(i);
     fresh.classList.add('just-forged');
     row.replaceWith(fresh);
-    refreshHud();
   });
   b.id = `level-${i}`;
   b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
-  row.append(portrait(h.job, isPromoted(game, i)), info, b);
+  const face = portrait(h.job, isPromoted(game, i));
+  face.classList.add('tappable');
+  face.setAttribute('role', 'button');
+  face.setAttribute('aria-label', `${heroNames[i]}: open hero status`);
+  face.tabIndex = 0;
+  face.addEventListener('click', () => openHero(i));
+  face.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHero(i); } });
+  const nameEl = info.firstElementChild as HTMLElement;
+  nameEl.classList.add('tappable');
+  nameEl.addEventListener('click', () => openHero(i));
+  row.append(face, info, b);
   return row;
+}
+
+/** One hero level (Heroes list and Hero screen share it). */
+function heroLevelUp(i: number) {
+  const h = game.heroes[i];
+  const before = game.heroes.map(x => x.level), xp0 = game.xp;
+  if (!levelUp(game, i)) return false;
+  if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
+  const learned = skillList(h.job).find(s => s.level === h.level);
+  sfx('levelup');
+  if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
+  save();
+  refreshHud();
+  return true;
+}
+
+/** The Jobs section's helpers (also used by the Hero screen's job picker). */
+function jobsUi(): JobsUi {
+  return {
+    game, node, button, portrait,
+    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
+    openHero,
+    changed: (sound, n) => {
+      sfx(sound);
+      if (n) showNotice({ ...n, tone: 'level' });
+      save();
+      refreshHud();
+      if (panel === 'heroes') {
+        const top = content.scrollTop;
+        showHeroes();
+        content.scrollTop = top;
+      }
+      heroView?.refresh();
+    },
+  };
+}
+
+let heroView: { close: () => void; refresh: () => void } | null = null;
+/** The Hero status screen for hero i (src/ui/heroView.ts). */
+function openHero(i: number) {
+  heroView?.close();
+  heroView = openHeroView({
+    game, node, button,
+    gearName: k => gearName(k),
+    gearPicture: k => gearPicture(k),
+    levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
+    canLevel: k => affordable(game).level[k],
+    levelUp: k => { heroLevelUp(k); },
+    changeJob: k => openJobPicker(jobsUi(), k),
+    sound: s => sfx(s),
+    onClose: () => { heroView = null; if (panel === 'heroes') { const top = content.scrollTop; showHeroes(); content.scrollTop = top; } },
+  }, i);
+  sfx('select');
 }
 
 function updateHeroes() {
   if (!document.getElementById('pool-xp')) return;
   setPool('pool-xp', game.xp);
+  const can = affordable(game);
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !canLevel(game, i);
+    if (b) b.disabled = !can.level[i];
   });
-  byId<HTMLButtonElement>('level-all').disabled = !game.heroes.some((_, i) => canLevel(game, i));
+  byId<HTMLButtonElement>('level-all').disabled = !can.level.some(Boolean);
 }
 
 function showHeroes() {
@@ -435,19 +526,7 @@ function showHeroes() {
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
   // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
-  content.append(jobsSection({
-    game, node, button, portrait,
-    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
-    changed: (sound, n) => {
-      sfx(sound);
-      if (n) showNotice({ ...n, tone: 'level' });
-      save();
-      refreshHud();
-      const top = content.scrollTop;
-      showHeroes();
-      content.scrollTop = top;
-    },
-  }));
+  content.append(jobsSection(jobsUi()));
   updateHeroes();
   close.focus();
 }
@@ -494,10 +573,10 @@ function gearRow(i: number) {
 function updateGear() {
   if (!document.getElementById('pool-gold')) return;
   setPool('pool-gold', game.gold);
-  const best = bestUpgrade(game);
+  const best = bestUpgrade(game), can = affordable(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !canUpgrade(game, i);
+    if (b) b.disabled = !can.upgrade[i];
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
@@ -662,14 +741,16 @@ function placeRow(j: JournalEntry, selected: boolean) {
   const info = node('div', 'row-info');
   const reg = world.planet.regions[j.region];
   const dist = Math.round(angle(world.pos, j.p) * RADIUS);
+  const kind: TravelKind = warpable(j.kind) ? 'warp' : 'walk';
   const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
   // Towns: how much of the place the party has explored (spots found / spots).
   const ip = game.world?.interiors?.[j.id];
   const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, popcount(ip.x ?? 0))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
-  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away${explored}`));
-  const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
-    if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
-    else { quests?.system.setAutopilot(false); /* [quests] an explicit Head there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
+  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away${explored}`),
+    node('small', 'travel-hint', dist < 2 ? 'You are here' : TRAVEL[kind].hint));
+  const b = travelButton(kind, () => {
+    if (kind === 'warp') warpTo(j.id);
+    else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
   });
   b.disabled = dist < 2;
   const dot = node('span', 'map-index', '◆');

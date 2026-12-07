@@ -279,6 +279,9 @@ export interface TurnExtra {
   blocked?: boolean; covered?: boolean;
   /** [jobs] procedural spell effect (docs §14): makes this a full cast sequence. */
   vfx?: SpellPlan;
+  /** [ai] Protect: a shield shimmer over the party; Cover: a shield over the guarded ally. */
+  aura?: 'shield' | 'cover';
+  auraOn?: number;
 }
 // [jobs] spell casts: the plan of the cast on screen, tap-to-rush, and the lingering scorch decal.
 let cast: SpellPlan | null = null;
@@ -473,6 +476,7 @@ export function foeStanding(b: BattleView, j: number) { return b !== battleRef ?
 export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (b !== battleRef) resetFor(b);
   for (let j = 0; j < NF; j++) { sinceRecoil[j] += dt; recoilAge[j] = Math.min(RECOIL_TIME, recoilAge[j] + dt); }
+  for (let k = 0; k < AURAS; k++) if (auraHero[k] >= 0) auraAge[k] += dt;   // [ai] support shields
   // Safety net: a foe the sim has beaten with nothing left to show (e.g. HP set from outside) still goes down.
   if (!cur.active && qLen === 0) for (let j = 0; j < b.foes.length; j++) if (b.foes[j].hp <= 0 || b.hp <= 0) knockOut(b, j);
   const k = COMBAT_PACES[pace].k;
@@ -519,6 +523,8 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
     cur.impacted = true;
     const x = cur.extra;
     for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
+    if (x.aura === 'shield') for (let k = 0; k < 4; k++) { if (!heroDown[k]) auraAt(k, 'shield'); }
+    else if (x.aura === 'cover') { auraAt(cur.hero, 'cover'); if (x.auraOn !== undefined) auraAt(x.auraOn, 'cover'); }
     if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
     if (cur.el && !cast) { fxEl = cur.el; fxAge = 0; fxFoes = 1 << cur.tgt; }
     sound(x.physical ? 'select' : 'spell');
@@ -704,6 +710,33 @@ const FONTS = ['', '', '', '', '', '', '', `bold 7px ${PIXEL_FONT}`, `bold 8px $
 const FAN_X = [-28, -12, 12, 28];
 const FAN_Y = [6, -6, -6, 6];
 
+// [ai] Small support effects: a pixel shield that rises and fades over a hero (Protect, Cover).
+const AURAS = 6;
+const auraHero = new Int8Array(AURAS).fill(-1), auraAge = new Float32Array(AURAS), auraKind = new Uint8Array(AURAS);
+const AURA_LIFE = 0.7;
+function auraAt(hero: number, kind: 'shield' | 'cover') {
+  let k = auraHero.indexOf(-1);
+  if (k < 0) k = auraAge.indexOf(Math.max(...auraAge));
+  auraHero[k] = hero; auraAge[k] = 0; auraKind[k] = kind === 'shield' ? 0 : 1;
+}
+function drawAuras(ctx: Ctx) {
+  for (let k = 0; k < AURAS; k++) {
+    const i = auraHero[k];
+    if (i < 0) continue;
+    const a = auraAge[k];
+    if (a >= AURA_LIFE) { auraHero[k] = -1; continue; }
+    const u = a / AURA_LIFE, x = Math.round(bodyX[i]), y = Math.round(bodyY[i] - 4 - u * 6);
+    const col = auraKind[k] === 0 ? '#9fd8ff' : '#ffe08a';
+    ctx.globalAlpha = clamp(1.4 - u * 1.4, 0, 1);
+    // A 7x8 heater shield in outline, with a bright rim pixel.
+    box(ctx, ink, x - 4, y - 5, 9, 1); box(ctx, ink, x - 4, y - 5, 1, 6); box(ctx, ink, x + 4, y - 5, 1, 6);
+    box(ctx, ink, x - 3, y + 1, 1, 2); box(ctx, ink, x + 3, y + 1, 1, 2); box(ctx, ink, x - 2, y + 3, 5, 1);
+    box(ctx, col, x - 3, y - 4, 7, 5); box(ctx, col, x - 2, y + 1, 5, 2);
+    box(ctx, '#ffffff', x - 2, y - 3, 1, 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
 function floatAt(anchor: number, hero: number, text: string, color: string, dx: number, dy: number, size: number, life: number, stroke = ink, foe = 0) {
   let slot = -1, oldest = 0, oldAge = -1, stack = 0;
   for (let k = 0; k < FLOATS; k++) {
@@ -740,6 +773,28 @@ let tipX = 0, tipY = 0;                   // weapon-tip scratch (hero-local px)
 const P_ARM_L = (p: number) => p === 5 ? 1 : p === 4 ? -6 : [1, 0, -1, 0][p] ?? 0;
 
 // ---- hero ------------------------------------------------------------------------------------
+/** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic). */
+let portraitP = -1;
+export type PortraitPose = 'idle' | 'attack' | 'victory';
+/** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
+export const PORTRAIT_BOX = { w: 64, h: 64, footX: 32, footY: 58 } as const;
+/**
+ * Hero i for the Hero status screen, through the SAME renderer as the overworld and battles
+ * (drawHero: job body, procedural weapon / shield / helmet / armor dress, cape, ring glow), so
+ * new sprite detail lands here too. Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
+ * PORTRAIT_BOX-sized canvas) and scale the canvas by an integer. `t` is 0..1 through a tapped
+ * attack / victory pose; idle breathes (a 1 px rise every couple of seconds).
+ */
+export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, pose: PortraitPose = 'idle', t = 0) {
+  let p = 0, lift = 0;
+  if (pose === 'attack') p = t < 0.35 ? 4 : t < 0.8 ? 5 : 0;
+  else if (pose === 'victory') { p = Math.floor(t * 6) % 2 ? 4 : 0; lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 3); }
+  else lift = reduceMotion ? 0 : (clock * 0.6 + i * 0.37) % 1 < 0.45 ? 1 : 0;
+  portraitP = p;
+  ctx.save();
+  ctx.translate(0, -lift);
+  try { drawHero(ctx, g, i, null, clock); } finally { ctx.restore(); portraitP = -1; }
+}
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
   const adult = isPromoted(g, i);   // [jobs] class change: grown-up sprite
@@ -792,7 +847,8 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const walkP = (t: number) => hd ? POSE.WALK + walkFrame(t) : Math.floor(Math.max(0, t) * 8) % 4;
   const idleP = hd ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : 0;
   const cheering = (victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine;
-  if (c >= 0) p = 4;
+  if (portraitP >= 0) p = portraitP;   // the Hero status screen picks the pose
+  else if (c >= 0) p = 4;
   else if (m >= 0) p = hd ? attackPose(wType, m, W, S, throwing)
     : wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking || flinch) p = hd ? (blocking ? POSE.BLOCK : POSE.FLINCH) : 5;
@@ -1310,6 +1366,7 @@ export function drawShots(ctx: Ctx) {
     ctx.globalAlpha = 1;
   }
   drawFx(ctx);
+  drawAuras(ctx);
   // Floating text.
   ctx.textAlign = 'center';
   ctx.lineWidth = 3;
