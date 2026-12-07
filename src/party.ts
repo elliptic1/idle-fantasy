@@ -773,7 +773,7 @@ let tipX = 0, tipY = 0;                   // weapon-tip scratch (hero-local px)
 const P_ARM_L = (p: number) => p === 5 ? 1 : p === 4 ? -6 : [1, 0, -1, 0][p] ?? 0;
 
 // ---- hero ------------------------------------------------------------------------------------
-/** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic). */
+/** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic; -2: the hi-res idle breath). */
 let portraitP = -1;
 export type PortraitPose = 'idle' | 'attack' | 'victory';
 /** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
@@ -789,7 +789,8 @@ export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, po
   let p = 0, lift = 0;
   if (pose === 'attack') p = t < 0.35 ? 4 : t < 0.8 ? 5 : 0;
   else if (pose === 'victory') { p = Math.floor(t * 6) % 2 ? 4 : 0; lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 3); }
-  else lift = reduceMotion ? 0 : (clock * 0.6 + i * 0.37) % 1 < 0.45 ? 1 : 0;
+  else p = -2;   // idle: the hi-res breathing frames and the cloak stir (the 1x art lifts a pixel)
+  if (p === -2 && resOf(ctx) < 2) lift = reduceMotion ? 0 : (clock * 0.6 + i * 0.37) % 1 < 0.45 ? 1 : 0;
   portraitP = p;
   ctx.save();
   ctx.translate(0, -lift);
@@ -848,6 +849,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const idleP = hd ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : 0;
   const cheering = (victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine;
   if (portraitP >= 0) p = portraitP;   // the Hero status screen picks the pose
+  else if (portraitP === -2) p = idleP;
   else if (c >= 0) p = 4;
   else if (m >= 0) p = hd ? attackPose(wType, m, W, S, throwing)
     : wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
@@ -860,7 +862,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   heroBody(ctx, job, p, dress, false, adult);
   // Cloak stirring while the party waits in battle: a hem corner lifts now and then.
-  if (b && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4)) && !reduceMotion) {
+  if ((b || portraitP === -2) && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4)) && !reduceMotion) {
     const hem = cloakHem(dress, job);
     if (hem) {
       const ph = Math.sin(clock * 2.3 + i * 1.9);
