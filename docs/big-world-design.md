@@ -108,7 +108,7 @@ Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mos
 
 | Kind | Rate | Reaching it |
 | --- | --- | --- |
-| Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. |
+| Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. Often a peaceful walk-in visit (§2.11). |
 | Dungeon | 1 / 8 chunks | An enterable multi-floor interior (§2.10). The boss needs active play. |
 | Castle | ~1 / 3 land regions | An enterable castle (§2.10): ruler, armory and shop offers, chapel heal, and a fast-travel point. Ruined castles are dungeons. |
 | Landmark | 1 / 5 chunks | Journal entry, a flavour line and a small XP burst. |
@@ -215,9 +215,56 @@ Todd asked for castles and real dungeons in the classic JRPG style. Walking onto
   - `dungeon_cleared` (now with theme and floors) and `boss_defeated` (with dungeon id).
 - **`world.interiorHooks.talk(role, castle)`** may return `{ line, action? }` to replace an NPC's line, which is the quests thread's quest-giver hook. A non-null `action` callback runs when the party meets that NPC. The class-change trial (jobs, quests) hangs off the sage.
 - **Music.** `world.ambience` gains `inCastle` and `interior: { theme, floor, depth, boss }`, and the music adapter maps them to a `castle` or `dungeon` scene plus a theme for music-themes.
-- **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/analytics.ts. The 1.1 guardrail is no analytics or data collection, so it is a **local no-op**: a 50-entry in-memory ring for QA, with no network and no storage.
+- **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/bigworld/track.ts. Big World sends nothing itself: a 50-entry in-memory ring for QA, plus an optional sink. After the merge, the analytics module (branch `analytics`, src/analytics/) installs the sink with `setTrackSink`.
 
 **Saves:** `WorldSave.interiors` maps a POI id to `{ f: deepest floor, c: opened-chest bitmask per floor, m?: mini-boss beaten, b?: cleared time, o?: last offer day }`. It is capped at 300 entries, dropping the oldest. `WorldSave.inside = { id, floor }` while inside. Everything else is regenerated from the seed.
+
+### 2.11 Peaceful town visits
+
+Todd asked for calm town stops between the fights. Towns and ports (§2.7) become small **walkable town interiors**, built on the §2.10 interior system.
+
+**When the party goes in**
+- Walking onto a town or port still gives the Rested burst and the `town_arrived` / `port_arrived` events. Then the party enters the town if both of these hold:
+  - no town visit in the last **2.5 min** (1.5 min when the region is at least a level below party power);
+  - not this same town in the last 10 min.
+- Otherwise it walks through as before. Towns come about every couple of minutes of travel, so this means one visit every few minutes, and more often in safe lands.
+
+**The town**
+- One seeded screen of 24×22 tiles per town id: a hedge border with a gate, a cross of roads, and four buildings (inn, shop, church, a house).
+  - There's also a quest board by the crossroads, a well, and trees.
+  - Ports add a strip of harbour water with a pier.
+- The tileset uses a calm grass-and-road palette, and NPCs stand at fixed spots:
+  - an innkeeper, a shopkeeper and a priest at their doors;
+  - 4–6 villagers on the streets.
+- **No encounters.** Damage, resting and wipes can't happen in town.
+
+**The visit** (idle default ≈ 30–90 s)
+- The party walks a seeded route:
+  - 3 villager chats, then the shop, the inn, the church and the quest board, in a shuffled order;
+  - a hidden item, if today's is still there; then out through the gate.
+- **Villagers** talk in pixel speech bubbles above their heads (~3 s each). Lines are procedurally flavoured from four pools:
+  - **rumours** about the nearest dungeon or castle in view, with its compass direction ("They say the Ember Vault lies north-east of here");
+  - **lore** about the region;
+  - **hints** toward Star Shards ("a star fell to the south-west") and quests;
+  - **jokes.**
+- **Inn:** heals the party to full.
+- **Shop:** the same tap-to-buy offer as a castle shop (§2.10), one per town per day. The party waits ~4 s.
+- **Church:** a blessing line.
+- **Quest board:** `npc_met` role `board`, through `world.interiorHooks.talk('board', …)`. The quests module (branch `quests`) supplies the line and action; without it, a flavour line shows.
+- **Hidden item:** a sparkle on one seeded tile, which gives a small gold or gear find. It's found once per town per day.
+- Walking out of the gate returns to the overworld with the iris transition, and roaming and fights resume.
+
+**Player taps**
+- **Leave:** the same Leave button as other interiors; leaves now.
+- **Stay:** toggles lingering. While on, the party keeps wandering between villagers instead of leaving (a "Staying" label shows).
+- **Tap an NPC:** the party walks to that NPC and talks to it next.
+
+**Hooks**
+- Ambience: `inTown: true` plus `interior.theme` 'town' or 'port', so the music adapter returns `scene: 'town'` for calm town music.
+- Events: `town_visited` {id, name, regionId, port}, and `npc_met` with the new town roles: villager, innkeeper, shopkeeper, priest, board.
+- Analytics stubs: `track('town_visit')` and `track('npc_talk', { role })` (§2.10 sink).
+
+**Saves:** `interiors[id]` gains `h` (the day the hidden item was found). The rest is the same as §2.10, including resuming inside after a reload.
 
 ## 3. Steering and movement
 
@@ -232,6 +279,33 @@ Todd asked for castles and real dungeons in the classic JRPG style. Walking onto
   3. **Novelty.** If more than 85% of the chart is already explored, it drifts the heading up to 30° toward unexplored fog.
 - **Fast travel**: from the journal or map, **Travel** to any discovered town is free and instant. Tapping any other discovered place offers **Head there**, which sets the intended heading along the great circle to it. The party still walks forward; there's still no tap-to-walk.
 - A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
+
+### 3.1 Roaming instead of the straight road (rev 3)
+
+Todd's feedback on rev 2: the party walked forever down one straight road to a vanishing point. Rev 3 replaces both the view and the idle pathing.
+
+**View: top-down 3/4 overworld** (replaces the pseudo-3D ground of §2.4 / §8)
+- The ground is an orthographic map of the 96×96 chart, at **10 px per tile** (18×32 tiles on screen). The party stands just below the centre.
+- It uses the same per-pixel affine chart lookup as before, so it costs the same. Each pixel still blends the two region palettes (§2.8), with sub-tile speckle, water glints and shoreline foam.
+- Trees, peaks, rocks, palms, places, roaming foes, chests and the heroes are **standing sprites sorted by screen row**, as in the classic 8/16-bit overworlds. Forests are thick, ranges read as walls of peaks, and towns and castles are visible landmarks.
+- **Camera "up"** starts at north and is parallel-transported along the sphere every frame. The map never spins when the party turns, and nothing breaks near the poles. Crossing a cube face only re-anchors the chart and doesn't rotate the view.
+- The sky, horizon and fog-distance tables are gone. Weather particles stay as an overlay.
+- **Battles:** the map dims, and the fight plays on a strip-shaped stage in front of it (foe above, heroes below). Interiors use the same stage.
+- The four heroes follow the leader's trail (a position every ~0.45 tiles) instead of walking in a line abreast. In the boat they sit in it.
+
+**Idle pathing: wander between waypoints**
+- **Waypoints.** While idle, the autopilot heads for a waypoint, picks the next one on arrival (or after a timeout), and doesn't revisit the last 6. Candidates within ~45 tiles:
+  - **Places:** unvisited POIs score high (towns, dungeons, castles, landmarks, shards); visited ones score low.
+  - **Natural features:** 28 random samples 10–36 tiles out, classified from the tiles around them: a **lakeshore** or **quiet beach** (water nearby), a **hilltop** (mountains nearby), a **grove** (a forest edge), a **meadow** (flowers), and **the trail** (roads, considered on only 1 in 4 picks, so roads are used sometimes, mostly between towns). Anything else is open country.
+  - Everything above the danger limit is ruled out (§4.5, farm mode included).
+- **Trend.** Candidates are scored by angle from the intended heading (the drag-set great circle, a quest's heading bias, danger bending). Most samples lie within ±80°, and one in seven looks wider (±150°) for backtracking and side trips. The party roams, but over minutes it still travels the chosen way.
+- **Meander.** A gentle two-sine wobble on the turn request curves straight stretches. Obstacles are still handled by chart A* (§3), which makes natural detours around lakes and ranges.
+- **Arriving at a feature:** a 1 s look-around with a small label ("a grove"). There's an 8% chance of a chest and a 6% chance of a small event: a toast with a flavour line and ≈20 s of XP.
+- **Discovering a place:** a 1.2 s pause before the usual toast and journal entry. Landmarks, islands and sea marvels have a 15% chance of a hidden chest.
+- **Encounters** still spawn while roaming. Pick-up and engage checks are now distance-based (any direction), so foes and chests aren't dropped when the party turns. Towns stay peaceful (§2.11).
+- Drag steering is unchanged: it sets the intended heading, a chevron shows it for a moment, and roaming resumes after 6 s.
+
+**Offline:** the offline walk keeps its straight-line steering. It's a statistical simulation of distance and fights, and its numbers (§4.5) don't depend on the wander shape.
 
 ## 4. Difficulty: a danger field plus a party floor
 
@@ -388,6 +462,8 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
 - **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
 - **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
+- **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
+- **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)

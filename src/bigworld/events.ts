@@ -6,9 +6,15 @@ export interface WorldEvents {
   landmark_reached: { id: string; kind: 'landmark' | 'island' | 'marvel'; name: string; regionId: number };
   town_arrived: { id: string; name: string; regionId: number; first: boolean; fastTravel: boolean };
   port_arrived: { id: string; name: string; regionId: number; first: boolean; fastTravel: boolean };
-  dungeon_cleared: { id: string; name: string; regionId: number };
+  dungeon_cleared: { id: string; name: string; regionId: number; theme?: string; floors?: number };
+  dungeon_entered: { id: string; name: string; regionId: number; theme: string; floors: number; floor: number };
+  dungeon_floor: { id: string; floor: number; floors: number };
+  castle_visited: { id: string; name: string; regionId: number; ruler: string; first: boolean };
+  /** castleId is the interior's POI id (a castle or a town). */
+  npc_met: { castleId: string; role: 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board'; name: string };
+  town_visited: { id: string; name: string; regionId: number; port: boolean };
   wreck_cleared: { id: string; name: string; regionId: number };
-  boss_defeated: { id: string; name: string; regionId: number; sea: boolean; level: number };
+  boss_defeated: { id: string; name: string; regionId: number; sea: boolean; level: number; dungeon?: string };
   ocean_crossed: { distance: number };
   shard_found: { id: string; name: string; counted: boolean; total: number };
 }

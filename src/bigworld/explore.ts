@@ -19,6 +19,28 @@ export interface WorldSave {
   farm?: boolean;
   /** Where the party last regrouped after a wipe. */
   camp?: V3;
+  /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */
+  interiors?: Record<string, InteriorProgress>;
+  /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
+  inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
+}
+export interface InteriorProgress { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number }
+export const INTERIOR_CAP = 300;
+
+/** Progress record for an interior, created on first use; the oldest records drop past INTERIOR_CAP. */
+export function interiorProgress(w: WorldSave, id: string, now = Date.now()): InteriorProgress {
+  const all = w.interiors ??= {};
+  let r = all[id];
+  if (!r) {
+    r = all[id] = { f: 0, c: [], at: now };
+    const ids = Object.keys(all);
+    if (ids.length > INTERIOR_CAP) {
+      ids.sort((a, b) => all[a].at - all[b].at);
+      for (const k of ids.slice(0, ids.length - INTERIOR_CAP)) if (k !== id) delete all[k];
+    }
+  }
+  r.at = now;
+  return r;
 }
 
 export const REC = 33;

@@ -6,7 +6,11 @@ import type { Ambience } from '../world';
 export type MusicBattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian';
 
 export interface WorldMusicContext {
-  scene: 'world';
+  /** 'castle' and 'dungeon' inside interiors (design §2.10); `theme` names the dungeon tileset. */
+  scene: 'world' | 'castle' | 'dungeon' | 'town';
+  theme: string | null;
+  floor: number;
+  depth: number;
   area: number;
   biome: number;
   danger: number;
@@ -22,17 +26,18 @@ export interface WorldMusicContext {
 }
 
 export function musicContextOf(a: Ambience): WorldMusicContext {
-  const guardian = a.battleKind === 'guardian';
+  const guardian = a.battleKind === 'guardian' || a.battleKind === 'dungeon' && a.boss;
   const battleKind: MusicBattleKind = guardian ? (a.atSea ? 'seaGuardian' : 'guardian')
     : a.atSea ? 'sea'
-    : a.foeSize >= 2 || a.battleKind === 'delve' ? 'elite'
+    : a.foeSize >= 2 || a.battleKind === 'dungeon' && a.boss ? 'elite'
     : 'normal';
   // Danger 0..1 relative to the party: 0 when the land is at or below party power, 1 when 2+ levels above.
   const danger = Math.max(0, Math.min(1, (a.danger - a.power + 1) / 3));
   // The director's `mix` runs 0..1 across the whole band (0.5 at the border), like Ambience.mix.
   const blend = a.neighborBiome !== a.biome && a.mix > 0.02 ? { to: a.neighborBiome, mix: a.mix } : null;
   return {
-    scene: 'world', area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
+    scene: a.inCastle ? 'castle' : a.interior?.theme === 'town' || a.interior?.theme === 'port' ? 'town' : a.interior ? 'dungeon' : 'world', theme: a.interior?.theme ?? null,
+    floor: a.interior?.floor ?? 0, depth: a.interior?.depth ?? 0, area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
     atSea: a.atSea, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
     inBattle: a.inBattle, battleKind, boss: a.boss, blend,
   };

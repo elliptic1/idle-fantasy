@@ -1,13 +1,17 @@
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
-import { BLOCKED, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
+import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
+import { compass, placeLine, villagerLine, wrap } from './bigworld/town-talk';
+import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
-import { Explorer, SHARD_CAP } from './bigworld/explore';
+import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
@@ -29,14 +33,8 @@ setNumberFormat(format);
 
 const W = 180;
 const H = 320;
-const R = 34;
-const ALT = 3.7;
-const F = 152;
-const PITCH = 0.81;
-const CENTER_Y = 202;
-const SIN = Math.sin(PITCH);
-const COS = Math.cos(PITCH);
-const PARTY_Z = 2.9;
+/** Overworld view: pixels per tile and the party's screen position. */
+const PX = 10, VIEW_X = 90, VIEW_Y = 206;
 const SPEED = 2.25;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
@@ -50,44 +48,26 @@ export function hash(seed: number, x: number, z: number) {
 
 // The ray-sphere intersection is invariant at this resolution: bake the inverse map once,
 // then sample the endless seeded plane in unwrapped arc coordinates (curved little planet).
-const rays = Array.from({ length: W * H }, (_, i) => {
-  const px = i % W - W / 2;
-  const py = CENTER_Y - Math.floor(i / W);
-  const length = Math.hypot(px, py, F);
-  const dx = px / length;
-  const dy = (py * COS - F * SIN) / length;
-  const dz = (py * SIN + F * COS) / length;
-  const b = (R + ALT) * dy;
-  const disc = b * b - (2 * R * ALT + ALT * ALT);
-  if (b > 0 || disc < 0) return null;
-  const t = -b - Math.sqrt(disc);
-  const y = R + ALT + t * dy;
-  return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
-});
-// Flat copies of the ray table for the per-pixel ground loop.
-const RAY_IDX = Int32Array.from(rays.flatMap((r, i) => r ? [i] : []));
-const RAY_X = Float32Array.from(RAY_IDX, i => rays[i]!.x);
-const RAY_Z = Float32Array.from(RAY_IDX, i => rays[i]!.z);
-const RAY_FOG = Float32Array.from(RAY_IDX, i => rays[i]!.fog);
-
-function project(side: number, fwd: number) {
-  const x = Math.tan(side / R);
-  const z = Math.tan(fwd / R);
-  const y = R / Math.hypot(x, 1, z);
-  const v = y - R - ALT;
-  const depth = y * z * COS - v * SIN;
-  if (depth <= 1 || z < 0 || (R + ALT) * y < R * R) return null;
-  const sx = Math.round(W / 2 + F * x * y / depth);
-  if (sx < -40 || sx >= W + 40) return null;
-  const sy = Math.round(CENTER_Y - F * (v * COS + y * z * SIN) / depth);
-  return { x: sx, y: sy, depth, scale: clamp(Math.round(6 / depth * 4) / 4, 0.25, 1.5) };
-}
-
 const TURN_RATE = 2.4;
 const TRAVEL_FADE = 1.2;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
+/** Interiors (design §2.10): walk speed in tiles/s, fades, boss-door patience, counter wait, title card. */
+const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6, TITLE_CARD = 2.2;
+const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
+/** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
+const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
+const DAY = () => Math.floor(Date.now() / 86_400_000);
+const RULER_LINES = [
+  'Welcome, travellers. The roads grow dark beyond our borders.',
+  'Our scouts speak of shards falling from the sky. Keep your eyes open.',
+  'Rest here as long as you need. The armory is at your service.',
+  'Old ruins wake in the wild lands. Bring back their treasure, and their tale.',
+  'You walk far for so small a band. The kingdom thanks you.',
+  'Beyond the sea lie lands no map has finished.',
+];
 /** Seconds without input before autopilot detours and danger avoidance resume. */
 const IDLE_AUTOPILOT = 6;
 const FIGHT_LIMIT = 30;
@@ -130,63 +110,6 @@ const mixHex = (a: string, b: string, k: number) => { const x = hexRgb(a), y = h
 const NIGHT = (pal: number) => pal === 3 || pal === 8 || pal === 9;
 
 /** Sky for a blend of two palettes (design §2.8): every colour lerps, sun and moon crossfade. */
-function drawSky(ctx: Context, pa: number, pb: number, k: number, shift: number) {
-  const A = BIOMES[pa], B = BIOMES[pb];
-  const sky = [0, 1, 2].map(i => mixHex(A.sky[i], B.sky[i], k));
-  const ridge = [0, 1].map(i => mixHex(A.ridge[i], B.ridge[i], k));
-  // Dithered banded gradient for a 16-bit sky.
-  const bands = 14;
-  const lerp = (a: string, b: string, t: number) => {
-    const x = a.match(/\d+/g)!.map(Number), y = b.match(/\d+/g)!.map(Number);
-    return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
-  };
-  const colorAt = (t: number) => t < 0.5 ? lerp(sky[0], sky[1], t * 2) : lerp(sky[1], sky[2], (t - 0.5) * 2);
-  const top = 160;
-  for (let i = 0; i < bands; i++) {
-    const y0 = Math.floor(i * top / bands), y1 = Math.floor((i + 1) * top / bands);
-    box(ctx, colorAt(i / (bands - 1)), 0, y0, W, y1 - y0);
-    if (i < bands - 1) {
-      ctx.fillStyle = colorAt((i + 1) / (bands - 1));
-      for (let x = (i % 2); x < W; x += 2) ctx.fillRect(x, y1 - 1, 1, 1);
-    }
-  }
-  box(ctx, sky[2], 0, top, W, H - top);
-  const night = (NIGHT(pa) ? 1 - k : 0) + (NIGHT(pb) ? k : 0);
-  // Sun and moon crossfade.
-  const sx = 128, sy = 70;
-  for (const [alpha, moon] of [[1 - night, false], [night, true]] as const) {
-    if (alpha < 0.03) continue;
-    ctx.globalAlpha = alpha;
-    for (let i = -12; i <= 12; i++) {
-      const r = Math.floor(Math.sqrt(144 - i * i));
-      box(ctx, moon ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
-    }
-  }
-  if (night > 0.03) {
-    ctx.globalAlpha = night;
-    for (let s = 0; s < 40; s++) {
-      const h = hash(77, s, 3);
-      box(ctx, s % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
-    }
-  }
-  ctx.globalAlpha = 1;
-  const cloud = night > 0.5;
-  for (const [x, y, w] of [[16, 92, 44], [104, 108, 50], [60, 74, 28], [146, 52, 24], [-10, 118, 48]]) {
-    const m = ((x - shift * 0.6) % 220 + 220) % 220 - 30;
-    box(ctx, cloud ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
-    box(ctx, cloud ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
-  }
-  for (let layer = 0; layer < 2; layer++) {
-    for (let x = 0; x < W; x += 2) {
-      const n = x + layer * 18 + shift * (layer + 1) * 0.17;
-      const y = (layer ? 136 : 126) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
-      box(ctx, ridge[layer], x, y, 2, 50);
-      if (layer === 0) box(ctx, sky[2], x, y, 1, 1);
-    }
-  }
-}
-
-/** Ambient weather per palette: particles whose count follows that palette's share of the blend. */
 const WEATHER: { color: string; fall: number; drift: number; size: number; twinkle?: boolean }[] = [
   { color: '#ffc8dc', fall: 9, drift: 6, size: 1 },          // Sunpetal: petals
   { color: '#9cc872', fall: 7, drift: 9, size: 1 },          // Briarwood: leaves
@@ -206,7 +129,9 @@ export interface Ambience {
   /** 0..1 toward the neighbour region (0.5 on the border). */
   mix: number;
   danger: number; power: number; atSea: boolean; inTown: boolean; port: boolean; inDungeon: boolean; dread: boolean;
-  inBattle: boolean; battleKind: 'none' | 'normal' | 'delve' | 'guardian'; boss: boolean;
+  inBattle: boolean; battleKind: 'none' | 'normal' | 'dungeon' | 'guardian'; boss: boolean;
+  /** Inside a castle, and the interior's theme, floor (0-based), depth and whether the boss is near (design §2.10). */
+  inCastle: boolean; interior: { theme: string; floor: number; depth: number; boss: boolean } | null;
   /** Foe size (1 normal, 2 great, 3 guardian) when in battle. */
   foeSize: number;
 }
@@ -222,7 +147,27 @@ export interface Signals {
   place?: (a: Ambience) => void;
 }
 
-interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; delve?: string; guardian?: string }
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss' }
+type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit'; at: Cell; index?: number };
+interface Offer { slot: number; tier: number; price: number; label: string; bit: number }
+interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
+interface Inside {
+  plan: InteriorPlan; floor: number; map: Floor; art: HTMLCanvasElement;
+  /** Lead hero position in tiles, the cell it last entered, the route ahead and the cells behind (followers). */
+  x: number; y: number; cell: Cell; route: Cell[]; trail: Cell[];
+  goal: Goal | null; stepIn: number;
+  fade: { kind: 'in' | 'stairs' | 'out'; t: number; done?: boolean; why?: Notice } | null;
+  atBoss: boolean; bossWait: number; bossSeen: boolean;
+  stop: number; wait: number; offer: Offer | null; title: number;
+  poi: PoiRef; entry: { p: V3; f: V3 };
+  /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
+  advance: boolean; linger: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
+  cam: { ox: number; oy: number };
+}
+/** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
+export interface InteriorHooks {
+  talk?: (role: NpcRole, place: { id: string; kind: 'castle' | 'town'; name: string; regionId: number; ruler: string; npc: string }) => { line: string; action?: () => void } | null | undefined;
+}
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
@@ -239,8 +184,6 @@ export class World {
   readonly chart: Chart;
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
-  private readonly sky: HTMLCanvasElement;
-  private skyKey = '';
   private clock = 0;
   private turned = 0;
   private nextEnemy = 1.5;
@@ -267,7 +210,19 @@ export class World {
   private warnedRegion = -1;
   explorer: Explorer;
   private nextReveal = 0;
-  private delve: { poi: ChartPoi; left: number; next: number } | null = null;
+  /** Inside a castle or dungeon (design §2.10). */
+  private inside: Inside | null = null;
+  /** Camera up vector (parallel-transported) and the party's recent positions (followers walk on them). */
+  private camUp: V3 | null = null;
+  private trail: V3[] = [];
+  /** Wandering (design §3, rev 3): the current waypoint, recent ones (not revisited), a short pause on arrival. */
+  private wander: { p: V3; label: string; feature: boolean; until: number } | null = null;
+  private recentWander: V3[] = [];
+  private wanderCount = 0;
+  private pauseUntil = 0;
+  private lastTownVisit = -1e9;
+  /** Optional hooks for castle NPCs (quests and jobs modules). */
+  interiorHooks: InteriorHooks = {};
   private lairBlock = new Map<string, number>();
   power = 0;
   region = -1;
@@ -302,9 +257,8 @@ export class World {
     this.ctx.imageSmoothingEnabled = false;
     this.ground = this.ctx.createImageData(W, H);
     this.buffer = document.createElement('canvas');
-    this.sky = document.createElement('canvas');
-    this.buffer.width = this.sky.width = W;
-    this.buffer.height = this.sky.height = H;
+    this.buffer.width = W;
+    this.buffer.height = H;
     this.planet = planet(game.seed);
     this.chart = new Chart(game.seed);
     const w = game.world;
@@ -324,6 +278,15 @@ export class World {
     this.boat = this.chart.water(this.pos);
     this.boatT = this.boat ? 1 : 0;
     this.checkRegion(true);
+    // Closed the app inside an interior: resume at the start of that floor.
+    const inside = game.world!.inside;
+    if (inside) {
+      game.world!.inside = undefined;
+      try {
+        game.world!.p = norm(inside.entry.p); game.world!.f = tangent(game.world!.p, inside.entry.f);
+        this.enterInterior(inside, inside.floor, true);
+      } catch (err) { console.error('could not resume interior', err); this.inside = null; }
+    }
   }
 
   get pos(): V3 { return this.game.world!.p; }
@@ -336,6 +299,12 @@ export class World {
     if (this.defeat) return { label: 'The party has fallen…', battle: false, boss: false, timer: 0 };
     if (this.resting) return { label: 'Resting at a campfire', battle: false, boss: false, timer: 0 };
     if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
+    const s = this.inside;
+    if (s) {
+      if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true, timer: 0 };
+      // Towns and castles show their name on the canvas title card; the HUD label stays clear of speech bubbles.
+      return { label: s.plan.kind === 'dungeon' ? `${s.plan.name} · ${this.floorLabel()}` : '', battle: false, boss: false, timer: 0 };
+    }
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
     return { label: '', battle: false, boss: false, timer: 0 };
@@ -350,7 +319,6 @@ export class World {
     this.battle = null;
     this.jobs.end(); // [jobs]
     this.nextEnemy = this.clock + 2;
-    this.skyKey = '';
   }
 
   /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
@@ -369,7 +337,8 @@ export class World {
     this.pole = norm(cross(w.p, w.f));
     w.pole = this.pole;
     this.path = [];
-    this.delve = null;
+    this.trail = []; this.wander = null;
+    if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(p);
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
     this.reset();
@@ -381,7 +350,7 @@ export class World {
   /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
   fastTravel(id: string) {
     const e = this.explorer.journal.find(x => x.id === id);
-    if (!e || (e.kind !== 'town' && e.kind !== 'port') || this.travel) return false;
+    if (!e || (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') || this.travel || this.inside) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
     this.enemy = null; this.treasure = null;
@@ -428,7 +397,7 @@ export class World {
     this.blend = bl;
     // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
     const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
-    const town = this.chart.pois.find(q => (q.kind === 'town' || q.kind === 'port') && angle(q.p, this.pos) * RADIUS < 7);
+    const town = this.chart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
     this.inTown = !!town;
     this.inPort = town?.kind === 'port';
     this.inDread = dread(this.game.seed, this.pos) > 0.3;
@@ -457,6 +426,7 @@ export class World {
     this.clock += dt;
     this.chart.update(w.p);
     if (this.defeat) { this.updateDefeat(dt); return; }
+    if (this.inside) { this.updateInside(dt); return; }
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
     this.updateAmbient(dt);
     this.updateTravel(dt);
@@ -474,7 +444,7 @@ export class World {
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
-    if (!this.battle && !this.resting) {
+    if (!this.battle && !this.resting && this.clock >= this.pauseUntil) {
       const step = SPEED * dt;
       let next = walk(w.p, w.f, step);
       if (this.chart.blocked(next.p)) {
@@ -495,6 +465,7 @@ export class World {
         w.p = next.p; w.f = next.f;
         g.distance += step * 4;
         this.moving = true;
+        if (!this.trail.length || angle(this.trail[0], w.p) * RADIUS > 0.45) { this.trail.unshift(w.p); this.trail.length = Math.min(this.trail.length, 8); }
       }
     }
     this.updateBoat(dt);
@@ -504,11 +475,7 @@ export class World {
       this.explorer.reveal(w.p, this.tileSource);
       if (!this.battle && !this.travel) this.checkPlaces();
     }
-    if (this.delve && !this.battle && !this.travel && this.clock >= this.delve.next) this.delveFight();
-    for (const f of this.rewardFloats) f.age += dt;
-    this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
-    for (const f of this.heroFloats) f.age += dt;
-    this.heroFloats = this.heroFloats.filter(f => f.age < 0.9);
+    this.ageFloats(dt);
 
     if (this.battle) this.fight(dt);
     else if (!this.travel && !this.resting) this.explore();
@@ -523,11 +490,11 @@ export class World {
     if (this.treasure) {
       const t = this.treasure;
       const l = this.local(t.p);
-      if (l.fwd < 0.4 && Math.abs(l.side) <= 1.0) {
+      if (Math.hypot(l.side, l.fwd) <= 1.0) {
         this.treasure = null;
         this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
         this.openChest(t.tier);
-      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+      } else if (Math.hypot(l.side, l.fwd) > 26) {
         this.treasure = null;
         this.nextChest = this.clock + 20;
       }
@@ -547,7 +514,16 @@ export class World {
 
   /** HP reached 0: the heroes fall, then regroup at a camp (design §4.5). */
   private wipe() {
-    this.battle = null; this.enemy = null; this.treasure = null; this.delve = null;
+    const s = this.inside;
+    if (s) {
+      // Beaten inside: regroup outside like anywhere else; floor progress and chests are kept.
+      this.inside = null;
+      const w = this.game.world!;
+      w.inside = undefined;
+      w.p = s.entry.p; w.f = s.entry.f;
+      this.explorer.mark(s.poi.id, Date.now());
+    }
+    this.battle = null; this.enemy = null; this.treasure = null;
     this.resting = false; this.path = [];
     this.game.hp = 0;
     this.heroFloats = [];
@@ -610,17 +586,19 @@ export class World {
     const b = this.battle;
     return {
       region: this.region, neighbor: other, biome: this.palette, neighborBiome: reg[other]?.palette ?? this.palette,
-      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat, inTown: this.inTown,
-      port: this.inPort, inDungeon: !!this.delve, dread: this.inDread,
-      inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.delve ? 'delve' : 'normal', boss: !!b?.foe.boss,
+      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: this.inTown || this.inside?.plan.kind === 'town',
+      port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
+      inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
       foeSize: b?.foe.look.size ?? 0,
+      inCastle: this.inside?.plan.kind === 'castle',
+      interior: this.inside ? { theme: this.inside.plan.theme, floor: this.inside.floor, depth: this.inside.plan.floors, boss: this.inside.atBoss || b?.foe.interior === 'boss' } : null,
     };
   }
 
   private emitPlace() {
     if (!this.signals.place) return;
     const a = this.ambience;
-    const key = `${a.region}|${a.biome}|${a.atSea}|${a.inTown}|${a.inDungeon}|${a.dread}|${a.battleKind}`;
+    const key = `${a.region}|${a.biome}|${a.atSea}|${a.inTown}|${a.inDungeon}|${a.dread}|${a.battleKind}|${a.inCastle}|${a.interior?.theme}|${a.interior?.floor}|${a.interior?.boss}`;
     if (key === this.placeKey) return;
     this.placeKey = key;
     this.signals.place(a);
@@ -637,7 +615,7 @@ export class World {
       this.manualUntil = this.clock + 4;
       this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
       this.arrived.set(tr.id, this.clock);
-      this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
+      if (!tr.id.startsWith('castle:')) this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
       tr.phase = 'in'; tr.t = 0;
     } else if (tr.phase === 'in' && tr.t >= TRAVEL_FADE) this.travel = null;
   }
@@ -682,18 +660,6 @@ export class World {
     }
   }
 
-  /** Nearest unvisited place within 14 tiles that lies roughly ahead. */
-  private nearbyPoi() {
-    let best: { id: string; p: V3 } | null = null, bd = 14;
-    for (const q of this.chart.pois) {
-      if (this.explorer.known(q.id) || q.kind === 'lair') continue;
-      const l = this.local(q.p);
-      const d = Math.hypot(l.side, l.fwd);
-      if (l.fwd > -2 && d < bd) { bd = d; best = q; }
-    }
-    return best;
-  }
-
   /**
    * Turn request in [-1, 1]. Always: steer around mountains and cliffs (A* on the chart when the
    * straight line is blocked). When idle: short detours to foes, chests and places, and bend the
@@ -712,11 +678,100 @@ export class World {
       }
     }
     let target: V3 = this.intendedPoint(40);
+    let meander = 0;
     if (idle) {
-      const goal = this.enemy ?? this.treasure ?? this.nearbyPoi();
-      if (goal && this.local(goal.p).fwd > -2) target = goal.p;
+      const goal = this.enemy ?? this.treasure;
+      if (goal && angle(goal.p, this.pos) * RADIUS < 16) target = goal.p;
+      else {
+        const w = this.wander;
+        const reached = w && angle(this.pos, w.p) * RADIUS < 1.6;
+        if (reached) this.reachWander(w!);
+        if (!w || reached || this.clock > w.until) this.wander = this.pickWander();
+        if (this.wander) target = this.wander.p;
+        // Gentle curves instead of ruler-straight lines.
+        meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
+      }
     }
-    return this.steerToward(target);
+    return this.steerToward(target) + meander;
+  }
+
+  /**
+   * Next wandering waypoint (design §3, rev 3): unvisited places and natural features (groves,
+   * lakeshores, beaches, hilltops, meadows, sometimes the trail between towns) within ~40 tiles,
+   * mostly within 80 degrees of the intended heading so travel still trends the chosen way.
+   */
+  private pickWander() {
+    const p = this.pos, seed = this.game.seed, chart = this.chart;
+    const fi = norm(cross(this.pole, p)), ri = rightOf(p, fi);
+    const limit = dangerLimit(this.power, farming(this.game.world!, this.power));
+    const n = ++this.wanderCount;
+    const roads = hash(seed, n, 41) % 4 === 0;
+    const rel = (q: V3) => { const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; return Math.atan2(dot(d, ri), dot(d, fi)); };
+    const recent = (q: V3) => this.recentWander.some(r => angle(r, q) * RADIUS < 8);
+    let best: { p: V3; label: string; feature: boolean; score: number } | null = null;
+    const offer = (q: V3, label: string, feature: boolean, score: number) => { if (!best || score > best.score) best = { p: q, label, feature, score }; };
+    for (const q of chart.pois) {
+      if (q.kind === 'lair' || q.kind === 'shard' && this.explorer.found[q.id]) continue;
+      const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
+      if (d < 3 || d > 45 || a > 1.9 || recent(q.p)) continue;
+      const known = this.explorer.known(q.id);
+      if (danger(seed, q.p, this.planet.spawn) > limit) continue;
+      offer(q.p, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
+    }
+    for (let k = 0; k < 28; k++) {
+      const h = hash(seed, n * 64 + k, 43);
+      const wide = h % 7 === 0;
+      const a = ((h >>> 3) % 1000 / 1000 - 0.5) * 2 * (wide ? 2.6 : 1.4);
+      const dist = 10 + (h >>> 13) % 27;
+      const q = walk(p, turn(p, fi, a), dist).p;
+      const c = chart.toChart(q);
+      if (!c || c.x < 2 || c.y < 2 || c.x >= WIN - 2 || c.y >= WIN - 2) continue;
+      const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * WIN + cx];
+      if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q)) continue;
+      let water = 0, mount = 0, forest = 0, road = 0;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+        const u = chart.tiles[(cy + j) * WIN + cx + i];
+        if (WATER[u]) water++; else if (u === Tile.Mountain || u === Tile.Cliff) mount++; else if (u === Tile.Forest) forest++; else if (u === Tile.Road) road++;
+      }
+      let label = 'open country', score = 1;
+      if (!WATER[t] && water > 2) { label = t === Tile.Sand ? 'a quiet beach' : 'a lakeshore'; score = 4; }
+      else if (mount > 3) { label = 'a hilltop'; score = 4; }
+      else if (forest > 5 && t !== Tile.Forest) { label = 'a grove'; score = 3.5; }
+      else if (t === Tile.Flowers) { label = 'a meadow'; score = 3; }
+      else if (roads && (t === Tile.Road || road > 3)) { label = 'the trail'; score = 3.5; }
+      if (danger(seed, q, this.planet.spawn) > limit) score -= 10;
+      offer(q, label, true, score - Math.abs(a) * 1.2 + (h >>> 24) % 100 / 50);
+    }
+    if (!best) return null;
+    const b = best as { p: V3; label: string; feature: boolean; score: number };
+    this.recentWander.unshift(b.p);
+    this.recentWander.length = Math.min(this.recentWander.length, 6);
+    return { p: b.p, label: b.label, feature: b.feature, until: this.clock + angle(b.p, p) * RADIUS / SPEED * 2 + 6 };
+  }
+
+  /** Arrived at a wandering waypoint: a short look around, and now and then a find (design §3, rev 3). */
+  private reachWander(w: { p: V3; label: string; feature: boolean }) {
+    if (!w.feature) return;
+    const g = this.game;
+    this.pauseUntil = this.clock + 1;
+    const roll = hash(g.seed, this.wanderCount, 47) % 100;
+    if (roll < 8 && !this.treasure) {
+      const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
+      if (!this.chart.blocked(q) && !this.chart.water(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+    } else if (roll < 14) {
+      const r = rates(g);
+      const xp = Math.ceil(r.xp * 20);
+      earnXp(g, xp);
+      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      const lines: Record<string, string> = {
+        'a lakeshore': 'The party skims stones and watches the light on the water.', 'a quiet beach': 'Footprints in the sand, and a gull that will not share.',
+        'a hilltop': 'From the top, the land rolls away in every direction.', 'a grove': 'An old shrine stands among the trees, still tended by someone.',
+        'a meadow': 'The heroes rest among the flowers for a moment.', 'the trail': 'A traveller on the trail shares news from the road.',
+      };
+      this.signals.toast({ title: `Stopped at ${w.label}`, detail: `${lines[w.label] ?? 'A quiet moment on the road.'} +${format(xp)} XP` });
+    } else {
+      this.heroFloats.push({ text: w.label, color: '#fff6c2', age: 0.1, x: 0, y: -10 });
+    }
   }
 
   private steerToward(target: V3) {
@@ -772,6 +827,7 @@ export class World {
     for (const q of this.chart.pois) {
       const l = this.local(q.p);
       if (Math.hypot(l.side, l.fwd) > 1.6) continue;
+      if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
   }
@@ -796,17 +852,27 @@ export class World {
           this.arrived.set(q.id, this.clock);
           this.events.emit(q.kind === 'port' ? 'port_arrived' : 'town_arrived', { id: q.id, name: q.name, regionId: q.region, first: isNew, fastTravel: false });
         }
-        if (now - last < 30 * 60_000) { if (isNew) ex.record(entry); return; }
-        ex.record(entry); ex.mark(q.id, now);
-        const b = burst(90, true);
-        this.signals.sound('chest');
-        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        // Peaceful visit (design §2.11): every few minutes of travel, sooner in safe lands; not the same town twice in 10 min.
+        const gap = this.placeLevel <= this.power - 1 ? TOWN_GAP_SAFE : TOWN_GAP;
+        const visit = this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 && !this.battle;
+        if (now - last >= 30 * 60_000) {
+          ex.record(entry); ex.mark(q.id, now);
+          const b = burst(90, true);
+          this.signals.sound('chest');
+          this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        } else if (isNew) ex.record(entry);
+        if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
         break;
       }
       case 'landmark': case 'island': case 'marvel': {
         if (!isNew) return;
         ex.record(entry); ex.mark(q.id, now);
         this.events.emit('landmark_reached', { id: q.id, kind: q.kind, name: q.name, regionId: q.region });
+        // Now and then a discovery hides a chest.
+        if (hash(g.seed, hashId(q.id), 53) % 100 < 15 && !this.treasure) {
+          const c = walk(q.p, rightOf(this.pos, this.heading), 1.5).p;
+          if (!this.chart.blocked(c)) this.treasure = { p: c, tier: Math.max(1, lootTier(g.level, hash(g.seed, hashId(q.id), 9))) };
+        }
         const b = burst(30, false);
         this.signals.sound('region');
         this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
@@ -821,20 +887,17 @@ export class World {
         this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
         break;
       }
-      case 'wreck': {
-        if (last) { if (isNew) ex.record(entry); return; }
-        ex.record(entry); ex.mark(q.id, now);
-        this.signals.sound('chest');
-        g.chests++;
-        this.dropLoot(Math.max(1, tierCap(g.level)), `From the ${q.name.replace(/^Wreck of the /, '')} wreck`);
-        this.events.emit('wreck_cleared', { id: q.id, name: q.name, regionId: q.region });
-        break;
-      }
-      case 'dungeon': {
-        ex.record(entry);
-        if (this.delve || now - last < 10 * 60_000) return;
-        this.delve = { poi: q, left: 3, next: this.clock + 0.6 };
-        this.signals.toast({ title: `Delving into ${q.name}`, detail: 'Three fights, then the treasure room.', tone: 'boss' });
+      case 'wreck': case 'dungeon': case 'castle': {
+        // Castles and dungeons are entered (design §2.10). Ruined castles are journaled as dungeons.
+        const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
+        ex.record(castle?.ruined ? { ...entry, kind: 'dungeon' } : entry);
+        if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
+        if (castle && !castle.ruined && now - last >= 30 * 60_000) {
+          const b = burst(90, true);
+          this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        }
+        ex.mark(q.id, now);
+        this.enterInterior(q);
         break;
       }
       case 'lair': {
@@ -853,21 +916,6 @@ export class World {
       }
     }
     this.signals.save();
-  }
-
-  private delveFight() {
-    const d = this.delve!;
-    const g = this.game;
-    const reg = this.planet.regions[d.poi.region];
-    const info = REGIONS[reg.palette];
-    const roll = hash(g.seed, d.left * 31 + this.spawnCount++, 7);
-    const pick = roll % info.roster.length;
-    const archetype = info.roster[pick];
-    this.startBattle({
-      p: d.poi.p, look: { archetype, hue: info.hue[pick], size: 2, seed: roll },
-      name: `Delve ${4 - d.left}/3 · ${ADJECTIVES[reg.palette][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false,
-      delve: d.poi.id, level: g.level + 0.5,
-    });
   }
 
   private updateBoat(dt: number) {
@@ -918,11 +966,11 @@ export class World {
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
-      const near = l.fwd < 1.3 && (Math.abs(l.side) < 1.6 || (this.enemy.boss && Math.abs(l.side) < 3));
-      if (near && l.fwd > -1) {
+      const near = Math.hypot(l.side, l.fwd) < (this.enemy.boss ? 3 : 1.5);
+      if (near) {
         this.startBattle(this.enemy);
         this.enemy = null;
-      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+      } else if (Math.hypot(l.side, l.fwd) > 26) {
         this.enemy = null;
         this.nextEnemy = this.clock + 0.8;
       }
@@ -1014,10 +1062,16 @@ export class World {
     const size = b.foe.look.size;
     const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
-    if (!won && b.foe.delve) {
-      this.delve = null;
-      this.nextEnemy = this.clock + 4;
-      this.signals.toast({ title: 'The delve is too deep', detail: 'The party climbs back out. Level up and return in a while.', tone: 'boss' });
+    if (!won && b.foe.interior && this.inside) {
+      const s = this.inside;
+      if (b.foe.interior === 'boss') {
+        s.atBoss = true; s.bossWait = 0;
+        this.signals.music('overworld');
+        this.signals.toast({ title: `${b.foe.name} holds its ground`, detail: 'Grow stronger, then tap to face it again.', tone: 'boss' });
+      } else {
+        this.leaveInterior({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong. Level up and come back; progress is kept.`, tone: 'boss' });
+      }
+      this.signals.save();
       return;
     }
     if (!won && !b.foe.boss) {
@@ -1045,18 +1099,8 @@ export class World {
     this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
-    if (b.foe.delve && this.delve) {
-      const d = this.delve;
-      d.left--;
-      if (d.left > 0) d.next = this.clock + 0.8;
-      else {
-        this.delve = null;
-        this.explorer.mark(d.poi.id, Date.now());
-        g.chests++;
-        this.signals.sound('chest');
-        this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure room of ${d.poi.name}`);
-        this.events.emit('dungeon_cleared', { id: d.poi.id, name: d.poi.name, regionId: d.poi.region });
-      }
+    if (b.foe.interior && this.inside) {
+      this.interiorWon(b, lvl);
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
       this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
     }
@@ -1118,59 +1162,51 @@ export class World {
     this.signals.save();
   }
 
+  /**
+   * Overworld view (design §8, rev 3): top-down 3/4 like classic JRPG overworlds. The ground is an
+   * orthographic map of the chart around the party; trees, peaks, places, foes and heroes stand up
+   * as sprites sorted by screen row. The camera's "up" is parallel-transported with the party, so
+   * the map never spins when the party turns.
+   */
   draw() {
+    if (this.inside) { this.drawInside(); return; }
     const g = this.game;
     const ctx = this.ctx;
-    const p = this.pos, f = this.heading, r = rightOf(p, f);
-    const palette = this.palette;
-    const shift = Math.floor(this.turned * 35);
-    const amb = this.ambient;
-    const kq = Math.round(amb.k * 32) / 32;
-    const key = `${amb.a}:${amb.b}:${kq}:${shift}`;
-    if (key !== this.skyKey) {
-      drawSky(this.sky.getContext('2d')!, amb.a, amb.b, kq, shift);
-      this.skyKey = key;
-    }
-    ctx.drawImage(this.sky, 0, 0);
-    this.drawGround(p, f, r);
+    const p = this.pos;
+    const up = this.cameraUp();
+    const right = norm(cross(up, p));
+    this.drawGround(p, up, right);
     ctx.drawImage(this.buffer, 0, 0);
 
-    const objects: { depth: number; draw: () => void }[] = [];
-    const place = (side: number, fwd: number, render: () => void, bias = 0) => {
-      const q = project(side, fwd + PARTY_Z);
-      if (!q) return;
-      objects.push({ depth: q.depth + bias, draw: () => {
+    const objs: { y: number; draw: () => void }[] = [];
+    /** Screen position of a surface point. */
+    const screen = (q: V3) => {
+      const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+      return { x: VIEW_X + dot(d, right) * RADIUS * PX, y: VIEW_Y - dot(d, up) * RADIUS * PX };
+    };
+    const at = (q: V3, k: number, render: () => void, bias = 0) => {
+      const s = screen(q);
+      if (s.x < -30 || s.x > W + 30 || s.y < -20 || s.y > H + 50) return;
+      objs.push({ y: s.y + bias, draw: () => {
         ctx.save();
-        ctx.translate(q.x, q.y);
-        ctx.scale(q.scale, q.scale);
+        ctx.translate(Math.round(s.x), Math.round(s.y));
+        ctx.scale(k, k);
         render();
         ctx.restore();
       } });
     };
-    const at = (q: V3, render: () => void) => { const l = this.local(q); place(l.side, l.fwd, render); };
 
-    this.drawProps(place, p, f, r);
+    this.drawProps(objs, p, up, right);
 
     for (const poi of this.chart.pois) {
-      const l = this.local(this.chart.fromChart(poi.cx, poi.cy));
-      if (l.fwd < -PARTY_Z || l.fwd > 24 || Math.abs(l.side) > 14) continue;
-      const pal = this.planet.regions[poi.region]?.palette ?? palette;
-      // Fade places the party is walking through so they never hide the heroes.
-      const through = l.fwd < 1 && Math.abs(l.side) < 2.5;
-      place(l.side, l.fwd, () => {
-        if (through) ctx.globalAlpha = 0.35;
-        poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, false);
-        ctx.globalAlpha = 1;
-      });
+      const q = this.chart.fromChart(poi.cx, poi.cy);
+      const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
+      at(q, 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
     }
-
-    if (this.enemy) {
-      const e = this.enemy;
-      at(e.p, () => foe(ctx, e.look, this.clock, false));
-    }
+    if (this.enemy) { const e = this.enemy; at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false)); }
     if (this.treasure) {
       const t = this.treasure;
-      at(t.p, () => {
+      at(t.p, 0.5, () => {
         chest(ctx, false, t.tier);
         const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
         box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
@@ -1178,79 +1214,53 @@ export class World {
       });
     }
 
-    const b = this.battle;
-    if (b) {
-      place(0.04, foeDistance(b), () => {
-        box(ctx, '#00000040', -14, -1, 28, 3);
-        const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
-        ctx.save();
-        foePose(ctx, b);   // lunge, knockback and death fade (party.ts)
-        const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
-        ctx.globalAlpha *= beat;
-        foe(ctx, b.foe.look, this.clock, false);  // no white flash: knockback + sparks instead
-        foeHits(ctx, b);
-        ctx.restore();
-        box(ctx, ink, -16, top, 32, 5);
-        box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-        const w = Math.ceil(30 * shownHp(b) / b.max);
-        if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-        ctx.globalAlpha = 1;
-      });
-    }
-
-    partyFrame(this.clock, g, b);
+    // The party: the leader at the centre, the others following its trail. In the boat they sit in it.
     const t = this.boatT;
-    if (t > 0) {
-      // In the boat: back (mast, deck), the four heroes seated, then the hull front.
-      place(0, 0.05, () => {
-        const rise = Math.round((1 - t) * 10);
-        ctx.globalAlpha = Math.min(1, t * 1.6);
-        ctx.translate(0, rise);
+    const d = this.defeat;
+    const b = this.battle;
+    const trail = this.trail;
+    if (t > 0.5) {
+      at(p, 0.62, () => {
         boatBack(ctx, this.clock);
-        ctx.globalAlpha = 1;
-        if (t > 0.5) {
-          const hop = Math.round(Math.sin(Math.min(1, (t - 0.5) * 2) * Math.PI) * 6);
-          for (let i = 0; i < 4; i++) {
-            ctx.save();
-            const seat = boatPose(i);
-            ctx.translate(Math.round(seat.x * 11 / 13), Math.round(seat.y) - hop + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-            drawHero(ctx, g, i, b, this.clock);
-            ctx.restore();
-          }
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.translate((i - 1.5) * 11, -5 + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+          avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
+          ctx.restore();
         }
-        ctx.globalAlpha = Math.min(1, t * 1.6);
         boatFront(ctx, this.clock, this.moving);
-        ctx.globalAlpha = 1;
       });
-    }
-    // Victory beat after a guardian: the party hops in turn, then simply walks on.
-    const cheer = b && b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
-    if (t <= 0.5) {
-      for (let i = 0; i < 4; i++) {
-        const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8)
-          : cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
-        // Defeat: each hero topples and fades in turn; after the camp respawn they fade back in.
-        const d = this.defeat;
+    } else {
+      for (let i = 3; i >= 0; i--) {
+        const q = i === 0 ? p : trail[Math.min(trail.length - 1, i * 2 - 1)] ?? p;
         const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
         const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
-        // Half-circle around the foe in fights, spread zig-zag while walking (party.ts).
-        place(partySide(i), partyFwd(i, b), () => {
+        at(q, 0.62, () => {
+          box(ctx, '#00000038', -6, -1, 12, 3);
           ctx.globalAlpha = (1 - fall * 0.85) * rise;
-          ctx.translate(0, -hop);
           if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-          drawHero(ctx, g, i, b, d || this.resting ? 0 : this.clock);
+          avatar(ctx, g.heroes[i].job, b || d || this.resting || !this.moving ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
           ctx.globalAlpha = 1;
-        });
+        }, 0.01 * (4 - i));
       }
+      if (this.resting) at(walk(p, right, 1.2).p, 0.6, () => camp(ctx));
     }
-    if (this.resting && t <= 0.5) place(0, 1.1, () => camp(ctx));
+    objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
 
-    spellUnder(ctx, W, H);   // [jobs] cast: dim, rune, aura, scorch (under the sprites)
-    objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
-    spellOver(ctx, W, H);    // [jobs] cast: the procedural effect
-    drawShots(ctx);   // projectiles and fanned floating numbers (screen space)
-    spellZoom(ctx, W, H);    // [jobs] subtle zoom on big casts
+    // Intended heading: a soft chevron while the player steers (and briefly after).
+    if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b) {
+      const fi = norm(cross(this.pole, p));
+      const ax = dot(fi, right), ay = -dot(fi, up), l = Math.hypot(ax, ay) || 1;
+      const cx = VIEW_X + ax / l * 30, cy = VIEW_Y - 8 + ay / l * 30;
+      ctx.globalAlpha = 0.8;
+      for (let k = 0; k < 3; k++) box(ctx, '#fff6c2', Math.round(cx + ax / l * k * 3) - 1, Math.round(cy + ay / l * k * 3) - 1, 3, 3);
+      ctx.globalAlpha = 1;
+    }
     this.drawWeather();
+    if (b) {
+      const pal = BIOMES[this.palette];
+      this.drawBattleStage(b, `rgb(${pal.turf.join(',')})`, `rgb(${pal.path.join(',')})`);
+    }
     this.drawHp();
     const tr = this.travel;
     if (tr) {
@@ -1260,7 +1270,732 @@ export class World {
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
+    this.drawFloats();
+  }
 
+  /** Screen "up" on the sphere: parallel-transported from the last frame (north at first). */
+  private cameraUp(): V3 {
+    const p = this.pos;
+    let u = this.camUp ? tangent(p, this.camUp) : tangent(p, [0, 0, 1]);
+    if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
+    this.camUp = u;
+    return u;
+  }
+
+  /** A battle plays out on a stage in front of the dimmed map (overworld and interiors alike). */
+  private drawBattleStage(b: Battle, floor: string, edge: string) {
+    const ctx = this.ctx, g = this.game;
+    ctx.globalAlpha = 0.62;
+    box(ctx, '#05040a', 0, 0, W, H);
+    ctx.globalAlpha = 1;
+    box(ctx, floor, 0, 136, W, 70);
+    box(ctx, '#00000040', 0, 136, W, 70);
+    box(ctx, edge, 0, 132, W, 4);
+    // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
+    // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
+    partyFrame(this.clock, g, b);
+    spellUnder(ctx, W, H);
+    ctx.save();
+    ctx.translate(90, 156);
+    box(ctx, '#00000040', -14, -1, 28, 3);
+    const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
+    ctx.save();
+    foePose(ctx, b);   // lunge, knockback and death fade
+    const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+    ctx.globalAlpha *= beat;
+    foe(ctx, b.foe.look, this.clock, false);
+    foeHits(ctx, b);
+    ctx.restore();
+    box(ctx, ink, -16, top, 32, 5);
+    box(ctx, '#7a2f45', -15, top + 1, 30, 3);
+    const w = Math.ceil(30 * shownHp(b) / b.max);
+    if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    // Heroes on the arc: party.ts formation units mapped onto the flat stage (far heroes drawn first).
+    const cheer = b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
+    const pos = [0, 1, 2, 3].map(i => ({ i, x: 90 + partySide(i) * 30, y: 156 + (foeDistance(b) - partyFwd(i, b)) * 36 }));
+    pos.sort((a, c) => a.y - c.y);
+    for (const { i, x, y } of pos) {
+      const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
+      ctx.save();
+      ctx.translate(Math.round(x), Math.round(y) - hop);
+      box(ctx, '#00000038', -6, -1, 12, 3);
+      drawHero(ctx, g, i, b, this.clock);
+      ctx.restore();
+    }
+    spellOver(ctx, W, H);
+    drawShots(ctx);
+    spellZoom(ctx, W, H);
+  }
+
+  // ---- castles and dungeons (design §2.10) ------------------------------------------------
+
+  /** What the party is inside, for the HUD and modules (null on the overworld). */
+  get interior() {
+    const s = this.inside;
+    return s ? { id: s.plan.id, kind: s.plan.kind, theme: s.plan.theme, name: s.plan.name, floor: s.floor, floors: s.plan.floors, atBoss: s.atBoss, offer: s.offer?.label ?? null } : null;
+  }
+
+  private ageFloats(dt: number) {
+    for (const f of this.rewardFloats) f.age += dt;
+    this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
+    for (const f of this.heroFloats) f.age += dt;
+    this.heroFloats = this.heroFloats.filter(f => f.age < 0.9);
+  }
+
+  private progress() { return interiorProgress(this.game.world!, this.inside!.plan.id); }
+
+  private floorLabel(n = this.inside?.floor ?? 0) {
+    return this.inside?.plan.theme === 'tower' ? `F${n + 1}` : `B${n + 1}`;
+  }
+
+  private bossName() {
+    const s = this.inside!, c = s.plan.castle;
+    if (s.plan.theme === 'haunted' && c) return `The Fallen ${c.title} ${c.ruler}`;
+    const info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
+    return `${ARCHETYPES[info.boss]} of ${s.plan.name.replace(/^The /, 'the ')}`;
+  }
+
+  private bossLook(kind: 'mini' | 'boss'): MonsterLook {
+    const s = this.inside!, info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
+    const h = hashId(s.plan.id);
+    if (kind === 'boss') return { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: h };
+    const pick = h % info.roster.length;
+    return { archetype: info.roster[pick], hue: info.hue[pick], size: 2, seed: h ^ s.floor };
+  }
+
+  /** Encounter level inside: the entrance danger plus 0.35 per floor, never below the party floor. */
+  private interiorLevel(extra = 0) {
+    const s = this.inside!;
+    return encounterLevel(s.plan.level + 0.35 * s.floor, partyPower(this.game)) + extra;
+  }
+
+  /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
+  private enterInterior(q: PoiRef, floor?: number, resume = false): boolean {
+    const g = this.game, w = g.world!;
+    const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
+    const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle);
+    if (!plan) return false;
+    const first = !w.interiors?.[q.id];
+    const prog = interiorProgress(w, q.id);
+    if (plan.kind === 'dungeon' && prog.b) return false;
+    void prog;
+    const entry = { p: w.p, f: w.f };
+    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null;
+    const at = { x: 0, y: 0 };
+    this.inside = {
+      plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
+      x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
+      atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null, title: 0,
+      advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 },
+      poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
+    };
+    w.inside = { ...this.inside.poi, floor: 0, entry };
+    this.loadFloor(Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
+    if (!resume) {
+      if (plan.kind === 'town') {
+        this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
+        track('town_visit', { port: plan.theme === 'port', first, region: q.region });
+      } else if (plan.kind === 'castle') {
+        this.events.emit('castle_visited', { id: q.id, name: q.name, regionId: q.region, ruler: `${castle!.title} ${castle!.ruler}`, first });
+        for (const n of this.inside.map.npcs.filter(n => n.role === 'guard').slice(0, 2)) this.events.emit('npc_met', { castleId: q.id, role: 'guard', name: n.name });
+        track('castle_visit', { first, region: q.region });
+      } else {
+        this.events.emit('dungeon_entered', { id: q.id, name: q.name, regionId: q.region, theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
+        track('dungeon_enter', { theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
+        this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} floors · Lv ${Math.round(this.interiorLevel())}`, tone: 'boss' });
+      }
+    }
+    this.signals.sound('region');
+    this.signals.save();
+    return true;
+  }
+
+  private loadFloor(n: number) {
+    const s = this.inside!, g = this.game;
+    s.floor = n;
+    s.map = generateFloor(s.plan, n, DAY());
+    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n));
+    const st = s.map.start;
+    s.x = st.x; s.y = st.y; s.cell = { ...st };
+    s.route = []; s.trail = [st, st, st, st]; s.goal = null;
+    s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
+    s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.title = TITLE_CARD; s.bubble = null;
+    const prog = this.progress();
+    prog.f = Math.max(prog.f, n);
+    g.world!.inside!.floor = n;
+  }
+
+  /** Leave with the iris-out transition (progress is kept); an optional notice after arriving outside. */
+  private leaveInterior(why?: Notice) {
+    const s = this.inside;
+    if (!s || s.fade?.kind === 'out') return;
+    s.fade = { kind: 'out', t: 0, why };
+    s.offer = null; s.atBoss = false;
+  }
+
+  /** Back on the overworld, a couple of tiles past the entrance, facing on. */
+  private exitInterior() {
+    const s = this.inside!, w = this.game.world!;
+    this.inside = null;
+    w.inside = undefined;
+    this.explorer.mark(s.poi.id, Date.now());
+    const out = walk(s.entry.p, s.entry.f, 2.5);
+    this.jump(this.chart.blocked(out.p) ? s.entry.p : out.p, s.entry.f);
+    this.nextEnemy = this.clock + 3;
+    this.manualUntil = 0;
+    this.signals.save();
+  }
+
+  private updateInside(dt: number) {
+    const s = this.inside!;
+    this.ageFloats(dt);
+    this.emitPlace();
+    s.title = Math.max(0, s.title - dt);
+    s.time += dt;
+    if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
+    if (s.fade) {
+      const fd = s.fade;
+      fd.t += dt;
+      if (fd.kind === 'in' && fd.t >= IN_FADE) s.fade = null;
+      else if (fd.kind === 'stairs') {
+        if (!fd.done && fd.t >= STAIRS / 2) {
+          fd.done = true;
+          this.loadFloor(s.floor + 1);
+          this.events.emit('dungeon_floor', { id: s.plan.id, floor: s.floor, floors: s.plan.floors });
+          this.signals.save();
+        }
+        if (fd.t >= STAIRS) s.fade = null;
+      } else if (fd.kind === 'out' && fd.t >= IN_FADE) {
+        this.exitInterior();
+        if (fd.why) this.signals.toast(fd.why);
+        return;
+      }
+      if (s.fade) return;
+    }
+    if (this.battle) { this.fight(dt); return; }
+    this.recover(dt);
+    this.moving = false;
+    if (this.resting) return;
+    if (s.wait > 0) {
+      s.wait -= dt;
+      if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
+      return;
+    }
+    if (s.atBoss) {
+      s.bossWait += dt;
+      if (s.bossWait >= BOSS_WAIT) this.leaveInterior({ title: 'The party climbs back out', detail: `${this.bossName()} still waits below. Come back and tap to face it; progress is kept.`, tone: 'boss' });
+      return;
+    }
+    if (!s.goal) {
+      s.goal = this.nextGoal();
+      if (!s.goal) { this.leaveInterior(); return; }
+      s.route = this.routeTo(s.goal);
+    }
+    let step = IN_SPEED * dt;
+    while (step > 0 && s.route.length) {
+      const n = s.route[0];
+      const dx = n.x - s.x, dy = n.y - s.y, d = Math.hypot(dx, dy);
+      if (d <= step) {
+        s.x = n.x; s.y = n.y; step -= d;
+        s.route.shift();
+        this.enterCell(n);
+        if (this.battle || s.fade) return;
+      } else { s.x += dx / d * step; s.y += dy / d * step; step = 0; }
+      this.moving = true;
+    }
+    if (!s.route.length) this.arrive(s.goal);
+  }
+
+  private enterCell(c: Cell) {
+    const s = this.inside!;
+    s.cell = c;
+    s.trail.unshift(c);
+    s.trail.length = 4;
+    this.game.distance += 1;
+    if (s.plan.kind !== 'dungeon' || s.goal?.kind === 'boss' && s.route.length < 3) return;
+    if (--s.stepIn <= 0) {
+      s.stepIn = 14 + hash(this.game.seed, this.spawnCount, 17) % 9;
+      this.interiorFight('fight');
+    }
+  }
+
+  private nextGoal(): Goal | null {
+    const s = this.inside!, m = s.map;
+    if (s.plan.kind !== 'dungeon') {
+      if (s.talkTo !== null) {
+        const i = s.talkTo;
+        s.talkTo = null;
+        return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
+      }
+      let st: Stop | undefined = m.stops[s.stop];
+      // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
+      if (s.plan.kind === 'town' && !s.linger && s.time > TOWN_VISIT_MAX) st = m.stops[s.stop = m.stops.length - 1];
+      if (st?.kind === 'exit' && s.linger) {
+        const vill = m.npcs.map((n, i) => ({ n, i })).filter(o => o.n.role === 'villager' || s.plan.kind === 'castle');
+        if (vill.length) {
+          const o = vill[hash(this.game.seed, Math.floor(s.time), 23) % vill.length];
+          return { kind: 'stop', at: o.n.at, index: -1 - o.i };
+        }
+      }
+      return st ? { kind: st.kind === 'exit' ? 'exit' : 'stop', at: st.at, index: s.stop } : { kind: 'exit', at: m.up };
+    }
+    const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
+    let best: Goal | null = null, bd = Infinity;
+    m.chests.forEach((c, i) => {
+      if (bits & (1 << i)) return;
+      const d = pathTo(m, s.cell, c).length;
+      if (d && d < bd) { bd = d; best = { kind: 'chest', at: c, index: i }; }
+    });
+    if (best) return best;
+    if (m.miniBoss && !prog.m) return { kind: 'mini', at: m.miniBoss };
+    if (m.down) return { kind: 'down', at: m.down };
+    if (m.boss && !prog.b) return { kind: 'boss', at: m.boss };
+    if (m.portal) return { kind: 'portal', at: m.portal };
+    return null;
+  }
+
+  private routeTo(goal: Goal): Cell[] {
+    const s = this.inside!, m = s.map;
+    const target = goal.kind === 'exit' ? m.up : goal.at;
+    if (target.x === s.cell.x && target.y === s.cell.y) return [];
+    const path = pathTo(m, s.cell, target);
+    // Stop beside chests (solid) and in front of the boss.
+    if (goal.kind === 'chest' || goal.kind === 'boss' || (goal.kind === 'stop' && !passable(m, target.x, target.y))) path.pop();
+    return path;
+  }
+
+  private arrive(goal: Goal) {
+    const s = this.inside!, g = this.game;
+    switch (goal.kind) {
+      case 'chest': {
+        const prog = this.progress();
+        prog.c[s.floor] = (prog.c[s.floor] ?? 0) | 1 << goal.index!;
+        s.goal = null;
+        this.interiorChest();
+        break;
+      }
+      case 'mini': s.goal = null; this.interiorFight('mini'); break;
+      case 'down': s.goal = null; s.fade = { kind: 'stairs', t: 0 }; this.signals.sound('land'); break;
+      case 'boss':
+        s.goal = null; s.atBoss = true; s.bossWait = 0;
+        if (!s.bossSeen) {
+          s.bossSeen = true;
+          this.signals.toast({ title: `${this.bossName()} waits beyond the door`, detail: 'Tap the screen to face it. Bosses need you here.', tone: 'boss' });
+        }
+        break;
+      case 'portal': this.leaveInterior(); break;
+      case 'exit': this.leaveInterior(); break;
+      case 'stop': {
+        const i = goal.index!;
+        s.advance = i >= 0;
+        this.castleStop(i >= 0 ? s.map.stops[i] : { at: goal.at, kind: 'talk', npc: -1 - i });
+        break;
+      }
+    }
+    void g;
+  }
+
+  private castleStop(stop: Stop) {
+    const s = this.inside!, g = this.game, c = s.plan.castle;
+    const talk = (role: NpcRole, fallback: string, who?: { name: string; at: Cell }) => {
+      const n = who ?? s.map.npcs.find(x => x.role === role) ?? { name: role === 'board' ? 'the quest board' : role, at: stop.at };
+      this.events.emit('npc_met', { castleId: s.plan.id, role, name: n.name });
+      track('npc_talk', { role, kind: s.plan.kind });
+      let line = fallback;
+      try {
+        const r = this.interiorHooks.talk?.(role, { id: s.plan.id, kind: s.plan.kind === 'town' ? 'town' : 'castle', name: s.plan.name, regionId: s.plan.region, ruler: c ? `${c.title} ${c.ruler}` : '', npc: n.name });
+        if (r) { line = r.line; r.action?.(); }
+      } catch (err) { console.error('interior hook failed', err); }
+      return { n, line };
+    };
+    const say = (at: Cell, line: string, t = 3.2) => { if (line) s.bubble = { at, lines: wrap(line, 27, 5), t }; };
+    const day = DAY(), town = hashId(s.plan.id);
+    switch (stop.kind) {
+      case 'ruler': {
+        const { n, line } = talk('ruler', RULER_LINES[hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000)) % RULER_LINES.length]);
+        this.signals.toast({ title: n.name, detail: line, tone: 'region' });
+        s.wait = 2.5;
+        break;
+      }
+      case 'smith': case 'merchant': {
+        talk(stop.kind, '');
+        s.offer = this.makeOffer(stop.kind);
+        s.wait = s.offer ? OFFER_WAIT : 0.8;
+        break;
+      }
+      case 'chapel': {
+        if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+        g.hp = 1;
+        this.resting = false;
+        this.signals.sound('xp');
+        s.wait = 1.5;
+        break;
+      }
+      case 'sage': {
+        const { n, line } = talk('sage', '');
+        if (line) this.signals.toast({ title: n.name, detail: line, tone: 'region' });
+        s.wait = line ? 2.5 : 0.8;
+        break;
+      }
+      case 'talk': {
+        const npc = s.map.npcs[stop.npc!];
+        if (!npc) { s.wait = 0.1; break; }
+        const { line } = talk(npc.role, villagerLine(g.seed, town, stop.npc!, day, this.talkContext()), npc);
+        say(npc.at, line);
+        s.wait = 3.2;
+        break;
+      }
+      case 'inn': {
+        const { n, line } = talk('innkeeper', placeLine('inn', g.seed, town, day));
+        say(n.at, line, 2.6);
+        if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+        g.hp = 1; this.resting = false;
+        this.signals.sound('xp');
+        s.wait = 2.6;
+        break;
+      }
+      case 'shop': {
+        const { n, line } = talk('shopkeeper', placeLine('shop', g.seed, town, day));
+        say(n.at, line, 4.5);
+        s.offer = this.makeOffer('merchant');
+        s.wait = s.offer ? 4.5 : 2;
+        break;
+      }
+      case 'church': {
+        const { n, line } = talk('priest', placeLine('church', g.seed, town, day));
+        say(n.at, line, 2.4);
+        s.wait = 2.4;
+        break;
+      }
+      case 'board': {
+        const { line } = talk('board', placeLine('board', g.seed, town, day));
+        say(stop.at, line, 3);
+        s.wait = 3;
+        break;
+      }
+      case 'hidden': {
+        const prog = this.progress();
+        s.wait = 0.6;
+        if (prog.h === day) break;
+        prog.h = day;
+        this.signals.sound('chest');
+        const lvl = encounterLevel(this.placeLevel, partyPower(g));
+        if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
+        else {
+          const gold = Math.ceil(monsterGold(g, lvl, 1) * 2);
+          earnGold(g, gold);
+          this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+          this.signals.toast({ title: 'Something shiny!', detail: `Found ${format(gold)} gold tucked away in ${s.plan.name}.` });
+        }
+        this.signals.save();
+        break;
+      }
+      case 'exit': this.leaveInterior(); break;
+    }
+  }
+
+  /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
+  private talkContext() {
+    const s = this.inside!, p = s.poi.p;
+    const north = tangent(p, [0, 0, 1]), east = cross(north, p);
+    const dirTo = (q: V3) => { const t = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); return compass(Math.atan2(dot(t, east), dot(t, north))); };
+    const places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair'; dir: string }[] = [];
+    let shard: string | undefined;
+    for (const q of this.chart.pois) {
+      if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
+      if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
+      else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
+    }
+    return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
+  }
+
+  /** Armory (weapon or armor) and shop (trinket) offers: one item each per castle per day (design §2.10). */
+  private makeOffer(kind: 'smith' | 'merchant'): Offer | null {
+    const g = this.game, prog = this.progress();
+    const day = Math.floor(Date.now() / 86_400_000);
+    if (prog.o !== day) { prog.o = day; prog.bought = 0; }
+    const bit = kind === 'smith' ? 1 : 2;
+    if ((prog.bought ?? 0) & bit) return null;
+    const tier = Math.max(1, tierCap(this.interiorLevel()));
+    let slot = -1;
+    for (let i = 0; i < 4; i++) for (const k of kind === 'smith' ? [0, 1] : [2]) {
+      const sl = i * 3 + k;
+      if (g.gear[sl].tier < tier && (slot < 0 || g.gear[sl].tier < g.gear[slot].tier)) slot = sl;
+    }
+    if (slot < 0) return null;
+    const price = Math.max(50, Math.ceil(rates(g).gold * 300));
+    return { slot, tier, price, bit, label: `Buy Tier ${tier} ${slots[slot % 3]} · ${format(price)} G` };
+  }
+
+  private buyOffer() {
+    const s = this.inside!, g = this.game, o = s.offer!;
+    if (g.gold < o.price) {
+      this.signals.toast({ title: 'Not enough gold', detail: `${o.label.replace(/^Buy /, '').replace(/ · .*/, '')} costs ${format(o.price)} gold.` });
+      return;
+    }
+    g.gold -= o.price;
+    loot(g, o.slot, o.tier, true);
+    const prog = this.progress();
+    prog.bought = (prog.bought ?? 0) | o.bit;
+    s.offer = null;
+    s.wait = Math.min(s.wait, 0.8);
+    this.signals.sound('loot');
+    this.signals.toast({ title: 'New gear equipped!', detail: `Bought at ${s.plan.name} · Tier ${o.tier}`, gear: o.slot, tone: 'loot' });
+    this.signals.save();
+  }
+
+  private interiorChest() {
+    const s = this.inside!, g = this.game;
+    g.chests++;
+    this.signals.sound('chest');
+    const lvl = this.interiorLevel();
+    if (hash(g.seed, g.chests, 19) % 2 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3))), `Chest on ${this.floorLabel()} of ${s.plan.name}`);
+    else {
+      const gold = Math.ceil(monsterGold(g, lvl, 2) * 3 * (1 + 0.5 * s.floor));
+      earnGold(g, gold);
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      this.signals.toast({ title: 'Treasure chest', detail: `+${format(gold)} gold · ${this.floorLabel()}` });
+    }
+    this.signals.save();
+  }
+
+  private interiorFight(kind: 'fight' | 'mini' | 'boss') {
+    const s = this.inside!, g = this.game;
+    const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
+    if (kind === 'fight') {
+      const roll = hash(g.seed, this.spawnCount++, 71);
+      const pick = roll % info.roster.length, archetype = info.roster[pick];
+      this.startBattle({
+        p: this.pos, look: { archetype, hue: info.hue[pick], size: 1, seed: roll },
+        name: `${ADJECTIVES[pal][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false, level: this.interiorLevel(), interior: 'fight',
+      });
+    } else if (kind === 'mini') {
+      const look = this.bossLook('mini');
+      this.startBattle({ p: this.pos, look, name: `${ARCHETYPES[look.archetype]} Captain`, boss: false, level: this.interiorLevel(0.5), interior: 'mini' });
+      this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${ARCHETYPES[look.archetype]} Captain · ${this.floorLabel()}`, tone: 'boss' });
+    } else {
+      this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel(1), interior: 'boss' });
+    }
+  }
+
+  private interiorWon(b: Battle, lvl: number) {
+    const s = this.inside!, g = this.game, prog = this.progress();
+    if (b.foe.interior === 'mini') {
+      prog.m = 1;
+      const gold = Math.ceil(monsterGold(g, lvl, 2) * 4);
+      earnGold(g, gold);
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
+    } else if (b.foe.interior === 'boss') {
+      prog.b = Date.now();
+      s.atBoss = false; s.goal = null;
+      this.signals.music('overworld');
+      const r = rates(g);
+      const gold = Math.ceil(r.gold * 300);
+      earnGold(g, gold);
+      g.chests++;
+      this.signals.sound('chest');
+      this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
+      this.events.emit('boss_defeated', { id: s.plan.id, name: b.foe.name, regionId: s.plan.region, sea: false, level: lvl, dungeon: s.plan.id });
+      this.events.emit('dungeon_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region, theme: s.plan.theme, floors: s.plan.floors });
+      if (s.poi.kind === 'wreck') this.events.emit('wreck_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region });
+      track('dungeon_clear', { theme: s.plan.theme, floors: s.plan.floors });
+      this.signals.toast({ title: `${s.plan.name} cleared!`, detail: `+${format(gold)} gold and the boss's treasure. The portal leads out.`, tone: 'region' });
+    }
+  }
+
+  /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
+  tap(x: number, y: number): boolean {
+    const s = this.inside;
+    if (!s || s.fade || this.defeat) return false;
+    const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    if (hit(LEAVE_BTN)) {
+      if (!this.battle) this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' });
+      return true;
+    }
+    if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
+    if (s.plan.kind === 'town' && hit(STAY_BTN)) {
+      s.linger = !s.linger;
+      this.signals.toast({ title: s.linger ? `Staying in ${s.plan.name}` : 'Moving on soon', detail: s.linger ? 'The party wanders and chats until you tap Leave or Stay again.' : 'The party finishes its visit and walks out of the gate.' });
+      return true;
+    }
+    if (s.plan.kind !== 'dungeon' && !this.battle) {
+      // Tap an NPC (its sprite stands on its tile and the one above).
+      const tx = Math.floor((x - s.cam.ox) / TILE), ty = Math.floor((y - s.cam.oy) / TILE);
+      const i = s.map.npcs.findIndex(n => n.at.x === tx && (n.at.y === ty || n.at.y === ty + 1));
+      if (i >= 0) {
+        s.talkTo = i; s.goal = null; s.route = []; s.wait = 0; s.offer = null; s.advance = false;
+        return true;
+      }
+    }
+    if (s.atBoss && !this.battle) {
+      s.atBoss = false;
+      this.interiorFight('boss');
+      return true;
+    }
+    return false;
+  }
+
+  private drawInside() {
+    const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
+    box(ctx, '#07060c', 0, 0, W, H);
+    const ox = Math.round(90 - (s.x + 0.5) * TILE), oy = Math.round(212 - (s.y + 0.5) * TILE);
+    s.cam = { ox, oy };
+    ctx.drawImage(s.art, ox, oy);
+    const x0 = Math.floor(-ox / TILE) - 1, y0 = Math.floor(-oy / TILE) - 1;
+    drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + W / TILE + 2, y0 + H / TILE + 2);
+    const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
+    const objs: { y: number; draw: () => void }[] = [];
+    const at = (cx: number, cy: number, k: number, fn: () => void) => objs.push({ y: cy, draw: () => {
+      ctx.save();
+      ctx.translate(ox + Math.round((cx + 0.5) * TILE), oy + Math.round((cy + 1) * TILE) - 1);
+      ctx.scale(k, k);
+      fn();
+      ctx.restore();
+    } });
+    m.chests.forEach((c, i) => at(c.x, c.y, 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor)));
+    for (const n of m.npcs) {
+      at(n.at.x, n.at.y, 0.5, () => {
+        avatar(ctx, NPC_JOB[n.role], 0);
+        if (n.role === 'ruler') { box(ctx, ink, -5, -27, 10, 5); box(ctx, '#ffe066', -4, -26, 8, 3); box(ctx, '#ffe066', -4, -28, 2, 2); box(ctx, '#ffe066', 2, -28, 2, 2); }
+        if (n.role === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#c8b8ff', -1, -29, 2, 4); }
+        if (n.role === 'innkeeper') { box(ctx, '#f4f0e8', -5, -12, 10, 8); }
+        if (n.role === 'shopkeeper') { box(ctx, '#3c8a4c', -6, -25, 12, 4); }
+        if (n.role === 'priest') { box(ctx, '#f4f0ff', -6, -26, 12, 5); box(ctx, '#ffe066', -1, -12, 2, 5); }
+        if (n.role === 'villager') { const c = ['#b8483c', '#3c6cb8', '#c8a03c', '#6a4aa8'][n.name.length % 4]; box(ctx, c, -6, -25, 12, 4); box(ctx, c, -4, -27, 8, 2); }
+      });
+    }
+    if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
+    if (m.boss && !prog.b && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, 0.3, () => foe(ctx, look, this.clock, false)); }
+    if (m.hidden && prog.h !== DAY()) {
+      const c = m.hidden, tw = Math.floor(this.clock * 4) % 4;
+      objs.push({ y: c.y - 0.5, draw: () => {
+        const px = ox + c.x * TILE + 6, py = oy + c.y * TILE + 6;
+        box(ctx, '#fff6c2', px - (tw === 0 ? 3 : 1), py, tw === 0 ? 6 : 2, 1);
+        box(ctx, '#fff6c2', px, py - (tw === 2 ? 3 : 1), 1, tw === 2 ? 6 : 2);
+      } });
+    }
+    const lead = { x: s.x, y: s.y };
+    for (let i = 3; i >= 0; i--) {
+      const c = i === 0 ? lead : s.trail[i] ?? lead;
+      at(c.x, c.y + i * 0.001, 0.55, () => {
+        box(ctx, '#00000038', -6, -1, 12, 3);
+        avatar(ctx, g.heroes[i].job, this.moving ? this.clock + i / 11 : 0, item(g, i * 3, g.gear[i * 3], false));
+      });
+    }
+    if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
+    objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+
+    // Battle: the map dims and the fight plays out in front of it.
+    const b = this.battle;
+    if (b) this.drawBattleStage(b, th.floor2, th.wall);
+    this.drawHp();
+
+    const text = (str: string, x: number, y: number, color: string, size = 9) => {
+      ctx.font = `bold ${size}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = ink;
+      ctx.strokeText(str, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(str, x, y);
+    };
+    // Title card on entering and on each new floor.
+    if (s.title > 0 && !b) {
+      ctx.globalAlpha = clamp(s.title * 1.5, 0, 1);
+      box(ctx, '#05040acc', 0, 132, W, 30);
+      text(s.plan.name, 90, 146, th.accent, 10);
+      text(s.plan.kind === 'castle' ? `${s.plan.castle!.title} ${s.plan.castle!.ruler}'s court` : s.plan.kind === 'town' ? `${THEMES[s.plan.theme].label} · ${this.planet.regions[s.plan.region]?.name ?? ''}` : `${this.floorLabel()} of ${s.plan.floors} · ${THEMES[s.plan.theme].label}`, 90, 157, '#e8e4f4', 8);
+      ctx.globalAlpha = 1;
+    }
+    if (!b && !s.fade) {
+      // Leave button.
+      const L = LEAVE_BTN;
+      box(ctx, ink, L.x, L.y, L.w, L.h);
+      box(ctx, '#2c2840', L.x + 1, L.y + 1, L.w - 2, L.h - 2);
+      text('Leave', L.x + L.w / 2, L.y + 9.5, '#e8e4f4', 8);
+      if (s.plan.kind === 'town') {
+        const S = STAY_BTN;
+        box(ctx, ink, S.x, S.y, S.w, S.h);
+        box(ctx, s.linger ? '#3c6a3c' : '#2c2840', S.x + 1, S.y + 1, S.w - 2, S.h - 2);
+        text(s.linger ? 'Staying' : 'Stay', S.x + S.w / 2, S.y + 9.5, s.linger ? '#fff6c2' : '#e8e4f4', 8);
+      }
+      if (s.bubble) {
+        // Pixel speech bubble above the speaker, kept on screen.
+        const bl = s.bubble, lines = bl.lines;
+        ctx.font = 'bold 7px monospace';
+        const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
+        const ax = ox + Math.round((bl.at.x + 0.5) * TILE), ay = oy + bl.at.y * TILE - 12;
+        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = Math.max(110, ay - bh - 4);
+        box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
+        box(ctx, '#fbf8ef', bx, by, bw, bh);
+        box(ctx, ink, ax - 2, by + bh + 1, 4, 1); box(ctx, ink, ax - 1, by + bh + 2, 2, 2);
+        box(ctx, '#fbf8ef', ax - 1, by + bh, 2, 2);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#2a2438';
+        lines.forEach((l, k) => ctx.fillText(l, bx + 4, by + 9 + k * 8));
+      }
+      if (s.atBoss) {
+        const pulse = 0.65 + Math.sin(this.clock * 5) * 0.35;
+        box(ctx, '#05040acc', 0, 108, W, 26);
+        ctx.globalAlpha = pulse;
+        text(`Tap to face ${this.bossName()}`, 90, 125, '#ff9a52', this.bossName().length > 22 ? 7 : 8);
+        ctx.globalAlpha = 1;
+      } else if (s.offer) {
+        const O = OFFER_BTN, afford = g.gold >= s.offer.price;
+        box(ctx, ink, O.x, O.y, O.w, O.h);
+        box(ctx, afford ? '#3c6a3c' : '#4a3c3c', O.x + 1, O.y + 1, O.w - 2, O.h - 2);
+        box(ctx, '#ffffff30', O.x + 1, O.y + 1, Math.round((O.w - 2) * clamp(s.wait / OFFER_WAIT, 0, 1)), 2);
+        text(s.offer.label, 90, O.y + 12.5, afford ? '#fff6c2' : '#c8b8b8', 7);
+      }
+    }
+    this.drawFloats();
+    if (s.fade) {
+      const fd = s.fade;
+      const k = fd.kind === 'in' ? 1 - fd.t / IN_FADE : fd.kind === 'out' ? fd.t / IN_FADE : 1 - Math.abs(fd.t / STAIRS * 2 - 1);
+      // Iris: a shrinking/growing window around the party, the rest in the theme's wall colour.
+      const r = Math.round((1 - clamp(k, 0, 1)) * 200);
+      ctx.fillStyle = '#05040a';
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.arc(90, 206, Math.max(0, r), 0, Math.PI * 2, true);
+      ctx.fill();
+    }
+  }
+
+  /** The foe in battle with its HP bar, spell effects and damage floats, drawn at the current origin. */
+  private drawBattleFoe(b: Battle) {
+    const ctx = this.ctx;
+    box(ctx, '#00000040', -14, -1, 28, 3);
+    const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+    ctx.globalAlpha = beat;
+    foe(ctx, b.foe.look, this.clock, b.flash > 0);
+    ctx.globalAlpha = 1;
+    const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
+    box(ctx, ink, -16, top, 32, 5);
+    box(ctx, '#7a2f45', -15, top + 1, 30, 3);
+    const w = Math.ceil(30 * b.hp / b.max);
+    if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
+    for (const fx of b.fx) spellFx(ctx, fx.element, fx.age / 0.55);
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = ink;
+    for (const fl of b.floats) {
+      ctx.globalAlpha = clamp(1.4 - fl.age * 1.6, 0, 1);
+      const y = top + fl.y + 28 - fl.age * 22;
+      ctx.strokeText(fl.text, fl.x, y);
+      ctx.fillStyle = fl.color;
+      ctx.fillText(fl.text, fl.x, y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Hero damage floats and reward floats (screen space). */
+  private drawFloats() {
+    const ctx = this.ctx;
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
@@ -1328,110 +2063,102 @@ export class World {
   }
 
   /** Trees, peaks, rocks and reefs from the chart cells in view (nearest 90). */
-  private drawProps(place: (side: number, fwd: number, render: () => void) => void, p: V3, f: V3, r: V3) {
-    const ctx = this.ctx;
-    const chart = this.chart;
+  /** Trees, peaks, rocks and palms on the tiles in view, as standing sprites (3/4 view). */
+  private drawProps(objs: { y: number; draw: () => void }[], p: V3, up: V3, right: V3) {
+    const ctx = this.ctx, chart = this.chart;
     const pc = chart.toChart(p);
     if (!pc) return;
-    const sxx = dot(chart.ex, r), sxy = dot(chart.ey, r), fxx = dot(chart.ex, f), fxy = dot(chart.ey, f);
-    const rc = chart.dir(r), fc = chart.dir(f);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const [s, w] of [[-13, -PARTY_Z - 1], [13, -PARTY_Z - 1], [-15, 23], [15, 23]]) {
-      const x = pc.x + s * rc.x + w * fc.x, y = pc.y + s * rc.y + w * fc.y;
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-    }
-    const cand: { side: number; fwd: number; d: number; t: number; h: number; pal: number }[] = [];
-    for (let cy = Math.max(0, Math.floor(y0)); cy <= Math.min(WIN - 1, Math.floor(y1)); cy++) {
-      for (let cx = Math.max(0, Math.floor(x0)); cx <= Math.min(WIN - 1, Math.floor(x1)); cx++) {
+    // Chart cell -> screen: x along `right`, y along -`up`.
+    const rx = dot(chart.ex, right) * PX, ry = -dot(chart.ex, up) * PX, sx_ = dot(chart.ey, right) * PX, sy_ = -dot(chart.ey, up) * PX;
+    const reach = Math.ceil(Math.hypot(W, H) / PX / 2) + 2;
+    for (let cy = Math.max(0, Math.floor(pc.y - reach)); cy <= Math.min(WIN - 1, Math.floor(pc.y + reach)); cy++) {
+      for (let cx = Math.max(0, Math.floor(pc.x - reach)); cx <= Math.min(WIN - 1, Math.floor(pc.x + reach)); cx++) {
         const idx = cy * WIN + cx;
         const t = chart.tiles[idx];
         const h = chart.tid[idx];
-        // Tree density crossfades between the two palettes of the blend.
         const dens = FLORA_DENSITY[chart.palA[idx]] + (FLORA_DENSITY[chart.palB[idx]] - FLORA_DENSITY[chart.palA[idx]]) * chart.mix[idx] / 255;
-        const want = t === Tile.Forest ? (h % 1000) < 667 * Math.min(1.3, dens)
+        const want = t === Tile.Forest ? (h % 1000) < 760 * Math.min(1.3, dens)
           : t === Tile.Mountain ? true
-          : t === Tile.Cliff ? h % 2 === 0
+          : t === Tile.Cliff ? h % 5 === 0
           : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
           : t === Tile.Sand ? h % 29 === 0
           : t === Tile.Shallows ? h % 41 === 0
           : false;
         if (!want) continue;
-        const dx = cx + 0.2 + ((h >>> 9) & 7) / 7 * 0.6 - pc.x, dy = cy + 0.2 + ((h >>> 12) & 7) / 7 * 0.6 - pc.y;
-        const side = dx * sxx + dy * sxy, fwd = dx * fxx + dy * fxy;
-        if (fwd < -PARTY_Z + 0.3 || fwd > 22 || Math.abs(side) > 12 + fwd * 0.2) continue;
-        if (Math.abs(side) < 1.6 && fwd > -PARTY_Z && fwd < 1.2) continue;
-        cand.push({ side, fwd, d: Math.hypot(side, fwd), t, h, pal: chart.biome[idx] });
+        const dx = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5 - pc.x, dy = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5 - pc.y;
+        const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_;
+        if (x < -20 || x > W + 20 || y < -10 || y > H + 40) continue;
+        const pal = chart.biome[idx];
+        const k = t === Tile.Mountain ? 0.55 : 0.5;
+        objs.push({ y, draw: () => {
+          ctx.save();
+          ctx.translate(Math.round(x), Math.round(y));
+          ctx.scale(k, k);
+          if (t === Tile.Mountain) peak(ctx, pal, h);
+          else if (t === Tile.Cliff) rock(ctx, pal, h);
+          else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h);
+          else if (t === Tile.Sand) tree(ctx, 0, 0, 0.8, 6, h);
+          else rock(ctx, pal, h);
+          ctx.restore();
+        } });
       }
-    }
-    cand.sort((a, c) => a.d - c.d);
-    for (const c of cand.slice(0, 90)) {
-      const { t, h, pal } = c;
-      if (t === Tile.Mountain) place(c.side, c.fwd, () => peak(ctx, pal, h));
-      else if (t === Tile.Cliff) place(c.side, c.fwd, () => { ctx.scale(1.4, 1.4); rock(ctx, pal, h); });
-      else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h));
-      else if (t === Tile.Sand) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8, 6, h));
-      else place(c.side, c.fwd, () => rock(ctx, pal, h));
     }
   }
 
-  private drawGround(p: V3, f: V3, r: V3) {
+  /** Orthographic ground: each pixel maps to a chart cell; colour blends palettes; water ripples. */
+  private drawGround(p: V3, up: V3, right: V3) {
     const chart = this.chart;
     const pc = chart.toChart(p) ?? { x: WIN / 2, y: WIN / 2 };
-    const rc = chart.dir(r), fc = chart.dir(f);
-    const camX = pc.x - PARTY_Z * fc.x, camY = pc.y - PARTY_Z * fc.y;
+    const rc = chart.dir(right), dc = chart.dir([-up[0], -up[1], -up[2]]);
     const amb = this.ambient;
     const fa = BIOMES[amb.a].fog, fbb = BIOMES[amb.b].fog;
     const fr = fa[0] + (fbb[0] - fa[0]) * amb.k, fg = fa[1] + (fbb[1] - fa[1]) * amb.k, fb = fa[2] + (fbb[2] - fa[2]) * amb.k;
     const data = this.ground.data;
     const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid;
     const ripple = Math.floor(this.clock * 3);
-    const rcx = rc.x, rcy = rc.y, fcx = fc.x, fcy = fc.y;
-    for (let k = 0; k < RAY_IDX.length; k++) {
-      const i = RAY_IDX[k];
-      const rx = RAY_X[k], rz = RAY_Z[k];
-      const x = camX + rx * rcx + rz * fcx;
-      const y = camY + rx * rcy + rz * fcy;
-      const cx = Math.floor(x), cy = Math.floor(y);
-      let rr: number, gg: number, bb: number;
-      if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
-        rr = fr; gg = fg; bb = fb;
-      } else {
-        const idx = cy * WIN + cx;
-        const t = tiles[idx];
-        // Ground colour lerps between the two palettes of the blend band (design §2.8).
-        const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
-        const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
-        const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
-        const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
-        const sx = Math.floor((x - cx) * 6), sy = Math.floor((y - cy) * 6);
-        const noise = hash(tid[idx], sx, sy);
-        const band = ((tid[idx] % 5) - 2) * 2 + (((sx + sy) & 1) && noise % 3 === 0 ? 4 : 0);
-        let v = band + (noise % 7 - 3);
-        if (WATER[t]) {
-          v = (noise % 5) - 2;
-          const glint = hash(tid[idx] ^ ripple, sx, sy) % 29 === 0 ? 46 : 0;
-          rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
-          if (t === Tile.Shallows && noise % 31 === 0) { rr += 30; gg += 26; bb += 10; }
-        } else if (t === Tile.Flowers && noise % 9 === 0) {
-          const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
+    // Pixel (sx, sy) -> chart (x, y) is affine: start + sx * step.
+    const ix = rc.x / PX, iy = rc.y / PX, jx = dc.x / PX, jy = dc.y / PX;
+    let a = 0;
+    for (let sy = 0; sy < H; sy++) {
+      let x = pc.x + (0.5 - VIEW_X) * ix + (sy + 0.5 - VIEW_Y) * jx;
+      let y = pc.y + (0.5 - VIEW_X) * iy + (sy + 0.5 - VIEW_Y) * jy;
+      for (let sx = 0; sx < W; sx++, x += ix, y += iy, a += 4) {
+        const cx = Math.floor(x), cy = Math.floor(y);
+        let rr: number, gg: number, bb: number;
+        if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
+          rr = fr; gg = fg; bb = fb;
         } else {
-          if (BLOCKED[t]) v *= 2;
-          if (t === Tile.Road) {
-            // Darken road edges against non-road neighbours.
-            const fx = x - cx, fy = y - cy;
-            const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
-              || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
-            if (edge) v -= 16;
+          const idx = cy * WIN + cx;
+          const t = tiles[idx];
+          const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
+          const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
+          const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
+          const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
+          const fx = x - cx, fy = y - cy;
+          const ssx = Math.floor(fx * 5), ssy = Math.floor(fy * 5);
+          const noise = hash(tid[idx], ssx, ssy);
+          let v = ((tid[idx] % 5) - 2) * 2 + (noise % 7 - 3);
+          if (WATER[t]) {
+            v = (noise % 5) - 2;
+            const glint = hash(tid[idx] ^ ripple, ssx, ssy) % 23 === 0 ? 40 : 0;
+            rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
+            // Foam where water meets land.
+            if (t === Tile.Shallows && ((fx < 0.2 && cx > 0 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && cx < WIN - 1 && !WATER[tiles[idx + 1]])
+              || (fy < 0.2 && cy > 0 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && cy < WIN - 1 && !WATER[tiles[idx + WIN]]))) { rr += 34; gg += 34; bb += 30; }
+          } else if (t === Tile.Flowers && noise % 7 === 0) {
+            const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
+          } else {
+            if (BLOCKED[t]) v *= 2;
+            if (t === Tile.Road) {
+              const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
+                || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
+              if (edge) v -= 14;
+            } else if (t === Tile.Forest) v -= 10;
+            rr = c0 + v; gg = c1 + v; bb = c2 + v;
           }
-          rr = c0 + v; gg = c1 + v; bb = c2 + v;
         }
+        data[a] = rr; data[a + 1] = gg; data[a + 2] = bb; data[a + 3] = 255;
       }
-      const s = RAY_FOG[k];
-      const a = i * 4;
-      data[a] = rr + (fr - rr) * s;
-      data[a + 1] = gg + (fg - gg) * s;
-      data[a + 2] = bb + (fb - bb) * s;
-      data[a + 3] = 255;
     }
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
   }
