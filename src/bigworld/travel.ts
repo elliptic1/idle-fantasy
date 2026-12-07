@@ -4,11 +4,10 @@
 // the same numbers, so "~19 days" is what it really takes.
 import { biomeAt, coarseElevation, PALETTE_SPEED, planet } from './gen';
 import { angle, RADIUS, walk, tangent, type V3 } from './sphere';
+import { IDLE_PACE, SEA_SPEED } from './pacing';
+export { IDLE_PACE, SEA_SPEED };
 
-/** Average tiles per real second of unattended travel (fights and rests included). */
-export const IDLE_PACE = 0.8;
-/** Sea legs run this much faster than walking (a ship from any port; the party boards at the shore). */
-export const SEA_SPEED = 1.6;
+// IDLE_PACE (tiles per real second, fights and rests included) and SEA_SPEED live in pacing.ts.
 /** Route samples are at most this far apart (tiles). */
 const STEP = 6000;
 

@@ -1,5 +1,7 @@
 // Castles and dungeons (design §2.10): seeded interior floors. A pure function of
 // (world seed, POI id, floor), so saves only keep progress and opened chests.
+import { STARFORGE_ID } from './places';
+import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
@@ -93,6 +95,8 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
     return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 3 + Math.floor(Math.max(0, level) / 4)) };
   }
   if (poi.kind !== 'dungeon') return null;
+  // The Starforge (design §12): the world's cold forge-heart, five floors down.
+  if (poi.id === STARFORGE_ID) return { ...base, level: STARFORGE_THREAT, kind: 'dungeon', theme: 'volcano', floors: 5 };
   const theme = h % 4 === 0 ? 'tower' : PALETTE_THEME[palette] ?? 'cave';
   return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 2 + Math.floor(Math.max(0, level) / 3) + ((h >>> 3) & 1)) };
 }

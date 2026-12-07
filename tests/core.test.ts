@@ -281,9 +281,11 @@ test('offline walk: tile by tile for 600 tiles then the coarse walk, reveals fog
   const seed = 2024;
   const pl = planet(seed);
   const g = E.newGame(0, seed);
+  // A party that has levelled a little (a fresh one stalls a few thousand tiles out: design §12.3).
+  g.heroes.forEach(h => h.level = 10);
   g.world = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
   const r = offlineWalk(g, 8 * 3600, 1e12);
-  // Rev 7: real travel. 8 h at the idle pace (0.8 tiles/s, terrain and sea change it) is ~23,000 tiles,
+  // Rev 7: real travel. 8 h at the idle pace (IDLE_PACE tiles/s, terrain and sea change it) is ~23,000 tiles,
   // unless the frontier stops the party first.
   assert.ok(r.walked > 600 && r.walked <= 8 * 3600 * 0.8 * 1.6 + 600, `walked ${r.walked}`);
   assert.ok(r.cells > 50);

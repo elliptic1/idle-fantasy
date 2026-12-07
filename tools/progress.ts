@@ -33,7 +33,7 @@ export function spendAll(g: E.Game) {
 }
 
 /** Live play for `sec`: walk on (coarse, real pace), earn with the active bonus, renown where it fights. */
-function live(g: E.Game, sec: number, now: number) {
+export function live(g: E.Game, sec: number, now: number) {
   const r0 = offlineWalk(g, sec, now, Infinity, { coarse: true });
   const r = E.rates(g);
   E.earnXp(g, r.xp * sec * E.ACTIVE_BONUS); E.earnGold(g, r.gold * sec * E.ACTIVE_BONUS);

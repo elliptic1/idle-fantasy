@@ -1,7 +1,8 @@
 import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
-import { offlineWalk } from './bigworld/offline';
+import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
+import { STALL_RATE } from './bigworld/pacing';
 import { migrateWorld } from './bigworld/migrate';
 // [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
@@ -44,6 +45,10 @@ export interface Away {
   wipes?: number;
   /** "Walk there" (world rev 7): the destination reached while away, or why the party stopped short. */
   arrived?: string; halted?: string;
+  /** Main story (design §12): stops passed on a chained walk, where the party got stuck, and the travel journal. */
+  passed?: string[]; stuck?: string; journal?: TravelNote[];
+  /** Seconds of the absence spent stalled (paid at STALL_RATE). */
+  stalled?: number;
 }
 /** 1.0 fields kept for the record after migration (unused by 1.1). */
 export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
@@ -613,12 +618,23 @@ export function settleAbsence(g: Game, now: number) {
     a.wipes = (prior?.wipes ?? 0) + (trip?.wipes ?? 0);
     if (trip?.arrived) a.arrived = trip.arrived;
     if (trip?.halted && !trip.arrived) a.halted = trip.halted;
+    const passed = [...(prior?.passed ?? []), ...(trip?.passed ?? [])];
+    if (passed.length) a.passed = passed.slice(-12);
+    if (trip?.stuck) a.stuck = trip.stuck;
+    else if (trip?.walked && !trip.stalled) delete a.stuck;
+    const journal = [...(prior?.journal ?? []), ...(trip?.journal ?? [])];
+    if (journal.length) a.journal = journal.slice(-JOURNAL_CAP);
+    a.stalled = (prior?.stalled ?? 0) + (trip?.stalled ?? 0);
   };
   if (eff <= 0) {
-    if (prior) { prior.seconds = totalAway; prior.capped = true; tripNote(prior); }
+    if (prior) { prior.seconds = totalAway; prior.capped = true; prior.gold += trip?.bonusGold ?? 0; tripNote(prior); }
     return;
   }
-  const { xp, gold, kills, loot: found } = idleRewards(g, eff);
+  // Stalled time (beaten back, farming the last safe zone, held at a wall) pays at STALL_RATE;
+  // lost fights pay nothing at all (design §12.3), so idling cannot brute-force a wall.
+  const stallShare = trip && elapsed > 0 ? Math.min(1, (trip.stalled ?? 0) / elapsed) : 0;
+  const { xp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)));
+  const gold = idleGold + (trip?.bonusGold ?? 0);
   if (xp < 1 && !prior) return;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {

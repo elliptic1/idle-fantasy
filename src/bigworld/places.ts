@@ -21,6 +21,8 @@ export interface Place {
   home?: true;
   /** Castles and ruins: the court (gen.ts Castle). */
   castle?: Castle;
+  /** Main-story places (design §12): the chapter-1 tutorial trio, and the Starforge at the antipode. */
+  story?: 'tutorial' | 'final';
 }
 export const PLACE_KINDS: PlaceKind[] = ['town', 'port', 'castle', 'dungeon', 'cave', 'tower', 'shrine', 'ruins', 'volcano'];
 export const isPlaceKind = (k: string): k is PlaceKind => (PLACE_KINDS as string[]).includes(k);
@@ -194,6 +196,8 @@ function build(seed: number): Catalog {
     }
     list.push(place);
   });
+  // Main-story places (design §12), appended after the catalog so every earlier id stays put.
+  list.push(...storyPlaces(seed, names));
   const cat: Catalog = { list, byId: new Map(), byChunk: new Map(), byRegion: new Map() };
   for (const q of list) {
     cat.byId.set(q.id, q);
@@ -202,6 +206,81 @@ function build(seed: number): Catalog {
     (cat.byRegion.get(q.region) ?? cat.byRegion.set(q.region, []).get(q.region)!).push(q);
   }
   return cat;
+}
+
+/** Id of the Starforge, the final dungeon at the antipode (design §12). */
+export const STARFORGE_ID = 'pl:900';
+export const STARFORGE_NAME = 'The Starforge';
+/** The final boss: what has grown in the cold forge (design §12). */
+export const STARFORGE_BOSS = 'The Hollow Heart';
+
+/**
+ * Direction (unit tangent at home) of the story's route to the antipode: of 16 bearings, the one
+ * whose great circle crosses the most land (sampled coarsely). Any bearing reaches the antipode.
+ */
+export function storyBearing(seed: number): V3 {
+  const pl = planet(seed), home = pl.spawn;
+  const ref: V3 = Math.abs(home[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const e1 = norm3(cross3(home, ref)), e2 = cross3(home, e1);
+  let best: V3 = e1, bs = -1;
+  for (let k = 0; k < 16; k++) {
+    const a = k / 16 * Math.PI * 2;
+    const f: V3 = [e1[0] * Math.cos(a) + e2[0] * Math.sin(a), e1[1] * Math.cos(a) + e2[1] * Math.sin(a), e1[2] * Math.cos(a) + e2[2] * Math.sin(a)];
+    let land = 0;
+    for (let j = 1; j < 48; j++) {
+      const t = j / 48 * Math.PI;
+      const q: V3 = [home[0] * Math.cos(t) + f[0] * Math.sin(t), home[1] * Math.cos(t) + f[1] * Math.sin(t), home[2] * Math.cos(t) + f[2] * Math.sin(t)];
+      if (coarseElevation(seed, q) >= pl.seaLevel) land++;
+    }
+    if (land > bs) { bs = land; best = f; }
+  }
+  return best;
+}
+const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** The point `tiles` along the great circle from p in direction f (unit tangent). */
+const along = (p: V3, f: V3, tiles: number): V3 => {
+  const t = tiles / RADIUS;
+  return norm3([p[0] * Math.cos(t) + f[0] * Math.sin(t), p[1] * Math.cos(t) + f[1] * Math.sin(t), p[2] * Math.cos(t) + f[2] * Math.sin(t)]);
+};
+
+/**
+ * Chapter 1's tutorial hamlet, castle and cave, a few minutes' walk from home along the story's
+ * bearing (pacing.ts LEGS), and the Starforge on the land nearest the antipode.
+ */
+function storyPlaces(seed: number, names: Set<string>): Place[] {
+  const pl = planet(seed), home = pl.spawn, f = storyBearing(seed);
+  const out: Place[] = [];
+  const tut: [PlaceKind, number, number, string][] = [['town', 320, 0.35, 'Brookmere'], ['castle', 700, -0.3, 'Castle Dawnhold'], ['cave', 1100, 0.15, 'Hushwater Hollow']];
+  tut.forEach(([kind, tiles, skew, base], k) => {
+    // Bend off the bearing a little so the three are not in a line, then find dry land.
+    const side = norm3(cross3(home, f));
+    const dir = norm3([f[0] + side[0] * skew, f[1] + side[1] * skew, f[2] + side[2] * skew]);
+    const at = snap(seed, along(home, dir, tiles), false, 400) ?? snap(seed, along(home, f, tiles * 0.6), false, 900);
+    if (!at) return;
+    const name = names.has(base) ? `${base} Vale` : base;
+    names.add(name);
+    const n = 901 + k;
+    const region = regionAt(seed, at);
+    const place: Place = { id: `pl:${n}`, n, kind, p: at, name, region, story: 'tutorial' };
+    if (kind === 'town') place.tier = 'hamlet';
+    if (kind === 'castle') place.castle = { region, p: at, name, ruler: QUEENS[ihash(seed, 77, 1) % 12], title: 'Queen', ruined: false, haunted: false };
+    out.push(place);
+  });
+  // The Starforge: the antipode, or the nearest land to it (rings outward over coarse elevation).
+  const anti: V3 = [-home[0], -home[1], -home[2]];
+  let site: V3 | null = null;
+  for (let r = 0; r <= 120_000 && !site; r += r < 2000 ? 250 : 1500) {
+    const steps = r ? Math.min(64, Math.max(8, Math.round(r / 400))) : 1;
+    for (let a = 0; a < steps && !site; a++) {
+      const q = r ? offset(anti, Math.cos(a / steps * Math.PI * 2) * r, Math.sin(a / steps * Math.PI * 2) * r) : anti;
+      if (coarseElevation(seed, q) < pl.seaLevel + 0.004) continue;
+      site = snap(seed, q, false, 600);
+    }
+  }
+  site ??= anti;
+  out.push({ id: STARFORGE_ID, n: 900, kind: 'dungeon', p: site, name: STARFORGE_NAME, region: regionAt(seed, site), story: 'final' });
+  return out;
 }
 
 function catalog(seed: number) {
@@ -232,10 +311,11 @@ export const placeDanger = (seed: number, q: Place) => danger(seed, q.p, planet(
 export function pickRumour(seed: number, from: V3, known: (id: string) => boolean, h: number): Place | null {
   const all = placesOf(seed), home = all[0].p;
   let frontier = 0;
-  for (const q of all) if (known(q.id)) frontier = Math.max(frontier, angle(home, q.p));
+  for (const q of all) if (known(q.id) && !q.story) frontier = Math.max(frontier, angle(home, q.p));
   let best: Place | null = null, bs = Infinity;
   for (const q of all) {
-    if (known(q.id)) continue;
+    // Story places are told of by the story itself (design §12), never by rumour.
+    if (known(q.id) || q.story) continue;
     const out = angle(home, q.p) - frontier, d = angle(from, q.p);
     // Best between just inside the frontier and ~0.25 rad (~130,000 tiles, a couple of days) beyond it.
     const off = out < -0.04 ? -0.04 - out : out > 0.25 ? out - 0.25 : 0;

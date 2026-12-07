@@ -62,11 +62,12 @@ test('the catalog: ~240 places of every kind, unique names, home and three start
   }
 });
 
-test('distance -> threat: Lv ~1-5 at home, ~60-65 at the antipode, rising steadily', () => {
+test('distance -> threat: Lv ~1-6 within a day\'s walk of home, ~60-65 at the antipode, rising steadily', () => {
   assert.equal(dangerAt(0), 0);
   assert.equal(dangerAt(1), DANGER_MAX);
   for (let s = 0; s < 1; s += 0.01) assert.ok(dangerAt(s + 0.01) > dangerAt(s), `dangerAt rises at ${s.toFixed(2)}`);
-  assert.ok(displayLevel(dangerAt(0.005)) <= 5, 'home lands are Lv 1-5');
+  assert.ok(displayLevel(dangerAt(0.0005)) <= 3, 'the tutorial lands are Lv 1-3');
+  assert.ok(displayLevel(dangerAt(0.005)) <= 6, 'a day out is Lv 6 at most');
   const top = displayLevel(dangerAt(1));
   assert.ok(top >= 60 && top <= 65, `antipode is Lv ${top}`);
   for (let d = 0; d < 12; d += 0.25) assert.ok(displayLevel(d + 0.25) >= displayLevel(d));
@@ -117,10 +118,10 @@ test('rumours reveal unknown places a bit beyond what the party knows, pushing o
   assert.equal(pickRumour(seed, home, () => true, 1), null);
 });
 
-test('ETA: real idle travel, ~3-4 weeks to the antipode, sea legs faster, readable', () => {
+test('ETA: real idle travel, ~2.5 weeks straight to the antipode (the story route winds to ~30 days), sea legs faster, readable', () => {
   const seed = 7, pl = planet(seed);
   const days = etaSeconds(seed, pl.spawn, anti(pl.spawn)) / 86400;
-  assert.ok(days >= 20 && days <= 28, `home to antipode ~${days.toFixed(1)} days`);
+  assert.ok(days >= 14 && days <= 22, `home to antipode ~${days.toFixed(1)} days`);
   assert.equal(etaSeconds(seed, pl.spawn, pl.spawn), 0);
   // Splitting a route adds up (within the route-sampling error).
   const a = pl.spawn, b = walk(a, tangent(a, [0, 0, 1]), 200_000).p, m = walk(a, tangent(a, [0, 0, 1]), 100_000).p;

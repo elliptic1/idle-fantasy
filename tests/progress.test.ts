@@ -15,10 +15,10 @@ for (const seed of [7, 1337]) {
     const d1 = at(1), d7 = at(7), d14 = at(14), d30 = at(30);
     // Day 1: the home lands. Low renown, low levels, still close to home.
     assert.ok(d1.renown <= 3 && Math.max(...d1.lv) <= 12 && d1.s < 0.05, JSON.stringify(d1));
-    // Day 7: a week out, a fifth to a third of the way round.
-    assert.ok(d7.renown >= 3 && d7.renown <= 6 && d7.s > 0.15 && d7.s < 0.45, JSON.stringify(d7));
+    // Day 7: a week out, a fifth to a third of the way round (the threat climbs early: DANGER_EXP 0.3).
+    assert.ok(d7.renown >= 5 && d7.renown <= 9 && d7.s > 0.15 && d7.s < 0.45, JSON.stringify(d7));
     // Day 14: past half way in levels, well out into the world.
-    assert.ok(d14.renown >= 6 && d14.renown <= 9 && d14.s > 0.4 && d14.s < 0.8, JSON.stringify(d14));
+    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.4 && d14.s < 0.8, JSON.stringify(d14));
     // Day 30: at the antipode, at the level cap, just strong enough for it (not far beyond).
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
     assert.deepEqual(d30.lv, [65, 65, 65, 65], 'hero level 65 is the hard cap');
@@ -31,7 +31,7 @@ for (const seed of [7, 1337]) {
     assert.equal(a.g.renown, a.renownBefore, 'renown is earned live, by fighting further out');
     assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.levelCap(a.g));
     assert.ok(Math.min(...a.g.heroes.map(h => h.level)) > Math.min(...saves.get(7)!.heroes.map(h => h.level)), 'the bank still buys levels');
-    assert.ok(E.partyPower(a.g) < dangerAt(1) - 2, `P ${E.partyPower(a.g).toFixed(2)} cannot take on the antipode`);
+    assert.ok(E.partyPower(a.g) < dangerAt(1) - 1.5, `P ${E.partyPower(a.g).toFixed(2)} cannot take on the antipode`);
     assert.ok(E.partyPower(a.g) < d14.P, 'two weeks away is worth less than a week of play');
   });
 }

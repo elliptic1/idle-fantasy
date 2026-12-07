@@ -4,7 +4,7 @@
 // player at the Quests tab, where they choose.
 import { cross, dot, tangent, type V3 } from '../bigworld/sphere';
 import type { QuestSystem } from './engine';
-import { CHAPTERS } from './story';
+import { MAIN } from './story';
 import { current, type Quest } from './types';
 
 export type TalkRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board';
@@ -25,7 +25,7 @@ export function compassTo(from: V3, to: V3): string | null {
 }
 
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
-const PROOF = CHAPTERS.find(c => c.title === 'Proof of Courage');
+const PROOF = MAIN.find(c => c.title === 'Proof of Courage');
 
 export function questTalk(sys: QuestSystem, notify: (n: TalkNotice) => void = () => {}): TalkHook {
   const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
@@ -71,21 +71,17 @@ export function questTalk(sys: QuestSystem, notify: (n: TalkNotice) => void = ()
           : `Still ${left === 1 ? 'one errand' : `${left} errands`} on today's list. A good day for it.` };
       }
       case 'priest': {
-        const gate = sys.storyGate();
-        if (gate) return { line: `They say the old dragon king tests only the renowned. Grow to Renown ${gate.renown}, child.` };
         const q = storyQuest();
         const o = q && current(q);
-        return o && q.state === 'active' ? { line: `May the fallen star guide you. Next for you: ${lower(o.label)}.` } : null;
+        return o && q.state === 'active' ? { line: `May the forge-light find you again. Next for you: ${lower(o.label)}.` } : null;
       }
       case 'sage': {
         // The castle trial hall's sage is silent unless a module speaks for them.
         if (place.kind !== 'castle' || !PROOF) return null;
-        const gate = sys.storyGate();
-        if (gate?.n === PROOF.n) return { line: `Emberjaw tests only heroes of Renown ${gate.renown}. Earn it in harder lands, then come back.` };
         const q = storyQuest();
-        if (q?.id === `story:${PROOF.n}` && q.state === 'active') {
+        if (q?.id === `main:${PROOF.n}` && q.state === 'active') {
           const h = compassTo(sys.world.pos(), sys.target(q) ?? sys.world.pos());
-          return { line: `So you seek the dragon king's trial. Walk ${h ? `${h}, ` : ''}into the ember lands, and do not run.` };
+          return { line: `So you would face the wardens' test. Walk ${h ? `${h}, ` : ''}to their keep, and do not turn back.` };
         }
         return null;
       }

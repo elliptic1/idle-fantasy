@@ -10,7 +10,9 @@ import type { QuestWorld } from '../src/quests/adapter';
 import { QuestSystem, loadQuestSave } from '../src/quests/engine';
 import { generateBoard, generateDailies, generateWeeklies, makeQuest, rosterTypes } from '../src/quests/generate';
 import { dayKey, msUntilNextDay, msUntilNextWeek, weekKey, zonedCalendar } from '../src/quests/calendar';
-import { CHAPTERS, beat } from '../src/quests/story';
+import { MAIN, beat, beatId } from '../src/quests/story';
+import { LEGS } from '../src/bigworld/pacing';
+import { STARFORGE_ID } from '../src/bigworld/places';
 import { SIDE_CHAINS } from '../src/quests/side';
 import { setQuestAnalyticsSink, type QuestEventName, type QuestEventParams } from '../src/quests/analytics';
 import { ACTIVE_ONLY, KINDS, OFFLINE_KILL_CAP, type BoardTown, type Quest } from '../src/quests/types';
@@ -95,6 +97,7 @@ function nudge(f: Fake, q: Quest, k: number) {
 function finish(f: Fake, sys: QuestSystem, q: Quest) {
   for (let k = 0; q.state === 'active' && k < 2000; k++) {
     const o = q.steps[q.step];
+    if (o.kind === 'reach') { f.at = o.p!; sys.tick(); continue; }
     if (o.kind === 'travel') { f.at = norm([f.at[0], f.at[1] + 30 / 5215, f.at[2]]); sys.tick(); continue; }
     if (o.kind === 'region') { f.reg = o.regionId ?? f.regions.find(r => r.palette === o.family)!.id; sys.tick(); continue; }
     nudge(f, q, k);
@@ -167,37 +170,34 @@ test('real planet: a board near spawn is deterministic and points at real places
 });
 
 // ---- 2. events -> progress, 3. claim -------------------------------------------------------
-test('story chapter 1: events advance steps, beats queue, ready (not auto-claimed), claim pays out', () => {
+test('main quest 1: walking there completes the step, beats queue, ready (not auto-claimed), claim pays out', () => {
   const seen = events();
   const { world, game, sys } = setup();
-  const q = sys.byId('story:1')!;
+  const q = sys.byId('main:1')!;
   assert.ok(q && q.state === 'active');
-  assert.equal(sys.nextBeat()?.id, 'ch1:intro');
-  assert.equal(sys.tracked?.id, 'story:1', 'story is tracked by default');
-  for (let k = 0; k < 4; k++) world.bus.emit('kill', { monsterType: 'Wolf', regionId: 0, dangerTier: 0, atSea: false, size: 1 });
-  assert.equal(q.have, 4);
-  world.bus.emit('kill', { monsterType: 'Slime', regionId: 0, dangerTier: 0, atSea: false, size: 1 });
-  assert.equal(q.step, 1);
+  assert.equal(q.steps[0].kind, 'reach');
+  assert.equal(sys.nextBeat()?.id, beatId(1, 'intro'));
+  assert.equal(sys.tracked?.id, 'main:1', 'the main quest is tracked by default');
+  // Kills and other towns do nothing; standing at the place does.
+  world.bus.emit('kill', { monsterType: 'Wolf', regionId: 0, dangerTier: 0, atSea: false, size: 1 });
   world.bus.emit('town_arrived', { id: '0:1:1:0', name: 'Mossgate', regionId: 0, first: true, fastTravel: false });
-  assert.equal(q.step, 2);
-  assert.ok(sys.st.pendingBeats.includes('ch1:s1'), 'Pell\'s beat queued');
-  assert.equal(sys.st.board?.townId, '0:1:1:0', 'arriving sets the current board');
-  world.bus.emit('landmark_reached', { id: 'lm', kind: 'landmark', name: 'Stone', regionId: 0 });
+  assert.equal(q.state, 'active');
+  world.at = q.steps[0].p!;
+  sys.tick();
   assert.equal(q.state, 'ready');
   assert.equal(game.xp, 0, 'nothing is auto-claimed');
   assert.ok(sys.badge);
-  const xp0 = game.xp, gold0 = game.gold;
-  const r = sys.claim('story:1')!;
-  assert.ok(r.xp > 0 && r.gold > 0 && r.gear && r.gear.tier >= 1);
-  assert.ok(game.xp > xp0 || r.xp === 0);
+  const gold0 = game.gold;
+  const r = sys.claim('main:1')!;
+  assert.ok(r.xp > 0 && r.gold > 0);
   assert.ok(game.gold >= gold0 + r.gold);
-  assert.equal(sys.claim('story:1'), null, 'claiming twice is a no-op');
-  assert.ok(sys.byId('story:2'), 'next chapter issued');
-  assert.ok(sys.st.pendingBeats.includes('ch1:outro') && sys.st.pendingBeats.includes('ch2:intro'));
+  assert.equal(sys.claim('main:1'), null, 'claiming twice is a no-op');
+  assert.ok(sys.byId('main:2'), 'next main quest issued');
+  assert.ok(sys.st.pendingBeats.includes(beatId(1, 'outro')) && sys.st.pendingBeats.includes(beatId(2, 'intro')));
   const names = seen.map(e => e.name);
   for (const n of ['quest_accept', 'quest_progress', 'quest_complete', 'quest_claim'] as const) assert.ok(names.includes(n), n);
   const claim = seen.find(e => e.name === 'quest_claim')!.p;
-  assert.deepEqual([claim.quest_id, claim.quest_type, claim.source, typeof claim.danger_tier], ['story:1', 'story', 'story', 'number']);
+  assert.deepEqual([claim.quest_id, claim.quest_type, claim.source], ['main:1', 'story', 'story']);
   setQuestAnalyticsSink(null);
 });
 
@@ -257,7 +257,7 @@ test('board: accept up to the limit, only near the town, abandon, refresh never 
   world.at = P(0, 1, 0);
   const far = sys.board()!;
   assert.ok(!far.inRange && far.distance > 80);
-  assert.equal(sys.abandon('story:1'), false, 'story cannot be abandoned');
+  assert.equal(sys.abandon('main:1'), false, 'the main story cannot be abandoned');
   setQuestAnalyticsSink(null);
 });
 
@@ -427,18 +427,20 @@ test('save: old saves without quest data load with defaults; quest state round-t
 });
 
 // ---- 8. story and side data -----------------------------------------------------------------
-test('story and side data: 8-12 chapters, ocean + dungeon + varied biomes, every beat resolves, 10 titled side chains', () => {
-  assert.ok(CHAPTERS.length >= 8 && CHAPTERS.length <= 12);
-  const kinds = CHAPTERS.flatMap(c => c.steps.map(s => s.kind));
-  assert.ok(kinds.includes('ocean'), 'an ocean crossing');
-  assert.ok(kinds.includes('dungeon'), 'a dungeon');
-  assert.ok(new Set(CHAPTERS.map(c => c.family).filter(f => f >= 0)).size >= 4, 'several biome families');
-  CHAPTERS.forEach((c, i) => {
-    assert.equal(c.n, i + 1);
-    assert.ok(c.steps.length >= 2 && c.steps.length <= 4, `chapter ${c.n} steps`);
-    assert.ok(beat(`ch${c.n}:intro`) && beat(`ch${c.n}:outro`), `chapter ${c.n} beats`);
-    for (const l of [...c.intro, ...c.outro]) assert.ok(l.text.length > 5 && l.text.length < 200, 'short lines');
+test('story and side data: 9 main quests in 7 chapters on the pacing table, bosses in person, every beat resolves, 10 titled side chains', () => {
+  assert.equal(MAIN.length, LEGS.length);
+  MAIN.forEach((m, i) => {
+    assert.equal(m.n, i + 1);
+    assert.equal(m.chapter, LEGS[i].chapter);
+    assert.ok(m.steps.length >= 1 && m.steps.length <= 4, `quest ${m.n} steps`);
+    assert.ok(beat(beatId(m.n, 'intro')) && beat(beatId(m.n, 'outro')), `quest ${m.n} beats`);
+    for (const l of [...m.intro, ...m.outro]) assert.ok(l.text.length > 5 && l.text.length < 200, 'short lines');
+    // Every leg past the tutorial ends in a boss fought in person; report-back legs end with a return.
+    if (LEGS[i].site !== 'town' && LEGS[i].site !== 'castle') assert.ok(m.steps.some(s => s.role === 'boss'), `quest ${m.n} boss`);
+    if (LEGS[i].ret) assert.equal(m.steps.at(-1)!.role, 'return', `quest ${m.n} reports back`);
   });
+  assert.deepEqual([...new Set(MAIN.map(m => m.chapter))], [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(MAIN.find(m => m.title === 'Proof of Courage')?.n, 5);
   assert.deepEqual(SIDE_CHAINS.map(s => s.family), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   for (const s of SIDE_CHAINS) {
     assert.ok(s.steps.length >= 3 && s.steps.length <= 4);
@@ -622,32 +624,48 @@ test('farm mode suppresses the quest heading bias', () => {
   assert.equal(world.bias, null);
 });
 
-test('Proof of Courage: waits for Renown 5, then sets quest:proof_of_courage for the jobs class change', async () => {
+test('Proof of Courage (main quest 5): no Renown gate; the boss and the claim set quest:proof_of_courage', async () => {
   const { setQuestJobsBridge } = await import('../src/quests/jobs-bridge');
   const { hasQuestFlag } = await import('../src/quests/flags');
-  const ch = CHAPTERS.find(c => c.title === 'Proof of Courage')!;
-  assert.equal(ch.renown, 5);
-  assert.ok(ch.steps.some(s => s.kind === 'boss'), 'the trial needs active play');
+  const m = MAIN.find(c => c.title === 'Proof of Courage')!;
+  assert.ok(m.steps.some(s => s.role === 'boss'), 'the trial needs active play');
   const got: string[] = [];
   setQuestJobsBridge({ unlockJob: () => {}, setFlag: (_g, f) => got.push(f) });
   const { world, game, sys } = setup();
-  game.renown = 2;
+  game.renown = 0;
   sys.st.quests = sys.st.quests.filter(q => q.source !== 'story');
-  sys.st.story.chapter = ch.n - 1;
+  sys.st.story.chapter = m.n - 1;
   sys.tick();
-  assert.equal(sys.byId(`story:${ch.n}`), undefined, 'gated below Renown 5');
-  assert.deepEqual(sys.storyGate(), { n: ch.n, title: ch.title, renown: 5 });
-  game.renown = 5;
-  sys.tick();
-  const q = sys.byId(`story:${ch.n}`)!;
-  assert.ok(q, 'issued once Renown 5 is reached');
+  const q = sys.byId(`main:${m.n}`)!;
+  assert.ok(q, 'issued at once: the distance rings gate the story, not Renown');
   assert.equal(sys.storyGate(), null);
+  // The boss is a dungeon clear: credit while away never moves it.
+  const boss = q.steps.findIndex(o => o.kind === 'dungeon');
+  world.at = q.steps[boss - 1].p!;
+  sys.tick();
+  assert.equal(q.step, boss, 'parked at the boss door');
+  world.bus.emit('dungeon_cleared', { id: 'elsewhere', name: 'D', regionId: 0 });
+  assert.equal(q.step, boss, 'another dungeon does not count');
   finish(world, sys, q);
   sys.claim(q.id);
   assert.ok(hasQuestFlag(game, 'quest:proof_of_courage'));
   assert.deepEqual(got, ['quest:proof_of_courage']);
-  assert.ok(sys.byId(`story:${ch.n + 1}`), 'story continues');
+  assert.ok(sys.byId(`main:${m.n + 1}`), 'story continues');
   setQuestJobsBridge(null);
+});
+
+test('the last main quest is the Starforge at the antipode; after it the story is done and the world stays open', () => {
+  const { world, sys } = setup();
+  sys.st.quests = sys.st.quests.filter(q => q.source !== 'story');
+  sys.st.story.chapter = MAIN.length - 1;
+  sys.tick();
+  const q = sys.byId(`main:${MAIN.length}`)!;
+  assert.ok(q.steps.some(o => o.targetId === STARFORGE_ID), 'the final site is the Starforge');
+  finish(world, sys, q);
+  sys.claim(q.id);
+  assert.ok(sys.st.story.done);
+  sys.tick();
+  assert.equal(sys.mainQuest, null, 'free roam: no main quest');
 });
 
 test('town interiors: the quest board and townsfolk speak for quests; nothing is accepted or claimed; other hooks still run', async () => {

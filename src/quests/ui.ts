@@ -7,7 +7,7 @@ import { format } from '../economy';
 import { projectGlobe, type GlobeView } from '../bigworld/mapview';
 import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
-import { HERO_SLOT, SPEAKER_NAME, type Beat, type Speaker } from './story';
+import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, percent, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
@@ -140,15 +140,14 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     }
 
     // Story
-    root.append(el('h2', 'hero-label', 'Story'));
+    root.append(el('h2', 'hero-label', `Story · ${STORY_TITLE}`));
     const story = st.quests.find(q => q.source === 'story');
+    const m = story ? MAIN.find(x => `main:${x.n}` === story.id) : undefined;
+    if (m) root.append(el('p', 'panel-meta', `Chapter ${m.chapter} of ${MAIN[MAIN.length - 1].chapter}: ${m.chapterTitle}`));
     if (story) root.append(card(story));
-    else {
-      const gate = sys.storyGate();
-      root.append(el('p', 'panel-meta', st.story.done ? 'The Sideways Star is complete. The world keeps going round.'
-        : gate ? `Chapter ${gate.n}: ${gate.title} begins at Renown ${gate.renown}. Win fights in tougher lands to earn it.`
-        : 'The next chapter begins soon.'));
-    }
+    else root.append(el('p', 'panel-meta', st.story.done
+      ? 'The Starforge burns again. The whole world is yours to roam: every place, side quest and board stays open.'
+      : 'The next chapter begins soon.'));
 
     // Steering toggle
     const steer = btn(st.autopilot ? 'Head toward quest: On' : 'Head toward quest: Off', `nav-action q-toggle${st.autopilot ? ' on' : ''}`, () => {

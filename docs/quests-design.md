@@ -63,7 +63,13 @@ Counts scale gently with the tier. Rewards (§4) scale with the tier.
 - The streak compares day keys, so a backwards clock change also can't break or double-count it.
 - The calendar is injectable (`localCalendar()` / `zonedCalendar(tz)`), and the tests use real IANA zones (America/New_York, Australia/Lord_Howe) across DST changes.
 
-### 2.4 The story: "The Sideways Star"
+### 2.4 The story: "The Sideways Star" (replaced, 2026-12-07)
+
+> **Superseded by "The Quiet Forge"** (docs/big-world-design.md §12, `src/quests/story.ts`): nine
+> main quests in seven chapters walking to the Starforge at the antipode in about a month, with
+> `main:<n>` ids, walk (`reach`) and in-person boss steps, no Renown gates, and Proof of Courage as
+> main quest 5. Old saves are placed on it once by location and power. The original design is kept
+> below for reference.
 
 A star falls over the start meadow and breaks into shards that scatter across the planet. The four heroes, an elderly cartographer named **Pell** and **Glim**, a small talkative shard that hitched a ride, chase the pieces around the world.
 

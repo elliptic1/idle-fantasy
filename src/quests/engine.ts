@@ -1,18 +1,21 @@
 // The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
-import { moduleState, type Game } from '../economy';
+import { moduleState, partyPower, type Game } from '../economy';
+import { danger, planet } from '../bigworld/gen';
+import { placeById } from '../bigworld/places';
+import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { WorldEvents } from '../bigworld/events';
 import { economyAdapter, type QuestEconomy, type QuestWorld } from './adapter';
 import { questAnalytics } from './analytics';
 import { dayKey, localCalendar, weekKey, type Calendar } from './calendar';
 import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './generate';
-import { beat, beatId, CHAPTERS, type Beat } from './story';
+import { beat, beatId, MAIN, mainQuest, type Beat, type MainStep } from './story';
 import { ALL_CHAINS, chainByKey, chainKey } from './side';
 import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
   ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
-  OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, SOURCES,
+  OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, REACH_RADIUS, SOURCES, STORY_SPINE,
   STREAK_MAX, STREAK_MILESTONES, STREAK_STEP, TAKEN_CAP,
   type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave, type RewardUnlock,
 } from './types';
@@ -33,6 +36,9 @@ interface Signal {
   /** Arrived by free fast travel: never completes deliveries or other targeted town steps. */
   fastTravel?: boolean;
 }
+
+/** Main quest number of a story quest ('main:5' -> 5). */
+export const mainN = (q: Quest) => Number(q.id.split(':')[1]) || 0;
 
 const PASSIVE_PLACES = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
 const POINT_RADIUS = 3;
@@ -122,7 +128,12 @@ function sanitize(st: QuestSave, now: number): QuestSave {
   const s = st.streak;
   st.streak = s && isNum(s.count) && isNum(s.lastDay) ? { count: Math.max(0, s.count), lastDay: s.lastDay, best: isNum(s.best) ? s.best : s.count } : d.streak;
   const sy = st.story;
-  st.story = sy && isNum(sy.chapter) ? { chapter: Math.max(0, Math.min(CHAPTERS.length, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100) } : d.story;
+  st.story = sy && isNum(sy.chapter) ? {
+    // Old spines (v1, "The Sideways Star", 12 chapters) keep their number until start() places the
+    // party on the current story (placeOnStory); the clamp only guards garbage.
+    chapter: Math.max(0, Math.min(sy.v === STORY_SPINE ? MAIN.length : 12, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100),
+    ...(isNum(sy.v) ? { v: sy.v } : {}), ...(isV3(sy.from) ? { from: sy.from } : {}), ...(isNum(sy.placed) ? { placed: sy.placed } : {}),
+  } : d.story;
   st.side = st.side && typeof st.side === 'object' ? st.side : {};
   for (const [k, v] of Object.entries(st.side)) if (v !== 'offered' && v !== 'active' && v !== 'done') delete st.side[k];
   // The side map must agree with the quest list (no stuck chains, no duplicate side quests).
@@ -178,6 +189,7 @@ export class QuestSystem {
     this.offs.push(onQuestJobsBridge(() => this.flushJobGrants()));
     this.flushJobGrants();
     this.rollover();
+    this.placeOnStory();
     this.ensureStory();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
     this.offerSide(this.world.region());
@@ -269,24 +281,96 @@ export class QuestSystem {
     return changed;
   }
 
+  /** The main story's route for this world (design §12). */
+  get route(): RouteLeg[] { return storyRoute(this.world.seed); }
+
+  private mainStep(st: MainStep, leg: RouteLeg): Omit<Objective, never> {
+    const place = st.role === 'giver' || st.role === 'return' ? leg.giver : leg.site;
+    const label = st.label.replace('{site}', leg.site.name).replace('{giver}', leg.giver.name);
+    // The boss fight is a dungeon clear (active only: never from offline credit); the rest are walks.
+    return st.role === 'boss'
+      ? { kind: 'dungeon', count: 1, targetId: place.id, p: place.p, label }
+      : { kind: 'reach', count: 1, targetId: place.id, p: place.p, label };
+  }
+
   private ensureStory() {
     const s = this.st.story;
     if (s.done || this.st.quests.some(q => q.source === 'story')) return;
-    const ch = CHAPTERS[s.chapter];
-    if (!ch) { s.done = true; return; }
-    if (this.storyGate()) return;
-    const q = makeQuest(`story:${ch.n}`, 'story', 'story', `Chapter ${ch.n}: ${ch.title}`, ch.blurb, this.tierHere(),
-      ch.steps.map(({ beat: _b, ...o }) => ({ ...o })), { ...ch.reward });
-    this.queueBeat(beatId(ch.n, 'intro'));
+    const m = MAIN[s.chapter];
+    if (!m) { s.done = true; return; }
+    const leg = this.route[m.n - 1];
+    const tier = Math.max(0, Math.floor(this.world.levelAt(leg.site.p)));
+    const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, m.steps.map(st => this.mainStep(st, leg)), { ...m.reward });
+    s.from = this.world.pos();
+    this.queueBeat(beatId(m.n, 'intro'));
     this.issue(q, !this.tracked || this.tracked.source !== 'board');
+    this.steerStory();
   }
 
-  /** The next chapter, while it waits on a Renown gate (checked again every tick); null when not gated. */
-  storyGate(): { n: number; title: string; renown: number } | null {
+  /**
+   * Saves from before the distance-ring story (spine v1) are placed on it once, by where the party
+   * is and how strong it is (design §12.6): tutorial done for anyone who has left home, and every
+   * leg whose site is no farther out than the party and no more dangerous than it can handle is
+   * counted as done. Nothing is paid for skipped quests; the old story's titles and flags stay.
+   */
+  private placeOnStory() {
     const s = this.st.story;
-    const ch = s.done ? undefined : CHAPTERS[s.chapter];
-    if (!ch?.renown || (this.game.renown ?? 0) >= ch.renown) return null;
-    return { n: ch.n, title: ch.title, renown: ch.renown };
+    if (s.v === STORY_SPINE) return;
+    const seed = this.world.seed, pos = this.world.pos(), here = wayRound(seed, pos);
+    const P = partyPower(this.game), spawn = planet(seed).spawn;
+    let ch = s.chapter > 0 || s.done || here > 0.003 ? 3 : 0;
+    const route = this.route;
+    for (let k = ch; k < route.length - 1; k++) {
+      const site = route[k].site;
+      if (wayRound(seed, site.p) <= here + 0.01 && danger(seed, site.p, spawn) <= P + 0.3) ch = k + 1;
+      else break;
+    }
+    this.st.quests = this.st.quests.filter(q => q.source !== 'story');
+    this.st.pendingBeats = this.st.pendingBeats.filter(b => beat(b));
+    this.st.story = { chapter: ch, done: false, beats: s.beats, v: STORY_SPINE, placed: this.clock() };
+    // The class-change trial is main quest 5 now; a party placed past it has earned its flag.
+    if (ch >= 5) this.grantUnlock({ type: 'flag', flag: 'quest:proof_of_courage' });
+    if (this.st.tracked && !this.byId(this.st.tracked)) this.st.tracked = null;
+    this.version++;
+  }
+
+  /** Main quests are never gated on Renown any more (the distance rings gate them); kept for the UI. */
+  storyGate(): { n: number; title: string; renown: number } | null {
+    return null;
+  }
+
+  /** The active main quest, if any. */
+  get mainQuest() { return this.st.quests.find(q => q.source === 'story') ?? null; }
+
+  /**
+   * Story "Walk there" (design §12.2): the party heads for the main quest's next place on its own,
+   * live and offline, unless the player has sent it somewhere else. The walk chains through the
+   * remaining walking steps up to the boss door (the fight itself waits for the player).
+   */
+  steerStory() {
+    const w = this.world;
+    if (!w.setDestination || !w.destination) return;
+    const q = this.mainQuest, o = q && q.state === 'active' ? current(q) : undefined;
+    const cur = w.destination();
+    if (!q || !o?.p || !o.targetId) { if (cur?.story) w.setDestination(null); return; }
+    if (cur && !cur.story) return;
+    // Standing at a walking step's place: nothing to steer (the step completes). A boss door is
+    // held instead: the party parks there and waits for the player.
+    if (o.kind !== 'dungeon' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
+    const chain: { id: string; name: string; p: V3; hold?: boolean }[] = [];
+    for (let k = q.step; k < q.steps.length; k++) {
+      const x = q.steps[k];
+      if (!x.p || !x.targetId) break;
+      const name = placeById(w.seed, x.targetId)?.name ?? x.label;
+      const hold = x.kind === 'dungeon';
+      const last = chain[chain.length - 1];
+      if (last?.id === x.targetId) { if (hold) last.hold = true; } else chain.push({ id: x.targetId, name, p: x.p, ...(hold ? { hold } : {}) });
+      if (hold) break;
+    }
+    if (!chain.length) return;
+    if (cur?.id === chain[0].id && !!cur.hold === !!chain[0].hold && (cur.then?.length ?? 0) === chain.length - 1) return;
+    const [first, ...then] = chain;
+    w.setDestination({ ...first, story: true, ...(then.length ? { then } : {}) });
   }
 
   /** Offer a family's side chain the first time the party enters those lands. */
@@ -396,7 +480,7 @@ export class QuestSystem {
 
   private advance(q: Quest) {
     questAnalytics.quest('quest_progress', q, { step: q.step, percent: 100 });
-    if (q.source === 'story') this.queueBeat(beatId(Number(q.id.slice(6)), q.step));
+    if (q.source === 'story') this.queueBeat(beatId(mainN(q), q.step));
     q.step++;
     q.have = 0;
     q.milestone = 0;
@@ -411,6 +495,7 @@ export class QuestSystem {
       this.resolveStep(q);
       this.notify({ title: q.title, detail: `Next: ${q.steps[q.step].label}` });
       this.presence();
+      if (q.source === 'story') this.steerStory();
     }
   }
 
@@ -504,7 +589,7 @@ export class QuestSystem {
     this.st.claimed++;
     questAnalytics.quest('quest_claim', q, { xp, gold, gear_tier: out.gear?.tier ?? 0, title: out.title ?? '' });
     if (q.source === 'story') {
-      const n = Number(q.id.slice(6));
+      const n = mainN(q);
       this.queueBeat(beatId(n, 'outro'));
       this.st.story.chapter = Math.max(this.st.story.chapter, n);
       this.ensureStory();
@@ -610,18 +695,22 @@ export class QuestSystem {
     this.lastPos = pos;
     this.presence();
     this.proximity(pos);
-    if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story') && !this.storyGate()) this.ensureStory();
+    if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story')) this.ensureStory();
+    this.steerStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
     const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
     this.applyBias(this.st.autopilot && !farm ? this.target() : null);
   }
 
   /** A named landmark step also completes on arrival, even if the place was discovered before (landmark_reached fires once). */
-  private proximity(pos: V3) {
+  private proximity(pos: V3, offline = false) {
     for (const q of [...this.st.quests]) {
       const o = current(q);
-      if (q.state !== 'active' || o?.kind !== 'landmark' || !o.targetId || !o.p) continue;
-      if (angle(pos, o.p) * RADIUS <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region() });
+      if (q.state !== 'active' || !o?.targetId || !o.p) continue;
+      const d = angle(pos, o.p) * RADIUS;
+      if (o.kind === 'landmark' && d <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region() });
+      // Walking steps (main story): standing at the place, live or after time away, is enough.
+      if (o.kind === 'reach' && d <= REACH_RADIUS) this.signal({ kind: 'reach', id: o.targetId, offline });
     }
   }
 
@@ -665,6 +754,11 @@ export class QuestSystem {
     }
     st.journalMark = Math.max(st.journalMark, this.clock());
     this.presence(this.world.region(), true);
+    // Stops a chained story walk passed while away (offline.ts), in order, then where it stands now.
+    const w = this.game.world;
+    for (const id of w?.reached ?? []) this.signal({ kind: 'reach', id, offline: true });
+    if (w) w.reached = [];
+    this.proximity(this.world.pos(), true);
     this.lastPos = this.world.pos(); // the offline walk is not live travel
     this.version++;
   }

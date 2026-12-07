@@ -25,7 +25,12 @@ export interface QuestWorld {
   setBias(p: V3 | null): void;
   /** Free fast travel to a discovered town (UI only). */
   fastTravel?(id: string): boolean;
+  /** "Walk there" (world rev 7): the party's destination, and setting it (the main story steers with it). */
+  destination?(): StoryDest | null;
+  setDestination?(d: StoryDest | null): void;
 }
+
+export interface StoryDest { id: string; name: string; p: V3; story?: boolean; hold?: boolean; then?: { id: string; name: string; p: V3; hold?: boolean }[] }
 
 export interface QuestEconomy {
   grantXp(g: Game, n: number): void;
@@ -69,6 +74,8 @@ export interface WorldLike {
   readonly events: EventBus;
   bias: V3 | null;
   fastTravel(id: string): boolean;
+  readonly destination: StoryDest | null;
+  setDestination(d: StoryDest | null): void;
   /** Town/castle interiors (big-world §2.10–2.11); absent on older worlds. */
   interiorHooks?: { talk?: TalkHook };
 }
@@ -88,5 +95,7 @@ export function worldAdapter(w: WorldLike): QuestWorld {
     getBias: () => w.bias,
     setBias: p => { w.bias = p; },
     fastTravel: id => w.fastTravel(id),
+    destination: () => w.destination,
+    setDestination: d => w.setDestination(d),
   };
 }

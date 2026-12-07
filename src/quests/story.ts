@@ -1,24 +1,40 @@
-// Main storyline: "The Sideways Star" (docs/quests-design.md §2.4). Original characters and text.
-// The party (Mira, Alden, Tavi, Iona), Pell the elderly cartographer, and Glim, the talkative
-// shard. Jobs can be changed in game, so lines never assume a hero's job.
-import type { Objective, Reward } from './types';
+// The main story (design §12, Todd's story pacing): "The Quiet Forge". The Starforge at the heart
+// of Orrin (the prologue's forge-light, intro.ts) has gone quiet, and its last working heart lies
+// at the far side of the world: the antipode of the party's home. Nine main quests in seven
+// chapters walk there in about a month of real time (pacing.ts LEGS); afterward the world stays
+// open for free roaming, side quests and exploring. Original characters and text: the party (Mira,
+// Alden, Tavi, Iona), Pell the elderly cartographer, and Glim, a talking spark of the forge.
+// Jobs can be changed in game, so lines never assume a hero's job.
+//
+// Step roles are fixed here; the places they point at come from the per-seed route (route.ts),
+// and labels use {site} / {giver} for the place names.
+import type { Reward } from './types';
 
 export type Speaker = 'mira' | 'alden' | 'tavi' | 'iona' | 'pell' | 'glim' | 'narrator';
 export interface Line { who: Speaker; text: string }
 export interface Beat { id: string; lines: Line[] }
-export type StepDef = Omit<Objective, 'p'> & { beat?: Line[] };
-export interface Chapter {
+
+/**
+ * What a step asks for:
+ * - giver: walk to the leg's quest-giver town and hear the news;
+ * - site: walk to the leg's place (a tutorial town or castle, or a dungeon door);
+ * - boss: defeat the dungeon's boss, in person (never offline);
+ * - return: walk back to the giver and report (the reward is claimed in person).
+ */
+export type StepRole = 'giver' | 'site' | 'boss' | 'return';
+export interface MainStep { role: StepRole; label: string; beat?: Line[] }
+
+export interface MainQuest {
+  /** Main quest number, 1-based (matches pacing.ts LEGS[n - 1]). */
   n: number;
+  chapter: number;
+  chapterTitle: string;
   title: string;
-  /** Biome family the chapter leads to (region palette), or -1 for the ocean chapter. */
-  family: number;
   blurb: string;
   intro: Line[];
-  steps: StepDef[];
+  steps: MainStep[];
   outro: Line[];
   reward: Reward;
-  /** The chapter is not issued until the party's Renown reaches this (the story waits, it never locks). */
-  renown?: number;
 }
 
 export const SPEAKER_NAME: Record<Speaker, string> = {
@@ -28,322 +44,235 @@ export const SPEAKER_NAME: Record<Speaker, string> = {
 export const HERO_SLOT: Partial<Record<Speaker, number>> = { mira: 0, alden: 1, tavi: 2, iona: 3 };
 
 const L = (who: Speaker, text: string): Line => ({ who, text });
+export const STORY_TITLE = 'The Quiet Forge';
 
-export const CHAPTERS: Chapter[] = [
+export const MAIN: MainQuest[] = [
   {
-    n: 1, title: 'A Star Falls Sideways', family: 0,
-    blurb: 'Something bright came down over the meadows last night. Find out where it went.',
+    n: 1, chapter: 1, chapterTitle: 'The Forge Gone Quiet', title: 'Word from Brookmere',
+    blurb: 'The forge-light under the world has dimmed. Something bright fell near Brookmere last night.',
     intro: [
-      L('narrator', 'Last night a star fell over the meadows. It did not fall down. It fell sideways, which is worse.'),
-      L('mira', 'Did everyone see that, or was it the cheese?'),
-      L('iona', 'Everyone saw it. It broke apart and went in every direction at once.'),
-      L('tavi', 'Pieces of a star. Shiny. Valuable. Shiny.'),
-      L('alden', 'Then we should find them before someone less nice does.'),
+      L('narrator', 'For an age, the Starforge at the world\'s heart lit every road and warmed every blade. Last night, for the first time anyone can remember, it went quiet.'),
+      L('pell', 'Ah, you four. I\'m Pell. I\'ve mapped this world for sixty years and it has never once been this dark at the edges.'),
+      L('pell', 'Something fell near Brookmere at midnight. Small, bright, and very rude to the hens. Go and look, would you?'),
+      L('mira', 'A short walk and a mystery. My favourite kind of morning.'),
     ],
-    steps: [
-      { kind: 'kill', count: 5, label: 'Clear the meadow road: defeat 5 foes' },
-      {
-        kind: 'town', count: 1, label: 'Find a town and ask around',
-        beat: [
-          L('pell', 'Star pieces? Ah. I\'m Pell. I\'ve mapped this world for sixty years and it has never once held still.'),
-          L('pell', 'That glow went east, west, and slightly up. Try the nearest old stone. Stars like old stones.'),
-          L('tavi', 'Do they?'),
-          L('pell', 'No idea. It sounded wise.'),
-        ],
-      },
-      { kind: 'landmark', count: 1, label: 'Follow the glow to a landmark' },
-    ],
+    steps: [{ role: 'site', label: 'Walk to {site}' }],
     outro: [
-      L('narrator', 'Something small and bright is wedged in a crack of the stone, humming to itself.'),
-      L('glim', 'Oh, thank goodness. Hello! I\'m a bit of a star. The bit that talks, apparently.'),
-      L('glim', 'The rest of me went everywhere. Absolutely everywhere. Would you mind terribly?'),
-      L('mira', 'Walking everywhere is sort of our thing.'),
-      L('glim', 'Wonderful. Call me Glim. I\'ll ride in someone\'s pocket. Not the cheese pocket.'),
+      L('narrator', 'In Brookmere, the hens are still upset. In the hen house, something small and bright is humming to itself.'),
+      L('glim', 'Oh! Hello! Sorry about the hens. I\'m a spark. From the Starforge. The bit that talks, apparently.'),
+      L('glim', 'The forge didn\'t just dim. It went cold, all at once, and it threw me out like a sneeze. Something is wrong down there.'),
+      L('iona', 'Down where? The forge is under the whole world.'),
+      L('glim', 'Its heart is on the far side. As far from here as you can walk. I can feel it, the way you feel a cold draught.'),
+    ],
+    reward: { xpMin: 8, goldMin: 8 },
+  },
+  {
+    n: 2, chapter: 1, chapterTitle: 'The Forge Gone Quiet', title: 'The Queen at Dawnhold',
+    blurb: 'A long road needs a blessing and a better map. The queen at Castle Dawnhold keeps both.',
+    intro: [
+      L('glim', 'If we\'re walking to the far side of the world, we\'ll want someone important to say it\'s a good idea.'),
+      L('alden', 'The queen at Dawnhold is just over the hill. She knows every road out of the downs.'),
+      L('tavi', 'Queens have treasuries. I\'m only mentioning it.'),
+    ],
+    steps: [{ role: 'site', label: 'Visit {site}' }],
+    outro: [
+      L('narrator', 'The queen listens to Glim for a long while, then unrolls a map so old its edges are mostly guesses.'),
+      L('narrator', 'QUEEN: "The farther you walk, the fiercer the lands. Grow as you go. Rest when you must. Do not stop."'),
+      L('pell', 'She means the monsters get bigger. They always do, out past the downs. Spend what you earn on the four of you.'),
     ],
     reward: { xpMin: 10, goldMin: 10, gearTier: 0 },
   },
   {
-    n: 2, title: 'The Briar Remembers', family: 1,
-    blurb: 'Glim can feel a piece of itself somewhere in the old woods.',
+    n: 3, chapter: 1, chapterTitle: 'The Forge Gone Quiet', title: 'Hushwater Hollow',
+    blurb: 'Cold things have crawled up into the hollow since the forge went quiet. Clear it, then tell Pell.',
     intro: [
-      L('glim', 'I can feel a piece of me in the woods. It feels... leafy.'),
-      L('alden', 'The old forests are older than the roads.'),
-      L('iona', 'They say the trees whisper. Mostly complaints.'),
+      L('glim', 'There\'s a cave nearby that feels cold in a way caves shouldn\'t. The forge used to keep that cold down.'),
+      L('iona', 'Then it\'s a good place to practise.'),
+      L('narrator', 'At the bottom of every dungeon waits its master. The party will go as deep as it can; the last fight waits until you are there to see it.'),
     ],
     steps: [
+      { role: 'site', label: 'Walk to {site}' },
       {
-        kind: 'region', count: 1, family: 1, label: 'Reach the forest lands',
+        role: 'boss', label: 'Defeat the master of {site} (you must be there)',
         beat: [
-          L('tavi', 'That tree just moved.'),
-          L('mira', 'Trees don\'t move.'),
-          L('tavi', 'That one is moving faster than you.'),
+          L('narrator', 'The hollow\'s master falls, and a breath of warm air rises from somewhere far, far below.'),
+          L('glim', 'Did you feel that? The forge isn\'t dead. It\'s just very far away and very tired.'),
         ],
       },
-      { kind: 'kill', count: 12, family: 1, label: 'Defeat 12 foes in the forest lands' },
+      { role: 'return', label: 'Report back to Pell at {giver}' },
     ],
     outro: [
-      L('glim', 'The forest says a shard rolled through here and headed for the hot sand. It also says you stepped on its roots.'),
-      L('alden', 'We apologise to the forest.'),
-      L('glim', 'It accepts. Grudgingly. Trees hold a grudge for about four hundred years.'),
+      L('pell', 'Warm air from the deep? Then the heart still beats. Faintly.'),
+      L('pell', 'Here: my best map. It goes blank about a day\'s walk out, which is where you come in.'),
+      L('mira', 'We\'ll fill it in.'),
+      L('pell', 'Write to me. Draw me a picture. Even a bad one.'),
     ],
-    reward: { xpMin: 12, goldMin: 12 },
+    reward: { xpMin: 14, goldMin: 14, gearTier: 0 },
   },
   {
-    n: 3, title: 'What the Sand Keeps', family: 2,
-    blurb: 'Heat, dunes, and something glittering in a vault below.',
+    n: 4, chapter: 2, chapterTitle: 'Past the Edge of the Map', title: 'The First Long Road',
+    blurb: 'A day\'s walk out, past the last road Pell ever mapped, the cold has made a nest.',
     intro: [
-      L('narrator', 'Heat shimmers over the dunes. Somewhere beneath them, something glitters.'),
-      L('glim', 'Down. A piece of me fell down a hole. Classic me.'),
-      L('iona', 'There are ruins under the sand. Someone built vaults here, long ago.'),
+      L('narrator', 'Past the downs the roads thin out, and so does the light.'),
+      L('glim', 'This is a proper walk now. A whole day of it. The party will keep going while you rest.'),
+      L('tavi', 'And if something out there is bigger than us?'),
+      L('alden', 'Then we come back a little, train a little, and go again. That\'s how roads work.'),
     ],
     steps: [
+      { role: 'giver', label: 'Walk to {giver} and hear the news' },
+      { role: 'site', label: 'Walk to {site}' },
       {
-        kind: 'region', count: 1, family: 2, label: 'Reach the dunes',
+        role: 'boss', label: 'Defeat the master of {site} (you must be there)',
         beat: [
-          L('mira', 'Sand in my boots. Sand in my sleeves. Sand in places I didn\'t know I had.'),
-          L('tavi', 'Treasure under sand, though. Worth it.'),
+          L('narrator', 'Under the stone, a seam of old forge-iron glows for a moment, then dims again.'),
+          L('glim', 'The forge\'s roots run all the way out here. We\'re following them home.'),
         ],
       },
-      { kind: 'dungeon', count: 1, label: 'Delve a dungeon and clear its treasure room' },
     ],
     outro: [
-      L('narrator', 'The treasure room is empty except for star-shaped scorch marks and one very surprised beetle.'),
-      L('glim', 'It was here. It left. It\'s out at sea now. I can feel it bobbing.'),
-      L('alden', 'Then we\'ll need a boat.'),
-      L('tavi', 'We have a boat. We\'ve always had a boat. Nobody ever asks where the boat comes from.'),
+      L('glim', 'I can feel the heart better now. It\'s a long way. Days and days. Weeks, maybe.'),
+      L('iona', 'Then we pace ourselves.'),
+      L('mira', 'And we write to Pell.'),
     ],
-    reward: { xpMin: 16, goldMin: 16, gearTier: 0 },
+    reward: { xpMin: 18, goldMin: 18 },
   },
   {
-    n: 4, title: 'Over the Edge of the Map', family: -1,
-    blurb: 'A port, a boat, and a very long stretch of open water.',
+    n: 5, chapter: 3, chapterTitle: 'Proof of Courage', title: 'Proof of Courage',
+    blurb: 'The old wardens of the forge-roads test everyone who walks them. Prove the party can carry on.',
     intro: [
-      L('pell', 'You\'re going to sea? Wonderful. Terrible. Take this map. It\'s mostly blank, which is honest.'),
-      L('glim', 'The shard is bobbing somewhere past the horizon. I get seasick. Is that a thing for stars?'),
-      L('iona', 'It is now.'),
+      L('pell', '(by letter) The roads you walk now were built by the forge-wardens. They test walkers. Kindly, mostly.'),
+      L('glim', 'The wardens kept the forge-roads safe. Now the roads keep the wardens. Something has made them fierce.'),
+      L('alden', 'Then we pass their test, and we set them right.'),
     ],
     steps: [
-      { kind: 'town', count: 1, port: true, label: 'Reach a port' },
+      { role: 'site', label: 'Walk to {site}, where the wardens keep the road' },
       {
-        kind: 'ocean', count: 1, minDistance: 150, label: 'Cross an ocean (150+ tiles of open sea)',
+        role: 'boss', label: 'Face the warden of {site} (you must be there)',
         beat: [
-          L('narrator', 'Land at last. The sand here is a different colour, and so is the sky.'),
-          L('mira', 'We crossed an ocean. An entire ocean. I would like that written down.'),
-          L('glim', 'Pell will write it down. Pell writes everything down. Pell once wrote down a sneeze.'),
+          L('narrator', 'The warden lowers its blade, and the cold leaves its eyes. "You did not turn back. Good. Go on, walkers."'),
+          L('tavi', 'Did a dungeon boss just compliment us?'),
         ],
       },
-      { kind: 'sea_kill', count: 3, label: 'Defeat 3 sea monsters' },
+      { role: 'return', label: 'Carry the news to {giver}: the road is open' },
     ],
     outro: [
-      L('glim', 'Those sea monsters weren\'t guarding anything. They were just grumpy. But I can hear my shard now: in the fens, glowing like a lantern.'),
-      L('alden', 'I think we\'ve earned a title. We smell entirely of salt.'),
+      L('narrator', 'The people of the town ring every bell they have. The road east of the wardens is open again.'),
+      L('glim', 'A fifth of the way. Maybe. Stars are bad at counting.'),
+      L('iona', 'We\'ve grown. All of us. I can feel it in my staff.'),
     ],
-    reward: { xpMin: 18, goldMin: 18, title: 'Salt-Stained' },
+    reward: { xpMin: 22, goldMin: 22, gearTier: 0, title: 'Road-Proven', unlocks: [{ type: 'flag', flag: 'quest:proof_of_courage' }] },
   },
   {
-    n: 5, title: 'Lanterns in the Fen', family: 3,
-    blurb: 'Lights drift over black water. One of them might be Glim\'s.',
+    n: 6, chapter: 4, chapterTitle: 'The Cold Mile', title: 'The Cold Mile',
+    blurb: 'The lands are fierce now. Grow strong enough to walk them, and find what has grown in the cold.',
     intro: [
-      L('narrator', 'Lanterns drift over black water. Nobody is holding them.'),
-      L('tavi', 'I would like it noted that I don\'t like this.'),
-      L('glim', 'One of those lights is me! Probably! Look for the one that\'s showing off.'),
+      L('glim', 'The cold is thicker here. The monsters are bigger. I would like to go in someone\'s pocket.'),
+      L('mira', 'If we stall, we\'ll know: the party will fall back and train. Spend what we earn and push on.'),
     ],
     steps: [
-      { kind: 'region', count: 1, family: 3, label: 'Reach the fens' },
-      { kind: 'shard', count: 1, near: 3, label: 'Find a Star Shard' },
-    ],
-    outro: [
-      L('narrator', 'The shard rises out of the reeds and settles beside Glim, who glows twice as bright and twice as pleased.'),
-      L('glim', 'Oh, that\'s better. I remember the colour blue now. Did you know I\'d forgotten blue?'),
-      L('iona', 'One shard back. How many are there?'),
-      L('glim', 'Twenty-five-ish. Stars are bad at counting. We\'re more of a vibes situation.'),
-    ],
-    reward: { xpMin: 20, goldMin: 20, gearTier: 0 },
-  },
-  {
-    n: 6, title: 'Cold Songs', family: 4,
-    blurb: 'Something big in the snowfields is using a shard as a nightlight.',
-    intro: [
-      L('glim', 'Something big up in the snow swallowed a shard. It\'s using it as a nightlight.'),
-      L('mira', 'Big how?'),
-      L('glim', 'Guardian big.'),
-      L('alden', 'Then we fight fair and we fight warm. Scarves, everyone.'),
-    ],
-    steps: [
+      { role: 'giver', label: 'Walk to {giver}' },
+      { role: 'site', label: 'Walk to {site}' },
       {
-        kind: 'region', count: 1, family: 4, label: 'Reach the snowfields',
+        role: 'boss', label: 'Defeat the master of {site} (you must be there)',
+        beat: [L('narrator', 'Something in the dark had been drinking the forge\'s warmth. It won\'t again.')],
+      },
+    ],
+    outro: [
+      L('glim', 'Two-fifths of the way. The heart is louder. It sounds... hungry? No. Lonely.'),
+      L('alden', 'Then let\'s not keep it waiting.'),
+    ],
+    reward: { xpMin: 26, goldMin: 26, gearTier: 0 },
+  },
+  {
+    n: 7, chapter: 5, chapterTitle: 'The Halfway Lantern', title: 'The Halfway Lantern',
+    blurb: 'Halfway round the world, the forge-wardens kept a lantern lit. It has gone out.',
+    intro: [
+      L('pell', '(by letter) Halfway! I have pinned your last letter over my desk. My knees are very jealous.'),
+      L('glim', 'The wardens lit a lantern here, halfway, so walkers could see both ways. It\'s dark now.'),
+    ],
+    steps: [
+      { role: 'site', label: 'Walk to {site}' },
+      {
+        role: 'boss', label: 'Defeat the master of {site} (you must be there)',
+        beat: [L('narrator', 'With its master gone, the old lantern flickers, catches, and burns.')],
+      },
+      { role: 'return', label: 'Carry the lantern-light to {giver}' },
+    ],
+    outro: [
+      L('narrator', 'From the town wall you can see the lantern for miles, both ways round the world.'),
+      L('iona', 'Home is behind us. The heart is ahead. Same distance either way, now.'),
+      L('tavi', 'That\'s the kind of maths I like. Simple, and slightly terrifying.'),
+    ],
+    reward: { xpMin: 28, goldMin: 28, gearTier: 1 },
+  },
+  {
+    n: 8, chapter: 6, chapterTitle: 'Where the Roads Hum', title: 'Where the Roads Hum',
+    blurb: 'Close to the far side, the ground hums. The last warden before the heart waits here.',
+    intro: [
+      L('narrator', 'The ground hums underfoot here, low and steady, like a forge-bellows breathing in its sleep.'),
+      L('glim', 'Nearly there. Can you feel it? Everything hums.'),
+    ],
+    steps: [
+      { role: 'giver', label: 'Walk to {giver}' },
+      { role: 'site', label: 'Walk to {site}' },
+      {
+        role: 'boss', label: 'Defeat the last warden at {site} (you must be there)',
         beat: [
-          L('narrator', 'The snow sings underfoot. Every step is a note, and the party walks a song nobody wrote.'),
-          L('iona', 'If we walk in a circle, does it play the chorus?'),
+          L('narrator', 'The last warden kneels. "The heart is close. What has grown in it is not the forge. Mind it."'),
+          L('glim', 'What has grown in it? What does that mean? Nobody answers me properly.'),
         ],
       },
-      { kind: 'boss', count: 1, label: 'Defeat a guardian' },
     ],
     outro: [
-      L('narrator', 'The guardian falls with a sound like a dropped bell, and the cold lets go a little.'),
-      L('glim', 'It wasn\'t a shard. It was a very shiny tooth. But it saw where the shard went: past the dragon king\'s mountain.'),
-      L('tavi', 'So we fought a giant for directions.'),
-      L('glim', 'Good directions, though.'),
-    ],
-    reward: { xpMin: 22, goldMin: 22 },
-  },
-  {
-    n: 7, title: 'Proof of Courage', family: 5, renown: 5,
-    blurb: 'Emberjaw, the old dragon king, will not say where the next shard went until the party proves its courage.',
-    intro: [
-      L('glim', 'The next shard flew past a mountain with a dragon on it. A large one. With opinions.'),
-      L('pell', 'Emberjaw! The dragon king. He\'s guarded the ember passes since before maps. He corrected one of mine once. With fire.'),
-      L('pell', 'He tests everyone who asks him anything. Mostly, they come back. Mostly, they come back taller.'),
-      L('tavi', 'Taller is good. I\'d like to be taller.'),
-      L('alden', 'Then we go and ask politely, and we pass his test.'),
-    ],
-    steps: [
-      { kind: 'region', count: 1, family: 5, label: 'Climb into the ember lands' },
-      {
-        kind: 'kill', count: 25, family: 5, label: 'Prove your strength: defeat 25 foes in the ember lands',
-        beat: [
-          L('narrator', 'A shadow crosses the sun. Far above, something very large is watching, and taking notes.'),
-          L('iona', 'Is he judging our footwork?'),
-          L('glim', 'He\'s a dragon. He\'s judging everything.'),
-        ],
-      },
-      {
-        kind: 'boss', count: 1, family: 5, label: 'Face Emberjaw\'s champion: defeat an ember guardian',
-        beat: [
-          L('narrator', 'The guardian bows low and steps aside. Behind it, a stair of cooled lava climbs to the dragon\'s perch.'),
-          L('narrator', 'EMBERJAW: "You did not run. Good. Most run. Come up, small walkers."'),
-        ],
-      },
-      { kind: 'landmark', count: 1, family: 5, label: 'Climb to the dragon king\'s perch' },
-    ],
-    outro: [
-      L('narrator', 'EMBERJAW: "Courage is not having no fear. It is walking with it in your pocket, like that chatty star."'),
-      L('glim', 'Rude. Accurate, but rude.'),
-      L('narrator', 'EMBERJAW: "Take my mark. When you have grown strong enough to carry it, you will grow up to meet it."'),
-      L('mira', 'Grow up? We\'re grown. Mostly.'),
-      L('narrator', 'EMBERJAW: "Mostly. Your shard went to the city that never stopped burning. Go. And mind my passes."'),
-    ],
-    reward: { xpMin: 24, goldMin: 24, title: 'Dragon-Proven', unlocks: [{ type: 'flag', flag: 'quest:proof_of_courage' }] },
-  },
-  {
-    n: 8, title: 'The City That Kept Burning', family: 5,
-    blurb: 'A fallen city, still warm. A shard is getting comfortable in its vaults.',
-    intro: [
-      L('narrator', 'A fallen city, still warm from its last fire. The streets glow like coals.'),
-      L('alden', 'People lived here once. Let\'s be respectful.'),
-      L('glim', 'And quick. My shard is in the old vaults, and it\'s getting comfortable.'),
-    ],
-    steps: [
-      { kind: 'region', count: 1, family: 5, label: 'Reach the ember lands' },
-      { kind: 'dungeon', count: 1, family: 5, label: 'Clear a dungeon in the ember lands' },
-    ],
-    outro: [
-      L('glim', 'Got it! Oh. Oh no. It\'s been listening to the fire for a hundred years. It only speaks in crackles now.'),
-      L('iona', 'It\'ll come round.'),
-      L('glim', 'Crackle. That means thank you. I think.'),
-    ],
-    reward: { xpMin: 24, goldMin: 24, gearTier: 0 },
-  },
-  {
-    n: 9, title: 'Glass Tides', family: 6,
-    blurb: 'A ship took a shard and sank on the reef. Ships are bad at holding stars.',
-    intro: [
-      L('pell', 'The coral shores! I mapped them once. Then the tide moved them. I stopped mapping coral.'),
-      L('glim', 'A ship took a shard and sank on a reef. Ships are bad at holding stars.'),
-    ],
-    steps: [
-      { kind: 'region', count: 1, family: 6, label: 'Reach the coral shores' },
-      { kind: 'wreck', count: 1, label: 'Salvage a wreck' },
-      { kind: 'sea_kill', count: 5, label: 'Defeat 5 sea monsters' },
-    ],
-    outro: [
-      L('narrator', 'Among the strongbox coins: a shard, wrapped in an old sailor\'s sock.'),
-      L('tavi', 'Why a sock?'),
-      L('glim', 'Sailors are superstitious. Also cold-footed.'),
-      L('mira', 'Where next?'),
-      L('glim', 'Up. Somewhere the wind stands up straight.'),
-    ],
-    reward: { xpMin: 26, goldMin: 26 },
-  },
-  {
-    n: 10, title: 'Where the Wind Stands Up', family: 7,
-    blurb: 'A shard is riding the wind over the steppe.',
-    intro: [
-      L('narrator', 'Wind-carved pillars under a violet sky. All the grass leans one way, as if it\'s listening.'),
-      L('glim', 'Somewhere out here a shard is riding the wind. It always was the adventurous one.'),
-      L('alden', 'Then we keep walking until the wind gets tired.'),
-    ],
-    steps: [
-      { kind: 'region', count: 1, family: 7, label: 'Reach the steppe' },
-      { kind: 'shard', count: 1, near: 7, label: 'Find a Star Shard' },
-    ],
-    outro: [
-      L('glim', 'Caught it! It says it saw the whole world from up there. It says the world is round.'),
-      L('tavi', 'We know. We\'ve been walking on it.'),
-      L('glim', 'It\'s very proud of the discovery. Let it have this.'),
-    ],
-    reward: { xpMin: 28, goldMin: 28, gearTier: 0 },
-  },
-  {
-    n: 11, title: 'The Crater\'s Heart', family: 8,
-    blurb: 'Where the star first touched the world, the ground still glows.',
-    intro: [
-      L('narrator', 'Where the star first touched the world, a crater still glows.'),
-      L('glim', 'This is where I hit. I remember now. I wasn\'t falling. I was thrown.'),
-      L('iona', 'Thrown by what?'),
-      L('glim', 'Let\'s find the heart of the crater and ask it.'),
-    ],
-    steps: [
-      { kind: 'region', count: 1, family: 8, label: 'Reach the crater lands' },
-      {
-        kind: 'boss', count: 1, family: 8, label: 'Defeat the guardian of a crater region',
-        beat: [
-          L('narrator', 'The guardian kneels, then settles into the ground as if it had only been waiting to rest.'),
-          L('glim', 'It was guarding the way. Not from us. For us.'),
-        ],
-      },
-      { kind: 'shard', count: 1, near: 8, label: 'Find a Star Shard' },
-    ],
-    outro: [
-      L('glim', 'The heart remembers. I was thrown so I\'d break, and broken so I\'d be carried, all the way round. By walkers.'),
-      L('mira', 'By us?'),
-      L('glim', 'By anyone who\'d keep walking. You happened to be the ones.'),
-      L('alden', 'Then let\'s finish it. Where does the walk end?'),
-      L('glim', 'At the rim of the world. Where the mist used to be.'),
+      L('glim', 'The heart is just over the curve of the world. One more road.'),
+      L('mira', 'Everyone ready?'),
+      L('alden', 'Ready as we\'ll be.'),
     ],
     reward: { xpMin: 32, goldMin: 32, gearTier: 1 },
   },
   {
-    n: 12, title: 'The Veilward Rim', family: 9,
-    blurb: 'The far side of the world. Everything hums.',
+    n: 9, chapter: 7, chapterTitle: 'The Starforge', title: 'The Starforge',
+    blurb: 'At the far side of the world, the Starforge\'s heart has gone cold, and something has grown in it.',
     intro: [
-      L('pell', 'The Veilward Rim! I never got that far. My knees reached the coast and filed a complaint.'),
-      L('pell', 'Write to me. Draw me a picture. Even a bad one.'),
-      L('glim', 'Nearly there. Can you feel it? Everything hums.'),
+      L('narrator', 'At the antipode of home, the ground opens into a great dark forge, cold as a winter well.'),
+      L('glim', 'This is it. The heart. And something is sitting in it, like a cuckoo in a nest.'),
+      L('iona', 'Then we ask it to leave.'),
+      L('tavi', 'Politely?'),
+      L('iona', 'Firmly.'),
     ],
     steps: [
-      { kind: 'region', count: 1, family: 9, label: 'Reach the Veilward Rim' },
-      { kind: 'landmark', count: 1, family: 9, label: 'Visit a landmark on the Rim' },
+      { role: 'giver', label: 'Walk to {giver}, the last town before the forge' },
+      { role: 'site', label: 'Walk to {site}' },
+      {
+        role: 'boss', label: 'Defeat The Hollow Heart (you must be there)',
+        beat: [
+          L('narrator', 'The Hollow Heart breaks apart like ice in spring, and underneath it, very small, a single coal still glows.'),
+          L('glim', 'There you are. Hello. Let\'s get you warm.'),
+        ],
+      },
     ],
     outro: [
-      L('narrator', 'At the edge of the Rim, the party stops walking for the first time in a very long while.'),
-      L('glim', 'Here\'s the secret. There is no edge. The world just goes round and keeps going.'),
-      L('glim', 'I\'m not a whole star again. I don\'t think I want to be. I\'d rather be a star that walked everywhere.'),
-      L('iona', 'So... what now?'),
-      L('mira', 'Same as always. We keep walking.'),
-      L('narrator', 'And so they did. The End, which on a round world is also the beginning.'),
+      L('narrator', 'Glim settles onto the coal. For a moment, nothing. Then the Starforge breathes in, and lights.'),
+      L('narrator', 'All round the world, every road warms a little. In the downs, the hens settle. Pell, at his desk, looks up.'),
+      L('glim', 'I think I\'ll stay here. Someone has to keep it company. You lot have walking to do.'),
+      L('mira', 'We do?'),
+      L('glim', 'The whole world is still out there. And it\'s round. Walk far enough and you come home from the other side.'),
+      L('narrator', 'The End, which on a round world is also the beginning. The roads, the towns and the dungeons all remain. Keep walking.'),
     ],
-    reward: { xpMin: 40, goldMin: 40, gearTier: 1, title: 'Starbound', cosmetic: 'banner:star' },
+    reward: { xpMin: 45, goldMin: 45, gearTier: 1, title: 'Forge-Lighter', cosmetic: 'banner:star' },
   },
 ];
 
-export const beatId = (n: number, part: 'intro' | 'outro' | number) => `ch${n}:${typeof part === 'number' ? `s${part}` : part}`;
+export const mainQuest = (n: number) => MAIN.find(m => m.n === n);
+
+/** Story beat ids: `m<n>:intro`, `m<n>:outro`, `m<n>:s<step>`. */
+export const beatId = (n: number, part: 'intro' | 'outro' | number) => `m${n}:${typeof part === 'number' ? `s${part}` : part}`;
 
 export function beat(id: string): Beat | null {
-  const m = /^ch(\d+):(intro|outro|s(\d+))$/.exec(id);
+  const m = /^m(\d+):(intro|outro|s(\d+))$/.exec(id);
   if (!m) return null;
-  const ch = CHAPTERS.find(c => c.n === Number(m[1]));
-  if (!ch) return null;
-  const lines = m[2] === 'intro' ? ch.intro : m[2] === 'outro' ? ch.outro : ch.steps[Number(m[3])]?.beat;
+  const q = mainQuest(Number(m[1]));
+  if (!q) return null;
+  const lines = m[2] === 'intro' ? q.intro : m[2] === 'outro' ? q.outro : q.steps[Number(m[3])]?.beat;
   return lines?.length ? { id, lines } : null;
 }

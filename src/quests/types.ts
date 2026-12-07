@@ -6,10 +6,12 @@ export const SOURCES: readonly QuestSource[] = ['board', 'daily', 'weekly', 'sto
 
 export type ObjectiveKind =
   | 'kill' | 'sea_kill' | 'region' | 'landmark' | 'town' | 'dungeon' | 'wreck'
-  | 'clear' | 'boss' | 'ocean' | 'shard' | 'travel' | 'discover';
+  | 'clear' | 'boss' | 'ocean' | 'shard' | 'travel' | 'discover' | 'reach';
 export const KINDS: readonly ObjectiveKind[] = [
-  'kill', 'sea_kill', 'region', 'landmark', 'town', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard', 'travel', 'discover',
+  'kill', 'sea_kill', 'region', 'landmark', 'town', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard', 'travel', 'discover', 'reach',
 ];
+/** A 'reach' step is done when the party stands within this many tiles of its place (live or after time away). */
+export const REACH_RADIUS = 30;
 /** Objectives that only move on live events (never from offline credit). */
 export const ACTIVE_ONLY: ReadonlySet<ObjectiveKind> = new Set(['sea_kill', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard']);
 
@@ -74,6 +76,20 @@ export interface Quest {
   offline?: boolean;
 }
 
+/**
+ * Main story progress (design §12). `chapter` counts the main quests claimed (the next one is
+ * MAIN[chapter]); `v` is the story spine version (2 = "The Quiet Forge", the distance-ring story).
+ */
+export interface StoryState {
+  chapter: number; done: boolean; beats: string[];
+  v?: number;
+  /** Where the party stood when the current main quest began (leg progress for milestones). */
+  from?: V3;
+  /** Set when an older save was placed on the new story by its location and power. */
+  placed?: number;
+}
+export const STORY_SPINE = 2;
+
 export interface BoardTown { townId: string; name: string; regionId: number; p: V3; port: boolean }
 
 export interface QuestSave {
@@ -83,7 +99,7 @@ export interface QuestSave {
   dailyIds: string[];
   weeklyIds: string[];
   streak: { count: number; lastDay: number; best: number };
-  story: { chapter: number; done: boolean; beats: string[] };
+  story: StoryState;
   side: Record<string, 'offered' | 'active' | 'done'>;
   board: BoardTown | null;
   taken: string[];
@@ -133,7 +149,7 @@ export function defaultSave(now: number): QuestSave {
   return {
     quests: [], dayKey: -1, weekKey: -1, dailyIds: [], weeklyIds: [],
     streak: { count: 0, lastDay: -1, best: 0 },
-    story: { chapter: 0, done: false, beats: [] },
+    story: { chapter: 0, done: false, beats: [], v: STORY_SPINE },
     side: {}, board: null, taken: [], titles: [], title: null, cosmetics: [],
     tracked: null, autopilot: false, journalMark: now, counted: [], off: { kills: 0, walked: 0 },
     completed: 0, claimed: 0, pendingBeats: [],

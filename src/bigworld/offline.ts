@@ -3,14 +3,17 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { baseTerrain, BLOCKED, danger, nearestLand, planet, terrain, WATER } from './gen';
-import { placeById, placesOf } from './places';
+import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, nearestLand, planet, terrain, WATER } from './gen';
+import { pickRumour, placeById, placesOf } from './places';
+import { interiorProgress } from './explore';
+import { ihash } from './noise';
 import { IDLE_PACE, paceAt } from './travel';
+import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, turn, walk, type V3 } from './sphere';
 import {
-  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, REGEN, REST_AT, REST_RATE, REST_UNTIL,
+  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, REGEN, REST_AT, REST_RATE, REST_UNTIL,
   RESPAWN_HP, retreatLevel, TRAVEL, type Game,
 } from '../economy';
 
@@ -23,6 +26,9 @@ const LOOK = 3000;
 export const TRAIL_EVERY = 2000;
 export const TRAIL_CAP = 400;
 const FIGHT_LIMIT = 30;
+/** A destination walk goes on only where a fight costs less than this share of the party's HP. */
+const WIN_MARGIN = 0.85;
+
 const PASSIVE = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
 export const FARM_WINDOW = 45 * 60_000;
 export const FARM_RADIUS = 300;
@@ -93,7 +99,27 @@ export interface WalkResult {
   wipes: number; level: number; farm: boolean;
   /** "Walk there": the destination reached during the run, or why the party stopped short of it. */
   arrived?: string; halted?: string;
+  /** Chained stops reached on the way (main story "walk on to …"). */
+  passed?: string[];
+  /** Where the party got stuck (a nearby known place), if it did. */
+  stuck?: string;
+  /** Seconds the party spent stalled (beaten back, farming the last safe zone, or held at a wall). */
+  stalled?: number;
+  /** Gold from chests and small dungeons found on the way (paid with the away rewards). */
+  bonusGold?: number;
+  /** Travel journal (design §12.4): notable things on the way, oldest first. */
+  journal?: TravelNote[];
 }
+
+export interface TravelNote { at: number; text: string }
+/** Travel journal cap per absence. */
+export const JOURNAL_CAP = 30;
+const LANDS = ['the plains', 'the forests', 'the deserts', 'the swamps', 'the tundra', 'the lava fields', 'the coasts', 'the hills', 'the mountains', 'the Veil'];
+/** Tiles of coarse walking between chests found on the way, and how far off the path a small dungeon may be. */
+const CHEST_EVERY = 25_000;
+const SIDE_REACH = 2500;
+/** Rumours heard in towns passed, at most this many per absence. */
+const RUMOURS_AWAY = 3;
 
 /** Add p to the save's trail if it is far enough from the last point. */
 export function addTrail(w: WorldSave, p: V3) {
@@ -138,17 +164,55 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
   const arrive = (q: V3) => {
     const d = w.dest!;
+    if (d.hold) {
+      // A boss door (main story): the party waits there, safe; the fight is the player's.
+      if (!parked) note(`Reached ${d.name}. Its master waits for you.`);
+      out.arrived = d.name; parked = true; p = q;
+      return;
+    }
     out.arrived = d.name;
     const place = placeById(seed, d.id);
     if (place) { if (ex.record({ id: place.id, kind: place.kind, name: place.name, region: place.region, p: place.p, at: now })) out.found.push(place.name); }
-    w.dest = undefined;
+    // A chained walk (the main story, design §12.2) carries straight on to the next place.
+    const next = d.then?.[0];
+    if (d.story) { (w.reached ??= []).push(d.id); if (w.reached.length > 20) w.reached.splice(0, w.reached.length - 20); }
+    w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
+    if (next) { out.passed = [...(out.passed ?? []), d.name]; delete out.arrived; p = q; return; }
     // Arrived: the party stays and fights around the place for the rest of the absence (you come
     // back to where you sent it), facing on outward for when the autopilot takes over again.
     parked = true;
     p = q; f = angle(q, pl.spawn) * RADIUS > 1 ? tangent(q, [q[0] - pl.spawn[0], q[1] - pl.spawn[1], q[2] - pl.spawn[2]]) : f;
+    note(`Reached ${d.name}.`);
+  };
+  // ---- the travel journal (design §12.4) ----
+  const note = (text: string) => {
+    const j = out.journal ??= [];
+    if (j.length < JOURNAL_CAP && j.at(-1)?.text !== text) j.push({ at: at(), text });
+  };
+  /** The nearest place the party knows of, for "near …" (within ~2 days' walk), else null. */
+  const nearName = (q: V3) => {
+    let best: string | null = null, bd = 150_000 / RADIUS;
+    for (const e of w.journal ?? []) { const a = angle(q, e.p); if (a < bd) { bd = a; best = e.name; } }
+    return best;
+  };
+  let lastWipeNote = -Infinity, stallNoted = false, rumoursHeard = 0;
+  const wiped = (q: V3, camp: string) => {
+    if (t - lastWipeNote < 6 * 3600) return;
+    lastWipeNote = t;
+    const near = nearName(q);
+    note(`Beaten back${near ? ` near ${near}` : ''}: the party regrouped at ${camp}. Nothing lost; no pay for a lost fight.`);
+  };
+  const stalledAt = (q: V3) => {
+    if (stallNoted) return;
+    stallNoted = true;
+    const near = nearName(q);
+    out.stuck = near ?? 'the frontier';
+    note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
 
   while (t < seconds && cycle < 20000 && out.walked < fine) {
+    // Parked at the destination (a boss door, a town): the party camps there, safe, until you come.
+    if (parked) break;
     cycle++; sinceWipe++;
     // Walk (until the tile cap), steering like the live autopilot.
     if (!stuck && !parked && out.walked < fine) {
@@ -215,6 +279,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++; sinceWipe = 0; stuck = false;
+      wiped(p, camp.name);
       continue;
     }
     if (hp < REST_AT) { t += (REST_UNTIL - hp) / REST_RATE; hp = REST_UNTIL; }
@@ -226,7 +291,17 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   // Each step is COARSE_DT of sim time at IDLE_PACE x the terrain's speed (fights and rests are in
   // the pace). The party heads for its destination, or keeps on outward, but never into country more
   // dangerous than the autopilot allows; a fight it cannot win from full health is a wipe.
-  let lastTrail = 0;
+  let lastTrail = 0, lastChest = 0, lastLand = biomeAt(seed, p, pl.spawn, pl.seaLevel);
+  const lands = new Set<number>([lastLand]);
+  let side = 1;
+  /** Safe ground within 2.5 looks straight ahead, and every fight on the way survivable from full health. */
+  const crossable = (dir: V3) => {
+    const far = Math.min(LOOK * 2.5, angle(p, dest() ?? walk(p, dir, LOOK * 2.5).p) * RADIUS);
+    let worst = 0;
+    for (let k = 1; k <= 6; k++) worst = Math.max(worst, danger(seed, walk(p, dir, far * k / 6).p, pl.spawn));
+    return danger(seed, walk(p, dir, far).p, pl.spawn) <= limit() && fightDamage(g, encounterLevel(worst, power), 1) < 1;
+  };
+  const stall = (dt: number) => { out.stalled = (out.stalled ?? 0) + dt; stalledAt(p); };
   while (t < seconds && out.walked < maxTiles && !stuck && !parked) {
     const dt = Math.min(COARSE_DT, seconds - t);
     t += dt;
@@ -234,12 +309,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     out.level = L;
     const hit = fightDamage(g, L, 1);
     if (hit >= 1) {
+      // A fight it cannot win: beaten back to a camp (no pay for the loss), and stalled.
       const camp = respawnPoint(seed, w, power, p, L);
+      wiped(p, camp.name);
       p = camp.p; f = camp.f; w.camp = camp.p;
       hp = RESPAWN_HP;
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++;
+      stall(dt);
       continue;
     }
     hp = Math.max(REST_UNTIL, Math.min(1, 1 - hit));
@@ -248,18 +326,31 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (farm && camp) {
       // Farming: stay around the camp until power grows or the retry time passes.
       if (angle(p, camp) * RADIUS > FARM_RADIUS) { p = camp; f = tangent(p, f); }
+      stall(dt);
       continue;
     }
     const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p) * dt);
-    const safe = (dir: V3) => danger(seed, walk(p, dir, Math.min(LOOK, dist)).p, pl.spawn) <= limit();
+    // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
+    // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
+    // top (Dread pockets) are walked through where every fight is still winnable. Free walking
+    // keeps the autopilot's frontier limit (power + 0.6).
+    const winnable = (d: number) => fightDamage(g, encounterLevel(d, power), 1) < WIN_MARGIN;
+    const safe = (dir: V3) => {
+      const q = walk(p, dir, Math.min(LOOK, dist)).p, d = danger(seed, q, pl.spawn);
+      return to ? dangerAt(angle(q, pl.spawn) / Math.PI) <= power + RING_SLACK && (d <= limit() || winnable(d)) : d <= limit();
+    };
     let dir: V3 | null = null;
     if (to) {
+      if (angle(p, to) * RADIUS < 60) { arrive(nearestLand(seed, to, 60, true)); continue; }
       const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
       if (safe(ahead)) dir = ahead;
       else {
-        // Bend around a dangerous patch (up to 60 degrees off course), else wait for more power.
-        for (const a of [0.5, -0.5, 1, -1]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; break; } }
-        if (!dir) { out.halted = `the way to ${w.dest!.name} is too dangerous for now`; continue; }
+        // Bend around a dangerous patch (up to 60 degrees off course, or a sidestep to the same side as
+        // last time, so a small Dread pocket on the road is walked round), else wait for more power.
+        for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
+        // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
+        if (!dir && crossable(ahead)) dir = ahead;
+        if (!dir) { out.halted = `the way to ${w.dest!.name} is too dangerous for now`; stall(dt); continue; }
       }
       const left = angle(p, to) * RADIUS;
       if (left <= dist && dir === ahead) {
@@ -274,20 +365,48 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       const away = angle(p, pl.spawn) * RADIUS > 1 ? tangent(p, [p[0] - pl.spawn[0], p[1] - pl.spawn[1], p[2] - pl.spawn[2]]) : f;
       const base = dot(f, away) > 0.2 ? f : away;
       for (const a of [0, 0.5, -0.5, 1, -1, 1.45, -1.45]) { const d = turn(p, base, a); if (dot(d, away) > -0.1 && safe(d)) { dir = d; break; } }
-      if (!dir) continue;   // the frontier all round: fight where it stands
+      if (!dir) { stall(dt); continue; }   // the frontier all round: fight where it stands
     }
     const from = p;
     const n = walk(p, dir, dist);
     p = n.p; f = n.f;
     if (BLOCKED[baseTerrain(seed, p)]) { p = nearestLand(seed, p, 80, true); f = tangent(p, f); }
     out.walked += Math.round(dist);
-    // Towns, ports and castles passed close by are found on the way.
+    // On the way (design §12.4): towns, ports and castles passed close by are found (and tell of
+    // places further on); small dungeons beside the path are cleared; chests turn up; the land changes.
+    const axis = norm(cross(from, p));
     for (const q of placesOf(seed)) {
-      if (q.kind !== 'town' && q.kind !== 'port' && q.kind !== 'castle') continue;
-      if (angle(q.p, p) > dist / RADIUS + 0.002 || angle(q.p, from) > dist / RADIUS + 0.002) continue;
-      const off = Math.abs(dot(q.p, norm(cross(from, p)))) * RADIUS;
-      if (off < 40 && ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) out.found.push(q.name);
+      if (angle(q.p, p) > dist / RADIUS + 0.006 || angle(q.p, from) > dist / RADIUS + 0.006) continue;
+      const off = Math.abs(dot(q.p, axis)) * RADIUS;
+      if ((q.kind === 'town' || q.kind === 'port' || q.kind === 'castle') && off < 40) {
+        if (!ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) continue;
+        out.found.push(q.name);
+        note(`Passed through ${q.name}.`);
+        if (rumoursHeard < RUMOURS_AWAY && (q.kind !== 'castle')) {
+          const r = pickRumour(seed, q.p, id => ex.knows(id), ihash(seed, q.n, Math.floor(now / 86_400_000)));
+          if (r && ex.addRumour(r.id)) { rumoursHeard++; note(`In ${q.name}, heard of ${r.name}.`); }
+        }
+      } else if (q.kind === 'cave' && !q.story && off < SIDE_REACH && !w.interiors?.[q.id]?.b && danger(seed, q.p, pl.spawn) <= power - 0.3) {
+        // A small dungeon just off the path, well within the party's strength: cleared on the way.
+        const prog = interiorProgress(w, q.id, at());
+        prog.b = at();
+        ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now });
+        const gold = Math.floor(rates(g, L).gold * 1200);
+        out.bonusGold = (out.bonusGold ?? 0) + gold;
+        note(`Cleared ${q.name} on the way: +${gold.toLocaleString('en-US')} G.`);
+      }
     }
+    if (out.walked - lastChest >= CHEST_EVERY) {
+      lastChest = out.walked;
+      const gold = Math.floor(rates(g, L).gold * 600);
+      out.bonusGold = (out.bonusGold ?? 0) + gold;
+      const near = nearName(p);
+      note(`Found a chest${near ? ` near ${near}` : ' in the wilds'}: +${gold.toLocaleString('en-US')} G.`);
+    }
+    const land = biomeAt(seed, p, pl.spawn, pl.seaLevel);
+    // The scenery: the first time this absence the party walks into each kind of land.
+    if (land !== lastLand && !lands.has(land)) note(`Into ${LANDS[land] ?? 'new lands'}.`);
+    lands.add(land); lastLand = land;
     // (No fog reveal here: the coarse walk does not generate chunks; the Map draws the trail instead.)
     if (out.walked - lastTrail >= TRAIL_EVERY) { addTrail(w, p); lastTrail = out.walked; }
   }

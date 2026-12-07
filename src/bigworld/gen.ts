@@ -2,6 +2,7 @@
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
 import { fbm3, ihash, ridge3, u01 } from './noise';
+import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
 
@@ -138,9 +139,9 @@ export function terrain(seed: number, p: V3): Tile {
 const tileTerrain = terrain;
 
 /** Danger at the antipode (design §11.5): what a party has after about 30 days of casual play. */
-export const DANGER_MAX = 9.5;
+export const DANGER_MAX = MAX;
 /** Shape of the climb from home (0) to the antipode (DANGER_MAX) over the great-circle fraction s. */
-export const DANGER_EXP = 0.65;
+export const DANGER_EXP = EXP;
 /** Danger by distance alone: s = great-circle angle from home / π (0 at home, 1 at the antipode). */
 export const dangerAt = (s: number) => DANGER_MAX * Math.pow(Math.max(0, Math.min(1, s)), DANGER_EXP);
 

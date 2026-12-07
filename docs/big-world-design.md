@@ -814,14 +814,17 @@ way you find and travel to places.
   the eastern woods, about two days' walk"); the place appears on the globe and in the list.
 
 ### 11.5 Difficulty by distance
-- `dangerAt(s) = 9.5 * s^0.65` for s = great-circle fraction from home (0 at home, 1 at the antipode),
-  plus local variation that fades in over the first 30,000 tiles. Shown as "Lv" via `displayLevel`:
-  Lv 1-5 at home, ~17 a quarter of the way, ~30 half way, ~65 at the antipode.
+- `dangerAt(s) = DANGER_MAX * s^DANGER_EXP` (9.5, 0.3 since §12; was 0.65) for s = great-circle
+  fraction from home (0 at home, 1 at the antipode), plus local variation that fades in over the first
+  30,000 tiles. Shown as "Lv" via `displayLevel`: Lv 1-3 in the tutorial lands, ~10 a day out (s 0.016),
+  ~29 a fifth of the way, ~65 at the antipode. The climb is front-loaded so every long leg of the story
+  asks for upgrades (§12.3).
 - Renown is the highest encounter level beaten while watching, so it follows the distance travelled.
 
 ### 11.6 Real travel
-- `IDLE_PACE` 0.8 tiles per real second (fights and rests included), times the biome speed: ~24 days
-  of idle travel from home to the antipode. The Map shows the same ETA (`etaSeconds`, "~19 days").
+- `IDLE_PACE` 1.05 tiles per real second since §12 (was 0.8; fights and rests included), times the
+  biome speed: ~18 days of straight idle travel from home to the antipode (the story route winds and
+  waits for power, ~30 days). The Map shows the same ETA (`etaSeconds`, "~19 days").
 - "Walk there" sets a destination the party walks to on its own, live and offline, re-aiming as it
   goes; a long drag cancels it. Offline, the first 600 tiles are walked tile by tile, then a coarse
   walk covers the rest at the idle pace (no cap), fighting on the way, bending around lands too
@@ -847,3 +850,79 @@ way you find and travel to places.
   Shards, quests, settings and the IAP ledger. The party starts again at home knowing home and the
   starters; old fog, journal, dungeon progress and camps (which pointed at places that no longer
   exist) are cleared. The player is told once ("The world has grown").
+
+## 12. The main story: a month-long walk to the Starforge (Todd, 2026-12-07)
+
+The spine of the quest system. The Starforge, the planet's inner energy source from the prologue,
+has gone quiet; its last working heart lies at the antipode of the party's home (per seed). A player
+who checks in once or twice a day reaches it in about a month of real time. Afterwards the world
+stays open for free roaming: every place, board and side quest remains.
+
+### 12.1 One tuning table (`src/bigworld/pacing.ts`)
+- Planet size (`PLANET_SCALE` 100), walking speed (`IDLE_PACE` 1.05, `SEA_SPEED` 1.6), the threat
+  climb (`DANGER_MAX` 9.5, `DANGER_EXP` 0.3), the Starforge's fixed threat (`STARFORGE_THREAT` 8.9),
+  the stall pay (`STALL_RATE` 0.5), the wall (`RING_SLACK` 0) and the legs (`LEGS`) live together;
+  sphere.ts, gen.ts and travel.ts read their constants from it.
+- The legs: chapter 1 is a tutorial of three short walks (Brookmere hamlet ~320 tiles, Castle
+  Dawnhold ~700, Hushwater Hollow ~1,100: a few minutes each); chapter 2 a dungeon about a day out
+  (s 0.016, hours of walking plus levelling to its Lv ~10); chapters 3-7 a leg each at s 0.2 / 0.4 /
+  0.6 / 0.8 / 1.0 (5-7 days apart), ending at the Starforge (pl:900, a five-floor volcano dungeon on
+  the land nearest the antipode; boss "The Hollow Heart").
+- `tools/story-sim.ts` simulates a player with two ~30-minute sessions on odd days and one on even
+  days; `tests/story.test.ts` checks it. Seeds 7 / 1337 / 42 / 99 finish on days 26.8 / 27.8 /
+  27.8 / 29.8 with 1-2 stalls each and no offline boss fights. Quest 4 ~day 2, 5 ~day 8-10, 6 ~13-14,
+  7 ~18-20, 8 ~23-26.
+
+### 12.2 The route and the quests (`story-route.ts`, `quests/story.ts`)
+- `storyBearing(seed)`: of 16 bearings from home, the great circle that crosses the most land. Each
+  leg's site is a dungeon / cave / tower / volcano / ruins near the bearing's point at the leg's s
+  (the band widens until one is found); the giver is a town, port or castle on the way (report-back
+  legs use the town nearest the site). Story places are appended to the catalog so ids stay stable,
+  and rumours never name them.
+- "The Quiet Forge": nine main quests (`main:1`..`main:9`) in seven chapters. Steps are walks
+  (`reach`, within 30 tiles, live or offline) and, on every leg past the tutorial, a boss (a
+  `dungeon` clear of the site: active only). Quests 3, 5 and 7 end by walking back to the giver; the
+  reward is always claimed in person. Quest 5 is "Proof of Courage" and sets
+  `quest:proof_of_courage` (the jobs class change). No Renown gates (`storyGate()` returns null):
+  the distance rings gate the story.
+- The engine steers: the active main quest sets the world's "Walk there" to its next place,
+  chaining the remaining walks up to the boss door, which is held. A destination the player chose
+  wins. Stops passed while away are credited on return (`world.reached`).
+
+### 12.3 Progress gates
+- Power < threat stops progress: a destination walk stops where the distance ring's threat passes
+  the party's power (local spikes are crossed while fights are winnable; narrow dread pockets are
+  sidestepped or crossed). Wipes heal and regroup at the last safe camp; losses pay nothing.
+- Stalled time (beaten back, farming the last safe ground, or held at the wall) earns idle rewards at
+  `STALL_RATE`. The away report says "Stuck near <place> · upgrade to push on".
+- Offline and idle alone are not quite enough: a player who never spends stops at the tutorial boss,
+  and one who never returns gets nowhere near the antipode (both in tests/story.test.ts).
+- A main boss needs the player there: an idle walk parks the party at the door (`hold`); nothing
+  fights it offline. Arrival is noted ("Its master waits for you").
+
+### 12.4 On the way: the travel journal
+- The offline walk logs notes (at most 30 per absence): biomes entered, chests every 25,000 tiles
+  (ten minutes of gold), small dungeons within 2,500 tiles of the path cleared when the party clearly
+  out-powers them, up to three rumours heard in towns passed, stops passed, arrival, and where it got
+  stuck. Chest and dungeon gold is paid with the away rewards. "While you were away" shows the last
+  three notes, with the rest behind a tap.
+
+### 12.5 Local notifications (`src/notify`)
+- Device-local only (@capacitor/local-notifications, inexact alarms: `SCHEDULE_EXACT_ALARM` is
+  stripped from the manifest). No server, push service or network use; no analytics.
+- `forecast.ts` runs the same offline walk ahead on a copy of the save, an hour at a time for up to
+  7 days, and notes arrivals, the boss door, getting stuck, and 25 / 50 / 75% of a long leg.
+  `plan.ts` turns that into at most 4 notifications: "Your party reached <place>", "Boss awaits at
+  <dungeon>", "Your party is stuck near <place>: upgrade to push on", "<n>% of the way to <place>".
+  Quiet hours 10pm-8am local move them to 8am; when several land together the most important wins
+  (boss > stuck > arrival > milestone). Fixed ids, so each re-plan replaces the last.
+- Re-planned on every open and every pause. POST_NOTIFICATIONS (Android 13+) is asked once, in the
+  foreground, when main quest 4 (the first long leg) is active, never at launch. Settings → Travel
+  notifications switches them off (and cancels what is pending).
+
+### 12.6 Save migration
+- `story.v` (`STORY_SPINE` 2) marks the new spine. An older save (the 12-chapter "Sideways Star") is
+  placed once by where the party is and how strong it is: anyone past home starts at quest 4, then
+  every leg whose site is no farther out than the party and no stronger than it (+0.3) counts as
+  done. Skipped quests pay nothing; titles and flags stay, and a party placed past quest 5 gets the
+  class-change flag. New games start at quest 1.

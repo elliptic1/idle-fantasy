@@ -46,7 +46,7 @@ import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
-import { pickRumour, placeById, type Place } from './bigworld/places';
+import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 
 setNumberFormat(format);
 
@@ -537,6 +537,23 @@ export class World {
   /** Drop the destination (drag steering, a tap elsewhere, or arrival). */
   clearDestination() { this.game.world!.dest = undefined; }
 
+  /**
+   * Set (or clear) the destination quietly: the main story steers this way (design §12.2), with
+   * `then` naming the places to walk on to after this one (live and offline).
+   */
+  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; then?: { id: string; name: string; p: V3; hold?: boolean }[] } | null) {
+    const w = this.game.world!;
+    if (!d) { w.dest = undefined; return; }
+    const fresh = w.dest?.id !== d.id;
+    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
+    if (fresh) {
+      const p = this.pos;
+      this.pole = norm(cross(p, tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]])));
+      w.pole = this.pole;
+      this.path = [];
+    }
+  }
+
   /** Point the intended heading along the great circle toward a place ("Head there"). */
   headToward(target: V3, name: string, keepDest = false) {
     if (!keepDest) this.clearDestination();
@@ -883,9 +900,12 @@ export class World {
     const w = this.game.world!, d = w.dest;
     if (!d || !Array.isArray(d.p)) return;
     const p = this.pos, left = angle(p, d.p) * RADIUS;
+    if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
     if (left < 5) {
-      w.dest = undefined;
-      this.signals.toast({ title: `Arrived at ${d.name}`, detail: 'The party will carry on exploring from here.', tone: 'region' });
+      // A chained walk (the main story) carries straight on to the next place.
+      const next = d.then?.[0];
+      w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
+      this.signals.toast({ title: `Arrived at ${d.name}`, detail: next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
       return;
     }
     if (left < 40) this.bias = d.p;   // the last stretch: walk right up to it
@@ -2275,6 +2295,7 @@ export class World {
   private bossName() {
     const s = this.inside!, c = s.plan.castle;
     if (s.plan.theme === 'haunted' && c) return `The Fallen ${c.title} ${c.ruler}`;
+    if (s.plan.id === STARFORGE_ID) return STARFORGE_BOSS;
     const info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
     return `${ARCHETYPES[info.boss]} of ${s.plan.name.replace(/^The /, 'the ')}`;
   }
@@ -2296,7 +2317,7 @@ export class World {
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
   private enterInterior(q: PoiRef, floor?: number, resume = false): boolean {
     const g = this.game, w = g.world!;
-    const castle = q.kind === 'castle' || q.kind === 'ruins' ? castleOf(g.seed, q.region) : null;
+    const castle = q.kind === 'castle' || q.kind === 'ruins' ? placeById(g.seed, q.id)?.castle ?? castleOf(g.seed, q.region) : null;
     const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier);
     if (!plan) return false;
     const first = !w.interiors?.[q.id];
