@@ -1,0 +1,668 @@
+// The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
+// through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
+import { moduleState, type Game } from '../economy';
+import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
+import type { WorldEvents } from '../bigworld/events';
+import { economyAdapter, type QuestEconomy, type QuestWorld } from './adapter';
+import { questAnalytics } from './analytics';
+import { dayKey, localCalendar, weekKey, type Calendar } from './calendar';
+import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './generate';
+import { beat, beatId, CHAPTERS, type Beat } from './story';
+import { ALL_CHAINS, chainByKey, chainKey } from './side';
+import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
+import {
+  ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
+  OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, SOURCES,
+  STREAK_MAX, STREAK_MILESTONES, STREAK_STEP, TAKEN_CAP,
+  type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave, type RewardUnlock,
+} from './types';
+
+export interface QuestNotice { title: string; detail: string; tone?: 'loot' | 'level' | 'region' }
+export interface ClaimResult { quest: Quest; xp: number; gold: number; gear?: { tier: number; equipped: boolean; gold: number }; title?: string; unlocks: RewardUnlock[] }
+
+/** A progress signal from a world event (or offline credit). */
+interface Signal {
+  kind: ObjectiveKind;
+  id?: string;
+  regionId?: number;
+  monsterType?: string;
+  distance?: number;
+  port?: boolean;
+  amount?: number;
+  offline?: boolean;
+  /** Arrived by free fast travel: never completes deliveries or other targeted town steps. */
+  fastTravel?: boolean;
+}
+
+const PASSIVE_PLACES = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
+const POINT_RADIUS = 3;
+const AREA_RADIUS = 150;
+const TRAVEL_JUMP = 40;
+
+export interface QuestOptions {
+  economy?: QuestEconomy;
+  now?: () => number;
+  calendar?: Calendar;
+  notify?: (n: QuestNotice) => void;
+}
+
+/** Load (and defensively clean) the quest save from the game, through the module-state mechanism. */
+export function loadQuestSave(game: Game, now: number): QuestSave {
+  const fresh = !game.modules?.quests;
+  const st = moduleState<QuestSave>(game, 'quests', QUEST_SAVE_VERSION, defaultSave(now), migrateQuestSave);
+  // First install: an away summary from before quests existed is never credited.
+  if (fresh && game.pending) st.off = { kills: Math.floor(game.pending.kills) || 0, walked: Math.floor(game.pending.walked ?? 0) || 0 };
+  return sanitize(st, now);
+}
+
+/** Migrations from older quest-save versions (v1 is the first; future versions add cases here). */
+export function migrateQuestSave(old: Partial<QuestSave> & { version?: number }, from: number): Partial<QuestSave> {
+  void old; void from;
+  return {};
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const strs = (v: unknown, cap: number) => Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string').slice(-cap) : [];
+const isV3 = (v: unknown): v is V3 => Array.isArray(v) && v.length === 3 && v.every(isNum);
+
+function cleanObjective(o: unknown): Objective | null {
+  if (!o || typeof o !== 'object') return null;
+  const x = o as Objective;
+  if (!KINDS.includes(x.kind) || !isNum(x.count) || x.count <= 0) return null;
+  if (x.p !== undefined && !isV3(x.p)) delete x.p;
+  for (const k of ['monsterType', 'targetId', 'notId'] as const) if (x[k] !== undefined && typeof x[k] !== 'string') return null;
+  for (const k of ['family', 'regionId', 'minDistance', 'near'] as const) if (x[k] !== undefined && !isNum(x[k])) return null;
+  for (const k of ['port', 'distinct'] as const) if (x[k] !== undefined && typeof x[k] !== 'boolean') delete x[k];
+  x.label = typeof x.label === 'string' ? x.label : x.kind;
+  return x;
+}
+
+function cleanUnlocks(v: unknown): RewardUnlock[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((u): u is RewardUnlock => !!u && typeof u === 'object' &&
+    ((u.type === 'unlockJob' && typeof u.jobId === 'string') || (u.type === 'flag' && typeof u.flag === 'string'))).slice(0, 20);
+}
+
+function cleanQuest(q: unknown): Quest | null {
+  if (!q || typeof q !== 'object') return null;
+  const x = q as Quest;
+  if (typeof x.id !== 'string' || !SOURCES.includes(x.source) || !Array.isArray(x.steps)) return null;
+  const steps = x.steps.map(cleanObjective);
+  if (!steps.length || steps.some(s => !s)) return null;
+  x.steps = steps as Objective[];
+  x.step = isNum(x.step) ? Math.max(0, Math.min(x.steps.length, Math.floor(x.step))) : 0;
+  x.have = isNum(x.have) ? Math.max(0, x.have) : 0;
+  if (x.state !== 'active' && x.state !== 'ready') return null;
+  if (x.step >= x.steps.length) x.state = 'ready';
+  x.tier = isNum(x.tier) ? x.tier : 0;
+  x.type = typeof x.type === 'string' ? x.type : x.source;
+  x.title = typeof x.title === 'string' ? x.title : 'Quest';
+  x.blurb = typeof x.blurb === 'string' ? x.blurb : '';
+  x.reward = x.reward && typeof x.reward === 'object' ? x.reward : { xpMin: 1, goldMin: 1 };
+  x.reward.xpMin = isNum(x.reward.xpMin) ? x.reward.xpMin : 1;
+  x.reward.goldMin = isNum(x.reward.goldMin) ? x.reward.goldMin : 1;
+  if (x.ids !== undefined) x.ids = strs(x.ids, 50);
+  if (x.reward.unlocks !== undefined) x.reward.unlocks = cleanUnlocks(x.reward.unlocks);
+  return x;
+}
+
+function sanitize(st: QuestSave, now: number): QuestSave {
+  const d = defaultSave(now);
+  const seen = new Set<string>();
+  st.quests = (Array.isArray(st.quests) ? st.quests : []).map(cleanQuest).filter((q): q is Quest => !!q && !seen.has(q.id) && !!seen.add(q.id)).slice(0, 40);
+  for (const k of ['dayKey', 'weekKey', 'journalMark', 'completed', 'claimed'] as const) if (!isNum(st[k])) st[k] = d[k];
+  st.dailyIds = strs(st.dailyIds, 10); st.weeklyIds = strs(st.weeklyIds, 10);
+  st.taken = strs(st.taken, TAKEN_CAP); st.counted = strs(st.counted, COUNTED_CAP);
+  st.flags = strs(st.flags, 200); st.completedQuests = strs(st.completedQuests, 500); st.jobGrants = cleanUnlocks(st.jobGrants);
+  st.typeCounts = st.typeCounts && typeof st.typeCounts === 'object' ? Object.fromEntries(Object.entries(st.typeCounts).filter(([, n]) => isNum(n))) : {};
+  st.titles = strs(st.titles, 50); st.cosmetics = strs(st.cosmetics, 50); st.pendingBeats = strs(st.pendingBeats, 30);
+  if (st.title !== null && typeof st.title !== 'string') st.title = null;
+  if (st.tracked !== null && typeof st.tracked !== 'string') st.tracked = null;
+  st.autopilot = st.autopilot === true;
+  const s = st.streak;
+  st.streak = s && isNum(s.count) && isNum(s.lastDay) ? { count: Math.max(0, s.count), lastDay: s.lastDay, best: isNum(s.best) ? s.best : s.count } : d.streak;
+  const sy = st.story;
+  st.story = sy && isNum(sy.chapter) ? { chapter: Math.max(0, Math.min(CHAPTERS.length, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100) } : d.story;
+  st.side = st.side && typeof st.side === 'object' ? st.side : {};
+  for (const [k, v] of Object.entries(st.side)) if (v !== 'offered' && v !== 'active' && v !== 'done') delete st.side[k];
+  // The side map must agree with the quest list (no stuck chains, no duplicate side quests).
+  for (const [k, v] of Object.entries(st.side)) if (v === 'active' && !st.quests.some(q => q.id === `side:${k}`)) st.side[k] = 'offered';
+  for (const q of st.quests) if (q.source === 'side') st.side[q.id.slice(5)] = 'active';
+  if (st.quests.filter(q => q.source === 'story').length > 1) st.quests = st.quests.filter((q, i, a) => q.source !== 'story' || a.findIndex(x => x.source === 'story') === i);
+  const o = st.off;
+  st.off = o && isNum(o.kills) && isNum(o.walked) ? o : d.off;
+  const b = st.board;
+  st.board = b && typeof b.townId === 'string' && isV3(b.p) && isNum(b.regionId) ? b : null;
+  return st;
+}
+
+export class QuestSystem {
+  readonly st: QuestSave;
+  private readonly eco: QuestEconomy;
+  private readonly clock: () => number;
+  private readonly cal: Calendar;
+  private notify: (n: QuestNotice) => void;
+  private offs: (() => void)[] = [];
+  private lastPos: V3 | null = null;
+  private ourBias: V3 | null = null;
+  private boardCache: { key: string; offers: Quest[] } | null = null;
+  /** Bumped on every state change (lets the UI skip redundant re-renders). */
+  version = 0;
+
+  constructor(readonly game: Game, readonly world: QuestWorld, opts: QuestOptions = {}) {
+    this.eco = opts.economy ?? economyAdapter;
+    this.clock = opts.now ?? Date.now;
+    this.cal = opts.calendar ?? localCalendar;
+    this.notify = opts.notify ?? (() => {});
+    this.st = loadQuestSave(game, this.clock());
+  }
+
+  setNotify(fn: (n: QuestNotice) => void) { this.notify = fn; }
+
+  /** Subscribe to world events, issue story/daily/weekly quests and credit any time away. */
+  start() {
+    const on = <K extends keyof WorldEvents>(k: K, fn: (e: WorldEvents[K]) => void) => this.offs.push(this.world.events.on(k, fn));
+    on('kill', e => this.signal({ kind: 'kill', regionId: e.regionId, monsterType: e.monsterType }));
+    on('sea_monster_killed', e => this.signal({ kind: 'sea_kill', regionId: e.regionId, monsterType: e.monsterType }));
+    on('region_entered', e => { this.offerSide(e.regionId); this.presence(e.regionId); });
+    on('landmark_reached', e => this.place('landmark', e.id, e.regionId, false, true));
+    on('town_arrived', e => this.arrive(e, false));
+    on('port_arrived', e => this.arrive(e, true));
+    on('dungeon_cleared', e => { this.signal({ kind: 'dungeon', id: e.id, regionId: e.regionId }); this.signal({ kind: 'clear', id: e.id, regionId: e.regionId }); });
+    on('wreck_cleared', e => { this.signal({ kind: 'wreck', id: e.id, regionId: e.regionId }); this.signal({ kind: 'clear', id: e.id, regionId: e.regionId }); });
+    on('boss_defeated', e => this.signal({ kind: 'boss', id: `lair:${e.regionId}`, regionId: e.regionId }));
+    on('ocean_crossed', e => this.signal({ kind: 'ocean', distance: e.distance }));
+    on('shard_found', e => this.signal({ kind: 'shard', id: e.id }));
+    this.offs.push(onQuestJobsBridge(() => this.flushJobGrants()));
+    this.flushJobGrants();
+    this.rollover();
+    this.ensureStory();
+    if (!this.st.side['0']) this.st.side['0'] = 'offered';
+    this.offerSide(this.world.region());
+    this.syncOffline();
+    this.lastPos = this.world.pos();
+    this.presence();
+    this.retrack();
+    this.version++;
+  }
+
+  stop() {
+    for (const off of this.offs) off();
+    this.offs = [];
+    this.applyBias(null);
+  }
+
+  // ---- queries ----------------------------------------------------------------------------
+  get quests() { return this.st.quests; }
+  byId(id: string) { return this.st.quests.find(q => q.id === id); }
+  get tracked() { return this.st.tracked ? this.byId(this.st.tracked) ?? null : null; }
+  get readyCount() { return this.st.quests.filter(q => q.state === 'ready').length; }
+  get unreadBeats() { return this.st.pendingBeats.length; }
+  /** Badge on the Quests tab: something to claim or a story beat to read. */
+  get badge() { return this.readyCount > 0 || this.unreadBeats > 0; }
+  activeOf(source: Quest['source']) { return this.st.quests.filter(q => q.source === source); }
+  palette(regionId: number | undefined) { return regionId === undefined ? -1 : this.world.regions[regionId]?.palette ?? -1; }
+  get today() { return dayKey(this.clock(), this.cal); }
+
+  /** Streak that still counts today (a missed day shows 0). */
+  get streak() {
+    const s = this.st.streak;
+    return s.lastDay >= this.today - 1 ? s.count : 0;
+  }
+  get streakBonus() { return Math.min(STREAK_MAX, STREAK_STEP * this.streak); }
+
+  // ---- story beats ------------------------------------------------------------------------
+  nextBeat(): Beat | null {
+    while (this.st.pendingBeats.length) {
+      const b = beat(this.st.pendingBeats[0]);
+      if (b) return b;
+      this.st.pendingBeats.shift();
+    }
+    return null;
+  }
+  readBeat(id: string) {
+    this.st.pendingBeats = this.st.pendingBeats.filter(b => b !== id);
+    if (!this.st.story.beats.includes(id)) this.st.story.beats.push(id);
+    this.version++;
+  }
+  private queueBeat(id: string) {
+    if (beat(id) && !this.st.story.beats.includes(id) && !this.st.pendingBeats.includes(id)) this.st.pendingBeats.push(id);
+  }
+
+  // ---- issuing ----------------------------------------------------------------------------
+  private tierHere() { return Math.max(0, Math.floor(this.world.levelAt(this.world.pos()))); }
+
+  private issue(q: Quest, track = false) {
+    q.acceptedAt = this.clock();
+    this.st.quests.push(q);
+    this.resolveStep(q);
+    questAnalytics.quest('quest_accept', q);
+    if (track || !this.tracked) this.st.tracked = q.id;
+    this.presence();
+    this.version++;
+  }
+
+  /** Daily/weekly refresh at local midnight / local Monday midnight. Rolls forward only. */
+  rollover() {
+    const now = this.clock();
+    const d = dayKey(now, this.cal), w = weekKey(now, this.cal);
+    let changed = false;
+    if (d > this.st.dayKey) {
+      this.st.quests = this.st.quests.filter(q => q.source !== 'daily' || q.state === 'ready');
+      this.st.dayKey = d;
+      const fresh = generateDailies(this.world.seed, d);
+      this.st.dailyIds = fresh.map(q => q.id);
+      for (const q of fresh) { q.tier = this.tierHere(); this.issue(q); }
+      changed = true;
+    }
+    if (w > this.st.weekKey) {
+      this.st.quests = this.st.quests.filter(q => q.source !== 'weekly' || q.state === 'ready');
+      this.st.weekKey = w;
+      const fresh = generateWeeklies(this.world.seed, w);
+      this.st.weeklyIds = fresh.map(q => q.id);
+      for (const q of fresh) { q.tier = this.tierHere(); this.issue(q); }
+      changed = true;
+    }
+    if (changed) { this.retrack(); this.version++; }
+    return changed;
+  }
+
+  private ensureStory() {
+    const s = this.st.story;
+    if (s.done || this.st.quests.some(q => q.source === 'story')) return;
+    const ch = CHAPTERS[s.chapter];
+    if (!ch) { s.done = true; return; }
+    if (this.storyGate()) return;
+    const q = makeQuest(`story:${ch.n}`, 'story', 'story', `Chapter ${ch.n}: ${ch.title}`, ch.blurb, this.tierHere(),
+      ch.steps.map(({ beat: _b, ...o }) => ({ ...o })), { ...ch.reward });
+    this.queueBeat(beatId(ch.n, 'intro'));
+    this.issue(q, !this.tracked || this.tracked.source !== 'board');
+  }
+
+  /** The next chapter, while it waits on a Renown gate (checked again every tick); null when not gated. */
+  storyGate(): { n: number; title: string; renown: number } | null {
+    const s = this.st.story;
+    const ch = s.done ? undefined : CHAPTERS[s.chapter];
+    if (!ch?.renown || (this.game.renown ?? 0) >= ch.renown) return null;
+    return { n: ch.n, title: ch.title, renown: ch.renown };
+  }
+
+  /** Offer a family's side chain the first time the party enters those lands. */
+  private offerSide(regionId: number) {
+    const f = this.palette(regionId);
+    if (f < 0) return;
+    for (const chain of ALL_CHAINS) {
+      const key = chainKey(chain);
+      if (chain.family !== f || this.st.side[key]) continue;
+      this.st.side[key] = 'offered';
+      this.notify({ title: `Side quest: ${chain.title}`, detail: `New in the ${FAMILY_NAMES[f]} lands. See Quests.`, tone: 'region' });
+      this.version++;
+    }
+  }
+
+  /** Start a side questline by key (biome chains use their family number). */
+  startSide(key: string | number) {
+    const k = String(key);
+    const chain = chainByKey(k);
+    if (!chain || this.st.side[k] !== 'offered' || this.byId(`side:${k}`)) return false;
+    if (this.activeOf('side').length >= MAX_SIDE_ACTIVE) return false;
+    this.st.side[k] = 'active';
+    const type = k.startsWith('job:') ? 'job_trial' : 'side';
+    this.issue(makeQuest(`side:${k}`, 'side', type, chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), structuredClone(chain.reward)), true);
+    return true;
+  }
+
+  // ---- boards -----------------------------------------------------------------------------
+  /** The current board: its town, today's offers not yet taken, and whether the party is close enough. */
+  board() {
+    const b = this.st.board;
+    if (!b) return null;
+    // Never earlier than the last rolled day: a clock set back can't conjure a fresh board.
+    const day = Math.max(this.today, this.st.dayKey);
+    const key = `${b.townId}:${day}`;
+    if (this.boardCache?.key !== key) this.boardCache = { key, offers: generateBoard(this.world, b, day) };
+    const taken = new Set(this.st.taken);
+    const offers = this.boardCache.offers.filter(o => !taken.has(o.id) && !this.byId(o.id));
+    const distance = Math.round(angle(this.world.pos(), b.p) * RADIUS);
+    return { town: b, offers, distance, inRange: distance <= BOARD_RANGE, full: this.activeOf('board').length >= MAX_BOARD_ACTIVE };
+  }
+
+  accept(offerId: string) {
+    const b = this.board();
+    const offer = b?.offers.find(o => o.id === offerId);
+    if (!b || !offer || !b.inRange || b.full) return false;
+    const q: Quest = structuredClone(offer);
+    this.st.taken.push(q.id);
+    if (this.st.taken.length > TAKEN_CAP) this.st.taken.splice(0, this.st.taken.length - TAKEN_CAP);
+    this.issue(q, true);
+    return true;
+  }
+
+  abandon(id: string) {
+    const q = this.byId(id);
+    if (!q || (q.source !== 'board' && q.source !== 'side') || q.state !== 'active') return false;
+    questAnalytics.quest('quest_abandon', q, { step: q.step, percent: percent(q) });
+    this.st.quests = this.st.quests.filter(x => x !== q);
+    if (q.source === 'side') this.st.side[id.slice(5)] = 'offered';
+    this.retrack();
+    this.version++;
+    return true;
+  }
+
+  // ---- progress ---------------------------------------------------------------------------
+  private matches(o: Objective, s: Signal) {
+    if (o.kind !== s.kind) return false;
+    if (s.offline && ACTIVE_ONLY.has(o.kind)) return false;
+    if (o.targetId !== undefined && o.targetId !== s.id) return false;
+    if (o.notId !== undefined && o.notId === s.id) return false;
+    if (o.monsterType !== undefined && o.monsterType.toLowerCase() !== (s.monsterType ?? '').toLowerCase()) return false;
+    if (o.regionId !== undefined && o.regionId !== s.regionId) return false;
+    if (o.family !== undefined && this.palette(s.regionId) !== o.family) return false;
+    if (o.port && !s.port) return false;
+    if (s.fastTravel && o.kind === 'town' && (o.targetId !== undefined || o.notId !== undefined)) return false;
+    if (o.minDistance !== undefined && (s.distance ?? 0) < o.minDistance) return false;
+    return true;
+  }
+
+  private signal(s: Signal) {
+    for (const q of [...this.st.quests]) {
+      if (q.state !== 'active') continue;
+      const o = current(q);
+      if (!o || !this.matches(o, s)) continue;
+      if (o.distinct && s.id) {
+        q.ids ??= [];
+        if (q.ids.includes(s.id)) continue;
+        q.ids.push(s.id);
+      }
+      this.bump(q, s.amount ?? 1, !!s.offline);
+    }
+  }
+
+  private bump(q: Quest, n: number, offline: boolean) {
+    const o = current(q);
+    if (!o || n <= 0) return;
+    q.have = Math.min(o.count, q.have + n);
+    if (offline) q.offline = true;
+    const pct = percent(q);
+    if (pct >= 50 && (q.milestone ?? 0) < 50 && o.count > 1) {
+      q.milestone = 50;
+      questAnalytics.quest('quest_progress', q, { step: q.step, percent: 50 });
+    }
+    if (q.have >= o.count) this.advance(q);
+    this.version++;
+  }
+
+  private advance(q: Quest) {
+    questAnalytics.quest('quest_progress', q, { step: q.step, percent: 100 });
+    if (q.source === 'story') this.queueBeat(beatId(Number(q.id.slice(6)), q.step));
+    q.step++;
+    q.have = 0;
+    q.milestone = 0;
+    delete q.ids;
+    if (q.step >= q.steps.length) {
+      q.state = 'ready';
+      this.st.completed++;
+      questAnalytics.quest('quest_complete', q, { offline: !!q.offline });
+      if (q.source === 'daily') this.dailyDone();
+      this.notify({ title: 'Quest complete!', detail: `${q.title} · ready to claim in Quests`, tone: 'level' });
+    } else {
+      this.resolveStep(q);
+      this.notify({ title: q.title, detail: `Next: ${q.steps[q.step].label}` });
+      this.presence();
+    }
+  }
+
+  /** Streak: a completed daily on consecutive local days (docs §2.2). */
+  private dailyDone() {
+    const s = this.st.streak, day = this.today;
+    if (day <= s.lastDay) return; // same day, or the clock went backwards
+    s.count = s.lastDay === day - 1 ? s.count + 1 : 1;
+    s.lastDay = day;
+    s.best = Math.max(s.best, s.count);
+    const q = this.st.quests.find(x => x.source === 'daily' && x.state === 'ready');
+    questAnalytics.track('daily_streak', { quest_id: q?.id ?? `d:${day}`, quest_type: q?.type ?? 'daily', danger_tier: q?.tier ?? 0, source: 'daily', streak: s.count, best: s.best });
+    if (STREAK_MILESTONES.includes(s.count)) this.notify({ title: `${s.count}-day streak!`, detail: `Daily and weekly rewards +${Math.round(this.streakBonus * 100)}%`, tone: 'loot' });
+  }
+
+  /** Fill in a heading target for the current step if it has none (nearest region of the family). */
+  private resolveStep(q: Quest) {
+    const o = current(q);
+    if (!o || o.p) return;
+    const fam = o.family ?? o.near;
+    const here = this.world.pos();
+    let best: { p: V3; d: number } | null = null;
+    for (const g of this.world.regions) {
+      const ok = fam !== undefined ? g.palette === fam && !g.sea : o.kind === 'ocean' || o.kind === 'sea_kill' ? g.sea : false;
+      if (!ok && !(o.regionId !== undefined && g.id === o.regionId)) continue;
+      const d = dot(g.p, here);
+      if (!best || d > best.d) best = { p: g.p, d };
+    }
+    if (best) o.p = best.p;
+  }
+
+  /** Region objectives are satisfied by being there (on accept, on load, after offline, every tick). */
+  presence(regionId = this.world.region(), offline = false) {
+    if (regionId < 0) return;
+    this.signal({ kind: 'region', regionId, offline });
+  }
+
+  private place(kind: 'landmark' | 'town', id: string, regionId: number, port: boolean, first: boolean, offline = false, fastTravel = false) {
+    this.signal({ kind, id, regionId, port, offline, fastTravel });
+    if (first && !this.st.counted.includes(id)) {
+      this.st.counted.push(id);
+      if (this.st.counted.length > COUNTED_CAP) this.st.counted.splice(0, this.st.counted.length - COUNTED_CAP);
+      this.signal({ kind: 'discover', id, regionId, offline });
+    }
+  }
+
+  private arrive(e: WorldEvents['town_arrived'], port: boolean) {
+    const entry = this.world.journal().find(j => j.id === e.id);
+    const town: BoardTown = { townId: e.id, name: e.name, regionId: e.regionId, p: entry?.p ?? this.world.pos(), port };
+    this.st.board = town;
+    this.place('town', e.id, e.regionId, port, e.first, false, e.fastTravel);
+    this.version++;
+  }
+
+  // ---- claiming ---------------------------------------------------------------------------
+  /** What claiming would pay right now (minutes of income at the quest's level, streak bonus included). */
+  rewardFor(q: Quest) {
+    const level = Math.max(q.tier, this.game.level - 1);
+    const mult = q.source === 'daily' || q.source === 'weekly' ? 1 + this.streakBonus : 1;
+    const pm = this.eco.perMinute(this.game, level);
+    return {
+      xp: Math.max(1, Math.floor(pm.xp * q.reward.xpMin * mult)),
+      gold: Math.max(1, Math.floor(pm.gold * q.reward.goldMin * mult)),
+      gearTier: q.reward.gearTier === undefined ? 0 : Math.max(1, Math.min(8, this.eco.tierCap(level) + q.reward.gearTier)),
+      title: q.reward.title,
+      unlocks: q.reward.unlocks ?? [],
+    };
+  }
+
+  claim(id: string): ClaimResult | null {
+    const q = this.byId(id);
+    if (!q || q.state !== 'ready') return null;
+    const { xp, gold, gearTier } = this.rewardFor(q);
+    this.eco.grantXp(this.game, xp);
+    this.eco.grantGold(this.game, gold);
+    const out: ClaimResult = { quest: q, xp, gold, unlocks: [] };
+    if (gearTier) out.gear = { tier: gearTier, ...this.eco.grantGear(this.game, gearTier) };
+    if (q.reward.title && !this.st.titles.includes(q.reward.title)) {
+      this.st.titles.push(q.reward.title);
+      this.st.title ??= q.reward.title;
+      out.title = q.reward.title;
+    }
+    if (q.reward.cosmetic && !this.st.cosmetics.includes(q.reward.cosmetic)) this.st.cosmetics.push(q.reward.cosmetic);
+    out.unlocks = q.reward.unlocks ?? [];
+    for (const u of out.unlocks) this.grantUnlock(u);
+    if ((q.source === 'story' || q.source === 'side') && !this.st.completedQuests.includes(q.id)) this.st.completedQuests.push(q.id);
+    const tk = `${q.source}:${q.type}`;
+    this.st.typeCounts[tk] = (this.st.typeCounts[tk] ?? 0) + 1;
+    q.state = 'claimed';
+    this.st.quests = this.st.quests.filter(x => x !== q);
+    this.st.claimed++;
+    questAnalytics.quest('quest_claim', q, { xp, gold, gear_tier: out.gear?.tier ?? 0, title: out.title ?? '' });
+    if (q.source === 'story') {
+      const n = Number(q.id.slice(6));
+      this.queueBeat(beatId(n, 'outro'));
+      this.st.story.chapter = Math.max(this.st.story.chapter, n);
+      this.ensureStory();
+    }
+    if (q.source === 'side') this.st.side[q.id.slice(5)] = 'done';
+    this.retrack();
+    this.version++;
+    return out;
+  }
+
+  // ---- job unlocks (jobs-bridge.ts) ---------------------------------------------------------
+  private grantUnlock(u: RewardUnlock) {
+    if (u.type === 'flag' && !this.st.flags.includes(u.flag)) this.st.flags.push(u.flag);
+    this.st.jobGrants.push(u);
+    this.flushJobGrants();
+  }
+
+  /** Deliver queued unlocks to the jobs module if it is wired; otherwise keep them queued. */
+  flushJobGrants() {
+    const b = questJobsBridge();
+    if (!b || !this.st.jobGrants.length) return 0;
+    const queue = this.st.jobGrants;
+    this.st.jobGrants = [];
+    let sent = 0;
+    for (const u of queue) {
+      try {
+        if (u.type === 'unlockJob') b.unlockJob(this.game, u.jobId);
+        else if (b.setFlag) b.setFlag(this.game, u.flag);
+        sent++;
+      } catch (err) {
+        console.error('quest job unlock failed', err);
+        this.st.jobGrants.push(u);
+      }
+    }
+    this.version++;
+    return sent;
+  }
+
+  // ---- tracking and heading bias ----------------------------------------------------------
+  track(id: string | null) {
+    this.st.tracked = id && this.byId(id) ? id : null;
+    this.version++;
+  }
+
+  wearTitle(title: string | null) {
+    if (title !== null && !this.st.titles.includes(title)) return;
+    this.st.title = title;
+    this.version++;
+  }
+
+  setAutopilot(on: boolean) {
+    this.st.autopilot = on;
+    if (!on) this.applyBias(null);
+    this.version++;
+  }
+
+  /** Keep a tracked quest: prefer the current one, else story, else the newest active quest. */
+  private retrack() {
+    if (this.tracked && this.tracked.state === 'active') return;
+    const active = this.st.quests.filter(q => q.state === 'active');
+    const pick = active.find(q => q.source === 'story') ?? active.find(q => q.source === 'board') ?? active.at(-1) ?? this.st.quests[0];
+    this.st.tracked = pick?.id ?? null;
+  }
+
+  /** Where "Head toward quest" should steer for a quest, or null (no target, or already there). */
+  target(q: Quest | null = this.tracked): V3 | null {
+    if (!q || q.state !== 'active') return null;
+    const o = current(q);
+    if (!o?.p) return null;
+    const here = this.world.region();
+    if (o.family !== undefined && this.palette(here) === o.family) return null;
+    if (o.near !== undefined && this.palette(here) === o.near) return null;
+    if (o.regionId !== undefined && here === o.regionId) return null;
+    const d = angle(this.world.pos(), o.p) * RADIUS;
+    const area = o.targetId === undefined && o.family === undefined && o.regionId === undefined && o.near === undefined;
+    if (d < (area ? AREA_RADIUS : POINT_RADIUS)) return null;
+    return o.p;
+  }
+
+  private applyBias(p: V3 | null) {
+    const cur = this.world.getBias();
+    if (p) {
+      if (cur !== p) this.world.setBias(p);
+      this.ourBias = p;
+    } else if (this.ourBias) {
+      if (cur === this.ourBias) this.world.setBias(null);
+      this.ourBias = null;
+    }
+  }
+
+  // ---- ticking ----------------------------------------------------------------------------
+  /** Called a few times a second while playing: rollover, travel, presence and bias. */
+  tick() {
+    this.rollover();
+    // The away summary was collected: the next absence starts from zero.
+    if (!this.game.pending && (this.st.off.kills || this.st.off.walked)) this.st.off = { kills: 0, walked: 0 };
+    const pos = this.world.pos();
+    if (this.lastPos) {
+      const d = angle(this.lastPos, pos) * RADIUS;
+      if (d > 0 && d < TRAVEL_JUMP) this.signal({ kind: 'travel', amount: d });
+    }
+    this.lastPos = pos;
+    this.presence();
+    this.proximity(pos);
+    if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story') && !this.storyGate()) this.ensureStory();
+    // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
+    const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
+    this.applyBias(this.st.autopilot && !farm ? this.target() : null);
+  }
+
+  /** A named landmark step also completes on arrival, even if the place was discovered before (landmark_reached fires once). */
+  private proximity(pos: V3) {
+    for (const q of [...this.st.quests]) {
+      const o = current(q);
+      if (q.state !== 'active' || o?.kind !== 'landmark' || !o.targetId || !o.p) continue;
+      if (angle(pos, o.p) * RADIUS <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region() });
+    }
+  }
+
+  /**
+   * Credit time away (docs §7): a capped share of offline kills, offline walking, places recorded
+   * on the offline walk, and the region the party ended in. Never claims; active-only kinds never move.
+   */
+  syncOffline() {
+    this.rollover(); // credit goes to today's dailies after an overnight absence
+    const st = this.st;
+    const p = this.game.pending;
+    if (!p) st.off = { kills: 0, walked: 0 };
+    else {
+      // A summary smaller than what we credited is a new absence (the old one was collected unseen).
+      if (Math.floor(p.kills) < st.off.kills || Math.floor(p.walked ?? 0) < st.off.walked) st.off = { kills: 0, walked: 0 };
+      const dk = Math.max(0, Math.floor(p.kills) - st.off.kills);
+      const dw = Math.max(0, Math.floor(p.walked ?? 0) - st.off.walked);
+      st.off = { kills: Math.floor(p.kills), walked: Math.floor(p.walked ?? 0) };
+      const credit = Math.min(OFFLINE_KILL_CAP, Math.floor(dk * OFFLINE_KILL_SHARE));
+      if (credit > 0) {
+        const here = this.world.region();
+        for (const q of [...st.quests]) {
+          const o = current(q);
+          if (q.state !== 'active' || !o || o.kind !== 'kill') continue;
+          if (o.family !== undefined && this.palette(here) !== o.family) continue;
+          if (o.regionId !== undefined && here !== o.regionId) continue;
+          this.bump(q, o.monsterType ? Math.floor(credit / 4) : credit, true);
+        }
+      }
+      const tiles = Math.min(OFFLINE_TRAVEL_CAP, dw);
+      if (tiles > 0) this.signal({ kind: 'travel', amount: tiles, offline: true });
+    }
+    const counted = new Set(st.counted);
+    const fresh = this.world.journal()
+      .filter(j => j.at > st.journalMark && PASSIVE_PLACES.has(j.kind) && !counted.has(j.id))
+      .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+      .slice(0, OFFLINE_PLACES_CAP);
+    for (const j of fresh) {
+      const town = j.kind === 'town' || j.kind === 'port';
+      this.place(town ? 'town' : 'landmark', j.id, j.region, j.kind === 'port', true, true);
+    }
+    st.journalMark = Math.max(st.journalMark, this.clock());
+    this.presence(this.world.region(), true);
+    this.lastPos = this.world.pos(); // the offline walk is not live travel
+    this.version++;
+  }
+}

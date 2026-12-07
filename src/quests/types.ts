@@ -1,0 +1,149 @@
+// Quest data model (docs/quests-design.md §3). Pure types and constants: no DOM, no world imports.
+import type { V3 } from '../bigworld/sphere';
+
+export type QuestSource = 'board' | 'daily' | 'weekly' | 'story' | 'side';
+export const SOURCES: readonly QuestSource[] = ['board', 'daily', 'weekly', 'story', 'side'];
+
+export type ObjectiveKind =
+  | 'kill' | 'sea_kill' | 'region' | 'landmark' | 'town' | 'dungeon' | 'wreck'
+  | 'clear' | 'boss' | 'ocean' | 'shard' | 'travel' | 'discover';
+export const KINDS: readonly ObjectiveKind[] = [
+  'kill', 'sea_kill', 'region', 'landmark', 'town', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard', 'travel', 'discover',
+];
+/** Objectives that only move on live events (never from offline credit). */
+export const ACTIVE_ONLY: ReadonlySet<ObjectiveKind> = new Set(['sea_kill', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard']);
+
+export interface Objective {
+  kind: ObjectiveKind;
+  /** Target count (tiles for travel). */
+  count: number;
+  label: string;
+  monsterType?: string;
+  /** Biome family = region palette 0..9. */
+  family?: number;
+  regionId?: number;
+  targetId?: string;
+  notId?: string;
+  port?: boolean;
+  distinct?: boolean;
+  minDistance?: number;
+  /** Family used only to aim the heading (e.g. a story shard step): never filters events. */
+  near?: number;
+  /** Heading target / globe marker. */
+  p?: V3;
+}
+
+/**
+ * Extra unlocks a reward grants (extensible union). Delivered through the jobs bridge
+ * (jobs-bridge.ts); queued in the save until the jobs module is wired, so nothing is lost.
+ * - unlockJob: unconditional job unlock (jobs: grantJobUnlock(game, jobId, 'quest')).
+ * - flag: a quest flag the job unlock rules read (jobs: setJobFlag(game, 'quest:lost_verse')).
+ */
+export type RewardUnlock = { type: 'unlockJob'; jobId: string } | { type: 'flag'; flag: string };
+
+export interface Reward {
+  /** Minutes of income at the quest's level. */
+  xpMin: number;
+  goldMin: number;
+  /** Gear at tierCap(level) + gearTier (absent = no gear). */
+  gearTier?: number;
+  title?: string;
+  cosmetic?: string;
+  unlocks?: RewardUnlock[];
+}
+
+export type QuestState = 'active' | 'ready' | 'claimed';
+
+export interface Quest {
+  id: string;
+  source: QuestSource;
+  type: string;
+  title: string;
+  blurb: string;
+  tier: number;
+  giver?: { id: string; name: string };
+  steps: Objective[];
+  step: number;
+  have: number;
+  ids?: string[];
+  reward: Reward;
+  state: QuestState;
+  acceptedAt: number;
+  milestone?: number;
+  /** Set when offline credit moved this quest (analytics `offline` on completion). */
+  offline?: boolean;
+}
+
+export interface BoardTown { townId: string; name: string; regionId: number; p: V3; port: boolean }
+
+export interface QuestSave {
+  quests: Quest[];
+  dayKey: number;
+  weekKey: number;
+  dailyIds: string[];
+  weeklyIds: string[];
+  streak: { count: number; lastDay: number; best: number };
+  story: { chapter: number; done: boolean; beats: string[] };
+  side: Record<string, 'offered' | 'active' | 'done'>;
+  board: BoardTown | null;
+  taken: string[];
+  titles: string[];
+  title: string | null;
+  cosmetics: string[];
+  tracked: string | null;
+  autopilot: boolean;
+  journalMark: number;
+  counted: string[];
+  off: { kills: number; walked: number };
+  completed: number;
+  claimed: number;
+  pendingBeats: string[];
+  /** Quest flags earned (e.g. 'quest:lost_verse'); readable by other modules via flags.ts. */
+  flags: string[];
+  /** Ids of claimed story and side quests ('story:3', 'side:4', 'side:job:lost_verse'). */
+  completedQuests: string[];
+  /** Claims per `${source}:${type}` (e.g. 'board:hunt'). */
+  typeCounts: Record<string, number>;
+  /** Unlocks earned but not yet delivered to the jobs module (no bridge registered yet). */
+  jobGrants: RewardUnlock[];
+}
+
+export const QUEST_SAVE_VERSION = 1;
+export const MAX_BOARD_ACTIVE = 4;
+export const MAX_SIDE_ACTIVE = 3;
+export const BOARD_RANGE = 80;
+export const TAKEN_CAP = 200;
+export const COUNTED_CAP = 300;
+export const OFFLINE_KILL_SHARE = 0.25;
+export const OFFLINE_KILL_CAP = 150;
+export const OFFLINE_TRAVEL_CAP = 600;
+export const OFFLINE_PLACES_CAP = 10;
+export const STREAK_STEP = 0.1;
+export const STREAK_MAX = 0.5;
+export const STREAK_MILESTONES = [3, 7, 14, 30];
+
+export const FAMILY_NAMES = ['Meadow', 'Forest', 'Desert', 'Fen', 'Snow', 'Ember', 'Coast', 'Steppe', 'Crater', 'Veil'] as const;
+/** "the forest lands", used in objective labels. */
+export const FAMILY_LANDS = [
+  'the meadowlands', 'the forest lands', 'the dunes', 'the fens', 'the snowfields',
+  'the ember lands', 'the coral shores', 'the steppe', 'the crater lands', 'the Veilward Rim',
+] as const;
+
+export function defaultSave(now: number): QuestSave {
+  return {
+    quests: [], dayKey: -1, weekKey: -1, dailyIds: [], weeklyIds: [],
+    streak: { count: 0, lastDay: -1, best: 0 },
+    story: { chapter: 0, done: false, beats: [] },
+    side: {}, board: null, taken: [], titles: [], title: null, cosmetics: [],
+    tracked: null, autopilot: false, journalMark: now, counted: [], off: { kills: 0, walked: 0 },
+    completed: 0, claimed: 0, pendingBeats: [],
+    flags: [], completedQuests: [], typeCounts: {}, jobGrants: [],
+  };
+}
+
+export const current = (q: Quest): Objective | undefined => q.steps[q.step];
+export const percent = (q: Quest) => {
+  const o = current(q);
+  if (q.state !== 'active' || !o) return 100;
+  return Math.min(100, Math.floor(q.have / Math.max(1, o.count) * 100));
+};

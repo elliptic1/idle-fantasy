@@ -1,0 +1,64 @@
+/* Quests UI (docs/quests-design.md §6). Uses the tokens and card styles from style.css. */
+
+/* A fourth tab button: equal columns. */
+nav.has-quests { grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: 1.8cqw; }
+nav.has-quests .nav-action { gap: .45em; padding-inline: .45em; font-size: clamp(13px, 3.7cqw, 24px); }
+.quests-tab span:first-child { color: #ffd792; }
+
+/* One slim line under the region strip; tap to open. */
+.quest-tracker {
+  pointer-events: auto; display: block; width: 100%; margin-top: 4px; padding: 3px 9px;
+  border: 1px solid #f3c57566; border-radius: 7px; background: #232a39d9; color: #fff0d3;
+  font: 600 clamp(10px, 2.8cqw, 15px)/1.35 system-ui, sans-serif; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px #1c1830;
+}
+.quest-tracker:hover { background: #2e3548e6; }
+.quest-tracker.ready { color: #a8f0c6; border-color: #6fdc8c99; }
+
+.q-meta { margin-bottom: 1.6cqw; }
+.q-card { align-items: flex-start; }
+.q-card.tracked { border-color: #e6b36a; }
+.q-card.ready { border-color: #6fdc8c; background: #27352f; }
+.q-card.done { opacity: .75; }
+.q-icon {
+  flex: 0 0 auto; display: grid; place-items: center; width: clamp(30px, 8cqw, 46px); height: clamp(30px, 8cqw, 46px);
+  border-radius: 6px; background: #383b51; color: var(--gold); font-size: clamp(15px, 4.2cqw, 24px);
+}
+.q-card .row-info small { line-height: 1.3; }
+.q-step { color: #ffe0a1 !important; }
+.q-reward { color: #a8f0c6 !important; }
+.q-giver { color: #a59fb0 !important; }
+.q-bar { height: 5px; margin-top: 5px; border-radius: 3px; background: #4a515c; overflow: hidden; }
+.q-bar i { display: block; height: 100%; width: 0; background: #efbf75; transition: width .3s; }
+.q-card.ready .q-bar i { background: #6fdc8c; }
+.q-actions { display: grid; gap: 1.2cqw; flex: 0 0 auto; justify-items: stretch; }
+.q-actions .buy, .q-actions .gold-button { min-width: 17cqw; }
+.buy.q-abandon { background: #3a3346; border-color: #6e6378; color: #e8d6d6; }
+.q-tracked { display: grid; place-items: center; min-height: 32px; color: #e6b36a; font-size: clamp(10px, 2.6cqw, 14px); font-weight: 700; }
+.q-toggle { width: 100%; margin: 1.6cqw 0 .6cqw; }
+.q-toggle.on { border-color: #ffdf9b; box-shadow: inset 0 0 0 1px #ffdf9b, inset 0 -3px #1d202d83; color: #ffe0a1; }
+.q-streak { margin: -.6cqw 0 1.6cqw; color: #ffd792; }
+.q-board { margin-top: 1cqw; }
+
+.q-beat {
+  display: flex; align-items: center; gap: 2.2cqw; padding: 2cqw; margin-bottom: 2cqw;
+  border-radius: 9px; border: 1px solid #c9b8ff; background: #2f2c46;
+}
+.q-beat-icon { font-size: clamp(18px, 5cqw, 28px); color: #c9b8ff; width: 1.6em; text-align: center; }
+
+/* Pixel dialogue box. */
+.q-dialogue {
+  display: flex; gap: 3cqw; align-items: flex-start; padding: 3cqw; min-height: 34cqw;
+  border: 2px solid #e6d6b0; border-radius: 4px; background: #1c1f2e;
+  box-shadow: inset 0 0 0 2px #3c3550, 0 4px #12142080; cursor: pointer;
+}
+.q-dialogue.narrator { border-color: #8f88a8; }
+.q-dialogue.narrator p { font-style: italic; color: #d8d0e8; }
+.q-portrait { width: clamp(52px, 15cqw, 84px) !important; height: clamp(52px, 15cqw, 84px) !important; border: 2px solid #6b6274; }
+.q-words { min-width: 0; flex: 1; }
+.q-words strong { display: block; margin-bottom: 1cqw; color: var(--gold); font: bold clamp(14px, 3.8cqw, 22px) Georgia, serif; }
+.q-words p { font: clamp(13px, 3.6cqw, 20px)/1.45 ui-monospace, monospace; color: var(--cream); }
+.q-dialogue-bar { display: flex; align-items: center; justify-content: flex-end; gap: 2cqw; margin-top: 2.4cqw; }
+.q-dialogue-bar small { margin-right: auto; }
+.buy.q-skip { background: #3a3346; border-color: #6e6378; color: #e8d6d6; }
+@media (prefers-reduced-motion: reduce) { .q-bar i { transition: none; } }
