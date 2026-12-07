@@ -264,8 +264,9 @@ export function bossReady(g: Game) {
   return g.region === g.unlocked && g.unlocked < REGIONS.length - 1 && g.kills[g.region] >= KILLS_FOR_BOSS;
 }
 
-export function recordKill(g: Game, size: number) {
-  g.totalKills++;
+/** One won battle: `count` monsters toward the lifetime total, one step toward the guardian gate. */
+export function recordKill(g: Game, size: number, count = 1) {
+  g.totalKills += Math.max(1, count);
   if (size < 3) g.kills[g.region] = Math.min(KILLS_FOR_BOSS, g.kills[g.region] + 1);
 }
 

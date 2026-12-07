@@ -93,3 +93,33 @@ test('props are world-anchored: none appears, vanishes or changes region on scre
   assert.equal(changes, 0, 'no prop changed region while listed');
   assert.ok(W.blend.k > 0.15, 'the blend advanced meanwhile');
 });
+
+test('a group fight: members fall one by one, knocked-out foes never act, the whole group pays out', () => {
+  const { w, g, W } = makeWorld(1);
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  W.rollEncounter = W.rollEncounter.bind(w);
+  let e: any = null;
+  for (let k = 1; k < 400 && !(e && e.group && e.group.length >= 4); k++) { g.totalKills = 50; g.kills[1] = 20; W.spawnCount = k; e = W.rollEncounter(k * 7919, false); }
+  assert.ok(e?.group?.length >= 4, 'region 1 late rolls groups of 4');
+  const sizes = e.group.map((m: any) => m.look.size);
+  const expect = (C: typeof import('../src/combat')) => C.groupReward(g, g.region, sizes);
+  W.startBattle(e);
+  const b = W.battle;
+  const gold0 = g.gold, kills0 = g.totalKills;
+  const seenDown = new Set<number>();
+  for (let f = 0; f < 30 * 240 && W.battle; f++) {
+    const before = b.foes.map((m: any) => m.hp);
+    w.update(DT, 0);
+    b.foes.forEach((m: any, j: number) => {
+      assert.ok(m.hp <= before[j], 'foe HP only goes down');
+      if (m.hp <= 0) seenDown.add(j);
+    });
+    assert.equal(Math.round(b.foes.reduce((a: number, m: any) => a + Math.max(0, m.hp), 0)), Math.round(b.hp), 'total = sum of members');
+  }
+  assert.equal(W.battle, null, 'the fight ended');
+  assert.equal(seenDown.size, e.group.length, 'every member was knocked out');
+  return import('../src/combat').then(C => {
+    assert.equal(g.gold - gold0 >= expect(C).gold, true, 'gold for the whole group');
+    assert.equal(g.totalKills - kills0, e.group.length, 'each monster counts toward the lifetime total');
+  });
+});

@@ -9,11 +9,11 @@
 // Offline and timeskip math (economy.rates / idleRewards) is untouched and stays fast.
 //
 // How a battle runs (world.ts fight()): every round, all living actors (four heroes and the
-// foe) act once, fastest first. world.ts resolves one action, hands it to party.ts, and waits
+// 1-6 foes of the encounter, see foe-group.ts) act once, fastest first. world.ts resolves one action, hands it to party.ts, and waits
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, interval, monsterHp, partyDps, perk, type Game } from './economy';
+import { attack, BOSS_TIME, interval, monsterGold, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
 export const ROUND_SIM = 1.15;
@@ -44,11 +44,61 @@ export function battleHp(g: Game, region: number, size: number) {
  * spread over ~3 rounds at par, growing with its square root (a great foe or a party
  * behind its region takes longer).
  */
-export function roundSim(g: Game, hp: number, boss: boolean, bossTime: number) {
+export function roundSim(g: Game, hp: number, boss: boolean, bossTime: number, members = 1) {
   if (boss) return bossTime / BOSS_ROUNDS;
   const fight = hp / partyDps(g);
-  const rounds = Math.max(2, PAR_ROUNDS * Math.sqrt(fight / BASE_FIGHT));
+  // A group fight runs a few more rounds (each foe needs its own finishing blows), not n times as many.
+  const rounds = Math.max(2, PAR_ROUNDS * Math.sqrt(fight / BASE_FIGHT)) * (1 + GROUP_ROUNDS * (members - 1));
   return fight / rounds;
+}
+
+// ---- enemy groups (INTERIM numbers, like the rest of this file) ------------------------------
+// A group of n monsters is worth n^0.65 single monsters: every member has n^-0.35 of its usual
+// HP, XP and gold, so reward per HP (and the economy's balance) is unchanged while the group's
+// total grows sub-linearly. Each member also hits a little softer (n^-0.55), so a full round of
+// six foes deals ~2.2x one foe's damage, and that falls off as heroes knock members out.
+/** Extra rounds per extra group member. */
+const GROUP_ROUNDS = 0.08;
+/** Per-member share of HP, XP and gold in a group of n. */
+export const groupShare = (n: number) => n <= 1 ? 1 : n ** -0.35;
+/** Per-member multiplier on foe hits in a group of n. */
+export const groupHitScale = (n: number) => n <= 1 ? 1 : n ** -0.55;
+/** A guardian's escort: each takes this share of the guardian's HP budget (the total, and so the 10-round check, is unchanged). */
+export const ADD_SHARE = 0.07;
+/** Escorts hit softer than ordinary monsters and are worth a fraction of one. */
+export const ADD_HIT = 0.6, ADD_REWARD = 0.5;
+
+/** Max HP of each member (sizes[0] leads; size 3 = a guardian with size-1 escorts). */
+export function groupHp(g: Game, region: number, sizes: readonly number[]): number[] {
+  const n = sizes.length;
+  if (n <= 1) return [battleHp(g, region, sizes[0] ?? 1)];
+  if (sizes[0] === 3) {
+    const total = battleHp(g, region, 3), add = Math.max(1, Math.ceil(total * ADD_SHARE));
+    return sizes.map((_, j) => j === 0 ? total - add * (n - 1) : add);
+  }
+  const share = groupShare(n);
+  const base = sizes.map(s => monsterHp(region, s) * share);
+  const sum = base.reduce((a, b) => a + b, 0);
+  // No one-shots: the group's total is at least the single-foe floor times n^0.65.
+  const big = Math.max(...sizes);
+  const floor = MIN_ROUNDS[big] ? MIN_ROUNDS[big] * partyDps(g) * ROUND_SIM * n * share : 0;
+  const k = Math.max(1, floor / sum);
+  return base.map(h => Math.max(1, Math.ceil(h * k)));
+}
+
+/** XP and gold for beating the whole group (the loot roll is in world.ts). */
+export function groupReward(g: Game, region: number, sizes: readonly number[]) {
+  const n = sizes.length;
+  let xp = 0, gold = 0;
+  if (sizes[0] === 3) {
+    xp = monsterXp(g, region, 3) + (n - 1) * Math.ceil(monsterXp(g, region, 1) * ADD_REWARD);
+    gold = monsterGold(g, region, 3) + (n - 1) * Math.ceil(monsterGold(g, region, 1) * ADD_REWARD);
+  } else {
+    const share = groupShare(n);
+    for (const s of sizes) { xp += monsterXp(g, region, s) * share; gold += monsterGold(g, region, s) * share; }
+    xp = Math.ceil(xp); gold = Math.ceil(gold);
+  }
+  return { xp, gold };
 }
 
 /** Damage of one hero action: its old DPS share over one round (spells and crits as before). */
@@ -64,13 +114,21 @@ export function foeSpeed(archetype: number, region: number, boss: boolean) {
   return (boss ? 1 : FOE_SPEED[archetype] ?? 1) * (1 + 0.2 * region);
 }
 
-const speedScratch = new Float64Array(5);
-/** Fill `order` with actors 0..3 (heroes) and 4 (the foe), fastest first. */
-export function turnOrder(g: Game, archetype: number, region: number, boss: boolean, order: number[]) {
+const speedScratch = new Float64Array(10);
+/**
+ * Fill `order` with actors 0..3 (heroes) and 4 + j (foe j of the group), fastest first.
+ * `archetypes` is one archetype (a lone foe) or each member's; with `boss`, member 0 is the
+ * guardian and the rest its escorts. Members of the same kind act a hair apart (j order).
+ */
+export function turnOrder(g: Game, archetypes: number | readonly number[], region: number, boss: boolean, order: number[]) {
+  const list = typeof archetypes === 'number' ? [archetypes] : archetypes;
   for (let i = 0; i < 4; i++) speedScratch[i] = 1 / interval(g, i);
-  speedScratch[4] = foeSpeed(archetype, region, boss);
   order.length = 0;
-  order.push(0, 1, 2, 3, 4);
+  order.push(0, 1, 2, 3);
+  for (let j = 0; j < list.length && j < 6; j++) {
+    speedScratch[4 + j] = foeSpeed(list[j], region, boss && j === 0) * (1 - 0.01 * j);
+    order.push(4 + j);
+  }
   order.sort((a, b) => speedScratch[b] - speedScratch[a] || a - b);
   return order;
 }
@@ -95,14 +153,14 @@ export function heroMaxHp(g: Game, i: number) {
 /** Fraction of the struck hero's max HP one foe hit takes. */
 const HIT = 0.13;
 const SIZE_HIT = [0, 1, 1.3, 0.5];   // a guardian's 2-3 blows each hit softer
-export function foeHit(g: Game, region: number, size: number, target: number, jitter: number) {
+export function foeHit(g: Game, region: number, size: number, target: number, jitter: number, scale = 1) {
   // How far the party is behind its region: 1 at par, 2 means fights take twice as long.
   // Hits grow with its square root, like the round count, so HP lost per fight ~ pressure.
   const strain = Math.sqrt(Math.min(16, monsterHp(region, 1) / partyDps(g) / BASE_FIGHT));
   const h = g.heroes[target], armor = g.gear[target * 3 + 1];
   const guard = 1 / (1 + 0.1 * perk(g, 1));                     // Knights shield the party
   const defence = STURDY[h.job] * 1.12 ** (armor.tier - 1);       // armor tier hardens the hero
-  return Math.min(size === 3 ? 0.6 : 0.75, HIT * SIZE_HIT[size] * strain * guard * jitter / defence);
+  return Math.min(size === 3 ? 0.6 : 0.75, HIT * SIZE_HIT[size] * strain * guard * jitter * scale / defence);
 }
 
 export const alive = (i: number) => partyHp[i] > 0;

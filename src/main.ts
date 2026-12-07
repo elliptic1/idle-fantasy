@@ -170,7 +170,7 @@ function refreshHud() {
   byId('biome').textContent = REGIONS[game.region].name;
   const k = game.kills[game.region];
   const last = game.unlocked >= REGIONS.length - 1 && game.region === game.unlocked;
-  byId('gate').textContent = game.region < game.unlocked ? 'Cleared' : last ? 'The far edge' : k >= KILLS_FOR_BOSS ? 'Guardian awaits' : `${k} / ${KILLS_FOR_BOSS} foes`;
+  byId('gate').textContent = game.region < game.unlocked ? 'Cleared' : last ? 'The far edge' : k >= KILLS_FOR_BOSS ? 'Guardian awaits' : `${k} / ${KILLS_FOR_BOSS} battles`;
   byId<HTMLProgressElement>('journey').value = game.region < game.unlocked || last ? 1 : k / KILLS_FOR_BOSS;
   const s = world.status;
   encounter.hidden = !s.label || !playing;

@@ -3,34 +3,28 @@ import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BIOMES } from './palettes';
 import { BiomeBlend, BLEND_WALK_SECONDS, type BlendedBiome } from './biome-blend';
-import { ADJECTIVES, REGIONS, type Element } from './content';
+import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import {
-  BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, loot,
-  gearLevel, gearType, heroNames, lootTier, monsterGold, monsterXp, perk, recordKill, spells, type Game,
+  BIG_CHANCE, BOSS_TIME, KILLS_FOR_BOSS, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, loot,
+  gearLevel, gearType, heroNames, lootTier, monsterGold, perk, recordKill, spells, type Game,
 } from './economy';
 import {
-  BOSS_ROUNDS, KO_REVIVE, REST_BELOW, REST_UNTIL, WIPE_REVIVE, alive, attackName, battleHp, foeHit, foeStyle,
-  heroActionDamage, heroMaxHp, partyAverage, partyDown, partyHp, regen, revive, roundSim, turnOrder,
+  ADD_HIT, BOSS_ROUNDS, KO_REVIVE, REST_BELOW, REST_UNTIL, WIPE_REVIVE, alive, attackName, foeHit, foeStyle, groupHitScale, groupHp,
+  groupReward, heroActionDamage, heroMaxHp, partyAverage, partyDown, partyHp, regen, revive, roundSim, turnOrder,
 } from './combat';
+import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
+import { PARTY_Z, W, H, R, ALT, F, CENTER_Y, SIN, COS, project } from './projection';
 import type { Sfx, Track } from './audio';
 import {
-  drawHero, drawShots, foeDistance, foeHits, foePose, nearestHero, partyFrame, partyFwd, partySide, queueFoeTurn, queueTurn,
-  setReach, HERO_SCALE,
-  roundPause, setNumberFormat, shownHp, stepTurns, turnsBusy,
+  drawHero, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, nearestHero, partyFrame, partyFwd, partySide,
+  queueFoeTurn, queueTurn, setReach, HERO_SCALE,
+  roundPause, setNumberFormat, shownFoeHp, stepTurns, turnsBusy,
 } from './party';
+
+export { project };
 
 setNumberFormat(format);
 
-const W = 180;
-const H = 320;
-const R = 34;
-const ALT = 3.7;
-const F = 152;
-const PITCH = 0.81;
-const CENTER_Y = 202;
-const SIN = Math.sin(PITCH);
-const COS = Math.cos(PITCH);
-const PARTY_Z = 2.3;   // camera distance behind the party: lower on screen than 1.0's 2.9
 const SPEED = 2.25;
 const BIOMES_TURF = BIOMES.map(b => b.turf);
 /** Visible world extent from the camera: the curved horizon is ~14 units ahead, ±8 sideways at most. */
@@ -63,19 +57,6 @@ const rays = Array.from({ length: W * H }, (_, i) => {
   const y = R + ALT + t * dy;
   return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
 });
-
-export function project(side: number, fwd: number) {
-  const x = Math.tan(side / R);
-  const z = Math.tan(fwd / R);
-  const y = R / Math.hypot(x, 1, z);
-  const v = y - R - ALT;
-  const depth = y * z * COS - v * SIN;
-  if (depth <= 1 || z < 0 || (R + ALT) * y < R * R) return null;
-  const sx = Math.round(W / 2 + F * x * y / depth);
-  if (sx < -40 || sx >= W + 40) return null;
-  const sy = Math.round(CENTER_Y - F * (v * COS + y * z * SIN) / depth);
-  return { x: sx, y: sy, depth, scale: clamp(Math.round(6 / depth * 4) / 4, 0.25, 1.5) };
-}
 
 export function pathX(z: number) {
   return Math.sin(z * 0.045) * 1.45 + Math.sin(z * 0.011) * 1.8;
@@ -149,14 +130,26 @@ export interface Signals {
   collected?: (kind: 'gear' | 'gold') => void;
 }
 
-interface Target { x: number; z: number; look: MonsterLook; name: string; boss: boolean }
+/** One monster of an encounter: its look and name, and its battle spot (party-relative). */
+interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: number }
+/**
+ * An encounter on the map: `look` / `name` are the leader's look and the group's label.
+ * `group` (2-6 members, foe-group.ts) is absent for a lone monster, which keeps the classic
+ * spot in front of the party; `engage` is how far ahead the party stops to fight.
+ */
+interface Target { x: number; z: number; look: MonsterLook; name: string; boss: boolean; group?: MemberSpec[]; engage?: number }
+/** A group member in battle (party.ts reads it as a FoeView). */
+interface Member extends MemberSpec { hp: number; max: number }
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
+  /** The encounter; hp / max are the whole group's totals (the fight is won at 0). */
   foe: Target; hp: number; max: number; elapsed: number;
+  /** Every member, leader first; KO'd members stay in the list with hp 0 (their turns are skipped). */
+  foes: Member[]; archetypes: number[];
   next: number[]; actions: number[]; swing: number[]; cast: number[];
   floats: Float[]; fx: Fx[]; flash: number; done: number;
-  /** Rounds: actors in speed order (0..3 heroes, 4 foe), next index, pause between rounds. */
+  /** Rounds: actors in speed order (0..3 heroes, 4 + j foe j), next index, pause between rounds. */
   round: number; order: number[]; pos: number; pause: number;
   /** Sim seconds elapsed (rounds x sim seconds per round); the guardian limit counts this. */
   sim: number; roundSim: number;
@@ -208,7 +201,7 @@ export class World {
 
   get status() {
     const b = this.battle;
-    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
+    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : this.battleLabel(b), battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
     if (this.resting) return { label: 'Resting…', battle: false, boss: false, timer: 0 };
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the banner says it
@@ -217,6 +210,15 @@ export class World {
   }
 
   get fighting() { return !!this.battle; }
+
+  /** The encounter pill: the group's label, with how many are still standing once some fall. */
+  private battleLabel(b: Battle) {
+    const n = b.foes.length;
+    if (n <= 1) return b.foe.name;
+    let up = 0;   // as shown on screen: a foe counts as down once its knockout plays
+    for (let j = 0; j < n; j++) if (foeStanding(b, j)) up++;
+    return up < n && up > 0 ? `${b.foe.name} · ${up} left` : b.foe.name;
+  }
   /** True while a chest is being opened on screen (a tap calls skipReveal()). */
   get revealing() { return this.reveal.busy; }
   skipReveal() { this.reveal.skip(); }
@@ -296,18 +298,11 @@ export class World {
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, g.region);
       const boss = bossReady(g);
-      // Across a biome blend the roster (looks and names) comes from the new region with the
-      // blend's probability; stats always use g.region, so rewards and offline math are unchanged.
-      const shown = boss ? g.region : this.blend.regionFor(((roll >>> 20) % 1000) / 1000);
-      const info = REGIONS[shown];
-      const pick = roll % info.roster.length;
-      const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
-      const archetype = boss ? info.boss : info.roster[pick];
-      const hue = boss ? (info.hue[0] + 180) % 360 : info.hue[pick];
-      const adj = ADJECTIVES[shown][(roll >>> 12) % 4];
-      const name = boss ? info.bossName : `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
-      this.enemy = { x: g.x + ((roll >>> 16) % 3 - 1) * 0.6, z: g.z + 10, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
-      if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
+      this.enemy = this.rollEncounter(roll, boss);
+      if (boss) {
+        const adds = (this.enemy.group?.length ?? 1) - 1;
+        this.signals.toast({ title: `${REGIONS[g.region].bossName} blocks the way!`, detail: adds ? `It brings ${adds === 1 ? 'an escort' : `${adds} escorts`}. Defeat it to relight the Waystone.` : 'Defeat it to relight the Waystone.', tone: 'boss' });
+      }
     }
     // A visible foe is never dropped. As the party nears it, it comes toward the party's lane
     // (even if the party is detouring to a chest); when the party reaches its battle spot the
@@ -317,19 +312,66 @@ export class World {
     this.closing = false;
     if (!e) return;
     const ahead = e.z - g.z;
-    if (ahead < 7) e.x += clamp(g.x + 0.04 - e.x, -1, 1) * Math.min(1, dt * 2.6);
-    if (ahead <= foeDistance({ foe: { look: e.look } }) + 0.02) {
-      if (Math.abs(g.x + 0.04 - e.x) > 0.06) { this.closing = true; return; }
+    // A lone foe lines up just right of centre (its classic spot); a group centres on the party.
+    const lane = e.group ? 0 : 0.04;
+    if (ahead < 7) e.x += clamp(g.x + lane - e.x, -1, 1) * Math.min(1, dt * 2.6);
+    if (ahead <= this.engageAt(e) + 0.02) {
+      if (Math.abs(g.x + lane - e.x) > 0.06) { this.closing = true; return; }
       this.startBattle(e);
       this.enemy = null;
     }
   }
 
+  /** How far ahead of the party an encounter stops to fight (its front row's spot). */
+  private engageAt(e: Target) { return e.group ? e.engage ?? 2.8 : foeDistance({ foe: { look: e.look } }); }
+
+  /**
+   * Roll an encounter: 1-6 monsters (foe-group.ts groupSize; a guardian brings 0-2 escorts),
+   * drawn from the shown region's roster. About half the members are the leader's kind (a
+   * pack), the rest other locals, so groups mix types the biome actually has. Across a biome
+   * blend the roster comes from the new region with the blend's probability; stats always use
+   * g.region, so rewards and offline math are unchanged.
+   */
+  private rollEncounter(roll: number, boss: boolean): Target {
+    const g = this.game;
+    const shown = boss ? g.region : this.blend.regionFor(((roll >>> 20) % 1000) / 1000);
+    const info = REGIONS[shown], len = info.roster.length;
+    const n = boss ? 1 + guardianAdds(g.region)
+      : Math.min(MAX_GROUP, groupSize(g.region, g.kills[g.region] / KILLS_FOR_BOSS, hash(g.seed, this.spawnCount, 913), g.totalKills < 6));
+    const pick = roll % len;
+    // A Great monster leads groups of up to five (six never leaves room for its size).
+    const size = boss ? 3 : n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
+    const adj = ADJECTIVES[shown][(roll >>> 12) % 4];
+    const nameOf = (arch: number, sz: number) => `${sz === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[arch] ?? 'Beast'}`;
+    const lead: MemberSpec = {
+      look: { archetype: boss ? info.boss : info.roster[pick], hue: boss ? (info.hue[0] + 180) % 360 : info.hue[pick], size: size as 1 | 2 | 3, seed: roll },
+      name: boss ? info.bossName : nameOf(info.roster[pick], size), side: 0.04, fwd: 0,
+    };
+    const x = g.x + ((roll >>> 16) % 3 - 1) * 0.6, z = g.z + 10;
+    if (n <= 1) return { x, z, look: lead.look, name: lead.name, boss };
+    const members = [lead];
+    for (let k = 1; k < n; k++) {
+      const r = hash(roll, k, 41);
+      const idx = !boss && r % 100 < 55 || len < 2 ? pick : (pick + 1 + (r >>> 8) % (len - 1)) % len;
+      members.push({ look: { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r }, name: nameOf(info.roster[idx], 1), side: 0, fwd: 0 });
+    }
+    const slots = groupSlots(members.map(m => m.look.size));
+    if (!slots) return { x, z, look: lead.look, name: lead.name, boss };   // never happens (tests lay out every composition)
+    members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
+    const same = members.every(m => m.look.archetype === lead.look.archetype && m.look.size === lead.look.size);
+    const name = same ? `${lead.name} ×${n}` : `${lead.name} +${n - 1}`;
+    return { x, z, look: lead.look, name, boss, group: members, engage: Math.min(...slots.map(q => q.fwd)) };
+  }
+
   private startBattle(foe: Target) {
-    const max = battleHp(this.game, this.game.region, foe.look.size);
-    const sim = roundSim(this.game, max, foe.boss, BOSS_TIME);
+    const g = this.game;
+    const specs: MemberSpec[] = foe.group ?? [{ look: foe.look, name: foe.name, side: 0.04, fwd: foeDistance({ foe }) }];
+    const hps = groupHp(g, g.region, specs.map(m => m.look.size));
+    const foes: Member[] = specs.map((m, j) => ({ ...m, hp: hps[j], max: hps[j] }));
+    const max = hps.reduce((a, v) => a + v, 0);
+    const sim = roundSim(g, max, foe.boss, BOSS_TIME, foes.length);
     this.battle = {
-      foe, hp: max, max, elapsed: 0,
+      foe, hp: max, max, elapsed: 0, foes, archetypes: foes.map(m => m.look.archetype),
       next: [0, 0, 0, 0], actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
       floats: [], fx: [], flash: 0, done: 0,
       round: 0, order: [], pos: 0, pause: 0.35, sim: 0, roundSim: sim, wipe: 0,
@@ -369,13 +411,13 @@ export class World {
         if (b.foe.boss && b.round >= BOSS_ROUNDS) { this.finish(false); return; }
       }
       b.round++;
-      turnOrder(g, b.foe.look.archetype, g.region, b.foe.boss, b.order);
+      turnOrder(g, b.archetypes, g.region, b.foe.boss, b.order);
       b.pos = 0;
       if (b.round > 1) { b.pause = roundPause(); return; }
     }
     const actor = b.order[b.pos++];
     if (actor < 4) this.heroAction(actor);
-    else this.foeAction();
+    else this.foeAction(actor - 4);
     if (b.hp <= 0) b.done = 0.45;
     else if (partyDown()) b.wipe = 1.6;
   }
@@ -390,37 +432,101 @@ export class World {
     const crit = hash(g.seed, b.actions[i] * 7 + i, b.round * 5 + this.spawnCount) % 10 === 0;
     const jitter = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
     const dmg = heroActionDamage(g, i, b.roundSim, spell ? spell.power : 1, crit, jitter);
-    b.hp = Math.max(0, b.hp - dmg);
+    const t = this.pickTarget(i, dmg);
+    if (t < 0) return;
     if (spell) b.cast[i] = 0;
     else b.swing[i] = 0;
+    // Spells and sweeping skills catch neighbours of the target too (a group fight's AoE):
+    // magic hits the two nearest others for half, ground-shakers (earth) two for 35%, blade
+    // sweeps (slash) one for 40%. Overkill is wasted, never carried over.
+    const applied = this.applied.fill(0), splash = this.splash.fill(0);
+    applied[t] = this.damageFoe(t, dmg);
+    if (spell && b.foes.length > 1) {
+      const magic = isMagic(spell.element), k = magic ? 0.5 : spell.element === 'earth' ? 0.35 : 0.4;
+      for (const o of this.nearestFoes(t, magic || spell.element === 'earth' ? 2 : 1)) {
+        splash[o] = Math.max(1, Math.round(dmg * k));
+        applied[o] = this.damageFoe(o, splash[o]);
+      }
+    }
     // Presentation (step out, swing, number, step back) is sequenced by party.ts.
-    queueTurn(b, i, dmg, crit, spell ? spell.name : null, spell ? spell.element : null);
+    queueTurn(b, i, dmg, crit, spell ? spell.name : null, spell ? spell.element : null, t, splash, applied);
+  }
+  private readonly applied = new Float64Array(6);
+  private readonly splash = new Float64Array(6);
+
+  /** Take up to `dmg` HP from foe j (and the group total); returns what it actually lost. */
+  private damageFoe(j: number, dmg: number) {
+    const b = this.battle!, m = b.foes[j];
+    const lost = Math.min(dmg, Math.max(0, m.hp));
+    m.hp -= lost;
+    b.hp = Math.max(0, b.hp - lost);
+    return lost;
+  }
+
+  /**
+   * Hero i's target: a foe this blow finishes (the toughest such, so nothing is wasted), else
+   * the weakest standing foe (focus fire thins a group fastest), ties going to the foe nearest
+   * the hero's side of the line, so the party spreads out on a fresh group.
+   */
+  private pickTarget(i: number, dmg: number) {
+    const b = this.battle!;
+    const heroSide = b.foes.length > 1 ? HERO_LINE[i].side : 0;
+    let kill = -1, weak = -1;
+    for (let j = 0; j < b.foes.length; j++) {
+      const m = b.foes[j];
+      if (m.hp <= 0) continue;
+      if (m.hp <= dmg) { if (kill < 0 || m.hp > b.foes[kill].hp) kill = j; continue; }
+      if (weak < 0) { weak = j; continue; }
+      const w = b.foes[weak], fw = w.hp / w.max, fm = m.hp / m.max;
+      if (fm < fw - 0.02 || (Math.abs(fm - fw) <= 0.02 && Math.abs(m.side - heroSide) < Math.abs(w.side - heroSide))) weak = j;
+    }
+    return kill >= 0 ? kill : weak;
+  }
+
+  /** The `count` standing foes nearest foe t (by battle spot), for splash damage. */
+  private nearestFoes(t: number, count: number) {
+    const b = this.battle!, at = b.foes[t], out: number[] = [];
+    const d = (m: Member) => Math.hypot(m.side - at.side, (m.fwd - at.fwd) * 0.6);
+    for (let n = 0; n < count; n++) {
+      let best = -1;
+      for (let j = 0; j < b.foes.length; j++) {
+        if (j === t || b.foes[j].hp <= 0 || out.includes(j)) continue;
+        if (best < 0 || d(b.foes[j]) < d(b.foes[best])) best = j;
+      }
+      if (best < 0) break;
+      out.push(best);
+    }
+    return out;
   }
 
   /** INTERIM real enemy damage (combat.ts); the big-world lead's §4.5 math replaces foeHit(). */
-  private foeAction() {
+  private foeAction(j: number) {
     const g = this.game;
     const b = this.battle!;
-    const look = b.foe.look;
-    const roll = hash(g.seed, b.round * 31 + this.spawnCount, look.seed);
+    const m = b.foes[j];
+    if (!m || m.hp <= 0) return;   // knocked out: its turn is skipped
+    const look = m.look, guardian = b.foe.boss && j === 0;
+    const roll = hash(g.seed, b.round * 31 + this.spawnCount + j * 977, look.seed);
     let living = 0;
     for (let i = 0; i < 4; i++) if (alive(i)) living++;
     if (!living) return;
     let pick = roll % living, target = 0;
     for (let i = 0; i < 4; i++) if (alive(i) && pick-- === 0) { target = i; break; }
-    const hits = b.foe.boss ? 2 + (roll >>> 8) % 2 : 1;
-    const per = foeHit(g, g.region, look.size, target, 0.85 + ((roll >>> 4) % 31) / 100);
+    const hits = guardian ? 2 + (roll >>> 8) % 2 : 1;
+    // Group members hit softer (combat.groupHitScale, by the group's starting size); a guardian's escorts softer still.
+    const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
+    const per = foeHit(g, g.region, look.size, target, 0.85 + ((roll >>> 4) % 31) / 100, scale);
     const max = heroMaxHp(g, target);
     let landed = 0;
     for (let k = 0; k < hits && partyHp[target] > 0; k++) { partyHp[target] = Math.max(0, partyHp[target] - per); landed++; }
-    queueFoeTurn(b, target, Math.max(1, Math.round(per * max)), per, landed, foeStyle(look.archetype, b.foe.boss), attackName(look.archetype, b.foe.boss), look.hue);
+    queueFoeTurn(b, target, Math.max(1, Math.round(per * max)), per, landed, foeStyle(look.archetype, guardian), attackName(look.archetype, guardian), look.hue, j);
   }
 
   private finish(won: boolean, wiped = false) {
     const g = this.game;
     const b = this.battle!;
     this.battle = null;
-    const size = b.foe.look.size;
+    const size = b.foe.look.size, sizes = b.foes.map(m => m.look.size), n = b.foes.length;
     if (wiped) {
       // INTERIM wipe (combat.ts): no reward, the foe is gone, the party regroups and rests.
       // §4.5's camp respawn (walk back to the nearest safe town) replaces this in big-world.
@@ -442,14 +548,14 @@ export class World {
       this.signals.save();
       return;
     }
-    const xp = monsterXp(g, g.region, size);
-    const gold = monsterGold(g, g.region, size);
+    // The whole group pays out (combat.groupReward): every member's XP and gold at its group share.
+    const { xp, gold } = groupReward(g, g.region, sizes);
     earnXp(g, xp);
     earnGold(g, gold);
-    recordKill(g, size);
+    recordKill(g, size, n);
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
-    this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
+    this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
     if (size === 3) {
       const from = REGIONS[g.region].name;
       if (defeatBoss(g)) {
@@ -459,8 +565,10 @@ export class World {
         this.reset();
       }
       this.signals.music('overworld');
-    } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
-      this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
+    } else if (hash(g.seed, g.totalKills, 77) % 100 < (3 + 2 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
+      // A bigger group is likelier to drop something (+25% per extra member).
+      const by = b.foes[0].name;
+      this.dropLoot(lootTier(g.region, hash(g.seed, g.totalKills, 3)), n > 1 ? `Dropped by the ${by}'s group` : 'Dropped by the ' + by);
     }
     this.signals.save();
   }
@@ -553,7 +661,11 @@ export class World {
 
     if (this.enemy) {
       const e = this.enemy;
-      at(e.x, e.z, () => monster(ctx, e.look, this.clock, false));
+      if (e.group) {
+        // The group walks up in its battle formation, so nobody moves when the fight starts.
+        const engage = this.engageAt(e);
+        e.group.forEach((m, j) => at(e.x + m.side, e.z + m.fwd - engage, () => monster(ctx, m.look, this.clock + j * 0.37, false), 1));
+      } else at(e.x, e.z, () => monster(ctx, e.look, this.clock, false));
     }
     if (this.treasure) {
       const t = this.treasure;
@@ -567,17 +679,26 @@ export class World {
 
     const b = this.battle;
     if (b) {
-      at(g.x + 0.04, g.z + foeDistance(b), () => {
-        box(ctx, '#00000040', -14, -1, 28, 3);
-        foePose(ctx, b);
-        monster(ctx, b.foe.look, this.clock, false);  // no white flash: knockback + sparks instead
-        foeHits(ctx, b);
-        const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
-        box(ctx, ink, -16, top, 32, 5);
-        box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-        const w = Math.ceil(30 * shownHp(b) / b.max);
-        if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-        ctx.globalAlpha = 1;
+      // Each foe at its own spot (a group draws at a fixed 1x, see foe-group.ts), with its own HP bar.
+      const grp = b.foes.length > 1;
+      b.foes.forEach((m, j) => {
+        if (!foeVisible(b, j)) return;
+        const x = g.x + (grp ? m.side : 0.04), z = g.z + (grp ? m.fwd : foeDistance(b));
+        at(x, z, () => {
+          const up = foeStanding(b, j), size = m.look.size;
+          const half = grp ? (size === 3 ? 26 : size === 2 ? 18 : 12) : 14;
+          if (up) box(ctx, '#00000040', -half, -1, half * 2, 3);
+          foePose(ctx, b, j);
+          monster(ctx, m.look, this.clock + j * 0.37, false);  // no white flash: knockback + sparks instead
+          foeHits(ctx, b, j);
+          ctx.globalAlpha = 1;
+          if (!up) return;
+          const top = foeBarY(size, grp), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
+          box(ctx, ink, -bw / 2, top, bw, grp ? 4 : 5);
+          box(ctx, '#7a2f45', -bw / 2 + 1, top + 1, bw - 2, grp ? 2 : 3);
+          const w = Math.ceil((bw - 2) * shownFoeHp(b, j) / m.max);
+          if (w) box(ctx, b.foe.boss && j === 0 ? '#ff9a52' : '#9fe070', -bw / 2 + 1, top + 1, w, grp ? 2 : 3);
+        }, grp ? 1 : 0);
       });
     }
 
