@@ -10,6 +10,7 @@ import { jobLevel, isPromoted } from '../jobs/state';
 import { jobTitle, learnedAbilities, nextAbility } from '../jobs/progression';
 import { rarityOf } from '../treasure';
 import { heroScale } from './heroScale';
+import { BASE, setBase } from '../projection';
 import { PixelButton, PixelIcon, PixelPanel } from './pixel';
 
 export interface HeroViewDeps {
@@ -50,7 +51,8 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   const canvas = d.node('canvas', 'hv-sprite');
   canvas.setAttribute('aria-label', 'Tap the hero to pose');
   const art = document.createElement('canvas');
-  art.width = PORTRAIT_BOX.w; art.height = PORTRAIT_BOX.h;
+  // Drawn at the world's backing resolution (projection BASE), so the hi-res hero sprites show.
+  art.width = PORTRAIT_BOX.w * BASE; art.height = PORTRAIT_BOX.h * BASE;
   const dots = d.node('div', 'hv-dots');
   stage.append(canvas, dots);
   const info = d.node('div', 'hv-info');
@@ -62,7 +64,9 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const r = root.getBoundingClientRect();
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const s = heroScale(r.width - 24, r.height, dpr);
-    canvas.width = PORTRAIT_BOX.w * s.k; canvas.height = PORTRAIT_BOX.h * s.k;
+    // A multiple of BASE keeps every backing pixel the same size on screen.
+    const k = s.k >= BASE ? s.k - (s.k % BASE) : s.k;
+    canvas.width = PORTRAIT_BOX.w * k; canvas.height = PORTRAIT_BOX.h * k;
     canvas.style.width = canvas.style.height = `${s.css}px`;
   };
 
@@ -73,6 +77,8 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const a = art.getContext('2d')!;
     a.setTransform(1, 0, 0, 1, 0, 0);
     a.clearRect(0, 0, art.width, art.height);
+    a.setTransform(BASE, 0, 0, BASE, 0, 0);
+    setBase(a, BASE);
     a.imageSmoothingEnabled = false;
     a.translate(PORTRAIT_BOX.footX, PORTRAIT_BOX.footY);
     drawHeroPortrait(a, g, i, now / 1000, pose, poseT);
