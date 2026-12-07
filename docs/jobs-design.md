@@ -1,0 +1,194 @@
+# Idle Fantasy 1.1 — Job system design
+
+Todd: "Make more jobs available like white magician, black magician, red magician, thief, paladin, warrior, and a bunch of them."
+
+1.0/1.1 has four fixed jobs (Warrior, Knight, Rogue, Arcanist) that a hero can switch between freely on the Heroes screen. They differ in base attack, one economy perk and five hero-level skills. This design grows that into a classic job system with 21 jobs, job levels, unlocks, abilities, battle AI and a distinct look for each job.
+
+## 1. Rules
+
+- **Party of 4, always.** Every hero always has exactly one job. A job change swaps the hero's job and nothing else. Duplicate jobs are allowed; the economy perks already diminish when stacked.
+- **Job change happens at towns.** It's allowed within 80 tiles of the last town or port the party arrived at (the same range quests use for boards), while standing in a town, or before the first fight of a new game. Otherwise the picker explains "Visit a town to change jobs".
+- **No progress without spending.** Job levels are bought with XP from the shared pool, like hero levels. Fighting never raises a job level by itself. Unlocks that cost Star Shards need a tap ("Attune").
+- **Hero level is kept.** Each hero keeps its hero level (bought with XP, shared by all of that hero's jobs) and has a separate **job level per job** (1–8). Switching back to a job restores its job level.
+- **Original names.** The job titles are the generic fantasy classes Todd asked for. All ability, spell, song and summon names are original.
+- **Merge-friendly.** All logic lives in `src/jobs/*`, with tests in `tests/jobs.test.ts`. Other files get short call sites marked `// [jobs]`.
+
+## 2. Jobs
+
+The index is the save value (`hero.job`). Indices 0–3 keep their 1.0 meaning, so old saves need no remapping:
+
+| # | Job | Role | Weapon (gear row) | Armor row / class | Attack animation | Perk |
+|---|---|---|---|---|---|---|
+| 0 | Warrior | Front-line damage | sword | armor · heavy | slash | +20% battle gold |
+| 1 | Knight | Guard, cover | spear | shield · heavy | thrust | party attacks faster |
+| 2 | Thief (was Rogue) | Steal, flee, speed | dagger | helmet · light | stab / throw | more chests and loot |
+| 3 | Black Mage (was Arcanist) | Elemental magic | staff | armor · robe | bolt cast | +15% XP |
+| 4 | White Mage | Heal, raise, ward | staff | helmet · robe | holy cast | — |
+| 5 | Monk | Fists, counters, self-heal | staff (knuckle staff) | helmet · light | flurry | +20% battle gold |
+| 6 | Red Mage | Light magic of both kinds | sword | armor · light | slash + cast | +15% XP |
+| 7 | Paladin | Cover, holy blade, heal | sword | shield · heavy | overhead smash | party attacks faster |
+| 8 | Ranger | Bow volleys | dagger (bow drawn) | helmet · light | bow shot | more chests and loot |
+| 9 | Dragoon | Jump | spear | armor · heavy | jump | +20% battle gold |
+| 10 | Summoner | Summons | staff | helmet · robe | bolt cast | +15% XP |
+| 11 | Bard | Songs (buffs, regen) | dagger (harp drawn) | helmet · light | strum | party attacks faster |
+| 12 | Ninja | Throw, speed | dagger | helmet · light | throw | more chests and loot |
+| 13 | Samurai | Quick-draw | sword | armor · heavy | quick-draw | +20% battle gold |
+| 14 | Dark Knight | Power for HP | sword | armor · heavy | overhead smash | +20% battle gold |
+| 15 | Time Mage | Haste, slow | staff | helmet · robe | bolt cast | party attacks faster |
+| 16 | Blue Mage | Monster lore | sword | helmet · light | slash + cast | +15% XP |
+| 17 | Geomancer | Terrain magic | axe | helmet · light | overhead smash | more chests and loot |
+| 18 | Dancer | Random dances | dagger | helmet · light | spin | more chests and loot |
+| 19 | Berserker | Always attacks, hits hard | axe | armor · heavy | overhead smash | +20% battle gold |
+| 20 | Sage | Both healing and magic | staff | armor · robe | bolt cast | +15% XP |
+
+**Gear family.** A hero's three gear rows (weapon, armor, trinket) keep their tier and level through a job change. The job decides what the weapon and armor rows *are*: the weapon row's type, whether the armor row is a shield, helmet or body armor, and its class. The class sets damage taken in battle: heavy ×0.8, light ×1.0, robe ×1.15. Ranger and Bard draw a bow or harp in hand while their gear row stays a dagger, so the loot and gear economy needs no new item types.
+
+**Stat growth.** Each job has attack base and growth per hero level (0–3 keep their 1.0 numbers: 6/2.4, 5/2.1, 4.5/2.0, 5.5/2.3), a speed multiplier, HP and magic multipliers. Each job level above 1 adds +3% attack for that job. That bonus is small on purpose, since the abilities are the real reward.
+
+## 3. Job levels and abilities
+
+- **Cost.** Job level n → n+1 costs `ceil(levelCost(max(heroLevel, 3n)) × (0.5 + 0.25n))` XP. It follows the hero's level, so it stays a real choice next to a hero level at every stage of the game.
+- **Cap.** `jobLevelCap = min(8, 2 + renown)`. Like the hero and gear caps, it rises only with watched wins.
+- **Abilities.** Each job learns 3–5 abilities at job levels 1, 2, 4, 6 (and 8 for some). They're used automatically by the battle AI (§5).
+- **Hero-level skills** (the 1.0 "spells", learned with hero levels at 3/9/18/32/55) stay. Jobs 0–3 keep their 1.0 lists exactly. New jobs get five original skills on the same power curve. The AI uses them as its default every-4th-action special, as in 1.0.
+
+Ability effect kinds (data in `src/jobs/data.ts`, executed by `src/jobs/battle.ts`):
+
+| Kind | Effect |
+|---|---|
+| `strike` | Physical hit × power (optional element, multi-hit). |
+| `magic` | Spell × power × magic stat; the element can hit a weakness (×1.5). |
+| `heal` / `healAll` | Restores power × magic × max HP to the lowest ally, or to everyone. |
+| `raise` | Revives a fallen ally at power × max HP. |
+| `protect` | Party takes ×0.6 damage for 4 foe turns. |
+| `haste` / `slow` | Party acts 25% faster / the foe acts 35% slower, for 6 s. |
+| `song` | Party attack ×1.2 and regen 3% per hero turn, for 8 s. |
+| `steal` | Once per fight: gold = 1.5 × the foe's gold drop. |
+| `flee` | Ends a losing normal fight early (no rewards, no extra penalty). |
+| `cover` | For 3 foe turns, hits aimed at a weak ally hit this hero instead, at ×0.7. |
+| `jump` | The hero leaves the field for one turn (untargetable), then lands for × power. |
+| `summon` | Big elemental hit × power; long cooldown. |
+| `drain` | Hit, and heal self by 50% of the damage as HP fraction. |
+| `sacrifice` | Costs 12% of own HP for × power. |
+| `chakra` | Self-heal. |
+| `lore` | Blue Mage: an element chosen from the foe's own family (§5). |
+| `terrain` | Geomancer: element from the biome underfoot. |
+| `dance` | Random: party heal, party attack song, or a × power hit. |
+
+Every ability has a cooldown in hero turns.
+
+## 4. Unlocks
+
+**Starting jobs:** Warrior, White Mage, Black Mage, Thief, Monk. Unlock conditions are checked live. A condition can be prerequisite job levels (the best job level any hero has in that job), renown, a quest flag, and a Star Shard cost. Jobs with a shard cost show **Attune (N ✦)** once their other conditions are met. Attuning spends shards from a separate "attuned" counter: shards keep their +1% reward bonus, so the passive income never shrinks.
+
+Quest-gated jobs always have a renown alternative, so they stay reachable if quests are off or not merged.
+
+| Job | Unlock |
+|---|---|
+| Knight | Warrior Lv 2 and Renown 2 |
+| Red Mage | White Mage Lv 3 and Black Mage Lv 3, attune 1 ✦ |
+| Ranger | Thief Lv 2, attune 1 ✦ |
+| Paladin | Warrior Lv 4 and White Mage Lv 4, Renown 4 |
+| Ninja | Thief Lv 4 and Monk Lv 4, attune 2 ✦ |
+| Bard | quest "The Lost Verse" **or** Renown 5 |
+| Dragoon | Knight Lv 3, plus quest "Trial of the Spire" **or** Renown 6 |
+| Summoner | Black Mage Lv 4, attune 3 ✦ |
+| Samurai | Warrior Lv 5 and Monk Lv 3, attune 3 ✦ |
+| Time Mage | Red Mage Lv 3, attune 2 ✦ |
+| Blue Mage | Renown 4, attune 2 ✦ |
+| Geomancer | Monk Lv 2, plus quest "Pact of Stone" **or** Renown 5 |
+| Dancer | Thief Lv 3 and Bard Lv 2, attune 1 ✦ |
+| Dark Knight | Knight Lv 4 and Black Mage Lv 3, plus quest "Oath of Shadow" **or** Renown 7 |
+| Berserker | Warrior Lv 6, Renown 6 |
+| Sage | White Mage Lv 6 and Black Mage Lv 6, Renown 8, attune 5 ✦ |
+
+### Quest API (`src/jobs/index.ts`)
+
+```ts
+grantJobUnlock(game, jobId, source = 'quest')   // unconditional unlock (fires the job_unlock hook)
+setJobFlag(game, flag)                           // e.g. 'quest:lost_verse'; unlocks become available if the rest is met
+JOB_QUEST_FLAGS                                  // [{ flag, job, title }] for the quest generator
+jobUnlockStatus(game, jobId)                     // { unlocked, ready, missing: string[], shards }
+```
+
+## 5. Battle: turns, HP and the idle AI
+
+The world sim (`world.ts fight()`) keeps deciding *when* each hero acts (`interval()`) and keeps the fight timer, rewards and outcome. Each hero action now asks `src/jobs/battle.ts`:
+
+- `JobBattle` holds per-hero HP fractions (kept between fights; they regenerate 4% per second while walking and 12% per second in towns), statuses (protect, haste, slow, song, cover, airborne), cooldowns and once-per-fight flags (steal).
+- **Foe turns** happen every 2.6 s (×1.35 when slowed), aimed at a seeded living hero (or the coverer). Damage as a fraction of that hero's HP is `0.12 × 3.4^(eff(L) − eff(P)) × size (1, 1.6, guardian 1.3) × class × protect / job HP`. At the party floor (L = P − 1.5) a hit costs about 2%. At the frontier (L = P) it costs about 12%. Bosses and pushes past P make healers matter.
+- **KO and wipe.** A hero at 0 HP is down: it's skipped until raised, and the camp revives it after the fight at 25%. If all four are down, the fight is lost and takes 1.1's retreat path. §4.5 (party HP pool, owned by the lead) can read `jobBattle.partyHp()` instead of keeping a second pool.
+- **The AI** (`src/jobs/ai.ts`, pure and unit-tested) walks the job's ordered rule list and takes the first rule whose ability is learned, off cooldown and whose condition holds:
+  - White Mage: raise a fallen ally → heal all when 2+ are under 50% → heal the lowest under 55% → ward (protect) on bosses/strong foes → holy magic → attack.
+  - Black Mage / Summoner / Sage / Red Mage: heal/raise rules first (Sage and Red Mage only), then elemental magic choosing the **foe's weakness** when a learned spell has it, otherwise the strongest spell.
+  - Thief: flee when the party averages under 30% HP and the foe is above 50% (normal fights only) → steal once per fight → attack.
+  - Paladin / Knight: cover an ally under 35% while own HP is above 50% → (Paladin) heal under 40% → strike.
+  - Dragoon: jump whenever ready. Bard: keep a song up. Time Mage: haste the party, slow bosses. Dark Knight: sacrifice while above 60% HP. Monk: chakra under 50%. Berserker: attack only (+50% damage). Dancer: dance.
+- **Weaknesses** (`src/jobs/weakness.ts`): per monster family (Slime: fire/storm, Treant: fire, Golem: storm/earth→ice, Drake: ice, Wisp: holy, Imp: holy, Moth: fire…). The kraken and ghost specials are weak to storm and holy.
+- **Presentation** reuses fix-gold-hud's `party.ts`: a half-circle formation, one turn at a time with the hero stepping out, damage numbers fanned per hero, and no white flash (knockback and sparks instead). The jobs layer adds:
+  - support turns, which show a green number over the healed hero;
+  - real foe turns with red numbers on the hit hero;
+  - downed heroes, drawn kneeling and faded;
+  - airborne Dragoons, who leave the screen and plunge;
+  - per-job attack styles (slash, thrust, stab/throw, bolt, flurry, smash, bow shot, jump, strum, spin, quick-draw), with the weapon (or the drawn bow or harp) always visible.
+
+## 6. Look
+
+Each job has its own palette and silhouette, built with the same lit-pixel `Pix` renderer as the 1.0 heroes:
+- **Palette:** a main colour, an accent, hair and skin.
+- **Body:** heavy armor, light tunic, robe or gi.
+- **Head:** pointed hat, hood, horned helm, plumed helm, dragon helm, bandana, feathered cap, wide straw hat, turban, mask, circlet, or hair only.
+- **Extras:** cape, scarf, pauldrons, belt sash.
+
+Jobs 0–3 keep their existing 1.0 sprites exactly (Arcanist's pointed hat was already a Black Mage). Armor tiers still change the metal and trim (fix-gold-hud's `armorLook`).
+
+## 7. Save (v3 → v4)
+
+- `Game.version` becomes 4. The save key stays `idle-fantasy.v2`. A v3 save is migrated on load; v2 saves go v2 → v3 → v4.
+- Heroes keep their job index: Warrior→Warrior, Knight→Knight, Rogue→Thief, Arcanist→Black Mage, the nearest new job for each.
+- New state lives in `game.modules.jobs` (versioned, defaulted, like quests):
+  - `unlocked` job ids;
+  - `levels[hero][jobId]`;
+  - `flags`;
+  - `attuned` (shards spent);
+  - `lastTown {id, name, p}`.
+- **Migration grants:**
+  - The starting jobs are unlocked, plus every job a hero currently has, so a 1.0 Knight stays a Knight.
+  - The current job's job level is `min(cap, 1 + floor(heroLevel / 15))`, so long-time players aren't reset to 1.
+- **New games** start Warrior, Thief, White Mage, Black Mage.
+- Hero validation accepts job indices 0–20. An unknown job in a corrupt save falls back to a new game (as before) rather than crashing.
+
+## 8. Analytics
+
+`src/jobs/analytics.ts` is a tiny adapter with `setJobsAnalytics(sink)`. The analytics thread (GB-43) wires the sink to Firebase. Until then events go to a no-op (and to `console.debug` in dev builds).
+
+| Event | Params |
+|---|---|
+| `job_change` | `hero`, `from_job`, `to_job`, `job_level`, `hero_level`, `town` |
+| `job_level_up` | `hero`, `job`, `job_level`, `cost_xp` |
+| `job_unlock` | `job`, `source` (`attune`/`quest`/`rule`/`migration`) |
+
+## 9. UI (Heroes screen)
+
+- Each hero row shows job and job level, e.g. "Mira · White Mage · Lv 14 · JL 3".
+- Under it: the learned abilities and the next one, a **Job Lv** button (XP cost), and a **Job** button.
+- **Job** opens a picker with every job:
+  - unlocked jobs show a portrait, role and that hero's JL;
+  - jobs ready to unlock show **Attune N ✦**;
+  - locked jobs show what's missing ("Needs Warrior Lv 4 · Renown 4").
+- Changing jobs is disabled away from towns, with the reason shown.
+
+## 10. Tests (`tests/jobs.test.ts`)
+
+- **Job data validity:** 21 jobs, unique ids, indices 0–3 unchanged, 3–5 abilities each, sorted job levels, valid elements, gear types and AI rules referencing real abilities, and unlock prerequisites that are acyclic and reachable.
+- **Unlock rules:** prerequisites, renown, the quest flag or renown alternative, attune spending and its errors, and the quest API.
+- **Job level cost:** monotonic, capped, XP spent exactly, and refused without XP.
+- **Migration:** v3 → v4 keeps the IAP ledger, pools and heroes, and grants the jobs held. A v2 save loads through to v4. A corrupt jobs block is defaulted.
+- **AI choice:** heal under threshold, raise the fallen, weakness picking, steal once, flee only when losing, cover, jump, berserker.
+- **Job change:** the party-of-4 invariant, the town gate, locked jobs refused, levels kept per job, and analytics events fired.
+
+## 11. Hooks needed from the lead (big-world)
+
+1. §4.5 party HP: read `JobBattle.partyHp()` (0..1 average) or replace its per-hero model, rather than adding a second pool.
+2. Keep calling `jobs.onAction()` from `fight()`, and `jobs.tick()` from the walk loop for regen.
+3. Balance: job abilities raise DPS by roughly 5–20% depending on the party. `partyPower()` includes the job-level attack bonus, but not cooldown abilities.
