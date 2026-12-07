@@ -184,3 +184,25 @@ test('IAP: grants fill pools only, never spend, never pass gates; tokens grant o
   const legacy = JSON.parse(JSON.stringify(g)); delete legacy.iap;
   assert.deepEqual(E.readSave(JSON.stringify(legacy), 0).iap, { granted: [], owned: [] });
 });
+
+test('rounds: speed order, no one-shots, guardian check unchanged, underpowered parties lose', async () => {
+  const C = await import('../src/combat');
+  const E = await import('../src/economy');
+  const g = E.newGame(0, 5);
+  // Speed order: an armored hero acts before slower ones; the foe is actor 4.
+  g.gear[2 * 3 + 1].tier = 4;
+  const order = C.turnOrder(g, 0, 0, false, []);
+  assert.equal(order.length, 5);
+  assert.equal(order[0], 2);
+  assert.ok(order.includes(4));
+  // Overpowered party in region 0: HP is raised so the fight still takes >= 2 rounds.
+  for (const h of g.heroes) h.level = 40;
+  const hp = C.battleHp(g, 0, 1);
+  const sim = C.roundSim(g, hp, false, E.BOSS_TIME);
+  assert.ok(hp / (E.partyDps(g) * sim) >= 2 - 1e-9);
+  // Guardian rounds cover exactly the old time limit.
+  assert.equal(C.roundSim(g, 1, true, E.BOSS_TIME) * C.BOSS_ROUNDS, E.BOSS_TIME);
+  // A fresh party deep in region 6 takes heavy hits; at par far lighter.
+  const weak = E.newGame(0, 5);
+  assert.ok(C.foeHit(weak, 6, 1, 0, 1) > 3 * C.foeHit(g, 0, 1, 0, 1));
+});

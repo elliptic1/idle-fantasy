@@ -2,13 +2,17 @@ import { box, chest, ink, monster, rock, tree, ARCHETYPES, type MonsterLook } fr
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, interval, loot,
-  lootTier, monsterGold, monsterHp, monsterXp, perk, recordKill, spells, type Game,
+  BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, loot,
+  lootTier, monsterGold, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
+import {
+  BOSS_ROUNDS, KO_REVIVE, REST_BELOW, REST_UNTIL, WIPE_REVIVE, alive, attackName, battleHp, foeHit, foeStyle,
+  heroActionDamage, heroMaxHp, partyAverage, partyDown, partyHp, regen, revive, roundSim, turnOrder,
+} from './combat';
 import type { Sfx, Track } from './audio';
 import {
-  drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueTurn, setNumberFormat,
-  shownHp, stepTurns, turnsBusy,
+  drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn, queueTurn,
+  roundPause, setNumberFormat, shownHp, stepTurns, turnsBusy,
 } from './party';
 
 setNumberFormat(format);
@@ -132,6 +136,12 @@ interface Battle {
   foe: Target; hp: number; max: number; elapsed: number;
   next: number[]; actions: number[]; swing: number[]; cast: number[];
   floats: Float[]; fx: Fx[]; flash: number; done: number;
+  /** Rounds: actors in speed order (0..3 heroes, 4 foe), next index, pause between rounds. */
+  round: number; order: number[]; pos: number; pause: number;
+  /** Sim seconds elapsed (rounds x sim seconds per round); the guardian limit counts this. */
+  sim: number; roundSim: number;
+  /** Seconds left of the wipe (all heroes down) before the party regroups. */
+  wipe: number;
 }
 
 export class World {
@@ -150,6 +160,7 @@ export class World {
   private rewardFloats: Float[] = [];
   private manualUntil = 0;
   private spawnCount = 0;
+  private resting = false;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -163,7 +174,8 @@ export class World {
 
   get status() {
     const b = this.battle;
-    if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
+    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
+    if (this.resting) return { label: 'Resting…', battle: false, boss: false, timer: 0 };
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.treasure) return { label: 'Treasure spotted', battle: false, boss: false, timer: 0 };
     return { label: '', battle: false, boss: false, timer: 0 };
@@ -194,15 +206,22 @@ export class World {
       if (Math.abs(goal - g.x) < 0.08) want = 0;
     }
     this.velocity += (want * 2.8 - this.velocity) * Math.min(1, dt * 9);
-    const speed = this.battle ? 0 : SPEED;
-    g.x += this.velocity * dt * (this.battle ? 0 : 1);
+    // Interim party HP (combat.ts): heal while walking; stop and rest when the party is low.
+    if (!this.battle) {
+      if (!this.resting && partyAverage() < REST_BELOW) this.resting = true;
+      regen(dt, this.resting);
+      if (this.resting && Math.min(partyHp[0], partyHp[1], partyHp[2], partyHp[3]) >= REST_UNTIL) this.resting = false;
+    }
+    const still = !!this.battle || this.resting;
+    const speed = still ? 0 : SPEED;
+    g.x += this.velocity * dt * (still ? 0 : 1);
     g.z += speed * dt;
     g.distance += speed * dt * 4;
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
     if (this.battle) this.fight(dt);
-    else this.explore();
+    else if (!this.resting) this.explore();
 
     if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
@@ -239,11 +258,13 @@ export class World {
   }
 
   private startBattle(foe: Target) {
-    const max = monsterHp(this.game.region, foe.look.size);
+    const max = battleHp(this.game, this.game.region, foe.look.size);
+    const sim = roundSim(this.game, max, foe.boss, BOSS_TIME);
     this.battle = {
       foe, hp: max, max, elapsed: 0,
-      next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
+      next: [0, 0, 0, 0], actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
       floats: [], fx: [], flash: 0, done: 0,
+      round: 0, order: [], pos: 0, pause: 0.35, sim: 0, roundSim: sim, wipe: 0,
     };
     if (foe.boss) this.signals.music('battle');
   }
@@ -259,37 +280,92 @@ export class World {
     b.floats = b.floats.filter(f => f.age < 0.9);
     b.fx = b.fx.filter(f => f.age < 0.55);
     for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
+    if (b.wipe > 0) {
+      if (turnsBusy(b)) return;  // let the knockout blow land first
+      b.wipe -= dt;
+      if (b.wipe <= 0) this.finish(false, true);
+      return;
+    }
     if (b.done) {
-      if (turnsBusy(b)) return;  // let the last queued turns play out before the payout
+      if (turnsBusy(b)) return;  // let the last turn play out before the payout
       b.done -= dt;
       if (b.done <= 0) this.finish(true);
       return;
     }
-    for (let i = 0; i < 4 && b.hp > 0; i++) {
-      if (b.elapsed < b.next[i]) continue;
-      b.next[i] += interval(g, i);
-      b.actions[i]++;
-      const h = g.heroes[i];
-      const known = spells(h);
-      const spell = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
-      const crit = hash(g.seed, b.actions[i] * 7 + i, Math.floor(b.elapsed * 10)) % 10 === 0;
-      const dmg = Math.max(1, Math.round(attack(g, i) * (spell ? spell.power : 1) * (crit ? 2 : 1) * (0.9 + (hash(i, b.actions[i], 5) % 21) / 100)));
-      b.hp = Math.max(0, b.hp - dmg);
-      b.flash = 0.09;
-      if (spell) b.cast[i] = 0;
-      else b.swing[i] = 0;
-      // Presentation (turn order, floating text, sound) is sequenced by party.ts.
-      queueTurn(b, i, dmg, crit, spell ? spell.name : null, spell ? spell.element : null);
+    // One action at a time: wait for party.ts to finish animating the last one.
+    if (turnsBusy(b)) return;
+    if (b.pause > 0) { b.pause -= dt; return; }
+    if (b.pos >= b.order.length) {
+      if (b.round > 0) {
+        b.sim += b.roundSim;
+        if (b.foe.boss && b.round >= BOSS_ROUNDS) { this.finish(false); return; }
+      }
+      b.round++;
+      turnOrder(g, b.foe.look.archetype, g.region, b.foe.boss, b.order);
+      b.pos = 0;
+      if (b.round > 1) { b.pause = roundPause(); return; }
     }
-    if (b.hp <= 0) { b.done = 0.45; return; }
-    if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
+    const actor = b.order[b.pos++];
+    if (actor < 4) this.heroAction(actor);
+    else this.foeAction();
+    if (b.hp <= 0) b.done = 0.45;
+    else if (partyDown()) b.wipe = 1.6;
   }
 
-  private finish(won: boolean) {
+  private heroAction(i: number) {
+    const g = this.game;
+    const b = this.battle!;
+    if (!alive(i)) return;
+    b.actions[i]++;
+    const known = spells(g.heroes[i]);
+    const spell = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
+    const crit = hash(g.seed, b.actions[i] * 7 + i, b.round * 5 + this.spawnCount) % 10 === 0;
+    const jitter = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
+    const dmg = heroActionDamage(g, i, b.roundSim, spell ? spell.power : 1, crit, jitter);
+    b.hp = Math.max(0, b.hp - dmg);
+    if (spell) b.cast[i] = 0;
+    else b.swing[i] = 0;
+    // Presentation (step out, swing, number, step back) is sequenced by party.ts.
+    queueTurn(b, i, dmg, crit, spell ? spell.name : null, spell ? spell.element : null);
+  }
+
+  /** INTERIM real enemy damage (combat.ts); the big-world lead's §4.5 math replaces foeHit(). */
+  private foeAction() {
+    const g = this.game;
+    const b = this.battle!;
+    const look = b.foe.look;
+    const roll = hash(g.seed, b.round * 31 + this.spawnCount, look.seed);
+    let living = 0;
+    for (let i = 0; i < 4; i++) if (alive(i)) living++;
+    if (!living) return;
+    let pick = roll % living, target = 0;
+    for (let i = 0; i < 4; i++) if (alive(i) && pick-- === 0) { target = i; break; }
+    const hits = b.foe.boss ? 2 + (roll >>> 8) % 2 : 1;
+    const per = foeHit(g, g.region, look.size, target, 0.85 + ((roll >>> 4) % 31) / 100);
+    const max = heroMaxHp(g, target);
+    let landed = 0;
+    for (let k = 0; k < hits && partyHp[target] > 0; k++) { partyHp[target] = Math.max(0, partyHp[target] - per); landed++; }
+    queueFoeTurn(b, target, Math.max(1, Math.round(per * max)), per, landed, foeStyle(look.archetype, b.foe.boss), attackName(look.archetype, b.foe.boss), look.hue);
+  }
+
+  private finish(won: boolean, wiped = false) {
     const g = this.game;
     const b = this.battle!;
     this.battle = null;
     const size = b.foe.look.size;
+    if (wiped) {
+      // INTERIM wipe (combat.ts): no reward, the foe is gone, the party regroups and rests.
+      // §4.5's camp respawn (walk back to the nearest safe town) replaces this in big-world.
+      revive(WIPE_REVIVE);
+      this.resting = true;
+      if (b.foe.boss) bossRetreat(g);
+      this.nextEnemy = this.clock + 4;
+      this.signals.music('overworld');
+      this.signals.toast({ title: 'The party has fallen', detail: `${b.foe.name} was too strong. They regroup; level up and upgrade gear to push on.`, tone: 'boss' });
+      this.signals.save();
+      return;
+    }
+    revive(KO_REVIVE);
     if (!won) {
       bossRetreat(g);
       this.nextEnemy = this.clock + 3;

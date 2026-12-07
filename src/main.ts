@@ -160,7 +160,7 @@ function refreshHud() {
   byId<HTMLProgressElement>('journey').value = game.region < game.unlocked || last ? 1 : k / KILLS_FOR_BOSS;
   const s = world.status;
   encounter.hidden = !s.label || !playing;
-  encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
+  encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
   const levelReady = game.heroes.some((_, i) => canLevel(game, i));

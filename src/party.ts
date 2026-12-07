@@ -1,11 +1,13 @@
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
 //
-// Presentation only. world.ts's battle sim still decides every hit, its damage and the
-// outcome exactly as before; it hands each hero action to queueTurn() and this module plays
-// the actions back one at a time, FF-style: the hero steps out of a half-circle around the
-// foe, winds up, strikes, the number pops from the foe at that hero's own fanned slot, and
-// the hero steps back. If the sim gets ahead, turns speed up rather than overlap. The only
-// timing hook: world.ts waits for turnsBusy() before paying out a won fight.
+// Presentation only. world.ts runs the battle in rounds (combat.ts: speed order, damage) and
+// hands each resolved action here: queueTurn() for a hero, queueFoeTurn() for the foe. This
+// module plays one action at a time, FF-style, at a readable ~0.8 s per action (1x; 2x in
+// Settings): the hero steps out of a half-circle around the foe, winds up, strikes, the
+// number pops from the foe at that hero's fanned slot, and the hero steps back. The foe
+// attacks with its own style (bite, charge, spit, spell, guardian flurry); the struck hero
+// recoils, a red number rises over it, its HP bar drops, and at 0 HP it lies down (KO).
+// world.ts waits for turnsBusy() before resolving the next action.
 //
 // Hit feedback is deliberately calm (no white flashes, no blinking, no shake): a one-shot
 // weapon-shaped spark at the contact point, plus a gentle recoil that pushes the foe 1px
@@ -16,6 +18,7 @@
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
 import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
+import { partyHp } from './combat';
 import { gearType, jobs, type Game } from './economy';
 import type { Element } from './content';
 import type { Sfx } from './audio';
@@ -93,6 +96,7 @@ export function partyFrame(clock: number, g: Game, b: BattleView | null) {
   for (let k = 0; k < FLOATS; k++) if (fLive[k]) { fAge[k] += dt; if (fAge[k] > fLife[k]) fLive[k] = 0; }
   fxAge += dt;
   impactAge += dt;
+  for (let i = 0; i < 4; i++) hHitAge[i] += dt;
 }
 
 /** Sideways offset (world units) of hero i from the party centre. */
@@ -124,9 +128,14 @@ function stepOf(i: number) {
 
 // ---- presentation speed (Settings) ------------------------------------------------------
 const PREFS_KEY = 'idle-fantasy.prefs';
-export const COMBAT_PACES = [{ label: 'Normal', k: 1 }, { label: 'Fast', k: 0.6 }, { label: 'Slow', k: 1.45 }] as const;
+// Readable by default (1x); 2x for players who want it quicker. Offline math is unaffected.
+export const COMBAT_PACES = [{ label: '1x', k: 1 }, { label: '2x', k: 0.5 }] as const;
 let pace = 0;
-try { pace = clamp(Number(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').combatPace) || 0, 0, COMBAT_PACES.length - 1); } catch { pace = 0; }
+try {
+  // Old saves: 0 Normal, 1 Fast, 2 Slow. Fast maps to 2x; Slow (and anything else) to 1x.
+  const v = Number(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').combatPace) || 0;
+  pace = v === 1 ? 1 : 0;
+} catch { pace = 0; }
 export function combatPace() { return COMBAT_PACES[pace].label; }
 export function cycleCombatPace() {
   pace = (pace + 1) % COMBAT_PACES.length;
@@ -142,20 +151,30 @@ const qCrit = new Uint8Array(Q);
 const qHits = new Uint8Array(Q);
 const qSpell: (string | null)[] = new Array(Q).fill(null);
 const qEl: (Element | null)[] = new Array(Q).fill(null);
+const qKind = new Uint8Array(Q);     // 0 hero action, 1 foe action
+const qStyle = new Uint8Array(Q);    // foe attack style (combat.ts FOE_STYLE)
+const qPer = new Float32Array(Q);    // foe: fraction of the target's HP per hit
+const qHue = new Uint16Array(Q);
 let qHead = 0, qLen = 0, qPendingDmg = 0;
-const HERO_TURN = 0.62;  // seconds per hero turn at Normal pace (sped up when the queue backs up)
-const FOE_TURN = 0.6;
-const FOE_EVERY = 2.6;   // a cosmetic foe turn after this long without one
+const heroPending = new Float32Array(4);  // HP fraction whose hit has not landed on screen yet
+const HERO_TURN = 0.8;   // seconds per hero action at 1x: step out, wind-up, hit, number, settle
+const FOE_TURN = 0.9;
+const BOSS_TURN = 1.35;  // the guardian's 2-3 hit flurry
+const ROUND_PAUSE = 0.45;
 const IMPACT = 0.5;      // turn progress at which a hero's blow lands
-const FOE_IMPACT = 0.45;
+/** Turn progress at which foe attack style s lands (hit j of a guardian flurry). */
+const foeImpact = (s: number, j: number) => s === 4 ? 0.34 + j * 0.2 : s === 2 ? 0.62 : s === 3 ? 0.58 : s === 1 ? 0.5 : 0.45;
 const cur = {
   active: false, kind: 0, hero: -1, target: -1, t: 0, dur: 1, impacted: false,
   dmg: 0, crit: false, hits: 1, spell: null as string | null, el: null as Element | null,
+  style: 0, per: 0, hue: 0, landed: 0,
 };
 const turnsTaken = new Uint16Array(4);
 let battleRef: BattleView | null = null;
-let sinceFoe = 0;
-let foeTurns = 0;
+/** Seconds of pause world.ts leaves between rounds (scaled by the battle speed setting). */
+export function roundPause() { return ROUND_PAUSE * COMBAT_PACES[pace].k; }
+/** A hero's HP fraction as drawn: real HP plus any blow that has not landed yet. */
+export function shownHeroHp(i: number) { return Math.min(1, partyHp[i] + heroPending[i]); }
 // Recoil: one eased push away from the striker, rate-limited (see the header comment).
 const RECOIL_GAP = 0.4;   // seconds before another recoil may start
 const RECOIL_TIME = 0.3;  // out-and-back duration
@@ -189,8 +208,7 @@ function resetFor(b: BattleView) {
   qHead = qLen = 0;
   qPendingDmg = 0;
   cur.active = false;
-  sinceFoe = 0;
-  foeTurns = 0;
+  heroPending.fill(0);
   recoilAge = RECOIL_TIME; recoilPx = 0; sinceRecoil = RECOIL_GAP;
   phaseMark = 0.5;
   deathFade = 0;
@@ -213,7 +231,20 @@ export function queueTurn(b: BattleView, hero: number, dmg: number, crit: boolea
     return;
   }
   const k = (qHead + qLen) % Q;
-  qHero[k] = hero; qDmg[k] = dmg; qCrit[k] = crit ? 1 : 0; qHits[k] = 1; qSpell[k] = spell; qEl[k] = el;
+  qKind[k] = 0; qHero[k] = hero; qDmg[k] = dmg; qCrit[k] = crit ? 1 : 0; qHits[k] = 1; qSpell[k] = spell; qEl[k] = el;
+  qLen++;
+}
+
+/**
+ * Queue a foe action the sim has already resolved: `hits` blows of `dmg` (shown number) on
+ * hero `target`, each taking `per` of its HP (already applied to combat.partyHp).
+ */
+export function queueFoeTurn(b: BattleView, target: number, dmg: number, per: number, hits: number, style: number, name: string, hue: number) {
+  if (b !== battleRef) resetFor(b);
+  if (qLen === Q || hits <= 0) return;
+  heroPending[target] += per * hits;
+  const k = (qHead + qLen) % Q;
+  qKind[k] = 1; qHero[k] = target; qDmg[k] = dmg; qPer[k] = per; qHits[k] = hits; qStyle[k] = style; qSpell[k] = name; qHue[k] = hue; qCrit[k] = 0; qEl[k] = null;
   qLen++;
 }
 
@@ -230,46 +261,51 @@ export function shownHp(b: BattleView) {
 /** Advance the turn queue (called from world.ts's fight(), so it pauses with the sim). */
 export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (b !== battleRef) resetFor(b);
-  sinceFoe += dt;
   sinceRecoil += dt;
   recoilAge = Math.min(RECOIL_TIME, recoilAge + dt);
   if (b.hp <= 0 && !cur.active && qLen === 0) deathFade = Math.min(1, deathFade + dt / 0.4);
   const k = COMBAT_PACES[pace].k;
-  if (!cur.active) {
-    if (qLen) {
-      const q = qHead;
-      qHead = (qHead + 1) % Q; qLen--;
-      cur.active = true; cur.kind = 0; cur.hero = qHero[q]; cur.t = 0; cur.impacted = false;
-      cur.dmg = qDmg[q]; cur.crit = qCrit[q] === 1; cur.hits = qHits[q]; cur.spell = qSpell[q]; cur.el = qEl[q];
-      cur.dur = Math.max(0.24, HERO_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
+  if (!cur.active && qLen) {
+    const q = qHead;
+    qHead = (qHead + 1) % Q; qLen--;
+    cur.active = true; cur.kind = qKind[q]; cur.t = 0; cur.impacted = false; cur.landed = 0;
+    cur.dmg = qDmg[q]; cur.crit = qCrit[q] === 1; cur.hits = qHits[q]; cur.spell = qSpell[q]; cur.el = qEl[q];
+    if (cur.kind === 0) {
+      cur.hero = qHero[q];
+      cur.dur = Math.max(0.3, HERO_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
       turnsTaken[cur.hero]++;
       if (cur.spell) floatAt(1, cur.hero, cur.spell, '#bfe8ff', 0, 0, 8, cur.dur + 0.25);
-    } else if (b.hp > 0 && b.done <= 0 && b.elapsed > 1 && sinceFoe > FOE_EVERY * k) {
-      sinceFoe = 0;
-      cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null;
-      cur.target = mix32(b.foe.look.seed, foeTurns++) % 4;
-      cur.dur = FOE_TURN * k;
+    } else {
+      cur.target = qHero[q]; cur.style = qStyle[q]; cur.per = qPer[q]; cur.hue = qHue[q];
+      cur.dur = (cur.style === 4 ? BOSS_TURN : FOE_TURN) * k;
+      floatAt(3, 0, cur.spell ?? 'Attack', '#ffb38a', 0, 0, 8, cur.dur * 0.8);
     }
   }
   if (!cur.active) return;
   cur.t += dt / cur.dur;
-  if (!cur.impacted && cur.t >= (cur.kind ? FOE_IMPACT : IMPACT)) {
+  if (cur.kind === 0 && !cur.impacted && cur.t >= IMPACT) {
     cur.impacted = true;
-    if (cur.kind === 0) {
-      qPendingDmg = Math.max(0, qPendingDmg - cur.dmg);
-      if (b.foe.boss && shownHp(b) <= b.max * phaseMark && b.hp > 0) { phaseMark = -1; nudge(3, cur.hero, true); }
-      else nudge(cur.crit ? 2 : 1, cur.hero, false);
-      const text = `${fmt(cur.dmg)}${cur.crit ? '!' : ''}${cur.hits > 1 ? ` x${cur.hits}` : ''}`;
-      floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
-      if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
-      if (cur.el) { fxEl = cur.el; fxAge = 0; }
-      impactKind = cur.spell ? 4 : impactOf(weaponOf(cur.hero));
-      impactAge = 0; impactHero = cur.hero;
-      sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
-    } else {
-      const shield = gameRef ? gearType(gameRef, cur.target * 3 + 1) === 'shield' : false;
-      floatAt(2, cur.target, shield ? 'Block' : 'Dodge', shield ? '#cfe6ff' : '#e8e0d0', 0, 0, 8, 0.8);
-    }
+    qPendingDmg = Math.max(0, qPendingDmg - cur.dmg);
+    if (b.foe.boss && shownHp(b) <= b.max * phaseMark && b.hp > 0) { phaseMark = -1; nudge(3, cur.hero, true); }
+    else nudge(cur.crit ? 2 : 1, cur.hero, false);
+    const text = `${fmt(cur.dmg)}${cur.crit ? '!' : ''}${cur.hits > 1 ? ` x${cur.hits}` : ''}`;
+    floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
+    if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
+    if (cur.el) { fxEl = cur.el; fxAge = 0; }
+    impactKind = cur.spell ? 4 : impactOf(weaponOf(cur.hero));
+    impactAge = 0; impactHero = cur.hero;
+    sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
+  }
+  // Foe blows (a guardian lands 2-3 in one turn).
+  while (cur.kind === 1 && cur.landed < cur.hits && cur.t >= foeImpact(cur.style, cur.landed)) {
+    const i = cur.target;
+    cur.landed++;
+    heroPending[i] = Math.max(0, heroPending[i] - cur.per);
+    if (cur.landed === cur.hits) heroPending[i] = 0;
+    floatAt(2, i, `-${fmt(cur.dmg)}`, '#ff7a6a', 0, 0, cur.style === 4 ? 10 : 9, 1.0);
+    hHitAge[i] = 0; hHitStyle[i] = cur.style;
+    sound(cur.style === 4 || cur.style === 1 ? 'crit' : 'hit');
+    if (shownHeroHp(i) <= 0) floatAt(2, i, 'KO', '#c8c0b8', 0, -10, 8, 1.2);
   }
   if (cur.t >= 1) cur.active = false;
 }
@@ -296,10 +332,12 @@ function mix32(a: number, b: number) {
 
 /** 0..1 reaction strength of hero i to the current foe turn. */
 function recoil(i: number) {
-  if (reduceMotion) return 0;
-  if (!cur.active || cur.kind !== 1 || cur.target !== i || cur.t < FOE_IMPACT) return 0;
-  return 1 - (cur.t - FOE_IMPACT) / (1 - FOE_IMPACT);
+  if (reduceMotion || hHitAge[i] >= HIT_REACT) return 0;
+  return 1 - hHitAge[i] / HIT_REACT;
 }
+const HIT_REACT = 0.35;                  // seconds a struck hero takes to settle
+const hHitAge = new Float32Array([9, 9, 9, 9]);
+const hHitStyle = new Uint8Array(4);
 
 // ---- gear lookups ----------------------------------------------------------------------------
 function weaponOf(i: number) { return gameRef ? gearType(gameRef, i * 3) : 'sword'; }
@@ -315,7 +353,7 @@ function impactOf(w: string) {
 const TIER_GLOW = ['#fff6d0', '#fff6d0', '#a8e8ff', '#ffe48c', '#9ff0d8', '#e0b4ff', '#ff9ac8', '#ffffff'];
 
 // ---- floating text (pool) ---------------------------------------------------------------------
-// anchor 0: the foe, fanned per hero; 1: above hero (attack names); 2: above hero (hits taken).
+// anchor 0: the foe, fanned per hero; 1: above hero (attack names); 2: above hero (hits taken); 3: above the foe (its attack name).
 const FLOATS = 24;
 const fLive = new Uint8Array(FLOATS);
 const fAnchor = new Uint8Array(FLOATS);
@@ -354,6 +392,11 @@ const shotImg: (HTMLCanvasElement | null)[] = [null, null, null, null];
 const shotColor: string[] = ['', '', '', ''];
 const headX = new Float32Array(4);
 const headY = new Float32Array(4);
+const bodyX = new Float32Array(4);       // hero chest, screen px (foe hits land here)
+const bodyY = new Float32Array(4);
+const footX = new Float32Array(4);
+const footY = new Float32Array(4);
+let foeFootX = 90, foeFootY = 160, foeTop = 120;
 let foeX = 90, foeY = 160, foeK = 1;
 let fxEl: Element | null = null, fxAge = 9;
 let impactKind = 0, impactAge = 9, impactHero = 0;
@@ -374,19 +417,21 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const c = spellTurn && cur.t >= 0.25 && cur.t < 0.8 ? (cur.t - 0.25) / 0.55 : -1;
   const r = b ? recoil(i) : 0;
   const blocking = r > 0 && hasShield;
-  const dodging = r > 0 && !hasShield;
+  const flinch = r > 0 && !hasShield;
   const throwing = wType === 'dagger' && turnsTaken[i] % 2 === 0;
+  const hpShown = shownHeroHp(i);
 
   box(ctx, '#00000038', -6, -1, 12, 3);
+  if (b && hpShown <= 0) { drawKo(ctx, job, look, i); return; }
   ctx.save();
-  // Hit reactions: brace behind the shield, or hop aside (no flash).
+  // Hit reactions (no flash): brace behind the shield, or stagger back a step.
   if (blocking) ctx.translate(0, Math.round(r));
-  if (dodging) ctx.translate(Math.round(Math.sin(r * Math.PI) * 4) * (i < 2 ? -1 : 1), 0);
+  if (flinch) ctx.translate(Math.round(r * 2) * (i < 2 ? -1 : 1), Math.round(r));
 
   let p: number;
   if (c >= 0) p = 4;
   else if (m >= 0) p = m < 0.25 && wType !== 'spear' && wType !== 'dagger' ? 4 : m < 0.8 ? 5 : 0;
-  else if (blocking) p = 5;
+  else if (blocking || flinch) p = 5;
   else p = b ? 0 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
   if (m >= 0.25 && m < 0.6) ctx.translate(0, -1);
 
@@ -480,16 +525,44 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     }
   }
 
-  // Screen-space anchors for projectiles and floating text.
+  // Screen-space anchors for projectiles, foe hits and floating text.
   const t = ctx.getTransform();
   headX[i] = t.c * -34 + t.e;
   headY[i] = t.d * -34 + t.f;
+  bodyX[i] = t.c * -11 + t.e;
+  bodyY[i] = t.d * -11 + t.f;
+  footX[i] = t.e; footY[i] = t.f;
   if (shotKind[i]) {
     const lx = hx + offX + (wType === 'dagger' ? 6 : 0), ly = hy + offY + (wType === 'dagger' ? -10 : -17);
     shotX[i] = t.a * lx + t.c * ly + t.e;
     shotY[i] = t.b * lx + t.d * ly + t.f;
   }
   ctx.restore();
+  if (b || hpShown < 0.995) hpBar(ctx, hpShown);
+}
+
+/** Small HP bar under a hero's feet (shown in battle, and while walking until healed). */
+function hpBar(ctx: Ctx, f: number) {
+  box(ctx, ink, -7, 2, 14, 4);
+  box(ctx, '#4a2430', -6, 3, 12, 2);
+  const w = Math.ceil(12 * clamp(f, 0, 1));
+  if (w) box(ctx, f > 0.5 ? '#8fe070' : f > 0.25 ? '#f2c94c' : '#ff6a5a', -6, 3, w, 2);
+}
+
+/** Knocked out: lying on the ground, dimmed, until the fight ends. */
+function drawKo(ctx: Ctx, job: number, look: number, i: number) {
+  const side = i < 2 ? -1 : 1;
+  ctx.save();
+  ctx.globalAlpha *= 0.75;
+  ctx.translate(side * 4, -2);
+  ctx.rotate(side * Math.PI / 2);
+  heroBody(ctx, job, 0, look);
+  ctx.restore();
+  const t = ctx.getTransform();
+  headX[i] = t.c * -16 + t.e; headY[i] = t.d * -16 + t.f;
+  bodyX[i] = t.c * -4 + t.e; bodyY[i] = t.d * -4 + t.f;
+  footX[i] = t.e; footY[i] = t.f;
+  hpBar(ctx, 0);
 }
 
 // ---- foe -------------------------------------------------------------------------------------
@@ -499,12 +572,15 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
  */
 export function foePose(ctx: Ctx, b: BattleView) {
   let dx = 0, dy = 0;
+  const t0 = ctx.getTransform();
+  foeFootX = t0.e; foeFootY = t0.f;
   if (b === battleRef && cur.active && cur.kind === 1) {
-    const u = cur.t;
-    const k = u < FOE_IMPACT ? ease(u / FOE_IMPACT) : 1 - ease((u - FOE_IMPACT) / (1 - FOE_IMPACT));
-    const m = reduceMotion ? 0.4 : 1;   // its own attack, not hit feedback: kept, but softer
-    dy = 7 * k * m;
-    dx = (cur.target - 1.5) * 3 * k * m;
+    // Its own attack: move toward the target hero by style (softer with reduced motion).
+    const reach = attackReach(cur.style, cur.t) * (reduceMotion ? 0.4 : 1);
+    const s = t0.a || 1;
+    dx = (footX[cur.target] - foeFootX) / s * reach;
+    dy = (footY[cur.target] - foeFootY) / s * reach;
+    if (cur.style === 3 && !reduceMotion) dy -= 2 * Math.sin(Math.PI * Math.min(1, cur.t / 0.6));  // rises while casting
   }
   if (b === battleRef && recoilAge < RECOIL_TIME) {
     // Quick ease out (first 30%), slow ease back: no oscillation, one push per recoil.
@@ -519,7 +595,29 @@ export function foePose(ctx: Ctx, b: BattleView) {
   const mid = b.foe.look.size === 3 ? -22 : b.foe.look.size === 2 ? -15 : -11;
   foeX = t.c * mid + t.e;
   foeY = t.d * mid + t.f;
+  // Above the HP bar world.ts draws over the foe (top -52 / -38 / -30 in foe-local px).
+  foeTop = t.d * (b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30) + t0.f;
   foeK = t.a;
+}
+
+/**
+ * Fraction of the way to its target the foe has moved at turn progress u, by attack style:
+ * 0 lunge/bite, 1 charge (wind back, then rush), 2 spit (rear back, snap forward),
+ * 3 spell (stays put), 4 guardian flurry (close in, hop between blows).
+ */
+function attackReach(style: number, u: number) {
+  if (style === 0) return u < 0.45 ? 0.45 * ease(u / 0.45) : 0.45 * (1 - ease((u - 0.45) / 0.55));
+  if (style === 1) {
+    if (u < 0.3) return -0.12 * ease(u / 0.3);
+    if (u < 0.5) return -0.12 + 0.72 * ease((u - 0.3) / 0.2);
+    return 0.6 * (1 - ease((u - 0.5) / 0.5));
+  }
+  if (style === 2) return u < 0.35 ? -0.08 * ease(u / 0.35) : u < 0.45 ? -0.08 + 0.14 * ease((u - 0.35) / 0.1) : 0.06 * (1 - ease((u - 0.45) / 0.55));
+  if (style === 3) return 0;
+  // Guardian: close in by 0.3, a small hop back after each blow, retreat after the last.
+  if (u < 0.3) return 0.4 * ease(u / 0.3);
+  if (u < 0.78) { const ph = ((u - 0.3) / 0.2) % 1; return 0.4 - 0.06 * Math.sin(Math.PI * ph); }
+  return 0.4 * (1 - ease((u - 0.78) / 0.22));
 }
 
 /** Weapon-shaped impact spark and spell burst on the foe (foe-local coordinates). */
@@ -528,6 +626,24 @@ export function foeHits(ctx: Ctx, b: BattleView) {
   const a0 = ctx.globalAlpha;   // keeps the death fade
   const mid = b.foe.look.size === 3 ? -22 : b.foe.look.size === 2 ? -15 : -11;
   if (fxEl && fxAge < 0.55) spellFx(ctx, fxEl, fxAge / 0.55);
+  if (cur.active && cur.kind === 1) {
+    if (cur.style === 3 && cur.t < 0.6) {
+      // Spell-cast glow: a ring of motes that gathers in (smooth, no blinking).
+      const u = cur.t / 0.6, rr = Math.round(14 - 8 * u), col = `hsl(${cur.hue},90%,72%)`;
+      ctx.globalAlpha = a0 * (0.35 + 0.5 * u);
+      for (let k = 0; k < 8; k++) {
+        const ang = k * 0.785 + u * 2.4;
+        box(ctx, col, Math.round(Math.cos(ang) * rr) - 1, mid + Math.round(Math.sin(ang) * rr * 0.7) - 1, 2, 2);
+      }
+      ctx.globalAlpha = a0;
+    } else if (cur.style === 1 && cur.t >= 0.3 && cur.t < 0.62) {
+      // Charge: dust kicked up behind the feet.
+      const u = (cur.t - 0.3) / 0.32;
+      ctx.globalAlpha = a0 * (1 - u) * 0.8;
+      for (let k = 0; k < 3; k++) box(ctx, '#d8c8a4', -8 + k * 7, -2 - Math.round(u * 4) - (k & 1) * 2, 3, 2);
+      ctx.globalAlpha = a0;
+    }
+  }
   if (impactAge >= 0.22 || impactKind === 4) return;
   const u = impactAge / 0.22;
   const x = Math.round(FAN_X[impactHero] * 0.35), y = mid + 2;
@@ -588,6 +704,50 @@ export function drawShots(ctx: Ctx) {
       }
     }
   }
+  // Foe attacks in flight, and their hit marks on the struck hero.
+  if (scene && scene === battleRef && cur.active && cur.kind === 1) {
+    const i = cur.target, col = `hsl(${cur.hue},75%,58%)`;
+    if (cur.style === 2 && cur.t >= 0.42 && cur.t < 0.62) {
+      const u = (cur.t - 0.42) / 0.2;
+      const x = foeX + (bodyX[i] - foeX) * u, y = foeY + (bodyY[i] - foeY) * u - Math.sin(Math.PI * u) * 8;
+      box(ctx, ink, x - 3, y - 2, 6, 5);
+      box(ctx, col, x - 2, y - 1, 4, 3);
+      box(ctx, '#ffffff', x - 1, y - 1, 1, 1);
+    } else if (cur.style === 3 && cur.t >= 0.48 && cur.t < 0.62) {
+      // A bolt that drops onto the target.
+      const u = (cur.t - 0.48) / 0.14, top = bodyY[i] - 40;
+      ctx.globalAlpha = 0.85;
+      box(ctx, col, bodyX[i] - 1, top, 3, Math.round((bodyY[i] - top) * u));
+      box(ctx, '#ffffff', bodyX[i], top, 1, Math.round((bodyY[i] - top) * u));
+      ctx.globalAlpha = 1;
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = hHitAge[i];
+    if (a >= 0.28) continue;
+    const u = a / 0.28, x = Math.round(bodyX[i]), y = Math.round(bodyY[i]), st = hHitStyle[i];
+    ctx.globalAlpha = 1 - u * 0.7;
+    if (st === 0) {
+      // Bite: two rows of teeth closing on the hero.
+      const gap = Math.round(5 - u * 3);
+      for (let k = -2; k <= 2; k++) { box(ctx, '#ffffff', x + k * 2, y - gap - (k & 1), 1, 2); box(ctx, '#ffffff', x + k * 2, y + gap - 1 + (k & 1), 1, 2); }
+    } else if (st === 1) {
+      const rr = Math.round(3 + u * 6);
+      for (let k = 0; k < 6; k++) box(ctx, '#e8d8b0', x + Math.round(Math.cos(k * 1.05) * rr), y + Math.round(Math.sin(k * 1.05) * rr * 0.6), 2, 2);
+    } else if (st === 2) {
+      const col = `hsl(${cur.hue},75%,58%)`, rr = Math.round(2 + u * 4);
+      box(ctx, col, x - rr, y - 1, rr * 2, 3);
+      box(ctx, col, x - 1, y - rr, 3, rr * 2);
+    } else if (st === 3) {
+      const rr = Math.round(2 + u * 5);
+      box(ctx, '#e8d8ff', x - rr, y, rr * 2 + 1, 1);
+      box(ctx, '#e8d8ff', x, y - rr, 1, rr * 2 + 1);
+      box(ctx, '#ffffff', x - 1, y - 1, 3, 3);
+    } else {
+      for (let k = -3; k <= 3; k++) box(ctx, Math.abs(k) < 2 ? '#ffffff' : '#ff9a7a', x + k * 2, y + k - 1, 2, 1);
+    }
+    ctx.globalAlpha = 1;
+  }
   // Floating text.
   ctx.textAlign = 'center';
   ctx.lineWidth = 3;
@@ -603,6 +763,10 @@ export function drawShots(ctx: Ctx) {
       const s = Math.max(0.8, foeK);
       x = foeX + FAN_X[h] * (0.4 + 0.6 * pop) * s;
       y = foeY + FAN_Y[h] * s - a * 12;
+    } else if (fAnchor[k] === 3) {
+      // The foe's attack name, above it.
+      x = foeX;
+      y = foeTop - 6 - a * 6;
     } else {
       x = headX[h];
       y = headY[h] - (fAnchor[k] === 2 ? 4 : 0) - a * 8;
