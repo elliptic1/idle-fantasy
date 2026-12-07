@@ -396,8 +396,8 @@ test('save: old saves without quest data load with defaults; quest state round-t
     muted: false, music: true, introSeen: true, stamp: Date.now(), pending: null, iap: { granted: [], owned: [] },
   };
   const g = E.readSave(JSON.stringify(v2), Date.now(), (r, s) => ({ ...placeForRegion(s, r) }));
-  assert.equal(g.version, 3);
-  assert.equal(g.modules, undefined, 'a 1.0 save has no module data');
+  assert.equal(g.version, E.newGame(0, 1).version, 'migrated to the current save version (4 since jobs)');
+  assert.equal(g.modules?.quests, undefined, 'a 1.0 save has no quest data');
   const st = loadQuestSave(g, 5);
   assert.equal(st.version, 1);
   assert.deepEqual(st.quests, []);
