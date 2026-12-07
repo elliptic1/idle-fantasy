@@ -413,3 +413,15 @@ export const isJobId = (v: unknown): v is JobId => typeof v === 'string' && (JOB
 
 /** Quest flags that unlock jobs, for the quest generator. */
 export const JOB_QUEST_FLAGS = JOBS.filter(j => j.unlock?.quest).map(j => ({ flag: j.unlock!.quest!, job: j.id, title: j.unlock!.questTitle ?? j.name }));
+
+/**
+ * Normalise a job id from other modules: accepts the canonical ids ('whitemage') and the
+ * snake_case spelling other threads use ('white_mage', 'dark_knight'), case-insensitive.
+ */
+export function toJobId(v: unknown): JobId | null {
+  if (typeof v !== 'string') return null;
+  const s = v.toLowerCase().replace(/[\s_-]/g, '');
+  return isJobId(s) ? s : null;
+}
+/** The snake_case spelling of each job id (for quests/analytics docs). */
+export const JOB_SNAKE_IDS: Record<JobId, string> = Object.fromEntries(JOBS.map(j => [j.id, j.name.toLowerCase().replace(/\s+/g, '_')])) as Record<JobId, string>;

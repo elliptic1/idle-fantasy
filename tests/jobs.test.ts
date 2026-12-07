@@ -362,6 +362,20 @@ test('battle: steal pays gold once, weakness boosts damage, jump lands next turn
   assert.equal(down.name, 'Dive'); assert.equal(down.dmg, 24); assert.ok(!b.airborne[1]);
 });
 
+test('quest API: snake_case ids and the unlockJob reward shape are accepted', async () => {
+  const { applyJobReward } = await import('../src/jobs/progression');
+  const { toJobId, JOB_SNAKE_IDS } = await import('../src/jobs/data');
+  const snake = ['warrior', 'white_mage', 'black_mage', 'thief', 'monk', 'red_mage', 'paladin', 'knight', 'ranger', 'dragoon', 'summoner', 'bard', 'ninja', 'samurai', 'dark_knight', 'time_mage', 'blue_mage', 'geomancer', 'dancer', 'berserker', 'sage'];
+  for (const s of snake) assert.ok(toJobId(s), s);
+  assert.deepEqual(new Set(Object.values(JOB_SNAKE_IDS)), new Set(snake));
+  const g = fresh();
+  assert.equal(applyJobReward(g, { type: 'unlockJob', jobId: 'dark_knight' }), true);
+  assert.ok(jobsState(g).unlocked.includes('darkknight'));
+  assert.equal(applyJobReward(g, { type: 'gold', jobId: 'sage' }), false);
+  assert.equal(grantJobUnlock(g, 'not_a_job'), false);
+  assert.equal(jobUnlockStatus(g, 'time_mage').unlocked, false);
+});
+
 test('bestJobLevel counts unlocked jobs as Lv 1 and the best hero', () => {
   const g = fresh();
   assert.equal(bestJobLevel(g, 'monk'), 1);

@@ -109,6 +109,8 @@ grantJobUnlock(game, jobId, source = 'quest')   // unconditional unlock (fires t
 setJobFlag(game, flag)                           // e.g. 'quest:lost_verse'; unlocks become available if the rest is met
 JOB_QUEST_FLAGS                                  // [{ flag, job, title }] for the quest generator
 jobUnlockStatus(game, jobId)                     // { unlocked, ready, missing: string[], shards }
+applyJobReward(game, { type: 'unlockJob', jobId }) // quest reward shape; true if it unlocked something
+// jobId may be canonical ('whitemage', 'darkknight') or snake_case ('white_mage', 'dark_knight')
 ```
 
 ## 5. Battle: turns, HP and the idle AI

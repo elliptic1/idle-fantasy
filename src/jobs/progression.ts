@@ -2,7 +2,7 @@
 // job levels cost XP from the shared pool, attuning costs Star Shards.
 import { levelCost, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
-import { JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, type Ability, type JobId } from './data';
+import { JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
 import { bestJobLevel, jobLevel, jobsState } from './state';
 import { trackJob } from './analytics';
 
@@ -18,7 +18,9 @@ export interface UnlockStatus {
 
 export const shardsAvailable = (g: Game) => Math.max(0, (g.world?.shards ?? 0) - jobsState(g).attuned);
 
-export function jobUnlockStatus(g: Game, id: JobId): UnlockStatus {
+export function jobUnlockStatus(g: Game, jobId: JobId | string): UnlockStatus {
+  const id = toJobId(jobId);
+  if (!id) return { unlocked: false, ready: false, missing: ['Unknown job'], shards: 0, canAttune: false };
   const st = jobsState(g);
   const job = JOBS[JOB_INDEX[id]];
   const u = job.unlock ?? {};
@@ -67,11 +69,18 @@ export function attuneJob(g: Game, id: JobId): boolean {
   return true;
 }
 
-/** Quest API: unconditional unlock. */
-export function grantJobUnlock(g: Game, id: JobId, source: 'quest' | 'migration' = 'quest') {
+/** Quest API: unconditional unlock. Accepts 'white_mage' or 'whitemage'; unknown ids return false. */
+export function grantJobUnlock(g: Game, jobId: JobId | string, source: 'quest' | 'migration' = 'quest') {
+  const id = toJobId(jobId);
+  if (!id) return false;
   const done = unlock(g, id, source);
   refreshUnlocks(g);
   return done;
+}
+
+/** Quest reward handler: `{ type: 'unlockJob', jobId }` (other reward types are ignored, returns false). */
+export function applyJobReward(g: Game, reward: { type?: string; jobId?: string } | null | undefined) {
+  return !!reward && reward.type === 'unlockJob' && grantJobUnlock(g, reward.jobId ?? '', 'quest');
 }
 
 /** Quest API: set a story flag (e.g. 'quest:lost_verse'); free jobs it satisfies unlock at once. */
