@@ -22,7 +22,7 @@ const BEACH = 0.009;
  *  interpolated per tile. That is ~16x cheaper per chunk and still a pure function of the tile. */
 const LATTICE = 4;
 
-export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel';
+export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle';
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ export function dread(seed: number, p: V3) {
 export interface Region {
   id: number; p: V3; level: number; sea: boolean; palette: number; name: string; guardian: string;
 }
-export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3> }
+export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3>; castles: Map<number, Castle | null> }
 
 export const REGION_COUNT = 400;
 const BUCKETS = 16;
@@ -241,7 +241,7 @@ export function planet(seed: number): Planet {
       g.guardian = REGIONS[g.palette].bossName;
     }
   }
-  const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map() };
+  const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map(), castles: new Map() };
   planets.set(seed, pl);
   return pl;
 }
@@ -313,6 +313,56 @@ export function lairOf(seed: number, id: number): V3 {
   return found;
 }
 
+// ---- castles (design §2.10) ----------------------------------------------------------------
+export interface Castle {
+  region: number; p: V3; name: string; ruler: string; title: 'King' | 'Queen';
+  /** Ruined castles are dungeons (3 floors, the fallen ruler as boss); haunted ones too, with ghosts. */
+  ruined: boolean; haunted: boolean;
+}
+const CASTLE_A = ['Amber', 'Thorn', 'Silver', 'Raven', 'Lion', 'Frost', 'Ember', 'Gull', 'Star', 'Iron', 'Rose', 'Moon', 'Oak', 'Storm', 'Briar', 'Gold'];
+const CASTLE_B = ['hold', 'keep', 'spire', 'crown', 'wall', 'gard', 'helm', 'tower'];
+const KINGS = ['Aldric', 'Bramwell', 'Corin', 'Davor', 'Edmund', 'Fenwick', 'Garrow', 'Hollis', 'Ivor', 'Jory', 'Kestrel', 'Leopold'];
+const QUEENS = ['Aveline', 'Brisa', 'Celestine', 'Dalia', 'Elowen', 'Fiora', 'Gwenna', 'Hester', 'Isolde', 'Juniper', 'Katrin', 'Liora'];
+
+/** The castle of a region, or null. About a third of land regions have one; the start region always does. */
+export function castleOf(seed: number, id: number): Castle | null {
+  const pl = planet(seed);
+  if (pl.castles.has(id)) return pl.castles.get(id)!;
+  const g = pl.regions[id];
+  const h = ihash(seed ^ 0xca57, id, 0);
+  const home = regionAt(seed, pl.spawn) === id;
+  let out: Castle | null = null;
+  if (!g.sea && (home || h % 3 === 0)) {
+    const lair = lairOf(seed, id);
+    const from = home ? pl.spawn : g.p;
+    const a0 = (h >>> 4) % 12;
+    let found: V3 | null = null;
+    search: for (let r = home ? 40 : 30; r < 320; r += 4) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a0 + a) * Math.PI / 6;
+        const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
+        const t = terrain(seed, q);
+        if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
+        if (angle(q, lair) * RADIUS < 30 || angle(q, pl.spawn) * RADIUS < 20) continue;
+        found = q; break search;
+      }
+    }
+    if (found) {
+      const t = tileOf(found);
+      const queen = (h >>> 9) % 2 === 1;
+      const ruined = !home && g.level > 4 && (h >>> 11) % 2 === 1;
+      out = {
+        region: id, p: tileCenter(t.face, t.i, t.j),
+        name: `${ruined ? 'Ruins of ' : 'Castle '}${CASTLE_A[(h >>> 13) % 16]}${CASTLE_B[(h >>> 17) % 8]}`,
+        ruler: (queen ? QUEENS : KINGS)[(h >>> 20) % 12], title: queen ? 'Queen' : 'King',
+        ruined, haunted: ruined && (h >>> 24) % 3 !== 0,
+      };
+    }
+  }
+  pl.castles.set(id, out);
+  return out;
+}
+
 // ---- chunks ------------------------------------------------------------------------------
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 export interface Chunk {
@@ -346,6 +396,7 @@ export function poiName(kind: PoiKind, h: number, region: Region) {
     case 'wreck': return WRECKS[(h >>> 4) % WRECKS.length];
     case 'marvel': return `The ${MARVELS[(h >>> 4) % MARVELS.length]}`;
     case 'lair': return `${region.guardian}'s ${region.sea ? 'Maelstrom' : 'Lair'}`;
+    case 'castle': return `Castle of ${region.name}`;
   }
 }
 
@@ -463,6 +514,13 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     const t = tileOf(l);
     if (t.face === face && Math.floor(t.i / CHUNK) === cx && Math.floor(t.j / CHUNK) === cy) {
       pois.push({ id: `lair:${id}`, kind: 'lair', p: l, name: poiName('lair', 0, pl.regions[id]), region: id });
+    }
+    const c = castleOf(seed, id);
+    if (c) {
+      const ct = tileOf(c.p);
+      if (ct.face === face && Math.floor(ct.i / CHUNK) === cx && Math.floor(ct.j / CHUNK) === cy) {
+        pois.push({ id: `castle:${id}`, kind: 'castle', p: c.p, name: c.name, region: id });
+      }
     }
   }
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, pois };

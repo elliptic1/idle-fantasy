@@ -52,7 +52,7 @@ export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3
   const pl = planet(seed);
   let best: { p: V3; name: string } | null = null, bd = 6000 / RADIUS;
   for (const e of w.journal ?? []) {
-    if (e.kind !== 'town' && e.kind !== 'port') continue;
+    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') continue;
     const a = angle(from, e.p);
     if (a < bd && danger(seed, e.p, pl.spawn) <= power - 0.3) { bd = a; best = { p: e.p, name: e.name }; }
   }
@@ -86,6 +86,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = OF
   const w = g.world!;
   const out: WalkResult = { walked: 0, found: [], cells: 0, wipes: 0, level: g.level, farm: false };
   if (!w || seconds <= 0) return out;
+  // Inside a castle or dungeon the party camps there: no walking offline (design §2.10).
+  if (w.inside) { g.hp = 1; return out; }
   const seed = g.seed;
   const pl = planet(seed);
   const chart = new Chart(seed);

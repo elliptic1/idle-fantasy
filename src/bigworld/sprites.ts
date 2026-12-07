@@ -143,6 +143,28 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       box(ctx, '#ffe066', -2, -14, 4, 4);
       break;
     }
+    case 'castle': {
+      // Curtain wall with a gate, two corner towers and a central keep with a banner.
+      const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';
+      for (const [x, w, h] of [[-22, 9, 30], [13, 9, 30], [-8, 16, 40]] as const) {
+        box(ctx, ink, x - 1, -h - 1, w + 2, h + 1);
+        box(ctx, stone, x, -h, w, h);
+        box(ctx, lite, x, -h, 2, h);
+        box(ctx, shade, x + w - 2, -h, 2, h);
+        for (let k = 0; k < w; k += 3) box(ctx, ink, x + k, -h - 3, 2, 3), box(ctx, stone, x + k, -h - 2, 2, 2);
+        box(ctx, '#2a2438', x + Math.floor(w / 2) - 1, -h + 6, 2, 4);
+      }
+      box(ctx, ink, -14, -17, 28, 17);
+      box(ctx, stone, -13, -16, 26, 16);
+      box(ctx, shade, -13, -16, 26, 2);
+      box(ctx, '#2a1c14', -4, -10, 8, 10);
+      box(ctx, '#5a3c26', -3, -9, 6, 9);
+      box(ctx, '#2a2a2a', 0, -52, 1, 12);
+      const wave = Math.floor(clock * 3) % 2;
+      box(ctx, seen ? '#9ff0c8' : '#d84a4a', 1, -52, 7, 4);
+      box(ctx, seen ? '#9ff0c8' : '#d84a4a', 8, -51 + wave, 2, 2);
+      break;
+    }
   }
 }
 

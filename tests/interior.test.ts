@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { castleOf, planet, REGION_COUNT, regionAt } from '../src/bigworld/gen';
+import { distances, generateFloor, pathTo, planInterior, reachable, T, type Floor } from '../src/bigworld/interior';
+import { angle, RADIUS } from '../src/bigworld/sphere';
+
+const near = (f: Floor, c: { x: number; y: number }) => {
+  const d = distances(f, f.start);
+  return [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => d[(c.y + dy) * f.w + c.x + dx] >= 0);
+};
+
+test('dungeon floors are deterministic, connected, with stairs, chests and a boss at the bottom (design §2.10)', () => {
+  let floors = 0, chests = 0, minis = 0;
+  for (let k = 0; k < 60; k++) {
+    for (const kind of ['dungeon', 'wreck'] as const) {
+      const plan = planInterior(1000 + k, { id: `1:${k}:${k * 3}:0`, kind, name: 'X', region: 3 }, k % 11, k % 10)!;
+      assert.ok(plan.floors >= 2 && plan.floors <= 5);
+      for (let fl = 0; fl < plan.floors; fl++) {
+        const f = generateFloor(plan, fl);
+        assert.deepEqual(f.tiles, generateFloor(plan, fl).tiles, 'deterministic');
+        assert.ok(reachable(f), `floor ${fl} of ${plan.id} connected`);
+        assert.equal(f.tiles[f.up.y * f.w + f.up.x], T.Up);
+        const last = fl === plan.floors - 1;
+        assert.equal(!!f.boss, last);
+        assert.equal(!!f.down, !last);
+        if (f.down) assert.ok(pathTo(f, f.start, f.down).length > 3, 'stairs down are a walk away');
+        if (f.boss) assert.ok(near(f, f.boss) && f.portal);
+        for (const c of f.chests) assert.ok(near(f, c));
+        if (f.miniBoss) { minis++; assert.ok(near(f, f.miniBoss)); }
+        floors++; chests += f.chests.length;
+      }
+    }
+  }
+  assert.ok(chests / floors >= 1 && chests / floors <= 3, `chests per floor ${chests / floors}`);
+  assert.ok(minis > 10);
+});
+
+test('castles: about a third of land regions, the start region always, near its centre; castle visit stops reachable', () => {
+  for (const seed of [7, 11, 2024]) {
+    const pl = planet(seed);
+    let land = 0, castles = 0, ruined = 0;
+    for (let id = 0; id < REGION_COUNT; id++) {
+      if (pl.regions[id].sea) continue;
+      land++;
+      const c = castleOf(seed, id);
+      if (!c) continue;
+      castles++;
+      if (c.ruined) ruined++;
+      assert.equal(regionAt(seed, c.p), id);
+      assert.equal(castleOf(seed, id), c, 'cached and stable');
+    }
+    const home = castleOf(seed, regionAt(seed, pl.spawn));
+    assert.ok(home && !home.ruined, 'intact castle in the start region');
+    assert.ok(angle(home!.p, pl.spawn) * RADIUS < 320);
+    assert.ok(castles / land > 0.2 && castles / land < 0.5, `castles ${castles}/${land}`);
+    assert.ok(ruined > 0);
+    const plan = planInterior(seed, { id: `castle:${home!.region}`, kind: 'castle', name: home!.name, region: home!.region }, 0, 0, home)!;
+    assert.equal(plan.kind, 'castle');
+    const f = generateFloor(plan, 0);
+    for (const s of f.stops) assert.ok(pathTo(f, f.start, s.at).length > 0 || (s.at.x === f.start.x && s.at.y === f.start.y), `stop ${s.kind}`);
+    assert.ok(f.npcs.some(n => n.role === 'ruler' && n.name.includes(home!.ruler)));
+  }
+});
+
+test('interior saves: progress capped, offline time never walks out of an interior, music scene', async () => {
+  const { interiorProgress, INTERIOR_CAP } = await import('../src/bigworld/explore');
+  const { offlineWalk } = await import('../src/bigworld/offline');
+  const { musicContextOf } = await import('../src/bigworld/music-context');
+  const E = await import('../src/economy');
+  const w = { p: [1, 0, 0] as [number, number, number], f: [0, 1, 0] as [number, number, number] };
+  for (let k = 0; k < INTERIOR_CAP + 40; k++) interiorProgress(w, `d${k}`, k);
+  assert.equal(Object.keys(w.interiors!).length, INTERIOR_CAP);
+  assert.ok(!w.interiors!.d0 && w.interiors![`d${INTERIOR_CAP + 39}`]);
+  const pl = planet(7);
+  const g = E.newGame(0, 7);
+  g.world = { p: pl.spawn, f: [0, 0, 1], inside: { id: 'x', kind: 'dungeon', name: 'X', region: 0, p: pl.spawn, floor: 1, entry: { p: pl.spawn, f: [0, 0, 1] } } };
+  g.hp = 0.4;
+  const r = offlineWalk(g, 8 * 3600, 1e12);
+  assert.equal(r.walked, 0);
+  assert.deepEqual(g.world.p, pl.spawn);
+  assert.equal(g.hp, 1);
+  const base = { region: 1, neighbor: 1, biome: 2, neighborBiome: 2, mix: 0, danger: 1, power: 1, atSea: false, inTown: false, port: false, inDungeon: true, dread: false, inBattle: true, battleKind: 'dungeon' as const, boss: true, foeSize: 3, inCastle: false, interior: { theme: 'volcano', floor: 2, depth: 3, boss: true } };
+  const m = musicContextOf(base);
+  assert.equal(m.scene, 'dungeon'); assert.equal(m.theme, 'volcano'); assert.equal(m.battleKind, 'guardian');
+  assert.equal(musicContextOf({ ...base, inDungeon: false, inBattle: false, battleKind: 'none', boss: false, inCastle: true, interior: { theme: 'castle', floor: 0, depth: 1, boss: false } }).scene, 'castle');
+});
