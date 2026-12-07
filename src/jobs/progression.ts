@@ -171,6 +171,16 @@ export function classChange(g: Game, force = false): number[] {
   return out;
 }
 
+/** What a castle sage says (big-world interiorHooks.talk, role 'sage'). Short: it fits a speech bubble. */
+export function sageLine(g: Game): string {
+  const s = classChangeStatus(g);
+  if (s.done) return 'You have grown into true heroes. Change jobs here whenever you wish.';
+  if (s.eligible) return 'The dragon king has seen your courage. Your time to grow has come!';
+  const ready = JOBS.filter(j => { const u = jobUnlockStatus(g, j.id); return !u.unlocked && u.ready; });
+  if (ready.length) return `I sense ${ready[0].name} awakening in you. Attune it on the Heroes screen.`;
+  return `To grow up, you need ${s.missing.join(', ')}. Jobs can be changed here.`;
+}
+
 // ---- job change ------------------------------------------------------------------------------
 export const TOWN_RANGE_TILES = 80;
 

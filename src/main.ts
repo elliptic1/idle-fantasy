@@ -18,7 +18,7 @@ import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { jobsSection } from './jobs/ui';
-import { canJobLevel, classChange, noteTown, refreshUnlocks } from './jobs/progression';
+import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobLevel, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
@@ -134,6 +134,12 @@ const world = new World(canvas, game, {
 // [jobs] remember the last town/port for job changes
 world.events.on('town_arrived', e => noteTown(game, e, world.pos));
 world.events.on('port_arrived', e => noteTown(game, e, world.pos));
+// [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
+world.events.on('castle_visited', e => noteTown(game, e, world.pos));
+{
+  const prev = world.interiorHooks.talk;
+  world.interiorHooks.talk = (role, place) => role === 'sage' ? { line: sageLine(game) } : prev?.(role, place);
+}
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
 if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
 
@@ -272,7 +278,7 @@ function showHeroes() {
   // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
   content.append(jobsSection({
     game, node, button, portrait,
-    where: () => ({ inTown: world.ambience.inTown, pos: world.pos }),
+    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
     changed: (sound, n) => {
       sfx(sound);
       if (n) showNotice({ ...n, tone: 'level' });

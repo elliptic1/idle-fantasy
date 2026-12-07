@@ -538,3 +538,17 @@ test('battle: a Knight never casts (weapon skill turns are physical), a Black Ma
   const m = b.act(g, 3, { atk: 10, crit: false, roll: 1, special: null, foeGold: 10 }, 1);
   assert.equal(m.spell, true, `Black Mage's ${m.name} is a spell`);
 });
+
+test('castle sage line follows the class change state and fits a speech bubble', async () => {
+  const { sageLine, classChange } = await import('../src/jobs/progression');
+  const g = fresh();
+  const lines = [sageLine(g)];
+  assert.ok(/grow up/.test(lines[0]));
+  g.renown = 8; for (const h of g.heroes) h.level = 25;
+  lines.push(sageLine(g));
+  assert.ok(/time to grow/.test(lines[1]));
+  classChange(g);
+  lines.push(sageLine(g));
+  assert.ok(/grown/.test(lines[2]));
+  for (const l of lines) assert.ok(l.length <= 135, `${l.length}: ${l}`);
+});
