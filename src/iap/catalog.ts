@@ -1,27 +1,30 @@
 // Single source of truth for in-app products (Google Play Billing, all "INAPP" one-time products).
-// Reference USD prices are approved; real prices come from Play at runtime.
-// Grants are measured in hours of the player's current frontier idle rate (see design/05 §8),
-// so a pack is equally useful early and late and can never skip a region gate.
+// Reference USD prices are approved; real prices come from Play at runtime. Product ids never change.
+// Grants are progress-scaled packs (packs.ts): each sells time skipped, sized to what the party
+// needs next, frozen when the shop opens and applied exactly once per purchase token.
+import type { Lean, Tier } from './packs';
 
-export type Grant = { xpHours?: number; goldHours?: number; skipHours?: number };
+export interface PackSpec { tier: Tier; lean: Lean; /** Also one gear item a tier under the cap. */ gear?: boolean }
 export interface Product {
   id: string;
   name: string;
   blurb: string;
   consumable: boolean;
   placeholderUsd: string;
-  grant: Grant;
+  /** Analytics item category. */
+  kind: 'pack' | 'time_skip' | 'bundle';
+  pack: PackSpec;
 }
 
 export const PRODUCTS: Product[] = [
-  { id: 'com.tbse.idlefantasy.gold.sack', name: 'Gold Sack', blurb: '2 hours of gold', consumable: true, placeholderUsd: '$0.99', grant: { goldHours: 2 } },
-  { id: 'com.tbse.idlefantasy.gold.chest', name: 'Gold Chest', blurb: '8 hours of gold', consumable: true, placeholderUsd: '$2.99', grant: { goldHours: 8 } },
-  { id: 'com.tbse.idlefantasy.gold.vault', name: 'Gold Vault', blurb: '24 hours of gold', consumable: true, placeholderUsd: '$4.99', grant: { goldHours: 24 } },
-  { id: 'com.tbse.idlefantasy.xp.scroll', name: 'XP Scroll', blurb: '2 hours of experience', consumable: true, placeholderUsd: '$0.99', grant: { xpHours: 2 } },
-  { id: 'com.tbse.idlefantasy.xp.tome', name: 'XP Tome', blurb: '8 hours of experience', consumable: true, placeholderUsd: '$2.99', grant: { xpHours: 8 } },
-  { id: 'com.tbse.idlefantasy.xp.grimoire', name: 'XP Grimoire', blurb: '24 hours of experience', consumable: true, placeholderUsd: '$4.99', grant: { xpHours: 24 } },
-  { id: 'com.tbse.idlefantasy.timeskip.4h', name: '4-Hour Time Skip', blurb: '4 hours of XP and gold, plus eligible gear', consumable: true, placeholderUsd: '$2.99', grant: { skipHours: 4 } },
-  { id: 'com.tbse.idlefantasy.bundle.starter', name: 'Starter Bundle', blurb: 'One time: 8h gold + 8h XP + a 4h time skip', consumable: false, placeholderUsd: '$4.99', grant: { goldHours: 8, xpHours: 8, skipHours: 4 } },
+  { id: 'com.tbse.idlefantasy.gold.sack', name: 'Gold Sack', blurb: 'Half a day, mostly gold', consumable: true, placeholderUsd: '$0.99', kind: 'pack', pack: { tier: 0, lean: 'gold' } },
+  { id: 'com.tbse.idlefantasy.gold.chest', name: 'Gold Chest', blurb: 'A day, mostly gold', consumable: true, placeholderUsd: '$2.99', kind: 'pack', pack: { tier: 1, lean: 'gold' } },
+  { id: 'com.tbse.idlefantasy.gold.vault', name: 'Gold Vault', blurb: 'Three days, mostly gold', consumable: true, placeholderUsd: '$4.99', kind: 'pack', pack: { tier: 2, lean: 'gold' } },
+  { id: 'com.tbse.idlefantasy.xp.scroll', name: 'XP Scroll', blurb: 'Half a day, mostly XP', consumable: true, placeholderUsd: '$0.99', kind: 'pack', pack: { tier: 0, lean: 'xp' } },
+  { id: 'com.tbse.idlefantasy.xp.tome', name: 'XP Tome', blurb: 'A day, mostly XP', consumable: true, placeholderUsd: '$2.99', kind: 'pack', pack: { tier: 1, lean: 'xp' } },
+  { id: 'com.tbse.idlefantasy.xp.grimoire', name: 'XP Grimoire', blurb: 'Three days, mostly XP', consumable: true, placeholderUsd: '$4.99', kind: 'pack', pack: { tier: 2, lean: 'xp' } },
+  { id: 'com.tbse.idlefantasy.timeskip.4h', name: 'Hero Pack', blurb: 'A day of gold and XP, weighted to what you need, plus a gear item', consumable: true, placeholderUsd: '$2.99', kind: 'time_skip', pack: { tier: 1, lean: 'mix', gear: true } },
+  { id: 'com.tbse.idlefantasy.bundle.starter', name: 'Starter Bundle', blurb: 'One time: a week of gold and XP, plus a gear item', consumable: false, placeholderUsd: '$4.99', kind: 'bundle', pack: { tier: 3, lean: 'mix', gear: true } },
 ];
 
 export const productById = (id: string) => PRODUCTS.find(p => p.id === id);

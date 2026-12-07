@@ -378,6 +378,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 
 /* Shop. */
 .shop-row .shop-now { color: var(--xp); }
+.shop-row.best { outline: var(--px) solid var(--gold, #f0b040); outline-offset: calc(-1 * var(--px)); }
+.shop-row .shop-best { color: var(--gold, #f0b040); font-weight: 700; }
 .shop-buy { min-width: calc(42 * var(--px)); }
 .shop-icon {
   flex: 0 0 auto; display: grid; place-items: center; width: calc(18 * var(--px)); height: calc(18 * var(--px));

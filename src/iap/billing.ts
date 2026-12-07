@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { applyGrant, markGranted, type Game, type PurchaseGrant } from '../economy';
+import { markGranted, type Game, type PurchaseGrant } from '../economy';
+import { applyQuote, emptyQuote, type PackQuote } from './packs';
 import { PRODUCTS, productById, type Product } from './catalog';
 import { analytics } from '../analytics';
 
@@ -32,6 +33,8 @@ export interface ShopEvents {
   error: (message: string) => void;
   changed: () => void;
   save: () => boolean;
+  /** A fresh quote for a product (used when a purchase arrives with no frozen quote, e.g. a restore on another device). */
+  quote: (p: Product) => PackQuote;
 }
 
 export class Shop {
@@ -40,6 +43,8 @@ export class Shop {
   /** Raw price for analytics (value + ISO currency). */
   priceInfo = new Map<string, { micros: number; currency: string }>();
   pendingIds = new Set<string>();
+  /** The offers shown in the open shop (frozen when it opened). */
+  offers = new Map<string, PackQuote>();
   private busy = false;
   private loggedPending = new Set<string>();
   private connecting = false;
@@ -88,10 +93,21 @@ export class Shop {
     try { await this.process((await IdleBilling.getPurchases()).purchases, true); } catch { /* retried on next connect */ }
   }
 
+  /** Freeze the offers for this shop visit (the numbers on the buttons). */
+  setOffers(list: PackQuote[]) {
+    this.offers = new Map(list.map(q => [q.id, q]));
+  }
+
   async buy(id: string) {
     const p = productById(id);
     if (!p || !this.available || this.busy) return;
     if (!p.consumable && this.owned(id)) return;
+    // The amount shown is the amount granted: store the frozen offer before Play opens.
+    const offer = this.offers.get(id);
+    if (!offer || emptyQuote(offer)) return;
+    (this.game.iap.quotes ??= {})[id] = { ...offer, gear: offer.gear ? { ...offer.gear } : undefined };
+    if (!offer.gear) delete this.game.iap.quotes[id].gear;
+    if (!this.events.save()) { this.events.error('Progress could not be saved; try again.'); return; }
     this.busy = true;
     try {
       const r = await IdleBilling.purchase({ id });
@@ -125,7 +141,13 @@ export class Shop {
           fresh = true;
         }
         if (!product.consumable && !g.iap.owned.includes(id)) g.iap.owned.push(id);
-        const result = fresh ? applyGrant(g, product.grant) : null;
+        // Exactly the frozen offer (even if the party changed since); a fresh quote only if none was stored.
+        let result: PurchaseGrant | null = null;
+        if (fresh) {
+          const q = g.iap.quotes?.[id] ?? this.events.quote(product);
+          result = applyQuote(g, q);
+          if (g.iap.quotes) delete g.iap.quotes[id];
+        }
         if (!this.events.save()) {
           Object.assign(g, before);
           this.events.error('Purchase will be retried when progress can be saved.');

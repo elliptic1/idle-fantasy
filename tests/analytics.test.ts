@@ -178,7 +178,7 @@ test('earnings are batched; offline/iap are tagged and not double counted as adv
 
 test('purchase: value from micros, currency, transaction id, payer property, time skip', () => {
   const { a, mem } = setup();
-  const skip = PRODUCTS.find(p => p.grant.skipHours && !p.grant.xpHours)!;
+  const skip = PRODUCTS.find(p => p.kind === 'time_skip')!;
   a.purchase(skip, { transactionId: 'GPA.1234', priceMicros: 2_990_000, currency: 'usd', xp: 10, gold: 20 });
   const p = mem.named('purchase')[0].params;
   assert.equal(p.value, 2.99);
@@ -187,7 +187,7 @@ test('purchase: value from micros, currency, transaction id, payer property, tim
   assert.equal((p.items as Record<string, unknown>[])[0].item_id, skip.id);
   assert.equal((p.items as Record<string, unknown>[])[0].item_category, 'time_skip');
   assert.equal(mem.props.payer, 'true');
-  assert.equal(mem.named('time_skip_use')[0].params.duration, 4 * 3600);
+  assert.equal(mem.named('time_skip_use')[0].params.duration, 86400, 'the hero pack skips a day');
   // No currency -> no value (GA4 would reject value without currency).
   a.purchase(PRODUCTS[0], { priceMicros: 990_000 });
   assert.equal(mem.named('purchase')[1].params.value, undefined);

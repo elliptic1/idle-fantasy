@@ -203,13 +203,13 @@ test('format abbreviates six-digit values without scientific notation or roundin
 });
 
 test('IAP: grants fill pools only, never spend, never pass gates; tokens grant once', async () => {
-  const { PRODUCTS, productById } = await import('../src/iap/catalog');
+  const { PRODUCTS } = await import('../src/iap/catalog');
   assert.equal(new Set(PRODUCTS.map(p => p.id)).size, PRODUCTS.length);
   assert.ok(PRODUCTS.every(p => p.id.startsWith('com.tbse.idlefantasy.')));
   assert.equal(PRODUCTS.filter(p => !p.consumable).map(p => p.id).join(), 'com.tbse.idlefantasy.bundle.starter');
   const g = E.newGame(0, 9);
   const before = E.rates(g);
-  const tome = E.applyGrant(g, productById('com.tbse.idlefantasy.xp.tome')!.grant);
+  const tome = E.applyGrant(g, { xpHours: 8 }); // legacy hours grant (the shop now sells packs: iap/packs.ts)
   assert.equal(tome.xp, Math.floor(8 * 3600 * before.xp));
   assert.equal(tome.gold, 0);
   assert.equal(g.xp, tome.xp);

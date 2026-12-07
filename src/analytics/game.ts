@@ -39,7 +39,7 @@ export interface QuestInfo {
   reward_gold?: number;
 }
 
-export interface ShopProduct { id: string; name: string; consumable: boolean; grant: { xpHours?: number; goldHours?: number; skipHours?: number } }
+export interface ShopProduct { id: string; name: string; consumable: boolean; kind: 'pack' | 'time_skip' | 'bundle'; pack: { tier: number } }
 
 export class GameAnalytics {
   private readonly data: Persisted;
@@ -198,8 +198,7 @@ export class GameAnalytics {
 
   // ---- shop / Play Billing ------------------------------------------------------------------
   private item(p: ShopProduct, index?: number, price?: number): Item {
-    const kind = p.grant.skipHours && !p.grant.xpHours && !p.grant.goldHours ? 'time_skip' : p.consumable ? 'pack' : 'bundle';
-    return { item_id: p.id, item_name: p.name, item_category: kind, index, price, quantity: 1, item_list_name: 'shop' };
+    return { item_id: p.id, item_name: p.name, item_category: p.kind, index, price, quantity: 1, item_list_name: 'shop' };
   }
 
   viewItemList(products: ShopProduct[], storeState: string) {
@@ -226,7 +225,7 @@ export class GameAnalytics {
     const value = opts.priceMicros === undefined ? undefined : microsToValue(opts.priceMicros);
     if (opts.xp) this.earn('xp', opts.xp, 'iap');
     if (opts.gold) this.earn('gold', opts.gold, 'iap');
-    if (p.grant.skipHours) this.timeSkipUse(p.grant.skipHours * 3600, 'iap');
+    if (p.kind === 'time_skip') this.timeSkipUse([0.5, 1, 3, 7][p.pack.tier] * 86400, 'iap');
     this.core.setUserProperties({ payer: true });
     return this.track(EVENTS.purchase, {
       transaction_id: opts.transactionId ?? undefined,

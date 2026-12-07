@@ -68,8 +68,11 @@ export interface Game {
   muted: boolean; music: boolean; introSeen: boolean;
   stamp: number;
   pending: Away | null;
-  /** IAP ledger: purchase tokens already granted (prevents double grants) and one-time ownership. */
-  iap: { granted: string[]; owned: string[] };
+  /**
+   * IAP ledger: purchase tokens already granted (prevents double grants), one-time ownership, and
+   * the pack amounts frozen when a purchase was started (iap/packs.ts), applied exactly on grant.
+   */
+  iap: { granted: string[]; owned: string[]; quotes?: Record<string, IapQuote> };
   /** Big World: party position (unit vector) and heading on the planet. */
   world?: WorldSave;
   legacy?: Legacy;
@@ -559,6 +562,21 @@ export function idleRewards(g: Game, eff: number, level = g.level) {
 }
 
 // ---- purchases ----------------------------------------------------------------------
+/** A frozen pack offer (iap/packs.ts PackQuote). */
+export interface IapQuote { id: string; xp: number; gold: number; gear?: { slot: number; tier: number }; at: number }
+function sanitizeQuotes(v: unknown): Record<string, IapQuote> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, IapQuote> = {};
+  const ok = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  for (const [k, q] of Object.entries(v as Record<string, any>)) {
+    if (!q || typeof q !== 'object' || q.id !== k || !ok(q.xp) || !ok(q.gold) || !ok(q.at)) continue;
+    const gear = q.gear && Number.isInteger(q.gear.slot) && q.gear.slot >= 0 && q.gear.slot < 12 && Number.isInteger(q.gear.tier) && q.gear.tier >= 1 && q.gear.tier <= 8
+      ? { slot: q.gear.slot, tier: q.gear.tier } : undefined;
+    out[k] = { id: k, xp: q.xp, gold: q.gold, at: q.at, ...(gear ? { gear } : {}) };
+  }
+  return out;
+}
+
 export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[]; wipes?: number }
 
 /**
@@ -717,6 +735,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     // [jobs] repair a damaged jobs block once per load (never trust stored module state)
     if (!g.modules || typeof g.modules !== 'object' || Array.isArray(g.modules)) g.modules = {};
     g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
+    const quotes = sanitizeQuotes(g.iap.quotes);
+    if (quotes) g.iap.quotes = quotes; else delete g.iap.quotes;
     // World rev 7: re-lay an older world before the time away is walked on it.
     if (g.world) migrateWorld(g);
     settleAbsence(g, now);

@@ -83,17 +83,44 @@ This gives a **hard cap of 24.8 equivalent hours**. The taper is computed over t
 
 The catalog lives in `src/iap/catalog.ts`. Packs and the time skip are consumable. The Starter Bundle is a one-time purchase. Android displays localized prices supplied by Play. Development placeholders reflect the approved USD prices. The production web Shop displays the catalog with purchases unavailable.
 
-| Product | Approved USD | Hours at the current rate | Example at Region 4 |
-|---|---:|---|---:|
-| Gold Sack | $0.99 | 2 h gold | 115,200 gold |
-| Gold Chest | $2.99 | 8 h gold | 460,800 gold |
-| Gold Vault | $4.99 | 24 h gold | 1,382,400 gold |
-| XP Scroll | $0.99 | 2 h XP | 172,800 XP |
-| XP Tome | $2.99 | 8 h XP | 691,200 XP |
-| XP Grimoire | $4.99 | 24 h XP | 2,073,600 XP |
-| 4-Hour Time Skip | $2.99 | 4 h XP and gold, plus eligible gear | 345,600 XP and 230,400 gold |
-| Starter Bundle | $4.99 | 8 h XP and gold plus a 4 h skip | 1,036,800 XP and 691,200 gold |
+### 8.1 Progress-scaled packs (Todd, 2026-12-07; replaces the hours-of-rate grants)
 
-Examples use 24 XP/s and 16 gold/s rounded from the Region 4 simulation. Gold and XP go to the existing pools for manual spending. A skip uses the current region's idle kill rate, fills the guardian counter at most, and equips the first eligible slot at a fixed tier allowed by the region. It grants no randomized gear. The 4 h grant is within the full-rate offline window. Free offline rewards keep their separate taper and cap. All regions, gear tiers and guardians remain available through free play.
+A purchase sells time skipped. Each pack grants gold and XP sized to what the party needs now, so
+a pack feels the same early and late. The product ids are unchanged; only what they grant changed
+(`src/iap/packs.ts`, `tests/iap-packs.test.ts`).
+
+- **Need:** the larger, in days of income, of (a) the gold and XP to bring party power up to the
+  current main quest's threat (its next place, or its boss +0.3), found greedily (cheapest power per
+  day of income first), and (b) one level for every hero plus one upgrade for every gear row.
+- **Unit:** the need, but at least a real day's income (a day away, tapered and capped like real
+  time away, plus a 30-minute session) and at most 2.5 days of it, so the sizes stay honest.
+- **Split:** toward the bottleneck (the gold share of the need, held to 30-70%); gold-named packs
+  lean +20% gold, XP-named packs +20% XP, and always at least 65/35 their way.
+- **Caps:** never more of either than the party could spend before its caps (hero level cap, job
+  level cap, Armory tier cap, gear upgrade cap). What one side cannot use moves to the other. A
+  fully capped party is offered nothing and the button is disabled.
+
+| Product (id unchanged) | Approved USD | Pack | Day 0 | Day 7 (seed 7) |
+|---|---:|---|---:|---:|
+| Gold Sack / XP Scroll | $0.99 | ½ day | ~7K gold + 3.5K XP | ~48M gold + 33M XP |
+| Gold Chest / XP Tome | $2.99 | 1 day, +10% | ~15K + 7.8K | ~104M + 72M |
+| Hero Pack (`timeskip.4h`) | $2.99 | 1 day, +10%, weighted to the bottleneck, plus one item a tier under the cap | | |
+| Gold Vault / XP Grimoire | $4.99 | 3 days, +20% | ~50K + 26K | ~342M + 236M |
+| Starter Bundle (one time) | $4.99 | 7 days, +25%, plus one item | ~120K + 62K | ~832M + 574M |
+
+(Day 0 and day 7 figures are for the bottleneck-weighted mix; the named packs lean ±20%.) By day 21
+hero and job levels are capped, so packs are all gold. Prices are unchanged; Play titles for
+`timeskip.4h` ("4-Hour Time Skip") should be renamed "Hero Pack" in the Console by Todd.
+
+**Frozen offers:** the amounts are computed once when the Shop opens and shown on each row ("+1.2M
+gold, +900K XP"). Starting a purchase stores that offer in the save (`iap.quotes[id]`), and when Play
+confirms, exactly that offer is applied, however the party has changed. The purchase token makes it
+idempotent (`iap.granted`). A purchase that arrives with no stored offer (a restore on another
+device) gets a fresh quote once. The best-value row ("Best value for your next quest") is the Hero
+Pack when one round covers the need, otherwise the three-day pack on the bottleneck side. Packs no
+longer walk the party: bosses and the story walls still need the player.
+
+**Later:** a one-time "Swift Boots" item (faster walking for one leg) has no existing id that fits;
+it needs a new product in the Console first.
 
 Pending purchases are displayed without awarding resources. Once Play reports completion, the game saves the grant and token together before consumption or acknowledgement. Startup, reconnect and resume recheck Play ownership. An already acknowledged Starter Bundle appears owned after reinstall. This local-only design does not restore spent currency or a deleted save. Play Console setup and license testing are separate from this implementation.

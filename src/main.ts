@@ -24,7 +24,8 @@ import { migrateWorld } from './bigworld/migrate';
 import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
-import { PRODUCTS } from './iap/catalog';
+import { PRODUCTS, type Product } from './iap/catalog';
+import { makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests } from './quests'; // [quests]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
 import { setTrackSink } from './bigworld/track';
@@ -229,11 +230,12 @@ const shop = new Shop(game, {
     showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools${r.walked ? ` · walked ${r.walked} tiles` : ''}`, gear: extra?.slot, tone: 'loot' });
     if (r.walked) world.resync();
     refreshHud();
-    if (panel === 'shop') showShop();
+    if (panel === 'shop') showShop(true);
   },
   pending: p => { if (panel === 'shop') showShop(); void p; },
   canceled: () => { if (panel === 'shop') showShop(); },
   error: message => showNotice({ title: 'Store', detail: message }),
+  quote: p => makeQuote(packState(), p.id, p.pack.tier, p.pack.lean, !!p.pack.gear, Date.now()),
   changed: () => { if (panel === 'shop') showShop(); },
   save,
 });
@@ -930,37 +932,67 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
 }
 
 // ---- Shop (Google Play in-app purchases; unavailable on the web build) -------------------
-function showShop() {
+/**
+ * IAP packs (iap/packs.ts): what the party needs next is measured against the current main quest's
+ * threat (the next place on the story walk, or its boss), or the next round of upgrades in free roam.
+ */
+function packState(): PackState {
+  const q = quests?.system.mainQuest;
+  const o = q && q.state === 'active' ? q.steps[q.step] : undefined;
+  const at = o?.p ? quests!.system.world.levelAt(o.p) : undefined;
+  return { game, threat: at === undefined ? undefined : at + (o!.kind === 'dungeon' ? 0.3 : 0) };
+}
+
+/** Offers are frozen for a shop visit: recomputed only when the sheet opens (or after a purchase lands). */
+function showShop(refreeze = panel !== 'shop') {
   showSheet('shop', 'Shop');
-  const r = rates(game);
   const intro = shop.state === 'web'
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Optional boosts if you would rather not wait. Packs scale with the lands you are exploring, go into your XP and gold pools, and never raise your Renown.';
+    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never raises Renown or skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
+  if (refreeze || !shop.offers.size) {
+    const st = packState(), ctx = packContext(st);
+    shop.setOffers(PRODUCTS.map(p => makeQuote(st, p.id, p.pack.tier, p.pack.lean, !!p.pack.gear, Date.now(), ctx)));
+    // Best value for the next quest: the hero pack covers one round of need; a bigger need wants three days.
+    const needDays = ctx.need.xp / Math.max(1, ctx.day.xp) + ctx.need.gold / Math.max(1, ctx.day.gold);
+    const goldSide = ctx.need.gold / Math.max(1, ctx.day.gold) >= ctx.need.xp / Math.max(1, ctx.day.xp);
+    bestPack = needDays <= MAX_UNIT_DAYS * TIERS[1].bonus ? 'com.tbse.idlefantasy.timeskip.4h' : goldSide ? 'com.tbse.idlefantasy.gold.vault' : 'com.tbse.idlefantasy.xp.grimoire';
+  }
+  const main = quests?.system.mainQuest;
+  if (shop.state !== 'web' && main) content.append(node('p', 'panel-meta shop-goal', `Sized for your next quest: ${main.title}.`));
   for (const p of PRODUCTS) {
-    const row = node('div', 'shop-row');
+    const row = node('div', `shop-row${p.id === bestPack ? ' best' : ''}`);
     const info = node('div', 'row-info');
-    const xp = Math.floor(((p.grant.xpHours ?? 0) + (p.grant.skipHours ?? 0)) * 3600 * r.xp);
-    const gold = Math.floor(((p.grant.goldHours ?? 0) + (p.grant.skipHours ?? 0)) * 3600 * r.gold);
-    const now = [xp ? `≈${format(xp)} XP` : '', gold ? `≈${format(gold)} gold` : ''].filter(Boolean).join(' · ');
-    info.append(node('strong', '', p.name), node('small', '', p.blurb), node('small', 'shop-now', `Right now: ${now}`));
+    const q = shop.offers.get(p.id);
+    const now = q ? offerText(q) : '';
+    info.append(node('strong', '', p.name), node('small', '', p.blurb));
+    if (p.id === bestPack) info.append(node('small', 'shop-best', 'Best value for your next quest'));
+    info.append(node('small', 'shop-now', q && emptyQuote(q) ? 'Your party is at its caps: nothing to add' : now));
     const owned = !p.consumable && shop.owned(p.id);
     const pending = shop.pendingIds.has(p.id);
     const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : '—');
     const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
     const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, PRODUCTS.indexOf(p)); void shop.buy(p.id); });
-    b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id);
-    const kind = p.id.split('.')[3];
-    const icon = node('span', `shop-icon ${kind}`);
-    icon.append(PixelIcon(kind === 'xp' ? 'gem' : kind === 'timeskip' ? 'hourglass' : kind === 'bundle' ? 'chest' : 'coin'));
-    row.append(icon, info, b);
+    b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id) || !q || emptyQuote(q);
+    if (q && !b.disabled) b.setAttribute('aria-label', `${p.name}, ${price}: ${now}`);
+    row.append(shopIcon(p), info, b);
     content.append(row);
   }
-  if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
-  content.append(node('p', 'panel-meta', 'No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
+  if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them, with the amounts shown when you bought them.'));
+  content.append(node('p', 'panel-meta', 'The amounts shown are exactly what you get. No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
   close.focus();
+}
+let bestPack = '';
+function offerText(q: { xp: number; gold: number; gear?: { tier: number } }) {
+  return [q.gold ? `+${format(q.gold)} gold` : '', q.xp ? `+${format(q.xp)} XP` : '', q.gear ? `+ a tier ${q.gear.tier} item` : ''].filter(Boolean).join(', ');
+}
+function shopIcon(p: Product) {
+  const kind = p.id.split('.')[3];
+  const icon = node('span', `shop-icon ${kind}`);
+  icon.append(PixelIcon(kind === 'xp' ? 'gem' : kind === 'timeskip' ? 'hourglass' : kind === 'bundle' ? 'chest' : 'coin'));
+  return icon;
 }
 
 // ---- Settings ---------------------------------------------------------------------
