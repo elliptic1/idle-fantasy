@@ -17,6 +17,7 @@ import { angle, RADIUS } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
 import { PRODUCTS } from './iap/catalog';
+import { installQuests } from './quests'; // [quests]
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -47,6 +48,7 @@ let steer = 0;
 let storageError = false;
 let track: Track = 'title';
 const queue: Notice[] = [];
+let quests: ReturnType<typeof installQuests> | undefined; // [quests]
 
 function save() {
   game.stamp = Math.max(game.stamp, Date.now());
@@ -140,6 +142,20 @@ const shop = new Shop(game, {
   save,
 });
 
+// [quests] Quest module (src/quests, docs/quests-design.md): tab, HUD tracker, sheet, globe markers.
+quests = installQuests({
+  game, world,
+  host: {
+    open: (name, title) => { showSheet(name, title); return content; },
+    panel: () => panel,
+    close: () => sheet.close(),
+    toast: showNotice,
+    sfx,
+    save: () => { save(); },
+    travel: id => { if (!world.fastTravel(id)) return false; save(); sheet.close(); refreshHud(); return true; },
+  },
+});
+
 // ---- HUD --------------------------------------------------------------------
 function refreshHud() {
   byId('xp').textContent = format(game.xp);
@@ -161,6 +177,7 @@ function refreshHud() {
   byId('gear-ready').hidden = !game.gear.some((_, i) => canUpgrade(game, i));
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
+  quests?.refresh(); // [quests] tick + badge + HUD tracker
 }
 
 function showSheet(name: string, title: string) {
@@ -363,6 +380,7 @@ function showMap() {
     requestAnimationFrame(() => {
       queued = false;
       renderGlobe(ctx, img, view, { explorer: ex, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn, selected: mapSelected });
+      quests?.drawGlobe(ctx, view); // [quests] quest markers
     });
   };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
@@ -641,6 +659,7 @@ function updateActivity() {
   if (open) {
     settleAbsence(game, Date.now());
     world.resync();
+    quests?.syncOffline(); // [quests] credit time away
     previous = performance.now();
     if (!game.muted) resumeAudio();
     if (playing && game.pending) showAway();
