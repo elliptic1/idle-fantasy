@@ -250,11 +250,11 @@ export class TreasureReveal {
         box(ctx, rar.color, x + w, y + 2, 3, h - 4);
         ctx.textAlign = 'center';
         ctx.fillStyle = o.reward.kind === 'gold' ? '#ffd76a' : rar.color;
-        ctx.fillText(title, Math.round(x + w / 2), y + (big ? 11 : 9));
+        ctx.fillText(title, Math.round(x + w / 2), y + (big ? 11 : 9), w - 6);   // never past the ribbon
         if (note) {
           ctx.font = `bold ${big && ctx.measureText(note).width <= 162 ? 11 : 7}px ${PIXEL_FONT}`;
           ctx.fillStyle = '#d8d0c0';
-          ctx.fillText(note, Math.round(x + w / 2), y + (big ? 21 : 18));
+          ctx.fillText(note, Math.round(x + w / 2), y + (big ? 21 : 18), w - 6);
         }
         ctx.globalAlpha = 1;
       }

@@ -34,6 +34,7 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
+import { foundSummary } from './ui/away';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -180,7 +181,7 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.talk = (role, place) => role === 'sage' ? { line: sageLine(game) } : prev?.(role, place);
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway() };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -750,15 +751,30 @@ function showAway() {
   const lines = node('div', 'away-lines');
   const line = (label: string, value: string, cls = '') => {
     const d = node('div', `away-line ${cls}`);
-    d.append(node('span', '', label), node('strong', '', value));
+    const v = node('strong', '', value);
+    d.append(node('span', '', label), v);
     lines.append(d);
+    return v;
   };
   line('Experience', `+${format(p.xp)} XP`, 'xp');
   line('Gold', `+${format(p.gold)} G`, 'gold');
   line('Foes defeated', format(p.kills));
   line('Explored', `${world.placeName} · Lv ${Math.round(p.level)}`);
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
-  if (p.found?.length) line('Found', p.found.slice(0, 4).join(', ') + (p.found.length > 4 ? ` +${p.found.length - 4}` : ''));
+  if (p.found?.length) {
+    // Big World runs can find many places: show three, the rest behind a tap (a scrolling list).
+    const f = foundSummary(p.found);
+    const v = line('Found', f.shown, 'found');
+    if (f.more) {
+      const more = button(`+${f.more} more`, 'chip away-more', () => {
+        const list = node('ul', 'away-found');
+        for (const n of f.rest) list.append(node('li', '', n));
+        more.replaceWith(list);
+      });
+      more.setAttribute('aria-label', `Show ${f.more} more places found`);
+      v.append(' ', more);
+    }
+  }
   if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
   if (p.wipes) line('Defeated', `${p.wipes} time${p.wipes > 1 ? 's' : ''} · regrouped at camp`, 'wipes');
   if (world.needsUpgrades) line('Your heroes', 'need upgrades to push farther', 'wipes');
