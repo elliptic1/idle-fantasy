@@ -149,7 +149,7 @@ export interface TurnExtra {
   heals?: { target: number; amount: number }[];
   gold?: number;
   weak?: boolean;
-  /** A named physical move (swing, not a cast). */
+  /** Not a spell: a weapon skill, stance, song or steal (swing / strum, never a cast). */
   physical?: boolean;
   /** Foe turns: damage shown on the hit hero, and why it was reduced. */
   amount?: number; ko?: boolean; blocked?: boolean; covered?: boolean;
@@ -279,7 +279,7 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
       if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
       if (cur.el) { fxEl = cur.el; fxAge = 0; }
-      sound('spell');
+      sound(x.physical ? 'select' : 'spell');
     } else if (cur.kind === 0) {
       if (x?.weak) floatAt(0, cur.hero, 'Weak', '#9fe8ff', 0, -10, 7, 0.8);
       qPendingDmg = Math.max(0, qPendingDmg - cur.dmg);
@@ -288,7 +288,7 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
       if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
       if (cur.el) { fxEl = cur.el; fxAge = 0; }
-      impactKind = cur.spell ? 4 : impactOf(weaponOf(cur.hero));
+      impactKind = cur.spell && !x?.physical ? 4 : impactOf(weaponOf(cur.hero));   // weapon skills spark like weapons
       impactAge = 0; impactHero = cur.hero;
       sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
     } else if (x) {

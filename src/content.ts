@@ -4,27 +4,37 @@ export type Element = 'fire' | 'ice' | 'storm' | 'holy' | 'shadow' | 'earth' | '
 
 export interface Spell { name: string; level: number; power: number; element: Element }
 
-/** Spells/skills each job learns as heroes level up (levels are bought with XP). */
+/**
+ * Only 'slash' and 'earth' are physical; every other element is magic. Magic is reserved for magic
+ * jobs (the Arcanist here): Warrior, Knight and Rogue learn weapon skills only ("not everybody has
+ * everything"). Enforced by tests/core.test.ts.
+ */
+export const PHYSICAL: readonly Element[] = ['slash', 'earth'];
+export const isMagic = (el: Element | null | undefined) => !!el && !PHYSICAL.includes(el);
+/** Jobs allowed to cast magic (index into SPELLS). */
+export const MAGIC_JOBS: readonly number[] = [3];
+
+/** Weapon skills (Warrior, Knight, Rogue) and spells (Arcanist only) each job learns as heroes level up (levels are bought with XP). */
 export const SPELLS: Spell[][] = [
   [ // Warrior
     { name: 'Cleave', level: 3, power: 1.8, element: 'slash' },
     { name: 'War Cry', level: 9, power: 2.2, element: 'earth' },
     { name: 'Whirling Edge', level: 18, power: 2.8, element: 'slash' },
     { name: 'Groundbreaker', level: 32, power: 3.6, element: 'earth' },
-    { name: 'Sunder Sky', level: 55, power: 4.8, element: 'storm' },
+    { name: 'Titan Breaker', level: 55, power: 4.8, element: 'earth' },
   ],
   [ // Knight
     { name: 'Shield Bash', level: 3, power: 1.7, element: 'earth' },
     { name: 'Lance Rush', level: 9, power: 2.2, element: 'slash' },
-    { name: 'Dawn Oath', level: 18, power: 2.7, element: 'holy' },
-    { name: 'Aegis Wave', level: 32, power: 3.5, element: 'holy' },
-    { name: 'Starlit Charge', level: 55, power: 4.7, element: 'storm' },
+    { name: 'Guardian Strike', level: 18, power: 2.7, element: 'earth' },
+    { name: 'Bulwark Charge', level: 32, power: 3.5, element: 'earth' },
+    { name: 'Lancer’s Charge', level: 55, power: 4.7, element: 'slash' },
   ],
   [ // Rogue
     { name: 'Quickstab', level: 3, power: 1.7, element: 'slash' },
-    { name: 'Smoke Step', level: 9, power: 2.3, element: 'shadow' },
+    { name: 'Mug', level: 9, power: 2.3, element: 'slash' },
     { name: 'Viper Flurry', level: 18, power: 2.9, element: 'slash' },
-    { name: 'Nightveil', level: 32, power: 3.6, element: 'shadow' },
+    { name: 'Knife Throw', level: 32, power: 3.6, element: 'slash' },
     { name: 'Thousand Cuts', level: 55, power: 4.9, element: 'slash' },
   ],
   [ // Arcanist

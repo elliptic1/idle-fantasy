@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
 import * as E from '../src/economy';
-import { REGIONS, SPELLS } from '../src/content';
+import { isMagic, MAGIC_JOBS, REGIONS, SPELLS } from '../src/content';
 
 test('forge matches the reference pixels, kind buffer, and names for all tiers', () => {
   const html = readFileSync(new URL('../design/sprite-forge.html', import.meta.url), 'utf8');
@@ -326,4 +326,13 @@ test('music context adapter maps world ambience to the director shape', async ()
   assert.equal(musicContextOf({ ...base, neighborBiome: 1 }).blend, null);
   assert.equal(musicContextOf({ ...base, inBattle: true, battleKind: 'guardian', boss: true, atSea: true, foeSize: 3 }).battleKind, 'seaGuardian');
   assert.equal(musicContextOf({ ...base, inBattle: true, battleKind: 'normal', foeSize: 2 }).battleKind, 'elite');
+});
+
+test('not everybody has everything: only magic jobs know spells', () => {
+  for (const [job, list] of SPELLS.entries()) {
+    for (const s of list) {
+      if (!MAGIC_JOBS.includes(job)) assert.ok(!isMagic(s.element), `job ${job} (non-mage) must not cast ${s.name} (${s.element})`);
+    }
+  }
+  assert.ok(SPELLS[3].some(s => isMagic(s.element)), 'the Arcanist still casts');
 });
