@@ -92,7 +92,7 @@ The catalog lives in `src/iap/catalog.ts`. Packs and the time skip are consumabl
 | XP Tome | $2.99 | 8 h XP | 691,200 XP |
 | XP Grimoire | $4.99 | 24 h XP | 2,073,600 XP |
 | 4-Hour Time Skip | $2.99 | 4 h XP and gold, plus eligible gear | 345,600 XP and 230,400 gold |
-| Starter Bundle | $9.99 | 8 h XP and gold plus a 4 h skip | 1,036,800 XP and 691,200 gold |
+| Starter Bundle | $4.99 | 8 h XP and gold plus a 4 h skip | 1,036,800 XP and 691,200 gold |
 
 Examples use 24 XP/s and 16 gold/s rounded from the Region 4 simulation. Gold and XP go to the existing pools for manual spending. A skip uses the current region's idle kill rate, fills the guardian counter at most, and equips the first eligible slot at a fixed tier allowed by the region. It grants no randomized gear. The 4 h grant is within the full-rate offline window. Free offline rewards keep their separate taper and cap. All regions, gear tiers and guardians remain available through free play.
 

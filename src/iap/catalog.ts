@@ -21,7 +21,7 @@ export const PRODUCTS: Product[] = [
   { id: 'com.tbse.idlefantasy.xp.tome', name: 'XP Tome', blurb: '8 hours of experience', consumable: true, placeholderUsd: '$2.99', grant: { xpHours: 8 } },
   { id: 'com.tbse.idlefantasy.xp.grimoire', name: 'XP Grimoire', blurb: '24 hours of experience', consumable: true, placeholderUsd: '$4.99', grant: { xpHours: 24 } },
   { id: 'com.tbse.idlefantasy.timeskip.4h', name: '4-Hour Time Skip', blurb: '4 hours of XP and gold, plus eligible gear', consumable: true, placeholderUsd: '$2.99', grant: { skipHours: 4 } },
-  { id: 'com.tbse.idlefantasy.bundle.starter', name: 'Starter Bundle', blurb: 'One time: 8h gold + 8h XP + a 4h time skip', consumable: false, placeholderUsd: '$9.99', grant: { goldHours: 8, xpHours: 8, skipHours: 4 } },
+  { id: 'com.tbse.idlefantasy.bundle.starter', name: 'Starter Bundle', blurb: 'One time: 8h gold + 8h XP + a 4h time skip', consumable: false, placeholderUsd: '$4.99', grant: { goldHours: 8, xpHours: 8, skipHours: 4 } },
 ];
 
 export const productById = (id: string) => PRODUCTS.find(p => p.id === id);

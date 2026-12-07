@@ -84,7 +84,7 @@ All eight are one-time ("managed") products. Prices were approved by Todd. Grant
 | com.tbse.idlefantasy.xp.tome | XP Tome (8h of XP) | Consumable | $2.99 |
 | com.tbse.idlefantasy.xp.grimoire | XP Grimoire (24h of XP) | Consumable | $4.99 |
 | com.tbse.idlefantasy.timeskip.4h | 4-Hour Time Skip | Consumable | $2.99 |
-| com.tbse.idlefantasy.bundle.starter | Starter Bundle (8h gold + 8h XP + 4h skip) | Non-consumable, one per account | $9.99 |
+| com.tbse.idlefantasy.bundle.starter | Starter Bundle (8h gold + 8h XP + 4h skip) | Non-consumable, one per account | $4.99 (was $9.99) |
 
 The shop shows Play's localized prices. Before release, test with a license tester on the internal track.
 
