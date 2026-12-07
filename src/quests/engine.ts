@@ -143,6 +143,8 @@ export class QuestSystem {
   private readonly cal: Calendar;
   private notify: (n: QuestNotice) => void;
   private offs: (() => void)[] = [];
+  /** Optional host hook after a claim (world rev 7: a finished board, story or side quest tells of a place). */
+  onClaimed: ((q: Quest) => void) | null = null;
   private lastPos: V3 | null = null;
   private ourBias: V3 | null = null;
   private boardCache: { key: string; offers: Quest[] } | null = null;
@@ -510,6 +512,7 @@ export class QuestSystem {
     if (q.source === 'side') this.st.side[q.id.slice(5)] = 'done';
     this.retrack();
     this.version++;
+    try { this.onClaimed?.(q); } catch (err) { console.error('quest claim hook', err); }
     return out;
   }
 

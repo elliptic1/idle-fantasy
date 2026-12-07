@@ -2,7 +2,8 @@
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
 import { fbm3, ihash, ridge3, u01 } from './noise';
-import { angle, dot, FACES, fromFace, N, norm, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
+import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
+import { castleIn, placesInChunk, placesInRegion } from './places';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
@@ -25,16 +26,28 @@ const BEACH = 0.009;
  *  interpolated per tile. That is ~16x cheaper per chunk and still a pure function of the tile. */
 const LATTICE = 4;
 
-export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle' | 'wonder';
+export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle' | 'wonder'
+  // World rev 7 (places.ts): the catalog's other landmarks.
+  | 'cave' | 'tower' | 'shrine' | 'ruins' | 'volcano';
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
 /** Raw elevation at unit vector p. */
 export function elevation(seed: number, p: V3) {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  const cont = fbm3(seed ^ 0x1234567, x / 2600, y / 2600, z / 2600, 4);
+  // Continents scale with the planet (a handful of landmasses and oceans); bays and peninsulas at
+  // ~9,000 tiles; the coastline detail stays at the 1.1 tile scale so it looks the same up close.
+  const C = 2600 * SCALE;
+  const cont = fbm3(seed ^ 0x1234567, x / C, y / C, z / C, 5);
+  const mid = fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3);
   const detail = fbm3(seed ^ 0x7654321, x / 170, y / 170, z / 170, 2);
-  return cont * 0.82 + detail * 0.18;
+  return cont * 0.66 + mid * 0.18 + detail * 0.16;
+}
+
+/** Elevation without the tile-scale detail (its mean instead): cheap, for world-scale questions (land or sea, coasts). */
+export function coarseElevation(seed: number, p: V3) {
+  const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS, C = 2600 * SCALE;
+  return fbm3(seed ^ 0x1234567, x / C, y / C, z / C, 5) * 0.66 + fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3) * 0.18 + 0.5 * 0.16;
 }
 
 export function isSeaAt(seed: number, p: V3) { return elevation(seed, p) < planet(seed).seaLevel; }
@@ -122,27 +135,108 @@ export function terrain(seed: number, p: V3): Tile {
   const t = tileOf(p);
   return tileAt(seed, t.face, t.i, t.j);
 }
+const tileTerrain = terrain;
 
-/** Danger field D(p) (design §4.1). */
+/** Danger at the antipode (design §11.5): what a party has after about 30 days of casual play. */
+export const DANGER_MAX = 9.5;
+/** Shape of the climb from home (0) to the antipode (DANGER_MAX) over the great-circle fraction s. */
+export const DANGER_EXP = 0.65;
+/** Danger by distance alone: s = great-circle angle from home / π (0 at home, 1 at the antipode). */
+export const dangerAt = (s: number) => DANGER_MAX * Math.pow(Math.max(0, Math.min(1, s)), DANGER_EXP);
+
+/** Danger field D(p) (design §4.1, rev 7 §11.5): a function of the distance from home, plus a little local texture. */
 export function danger(seed: number, p: V3, spawn: V3) {
   const theta = angle(p, spawn);
-  const s = theta / Math.PI;
-  // Rises steadily from the start (≈1.3 at 1,200 tiles, 3.6 a quarter of the way round, 11 at the
-  // antipode), so a party that never spends meets its frontier early (design §4.5).
-  const base = 11 * Math.pow(s, 0.8);
-  // Local variation fades in over the first 3,000 tiles, so there are no easy valleys near the start.
-  const w = Math.min(1, theta * RADIUS / 3000);
+  const base = dangerAt(theta / Math.PI);
+  // Local variation fades in over the first 30,000 tiles, so there are no easy valleys near the start.
+  const w = Math.min(1, theta * RADIUS / 30000);
   if (w === 0) return 0;
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  const n = fbm3(seed ^ 0xd00d, x / 1500, y / 1500, z / 1500, 2);
-  return Math.max(0, base + w * (5 * (n - 0.5) + 3 * dread(seed, p)));
+  const n = fbm3(seed ^ 0xd00d, x / 60000, y / 60000, z / 60000, 2);
+  return Math.max(0, base + w * (1.2 * (n - 0.5) + 1.5 * dread(seed, p)));
 }
 
-/** 0..1 strength of a Dread zone / Maelstrom at p. */
+/** 0..1 strength of a Dread zone / Maelstrom at p (a few hours of walking across). */
 export function dread(seed: number, p: V3) {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  const r = ridge3(seed ^ 0xdead5, x / 1900, y / 1900, z / 1900);
+  const r = ridge3(seed ^ 0xdead5, x / 19000, y / 19000, z / 19000);
   return Math.min(1, Math.max(0, (r - 0.945) / 0.03));
+}
+
+/** Monster level shown to the player for a danger value (design §11.5): ~1-5 at home, ~65 at the antipode. */
+export function displayLevel(d: number) {
+  // Hero levels a party typically has at that power (tools/balance.ts, FF pacing), so "Lv 40" foes
+  // feel right for a Lv 40 party.
+  const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
+  const x = Math.max(0, d);
+  for (let k = 1; k < pts.length; k++) {
+    const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
+    if (x <= x1) return Math.round(y0 + (y1 - y0) * (x - x0) / (x1 - x0));
+  }
+  return 70;
+}
+
+// ---- climate biomes (design §11.2) ----------------------------------------------------------
+/** Palette ids by terrain biome (palettes.ts / content.ts REGIONS order). */
+export const BIOME = { Plains: 0, Forest: 1, Desert: 2, Swamp: 3, Tundra: 4, Lava: 5, Coast: 6, Hills: 7, Mountains: 8, Veil: 9 } as const;
+/** Walking speed by biome palette (deserts, swamps, snow and highlands are slow going). */
+export const PALETTE_SPEED = [1, 0.92, 0.85, 0.8, 0.85, 0.88, 1, 0.92, 0.85, 0.9];
+/** Planet axis for latitude (climate): fixed per seed. */
+const axes = new Map<number, V3>();
+/**
+ * The seeded climate axis (the "poles" of the climate), tilted so home sits at a temperate latitude
+ * (|dot| = 0.55): the start is never polar ice or desert.
+ */
+export function climateAxis(seed: number, spawn?: V3): V3 {
+  if (!spawn) return randomUnit(ihash(seed ^ 0xc11a, 1, 1), ihash(seed ^ 0xc11a, 2, 2));
+  let a = axes.get(seed);
+  if (!a) {
+    const r = randomUnit(ihash(seed ^ 0xc11a, 1, 1), ihash(seed ^ 0xc11a, 2, 2)), d = dot(r, spawn);
+    let q: V3 = [r[0] - spawn[0] * d, r[1] - spawn[1] * d, r[2] - spawn[2] * d];
+    if (Math.hypot(...q) < 1e-6) q = cross(spawn, [0, 0, 1]);
+    q = norm(q);
+    const c = 0.55, sn = Math.sqrt(1 - c * c);
+    a = norm([spawn[0] * c + q[0] * sn, spawn[1] * c + q[1] * sn, spawn[2] * c + q[2] * sn]);
+    if (axes.size > 8) axes.clear();
+    axes.set(seed, a);
+  }
+  return a;
+}
+
+/**
+ * Climate biome at p: latitude and altitude set the temperature, broad noise the moisture, a rare
+ * ridged field the volcanic belts. Home is plains, and the lands around it lean mild and gentle
+ * (blending out over ~40,000 tiles, with a noisy edge); the far side of the world is the Veil.
+ */
+export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+  const theta = angle(p, spawn), d = theta * RADIUS;
+  if (d < 8000) return BIOME.Plains;
+  if (theta / Math.PI > 0.94) return BIOME.Veil;
+  const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS, S = 40000;
+  const e = elev ?? elevation(seed, p);
+  // Home's pull: 1 near the start, 0 beyond ~48,000 tiles, the edge broken up by noise.
+  const edge = fbm3(seed ^ 0x40e5, x / 9000, y / 9000, z / 9000, 2);
+  const tt = Math.max(0, Math.min(1, (d - 8000) / (32000 + 16000 * edge)));
+  const w = 1 - tt * tt * (3 - 2 * tt);
+  const lift = (e - sea) * (e > sea ? 1 - 0.6 * w : 1);
+  const lat = Math.abs(dot(p, climateAxis(seed, spawn)));
+  let heat = 1.05 - 1.15 * Math.pow(lat, 1.6) + (fbm3(seed ^ 0x4ea7, x / S, y / S, z / S, 2) - 0.5) * 0.5 - Math.max(0, lift) * 2.2;
+  let moist = fbm3(seed ^ 0x3015, x / (S * 0.8), y / (S * 0.8), z / (S * 0.8), 3);
+  heat += (0.55 - heat) * w; moist += (0.42 - moist) * w * 0.8;
+  if (lift < 0) return heat < 0.08 ? BIOME.Tundra : BIOME.Coast;
+  // Volcanic fields: ridged noise inside a few broad volcanic zones (patches, not thin lines).
+  if (w < 0.05 && heat > 0.35) {
+    const zone = fbm3(seed ^ 0x701d, x / 150000, y / 150000, z / 150000, 2);
+    if (zone > 0.64 && ridge3(seed ^ 0x701c, x / 30000, y / 30000, z / 30000) > 0.82 - (zone - 0.64) * 0.8) return BIOME.Lava;
+  }
+  if (heat < 0.1) return BIOME.Tundra;
+  if (lift > 0.16) return BIOME.Mountains;
+  if (lift > 0.1) return BIOME.Hills;
+  if (lift < 0.012) return BIOME.Coast;
+  if (heat > 0.72 && moist < 0.45) return BIOME.Desert;
+  if (moist > 0.6 && lift < 0.05) return BIOME.Swamp;
+  if (moist > 0.5) return BIOME.Forest;
+  return BIOME.Plains;
 }
 
 // ---- planet: spawn + regions ------------------------------------------------------------
@@ -151,11 +245,12 @@ export interface Region {
 }
 export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3>; castles: Map<number, Castle | null>; wonders: Map<number, Wonder | null> }
 
-export const REGION_COUNT = 400;
+/** Named regions (rev 7: ~40,000 tiles across, about half a day of walking). */
+export const REGION_COUNT = 1600;
 const BUCKETS = 16;
 const planets = new Map<number, Planet>();
 
-function randomUnit(h1: number, h2: number): V3 {
+export function randomUnit(h1: number, h2: number): V3 {
   const z = u01(h1) * 2 - 1;
   const phi = u01(h2) * Math.PI * 2;
   const r = Math.sqrt(1 - z * z);
@@ -259,8 +354,8 @@ export function planet(seed: number): Planet {
     const h = ihash(seed ^ 0xbeef, g.id, 2);
     g.level = g.id === first ? 0 : danger(seed, g.p, spawn);
     g.sea = g.id !== first && elevation(seed, g.p) < seaLevel;
-    const jitter = h % 4 === 0 ? -1 : h % 4 === 1 ? 1 : 0;
-    g.palette = g.id === first ? 0 : Math.max(0, Math.min(9, Math.round(g.level * 0.82) + jitter));
+    // Rev 7: the biome follows the climate, not the danger (design §11.2); danger only sets the level.
+    g.palette = g.id === first ? 0 : biomeAt(seed, g.p, spawn, seaLevel);
     if (g.sea) {
       const sw = SEA_WORDS[(h >>> 6) % SEA_WORDS.length];
       g.name = (h >>> 9) % 3 === 0 ? `${word(h >>> 12)} ${sw}` : `The ${SEA_ADJ[(h >>> 12) % SEA_ADJ.length]} ${sw}`;
@@ -336,11 +431,12 @@ export function paletteBlend(seed: number, p: V3) {
 
 function warpRegion(seed: number, p: V3): V3 {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  const k = 70 / RADIUS;
+  // Borders wander at two scales: big lobes (rev 7 regions are ~40,000 tiles across) and the 1.1 wiggle.
+  const k = 70 / RADIUS, K = 9000 / RADIUS, B = 12000;
   return norm([
-    p[0] + (fbm3(seed ^ 0x111, x / 400, y / 400, z / 400, 2) - 0.5) * k,
-    p[1] + (fbm3(seed ^ 0x222, x / 400, y / 400, z / 400, 2) - 0.5) * k,
-    p[2] + (fbm3(seed ^ 0x333, x / 400, y / 400, z / 400, 2) - 0.5) * k,
+    p[0] + (fbm3(seed ^ 0x111, x / 400, y / 400, z / 400, 2) - 0.5) * k + (fbm3(seed ^ 0x444, x / B, y / B, z / B, 2) - 0.5) * K,
+    p[1] + (fbm3(seed ^ 0x222, x / 400, y / 400, z / 400, 2) - 0.5) * k + (fbm3(seed ^ 0x555, x / B, y / B, z / B, 2) - 0.5) * K,
+    p[2] + (fbm3(seed ^ 0x333, x / 400, y / 400, z / 400, 2) - 0.5) * k + (fbm3(seed ^ 0x666, x / B, y / B, z / B, 2) - 0.5) * K,
   ]);
 }
 
@@ -376,46 +472,16 @@ export interface Castle {
   /** Ruined castles are dungeons (3 floors, the fallen ruler as boss); haunted ones too, with ghosts. */
   ruined: boolean; haunted: boolean;
 }
-const CASTLE_A = ['Amber', 'Thorn', 'Silver', 'Raven', 'Lion', 'Frost', 'Ember', 'Gull', 'Star', 'Iron', 'Rose', 'Moon', 'Oak', 'Storm', 'Briar', 'Gold'];
-const CASTLE_B = ['hold', 'keep', 'spire', 'crown', 'wall', 'gard', 'helm', 'tower'];
-const KINGS = ['Aldric', 'Bramwell', 'Corin', 'Davor', 'Edmund', 'Fenwick', 'Garrow', 'Hollis', 'Ivor', 'Jory', 'Kestrel', 'Leopold'];
-const QUEENS = ['Aveline', 'Brisa', 'Celestine', 'Dalia', 'Elowen', 'Fiora', 'Gwenna', 'Hester', 'Isolde', 'Juniper', 'Katrin', 'Liora'];
+export const CASTLE_A = ['Amber', 'Thorn', 'Silver', 'Raven', 'Lion', 'Frost', 'Ember', 'Gull', 'Star', 'Iron', 'Rose', 'Moon', 'Oak', 'Storm', 'Briar', 'Gold'];
+export const CASTLE_B = ['hold', 'keep', 'spire', 'crown', 'wall', 'gard', 'helm', 'tower'];
+export const KINGS = ['Aldric', 'Bramwell', 'Corin', 'Davor', 'Edmund', 'Fenwick', 'Garrow', 'Hollis', 'Ivor', 'Jory', 'Kestrel', 'Leopold'];
+export const QUEENS = ['Aveline', 'Brisa', 'Celestine', 'Dalia', 'Elowen', 'Fiora', 'Gwenna', 'Hester', 'Isolde', 'Juniper', 'Katrin', 'Liora'];
 
-/** The castle of a region, or null. About a third of land regions have one; the start region always does. */
+/** The castle (or ruined castle) of a region, from the place catalog (places.ts), or null. */
 export function castleOf(seed: number, id: number): Castle | null {
   const pl = planet(seed);
   if (pl.castles.has(id)) return pl.castles.get(id)!;
-  const g = pl.regions[id];
-  const h = ihash(seed ^ 0xca57, id, 0);
-  const home = regionAt(seed, pl.spawn) === id;
-  let out: Castle | null = null;
-  if (!g.sea && (home || h % 3 === 0)) {
-    const lair = lairOf(seed, id);
-    const from = home ? pl.spawn : g.p;
-    const a0 = (h >>> 4) % 12;
-    let found: V3 | null = null;
-    search: for (let r = home ? 40 : 30; r < 320; r += 4) {
-      for (let a = 0; a < 12; a++) {
-        const ang = (a0 + a) * Math.PI / 6;
-        const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
-        const t = baseTerrain(seed, q);
-        if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
-        if (angle(q, lair) * RADIUS < 30 || angle(q, pl.spawn) * RADIUS < 20) continue;
-        found = q; break search;
-      }
-    }
-    if (found) {
-      const t = tileOf(found);
-      const queen = (h >>> 9) % 2 === 1;
-      const ruined = !home && g.level > 4 && (h >>> 11) % 2 === 1;
-      out = {
-        region: id, p: tileCenter(t.face, t.i, t.j),
-        name: `${ruined ? 'Ruins of ' : 'Castle '}${CASTLE_A[(h >>> 13) % 16]}${CASTLE_B[(h >>> 17) % 8]}`,
-        ruler: (queen ? QUEENS : KINGS)[(h >>> 20) % 12], title: queen ? 'Queen' : 'King',
-        ruined, haunted: ruined && (h >>> 24) % 3 !== 0,
-      };
-    }
-  }
+  const out = castleIn(seed, id);
   pl.castles.set(id, out);
   return out;
 }
@@ -427,7 +493,7 @@ export const WONDER_BY_PAL: WonderKind[] = ['tree', 'tree', 'obelisk', 'tree', '
 /** Skyline height in tiles (exaggerated for silhouette). */
 export const WONDER_HEIGHT: Record<WonderKind | 'castle', number> = { tree: 48, obelisk: 44, peak: 72, volcano: 64, tower: 60, crystal: 42, castle: 30 };
 export interface Wonder { region: number; p: V3; kind: WonderKind; name: string }
-const WONDER_NAMES: Record<WonderKind, string[]> = {
+export const WONDER_NAMES: Record<WonderKind, string[]> = {
   tree: ['The Elder Tree', 'The Great Oak', 'The Hollow Willow', 'The Thousand-Year Ash', 'The Lantern Tree', 'The Sky Elm'],
   obelisk: ['The Sun Obelisk', 'The Coral Spire', 'The Needle of Dawn', 'The Tide Pillar', 'The Glass Needle', 'The Sand Clock'],
   peak: ['The Ice Fang', 'The White Throne', 'Frostspire Peak', 'The Rime Horn', 'Mount Hush', 'The Glacier Crown'],
@@ -436,48 +502,29 @@ const WONDER_NAMES: Record<WonderKind, string[]> = {
   crystal: ['The Star Crystal', 'The Fallen Prism', 'The Shard Monolith', 'The Singing Crystal', 'The Moonstone', 'The Glimmer Spire'],
 };
 
-/** The wonder of a land region (one each): a tall, named, reachable landmark seen from far away. */
-export function wonderOf(seed: number, id: number): Wonder | null {
-  const pl = planet(seed);
-  if (pl.wonders.has(id)) return pl.wonders.get(id)!;
-  const g = pl.regions[id];
-  const h = ihash(seed ^ 0x3d0e, id, 0);
-  const home = regionAt(seed, pl.spawn) === id;
-  let out: Wonder | null = null;
-  if (!g.sea) {
-    const from = home ? pl.spawn : g.p;
-    const castle = castleOf(seed, id);
-    const a0 = (h >>> 4) % 16;
-    let found: V3 | null = null;
-    search: for (let r = home ? 150 : 60 + (h >>> 8) % 120; r < (home ? 300 : 400); r += 6) {
-      for (let a = 0; a < 16; a++) {
-        const ang = (a0 + a) * Math.PI / 8;
-        const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
-        const t = baseTerrain(seed, q);
-        if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
-        if (castle && angle(q, castle.p) * RADIUS < 60) continue;
-        if (angle(q, lairOf(seed, id)) * RADIUS < 30) continue;
-        found = q; break search;
-      }
-    }
-    if (found) {
-      const t = tileOf(found);
-      const kind = WONDER_BY_PAL[g.palette];
-      out = { region: id, p: tileCenter(t.face, t.i, t.j), kind, name: WONDER_NAMES[kind][(h >>> 12) % 6] };
-    }
+/** Rev 7: wonders are no longer one per region; the catalog's towers and volcanoes stand on the skyline instead. */
+export function wonderOf(_seed: number, _id: number): Wonder | null { return null; }
+
+export interface Landmark { id: string; kind: WonderKind | 'castle'; p: V3; name: string; region: number; height: number }
+/** Skyline landmarks of a region (catalog places, places.ts): castles, towers, volcanoes and walled cities. */
+export function landmarksOf(seed: number, id: number): Landmark[] {
+  const out: Landmark[] = [];
+  for (const q of placesInRegion(seed, id)) {
+    const kind: WonderKind | 'castle' | null = q.kind === 'castle' || q.kind === 'ruins' ? 'castle' : q.kind === 'tower' ? 'tower' : q.kind === 'volcano' ? 'volcano' : q.tier === 'city' ? 'castle' : null;
+    if (kind) out.push({ id: q.id, kind, p: q.p, name: q.name, region: id, height: WONDER_HEIGHT[kind] });
   }
-  pl.wonders.set(id, out);
   return out;
 }
 
-export interface Landmark { id: string; kind: WonderKind | 'castle'; p: V3; name: string; region: number; height: number }
-/** Skyline landmarks of a region: its castle and its wonder. */
-export function landmarksOf(seed: number, id: number): Landmark[] {
-  const out: Landmark[] = [];
-  const c = castleOf(seed, id);
-  if (c) out.push({ id: `castle:${id}`, kind: 'castle', p: c.p, name: c.name, region: id, height: WONDER_HEIGHT.castle });
-  const w = wonderOf(seed, id);
-  if (w) out.push({ id: `wonder:${id}`, kind: w.kind, p: w.p, name: w.name, region: id, height: WONDER_HEIGHT[w.kind] });
+/** Every landmark on the planet (rev 7: castles, ruins, towers, volcanoes and walled cities of the catalog). */
+const allLm = new Map<number, Landmark[]>();
+export function allLandmarks(seed: number): Landmark[] {
+  let out = allLm.get(seed);
+  if (!out) {
+    out = [];
+    for (let id = 0; id < REGION_COUNT; id++) out.push(...landmarksOf(seed, id));
+    allLm.clear(); allLm.set(seed, out);
+  }
   return out;
 }
 
@@ -507,22 +554,24 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
 
 // ---- water: flow and drainage (design §2.5.2) --------------------------------------------
 /**
- * Hydro cell = 64 tiles (2x2 chunks); the whole face is one flood (128x128 cells, ~0.35 s once per face),
- * so drainage is globally consistent: every river reaches the sea, a lake outlet or the face edge.
+ * Hydro cell = 64 tiles (2x2 chunks). Rev 7: the planet is 100x larger, so drainage is flooded in blocks
+ * of 128x128 cells (8,192 tiles, ~0.35 s each, a few cached): every river reaches the sea, a lake
+ * outlet or the block edge.
  */
 export const HC = 64;
 const CELLS = N / HC;
+const HBLOCK = 128;
 export const RIVER_ACC = 32, LAKE_ACC = 20;
 interface HydroBlock { x0: number; y0: number; w: number; h: number; alt: Float32Array; level: Float32Array; down: Int32Array; acc: Float32Array }
 const hydroCache = new Map<string, HydroBlock>();
 const hydroOne = new Float32Array(NF);
 
-function hydroBlock(seed: number, face: number): HydroBlock {
-  const key = `${seed}:${face}`;
+function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBlock {
+  const key = `${seed}:${face}:${bx}:${by}`;
   const hit = hydroCache.get(key);
   if (hit) { hydroCache.delete(key); hydroCache.set(key, hit); return hit; }
   const pl = planet(seed);
-  const x0 = 0, y0 = 0, x1 = CELLS, y1 = CELLS;
+  const x0 = bx * HBLOCK, y0 = by * HBLOCK, x1 = Math.min(CELLS, x0 + HBLOCK), y1 = Math.min(CELLS, y0 + HBLOCK);
   const w = x1 - x0, h = y1 - y0, n = w * h;
   const alt = new Float32Array(n), rain = new Float32Array(n), down = new Int32Array(n), acc = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -583,7 +632,7 @@ function hydroBlock(seed: number, face: number): HydroBlock {
   }
   const blk = { x0, y0, w, h, alt, level, down, acc };
   hydroCache.set(key, blk);
-  while (hydroCache.size > 6) hydroCache.delete(hydroCache.keys().next().value!);
+  while (hydroCache.size > 8) hydroCache.delete(hydroCache.keys().next().value!);
   return blk;
 }
 
@@ -598,7 +647,7 @@ export interface HydroCell {
 }
 /** Hydrology of cell (face, ci, cj): altitude, catchment and the downstream cell (from its own block). */
 export function hydroCell(seed: number, face: number, ci: number, cj: number): HydroCell {
-  const b = hydroBlock(seed, face);
+  const b = hydroBlock(seed, face, Math.floor(ci / HBLOCK), Math.floor(cj / HBLOCK));
   const k = (cj - b.y0) * b.w + (ci - b.x0);
   const d = b.down[k];
   return {
@@ -660,8 +709,7 @@ function keepClear(seed: number, face: number, i: number, j: number): V3[] {
     list = [];
     for (const id of candidates(pl, tileCenter(face, i, j))) {
       list.push(lairOf(seed, id));
-      const c = castleOf(seed, id); if (c) list.push(c.p);
-      const w = wonderOf(seed, id); if (w) list.push(w.p);
+      for (const q of placesInRegion(seed, id)) list.push(q.p);
     }
     keepCache.set(bk, list);
   }
@@ -720,11 +768,11 @@ export interface Chunk {
 }
 export const chunkKey = (face: number, cx: number, cy: number) => `${face}:${cx}:${cy}`;
 
-const TOWN_A = ['Moss', 'Brindle', 'Amber', 'Lantern', 'Frost', 'Cinder', 'Coral', 'Wind', 'Star', 'Veil', 'Oak', 'Thistle', 'Copper', 'Willow', 'Raven', 'Hearth'];
-const TOWN_B = ['gate', 'ford', 'haven', 'brook', 'hollow', 'stead', 'mere', 'watch', 'cross', 'fall', 'wick', 'rest'];
-const PORT_B = ['harbor', 'quay', 'port', 'mouth', 'pier', 'bay'];
-const DUNGEON_A = ['Sunken', 'Whispering', 'Forgotten', 'Gloom', 'Crystal', 'Ember', 'Drowned', 'Hollow', 'Starless', 'Broken'];
-const DUNGEON_B = ['Vault', 'Barrow', 'Grotto', 'Catacomb', 'Mine', 'Crypt', 'Warren', 'Sanctum'];
+export const TOWN_A = ['Moss', 'Brindle', 'Amber', 'Lantern', 'Frost', 'Cinder', 'Coral', 'Wind', 'Star', 'Veil', 'Oak', 'Thistle', 'Copper', 'Willow', 'Raven', 'Hearth'];
+export const TOWN_B = ['gate', 'ford', 'haven', 'brook', 'hollow', 'stead', 'mere', 'watch', 'cross', 'fall', 'wick', 'rest'];
+export const PORT_B = ['harbor', 'quay', 'port', 'mouth', 'pier', 'bay'];
+export const DUNGEON_A = ['Sunken', 'Whispering', 'Forgotten', 'Gloom', 'Crystal', 'Ember', 'Drowned', 'Hollow', 'Starless', 'Broken'];
+export const DUNGEON_B = ['Vault', 'Barrow', 'Grotto', 'Catacomb', 'Mine', 'Crypt', 'Warren', 'Sanctum'];
 const LANDMARKS = ['Weeping Stone', 'Old Waystone', 'Giant\'s Chair', 'Sky Arch', 'Singing Pillar', 'Moon Well', 'Fallen Colossus', 'Twin Spires', 'Hermit\'s Bell', 'Ember Shrine', 'Glass Tree', 'Wanderer\'s Cairn'];
 const ISLANDS = ['Gull\'s Rest', 'Turtle Isle', 'Lonely Key', 'Palm Atoll', 'Smuggler\'s Cay', 'Bell Rock', 'Moon Isle', 'Crab Key', 'Lantern Isle', 'Mermaid\'s Comb'];
 const MARVELS = ['Drowned Bell', 'Coral Arch', 'Leviathan\'s Rib', 'Old Lighthouse', 'Singing Reef', 'Whale Graveyard', 'Sunken Statue', 'Glass Whirl'];
@@ -743,6 +791,7 @@ export function poiName(kind: PoiKind, h: number, region: Region) {
     case 'lair': return `${region.guardian}'s ${region.sea ? 'Maelstrom' : 'Lair'}`;
     case 'castle': return `Castle of ${region.name}`;
     case 'wonder': return `Wonder of ${region.name}`;
+    default: return `${region.name} ${kind}`;
   }
 }
 
@@ -837,8 +886,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     if ((h >>> 10) % 1000 < 100) want.push('wreck');
     if ((h >>> 20) % 1000 < 125) want.push('marvel');
   } else {
-    if (h % 1000 < 100) want.push('town');
-    if ((h >>> 10) % 1000 < 125) want.push('dungeon');
+    // Rev 7: towns, dungeons and castles come from the place catalog (places.ts), not every chunk.
     if ((h >>> 20) % 1000 < 200) want.push('landmark');
   }
   if (ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8) want.unshift('shard');
@@ -876,26 +924,16 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     if (t.face === face && Math.floor(t.i / CHUNK) === cx && Math.floor(t.j / CHUNK) === cy) {
       pois.push({ id: `lair:${id}`, kind: 'lair', p: l, name: poiName('lair', 0, pl.regions[id]), region: id });
     }
-    const c = castleOf(seed, id);
-    if (c) {
-      const ct = tileOf(c.p);
-      if (ct.face === face && Math.floor(ct.i / CHUNK) === cx && Math.floor(ct.j / CHUNK) === cy) {
-        pois.push({ id: `castle:${id}`, kind: 'castle', p: c.p, name: c.name, region: id });
-      }
-    }
-    const wd = wonderOf(seed, id);
-    if (wd) {
-      const wt = tileOf(wd.p);
-      if (wt.face === face && Math.floor(wt.i / CHUNK) === cx && Math.floor(wt.j / CHUNK) === cy) {
-        pois.push({ id: `wonder:${id}`, kind: 'wonder', p: wd.p, name: wd.name, region: id });
-      }
-    }
   }
+  // Catalog places (towns, castles, dungeons, shrines, ...) whose tile falls in this chunk.
+  for (const q of placesInChunk(seed, face, cx, cy)) pois.push({ id: q.id, kind: q.kind, p: q.p, name: q.name, region: q.region });
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };
 }
 
 /** Nearest walkable land tile to p, searched in rings (used for spawns and placement). */
-export function nearestLand(seed: number, p: V3, maxR = 300): V3 {
+export function nearestLand(seed: number, p: V3, maxR = 300, coarse = false): V3 {
+  // coarse: ignore rivers (no drainage block to build; the offline walk's long strides use it).
+  const terrain = coarse ? baseTerrain : tileTerrain;
   for (let r = 0; r <= maxR; r += 2) {
     const steps = Math.max(1, Math.round(r * 1.5));
     for (let a = 0; a < steps; a++) {

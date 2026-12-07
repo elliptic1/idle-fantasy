@@ -31,7 +31,7 @@ test('retreat: the camp is about two zones back, and a wipe costs no levels, gea
   const seed = 2024, pl = planet(seed);
   // Somewhere a level-3 party meets a wall.
   let p = pl.spawn, f = tangent(pl.spawn, [0, 0, 1]);
-  for (let k = 0; k < 400 && danger(seed, p, pl.spawn) < 4.2; k++) { const n = walk(p, f, 60); p = n.p; f = n.f; }
+  for (let k = 0; k < 400 && danger(seed, p, pl.spawn) < 4.2; k++) { const n = walk(p, f, 6000); p = n.p; f = n.f; }   // rev 7: ~1.6M tiles to the antipode
   const L = danger(seed, p, pl.spawn);
   assert.ok(L >= 4, `found a wall (danger ${L.toFixed(2)})`);
   const camp = respawnPoint(seed, { p, f }, 3.6, p, L);

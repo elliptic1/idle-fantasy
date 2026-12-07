@@ -233,6 +233,7 @@ test('board: accept up to the limit, only near the town, abandon, refresh never 
   const seen = events();
   const { world, sys } = setup();
   assert.equal(sys.board(), null, 'no board before visiting a town');
+  world.at = P(1, 0.0099, 0.2); // rev 7: the planet is 100x larger, so stand right by the town (~50 tiles)
   world.entries.push({ id: TOWN.townId, kind: 'town', name: 'Mossgate', region: 0, p: TOWN.p, at: 1 });
   world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
   const b = sys.board()!;

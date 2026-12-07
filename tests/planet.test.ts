@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BLEND_BAND, BLOCKED, CHUNK, generateChunk, offset, paletteBlend, planet, regionAt, regionBlend, terrain, tileAt, WATER } from '../src/bigworld/gen';
+import { baseTerrain, BLEND_BAND, BLOCKED, CHUNK, generateChunk, offset, paletteBlend, planet, regionAt, regionBlend, terrain, tileAt, WATER } from '../src/bigworld/gen';
 import { ihash, u01 } from '../src/bigworld/noise';
 import { angle, FACES, fromFace, N, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 
@@ -8,6 +8,27 @@ const unit = (seed: number, k: number): V3 => {
   const z = u01(ihash(seed, k, 1)) * 2 - 1, phi = u01(ihash(seed, k, 2)) * Math.PI * 2, r = Math.sqrt(1 - z * z);
   return [r * Math.cos(phi), r * Math.sin(phi), z];
 };
+
+/**
+ * A palette border crossing (rev 7: regions are ~40,000 tiles across, so random walks rarely meet one):
+ * from region k's seed toward the nearest region of another palette, bisected to where the dominant
+ * palette changes. Returns the point and the heading across the border.
+ */
+function crossing(seed: number, k: number): { p: V3; f: V3 } {
+  const pl = planet(seed);
+  const dom = (p: V3) => paletteBlend(seed, p).reduce((m, o) => o.w > m.w ? o : m).pal;
+  const a = pl.regions[(k * 131 + 17) % pl.regions.length];
+  let b = a, bd = Infinity;
+  for (const r of pl.regions) { const d = angle(a.p, r.p); if (r.palette !== a.palette && d < bd) { bd = d; b = r; } }
+  let lo = a.p, hi = b.p;
+  const pa = dom(lo);
+  if (dom(hi) === pa) hi = [-lo[0], -lo[1], -lo[2]];
+  for (let i = 0; i < 40 && angle(lo, hi) * RADIUS > 1; i++) {
+    const mid = norm([lo[0] + hi[0], lo[1] + hi[1], lo[2] + hi[2]]);
+    if (dom(mid) === pa) lo = mid; else hi = mid;
+  }
+  return { p: lo, f: tangent(lo, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]) };
+}
 
 test('generator is deterministic and chunks match the point query', () => {
   const a = generateChunk(4242, 2, 100, 37), b = generateChunk(4242, 2, 100, 37);
@@ -52,7 +73,8 @@ test('about 40% of the planet is ocean; spawn is open land', () => {
   for (const seed of [12345, 777]) {
     let water = 0;
     const S = 3000;
-    for (let k = 0; k < S; k++) water += WATER[terrain(seed, unit(seed + 1, k))];
+    // Rev 7: rivers are generated in 8,192-tile drainage blocks, so sample the land/sea classification without them.
+    for (let k = 0; k < S; k++) water += WATER[baseTerrain(seed, unit(seed + 1, k))];
     assert.ok(water / S > 0.33 && water / S < 0.47, `ocean ${water / S}`);
     const pl = planet(seed);
     for (let a = 0; a < 16; a++) for (const r of [0, 2, 4, 5.5]) {
@@ -105,11 +127,12 @@ test('fog of war reveals, round-trips through the save and respects caps', async
 test('region borders blend over a wide band with no seams (design §2.8)', () => {
   const seed = 4242, pl = planet(seed);
   let crossings = 0;
-  for (let k = 0; k < 40 && crossings < 6; k++) {
-    const p0 = unit(seed + 9, k);
-    const f0 = tangent(p0, unit(seed + 10, k));
+  for (let k = 0; k < 8 && crossings < 6; k++) {
+    // Start 1,500 tiles before a palette border (the world is big: random walks rarely meet one).
+    const c = crossing(seed, k);
+    const back = walk(c.p, [-c.f[0], -c.f[1], -c.f[2]], 1500);
     // Walk 3000 tiles: the mix never jumps, and palette changes happen only where both sides are near 0.5.
-    let pos = p0, f = f0, prev = regionBlend(seed, pos);
+    let pos = back.p, f: V3 = [-back.f[0], -back.f[1], -back.f[2]], prev = regionBlend(seed, pos);
     for (let s = 0; s < 3000; s++) {
       const n = walk(pos, f, 1); pos = n.p; f = n.f;
       const bl = regionBlend(seed, pos);
@@ -133,7 +156,10 @@ test('biome gradients are wide and continuous, also at three-region corners (des
   const vec = (p: ReturnType<typeof unit>) => { const v = new Float64Array(10); for (const { pal, w } of paletteBlend(seed, p)) v[pal] = w; return v; };
   let bands = 0, longest = 0;
   for (let k = 0; k < 12; k++) {
-    let pos = unit(seed + 21, k), f = tangent(pos, unit(seed + 22, k));
+    // Start 2,000 tiles before a border and walk across it.
+    const c = crossing(seed, k);
+    const back = walk(c.p, [-c.f[0], -c.f[1], -c.f[2]], 2000);
+    let pos = back.p, f: V3 = [-back.f[0], -back.f[1], -back.f[2]];
     let prev = vec(pos), run = 0;
     for (let s = 0; s < 4000; s++) {
       const n = walk(pos, f, 1); pos = n.p; f = n.f;
@@ -169,8 +195,13 @@ test('per-tile colour weights have no seam inside chunks (50% lines and three-wa
 test('the neighbouring biome arrives in noisy patches, not a straight line', () => {
   const seed = 4242;
   let mixed = 0;
-  for (let cx = 40; cx < 120 && mixed < 3; cx += 3) {
-    const c = generateChunk(seed, 1, cx, 50);
+  // Chunks on border crossings (rev 7), a few around each.
+  const spots: V3[] = [];
+  for (let k = 0; k < 16; k++) { const cr = crossing(seed, k); for (let st = -2; st <= 2; st++) spots.push(walk(cr.p, cr.f, st * 24).p); }
+  for (const at of spots) {
+    if (mixed >= 3) break;
+    const t = tileOf(at);
+    const c = generateChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
     const share = c.biome.reduce((n, b, k) => n + (b !== c.palA[k] ? 1 : 0), 0) / c.biome.length;
     if (share > 0.08 && share < 0.92) {
       mixed++;

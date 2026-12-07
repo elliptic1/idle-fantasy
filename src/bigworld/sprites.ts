@@ -151,6 +151,52 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       box(ctx, seen ? '#3a3048' : '#14101c', -3, -8, 6, 8);
       break;
     }
+    case 'tower': case 'volcano': {
+      // Catalog landmarks (world rev 7): drawn like the old wonders, with a dark doorway at the foot.
+      box(ctx, '#00000038', -16, -2, 32, 4);
+      drawLandmark(ctx, kind, 0, 0, kind === 'volcano' ? 46 : 56, palette, (c, k) => rgb(c, k), clock);
+      box(ctx, ink, -4, -9, 8, 9);
+      box(ctx, seen ? '#3a3048' : '#14101c', -3, -8, 6, 8);
+      break;
+    }
+    case 'cave': {
+      // A rock mound with a dark mouth.
+      const rock = rgb(materialRgb('rock', palette), 0), lite = rgb(materialRgb('rock', palette), 30);
+      box(ctx, ink, -17, -17, 34, 17);
+      box(ctx, rock, -16, -16, 32, 16);
+      box(ctx, ink, -12, -21, 24, 5);
+      box(ctx, rock, -11, -20, 22, 5);
+      box(ctx, lite, -11, -20, 22, 2);
+      box(ctx, '#0c0812', -6, -11, 12, 11);
+      box(ctx, '#0c0812', -4, -13, 8, 2);
+      box(ctx, lite, 8, -9, 4, 2); box(ctx, lite, -13, -6, 3, 2);
+      break;
+    }
+    case 'shrine': {
+      // A small open shrine: steps, two pillars, a roof and a glowing stone.
+      const stone = '#d8d4e8', shade = '#a8a4b8';
+      box(ctx, ink, -13, -3, 26, 3); box(ctx, shade, -12, -2, 24, 2);
+      for (const x of [-10, 6]) { box(ctx, ink, x - 1, -20, 6, 18); box(ctx, stone, x, -19, 4, 17); box(ctx, shade, x + 3, -19, 1, 17); }
+      box(ctx, ink, -14, -25, 28, 6); box(ctx, '#b8483c', -13, -24, 26, 4); box(ctx, '#d8685c', -13, -24, 26, 1);
+      const glow = 0.5 + 0.5 * Math.sin(clock * 3);
+      box(ctx, glow > 0.5 ? '#9ff0e0' : '#7ad8c8', -2, -10, 4, 6);
+      box(ctx, '#ffffff', -1, -9, 1, 2);
+      break;
+    }
+    case 'ruins': {
+      // Broken walls and a toppled tower.
+      const stone = '#a8a094', shade = '#7a7468';
+      for (const [x, w, h] of [[-20, 8, 22], [-6, 6, 14], [6, 9, 28]] as const) {
+        box(ctx, ink, x - 1, -h - 1, w + 2, h + 1);
+        box(ctx, stone, x, -h, w, h);
+        box(ctx, shade, x + w - 2, -h, 2, h);
+        box(ctx, ink, x + 2, -h - 3, 2, 2);
+      }
+      box(ctx, '#2a2438', 8, -20, 3, 5);
+      box(ctx, shade, -14, -3, 10, 3); box(ctx, stone, 15, -4, 8, 4);
+      box(ctx, '#5a8a3c', -19, -8, 3, 2); box(ctx, '#5a8a3c', 7, -12, 2, 3);
+      break;
+    }
     case 'castle': {
       // Curtain wall with a gate, two corner towers and a central keep with a banner.
       const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';

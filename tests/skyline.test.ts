@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BLOCKED, castleOf, CHUNK, generateChunk, planet, regionAt, SKY_CELL, skyCell, tileAt, Tile, WATER, wonderOf } from '../src/bigworld/gen';
+import { allLandmarks, BLOCKED, CHUNK, generateChunk, planet, regionAt, SKY_CELL, skyCell, tileAt, Tile, WATER, wonderOf } from '../src/bigworld/gen';
+import { placeById, placesOf } from '../src/bigworld/places';
 import { bearingAtX, FAN, Heightfield, landmarkBox, marchColumn, pointAt, scaleAt, screenX, visibleLandmarks } from '../src/bigworld/skyline';
 import { angle, cross, dot, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 
@@ -12,21 +13,19 @@ function bearing(p: V3, up: V3, q: V3) {
   return Math.atan2(dot(t, right), dot(t, up));
 }
 
-/** World data for a landmark id: the castle or wonder generator, not the skyline index. */
+/** World data for a landmark id: the place catalog, not the skyline index. */
 function worldPos(seed: number, id: string): V3 {
-  const [kind, r] = id.split(':');
-  const region = Number(r);
-  return kind === 'castle' ? castleOf(seed, region)!.p : wonderOf(seed, region)!.p;
+  return placeById(seed, id)!.p;
 }
 
 test('a landmark seen at bearing X on the skyline is located at bearing X in world data (design §3.2)', () => {
   let checked = 0;
   for (const seed of [7, 1337, 4242]) {
     const pl = planet(seed);
-    // Stand at region seeds and at points between them, looking in eight directions.
-    for (let r = 0; r < 60 && checked < 120; r += 3) {
-      const p = pl.regions[r].p;
-      if (pl.regions[r].sea) continue;
+    // Rev 7: stand a few hundred tiles from landmarks (regions are now far larger than the view), looking in eight directions.
+    const lms = allLandmarks(seed);
+    for (let r = 0; r < lms.length && checked < 120; r += 5) {
+      const p = walk(lms[r].p, tangent(lms[r].p, [0, 0, 1]), 250 + (r % 7) * 40).p;
       for (let a = 0; a < 8; a++) {
         const north = tangent(p, [0, 0, 1]), east = norm(cross(north, p));
         const up = tangent(p, [north[0] * Math.cos(a * Math.PI / 4) + east[0] * Math.sin(a * Math.PI / 4), north[1] * Math.cos(a * Math.PI / 4) + east[1] * Math.sin(a * Math.PI / 4), north[2] * Math.cos(a * Math.PI / 4) + east[2] * Math.sin(a * Math.PI / 4)]);
@@ -53,32 +52,36 @@ test('a landmark seen at bearing X on the skyline is located at bearing X in wor
   assert.ok(checked >= 40, `checked ${checked} landmark sightings`);
 });
 
-test('every land region has a reachable wonder in its chunk, castles too', () => {
-  const seed = 1337, pl = planet(seed);
-  let wonders = 0;
-  for (let r = 0; r < 80; r++) {
-    const w = wonderOf(seed, r);
-    if (pl.regions[r].sea) { assert.equal(w, null); continue; }
-    if (!w) continue;
-    wonders++;
-    const t = tileOf(w.p);
-    const tile = tileAt(seed, t.face, t.i, t.j);
-    assert.ok(!BLOCKED[tile] && !WATER[tile], `${w.name} stands on a walkable tile`);
-    assert.equal(regionAt(seed, w.p), r);
-    const c = generateChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
-    assert.ok(c.pois.some(q => q.id === `wonder:${r}` && q.kind === 'wonder'), `${w.name} is a POI in its chunk`);
+test('every catalog place stands on walkable land, in its region, and is a POI in its chunk (rev 7)', () => {
+  for (const seed of [1337]) {
+    const all = placesOf(seed);
+    assert.ok(all.length >= 150 && all.length <= 300, `${all.length} places`);
+    // Every 8th place (each one is a fresh drainage block to generate, ~0.3 s), home and starters always.
+    for (const q of all.filter((_, k) => k < 4 || k % 8 === 0)) {
+      const t = tileOf(q.p);
+      const tile = tileAt(seed, t.face, t.i, t.j);
+      assert.ok(!BLOCKED[tile] && !WATER[tile], `${q.name} (${q.kind}) stands on a walkable tile (got ${tile})`);
+      assert.equal(regionAt(seed, q.p), q.region);
+      const c = generateChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
+      assert.ok(c.pois.some(x => x.id === q.id && x.kind === q.kind), `${q.name} is a POI in its chunk`);
+    }
+    // Wonders are retired: the catalog's castles, towers, volcanoes and cities are the landmarks.
+    assert.equal(wonderOf(seed, 0), null);
+    assert.ok(allLandmarks(seed).length >= 20);
   }
-  assert.ok(wonders >= 30, `${wonders} wonders`);
-  // The start region's wonder is on the first horizon: 150–300 tiles from the spawn.
-  const home = wonderOf(seed, regionAt(seed, pl.spawn))!;
-  const d = angle(home.p, pl.spawn) * RADIUS;
-  assert.ok(d >= 140 && d <= 310, `home wonder at ${d.toFixed(0)} tiles`);
 });
 
 test('the heightfield agrees with the tile generator (mountains, sea)', () => {
   const seed = 4242;
   let mountains = 0, agree = 0, sea = 0, seaAgree = 0;
-  for (let ci = 200; ci < 320; ci += 2) for (let cj = 200; cj < 260; cj += 2) {
+  // Rev 7: features are 100x larger, so sample windows around mountain country on this face
+  // (each window is one drainage block, so it stays quick).
+  const corners: [number, number][] = [];
+  for (let ci = 400; ci < 51200 && corners.length < 6; ci += 1531) for (let cj = 400; cj < 51200 && corners.length < 6; cj += 1777) {
+    const c = skyCell(seed, 1, ci, cj);
+    if (c.mountain || (!c.water && c.h > 30)) corners.push([ci, cj]);
+  }
+  for (const [c0, c1] of corners) for (let ci = c0 - 60; ci < c0 + 60; ci += 2) for (let cj = c1 - 30; cj < c1 + 30; cj += 2) {
     const c = skyCell(seed, 1, ci, cj);
     // The cell is sampled at its lattice corner; compare with the tile that touches that corner.
     const t = tileAt(seed, 1, ci * SKY_CELL, cj * SKY_CELL);
@@ -91,16 +94,10 @@ test('the heightfield agrees with the tile generator (mountains, sea)', () => {
 
 test('walking toward a landmark makes it grow continuously, centred on the heading', () => {
   const seed = 7, pl = planet(seed);
-  // Find a far landmark from the spawn and face it.
-  let target: V3 | null = null;
-  for (const g of pl.regions) {
-    for (const q of [castleOf(seed, g.id)?.p, wonderOf(seed, g.id)?.p]) {
-      if (q && angle(q, pl.spawn) * RADIUS > 400 && angle(q, pl.spawn) * RADIUS < 700) { target = q; break; }
-    }
-    if (target) break;
-  }
-  assert.ok(target);
-  let p = pl.spawn, f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
+  // Stand 600 tiles from a landmark and face it.
+  const target: V3 = allLandmarks(seed)[0].p;
+  assert.ok(target && pl);
+  let p = walk(target, tangent(target, [0, 0, 1]), 600).p, f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
   let last = 0, steps = 0;
   while (angle(p, target) * RADIUS > 6) {
     const s = visibleLandmarks(seed, p, f).find(v => angle(v.lm.p, target!) < 1e-9);

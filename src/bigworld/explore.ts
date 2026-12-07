@@ -10,6 +10,16 @@ export interface WorldSave {
   journal?: JournalEntry[];
   /** Rumours companions heard in towns and castles (newest last, at most 8). */
   rumours?: { text: string; who: string; place: string; at: number }[];
+  /** World generation (rev 7 = the big planet and the place catalog); older worlds are re-laid on load. */
+  gen?: number;
+  /** Set when an older world was re-laid as rev 7 (cleared once the player has been told). */
+  relaid?: number;
+  /** Catalog places heard of but not yet reached (place ids, places.ts), newest last. */
+  rumored?: string[];
+  /** "Walk there": the place the party is travelling to (place id or journal id) and where it is. */
+  dest?: { id: string; name: string; p: V3 };
+  /** Sampled path of the party (every ~2,000 tiles, newest last), drawn on the Map. */
+  trail?: V3[];
   /** POI id -> last resolved time (ms). */
   found?: Record<string, number>;
   shards?: number;
@@ -27,7 +37,8 @@ export interface WorldSave {
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
 }
 export interface InteriorProgress { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
-  /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1 }
+  /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;
+  /** World rev 7: day a villager here last told of a new place. */ r?: number }
 export const INTERIOR_CAP = 300;
 
 /** Progress record for an interior, created on first use; the oldest records drop past INTERIOR_CAP. */
@@ -124,6 +135,9 @@ export class Explorer {
     return fresh;
   }
 
+  /** True if the party has seen any of the 32x32-tile chunk holding tile (i, j). */
+  chunkSeen(face: number, i: number, j: number) { return this.recs.has(chunkKey(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK))); }
+
   cell(face: number, i: number, j: number): CellInfo | null {
     const r = this.recs.get(chunkKey(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK)));
     if (!r) return null;
@@ -143,6 +157,18 @@ export class Explorer {
   }
 
   known(id: string) { return this.journal.some(x => x.id === id); }
+
+  /** Heard of (rumoured) but not reached. */
+  rumored(id: string) { return (this.save.rumored ?? []).includes(id); }
+  /** Known at all: reached, or heard of. */
+  knows(id: string) { return this.known(id) || this.rumored(id); }
+  /** Note a rumoured place. Returns true if it was news. */
+  addRumour(id: string) {
+    if (this.knows(id)) return false;
+    (this.save.rumored ??= []).push(id);
+    if (this.save.rumored.length > 400) this.save.rumored.splice(0, this.save.rumored.length - 400);
+    return true;
+  }
 
   mark(id: string, now: number) {
     const f = this.found;

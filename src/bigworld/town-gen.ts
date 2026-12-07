@@ -14,7 +14,8 @@ import {
 } from './interior';
 
 /** Town size from the plan: ports are never hamlets. */
-export function townTier(plan: Pick<InteriorPlan, 'seed' | 'id' | 'theme'>): TownTier {
+export function townTier(plan: Pick<InteriorPlan, 'seed' | 'id' | 'theme' | 'tier'>): TownTier {
+  if (plan.tier) return plan.tier;
   const h = ihash(plan.seed ^ 0x7177, hashId(plan.id), 5) % 100;
   if (plan.theme === 'port') return h < 55 ? 'town' : 'city';
   return h < 30 ? 'hamlet' : h < 75 ? 'town' : 'city';

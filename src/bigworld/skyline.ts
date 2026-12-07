@@ -1,6 +1,6 @@
 // A real, reachable horizon (design §3.2). Pure projection and sampling shared by the renderer,
 // tap picking and tests: everything on the skyline comes from world data in that direction.
-import { landmarksOf, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
+import { allLandmarks, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
 import { angle, cross, dot, FACES, faceOf, N, norm, RADIUS, tangent, type V3 } from './sphere';
 
 const Q4 = 4 / Math.PI;
@@ -86,15 +86,14 @@ export interface SkyLandmark { lm: Landmark; bearing: number; d: number; x: numb
 
 /** Landmarks (castles, wonders) inside the fan and view distance, farthest first. */
 export function visibleLandmarks(seed: number, p: V3, up: V3): SkyLandmark[] {
-  const pl = planet(seed);
   const out: SkyLandmark[] = [];
-  for (const g of pl.regions) {
-    if (angle(g.p, p) * RADIUS > LANDMARK_VIEW + 550) continue;
-    for (const lm of landmarksOf(seed, g.id)) {
-      const { bearing, d } = bearingOf(p, up, lm.p);
-      if (d < LANDMARK_NEAR || d > LANDMARK_VIEW || Math.abs(bearing) > FAN) continue;
-      out.push({ lm, bearing, d, x: screenX(bearing), scale: scaleAt(d) });
-    }
+  // Rev 7: regions are ~40,000 tiles across, so look landmarks up directly (a few hundred on the planet).
+  const reach = (LANDMARK_VIEW + 1) / RADIUS;
+  for (const lm of allLandmarks(seed)) {
+    if (angle(lm.p, p) > reach) continue;
+    const { bearing, d } = bearingOf(p, up, lm.p);
+    if (d < LANDMARK_NEAR || d > LANDMARK_VIEW || Math.abs(bearing) > FAN) continue;
+    out.push({ lm, bearing, d, x: screenX(bearing), scale: scaleAt(d) });
   }
   return out.sort((a, b) => b.d - a.d);
 }

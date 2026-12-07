@@ -769,3 +769,79 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 3. **Party floor** `P − 1.5`: should old areas stay this relevant, or be allowed to become trivially easy?
 4. **Head there** (map-chosen heading): OK as a steering aid, or should the only steering be drag?
 5. **Ocean share**: about 40% (proposed). More sea for longer voyages, or less?
+
+## 11. World rev 7: a much bigger world, discovered by playing (Todd, 2026-12-06)
+
+Rev 7 keeps every earlier system (tiles, chunks, regions, interiors, the danger field, offline sim)
+and makes the planet 100x larger, fills it from a seeded place catalog, and turns the Map into the
+way you find and travel to places.
+
+### 11.1 Scale and the catalog
+- `sphere.SCALE = 100`: N = 819,200 tiles per face edge, radius ~521,500 tiles, ~1.64M tiles to the
+  antipode. Continents, biomes and the danger field are scaled with it; tile-level detail (cliffs,
+  forests, rivers every few hundred tiles) is unchanged. 1,600 named regions (~40,000 tiles across).
+- `places.ts`: about 240 places per seed. Home (a town beside the start), three starters a few hours
+  out (a hamlet, a dungeon, a shrine), then a Poisson-disk spread over the land, denser near home.
+  Kinds: town (hamlet / town / walled city), port (on a coast, facing open water), castle, dungeon,
+  cave, tower, shrine, ruins, volcano (in lava country). Names are unique; castles and ruins carry a
+  ruler. Places are POIs in their chunks (ids `pl:n`), so the overworld, interiors, quests and the
+  journal all see them. Wonders are retired; castles, ruins, towers, volcanoes and walled cities are
+  the skyline landmarks.
+
+### 11.2 Terrain and biomes
+- `biomeAt`: Plains near home; then heat (latitude on a seeded climate axis, cooled by altitude) and
+  moisture pick Lava, Tundra, Mountains, Hills, Coast, Desert, Swamp, Forest or Plains; the Veil past
+  94% of the way round. A region's palette (and so its monster roster) is the biome at its seed.
+- Walking speed by biome (`PALETTE_SPEED`): deserts, swamps, snow and highlands are slower; the sea
+  is faster once aboard (`SEA_SPEED` 1.6).
+- The Map globe draws the whole planet from a lazy cube-map of biome and height (`globe-terrain.ts`),
+  with texture dots (trees, dunes, pools, snow, lava cracks, snowcaps), animated waves, beaches, and
+  explored ground brighter than unexplored. Close up, explored ground shows the real tiles.
+
+### 11.3 Places on the Map
+- Pixel glyphs per kind and town tier (`glyphs.ts`), a '?' for places only heard of, a danger ring
+  coloured against the party's power (Easy / Fair / Tough / Dangerous / Deadly, skulls in the list).
+- Tapping a place (globe or list) selects it: the globe recentres, the glyph pulses and is named.
+- The list: known places grouped by idle travel time (within a day, a few days, up to two weeks, far
+  lands), each with its ETA, monster level and danger; filters All / Towns / Dungeons / Castles / Other.
+
+### 11.4 Discovery
+- A new game knows home (visited) and the three starters (rumoured).
+- Rumours (`pickRumour`) pick an unknown place a little beyond the farthest one the party knows of,
+  near whoever tells it, so discovery pushes outward. Sources: a villager's rumour in town (one new
+  place per town per day), shrines (two), about one dungeon chest in four (an old map), and claimed
+  board, story and side quests. The line says what, which way and roughly how far ("a tower past
+  the eastern woods, about two days' walk"); the place appears on the globe and in the list.
+
+### 11.5 Difficulty by distance
+- `dangerAt(s) = 9.5 * s^0.65` for s = great-circle fraction from home (0 at home, 1 at the antipode),
+  plus local variation that fades in over the first 30,000 tiles. Shown as "Lv" via `displayLevel`:
+  Lv 1-5 at home, ~17 a quarter of the way, ~30 half way, ~65 at the antipode.
+- Renown is the highest encounter level beaten while watching, so it follows the distance travelled.
+
+### 11.6 Real travel
+- `IDLE_PACE` 0.8 tiles per real second (fights and rests included), times the biome speed: ~24 days
+  of idle travel from home to the antipode. The Map shows the same ETA (`etaSeconds`, "~19 days").
+- "Walk there" sets a destination the party walks to on its own, live and offline, re-aiming as it
+  goes; a long drag cancels it. Offline, the first 600 tiles are walked tile by tile, then a coarse
+  walk covers the rest at the idle pace (no cap), fighting on the way, bending around lands too
+  dangerous for it (it waits there for more power), finding towns it passes, and staying at the
+  destination once it arrives. Without a destination the walk keeps on outward along the frontier.
+  The path is sampled into a trail drawn on the globe.
+- Warp stays free and only goes to visited towns, ports and castles.
+
+### 11.7 Level cap and pacing
+- Hero level hard cap 65 (`MAX_HERO_LEVEL`); the cap is still 12 + 6 x renown below that. Job levels
+  keep their own cap. Level costs are the FF-pacing curve (1.13^level).
+- `tools/progress.ts` / `tests/progress.test.ts`: a casual player (2 x 30 min a day) reaches renown
+  4-5 on day 7, 6-9 on day 14, 9-10 by day 21, Lv 65 around day 21-24, and stands at the antipode by
+  day 24-30 with power ~9.7 (the antipode is 9.5): just strong enough (seeds 7 and 1337). A day-7 save
+  left 14 days and then spent out reaches Lv 30-32 (its renown cap) with power 6.5-7: no skipping the
+  walk.
+
+### 11.8 Save migration
+- `world.gen` marks the world revision. An older world is re-laid on load (`migrate.ts`): the seed is
+  kept (it lays out the same new world every time), and so are heroes, gold, XP, gear, renown, Star
+  Shards, quests, settings and the IAP ledger. The party starts again at home knowing home and the
+  starters; old fog, journal, dungeon progress and camps (which pointed at places that no longer
+  exist) are cleared. The player is told once ("The world has grown").

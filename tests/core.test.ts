@@ -254,8 +254,13 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.deepEqual(g.legacy, { region: 4, unlocked: 4, kills: v2.kills, x: 0.4, z: 2280, distance: 9120 });
   const t = terrain(1337, g.world!.p);
   assert.ok(!BLOCKED[t] && !WATER[t], 'placed on walkable land');
-  const lvl = danger(1337, g.world!.p, planet(1337).spawn);
-  assert.ok(Math.abs(lvl - 4) <= 1.25, `placed at a level near 4 (got ${lvl.toFixed(2)})`);
+  // World rev 7: the old world is re-laid on the big planet; the party starts again at home, knowing
+  // home and the three nearby places (design §11.8). Renown, heroes and gear are kept (above).
+  assert.equal(g.world!.gen, 7);
+  assert.ok(danger(1337, g.world!.p, planet(1337).spawn) < 0.5, 'back at home');
+  assert.equal(g.world!.rumored?.length, 3);
+  assert.ok(g.world!.journal?.some(j => j.id === 'pl:0'), 'home visited');
+  assert.ok(g.world!.relaid, 'the player is told once');
   // A second load (now v3) keeps the backup and round-trips.
   store.set(E.SAVE_KEY, JSON.stringify(g));
   store.set(E.BACKUP_KEY, 'original');
@@ -269,7 +274,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.ok(E.collect(away));
 });
 
-test('offline walk: capped at 600 tiles, reveals fog, same fights and wipes as live play', async () => {
+test('offline walk: tile by tile for 600 tiles then the coarse walk, reveals fog, same fights and wipes as live play', async () => {
   const { offlineWalk, farming, FARM_RETRY } = await import('../src/bigworld/offline');
   const { planet, danger } = await import('../src/bigworld/gen');
   const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
@@ -278,16 +283,25 @@ test('offline walk: capped at 600 tiles, reveals fog, same fights and wipes as l
   const g = E.newGame(0, seed);
   g.world = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
   const r = offlineWalk(g, 8 * 3600, 1e12);
-  assert.ok(r.walked <= 600 && r.walked > 50, `walked ${r.walked}`);
+  // Rev 7: real travel. 8 h at the idle pace (0.8 tiles/s, terrain and sea change it) is ~23,000 tiles,
+  // unless the frontier stops the party first.
+  assert.ok(r.walked > 600 && r.walked <= 8 * 3600 * 0.8 * 1.6 + 600, `walked ${r.walked}`);
   assert.ok(r.cells > 50);
-  assert.ok(angle(g.world.p, pl.spawn) * RADIUS <= 601);
+  assert.ok(angle(g.world.p, pl.spawn) * RADIUS <= r.walked + 1);
+  assert.ok((g.world.trail?.length ?? 0) >= 2, 'the path is sampled for the Map');
+  // A short absence stays within the tile-by-tile walk.
+  const near = E.newGame(0, seed);
+  near.world = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
+  const short = offlineWalk(near, 300, 1e12);
+  assert.ok(short.walked > 50 && short.walked <= 600, `short walk ${short.walked}`);
   assert.ok(g.hp! > 0 && g.hp! <= 1);
   // A weak party dropped near the antipode is beaten, regroups far back, and ends up farming.
   const far = E.newGame(0, seed);
   const anti = [-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]] as [number, number, number];
   far.world = { p: anti, f: tangent(anti, [1, 0, 0]) };
   const lost = offlineWalk(far, 4 * 3600, 1e12);
-  assert.ok(lost.wipes >= 2, `wipes ${lost.wipes}`);
+  // Rev 7: the retreat goes all the way back to lands it can handle (two zones under its power), so one wipe is enough.
+  assert.ok(lost.wipes >= 1, `wipes ${lost.wipes}`);
   assert.ok(danger(seed, far.world.p, pl.spawn) < 3, 'regrouped in easier lands');
   const last = far.world.wipes!.at(-1)!;
   far.world.farm = true; // the sim may have let it lapse after FARM_RETRY; re-arm and check both edges
@@ -297,6 +311,8 @@ test('offline walk: capped at 600 tiles, reveals fog, same fights and wipes as l
 });
 
 test('a party that never spends stalls near the start, even left running for two days', async () => {
+  // Rev 7: the frontier of an unspent party is a few hours' walk out (danger ~0.7 at ~1.5% of the way
+  // to the antipode); the walk turns along it instead of pushing on.
   const { offlineWalk } = await import('../src/bigworld/offline');
   const { planet } = await import('../src/bigworld/gen');
   const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
@@ -309,7 +325,7 @@ test('a party that never spends stalls near the start, even left running for two
     offlineWalk(g, 3600, 1e12 + k * 3600_000, Infinity);
     max = Math.max(max, angle(g.world.p, pl.spawn) * RADIUS);
   }
-  assert.ok(max < 2500, `never-spending party reached ${Math.round(max)} tiles (antipode is 16,384)`);
+  assert.ok(max < 60_000, `never-spending party reached ${Math.round(max)} tiles (antipode is ~1,640,000)`);
   assert.equal(E.partyPower(g), E.partyPower(E.newGame(0, seed)), 'no power without spending');
 });
 

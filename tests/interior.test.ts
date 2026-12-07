@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { castleOf, planet, REGION_COUNT, regionAt } from '../src/bigworld/gen';
 import { distances, generateFloor, pathTo, planInterior, reachable, T, type Floor } from '../src/bigworld/interior';
 import { angle, RADIUS } from '../src/bigworld/sphere';
+import { placesOf } from '../src/bigworld/places';
 
 const near = (f: Floor, c: { x: number; y: number }) => {
   const d = distances(f, f.start);
@@ -35,30 +36,30 @@ test('dungeon floors are deterministic, connected, with stairs, chests and a bos
   assert.ok(minis > 10);
 });
 
-test('castles: about a third of land regions, the start region always, near its centre; castle visit stops reachable', () => {
+test('castles: about a tenth of the place catalog, some ruined, one per region at most; castle visit stops reachable', () => {
   for (const seed of [7, 11, 2024]) {
-    const pl = planet(seed);
-    let land = 0, castles = 0, ruined = 0;
-    for (let id = 0; id < REGION_COUNT; id++) {
-      if (pl.regions[id].sea) continue;
-      land++;
-      const c = castleOf(seed, id);
-      if (!c) continue;
-      castles++;
-      if (c.ruined) ruined++;
-      assert.equal(regionAt(seed, c.p), id);
-      assert.equal(castleOf(seed, id), c, 'cached and stable');
+    // Rev 7 (design §11.3): castles and ruins are catalog places, not one per region.
+    const all = placesOf(seed);
+    const castles = all.filter(q => q.castle);
+    const ruined = castles.filter(q => q.castle!.ruined).length;
+    assert.ok(castles.length >= 0.06 * all.length && castles.length <= 0.3 * all.length, `castles ${castles.length}/${all.length}`);
+    assert.ok(ruined > 0 && ruined < castles.length, `ruined ${ruined}/${castles.length}`);
+    const regions = new Set<number>();
+    for (const q of castles) {
+      const c = q.castle!;
+      assert.ok(!regions.has(q.region), 'at most one castle per region');
+      regions.add(q.region);
+      assert.equal(regionAt(seed, c.p), q.region);
+      assert.equal(castleOf(seed, q.region), c, 'cached and stable');
+      assert.ok(angle(c.p, q.p) * RADIUS < 1, 'the castle stands at its place');
     }
-    const home = castleOf(seed, regionAt(seed, pl.spawn));
-    assert.ok(home && !home.ruined, 'intact castle in the start region');
-    assert.ok(angle(home!.p, pl.spawn) * RADIUS < 320);
-    assert.ok(castles / land > 0.2 && castles / land < 0.5, `castles ${castles}/${land}`);
-    assert.ok(ruined > 0);
-    const plan = planInterior(seed, { id: `castle:${home!.region}`, kind: 'castle', name: home!.name, region: home!.region }, 0, 0, home)!;
+    const intact = castles.find(q => !q.castle!.ruined)!.castle!;
+    const plan = planInterior(seed, { id: `pl:${intact.region}`, kind: 'castle', name: intact.name, region: intact.region }, 0, 0, intact)!;
     assert.equal(plan.kind, 'castle');
     const f = generateFloor(plan, 0);
     for (const s of f.stops) assert.ok(pathTo(f, f.start, s.at).length > 0 || (s.at.x === f.start.x && s.at.y === f.start.y), `stop ${s.kind}`);
-    assert.ok(f.npcs.some(n => n.role === 'ruler' && n.name.includes(home!.ruler)));
+    assert.ok(f.npcs.some(n => n.role === 'ruler' && n.name.includes(intact.ruler)));
+    assert.ok(planet(seed).regions.length === REGION_COUNT);
   }
 });
 

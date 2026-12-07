@@ -3,10 +3,11 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
-import { compass, placeLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
+import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
+import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
@@ -31,7 +32,7 @@ import {
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
-import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
+import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
@@ -45,6 +46,7 @@ import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
+import { pickRumour, placeById, type Place } from './bigworld/places';
 
 setNumberFormat(format);
 
@@ -262,6 +264,8 @@ export class World {
   private rewardFloats: Float[] = [];
   private heroFloats: Float[] = [];
   private manualUntil = 0;
+  /** Seconds of continuous drag steering (a long drag cancels "Walk there"). */
+  private steerHeld = 0;
   private spawnCount = 0;
   private nextRegionCheck = 0;
   private moving = false;
@@ -518,15 +522,33 @@ export class World {
   }
 
 
+  /**
+   * "Walk there" (design §11.6): set a destination the party walks to on its own, live and offline,
+   * re-aiming as it goes, until it arrives. `id` is a catalog place id or a journal id.
+   */
+  walkTo(id: string, name: string, target: V3) {
+    this.game.world!.dest = { id, name, p: target };
+    this.headToward(target, name, true);
+  }
+
+  /** The current "Walk there" destination, if any. */
+  get destination() { return this.game.world!.dest ?? null; }
+
+  /** Drop the destination (drag steering, a tap elsewhere, or arrival). */
+  clearDestination() { this.game.world!.dest = undefined; }
+
   /** Point the intended heading along the great circle toward a place ("Head there"). */
-  headToward(target: V3, name: string) {
+  headToward(target: V3, name: string, keepDest = false) {
+    if (!keepDest) this.clearDestination();
     const p = this.pos;
     const f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
     this.pole = norm(cross(p, f));
     this.game.world!.pole = this.pole;
     this.path = [];
     this.manualUntil = 0;
-    this.signals.toast({ title: `Heading for ${name}`, detail: 'The party will walk there on its own. Drag to change course.' });
+    const dest = this.game.world!.dest;
+    const eta = dest ? formatEta(etaSeconds(this.game.seed, p, target)) : '';
+    this.signals.toast({ title: `Heading for ${name}`, detail: dest ? `${eta} at idle pace, fights included. The party keeps walking while you are away. Drag to change course.` : 'The party will walk there on its own. Drag to change course.' });
   }
 
   get tileSource() {
@@ -573,7 +595,7 @@ export class World {
     this.palette = reg.palette;
     if (!quiet) this.events.emit('region_entered', { regionId: id, name: reg.name, biome: reg.palette, sea: reg.sea, level: reg.level });
     if (!quiet) {
-      this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${Math.round(reg.level)}`, tone: 'region' });
+      this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${displayLevel(reg.level)}`, tone: 'region' });
       this.signals.region();
     }
   }
@@ -593,10 +615,12 @@ export class World {
     this.updateTravel(dt);
 
     let turnBy = 0;
+    if (!steer) this.steerHeld = 0;
     if (steer) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
       turnBy = steer * TURN_RATE * dt;
+      if (w.dest && (this.steerHeld += dt) > 1.2) { this.clearDestination(); this.signals.toast({ title: 'Course changed', detail: 'Walk there was cancelled. Pick a place on the Map to set off again.' }); }
       this.path = [];
     } else if (!this.battle) {
       turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
@@ -609,7 +633,8 @@ export class World {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
       const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
-      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * Math.max(0.6, 1 / (1 + 0.06 * grade));
+      // Biomes set the pace too (rev 7, design §11.2): deserts, swamps, snow and highlands are slower going.
+      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade));
       let next = walk(w.p, w.f, step);
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
       if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
@@ -638,6 +663,7 @@ export class World {
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
       this.explorer.reveal(w.p, this.tileSource);
+      addTrail(w, w.p);
       if (!this.battle && !this.travel && !this.opening) this.checkPlaces();   // a treasure reveal holds places (lairs, towns) too
     }
     this.ageFloats(dt);
@@ -843,7 +869,7 @@ export class World {
     const reg = regionAt(seed, walk(p, fi, 40).p);
     if (reg !== this.warnedRegion) {
       this.warnedRegion = reg;
-      this.signals.toast({ title: 'Turning aside', detail: `${this.planet.regions[reg].name} looks too dangerous (Lv ${Math.round(ahead.d)}).`, tone: 'boss' });
+      this.signals.toast({ title: 'Turning aside', detail: `${this.planet.regions[reg].name} looks too dangerous (Lv ${displayLevel(ahead.d)}).`, tone: 'boss' });
     }
   }
 
@@ -852,11 +878,31 @@ export class World {
    * straight line is blocked). When idle: short detours to foes, chests and places, and bend the
    * intended heading away from zones that are too dangerous.
    */
+  /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
+  private steerToDest(idle: boolean) {
+    const w = this.game.world!, d = w.dest;
+    if (!d || !Array.isArray(d.p)) return;
+    const p = this.pos, left = angle(p, d.p) * RADIUS;
+    if (left < 5) {
+      w.dest = undefined;
+      this.signals.toast({ title: `Arrived at ${d.name}`, detail: 'The party will carry on exploring from here.', tone: 'region' });
+      return;
+    }
+    if (left < 40) this.bias = d.p;   // the last stretch: walk right up to it
+    if (!idle) return;
+    const want = norm(cross(p, bearingTo(p, d.p)));
+    if (dot(want, this.pole) < 0.9995) {
+      this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.8 + want[i] * 0.2) as V3);
+      w.pole = this.pole;
+    }
+  }
+
   private autopilot(idle: boolean) {
     if (this.clock >= this.nextDangerCheck) {
       this.nextDangerCheck = this.clock + 1;
       this.power = partyPower(this.game);
       if (idle) this.avoidDanger();
+      this.steerToDest(idle);
       if (idle && this.bias && angle(this.pos, this.bias) * RADIUS > 3) {
         // A module's heading bias drifts the intended circle a little each second; drag overrides.
         const want = norm(cross(this.pos, bearingTo(this.pos, this.bias)));
@@ -1009,6 +1055,9 @@ export class World {
   }
 
   /** Resolve places the party is standing at (design §2.7). */
+  /** A monster is on screen (or nearly): don't step into a place yet, it would vanish. */
+  private get foeNear() { return !!this.enemy && angle(this.enemy.p, this.pos) * RADIUS < 24; }
+
   private checkPlaces() {
     const now = Date.now();
     for (const q of this.chart.pois) {
@@ -1041,7 +1090,7 @@ export class World {
         }
         // Peaceful visit (design §2.11): every few minutes of travel, sooner in safe lands; not the same town twice in 10 min.
         const gap = this.placeLevel <= this.power - 1 ? TOWN_GAP_SAFE : TOWN_GAP;
-        const visit = this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 && !this.battle;
+        const visit = this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 && !this.battle && !this.foeNear;
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
           const b = burst(90, true);
@@ -1076,11 +1125,26 @@ export class World {
         this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
         break;
       }
-      case 'wreck': case 'dungeon': case 'castle': case 'wonder': {
-        // Castles and dungeons are entered (design §2.10). Ruined castles are journaled as dungeons.
+      case 'shrine': {
+        // Shrines (world rev 7): a rest, a blessing and word of places further out.
+        const fresh = now - last >= 30 * 60_000;
+        ex.record(entry);
+        if (!fresh) return;
+        ex.mark(q.id, now);
+        g.hp = 1;
+        const b = burst(60, false);
+        const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
+        this.signals.sound('region');
+        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Prayed at ${q.name}`, detail: `Shrine · healed · +${format(b.xp)} XP${heard.length ? ` · heard of ${heard.map(h => h.name).join(', ')}` : ''}`, tone: 'region' });
+        break;
+      }
+      case 'wreck': case 'dungeon': case 'castle': case 'wonder': case 'cave': case 'tower': case 'volcano': case 'ruins': {
+        // Castles and dungeons are entered (design §2.10); so are caves, towers, volcanoes and ruins (rev 7).
         const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
-        ex.record(castle?.ruined ? { ...entry, kind: 'dungeon' } : entry);
+        ex.record(entry);
         if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
+        // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
+        if (this.foeNear || this.battle) return;
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
           const b = burst(90, true);
           this.namedPlace = q.id;
@@ -2232,8 +2296,8 @@ export class World {
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
   private enterInterior(q: PoiRef, floor?: number, resume = false): boolean {
     const g = this.game, w = g.world!;
-    const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
-    const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle);
+    const castle = q.kind === 'castle' || q.kind === 'ruins' ? castleOf(g.seed, q.region) : null;
+    const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier);
     if (!plan) return false;
     const first = !w.interiors?.[q.id];
     const prog = interiorProgress(w, q.id);
@@ -2266,7 +2330,7 @@ export class World {
       } else {
         this.events.emit('dungeon_entered', { id: q.id, name: q.name, regionId: q.region, theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
         track('dungeon_enter', { theme: plan.theme, floors: plan.floors, floor: this.inside.floor });
-        this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} floors · Lv ${Math.round(this.interiorLevel())}`, tone: 'boss' });
+        this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} floors · Lv ${displayLevel(this.interiorLevel())}`, tone: 'boss' });
       }
     }
     this.namedPlace = '';
@@ -2628,6 +2692,35 @@ export class World {
   }
 
   /**
+   * Word of places further out (design §11.4): pick up to `n` places the party has not heard of (a bit
+   * beyond what it knows, near `from`), add them to the Map as rumoured, and log what was said.
+   * Returns the places.
+   */
+  revealRumours(from: V3, n: number, who: string): Place[] {
+    const g = this.game, ex = this.explorer, w = g.world!;
+    const out: Place[] = [];
+    for (let k = 0; k < n; k++) {
+      const q = pickRumour(g.seed, from, id => ex.knows(id), hash(g.seed, (w.rumored?.length ?? 0) * 131 + ex.journal.length, k + 17));
+      if (!q || !ex.addRumour(q.id)) break;
+      out.push(q);
+      const log = w.rumours ?? (w.rumours = []);
+      log.push({ text: this.rumourText(q, from), who, place: this.inside?.plan.name ?? this.placeName, at: Date.now() });
+      if (log.length > 12) log.splice(0, log.length - 12);
+      this.events.emit('place_rumoured', { id: q.id, name: q.name, kind: q.kind });
+    }
+    if (out.length) this.signals.save();
+    return out;
+  }
+
+  /** What a villager says about a place: its kind, the direction from `from` and roughly how far. */
+  private rumourText(q: Place, from: V3) {
+    const north = tangent(from, [0, 0, 1]), east = cross(north, from);
+    const t = tangent(from, [q.p[0] - from[0], q.p[1] - from[1], q.p[2] - from[2]]);
+    const dir = compass(Math.atan2(dot(t, east), dot(t, north)));
+    return rumourLine(this.game.seed, q.n * 31 + (this.game.world!.rumored?.length ?? 0), q, dir, daysFor(angle(from, q.p) * RADIUS), this.palette);
+  }
+
+  /**
    * A companion's small discovery in town (design §2.11): a keepsake, a few coins, or a rumour from
    * the person they were with. Toasted under the hero's name; rumours go through the quest talk hook
    * (so they can carry quest hints) and into the journal's "Heard in town" list.
@@ -2656,10 +2749,19 @@ export class World {
         if (h?.line) line = h.line;
       } catch (err) { console.error('interior hook failed', err); }
       this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name });
-      this.signals.toast({ title: `${who} heard a rumour`, detail: `${npc.name}: "${line}"`, tone: 'region' });
-      const log = w.rumours ?? (w.rumours = []);
-      log.push({ text: line, who: npc.name, place: s.plan.name, at: Date.now() });
-      if (log.length > 8) log.splice(0, log.length - 8);
+      // Rev 7 (design §11.4): rumours reveal places further out; the line tells where.
+      // One new place per town per day (design §11.4); later talk that day is ordinary gossip.
+      const rec = interiorProgress(w, s.plan.id);
+      const [q] = rec.r === day ? [] : this.revealRumours(s.poi.p, 1, npc.name);
+      if (q) rec.r = day;
+      if (q) {
+        this.signals.toast({ title: `${who} heard of ${q.name}`, detail: `${npc.name}: "${this.rumourText(q, s.poi.p)}" · added to the Map`, tone: 'region' });
+      } else {
+        this.signals.toast({ title: `${who} heard a rumour`, detail: `${npc.name}: "${line}"`, tone: 'region' });
+        const log = w.rumours ?? (w.rumours = []);
+        log.push({ text: line, who: npc.name, place: s.plan.name, at: Date.now() });
+        if (log.length > 12) log.splice(0, log.length - 12);
+      }
     }
     this.signals.save();
   }
@@ -2733,15 +2835,6 @@ export class World {
       if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
       else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
     }
-    // Wonders are seen from far away (design §3.2): the nearest one within 700 tiles is worth a rumour.
-    let wonder: { name: string; p: V3; d: number } | null = null;
-    for (const g of this.planet.regions) {
-      if (angle(g.p, p) * RADIUS > 1300) continue;
-      const wd = wonderOf(this.game.seed, g.id);
-      const d = wd ? angle(wd.p, p) * RADIUS : 1e9;
-      if (wd && d > 30 && d < 700 && (!wonder || d < wonder.d)) wonder = { name: wd.name, p: wd.p, d };
-    }
-    if (wonder) places.push({ name: wonder.name, kind: 'wonder', dir: dirTo(wonder.p) });
     return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
   }
 
@@ -2792,6 +2885,11 @@ export class World {
       const gold = Math.ceil(monsterGold(g, lvl, 2) * 3 * (1 + 0.5 * s.floor));
       earnGold(g, gold);
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
+    }
+    // World rev 7 (design §11.4): about one dungeon chest in four holds an old map of somewhere further out.
+    if (hash(g.seed, g.chests, 23) % 4 === 0) {
+      const [q] = this.revealRumours(s.poi.p, 1, `an old map in ${s.plan.name}`);
+      if (q) this.signals.toast({ title: `An old map: ${q.name}`, detail: `Found in a chest · added to the Map`, tone: 'region' });
     }
     this.signals.save();
   }

@@ -100,3 +100,29 @@ export function wrap(text: string, width = 24, rows = 4) {
   if (out.length > rows) { out.length = rows; out[rows - 1] = out[rows - 1].replace(/.{0,3}$/, '...'); }
   return out;
 }
+
+const KIND_WORD: Record<string, string> = {
+  town: 'a town', port: 'a harbour town', castle: 'a castle', dungeon: 'an old dungeon', cave: 'a cave', tower: 'a tower',
+  shrine: 'a shrine', ruins: 'some ruins', volcano: 'a fire mountain',
+};
+const RUMOUR_NEW = [
+  'There\'s {what} past the {dir}ern {land}, {far}. {name}, they call it.',
+  'A trader came through from {name}. That\'s {what}, {dir} of here, {far}.',
+  'If you keep heading {dir}, {far}, you\'ll reach {name}. {What}, so they say.',
+  'My cousin swears by {name}. {What}, out {dir}, {far}. Never been myself.',
+  'Head {dir} past the {land} and ask for {name}. {far}, give or take.',
+];
+const LAND = ['woods', 'hills', 'fields', 'river', 'moors', 'dunes', 'marshes', 'snowfields', 'cinders', 'cliffs'];
+/** How far a place sounds, in days of walking. */
+export function farWords(days: number) {
+  return days < 0.6 ? 'not half a day off' : days < 1.5 ? 'about a day\'s walk' : days < 4 ? `a few days\' walk` : days < 10 ? 'a good week away' : 'weeks and weeks away';
+}
+/** A villager telling of a place the party has not heard of (it is added to the Map). */
+export function rumourLine(seed: number, h: number, place: { name: string; kind: string }, dir: string, days: number, palette: number) {
+  const k = ihash(seed ^ 0x7e11, h, 1);
+  const what = KIND_WORD[place.kind] ?? 'a place';
+  return fill(RUMOUR_NEW[k % RUMOUR_NEW.length], {
+    what, What: what[0].toUpperCase() + what.slice(1), dir: dir.replace(/-/g, ' ').split(' ').pop()!, name: place.name,
+    far: farWords(days), land: LAND[palette] ?? 'woods',
+  }).replace(/^(\w)/, c => c.toUpperCase());
+}

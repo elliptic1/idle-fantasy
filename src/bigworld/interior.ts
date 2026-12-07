@@ -51,6 +51,8 @@ export interface InteriorPlan {
   level: number;
   seed: number; region: number; palette: number;
   castle?: Castle;
+  /** Towns: size from the place catalog (places.ts); otherwise town-gen picks by hash. */
+  tier?: TownTier;
 }
 
 export const THEMES: Record<Theme, { wall: string; top: string; floor: string; floor2: string; accent: string; hazard: string; label: string }> = {
@@ -70,14 +72,20 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
 const WONDER_THEME: Record<WonderKind, Theme> = { tree: 'cave', obelisk: 'ruins', peak: 'ice', volcano: 'volcano', tower: 'tower', crystal: 'ruins' };
 const PALETTE_THEME: Theme[] = ['cave', 'cave', 'ruins', 'ruins', 'ice', 'volcano', 'wreck', 'tower', 'cave', 'tower'];
 
-export function planInterior(seed: number, poi: { id: string; kind: PoiKind; name: string; region: number }, level: number, palette: number, castle?: Castle | null): InteriorPlan | null {
+export function planInterior(seed: number, poi: { id: string; kind: PoiKind; name: string; region: number }, level: number, palette: number, castle?: Castle | null, tier?: TownTier): InteriorPlan | null {
   const h = ihash(seed ^ 0x1a7e, hashId(poi.id), 0);
   const base = { id: poi.id, name: poi.name, level, seed, region: poi.region, palette };
   if (poi.kind === 'castle' && castle) {
     if (castle.ruined) return { ...base, kind: 'dungeon', theme: 'haunted', floors: 3, castle };
     return { ...base, kind: 'castle', theme: 'castle', floors: 1, castle };
   }
-  if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1 };
+  if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1, ...(tier ? { tier } : {}) };
+  // World rev 7 catalog kinds (places.ts): caves, towers, volcanoes and ruins are dungeons; shrines are passed, not entered.
+  const deep = (n: number) => Math.min(5, n + Math.floor(Math.max(0, level) / 3));
+  if (poi.kind === 'cave') return { ...base, kind: 'dungeon', theme: palette === 4 ? 'ice' : 'cave', floors: deep(2) };
+  if (poi.kind === 'tower') return { ...base, kind: 'dungeon', theme: 'tower', floors: deep(3) };
+  if (poi.kind === 'volcano') return { ...base, kind: 'dungeon', theme: 'volcano', floors: deep(3) };
+  if (poi.kind === 'ruins') return { ...base, kind: 'dungeon', theme: castle?.haunted ? 'haunted' : 'ruins', floors: 3, ...(castle ? { castle } : {}) };
   if (poi.kind === 'wreck') return { ...base, kind: 'dungeon', theme: 'wreck', floors: 2 };
   if (poi.kind === 'wonder') {
     // Wonders (design §3.2): the climb or the delve, themed by kind.
