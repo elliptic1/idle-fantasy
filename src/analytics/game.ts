@@ -27,7 +27,7 @@ const STORE_KEY = 'idle-fantasy.analytics';
 /** How often batched earnings are flushed while the game is open. */
 export const EARN_FLUSH_MS = 5 * 60_000;
 
-interface Persisted { installedAt: number; maxDanger: number; regions: string[]; towns: string[] }
+interface Persisted { installedAt: number; maxDanger: number; regions: string[]; towns: string[]; optOut?: boolean }
 
 export interface QuestInfo {
   quest_id: string;
@@ -56,6 +56,18 @@ export class GameAnalytics {
   ) {
     this.data = this.load();
     this.lastFlush = this.now();
+    if (this.data.optOut) this.core.setEnabled(false);
+  }
+
+  /** Player-controlled switch (Settings → Usage stats). Persisted; off stops all collection. */
+  get collectionEnabled() { return !this.data.optOut; }
+  setCollectionEnabled(on: boolean) {
+    if (on === this.collectionEnabled) return;
+    if (!on) { this.flush(); this.settingChange('usage_stats', false); }
+    this.data.optOut = !on;
+    this.save();
+    this.core.setEnabled(on);
+    if (on) this.settingChange('usage_stats', true);
   }
 
   // ---- generic API (stable; other modules may call these directly) ---------------------
@@ -318,6 +330,7 @@ export class GameAnalytics {
           maxDanger: Number.isFinite(d.maxDanger) ? d.maxDanger! : 0,
           regions: Array.isArray(d.regions) ? d.regions.map(String).slice(0, 500) : [],
           towns: Array.isArray(d.towns) ? d.towns.map(String).slice(0, 2000) : [],
+          optOut: d.optOut === true,
         };
       }
     } catch { /* corrupt or blocked storage: start fresh */ }

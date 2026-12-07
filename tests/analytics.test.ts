@@ -258,3 +258,19 @@ test('world bus bridge maps Big World events and unsubscribes', () => {
   bus.emit('boss_defeated', { id: 'g8', regionId: 8 });
   assert.equal(mem.named('boss_result').length, 1);
 });
+
+test('usage-stats opt-out stops collection and persists', () => {
+  const { a, mem, store } = setup();
+  a.setCollectionEnabled(false);
+  assert.equal(mem.named('setting_change').at(-1)!.params.enabled, 'false');
+  const n = mem.events.length;
+  a.track('boss_result', { result: 'win' });
+  assert.equal(mem.events.length, n);
+  const mem2 = new MemoryBackend();
+  const b = new GameAnalytics(new AnalyticsCore(mem2), store);
+  assert.equal(b.collectionEnabled, false);
+  b.track('boss_result');
+  assert.equal(mem2.events.length, 0);
+  b.setCollectionEnabled(true);
+  assert.equal(mem2.named('setting_change')[0].params.enabled, 'true');
+});
