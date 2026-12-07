@@ -320,3 +320,33 @@ Commands: `npm test` (tsx --test) and `npm run build` (tsc + vite).
 - **Farm mode should win over the quest bias.** While in farm mode, World should ignore `world.bias`, or clamp it so it never leads above P − 0.2, the same as its own danger avoidance. Outside farm mode, danger avoidance already bends away from zones above P + 0.6, so the bias can never walk the party into a wipe loop.
 - **Gear rewards** go through `grantGear`. If loot moves to a stash (no auto-equip), quest gear follows automatically. Nothing changes in the module.
 - **Optional:** a `party_wiped` event would allow "survive" objectives later. It isn't needed now.
+
+## 12. Job unlocks (coordination with branch `jobs`)
+
+Todd asked for many more jobs (t217u), and the `jobs` branch builds them. Quest rewards can unlock jobs without either branch importing the other.
+
+- **Reward type.** `Reward.unlocks?: RewardUnlock[]`, an extensible union:
+  - `{ type: 'unlockJob', jobId }` is an unconditional unlock. The jobs side calls `grantJobUnlock(game, jobId, 'quest')`.
+  - `{ type: 'flag', flag }` is a quest flag the jobs unlock rules read. The jobs side calls `setJobFlag(game, 'quest:lost_verse')`.
+- **Bridge** (`src/quests/jobs-bridge.ts`). Whichever branch merges second adds one line to `main.ts`:
+  `setQuestJobsBridge({ unlockJob: (g, id) => grantJobUnlock(g, id, 'quest'), setFlag: setJobFlag })`.
+  - Until that line exists, unlocks wait in `game.modules.quests.jobGrants`.
+  - They are delivered exactly once when the bridge is registered, on load or at any time after.
+- **Completion data for unlock rules** (`src/quests/flags.ts`, pure, reads the save). `questFlags(game)` returns:
+  - `flags`, e.g. `quest:lost_verse`;
+  - `completedQuests`, e.g. `story:4`, `side:2`, `side:job:pact_of_stone`;
+  - the story `chapter` and `storyDone`;
+  - `titles`;
+  - `typeCounts`, e.g. `board:hunt`.
+  It also has `hasQuestFlag` and `hasCompletedQuest`. The jobs rules can read these directly, without the bridge.
+- **Job trials.** Four side questlines (`side.ts` `JOB_CHAINS`) grant the flags behind `JOB_QUEST_FLAGS` on the jobs branch:
+
+  | Questline | Job | Offered in | Flag | Title |
+  | --- | --- | --- | --- | --- |
+  | The Lost Verse | Bard | Fen | `quest:lost_verse` | Verse-Finder |
+  | Pact of Stone | Geomancer | Desert | `quest:pact_of_stone` | Stone-Sworn |
+  | Oath of Shadow | Dark Knight | Ember | `quest:oath_of_shadow` | Oathbound |
+  | Trial of the Spire | Dragoon | Steppe | `quest:trial_of_the_spire` | Spire-Leaper |
+
+  Each of those jobs keeps its renown alternative on the jobs side, so the trials are a shortcut, never a gate. The side-quest limit is now 3 active.
+- **Job ids** follow `src/jobs/data.ts` on the jobs branch, with no underscores: `redmage`, `darkknight`, `timemage`, `bluemage`, `whitemage`, `blackmage`. No content uses `unlockJob` yet. The jobs design gates other jobs by job levels, renown and shards, so direct unlocks are left to the jobs thread to request.

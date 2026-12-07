@@ -562,3 +562,47 @@ test('review fixes: malformed side map and objectives are repaired on load', () 
   assert.equal(st.side['0'], 'active', 'a side quest present means its chain is active');
   assert.equal(st.side['3'], 'offered', 'an active chain without its quest is offered again');
 });
+
+// ---- job unlocks (jobs branch bridge) -------------------------------------------------------
+test('job unlocks: reward unlocks queue until the jobs bridge is wired, then deliver once; flags are readable', async () => {
+  const { setQuestJobsBridge } = await import('../src/quests/jobs-bridge');
+  const { questFlags, hasQuestFlag } = await import('../src/quests/flags');
+  const { JOB_CHAINS } = await import('../src/quests/side');
+  setQuestJobsBridge(null);
+  const { world, game, sys } = setup();
+  // Job trials are offered on entering their family's lands and grant the jobs branch's exact flags.
+  assert.deepEqual(JOB_CHAINS.map(c => c.reward.unlocks![0]), [
+    { type: 'flag', flag: 'quest:lost_verse' }, { type: 'flag', flag: 'quest:pact_of_stone' },
+    { type: 'flag', flag: 'quest:oath_of_shadow' }, { type: 'flag', flag: 'quest:trial_of_the_spire' },
+  ]);
+  for (const c of JOB_CHAINS) for (const o of c.steps) if (o.monsterType) assert.ok(rosterTypes(c.family).includes(o.monsterType));
+  world.reg = 3;
+  world.bus.emit('region_entered', { regionId: 3, name: 'Fen', biome: 3, sea: false, level: 3 });
+  assert.equal(sys.st.side['job:lost_verse'], 'offered');
+  assert.ok(sys.startSide('job:lost_verse'));
+  const trial = sys.byId('side:job:lost_verse')!;
+  assert.equal(trial.type, 'job_trial');
+  finish(world, sys, trial);
+  const r = sys.claim(trial.id)!;
+  assert.deepEqual(r.unlocks, [{ type: 'flag', flag: 'quest:lost_verse' }]);
+  assert.ok(hasQuestFlag(game, 'quest:lost_verse'), 'flag readable without the bridge');
+  assert.ok(questFlags(game).completedQuests.has('side:job:lost_verse'));
+  assert.equal(questFlags(game).typeCounts['side:job_trial'], 1);
+  // A direct unlockJob reward (extensible union).
+  const q = makeQuest('b:x', 'board', 'hunt', 'X', '', 1, [{ kind: 'kill', count: 1, label: 'k' }], { xpMin: 1, goldMin: 1, unlocks: [{ type: 'unlockJob', jobId: 'redmage' }] });
+  sys.st.quests.push(q);
+  finish(world, sys, q);
+  sys.claim('b:x');
+  assert.equal(sys.st.jobGrants.length, 2, 'queued while the jobs module is not wired');
+  const got: string[] = [];
+  setQuestJobsBridge({ unlockJob: (_g, id) => got.push(`job:${id}`), setFlag: (_g, f) => got.push(`flag:${f}`) });
+  assert.deepEqual(got, ['flag:quest:lost_verse', 'job:redmage'], 'delivered on registration');
+  assert.equal(sys.st.jobGrants.length, 0);
+  setQuestJobsBridge({ unlockJob: (_g, id) => got.push(`again:${id}`) });
+  assert.equal(got.length, 2, 'delivered exactly once');
+  setQuestJobsBridge(null);
+  // Old quest saves without the new fields get defaults.
+  const old = E.newGame(0, 3); old.modules = { quests: { version: 1, titles: ['T'] } };
+  const st = loadQuestSave(old, 0);
+  assert.deepEqual([st.flags, st.completedQuests, st.jobGrants, st.typeCounts], [[], [], [], {}]);
+});

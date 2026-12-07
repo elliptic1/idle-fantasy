@@ -2,7 +2,15 @@
 // title at the end. Monster types come from that family's roster (content.ts REGIONS[family]).
 import type { Objective, Reward } from './types';
 
-export interface SideChain { family: number; title: string; blurb: string; steps: Omit<Objective, 'p'>[]; reward: Reward }
+export interface SideChain {
+  /** Biome family it belongs to (display, and where it is offered). */
+  family: number;
+  /** Save key; defaults to String(family) for the biome chains. */
+  key?: string;
+  title: string; blurb: string; steps: Omit<Objective, 'p'>[]; reward: Reward;
+}
+
+export const chainKey = (c: SideChain) => c.key ?? String(c.family);
 
 const reward = (title: string, family: number, gear = 0): Reward => ({ xpMin: 12, goldMin: 12, gearTier: gear, title, cosmetic: `banner:${family}` });
 
@@ -109,3 +117,56 @@ export const SIDE_CHAINS: SideChain[] = [
     reward: reward('Mistborn', 9, 1),
   },
 ];
+
+/**
+ * Job trials: questlines whose reward is a quest flag read by the jobs unlock rules (branch `jobs`,
+ * src/jobs/data.ts JOB_QUEST_FLAGS). Each job also has a renown alternative there, so these are a
+ * shortcut, never a gate. Offered on first entering the listed family's lands.
+ */
+const trial = (flag: string, title: string): Reward => ({ xpMin: 10, goldMin: 10, title, unlocks: [{ type: 'flag', flag }] });
+
+export const JOB_CHAINS: SideChain[] = [
+  {
+    family: 3, key: 'job:lost_verse', title: 'The Lost Verse',
+    blurb: 'An old song is missing its last verse. The fen wisps hum the tune but won\'t say the words. (Bard trial)',
+    steps: [
+      { kind: 'landmark', count: 1, family: 3, label: 'Hear the tune at a fen landmark' },
+      { kind: 'kill', count: 8, monsterType: 'Moth', family: 3, label: 'Hush 8 Moths drowning it out' },
+      { kind: 'town', count: 1, label: 'Sing the finished song in a town' },
+    ],
+    reward: trial('quest:lost_verse', 'Verse-Finder'),
+  },
+  {
+    family: 2, key: 'job:pact_of_stone', title: 'Pact of Stone',
+    blurb: 'The standing stones of the dunes make pacts with those who walk lightly. (Geomancer trial)',
+    steps: [
+      { kind: 'landmark', count: 1, family: 2, label: 'Find a standing stone in the dunes' },
+      { kind: 'kill', count: 10, family: 2, label: 'Walk lightly: defeat 10 foes in the dunes' },
+      { kind: 'dungeon', count: 1, family: 2, label: 'Clear the stone-keeper\'s vault' },
+    ],
+    reward: trial('quest:pact_of_stone', 'Stone-Sworn'),
+  },
+  {
+    family: 5, key: 'job:oath_of_shadow', title: 'Oath of Shadow',
+    blurb: 'Under the burning city, an oath waits for someone stubborn enough to take it. (Dark Knight trial)',
+    steps: [
+      { kind: 'dungeon', count: 1, family: 5, label: 'Descend into an ember vault' },
+      { kind: 'boss', count: 1, family: 5, label: 'Face the guardian of an ember region' },
+      { kind: 'landmark', count: 1, family: 5, label: 'Swear the oath at an ember landmark' },
+    ],
+    reward: trial('quest:oath_of_shadow', 'Oathbound'),
+  },
+  {
+    family: 7, key: 'job:trial_of_the_spire', title: 'Trial of the Spire',
+    blurb: 'Climb a wind-carved spire, then jump. Bravely. With a spear. (Dragoon trial)',
+    steps: [
+      { kind: 'landmark', count: 1, family: 7, label: 'Climb to a steppe landmark' },
+      { kind: 'kill', count: 12, monsterType: 'Bat', family: 7, label: 'Defeat 12 Bats on the wing' },
+      { kind: 'boss', count: 1, family: 7, label: 'Defeat the guardian of a steppe region' },
+    ],
+    reward: trial('quest:trial_of_the_spire', 'Spire-Leaper'),
+  },
+];
+
+export const ALL_CHAINS: SideChain[] = [...SIDE_CHAINS, ...JOB_CHAINS];
+export const chainByKey = (key: string) => ALL_CHAINS.find(c => chainKey(c) === key);

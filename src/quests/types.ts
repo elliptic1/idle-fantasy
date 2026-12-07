@@ -33,6 +33,14 @@ export interface Objective {
   p?: V3;
 }
 
+/**
+ * Extra unlocks a reward grants (extensible union). Delivered through the jobs bridge
+ * (jobs-bridge.ts); queued in the save until the jobs module is wired, so nothing is lost.
+ * - unlockJob: unconditional job unlock (jobs: grantJobUnlock(game, jobId, 'quest')).
+ * - flag: a quest flag the job unlock rules read (jobs: setJobFlag(game, 'quest:lost_verse')).
+ */
+export type RewardUnlock = { type: 'unlockJob'; jobId: string } | { type: 'flag'; flag: string };
+
 export interface Reward {
   /** Minutes of income at the quest's level. */
   xpMin: number;
@@ -41,6 +49,7 @@ export interface Reward {
   gearTier?: number;
   title?: string;
   cosmetic?: string;
+  unlocks?: RewardUnlock[];
 }
 
 export type QuestState = 'active' | 'ready' | 'claimed';
@@ -89,11 +98,19 @@ export interface QuestSave {
   completed: number;
   claimed: number;
   pendingBeats: string[];
+  /** Quest flags earned (e.g. 'quest:lost_verse'); readable by other modules via flags.ts. */
+  flags: string[];
+  /** Ids of claimed story and side quests ('story:3', 'side:4', 'side:job:lost_verse'). */
+  completedQuests: string[];
+  /** Claims per `${source}:${type}` (e.g. 'board:hunt'). */
+  typeCounts: Record<string, number>;
+  /** Unlocks earned but not yet delivered to the jobs module (no bridge registered yet). */
+  jobGrants: RewardUnlock[];
 }
 
 export const QUEST_SAVE_VERSION = 1;
 export const MAX_BOARD_ACTIVE = 4;
-export const MAX_SIDE_ACTIVE = 2;
+export const MAX_SIDE_ACTIVE = 3;
 export const BOARD_RANGE = 80;
 export const TAKEN_CAP = 200;
 export const COUNTED_CAP = 300;
@@ -120,6 +137,7 @@ export function defaultSave(now: number): QuestSave {
     side: {}, board: null, taken: [], titles: [], title: null, cosmetics: [],
     tracked: null, autopilot: false, journalMark: now, counted: [], off: { kills: 0, walked: 0 },
     completed: 0, claimed: 0, pendingBeats: [],
+    flags: [], completedQuests: [], typeCounts: {}, jobGrants: [],
   };
 }
 

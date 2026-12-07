@@ -8,16 +8,17 @@ import { questAnalytics } from './analytics';
 import { dayKey, localCalendar, weekKey, type Calendar } from './calendar';
 import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './generate';
 import { beat, beatId, CHAPTERS, type Beat } from './story';
-import { SIDE_CHAINS } from './side';
+import { ALL_CHAINS, chainByKey, chainKey } from './side';
+import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
   ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
   OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, SOURCES,
   STREAK_MAX, STREAK_MILESTONES, STREAK_STEP, TAKEN_CAP,
-  type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave,
+  type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave, type RewardUnlock,
 } from './types';
 
 export interface QuestNotice { title: string; detail: string; tone?: 'loot' | 'level' | 'region' }
-export interface ClaimResult { quest: Quest; xp: number; gold: number; gear?: { tier: number; equipped: boolean; gold: number }; title?: string }
+export interface ClaimResult { quest: Quest; xp: number; gold: number; gear?: { tier: number; equipped: boolean; gold: number }; title?: string; unlocks: RewardUnlock[] }
 
 /** A progress signal from a world event (or offline credit). */
 interface Signal {
@@ -76,6 +77,12 @@ function cleanObjective(o: unknown): Objective | null {
   return x;
 }
 
+function cleanUnlocks(v: unknown): RewardUnlock[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((u): u is RewardUnlock => !!u && typeof u === 'object' &&
+    ((u.type === 'unlockJob' && typeof u.jobId === 'string') || (u.type === 'flag' && typeof u.flag === 'string'))).slice(0, 20);
+}
+
 function cleanQuest(q: unknown): Quest | null {
   if (!q || typeof q !== 'object') return null;
   const x = q as Quest;
@@ -95,6 +102,7 @@ function cleanQuest(q: unknown): Quest | null {
   x.reward.xpMin = isNum(x.reward.xpMin) ? x.reward.xpMin : 1;
   x.reward.goldMin = isNum(x.reward.goldMin) ? x.reward.goldMin : 1;
   if (x.ids !== undefined) x.ids = strs(x.ids, 50);
+  if (x.reward.unlocks !== undefined) x.reward.unlocks = cleanUnlocks(x.reward.unlocks);
   return x;
 }
 
@@ -105,6 +113,8 @@ function sanitize(st: QuestSave, now: number): QuestSave {
   for (const k of ['dayKey', 'weekKey', 'journalMark', 'completed', 'claimed'] as const) if (!isNum(st[k])) st[k] = d[k];
   st.dailyIds = strs(st.dailyIds, 10); st.weeklyIds = strs(st.weeklyIds, 10);
   st.taken = strs(st.taken, TAKEN_CAP); st.counted = strs(st.counted, COUNTED_CAP);
+  st.flags = strs(st.flags, 200); st.completedQuests = strs(st.completedQuests, 500); st.jobGrants = cleanUnlocks(st.jobGrants);
+  st.typeCounts = st.typeCounts && typeof st.typeCounts === 'object' ? Object.fromEntries(Object.entries(st.typeCounts).filter(([, n]) => isNum(n))) : {};
   st.titles = strs(st.titles, 50); st.cosmetics = strs(st.cosmetics, 50); st.pendingBeats = strs(st.pendingBeats, 30);
   if (st.title !== null && typeof st.title !== 'string') st.title = null;
   if (st.tracked !== null && typeof st.tracked !== 'string') st.tracked = null;
@@ -163,6 +173,8 @@ export class QuestSystem {
     on('boss_defeated', e => this.signal({ kind: 'boss', id: `lair:${e.regionId}`, regionId: e.regionId }));
     on('ocean_crossed', e => this.signal({ kind: 'ocean', distance: e.distance }));
     on('shard_found', e => this.signal({ kind: 'shard', id: e.id }));
+    this.offs.push(onQuestJobsBridge(() => this.flushJobGrants()));
+    this.flushJobGrants();
     this.rollover();
     this.ensureStory();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
@@ -269,19 +281,25 @@ export class QuestSystem {
   /** Offer a family's side chain the first time the party enters those lands. */
   private offerSide(regionId: number) {
     const f = this.palette(regionId);
-    if (f < 0 || this.st.side[String(f)]) return;
-    this.st.side[String(f)] = 'offered';
-    const chain = SIDE_CHAINS.find(c => c.family === f);
-    if (chain) this.notify({ title: `Side quest: ${chain.title}`, detail: `New in the ${FAMILY_NAMES[f]} lands. See Quests.`, tone: 'region' });
-    this.version++;
+    if (f < 0) return;
+    for (const chain of ALL_CHAINS) {
+      const key = chainKey(chain);
+      if (chain.family !== f || this.st.side[key]) continue;
+      this.st.side[key] = 'offered';
+      this.notify({ title: `Side quest: ${chain.title}`, detail: `New in the ${FAMILY_NAMES[f]} lands. See Quests.`, tone: 'region' });
+      this.version++;
+    }
   }
 
-  startSide(family: number) {
-    const chain = SIDE_CHAINS.find(c => c.family === family);
-    if (!chain || this.st.side[String(family)] !== 'offered' || this.byId(`side:${family}`)) return false;
+  /** Start a side questline by key (biome chains use their family number). */
+  startSide(key: string | number) {
+    const k = String(key);
+    const chain = chainByKey(k);
+    if (!chain || this.st.side[k] !== 'offered' || this.byId(`side:${k}`)) return false;
     if (this.activeOf('side').length >= MAX_SIDE_ACTIVE) return false;
-    this.st.side[String(family)] = 'active';
-    this.issue(makeQuest(`side:${family}`, 'side', 'side', chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), { ...chain.reward }), true);
+    this.st.side[k] = 'active';
+    const type = k.startsWith('job:') ? 'job_trial' : 'side';
+    this.issue(makeQuest(`side:${k}`, 'side', type, chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), structuredClone(chain.reward)), true);
     return true;
   }
 
@@ -447,6 +465,7 @@ export class QuestSystem {
       gold: Math.max(1, Math.floor(pm.gold * q.reward.goldMin * mult)),
       gearTier: q.reward.gearTier === undefined ? 0 : Math.max(1, Math.min(8, this.eco.tierCap(level) + q.reward.gearTier)),
       title: q.reward.title,
+      unlocks: q.reward.unlocks ?? [],
     };
   }
 
@@ -456,7 +475,7 @@ export class QuestSystem {
     const { xp, gold, gearTier } = this.rewardFor(q);
     this.eco.grantXp(this.game, xp);
     this.eco.grantGold(this.game, gold);
-    const out: ClaimResult = { quest: q, xp, gold };
+    const out: ClaimResult = { quest: q, xp, gold, unlocks: [] };
     if (gearTier) out.gear = { tier: gearTier, ...this.eco.grantGear(this.game, gearTier) };
     if (q.reward.title && !this.st.titles.includes(q.reward.title)) {
       this.st.titles.push(q.reward.title);
@@ -464,6 +483,11 @@ export class QuestSystem {
       out.title = q.reward.title;
     }
     if (q.reward.cosmetic && !this.st.cosmetics.includes(q.reward.cosmetic)) this.st.cosmetics.push(q.reward.cosmetic);
+    out.unlocks = q.reward.unlocks ?? [];
+    for (const u of out.unlocks) this.grantUnlock(u);
+    if ((q.source === 'story' || q.source === 'side') && !this.st.completedQuests.includes(q.id)) this.st.completedQuests.push(q.id);
+    const tk = `${q.source}:${q.type}`;
+    this.st.typeCounts[tk] = (this.st.typeCounts[tk] ?? 0) + 1;
     q.state = 'claimed';
     this.st.quests = this.st.quests.filter(x => x !== q);
     this.st.claimed++;
@@ -478,6 +502,34 @@ export class QuestSystem {
     this.retrack();
     this.version++;
     return out;
+  }
+
+  // ---- job unlocks (jobs-bridge.ts) ---------------------------------------------------------
+  private grantUnlock(u: RewardUnlock) {
+    if (u.type === 'flag' && !this.st.flags.includes(u.flag)) this.st.flags.push(u.flag);
+    this.st.jobGrants.push(u);
+    this.flushJobGrants();
+  }
+
+  /** Deliver queued unlocks to the jobs module if it is wired; otherwise keep them queued. */
+  flushJobGrants() {
+    const b = questJobsBridge();
+    if (!b || !this.st.jobGrants.length) return 0;
+    const queue = this.st.jobGrants;
+    this.st.jobGrants = [];
+    let sent = 0;
+    for (const u of queue) {
+      try {
+        if (u.type === 'unlockJob') b.unlockJob(this.game, u.jobId);
+        else if (b.setFlag) b.setFlag(this.game, u.flag);
+        sent++;
+      } catch (err) {
+        console.error('quest job unlock failed', err);
+        this.st.jobGrants.push(u);
+      }
+    }
+    this.version++;
+    return sent;
   }
 
   // ---- tracking and heading bias ----------------------------------------------------------

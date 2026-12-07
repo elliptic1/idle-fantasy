@@ -8,6 +8,8 @@ import { QuestSystem } from './engine';
 import { mountQuestUi, type QuestHost } from './ui';
 
 export { setQuestAnalyticsSink } from './analytics';
+export { setQuestJobsBridge } from './jobs-bridge';
+export { questFlags, hasQuestFlag, hasCompletedQuest } from './flags';
 export type { QuestHost } from './ui';
 
 export function installQuests(opts: { game: Game; world: WorldLike; host: QuestHost }) {

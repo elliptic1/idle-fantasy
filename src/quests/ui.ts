@@ -8,7 +8,7 @@ import { projectGlobe, type GlobeView } from '../bigworld/mapview';
 import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, SPEAKER_NAME, type Beat, type Speaker } from './story';
-import { SIDE_CHAINS } from './side';
+import { ALL_CHAINS, chainKey } from './side';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, percent, type Quest } from './types';
 import './quests.css';
 
@@ -189,8 +189,9 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     // Side questlines
     root.append(el('h2', 'hero-label', 'Side questlines'));
     let locked = 0;
-    for (const c of SIDE_CHAINS) {
-      const s = st.side[String(c.family)];
+    for (const c of ALL_CHAINS) {
+      const k = chainKey(c);
+      const s = st.side[k];
       if (!s) { locked++; continue; }
       if (s === 'active') continue; // listed under Your quests
       const row = el('div', `party-row q-card${s === 'done' ? ' done' : ''}`);
@@ -199,7 +200,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       if (s === 'offered') info.append(el('small', 'q-reward', `${c.steps.length} steps · title “${c.reward.title}”`));
       row.append(el('span', 'q-icon', SOURCE_ICON.side), info);
       if (s === 'offered') {
-        const b = btn('Start', 'buy', () => { if (sys.startSide(c.family)) { host.sfx('select'); host.save(); render(); } });
+        const b = btn('Start', 'buy', () => { if (sys.startSide(k)) { host.sfx('select'); host.save(); render(); } });
         b.disabled = sys.activeOf('side').length >= MAX_SIDE_ACTIVE;
         row.append(b);
       }
@@ -256,7 +257,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   }
 
   function rewardText(r: ReturnType<QuestSystem['rewardFor']>) {
-    return `Reward: ${format(r.xp)} XP · ${format(r.gold)} gold${r.gearTier ? ` · Tier ${r.gearTier} gear` : ''}${r.title ? ` · title “${r.title}”` : ''}`;
+    return `Reward: ${format(r.xp)} XP · ${format(r.gold)} gold${r.gearTier ? ` · Tier ${r.gearTier} gear` : ''}${r.title ? ` · title “${r.title}”` : ''}${r.unlocks.some(u => u.type === 'unlockJob') ? ' · new job' : r.unlocks.length ? ' · job trial' : ''}`;
   }
 
   function card(q: Quest) {
@@ -307,6 +308,11 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const gear = r.gear ? (r.gear.equipped ? ` · Tier ${r.gear.tier} gear equipped` : ` · gear salvaged for ${format(r.gear.gold)} gold`) : '';
     host.toast({ title: `${q.title} claimed!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold${gear}`, tone: 'loot' });
     if (r.title) host.toast({ title: `Title earned: ${r.title}`, detail: 'Wear it from the Quests tab.', tone: 'level' });
+    for (const u of r.unlocks) {
+      host.toast(u.type === 'unlockJob'
+        ? { title: 'New job unlocked!', detail: `${u.jobId} · change jobs in town`, tone: 'level' }
+        : { title: 'A job trial is complete', detail: 'See the Heroes screen for newly available jobs.', tone: 'level' });
+    }
     host.save();
     const next = sys.nextBeat();
     if (next && q.source === 'story') startBeat(next); else render();
