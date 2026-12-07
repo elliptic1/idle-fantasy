@@ -317,7 +317,7 @@ Commands: `npm test` (tsx --test) and `npm run build` (tsc + vite).
 - Story shard steps aim at the chapter's family region, not at an actual shard (needs `nearestPoi`, §5.5).
 
 **For the lead (from big-world §4.5, stage g)**
-- **Farm mode should win over the quest bias.** While in farm mode, World should ignore `world.bias`, or clamp it so it never leads above P − 0.2, the same as its own danger avoidance. Outside farm mode, danger avoidance already bends away from zones above P + 0.6, so the bias can never walk the party into a wipe loop.
+- **Farm mode wins over the quest bias** — handled in the module: while `game.world.farm` is set, the quest module clears its own bias (no world.ts change needed).
 - **Gear rewards** go through `grantGear`. If loot moves to a stash (no auto-equip), quest gear follows automatically. Nothing changes in the module.
 - **Optional:** a `party_wiped` event would allow "survive" objectives later. It isn't needed now.
 

@@ -598,7 +598,9 @@ export class QuestSystem {
     this.lastPos = pos;
     this.presence();
     this.proximity(pos);
-    this.applyBias(this.st.autopilot ? this.target() : null);
+    // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
+    const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
+    this.applyBias(this.st.autopilot && !farm ? this.target() : null);
   }
 
   /** A named landmark step also completes on arrival, even if the place was discovered before (landmark_reached fires once). */

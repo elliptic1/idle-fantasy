@@ -606,3 +606,17 @@ test('job unlocks: reward unlocks queue until the jobs bridge is wired, then del
   const st = loadQuestSave(old, 0);
   assert.deepEqual([st.flags, st.completedQuests, st.jobGrants, st.typeCounts], [[], [], [], {}]);
 });
+
+test('farm mode suppresses the quest heading bias', () => {
+  const { world, game, sys } = setup();
+  const q = makeQuest('fm', 'board', 'clear', 'F', '', 1, [{ kind: 'dungeon', count: 1, targetId: 'dg', p: P(0, 1, 0), label: 'go' }], { xpMin: 1, goldMin: 1 });
+  sys.st.quests.push(q);
+  sys.track('fm');
+  sys.setAutopilot(true);
+  game.world = { p: world.at, f: P(0, 0, 1) };
+  sys.tick();
+  assert.ok(world.bias);
+  (game.world as { farm?: boolean }).farm = true;
+  sys.tick();
+  assert.equal(world.bias, null);
+});
