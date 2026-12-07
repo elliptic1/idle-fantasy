@@ -3,7 +3,7 @@ import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import {
   attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  equipFound, interval, jobs, levelAll, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -18,9 +18,10 @@ import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { jobsSection } from './jobs/ui';
-import { canJobLevel, noteTown, refreshUnlocks } from './jobs/progression';
+import { canJobLevel, classChange, noteTown, refreshUnlocks } from './jobs/progression';
 import { JOB_INDEX, jobOf } from './jobs/data';
-import { jobLevel } from './jobs/state';
+import { isPromoted, jobLevel, jobsState } from './jobs/state';
+import { playClassChange } from './jobs/cutscene';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,6 +43,7 @@ const keys = new Set<string>();
 let panel = '';
 let active = !document.hidden;
 let androidActive = true;
+let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
 let noticeTime = 0;
 let hudTime = 0;
@@ -96,13 +98,13 @@ function gearPicture(i: number, row?: Row) {
   return c;
 }
 
-function portrait(job: number) {
+function portrait(job: number, adult = false) {
   const c = node('canvas', 'portrait');
   c.width = c.height = 32;
   const ctx = c.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
-  ctx.translate(16, 29);
-  avatar(ctx, job, 0);
+  ctx.translate(16, adult ? 31 : 29);
+  avatar(ctx, job, 0, undefined, 0, 0, adult);
   return c;
 }
 
@@ -177,6 +179,17 @@ function refreshHud() {
     showNotice({ title: `New job${fresh.length > 1 ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`, detail: 'Change jobs on the Heroes screen while at a town.', tone: 'level' });
     save();
   }
+  // [class change] grow up as soon as the party qualifies; play the celebration when nothing is open
+  if (classChange(game).length) save();
+  if (jobsState(game).cutscene && playing && !sheet.open && !classScene) {
+    const who = jobsState(game).promoted.map((p, i) => p ? i : -1).filter(i => i >= 0);
+    classScene = playClassChange(game, who, sfx).then(() => {
+      jobsState(game).cutscene = false;
+      classScene = null;
+      save();
+      refreshHud();
+    });
+  }
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
 }
@@ -218,7 +231,7 @@ function heroRow(i: number) {
   });
   b.id = `level-${i}`;
   b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
-  row.append(portrait(h.job), info, b);
+  row.append(portrait(h.job, isPromoted(game, i)), info, b);
   return row;
 }
 
@@ -290,7 +303,7 @@ function gearRow(i: number) {
     eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
     info.append(eq);
   }
-  const capped = row.level >= gearCap(game);
+  const capped = row.level >= rowCap(game, i);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
     const look = gearLevel(row);
     if (!upgrade(game, i)) return;
@@ -565,7 +578,7 @@ function showAway() {
     ctx.save();
     ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 36 : 33);
     ctx.scale(0.8, 0.8);
-    avatar(ctx, game.heroes[i].job, 0);
+    avatar(ctx, game.heroes[i].job, 0, undefined, 0, 0, isPromoted(game, i));
     ctx.restore();
   }
   const lines = node('div', 'away-lines');

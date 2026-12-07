@@ -252,3 +252,13 @@ h1, h2, p { margin: 0; }
 .job-pick .job-row .portrait { width: 32px; height: 32px; flex: none; image-rendering: pixelated; }
 .job-pick .chip { min-height: 40px; flex: none; }
 .job-pick .chip:disabled { opacity: .5; }
+
+/* [jobs] class change cutscene (docs/jobs-design.md §12) */
+.class-change {
+  position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .6em; background: rgba(4, 4, 16, .92); cursor: pointer; padding: 16px;
+}
+.class-change canvas { width: min(100%, 640px); aspect-ratio: 4 / 3; image-rendering: pixelated; border: 2px solid #ffdb94; border-radius: 4px; }
+.class-change .cc-banner { color: #ffdb94; font: bold 1.3em Georgia, serif; text-align: center; min-height: 1.4em; text-shadow: 0 0 8px #ffe9a0; }
+.class-change .cc-hint { color: #a9a0b8; }
+.panel-meta.cc-status { color: #ffdb94; }

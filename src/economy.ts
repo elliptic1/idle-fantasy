@@ -3,8 +3,8 @@ import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
 import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
 // [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
-import { JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
-import { jobLevel, sanitizeJobsState } from './jobs/state';
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
+import { isPromoted, jobLevel, sanitizeJobsState } from './jobs/state';
 import { migrateV3toV4 } from './jobs/migrate';
 
 // ---------------------------------------------------------------------------
@@ -129,13 +129,13 @@ export function attack(g: Game, i: number) {
   const h = g.heroes[i];
   const [b0, grow] = jobOf(h.job).atk;
   // [jobs] each job level above 1 adds +3% attack in that job
-  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobLevel(g, i) - 1));
+  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobLevel(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
 }
 
 /** Seconds between a hero's actions. Armor speeds the hero up; Knights speed up the party. */
 export function interval(g: Game, i: number) {
   const armor = g.gear[i * 3 + 1];
-  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd;
+  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd * (isPromoted(g, i) ? CLASS_CHANGE.spd : 1);
   return Math.max(0.35, 1.1 / Math.min(speed, 3.2));
 }
 
@@ -183,7 +183,7 @@ export function heroHp(g: Game, i: number) {
   const armor = g.gear[i * 3 + 1];
   // [jobs] 0-3 keep their stage (g) bases; other jobs scale from the job table's HP multiplier
   const base = ([44, 52, 34, 30][h.job] ?? Math.round(38 * jobOf(h.job).hp)) * (1 + 0.55 * (h.level - 1));
-  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1);
+  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1) * (isPromoted(g, i) ? CLASS_CHANGE.hp : 1); // [jobs] class change
 }
 
 export const partyHp = (g: Game) => g.heroes.reduce((sum, _, i) => sum + heroHp(g, i), 0);
@@ -293,9 +293,12 @@ export function upgradeCost(i: number, row: Row) {
   return Math.ceil(base * row.level ** 1.25 * 1.15 ** row.level * 1.6 ** (row.tier - 1));
 }
 
+/** [jobs] Upgrade cap of gear row i: grown-up heroes (class change) get better gear access. */
+export const rowCap = (g: Game, i: number) => gearCap(g) + (isPromoted(g, Math.floor(i / 3)) ? CLASS_CHANGE.gearCap : 0);
+
 export function canUpgrade(g: Game, i: number) {
   const row = g.gear[i];
-  return !!row && row.level < gearCap(g) && g.gold >= upgradeCost(i, row);
+  return !!row && row.level < rowCap(g, i) && g.gold >= upgradeCost(i, row);
 }
 
 export function upgrade(g: Game, i: number) {

@@ -213,3 +213,90 @@ Jobs 0–3 keep their existing 1.0 sprites exactly (Arcanist's pointed hat was a
    - Protect, slow and heals reduce damage taken.
    - `partyPower()` includes the job-level attack bonus, but not cooldown abilities.
    - `tools/balance.ts` was not re-tuned.
+
+
+## 12. Class change: growing up (FF1-style, midgame)
+
+Halfway through the journey the four kids grow up. Each hero is promoted once, **permanently**, to
+the adult form of their job. They get a taller, more detailed sprite: +3 px of legs and torso, a
+mantle, a collar, a gold buckle, gloves, boot cuffs and a crest on the headgear. They also get new
+abilities and a stat bump.
+
+**When.** The class change happens automatically (`main.ts refreshHud` → `classChange(game)`) once
+all of these are true:
+
+- Renown ≥ 5 (`CLASS_CHANGE.renown`).
+- Every hero is Lv ≥ 25 (`CLASS_CHANGE.heroLevel`). This is the "enough experience" part.
+- The trial is done: the quests thread's story chapter **"Proof of Courage"**, where a dragon king
+  tests the party, sets the flag `quest:proof_of_courage`. Without the quests module, Renown ≥ 8
+  counts instead (`questOrRenown`), so the game can never soft-lock.
+
+`classChangeStatus(game)` returns `{done, eligible, missing[], trigger}`, and the Heroes screen
+shows the missing items. `classChange(game, true)` forces it, for debugging or a scripted chapter.
+
+**What it gives** (all in `CLASS_CHANGE`):
+
+| | Bonus |
+|---|---|
+| Attack | ×1.25 (on top of the job and JL multipliers) |
+| Max HP | ×1.30 |
+| Speed | ×1.05 |
+| Gear | +12 upgrade levels on every slot (`rowCap`) |
+| Abilities | 2–3 new abilities per job, at JL 1/3/5, used by the same idle AI rules |
+
+Promotion is per hero, not per job. A grown-up who changes job becomes the adult form of the new
+job: a promoted hero switching to Monk is a Master. Job levels are unaffected.
+
+**Mapping.** This keeps the spirit of FF1 while fitting our job list. Knight, Ninja, Paladin and
+Sage are already base jobs here, so the advanced names avoid clashing with them:
+
+| Job | Grown-up form | New abilities |
+|---|---|---|
+| Warrior | **Champion** | Valor Rend (JL 1), Rally Cry (JL 5) |
+| Knight | **Templar** | Bulwark (JL 1), Sacred Lance (JL 5) |
+| Thief | **Nightblade** | Mug (JL 1), Blade Storm (JL 5) |
+| Black Mage | **Black Wizard** | Firestorm (JL 1), Glacier (JL 3), Thunderhead (JL 5) |
+| White Mage | **White Wizard** | Full Mend (JL 1), Rebirth (JL 3), Holy Lance (JL 5) |
+| Monk | **Master** | Iron Body (JL 1), Dragon Palm (JL 5) |
+| Red Mage | **Red Wizard** | Searing Cross (JL 1), Mend More (JL 3) |
+| Paladin | **Lightbringer** | Dawn Shield (JL 1), Radiant Blade (JL 5) |
+| Ranger | **Sniper** | Deadeye (JL 1), Storm of Arrows (JL 5) |
+| Dragoon | **Wyrmlord** | Sky Dive (JL 1), Wyrm Breath (JL 5) |
+| Summoner | **Evoker** | Call Tidewyrm (JL 1), Call Starfather (JL 5) |
+| Bard | **Minstrel** | Heroic Anthem (JL 1), Requiem (JL 5) |
+| Ninja | **Kage** | Mirror Blades (JL 1), Thunder Scroll (JL 5) |
+| Samurai | **Sword Saint** | Moonlit Draw (JL 1), Thousand Petals (JL 5) |
+| Dark Knight | **Dread Knight** | Soul Eater (JL 1), Black Moon (JL 5) |
+| Time Mage | **Chronomancer** | Hourglass Hold (JL 1), Comet (JL 5) |
+| Blue Mage | **Lore Master** | Beast Mimicry (JL 1), White Wind (JL 5) |
+| Geomancer | **Earthwarden** | Living World (JL 1), Spring Water (JL 5) |
+| Dancer | **Muse** | Starlight Waltz (JL 1), Grand Finale (JL 5) |
+| Berserker | **Warlord** | Skull Splitter (JL 1), Blood Feast (JL 5) |
+| Sage | **Archsage** | Full Revival (JL 1), Primal Word (JL 5) |
+
+- Warrior → **Champion** rather than Knight, and Thief → **Nightblade** rather than Ninja, because
+  Knight and Ninja are unlockable base jobs (§2).
+- Knight → **Templar** because Paladin is a base job.
+- White Mage → **White Wizard** (not Sage) to keep FF1's pairing, and Sage → **Archsage**.
+
+**Cutscene** (`src/jobs/cutscene.ts`, `playClassChange`). The heroes stand on a night field. One
+by one, a pillar of light descends on each hero, who flickers and grows into the adult sprite. A
+banner reads "Mira became a Champion!" and a cue plays. Tap to skip, then tap to continue.
+
+- The scene plays when `jobsState.cutscene` is true and no sheet is open, so it also plays after a
+  restart. The flag clears when the player dismisses it.
+- Sound: built-in sfx (`spell` at the start, `levelup` per hero, `victory` at the finale).
+- **Music hook:** `setClassChangeFanfare((cue: 'start' | 'hero' | 'finale', hero?) => …)` lets the
+  music-themes branch replace those cues with a real fanfare, for example its `stinger` transition.
+
+**Save.** `modules.jobs.promoted: boolean[4]` and `modules.jobs.cutscene: boolean` are new fields in
+the jobs module state. The save version stays 4. A save without them, or with junk in them, is
+repaired to "not promoted" by `sanitizeJobsState`. Only literal `true` counts, so corruption can
+never promote a hero by accident.
+
+**Analytics.** `class_change {hero, job, to_class, hero_level, job_level, trigger: 'quest' | 'renown' | 'api'}`
+fires once per hero.
+
+**Tests.** `tests/jobs.test.ts` covers: data validity (unique names and ids, AI coverage), the
+eligibility rules and the renown alternative, `force`, permanence across job change and save round
+trip, the stat, HP and gear-cap bump, analytics, and old or corrupt saves.

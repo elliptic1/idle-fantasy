@@ -15,6 +15,7 @@
 import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
 import { gearType, jobs, type Game } from './economy';
 import { jobOf, type Anim } from './jobs/data';
+import { isPromoted } from './jobs/state';
 import type { Element } from './content';
 import type { Sfx } from './audio';
 
@@ -426,6 +427,8 @@ let impactKind = 0, impactAge = 9, impactHero = 0;
 // ---- hero ------------------------------------------------------------------------------------
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
+  const adult = isPromoted(g, i);   // [jobs] class change: grown-up sprite
+  const headH = adult ? -37 : -34;
   const job = g.heroes[i].job;
   const wType = styleOf(g, i);   // [jobs] attack style by job
   const prop = jobOf(job).look.prop;
@@ -438,14 +441,14 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   // [jobs] downed heroes kneel, faded; a leaping Dragoon is off-screen until its dive.
   if (b && !mine && (heroDown[i] || heroAir[i])) {
     const t0 = ctx.getTransform();
-    headX[i] = t0.c * -34 + t0.e;
-    headY[i] = t0.d * -34 + t0.f;
+    headX[i] = t0.c * headH + t0.e;
+    headY[i] = t0.d * headH + t0.f;
     if (heroAir[i]) { box(ctx, '#00000028', -3, -1, 6, 2); return; }
     box(ctx, '#00000030', -7, -1, 14, 3);
     ctx.save();
     ctx.globalAlpha = 0.5;
     ctx.translate(0, 4);
-    heroBody(ctx, job, 0, armorLook(g.gear[i * 3 + 1]));
+    heroBody(ctx, job, 0, armorLook(g.gear[i * 3 + 1]), false, adult);
     ctx.restore();
     return;
   }
@@ -477,11 +480,11 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   else p = b ? 0 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
   if (m >= 0.25 && m < 0.6) ctx.translate(0, -1);
 
-  heroBody(ctx, job, p, look);
+  heroBody(ctx, job, p, look, false, adult);
   const shieldImg = hasShield ? item(g, i * 3 + 1, armorRow, false) : null;
   if (shieldImg && !blocking) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(shieldImg, -14, -17 + (p < 4 ? (p & 1) : 0), 12, 12);
+    ctx.drawImage(shieldImg, -14, -17 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 12, 12);
   }
   if (look >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
@@ -489,7 +492,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
 
   // ---- weapon ----
-  const [hx, hy] = heroHand(p);
+  const [hx, hy] = heroHand(p, adult);
   let angle = 0, offX = 0, offY = 0, show = !prop, smearFrom = 0, smearTo = 0;
   const tierGlow = TIER_GLOW[clamp(g.gear[i * 3].tier, 1, 7)];
   if (c >= 0) {
@@ -606,8 +609,8 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   // Screen-space anchors for projectiles and floating text.
   const t = ctx.getTransform();
-  headX[i] = t.c * -34 + t.e;
-  headY[i] = t.d * -34 + t.f;
+  headX[i] = t.c * headH + t.e;
+  headY[i] = t.d * headH + t.f;
   if (shotKind[i]) {
     const lx = hx + offX + (wType === 'dagger' ? 6 : 0), ly = hy + offY + (wType === 'dagger' ? -10 : -17);
     shotX[i] = t.a * lx + t.c * ly + t.e;

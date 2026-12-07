@@ -18,13 +18,17 @@ export interface JobsState {
   attuned: number;
   /** Last town or port arrived at, for the job-change range check. */
   lastTown: { id: string; name: string; p: [number, number, number] } | null;
+  /** Class change: promoted (grown-up) heroes, permanent. */
+  promoted: boolean[];
+  /** A class change happened and its cutscene has not played yet. */
+  cutscene: boolean;
 }
 
 const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
 /** Fresh state for a party (starting jobs + whatever the heroes already are). */
 export function defaultJobsState(g: Pick<Game, 'heroes'>): JobsState {
-  const st: JobsState = { version: JOBS_STATE_VERSION, unlocked: [...STARTING_JOBS], levels: [{}, {}, {}, {}], flags: [], attuned: 0, lastTown: null };
+  const st: JobsState = { version: JOBS_STATE_VERSION, unlocked: [...STARTING_JOBS], levels: [{}, {}, {}, {}], flags: [], attuned: 0, lastTown: null, promoted: [false, false, false, false], cutscene: false };
   for (const h of g.heroes) if (!st.unlocked.includes(jobOf(h.job).id)) st.unlocked.push(jobOf(h.job).id);
   return st;
 }
@@ -48,6 +52,8 @@ export function sanitizeJobsState(raw: unknown, g: Pick<Game, 'heroes'>): JobsSt
   if (t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string' && Array.isArray(t.p) && t.p.length === 3 && t.p.every(Number.isFinite)) {
     st.lastTown = { id: t.id, name: t.name, p: [t.p[0], t.p[1], t.p[2]] };
   }
+  if (Array.isArray(r.promoted)) for (let i = 0; i < 4; i++) st.promoted[i] = r.promoted[i] === true;
+  st.cutscene = r.cutscene === true;
   // Keep the order stable (table order) for UI and tests.
   st.unlocked.sort((x, y) => JOB_IDS.indexOf(x) - JOB_IDS.indexOf(y));
   return st;
@@ -59,7 +65,8 @@ export function jobsState(g: Game): JobsState {
   const cur = g.modules[JOBS_KEY] as JobsState | undefined;
   if (cur && cur.version === JOBS_STATE_VERSION && Array.isArray(cur.unlocked) && Array.isArray(cur.flags) &&
     Array.isArray(cur.levels) && cur.levels.length === 4 && cur.levels.every(l => !!l && typeof l === 'object') &&
-    Number.isInteger(cur.attuned) && (cur.lastTown === null || typeof cur.lastTown === 'object')) return cur;
+    Number.isInteger(cur.attuned) && (cur.lastTown === null || typeof cur.lastTown === 'object') &&
+    Array.isArray(cur.promoted) && cur.promoted.length === 4 && typeof cur.cutscene === 'boolean') return cur;
   const st = sanitizeJobsState(cur, g);
   g.modules[JOBS_KEY] = st;
   return st;
@@ -82,3 +89,8 @@ export function bestJobLevel(g: Game, id: JobId): number {
 
 export const isUnlocked = (g: Game, id: JobId) => jobsState(g).unlocked.includes(id);
 export const hasFlag = (g: Game, flag: string) => jobsState(g).flags.includes(flag);
+
+/** Hero i has been through the class change (pure read; safe from economy.ts). */
+export function isPromoted(g: Game, i: number): boolean {
+  return (g.modules?.[JOBS_KEY] as JobsState | undefined)?.promoted?.[i] === true;
+}

@@ -2,8 +2,8 @@
 // job levels cost XP from the shared pool, attuning costs Star Shards.
 import { levelCost, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
-import { JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
-import { bestJobLevel, jobLevel, jobsState } from './state';
+import { CLASS_CHANGE, JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
+import { bestJobLevel, isPromoted, jobLevel, jobsState } from './state';
 import { trackJob } from './analytics';
 
 // ---- unlocks -------------------------------------------------------------------------------
@@ -98,10 +98,15 @@ export function jobLevelCost(heroLevel: number, jl: number) {
   return Math.ceil(levelCost(Math.max(heroLevel, 3 * jl)) * (0.5 + 0.25 * jl));
 }
 
+/** Abilities of a job for hero i: the base list plus, once promoted, the grown-up form's list. */
+export const jobAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] =>
+  isPromoted(g, i) ? [...jobOf(job).abilities, ...jobOf(job).adv.abilities] : jobOf(job).abilities;
 export const learnedAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] =>
-  jobOf(job).abilities.filter(a => a.jl <= jobLevel(g, i, job));
+  jobAbilities(g, i, job).filter(a => a.jl <= jobLevel(g, i, job));
 export const nextAbility = (g: Game, i: number, job = g.heroes[i].job): Ability | undefined =>
-  jobOf(job).abilities.find(a => a.jl > jobLevel(g, i, job));
+  jobAbilities(g, i, job).filter(a => a.jl > jobLevel(g, i, job)).sort((x, y) => x.jl - y.jl)[0];
+/** Display title of hero i's job: the grown-up form's name once promoted. */
+export const jobTitle = (g: Game, i: number, job = g.heroes[i].job) => isPromoted(g, i) ? jobOf(job).adv.name : jobOf(job).name;
 
 export function canJobLevel(g: Game, i: number) {
   const h = g.heroes[i];
@@ -121,7 +126,44 @@ export function jobLevelUp(g: Game, i: number): Ability[] | null {
   jobsState(g).levels[i][job.id] = jl + 1;
   trackJob('job_level_up', { hero: i, job: job.id, job_level: jl + 1, cost_xp: cost });
   refreshUnlocks(g);
-  return job.abilities.filter(a => a.jl === jl + 1);
+  return jobAbilities(g, i).filter(a => a.jl === jl + 1);
+}
+
+// ---- class change (FF1-style growing up; docs §12) ----------------------------------------------
+export interface ClassChangeStatus { done: boolean; eligible: boolean; missing: string[]; trigger: 'quest' | 'renown' | null }
+
+export function classChangeStatus(g: Game): ClassChangeStatus {
+  const st = jobsState(g);
+  const done = st.promoted.every(Boolean);
+  const missing: string[] = [];
+  if (g.renown < CLASS_CHANGE.renown) missing.push(`Renown ${CLASS_CHANGE.renown}`);
+  const low = g.heroes.filter(h => h.level < CLASS_CHANGE.heroLevel).length;
+  if (low) missing.push(`every hero Lv ${CLASS_CHANGE.heroLevel}`);
+  const quest = st.flags.includes(CLASS_CHANGE.quest);
+  const trigger = quest ? 'quest' : g.renown >= CLASS_CHANGE.questOrRenown ? 'renown' : null;
+  if (!trigger) missing.push(`the trial “${CLASS_CHANGE.questTitle}” (or Renown ${CLASS_CHANGE.questOrRenown})`);
+  return { done, eligible: !done && missing.length === 0, missing, trigger };
+}
+
+/**
+ * Promote every hero that has not grown up yet (permanent). Returns the promoted hero indices
+ * (empty if not eligible). `force` is for the quest thread / tests: skips the requirements.
+ * Sets the cutscene flag so the UI plays the celebration (also after a restart).
+ */
+export function classChange(g: Game, force = false): number[] {
+  const s = classChangeStatus(g);
+  if (s.done || (!force && !s.eligible)) return [];
+  const st = jobsState(g);
+  const out: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    if (st.promoted[i]) continue;
+    st.promoted[i] = true;
+    out.push(i);
+    const h = g.heroes[i];
+    trackJob('class_change', { hero: i, job: jobOf(h.job).id, to_class: jobOf(h.job).adv.name, hero_level: h.level, job_level: jobLevel(g, i), trigger: force ? 'api' : s.trigger ?? 'api' });
+  }
+  if (out.length) st.cutscene = true;
+  return out;
 }
 
 // ---- job change ------------------------------------------------------------------------------

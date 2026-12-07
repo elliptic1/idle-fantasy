@@ -5,6 +5,7 @@ export interface JobEvents {
   job_change: { hero: number; from_job: string; to_job: string; job_level: number; hero_level: number; town: string };
   job_level_up: { hero: number; job: string; job_level: number; cost_xp: number };
   job_unlock: { job: string; source: 'attune' | 'quest' | 'rule' | 'migration' };
+  class_change: { hero: number; job: string; to_class: string; hero_level: number; job_level: number; trigger: 'quest' | 'renown' | 'api' };
 }
 export type JobEvent = keyof JobEvents;
 export type JobsSink = <K extends JobEvent>(name: K, params: JobEvents[K]) => void;

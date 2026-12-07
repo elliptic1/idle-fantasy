@@ -81,6 +81,8 @@ export interface Job {
   strikes?: Spell[];
   starting?: boolean;
   unlock?: Unlock;
+  /** Grown-up (class change) form: name and extra abilities, available once a hero is promoted. */
+  adv: { name: string; abilities: Ability[] };
 }
 
 export const JOB_IDS = [
@@ -99,7 +101,7 @@ function strikes(list: [string, Element][]): Spell[] {
 const a = (id: string, name: string, kind: AbilityKind, jl: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}): Ability =>
   ({ id, name, kind, jl, power, cd, desc, ...extra });
 
-type Def = Omit<Job, 'id' | 'perk'>;
+type Def = Omit<Job, 'id' | 'perk' | 'adv'>;
 const DEFS: Record<JobId, Def> = {
   warrior: {
     name: 'Warrior', role: 'Front-line damage', color: '#e0604a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
@@ -396,10 +398,48 @@ const DEFS: Record<JobId, Def> = {
   },
 };
 
+// ---- class change (FF1-style "growing up"; docs/jobs-design.md §12) ------------------------
+// Advanced abilities are learned at job levels 1/3/5 once the hero is promoted. Their kinds are
+// always ones the base job's AI already uses. Warrior's FF1 "Knight" and Thief's "Ninja" are base
+// jobs here, so their grown-up forms are the Champion and the Nightblade.
+const v = (id: string, name: string, kind: AbilityKind, jl: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}) =>
+  a(id, name, kind, jl, power, cd, desc, extra);
+const ADVANCED: Record<JobId, { name: string; abilities: Ability[] }> = {
+  warrior: { name: 'Champion', abilities: [v('valor_rend', 'Valor Rend', 'strike', 1, 2.6, 4, 'A champion’s cleaving blow.'), v('rally_cry', 'Rally Cry', 'protect', 5, 0.5, 8, 'A war cry that steels the party.')] },
+  knight: { name: 'Templar', abilities: [v('bulwark', 'Bulwark', 'cover', 1, 0.5, 3, 'An unbreakable guard over an ally.'), v('sacred_lance', 'Sacred Lance', 'strike', 5, 3.0, 5, 'A lance of light.', { element: 'holy' })] },
+  thief: { name: 'Nightblade', abilities: [v('mug', 'Mug', 'steal', 1, 3.0, 1, 'Robs the foe blind (once per fight).'), v('blade_storm', 'Blade Storm', 'strike', 5, 0.8, 5, 'Four cuts in a heartbeat.', { hits: 4 })] },
+  blackmage: { name: 'Black Wizard', abilities: [v('firestorm', 'Firestorm', 'magic', 1, 3.4, 4, 'A storm of fire.', { element: 'fire' }), v('glacier', 'Glacier', 'magic', 3, 3.4, 4, 'A falling glacier.', { element: 'ice' }), v('thunderhead', 'Thunderhead', 'magic', 5, 3.6, 4, 'A cloud of lightning.', { element: 'storm' })] },
+  whitemage: { name: 'White Wizard', abilities: [v('full_mend', 'Full Mend', 'heal', 1, 0.7, 2, 'A deep, complete heal.'), v('rebirth', 'Rebirth', 'raise', 3, 0.8, 3, 'Raises a fallen ally almost whole.'), v('holy_lance', 'Holy Lance', 'magic', 5, 3.4, 4, 'A spear of pure light.', { element: 'holy' })] },
+  monk: { name: 'Master', abilities: [v('iron_body', 'Iron Body', 'chakra', 1, 0.5, 4, 'Breath of iron: a big self-heal.'), v('dragon_palm', 'Dragon Palm', 'strike', 5, 3.4, 5, 'A palm strike like a dragon’s tail.', { element: 'earth' })] },
+  redmage: { name: 'Red Wizard', abilities: [v('searing_cross', 'Searing Cross', 'magic', 1, 1.4, 4, 'Two crossing bolts of fire.', { element: 'fire', hits: 2 }), v('mend_more', 'Mend More', 'heal', 3, 0.45, 2, 'A strong heal.')] },
+  paladin: { name: 'Lightbringer', abilities: [v('dawn_shield', 'Dawn Shield', 'protect', 1, 0.45, 8, 'A dome of dawn light.'), v('radiant_blade', 'Radiant Blade', 'strike', 5, 3.6, 5, 'A blade of noon sun.', { element: 'holy' })] },
+  ranger: { name: 'Sniper', abilities: [v('deadeye', 'Deadeye', 'strike', 1, 3.4, 4, 'One perfect shot.'), v('storm_of_arrows', 'Storm of Arrows', 'strike', 5, 0.9, 6, 'Arrows blot out the sky.', { hits: 6 })] },
+  dragoon: { name: 'Wyrmlord', abilities: [v('sky_dive', 'Sky Dive', 'jump', 1, 4.2, 3, 'A dive from the clouds.'), v('wyrm_breath', 'Wyrm Breath', 'drain', 5, 2.6, 4, 'Dragon fire that feeds its master.', { element: 'fire' })] },
+  summoner: { name: 'Evoker', abilities: [v('call_tidewyrm', 'Call Tidewyrm', 'summon', 1, 5.2, 5, 'A sea wyrm drowns the field.', { element: 'ice' }), v('call_starfather', 'Call Starfather', 'summon', 5, 6.4, 7, 'An ancient of the sky descends.', { element: 'holy' })] },
+  bard: { name: 'Minstrel', abilities: [v('heroic_anthem', 'Heroic Anthem', 'song', 1, 1.5, 6, 'A song of legends.'), v('requiem', 'Requiem', 'magic', 5, 3.0, 4, 'A song for the fallen foe.', { element: 'shadow' })] },
+  ninja: { name: 'Kage', abilities: [v('mirror_blades', 'Mirror Blades', 'strike', 1, 1.0, 4, 'Shadow copies strike as one.', { hits: 4 }), v('thunder_scroll', 'Thunder Scroll', 'magic', 5, 3.2, 4, 'A scroll of storms.', { element: 'storm' })] },
+  samurai: { name: 'Sword Saint', abilities: [v('moonlit_draw', 'Moonlit Draw', 'strike', 1, 3.6, 4, 'A draw too fast to see.'), v('thousand_petals', 'Thousand Petals', 'strike', 5, 0.9, 6, 'Cuts like a storm of blossoms.', { hits: 6 })] },
+  darkknight: { name: 'Dread Knight', abilities: [v('soul_eater', 'Soul Eater', 'drain', 1, 2.6, 3, 'Devours the foe’s life.', { element: 'shadow' }), v('black_moon', 'Black Moon', 'sacrifice', 5, 4.2, 4, 'A moon of darkness falls.', { element: 'shadow' })] },
+  timemage: { name: 'Chronomancer', abilities: [v('hourglass_hold', 'Hourglass Hold', 'slow', 1, 1.7, 6, 'Nearly stops the foe’s clock.'), v('comet', 'Comet', 'magic', 5, 4.2, 6, 'A comet called down.', { element: 'fire' })] },
+  bluemage: { name: 'Lore Master', abilities: [v('beast_mimicry', 'Beast Mimicry', 'lore', 1, 3.4, 4, 'A perfect copy of the foe’s power.'), v('white_wind', 'White Wind', 'heal', 5, 0.5, 3, 'A healing wind learned from a wisp.')] },
+  geomancer: { name: 'Earthwarden', abilities: [v('living_world', 'Living World', 'terrain', 1, 3.8, 4, 'The whole land fights back.'), v('spring_water', 'Spring Water', 'heal', 5, 0.45, 3, 'A healing spring wells up.')] },
+  dancer: { name: 'Muse', abilities: [v('starlight_waltz', 'Starlight Waltz', 'healAll', 1, 0.3, 4, 'A waltz that heals everyone.'), v('grand_finale', 'Grand Finale', 'dance', 5, 3.0, 3, 'The last, greatest dance.')] },
+  berserker: { name: 'Warlord', abilities: [v('skull_splitter', 'Skull Splitter', 'strike', 1, 3.8, 4, 'An axe blow that ends arguments.', { element: 'earth' }), v('blood_feast', 'Blood Feast', 'drain', 5, 2.6, 4, 'Grows stronger on every wound.')] },
+  sage: { name: 'Archsage', abilities: [v('full_revival', 'Full Revival', 'raise', 1, 1.0, 3, 'Raises a fallen ally fully.'), v('primal_word', 'Primal Word', 'magic', 5, 4.2, 5, 'The first word ever spoken.', { element: 'holy' })] },
+};
+
 export const JOBS: Job[] = JOB_IDS.map(id => {
   const d = DEFS[id];
-  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive' };
+  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive', adv: ADVANCED[id] };
 });
+
+/** Class change requirements (docs §12): renown and hero levels, plus the trial quest or a later renown. */
+export const CLASS_CHANGE = {
+  renown: 5, heroLevel: 25,
+  quest: 'quest:proof_of_courage', questTitle: 'Proof of Courage', questOrRenown: 8,
+  /** Promotion bonuses: attack, HP, speed, and extra gear upgrade levels on the hero's rows. */
+  atk: 1.25, hp: 1.3, spd: 1.05, gearCap: 12,
+} as const;
 
 export const JOB_INDEX: Record<JobId, number> = Object.fromEntries(JOB_IDS.map((id, i) => [id, i])) as Record<JobId, number>;
 export const STARTING_JOBS: JobId[] = JOBS.filter(j => j.starting).map(j => j.id);

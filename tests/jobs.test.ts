@@ -383,3 +383,97 @@ test('bestJobLevel counts unlocked jobs as Lv 1 and the best hero', () => {
   jobsState(g).levels[3].monk = 4;
   assert.equal(bestJobLevel(g, 'monk'), 4);
 });
+
+// ---- class change (docs §12) -------------------------------------------------------------------
+test('class change data: every job has a grown-up form with new abilities its AI uses', async () => {
+  const ids = new Set(JOBS.flatMap(j => j.abilities.map(a => a.id)));
+  const names = new Set<string>();
+  for (const j of JOBS) {
+    assert.ok(j.adv && j.adv.name && j.adv.name !== j.name, `${j.id} has an advanced name`);
+    assert.ok(!names.has(j.adv.name), `unique advanced name ${j.adv.name}`);
+    names.add(j.adv.name);
+    assert.ok(j.adv.abilities.length >= 2 && j.adv.abilities.length <= 3, `${j.id} advanced abilities`);
+    for (const a of j.adv.abilities) {
+      assert.ok(!ids.has(a.id), `unique ability id ${a.id}`);
+      ids.add(a.id);
+      assert.ok(j.ai.includes(a.kind), `${j.id}: AI uses ${a.kind} (${a.id})`);
+      assert.ok(a.jl >= 1 && a.jl <= JOB_LEVEL_MAX && a.power > 0 && a.cd >= 1, a.id);
+    }
+  }
+  // FF1-spirit mapping for the classic six
+  assert.equal(jobOf(id('blackmage')).adv.name, 'Black Wizard');
+  assert.equal(jobOf(id('whitemage')).adv.name, 'White Wizard');
+  assert.equal(jobOf(id('redmage')).adv.name, 'Red Wizard');
+  assert.equal(jobOf(id('monk')).adv.name, 'Master');
+});
+
+test('class change: needs renown, hero levels and the trial (or high renown); permanent and tracked', async () => {
+  const { classChange, classChangeStatus, jobTitle, learnedAbilities, jobAbilities } = await import('../src/jobs/progression');
+  const { CLASS_CHANGE } = await import('../src/jobs/data');
+  const { isPromoted } = await import('../src/jobs/state');
+  const g = fresh();
+  const events: [string, any][] = [];
+  setJobsAnalytics((n, p) => events.push([n, p]));
+  try {
+    assert.equal(classChangeStatus(g).eligible, false);
+    assert.deepEqual(classChange(g), []);
+    g.renown = CLASS_CHANGE.renown;
+    for (const h of g.heroes) h.level = CLASS_CHANGE.heroLevel;
+    assert.equal(classChangeStatus(g).eligible, false, 'still needs the trial');
+    assert.ok(classChangeStatus(g).missing.some(m => m.includes('Proof of Courage')));
+    const atk0 = E.attack(g, 0), hp0 = E.heroHp(g, 0), cap0 = E.rowCap(g, 0);
+    setJobFlag(g, CLASS_CHANGE.quest);
+    const s = classChangeStatus(g);
+    assert.equal(s.eligible, true); assert.equal(s.trigger, 'quest');
+    assert.deepEqual(classChange(g), [0, 1, 2, 3]);
+    for (let i = 0; i < 4; i++) assert.ok(isPromoted(g, i));
+    assert.equal(jobsState(g).cutscene, true);
+    assert.equal(events.filter(e => e[0] === 'class_change').length, 4);
+    assert.deepEqual(Object.keys(events.find(e => e[0] === 'class_change')![1]).sort(), ['hero', 'hero_level', 'job', 'job_level', 'to_class', 'trigger']);
+    assert.equal(events.find(e => e[0] === 'class_change')![1].trigger, 'quest');
+    // stat bump + gear access
+    assert.ok(E.attack(g, 0) > atk0 * 1.2);
+    assert.ok(E.heroHp(g, 0) > hp0 * 1.25);
+    assert.equal(E.rowCap(g, 0), cap0 + CLASS_CHANGE.gearCap);
+    // titles and abilities
+    const job = jobOf(g.heroes[0].job);
+    assert.equal(jobTitle(g, 0), job.adv.name);
+    assert.equal(jobAbilities(g, 0).length, job.abilities.length + job.adv.abilities.length);
+    assert.ok(learnedAbilities(g, 0).some(a => a.id === job.adv.abilities[0].id), 'JL1 advanced ability learned at once');
+    // permanent: second call is a no-op, job changes keep it, save round trip keeps it
+    assert.deepEqual(classChange(g, true), []);
+    g.totalKills = 0;
+    assert.ok(changeJob(g, 0, 'monk').ok);
+    assert.equal(jobTitle(g, 0), 'Master');
+    const back = E.readSave(JSON.stringify(g), Date.now());
+    for (let i = 0; i < 4; i++) assert.ok(isPromoted(back, i));
+  } finally { setJobsAnalytics(null); }
+});
+
+test('class change: renown alternative, force API and old saves without the field', async () => {
+  const { classChange, classChangeStatus } = await import('../src/jobs/progression');
+  const { CLASS_CHANGE } = await import('../src/jobs/data');
+  const { isPromoted } = await import('../src/jobs/state');
+  const g = fresh();
+  g.renown = CLASS_CHANGE.questOrRenown;
+  for (const h of g.heroes) h.level = CLASS_CHANGE.heroLevel - 1;
+  assert.equal(classChangeStatus(g).eligible, false);
+  for (const h of g.heroes) h.level = CLASS_CHANGE.heroLevel;
+  assert.equal(classChangeStatus(g).trigger, 'renown');
+  assert.equal(classChange(g).length, 4);
+  // force for the quest thread / tests
+  const f = fresh();
+  assert.equal(classChange(f, true).length, 4);
+  // a v4 save from before the class change (no promoted / cutscene) loads un-promoted
+  const old = fresh();
+  const st = jobsState(old) as any;
+  delete st.promoted; delete st.cutscene;
+  const loaded = E.readSave(JSON.stringify(old), Date.now());
+  assert.deepEqual(jobsState(loaded).promoted, [false, false, false, false]);
+  assert.equal(jobsState(loaded).cutscene, false);
+  assert.equal(isPromoted(loaded, 0), false);
+  // corrupted values are repaired, never truthy by accident
+  const bad = sanitizeJobsState({ promoted: ['yes', 1, true, null], cutscene: 'true' }, old);
+  assert.deepEqual(bad.promoted, [false, false, true, false]);
+  assert.equal(bad.cutscene, false);
+});

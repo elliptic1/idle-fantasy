@@ -490,9 +490,13 @@ function buildHero(job: number, p: number, look = 0): Sprite {
 
 // [jobs] Jobs 4+ are built from their look spec (jobs/data.ts): body, headgear, cape/scarf,
 // pauldrons and sash over the same lit-pixel renderer and poses as the 1.0 heroes (back view).
-function buildJobHero(job: number, p: number, look = 0): Sprite {
+/** Extra height (px) of a grown-up (class-changed) hero: longer legs and torso, same head. */
+export const ADULT_LIFT = 3;
+
+function buildJobHero(job: number, p: number, look = 0, adult = false): Sprite {
   const L = jobOf(job).look;
-  const b = new Pix(24, 32, 12, 30);
+  const A = adult ? ADULT_LIFT : 0;
+  const b = new Pix(24, 32 + A + 2, 12, 30 + A + 2);
   const P = pose(p);
   const main = b.mat(rampFrom(L.main));
   const deep = b.mat(rampFrom(L.main, -0.14));
@@ -502,7 +506,8 @@ function buildJobHero(job: number, p: number, look = 0): Sprite {
   const skin = b.mat(SKIN);
   const metal = b.mat(ARMOR_METALS[clamp(look, 0, ARMOR_LOOKS - 1)]);
   const leather = b.mat(LEATHER);
-  const y = P.bob;
+  const gold = b.mat(GOLD);
+  const y = P.bob - A;   // grown-ups: everything above the feet sits higher
   const robe = L.body === 'robe';
   const heavy = L.body === 'heavy';
   const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
@@ -548,6 +553,16 @@ function buildJobHero(job: number, p: number, look = 0): Sprite {
     b.ell(0, -12.5 + y, 5, 2.2, acc);
     b.line(2, -14 + y, 5, -13 + y + sway, acc, 2, 1);
     b.line(5, -13 + y + sway, 8, -12 + y - sway, acc, 2, 1);
+  }
+
+  // [class change] grown-up detail: mantle, collar, gold belt buckle, gloves and boot cuffs
+  if (adult) {
+    if (!P.up) b.poly([-5, -15 + y, 5, -15 + y, 6 + sway, -6 + y, -6 + sway, -6 + y], acc, (px, py) => 0.55 - px * 0.06 - (py + 15) * 0.02, { rim: false });
+    b.rect(-4, -15 + y, 8, 1, trimC, 3);
+    b.rect(-1, -8 + y, 2, 1, gold, 4);
+    if (!P.up) { b.rect(-6, -8 + y + P.armL, 2, 1, trimC, 2); b.rect(4, -8 + y + P.armR, 2, 1, trimC, 2); }
+    if (!robe) { b.rect(-4, -4 - P.liftL, 3, 1, trimC, 2); b.rect(1, -4 - P.liftR, 3, 1, trimC, 2); }
+    else b.rect(-6, -5, 12, 1, gold, 3);
   }
 
   // head (back view)
@@ -625,11 +640,17 @@ function buildJobHero(job: number, p: number, look = 0): Sprite {
     default:
       hairBack();
   }
+  if (adult) {
+    // a crest / gem on the headgear marks the grown-up form
+    b.dot(0, hy - 5, gold, 4, 1);
+    b.dot(0, hy - 6, trimC, 4, 0);
+  }
   return sprite(b);
 }
 
 /** [jobs] Build the body sprite for any job: 1.0 art for 0-3, look specs for 4+. */
-const buildAny = (job: number, p: number, look = 0) => job >= 4 && job < JOBS.length ? buildJobHero(job, p, look) : buildHero(job, p, look);
+const buildAny = (job: number, p: number, look = 0, adult = false) =>
+  adult ? buildJobHero(job, p, look, true) : job >= 4 && job < JOBS.length ? buildJobHero(job, p, look) : buildHero(job, p, look);
 const jobKey = (job: number) => job >= 4 && job < JOBS.length ? job : ((job % 4) + 4) % 4;
 
 /** A white silhouette of a sprite, for the hit flash. */
@@ -646,8 +667,9 @@ function whiteOf(s: Sprite): Sprite {
 }
 
 /** Hand position (weapon grip) for a pose: 0-3 walk frames, 4 cast, 5 attack. */
-export function heroHand(p: number): readonly [number, number] {
-  return pose(p).hand;
+export function heroHand(p: number, adult = false): readonly [number, number] {
+  const h = pose(p).hand;
+  return adult ? [h[0], h[1] - ADULT_LIFT] : h;   // [jobs] grown-ups hold their weapon higher
 }
 
 /** Map an armour row to a look index 0..ARMOR_LOOKS-1: tier first, then every 25 levels. */
@@ -659,24 +681,25 @@ export function armorLook(row: Row) {
  * Draw just the hero body (cached per job, pose, armour look and flash). Weapons, shields and
  * effects are layered on top by the caller (party.ts).
  */
-export function heroBody(ctx: Context, job: number, p: number, look = 0, flash = false) {
+export function heroBody(ctx: Context, job: number, p: number, look = 0, flash = false, adult = false) {
   const j = jobKey(job);   // [jobs]
-  const base = remember(heroCache, `${j}|${p}|${look}`, 256, () => buildAny(j, p, look));
+  const key = `${j}|${p}|${look}|${adult ? 1 : 0}`;
+  const base = remember(heroCache, key, 256, () => buildAny(j, p, look, adult));
   blit(ctx, base);
   if (flash) {
     // Hit flash: a translucent white wash keeps the silhouette and outline readable.
     ctx.globalAlpha = 0.7;
-    blit(ctx, remember(heroFlashCache, `${j}|${p}|${look}`, 64, () => whiteOf(base)));
+    blit(ctx, remember(heroFlashCache, key, 64, () => whiteOf(base)));
     ctx.globalAlpha = 1;
   }
 }
 const heroFlashCache = new Map<string, Sprite>();
 
-export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0) {
+export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false) {
   const j = jobKey(job);   // [jobs]
   const frame = Math.floor(Math.max(0, phase) * 8) % 4;
   const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}|0`, 256, () => buildAny(j, p));
+  const s = remember(heroCache, `${j}|${p}|0|${adult ? 1 : 0}`, 256, () => buildAny(j, p, 0, adult));
   const P = pose(p);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));
