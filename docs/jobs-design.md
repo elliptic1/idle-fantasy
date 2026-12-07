@@ -511,3 +511,13 @@ Open it from Settings → **Spell gallery (dev)** in dev builds, or with `?vfx` 
 - **Battle:** only magic jobs' turns carry a plan.
 - **Renderer** (with a recorder context): identical draw calls for identical input, integer
   coordinates, and the op budget is never exceeded at any moment of an L8 cast in any family.
+
+## 15. Balance bounds (agreed with the big-world lead)
+
+`src/jobs/balance.ts`, applied in `world.ts` `fight()`:
+
+- **Damage dealt per fight** stays within 0.85×–1.25× of `partyDps(g) × elapsed`.
+  - Each action's damage is capped at `1.25·dps·t + 0.3·dps − dealt`, with a minimum of 1 for a damaging hit. The 0.3 s slack lets the first discrete hits land.
+  - When dealt falls below `0.85·dps·(t − maxInterval)`, the foe takes the difference as chip damage. This keeps support-heavy parties on pace, and the lag of one interval avoids top-ups between ordinary swings.
+- **Drain:** protect and slow can reduce the party's HP drain to ×0.7 at most (`painScaleClamped`). Heals are not clamped.
+- The lead re-runs `tools/balance.ts` after the merge and retunes within these bounds.

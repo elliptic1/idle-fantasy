@@ -18,6 +18,7 @@ import {
   attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
   format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
+  partyDps,
 } from './economy';
 import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
@@ -28,6 +29,7 @@ import {
   spellOver, spellUnder, spellZoom,
 } from './party';
 import { JobBattle } from './jobs/battle';
+import { clampHit, painScaleClamped, topUp } from './jobs/balance';
 
 setNumberFormat(format);
 
@@ -176,6 +178,8 @@ interface Battle {
   floats: Float[]; fx: Fx[]; flash: number; done: number;
   /** Damage taken since the last hit float, time to the next foe hit, and the hero last struck. */
   hurt: number; hitIn: number; struck: number; struckAt: number;
+  /** [jobs] damage dealt this fight (balance clamp, jobs/balance.ts). */
+  dealt: number;
 }
 
 export class World {
@@ -982,7 +986,7 @@ export class World {
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
-      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9,
+      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9, dealt: 0,
     };
     // [jobs]
     this.jobs.begin(this.game, {
@@ -1011,13 +1015,14 @@ export class World {
     // The foe hits back (design §4.5): the party HP pool g.hp drains continuously and stays the
     // balance authority. [jobs] Ward/Drag scale the drain, and job foe turns spread it over the
     // heroes (per-hero HP, KOs, cover) instead of the old cosmetic hit floats.
-    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt * jb.painScale();
+    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt * painScaleClamped(jb.painScale());
     g.hp = (g.hp ?? 1) - pain;
     const hit = jb.foeStep(g, dt, pain);
     if (hit) queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
     if (g.hp <= 0 || jb.wiped()) { this.wipe(); return; }
     const lvl = b.foe.level ?? g.level;
     let fled = false;
+    const dps = partyDps(g);   // [jobs] balance bounds: dealt stays within 0.85x-1.25x of dps x elapsed
     for (let i = 0; i < 4 && b.hp > 0 && !fled; i++) {
       if (b.elapsed < b.next[i]) continue;
       b.next[i] += interval(g, i) / jb.speed();
@@ -1033,6 +1038,8 @@ export class World {
       // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
       const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
       if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
+      r.dmg = clampHit(r.dmg, b.dealt, dps, b.elapsed);
+      b.dealt += r.dmg;
       b.hp = Math.max(0, b.hp - r.dmg);
       if (r.spell) b.cast[i] = 0;
       else b.swing[i] = 0;
@@ -1045,6 +1052,10 @@ export class World {
       if (r.flee) fled = true;
     }
     if (fled) { this.finish(false, 'fled'); return; }
+    // [jobs] support-heavy parties still kill on 1.0 pace: chip damage up to the floor
+    const lag = Math.max(...g.heroes.map((_, i) => interval(g, i)));
+    const chip = Math.min(b.hp, topUp(b.dealt, dps, b.elapsed, lag));
+    if (chip > 0) { b.hp -= chip; b.dealt += chip; }
     if (b.hp <= 0) {
       b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
       if (b.foe.boss) this.signals.sound('victory');
