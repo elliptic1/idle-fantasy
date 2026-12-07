@@ -59,15 +59,20 @@ public class PlayGamesPlugin extends Plugin {
 
     // ---------------------------------------------------------------- setup
 
-    /** True when games_ids.xml holds a real (numeric) project id. */
+    /**
+     * True when the build enabled Play Games (gradle -PplayGames=on sets the play_games_enabled resource) AND
+     * games_ids.xml holds a real (numeric) project id. Default builds keep the SDK uninitialised: no sign-in, no network.
+     */
     public static boolean isConfigured(Context ctx) {
         try {
+            int flag = ctx.getResources().getIdentifier("play_games_enabled", "bool", ctx.getPackageName());
+            boolean enabled = flag != 0 && ctx.getResources().getBoolean(flag);
             int id = ctx.getResources().getIdentifier("game_services_project_id", "string", ctx.getPackageName());
             String v = id == 0 ? "" : ctx.getString(id).trim();
-            boolean ok = v.matches("\\d{4,}");
+            boolean ok = enabled && v.matches("\\d{4,}");
             if (!ok && !loggedUnconfigured) {
                 loggedUnconfigured = true;
-                Log.i(TAG, "Play Games not configured (game_services_project_id is a placeholder); all calls no-op.");
+                Log.i(TAG, "Play Games off (build flag -PplayGames=on not set, or game_services_project_id is a placeholder); all calls no-op.");
             }
             return ok;
         } catch (Exception e) {
