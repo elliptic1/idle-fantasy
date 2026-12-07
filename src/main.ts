@@ -179,6 +179,8 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
 {
   const prev = world.interiorHooks.talk;
   world.interiorHooks.talk = (role, place) => role === 'sage' ? { line: sageLine(game) } : prev?.(role, place);
+  // [quests] each town's locked house opens once a quest has been claimed.
+  world.interiorHooks.questsDone = () => quests?.system.st.claimed ?? 0;
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
 if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway() };
@@ -654,13 +656,17 @@ function showMap() {
   close.focus();
 }
 
+const popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
 function placeRow(j: JournalEntry, selected: boolean) {
   const row = node('div', `map-row${selected ? ' here' : ''}`);
   const info = node('div', 'row-info');
   const reg = world.planet.regions[j.region];
   const dist = Math.round(angle(world.pos, j.p) * RADIUS);
-  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away`));
   const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
+  // Towns: how much of the place the party has explored (spots found / spots).
+  const ip = game.world?.interiors?.[j.id];
+  const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, popcount(ip.x ?? 0))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
+  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away${explored}`));
   const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
     if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
     else { quests?.system.setAutopilot(false); /* [quests] an explicit Head there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
@@ -939,13 +945,15 @@ function updateActivity() {
     keys.clear();
     steer = 0;
     dragging = undefined;
+    // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
+    world.suspend();
     suspendAudio();
     analytics.flush();
   }
   save();
 }
 document.addEventListener('visibilitychange', updateActivity);
-window.addEventListener('pagehide', () => { if (active) save(); analytics.flush(); });
+window.addEventListener('pagehide', () => { world.suspend(); if (active) save(); analytics.flush(); });
 if (native) {
   void App.addListener('appStateChange', state => {
     androidActive = state.isActive;

@@ -22,6 +22,8 @@ export interface Act {
   find?: FindKind;
   /** The NPC index this act is about (an elder, a villager to help), for rumours. */
   npc?: number;
+  /** The town spot this act explores (Floor.spots index). */
+  spot?: number;
 }
 
 export interface Mate {
@@ -64,13 +66,28 @@ const near = (f: Floor, c: Cell, taken: Set<number>, from: Cell): Cell => {
   return { ...from };
 };
 
-interface Site { at: Cell; label: string; npc?: number }
+interface Site { at: Cell; label: string; npc?: number; spot?: number }
 
 /** Interesting places on this floor, by kind. */
 function sites(f: Floor, kind: 'town' | 'castle') {
   const s: Record<string, Site[]> = { shop: [], bench: [], water: [], books: [], elder: [], tavern: [], church: [], villager: [], market: [], hall: [] };
   const tile = (x: number, y: number) => f.tiles[y * f.w + x];
-  if (kind === 'town') {
+  if (kind === 'town' && f.spots) {
+    // Procedural towns: activities happen at the spots worth finding, and with the townsfolk.
+    const as: Record<string, string[]> = {
+      armory: ['shop'], shop: ['shop', 'market'], inn: ['tavern'], church: ['church'], library: ['books'],
+      well: ['water'], fountain: ['water', 'bench'], bridge: ['water', 'hall'], docks: ['water', 'hall'], garden: ['bench', 'hall'],
+      market: ['market'], farm: ['market', 'hall'], castle: ['hall'], stairs: ['hall'], rooftop: ['hall'], cellar: ['hall'], attic: ['hall'], secret: ['hall'], lane: ['hall'],
+    };
+    f.spots.forEach((sp, k) => { for (const a of as[sp.kind] ?? ['hall']) s[a].push({ at: sp.at, label: sp.name, spot: k }); });
+    s.shop.sort((a, b) => (/forge|anvil|iron|blade|armory/i.test(b.label) ? 1 : 0) - (/forge|anvil|iron|blade|armory/i.test(a.label) ? 1 : 0));
+    f.npcs.forEach((n, i) => {
+      if (n.role === 'villager') (/^(Old|Goodwife|Goodman|Farmer|Captain)/.test(n.name) ? s.elder : s.villager).push({ at: n.at, label: `with ${n.name}`, npc: i });
+      if (n.role === 'sage') s.elder.push({ at: n.at, label: `with ${n.name}`, npc: i });
+    });
+    if (!s.elder.length && s.villager.length) s.elder.push(s.villager[0]);
+    if (!s.bench.length) for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) if (f.tiles[y * f.w + x] === T.Tree && (x + y) % 3 === 0) s.bench.push({ at: { x, y }, label: 'on a bench under a tree' });
+  } else if (kind === 'town') {
     for (const b of f.buildings ?? []) {
       if (b.kind === 'shop') s.shop.push({ at: b.door, label: 'at the weapon shop' });
       if (b.kind === 'inn') s.tavern.push({ at: b.door, label: 'at the tavern' });
@@ -121,12 +138,14 @@ const ANYONE: [string, Pose, Emote | undefined][] = [['market', 'look', '?'], ['
  * Plan a visit: each companion (every hero but the leader) gets 3-5 activities. `seed` should
  * differ per visit (world seed, place, visit time) so visits vary but replay identically.
  */
-export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arches: Arche[], leader: number): Mate[] {
+export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arches: Arche[], leader: number, explored: (spot: number) => boolean = () => false): Mate[] {
   const all = sites(f, kind);
   const taken = new Set<number>();
   const start = f.start;
   const out: Mate[] = [];
   const freeCells: Cell[] = [];
+  /** Spots someone is already going to (so the companions spread over the districts). */
+  const claimed = new Set<number>();
   // In a castle the throne room is the leader's (the audience); companions keep to the other halls.
   const throne = (c: Cell) => kind === 'castle' && c.x >= 7 && c.x <= 15 && c.y <= 8;
   for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) if (passable(f, x, y) && f.tiles[y * f.w + x] !== T.Up && !throne({ x, y })) freeCells.push({ x, y });
@@ -142,22 +161,42 @@ export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arche
         const c = freeCells[Math.floor(r() * freeCells.length)];
         site = { at: c, label: kindName === 'cat' ? 'petting a stray cat' : 'taking in the sights' };
       } else {
-        const list = all[kindName]?.filter(x => !used.has(`${x.at.x},${x.at.y}`) && !throne(x.at)) ?? [];
+        let list = all[kindName]?.filter(x => !used.has(`${x.at.x},${x.at.y}`) && !throne(x.at) && (x.spot === undefined || !claimed.has(x.spot))) ?? [];
+        // Somewhere new beats somewhere seen.
+        const fresh = list.filter(x => x.spot !== undefined && !explored(x.spot));
+        if (fresh.length) list = fresh;
         if (!list.length) return false;
-        site = list[Math.floor(r() * list.length)];
+        site = kindName === 'shop' && list[0].spot !== undefined ? list[0] : list[Math.floor(r() * list.length)];
       }
       used.add(`${site.at.x},${site.at.y}`);
       const at = near(f, site.at, taken, start);
       taken.add(at.y * f.w + at.x);
       const roll = r();
       const find: FindKind | undefined = roll < 0.12 ? 'item' : roll < 0.2 ? 'gold' : roll < 0.34 && site.npc !== undefined ? 'rumour' : undefined;
-      acts.push({ at, face: site.at, pose, emote, label: site.label, dur: 4 + r() * 6, find, npc: site.npc });
+      acts.push({ at, face: site.at, pose, emote, label: site.label, dur: 4 + r() * 6, find, npc: site.npc, spot: site.spot });
+      if (site.spot !== undefined) claimed.add(site.spot);
       return true;
     };
     for (const slot of AGENDA[a]) {
       // Shuffle the alternatives so a mage is sometimes at the well and sometimes the library.
       const opts = slot.slice().sort(() => r() - 0.5);
       opts.some(o => add(...o));
+    }
+    // Then explore: up to three unfound spots nobody has claimed (each companion heads for other districts).
+    if (f.spots) {
+      const open = f.spots.map((sp, k) => ({ sp, k })).filter(o => !explored(o.k) && !claimed.has(o.k));
+      const last = acts[acts.length - 1]?.at ?? start;
+      open.sort((a, b) => (Math.abs(a.sp.at.x - last.x) + Math.abs(a.sp.at.y - last.y)) - (Math.abs(b.sp.at.x - last.x) + Math.abs(b.sp.at.y - last.y)));
+      // Each companion starts its search from a different part of the list (spreads them out).
+      const off = out.length * 2;
+      for (let j = 0; j < 3 && j < open.length; j++) {
+        const o = open[(j + off) % open.length];
+        if (claimed.has(o.k)) continue;
+        const at = near(f, o.sp.at, taken, start);
+        taken.add(at.y * f.w + at.x);
+        claimed.add(o.k);
+        acts.push({ at, face: o.sp.at, pose: 'look', emote: r() < 0.5 ? '?' : '!', label: o.sp.name, dur: 2.5 + r() * 3, spot: o.k });
+      }
     }
     for (let n = 0, tries = 0; acts.length < 3 + Math.floor(r() * 3) && tries < 12; tries++) n += add(...ANYONE[Math.floor(r() * ANYONE.length)]) ? 1 : 0;
     const st = { ...start };

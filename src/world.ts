@@ -4,8 +4,8 @@ import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
-import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
-import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
+import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
+import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { compass, placeLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
@@ -77,7 +77,12 @@ const VICTORY_BEAT = 1.5;
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
 const DISSOLVE = 0.7;
-const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+/** The interior action bar (a pixel window above the nav tabs): place, progress, and Leave on the right. */
+const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 116, y: 257, w: 60, h: 27 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+/** Towns and castles are drawn closer (18 px per tile, heroes at full size, like the map's close camera). */
+const IN_ZOOM = 1.5;
+/** Where the camera keeps the leader (zoomed units), and the band between the HUD and the action bar. */
+const IN_VIEW_TOP = 30, IN_VIEW_BOTTOM = BAR.y / IN_ZOOM;
 const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
 const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
@@ -183,7 +188,7 @@ interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: numbe
 interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[] }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
-type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit'; at: Cell; index?: number };
+type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot'; at: Cell; index?: number };
 interface Offer { slot: number; tier: number; price: number; label: string; bit: number }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
 interface Inside {
@@ -196,15 +201,19 @@ interface Inside {
   stop: number; wait: number; offer: Offer | null;
   poi: PoiRef; entry: { p: V3; f: V3 };
   /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
-  advance: boolean; linger: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
+  advance: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
   cam: { ox: number; oy: number };
   /** Towns and castles: the three companions off on their own agendas; the walk back to the gate when leaving. */
   mates: Mate[] | null; regroup: { why?: Notice; t: number } | null;
-  /** Seconds an idle town visit lasts before the party heads out (seeded, 45-85). */
+  /** Seconds a town visit may run before the party heads out: longer while there are spots left to find. */
   visitMax: number;
+  /** Towns: roofs over the buildings (lifted when the leader is inside), a smoothed camera (tiles), a note in the action bar. */
+  roofs: Roof[] | null; camX: number; camY: number; note: { text: string; t: number } | null;
 }
 /** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
 export interface InteriorHooks {
+  /** Quests claimed so far: one opens each town's locked house (design §2.11). */
+  questsDone?: () => number;
   talk?: (role: NpcRole, place: { id: string; kind: 'castle' | 'town'; name: string; regionId: number; ruler: string; npc: string }) => { line: string; action?: () => void } | null | undefined;
 }
 interface Float { text: string; color: string; age: number; x: number; y: number }
@@ -380,10 +389,18 @@ export class World {
     const inside = game.world!.inside;
     if (inside) {
       game.world!.inside = undefined;
-      try {
-        game.world!.p = norm(inside.entry.p); game.world!.f = tangent(game.world!.p, inside.entry.f);
-        this.enterInterior(inside, inside.floor, true);
-      } catch (err) { console.error('could not resume interior', err); this.inside = null; }
+      // Towns and castles end when the app closes (design §2.11): back outside the gate.
+      if (inside.kind === 'town' || inside.kind === 'port' || (inside.kind === 'castle' && !castleOf(game.seed, inside.region)?.ruined)) {
+        try {
+          const out = walk(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f), 2.5);
+          this.jump(this.chart.blocked(out.p) ? norm(inside.entry.p) : out.p, tangent(norm(inside.entry.p), inside.entry.f));
+        } catch (err) { console.error('could not leave town', err); }
+      } else {
+        try {
+          game.world!.p = norm(inside.entry.p); game.world!.f = tangent(game.world!.p, inside.entry.f);
+          this.enterInterior(inside, inside.floor, true);
+        } catch (err) { console.error('could not resume interior', err); this.inside = null; }
+      }
     }
   }
 
@@ -2202,7 +2219,8 @@ export class World {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
-      advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
+      advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
+      roofs: null, camX: 0, camY: 0, note: null,
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
@@ -2232,8 +2250,10 @@ export class World {
   private loadFloor(n: number) {
     const s = this.inside!, g = this.game;
     s.floor = n;
-    s.map = generateFloor(s.plan, n, DAY());
+    s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked() });
     s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n));
+    s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5)) : null;
+    s.camX = s.map.start.x; s.camY = s.map.start.y; s.note = null;
     const st = s.map.start;
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
@@ -2241,9 +2261,10 @@ export class World {
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
     // Towns and castles: the party splits up (design §2.11), seeded per visit (the minute it started).
     s.regroup = null;
-    s.visitMax = 45 + hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000) + 3) % 41;
+    // Visits end on their own: about 40 s plus 9 s for every spot still to find (at most two and a half minutes).
+    s.visitMax = clamp(40 + 9 * this.unexplored().length, 45, 150);
     s.mates = s.plan.kind === 'dungeon' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
-      g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0);
+      g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
@@ -2288,6 +2309,8 @@ export class World {
     this.emitPlace();
     s.time += dt;
     if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
+    const ck = Math.min(1, dt * 4);
+    s.camX += (s.x - s.camX) * ck; s.camY += (s.y - s.camY) * ck;
     if (s.fade) {
       const fd = s.fade;
       fd.t += dt;
@@ -2313,6 +2336,8 @@ export class World {
       for (const e of stepMates(s.map, s.mates, dt)) this.mateFind(e);
       if (s.regroup) s.regroup.t += dt;
     }
+    if (s.note && (s.note.t -= dt) <= 0) s.note = null;
+    if (s.map.spots?.length) this.exploreTick();
     if (this.battle) { this.fight(dt); return; }
     this.recover(dt);
     this.moving = false;
@@ -2370,13 +2395,17 @@ export class World {
       }
       let st: Stop | undefined = m.stops[s.stop];
       // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
-      if (s.plan.kind === 'town' && !s.linger && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
-      if (st?.kind === 'exit' && s.linger) {
-        const vill = m.npcs.map((n, i) => ({ n, i })).filter(o => o.n.role === 'villager' || s.plan.kind === 'castle');
-        if (vill.length) {
-          const o = vill[hash(this.game.seed, Math.floor(s.time), 23) % vill.length];
-          return { kind: 'stop', at: o.n.at, index: -1 - o.i };
+      if (s.plan.kind === 'town' && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
+      // Before heading out, the leader looks into corners nobody has found yet (while the visit lasts).
+      if (st?.kind === 'exit' && s.time < s.visitMax) {
+        const claimed = new Set((s.mates ?? []).flatMap(mt => mt.acts.slice(mt.k).map(a => a.spot)));
+        let best: Goal | null = null, bd = Infinity;
+        for (const i of this.unexplored()) {
+          if (claimed.has(i)) continue;
+          const at = m.spots![i].at, d = Math.abs(at.x - s.cell.x) + Math.abs(at.y - s.cell.y);
+          if (d < bd) { bd = d; best = { kind: 'spot', at, index: i }; }
         }
+        if (best) return best;
       }
       return st ? { kind: st.kind === 'exit' ? 'exit' : 'stop', at: st.at, index: s.stop } : { kind: 'exit', at: m.up };
     }
@@ -2428,6 +2457,7 @@ export class World {
         break;
       case 'portal': this.leaveInterior(); break;
       case 'exit': this.leaveInterior(); break;
+      case 'spot': s.goal = null; s.wait = 1.4; s.advance = false; break;
       case 'stop': {
         const i = goal.index!;
         s.advance = i >= 0;
@@ -2574,6 +2604,63 @@ export class World {
     this.signals.save();
   }
 
+  /** The quest-locked house in every town opens once the party has finished a quest. */
+  private townUnlocked() {
+    try { return (this.interiorHooks.questsDone?.() ?? 0) >= 1; } catch { return false; }
+  }
+  private isExplored(i: number) { return !!((this.progress().x ?? 0) & (1 << i)); }
+  /** Spot indices in this town not yet found (on any visit). */
+  private unexplored() {
+    const spots = this.inside?.map.spots ?? [];
+    return spots.map((_, i) => i).filter(i => !this.isExplored(i));
+  }
+
+  /** Mark spots the leader or a companion is standing at (within a tile); chests by ladders open; full exploration pays out. */
+  private exploreTick() {
+    const s = this.inside!, m = s.map, spots = m.spots!, prog = this.progress();
+    prog.xn = spots.length;
+    const heroes: { i: number; x: number; y: number }[] = [{ i: 0, x: s.x, y: s.y }, ...(s.mates ?? []).map(mt => ({ i: mt.i, x: mt.x, y: mt.y }))];
+    spots.forEach((sp, k) => {
+      if ((prog.x ?? 0) & (1 << k)) return;
+      const who = heroes.find(h => Math.abs(h.x - sp.at.x) < 1.05 && Math.abs(h.y - sp.at.y) < 1.05);
+      if (!who) return;
+      prog.x = (prog.x ?? 0) | (1 << k);
+      const n = spots.filter((_, j) => (prog.x! >> j) & 1).length;
+      const name = heroNames[who.i] ?? 'The party';
+      s.note = { text: `${name}: ${sp.name}`, t: 3 };
+      this.events.emit('npc_met', { castleId: s.plan.id, role: 'villager', name: sp.name });
+      if (sp.chest !== undefined) {
+        const bits = prog.c[0] ?? 0;
+        if (!(bits & (1 << sp.chest))) {
+          prog.c[0] = bits | (1 << sp.chest);
+          this.signals.sound('chest');
+          const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
+          this.dropLoot(Math.max(1, lootTier(lvl, hash(this.game.seed, hashId(s.plan.id), k))), `${name} found a chest ${sp.name}`);
+        }
+      }
+      if (n === spots.length && !prog.xr) {
+        prog.xr = 1;
+        const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
+        const gold = Math.ceil(monsterGold(this.game, lvl, 1) * (3 + spots.length / 4));
+        earnGold(this.game, gold);
+        this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+        this.signals.sound('victory');
+        this.signals.toast({ title: `${s.plan.name} fully explored!`, detail: `Every corner found (${spots.length}/${spots.length}). The townsfolk chip in ${format(gold)} gold.`, tone: 'region' });
+      }
+      this.signals.save();
+    });
+  }
+
+  /**
+   * The app went to the background (or is closing): a town or castle visit ends at once, so time
+   * away is never spent standing in town. The party is put back outside the gate, regrouped.
+   */
+  suspend() {
+    const s = this.inside;
+    if (!s || s.plan.kind === 'dungeon' || this.battle) return;
+    this.exitInterior();
+  }
+
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
   private talkContext() {
     const s = this.inside!, p = s.poi.p;
@@ -2714,15 +2801,11 @@ export class World {
       return true;
     }
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
+    if (hit(BAR)) return true;
     if (s.regroup) return false;   // walking to the gate: Leave again to go now
-    if (s.plan.kind === 'town' && hit(STAY_BTN)) {
-      s.linger = !s.linger;
-      this.signals.toast({ title: s.linger ? `Staying in ${s.plan.name}` : 'Moving on soon', detail: s.linger ? 'The party wanders and chats until you tap Leave or Stay again.' : 'The party finishes its visit and walks out of the gate.' });
-      return true;
-    }
     if (s.plan.kind !== 'dungeon' && !this.battle) {
       // Tap an NPC (its sprite stands on its tile and the one above).
-      const tx = Math.floor((x - s.cam.ox) / TILE), ty = Math.floor((y - s.cam.oy) / TILE);
+      const tx = Math.floor((x / IN_ZOOM - s.cam.ox) / TILE), ty = Math.floor((y / IN_ZOOM - s.cam.oy) / TILE);
       const i = s.map.npcs.findIndex(n => n.at.x === tx && (n.at.y === ty || n.at.y === ty + 1));
       if (i >= 0) {
         s.talkTo = i; s.goal = null; s.route = []; s.wait = 0; s.offer = null; s.advance = false;
@@ -2741,23 +2824,37 @@ export class World {
   private drawInside() {
     const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
-    const ox = Math.round(90 - (s.x + 0.5) * TILE), oy = Math.round(212 - (s.y + 0.5) * TILE);
+    // Towns and castles: a closer camera that follows the leader around the map, clamped to its edges.
+    const near = s.plan.kind !== 'dungeon';
+    const Z = near ? IN_ZOOM : 1;
+    let ox: number, oy: number;
+    if (near) {
+      const vw = W / Z, mw = m.w * TILE, mh = m.h * TILE, band = IN_VIEW_BOTTOM - IN_VIEW_TOP;
+      ox = mw <= vw ? (vw - mw) / 2 : clamp(vw / 2 - (s.camX + 0.5) * TILE, vw - mw, 0);
+      oy = mh <= band ? IN_VIEW_TOP + (band - mh) / 2 : clamp(IN_VIEW_TOP + band * 0.62 - (s.camY + 0.5) * TILE, IN_VIEW_BOTTOM - mh, IN_VIEW_TOP);
+      ox = Math.round(ox); oy = Math.round(oy);
+    } else {
+      ox = Math.round(90 - (s.x + 0.5) * TILE); oy = Math.round(212 - (s.y + 0.5) * TILE);
+    }
     s.cam = { ox, oy };
+    ctx.save();
+    ctx.scale(Z, Z);
     ctx.drawImage(s.art, ox, oy);
     const x0 = Math.floor(-ox / TILE) - 1, y0 = Math.floor(-oy / TILE) - 1;
-    drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + W / TILE + 2, y0 + H / TILE + 2);
+    drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
     const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
     const objs: { y: number; draw: () => void }[] = [];
     const at = (cx: number, cy: number, k: number, fn: () => void) => objs.push({ y: cy, draw: () => {
       ctx.save();
-      ctx.translate(ox + Math.round((cx + 0.5) * TILE), oy + Math.round((cy + 1) * TILE) - 1);
+      ctx.translate(ox + Math.round((cx + 0.5) * TILE), oy + Math.round((cy + 1) * TILE) - 1 - this.liftAt(cx, cy));
       ctx.scale(k, k);
       fn();
       ctx.restore();
     } });
-    m.chests.forEach((c, i) => at(c.x, c.y, 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor)));
+    const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
+    m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor)));
     for (const n of m.npcs) {
-      at(n.at.x, n.at.y, 0.5, () => {
+      at(n.at.x, n.at.y, npcK, () => {
         avatar(ctx, NPC_JOB[n.role], 0);
         if (n.role === 'ruler') { box(ctx, ink, -5, -27, 10, 5); box(ctx, '#ffe066', -4, -26, 8, 3); box(ctx, '#ffe066', -4, -28, 2, 2); box(ctx, '#ffe066', 2, -28, 2, 2); }
         if (n.role === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#c8b8ff', -1, -29, 2, 4); }
@@ -2777,17 +2874,25 @@ export class World {
         box(ctx, '#fff6c2', px, py - (tw === 2 ? 3 : 1), 1, tw === 2 ? 6 : 2);
       } });
     }
+    // Roofs: drawn in depth order with everyone else; the one the leader is under lifts away.
+    for (const r of s.roofs ?? []) {
+      const b = r.b;
+      if (b.x * TILE + ox > W / Z + 2 || (b.x + b.w) * TILE + ox < -2 || (b.y + b.h) * TILE + oy < -2 || b.y * TILE - 20 + oy > H / Z) continue;
+      const inside = b.enter && s.x > b.x - 0.5 && s.x < b.x + b.w - 0.5 && s.y > b.y - 0.5 && s.y < b.y + b.h - 0.5;
+      if (inside) continue;
+      objs.push({ y: b.y + b.h - 1 + 0.5, draw: () => ctx.drawImage(r.c, ox + r.x, oy + r.y) });
+    }
     const lead = { x: s.x, y: s.y };
     if (s.mates) {
       // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
-      at(lead.x, lead.y, 0.55, () => {
+      at(lead.x, lead.y, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
         avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false));
       });
-      for (const mt of s.mates) this.drawMate(at, mt);
+      for (const mt of s.mates) this.drawMate(at, mt, heroK);
     } else for (let i = 3; i >= 0; i--) {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
-      at(c.x, c.y + i * 0.001, 0.55, () => {
+      at(c.x, c.y + i * 0.001, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
         avatar(ctx, g.heroes[i].job, this.moving ? this.clock + i / 11 : 0, item(g, i * 3, g.gear[i * 3], false));
       });
@@ -2795,8 +2900,9 @@ export class World {
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
     if (s.mates && !this.battle) for (const mt of s.mates) if (mt.emote) {
-      // Emote bubble over the companion's head.
-      const ex = ox + Math.round((mt.x + 0.5) * TILE), ey = oy + Math.round((mt.y + 1) * TILE) - 24 - (mt.pose === 'sit' ? -3 : 0);
+      // Emote bubble over the companion's head (hidden while they are indoors under a roof).
+      if (this.underRoof(mt.x, mt.y)) continue;
+      const ex = ox + Math.round((mt.x + 0.5) * TILE), ey = oy + Math.round((mt.y + 1) * TILE) - 26 - this.liftAt(mt.x, mt.y) + (mt.pose === 'sit' ? 3 : 0);
       ctx.font = `bold 7px ${PIXEL_FONT}`;
       const tw = Math.max(5, Math.ceil(ctx.measureText(mt.emote).width)), bw = tw + 5;
       const bx = Math.round(ex - bw / 2), by = ey - 9 + Math.round(Math.sin(this.clock * 3 + mt.i) * 0.8);
@@ -2807,6 +2913,7 @@ export class World {
       ctx.fillStyle = mt.emote === '!' ? '#c8402c' : mt.emote === '♪' ? '#3c6cb8' : '#2a2438';
       ctx.fillText(mt.emote, ex, by + 7);
     }
+    ctx.restore();
 
     // Battle: the map dims and the fight plays out in front of it.
     const b = this.battle;
@@ -2824,28 +2931,19 @@ export class World {
       ctx.fillText(str, x, y);
     };
     if (!b && !s.fade) {
-      // Leave button.
-      const L = LEAVE_BTN;
-      box(ctx, ink, L.x, L.y, L.w, L.h);
-      box(ctx, '#2c2840', L.x + 1, L.y + 1, L.w - 2, L.h - 2);
-      text('Leave', L.x + L.w / 2, L.y + 9.5, '#e8e4f4', 8);
-      if (s.plan.kind === 'town') {
-        const S = STAY_BTN;
-        box(ctx, ink, S.x, S.y, S.w, S.h);
-        box(ctx, s.linger ? '#3c6a3c' : '#2c2840', S.x + 1, S.y + 1, S.w - 2, S.h - 2);
-        text(s.linger ? 'Staying' : 'Stay', S.x + S.w / 2, S.y + 9.5, s.linger ? '#fff6c2' : '#e8e4f4', 8);
-      }
+      this.drawBar();
       if (s.bubble) {
-        // Pixel speech bubble above the speaker, kept on screen.
+        // Pixel speech bubble above the speaker (screen space), kept on screen.
         const bl = s.bubble, lines = bl.lines;
         ctx.font = `bold 7px ${PIXEL_FONT}`;
         const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
-        const ax = ox + Math.round((bl.at.x + 0.5) * TILE), ay = oy + bl.at.y * TILE - 12;
-        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = Math.max(110, ay - bh - 4);
+        const ax = Math.round((ox + (bl.at.x + 0.5) * TILE) * Z), ay = Math.round((oy + bl.at.y * TILE - 12) * Z);
+        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(ay - bh - 4, 46, BAR.y - bh - 8);
         box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
         box(ctx, '#fbf8ef', bx, by, bw, bh);
-        box(ctx, ink, ax - 2, by + bh + 1, 4, 1); box(ctx, ink, ax - 1, by + bh + 2, 2, 2);
-        box(ctx, '#fbf8ef', ax - 1, by + bh, 2, 2);
+        const tx = clamp(ax, bx + 3, bx + bw - 3);
+        box(ctx, ink, tx - 2, by + bh + 1, 4, 1); box(ctx, ink, tx - 1, by + bh + 2, 2, 2);
+        box(ctx, '#fbf8ef', tx - 1, by + bh, 2, 2);
         ctx.textAlign = 'left';
         ctx.fillStyle = '#2a2438';
         lines.forEach((l, k) => ctx.fillText(l, bx + 4, by + 9 + k * 8));
@@ -2867,11 +2965,76 @@ export class World {
     this.drawFloats();
   }
 
+  /** A hero on an outside stair (the rooftops) stands a little higher. */
+  private liftAt(x: number, y: number) {
+    const m = this.inside?.map;
+    if (!m?.tier) return 0;
+    const cx = Math.round(x), cy = Math.round(y);
+    const t = m.tiles[cy * m.w + cx];
+    if (t !== T.Stairs) return 0;
+    const side = m.tiles[cy * m.w + cx - 1] === T.BWall || m.tiles[cy * m.w + cx + 1] === T.BWall;
+    return side && !this.underRoof(x, y) && m.tiles[(cy + 1) * m.w + cx] !== T.Road ? 7 : 0;
+  }
+  /** Inside a building whose roof is down (someone indoors while the leader is elsewhere). */
+  private underRoof(x: number, y: number) {
+    const s = this.inside;
+    if (!s?.roofs) return false;
+    const inB = (b: { x: number; y: number; w: number; h: number }, px: number, py: number) => px > b.x - 0.5 && px < b.x + b.w - 0.5 && py > b.y - 0.5 && py < b.y + b.h - 1.5;
+    return s.roofs.some(r => inB(r.b, x, y) && !inB(r.b, s.x, s.y));
+  }
+
+  /** The interior action bar: a 16-bit window above the nav tabs with the place, progress and Leave. */
+  private drawBar() {
+    const ctx = this.ctx, s = this.inside!, B = BAR;
+    box(ctx, ink, B.x - 1, B.y - 1, B.w + 2, B.h + 2);
+    box(ctx, '#e8e8f4', B.x, B.y, B.w, B.h);
+    const bands = ['#3a52d8', '#3449c8', '#2e40b6', '#2838a4', '#223092', '#1c2880'];
+    const ih = B.h - 2, bh = Math.ceil(ih / bands.length);
+    bands.forEach((c, i) => box(ctx, c, B.x + 1, B.y + 1 + i * bh, B.w - 2, Math.min(bh, ih - i * bh)));
+    box(ctx, '#ffffff30', B.x + 1, B.y + 1, B.w - 2, 1);
+    const L = LEAVE_BTN;
+    box(ctx, '#e8e8f4', L.x, B.y + 3, 1, B.h - 6);
+    ctx.textAlign = 'left';
+    const say = (str: string, x: number, y: number, color: string, size: number) => {
+      ctx.font = `bold ${size}px ${PIXEL_FONT}`;
+      ctx.fillStyle = '#0c1040';
+      ctx.fillText(str, x + 1, y + 1);
+      ctx.fillStyle = color;
+      ctx.fillText(str, x, y);
+    };
+    const fit = (str: string, max: number, size: number) => {
+      ctx.font = `bold ${size}px ${PIXEL_FONT}`;
+      if (ctx.measureText(str).width <= max) return str;
+      while (str.length > 3 && ctx.measureText(str + '…').width > max) str = str.slice(0, -1);
+      return str + '…';
+    };
+    const m = s.map, spots = m.spots?.length ?? 0;
+    const tierName = m.tier ? m.tier[0].toUpperCase() + m.tier.slice(1) : s.plan.kind === 'castle' ? 'Castle' : this.floorLabel();
+    say(fit(s.plan.name, L.x - B.x - 10, 8), B.x + 6, B.y + 11, '#ffffff', 8);
+    let sub: string, subColor = '#fff6a8';
+    if (s.regroup) { sub = 'Everyone to the gate…'; subColor = '#c8e0ff'; }
+    else if (s.note) sub = s.note.text;
+    else if (spots) {
+      const found = m.spots!.filter((_, i) => this.isExplored(i)).length;
+      sub = found >= spots ? `${tierName} · all ${spots} spots found` : `${tierName} · exploring ${found}/${spots}`;
+    } else if (s.plan.kind === 'castle') sub = `Castle · the ${s.plan.castle?.title ?? 'royal'}'s court`;
+    else sub = `${this.floorLabel()} · floor ${s.floor + 1}/${s.plan.floors}`;
+    say(fit(sub, L.x - B.x - 10, 7), B.x + 6, B.y + 21, subColor, 7);
+    // The pointer: a little white hand nudging toward Leave.
+    // A white pointing hand: cuff, palm and a finger toward the word.
+    const px = L.x + 6 + Math.round(Math.sin(this.clock * 6) * 1.5), py = B.y + 9;
+    box(ctx, ink, px - 1, py, 9, 7); box(ctx, ink, px + 6, py + 1, 4, 3);
+    box(ctx, '#c8c8d8', px, py + 1, 2, 5);
+    box(ctx, '#ffffff', px + 2, py + 1, 4, 5); box(ctx, '#ffffff', px + 6, py + 2, 3, 1);
+    box(ctx, '#d8d8e8', px + 3, py + 4, 3, 1);
+    say(s.regroup ? 'Go now' : 'Leave', L.x + 18, B.y + 17, '#ffffff', 8);
+  }
+
   /** One wandering companion in town: walking, or sitting, looking about, nodding, petting a cat. */
-  private drawMate(at: (cx: number, cy: number, k: number, fn: () => void) => void, mt: Mate) {
+  private drawMate(at: (cx: number, cy: number, k: number, fn: () => void) => void, mt: Mate, k = 0.55) {
     const ctx = this.ctx, g = this.game, i = mt.i, t = this.clock;
     const walking = mt.state === 'walk';
-    at(mt.x, mt.y + i * 0.001, 0.55, () => {
+    at(mt.x, mt.y + i * 0.001, k, () => {
       box(ctx, '#00000038', -6, -1, 12, 3);
       if (mt.pose === 'pet' && !walking) {
         // A little cat at the hero's feet, tail flicking.

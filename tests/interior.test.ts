@@ -93,13 +93,15 @@ test('town visits: seeded town screens are walkable, every stop reachable, villa
     assert.equal(plan.kind, 'town');
     const f = generateFloor(plan, 0, 20000 + k);
     assert.deepEqual(f.tiles, generateFloor(plan, 0, 20000 + k).tiles, 'deterministic');
-    assert.ok(f.buildings!.length === 4 && f.npcs.filter(n => n.role === 'villager').length >= 3);
+    // Procedural towns (town-gen.ts): at least an inn and a shop with keepers, and townsfolk about.
+    assert.ok(f.buildings!.length >= 2 && f.npcs.filter(n => n.role === 'villager').length >= 2, `town ${k}: ${f.buildings!.length} buildings`);
     for (const st of f.stops) {
       const here = st.at.x === f.start.x && st.at.y === f.start.y;
       assert.ok(here || pathTo(f, f.start, st.at).length > 0, `town ${k} stop ${st.kind} reachable`);
     }
     assert.equal(f.stops.at(-1)!.kind, 'exit');
-    assert.ok(['inn', 'shop', 'church', 'board'].every(kd => f.stops.some(s => s.kind === kd)));
+    assert.ok(['inn', 'shop', 'board'].every(kd => f.stops.some(s => s.kind === kd)), `town ${k} (${f.tier}) has the inn, shop and board`);
+    if (f.tier !== 'hamlet') assert.ok(f.stops.some(s => s.kind === 'church'), `town ${k} has a church`);
   }
   const ctx = { region: 'Moonfen', places: [{ name: 'The Ember Vault', kind: 'dungeon' as const, dir: 'north-east' }], shard: 'south', port: false };
   const lines = new Set<string>();

@@ -411,6 +411,41 @@ Todd asked for calm town stops between the fights. Towns and ports (§2.7) becom
 - **Fast travel**: from the journal or map, **Travel** to any discovered town is free and instant. Tapping any other discovered place offers **Head there**, which sets the intended heading along the great circle to it. The party still walks forward; there's still no tap-to-walk.
 - A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
 
+
+#### 2.11.1 Towns, rev 2 (procedural districts, companions, exploration)
+
+- **Sizes.** Towns are seeded procedural maps in three tiers (`town-gen.ts`). A screen at the town camera shows about 10 x 12 tiles.
+  - Hamlet: 16x14, about 1.5 screens. One lane and a green, an inn and a shop, maybe a house and a field.
+  - Town: 22x24, about 4 screens.
+  - City: 32x36, about 9.5 screens.
+  - Ports are never hamlets.
+- **Districts.** Every town has a market square with a fountain (a well in hamlets), stalls and the quest board. It also has a temple quarter, an inn quarter, residential lanes and outskirts with barns and fields.
+  - Ports add docks with piers.
+  - Cities add a river with bridges, a terrace with great stairs, and the castle approach (an avenue to the castle gate).
+  - Streets wind; side streets branch off the main street; lanes to doors become alleys.
+- **Buildings.** The shop, armory, inn, church, library and houses are enterable. They have plank floors, counters, shelves, pews and an altar, with the keeper inside.
+  - Roofs are drawn in depth order and lift away while the leader is inside.
+  - About half the houses have a cellar trapdoor or an attic ladder with a chest.
+- **Hidden corners.**
+  - A secret garden: a hedge ring with one gap, usually against the town wall.
+  - A quest-locked house: it opens once a quest has been claimed, through `InteriorHooks.questsDone`. Its chest spot counts only once it is open.
+  - An old well.
+  - An outside stair up to the rooftops; heroes stand higher there.
+- **Exploration.** Spots are tracked per town in `InteriorProgress.x`, with the total in `xn`. A spot counts as found when the leader or a companion comes within a tile.
+  - The action bar shows "exploring n/N".
+  - The journal shows "explored n/N" on the town's row.
+  - Finding every spot pays out once (`xr`): gold scaled with the number of spots.
+- **The visit.**
+  - The leader does the stops on a nearest-first route.
+  - Companions take job agendas at the spots, preferring unfound ones, and then explore other districts.
+  - Before leaving, the leader also visits unfound spots nobody has claimed.
+  - A visit lasts 40 s plus 9 s per unfound spot, between 45 and 150 s.
+  - There is no Stay button.
+- **Ending a visit.** Leave, or the end of the visit, regroups everyone at the gate. The app going to the background, or a reload, ends a town or castle visit at once: the party is put back outside. Offline time is never spent in town. Dungeons still resume.
+- **Camera and controls.**
+  - Towns and castles are drawn 1.5x closer: 18 px per tile, heroes at full size as on the map. The camera eases after the leader and is clamped to the map.
+  - A 16-bit action bar above the nav tabs shows the place name, the progress and a pointer to Leave. Dungeons use the same bar, showing the floor.
+
 ### 3.1 Roaming instead of the straight road (rev 3)
 
 Todd's feedback on rev 2: the party walked forever down one straight road to a vanishing point. Rev 3 replaces both the view and the idle pathing.

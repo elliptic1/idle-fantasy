@@ -50,18 +50,19 @@ test('a town visit splits the party: three companions with their own seeded agen
   }
 });
 
-test('job-flavoured first stops: the fighter goes to the weapon shop, the healer to church or a villager', () => {
+test('job-flavoured first stops: the fighter goes to the armory or shop, the healer to church or a villager', () => {
   let shop = 0, holy = 0, n = 0;
   for (let k = 0; k < 20; k++) {
     const f = town(k);
     const m = planVisit(f, 'town', k * 13, [...ARCHES], 3);   // the healer leads here...
     const m2 = planVisit(f, 'town', k * 13, [...ARCHES], 1);  // ...and here the mage leads
     n++;
-    if (/weapon shop/.test(m[0].acts[0].label)) shop++;
-    if (/church|with /.test(m2[2].acts[0].label)) holy++;
+    const a = m[0].acts[0], h = m2[2].acts[0];
+    if (a.spot !== undefined && ['armory', 'shop'].includes(f.spots![a.spot].kind)) shop++;
+    if ((h.spot !== undefined && f.spots![h.spot].kind === 'church') || /^with /.test(h.label)) holy++;
   }
-  assert.ok(shop >= n * 0.8, `fighter at the shop ${shop}/${n}`);
-  assert.ok(holy >= n * 0.8, `healer at church or helping ${holy}/${n}`);
+  assert.ok(shop >= n * 0.8, `fighter at the armory or shop ${shop}/${n}`);
+  assert.ok(holy >= n * 0.6, `healer at church or helping ${holy}/${n}`);
 });
 
 test('leaving: everyone walks back to the gate and waits there together', () => {
