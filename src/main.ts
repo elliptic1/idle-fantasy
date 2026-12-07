@@ -24,7 +24,8 @@ import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
-import { jobsSection } from './jobs/ui';
+import { jobsSection, openJobPicker, type JobsUi } from './jobs/ui';
+import { openHeroView } from './ui/heroView';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -419,22 +420,78 @@ function heroRow(i: number) {
   if (next) info.append(node('small', 'next', `Learns ${next.name} at Lv ${next.level}`));
   const capped = h.level >= levelCap(game);
   const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
-    const before = game.heroes.map(x => x.level), xp0 = game.xp;
-    if (!levelUp(game, i)) return;
-    if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
-    const learned = skillList(h.job).find(s => s.level === h.level);
-    sfx('levelup');
-    if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
-    save();
+    if (!heroLevelUp(i)) return;
     const fresh = heroRow(i);
     fresh.classList.add('just-forged');
     row.replaceWith(fresh);
-    refreshHud();
   });
   b.id = `level-${i}`;
   b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
-  row.append(portrait(h.job, isPromoted(game, i)), info, b);
+  const face = portrait(h.job, isPromoted(game, i));
+  face.classList.add('tappable');
+  face.setAttribute('role', 'button');
+  face.setAttribute('aria-label', `${heroNames[i]}: open hero status`);
+  face.tabIndex = 0;
+  face.addEventListener('click', () => openHero(i));
+  face.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHero(i); } });
+  const nameEl = info.firstElementChild as HTMLElement;
+  nameEl.classList.add('tappable');
+  nameEl.addEventListener('click', () => openHero(i));
+  row.append(face, info, b);
   return row;
+}
+
+/** One hero level (Heroes list and Hero screen share it). */
+function heroLevelUp(i: number) {
+  const h = game.heroes[i];
+  const before = game.heroes.map(x => x.level), xp0 = game.xp;
+  if (!levelUp(game, i)) return false;
+  if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
+  const learned = skillList(h.job).find(s => s.level === h.level);
+  sfx('levelup');
+  if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
+  save();
+  refreshHud();
+  return true;
+}
+
+/** The Jobs section's helpers (also used by the Hero screen's job picker). */
+function jobsUi(): JobsUi {
+  return {
+    game, node, button, portrait,
+    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
+    openHero,
+    changed: (sound, n) => {
+      sfx(sound);
+      if (n) showNotice({ ...n, tone: 'level' });
+      save();
+      refreshHud();
+      if (panel === 'heroes') {
+        const top = content.scrollTop;
+        showHeroes();
+        content.scrollTop = top;
+      }
+      heroView?.refresh();
+    },
+  };
+}
+
+let heroView: { close: () => void; refresh: () => void } | null = null;
+/** The Hero status screen for hero i (src/ui/heroView.ts). */
+function openHero(i: number) {
+  heroView?.close();
+  heroView = openHeroView({
+    game, node, button,
+    gearName: k => gearName(k),
+    gearPicture: k => gearPicture(k),
+    levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
+    canLevel: k => affordable(game).level[k],
+    levelUp: k => { heroLevelUp(k); },
+    changeJob: k => openJobPicker(jobsUi(), k),
+    sound: s => sfx(s),
+    onClose: () => { heroView = null; if (panel === 'heroes') { const top = content.scrollTop; showHeroes(); content.scrollTop = top; } },
+  }, i);
+  sfx('select');
 }
 
 function updateHeroes() {
@@ -467,19 +524,7 @@ function showHeroes() {
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
   // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
-  content.append(jobsSection({
-    game, node, button, portrait,
-    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
-    changed: (sound, n) => {
-      sfx(sound);
-      if (n) showNotice({ ...n, tone: 'level' });
-      save();
-      refreshHud();
-      const top = content.scrollTop;
-      showHeroes();
-      content.scrollTop = top;
-    },
-  }));
+  content.append(jobsSection(jobsUi()));
   updateHeroes();
   close.focus();
 }

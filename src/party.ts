@@ -738,6 +738,28 @@ let tipX = 0, tipY = 0;                   // weapon-tip scratch (hero-local px)
 const P_ARM_L = (p: number) => p === 5 ? 1 : p === 4 ? -6 : [1, 0, -1, 0][p] ?? 0;
 
 // ---- hero ------------------------------------------------------------------------------------
+/** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic). */
+let portraitP = -1;
+export type PortraitPose = 'idle' | 'attack' | 'victory';
+/** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
+export const PORTRAIT_BOX = { w: 64, h: 64, footX: 32, footY: 58 } as const;
+/**
+ * Hero i for the Hero status screen, through the SAME renderer as the overworld and battles
+ * (drawHero: job body, procedural weapon / shield / helmet / armor dress, cape, ring glow), so
+ * new sprite detail lands here too. Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
+ * PORTRAIT_BOX-sized canvas) and scale the canvas by an integer. `t` is 0..1 through a tapped
+ * attack / victory pose; idle breathes (a 1 px rise every couple of seconds).
+ */
+export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, pose: PortraitPose = 'idle', t = 0) {
+  let p = 0, lift = 0;
+  if (pose === 'attack') p = t < 0.35 ? 4 : t < 0.8 ? 5 : 0;
+  else if (pose === 'victory') { p = Math.floor(t * 6) % 2 ? 4 : 0; lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 3); }
+  else lift = reduceMotion ? 0 : (clock * 0.6 + i * 0.37) % 1 < 0.45 ? 1 : 0;
+  portraitP = p;
+  ctx.save();
+  ctx.translate(0, -lift);
+  try { drawHero(ctx, g, i, null, clock); } finally { ctx.restore(); portraitP = -1; }
+}
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
   const adult = isPromoted(g, i);   // [jobs] class change: grown-up sprite
@@ -786,7 +808,8 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (mine && wType === 'spin' && cur.t > 0.3 && cur.t < 0.7 && Math.floor(cur.t * 20) % 2) ctx.scale(-1, 1);
 
   let p: number;
-  if (c >= 0) p = 4;
+  if (portraitP >= 0) p = portraitP;   // the Hero status screen picks the pose
+  else if (c >= 0) p = 4;
   else if (m >= 0) p = wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking || flinch) p = 5;
   else if (i === reachHero) p = reachK >= 0.95 ? 5 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;

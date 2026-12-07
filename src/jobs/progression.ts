@@ -221,3 +221,12 @@ export function changeJob(g: Game, i: number, id: JobId, where: Where = {}): { o
   trackJob('job_change', { hero: i, from_job: from.id, to_job: id, job_level: jobLevel(g, i), hero_level: h.level, town: at.town });
   return { ok: true, reason: '' };
 }
+
+/** Short class-change chip text: what is still missing, most important first. */
+export function classChangeChip(g: Game): string | null {
+  const cc = classChangeStatus(g);
+  if (cc.done) return null;
+  if (cc.eligible) return 'Class change: ready!';
+  if (!cc.trigger) return `Class change: ${CLASS_CHANGE.questTitle} or Renown ${CLASS_CHANGE.questOrRenown}`;
+  return `Class change: needs ${cc.missing[0]}`;
+}

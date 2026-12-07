@@ -154,6 +154,48 @@ export function PixelDialog(opts: { speaker?: string; text: string; portrait?: H
   return { box, typewriter: tw };
 }
 
+/**
+ * A modal pixel window over the game (job picker, info "?", class-change details): a dimmed
+ * backdrop, a framed panel with a title and a close X. Tap the backdrop, the X or Escape to
+ * close. Returns the panel's body (fill it) and close().
+ */
+export function PixelModal(title: string, opts: { host?: HTMLElement; className?: string; onClose?: () => void } = {}) {
+  const host = opts.host ?? document.getElementById('game') ?? document.body;
+  const back = document.createElement('div');
+  back.className = 'px-modal-back';
+  const win = PixelPanel(`px-modal${opts.className ? ` ${opts.className}` : ''}`);
+  win.setAttribute('role', 'dialog');
+  win.setAttribute('aria-modal', 'true');
+  win.setAttribute('aria-label', title);
+  const head = document.createElement('div');
+  head.className = 'px-modal-head';
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const x = PixelButton('', 'stone', undefined, 'icon-button px-modal-x');
+  x.setAttribute('aria-label', 'Close');
+  x.append(PixelIcon('close'));
+  head.append(h, x);
+  const body = document.createElement('div');
+  body.className = 'px-modal-body';
+  win.append(head, body);
+  back.append(win);
+  let open = true;
+  const close = () => {
+    if (!open) return;
+    open = false;
+    back.remove();
+    document.removeEventListener('keydown', key, true);
+    opts.onClose?.();
+  };
+  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  x.addEventListener('click', close);
+  back.addEventListener('click', e => { if (e.target === back) close(); });
+  document.addEventListener('keydown', key, true);
+  host.append(back);
+  queueMicrotask(() => x.focus());
+  return { body, close, window: win };
+}
+
 /** Tab icons per tab element id (the Quests tab is mounted by the quests module). */
 const TAB_ICONS: Record<string, IconName> = { 'world-tab': 'world', heroes: 'heroes', gear: 'gear', map: 'map', 'quests-tab': 'quests', shop: 'shop', settings: 'settings', 'close-sheet': 'close' };
 
