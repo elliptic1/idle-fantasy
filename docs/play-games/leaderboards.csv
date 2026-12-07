@@ -1,0 +1,4 @@
+key,resource_name,name,description,score_format,ordering,icon
+farthest_explored,leaderboard_farthest_explored,Farthest Explored,Highest region danger level your party has reached.,Numeric (no decimals),Larger is better,icons/leaderboard_farthest_explored.png
+total_gold,leaderboard_total_gold,Total Gold Earned,Lifetime gold earned.,Numeric (no decimals),Larger is better,icons/leaderboard_total_gold.png
+total_hero_level,leaderboard_total_hero_level,Total Hero Level,Sum of all four heroes’ levels.,Numeric (no decimals),Larger is better,icons/leaderboard_total_hero_level.png

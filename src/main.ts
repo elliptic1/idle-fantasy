@@ -14,6 +14,7 @@ import { World, type Notice } from './world';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, setWorldVisible } from './party';
 import { PRODUCTS } from './iap/catalog';
+import { gamesServices, playGamesRow } from './games';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -521,6 +522,7 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
+    playGamesRow(),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours. Guardians only fall while you watch.`),
   );
@@ -748,4 +750,5 @@ selectTab('world');
 refreshHud();
 boot();
 void shop.start();
+gamesServices.start({ game, save, toast: showNotice });
 requestAnimationFrame(frame);
