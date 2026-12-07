@@ -15,7 +15,7 @@ It is optional and never in the way. The game works fully offline, signed out, o
 | Orchestration: 5 s snapshot tick, sign-in state, flush, cloud sync and autosave | `src/games/service.ts` |
 | Settings block (avatar and name, sign in, Achievements/Leaderboards, cloud status, Sync now, Load cloud save) | `src/games/settingsRow.ts`, `src/games/games.css` |
 | Native Capacitor plugin `PlayGames` (Java, same pattern as `BillingPlugin`) | `android/app/src/main/java/com/tbse/idlefantasy/PlayGamesPlugin.java` |
-| Ids (placeholders until Play Console has them) | `android/app/src/main/res/values/games_ids.xml` |
+| Ids (project id 804494729152 set; achievement/leaderboard ids are placeholders until Play Console has them) | `android/app/src/main/res/values/games_ids.xml` |
 | Import/verify ids from Play Console | `scripts/import-games-resources.ts` |
 | Icons and CSVs for Play Console | `scripts/render-games-icons.ts` → `docs/play-games/` |
 | Tests | `tests/games.test.ts` |
@@ -35,7 +35,8 @@ No other game code calls into this module. Most achievements are **derived from 
 
 - **Sign-in.** v2 signs the player in automatically at launch and shows only Play's small "Welcome back" banner. There is no blocking prompt. If the automatic attempt fails or the player declines, Settings › Google Play Games shows a **Sign in to Google Play Games** button, which calls `signIn()`.
 - **Never blocks.** Every native call resolves with `{signedIn:false}` or `{ok:false}` on failure. A native watchdog resolves after 30 s, and the JS side has its own timeout too. Nothing awaits Play Games on the game's main path.
-- **Unconfigured builds.** While `game_services_project_id` is a placeholder (not numeric), `PlayGamesPlugin.isConfigured()` is false. `PlayGamesSdk.initialize` is never called, the plugin logs once (`PlayGames: Play Games not configured`), and all calls return `reason:"unconfigured"`. An achievement or leaderboard whose id is still a placeholder returns `reason:"unknown-id"` and stays queued locally.
+- **Off by default (build flags).** Play Games needs two switches: gradle `-PplayGames=on`, which sets the `play_games_enabled` bool resource, and `VITE_PLAY_GAMES=1` for the web layer (settings row and service start). Without both, nothing initializes, even though the real project id (804494729152, Cloud project idle-fantasy-517001) is now in games_ids.xml.
+- **Unconfigured builds.** While the flag is off or `game_services_project_id` is a placeholder (not numeric), `PlayGamesPlugin.isConfigured()` is false. `PlayGamesSdk.initialize` is never called, the plugin logs once (`PlayGames: Play Games not configured`), and all calls return `reason:"unconfigured"`. An achievement or leaderboard whose id is still a placeholder returns `reason:"unknown-id"` and stays queued locally.
 - **Idempotent achievements.** Unlocked keys are remembered in localStorage `idle-fantasy.games`. Play is called only until it confirms. Incremental achievements use `setStepsImmediate`, which is idempotent.
 - **Offline queue.** Unlocks and scores made offline or signed out stay queued. They are flushed when sign-in succeeds, on resume, and on every tick while signed in.
 - **Leaderboard throttle.** At most one submission per leaderboard per 60 s, and only when the score beats the last one submitted.

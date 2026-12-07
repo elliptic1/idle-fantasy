@@ -17,6 +17,9 @@ android {
         versionCode 1
         versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Play Games Services stays off (SDK never initialised) unless built with -PplayGames=on, together with
+        // VITE_PLAY_GAMES=1 for the web layer (docs/play-games.md).
+        resValue "bool", "play_games_enabled", (project.findProperty("playGames") == "on") ? "true" : "false"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
