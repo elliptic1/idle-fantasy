@@ -1,7 +1,8 @@
 import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
-import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
+import { offlineWalk } from './bigworld/offline';
+import { migrateWorld } from './bigworld/migrate';
 // [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
 import { isPromoted, jobLevel, sanitizeJobsState } from './jobs/state';
@@ -41,6 +42,8 @@ export interface Away {
   walked?: number; found?: string[];
   /** Party wipes while away (the party regrouped at a camp). */
   wipes?: number;
+  /** "Walk there" (world rev 7): the destination reached while away, or why the party stopped short. */
+  arrived?: string; halted?: string;
 }
 /** 1.0 fields kept for the record after migration (unused by 1.1). */
 export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
@@ -86,7 +89,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
 
 // ---- caps ---------------------------------------------------------------------
 // FF pacing (Todd): about 1 classic-FF play hour per idle day; renown 10 (end of the main story) ~ day 27.
-export const levelCap = (g: Game) => 12 + 6 * g.renown;
+/** Hard ceiling on hero level (world rev 7, design §11.7): the antipode's monsters are about Lv 65. */
+export const MAX_HERO_LEVEL = 65;
+export const levelCap = (g: Game) => Math.min(MAX_HERO_LEVEL, 12 + 6 * g.renown);
 export const gearCap = (g: Game) => 10 + 12 * g.renown;
 /** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
 export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
@@ -597,13 +602,22 @@ export function settleAbsence(g: Game, now: number) {
   const totalAway = (prior?.seconds ?? 0) + elapsed;
   // Effective time is computed on the whole absence so repeated short peeks can't reset the taper.
   const eff = Math.min(effectiveSeconds(totalAway), awayCap(g)) - (prior?.effective ?? 0);
+  // Same simulation as live play: walk, fight, rest, wipe and regroup. Travel takes real time
+  // (world rev 7, design §11.6: the party keeps walking however long you are away); only the
+  // rewards are tapered and capped.
+  const walkedBefore = prior?.walked ?? 0;
+  const trip = g.world ? offlineWalk(g, elapsed, now) : null;
+  const tripNote = (a: Away) => {
+    a.walked = walkedBefore + (trip?.walked ?? 0);
+    a.found = [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40);
+    a.wipes = (prior?.wipes ?? 0) + (trip?.wipes ?? 0);
+    if (trip?.arrived) a.arrived = trip.arrived;
+    if (trip?.halted && !trip.arrived) a.halted = trip.halted;
+  };
   if (eff <= 0) {
-    if (prior) { prior.seconds = totalAway; prior.capped = true; }
+    if (prior) { prior.seconds = totalAway; prior.capped = true; tripNote(prior); }
     return;
   }
-  // Same simulation as live play: walk (capped per absence), fight, rest, wipe and regroup.
-  const walkedBefore = prior?.walked ?? 0;
-  const trip = g.world ? offlineWalk(g, eff, now, Math.max(0, OFFLINE_MAX_TILES - walkedBefore)) : null;
   const { xp, gold, kills, loot: found } = idleRewards(g, eff);
   if (xp < 1 && !prior) return;
   const lootFound = [...(prior?.loot ?? []), ...found];
@@ -611,9 +625,8 @@ export function settleAbsence(g: Game, now: number) {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,
     xp: (prior?.xp ?? 0) + xp, gold: (prior?.gold ?? 0) + gold, kills: (prior?.kills ?? 0) + kills,
     loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600 || (prior?.effective ?? 0) + eff >= awayCap(g),
-    walked: walkedBefore + (trip?.walked ?? 0), found: [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40),
-    wipes: (prior?.wipes ?? 0) + (trip?.wipes ?? 0),
   };
+  tripNote(g.pending);
 }
 
 /** Add the away rewards to the pools (nothing is spent) and equip any upgrades found. */
@@ -688,6 +701,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     // [jobs] repair a damaged jobs block once per load (never trust stored module state)
     if (!g.modules || typeof g.modules !== 'object' || Array.isArray(g.modules)) g.modules = {};
     g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
+    // World rev 7: re-lay an older world before the time away is walked on it.
+    if (g.world) migrateWorld(g);
     settleAbsence(g, now);
     return g as Game;
   } catch {

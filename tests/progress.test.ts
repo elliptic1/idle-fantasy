@@ -1,0 +1,37 @@
+// World rev 7 pacing (design §11.7): a casual player (2 x 30 min a day) on the big planet. Renown is
+// earned where the party fights, so it follows the distance from home; hero level caps at 65; a
+// 30-day player is just strong enough for the antipode, and a long absence with a huge bank cannot
+// skip the walk. tools/progress.ts prints the full table.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+import { dangerAt, DANGER_MAX } from '../src/bigworld/gen';
+import { awayThenSpend, simulate } from '../tools/progress';
+
+for (const seed of [7, 1337]) {
+  test(`casual 30 days (seed ${seed}): day 1 / 7 / 14 / 30 milestones`, () => {
+    const { milestones, saves } = simulate(seed, 30, [1, 7, 14, 30]);
+    const at = (d: number) => milestones.find(m => m.day === d)!;
+    const d1 = at(1), d7 = at(7), d14 = at(14), d30 = at(30);
+    // Day 1: the home lands. Low renown, low levels, still close to home.
+    assert.ok(d1.renown <= 3 && Math.max(...d1.lv) <= 12 && d1.s < 0.05, JSON.stringify(d1));
+    // Day 7: a week out, a fifth to a third of the way round.
+    assert.ok(d7.renown >= 3 && d7.renown <= 6 && d7.s > 0.15 && d7.s < 0.45, JSON.stringify(d7));
+    // Day 14: past half way in levels, well out into the world.
+    assert.ok(d14.renown >= 6 && d14.renown <= 9 && d14.s > 0.4 && d14.s < 0.8, JSON.stringify(d14));
+    // Day 30: at the antipode, at the level cap, just strong enough for it (not far beyond).
+    assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
+    assert.deepEqual(d30.lv, [65, 65, 65, 65], 'hero level 65 is the hard cap');
+    assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 0.8, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
+    // Progress never goes backwards (renown and power only rise).
+    for (let k = 1; k < milestones.length; k++) assert.ok(milestones[k].renown >= milestones[k - 1].renown && milestones[k].P >= milestones[k - 1].P - 1e-9);
+    // 14 days away on the day-7 save, then everything spent: a lot of levels, but renown (live-only)
+    // and the level cap hold, and the party is nowhere near the far side.
+    const a = awayThenSpend(saves.get(7)!, 14);
+    assert.equal(a.g.renown, a.renownBefore, 'renown is earned live, by fighting further out');
+    assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.levelCap(a.g));
+    assert.ok(Math.min(...a.g.heroes.map(h => h.level)) > Math.min(...saves.get(7)!.heroes.map(h => h.level)), 'the bank still buys levels');
+    assert.ok(E.partyPower(a.g) < dangerAt(1) - 2, `P ${E.partyPower(a.g).toFixed(2)} cannot take on the antipode`);
+    assert.ok(E.partyPower(a.g) < d14.P, 'two weeks away is worth less than a week of play');
+  });
+}
