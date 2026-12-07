@@ -94,17 +94,15 @@ export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) 
 export const uneff = (e: number) => e <= 9 ? Math.max(0, e) : 9 + (e - 9) / 0.6;
 /** Encounter level from the local danger and party power (design §4.2). */
 export const encounterLevel = (danger: number, power: number) => Math.max(0, danger, power - 1.5);
-/** Dungeon threat per floor: x1.07, so a 5-floor dungeon's last floor is ~x1.3 (gradual). */
-export const FLOOR_THREAT = 1.07;
+/** Dungeon threat per floor: x1.05, so a 5-floor dungeon's last floor is ~x1.22, one zone (gradual). */
+export const FLOOR_THREAT = 1.05;
 /**
  * Encounter level inside a dungeon / castle (world.ts interiorLevel): the entrance's level with
- * threat x1.07 per floor for normal foes. The mini-boss (a Great foe: x1.5 attack, ~x1.5 HP) and
- * the boss (x2.5 attack, BOSS_HP) fight at the entrance's threat: their size class is their step
- * up, so a boss chamber at an even match is the same ~8-of-10-round gear check as a guardian.
+ * threat x1.05 per floor. The mini-boss and the boss fight at their own floor's threat (the boss
+ * at the final floor's); their step up is their size class (SIZE_ATK, BOSS_HP), not their level.
  */
-export function dungeonLevel(entrance: number, power: number, floor: number, kind: 'normal' | 'mini' | 'boss' = 'normal') {
-  const climb = kind === 'normal' ? floor : 0;
-  return uneff(eff(encounterLevel(entrance, power)) + climb * Math.log(FLOOR_THREAT) / Math.log(3.4));
+export function dungeonLevel(entrance: number, power: number, floor: number, _kind: 'normal' | 'mini' | 'boss' = 'normal') {
+  return uneff(eff(encounterLevel(entrance, power)) + floor * Math.log(FLOOR_THREAT) / Math.log(3.4));
 }
 
 // ---- walls and retreat (design-research 01: spend, push to even fights, wipe, fall back a little) --
@@ -208,10 +206,18 @@ export const TOWN_RATE = 0.15;
 export const REST_AT = 0.3;
 export const REST_UNTIL = 0.95;
 export const RESPAWN_HP = 0.6;
-/** Foe attack threat by size: normal, Great / mini-boss x1.5, guardian / boss x2.5. */
-export const SIZE_ATK = [0, 1, 1.5, 2.5];
-/** A guardian's turn lands as 2-3 blows; together they take this share of one full x2.5 hit. */
-export const SIZE_HIT = [0, 1, 1, 0.6];
+/**
+ * Foe attack threat by size: normal, Great / mini-boss x1.5, guardian / boss only x1.45: most of a
+ * boss's threat is HP (combat.BOSS_HP) and move variety (combat.bossMove), not raw damage, so a
+ * boss hit at an even match takes ~20-35% of a hero's max HP.
+ */
+export const SIZE_ATK = [0, 1, 1.5, 1.45];
+/** Share of a full hit each turn lands (a guardian's 2-3 blows split this between them). */
+export const SIZE_HIT = [0, 1, 1, 1];
+/** Boss moves (combat.bossMove): the telegraphed big hit (~45% of a hero at even), the per-target area hit, the phase-2 boost to plain and area hits. */
+export const BOSS_BIG = 1.85, BOSS_AOE = 0.45, BOSS_ENRAGE = 1.2;
+/** No single hit takes more than this of a hero's max HP unless power/threat < ONE_SHOT_RATIO. */
+export const ONE_SHOT_CAP = 0.9, ONE_SHOT_RATIO = 0.6;
 
 export function heroHp(g: Game, i: number) {
   const h = g.heroes[i];

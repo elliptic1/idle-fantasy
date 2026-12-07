@@ -291,19 +291,34 @@ export class JobBattle {
    * [groups] A foe's turn in world.ts's FF-style rounds: `pain` (fraction of the party HP pool,
    * already scaled by painScale()) lands on one hero right away, with Cover and Ward as in foeStep.
    */
-  foeTurn(g: Game, pain: number): FoeHit | null {
+  foeTurn(g: Game, pain: number, cap = 1): FoeHit | null {
     if (!this.foe) return null;
     this.acc += pain;
-    return this.land(g, true);
+    return this.land(g, true, -1, cap);
   }
 
-  private land(g: Game, pool: boolean): FoeHit | null {
+  /**
+   * A boss's area attack: `painEach` (pool fraction per hero share) lands on every standing hero
+   * (no Cover: it hits everyone). Returns one hit per hero struck.
+   */
+  foeTurnAll(g: Game, painEach: number, cap = 1): FoeHit[] {
+    if (!this.foe) return [];
+    const out: FoeHit[] = [];
+    for (const t of [0, 1, 2, 3].filter(k => !this.down[k] && !this.airborne[k])) {
+      this.acc = painEach;
+      const hit = this.land(g, true, t, cap);
+      if (hit) out.push(hit);
+    }
+    return out;
+  }
+
+  private land(g: Game, pool: boolean, forced = -1, cap = 1): FoeHit | null {
     if (!this.foe) return null;
     const targets = [0, 1, 2, 3].filter(k => !this.down[k] && !this.airborne[k]);
     if (!targets.length) return null;
-    let target = targets[hash(this.foe.seed, this.foeTurns++, 7) % targets.length];
+    let target = forced >= 0 ? forced : targets[hash(this.foe.seed, this.foeTurns++, 7) % targets.length];
     let covered = false;
-    if (this.coverTurns > 0 && this.coverBy >= 0 && this.coverBy !== target && !this.down[this.coverBy] && !this.airborne[this.coverBy] && this.hp[target] < 0.5) {
+    if (forced < 0 && this.coverTurns > 0 && this.coverBy >= 0 && this.coverBy !== target && !this.down[this.coverBy] && !this.airborne[this.coverBy] && this.hp[target] < 0.5) {
       target = this.coverBy;
       covered = true;
       this.coverTurns--;
@@ -316,6 +331,7 @@ export class JobBattle {
     this.acc = 0;
     if (covered) frac *= this.coverK;
     if (blocked) { if (!pool) frac *= this.protectK; this.protectTurns--; }
+    frac = Math.min(frac, cap);   // economy.ONE_SHOT_CAP: no one-shot from full HP at a fair match
     this.hp[target] = Math.max(0, this.hp[target] - frac);
     const ko = this.hp[target] <= 1e-6;
     if (ko) { this.hp[target] = 0; this.down[target] = true; if (this.coverBy === target) this.coverTurns = 0; }

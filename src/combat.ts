@@ -28,7 +28,10 @@ export const BOSS_ROUNDS = 10;
  * foes' HP without their attack (Todd's "immune, but 4-5 rounds each" dungeon bug).
  */
 const MIN_ROUNDS = [0, 1, 2, 3];
-/** A guardian's / boss's HP in normal foes of its level: ~8 rounds (of BOSS_ROUNDS 10) at an even match. */
+/**
+ * A guardian's / boss's HP in normal foes of its level (most of the boss factor): with its longer
+ * rounds (BOSS_TIME / BOSS_ROUNDS) a boss lasts ~3.6x a normal foe, ~8 of its 10 rounds at even.
+ */
 export const BOSS_HP = 8;
 
 /** Foe HP for a new battle: the economy's monsterHp (bosses BOSS_HP), with the small floor above. */
@@ -189,6 +192,20 @@ export function revive(to: number) {
  * of the struck hero's max HP (averaged over the four heroes; no Protect / Cover). Used by
  * tools/combat-dump.ts and the combat balance tests.
  */
+/**
+ * A boss's move on its n-th turn (0-based). Every fourth turn it winds up (telegraphed: no damage,
+ * a warning shown a turn ahead), then lands a big single hit (economy.BOSS_BIG); the turn after a
+ * plain hit is an area attack, weaker per hero (BOSS_AOE). Below half HP it is enraged (phase 2,
+ * BOSS_ENRAGE), and its cycle tightens from four turns to three.
+ */
+export type BossMove = 'hit' | 'aoe' | 'windup' | 'big';
+export function bossMove(turn: number, last: BossMove | null, enraged: boolean): BossMove {
+  if (last === 'windup') return 'big';
+  const k = enraged ? turn % 3 : turn % 4;
+  if (enraged) return k === 0 ? 'aoe' : k === 1 ? 'windup' : 'hit';
+  return k === 1 ? 'aoe' : k === 2 ? 'windup' : 'hit';
+}
+
 export function expectedFight(g: Game, level: number, kind: 'normal' | 'mini' | 'boss') {
   const size = kind === 'normal' ? 1 : kind === 'mini' ? 2 : 3, boss = kind === 'boss';
   const hp = groupHp(g, level, [size])[0];

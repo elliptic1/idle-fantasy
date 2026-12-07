@@ -37,6 +37,9 @@ export function combatRow(g: E.Game): Row[] {
   for (let f = 0; f < 5; f++) add(`dungeon floor ${f + 1}`, E.dungeonLevel(P, P, f), 'normal');
   add('dungeon mini-boss (fl 3)', E.dungeonLevel(P, P, 2, 'mini'), 'mini');
   add('dungeon boss (fl 5)', E.dungeonLevel(P, P, 4, 'boss'), 'boss');
+  // The same 5-floor dungeon entered one zone lower, so its final floor (the boss) is an even match.
+  const low = E.uneff(E.eff(P) - 4 * Math.log(E.FLOOR_THREAT) / Math.log(3.4));
+  add('dungeon boss, fl 5 = even', E.dungeonLevel(low, low, 4, 'boss'), 'boss');
   for (const [r, name] of [[1.3, '+30%'], [1, 'even'], [0.7, '-30%']] as const) add(`boss ${name}`, levelAtRatio(P, r), 'boss');
   // A dungeon found in a calm region (entrance 2 levels under the party): encounterLevel's
   // P - 1.5 floor sets every fight (Todd's case: weak foes that still take rounds to kill).

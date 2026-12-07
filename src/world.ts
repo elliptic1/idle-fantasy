@@ -23,9 +23,10 @@ import {
   format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
+  BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
-import { ADD_HIT, BOSS_ROUNDS, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
+import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { stageFeet, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
@@ -234,6 +235,8 @@ interface Battle {
   sim: number; roundSim: number;
   /** Seconds left of the wipe beat (every hero down) before the camp respawn starts. */
   wipe: number;
+  /** Boss moves (combat.bossMove): turns taken, the last move (a wind-up is telegraphed a turn ahead), phase 2. */
+  bossTurn: number; bossLast: BossMove | null; enraged: boolean;
 }
 
 export class World {
@@ -389,6 +392,7 @@ export class World {
 
   /** [groups] The encounter pill: the group's label, with how many are still standing once some fall. */
   private battleLabel(b: Battle) {
+    if (b.bossLast === 'windup') return `${b.foes[0]?.name ?? b.foe.name} gathers power!`;
     const n = b.foes.length;
     if (n <= 1) return b.foe.name;
     let up = 0;   // as shown on screen: a foe counts as down once its knockout plays
@@ -1201,6 +1205,7 @@ export class World {
       actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
       floats: [], fx: [], flash: 0, done: 0, dealt: 0,
       round: 0, order: [], pos: 0, pause: 0.35, sim: 0, roundSim: roundSim(g, max, foe.boss, BOSS_TIME, foes.length), wipe: 0,
+      bossTurn: 0, bossLast: null, enraged: false,
     };
     // [jobs]
     this.jobs.begin(this.game, {
@@ -1415,14 +1420,50 @@ export class World {
     const lvl = b.foe.level ?? g.level;
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
-    const pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale());
+    let pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale());
+    // No one-shot from full HP unless the party is far underpowered (economy.ONE_SHOT_RATIO).
+    const cap = powerRatio(partyPower(g), lvl) >= ONE_SHOT_RATIO ? ONE_SHOT_CAP : 1;
+    if (guardian) {
+      // Bosses: variety, not raw damage (combat.bossMove). Phase 2 below half HP.
+      if (!b.enraged && m.hp < m.max * 0.5) {
+        b.enraged = true;
+        this.signals.toast({ title: `${m.name} is enraged!`, detail: 'Its attacks quicken and hit harder.', tone: 'boss' });
+      }
+      const move = bossMove(b.bossTurn++, b.bossLast, b.enraged);
+      b.bossLast = move;
+      if (b.enraged && move !== 'big') pain *= BOSS_ENRAGE;
+      if (move === 'windup') {
+        // Telegraphed a turn ahead: the HUD label reads "<boss> gathers power!" until the blow.
+        this.heroFloats.push({ text: 'Gathering power…', color: '#ffb36b', age: 0, x: 0, y: -10 });
+        this.signals.sound('spell');
+        return;
+      }
+      if (move === 'aoe') {
+        const each = pain * BOSS_AOE;
+        const hits = jb.foeTurnAll(g, each, cap);
+        g.hp = (g.hp ?? 1) - each * hits.length;
+        for (const hit of hits) {
+          queueFoeTurn(b, hit.target, Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), hit.frac, 1,
+            foeStyle(m.look.archetype, true), 'Sweep', m.look.hue, j, { blocked: hit.blocked, covered: false });
+        }
+        return;
+      }
+      if (move === 'big') pain *= BOSS_BIG;
+      g.hp = (g.hp ?? 1) - pain;
+      const hit = jb.foeTurn(g, pain, cap);
+      if (!hit) return;
+      const blows = move === 'big' ? 1 : 2 + (hash(g.seed, b.round * 31 + j, m.look.seed) >>> 8) % 2;
+      const per = hit.frac / blows;
+      queueFoeTurn(b, hit.target, Math.max(1, Math.round(per * heroHp(g, hit.target))), per, blows,
+        foeStyle(m.look.archetype, true), move === 'big' ? 'Crushing Blow' : attackName(m.look.archetype, true), m.look.hue, j,
+        { blocked: hit.blocked, covered: hit.covered });
+      return;
+    }
     g.hp = (g.hp ?? 1) - pain;
-    const hit = jb.foeTurn(g, pain);
+    const hit = jb.foeTurn(g, pain, cap);
     if (!hit) return;
-    const hits = guardian ? 2 + (hash(g.seed, b.round * 31 + j, m.look.seed) >>> 8) % 2 : 1;
-    const per = hit.frac / hits;
-    queueFoeTurn(b, hit.target, Math.max(1, Math.round(per * heroHp(g, hit.target))), per, hits,
-      foeStyle(m.look.archetype, guardian), attackName(m.look.archetype, guardian), m.look.hue, j,
+    queueFoeTurn(b, hit.target, Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), hit.frac, 1,
+      foeStyle(m.look.archetype, false), attackName(m.look.archetype, false), m.look.hue, j,
       { blocked: hit.blocked, covered: hit.covered });
   }
 
@@ -2190,7 +2231,9 @@ export class World {
       case 'mini': s.goal = null; this.interiorFight('mini'); break;
       case 'down': s.goal = null; s.fade = { kind: 'stairs', t: 0 }; this.signals.sound('land'); break;
       case 'boss':
-        s.goal = null; s.atBoss = true; s.bossWait = 0;
+        s.goal = null;
+        if (this.bossTooStrong()) return;
+        s.atBoss = true; s.bossWait = 0;
         if (!s.bossSeen) {
           s.bossSeen = true;
           this.signals.toast({ title: `${this.bossName()} waits beyond the door`, detail: 'Tap the screen to face it. Bosses need you here.', tone: 'boss' });
@@ -2380,6 +2423,18 @@ export class World {
     this.signals.save();
   }
 
+  /**
+   * Pre-boss check (walls / retreat): at the boss door, a party under WALL_RATIO power/threat does
+   * not go in; it climbs back out (progress kept) and trains on the overworld first.
+   */
+  private bossTooStrong() {
+    const ratio = powerRatio(partyPower(this.game), this.interiorLevel('boss'));
+    if (ratio >= WALL_RATIO) return false;
+    this.inside!.atBoss = false;
+    this.leaveInterior({ title: 'Too dangerous, training first', detail: `${this.bossName()} is too strong for now. The party trains outside; progress is kept.`, tone: 'boss' });
+    return true;
+  }
+
   private interiorFight(kind: 'fight' | 'mini' | 'boss') {
     const s = this.inside!, g = this.game;
     const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
@@ -2451,6 +2506,7 @@ export class World {
     }
     if (s.atBoss && !this.battle) {
       s.atBoss = false;
+      if (this.bossTooStrong()) return true;
       this.interiorFight('boss');
       return true;
     }
