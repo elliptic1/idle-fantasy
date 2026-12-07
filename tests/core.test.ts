@@ -196,7 +196,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   const place = (r: number, seed: number) => ({ ...placeForRegion(seed, r) });
   const g = E.loadSave(storage, 1000, place);
   assert.equal(store.get(E.BACKUP_KEY), raw, 'raw v2 JSON backed up');
-  assert.equal(g.version, 3);
+  assert.equal(g.version, 4); // v2 -> v3 -> v4 (jobs)
   for (const k of ['seed', 'xp', 'gold', 'xpTotal', 'goldTotal', 'distance', 'totalKills', 'chests', 'muted', 'music', 'introSeen', 'stamp'] as const) {
     assert.deepEqual(g[k], v2[k], k);
   }

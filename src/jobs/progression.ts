@@ -1,0 +1,157 @@
+// Job unlocks, job levels and job changes (docs/jobs-design.md §1, §3, §4). All spending is explicit:
+// job levels cost XP from the shared pool, attuning costs Star Shards.
+import { levelCost, type Game } from '../economy';
+import { angle, RADIUS, type V3 } from '../bigworld/sphere';
+import { JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, type Ability, type JobId } from './data';
+import { bestJobLevel, jobLevel, jobsState } from './state';
+import { trackJob } from './analytics';
+
+// ---- unlocks -------------------------------------------------------------------------------
+export interface UnlockStatus {
+  unlocked: boolean;
+  /** Every condition except the shard cost is met. */
+  ready: boolean;
+  missing: string[];
+  shards: number;
+  canAttune: boolean;
+}
+
+export const shardsAvailable = (g: Game) => Math.max(0, (g.world?.shards ?? 0) - jobsState(g).attuned);
+
+export function jobUnlockStatus(g: Game, id: JobId): UnlockStatus {
+  const st = jobsState(g);
+  const job = JOBS[JOB_INDEX[id]];
+  const u = job.unlock ?? {};
+  const shards = u.shards ?? 0;
+  if (st.unlocked.includes(id)) return { unlocked: true, ready: true, missing: [], shards, canAttune: false };
+  const missing: string[] = [];
+  for (const [req, lv] of u.jobs ?? []) if (bestJobLevel(g, req) < lv) missing.push(`${JOBS[JOB_INDEX[req]].name} Lv ${lv}`);
+  if (u.renown !== undefined && g.renown < u.renown) missing.push(`Renown ${u.renown}`);
+  if (u.quest && !st.flags.includes(u.quest) && !(u.questOrRenown !== undefined && g.renown >= u.questOrRenown)) {
+    missing.push(u.questOrRenown !== undefined ? `Quest “${u.questTitle ?? u.quest}” or Renown ${u.questOrRenown}` : `Quest “${u.questTitle ?? u.quest}”`);
+  }
+  const ready = missing.length === 0;
+  return { unlocked: false, ready, missing, shards, canAttune: ready && shards > 0 && shardsAvailable(g) >= shards };
+}
+
+function unlock(g: Game, id: JobId, source: 'attune' | 'quest' | 'rule' | 'migration') {
+  const st = jobsState(g);
+  if (st.unlocked.includes(id)) return false;
+  st.unlocked.push(id);
+  st.unlocked.sort((a, b) => JOB_INDEX[a] - JOB_INDEX[b]);
+  trackJob('job_unlock', { job: id, source });
+  return true;
+}
+
+/** Unlock every free job whose conditions are now met. Returns the newly unlocked ids. */
+export function refreshUnlocks(g: Game): JobId[] {
+  const out: JobId[] = [];
+  // Loop: one unlock can satisfy another job's prerequisites.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const job of JOBS) {
+      const s = jobUnlockStatus(g, job.id);
+      if (!s.unlocked && s.ready && s.shards === 0 && unlock(g, job.id, 'rule')) { out.push(job.id); changed = true; }
+    }
+  }
+  return out;
+}
+
+/** Spend Star Shards to unlock a ready job. */
+export function attuneJob(g: Game, id: JobId): boolean {
+  const s = jobUnlockStatus(g, id);
+  if (!s.canAttune) return false;
+  jobsState(g).attuned += s.shards;
+  unlock(g, id, 'attune');
+  refreshUnlocks(g);
+  return true;
+}
+
+/** Quest API: unconditional unlock. */
+export function grantJobUnlock(g: Game, id: JobId, source: 'quest' | 'migration' = 'quest') {
+  const done = unlock(g, id, source);
+  refreshUnlocks(g);
+  return done;
+}
+
+/** Quest API: set a story flag (e.g. 'quest:lost_verse'); free jobs it satisfies unlock at once. */
+export function setJobFlag(g: Game, flag: string) {
+  const st = jobsState(g);
+  if (!st.flags.includes(flag)) st.flags.push(flag);
+  return refreshUnlocks(g);
+}
+
+// ---- job levels ------------------------------------------------------------------------------
+export const jobLevelCap = (g: Game) => Math.min(JOB_LEVEL_MAX, 2 + Math.max(0, g.renown));
+
+/** XP to raise a job from `jl` to `jl + 1` for a hero at `heroLevel`. */
+export function jobLevelCost(heroLevel: number, jl: number) {
+  return Math.ceil(levelCost(Math.max(heroLevel, 3 * jl)) * (0.5 + 0.25 * jl));
+}
+
+export const learnedAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] =>
+  jobOf(job).abilities.filter(a => a.jl <= jobLevel(g, i, job));
+export const nextAbility = (g: Game, i: number, job = g.heroes[i].job): Ability | undefined =>
+  jobOf(job).abilities.find(a => a.jl > jobLevel(g, i, job));
+
+export function canJobLevel(g: Game, i: number) {
+  const h = g.heroes[i];
+  if (!h) return false;
+  const jl = jobLevel(g, i);
+  return jl < jobLevelCap(g) && g.xp >= jobLevelCost(h.level, jl);
+}
+
+/** Spend XP to raise hero i's current job level. Returns abilities learned, or null if not possible. */
+export function jobLevelUp(g: Game, i: number): Ability[] | null {
+  if (!canJobLevel(g, i)) return null;
+  const h = g.heroes[i];
+  const job = jobOf(h.job);
+  const jl = jobLevel(g, i);
+  const cost = jobLevelCost(h.level, jl);
+  g.xp -= cost;
+  jobsState(g).levels[i][job.id] = jl + 1;
+  trackJob('job_level_up', { hero: i, job: job.id, job_level: jl + 1, cost_xp: cost });
+  refreshUnlocks(g);
+  return job.abilities.filter(a => a.jl === jl + 1);
+}
+
+// ---- job change ------------------------------------------------------------------------------
+export const TOWN_RANGE_TILES = 80;
+
+export interface Where { inTown?: boolean; pos?: V3 }
+
+/** Record a town/port arrival (call from the world's town_arrived / port_arrived events). */
+export function noteTown(g: Game, town: { id: string; name: string }, p: V3) {
+  jobsState(g).lastTown = { id: town.id, name: town.name, p: [p[0], p[1], p[2]] };
+}
+
+/** Where job changes are allowed: in a town, near the last town visited, or before the first fight. */
+export function jobChangeAllowed(g: Game, where: Where = {}): { ok: boolean; reason: string; town: string } {
+  const t = jobsState(g).lastTown;
+  if (where.inTown) return { ok: true, reason: '', town: t?.name ?? 'town' };
+  if (g.totalKills === 0) return { ok: true, reason: '', town: 'camp' };
+  const p = where.pos ?? g.world?.p;
+  if (t && p && angle(t.p, p) * RADIUS <= TOWN_RANGE_TILES) return { ok: true, reason: '', town: t.name };
+  return { ok: false, reason: t ? `Return to ${t.name} or visit any town to change jobs.` : 'Visit a town to change jobs.', town: '' };
+}
+
+/**
+ * Change hero i to job `id`. Keeps the party at exactly four heroes, the hero's level and the
+ * job levels of every job. Fails (returns a reason) when locked, away from towns, or unchanged.
+ */
+export function changeJob(g: Game, i: number, id: JobId, where: Where = {}): { ok: boolean; reason: string } {
+  if (!Number.isInteger(i) || i < 0 || i >= g.heroes.length) return { ok: false, reason: 'No such hero.' };
+  const st = jobsState(g);
+  if (!st.unlocked.includes(id)) return { ok: false, reason: `${JOBS[JOB_INDEX[id]].name} is still locked.` };
+  const h = g.heroes[i];
+  const from = jobOf(h.job);
+  if (from.id === id) return { ok: false, reason: 'Already that job.' };
+  const at = jobChangeAllowed(g, where);
+  if (!at.ok) return { ok: false, reason: at.reason };
+  h.job = JOB_INDEX[id];
+  st.levels[i][id] ??= 1;
+  st.levels[i][from.id] ??= 1;
+  if (g.heroes.length !== 4) throw new Error('party must stay at four heroes');
+  trackJob('job_change', { hero: i, from_job: from.id, to_job: id, job_level: jobLevel(g, i), hero_level: h.level, town: at.town });
+  return { ok: true, reason: '' };
+}

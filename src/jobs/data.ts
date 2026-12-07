@@ -1,0 +1,415 @@
+// Job table for Idle Fantasy (docs/jobs-design.md). Pure data: no imports with side effects, so
+// economy.ts, art.ts and the tests can all read it without import cycles.
+//
+// The array index is the save value (hero.job). Indices 0-3 keep their 1.0 meaning
+// (Warrior, Knight, Rogue -> Thief, Arcanist -> Black Mage); never reorder, only append.
+import type { GearType } from '../sprite-forge.js';
+import type { Element, Spell } from '../content';
+
+export type AbilityKind =
+  | 'strike' | 'magic' | 'heal' | 'healAll' | 'raise' | 'protect' | 'haste' | 'slow' | 'song'
+  | 'steal' | 'flee' | 'cover' | 'jump' | 'summon' | 'drain' | 'sacrifice' | 'chakra' | 'lore'
+  | 'terrain' | 'dance';
+
+export interface Ability {
+  id: string;
+  name: string;
+  kind: AbilityKind;
+  /** Job level that teaches it. */
+  jl: number;
+  /** Damage multiplier, heal fraction or buff strength (kind-specific; see battle.ts). */
+  power: number;
+  element?: Element;
+  hits?: number;
+  /** Cooldown in this hero's turns. */
+  cd: number;
+  desc: string;
+}
+
+/** AI rules are ability kinds, tried in order; 'attack' (plain hit / hero-level skill) is implicit last. */
+export type AiRule = AbilityKind;
+
+export type Anim = 'slash' | 'thrust' | 'stab' | 'bolt' | 'flurry' | 'smash' | 'shoot' | 'jump' | 'strum' | 'spin' | 'iai';
+export type BodyKind = 'heavy' | 'light' | 'robe' | 'gi';
+export type HeadKind = 'hood' | 'hat' | 'horned' | 'plume' | 'dragon' | 'bandana' | 'feather' | 'straw' | 'turban' | 'mask' | 'circlet' | 'wide' | 'crown' | 'hair';
+
+export interface JobLook {
+  main: string; accent: string; hair: string; trim: string;
+  body: BodyKind; head: HeadKind;
+  cape?: boolean; scarf?: boolean; pauldrons?: boolean; sash?: boolean;
+  /** Drawn in hand instead of the weapon row's icon (the gear row keeps its own type). */
+  prop?: 'bow' | 'harp';
+}
+
+export interface Unlock {
+  /** Best job level any hero has reached in each listed job. */
+  jobs?: [JobId, number][];
+  renown?: number;
+  /** Quest flag ('quest:<name>'); satisfied by the flag OR by renown >= questOrRenown. */
+  quest?: string;
+  questTitle?: string;
+  questOrRenown?: number;
+  /** Star Shards to attune once everything else is met. */
+  shards?: number;
+}
+
+export interface Job {
+  id: JobId;
+  name: string;
+  role: string;
+  /** UI / effect colour (also the 1.0 colour for 0-3). */
+  color: string;
+  /** Gear family: weapon row type, armor row type, armor class (damage taken). */
+  weapon: GearType;
+  armor: GearType;
+  armorClass: 'heavy' | 'light' | 'robe';
+  /** Economy perk category: 0 battle gold, 1 party speed, 2 loot, 3 XP, -1 none. */
+  perkKind: -1 | 0 | 1 | 2 | 3;
+  perk: string;
+  /** Attack base and growth per hero level; speed, HP and magic multipliers. */
+  atk: [number, number];
+  spd: number; hp: number; mag: number;
+  anim: Anim;
+  look: JobLook;
+  abilities: Ability[];
+  ai: AiRule[];
+  /** Heal threshold (HP fraction) for heal/healAll rules. */
+  healAt?: number;
+  /** Berserker: ignores rules other than strike/drain and hits harder. */
+  berserk?: boolean;
+  /** Hero-level skills (1.0 "spells") for jobs 4+; 0-3 use content.ts SPELLS. */
+  strikes?: Spell[];
+  starting?: boolean;
+  unlock?: Unlock;
+}
+
+export const JOB_IDS = [
+  'warrior', 'knight', 'thief', 'blackmage', 'whitemage', 'monk', 'redmage', 'paladin', 'ranger', 'dragoon',
+  'summoner', 'bard', 'ninja', 'samurai', 'darkknight', 'timemage', 'bluemage', 'geomancer', 'dancer',
+  'berserker', 'sage',
+] as const;
+export type JobId = typeof JOB_IDS[number];
+
+const PERKS = ['+20% battle gold', 'Party attacks 10% faster', 'Finds more chests and loot', '+15% experience'] as const;
+const STRIKE_LEVELS = [3, 9, 18, 32, 55];
+const STRIKE_POWER = [1.8, 2.2, 2.8, 3.6, 4.8];
+function strikes(list: [string, Element][]): Spell[] {
+  return list.map(([name, element], k) => ({ name, element, level: STRIKE_LEVELS[k], power: STRIKE_POWER[k] }));
+}
+const a = (id: string, name: string, kind: AbilityKind, jl: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}): Ability =>
+  ({ id, name, kind, jl, power, cd, desc, ...extra });
+
+type Def = Omit<Job, 'id' | 'perk'>;
+const DEFS: Record<JobId, Def> = {
+  warrior: {
+    name: 'Warrior', role: 'Front-line damage', color: '#e0604a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
+    perkKind: 0, atk: [6, 2.4], spd: 1, hp: 1.25, mag: 0.6, anim: 'slash', starting: true,
+    look: { main: '#e0604a', accent: '#a01830', hair: '#a8401c', trim: '#e8b848', body: 'heavy', head: 'hair', cape: true, pauldrons: true },
+    abilities: [
+      a('power_slash', 'Power Slash', 'strike', 1, 1.6, 3, 'A heavy two-handed cut.'),
+      a('sunder', 'Sunder', 'strike', 2, 2.0, 4, 'Splits armor with an earth-shaking blow.', { element: 'earth' }),
+      a('brace', 'Brace', 'protect', 4, 0.6, 8, 'The party braces: less damage for a while.'),
+      a('twin_cleave', 'Twin Cleave', 'strike', 6, 1.3, 5, 'Two quick cleaves.', { hits: 2 }),
+      a('last_stand', 'Last Stand', 'strike', 8, 3.2, 8, 'Everything in one swing.'),
+    ],
+    ai: ['protect', 'strike'],
+  },
+  knight: {
+    name: 'Knight', role: 'Guard and cover', color: '#5f9de0', weapon: 'spear', armor: 'shield', armorClass: 'heavy',
+    perkKind: 1, atk: [5, 2.1], spd: 1, hp: 1.35, mag: 0.6, anim: 'thrust',
+    look: { main: '#5f9de0', accent: '#a01830', hair: '#8a6034', trim: '#e8b848', body: 'heavy', head: 'plume', pauldrons: true },
+    abilities: [
+      a('guard', 'Guard', 'cover', 1, 0.7, 4, 'Steps in front of a wounded ally.'),
+      a('lance_drive', 'Lance Drive', 'strike', 2, 1.8, 3, 'A running lance thrust.'),
+      a('shield_wall', 'Shield Wall', 'protect', 4, 0.6, 8, 'Locks shields: the party takes less damage.'),
+      a('valor_thrust', 'Valor Thrust', 'strike', 6, 2.6, 5, 'A thrust that never misses its mark.', { element: 'slash' }),
+    ],
+    ai: ['cover', 'protect', 'strike'],
+    unlock: { jobs: [['warrior', 2]], renown: 2 },
+  },
+  thief: {
+    name: 'Thief', role: 'Steal, flee, speed', color: '#7cc65a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
+    perkKind: 2, atk: [4.5, 2.0], spd: 1, hp: 0.95, mag: 0.7, anim: 'stab', starting: true,
+    look: { main: '#7cc65a', accent: '#38b4a0', hair: '#3a2838', trim: '#8c5838', body: 'light', head: 'hood', scarf: true },
+    abilities: [
+      a('pilfer', 'Pilfer', 'steal', 1, 1.5, 1, 'Lifts gold from the foe (once per fight).'),
+      a('slip_away', 'Slip Away', 'flee', 1, 1, 1, 'Leads the party out of a losing fight.'),
+      a('backstab', 'Backstab', 'strike', 2, 2.0, 3, 'Strikes from behind.'),
+      a('shadowstep', 'Shadowstep', 'strike', 4, 1.4, 4, 'Two cuts from the shadows.', { element: 'shadow', hits: 2 }),
+      a('gilded_fingers', 'Gilded Fingers', 'steal', 6, 2.5, 1, 'Steals far more gold (once per fight).'),
+    ],
+    ai: ['flee', 'steal', 'strike'],
+  },
+  blackmage: {
+    name: 'Black Mage', role: 'Elemental magic', color: '#b07ef0', weapon: 'staff', armor: 'armor', armorClass: 'robe',
+    perkKind: 3, atk: [5.5, 2.3], spd: 1, hp: 0.85, mag: 1.3, anim: 'bolt', starting: true,
+    look: { main: '#b07ef0', accent: '#e8b848', hair: '#6c6094', trim: '#e8b848', body: 'robe', head: 'hat' },
+    abilities: [
+      a('ember', 'Ember', 'magic', 1, 1.7, 2, 'A burst of fire.', { element: 'fire' }),
+      a('frost', 'Frost', 'magic', 2, 1.7, 2, 'A spray of ice.', { element: 'ice' }),
+      a('bolt', 'Bolt', 'magic', 4, 1.9, 2, 'A lightning strike.', { element: 'storm' }),
+      a('inferno', 'Inferno', 'magic', 6, 2.8, 4, 'A pillar of flame.', { element: 'fire' }),
+      a('void_tide', 'Void Tide', 'magic', 8, 3.6, 6, 'A wave of darkness.', { element: 'shadow' }),
+    ],
+    ai: ['magic'],
+  },
+  whitemage: {
+    name: 'White Mage', role: 'Heal, raise, ward', color: '#f0e6d2', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
+    perkKind: -1, atk: [4.2, 1.8], spd: 1, hp: 0.9, mag: 1.3, anim: 'bolt', starting: true, healAt: 0.55,
+    look: { main: '#f4eee2', accent: '#d84a4a', hair: '#c09450', trim: '#d84a4a', body: 'robe', head: 'hood' },
+    abilities: [
+      a('mend', 'Mend', 'heal', 1, 0.35, 1, 'Heals the most wounded ally.'),
+      a('revive', 'Revive', 'raise', 2, 0.4, 3, 'Brings a fallen ally back.'),
+      a('ward', 'Ward', 'protect', 4, 0.6, 8, 'A shimmering barrier over the party.'),
+      a('mend_all', 'Mend All', 'healAll', 6, 0.3, 4, 'Heals the whole party.'),
+      a('radiance', 'Radiance', 'magic', 8, 2.4, 4, 'Searing holy light.', { element: 'holy' }),
+    ],
+    ai: ['raise', 'healAll', 'heal', 'protect', 'magic'],
+    strikes: strikes([['Glimmer', 'holy'], ['Halo Tap', 'holy'], ['Chime of Dawn', 'holy'], ['Lantern Rite', 'holy'], ['Sunveil', 'holy']]),
+  },
+  monk: {
+    name: 'Monk', role: 'Fists, counters, self-heal', color: '#e8a040', weapon: 'staff', armor: 'helmet', armorClass: 'light',
+    perkKind: 0, atk: [5.8, 2.35], spd: 1.05, hp: 1.15, mag: 0.7, anim: 'flurry', starting: true,
+    look: { main: '#e8a040', accent: '#6a3a1c', hair: '#1e1626', trim: '#fff0a0', body: 'gi', head: 'bandana', sash: true },
+    abilities: [
+      a('twin_fist', 'Twin Fist', 'strike', 1, 0.9, 2, 'Two fast blows.', { hits: 2 }),
+      a('inner_calm', 'Inner Calm', 'chakra', 2, 0.3, 5, 'Breathes deep and heals itself.'),
+      a('rising_palm', 'Rising Palm', 'strike', 4, 2.2, 4, 'An upward palm that cracks stone.', { element: 'earth' }),
+      a('hundred_blows', 'Hundred Blows', 'strike', 6, 0.6, 6, 'A blur of strikes.', { hits: 5 }),
+    ],
+    ai: ['chakra', 'strike'],
+    strikes: strikes([['Knuckle Rush', 'earth'], ['Crane Kick', 'slash'], ['Tiger Palm', 'earth'], ['Mountain Fist', 'earth'], ['Skyward Kick', 'storm']]),
+  },
+  redmage: {
+    name: 'Red Mage', role: 'Light magic of both kinds', color: '#d8343c', weapon: 'sword', armor: 'armor', armorClass: 'light',
+    perkKind: 3, atk: [5.2, 2.15], spd: 1, hp: 1.0, mag: 1.1, anim: 'slash', healAt: 0.45,
+    look: { main: '#d8343c', accent: '#f4eee2', hair: '#e8c880', trim: '#e8b848', body: 'light', head: 'feather', cape: true },
+    abilities: [
+      a('flicker', 'Flicker', 'magic', 1, 1.4, 2, 'A small flame.', { element: 'fire' }),
+      a('red_mend', 'Mend', 'heal', 2, 0.25, 2, 'A light heal.'),
+      a('chill', 'Chill', 'magic', 4, 1.4, 2, 'A cold snap.', { element: 'ice' }),
+      a('red_revive', 'Revive', 'raise', 6, 0.3, 4, 'Brings a fallen ally back.'),
+      a('twin_spell', 'Twin Spell', 'magic', 8, 1.4, 4, 'Two bolts at once.', { element: 'storm', hits: 2 }),
+    ],
+    ai: ['raise', 'heal', 'magic'],
+    strikes: strikes([['Fencer Cut', 'slash'], ['Spellblade', 'fire'], ['Crimson Lunge', 'slash'], ['Rapier Storm', 'storm'], ['Scarlet Verse', 'fire']]),
+    unlock: { jobs: [['whitemage', 3], ['blackmage', 3]], shards: 1 },
+  },
+  paladin: {
+    name: 'Paladin', role: 'Cover, holy blade, heal', color: '#ffe08a', weapon: 'sword', armor: 'shield', armorClass: 'heavy',
+    perkKind: 1, atk: [5.6, 2.25], spd: 0.95, hp: 1.4, mag: 0.9, anim: 'smash', healAt: 0.4,
+    look: { main: '#eef0f8', accent: '#3c64c8', hair: '#ecc880', trim: '#e8b848', body: 'heavy', head: 'circlet', cape: true, pauldrons: true },
+    abilities: [
+      a('shelter', 'Shelter', 'cover', 1, 0.6, 3, 'Takes blows meant for a weak ally.'),
+      a('holy_edge', 'Holy Edge', 'strike', 2, 1.8, 3, 'A blade wreathed in light.', { element: 'holy' }),
+      a('lay_hands', 'Lay Hands', 'heal', 4, 0.35, 4, 'Heals an ally.'),
+      a('sanctuary', 'Sanctuary', 'protect', 6, 0.55, 8, 'Holy ground under the party.'),
+      a('judgment', 'Judgment', 'strike', 8, 3.0, 6, 'Light falls from above.', { element: 'holy' }),
+    ],
+    ai: ['cover', 'heal', 'protect', 'strike'],
+    strikes: strikes([['Oath Strike', 'holy'], ['Dawn Edge', 'holy'], ['Aegis Slam', 'earth'], ['Sun Lance', 'holy'], ['Heavensfall', 'holy']]),
+    unlock: { jobs: [['warrior', 4], ['whitemage', 4]], renown: 4 },
+  },
+  ranger: {
+    name: 'Ranger', role: 'Bow volleys', color: '#4f8a3c', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
+    perkKind: 2, atk: [5.4, 2.25], spd: 1.05, hp: 1.0, mag: 0.7, anim: 'shoot',
+    look: { main: '#4f8a3c', accent: '#c09450', hair: '#8a6034', trim: '#8c5838', body: 'light', head: 'feather', cape: true, prop: 'bow' },
+    abilities: [
+      a('aimed_shot', 'Aimed Shot', 'strike', 1, 1.7, 2, 'A careful shot.'),
+      a('twin_arrows', 'Twin Arrows', 'strike', 2, 1.0, 3, 'Two arrows at once.', { hits: 2 }),
+      a('flame_arrow', 'Flame Arrow', 'strike', 4, 1.8, 3, 'A burning arrow.', { element: 'fire' }),
+      a('arrow_rain', 'Arrow Rain', 'strike', 6, 0.7, 5, 'A storm of arrows.', { hits: 5 }),
+    ],
+    ai: ['strike'],
+    strikes: strikes([['Pinning Shot', 'slash'], ['Hawk Eye', 'storm'], ['Ember Quarrel', 'fire'], ['Gale Volley', 'storm'], ['Starshot', 'holy']]),
+    unlock: { jobs: [['thief', 2]], shards: 1 },
+  },
+  dragoon: {
+    name: 'Dragoon', role: 'Jump', color: '#4a5fc8', weapon: 'spear', armor: 'armor', armorClass: 'heavy',
+    perkKind: 0, atk: [5.9, 2.4], spd: 0.95, hp: 1.2, mag: 0.6, anim: 'jump',
+    look: { main: '#4a5fc8', accent: '#a8c0f0', hair: '#4a3420', trim: '#a8b6cc', body: 'heavy', head: 'dragon', pauldrons: true },
+    abilities: [
+      a('leap', 'Leap', 'jump', 1, 2.4, 2, 'Leaps out of reach and dives on the foe.'),
+      a('wyrm_thrust', 'Wyrm Thrust', 'strike', 2, 1.6, 3, 'A piercing thrust.'),
+      a('high_leap', 'High Leap', 'jump', 4, 3.2, 3, 'An even higher, harder dive.'),
+      a('wyrmbite', 'Wyrmbite', 'drain', 6, 1.8, 4, 'Drains the foe’s strength.'),
+    ],
+    ai: ['jump', 'drain', 'strike'],
+    strikes: strikes([['Skyward Thrust', 'slash'], ['Talon Dive', 'storm'], ['Scale Rend', 'slash'], ['Wyvern Fall', 'earth'], ['Comet Lance', 'storm']]),
+    unlock: { jobs: [['knight', 3]], quest: 'quest:trial_of_the_spire', questTitle: 'Trial of the Spire', questOrRenown: 6 },
+  },
+  summoner: {
+    name: 'Summoner', role: 'Summons', color: '#2fb3a0', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
+    perkKind: 3, atk: [4.2, 1.8], spd: 0.95, hp: 0.85, mag: 1.4, anim: 'bolt',
+    look: { main: '#2fb3a0', accent: '#e8b848', hair: '#3a8a6a', trim: '#e8b848', body: 'robe', head: 'horned' },
+    abilities: [
+      a('call_cinderwyrm', 'Call Cinderwyrm', 'summon', 1, 3.2, 5, 'A wyrm of embers breathes fire.', { element: 'fire' }),
+      a('call_rimefox', 'Call Rimefox', 'summon', 2, 3.2, 5, 'A frost fox howls a blizzard.', { element: 'ice' }),
+      a('call_thunderroc', 'Call Thunderroc', 'summon', 4, 3.6, 5, 'A great bird of storms.', { element: 'storm' }),
+      a('call_stonebear', 'Call Stonebear', 'summon', 6, 4.0, 5, 'A bear of living rock.', { element: 'earth' }),
+      a('call_dawnstag', 'Call Dawnstag', 'summon', 8, 5.0, 6, 'A stag of morning light.', { element: 'holy' }),
+    ],
+    ai: ['summon', 'magic'],
+    strikes: strikes([['Spirit Flick', 'holy'], ['Wisp Lash', 'storm'], ['Ember Familiar', 'fire'], ['Moonfox Bite', 'ice'], ['Elder Call', 'earth']]),
+    unlock: { jobs: [['blackmage', 4]], shards: 3 },
+  },
+  bard: {
+    name: 'Bard', role: 'Songs: buffs and regen', color: '#e48fc0', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
+    perkKind: 1, atk: [4.4, 1.9], spd: 1.05, hp: 0.95, mag: 1.0, anim: 'strum', healAt: 0.5,
+    look: { main: '#e48fc0', accent: '#5a3c86', hair: '#e07030', trim: '#e8b848', body: 'light', head: 'feather', cape: true, prop: 'harp' },
+    abilities: [
+      a('marching_tune', 'Marching Tune', 'song', 1, 1.2, 6, 'The party fights harder and mends a little.'),
+      a('soothing_air', 'Soothing Air', 'healAll', 2, 0.15, 4, 'A gentle healing melody.'),
+      a('battle_hymn', 'Battle Hymn', 'song', 4, 1.35, 6, 'A rousing hymn.'),
+      a('shrill_note', 'Shrill Note', 'magic', 6, 1.8, 3, 'A note sharp enough to cut.', { element: 'storm' }),
+    ],
+    ai: ['song', 'healAll', 'magic'],
+    strikes: strikes([['Sharp Chord', 'storm'], ['Echo Strike', 'slash'], ['Ballad Blade', 'holy'], ['Thunder Refrain', 'storm'], ['Final Verse', 'holy']]),
+    unlock: { quest: 'quest:lost_verse', questTitle: 'The Lost Verse', questOrRenown: 5 },
+  },
+  ninja: {
+    name: 'Ninja', role: 'Throw and speed', color: '#3a3a5a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
+    perkKind: 2, atk: [5.2, 2.2], spd: 1.2, hp: 0.95, mag: 0.8, anim: 'stab',
+    look: { main: '#3a3a5a', accent: '#d83848', hair: '#1e1626', trim: '#6a7896', body: 'light', head: 'mask', scarf: true },
+    abilities: [
+      a('shuriken', 'Shuriken', 'strike', 1, 1.6, 2, 'A spinning star.'),
+      a('vanish', 'Vanish', 'flee', 2, 1, 1, 'Smoke, and the party is gone.'),
+      a('fire_scroll', 'Fire Scroll', 'magic', 4, 1.9, 3, 'An inked scroll bursts into flame.', { element: 'fire' }),
+      a('thousand_stars', 'Thousand Stars', 'strike', 6, 0.8, 5, 'A fan of throwing stars.', { hits: 4 }),
+    ],
+    ai: ['flee', 'strike', 'magic'],
+    strikes: strikes([['Kunai Toss', 'slash'], ['Shadow Bind', 'shadow'], ['Mist Cut', 'ice'], ['Moonless Step', 'shadow'], ['Crescent Storm', 'storm']]),
+    unlock: { jobs: [['thief', 4], ['monk', 4]], shards: 2 },
+  },
+  samurai: {
+    name: 'Samurai', role: 'Quick-draw', color: '#c04a6a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
+    perkKind: 0, atk: [6.2, 2.45], spd: 0.95, hp: 1.2, mag: 0.6, anim: 'iai',
+    look: { main: '#c04a6a', accent: '#1e1626', hair: '#1e1626', trim: '#e8b848', body: 'heavy', head: 'wide', sash: true },
+    abilities: [
+      a('quick_draw', 'Quick Draw', 'strike', 1, 2.0, 3, 'Draws and cuts in one motion.'),
+      a('petal_cut', 'Petal Cut', 'strike', 2, 1.2, 3, 'Two cuts like falling petals.', { hits: 2 }),
+      a('moon_arc', 'Moon Arc', 'strike', 4, 2.6, 4, 'A pale crescent of steel.', { element: 'slash' }),
+      a('golden_edge', 'Golden Edge', 'strike', 6, 3.4, 6, 'A perfect, gleaming cut.', { element: 'holy' }),
+    ],
+    ai: ['strike'],
+    strikes: strikes([['Sheath Strike', 'slash'], ['Wind Cut', 'storm'], ['Ember Draw', 'fire'], ['Still Water', 'ice'], ['Sky Splitter', 'storm']]),
+    unlock: { jobs: [['warrior', 5], ['monk', 3]], shards: 3 },
+  },
+  darkknight: {
+    name: 'Dark Knight', role: 'Power for HP', color: '#6a3a6a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
+    perkKind: 0, atk: [6.2, 2.5], spd: 0.95, hp: 1.3, mag: 0.9, anim: 'smash',
+    look: { main: '#4a3048', accent: '#c02838', hair: '#d0c8ec', trim: '#8a6094', body: 'heavy', head: 'horned', cape: true, pauldrons: true },
+    abilities: [
+      a('dark_edge', 'Dark Edge', 'sacrifice', 1, 2.2, 2, 'Trades a little life for a dark blow.', { element: 'shadow' }),
+      a('life_thief', 'Life Thief', 'drain', 2, 1.6, 3, 'Drinks the foe’s life.', { element: 'shadow' }),
+      a('night_fall', 'Night Fall', 'sacrifice', 4, 3.0, 4, 'A heavier dark blow.', { element: 'shadow' }),
+      a('abyss', 'Abyss', 'strike', 6, 3.2, 6, 'The ground opens into darkness.', { element: 'shadow' }),
+    ],
+    ai: ['drain', 'sacrifice', 'strike'],
+    strikes: strikes([['Grim Cut', 'shadow'], ['Hollow Edge', 'shadow'], ['Dread Slam', 'earth'], ['Eclipse', 'shadow'], ['Black Sun', 'fire']]),
+    unlock: { jobs: [['knight', 4], ['blackmage', 3]], quest: 'quest:oath_of_shadow', questTitle: 'Oath of Shadow', questOrRenown: 7 },
+  },
+  timemage: {
+    name: 'Time Mage', role: 'Haste and slow', color: '#c8b040', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
+    perkKind: 1, atk: [4.4, 1.9], spd: 1.05, hp: 0.85, mag: 1.25, anim: 'bolt',
+    look: { main: '#c8b040', accent: '#3c3460', hair: '#9c90c0', trim: '#3c3460', body: 'robe', head: 'wide' },
+    abilities: [
+      a('quicken', 'Quicken', 'haste', 1, 1.25, 6, 'The party moves faster.'),
+      a('drag', 'Drag', 'slow', 2, 1.35, 6, 'The foe slows down.'),
+      a('gravity_well', 'Gravity Well', 'magic', 4, 2.2, 4, 'Crushing weight.', { element: 'earth' }),
+      a('meteor_rain', 'Meteor Rain', 'magic', 6, 3.4, 6, 'Stones fall from the sky.', { element: 'fire' }),
+    ],
+    ai: ['haste', 'slow', 'magic'],
+    strikes: strikes([['Tick', 'storm'], ['Hourglass', 'earth'], ['Rewind', 'ice'], ['Still Moment', 'holy'], ['Age of Stars', 'fire']]),
+    unlock: { jobs: [['redmage', 3]], shards: 2 },
+  },
+  bluemage: {
+    name: 'Blue Mage', role: 'Monster lore', color: '#2ab4e0', weapon: 'sword', armor: 'helmet', armorClass: 'light',
+    perkKind: 3, atk: [5.0, 2.1], spd: 1, hp: 1.0, mag: 1.15, anim: 'slash', healAt: 0.45,
+    look: { main: '#2ab4e0', accent: '#e8b848', hair: '#5c1c14', trim: '#1c5a8a', body: 'light', head: 'mask', cape: true },
+    abilities: [
+      a('learned_lore', 'Learned Lore', 'lore', 1, 1.8, 2, 'Turns the foe’s own kind of power back on it.'),
+      a('dew_drop', 'Dew Drop', 'heal', 2, 0.25, 3, 'A slime’s trick: soothing goo.'),
+      a('mimic_roar', 'Mimic Roar', 'lore', 4, 2.6, 4, 'A roar copied from a beast.'),
+      a('star_breath', 'Star Breath', 'magic', 6, 3.0, 5, 'Breathes starlight.', { element: 'holy' }),
+    ],
+    ai: ['heal', 'lore', 'magic'],
+    strikes: strikes([['Goo Toss', 'earth'], ['Moth Dust', 'shadow'], ['Wolf Fang', 'slash'], ['Crystal Gaze', 'ice'], ['Drake Breath', 'fire']]),
+    unlock: { renown: 4, shards: 2 },
+  },
+  geomancer: {
+    name: 'Geomancer', role: 'Terrain magic', color: '#8a6a3a', weapon: 'axe', armor: 'helmet', armorClass: 'light',
+    perkKind: 2, atk: [5.0, 2.1], spd: 1, hp: 1.05, mag: 1.1, anim: 'smash', healAt: 0.45,
+    look: { main: '#8a6a3a', accent: '#5f9488', hair: '#4a3420', trim: '#a8b6cc', body: 'light', head: 'turban', sash: true },
+    abilities: [
+      a('lay_of_land', 'Lay of the Land', 'terrain', 1, 1.8, 2, 'Calls on the land underfoot.'),
+      a('moss_balm', 'Moss Balm', 'heal', 2, 0.25, 3, 'A poultice of healing moss.'),
+      a('quake', 'Quake', 'magic', 4, 2.4, 4, 'The earth heaves.', { element: 'earth' }),
+      a('wild_ground', 'Wild Ground', 'terrain', 6, 3.0, 4, 'The land itself rises up.'),
+    ],
+    ai: ['heal', 'terrain', 'magic'],
+    strikes: strikes([['Pebble Sling', 'earth'], ['Rootsnare', 'earth'], ['Sandgale', 'storm'], ['Lava Vent', 'fire'], ['World Pulse', 'earth']]),
+    unlock: { jobs: [['monk', 2]], quest: 'quest:pact_of_stone', questTitle: 'Pact of Stone', questOrRenown: 5 },
+  },
+  dancer: {
+    name: 'Dancer', role: 'Random dances', color: '#f06a8a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
+    perkKind: 2, atk: [4.6, 1.95], spd: 1.1, hp: 0.95, mag: 1.0, anim: 'spin', healAt: 0.45,
+    look: { main: '#f06a8a', accent: '#f4d040', hair: '#a8401c', trim: '#f4d040', body: 'light', head: 'circlet', scarf: true },
+    abilities: [
+      a('whirl', 'Whirl', 'dance', 1, 1.8, 2, 'A dance with a random effect.'),
+      a('healing_step', 'Healing Step', 'healAll', 2, 0.15, 4, 'A soothing step heals the party.'),
+      a('sword_dance', 'Sword Dance', 'strike', 4, 1.0, 4, 'Three spinning cuts.', { hits: 3 }),
+      a('grand_waltz', 'Grand Waltz', 'song', 6, 1.3, 6, 'The whole party moves in time.'),
+    ],
+    ai: ['healAll', 'song', 'dance', 'strike'],
+    strikes: strikes([['Twirl', 'slash'], ['Ribbon Lash', 'storm'], ['Ember Tango', 'fire'], ['Moon Waltz', 'ice'], ['Sun Fiesta', 'holy']]),
+    unlock: { jobs: [['thief', 3], ['bard', 2]], shards: 1 },
+  },
+  berserker: {
+    name: 'Berserker', role: 'Always attacks, hits hard', color: '#a03a20', weapon: 'axe', armor: 'armor', armorClass: 'heavy',
+    perkKind: 0, atk: [6.6, 2.6], spd: 0.95, hp: 1.3, mag: 0.4, anim: 'smash', berserk: true,
+    look: { main: '#a03a20', accent: '#3c2228', hair: '#e07030', trim: '#6a7896', body: 'gi', head: 'horned', pauldrons: true },
+    abilities: [
+      a('frenzy', 'Frenzy', 'strike', 1, 1.5, 2, 'Wild swings.'),
+      a('crushing_blow', 'Crushing Blow', 'strike', 2, 2.2, 3, 'A blow that cracks the ground.', { element: 'earth' }),
+      a('bloodlust', 'Bloodlust', 'drain', 4, 1.8, 4, 'Feeds on the fight.'),
+      a('rampage', 'Rampage', 'strike', 6, 0.9, 5, 'Four savage blows.', { hits: 4 }),
+    ],
+    ai: ['drain', 'strike'],
+    strikes: strikes([['Maul', 'earth'], ['Howl', 'storm'], ['Bone Splitter', 'slash'], ['Red Fury', 'fire'], ['Worldbreaker', 'earth']]),
+    unlock: { jobs: [['warrior', 6]], renown: 6 },
+  },
+  sage: {
+    name: 'Sage', role: 'Healing and magic', color: '#5ad08a', weapon: 'staff', armor: 'armor', armorClass: 'robe',
+    perkKind: 3, atk: [4.8, 2.05], spd: 1, hp: 0.95, mag: 1.45, anim: 'bolt', healAt: 0.5,
+    look: { main: '#5ad08a', accent: '#f4eee2', hair: '#eef4fa', trim: '#e8b848', body: 'robe', head: 'crown', cape: true },
+    abilities: [
+      a('kindle', 'Kindle', 'magic', 1, 1.8, 2, 'Bright fire.', { element: 'fire' }),
+      a('sage_mend', 'Mend', 'heal', 2, 0.35, 1, 'Heals the most wounded ally.'),
+      a('sage_revive', 'Revive', 'raise', 4, 0.5, 3, 'Brings a fallen ally back strongly.'),
+      a('tempest', 'Tempest', 'magic', 6, 2.6, 3, 'A howling storm.', { element: 'storm' }),
+      a('aurora', 'Aurora', 'healAll', 8, 0.35, 4, 'Light that heals everyone.'),
+    ],
+    ai: ['raise', 'healAll', 'heal', 'magic'],
+    strikes: strikes([['Insight', 'holy'], ['Frost Rune', 'ice'], ['Ember Rune', 'fire'], ['Storm Rune', 'storm'], ['Starlit Word', 'holy']]),
+    unlock: { jobs: [['whitemage', 6], ['blackmage', 6]], renown: 8, shards: 5 },
+  },
+};
+
+export const JOBS: Job[] = JOB_IDS.map(id => {
+  const d = DEFS[id];
+  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive' };
+});
+
+export const JOB_INDEX: Record<JobId, number> = Object.fromEntries(JOB_IDS.map((id, i) => [id, i])) as Record<JobId, number>;
+export const STARTING_JOBS: JobId[] = JOBS.filter(j => j.starting).map(j => j.id);
+export const JOB_LEVEL_MAX = 8;
+/** New-game party (hero order Mira, Alden, Tavi, Iona). */
+export const NEW_PARTY: JobId[] = ['warrior', 'thief', 'whitemage', 'blackmage'];
+export const ARMOR_CLASS_DAMAGE = { heavy: 0.8, light: 1, robe: 1.15 } as const;
+
+export const jobOf = (index: number): Job => JOBS[index] ?? JOBS[0];
+export const isJobId = (v: unknown): v is JobId => typeof v === 'string' && (JOB_IDS as readonly string[]).includes(v);
+
+/** Quest flags that unlock jobs, for the quest generator. */
+export const JOB_QUEST_FLAGS = JOBS.filter(j => j.unlock?.quest).map(j => ({ flag: j.unlock!.quest!, job: j.id, title: j.unlock!.questTitle ?? j.name }));

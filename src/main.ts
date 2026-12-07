@@ -1,10 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
-import { SPELLS } from './content';
 import {
   attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  interval, jobs, levelAll, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  interval, jobs, levelAll, skillList, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -190,7 +189,7 @@ function heroRow(i: number) {
   const capped = h.level >= levelCap(game);
   const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
     if (!levelUp(game, i)) return;
-    const learned = SPELLS[h.job].find(s => s.level === h.level);
+    const learned = skillList(h.job).find(s => s.level === h.level);
     sfx('levelup');
     if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
     save();
@@ -226,7 +225,7 @@ function showHeroes() {
     const n = levelAll(game);
     if (!n) return;
     sfx('levelup');
-    const learned = game.heroes.flatMap((h, i) => SPELLS[h.job].filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
+    const learned = game.heroes.flatMap((h, i) => skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
     showNotice({ title: `${n} level${n > 1 ? 's' : ''} gained!`, detail: learned.length ? `New: ${learned.join(', ')}` : 'Your party grows stronger.', tone: 'level' });
     save();
     showHeroes();
