@@ -1,5 +1,6 @@
 package com.tbse.idlefantasy;
 
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -28,9 +29,12 @@ public class AnalyticsPlugin extends Plugin {
 
     private static final String TAG = "IdleAnalytics";
     private FirebaseAnalytics analytics;
+    private boolean debug;
 
     @Override
     public void load() {
+        // Debug variant = debuggable APK (BuildConfig is not generated in this project).
+        debug = (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         try {
             if (!FirebaseApp.getApps(getContext()).isEmpty()) {
                 analytics = FirebaseAnalytics.getInstance(getContext());
@@ -46,7 +50,7 @@ public class AnalyticsPlugin extends Plugin {
     public void info(PluginCall call) {
         JSObject ret = new JSObject();
         ret.put("available", analytics != null);
-        ret.put("debug", BuildConfig.DEBUG);
+        ret.put("debug", debug);
         call.resolve(ret);
     }
 
@@ -57,7 +61,7 @@ public class AnalyticsPlugin extends Plugin {
         if (analytics != null) {
             Bundle b = toBundle(call.getObject("params", new JSObject()));
             analytics.logEvent(name, b);
-            if (BuildConfig.DEBUG) Log.d(TAG, "logEvent " + name + " " + b);
+            if (debug) Log.d(TAG, "logEvent " + name + " " + b);
         }
         call.resolve();
     }
@@ -69,7 +73,7 @@ public class AnalyticsPlugin extends Plugin {
         String value = call.getData().isNull("value") ? null : call.getString("value");
         if (analytics != null) {
             analytics.setUserProperty(name, value);
-            if (BuildConfig.DEBUG) Log.d(TAG, "setUserProperty " + name + "=" + value);
+            if (debug) Log.d(TAG, "setUserProperty " + name + "=" + value);
         }
         call.resolve();
     }
