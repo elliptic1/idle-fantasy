@@ -9,7 +9,7 @@ import { Chart } from './stream';
 import { angle, bearingTo, cross, norm, RADIUS, tangent, turn, walk, type V3 } from './sphere';
 import {
   BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, REGEN, REST_AT, REST_RATE, REST_UNTIL,
-  RESPAWN_HP, TRAVEL, type Game,
+  RESPAWN_HP, retreatLevel, TRAVEL, type Game,
 } from '../economy';
 
 export const OFFLINE_MAX_TILES = 600;
@@ -45,16 +45,19 @@ export function farming(w: WorldSave, power: number, now = Date.now()) {
 export const dangerLimit = (power: number, farm: boolean) => farm ? power - 0.2 : power + 0.6;
 
 /**
- * Where a wiped party regroups: the nearest discovered town or port that is safe for it, else the
- * first walkable spot back toward the start where danger is at most power - 0.5.
+ * Where a wiped party regroups (design-research 01: fall back about two zones): the nearest
+ * discovered town or port no more dangerous than economy.retreatLevel(power, level), else the
+ * first walkable campfire spot back toward the start that is. `level` is the encounter level the
+ * party fell at (defaults to its power).
  */
-export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3): { p: V3; f: V3; name: string } {
+export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power): { p: V3; f: V3; name: string } {
+  const safe = retreatLevel(power, level);
   const pl = planet(seed);
   let best: { p: V3; name: string } | null = null, bd = 6000 / RADIUS;
   for (const e of w.journal ?? []) {
     if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') continue;
     const a = angle(from, e.p);
-    if (a < bd && danger(seed, e.p, pl.spawn) <= power - 0.3) { bd = a; best = { p: e.p, name: e.name }; }
+    if (a < bd && danger(seed, e.p, pl.spawn) <= safe) { bd = a; best = { p: e.p, name: e.name }; }
   }
   const face = (p: V3) => angle(p, from) * RADIUS > 1 ? bearingTo(p, from) : tangent(p, w.f);
   if (best) return { p: best.p, f: face(best.p), name: best.name };
@@ -64,7 +67,7 @@ export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3
     const n = walk(q, f, 120); q = n.p; f = n.f;
     if (angle(q, pl.spawn) * RADIUS < 120) break;
     const t = terrain(seed, q);
-    if (!BLOCKED[t] && !WATER[t] && danger(seed, q, pl.spawn) <= power - 0.5) return { p: q, f: face(q), name: 'a quiet camp' };
+    if (!BLOCKED[t] && !WATER[t] && danger(seed, q, pl.spawn) <= safe) return { p: q, f: face(q), name: 'a quiet camp' };
   }
   const p = angle(q, pl.spawn) * RADIUS < 120 ? pl.spawn : q;
   return { p, f: face(p), name: 'the starting meadow' };
@@ -161,7 +164,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = OF
     t += secs + 0.6;
     if (hp <= 0) {
       // Wipe: regroup at a camp; repeated wipes switch on farm mode.
-      const camp = respawnPoint(seed, w, power, p);
+      const camp = respawnPoint(seed, w, power, p, L);
       p = camp.p; f = camp.f; w.camp = camp.p;
       hp = RESPAWN_HP;
       recordWipe(w, power, at());

@@ -22,7 +22,7 @@ import {
   attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
   format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
-  partyDps, gearLevel, gearType, heroNames,
+  partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
 } from './economy';
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
@@ -300,7 +300,7 @@ export class World {
   private seaTiles = 0;
   /** Resting at a campfire to recover HP, and the defeat/respawn sequence. */
   private resting = false;
-  private defeat: { t: number; respawned: boolean; name: string } | null = null;
+  private defeat: { t: number; respawned: boolean; name: string; level?: number } | null = null;
   private farmShown = false;
   private arrived = new Map<string, number>();
   /** Optional heading bias from a module: a target point the autopilot drifts toward (drag overrides). */
@@ -626,7 +626,7 @@ export class World {
     this.game.hp = 0;
     this.heroFloats = [];
     this.jobs.end(); // [jobs]
-    this.defeat = { t: 0, respawned: false, name: '' };
+    this.defeat = { t: 0, respawned: false, name: '', level: this.game.level };
     this.signals.music('overworld');
   }
 
@@ -634,8 +634,10 @@ export class World {
     const d = this.defeat!, g = this.game, w = g.world!;
     d.t += dt;
     if (!d.respawned && d.t >= FALL + DIM) {
-      const power = partyPower(g);
-      const camp = respawnPoint(g.seed, w, power, this.pos);
+      const power = partyPower(g), fellAt = d.level ?? g.level;
+      const camp = respawnPoint(g.seed, w, power, this.pos, fellAt);
+      // A wall (the foes outclassed the party): a short retreat banner. Nothing is lost.
+      const wall = powerRatio(power, fellAt) < WALL_RATIO;
       recordWipe(w, power, Date.now());
       this.snapshot();
       this.jump(camp.p, camp.f);
@@ -646,7 +648,9 @@ export class World {
       this.farmShown = farm;
       this.signals.toast(farm
         ? { title: 'Your heroes need upgrades', detail: `Beaten again. The party regroups at ${camp.name} and trains nearby until you level heroes or upgrade gear.`, tone: 'boss' }
-        : { title: 'The party was defeated', detail: `They regroup at ${camp.name}. Spend XP and gold to grow stronger.`, tone: 'boss' });
+        : wall
+          ? { title: 'Retreat!', detail: `Too strong here. The party falls back to ${camp.name}. Nothing lost; spend XP and gold, then push again.`, tone: 'boss' }
+          : { title: 'The party was defeated', detail: `They regroup at ${camp.name}. Nothing lost; spend XP and gold to grow stronger.`, tone: 'boss' });
       this.signals.save();
     }
     if (d.t >= FALL + DIM + RISE) this.defeat = null;

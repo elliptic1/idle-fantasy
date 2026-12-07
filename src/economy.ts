@@ -90,8 +90,28 @@ export const gearCap = (g: Game) => 15 + 12 * g.renown;
 /** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
 export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
 export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) * 0.8));
+/** Inverse of eff(). */
+export const uneff = (e: number) => e <= 9 ? Math.max(0, e) : 9 + (e - 9) / 0.6;
 /** Encounter level from the local danger and party power (design §4.2). */
 export const encounterLevel = (danger: number, power: number) => Math.max(0, danger, power - 1.5);
+
+// ---- walls and retreat (design-research 01: spend, push to even fights, wipe, fall back a little) --
+// A "zone" is one step of enemy threat x1.22. Monster HP and damage scale 3.4^eff(L), so one zone
+// is ln 1.22 / ln 3.4 ≈ 0.163 levels of eff(L) and the threat-per-zone target holds by construction;
+// XP (2.6^) and gold (2.5^) then grow ≈ x1.17 per zone, the research's ≈ x1.18 drop curve.
+export const ZONE_THREAT = 1.22;
+export const ZONE = Math.log(ZONE_THREAT) / Math.log(3.4);
+/** Party power over the threat of encounter level L: 1 = an even fight, < 1 the foes outclass the party. */
+export const powerRatio = (power: number, level: number) => 3.4 ** (eff(power) - eff(level));
+/** Below this ratio a fight is a wall: a wipe there is a retreat, not bad luck. */
+export const WALL_RATIO = 0.8;
+/** How far a retreat falls back, in zones (threat / 1.22^2 ≈ 0.67x). */
+export const RETREAT_ZONES = 2;
+/**
+ * The danger a wiped party regroups at: RETREAT_ZONES below the weaker of the level it fell at
+ * and its own power, so it farms just behind the wall. Nothing is lost (levels, gear, gold, XP).
+ */
+export const retreatLevel = (power: number, level: number) => uneff(eff(Math.max(0, Math.min(power, level))) - RETREAT_ZONES * ZONE);
 
 // ---- heroes -----------------------------------------------------------------
 export function levelCost(level: number) {
