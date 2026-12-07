@@ -1,18 +1,36 @@
-// The globe map (design §5): an orthographic view of the planet drawn from explored fog cells.
+// The globe map (design §5, rev 7 §11.1-11.2): an orthographic view of the whole planet. Terrain comes
+// from the seeded biome/height cube-map (globe-terrain.ts) everywhere, dimmed where the party has not
+// been; explored ground at close zoom shows the real tiles from the fog cells. Places are pixel glyphs
+// with danger rings, rumoured ones a '?'; the sea moves.
 import { BIOMES } from '../palettes';
-import type { Explorer, JournalEntry } from './explore';
-import { cross, dot, norm, tileOf, type V3 } from './sphere';
+import type { Explorer } from './explore';
+import { cross, dot, faceCoords, faceOf, N, norm, type V3 } from './sphere';
 import type { PoiKind } from './gen';
+import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
+import { drawGlyph, pixelRing } from './glyphs';
+import { PIXEL_FONT } from '../ui/font';
 
 export const MAP_PX = 180;
 const HALF = MAP_PX / 2;
+/** Zoom range: the whole globe at 1; about four tiles per map pixel at the top (fog cells are 4 tiles). */
+export const ZOOM_MIN = 1, ZOOM_MAX = 1024;
+/** Above this zoom, explored ground is drawn from the fog cells (the real tiles). */
+const DETAIL_ZOOM = 180;
 
 export interface GlobeView { c: V3; u: V3; zoom: number }
-export interface GlobeScene { explorer: Explorer; party: V3; heading: V3; pole: V3; spawn: V3; selected?: string }
+/** A place symbol on the globe. */
+export interface GlobeMarker { id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string }
+export interface GlobeScene {
+  explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
+  markers: GlobeMarker[]; selected?: string; trail?: V3[]; dest?: V3;
+  /** Animation clock (seconds) for waves, lava and the selection pulse. */
+  time: number;
+}
 
 export const KIND_COLOR: Record<PoiKind, string> = {
   town: '#ffe066', port: '#ffd08a', dungeon: '#ff8a5c', landmark: '#c8c4ff', shard: '#ffffff',
   lair: '#ff4a6a', island: '#9ff0a0', wreck: '#c0a080', marvel: '#7ad8ff', castle: '#f0e0ff', wonder: '#ffd27a',
+  cave: '#c89a6a', tower: '#b8c8ff', shrine: '#9ff0e0', ruins: '#b0a090', volcano: '#ff6a3a',
 };
 
 /** Screen position of a surface point, or null when it is on the far side. */
@@ -38,66 +56,181 @@ export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
   v.u = norm([u[0] - c2[0] * d, u[1] - c2[1] * d, u[2] - c2[2] * d]);
 }
 
-const rgb = (c: readonly number[]) => [c[0], c[1], c[2]];
+/** Centre the view on p, keeping north (toward +z) up where possible. */
+export function centreGlobe(v: GlobeView, p: V3) {
+  v.c = norm(p);
+  const up: V3 = Math.abs(v.c[2]) > 0.98 ? [1, 0, 0] : [0, 0, 1];
+  const d = dot(up, v.c);
+  v.u = norm([up[0] - v.c[0] * d, up[1] - v.c[1] * d, up[2] - v.c[2] * d]);
+}
+
+const hash2 = (i: number, j: number, k: number) => {
+  let h = Math.imul(i ^ 0x27d4eb2d, 0x9e3779b1) ^ Math.imul(j + 0x165667b1, 0x85ebca77) ^ (k * 0x632be5ab);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return (h ^ (h >>> 13)) >>> 0;
+};
+const mix = (a: readonly number[], b: readonly number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const mul = (a: readonly number[], m: number) => [a[0] * m, a[1] * m, a[2] * m];
+const ROCK = [132, 124, 128], SNOW = [236, 240, 248], SAND = [222, 200, 140], LAVA = [255, 120, 40], DEEP = [26, 52, 104];
+
+/** Colour of a terrain cell (biome * 16 + band) with its texture dot (h) and the clock (waves, lava). */
+function terrainColor(v: number, h: number, frame: number): number[] {
+  const biome = v >> 4, bnd = v & 15, b = BIOMES[biome] ?? BIOMES[0];
+  if (bnd <= 2) {
+    // Sea: deeper is darker; waves glint and move.
+    let c = bnd === 0 ? mix(DEEP, b.water, 0.35) : bnd === 1 ? mix(DEEP, b.water, 0.7) : mix(b.water, [150, 210, 230], 0.25);
+    if (biome === 4) c = mix(c, [200, 220, 235], 0.45);   // polar sea ice
+    if (((h >>> 3) + frame) % 29 === 0) c = mix(c, [235, 245, 255], 0.6);
+    else if (((h >>> 9) + frame * 2) % 47 === 0) c = mix(c, [220, 238, 255], 0.35);
+    return c;
+  }
+  const t = b.turf, r = h % 16;
+  switch (biome) {
+    case 1: return r < 6 ? mul(t, 0.62) : r < 8 ? mul(t, 1.15) : t;                       // forest: tree clusters
+    case 2: return r < 3 ? mix(t, SAND, 0.6) : r === 3 ? mul(t, 0.82) : t;                 // desert: dune stipple
+    case 3: return r < 4 ? mix(t, b.water, 0.7) : r < 6 ? mul(t, 0.75) : t;                // swamp: pools
+    case 4: return r < 5 ? SNOW : mix(t, SNOW, 0.35);                                      // tundra: snow
+    case 5: return (r < 2 || ((h >>> 5) + frame) % 13 === 0) ? LAVA : r < 6 ? mul(t, 0.6) : t;   // lava: glowing cracks
+    case 7: return r < 4 ? mul(t, 0.8) : r < 6 ? mul(t, 1.12) : t;                          // hills
+    case 8: {                                                                               // mountains: rock, snowcaps
+      const rock = mix(t, ROCK, 0.6);
+      if (bnd >= 10) return r < 10 ? SNOW : rock;
+      return r < 5 ? mul(rock, 0.7) : r < 8 ? mul(rock, 1.2) : rock;
+    }
+    case 6: return bnd === 3 ? (r < 3 ? mul(SAND, 0.9) : SAND) : (r < 3 ? mul(t, 0.85) : t);   // coast: beaches
+    case 9: return r < 3 ? [170, 120, 220] : r < 5 ? mul(t, 0.7) : t;                        // the Veil
+    default: return r < 2 ? mix(t, [250, 236, 140], 0.5) : r < 4 ? mul(t, 0.88) : t;        // plains: flowers
+  }
+}
+
+/**
+ * Per-pixel geometry and lookups for one view (rebuilt only when the view, the fog or the terrain
+ * detail changes): animation frames then only recolour (waves, lava), which keeps the Map cheap.
+ * kind: 0 space, 1 rim, 2 terrain cell (v = biome*16+band), 3 explored fog cell (v = packed cell).
+ */
+interface PixCache { key: string; kind: Uint8Array; v: Uint16Array; h: Uint32Array; shade: Float32Array; seen: Uint8Array; complete: boolean }
+let pix: PixCache | null = null;
+const PIX = MAP_PX * MAP_PX;
+
+function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
+  const c = pix && pix.kind.length === PIX ? pix : { key, kind: new Uint8Array(PIX), v: new Uint16Array(PIX), h: new Uint32Array(PIX), shade: new Float32Array(PIX), seen: new Uint8Array(PIX), complete: true };
+  c.key = key; c.complete = true;
+  const e = cross(v.u, v.c), k = HALF * v.zoom, ex = s.explorer, ter = s.terrain;
+  const lvl = levelFor(v.zoom), n = BASE << lvl;
+  const detail = v.zoom >= DETAIL_ZOOM, dim = v.zoom >= 12;
+  // Texture dots about a pixel apiece at globe zooms; close up, patches of the finest cells (no static).
+  const tn = v.zoom > 96 ? BASE << 9 : n * 2;
+  for (let y = 0, o = 0; y < MAP_PX; y++) {
+    for (let x = 0; x < MAP_PX; x++, o++) {
+      const X = (x + 0.5 - HALF) / k, Y = -(y + 0.5 - HALF) / k;
+      const r2 = X * X + Y * Y;
+      if (r2 > 1) { c.kind[o] = r2 < 1.02 * 1.02 ? 1 : 0; continue; }
+      const Z = Math.sqrt(1 - r2);
+      const p: V3 = [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]];
+      const face = faceOf(p), fc = faceCoords(p, face);
+      const ti = Math.min(N - 1, Math.max(0, Math.floor(fc.a))), tj = Math.min(N - 1, Math.max(0, Math.floor(fc.b)));
+      c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);
+      c.shade[o] = 0.68 + 0.32 * Z;
+      const cell = detail ? ex.cell(face, ti, tj) : null;
+      if (cell) {
+        c.kind[o] = 3;
+        c.v[o] = cell.palette | (cell.water ? 16 : 0) | (cell.blocked ? 32 : 0) | (cell.dread ? 64 : 0);
+        continue;
+      }
+      const at = ter.at(face, fc.a, fc.b, lvl);
+      if (at.k < lvl) c.complete = false;
+      c.kind[o] = 2; c.v[o] = at.v;
+      // Unexplored is dimmer and cooler once the view is close enough for walked land to show.
+      c.seen[o] = !dim || ex.chunkSeen(face, ti, tj) ? 1 : 0;
+    }
+  }
+  return c;
+}
 
 export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: GlobeView, s: GlobeScene) {
   const data = img.data;
-  const e = cross(v.u, v.c);
   const k = HALF * v.zoom;
-  const ex = s.explorer;
-  for (let y = 0; y < MAP_PX; y++) {
-    for (let x = 0; x < MAP_PX; x++) {
-      const X = (x + 0.5 - HALF) / k, Y = -(y + 0.5 - HALF) / k;
-      const r2 = X * X + Y * Y;
-      const a = (y * MAP_PX + x) * 4;
-      let col: number[];
-      if (r2 > 1) {
-        col = [14, 16, 30];
-      } else {
-        const Z = Math.sqrt(1 - r2);
-        const p: V3 = [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]];
-        const t = tileOf(p);
-        const cell = ex.cell(t.face, t.i, t.j);
-        const shade = 0.55 + 0.45 * Z;
-        if (!cell) {
-          const grid = ((t.i >> 9) + (t.j >> 9)) & 1;
-          col = [34 + grid * 4, 38 + grid * 4, 62 + grid * 6].map(c => c * shade);
-        } else {
-          const b = BIOMES[cell.palette] ?? BIOMES[0];
-          col = cell.water ? rgb(b.water) : cell.blocked ? [128, 124, 136] : rgb(b.turf);
-          if (cell.dread) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
-          col = col.map(c => c * (0.75 + 0.25 * Z));
-        }
-      }
-      data[a] = col[0]; data[a + 1] = col[1]; data[a + 2] = col[2]; data[a + 3] = 255;
+  s.terrain.frame();
+  const frame = Math.floor(s.time * 4);
+  const key = `${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}`;
+  if (!pix || pix.key !== key || !pix.complete) pix = buildPixels(v, s, key);
+  const c = pix;
+  for (let o = 0, a = 0; o < PIX; o++, a += 4) {
+    const kd = c.kind[o];
+    let col: number[];
+    if (kd === 0) col = [14, 16, 30];
+    else if (kd === 1) col = [40, 60, 110];
+    else if (kd === 3) {
+      const pv = c.v[o], b = BIOMES[pv & 15] ?? BIOMES[0], h = c.h[o];
+      col = pv & 16 ? mix(b.water, [235, 245, 255], ((h >>> 3) + frame) % 29 === 0 ? 0.5 : 0) : pv & 32 ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(b.turf, 0.8) : b.turf);
+      if (pv & 64) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
+      col = mul(col, c.shade[o]);
+    } else {
+      col = terrainColor(c.v[o], c.h[o], frame);
+      if (!c.seen[o]) col = [col[0] * 0.62 + 8, col[1] * 0.62 + 10, col[2] * 0.62 + 24];
+      col = mul(col, c.shade[o]);
     }
+    data[a] = col[0]; data[a + 1] = col[1]; data[a + 2] = col[2]; data[a + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
 
-  // Intended great circle (dotted, ahead of the party).
-  const pc = norm([s.party[0] - s.pole[0] * dot(s.party, s.pole), s.party[1] - s.pole[1] * dot(s.party, s.pole), s.party[2] - s.pole[2] * dot(s.party, s.pole)]);
-  const bdir = cross(s.pole, pc);
-  ctx.fillStyle = '#ffe06699';
-  for (let i = 1; i < 240; i++) {
-    const t = i * Math.PI / 240 * Math.min(1, 4 / v.zoom + 0.02);
-    const q: V3 = [pc[0] * Math.cos(t) + bdir[0] * Math.sin(t), pc[1] * Math.cos(t) + bdir[1] * Math.sin(t), pc[2] * Math.cos(t) + bdir[2] * Math.sin(t)];
-    const sp = projectGlobe(v, q);
-    if (sp && i % 2 === 0) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
+  // Where the party has been (sampled trail).
+  if (s.trail?.length) {
+    ctx.fillStyle = '#ffffffaa';
+    for (const q of s.trail) { const sp = projectGlobe(v, q); if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1); }
   }
-  // Start point.
+  // The way ahead: to the "Walk there" destination (orange), else the intended great circle (yellow).
+  if (s.dest) {
+    const a0 = Math.acos(Math.max(-1, Math.min(1, dot(s.party, s.dest))));
+    const f = norm(cross(cross(s.party, s.dest), s.party));
+    ctx.fillStyle = '#ffa040';
+    const steps = Math.min(400, Math.max(8, Math.round(a0 * k / 2)));
+    for (let i = 1; i < steps; i++) {
+      if ((i + Math.floor(s.time * 6)) % 3 === 0) continue;
+      const tt = a0 * i / steps;
+      const q: V3 = [s.party[0] * Math.cos(tt) + f[0] * Math.sin(tt), s.party[1] * Math.cos(tt) + f[1] * Math.sin(tt), s.party[2] * Math.cos(tt) + f[2] * Math.sin(tt)];
+      const sp = projectGlobe(v, q);
+      if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
+    }
+  } else {
+    const pc = norm([s.party[0] - s.pole[0] * dot(s.party, s.pole), s.party[1] - s.pole[1] * dot(s.party, s.pole), s.party[2] - s.pole[2] * dot(s.party, s.pole)]);
+    const bdir = cross(s.pole, pc);
+    ctx.fillStyle = '#ffe06699';
+    for (let i = 1; i < 240; i++) {
+      const t = i * Math.PI / 240 * Math.min(1, 4 / v.zoom + 0.02);
+      const q: V3 = [pc[0] * Math.cos(t) + bdir[0] * Math.sin(t), pc[1] * Math.cos(t) + bdir[1] * Math.sin(t), pc[2] * Math.cos(t) + bdir[2] * Math.sin(t)];
+      const sp = projectGlobe(v, q);
+      if (sp && i % 2 === 0) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
+    }
+  }
+  // Places: glyphs with danger rings; the selected one pulses and is named.
+  const shown = s.markers.map(m => ({ m, sp: projectGlobe(v, m.p) })).filter(o => o.sp) as { m: GlobeMarker; sp: { x: number; y: number; z: number } }[];
+  shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
+  for (const { m, sp } of shown) {
+    if (m.ring) pixelRing(ctx, sp.x, sp.y, 6, m.ring);
+    drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint);
+  }
+  const sel = shown.find(o => o.m.id === s.selected);
+  if (sel) {
+    const r = 8 + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
+    pixelRing(ctx, sel.sp.x, sel.sp.y, r, '#ffffff');
+    pixelRing(ctx, sel.sp.x, sel.sp.y, r + 1, '#10121e');
+    const label = sel.m.label;
+    if (label) {
+      ctx.font = `bold 8px ${PIXEL_FONT}`;
+      ctx.textAlign = 'center';
+      const w = Math.ceil(ctx.measureText(label).width) + 6;
+      const lx = Math.max(w / 2 + 1, Math.min(MAP_PX - w / 2 - 1, Math.round(sel.sp.x)));
+      const ly = sel.sp.y > 24 ? Math.round(sel.sp.y) - 14 : Math.round(sel.sp.y) + 14;
+      ctx.fillStyle = '#10121ed8';
+      ctx.fillRect(Math.round(lx - w / 2), ly - 7, w, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, lx, ly);
+    }
+  }
+  // Home (a white cross).
   const st = projectGlobe(v, s.spawn);
   if (st) { ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(st.x) - 1, Math.round(st.y), 3, 1); ctx.fillRect(Math.round(st.x), Math.round(st.y) - 1, 1, 3); }
-  // Places.
-  for (const j of ex.journal) {
-    const sp = projectGlobe(v, j.p);
-    if (!sp) continue;
-    const x = Math.round(sp.x), y = Math.round(sp.y);
-    const sel = j.id === s.selected;
-    ctx.fillStyle = '#10121e';
-    ctx.fillRect(x - (sel ? 3 : 2), y - (sel ? 3 : 2), sel ? 7 : 5, sel ? 7 : 5);
-    ctx.fillStyle = KIND_COLOR[j.kind];
-    ctx.fillRect(x - (sel ? 2 : 1), y - (sel ? 2 : 1), sel ? 5 : 3, sel ? 5 : 3);
-  }
   // Party with heading.
   const pp = projectGlobe(v, s.party);
   if (pp) {
@@ -113,10 +246,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
 }
 
-/** Journal entry nearest a map tap (within 7 px). */
-export function hitGlobe(v: GlobeView, journal: JournalEntry[], x: number, y: number) {
-  let best: JournalEntry | null = null, bd = 7;
-  for (const j of journal) {
+/** Marker nearest a map tap (within 7 px). */
+export function hitGlobe<T extends { p: V3 }>(v: GlobeView, items: T[], x: number, y: number): T | null {
+  let best: T | null = null, bd = 7;
+  for (const j of items) {
     const sp = projectGlobe(v, j.p);
     if (!sp) continue;
     const d = Math.hypot(sp.x - x, sp.y - y);

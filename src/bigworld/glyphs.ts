@@ -1,0 +1,197 @@
+// Pixel-art map symbols (design §11.1, world rev 7): one 9x9 glyph per kind of place (towns by tier),
+// a '?' for places only heard of, and a danger ring coloured against the party's power. Drawn with
+// fillRect only, so they stay crisp at any canvas scale.
+import type { PlaceTier } from './places';
+
+const C: Record<string, string> = {
+  k: '#10121e', w: '#f2e6c8', r: '#d0483c', n: '#7a4a2a', g: '#a8a8b8', d: '#2a2436', y: '#ffe066',
+  b: '#5aa8e8', l: '#e8f0ff', o: '#ff8a2a', f: '#ffd040', c: '#7af0e0', p: '#a070e0', s: '#e8d8a0',
+};
+
+const G: Record<string, string[]> = {
+  hamlet: [
+    '.........',
+    '....k....',
+    '...krk...',
+    '..krrrk..',
+    '.krrrrrk.',
+    '..kwwwk..',
+    '..kwnwk..',
+    '..kkkkk..',
+    '.........',
+  ],
+  town: [
+    '.k.......',
+    'kyk......',
+    'kgk..k...',
+    'kgk.krk..',
+    'kgkkrrrk.',
+    'kgkrrrrrk',
+    'kgkkwwwk.',
+    'kgkkwnwk.',
+    'kkkkkkkk.',
+  ],
+  city: [
+    'k.k...k.k',
+    'kgk...kgk',
+    'kgkkkkkgk',
+    'kgkrrrkgk',
+    'kggkrkggk',
+    'kgggggggk',
+    'kgggkgggk',
+    'kgggngggk',
+    'kkkkkkkkk',
+  ],
+  castle: [
+    '....kr...',
+    '....kkr..',
+    '.k.kgk.k.',
+    '.kgkgkgk.',
+    '.kgggggk.',
+    '.kgkgkgk.',
+    '.kggnggk.',
+    '.kggnggk.',
+    '.kkkkkkk.',
+  ],
+  port: [
+    '....k....',
+    '...klk...',
+    '....k....',
+    '..kkkkk..',
+    '....k....',
+    '.k..k..k.',
+    '.kl.k.lk.',
+    '..kllllk.',
+    '...kkkk..',
+  ],
+  dungeon: [
+    '.........',
+    '...kkk...',
+    '..kgggk..',
+    '.kggdggk.',
+    '.kgdddgk.',
+    '.kgdddgk.',
+    '.kgdddgk.',
+    'kkkkkkkkk',
+    '.........',
+  ],
+  cave: [
+    '.........',
+    '...kkk...',
+    '..knnnk..',
+    '.knnnnnk.',
+    'knnkkknnk',
+    'knkdddknk',
+    'kndddddnk',
+    'kkkkkkkkk',
+    '.........',
+  ],
+  tower: [
+    '...kkk...',
+    '...kpk...',
+    '..kgggk..',
+    '..kgkgk..',
+    '..kgggk..',
+    '..kgkgk..',
+    '..kgggk..',
+    '.kkgngkk.',
+    '.kkkkkkk.',
+  ],
+  shrine: [
+    '....c....',
+    '...kck...',
+    '..kkkkk..',
+    '.kwwwwwk.',
+    '..kw.wk..',
+    '..kw.wk..',
+    '..kw.wk..',
+    '.kkkkkkk.',
+    '.........',
+  ],
+  ruins: [
+    '.........',
+    '.k.......',
+    'kgk...k..',
+    'kgk..kgk.',
+    'kgk..kgk.',
+    'kgk.kkgk.',
+    'kgkkggkgk',
+    'kkkkkkkkk',
+    '.........',
+  ],
+  volcano: [
+    '...f.f...',
+    '....o....',
+    '...kok...',
+    '..knonk..',
+    '..knnnk..',
+    '.knnonnk.',
+    'knnnnnnnk',
+    'kkkkkkkkk',
+    '.........',
+  ],
+  rumour: [
+    '..kkkkk..',
+    '.kyyyyyk.',
+    '.kyk.kyk.',
+    '..k.kyyk.',
+    '...kyyk..',
+    '...kyk...',
+    '...kkk...',
+    '...kyk...',
+    '...kkk...',
+  ],
+  sight: [
+    '.........',
+    '.........',
+    '....k....',
+    '...kyk...',
+    '..kyyyk..',
+    '...kyk...',
+    '....k....',
+    '.........',
+    '.........',
+  ],
+};
+
+/** Glyph name for a kind of place (towns by tier). */
+export function glyphName(kind: string, tier?: PlaceTier) {
+  if (kind === 'town') return tier === 'city' ? 'city' : tier === 'hamlet' ? 'hamlet' : 'town';
+  return G[kind] ? kind : 'sight';
+}
+
+/** Draw a glyph centred on (x, y). `tint` replaces the yellow of the minor-sight diamond. */
+export function drawGlyph(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, tint?: string) {
+  const g = G[name] ?? G.sight;
+  const x0 = Math.round(x) - 4, y0 = Math.round(y) - 4;
+  for (let r = 0; r < 9; r++) {
+    const row = g[r];
+    for (let c = 0; c < 9; c++) {
+      const ch = row[c];
+      if (ch === '.') continue;
+      ctx.fillStyle = ch === 'y' && tint && name === 'sight' ? tint : C[ch];
+      ctx.fillRect(x0 + c, y0 + r, 1, 1);
+    }
+  }
+}
+
+/** A 1-pixel ring (midpoint circle), for danger rings and the selection pulse. */
+export function pixelRing(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) {
+  cx = Math.round(cx); cy = Math.round(cy);
+  ctx.fillStyle = color;
+  let x = r, y = 0, err = 1 - r;
+  while (x >= y) {
+    for (const [a, b] of [[x, y], [y, x], [-y, x], [-x, y], [-x, -y], [-y, -x], [y, -x], [x, -y]]) ctx.fillRect(cx + a, cy + b, 1, 1);
+    y++;
+    if (err < 0) err += 2 * y + 1;
+    else { x--; err += 2 * (y - x) + 1; }
+  }
+}
+
+/** Danger tier of a place against the party's power: 0 easy … 4 deadly. */
+export function dangerTier(placeDanger: number, power: number) {
+  const d = placeDanger - power;
+  return d <= -1 ? 0 : d <= 0.3 ? 1 : d <= 1 ? 2 : d <= 2 ? 3 : 4;
+}
+export const DANGER_COLOR = ['#6ad46a', '#e8e060', '#ff9a3a', '#ff4a4a', '#c040ff'];
+export const DANGER_LABEL = ['Easy', 'Fair', 'Tough', 'Dangerous', 'Deadly'];

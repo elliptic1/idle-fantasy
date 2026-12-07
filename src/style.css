@@ -367,6 +367,9 @@ strong.tappable:hover { color: var(--gold-hi); }
 .map-tools .buy { min-width: 4.2em; }
 .map-filters { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); margin: calc(3 * var(--px)) 0; }
 .map-index { flex: 0 0 auto; width: 2em; text-align: center; color: var(--gold); font: 700 var(--fs-m) var(--font); }
+.map-glyph { flex: 0 0 auto; width: calc(26 * var(--px)); height: calc(26 * var(--px)); image-rendering: pixelated; }
+.map-row .map-danger { font-weight: 700; }
+.map-tools .buy { min-width: 3.4em; }
 
 /* Shop. */
 .shop-row .shop-now { color: var(--xp); }

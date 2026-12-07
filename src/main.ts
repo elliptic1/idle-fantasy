@@ -3,7 +3,7 @@ import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import {
   attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  ACTIVE_BONUS, EARLY_MAX_HOURS, EARLY_RENOWN, armoryHas, buyTier, moduleState, tierPrice, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryHas, buyTier, moduleState, tierPrice, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -11,10 +11,15 @@ import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMus
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
-import { hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, type GlobeView } from './bigworld/mapview';
-import type { JournalEntry } from './bigworld/explore';
-import { angle, RADIUS } from './bigworld/sphere';
+import { centreGlobe, hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, ZOOM_MAX, ZOOM_MIN, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { globeTerrain } from './bigworld/globe-terrain';
+import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
+import { placeDanger, placesOf, type PlaceTier } from './bigworld/places';
+import { etaSeconds, formatEta } from './bigworld/travel';
+import { angle, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
+import { migrateWorld } from './bigworld/migrate';
+import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { PRODUCTS } from './iap/catalog';
@@ -55,6 +60,9 @@ const storage = {
 };
 // 1.0 saves are backed up once to idle-fantasy.v2.bak, then migrated (party placed on the planet).
 const game = loadSave(storage, Date.now(), (region, seed) => ({ ...placeForRegion(seed, region) }));
+// World rev 7 (design §11.8): new games and older worlds start at home on the big planet; heroes,
+// gold, renown and purchases are kept.
+const worldMigrated = migrateWorld(game);
 const scrim = byId('scrim');
 const footer = document.querySelector<HTMLElement>('.controls')!;
 const hint = byId('hint');
@@ -79,7 +87,7 @@ const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', gea
 const SUBTITLES: Record<string, string> = {
   heroes: 'Spend XP to level up your party',
   gear: 'Spend gold to upgrade each item',
-  map: 'Places your party has found on the globe',
+  map: 'Places you know of: tap one to find it, then walk or warp',
   quests: 'Story, dailies and the town boards',
   shop: 'Optional boosts',
   settings: '',
@@ -193,6 +201,12 @@ const world = new World(canvas, game, {
   region: () => { refreshHud(); if (panel === 'map') showMap(); },
 });
 // [jobs] remember the last town/port for job changes
+if (worldMigrated || game.world?.relaid) {
+  const told = game.world!.relaid;
+  game.world!.relaid = undefined;
+  save();
+  if (told) queue.push({ title: 'The world has grown', detail: 'Your party is back home on a much larger world. Heroes, gold and gear are kept. Listen for rumours in town to find new places.' } as Notice);
+}
 world.events.on('town_arrived', e => noteTown(game, e, world.pos));
 world.events.on('port_arrived', e => noteTown(game, e, world.pos));
 // [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
@@ -235,6 +249,12 @@ quests = installQuests({
     travel: id => warpTo(id),
   },
 });
+// World rev 7 (design §11.4): whoever gave a board, story or side quest tells of a place further out.
+quests.system.onClaimed = q => {
+  if (q.source === 'daily' || q.source === 'weekly') return;
+  const [p] = world.revealRumours(world.pos, 1, 'your quest giver');
+  if (p) showNotice({ title: `Word of ${p.name}`, detail: `Your quest giver told you of it · added to the Map`, tone: 'region' });
+};
 
 // [analytics] Big World events and interior track() calls feed the analytics module (a no-op backend unless enabled).
 if (ANALYTICS_ENABLED) {
@@ -261,7 +281,7 @@ function refreshHud() {
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
-  byId('biome').textContent = `${world.placeName} · Lv ${Math.round(world.placeLevel)}`;
+  byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
   const over = world.placeLevel - world.power;
   const gate = byId('gate');
@@ -680,56 +700,112 @@ function showGear() {
 }
 
 // ---- Map ---------------------------------------------------------------------------
-// ---- Map: fogged globe + journal (Big World) ------------------------------------------------
+// ---- Map: the globe + known places (Big World, rev 7 design §11) ----------------------------
 const KIND_LABEL: Record<string, string> = {
   town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
   lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle', wonder: 'Wonder',
+  cave: 'Cave', tower: 'Tower', shrine: 'Shrine', ruins: 'Ruins', volcano: 'Volcano',
 };
+const TIER_LABEL: Record<string, string> = { hamlet: 'Hamlet', town: 'Town', city: 'Walled city' };
 const FILTERS: [string, string[]][] = [
-  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island', 'wonder']],
-  ['Wrecks', ['wreck']], ['Shards', ['shard']], ['Guardians', ['lair']],
+  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon', 'cave', 'tower', 'volcano', 'ruins']],
+  ['Castles', ['castle', 'ruins']], ['Other', ['shrine', 'landmark', 'marvel', 'island', 'wonder', 'wreck', 'shard', 'lair']],
 ];
+/** Distance groups for the list, by idle travel time. */
+const ETA_GROUPS: [number, string][] = [[86400, 'Within a day'], [5 * 86400, 'A few days away'], [14 * 86400, 'Up to two weeks'], [Infinity, 'Far lands']];
+interface MapEntry {
+  id: string; name: string; kind: string; tier?: PlaceTier; p: V3; region: number;
+  visited: boolean; rumoured: boolean; catalog: boolean; danger: number;
+}
 let mapView: GlobeView | null = null;
 let mapFilter = 'All';
 let mapSelected: string | undefined;
+// ETA cache: recomputed when the party has moved on (route sampling costs a little per place).
+let etaFrom: V3 | null = null;
+const etaCache = new Map<string, number>();
+function etaTo(e: MapEntry) {
+  if (!etaFrom || angle(etaFrom, world.pos) * RADIUS > 400) { etaFrom = world.pos; etaCache.clear(); }
+  let t = etaCache.get(e.id);
+  if (t === undefined) { t = etaSeconds(game.seed, world.pos, e.p, 10); etaCache.set(e.id, t); }
+  return t;
+}
+
+/** Every place the party knows of: catalog places visited or heard of, then minor sights from the journal. */
+function mapEntries(): MapEntry[] {
+  const ex = world.explorer, seed = game.seed, spawn = world.planet.spawn;
+  const out: MapEntry[] = [];
+  for (const q of placesOf(seed)) {
+    const visited = ex.known(q.id), rumoured = !visited && ex.rumored(q.id);
+    if (!visited && !rumoured) continue;
+    out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited, rumoured, catalog: true, danger: placeDanger(seed, q) });
+  }
+  for (const j of ex.journal) {
+    if (j.id.startsWith('pl:')) continue;
+    out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn) });
+  }
+  return out;
+}
+
+function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
+  const power = partyPower(game);
+  return entries.filter(e => e.catalog || zoom >= 16).map(e => ({
+    id: e.id, p: e.p, label: e.name,
+    glyph: e.rumoured ? 'rumour' : glyphName(e.kind, e.tier),
+    tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
+    ring: e.catalog ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
+  }));
+}
 
 function showMap() {
   showSheet('map', 'World Map');
   const ex = world.explorer;
-  const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 48 };
+  const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6 };
   mapView = view;
+  const terrain = globeTerrain(game.seed);
+  const entries = mapEntries();
   const canvas = node('canvas', 'planet globe');
   canvas.width = canvas.height = MAP_PX;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(MAP_PX, MAP_PX);
-  let queued = false;
-  const draw = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      queued = false;
-      renderGlobe(ctx, img, view, { explorer: ex, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn, selected: mapSelected });
+  let markers = globeMarkers(entries, view.zoom), markerZoom = view.zoom;
+  let dirty = true, last = 0;
+  const draw = () => { dirty = true; };
+  // Redraw while the Map is open: on changes at once, and ~8 fps for waves, lava and the pulse.
+  const loop = (now: number) => {
+    if (!canvas.isConnected) return;
+    if (dirty || now - last > 125) {
+      dirty = false; last = now;
+      if ((markerZoom >= 16) !== (view.zoom >= 16)) { markers = globeMarkers(entries, view.zoom); markerZoom = view.zoom; }
+      const dest = game.world?.dest;
+      renderGlobe(ctx, img, view, {
+        explorer: ex, terrain, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000,
+      });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
-    });
+      // Finer terrain still filling in: keep drawing.
+      if (terrain.frame()) dirty = true;
+    }
+    requestAnimationFrame(loop);
   };
+  const zoomTo = (z: number) => { view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw(); };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
   const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
   canvas.addEventListener('pointerdown', e => { rushCast(); canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
-    const last = pts.get(e.pointerId);
-    if (!last) return;
+    const lastPt = pts.get(e.pointerId);
+    if (!lastPt) return;
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       const before = Math.hypot(a.x - b.x, a.y - b.y);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const [c, d] = [...pts.values()];
       const after = Math.hypot(c.x - d.x, c.y - d.y);
-      if (before > 0) { view.zoom = Math.max(1, Math.min(256, view.zoom * after / before)); pinch++; draw(); }
+      if (before > 0) { zoomTo(view.zoom * after / before); pinch++; }
       return;
     }
-    const dx = (e.clientX - last.x) * scale(), dy = (e.clientY - last.y) * scale();
+    const dx = (e.clientX - lastPt.x) * scale(), dy = (e.clientY - lastPt.y) * scale();
     moved += Math.abs(dx) + Math.abs(dy);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     rotateGlobe(view, dx, dy);
@@ -740,42 +816,58 @@ function showMap() {
     pts.delete(e.pointerId);
     if (moved < 4 && !pinch) {
       const r = canvas.getBoundingClientRect();
-      const hit = hitGlobe(view, ex.journal, (e.clientX - r.left) * scale(), (e.clientY - r.top) * scale());
+      const hit = hitGlobe(view, markers, (e.clientX - r.left) * scale(), (e.clientY - r.top) * scale());
       mapSelected = hit?.id;
       showMap();
     }
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', e => { e.preventDefault(); view.zoom = Math.max(1, Math.min(256, view.zoom * (e.deltaY < 0 ? 1.25 : 0.8))); draw(); }, { passive: false });
-  canvas.addEventListener('dblclick', () => { view.c = world.pos; view.u = world.heading; draw(); });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
+  canvas.addEventListener('dblclick', () => { centreGlobe(view, world.pos); draw(); });
 
   const tools = node('div', 'map-tools');
   tools.append(
-    button('−', 'buy', () => { view.zoom = Math.max(1, view.zoom / 2); draw(); }),
-    button('Party', 'buy', () => { view.c = world.pos; view.u = world.heading; draw(); }),
-    button('+', 'buy', () => { view.zoom = Math.min(256, view.zoom * 2); draw(); }),
+    button('−', 'buy', () => zoomTo(view.zoom / 2)),
+    button('Party', 'buy', () => { centreGlobe(view, world.pos); draw(); }),
+    button('Home', 'buy', () => { centreGlobe(view, world.planet.spawn); draw(); }),
+    button('+', 'buy', () => zoomTo(view.zoom * 2)),
   );
-  const counts = (kinds: string[]) => ex.journal.filter(j => kinds.includes(j.kind)).length;
+  const known = entries.filter(e => e.catalog), visited = known.filter(e => e.visited).length;
+  const fromHome = Math.round(angle(world.pos, world.planet.spawn) * RADIUS);
   const meta = node('p', 'panel-meta',
-    `${world.placeName} · Lv ${Math.round(world.placeLevel)} · ${(ex.cellsSeen * 16).toLocaleString('en-US')} tiles explored · ` +
-    `Towns ${counts(['town', 'port', 'castle'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island', 'wonder'])} · Shards ${ex.shards}/25`);
+    `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
+    `Places known ${known.length} (visited ${visited}) · Shards ${ex.shards}/25`);
   content.append(canvas, tools, meta);
+  const dest = game.world?.dest;
+  if (dest) {
+    const left = etaSeconds(game.seed, world.pos, dest.p);
+    const d = node('div', 'map-row here');
+    const info = node('div', 'row-info');
+    info.append(node('strong', '', `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
+    d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
+    content.append(d);
+  }
 
-  const sel = ex.journal.find(j => j.id === mapSelected);
+  const sel = entries.find(j => j.id === mapSelected);
   if (sel) content.append(placeRow(sel, true));
 
   const chips = node('div', 'map-filters');
-  for (const [name] of FILTERS) {
-    const c = button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); });
-    chips.append(c);
-  }
+  for (const [name] of FILTERS) chips.append(button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); }));
   content.append(chips);
   const kinds = FILTERS.find(f => f[0] === mapFilter)![1];
-  const list = ex.journal.filter(j => !kinds.length || kinds.includes(j.kind));
-  if (!list.length) content.append(node('p', 'panel-meta', 'Nothing here yet. Places appear in the journal when your party reaches them.'));
-  for (const j of list.slice(0, 120)) content.append(placeRow(j, false));
-  // Rumours the companions picked up wandering towns and castles (newest first).
+  const list = entries.filter(j => !kinds.length || kinds.includes(j.kind))
+    .map(e => ({ e, t: etaTo(e) })).sort((a, b) => a.t - b.t);
+  if (!list.length) content.append(node('p', 'panel-meta', 'Nothing here yet. Listen for rumours in town: places you hear of appear on the globe.'));
+  let shownRows = 0, group = -1;
+  for (const { e, t } of list) {
+    if (shownRows >= 160) break;
+    const g = ETA_GROUPS.findIndex(([max]) => t < max);
+    if (g !== group) { group = g; content.append(node('h3', 'map-heard', ETA_GROUPS[g][1])); }
+    content.append(placeRow(e, false, t));
+    shownRows++;
+  }
+  // Rumours the companions picked up in towns and castles (newest first).
   const heard = (game.world?.rumours ?? []).slice().reverse();
   if (heard.length && !kinds.length) {
     content.append(node('h3', 'map-heard', 'Heard in town'));
@@ -787,32 +879,51 @@ function showMap() {
       content.append(row);
     }
   }
-  draw();
+  requestAnimationFrame(loop);
   close.focus();
 }
 
 const popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
-function placeRow(j: JournalEntry, selected: boolean) {
+/** A small pixel glyph for a list row (9x9, scaled up crisply by CSS). */
+function glyphIcon(e: MapEntry) {
+  const c = node('canvas', 'map-glyph');
+  c.width = c.height = 13;
+  const x = c.getContext('2d')!;
+  if (e.catalog) pixelRing(x, 6, 6, 6, DANGER_COLOR[dangerTier(e.danger, partyPower(game))]);
+  drawGlyph(x, e.rumoured ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
+  return c;
+}
+function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   const row = node('div', `map-row${selected ? ' here' : ''}`);
   const info = node('div', 'row-info');
   const reg = world.planet.regions[j.region];
   const dist = Math.round(angle(world.pos, j.p) * RADIUS);
-  const kind: TravelKind = warpable(j.kind) ? 'warp' : 'walk';
+  const here = dist < 3;
+  const kind: TravelKind = j.visited && warpable(j.kind) ? 'warp' : 'walk';
   const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
   // Towns: how much of the place the party has explored (spots found / spots).
   const ip = game.world?.interiors?.[j.id];
   const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, popcount(ip.x ?? 0))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
-  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away${explored}`),
-    node('small', 'travel-hint', dist < 2 ? 'You are here' : TRAVEL[kind].hint));
+  const tier = dangerTier(j.danger, partyPower(game));
+  const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
+  const status = j.rumoured ? 'Rumoured' : j.catalog ? 'Visited' : reg?.name ?? '';
+  const dangerEl = node('small', 'map-danger', `Lv ${displayLevel(j.danger)} · ${DANGER_LABEL[tier]}${tier >= 3 ? ' ' + '☠'.repeat(tier - 2) : ''}`);
+  dangerEl.style.color = DANGER_COLOR[tier];
+  const going = game.world?.dest?.id === j.id;
+  info.append(node('strong', '', j.name), node('small', '', `${what} · ${status} · ${here ? 'here' : formatEta(eta)}${explored}`), dangerEl,
+    node('small', 'travel-hint', here ? 'You are here' : going ? 'The party is on its way' : TRAVEL[kind].hint));
   const b = travelButton(kind, () => {
     if (kind === 'warp') warpTo(j.id);
-    else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
+    else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.walkTo(j.id, j.name, j.p); save(); sheet.close(); }
   });
-  b.disabled = dist < 2;
-  const dot = node('span', 'map-index', '◆');
-  dot.style.color = KIND_COLOR[j.kind];
-  row.append(dot, info, b);
-  row.addEventListener('click', e => { if (e.target === b) return; mapSelected = j.id; if (mapView) { mapView.c = j.p; } showMap(); });
+  b.disabled = here || (going && kind === 'walk');
+  row.append(glyphIcon(j), info, b);
+  row.addEventListener('click', e => {
+    if (e.target === b || b.contains(e.target as Node)) return;
+    mapSelected = j.id;
+    if (mapView) centreGlobe(mapView, j.p);
+    showMap();
+  });
   return row;
 }
 
@@ -914,8 +1025,10 @@ function showAway() {
   line('Experience', `+${format(p.xp)} XP`, 'xp');
   line('Gold', `+${format(p.gold)} G`, 'gold');
   line('Foes defeated', format(p.kills));
-  line('Explored', `${world.placeName} · Lv ${Math.round(p.level)}`);
+  line('Explored', `${world.placeName} · Lv ${displayLevel(p.level)}`);
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
+  if (p.arrived) line('Arrived at', p.arrived, 'found');
+  else if (p.halted) line('Stopped', p.halted);
   if (p.found?.length) {
     // Big World runs can find many places: show three, the rest behind a tap (a scrolling list).
     const f = foundSummary(p.found);
