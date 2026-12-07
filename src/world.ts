@@ -12,7 +12,9 @@ import { Chart, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
-import { HORIZON, Heightfield, landmarkBox, marchColumn, occlusionAt, visibleLandmarks, type Column, type SkyLandmark } from './bigworld/skyline';
+import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
+import { Ground3D, FAR_MAX } from './bigworld/ground3d';
+import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
@@ -43,8 +45,11 @@ setNumberFormat(format);
 
 const W = 180;
 const H = 320;
-/** Overworld view: pixels per tile and the party's screen position. */
-const PX = 10, VIEW_X = 90, VIEW_Y = 206;
+/** Chase camera (design §3.3): sprite scale reference (px per tile at the party, close view) and prop size. */
+const PX_REF = 18, PROP_K = 1.25;
+/** The party's screen column; its feet stand on row PARTY_Y. */
+const VIEW_X = 90;
+const ZOOM_KEY = 'idle-fantasy.zoom';
 const SPEED = 2.25;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
@@ -68,8 +73,6 @@ const VICTORY_BEAT = 1.5;
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
 const DISSOLVE = 0.7;
-/** Skyline columns across the screen (2 px each; design §3.2). */
-const SKY_COLS = 90;
 const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
 const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
@@ -99,29 +102,7 @@ const SEA_ROSTER: { archetype: number; name: string; hue: number; special?: 'kra
   { archetype: 9, name: 'Reef Golem', hue: 165 }, { archetype: 15, name: 'Brine Drake', hue: 190 },
 ];
 
-// Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
-const COLORS: number[][] = [];
-BIOMES.forEach(b => {
-  const grey = [118, 116, 128];
-  COLORS.push(
-    b.turf,                                   // Ground
-    b.path,                                   // Road
-    mix(b.water, [236, 226, 180], 0.32),      // Shallows
-    mix(b.water, [10, 20, 60], 0.28),         // Sea
-    mix(b.path, grey, 0.62).map(v => v - 18), // Mountain
-    b.turf.map(v => Math.round(v * 0.72)),    // Forest
-    b.turf,                                   // Flowers
-    mix(b.path, [250, 240, 200], 0.4),        // Sand
-    mix(b.path, grey, 0.5).map(v => v - 34),  // Cliff
-    mix([226, 236, 246], b.water, 0.08),      // Snow
-    mix(b.turf, b.water, 0.42).map(v => Math.round(v * 0.82)), // Marsh
-    mix(b.water, [40, 110, 170], 0.25),       // River
-    mix(b.water, [236, 226, 180], 0.5),       // Ford
-    [150, 104, 62],                           // Bridge
-  );
-});
-const COLOR_FLAT = Int16Array.from(COLORS.flat());
 /** Relative tree density per palette (Sunpetal … Veilward). */
 const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75];
 
@@ -277,7 +258,23 @@ export class World {
   private camUp: V3 | null = null;
   private camClock = 0;
   /** Real horizon (design §3.2): heightfield cache, the cached terrain layer and what was drawn last. */
-  private sky: { hf: Heightfield; layer: HTMLCanvasElement; p: V3 | null; up: V3 | null; at: number; pending: boolean; queue: number[]; cols: Column[]; marks: { s: SkyLandmark; box: { x: number; y: number; w: number; h: number; yb: number } }[] } | null = null;
+  // Chase camera (design §3.3).
+  private readonly g3: Ground3D;
+  private readonly hf: Heightfield;
+  private zoom = 0;
+  private zoomGoal = 0;
+  private drawClock = 0;
+  private h0 = -1;
+  private room = 1;
+  private walkT = 0;
+  private readonly spots: Spot[] = [];
+  private readonly heroAt: { x: number; y: number; d: number }[] = [];
+  private perf = { ema: 4, step: 1, far: FAR_MAX, at: 0 };
+  private markList: SkyLandmark[] | null = null;
+  private marksAt = -9;
+  private marks: { lm: SkyLandmark['lm']; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
+  /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased). */
+  private stageK = 0;
   private trail: V3[] = [];
   /** Wandering (design §3, rev 3): the current waypoint, recent ones (not revisited), a short pause on arrival. */
   private wander: { p: V3; label: string; feature: boolean; until: number } | null = null;
@@ -333,6 +330,9 @@ export class World {
     this.buffer.height = H;
     this.planet = planet(game.seed);
     this.chart = new Chart(game.seed);
+    this.g3 = new Ground3D(this.ground);
+    this.hf = new Heightfield(game.seed);
+    try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, 0, 1); } catch { /* private mode */ }
     const w = game.world;
     const valid = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
     if (!w || !valid(w.p) || !valid(w.f)) {
@@ -346,7 +346,7 @@ export class World {
     const pole = game.world!.pole;
     this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
     game.world!.pole = this.pole;
-    this.chart.rebuild(this.pos);
+    this.chart.rebuild(this.chartFocus());
     this.boat = this.chart.water(this.pos);
     this.boatT = this.boat ? 1 : 0;
     this.checkRegion(true);
@@ -362,6 +362,11 @@ export class World {
   }
 
   get pos(): V3 { return this.game.world!.p; }
+  /** The chart is centred ahead of the party, where the chase camera looks (the party stays well inside it). */
+  private chartFocus(): V3 {
+    const p = this.game.world!.p, f = this.camUp ? tangent(p, this.camUp) : this.game.world!.f;
+    return f.every(Number.isFinite) ? walk(p, f, 14).p : p;
+  }
   get heading(): V3 { return this.game.world!.f; }
   get atSea() { return this.boat; }
   get intendedPole(): V3 { return this.pole; }
@@ -428,7 +433,7 @@ export class World {
     this.path = [];
     this.trail = []; this.wander = null;
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
-    this.chart.rebuild(p);
+    this.chart.rebuild(this.chartFocus());
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
     this.reset();
     this.checkRegion(true);
@@ -516,7 +521,7 @@ export class World {
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
     // Treasure reveal (presentation only; the reward is already granted): the party waits for it.
     if (this.opening && !this.treasureReveal.update(dt)) this.nextReveal_();
-    this.chart.update(w.p);
+    this.chart.update(this.chartFocus());
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
@@ -1607,168 +1612,134 @@ export class World {
     ctx.fillStyle = `rgb(${tr.join(',')})`;
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = 'source-over';
-    const g = ctx.createRadialGradient(VIEW_X, VIEW_Y - 40, 70, VIEW_X, VIEW_Y - 40, 210);
+    // A light veil of the region's fog low on the screen (the distance haze is in the ground itself).
+    const g = ctx.createLinearGradient(0, H - 70, 0, H);
     g.addColorStop(0, `rgba(${fr.join(',')},0)`);
-    g.addColorStop(1, `rgba(${fr.join(',')},${fa.toFixed(3)})`);
+    g.addColorStop(1, `rgba(${fr.join(',')},${(fa * 0.6).toFixed(3)})`);
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, H - 70, W, 70);
   }
+
+  /** Region-tinted haze colour and strength from the ambient biome weights. */
+  private hazeOf(skyHorizon: number[]) {
+    let sum = 0, fa = 0;
+    const f = [0, 0, 0];
+    this.amb.forEach((w, i) => {
+      if (w <= 0) return;
+      sum += w; fa += LIGHT[i].fogA * w;
+      for (let k = 0; k < 3; k++) f[k] += LIGHT[i].fog[k] * w;
+    });
+    const fog = sum > 0 ? f.map(v => v / sum) : [200, 210, 230];
+    fa = sum > 0 ? fa / sum : 0.2;
+    return { rgb: mix(mix(skyHorizon, [196, 212, 236], 0.3), fog, 0.45), dist: 420 / (0.5 + fa * 3.2) };
+  }
+
+  /** Adaptive quality: half-resolution columns and a shorter far field when frames run long. */
+  private tunePerf(ms: number) {
+    const q = this.perf;
+    q.ema += (ms - q.ema) * 0.08;
+    if (this.clock - q.at < 1.5) return;
+    if (q.ema > 8 && q.step === 1) { q.step = 2; q.at = this.clock; }
+    else if (q.ema > 8 && q.far > 380) { q.far = 380; q.at = this.clock; }
+    else if (q.ema < 2.6 && q.far < FAR_MAX) { q.far = FAR_MAX; q.at = this.clock; }
+    else if (q.ema < 2.2 && q.step === 2) { q.step = 1; q.at = this.clock; }
+  }
+
+  /** Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera. */
+  zoomBy(f: number) {
+    this.zoomGoal = clamp(this.zoomGoal - Math.log2(f) * 0.8, 0, 1);
+    try { localStorage.setItem(ZOOM_KEY, String(Math.round(this.zoomGoal * 100) / 100)); } catch { /* private mode */ }
+  }
+  toggleZoom() { this.zoomBy(this.zoomGoal > 0.5 ? 4 : 0.25); }
+  get zoomLevel() { return this.zoomGoal; }
+
+  /** The camera this frame (the battle ease-in is applied by the caller). */
+  get camera(): Cam { return camAt(this.zoom); }
 
   /**
-   * The real horizon (design §3.2): sky, then the skyline ray-marched from the heightfield (cached,
-   * rebuilt as the party moves), then landmarks clipped by nearer terrain, then a ground mist.
+   * The chase camera (design §3.3): the ground ray-marched from behind and above the party, then
+   * every standing thing (props, places, foes, chests, the party, far landmarks) as a billboard,
+   * far to near, each clipped by nearer terrain.
    */
-  private drawSkyline(p: V3, up: V3, screen: (q: V3) => { x: number; y: number }) {
-    const ctx = this.ctx, g = this.game;
-    const sky = this.sky ??= { hf: new Heightfield(g.seed), layer: Object.assign(document.createElement('canvas'), { width: W, height: HORIZON + 24 }), p: null, up: null, at: -9, pending: true, cols: [], marks: [], queue: [] };
-    const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
-    const skyRgb = (i: number) => mix(hexRgb(ba.sky[i]), hexRgb(bb.sky[i]), amb.k);
-    const horizonRgb = skyRgb(2);
-    const haze = mix(horizonRgb, [190, 210, 240], 0.5);
-    const bottom = HORIZON + 10;
-    // Rebuild after ¾ tile of travel or ½° of camera turn; columns are re-marched over two frames
-    // (interleaved), so a rebuild never costs one frame the whole fan (design §3.2).
-    const moved = !sky.p || angle(sky.p, p) * RADIUS > 0.75 || !sky.up || angle(sky.up, up) > 0.5 * Math.PI / 180;
-    if (moved || (sky.pending && !sky.queue.length && this.clock - sky.at > 0.15)) {
-      sky.p = p; sky.up = up; sky.at = this.clock; sky.pending = false;
-      // Columns still waiting from the last rebuild go first, so none stays stale while the camera turns.
-      const order: number[] = [];
-      for (let k = 0; k < SKY_COLS; k += 2) order.push(k);
-      for (let k = 1; k < SKY_COLS; k += 2) order.push(k);
-      const waiting = new Set(sky.queue);
-      sky.queue = [...sky.queue, ...order.filter(k => !waiting.has(k))];
-      sky.hf.budget = 60;
-      sky.marks = [];
-      for (const s of visibleLandmarks(g.seed, p, up)) {
-        // Close enough to stand on the visible map: the map sprite shows it instead (one version only).
-        const m = screen(s.lm.p);
-        if (m.y >= HORIZON + 4 && m.y < H && m.x > -10 && m.x < W + 10) continue;
-        const gh = sky.hf.sample(s.lm.p)?.h ?? 0;
-        sky.marks.push({ s, box: landmarkBox(s, gh) });
-      }
-    }
-    if (sky.queue.length) {
-      sky.hf.budget = Math.max(sky.hf.budget, 30);
-      const lc = sky.layer.getContext('2d')!;
-      const cw = W / SKY_COLS;
-      for (const idx of sky.queue.splice(0, SKY_COLS / 2)) {
-        const x0 = idx * cw, x = x0 + cw / 2;
-        const col = marchColumn(sky.hf, sky.p!, sky.up!, x, bottom);
-        sky.cols[idx] = col;
-        lc.clearRect(x0, 0, cw, sky.layer.height);
-        lc.fillStyle = `rgb(${haze.join(',')})`;
-        lc.fillRect(x0, HORIZON - 2, cw, bottom - HORIZON + 2);
-        for (const sg of col.segs) {
-          const c = sg.c;
-          // Same heights and snow line as the map (design §2.5.2).
-          const t = c.water ? Tile.Sea : c.snow ? Tile.Snow : c.mountain ? Tile.Mountain : c.forest ? Tile.Forest : Tile.Ground;
-          const ia = (c.palA * TILE_KINDS + t) * 3, ib = (c.palB * TILE_KINDS + t) * 3;
-          let rgb = [0, 1, 2].map(k => COLOR_FLAT[ia + k] + (COLOR_FLAT[ib + k] - COLOR_FLAT[ia + k]) * c.mix);
-          rgb = mix(rgb, haze, 1 - Math.exp(-sg.d / 260));
-          lc.fillStyle = `rgb(${rgb.join(',')})`;
-          const y0 = Math.floor(sg.y0), y1 = Math.ceil(sg.y1);
-          lc.fillRect(x0, y0, cw, y1 - y0);
-        }
-        if (sky.hf.budget <= 0) sky.pending = true;
-      }
-    }
-    // Sky gradient from the ambient biome blend.
-    const top = skyRgb(0), midc = skyRgb(1);
-    const grad = ctx.createLinearGradient(0, 0, 0, HORIZON);
-    grad.addColorStop(0, `rgb(${top.join(',')})`);
-    grad.addColorStop(0.6, `rgb(${midc.join(',')})`);
-    grad.addColorStop(1, `rgb(${horizonRgb.join(',')})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, HORIZON);
-    ctx.drawImage(sky.layer, 0, 0);
-    // Landmarks, far to near, each clipped by the terrain in front of it.
-    for (const { s, box } of sky.marks) {
-      const col = sky.cols[clamp(Math.floor(s.x / (W / SKY_COLS)), 0, SKY_COLS - 1)];
-      const occ = col ? occlusionAt(col, s.d, bottom) : bottom;
-      const k = 1 - Math.exp(-s.d / 260);
-      ctx.save();
-      ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
-      drawLandmark(ctx, s.lm.kind, s.x, box.yb, box.h, this.planet.regions[s.lm.region]?.palette ?? 0,
-        (c, shade) => `rgb(${mix(c.map(v => clamp(v + shade, 0, 255)), haze, k).join(',')})`, this.clock);
-      ctx.restore();
-    }
-    // Ground mist where the skyline meets the map.
-    const mist = ctx.createLinearGradient(0, HORIZON - 4, 0, bottom + 12);
-    mist.addColorStop(0, `rgba(${haze.join(',')},0)`);
-    mist.addColorStop(0.55, `rgba(${haze.join(',')},0.55)`);
-    mist.addColorStop(1, `rgba(${haze.join(',')},0)`);
-    ctx.fillStyle = mist;
-    ctx.fillRect(0, HORIZON - 4, W, bottom - HORIZON + 16);
-  }
-
-  /** A tap on the skyline steers toward what is there (design §3.2). */
-  private tapSky(x: number, y: number): boolean {
-    const sky = this.sky;
-    if (!sky || this.defeat || this.battle || this.travel || y > HORIZON + 14) return false;
-    const hits = sky.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.yb + 3);
-    if (hits.length) {
-      const m = hits.sort((a, b) => a.s.d - b.s.d)[0].s;
-      this.headToward(m.lm.p, m.lm.name);
-      return true;
-    }
-    const col = sky.cols[clamp(Math.floor(x / (W / SKY_COLS)), 0, SKY_COLS - 1)];
-    const seg = col?.segs.find(sg => y >= sg.y0 - 1 && y < sg.y1 + 1);
-    if (!seg) return false;
-    const c = seg.c;
-    this.headToward(seg.p, c.water ? 'the coast' : c.mountain || seg.h > 30 ? 'the peaks' : c.forest ? 'the forest' : seg.h > 10 ? 'the hills' : 'the far lands');
-    return true;
-  }
-
   private drawWorld() {
-    const g = this.game;
-    const ctx = this.ctx;
+    const g = this.game, ctx = this.ctx, chart = this.chart, g3 = this.g3;
     const p = this.pos;
     const up = this.cameraUp();
     const right = norm(cross(up, p));
-    this.drawGround(p, up, right);
+    const dt = clamp(this.clock - this.drawClock, 0, 0.1);
+    this.drawClock = this.clock;
+    this.zoom += (this.zoomGoal - this.zoom) * Math.min(1, dt * 6);
+    const cam = this.camera;
+    const pc = chart.toChart(p);
+    const ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
+    this.h0 = this.h0 < 0 ? ht : this.h0 + (ht - this.h0) * Math.min(1, dt * 5);
+    const h0 = this.h0;
+    const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
+    const skyRgb = (i: number) => mix(hexRgb(ba.sky[i]), hexRgb(bb.sky[i]), amb.k);
+    const sky = [skyRgb(0), skyRgb(1), skyRgb(2)];
+    const haze = this.hazeOf(sky[2]);
+    this.hf.budget = 48;
+    const t0 = performance.now();
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: haze.dist, clock: this.clock, step: this.perf.step, far: this.perf.far });
+    this.tunePerf(performance.now() - t0);
+    this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
 
-    const objs: { y: number; draw: () => void }[] = [];
-    /** Screen position of a surface point. */
-    const screen = (q: V3) => {
-      const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-      return { x: VIEW_X + dot(d, right) * RADIUS * PX, y: VIEW_Y - dot(d, up) * RADIUS * PX };
+    const objs: { d: number; draw: () => void }[] = [];
+    /** Screen spot of a chart point standing on the ground (`lift` tiles above it). */
+    const proj = (cx: number, cy: number, lift = 0) => {
+      const c = g3.toCam(cx, cy);
+      if (c.d < 2) return null;
+      const h = g3.altAt(chart, cx, cy);
+      return { d: c.d, x: colAt(cam, c.d, c.lat), y: rowAt(cam, c.d, h - h0 + lift), k: pxAt(cam, c.d) / PX_REF };
     };
-    const at = (q: V3, k: number, render: () => void, bias = 0) => {
-      const s = screen(q);
-      if (s.x < -30 || s.x > W + 30 || s.y < HORIZON + 4 || s.y > H + 50) return;
-      objs.push({ y: s.y + bias, draw: () => {
+    const projQ = (q: V3) => { const c = chart.toChart(q); return c ? proj(c.x, c.y) : null; };
+    /** Queue a billboard at a spot, scaled by `k`; clipped by nearer terrain unless `free`. */
+    const at = (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias = 0, free = false) => {
+      if (!s || s.x < -48 || s.x > W + 48 || s.y < -4 || s.y > H + 80) return;
+      const occ = free ? H : g3.occAt(s.x, s.d - 0.6);
+      if (occ < s.y - 90 * k) return;
+      objs.push({ d: s.d - bias, draw: () => {
         ctx.save();
+        if (occ < s.y) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
         ctx.translate(Math.round(s.x), Math.round(s.y));
-        ctx.scale(k, k);
+        if (k !== 1) ctx.scale(k, k);
         render();
         ctx.restore();
       } });
     };
 
-    this.drawProps(objs, p, up, right);
+    this.drawProps(objs, cam, h0);
+    this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
-    for (const poi of this.chart.pois) {
-      const q = this.chart.fromChart(poi.cx, poi.cy);
+    for (const poi of chart.pois) {
+      const s = proj(poi.cx, poi.cy);
+      if (!s || s.d > 62) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
-      at(q, poi.kind === 'wonder' ? 1 : 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
+      at(s, s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
     }
-    if (this.enemy) {
-      const e = this.enemy;
-      if (e.group) {
-        // [groups] the whole group on the map, in its stage formation shrunk to a small cluster
-        // (back row behind), so nobody appears or vanishes when the fight starts.
-        const g0 = e.group;
-        for (let j = g0.length - 1; j >= 0; j--) {
-          const m = g0[j];
-          at(e.p, m.look.size === 1 ? 0.45 : 0.55, () => { ctx.translate(Math.round(m.side * 10), -Math.round((m.fwd - g0[0].fwd) * 9)); foe(ctx, m.look, this.clock + j * 0.37, false); }, -0.001 * j);
-        }
-      } else at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false));
+    const sf = this.stageK;
+    if (this.enemy && sf < 0.999) {
+      const e = this.enemy, s = projQ(e.p);
+      if (s) {
+        ctx.globalAlpha = 1;
+        const fade = (render: () => void) => () => { ctx.globalAlpha = 1 - sf; render(); ctx.globalAlpha = 1; };
+        if (e.group) {
+          // [groups] the whole group on the map in its stage formation, shrunk to a cluster (back row behind).
+          const g0 = e.group;
+          for (let j = g0.length - 1; j >= 0; j--) {
+            const m = g0[j];
+            const k = s.k * (m.look.size === 1 ? 0.8 : 0.95);
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: s.x + m.side * 16 * s.k, y: s.y - (m.fwd - g0[0].fwd) * 10 * s.k }, k,
+              fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
+          }
+        } else at(s, s.k * (e.look.size === 1 ? 0.85 : 1), fade(() => foe(ctx, e.look, this.clock, false)));
+      }
     }
-    if (this.opening?.p) { const o = this.opening, op = o.p!; at(op, 0.5, () => this.treasureReveal.drawChest(ctx, o.tier)); }
+    if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
-      const t = this.treasure;
-      at(t.p, 0.5, () => {
+      const t = this.treasure, s = projQ(t.p);
+      if (s) at(s, s.k * 0.9, () => {
         chest(ctx, false, t.tier);
         const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
         box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
@@ -1776,58 +1747,155 @@ export class World {
       });
     }
 
-    // The party: the leader at the centre, the others following its trail. In the boat they sit in it.
-    const t = this.boatT;
-    const d = this.defeat;
-    const b = this.battle;
-    const trail = this.trail;
-    if (t > 0.5) {
-      at(p, 0.62, () => {
-        boatBack(ctx, this.clock);
-        for (let i = 0; i < 4; i++) {
-          ctx.save();
-          ctx.translate((i - 1.5) * 11, -5 + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-          avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
-          ctx.restore();
+    // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.
+    const b = this.battle, d = this.defeat;
+    if (!b) partyFrame(this.clock, g, null);
+    if (this.moving) this.walkT += dt;
+    if (pc) {
+      const hs = cam.heroScale;
+      if (this.boatT > 0.5) {
+        at(proj(pc.x, pc.y), hs, () => {
+          boatBack(ctx, this.clock);
+          for (let i = 0; i < 4; i++) {
+            const seat = boatPose(i);
+            ctx.save();
+            ctx.translate(seat.x, seat.y + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+            avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
+            ctx.restore();
+          }
+          boatFront(ctx, this.clock, this.moving);
+        }, 0, true);
+      } else if (sf < 0.999) {
+        const f = this.heading;
+        const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.7, 0.7);
+        this.updateRoom(dt, pc, Math.abs(turnA));
+        const spots = formation(this.clock, this.room, turnA * 0.6, this.spots);
+        for (let i = 3; i >= 0; i--) {
+          const sp = spots[i];
+          const s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
+          if (!s) continue;
+          const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
+          const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
+          const still = d || this.resting || !this.moving;
+          // Idle: a slow breath every couple of seconds; walking: the walk cycle.
+          const breathe = still && !fall && Math.sin(this.clock * 2.2 + i * 1.3) > 0.55 ? -1 : 0;
+          this.heroAt[i] = { x: s.x, y: s.y, d: s.d };
+          at(s, hs, () => {
+            ctx.globalAlpha = (1 - fall * 0.85) * rise * (1 - sf);
+            if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
+            ctx.translate(0, breathe);
+            drawHero(ctx, g, i, null, still ? 0 : this.walkT + i * 0.031);
+            ctx.globalAlpha = 1;
+          }, 0, true);
         }
-        boatFront(ctx, this.clock, this.moving);
-      });
-    } else {
-      for (let i = 3; i >= 0; i--) {
-        const q = i === 0 ? p : trail[Math.min(trail.length - 1, i * 2 - 1)] ?? p;
-        const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
-        const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
-        at(q, 0.62, () => {
-          box(ctx, '#00000038', -6, -1, 12, 3);
-          ctx.globalAlpha = (1 - fall * 0.85) * rise;
-          if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-          avatar(ctx, g.heroes[i].job, b || d || this.resting || !this.moving ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
-          ctx.globalAlpha = 1;
-        }, 0.01 * (4 - i));
       }
-      if (this.resting) at(walk(p, right, 1.2).p, 0.6, () => camp(ctx));
+      if (this.resting) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
-    this.drawSkyline(p, up, screen);
-    objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+    objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
 
-    // Intended heading: a soft chevron while the player steers (and briefly after).
-    if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b) {
+    // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after).
+    if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b && pc) {
       const fi = norm(cross(this.pole, p));
-      const ax = dot(fi, right), ay = -dot(fi, up), l = Math.hypot(ax, ay) || 1;
-      const cx = VIEW_X + ax / l * 30, cy = VIEW_Y - 8 + ay / l * 30;
-      ctx.globalAlpha = 0.8;
-      for (let k = 0; k < 3; k++) box(ctx, '#fff6c2', Math.round(cx + ax / l * k * 3) - 1, Math.round(cy + ay / l * k * 3) - 1, 3, 3);
+      const a = Math.atan2(dot(fi, right), dot(fi, up));
+      ctx.globalAlpha = 0.85;
+      for (let k = 0; k < 3; k++) {
+        const r = 2.4 + k * 0.6, s = proj(pc.x + g3.fx * Math.cos(a) * r + g3.rx * Math.sin(a) * r, pc.y + g3.fy * Math.cos(a) * r + g3.ry * Math.sin(a) * r);
+        if (s) box(ctx, '#fff6c2', Math.round(s.x) - 1, Math.round(s.y) - 1, 3, 2);
+      }
       ctx.globalAlpha = 1;
     }
     this.drawWeather();
     this.drawLight();
     if (b) {
-      const amb = this.ambient, pa = BIOMES[amb.a], pb = BIOMES[amb.b];
+      const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
     this.drawHp();
     this.drawOpening();
     this.drawFloats();
+  }
+
+  /** Free width around the party (1 open, 0 a one-tile pass), eased; turning squeezes the group in a little. */
+  private updateRoom(dt: number, pc: { x: number; y: number }, turning: number) {
+    const chart = this.chart, g3 = this.g3;
+    const blockedAt = (lat: number, fwd: number) => {
+      const x = Math.floor(pc.x + g3.fx * fwd + g3.rx * lat), y = Math.floor(pc.y + g3.fy * fwd + g3.ry * lat);
+      if (x < 0 || y < 0 || x >= WIN || y >= WIN) return false;
+      const t = chart.tiles[y * WIN + x];
+      return BLOCKED[t] === 1 || (WATER[t] === 1 && !this.boat);
+    };
+    let room = 1;
+    for (const fwd of [0.6, -0.4]) {
+      if (blockedAt(-1.1, fwd) || blockedAt(1.1, fwd)) room = 0;
+      else if (blockedAt(-2, fwd) || blockedAt(2, fwd)) room = Math.min(room, 0.45);
+    }
+    if (turning > 0.35) room = Math.min(room, 0.7);
+    this.room += (room - this.room) * Math.min(1, dt * (room < this.room ? 4 : 1.5));
+  }
+
+  /**
+   * Far landmarks (castles, towers, wonders, peaks) from world data on and above the horizon
+   * (design §3.2): they shrink with distance and grow on approach; a tap heads for them.
+   */
+  private queueLandmarks(objs: { d: number; draw: () => void }[], cam: Cam, p: V3, up: V3, h0: number, haze: number[]) {
+    const ctx = this.ctx, g = this.game, g3 = this.g3;
+    if (this.clock - this.marksAt > 0.25 || !this.markList) {
+      this.marksAt = this.clock;
+      this.markList = visibleLandmarks(g.seed, p, up);
+    }
+    this.marks = [];
+    for (const s of this.markList) {
+      const { bearing, d } = bearingOf(p, up, s.lm.p);
+      const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
+      if (cd < 8) continue;
+      // Close enough to stand in the near field: its map sprite (a chart place) shows it instead.
+      const c = this.chart.toChart(s.lm.p);
+      if (c && c.x > 2 && c.y > 2 && c.x < WIN - 2 && c.y < WIN - 2 && cd < 60) continue;
+      const x = colAt(cam, cd, lat);
+      if (x < -40 || x > W + 40) continue;
+      const gh = this.hf.sample(s.lm.p)?.h ?? h0;
+      const yb = rowAt(cam, cd, gh - h0);
+      const hpx = Math.max(4, s.lm.height * pxAt(cam, cd) * 0.62);
+      const w = hpx * (s.lm.kind === 'volcano' ? 1.4 : s.lm.kind === 'castle' ? 1.1 : s.lm.kind === 'peak' ? 1.0 : 0.6);
+      const occ = g3.occAt(x, cd - 3);
+      if (occ < yb - hpx) continue;
+      const k = 1 - Math.exp(-Math.max(0, cd - 16) / 260);
+      this.marks.push({ lm: s.lm, d: cd, box: { x: x - w / 2, y: yb - hpx, w, h: hpx } });
+      objs.push({ d: cd, draw: () => {
+        ctx.save();
+        if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
+        drawLandmark(ctx, s.lm.kind, Math.round(x), Math.round(yb), hpx, this.planet.regions[s.lm.region]?.palette ?? 0,
+          (col, shade) => `rgb(${mix(col.map(v => clamp(v + shade, 0, 255)), haze, k).join(',')})`, this.clock);
+        ctx.restore();
+      } });
+    }
+  }
+
+  /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
+  private tapView(x: number, y: number): boolean {
+    if (this.defeat || this.battle || this.travel) return false;
+    const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
+    if (hits.length) {
+      const m = hits.sort((a, b) => a.d - b.d)[0];
+      this.headToward(m.lm.p, m.lm.name);
+      return true;
+    }
+    // Only the ground well above the party steers (taps on the party and the HUD band stay free).
+    if (y > PARTY_Y - 34) return false;
+    const hit = this.g3.pick(x, y);
+    if (!hit || hit.d < this.camera.dp + 3) return false;
+    const p = this.pos, up = this.camUp ?? this.heading, right = norm(cross(up, p));
+    const u = hit.d - this.camera.dp, dist = Math.hypot(u, hit.lat), a = dist / RADIUS;
+    const dir = norm([up[0] * u + right[0] * hit.lat, up[1] * u + right[1] * hit.lat, up[2] * u + right[2] * hit.lat]);
+    const q = norm([p[0] * Math.cos(a) + dir[0] * Math.sin(a), p[1] * Math.cos(a) + dir[1] * Math.sin(a), p[2] * Math.cos(a) + dir[2] * Math.sin(a)]);
+    const near = hit.x >= 0 && hit.y >= 0 && hit.x < WIN && hit.y < WIN;
+    const t = near ? this.chart.tiles[Math.floor(hit.y) * WIN + Math.floor(hit.x)] : -1;
+    const c = near ? null : this.hf.sample(q)?.c;
+    const name = t >= 0
+      ? (WATER[t] ? 'the water' : t === Tile.Mountain || t === Tile.Cliff || t === Tile.Snow ? 'the peaks' : t === Tile.Forest ? 'the forest' : t === Tile.Road ? 'the road' : 'over there')
+      : c?.water ? 'the coast' : c?.mountain ? 'the peaks' : c?.forest ? 'the forest' : 'the far lands';
+    this.headToward(q, name);
+    return true;
   }
 
   /**
@@ -1840,7 +1908,7 @@ export class World {
     if (!o.p || this.inside) {
       const ctx = this.ctx;
       ctx.save();
-      ctx.translate(VIEW_X + 12, this.inside ? 168 : VIEW_Y + 2);
+      ctx.translate(VIEW_X + 12, this.inside ? 168 : PARTY_Y - 18);
       this.treasureReveal.drawChest(ctx, o.tier);
       ctx.restore();
     }
@@ -1853,14 +1921,14 @@ export class World {
     let u = this.camUp ? tangent(p, this.camUp) : tangent(p, [0, 0, 1]);
     if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
     // Ease toward the intended heading (never the meander), so what the party travels toward stands on
-    // the horizon (design §3.2): at most 12°/s, slower when nearly aligned.
+    // the horizon (design §3.2). The chase camera swings round smoothly: up to 50°/s, easing in.
     const dt = clamp(this.clock - this.camClock, 0, 0.1);
     this.camClock = this.clock;
     const fi = tangent(p, cross(this.pole, p));
     if (!this.battle && !this.defeat && fi.every(Number.isFinite)) {
       const r = norm(cross(u, p));
       const a = Math.atan2(dot(fi, r), dot(fi, u));
-      const step = Math.sign(a) * Math.min(Math.abs(a), Math.min(12 * Math.PI / 180, Math.abs(a) * 0.9) * dt);
+      const step = Math.sign(a) * Math.min(Math.abs(a), Math.min(50 * Math.PI / 180, Math.abs(a) * 2.2) * dt);
       u = tangent(p, [u[0] * Math.cos(step) + r[0] * Math.sin(step), u[1] * Math.cos(step) + r[1] * Math.sin(step), u[2] * Math.cos(step) + r[2] * Math.sin(step)]);
     }
     this.camUp = u;
@@ -2426,7 +2494,7 @@ export class World {
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
   tap(x: number, y: number): boolean {
     const s = this.inside;
-    if (!s) return this.tapSky(x, y);
+    if (!s) return this.tapView(x, y);
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {
@@ -2597,7 +2665,7 @@ export class World {
     const d = this.defeat;
     if (hp < 0.995 || this.battle || d) {
       // On the battle stage the heroes stand lower (HERO_SCALE, the group line): the pool bar sits under them.
-      const x = 68, y = this.battle ? STAGE_BOTTOM + 5 : 222, w = 44;
+      const x = 68, y = this.battle ? STAGE_BOTTOM + 5 : PARTY_Y + 5, w = 44;
       box(ctx, ink, x - 1, y - 1, w + 2, 5);
       box(ctx, '#3a2030', x, y, w, 3);
       const fill = Math.round(w * hp);
@@ -2636,24 +2704,22 @@ export class World {
     ctx.globalAlpha = 1;
   }
 
-  /** Trees, peaks, rocks and reefs from the chart cells in view (nearest 90). */
-  /** Trees, peaks, rocks and palms on the tiles in view, as standing sprites (3/4 view). */
-  private drawProps(objs: { y: number; draw: () => void }[], p: V3, up: V3, right: V3) {
-    const ctx = this.ctx, chart = this.chart;
-    const pc = chart.toChart(p);
-    if (!pc) return;
-    // Chart cell -> screen: x along `right`, y along -`up`.
-    const rx = dot(chart.ex, right) * PX, ry = -dot(chart.ex, up) * PX, sx_ = dot(chart.ey, right) * PX, sy_ = -dot(chart.ey, up) * PX;
-    const reach = Math.ceil(Math.hypot(W, H) / PX / 2) + 2;
-    const here = chart.alt[Math.min(WIN - 1, Math.max(0, Math.floor(pc.y))) * WIN + Math.min(WIN - 1, Math.max(0, Math.floor(pc.x)))];
-    for (let cy = Math.max(0, Math.floor(pc.y - reach)); cy <= Math.min(WIN - 1, Math.floor(pc.y + reach)); cy++) {
-      for (let cx = Math.max(0, Math.floor(pc.x - reach)); cx <= Math.min(WIN - 1, Math.floor(pc.x + reach)); cx++) {
+  /**
+   * Trees, peaks, rocks, reeds, cacti and palms on the chart cells in view, as billboarded pixel
+   * sprites that scale with distance (pre-rendered once per look, then drawn nearest-neighbour).
+   */
+  private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
+    const ctx = this.ctx, chart = this.chart, g3 = this.g3;
+    const dMin = depthOfRow(cam, H + 30), dMax = cam.dp + 46;
+    for (let cy = 1; cy < WIN - 1; cy++) {
+      for (let cx = 1; cx < WIN - 1; cx++) {
         const idx = cy * WIN + cx;
         const t = chart.tiles[idx];
+        if (t === Tile.Sea || t === Tile.Road || t === Tile.River || t === Tile.Bridge || t === Tile.Ford) continue;
         const h = chart.tid[idx];
         const dens = FLORA_DENSITY[chart.palA[idx]] + (FLORA_DENSITY[chart.palB[idx]] - FLORA_DENSITY[chart.palA[idx]]) * chart.mix[idx] / 255;
         const want = t === Tile.Forest ? (h % 1000) < 760 * Math.min(1.3, dens)
-          : t === Tile.Mountain ? true
+          : t === Tile.Mountain ? h % 3 !== 0
           : t === Tile.Cliff ? h % 5 === 0
           : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
           : t === Tile.Sand ? h % 29 === 0
@@ -2662,107 +2728,59 @@ export class World {
           : t === Tile.Snow ? h % 31 === 0
           : false;
         if (!want) continue;
-        const dx = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5 - pc.x, dy = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5 - pc.y;
-        // Higher ground stands a little taller on screen than the party's, lower ground sinks (design §2.5.2).
-        const lift = Math.max(-8, Math.min(8, (chart.alt[idx] - here) / 8));
-        const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_ - lift;
-        if (x < -20 || x > W + 20 || y < HORIZON + 4 || y > H + 40) continue;
+        const px = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5, py = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5;
+        const c = g3.toCam(px, py);
+        if (c.d < dMin || c.d > dMax || Math.abs(c.lat) > c.d * 0.46 + 2) continue;
+        const k0 = pxAt(cam, c.d) / PX_REF * PROP_K;
+        if (k0 < 0.12) continue;
+        const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
+        if (x < -30 || x > W + 30 || y < 0 || y > H + 60) continue;
+        const occ = g3.occAt(x, c.d - 0.6);
+        if (occ < y - 50 * k0) continue;
         const pal = chart.biome[idx];
-        const k = t === Tile.Mountain ? 0.55 : 0.5;
-        objs.push({ y, draw: () => {
-          ctx.save();
-          ctx.translate(Math.round(x), Math.round(y));
-          ctx.scale(k, k);
-          if (t === Tile.Marsh) reeds(ctx, h);
-          else if (t === Tile.Snow) { rock(ctx, pal, h); box(ctx, '#eef4fb', -3, -7, 6, 2); }
-          else if (t === Tile.Mountain) peak(ctx, pal, h);
-          else if (t === Tile.Cliff) rock(ctx, pal, h);
-          else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h);
-          else if (t === Tile.Sand) tree(ctx, 0, 0, 0.8, 6, h);
-          else rock(ctx, pal, h);
-          ctx.restore();
+        const v = (h >>> 16) & 3, look = h % 6;
+        let spr: Billboard;
+        let k = k0;
+        if (t === Tile.Marsh) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
+        else if (t === Tile.Snow) spr = billboard(`snowrock|${pal}|${look}`, c2 => { rock(c2, pal, look * 7919); box(c2, '#eef4fb', -3, -7, 6, 2); });
+        else if (t === Tile.Mountain) { spr = billboard(`peak|${pal}|${look}`, c2 => peak(c2, pal, look * 7919)); k *= 1.15; }
+        else if (t === Tile.Cliff) spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
+        else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
+        else if (t === Tile.Sand) spr = billboard(`palm|${look}`, c2 => tree(c2, 0, 0, 0.8, 6, look * 7919));
+        else spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
+        // A prop standing between the camera and the party turns see-through where it covers them.
+        const xray = c.d < cam.dp + 0.6 && Math.abs(x - VIEW_X) < 48 && y > PARTY_Y - 30;
+        objs.push({ d: c.d, draw: () => {
+          const w = spr.c.width * k, hh = spr.c.height * k;
+          if (xray) ctx.globalAlpha = 0.4;
+          const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
+          if (occ < y) {
+            ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
+            ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+            ctx.restore();
+          } else ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+          ctx.globalAlpha = 1;
         } });
       }
     }
   }
+}
 
-  /** Orthographic ground: each pixel maps to a chart cell; colour blends palettes; water ripples. */
-  private drawGround(p: V3, up: V3, right: V3) {
-    const chart = this.chart;
-    const pc = chart.toChart(p) ?? { x: WIN / 2, y: WIN / 2 };
-    const rc = chart.dir(right), dc = chart.dir([-up[0], -up[1], -up[2]]);
-    const amb = this.ambient;
-    const fa = BIOMES[amb.a].fog, fbb = BIOMES[amb.b].fog;
-    const fr = fa[0] + (fbb[0] - fa[0]) * amb.k, fg = fa[1] + (fbb[1] - fa[1]) * amb.k, fb = fa[2] + (fbb[2] - fa[2]) * amb.k;
-    const data = this.ground.data;
-    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, shade = chart.shade;
-    const ripple = Math.floor(this.clock * 3);
-    // Pixel (sx, sy) -> chart (x, y) is affine: start + sx * step.
-    const ix = rc.x / PX, iy = rc.y / PX, jx = dc.x / PX, jy = dc.y / PX;
-    let a = HORIZON * W * 4;
-    for (let sy = HORIZON; sy < H; sy++) {
-      let x = pc.x + (0.5 - VIEW_X) * ix + (sy + 0.5 - VIEW_Y) * jx;
-      let y = pc.y + (0.5 - VIEW_X) * iy + (sy + 0.5 - VIEW_Y) * jy;
-      for (let sx = 0; sx < W; sx++, x += ix, y += iy, a += 4) {
-        const cx = Math.floor(x), cy = Math.floor(y);
-        let rr: number, gg: number, bb: number;
-        if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
-          rr = fr; gg = fg; bb = fb;
-        } else {
-          const idx = cy * WIN + cx;
-          const t = tiles[idx];
-          const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
-          const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
-          const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
-          const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
-          const fx = x - cx, fy = y - cy;
-          const ssx = Math.floor(fx * 5), ssy = Math.floor(fy * 5);
-          const noise = hash(tid[idx], ssx, ssy);
-          let v = ((tid[idx] % 5) - 2) * 2 + (noise % 7 - 3);
-          // Hillshade, bilinear between cell centres, and contour lines every 6 altitude units (design §2.5.2).
-          const hx = Math.min(WIN - 2, Math.max(0, Math.floor(x - 0.5))), hy = Math.min(WIN - 2, Math.max(0, Math.floor(y - 0.5)));
-          const ux = Math.min(1, Math.max(0, x - 0.5 - hx)), uy = Math.min(1, Math.max(0, y - 0.5 - hy)), hk = hy * WIN + hx;
-          const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
-          // Contours: where the bilinear altitude crosses a multiple of 6 tiles (24 in quarter tiles), about 1 px wide.
-          const av = (alt[hk] * (1 - ux) + alt[hk + 1] * ux) * (1 - uy) + (alt[hk + WIN] * (1 - ux) + alt[hk + WIN + 1] * ux) * uy;
-          const grad = Math.abs(alt[hk + 1] - alt[hk]) + Math.abs(alt[hk + WIN] - alt[hk]);
-          const contour = av >= 24 && grad > 1 && av % 24 < grad / PX;
-          if (WATER[t] || t === Tile.River || t === Tile.Ford) {
-            v = (noise % 5) - 2;
-            const glint = hash(tid[idx] ^ ripple, ssx, ssy) % 23 === 0 ? 40 : 0;
-            rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
-            // Foam where water meets land.
-            if (t === Tile.Shallows && ((fx < 0.2 && cx > 0 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && cx < WIN - 1 && !WATER[tiles[idx + 1]])
-              || (fy < 0.2 && cy > 0 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && cy < WIN - 1 && !WATER[tiles[idx + WIN]]))) { rr += 34; gg += 34; bb += 30; }
-            // Ford: stepping stones and riffles across the stream.
-            if (t === Tile.Ford && noise % 6 === 0) { rr += 46; gg += 42; bb += 30; }
-          } else if (t === Tile.Bridge) {
-            // Planks across, rails along the edges.
-            const rail = fx < 0.14 || fx > 0.86;
-            v = rail ? -34 : (ssy & 1 ? -10 : 4) + (noise % 3);
-            rr = c0 + v; gg = c1 + v; bb = c2 + v;
-          } else if (t === Tile.Marsh && noise % 5 === 0) {
-            // Standing pools among the reeds.
-            const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;
-            rr = COLOR_FLAT[iw] + 8; gg = COLOR_FLAT[iw + 1] + 8; bb = COLOR_FLAT[iw + 2] + 8;
-          } else if (t === Tile.Flowers && noise % 7 === 0) {
-            const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
-          } else {
-            if (BLOCKED[t]) v *= 2;
-            if (t === Tile.Road) {
-              const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
-                || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
-              if (edge) v -= 14;
-            } else if (t === Tile.Forest) v -= 10;
-            else if (t === Tile.Snow && noise % 29 === 0) v += 24;
-            v += hs | 0;
-            if (contour) v -= 16;
-            rr = c0 + v; gg = c1 + v; bb = c2 + v;
-          }
-        }
-        data[a] = rr; data[a + 1] = gg; data[a + 2] = bb; data[a + 3] = 255;
-      }
-    }
-    this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
-  }
+/** A pre-rendered prop sprite: canvas plus the feet point inside it. */
+interface Billboard { c: HTMLCanvasElement; ox: number; oy: number }
+const BILLBOARDS = new Map<string, Billboard>();
+/** Render a standing sprite once (feet at the origin) and keep it; LRU-capped. */
+function billboard(key: string, draw: (ctx: CanvasRenderingContext2D) => void): Billboard {
+  let b = BILLBOARDS.get(key);
+  if (b) return b;
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 80;
+  const x = c.getContext('2d')!;
+  x.imageSmoothingEnabled = false;
+  x.translate(32, 74);
+  draw(x);
+  b = { c, ox: 32, oy: 74 };
+  BILLBOARDS.set(key, b);
+  if (BILLBOARDS.size > 400) BILLBOARDS.delete(BILLBOARDS.keys().next().value!);
+  return b;
 }

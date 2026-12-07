@@ -843,8 +843,20 @@ sheet.addEventListener('close', () => {
 document.addEventListener('pointerdown', () => initAudio());
 document.addEventListener('keydown', () => initAudio());
 
+// Chase camera zoom (design §3.3): pinch, the mouse wheel or a double tap pull out to a wider view and back.
+const pinch = new Map<number, { x: number; y: number }>();
+let pinchDist = 0, lastTap = 0;
+const spread = () => { const [a, b] = [...pinch.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
+canvas.addEventListener('pointerdown', e => { pinch.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pinch.size === 2) { pinchDist = spread(); dragging = undefined; steer = 0; } });
+canvas.addEventListener('pointermove', e => {
+  if (!pinch.has(e.pointerId)) return;
+  pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch.size === 2 && !world.interior) { const d = spread(); if (pinchDist > 0 && d > 0) world.zoomBy(d / pinchDist); pinchDist = d; }
+});
+for (const name of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(name, e => { pinch.delete(e.pointerId); pinchDist = 0; });
+canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDefault(); world.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
 canvas.addEventListener('pointerdown', e => {
-  if (dragging || !e.isPrimary) return;
+  if (dragging || !e.isPrimary || pinch.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
   dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
 });
@@ -862,6 +874,8 @@ function release(e: PointerEvent) {
     // A quick tap during a chest reveal skips it (the reward is already granted).
     if (world.revealing) world.skipReveal();
     else if (world.tap((e.clientX - r.left) / r.width * canvas.width, (e.clientY - r.top) / r.height * canvas.height)) { save(); refreshHud(); }
+    else if (!world.interior && performance.now() - lastTap < 350) { world.toggleZoom(); lastTap = 0; }
+    else lastTap = performance.now();
   }
   dragging = undefined;
   steer = 0;

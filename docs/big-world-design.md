@@ -493,6 +493,38 @@ Todd: distant features on the horizon must come from the actual world in that di
 
 **Correctness test** (`tests/skyline.test.ts`): for many positions and camera headings, every landmark projected onto the skyline at screen x has a bearing, recomputed from the world data (`castleOf`/`wonderOf` position), that maps back to the same x (to 0.5 px). A tap at that x picks the same landmark, and `pointAt(bearing, d)` lands on the landmark's tile. The heightfield's mountain cells match the tile generator's mountains. Walking toward a landmark makes its projected size grow monotonically.
 
+### 3.3 The chase camera (rev 6)
+
+The overworld is seen from a tilted third-person camera behind and above the party (40° pitch),
+not from overhead: a world-map view in the late-16-bit tradition, still pure pixel art.
+
+- **Projection** (`bigworld/view3d.ts`): a pinhole camera with lens shift, so screen rows map to
+  ground depth and verticals stay vertical (sprites stand upright). Ground pixels shrink toward the
+  horizon. The planet curves away: the drop is a parabola out to the visual horizon (radius ≈ 520
+  tiles in the close view), then a straight continuation, so far peaks and landmarks still clear
+  the horizon. Party feet stand on row 256 at 18 px per tile; heroes draw at 1x.
+- **Ground** (`bigworld/ground3d.ts`): a per-column heightfield ray march ("voxel space") into the
+  180x320 buffer, scaled up nearest-neighbour. Near field: the tile chart (now centred 14 tiles
+  ahead of the party, where the camera looks), with per-biome texels (grass blades, sand ripples,
+  snow sparkle, rock strata, canopy, pebbled roads, planked bridges), bilinear altitude, hillshade,
+  shaded slope faces with lit ridge rims, and water with drifting world-anchored wave bands,
+  sparkles and shore foam. Far field: the skyline heightfield (§3.2) out to 700 tiles, lit by
+  slope and fading into a region-tinted haze. Each column keeps an occlusion profile (sprites
+  behind a ridge are clipped) and a depth buffer (tap picking).
+- **Billboards**: trees, palms and cacti, rocks, reeds, peaks, places, foes, chests and the
+  party, sorted far to near and scaled with distance. Props between the camera and the party
+  turn see-through where they cover it. Far landmarks (castles, towers, wonders, peaks) come from
+  the landmark index (§3.2), shrink with distance and grow on approach; tapping one heads there,
+  and tapping open ground or the far lands sets the heading too.
+- **The party**: all four heroes abreast in a loose V with breathing offsets, their gear and job
+  colours on the walk sprites. The line pivots to face the heading while the camera catches up,
+  squeezes into a staggered 2x2 in narrow passes and while turning hard, then spreads out again.
+- **Camera follow**: eases toward the intended heading (up to 50°/s); drag-to-steer is unchanged.
+  Pinch, the mouse wheel or a double tap pulls out to a wider view (half the scale); the default
+  stays close.
+- **Low-end phones**: render time is measured every frame. Over budget, columns drop to half
+  resolution and then the far field shortens to 380 tiles; both come back when frames are fast.
+
 ## 4. Difficulty: a danger field plus a party floor
 
 This is the cleanest fit for a sphere. **Danger is a smooth field over the planet**, and the **party's own strength sets a floor**.

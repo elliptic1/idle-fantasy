@@ -1,0 +1,131 @@
+// The overworld chase camera (design §3.3): a tilted perspective view from behind and above the
+// party. The ground is a heightfield seen through a pinhole camera with lens shift: screen rows map
+// to ground depth, so ground pixels shrink toward the horizon. Verticals stay vertical, so pixel
+// sprites stand upright. The planet's curvature bends the ground away (exaggerated near the camera
+// so it reads, then flattening so distant peaks and landmarks still clear the horizon).
+// Pure math, shared by the renderer, tap picking and tests.
+
+/** Logical canvas size (the whole game draws at 180x320 and is scaled up). */
+export const VW = 180, VH = 320;
+/** Screen column of the camera's centre line. */
+export const CX = VW / 2;
+
+export interface Cam {
+  /** Focal length in screen px. */
+  f: number;
+  /** Eye height above the party's ground (tiles). */
+  h: number;
+  /** Ground distance from the camera to the party (tiles). */
+  dp: number;
+  /** Screen row of the flat-ground vanishing line (the horizon without curvature). */
+  hy: number;
+  /** Visual planet radius for the near curve (tiles), and where the curve flattens out. */
+  rv: number; d1: number;
+  /** Vertical scale of terrain altitude on screen (1 = true scale). */
+  vz: number;
+  /** Party sprite scale (1 = sprite pixels are canvas pixels). */
+  heroScale: number;
+}
+
+/** Screen row of the party's feet. */
+export const PARTY_Y = 256;
+/** Pixels per tile at the party in the close view. */
+const PX_CLOSE = 18;
+/** Camera pitch toward the party (degrees): 35-45 reads as "behind and above". */
+export const PITCH = 40;
+
+function make(pxPerTile: number, heroScale: number): Cam {
+  const hy = 74;
+  const h = (PARTY_Y - hy) / pxPerTile;
+  const dp = h / Math.tan(PITCH * Math.PI / 180);
+  const f = (PARTY_Y - hy) * dp / h;
+  const rv = 520 * (h / 10.1);
+  return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz: 0.5, heroScale };
+}
+
+/** The default close chase view, and the widest view a pinch can pull out to. */
+export const CLOSE = make(PX_CLOSE, 1);
+export const WIDE = make(PX_CLOSE / 2, 0.5);
+
+/** Camera for a zoom between close (0) and wide (1). */
+export function camAt(zoom: number): Cam {
+  const z = Math.max(0, Math.min(1, zoom));
+  if (z === 0) return CLOSE;
+  // Interpolate pixels-per-tile geometrically so the zoom feels even.
+  const px = PX_CLOSE * Math.pow(0.5, z);
+  return make(px, 1 - 0.5 * z);
+}
+
+/**
+ * Curvature drop (tiles) of ground at camera depth d: a parabola from the party out to d1, then a
+ * straight continuation, so the horizon is a soft curve and far things settle onto a line.
+ */
+export function drop(c: Cam, d: number) {
+  const u = d - c.dp;
+  if (u <= 0) return 0;
+  const u1 = c.d1 - c.dp;
+  if (u <= u1) return u * u / (2 * c.rv);
+  return u1 * u1 / (2 * c.rv) + (u - u1) * u1 / c.rv;
+}
+
+/** Screen row of ground at camera depth d whose height is `rel` tiles above the party's ground. */
+export function rowAt(c: Cam, d: number, rel = 0) {
+  return c.hy + c.f * (c.h + drop(c, d) - rel * c.vz) / d;
+}
+
+/** Screen pixels per tile at camera depth d (lateral scale, also the sprite scale). */
+export const pxAt = (c: Cam, d: number) => c.f / d;
+
+/** Screen column of a point `lat` tiles right of the centre line at camera depth d. */
+export const colAt = (c: Cam, d: number, lat: number) => CX + c.f * lat / d;
+
+/** Camera depth of flat ground (rel 0) seen at screen row y (ignores curvature; for the near field). */
+export function depthOfRow(c: Cam, y: number) {
+  const k = y - c.hy;
+  return k > 0 ? c.f * c.h / k : Infinity;
+}
+
+/** The screen row where flat ground meets the sky (the minimum of rowAt over depth). */
+export function horizonRow(c: Cam) {
+  let best = Infinity;
+  for (let d = c.dp; d < 4000; d *= 1.02) best = Math.min(best, rowAt(c, d));
+  return best;
+}
+
+/** Depth step that keeps flat ground under about one screen row per sample. */
+export const stepAt = (c: Cam, d: number) => Math.max(0.015, d * d / (c.f * c.h) * 0.85);
+
+// ---- the party on the map --------------------------------------------------------------------
+
+export interface Spot { lat: number; fwd: number }
+
+/**
+ * Where the four heroes walk, relative to the party centre (tiles; fwd ahead, lat right).
+ * Abreast in a shallow V (the middle pair a step ahead), never single file. `room` 0..1 is how much
+ * free width there is (1 open ground, 0 a one-tile pass): the line squeezes in and folds into a
+ * staggered 2x2. `turn` (radians, heading vs camera) swings the whole group to face the heading.
+ * `t` makes the spacing breathe a little per hero.
+ */
+export function formation(t: number, room: number, turn: number, out: Spot[] = []): Spot[] {
+  const r = Math.max(0, Math.min(1, room));
+  const spread = 0.42 + 0.58 * r;                 // line width
+  const fold = 1 - r;                             // 0 = abreast V, 1 = 2x2
+  const c = Math.cos(turn), s = Math.sin(turn);
+  for (let i = 0; i < 4; i++) {
+    const side = i - 1.5;                         // -1.5, -0.5, 0.5, 1.5
+    const outer = Math.abs(side) > 1;
+    // Abreast: a shallow V, outer heroes half a step back.
+    let lat = side * 1.3 * spread, fwd = outer ? -0.5 : 0.12;
+    // Folded: two columns of two, the outer heroes tucked in behind the inner ones.
+    const lat2 = (side < 0 ? -0.6 : 0.6), fwd2 = outer ? -1.0 : 0.4;
+    lat = lat + (lat2 - lat) * fold;
+    fwd = fwd + (fwd2 - fwd) * fold;
+    // Breathing: a slow per-hero wander (stays well inside the gaps).
+    lat += 0.1 * Math.sin(t * 0.73 + i * 1.71) * (0.4 + 0.6 * r);
+    fwd += 0.09 * Math.sin(t * 0.91 + i * 2.37);
+    const o = out[i] ?? (out[i] = { lat: 0, fwd: 0 });
+    o.lat = lat * c + fwd * s;
+    o.fwd = fwd * c - lat * s;
+  }
+  return out;
+}
