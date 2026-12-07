@@ -1,0 +1,31 @@
+// Quests module entry point (docs/quests-design.md §5.4). main.ts calls installQuests() once after
+// the World exists, then quests.refresh() from refreshHud(), quests.syncOffline() after
+// settleAbsence(), and quests.drawGlobe() after renderGlobe().
+import type { Game } from '../economy';
+import type { GlobeView } from '../bigworld/mapview';
+import { worldAdapter, type WorldLike } from './adapter';
+import { QuestSystem } from './engine';
+import { mountQuestUi, type QuestHost } from './ui';
+
+export { setQuestAnalyticsSink } from './analytics';
+export type { QuestHost } from './ui';
+
+export function installQuests(opts: { game: Game; world: WorldLike; host: QuestHost }) {
+  const system = new QuestSystem(opts.game, worldAdapter(opts.world), { notify: n => opts.host.toast(n) });
+  system.start();
+  const ui = mountQuestUi(system, opts.host);
+  let last = 0;
+  return {
+    system,
+    open: ui.open,
+    /** Tick (rollover, travel, presence, bias) and update the tab badge, tracker and open sheet. */
+    refresh() {
+      const now = performance.now();
+      if (now - last >= 100) { last = now; system.tick(); }
+      ui.refresh();
+    },
+    /** After settleAbsence(): credit the time away. */
+    syncOffline() { system.syncOffline(); ui.refresh(); },
+    drawGlobe(ctx: CanvasRenderingContext2D, view: GlobeView) { ui.drawGlobe(ctx, view); },
+  };
+}

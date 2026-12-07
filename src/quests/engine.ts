@@ -472,6 +472,12 @@ export class QuestSystem {
     this.version++;
   }
 
+  wearTitle(title: string | null) {
+    if (title !== null && !this.st.titles.includes(title)) return;
+    this.st.title = title;
+    this.version++;
+  }
+
   setAutopilot(on: boolean) {
     this.st.autopilot = on;
     if (!on) this.applyBias(null);
@@ -516,6 +522,8 @@ export class QuestSystem {
   /** Called a few times a second while playing: rollover, travel, presence and bias. */
   tick() {
     this.rollover();
+    // The away summary was collected: the next absence starts from zero.
+    if (!this.game.pending && (this.st.off.kills || this.st.off.walked)) this.st.off = { kills: 0, walked: 0 };
     const pos = this.world.pos();
     if (this.lastPos) {
       const d = angle(this.lastPos, pos) * RADIUS;
