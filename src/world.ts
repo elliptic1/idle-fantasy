@@ -273,7 +273,8 @@ export class World {
   private perf = { ema: 4, step: 1, far: FAR_MAX, at: 0 };
   private markList: SkyLandmark[] | null = null;
   private marksAt = -9;
-  private marks: { lm: SkyLandmark['lm']; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
+  private marks: { lm: { p: V3; name: string }; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
+  private farPlaces: ChartPoi[] | null = null;
   /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased); its linear clock. */
   private stageK = 0;
   private stageT = 0;
@@ -1801,9 +1802,10 @@ export class World {
         }, 0, true);
       } else {
         const f = this.heading;
-        const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.7, 0.7);
+        const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.8, 0.8);
         this.updateRoom(dt, pc, Math.abs(turnA));
-        const spots = formation(this.clock, this.room, turnA * 0.6, this.spots);
+        // The line pivots a little toward the heading (the camera catches up and it straightens again).
+        const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
           const s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
@@ -1883,6 +1885,40 @@ export class World {
       this.markList = visibleLandmarks(g.seed, p, up);
     }
     this.marks = [];
+    // Towns, ports, dungeons, towers and ruins past the near field (cached chunks, ~150 tiles):
+    // small on the horizon, growing as the party nears; a tap heads there.
+    if (!this.farPlaces || this.clock - this.marksAt < 0.001) {
+      const chart = this.chart;
+      this.farPlaces = chart.cachedPois().filter(q => {
+        const c = chart.toChart(q.p);
+        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder';
+      }).map(q => ({ ...q, cx: 0, cy: 0 }));
+    }
+    for (const q of this.farPlaces) {
+      const { bearing, d } = bearingOf(p, up, q.p);
+      const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
+      if (cd < 30 || d > 170) continue;
+      const x = colAt(cam, cd, lat);
+      if (x < -20 || x > W + 20) continue;
+      const gh = this.hf.sample(q.p)?.h ?? h0;
+      const yb = rowAt(cam, cd, gh - h0);
+      const k = pxAt(cam, cd) / PX_REF * 1.24 * PROP_K;
+      const occ = g3.occAt(x, cd - 3);
+      if (occ < yb - 30 * k) continue;
+      const pal = this.planet.regions[q.region]?.palette ?? this.palette;
+      const hz = 1 - Math.exp(-Math.max(0, cd - 16) / 420);
+      this.marks.push({ lm: q, d: cd, box: { x: x - Math.max(4, 16 * k), y: yb - Math.max(6, 34 * k), w: Math.max(8, 32 * k), h: Math.max(6, 34 * k) } });
+      objs.push({ d: cd, draw: () => {
+        ctx.save();
+        if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
+        ctx.translate(Math.round(x), Math.round(yb));
+        ctx.scale(Math.max(0.16, k), Math.max(0.16, k));
+        // Distant places fade into the haze, so they sit in the same air as the far terrain.
+        ctx.globalAlpha = 1 - hz * 0.6;
+        poiSprite(ctx, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id));
+        ctx.restore();
+      } });
+    }
     for (const s of this.markList) {
       const { bearing, d } = bearingOf(p, up, s.lm.p);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);

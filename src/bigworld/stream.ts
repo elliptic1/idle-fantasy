@@ -50,6 +50,13 @@ export class Chart {
 
   get cached() { return this.cache.size; }
 
+  /** Places in every cached chunk (the chart keeps ~64 chunks warm around the party): for the horizon. */
+  cachedPois(): Poi[] {
+    const out: Poi[] = [];
+    for (const c of this.cache.values()) for (const q of c.pois) out.push(q);
+    return out;
+  }
+
   /** Tile and palette under p straight from the chunk cache (no chart; used by the offline walk). */
   globalTile(p: V3) {
     const t = tileOf(p);
