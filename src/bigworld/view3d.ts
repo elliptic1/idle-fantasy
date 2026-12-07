@@ -47,14 +47,22 @@ function make(pxPerTile: number, heroScale: number): Cam {
 export const CLOSE = make(PX_CLOSE, 1);
 export const WIDE = make(PX_CLOSE / 2, 0.5);
 
-/** Camera for a zoom between close (0) and wide (1). */
-export function camAt(zoom: number): Cam {
+/**
+ * Camera for a zoom between close (0) and wide (1). `closer` > 1 eases in past the close view (a
+ * fight on the map: about 1.35x); map hero sprites keep their scale, the battle staging scales them.
+ */
+export function camAt(zoom: number, closer = 1): Cam {
   const z = Math.max(0, Math.min(1, zoom));
-  if (z === 0) return CLOSE;
+  if (z === 0 && closer === 1) return CLOSE;
   // Interpolate pixels-per-tile geometrically so the zoom feels even.
-  const px = PX_CLOSE * Math.pow(0.5, z);
+  const px = PX_CLOSE * Math.pow(0.5, z) * closer;
   return make(px, 1 - 0.5 * z);
 }
+
+/** Seconds for the camera to ease into a fight on the map and back out to exploring. */
+export const STAGE_IN = 0.7, STAGE_OUT = 0.8;
+/** How much closer the camera comes during a fight on the map. */
+export const STAGE_CLOSER = 1.35;
 
 /**
  * Curvature drop (tiles) of ground at camera depth d: a parabola from the party out to d1, then a

@@ -522,8 +522,18 @@ not from overhead: a world-map view in the late-16-bit tradition, still pure pix
 - **Camera follow**: eases toward the intended heading (up to 50°/s); drag-to-steer is unchanged.
   Pinch, the mouse wheel or a double tap pulls out to a wider view (half the scale); the default
   stays close.
+- **Fights on the map** (no cut to a battle screen): when an encounter starts, the party stops,
+  the camera eases about 1.35x closer over 0.7 s, and heroes and foes walk from their map spots to
+  their battle spots on the same terrain (foes without a map spot, such as sea monsters, step in
+  from a little way off). The fight plays out there with the existing turn pacing, effects,
+  numbers and groups of 1-6, without dimming the map. A won fight ends in a victory hop, the reward
+  pop and any chest reveal, then the party walks back into formation as the camera eases out over
+  0.8 s. Wipes and retreats use the same camera. Castles and dungeons keep their stage.
+  Presentation only: the battle logic and the offline simulation are unchanged.
 - **Low-end phones**: render time is measured every frame. Over budget, columns drop to half
-  resolution and then the far field shortens to 380 tiles; both come back when frames are fast.
+  resolution, then the far field shortens to 380 tiles, then columns drop to a third; each step
+  comes back when frames are fast. The far field always runs at half horizontal resolution, and
+  rows hidden under the bottom bar are not marched.
 
 ## 4. Difficulty: a danger field plus a party floor
 

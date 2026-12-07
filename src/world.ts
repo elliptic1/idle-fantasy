@@ -14,7 +14,7 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, FAR_MAX } from './bigworld/ground3d';
-import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, type Cam, type Spot } from './bigworld/view3d';
+import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
@@ -273,8 +273,16 @@ export class World {
   private markList: SkyLandmark[] | null = null;
   private marksAt = -9;
   private marks: { lm: SkyLandmark['lm']; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
-  /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased). */
+  /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased); its linear clock. */
   private stageK = 0;
+  private stageT = 0;
+  /** Where the heroes last stood in the fight (screen px), so they walk back into formation from there. */
+  private readonly lastStage: { x: number; y: number }[] = [];
+  /** The map group's screen spots this frame, and the ones a starting fight eases its foes out of. */
+  private foeMap: { x: number; y: number; k: number }[] = [];
+  private foeFrom: { x: number; y: number; k: number }[] | null = null;
+  /** Seconds of the victory hop left after a won fight on the map. */
+  private victoryT = 0;
   private trail: V3[] = [];
   /** Wandering (design §3, rev 3): the current waypoint, recent ones (not revisited), a short pause on arrival. */
   private wander: { p: V3; label: string; feature: boolean; until: number } | null = null;
@@ -1205,6 +1213,8 @@ export class World {
     const hps = groupHp(g, lvl, specs.map(m => m.look.size));
     const foes: Member[] = specs.map((m, j) => ({ ...m, hp: hps[j], max: hps[j] }));
     const max = hps.reduce((a, v) => a + v, 0);
+    // The fight starts where the foes stand on the map (design §3.3): they ease from there to their spots.
+    this.foeFrom = !this.inside && this.enemy === foe && this.foeMap.length === foes.length ? this.foeMap.slice() : null;
     this.battle = {
       foe, hp: max, max, elapsed: 0, foes, archetypes: foes.map(m => m.look.archetype),
       actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
@@ -1466,6 +1476,7 @@ export class World {
       return;
     }
     if (!won) return;
+    if (!this.inside) this.victoryT = 0.7;
     // Every member counts as a kill (quests, achievements); the battle counts once for renown.
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
@@ -1644,10 +1655,13 @@ export class World {
     const q = this.perf;
     q.ema += (ms - q.ema) * 0.08;
     if (this.clock - q.at < 1.5) return;
-    if (q.ema > 8 && q.step === 1) { q.step = 2; q.at = this.clock; }
-    else if (q.ema > 8 && q.far > 380) { q.far = 380; q.at = this.clock; }
-    else if (q.ema < 2.6 && q.far < FAR_MAX) { q.far = FAR_MAX; q.at = this.clock; }
-    else if (q.ema < 2.2 && q.step === 2) { q.step = 1; q.at = this.clock; }
+    // Ladder: full columns -> half -> far field 380 -> third-resolution columns; and back when fast.
+    if (q.ema > 7 && q.step === 1) { q.step = 2; q.at = this.clock; }
+    else if (q.ema > 7 && q.far > 380) { q.far = 380; q.at = this.clock; }
+    else if (q.ema > 7 && q.step === 2) { q.step = 3; q.at = this.clock; }
+    else if (q.ema < 2.4 && q.step === 3) { q.step = 2; q.at = this.clock; }
+    else if (q.ema < 2.4 && q.far < FAR_MAX) { q.far = FAR_MAX; q.at = this.clock; }
+    else if (q.ema < 2 && q.step === 2) { q.step = 1; q.at = this.clock; }
   }
 
   /** Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera. */
@@ -1659,7 +1673,7 @@ export class World {
   get zoomLevel() { return this.zoomGoal; }
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
-  get camera(): Cam { return camAt(this.zoom); }
+  get camera(): Cam { return camAt(this.zoom, 1 + (STAGE_CLOSER - 1) * this.stageK); }
 
   /**
    * The chase camera (design §3.3): the ground ray-marched from behind and above the party, then
@@ -1674,6 +1688,12 @@ export class World {
     const dt = clamp(this.clock - this.drawClock, 0, 0.1);
     this.drawClock = this.clock;
     this.zoom += (this.zoomGoal - this.zoom) * Math.min(1, dt * 6);
+    // A fight on the map (design §3.3): no cut; the camera eases in while the party and foes take
+    // their battle spots, then eases back out as the party walks on.
+    const staged = !!this.battle && !this.inside;
+    this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
+    this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
+    this.victoryT = Math.max(0, this.victoryT - dt);
     const cam = this.camera;
     const pc = chart.toChart(p);
     const ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
@@ -1729,16 +1749,24 @@ export class World {
       if (s) {
         ctx.globalAlpha = 1;
         const fade = (render: () => void) => () => { ctx.globalAlpha = 1 - sf; render(); ctx.globalAlpha = 1; };
+        this.foeMap = [];
         if (e.group) {
           // [groups] the whole group on the map in its stage formation, shrunk to a cluster (back row behind).
           const g0 = e.group;
-          for (let j = g0.length - 1; j >= 0; j--) {
+          for (let j = 0; j < g0.length; j++) {
             const m = g0[j];
             const k = s.k * (m.look.size === 1 ? 0.8 : 0.95);
-            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: s.x + m.side * 16 * s.k, y: s.y - (m.fwd - g0[0].fwd) * 10 * s.k }, k,
-              fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
+            this.foeMap[j] = { x: s.x + m.side * 16 * s.k, y: s.y - (m.fwd - g0[0].fwd) * 10 * s.k, k };
           }
-        } else at(s, s.k * (e.look.size === 1 ? 0.85 : 1), fade(() => foe(ctx, e.look, this.clock, false)));
+          for (let j = g0.length - 1; j >= 0; j--) {
+            const m = g0[j], fm = this.foeMap[j];
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k, fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
+          }
+        } else {
+          const k = s.k * (e.look.size === 1 ? 0.85 : 1);
+          this.foeMap = [{ x: s.x, y: s.y, k }];
+          at(s, k, fade(() => foe(ctx, e.look, this.clock, false)));
+        }
       }
     }
     if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
@@ -1770,7 +1798,7 @@ export class World {
           }
           boatFront(ctx, this.clock, this.moving);
         }, 0, true);
-      } else if (sf < 0.999) {
+      } else {
         const f = this.heading;
         const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.7, 0.7);
         this.updateRoom(dt, pc, Math.abs(turnA));
@@ -1785,11 +1813,16 @@ export class World {
           // Idle: a slow breath every couple of seconds; walking: the walk cycle.
           const breathe = still && !fall && Math.sin(this.clock * 2.2 + i * 1.3) > 0.55 ? -1 : 0;
           this.heroAt[i] = { x: s.x, y: s.y, d: s.d };
-          at(s, hs, () => {
-            ctx.globalAlpha = (1 - fall * 0.85) * rise * (1 - sf);
+          if (b) continue;   // the fight draws them (drawBattleStage), easing out of these spots
+          // Just after a fight: walk back from the battle spots into formation, scale easing down.
+          const ls = this.lastStage[i], k = ls ? sf : 0;
+          const spot = k > 0 ? { d: s.d, x: s.x + (ls.x - s.x) * k, y: s.y + (ls.y - s.y) * k } : s;
+          const hop = this.victoryT > 0 ? Math.round(Math.abs(Math.sin(this.victoryT * 9 - i * 0.6)) * 5 * Math.min(1, this.victoryT * 3)) : 0;
+          at(spot, hs + (HERO_SCALE - hs) * k, () => {
+            ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-            ctx.translate(0, breathe);
-            drawHero(ctx, g, i, null, still ? 0 : this.walkT + i * 0.031);
+            ctx.translate(0, breathe - hop);
+            drawHero(ctx, g, i, null, still || hop ? 0 : this.walkT + i * 0.031);
             ctx.globalAlpha = 1;
           }, 0, true);
         }
@@ -1948,13 +1981,19 @@ export class World {
    */
   private drawBattleStage(b: Battle, floor: string, edge: string) {
     const ctx = this.ctx, g = this.game;
-    ctx.globalAlpha = 0.62;
-    box(ctx, '#05040a', 0, 0, W, H);
-    ctx.globalAlpha = 1;
-    box(ctx, floor, 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
-    box(ctx, '#00000040', 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
-    box(ctx, edge, 0, STAGE_TOP - 4, W, 4);
-    box(ctx, edge, 0, STAGE_BOTTOM, W, 2);
+    // On the overworld the fight plays out right on the map (design §3.3): no dim, no floor; heroes
+    // and foes ease from their map spots to their battle spots as the camera comes in.
+    const seamless = !this.inside;
+    const k = seamless ? this.stageK : 1;
+    if (!seamless) {
+      ctx.globalAlpha = 0.62;
+      box(ctx, '#05040a', 0, 0, W, H);
+      ctx.globalAlpha = 1;
+      box(ctx, floor, 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
+      box(ctx, '#00000040', 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
+      box(ctx, edge, 0, STAGE_TOP - 4, W, 4);
+      box(ctx, edge, 0, STAGE_BOTTOM, W, 2);
+    }
     // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
     // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
     partyFrame(this.clock, g, b);
@@ -1964,11 +2003,16 @@ export class World {
     const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
     b.foes.forEach((m, j) => {
       if (!foeVisible(b, j)) return;
-      const at = stageFeet(m.side, m.fwd);
+      const to = stageFeet(m.side, m.fwd);
+      // From its spot on the map (or, with none, stepping in from a little way off).
+      const from = this.foeFrom?.[j] ?? { x: to.x, y: to.y - 26, k: 0.55 };
+      const at = k >= 1 ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
+      const fk = k >= 1 ? 1 : from.k + (1 - from.k) * k;
       objs.push({ y: at.y, draw: () => {
         const up = foeStanding(b, j), size = m.look.size;
         ctx.save();
         ctx.translate(at.x, at.y);
+        if (fk !== 1) ctx.scale(fk, fk);
         const half = grp ? (size === 3 ? 26 : size === 2 ? 18 : 12) : 14;
         if (up) box(ctx, '#00000040', -half, -1, half * 2, 3);
         ctx.save();
@@ -1988,15 +2032,20 @@ export class World {
       } });
     });
     // Heroes: party.ts formation units mapped onto the stage (the arc, or the low line for groups).
-    const cheer = b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
+    // Victory: every won fight ends with a hop (longer for bosses), carried on as the camera eases out.
+    const cheer = b.done > 0 && b.hp <= 0 ? (b.foe.boss ? VICTORY_BEAT : 0.45) - b.done : -1;
     for (let i = 0; i < 4; i++) {
-      const at = stageFeet(partySide(i), partyFwd(i, b));
+      const to = stageFeet(partySide(i), partyFwd(i, b));
+      const from = this.heroAt[i];
+      const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
+      const hk = k >= 1 || !from ? HERO_SCALE : this.camera.heroScale + (HERO_SCALE - this.camera.heroScale) * k;
+      if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       objs.push({ y: at.y + 0.01 * i, draw: () => {
         const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
         ctx.save();
         ctx.translate(at.x, at.y - hop);
         box(ctx, '#00000038', -9, hop - 1, 18, 3);
-        ctx.scale(HERO_SCALE, HERO_SCALE);
+        ctx.scale(hk, hk);
         drawHero(ctx, g, i, b, this.clock);
         ctx.restore();
       } });

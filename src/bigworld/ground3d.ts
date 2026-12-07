@@ -72,8 +72,7 @@ export interface GroundInput {
 export class Ground3D {
   readonly img: ImageData;
   readonly px: Uint32Array;
-  /** Camera depth (tiles) of the terrain at each pixel; 0 for sky. */
-  readonly depth = new Float32Array(VW * VH);
+  private readonly q: V3 = [0, 0, 1];
   /** Per column: screen row of the highest terrain nearer than each depth bin. */
   readonly occ = new Float32Array(VW * NB);
   /** Camera ground point in chart coordinates and the chart axes (per tile forward / right). */
@@ -82,6 +81,37 @@ export class Ground3D {
   private input: GroundInput | null = null;
   private skyRow = new Uint32Array(VH);
   private step = 1;
+  // Per depth step, shared by every column: depth, projected row base and height scale, texture
+  // resolution and occlusion bin. Rebuilt when the camera changes.
+  private kD = new Float32Array(512);
+  private kBase = new Float32Array(512);
+  private kScale = new Float32Array(512);
+  private kRes = new Uint8Array(512);
+  private kBin = new Int8Array(512);
+  private kFog = new Float32Array(512);
+  private kFogS = NaN;
+  private kN = 0;
+  private kCam: Cam | null = null;
+  private kH0 = NaN;
+
+  private tables(c: Cam, h0: number, fogS: number) {
+    if (this.kCam === c && this.kH0 === h0 && this.kFogS === fogS) return;
+    this.kCam = c; this.kH0 = h0; this.kFogS = fogS;
+    // Rows under the bottom bar (about row 296 down) are hidden: start the march just above it.
+    let d = depthOfRow(c, VH - 20), n = 0, bin = 0;
+    while (n < 512 && d < 90) {
+      this.kD[n] = d;
+      this.kBase[n] = c.hy + c.f * (c.h + drop(c, d) + h0 * c.vz) / d;
+      this.kScale[n] = c.f * c.vz / d;
+      this.kRes[n] = d < 22 ? 8 : d < 36 ? 4 : 2;
+      this.kFog[n] = d > 16 ? 1 - Math.exp(-(d - 16) / fogS) : 0;
+      while (bin < NB && BD[bin] <= d) bin++;
+      this.kBin[n] = bin;   // bins below this index are complete once this step is reached
+      n++;
+      d += stepAt(c, d) * 1.15;
+    }
+    this.kN = n;
+  }
 
   constructor(img?: ImageData) {
     this.img = img ?? new ImageData(VW, VH);
@@ -125,7 +155,7 @@ export class Ground3D {
     this.det = fd.x * rd.y - fd.y * rd.x || 1;
     this.camX = pc.x - fd.x * c.dp; this.camY = pc.y - fd.y * c.dp;
     const camX = this.camX, camY = this.camY;
-    const px = this.px, depth = this.depth, occ = this.occ, skyRow = this.skyRow;
+    const px = this.px, occ = this.occ, skyRow = this.skyRow;
     const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, shade = chart.shade;
     const CF = COLOR_FLAT;
     const [st, sm, sh] = inp.sky, hz = inp.haze;
@@ -145,26 +175,31 @@ export class Ground3D {
       skyRow[y] = pack(r, g, b);
     }
 
-    const dStart = depthOfRow(c, VH + 1) * 0.98;
+    this.tables(c, h0, fogS);
+    const kFog = this.kFog;
+    const kD = this.kD, kBase = this.kBase, kScale = this.kScale, kRes = this.kRes, kBin = this.kBin, kN = this.kN;
     for (let sx = 0; sx < VW; sx += step) {
       const lx = (sx + step * 0.5 - CX) / f;
-      let ytop = VH, bin = 0, d = dStart;
+      // Chart step per tile of depth along this column.
+      const ax = fd.x + rd.x * lx, ay = fd.y + rd.y * lx;
+      let ytop = VH, bin = 0, d = kD[0], k = 0;
       // ---- near field: the tile chart ----
-      for (;;) {
-        const L = lx * d;
-        const x = camX + fd.x * d + rd.x * L, y = camY + fd.y * d + rd.y * L;
+      for (; k < kN; k++) {
+        d = kD[k];
+        const x = camX + ax * d, y = camY + ay * d;
         if (x < 1 || y < 1 || x >= WIN - 2 || y >= WIN - 2) break;
-        while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
-        const hxi = Math.floor(x - 0.5), hyi = Math.floor(y - 0.5);
+        const kb = kBin[k];
+        while (bin < kb) { occ[sx * NB + bin] = ytop; bin++; }
+        const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
         const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
-        const av = (alt[hk] * (1 - ux) + alt[hk + 1] * ux) * (1 - uy) + (alt[hk + WIN] * (1 - ux) + alt[hk + WIN + 1] * ux) * uy;
-        const cx = Math.floor(x), cy = Math.floor(y), idx = cy * WIN + cx, t = tiles[idx];
+        const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
+        const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t = tiles[idx];
         // Water lies flat at its own level (no bilinear slope down to the bed).
-        const hgt = WATER[t] || t === Tile.River ? alt[idx] / 4 : av / 4;
-        const u = d - c.dp, dr = u <= 0 ? 0 : u <= c.d1 - c.dp ? u * u / (2 * c.rv) : drop(c, d);
-        const ys = hy + f * (ch + dr - (hgt - h0) * vz) / d;
-        const yi = ys < 0 ? 0 : Math.round(ys);
+        const hgt = WATER[t] || t === Tile.River ? alt[idx] * 0.25 : ((a0 + (a1 - a0) * ux) + ((a2 + (a3 - a2) * ux) - (a0 + (a1 - a0) * ux)) * uy) * 0.25;
+        const ys = kBase[k] - hgt * kScale[k];
+        const yi = ys < 0 ? 0 : (ys + 0.5) | 0;
         if (yi < ytop) {
+          const av = hgt * 4;
           // ---- texel ----
           const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
           const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
@@ -172,10 +207,10 @@ export class Ground3D {
           const c2 = CF[ia + 2] + (((CF[ib + 2] - CF[ia + 2]) * m) >> 8);
           const fx = x - cx, fy = y - cy;
           // Texture resolution falls off with distance so far tiles don't sparkle.
-          const res = d < 22 ? 8 : d < 36 ? 4 : 2;
-          const su = Math.floor(fx * res), sv = Math.floor(fy * res);
+          const res = kRes[k];
+          const su = (fx * res) | 0, sv = (fy * res) | 0;
           const n = hash3(tid[idx], su, sv);
-          const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
+          const hs = res === 8 ? (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy : shade[idx];
           let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
           let r = c0, g = c1, b = c2;
           if (WATER[t] || t === Tile.River || t === Tile.Ford) {
@@ -229,25 +264,27 @@ export class Ground3D {
             r += v; g += v; b += v;
           }
           // Haze with distance.
-          if (d > 16) {
-            const k = 1 - Math.exp(-(d - 16) / fogS);
-            r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
-          }
+          const fk = kFog[k];
+          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
           const col = pack(r, g, b);
           // A tall span is a slope or cliff face rising toward us: the top rows catch the light, the face is shaded.
           const span = ytop - yi;
           const face = span > 3 ? pack(r * 0.8, g * 0.8, b * 0.84) : col;
-          for (let row = yi; row < ytop; row++) {
-            const cc = row - yi < 2 ? col : face;
-            let o = row * VW + sx;
-            for (let k = 0; k < step; k++, o++) { px[o] = cc; depth[o] = d; }
-          }
+          if (step === 1) for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) px[o] = row - yi < 2 ? col : face;
+          else for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) { const cc = row - yi < 2 ? col : face; for (let kk = 0; kk < step && sx + kk < VW; kk++) px[o + kk] = cc; }
           ytop = yi;
           if (ytop <= 0) break;
         }
-        d += stepAt(c, d);
       }
+      if (k >= kN) d = kD[kN - 1];
       // ---- far field: the low-res heightfield, out to the horizon ----
+      // At half horizontal resolution: an odd column takes the far rows from the column to its left.
+      if (ytop > 0 && step === 1 && (sx & 1)) {
+        const lb = (sx - 1) * NB;
+        while (bin < NB) { const o = occ[lb + bin]; occ[sx * NB + bin] = o < ytop ? o : ytop; bin++; }
+        for (let row = 0, o = sx; row < ytop; row++, o += VW) px[o] = px[o - 1];
+        continue;
+      }
       if (ytop > 0) {
         const far = inp.far;
         let lastH = -1;
@@ -255,19 +292,18 @@ export class Ground3D {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const u = d - c.dp, L = lx * d, dist = Math.hypot(u, L);
           const a = dist / RADIUS, cs = Math.cos(a), sn = Math.sin(a) / (dist || 1);
-          const q: V3 = [
-            p[0] * cs + (fw[0] * u + rt[0] * L) * sn,
-            p[1] * cs + (fw[1] * u + rt[1] * L) * sn,
-            p[2] * cs + (fw[2] * u + rt[2] * L) * sn,
-          ];
+          const q = this.q;
+          q[0] = p[0] * cs + (fw[0] * u + rt[0] * L) * sn;
+          q[1] = p[1] * cs + (fw[1] * u + rt[1] * L) * sn;
+          q[2] = p[2] * cs + (fw[2] * u + rt[2] * L) * sn;
           const s = hf.sample(q) ?? (lastH < 0 ? { h: h0, c: null } : null);
-          const stepD = Math.max(1, d * 0.032);
+          const stepD = Math.max(1, d * 0.045);
           if (s && !s.c) {
             // Far cells still loading: a hazy plain to the horizon rather than a gap of sky.
             const ys = hy + f * (ch + drop(c, d)) / d, yi = ys < 0 ? 0 : Math.round(ys);
             if (yi < ytop) {
               const col = pack(hr, hg, hb);
-              for (let row = yi; row < ytop; row++) { let o = row * VW + sx; for (let kk = 0; kk < step; kk++, o++) { px[o] = col; depth[o] = d; } }
+              for (let row = yi; row < ytop; row++) { let o = row * VW + sx; for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col; }
               ytop = yi;
             }
           } else if (s && s.c) {
@@ -286,7 +322,7 @@ export class Ground3D {
               const col = pack(r, g, b);
               for (let row = yi; row < ytop; row++) {
                 let o = row * VW + sx;
-                for (let kk = 0; kk < step; kk++, o++) { px[o] = col; depth[o] = d; }
+                for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col;
               }
               ytop = yi;
               if (ytop <= 0) break;
@@ -301,17 +337,28 @@ export class Ground3D {
       for (let row = 0; row < ytop; row++) {
         let o = row * VW + sx;
         const cc = skyRow[row];
-        for (let k = 0; k < step; k++, o++) { px[o] = cc; depth[o] = 0; }
+        for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
       }
     }
   }
 
-  /** The ground point (chart coordinates, or null for sky / far field) under a screen pixel. */
+  /**
+   * The ground point under a screen pixel (camera depth, lateral offset, chart coordinates), or null
+   * for sky. Uses the flat-ground row inversion, which is close enough for steering taps.
+   */
   pick(x: number, y: number) {
-    const sx = Math.max(0, Math.min(VW - 1, Math.round(x))), sy = Math.max(0, Math.min(VH - 1, Math.round(y)));
-    const d = this.depth[sy * VW + sx];
-    if (!d || !this.input) return null;
-    const lat = (sx - CX) / this.input.cam.f * d;
+    const inp = this.input;
+    if (!inp) return null;
+    const c = inp.cam;
+    let d = depthOfRow(c, y);
+    if (!Number.isFinite(d) || d > inp.far) return null;
+    // Refine for curvature: walk out until the curved ground reaches this row.
+    for (let i = 0; i < 24; i++) {
+      const yy = c.hy + c.f * (c.h + drop(c, d)) / d;
+      if (Math.abs(yy - y) < 0.5) break;
+      d *= yy > y ? 1.04 : 0.98;
+    }
+    const lat = (x - CX) / c.f * d;
     return { d, lat, ...this.toChart(d, lat) };
   }
 }
