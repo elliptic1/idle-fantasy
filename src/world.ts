@@ -40,7 +40,8 @@ export function hash(seed: number, x: number, z: number) {
 // The ray-sphere intersection is invariant at this resolution: bake the inverse map once,
 // then sample the endless seeded plane in unwrapped arc coordinates (curved little planet).
 const TURN_RATE = 2.4;
-const TRAVEL_FADE = 1.2;
+/** Fast travel: a short walk-out before the dissolve, and a grace period after arriving. */
+const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
@@ -636,17 +637,18 @@ export class World {
     const tr = this.travel;
     if (!tr) return;
     tr.t += dt;
-    if (tr.phase === 'out' && tr.t >= TRAVEL_FADE) {
+    if (tr.phase === 'out' && tr.t >= TRAVEL_OUT) {
       // Arrive 6 tiles before the town, facing it, already walking in.
       const back = walk(tr.p, this.heading, -6).p;
       this.snapshot();
       this.jump(back, bearingTo(back, tr.p));
       this.manualUntil = this.clock + 4;
+      this.namedPlace = tr.id;
       this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
       this.arrived.set(tr.id, this.clock);
       if (!tr.id.startsWith('castle:')) this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
       tr.phase = 'in'; tr.t = 0;
-    } else if (tr.phase === 'in' && tr.t >= TRAVEL_FADE) this.travel = null;
+    } else if (tr.phase === 'in' && tr.t >= TRAVEL_IN) this.travel = null;
   }
 
   /** Point on the intended great circle `ahead` tiles beyond the party's projection onto it. */
@@ -892,6 +894,7 @@ export class World {
           this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         } else if (isNew) ex.record(entry);
         if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
+        this.namedPlace = '';
         break;
       }
       case 'landmark': case 'island': case 'marvel': {

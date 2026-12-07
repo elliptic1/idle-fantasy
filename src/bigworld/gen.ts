@@ -477,19 +477,28 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     add(gw[gj * G + gi + 1], w10);
     add(gw[(gj + 1) * G + gi], w01);
     add(gw[(gj + 1) * G + gi + 1], w11);
-    let a = 0, wa = -1, b = 0, wb = -1;
+    let a = 0, wa = -1, b = 0, wb = -1, wc = 0;
     for (const [k, w] of acc) {
-      if (w > wa || (w === wa && k < a)) { b = a; wb = wa; a = k; wa = w; } else if (w > wb || (w === wb && k < b)) { b = k; wb = w; }
+      if (w > wa || (w === wa && k < a)) { wc = Math.max(wc, wb); b = a; wb = wa; a = k; wa = w; }
+      else if (w > wb || (w === wb && k < b)) { wc = Math.max(wc, wb); b = k; wb = w; }
+      else wc = Math.max(wc, w);
     }
     if (wb < 0) { b = a; wb = 0; }
-    const t = wb / (wa + wb);
+    // Mix toward b, measured above a third palette's weight so it is 0 where b and a third tie
+    // (no jump where three biomes meet) and 0.5 where a and b tie.
+    const den = wa + wb - 2 * wc;
+    const t = den > 1e-6 ? (wb - wc) / den : 0;
+    // The noise pushes toward the higher palette id, so both sides of the 50% line agree (no seam there).
     const n = gn[gj * G + gi] * w00 + gn[gj * G + gi + 1] * w10 + gn[(gj + 1) * G + gi] * w01 + gn[(gj + 1) * G + gi + 1] * w11;
-    const tn = Math.max(0, Math.min(1, t + (n - 0.5) * 0.7 * Math.min(1, t / 0.2)));
+    const up = b > a ? 1 : -1;
+    const tn = Math.max(0, Math.min(1, t + up * (n - 0.5) * 0.7 * Math.min(1, t / 0.2)));
     const k = j * CHUNK + i;
     palA[k] = a; palB[k] = b; mixArr[k] = Math.round(tn * 255);
     // The tile itself joins the neighbouring biome when the noisy mix beats 0.5 ± a per-tile jitter.
     const jitter = (ihash(seed ^ 0xb10e, i0 + i, j0 + j) & 255) / 255;
-    biome[k] = tn > 0.35 + jitter * 0.3 ? b : a;
+    // Decided toward the higher palette id too, so ownership agrees on both sides of the 50% line.
+    const hi = b > a ? b : a, lo = b > a ? a : b, tHi = b > a ? tn : 1 - tn;
+    biome[k] = tHi > 0.35 + jitter * 0.3 ? hi : lo;
   }
 
   const pois: Poi[] = [];

@@ -152,6 +152,20 @@ test('biome gradients are wide and continuous, also at three-region corners (des
   assert.ok(longest >= 200, `longest band ${longest} tiles`);
 });
 
+test('per-tile colour weights have no seam inside chunks (50% lines and three-way corners)', () => {
+  const seed = 4242;
+  const w = (c: ReturnType<typeof generateChunk>, k: number, pal: number) => (c.palA[k] === pal ? 1 - c.mix[k] / 255 : 0) + (c.palB[k] === pal ? c.mix[k] / 255 : 0);
+  let worst = 0;
+  for (let cy = 40; cy < 60; cy += 2) for (let cx = 40; cx < 120; cx += 2) {
+    const c = generateChunk(seed, 1, cx, cy);
+    for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK - 1; i++) {
+      const k = j * CHUNK + i;
+      for (const pal of new Set([c.palA[k], c.palB[k], c.palA[k + 1], c.palB[k + 1]])) worst = Math.max(worst, Math.abs(w(c, k, pal) - w(c, k + 1, pal)));
+    }
+  }
+  assert.ok(worst < 0.25, `colour weight jumps by ${worst.toFixed(2)} between neighbouring tiles`);
+});
+
 test('the neighbouring biome arrives in noisy patches, not a straight line', () => {
   const seed = 4242;
   let mixed = 0;
