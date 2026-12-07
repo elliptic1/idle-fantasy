@@ -24,14 +24,8 @@ import type { Sfx, Track } from './audio';
 
 const W = 180;
 const H = 320;
-const R = 34;
-const ALT = 3.7;
-const F = 152;
-const PITCH = 0.81;
-const CENTER_Y = 202;
-const SIN = Math.sin(PITCH);
-const COS = Math.cos(PITCH);
-const PARTY_Z = 2.9;
+/** Overworld view: pixels per tile and the party's screen position. */
+const PX = 10, VIEW_X = 90, VIEW_Y = 206;
 const SPEED = 2.25;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
@@ -45,39 +39,6 @@ export function hash(seed: number, x: number, z: number) {
 
 // The ray-sphere intersection is invariant at this resolution: bake the inverse map once,
 // then sample the endless seeded plane in unwrapped arc coordinates (curved little planet).
-const rays = Array.from({ length: W * H }, (_, i) => {
-  const px = i % W - W / 2;
-  const py = CENTER_Y - Math.floor(i / W);
-  const length = Math.hypot(px, py, F);
-  const dx = px / length;
-  const dy = (py * COS - F * SIN) / length;
-  const dz = (py * SIN + F * COS) / length;
-  const b = (R + ALT) * dy;
-  const disc = b * b - (2 * R * ALT + ALT * ALT);
-  if (b > 0 || disc < 0) return null;
-  const t = -b - Math.sqrt(disc);
-  const y = R + ALT + t * dy;
-  return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
-});
-// Flat copies of the ray table for the per-pixel ground loop.
-const RAY_IDX = Int32Array.from(rays.flatMap((r, i) => r ? [i] : []));
-const RAY_X = Float32Array.from(RAY_IDX, i => rays[i]!.x);
-const RAY_Z = Float32Array.from(RAY_IDX, i => rays[i]!.z);
-const RAY_FOG = Float32Array.from(RAY_IDX, i => rays[i]!.fog);
-
-function project(side: number, fwd: number) {
-  const x = Math.tan(side / R);
-  const z = Math.tan(fwd / R);
-  const y = R / Math.hypot(x, 1, z);
-  const v = y - R - ALT;
-  const depth = y * z * COS - v * SIN;
-  if (depth <= 1 || z < 0 || (R + ALT) * y < R * R) return null;
-  const sx = Math.round(W / 2 + F * x * y / depth);
-  if (sx < -40 || sx >= W + 40) return null;
-  const sy = Math.round(CENTER_Y - F * (v * COS + y * z * SIN) / depth);
-  return { x: sx, y: sy, depth, scale: clamp(Math.round(6 / depth * 4) / 4, 0.25, 1.5) };
-}
-
 const TURN_RATE = 2.4;
 const TRAVEL_FADE = 1.2;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
@@ -140,63 +101,6 @@ const mixHex = (a: string, b: string, k: number) => { const x = hexRgb(a), y = h
 const NIGHT = (pal: number) => pal === 3 || pal === 8 || pal === 9;
 
 /** Sky for a blend of two palettes (design §2.8): every colour lerps, sun and moon crossfade. */
-function drawSky(ctx: Context, pa: number, pb: number, k: number, shift: number) {
-  const A = BIOMES[pa], B = BIOMES[pb];
-  const sky = [0, 1, 2].map(i => mixHex(A.sky[i], B.sky[i], k));
-  const ridge = [0, 1].map(i => mixHex(A.ridge[i], B.ridge[i], k));
-  // Dithered banded gradient for a 16-bit sky.
-  const bands = 14;
-  const lerp = (a: string, b: string, t: number) => {
-    const x = a.match(/\d+/g)!.map(Number), y = b.match(/\d+/g)!.map(Number);
-    return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
-  };
-  const colorAt = (t: number) => t < 0.5 ? lerp(sky[0], sky[1], t * 2) : lerp(sky[1], sky[2], (t - 0.5) * 2);
-  const top = 160;
-  for (let i = 0; i < bands; i++) {
-    const y0 = Math.floor(i * top / bands), y1 = Math.floor((i + 1) * top / bands);
-    box(ctx, colorAt(i / (bands - 1)), 0, y0, W, y1 - y0);
-    if (i < bands - 1) {
-      ctx.fillStyle = colorAt((i + 1) / (bands - 1));
-      for (let x = (i % 2); x < W; x += 2) ctx.fillRect(x, y1 - 1, 1, 1);
-    }
-  }
-  box(ctx, sky[2], 0, top, W, H - top);
-  const night = (NIGHT(pa) ? 1 - k : 0) + (NIGHT(pb) ? k : 0);
-  // Sun and moon crossfade.
-  const sx = 128, sy = 70;
-  for (const [alpha, moon] of [[1 - night, false], [night, true]] as const) {
-    if (alpha < 0.03) continue;
-    ctx.globalAlpha = alpha;
-    for (let i = -12; i <= 12; i++) {
-      const r = Math.floor(Math.sqrt(144 - i * i));
-      box(ctx, moon ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
-    }
-  }
-  if (night > 0.03) {
-    ctx.globalAlpha = night;
-    for (let s = 0; s < 40; s++) {
-      const h = hash(77, s, 3);
-      box(ctx, s % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
-    }
-  }
-  ctx.globalAlpha = 1;
-  const cloud = night > 0.5;
-  for (const [x, y, w] of [[16, 92, 44], [104, 108, 50], [60, 74, 28], [146, 52, 24], [-10, 118, 48]]) {
-    const m = ((x - shift * 0.6) % 220 + 220) % 220 - 30;
-    box(ctx, cloud ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
-    box(ctx, cloud ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
-  }
-  for (let layer = 0; layer < 2; layer++) {
-    for (let x = 0; x < W; x += 2) {
-      const n = x + layer * 18 + shift * (layer + 1) * 0.17;
-      const y = (layer ? 136 : 126) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
-      box(ctx, ridge[layer], x, y, 2, 50);
-      if (layer === 0) box(ctx, sky[2], x, y, 1, 1);
-    }
-  }
-}
-
-/** Ambient weather per palette: particles whose count follows that palette's share of the blend. */
 const WEATHER: { color: string; fall: number; drift: number; size: number; twinkle?: boolean }[] = [
   { color: '#ffc8dc', fall: 9, drift: 6, size: 1 },          // Sunpetal: petals
   { color: '#9cc872', fall: 7, drift: 9, size: 1 },          // Briarwood: leaves
@@ -271,8 +175,6 @@ export class World {
   readonly chart: Chart;
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
-  private readonly sky: HTMLCanvasElement;
-  private skyKey = '';
   private clock = 0;
   private turned = 0;
   private nextEnemy = 1.5;
@@ -301,6 +203,14 @@ export class World {
   private nextReveal = 0;
   /** Inside a castle or dungeon (design §2.10). */
   private inside: Inside | null = null;
+  /** Camera up vector (parallel-transported) and the party's recent positions (followers walk on them). */
+  private camUp: V3 | null = null;
+  private trail: V3[] = [];
+  /** Wandering (design §3, rev 3): the current waypoint, recent ones (not revisited), a short pause on arrival. */
+  private wander: { p: V3; label: string; feature: boolean; until: number } | null = null;
+  private recentWander: V3[] = [];
+  private wanderCount = 0;
+  private pauseUntil = 0;
   private lastTownVisit = -1e9;
   /** Optional hooks for castle NPCs (quests and jobs modules). */
   interiorHooks: InteriorHooks = {};
@@ -336,9 +246,8 @@ export class World {
     this.ctx.imageSmoothingEnabled = false;
     this.ground = this.ctx.createImageData(W, H);
     this.buffer = document.createElement('canvas');
-    this.sky = document.createElement('canvas');
-    this.buffer.width = this.sky.width = W;
-    this.buffer.height = this.sky.height = H;
+    this.buffer.width = W;
+    this.buffer.height = H;
     this.planet = planet(game.seed);
     this.chart = new Chart(game.seed);
     const w = game.world;
@@ -398,7 +307,6 @@ export class World {
     this.treasure = null;
     this.battle = null;
     this.nextEnemy = this.clock + 2;
-    this.skyKey = '';
   }
 
   /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
@@ -417,6 +325,7 @@ export class World {
     this.pole = norm(cross(w.p, w.f));
     w.pole = this.pole;
     this.path = [];
+    this.trail = []; this.wander = null;
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(p);
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
@@ -523,7 +432,7 @@ export class World {
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
-    if (!this.battle && !this.resting) {
+    if (!this.battle && !this.resting && this.clock >= this.pauseUntil) {
       const step = SPEED * dt;
       let next = walk(w.p, w.f, step);
       if (this.chart.blocked(next.p)) {
@@ -544,6 +453,7 @@ export class World {
         w.p = next.p; w.f = next.f;
         g.distance += step * 4;
         this.moving = true;
+        if (!this.trail.length || angle(this.trail[0], w.p) * RADIUS > 0.45) { this.trail.unshift(w.p); this.trail.length = Math.min(this.trail.length, 8); }
       }
     }
     this.updateBoat(dt);
@@ -568,11 +478,11 @@ export class World {
     if (this.treasure) {
       const t = this.treasure;
       const l = this.local(t.p);
-      if (l.fwd < 0.4 && Math.abs(l.side) <= 1.0) {
+      if (Math.hypot(l.side, l.fwd) <= 1.0) {
         this.treasure = null;
         this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
         this.openChest(t.tier);
-      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+      } else if (Math.hypot(l.side, l.fwd) > 26) {
         this.treasure = null;
         this.nextChest = this.clock + 20;
       }
@@ -737,18 +647,6 @@ export class World {
     }
   }
 
-  /** Nearest unvisited place within 14 tiles that lies roughly ahead. */
-  private nearbyPoi() {
-    let best: { id: string; p: V3 } | null = null, bd = 14;
-    for (const q of this.chart.pois) {
-      if (this.explorer.known(q.id) || q.kind === 'lair') continue;
-      const l = this.local(q.p);
-      const d = Math.hypot(l.side, l.fwd);
-      if (l.fwd > -2 && d < bd) { bd = d; best = q; }
-    }
-    return best;
-  }
-
   /**
    * Turn request in [-1, 1]. Always: steer around mountains and cliffs (A* on the chart when the
    * straight line is blocked). When idle: short detours to foes, chests and places, and bend the
@@ -767,11 +665,100 @@ export class World {
       }
     }
     let target: V3 = this.intendedPoint(40);
+    let meander = 0;
     if (idle) {
-      const goal = this.enemy ?? this.treasure ?? this.nearbyPoi();
-      if (goal && this.local(goal.p).fwd > -2) target = goal.p;
+      const goal = this.enemy ?? this.treasure;
+      if (goal && angle(goal.p, this.pos) * RADIUS < 16) target = goal.p;
+      else {
+        const w = this.wander;
+        const reached = w && angle(this.pos, w.p) * RADIUS < 1.6;
+        if (reached) this.reachWander(w!);
+        if (!w || reached || this.clock > w.until) this.wander = this.pickWander();
+        if (this.wander) target = this.wander.p;
+        // Gentle curves instead of ruler-straight lines.
+        meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
+      }
     }
-    return this.steerToward(target);
+    return this.steerToward(target) + meander;
+  }
+
+  /**
+   * Next wandering waypoint (design §3, rev 3): unvisited places and natural features (groves,
+   * lakeshores, beaches, hilltops, meadows, sometimes the trail between towns) within ~40 tiles,
+   * mostly within 80 degrees of the intended heading so travel still trends the chosen way.
+   */
+  private pickWander() {
+    const p = this.pos, seed = this.game.seed, chart = this.chart;
+    const fi = norm(cross(this.pole, p)), ri = rightOf(p, fi);
+    const limit = dangerLimit(this.power, farming(this.game.world!, this.power));
+    const n = ++this.wanderCount;
+    const roads = hash(seed, n, 41) % 4 === 0;
+    const rel = (q: V3) => { const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; return Math.atan2(dot(d, ri), dot(d, fi)); };
+    const recent = (q: V3) => this.recentWander.some(r => angle(r, q) * RADIUS < 8);
+    let best: { p: V3; label: string; feature: boolean; score: number } | null = null;
+    const offer = (q: V3, label: string, feature: boolean, score: number) => { if (!best || score > best.score) best = { p: q, label, feature, score }; };
+    for (const q of chart.pois) {
+      if (q.kind === 'lair' || q.kind === 'shard' && this.explorer.found[q.id]) continue;
+      const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
+      if (d < 3 || d > 45 || a > 1.9 || recent(q.p)) continue;
+      const known = this.explorer.known(q.id);
+      if (danger(seed, q.p, this.planet.spawn) > limit) continue;
+      offer(q.p, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
+    }
+    for (let k = 0; k < 28; k++) {
+      const h = hash(seed, n * 64 + k, 43);
+      const wide = h % 7 === 0;
+      const a = ((h >>> 3) % 1000 / 1000 - 0.5) * 2 * (wide ? 2.6 : 1.4);
+      const dist = 10 + (h >>> 13) % 27;
+      const q = walk(p, turn(p, fi, a), dist).p;
+      const c = chart.toChart(q);
+      if (!c || c.x < 2 || c.y < 2 || c.x >= WIN - 2 || c.y >= WIN - 2) continue;
+      const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * WIN + cx];
+      if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q)) continue;
+      let water = 0, mount = 0, forest = 0, road = 0;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+        const u = chart.tiles[(cy + j) * WIN + cx + i];
+        if (WATER[u]) water++; else if (u === Tile.Mountain || u === Tile.Cliff) mount++; else if (u === Tile.Forest) forest++; else if (u === Tile.Road) road++;
+      }
+      let label = 'open country', score = 1;
+      if (!WATER[t] && water > 2) { label = t === Tile.Sand ? 'a quiet beach' : 'a lakeshore'; score = 4; }
+      else if (mount > 3) { label = 'a hilltop'; score = 4; }
+      else if (forest > 5 && t !== Tile.Forest) { label = 'a grove'; score = 3.5; }
+      else if (t === Tile.Flowers) { label = 'a meadow'; score = 3; }
+      else if (roads && (t === Tile.Road || road > 3)) { label = 'the trail'; score = 3.5; }
+      if (danger(seed, q, this.planet.spawn) > limit) score -= 10;
+      offer(q, label, true, score - Math.abs(a) * 1.2 + (h >>> 24) % 100 / 50);
+    }
+    if (!best) return null;
+    const b = best as { p: V3; label: string; feature: boolean; score: number };
+    this.recentWander.unshift(b.p);
+    this.recentWander.length = Math.min(this.recentWander.length, 6);
+    return { p: b.p, label: b.label, feature: b.feature, until: this.clock + angle(b.p, p) * RADIUS / SPEED * 2 + 6 };
+  }
+
+  /** Arrived at a wandering waypoint: a short look around, and now and then a find (design §3, rev 3). */
+  private reachWander(w: { p: V3; label: string; feature: boolean }) {
+    if (!w.feature) return;
+    const g = this.game;
+    this.pauseUntil = this.clock + 1;
+    const roll = hash(g.seed, this.wanderCount, 47) % 100;
+    if (roll < 8 && !this.treasure) {
+      const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
+      if (!this.chart.blocked(q) && !this.chart.water(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+    } else if (roll < 14) {
+      const r = rates(g);
+      const xp = Math.ceil(r.xp * 20);
+      earnXp(g, xp);
+      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      const lines: Record<string, string> = {
+        'a lakeshore': 'The party skims stones and watches the light on the water.', 'a quiet beach': 'Footprints in the sand, and a gull that will not share.',
+        'a hilltop': 'From the top, the land rolls away in every direction.', 'a grove': 'An old shrine stands among the trees, still tended by someone.',
+        'a meadow': 'The heroes rest among the flowers for a moment.', 'the trail': 'A traveller on the trail shares news from the road.',
+      };
+      this.signals.toast({ title: `Stopped at ${w.label}`, detail: `${lines[w.label] ?? 'A quiet moment on the road.'} +${format(xp)} XP` });
+    } else {
+      this.heroFloats.push({ text: w.label, color: '#fff6c2', age: 0.1, x: 0, y: -10 });
+    }
   }
 
   private steerToward(target: V3) {
@@ -827,6 +814,7 @@ export class World {
     for (const q of this.chart.pois) {
       const l = this.local(q.p);
       if (Math.hypot(l.side, l.fwd) > 1.6) continue;
+      if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
   }
@@ -867,6 +855,11 @@ export class World {
         if (!isNew) return;
         ex.record(entry); ex.mark(q.id, now);
         this.events.emit('landmark_reached', { id: q.id, kind: q.kind, name: q.name, regionId: q.region });
+        // Now and then a discovery hides a chest.
+        if (hash(g.seed, hashId(q.id), 53) % 100 < 15 && !this.treasure) {
+          const c = walk(q.p, rightOf(this.pos, this.heading), 1.5).p;
+          if (!this.chart.blocked(c)) this.treasure = { p: c, tier: Math.max(1, lootTier(g.level, hash(g.seed, hashId(q.id), 9))) };
+        }
         const b = burst(30, false);
         this.signals.sound('region');
         this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
@@ -960,11 +953,11 @@ export class World {
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
-      const near = l.fwd < 1.3 && (Math.abs(l.side) < 1.6 || (this.enemy.boss && Math.abs(l.side) < 3));
-      if (near && l.fwd > -1) {
+      const near = Math.hypot(l.side, l.fwd) < (this.enemy.boss ? 3 : 1.5);
+      if (near) {
         this.startBattle(this.enemy);
         this.enemy = null;
-      } else if (l.fwd < -1 || Math.hypot(l.side, l.fwd) > 26) {
+      } else if (Math.hypot(l.side, l.fwd) > 26) {
         this.enemy = null;
         this.nextEnemy = this.clock + 0.8;
       }
@@ -1145,60 +1138,51 @@ export class World {
     this.signals.save();
   }
 
+  /**
+   * Overworld view (design §8, rev 3): top-down 3/4 like classic JRPG overworlds. The ground is an
+   * orthographic map of the chart around the party; trees, peaks, places, foes and heroes stand up
+   * as sprites sorted by screen row. The camera's "up" is parallel-transported with the party, so
+   * the map never spins when the party turns.
+   */
   draw() {
     if (this.inside) { this.drawInside(); return; }
     const g = this.game;
     const ctx = this.ctx;
-    const p = this.pos, f = this.heading, r = rightOf(p, f);
-    const palette = this.palette;
-    const shift = Math.floor(this.turned * 35);
-    const amb = this.ambient;
-    const kq = Math.round(amb.k * 32) / 32;
-    const key = `${amb.a}:${amb.b}:${kq}:${shift}`;
-    if (key !== this.skyKey) {
-      drawSky(this.sky.getContext('2d')!, amb.a, amb.b, kq, shift);
-      this.skyKey = key;
-    }
-    ctx.drawImage(this.sky, 0, 0);
-    this.drawGround(p, f, r);
+    const p = this.pos;
+    const up = this.cameraUp();
+    const right = norm(cross(up, p));
+    this.drawGround(p, up, right);
     ctx.drawImage(this.buffer, 0, 0);
 
-    const objects: { depth: number; draw: () => void }[] = [];
-    const place = (side: number, fwd: number, render: () => void, bias = 0) => {
-      const q = project(side, fwd + PARTY_Z);
-      if (!q) return;
-      objects.push({ depth: q.depth + bias, draw: () => {
+    const objs: { y: number; draw: () => void }[] = [];
+    /** Screen position of a surface point. */
+    const screen = (q: V3) => {
+      const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+      return { x: VIEW_X + dot(d, right) * RADIUS * PX, y: VIEW_Y - dot(d, up) * RADIUS * PX };
+    };
+    const at = (q: V3, k: number, render: () => void, bias = 0) => {
+      const s = screen(q);
+      if (s.x < -30 || s.x > W + 30 || s.y < -20 || s.y > H + 50) return;
+      objs.push({ y: s.y + bias, draw: () => {
         ctx.save();
-        ctx.translate(q.x, q.y);
-        ctx.scale(q.scale, q.scale);
+        ctx.translate(Math.round(s.x), Math.round(s.y));
+        ctx.scale(k, k);
         render();
         ctx.restore();
       } });
     };
-    const at = (q: V3, render: () => void) => { const l = this.local(q); place(l.side, l.fwd, render); };
 
-    this.drawProps(place, p, f, r);
+    this.drawProps(objs, p, up, right);
 
     for (const poi of this.chart.pois) {
-      const l = this.local(this.chart.fromChart(poi.cx, poi.cy));
-      if (l.fwd < -PARTY_Z || l.fwd > 24 || Math.abs(l.side) > 14) continue;
-      const pal = this.planet.regions[poi.region]?.palette ?? palette;
-      // Fade places the party is walking through so they never hide the heroes.
-      const through = l.fwd < 1 && Math.abs(l.side) < 2.5;
-      place(l.side, l.fwd, () => {
-        if (through) ctx.globalAlpha = 0.35;
-        poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, false);
-        ctx.globalAlpha = 1;
-      });
+      const q = this.chart.fromChart(poi.cx, poi.cy);
+      const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
+      at(q, 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
     }
-
-    if (this.enemy) {
-      const e = this.enemy;
-      at(e.p, () => foe(ctx, e.look, this.clock, false));
-    }
+    if (this.enemy) { const e = this.enemy; at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false)); }
     if (this.treasure) {
       const t = this.treasure;
-      at(t.p, () => {
+      at(t.p, 0.5, () => {
         chest(ctx, false, t.tier);
         const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
         box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
@@ -1206,65 +1190,53 @@ export class World {
       });
     }
 
-    const b = this.battle;
-    if (b) {
-      place(0.04, b.foe.look.size === 3 ? 1.8 : 1.3, () => {
-        this.drawBattleFoe(b);
-      });
-    }
-
-    const swingOf = (i: number) => b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
-    const castOf = (i: number) => b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
+    // The party: the leader at the centre, the others following its trail. In the boat they sit in it.
     const t = this.boatT;
-    if (t > 0) {
-      // In the boat: back (mast, deck), the four heroes seated, then the hull front.
-      place(0, 0.05, () => {
-        const rise = Math.round((1 - t) * 10);
-        ctx.globalAlpha = Math.min(1, t * 1.6);
-        ctx.translate(0, rise);
+    const d = this.defeat;
+    const b = this.battle;
+    const trail = this.trail;
+    if (t > 0.5) {
+      at(p, 0.62, () => {
         boatBack(ctx, this.clock);
-        ctx.globalAlpha = 1;
-        if (t > 0.5) {
-          const hop = Math.round(Math.sin(Math.min(1, (t - 0.5) * 2) * Math.PI) * 6);
-          for (let i = 0; i < 4; i++) {
-            ctx.save();
-            ctx.translate((i - 1.5) * 11, -5 - hop + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-            avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swingOf(i), castOf(i));
-            ctx.restore();
-          }
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.translate((i - 1.5) * 11, -5 + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+          avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
+          ctx.restore();
         }
-        ctx.globalAlpha = Math.min(1, t * 1.6);
         boatFront(ctx, this.clock, this.moving);
-        ctx.globalAlpha = 1;
       });
-    }
-    // Victory beat after a guardian: the party hops in turn, then simply walks on.
-    const cheer = b && b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
-    if (t <= 0.5) {
-      for (let i = 0; i < 4; i++) {
-        const swing = swingOf(i);
-        const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8)
-          : cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
-        // Defeat: each hero topples and fades in turn; after the camp respawn they fade back in.
-        const d = this.defeat;
+    } else {
+      for (let i = 3; i >= 0; i--) {
+        const q = i === 0 ? p : trail[Math.min(trail.length - 1, i * 2 - 1)] ?? p;
         const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
         const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
-        const hitNow = b && b.struck === i && this.clock - b.struckAt < 0.18;
-        place((i - 1.5) * 0.55, -(i % 2) * 0.17 + swing * 0.5, () => {
+        at(q, 0.62, () => {
           box(ctx, '#00000038', -6, -1, 12, 3);
           ctx.globalAlpha = (1 - fall * 0.85) * rise;
-          ctx.translate(hitNow ? (Math.floor(this.clock * 40) & 1 ? 1 : -1) : 0, -hop);
           if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-          avatar(ctx, g.heroes[i].job, b || d || this.resting ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, castOf(i));
-          if (hitNow) { ctx.globalAlpha = 0.45; box(ctx, '#ff4040', -7, -22, 14, 22); }
+          avatar(ctx, g.heroes[i].job, b || d || this.resting || !this.moving ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
           ctx.globalAlpha = 1;
-        });
+        }, 0.01 * (4 - i));
       }
+      if (this.resting) at(walk(p, right, 1.2).p, 0.6, () => camp(ctx));
     }
-    if (this.resting && t <= 0.5) place(0, 1.1, () => camp(ctx));
+    objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
 
-    objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+    // Intended heading: a soft chevron while the player steers (and briefly after).
+    if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b) {
+      const fi = norm(cross(this.pole, p));
+      const ax = dot(fi, right), ay = -dot(fi, up), l = Math.hypot(ax, ay) || 1;
+      const cx = VIEW_X + ax / l * 30, cy = VIEW_Y - 8 + ay / l * 30;
+      ctx.globalAlpha = 0.8;
+      for (let k = 0; k < 3; k++) box(ctx, '#fff6c2', Math.round(cx + ax / l * k * 3) - 1, Math.round(cy + ay / l * k * 3) - 1, 3, 3);
+      ctx.globalAlpha = 1;
+    }
     this.drawWeather();
+    if (b) {
+      const pal = BIOMES[this.palette];
+      this.drawBattleStage(b, `rgb(${pal.turf.join(',')})`, `rgb(${pal.path.join(',')})`);
+    }
     this.drawHp();
     const tr = this.travel;
     if (tr) {
@@ -1274,8 +1246,46 @@ export class World {
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
-
     this.drawFloats();
+  }
+
+  /** Screen "up" on the sphere: parallel-transported from the last frame (north at first). */
+  private cameraUp(): V3 {
+    const p = this.pos;
+    let u = this.camUp ? tangent(p, this.camUp) : tangent(p, [0, 0, 1]);
+    if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
+    this.camUp = u;
+    return u;
+  }
+
+  /** A battle plays out on a stage in front of the dimmed map (overworld and interiors alike). */
+  private drawBattleStage(b: Battle, floor: string, edge: string) {
+    const ctx = this.ctx, g = this.game;
+    ctx.globalAlpha = 0.62;
+    box(ctx, '#05040a', 0, 0, W, H);
+    ctx.globalAlpha = 1;
+    box(ctx, floor, 0, 136, W, 70);
+    box(ctx, '#00000040', 0, 136, W, 70);
+    box(ctx, edge, 0, 132, W, 4);
+    ctx.save();
+    ctx.translate(90, 156);
+    const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+    ctx.globalAlpha = beat;
+    this.drawBattleFoe(b);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    const cheer = b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
+    for (let i = 0; i < 4; i++) {
+      const swing = clamp(1 - b.swing[i] * 4, 0, 1), cast = clamp(1 - b.cast[i] * 2.5, 0, 1);
+      const hitNow = b.struck === i && this.clock - b.struckAt < 0.18;
+      const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
+      ctx.save();
+      ctx.translate(90 + (i - 1.5) * 26 + (hitNow ? (Math.floor(this.clock * 40) & 1 ? 1 : -1) : 0), 202 - swing * 6 - hop);
+      box(ctx, '#00000038', -6, -1, 12, 3);
+      avatar(ctx, g.heroes[i].job, 0, item(g, i * 3, g.gear[i * 3], false), swing, cast);
+      if (hitNow) { ctx.globalAlpha = 0.45; box(ctx, '#ff4040', -7, -22, 14, 22); ctx.globalAlpha = 1; }
+      ctx.restore();
+    }
   }
 
   // ---- castles and dungeons (design §2.10) ------------------------------------------------
@@ -1839,27 +1849,7 @@ export class World {
 
     // Battle: the map dims and the fight plays out in front of it.
     const b = this.battle;
-    if (b) {
-      ctx.globalAlpha = 0.62;
-      box(ctx, '#05040a', 0, 0, W, H);
-      ctx.globalAlpha = 1;
-      box(ctx, th.floor2, 0, 136, W, 70);
-      box(ctx, th.wall, 0, 132, W, 4);
-      ctx.save();
-      ctx.translate(90, 156);
-      this.drawBattleFoe(b);
-      ctx.restore();
-      for (let i = 0; i < 4; i++) {
-        const swing = clamp(1 - b.swing[i] * 4, 0, 1), cast = clamp(1 - b.cast[i] * 2.5, 0, 1);
-        const hitNow = b.struck === i && this.clock - b.struckAt < 0.18;
-        ctx.save();
-        ctx.translate(90 + (i - 1.5) * 26 + (hitNow ? (Math.floor(this.clock * 40) & 1 ? 1 : -1) : 0), 202 - swing * 6);
-        box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[i].job, 0, item(g, i * 3, g.gear[i * 3], false), swing, cast);
-        if (hitNow) { ctx.globalAlpha = 0.45; box(ctx, '#ff4040', -7, -22, 14, 22); ctx.globalAlpha = 1; }
-        ctx.restore();
-      }
-    }
+    if (b) this.drawBattleStage(b, th.floor2, th.wall);
     this.drawHp();
 
     const text = (str: string, x: number, y: number, color: string, size = 9) => {
@@ -2032,110 +2022,102 @@ export class World {
   }
 
   /** Trees, peaks, rocks and reefs from the chart cells in view (nearest 90). */
-  private drawProps(place: (side: number, fwd: number, render: () => void) => void, p: V3, f: V3, r: V3) {
-    const ctx = this.ctx;
-    const chart = this.chart;
+  /** Trees, peaks, rocks and palms on the tiles in view, as standing sprites (3/4 view). */
+  private drawProps(objs: { y: number; draw: () => void }[], p: V3, up: V3, right: V3) {
+    const ctx = this.ctx, chart = this.chart;
     const pc = chart.toChart(p);
     if (!pc) return;
-    const sxx = dot(chart.ex, r), sxy = dot(chart.ey, r), fxx = dot(chart.ex, f), fxy = dot(chart.ey, f);
-    const rc = chart.dir(r), fc = chart.dir(f);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const [s, w] of [[-13, -PARTY_Z - 1], [13, -PARTY_Z - 1], [-15, 23], [15, 23]]) {
-      const x = pc.x + s * rc.x + w * fc.x, y = pc.y + s * rc.y + w * fc.y;
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-    }
-    const cand: { side: number; fwd: number; d: number; t: number; h: number; pal: number }[] = [];
-    for (let cy = Math.max(0, Math.floor(y0)); cy <= Math.min(WIN - 1, Math.floor(y1)); cy++) {
-      for (let cx = Math.max(0, Math.floor(x0)); cx <= Math.min(WIN - 1, Math.floor(x1)); cx++) {
+    // Chart cell -> screen: x along `right`, y along -`up`.
+    const rx = dot(chart.ex, right) * PX, ry = -dot(chart.ex, up) * PX, sx_ = dot(chart.ey, right) * PX, sy_ = -dot(chart.ey, up) * PX;
+    const reach = Math.ceil(Math.hypot(W, H) / PX / 2) + 2;
+    for (let cy = Math.max(0, Math.floor(pc.y - reach)); cy <= Math.min(WIN - 1, Math.floor(pc.y + reach)); cy++) {
+      for (let cx = Math.max(0, Math.floor(pc.x - reach)); cx <= Math.min(WIN - 1, Math.floor(pc.x + reach)); cx++) {
         const idx = cy * WIN + cx;
         const t = chart.tiles[idx];
         const h = chart.tid[idx];
-        // Tree density crossfades between the two palettes of the blend.
         const dens = FLORA_DENSITY[chart.palA[idx]] + (FLORA_DENSITY[chart.palB[idx]] - FLORA_DENSITY[chart.palA[idx]]) * chart.mix[idx] / 255;
-        const want = t === Tile.Forest ? (h % 1000) < 667 * Math.min(1.3, dens)
+        const want = t === Tile.Forest ? (h % 1000) < 760 * Math.min(1.3, dens)
           : t === Tile.Mountain ? true
-          : t === Tile.Cliff ? h % 2 === 0
+          : t === Tile.Cliff ? h % 5 === 0
           : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
           : t === Tile.Sand ? h % 29 === 0
           : t === Tile.Shallows ? h % 41 === 0
           : false;
         if (!want) continue;
-        const dx = cx + 0.2 + ((h >>> 9) & 7) / 7 * 0.6 - pc.x, dy = cy + 0.2 + ((h >>> 12) & 7) / 7 * 0.6 - pc.y;
-        const side = dx * sxx + dy * sxy, fwd = dx * fxx + dy * fxy;
-        if (fwd < -PARTY_Z + 0.3 || fwd > 22 || Math.abs(side) > 12 + fwd * 0.2) continue;
-        if (Math.abs(side) < 1.6 && fwd > -PARTY_Z && fwd < 1.2) continue;
-        cand.push({ side, fwd, d: Math.hypot(side, fwd), t, h, pal: chart.biome[idx] });
+        const dx = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5 - pc.x, dy = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5 - pc.y;
+        const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_;
+        if (x < -20 || x > W + 20 || y < -10 || y > H + 40) continue;
+        const pal = chart.biome[idx];
+        const k = t === Tile.Mountain ? 0.55 : 0.5;
+        objs.push({ y, draw: () => {
+          ctx.save();
+          ctx.translate(Math.round(x), Math.round(y));
+          ctx.scale(k, k);
+          if (t === Tile.Mountain) peak(ctx, pal, h);
+          else if (t === Tile.Cliff) rock(ctx, pal, h);
+          else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h);
+          else if (t === Tile.Sand) tree(ctx, 0, 0, 0.8, 6, h);
+          else rock(ctx, pal, h);
+          ctx.restore();
+        } });
       }
-    }
-    cand.sort((a, c) => a.d - c.d);
-    for (const c of cand.slice(0, 90)) {
-      const { t, h, pal } = c;
-      if (t === Tile.Mountain) place(c.side, c.fwd, () => peak(ctx, pal, h));
-      else if (t === Tile.Cliff) place(c.side, c.fwd, () => { ctx.scale(1.4, 1.4); rock(ctx, pal, h); });
-      else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h));
-      else if (t === Tile.Sand) place(c.side, c.fwd, () => tree(ctx, 0, 0, 0.8, 6, h));
-      else place(c.side, c.fwd, () => rock(ctx, pal, h));
     }
   }
 
-  private drawGround(p: V3, f: V3, r: V3) {
+  /** Orthographic ground: each pixel maps to a chart cell; colour blends palettes; water ripples. */
+  private drawGround(p: V3, up: V3, right: V3) {
     const chart = this.chart;
     const pc = chart.toChart(p) ?? { x: WIN / 2, y: WIN / 2 };
-    const rc = chart.dir(r), fc = chart.dir(f);
-    const camX = pc.x - PARTY_Z * fc.x, camY = pc.y - PARTY_Z * fc.y;
+    const rc = chart.dir(right), dc = chart.dir([-up[0], -up[1], -up[2]]);
     const amb = this.ambient;
     const fa = BIOMES[amb.a].fog, fbb = BIOMES[amb.b].fog;
     const fr = fa[0] + (fbb[0] - fa[0]) * amb.k, fg = fa[1] + (fbb[1] - fa[1]) * amb.k, fb = fa[2] + (fbb[2] - fa[2]) * amb.k;
     const data = this.ground.data;
     const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid;
     const ripple = Math.floor(this.clock * 3);
-    const rcx = rc.x, rcy = rc.y, fcx = fc.x, fcy = fc.y;
-    for (let k = 0; k < RAY_IDX.length; k++) {
-      const i = RAY_IDX[k];
-      const rx = RAY_X[k], rz = RAY_Z[k];
-      const x = camX + rx * rcx + rz * fcx;
-      const y = camY + rx * rcy + rz * fcy;
-      const cx = Math.floor(x), cy = Math.floor(y);
-      let rr: number, gg: number, bb: number;
-      if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
-        rr = fr; gg = fg; bb = fb;
-      } else {
-        const idx = cy * WIN + cx;
-        const t = tiles[idx];
-        // Ground colour lerps between the two palettes of the blend band (design §2.8).
-        const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
-        const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
-        const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
-        const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
-        const sx = Math.floor((x - cx) * 6), sy = Math.floor((y - cy) * 6);
-        const noise = hash(tid[idx], sx, sy);
-        const band = ((tid[idx] % 5) - 2) * 2 + (((sx + sy) & 1) && noise % 3 === 0 ? 4 : 0);
-        let v = band + (noise % 7 - 3);
-        if (WATER[t]) {
-          v = (noise % 5) - 2;
-          const glint = hash(tid[idx] ^ ripple, sx, sy) % 29 === 0 ? 46 : 0;
-          rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
-          if (t === Tile.Shallows && noise % 31 === 0) { rr += 30; gg += 26; bb += 10; }
-        } else if (t === Tile.Flowers && noise % 9 === 0) {
-          const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
+    // Pixel (sx, sy) -> chart (x, y) is affine: start + sx * step.
+    const ix = rc.x / PX, iy = rc.y / PX, jx = dc.x / PX, jy = dc.y / PX;
+    let a = 0;
+    for (let sy = 0; sy < H; sy++) {
+      let x = pc.x + (0.5 - VIEW_X) * ix + (sy + 0.5 - VIEW_Y) * jx;
+      let y = pc.y + (0.5 - VIEW_X) * iy + (sy + 0.5 - VIEW_Y) * jy;
+      for (let sx = 0; sx < W; sx++, x += ix, y += iy, a += 4) {
+        const cx = Math.floor(x), cy = Math.floor(y);
+        let rr: number, gg: number, bb: number;
+        if (cx < 0 || cy < 0 || cx >= WIN || cy >= WIN) {
+          rr = fr; gg = fg; bb = fb;
         } else {
-          if (BLOCKED[t]) v *= 2;
-          if (t === Tile.Road) {
-            // Darken road edges against non-road neighbours.
-            const fx = x - cx, fy = y - cy;
-            const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
-              || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
-            if (edge) v -= 16;
+          const idx = cy * WIN + cx;
+          const t = tiles[idx];
+          const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
+          const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
+          const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
+          const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
+          const fx = x - cx, fy = y - cy;
+          const ssx = Math.floor(fx * 5), ssy = Math.floor(fy * 5);
+          const noise = hash(tid[idx], ssx, ssy);
+          let v = ((tid[idx] % 5) - 2) * 2 + (noise % 7 - 3);
+          if (WATER[t]) {
+            v = (noise % 5) - 2;
+            const glint = hash(tid[idx] ^ ripple, ssx, ssy) % 23 === 0 ? 40 : 0;
+            rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
+            // Foam where water meets land.
+            if (t === Tile.Shallows && ((fx < 0.2 && cx > 0 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && cx < WIN - 1 && !WATER[tiles[idx + 1]])
+              || (fy < 0.2 && cy > 0 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && cy < WIN - 1 && !WATER[tiles[idx + WIN]]))) { rr += 34; gg += 34; bb += 30; }
+          } else if (t === Tile.Flowers && noise % 7 === 0) {
+            const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
+          } else {
+            if (BLOCKED[t]) v *= 2;
+            if (t === Tile.Road) {
+              const edge = (fx < 0.18 && cx > 0 && tiles[idx - 1] !== t) || (fx > 0.82 && cx < WIN - 1 && tiles[idx + 1] !== t)
+                || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
+              if (edge) v -= 14;
+            } else if (t === Tile.Forest) v -= 10;
+            rr = c0 + v; gg = c1 + v; bb = c2 + v;
           }
-          rr = c0 + v; gg = c1 + v; bb = c2 + v;
         }
+        data[a] = rr; data[a + 1] = gg; data[a + 2] = bb; data[a + 3] = 255;
       }
-      const s = RAY_FOG[k];
-      const a = i * 4;
-      data[a] = rr + (fr - rr) * s;
-      data[a + 1] = gg + (fg - gg) * s;
-      data[a + 2] = bb + (fb - bb) * s;
-      data[a + 3] = 255;
     }
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
   }

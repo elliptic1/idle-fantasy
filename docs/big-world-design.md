@@ -280,6 +280,33 @@ Todd asked for calm town stops between the fights. Towns and ports (§2.7) becom
 - **Fast travel**: from the journal or map, **Travel** to any discovered town is free and instant. Tapping any other discovered place offers **Head there**, which sets the intended heading along the great circle to it. The party still walks forward; there's still no tap-to-walk.
 - A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
 
+### 3.1 Roaming instead of the straight road (rev 3)
+
+Todd's feedback on rev 2: the party walked forever down one straight road to a vanishing point. Rev 3 replaces both the view and the idle pathing.
+
+**View: top-down 3/4 overworld** (replaces the pseudo-3D ground of §2.4 / §8)
+- The ground is an orthographic map of the 96×96 chart, at **10 px per tile** (18×32 tiles on screen). The party stands just below the centre.
+- It uses the same per-pixel affine chart lookup as before, so it costs the same. Each pixel still blends the two region palettes (§2.8), with sub-tile speckle, water glints and shoreline foam.
+- Trees, peaks, rocks, palms, places, roaming foes, chests and the heroes are **standing sprites sorted by screen row**, as in the classic 8/16-bit overworlds. Forests are thick, ranges read as walls of peaks, and towns and castles are visible landmarks.
+- **Camera "up"** starts at north and is parallel-transported along the sphere every frame. The map never spins when the party turns, and nothing breaks near the poles. Crossing a cube face only re-anchors the chart and doesn't rotate the view.
+- The sky, horizon and fog-distance tables are gone. Weather particles stay as an overlay.
+- **Battles:** the map dims, and the fight plays on a strip-shaped stage in front of it (foe above, heroes below). Interiors use the same stage.
+- The four heroes follow the leader's trail (a position every ~0.45 tiles) instead of walking in a line abreast. In the boat they sit in it.
+
+**Idle pathing: wander between waypoints**
+- **Waypoints.** While idle, the autopilot heads for a waypoint, picks the next one on arrival (or after a timeout), and doesn't revisit the last 6. Candidates within ~45 tiles:
+  - **Places:** unvisited POIs score high (towns, dungeons, castles, landmarks, shards); visited ones score low.
+  - **Natural features:** 28 random samples 10–36 tiles out, classified from the tiles around them: a **lakeshore** or **quiet beach** (water nearby), a **hilltop** (mountains nearby), a **grove** (a forest edge), a **meadow** (flowers), and **the trail** (roads, considered on only 1 in 4 picks, so roads are used sometimes, mostly between towns). Anything else is open country.
+  - Everything above the danger limit is ruled out (§4.5, farm mode included).
+- **Trend.** Candidates are scored by angle from the intended heading (the drag-set great circle, a quest's heading bias, danger bending). Most samples lie within ±80°, and one in seven looks wider (±150°) for backtracking and side trips. The party roams, but over minutes it still travels the chosen way.
+- **Meander.** A gentle two-sine wobble on the turn request curves straight stretches. Obstacles are still handled by chart A* (§3), which makes natural detours around lakes and ranges.
+- **Arriving at a feature:** a 1 s look-around with a small label ("a grove"). There's an 8% chance of a chest and a 6% chance of a small event: a toast with a flavour line and ≈20 s of XP.
+- **Discovering a place:** a 1.2 s pause before the usual toast and journal entry. Landmarks, islands and sea marvels have a 15% chance of a hidden chest.
+- **Encounters** still spawn while roaming. Pick-up and engage checks are now distance-based (any direction), so foes and chests aren't dropped when the party turns. Towns stay peaceful (§2.11).
+- Drag steering is unchanged: it sets the intended heading, a chevron shows it for a moment, and roaming resumes after 6 s.
+
+**Offline:** the offline walk keeps its straight-line steering. It's a statistical simulation of distance and fights, and its numbers (§4.5) don't depend on the wander shape.
+
 ## 4. Difficulty: a danger field plus a party floor
 
 This is the cleanest fit for a sphere. **Danger is a smooth field over the planet**, and the **party's own strength sets a floor**.
@@ -436,6 +463,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
 - **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
 - **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
+- **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)
