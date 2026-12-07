@@ -1,7 +1,7 @@
 // Chunk cache + a 96x96 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { ihash } from './noise';
 import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
 
@@ -19,6 +19,10 @@ export class Chart {
   readonly palB = new Uint8Array(WIN * WIN);
   readonly mix = new Uint8Array(WIN * WIN);
   readonly tid = new Uint32Array(WIN * WIN);
+  /** Altitude × 4 per cell (design §2.5.2). */
+  readonly alt = new Uint8Array(WIN * WIN);
+  /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
+  readonly shade = new Int8Array(WIN * WIN);
   pois: ChartPoi[] = [];
   anchor: V3 = [0, 0, 1];
   face = 4; ai = 0; aj = 0;
@@ -116,10 +120,18 @@ export class Chart {
         this.palA[d] = c.palA[s];
         this.palB[d] = c.palB[s];
         this.mix[d] = c.mix[s];
+        this.alt[d] = c.alt[s];
         this.tid[d] = ihash(fs, i, j);
       }
     }
     this.pois = pois;
+    const alt = this.alt, shade = this.shade;
+    for (let y = 0; y < WIN; y++) for (let x = 0; x < WIN; x++) {
+      const k = y * WIN + x;
+      const dx = alt[x < WIN - 1 ? k + 1 : k] - alt[x > 0 ? k - 1 : k];
+      const dy = alt[y < WIN - 1 ? k + WIN : k] - alt[y > 0 ? k - WIN : k];
+      shade[k] = Math.max(-32, Math.min(32, Math.round(-(dx + dy) * 0.9)));
+    }
   }
 
   /** Chart coordinates of a surface point (cell (ci, cj) covers [ci, ci+1) x [cj, cj+1)). */
@@ -176,6 +188,31 @@ export class Chart {
     if (x < 0 || y < 0 || x >= WIN || y >= WIN) return null;
     const k = y * WIN + x;
     return { a: this.palA[k], b: this.palB[k], t: this.mix[k] / 255 };
+  }
+
+  /** Altitude (0..ALT_MAX) under a surface point, or -1 outside the chart. */
+  altAt(p: V3) {
+    const c = this.toChart(p);
+    if (!c) return -1;
+    const x = Math.floor(c.x), y = Math.floor(c.y);
+    if (x < 0 || y < 0 || x >= WIN || y >= WIN) return -1;
+    return this.alt[y * WIN + x] / 4;
+  }
+
+  /** Share of water/river/marsh cells, of marsh alone and of snow, in a (2r+1)² box around p. */
+  wetness(p: V3, r = 6) {
+    const c = this.toChart(p);
+    if (!c) return { wet: 0, marsh: 0, snow: 0 };
+    const x0 = Math.floor(c.x), y0 = Math.floor(c.y);
+    let n = 0, wet = 0, marsh = 0, snow = 0;
+    for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
+      if (x < 0 || y < 0 || x >= WIN || y >= WIN) continue;
+      const t = this.tiles[y * WIN + x];
+      n++;
+      if (t === Tile.Snow) snow++;
+      else if (t === Tile.Marsh) { marsh++; wet++; } else if (WATER[t] || t === Tile.River || t === Tile.Ford) wet++;
+    }
+    return n ? { wet: wet / n, marsh: marsh / n, snow: snow / n } : { wet: 0, marsh: 0, snow: 0 };
   }
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }

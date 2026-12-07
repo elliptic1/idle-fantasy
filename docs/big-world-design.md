@@ -100,33 +100,33 @@ Todd: a real heightfield drives the land. Lowlands collect water, highlands rise
 - **Continent and ocean masks are unchanged.** The sea level still gives ~40% ocean (tested).
 
 **Snow line and altitude biomes.**
-- The snow line sits at `36 − 18·|latitude|` tiles (latitude −1..1 from the planet's axis), plus ±3 of noise. It is lower toward the poles.
+- The snow line sits at `40 − 16·latitude²` tiles (latitude −1..1 from the planet's axis), plus ±3 from moisture. It is lower toward the poles but always above the plateaus (at most 15), so snow caps the ranges and never blankets lowland.
 - Walkable ground above it becomes **Snow**. Peaks above it are drawn with white caps, on the map and on the skyline alike.
 - **Marsh** forms on wet lowland: altitude under 3, moisture above 0.56, and not forest. It also fans out around river mouths as **deltas**.
 - The region palette (§2.6, tied to danger) still sets the base colours. Altitude, moisture and latitude decide which tile appears: snow, marsh, forest, sand, meadow.
 
 **Rivers and lakes: a flow and drainage pass.**
-- **Hydro cells.** Cells are 32 tiles (one chunk), grouped in **hydro blocks** of 32×32 cells (1,024 tiles) per cube face. Each block is computed once with a 12-cell margin and cached (64 blocks), about 40 ms per block.
-  - **Flow.** Every land cell drains to its lowest of 8 neighbours (steepest descent), but only if that neighbour is lower. A cell next to the sea drains into the sea.
-  - **Drainage.** Cells are processed from high to low. Each passes its accumulated catchment downhill, weighted by rainfall (0.5 + moisture).
-- **Rivers.** A cell whose catchment reaches 14 becomes a river that runs to its downstream cell.
+- **Hydro cells.** Cells are 64 tiles (2×2 chunks), 128×128 per cube face. The whole face is computed in one pass, once, and cached (6 faces): about 0.4 s on desktop the first time the party is on that face. One pass per face keeps drainage consistent everywhere. An earlier version used overlapping blocks, and their routes looped at the seams.
+  - **Drainage surface.** The terrain altitude plus a gentle uncapped tilt with raw elevation (12 × lift), so flat plateaus still slope toward the coast.
+  - **Flow: priority flood.** Fill depressions from the outlets inward (sea cells and the face edge) with a min-heap. Each land cell's downstream cell is the one it was reached from. Its filled **level** is at least its own altitude and strictly above its downstream cell's.
+  - **Drainage.** Cells are processed from high to low level. Each passes its accumulated catchment downstream, weighted by rainfall (0.5 + moisture) × cell area. Catchment is in chunk-cell units.
+- **Rivers.** A cell whose catchment reaches 32 becomes a river that runs to its downstream cell. That is about 13% of land cells.
   - Width grows with the log of the catchment, from 1 to 4 tiles. Rivers 3 or more tiles wide are open water (Shallows, crossed by boat).
-  - The course is warped up to 4 tiles by smooth noise, so it meanders instead of running cell to cell in straight lines.
-  - Every river step goes strictly downhill. It ends at the sea or in a basin.
+  - The course is warped up to 7 tiles by smooth noise, so it meanders instead of running cell to cell in straight lines.
+  - Following downstream, the filled level falls at every step (tested). Rivers end at the sea or the face edge and never loop.
 - **Lakes and deltas.**
-  - A basin (a cell with no lower neighbour) that collects at least 7 becomes a **lake**: a noisy disc of Shallows, 4–14 tiles in radius.
+  - A filled depression (level more than 0.75 above the ground) that collects at least 20 becomes a **lake**: a noisy disc of Shallows, 4–14 tiles in radius. That is about 3% of land cells. The lake spills into its downstream cell, so the river continues below it.
   - A river cell that drains into the sea gets a **delta** of marsh and sand at its mouth.
 - **Kept clear.** Water never covers the spawn clearing (12 tiles) or the tiles within 3 tiles of a castle, wonder or guardian lair. Those are still placed from the water-free terrain, so their placement doesn't depend on hydrology.
 - **Limits.**
-  - Rivers stop at cube-face edges (blocks don't cross faces).
-  - A river head can shift by a cell where two blocks meet (truncated catchments).
+  - Rivers stop at cube-face edges (the flood doesn't cross faces); the face edge counts as an outlet.
   - Rivers are too thin to show on the skyline. Lakes and seas do.
 
 **Movement.**
 - **Slopes.** Speed is scaled by `1 / (1 + 0.06 · grade)`, where grade is the altitude change per tile along the heading. Uphill is slower than downhill, so a steep climb runs at about 60% speed.
 - **Terrain.** Snow costs 15% and marsh 25%.
 - **Rivers.** River tiles can't be walked. Crossings are:
-  - **fords** (shallow, 45% speed) on about half of the narrow river segments;
+  - **fords** (shallow, 45% speed) in the middle third of every narrow river segment, so a crossing is never more than about one segment (64–90 tiles) away;
   - **bridges** wherever the trail field crosses a river (a road over water);
   - **wide rivers and lakes** by boat (§2.5.1).
   - A* routes to the nearest crossing (§3). The offline walk slides along a river like any obstacle.
@@ -170,17 +170,17 @@ Todd: a real heightfield drives the land. Lowlands collect water, highlands rise
 
   The chance of drawing from it is `0.7 · wetness` (it fades with altitude).
 - **Otherwise** the biome roster (§2.8), so all three blend gradually, like the biome blend.
-- **Rare peak spawns.** Above `a` = 0.75 there is a 4% chance of an elder: Elder Wyvern, Storm Griffon or Frost Titan. It is a size-2 foe with a guaranteed gear drop one tier above normal.
+- **Rare peak spawns.** Above `a` = 0.65 there is a 4% chance of an elder: Elder Wyvern, Storm Griffon or Frost Titan. Walkable ground that high is scarce, so elders stay rare. An elder is a size-2 foe with a guaranteed gear drop at the region's tier cap (like a guardian).
 - Foe level stays the continuous danger field (§4.1). Altitude changes who you meet, not how hard the land is.
 - **Deterministic by seed.** Nothing new is saved, so saves are unchanged.
 
 **Tests** (`tests/terrain.test.ts`):
-- Every river cell's downstream cell is lower, and following it reaches the sea or a lake.
+- Following any river downstream, the filled level falls at every step. It reaches the sea or the face edge and never loops; most rivers reach the sea.
 - River tiles appear in chunks.
-- Lakes sit in basins.
+- Lakes sit in filled depressions (level above the ground) and spill onward.
 - The snow line falls with latitude.
 - Mountain species are only ever picked above their band, and water species only at their wetness.
-- Elders only appear above 0.75.
+- Elders only appear above 0.65.
 - The ocean share and spawn connectivity still hold.
 
 ### 2.6 Regions and biomes

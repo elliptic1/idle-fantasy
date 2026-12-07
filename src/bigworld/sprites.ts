@@ -317,3 +317,14 @@ export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, 
   box(ctx, '#ffffffaa', Math.round(-22 * k) - f, -1, Math.round(10 * k), 1);
   box(ctx, '#ffffffaa', Math.round(12 * k) + f, -1, Math.round(10 * k), 1);
 }
+
+/** A clump of marsh reeds with cattail heads (marsh tiles). */
+export function reeds(ctx: Ctx, variation: number) {
+  const n = 3 + (variation % 3);
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * 2 + ((variation >>> (i * 3)) & 1);
+    const h = 6 + ((variation >>> (i * 2 + 5)) % 5);
+    box(ctx, i % 2 ? '#5f7a3a' : '#71913f', x, -h, 1, h);
+    if (i % 2 === 0) box(ctx, '#6b4426', x, -h - 1, 1, 3);
+  }
+}

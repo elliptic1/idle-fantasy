@@ -8,11 +8,14 @@ export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
 export const SAFE_RADIUS = 6;
 
-export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8 } as const;
+export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8, Snow: 9, Marsh: 10, River: 11, Ford: 12, Bridge: 13 } as const;
 export type Tile = typeof Tile[keyof typeof Tile];
-/** Impassable: mountains and cliffs only. Water is crossed by boat. */
-export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1]);
-export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0]);
+export const TILE_KINDS = 14;
+/** Impassable: mountains, cliffs and river water (cross at fords and bridges; design §2.5.2). Open water is crossed by boat. */
+export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0]);
+export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+/** Walking speed factor per tile (design §2.5.2). */
+export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 1, 0.45, 1]);
 
 // Tuned with tools/planet-stats.ts: ~40% ocean, ~6% of land impassable, ~8% Dread.
 export const OCEAN_SHARE = 0.4;
@@ -37,6 +40,20 @@ export function elevation(seed: number, p: V3) {
 export function isSeaAt(seed: number, p: V3) { return elevation(seed, p) < planet(seed).seaLevel; }
 
 const NF = 5; // fields per lattice point: elevation, ridge, pass, trail, moisture
+
+// ---- elevation (design §2.5.2) -------------------------------------------------------------
+/** Altitude scale: tiles above sea level of the highest peaks (normalised altitude = alt / ALT_MAX). */
+export const ALT_MAX = 60;
+/** Altitude in tiles above sea level from the lattice fields: plateaus from elevation, ranges from the ridge field. */
+export function altitudeOf(e: number, ridge: number, pass: number, sea: number) {
+  const lift = e - sea;
+  if (lift <= 0) return 0;
+  let h = Math.min(lift, 0.3) * 50;
+  if (lift > 0.02 && pass > 0.42) h += Math.max(0, ridge - 0.86) * 900;
+  return h;
+}
+/** Snow line (tiles) at planet latitude z (-1..1 along the axis), nudged by moisture: above the plateaus (≤15), so snow caps the ranges. */
+export const snowLine = (z: number, moist: number) => 40 - 16 * z * z + (moist - 0.5) * 6;
 function latticePoint(seed: number, face: number, li: number, lj: number, out: Float32Array, o: number) {
   const p = fromFace(face, li * LATTICE, lj * LATTICE);
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
@@ -64,7 +81,24 @@ const one = new Float32Array(4 * NF);
 /** Terrain of tile (face, i, j). Identical to what generateChunk produces for that tile. */
 export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
-  return classify(seed, pl.seaLevel, tileFields(seed, face, i, j), angle(tileCenter(face, i, j), pl.spawn) * RADIUS, i, j);
+  const f = tileFields(seed, face, i, j);
+  const ds = angle(tileCenter(face, i, j), pl.spawn) * RADIUS;
+  const base = classify(seed, pl.seaLevel, f, ds, i, j);
+  if (base === Tile.Sea || base === Tile.Shallows) return base; // skip the hydrology (and its face flood) at sea
+  const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
+  return landform(seed, base, f, ds, face, i, j, waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, i, j));
+}
+
+/** Terrain before water and altitude biomes (used to place castles, wonders and lairs; design §2.5.2). */
+export function baseTerrain(seed: number, p: V3): Tile {
+  const t = tileOf(p), pl = planet(seed);
+  return classify(seed, pl.seaLevel, tileFields(seed, t.face, t.i, t.j), angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS, t.i, t.j);
+}
+
+/** Altitude (tiles) of tile (face, i, j). */
+export function altitudeAt(seed: number, face: number, i: number, j: number) {
+  const f = tileFields(seed, face, i, j);
+  return altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
 }
 
 function tileFields(seed: number, face: number, i: number, j: number) {
@@ -325,7 +359,7 @@ export function lairOf(seed: number, id: number): V3 {
   search: for (let r = 1; r < 400; r += 3) {
     for (let a = 0; a < 12; a++) {
       const q = offset(g.p, Math.cos(a * Math.PI / 6) * r, Math.sin(a * Math.PI / 6) * r);
-      const t = terrain(seed, q);
+      const t = baseTerrain(seed, q);
       if (BLOCKED[t]) continue;
       if (g.sea ? t === Tile.Sea : !WATER[t] && regionAt(seed, q) === id) { found = q; break search; }
     }
@@ -364,7 +398,7 @@ export function castleOf(seed: number, id: number): Castle | null {
       for (let a = 0; a < 12; a++) {
         const ang = (a0 + a) * Math.PI / 6;
         const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
-        const t = terrain(seed, q);
+        const t = baseTerrain(seed, q);
         if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
         if (angle(q, lair) * RADIUS < 30 || angle(q, pl.spawn) * RADIUS < 20) continue;
         found = q; break search;
@@ -419,7 +453,7 @@ export function wonderOf(seed: number, id: number): Wonder | null {
       for (let a = 0; a < 16; a++) {
         const ang = (a0 + a) * Math.PI / 8;
         const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
-        const t = terrain(seed, q);
+        const t = baseTerrain(seed, q);
         if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
         if (castle && angle(q, castle.p) * RADIUS < 60) continue;
         if (angle(q, lairOf(seed, id)) * RADIUS < 30) continue;
@@ -449,7 +483,7 @@ export function landmarksOf(seed: number, id: number): Landmark[] {
 
 /** Skyline heightfield cell size in tiles (design §3.2). */
 export const SKY_CELL = 16;
-export interface SkyCell { h: number; water: boolean; mountain: boolean; forest: boolean; palA: number; palB: number; mix: number }
+export interface SkyCell { h: number; water: boolean; mountain: boolean; forest: boolean; snow: boolean; palA: number; palB: number; mix: number }
 const skyOne = new Float32Array(NF);
 /** Low-res heightfield cell (face, ci, cj): sampled at its lattice corner from the same fields as the tiles. */
 export function skyCell(seed: number, face: number, ci: number, cj: number): SkyCell {
@@ -460,15 +494,217 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   const pb = paletteBlend(seed, p);
   const palA = pb[0].pal, palB = pb.length > 1 ? pb[1].pal : palA;
   const mix = pb.length > 1 ? pb[1].w / (pb[0].w + pb[1].w) : 0;
-  if (e < pl.seaLevel) return { h: 0, water: true, mountain: false, forest: false, palA, palB, mix };
+  if (e < pl.seaLevel) return { h: 0, water: true, mountain: false, forest: false, snow: false, palA, palB, mix };
   const lift = e - pl.seaLevel;
   const mountain = lift > 0.025 && ridge > 0.9 && pass > 0.5;
-  // Hills follow elevation; ranges rise with the ridge field (exaggerated for silhouette).
-  let h = Math.min(lift, 0.3) * 50;
-  if (lift > 0.02 && pass > 0.42) h += Math.max(0, ridge - 0.86) * 900;
-  const forest = !mountain && moist > 0.575;
+  // The same altitude as the tiles (design §2.5.2), plus the forest canopy.
+  let h = altitudeOf(e, ridge, pass, pl.seaLevel);
+  const snow = h > snowLine(p[2], moist);
+  const forest = !mountain && !snow && moist > 0.575;
   if (forest) h += 4;
-  return { h, water: false, mountain, forest, palA, palB, mix };
+  return { h, water: false, mountain, forest, snow, palA, palB, mix };
+}
+
+// ---- water: flow and drainage (design §2.5.2) --------------------------------------------
+/**
+ * Hydro cell = 64 tiles (2x2 chunks); the whole face is one flood (128x128 cells, ~0.35 s once per face),
+ * so drainage is globally consistent: every river reaches the sea, a lake outlet or the face edge.
+ */
+export const HC = 64;
+const CELLS = N / HC;
+export const RIVER_ACC = 32, LAKE_ACC = 20;
+interface HydroBlock { x0: number; y0: number; w: number; h: number; alt: Float32Array; level: Float32Array; down: Int32Array; acc: Float32Array }
+const hydroCache = new Map<string, HydroBlock>();
+const hydroOne = new Float32Array(NF);
+
+function hydroBlock(seed: number, face: number): HydroBlock {
+  const key = `${seed}:${face}`;
+  const hit = hydroCache.get(key);
+  if (hit) { hydroCache.delete(key); hydroCache.set(key, hit); return hit; }
+  const pl = planet(seed);
+  const x0 = 0, y0 = 0, x1 = CELLS, y1 = CELLS;
+  const w = x1 - x0, h = y1 - y0, n = w * h;
+  const alt = new Float32Array(n), rain = new Float32Array(n), down = new Int32Array(n), acc = new Float32Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    // Cell centre on the lattice (cell size 64 = 16 lattice steps).
+    latticePoint(seed, face, (x0 + x) * (HC / LATTICE) + HC / LATTICE / 2, (y0 + y) * (HC / LATTICE) + HC / LATTICE / 2, hydroOne, 0);
+    const k = y * w + x;
+    // Drainage surface: the terrain altitude plus a gentle uncapped tilt with elevation, so flat plateaus
+    // still drain toward the coast instead of all becoming basins.
+    alt[k] = hydroOne[0] < pl.seaLevel ? -1 : altitudeOf(hydroOne[0], hydroOne[1], hydroOne[2], pl.seaLevel) + (hydroOne[0] - pl.seaLevel) * 12;
+    rain[k] = (0.5 + hydroOne[4]) * (HC / CHUNK) ** 2; // catchment in chunk-cell units
+  }
+  // Priority flood (design §2.5.2): fill depressions from the outlets inward, so every land cell drains
+  // to the sea or off the face edge. down: -2 = sea, -3 = face edge; level = filled surface (> alt in lakes).
+  const level = new Float32Array(n), closed = new Uint8Array(n);
+  const heap: number[] = [];
+  const less = (i: number, j: number) => level[heap[i]] < level[heap[j]] || (level[heap[i]] === level[heap[j]] && heap[i] < heap[j]);
+  const push = (k: number) => {
+    heap.push(k);
+    for (let i = heap.length - 1; i > 0;) { const p = (i - 1) >> 1; if (!less(i, p)) break; [heap[i], heap[p]] = [heap[p], heap[i]]; i = p; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1; let m = i;
+        if (l < heap.length && less(l, m)) m = l;
+        if (r < heap.length && less(r, m)) m = r;
+        if (m === i) break;
+        [heap[i], heap[m]] = [heap[m], heap[i]]; i = m;
+      }
+    }
+    return top;
+  };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x;
+    if (alt[k] < 0) { down[k] = -2; level[k] = -1; closed[k] = 1; push(k); }
+    else if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { down[k] = -3; level[k] = alt[k]; closed[k] = 1; push(k); }
+  }
+  while (heap.length) {
+    const c = pop(), cx = c % w, cy = (c - cx) / w;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = cx + dx, yy = cy + dy;
+      if ((!dx && !dy) || xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const kk = yy * w + xx;
+      if (closed[kk]) continue;
+      closed[kk] = 1;
+      level[kk] = Math.max(alt[kk], level[c] + 1e-3);
+      down[kk] = c;
+      push(kk);
+    }
+  }
+  // Drainage: high to low on the filled surface, each cell passes its catchment downstream.
+  const order = Array.from({ length: n }, (_, k) => k).filter(k => alt[k] >= 0).sort((a, b) => level[b] - level[a] || a - b);
+  for (const k of order) {
+    acc[k] += rain[k];
+    if (down[k] >= 0 && alt[down[k]] >= 0) acc[down[k]] += acc[k];
+  }
+  const blk = { x0, y0, w, h, alt, level, down, acc };
+  hydroCache.set(key, blk);
+  while (hydroCache.size > 6) hydroCache.delete(hydroCache.keys().next().value!);
+  return blk;
+}
+
+/** Lake depth threshold (tiles): filled surface this far above the ground floods. */
+const LAKE_DEPTH = 0.75;
+export interface HydroCell {
+  /** Drainage altitude (terrain plus a gentle tilt) and the filled surface; level > alt in a lake. */
+  alt: number; level: number; acc: number; sea: boolean;
+  /** A filled depression: a lake that spills into its downstream cell. */
+  basin: boolean;
+  down: { ci: number; cj: number } | null;
+}
+/** Hydrology of cell (face, ci, cj): altitude, catchment and the downstream cell (from its own block). */
+export function hydroCell(seed: number, face: number, ci: number, cj: number): HydroCell {
+  const b = hydroBlock(seed, face);
+  const k = (cj - b.y0) * b.w + (ci - b.x0);
+  const d = b.down[k];
+  return {
+    alt: b.alt[k], level: b.level[k], acc: b.acc[k], sea: d === -2, basin: d !== -2 && b.level[k] - b.alt[k] > LAKE_DEPTH,
+    down: d >= 0 ? { ci: b.x0 + d % b.w, cj: b.y0 + Math.floor(d / b.w) } : null,
+  };
+}
+
+interface WaterFeatures {
+  rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean }[];
+  lakes: { x: number; y: number; r: number }[];
+  deltas: { x: number; y: number; r: number }[];
+}
+const waterCache = new Map<string, WaterFeatures>();
+/** Rivers, lakes and deltas that can touch chunk (cx, cy): features of the 3x3 hydro cells around it, in face tile coords. */
+function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatures {
+  const key = `${seed}:${face}:${cx}:${cy}`;
+  const hit = waterCache.get(key);
+  if (hit) return hit;
+  const out: WaterFeatures = { rivers: [], lakes: [], deltas: [] };
+  const mid = (c: number) => c * HC + HC / 2;
+  const hi = Math.floor((cx * CHUNK + CHUNK / 2) / HC), hj = Math.floor((cy * CHUNK + CHUNK / 2) / HC);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const ci = hi + dx, cj = hj + dy;
+    if (ci < 0 || cj < 0 || ci >= CELLS || cj >= CELLS) continue;
+    const c = hydroCell(seed, face, ci, cj);
+    if (c.sea || c.alt < 0) continue;
+    // Lakes fill depressions; their outflow continues as a river below.
+    if (c.basin && c.acc >= LAKE_ACC) out.lakes.push({ x: mid(ci), y: mid(cj), r: Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC)) });
+    if (c.acc < RIVER_ACC || !c.down) continue;
+    const w = Math.min(4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
+    const down = hydroCell(seed, face, c.down.ci, c.down.cj);
+    out.rivers.push({ ax: mid(ci), ay: mid(cj), bx: mid(c.down.ci), by: mid(c.down.cj), w, ford: w < 3 });
+    if (down.sea) out.deltas.push({ x: (mid(ci) + mid(c.down.ci)) / 2, y: (mid(cj) + mid(c.down.cj)) / 2, r: 4 + w * 3 });
+  }
+  waterCache.set(key, out);
+  while (waterCache.size > 512) waterCache.delete(waterCache.keys().next().value!);
+  return out;
+}
+
+/** Planet latitude used for the snow line: the z of the chunk centre (constant per chunk, so tiles and chunks agree). */
+const chunkZ = (face: number, cx: number, cy: number) => fromFace(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2)[2];
+
+/** Smooth 2D value noise on face tile coordinates (river meanders). */
+function vn2(seed: number, x: number, y: number) {
+  const xi = Math.floor(x), yi = Math.floor(y), u = x - xi, v = y - yi;
+  const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+  const a = u01(ihash(seed, xi, yi)), b = u01(ihash(seed, xi + 1, yi)), c = u01(ihash(seed, xi, yi + 1)), d = u01(ihash(seed, xi + 1, yi + 1));
+  return (a + (b - a) * su) * (1 - sv) + (c + (d - c) * su) * sv;
+}
+
+const keepCache = new Map<string, V3[]>();
+/** Castles, wonders and lairs near tile (face, i, j): water never covers the 3 tiles around them. */
+function keepClear(seed: number, face: number, i: number, j: number): V3[] {
+  const pl = planet(seed);
+  const bk = `${seed}:${face}:${Math.floor(i / (N / BUCKETS))}:${Math.floor(j / (N / BUCKETS))}`;
+  let list = keepCache.get(bk);
+  if (!list) {
+    list = [];
+    for (const id of candidates(pl, tileCenter(face, i, j))) {
+      list.push(lairOf(seed, id));
+      const c = castleOf(seed, id); if (c) list.push(c.p);
+      const w = wonderOf(seed, id); if (w) list.push(w.p);
+    }
+    keepCache.set(bk, list);
+  }
+  return list;
+}
+
+/**
+ * Water and altitude biomes over the base tile (design §2.5.2): lakes, rivers (fords, bridges, wide
+ * rivers as open water), deltas, snow above the snow line and marsh on wet lowland.
+ */
+function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, z: number, keep: V3[]): Tile {
+  if (base === Tile.Sea || base === Tile.Shallows) return base;
+  const alt = altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
+  let clear = ds < 12;
+  if (!clear && (wf.rivers.length || wf.lakes.length || wf.deltas.length)) {
+    const p = tileCenter(face, i, j);
+    for (const q of keep) if (angle(p, q) * RADIUS < 3.5) { clear = true; break; }
+  }
+  if (!clear && base !== Tile.Mountain) {
+    const x = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
+    for (const l of wf.lakes) {
+      const r = l.r * (0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
+      if ((x - l.x) ** 2 + (y - l.y) ** 2 < r * r) return Tile.Shallows;
+    }
+    for (const rv of wf.rivers) {
+      const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, L2 = vx * vx + vy * vy;
+      const t = Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / L2));
+      const dx = x - (rv.ax + vx * t), dy = y - (rv.ay + vy * t);
+      // At least 0.75 wide each side so a thin diagonal river leaves no corner gaps to slip through.
+      if (dx * dx + dy * dy < Math.max(0.75, rv.w / 2) ** 2) {
+        if (rv.w >= 3) return Tile.Shallows;
+        if (base === Tile.Road) return Tile.Bridge;
+        if (rv.ford && t > 0.35 && t < 0.65) return Tile.Ford;
+        return Tile.River;
+      }
+    }
+    if (base !== Tile.Cliff && base !== Tile.Road) for (const d of wf.deltas) {
+      if ((x - d.x) ** 2 + (y - d.y) ** 2 < d.r * d.r) return alt < 1 ? Tile.Sand : Tile.Marsh;
+    }
+  }
+  if ((base === Tile.Ground || base === Tile.Flowers || base === Tile.Forest) && alt > snowLine(z, f[4])) return Tile.Snow;
+  if ((base === Tile.Ground || base === Tile.Flowers) && alt < 3 && f[4] > 0.56 && !clear) return Tile.Marsh;
+  return base;
 }
 
 // ---- chunks ------------------------------------------------------------------------------
@@ -478,6 +714,8 @@ export interface Chunk {
   biome: Uint8Array;
   /** Blend per tile: palette A, palette B, and mix toward B in 0..255 (ground colour lerp). */
   palA: Uint8Array; palB: Uint8Array; mix: Uint8Array;
+  /** Altitude per tile in quarter tiles (design §2.5.2). */
+  alt: Uint8Array;
   pois: Poi[];
 }
 export const chunkKey = (face: number, cx: number, cy: number) => `${face}:${cx}:${cy}`;
@@ -519,6 +757,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     latticePoint(seed, face, i0 / LATTICE + li, j0 / LATTICE + lj, lat, (lj * L + li) * NF);
   }
   const nearSpawn = angle(tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), pl.spawn) * RADIUS < 90;
+  const wf = waterOf(seed, face, cx, cy), z = chunkZ(face, cx, cy), keep = keepClear(seed, face, i0, j0);
+  const alt = new Uint8Array(CHUNK * CHUNK);
   const f = new Float32Array(NF);
   let water = 0;
   for (let j = 0; j < CHUNK; j++) {
@@ -532,7 +772,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
         f[k] = a + (b - a) * v;
       }
       const ds = nearSpawn ? angle(tileCenter(face, i0 + i, j0 + j), pl.spawn) * RADIUS : 1e9;
-      const t = classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j);
+      const t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j), f, ds, face, i0 + i, j0 + j, wf, z, keep);
+      alt[j * CHUNK + i] = Math.min(255, Math.round(altitudeOf(f[0], f[1], f[2], pl.seaLevel) * 4));
       tiles[j * CHUNK + i] = t;
       water += WATER[t];
     }
@@ -650,7 +891,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       }
     }
   }
-  return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, pois };
+  return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };
 }
 
 /** Nearest walkable land tile to p, searched in rings (used for spawns and placement). */

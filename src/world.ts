@@ -1,14 +1,15 @@
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
-import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
 import { compass, placeLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
+import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
-import { boatBack, boatFront, drawLandmark, peak, poiSprite, seaMonster } from './bigworld/sprites';
+import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { HORIZON, Heightfield, landmarkBox, marchColumn, occlusionAt, visibleLandmarks, type Column, type SkyLandmark } from './bigworld/skyline';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
@@ -96,6 +97,11 @@ BIOMES.forEach(b => {
     b.turf,                                   // Flowers
     mix(b.path, [250, 240, 200], 0.4),        // Sand
     mix(b.path, grey, 0.5).map(v => v - 34),  // Cliff
+    mix([226, 236, 246], b.water, 0.08),      // Snow
+    mix(b.turf, b.water, 0.42).map(v => Math.round(v * 0.82)), // Marsh
+    mix(b.water, [40, 110, 170], 0.25),       // River
+    mix(b.water, [236, 226, 180], 0.5),       // Ford
+    [150, 104, 62],                           // Bridge
   );
 });
 const COLOR_FLAT = Int16Array.from(COLORS.flat());
@@ -160,7 +166,7 @@ export interface Signals {
   place?: (a: Ambience) => void;
 }
 
-interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss' }
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean }
 type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit'; at: Cell; index?: number };
 interface Offer { slot: number; tier: number; price: number; label: string; bit: number }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
@@ -467,9 +473,13 @@ export class World {
 
     this.moving = false;
     if (!this.battle && !this.resting && this.clock >= this.pauseUntil) {
-      const step = SPEED * dt;
+      // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
+      const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
+      const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
+      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * Math.max(0.6, 1 / (1 + 0.06 * grade));
       let next = walk(w.p, w.f, step);
-      if (this.chart.blocked(next.p)) {
+      // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
+      if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
         for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3]) {
@@ -993,19 +1003,26 @@ export class World {
       const sea = this.chart.water(p);
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       let archetype: number, hue: number, name: string, special: MonsterLook['special'];
+      let fauna: FaunaPick = { kind: 'biome' };
       if (boss) {
         archetype = info.boss; hue = (info.hue[0] + 180) % 360; name = info.bossName;
       } else if (sea) {
         const m = SEA_ROSTER[roll % SEA_ROSTER.length];
         archetype = m.archetype; hue = (m.hue + (roll >>> 20) % 30) % 360; name = `${size === 2 ? 'Great ' : ''}${m.name}`;
         special = m.special;
+      } else if ((fauna = this.faunaAt(p, roll)).kind !== 'biome') {
+        // Altitude and water species (design §2.5.2), blending in with height and wetness.
+        const sp = fauna.species;
+        archetype = sp.archetype; hue = (sp.hue + (roll >>> 20) % 20) % 360;
+        name = fauna.kind === 'elder' ? sp.name : `${size === 2 ? 'Great ' : ''}${sp.name}`;
       } else {
         const pick = roll % info.roster.length;
         archetype = info.roster[pick]; hue = info.hue[pick];
         const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
         name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       }
-      this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level };
+      const rare = fauna.kind === 'elder';
+      this.enemy = { p, look: { archetype, hue, size: (rare ? 2 : size) as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level, rare };
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
@@ -1018,6 +1035,15 @@ export class World {
         this.nextEnemy = this.clock + 0.8;
       }
     }
+  }
+
+  /** Altitude/water species for a spawn at p, or { kind: 'biome' } for the regional roster. */
+  private faunaAt(p: V3, roll: number): FaunaPick {
+    const alt = this.chart.altAt(p);
+    if (alt < 0) return { kind: 'biome' };
+    const w = this.chart.wetness(p);
+    const r = (k: number) => hash(this.game.seed, roll, k) % 10000 / 10000;
+    return pickFauna({ a: alt / ALT_MAX, snow: w.snow > 0.2, wet: w.wet, marsh: w.marsh }, r(41), r(42), r(43));
   }
 
   private startBattle(foe: Target) {
@@ -1133,6 +1159,8 @@ export class World {
     this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
     if (b.foe.interior && this.inside) {
       this.interiorWon(b, lvl);
+    } else if (b.foe.rare) {
+      this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foe.name);
     } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
       this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
     }
@@ -1290,10 +1318,10 @@ export class World {
         lc.fillRect(x0, HORIZON - 2, cw, bottom - HORIZON + 2);
         for (const sg of col.segs) {
           const c = sg.c;
-          const t = c.water ? Tile.Sea : c.mountain ? Tile.Mountain : c.forest ? Tile.Forest : Tile.Ground;
-          const ia = (c.palA * 9 + t) * 3, ib = (c.palB * 9 + t) * 3;
+          // Same heights and snow line as the map (design §2.5.2).
+          const t = c.water ? Tile.Sea : c.snow ? Tile.Snow : c.mountain ? Tile.Mountain : c.forest ? Tile.Forest : Tile.Ground;
+          const ia = (c.palA * TILE_KINDS + t) * 3, ib = (c.palB * TILE_KINDS + t) * 3;
           let rgb = [0, 1, 2].map(k => COLOR_FLAT[ia + k] + (COLOR_FLAT[ib + k] - COLOR_FLAT[ia + k]) * c.mix);
-          if (sg.h > 34) rgb = mix(rgb, [240, 244, 255], clamp((sg.h - 34) / 22, 0, 0.9));
           rgb = mix(rgb, haze, 1 - Math.exp(-sg.d / 260));
           lc.fillStyle = `rgb(${rgb.join(',')})`;
           const y0 = Math.floor(sg.y0), y1 = Math.ceil(sg.y1);
@@ -2236,6 +2264,7 @@ export class World {
     // Chart cell -> screen: x along `right`, y along -`up`.
     const rx = dot(chart.ex, right) * PX, ry = -dot(chart.ex, up) * PX, sx_ = dot(chart.ey, right) * PX, sy_ = -dot(chart.ey, up) * PX;
     const reach = Math.ceil(Math.hypot(W, H) / PX / 2) + 2;
+    const here = chart.alt[Math.min(WIN - 1, Math.max(0, Math.floor(pc.y))) * WIN + Math.min(WIN - 1, Math.max(0, Math.floor(pc.x)))];
     for (let cy = Math.max(0, Math.floor(pc.y - reach)); cy <= Math.min(WIN - 1, Math.floor(pc.y + reach)); cy++) {
       for (let cx = Math.max(0, Math.floor(pc.x - reach)); cx <= Math.min(WIN - 1, Math.floor(pc.x + reach)); cx++) {
         const idx = cy * WIN + cx;
@@ -2248,10 +2277,14 @@ export class World {
           : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
           : t === Tile.Sand ? h % 29 === 0
           : t === Tile.Shallows ? h % 41 === 0
+          : t === Tile.Marsh ? h % 3 === 0
+          : t === Tile.Snow ? h % 31 === 0
           : false;
         if (!want) continue;
         const dx = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5 - pc.x, dy = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5 - pc.y;
-        const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_;
+        // Higher ground stands a little taller on screen than the party's, lower ground sinks (design §2.5.2).
+        const lift = Math.max(-8, Math.min(8, (chart.alt[idx] - here) / 8));
+        const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_ - lift;
         if (x < -20 || x > W + 20 || y < HORIZON + 4 || y > H + 40) continue;
         const pal = chart.biome[idx];
         const k = t === Tile.Mountain ? 0.55 : 0.5;
@@ -2259,7 +2292,9 @@ export class World {
           ctx.save();
           ctx.translate(Math.round(x), Math.round(y));
           ctx.scale(k, k);
-          if (t === Tile.Mountain) peak(ctx, pal, h);
+          if (t === Tile.Marsh) reeds(ctx, h);
+          else if (t === Tile.Snow) { rock(ctx, pal, h); box(ctx, '#eef4fb', -3, -7, 6, 2); }
+          else if (t === Tile.Mountain) peak(ctx, pal, h);
           else if (t === Tile.Cliff) rock(ctx, pal, h);
           else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) tree(ctx, 0, 0, 0.8 + ((h >>> 16) & 3) / 10, pal, h);
           else if (t === Tile.Sand) tree(ctx, 0, 0, 0.8, 6, h);
@@ -2279,7 +2314,7 @@ export class World {
     const fa = BIOMES[amb.a].fog, fbb = BIOMES[amb.b].fog;
     const fr = fa[0] + (fbb[0] - fa[0]) * amb.k, fg = fa[1] + (fbb[1] - fa[1]) * amb.k, fb = fa[2] + (fbb[2] - fa[2]) * amb.k;
     const data = this.ground.data;
-    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid;
+    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, shade = chart.shade;
     const ripple = Math.floor(this.clock * 3);
     // Pixel (sx, sy) -> chart (x, y) is affine: start + sx * step.
     const ix = rc.x / PX, iy = rc.y / PX, jx = dc.x / PX, jy = dc.y / PX;
@@ -2295,7 +2330,7 @@ export class World {
         } else {
           const idx = cy * WIN + cx;
           const t = tiles[idx];
-          const ia = (palA[idx] * 9 + t) * 3, ib = (palB[idx] * 9 + t) * 3, m = mixc[idx];
+          const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
           const c0 = COLOR_FLAT[ia] + (((COLOR_FLAT[ib] - COLOR_FLAT[ia]) * m) >> 8);
           const c1 = COLOR_FLAT[ia + 1] + (((COLOR_FLAT[ib + 1] - COLOR_FLAT[ia + 1]) * m) >> 8);
           const c2 = COLOR_FLAT[ia + 2] + (((COLOR_FLAT[ib + 2] - COLOR_FLAT[ia + 2]) * m) >> 8);
@@ -2303,13 +2338,32 @@ export class World {
           const ssx = Math.floor(fx * 5), ssy = Math.floor(fy * 5);
           const noise = hash(tid[idx], ssx, ssy);
           let v = ((tid[idx] % 5) - 2) * 2 + (noise % 7 - 3);
-          if (WATER[t]) {
+          // Hillshade, bilinear between cell centres, and contour lines every 6 altitude units (design §2.5.2).
+          const hx = Math.min(WIN - 2, Math.max(0, Math.floor(x - 0.5))), hy = Math.min(WIN - 2, Math.max(0, Math.floor(y - 0.5)));
+          const ux = Math.min(1, Math.max(0, x - 0.5 - hx)), uy = Math.min(1, Math.max(0, y - 0.5 - hy)), hk = hy * WIN + hx;
+          const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
+          // Contours: where the bilinear altitude crosses a multiple of 6 tiles (24 in quarter tiles), about 1 px wide.
+          const av = (alt[hk] * (1 - ux) + alt[hk + 1] * ux) * (1 - uy) + (alt[hk + WIN] * (1 - ux) + alt[hk + WIN + 1] * ux) * uy;
+          const grad = Math.abs(alt[hk + 1] - alt[hk]) + Math.abs(alt[hk + WIN] - alt[hk]);
+          const contour = av >= 24 && grad > 1 && av % 24 < grad / PX;
+          if (WATER[t] || t === Tile.River || t === Tile.Ford) {
             v = (noise % 5) - 2;
             const glint = hash(tid[idx] ^ ripple, ssx, ssy) % 23 === 0 ? 40 : 0;
             rr = c0 + v + glint; gg = c1 + v + glint; bb = c2 + v + glint;
             // Foam where water meets land.
             if (t === Tile.Shallows && ((fx < 0.2 && cx > 0 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && cx < WIN - 1 && !WATER[tiles[idx + 1]])
               || (fy < 0.2 && cy > 0 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && cy < WIN - 1 && !WATER[tiles[idx + WIN]]))) { rr += 34; gg += 34; bb += 30; }
+            // Ford: stepping stones and riffles across the stream.
+            if (t === Tile.Ford && noise % 6 === 0) { rr += 46; gg += 42; bb += 30; }
+          } else if (t === Tile.Bridge) {
+            // Planks across, rails along the edges.
+            const rail = fx < 0.14 || fx > 0.86;
+            v = rail ? -34 : (ssy & 1 ? -10 : 4) + (noise % 3);
+            rr = c0 + v; gg = c1 + v; bb = c2 + v;
+          } else if (t === Tile.Marsh && noise % 5 === 0) {
+            // Standing pools among the reeds.
+            const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;
+            rr = COLOR_FLAT[iw] + 8; gg = COLOR_FLAT[iw + 1] + 8; bb = COLOR_FLAT[iw + 2] + 8;
           } else if (t === Tile.Flowers && noise % 7 === 0) {
             const k = noise % 3; rr = [250, 255, 240][k]; gg = [230, 150, 240][k]; bb = [120, 190, 255][k];
           } else {
@@ -2319,6 +2373,9 @@ export class World {
                 || (fy < 0.18 && cy > 0 && tiles[idx - WIN] !== t) || (fy > 0.82 && cy < WIN - 1 && tiles[idx + WIN] !== t);
               if (edge) v -= 14;
             } else if (t === Tile.Forest) v -= 10;
+            else if (t === Tile.Snow && noise % 29 === 0) v += 24;
+            v += hs | 0;
+            if (contour) v -= 16;
             rr = c0 + v; gg = c1 + v; bb = c2 + v;
           }
         }
