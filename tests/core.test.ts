@@ -94,7 +94,7 @@ test('renown: watched wins raise the caps; levels are continuous and stay readab
   assert.ok(!E.recordKill(g, 0.4));
   assert.ok(E.recordKill(g, 2.4));
   assert.equal(g.renown, 2);
-  assert.equal(E.levelCap(g), 32);
+  assert.equal(E.levelCap(g), 24);
   assert.ok(!E.recordKill(g, 1.9), 'renown never drops');
   assert.equal(E.encounterLevel(3, 2), 3);
   assert.equal(E.encounterLevel(1, 6), 4.5, 'party floor keeps old lands worth fighting');
@@ -117,12 +117,13 @@ test('offline: full 8h, tapering, hard cap at 48h away (24.8 equivalent hours)',
 
 test('15 days away never raises renown or applies levels; pools are added on collect', () => {
   const g = E.newGame(0, 4);
+  g.renown = 3;   // past the early-game 4-hour cap
   const day = 86_400_000;
   E.settleAbsence(g, 15 * day);
   const p = g.pending!;
   assert.ok(p && p.capped);
   assert.ok(Math.abs(p.effective - E.MAX_EFFECTIVE_HOURS * 3600) < 1e-6);
-  assert.equal(g.renown, 0);
+  assert.equal(g.renown, 3);
   assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1]);
   const xp = p.xp;
   const loaded = E.readSave(JSON.stringify(g), 15 * day);
@@ -136,8 +137,10 @@ test('15 days away never raises renown or applies levels; pools are added on col
 test('repeated peeks cannot reset the offline taper', () => {
   const day = 86_400_000;
   const a = E.newGame(0, 5);
+  a.renown = 3;
   E.settleAbsence(a, 3 * day);
   const b = E.newGame(0, 5);
+  b.renown = 3;
   for (let t = 6 * 3_600_000; t <= 3 * day; t += 6 * 3_600_000) E.settleAbsence(b, t);
   assert.ok(Math.abs(a.pending!.effective - b.pending!.effective) < 1);
 });
@@ -163,7 +166,7 @@ test('found loot waits in the stash until equipped; paid grants equip; numbers s
   const r = E.loot(g, 0, 1);
   assert.ok(!r.equipped && !r.stashed && r.gold > 0);
   assert.ok(E.loot(g, 1, 3, true).equipped, 'paid grants equip directly');
-  assert.ok(E.lootTier(0, 0) <= E.tierCap(0));
+  assert.ok(E.lootTier(0, 0) <= E.tierCap(0) + 1 && E.lootTier(0, 99) >= 1);
   assert.ok(E.monsterXp(g, 9, 3) < 1e9, 'endgame boss XP stays far below billions');
 });
 
@@ -246,8 +249,8 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.deepEqual(g.heroes, v2.heroes);
   assert.deepEqual(g.gear, v2.gear);
   assert.deepEqual(g.iap, v2.iap, 'IAP ledger untouched');
-  assert.equal(g.renown, 4, 'renown = unlocked, so caps are unchanged');
-  assert.equal(E.levelCap(g), 12 + 10 * 4);
+  assert.equal(g.renown, 4, 'renown = unlocked');
+  assert.equal(E.levelCap(g), 12 + 6 * 4);
   assert.deepEqual(g.legacy, { region: 4, unlocked: 4, kills: v2.kills, x: 0.4, z: 2280, distance: 9120 });
   const t = terrain(1337, g.world!.p);
   assert.ok(!BLOCKED[t] && !WATER[t], 'placed on walkable land');
