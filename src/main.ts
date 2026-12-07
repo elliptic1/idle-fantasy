@@ -4,7 +4,7 @@ import { avatar, camp, item } from './art';
 import { SPELLS } from './content';
 import {
   attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  interval, jobs, levelAll, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  equipFound, interval, jobs, levelAll, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -157,8 +157,13 @@ function refreshHud() {
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
-  byId('heroes-ready').hidden = !game.heroes.some((_, i) => canLevel(game, i));
-  byId('gear-ready').hidden = !game.gear.some((_, i) => canUpgrade(game, i));
+  // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
+  const need = world.needsUpgrades;
+  byId('heroes-ready').hidden = !need && !game.heroes.some((_, i) => canLevel(game, i));
+  byId('gear-ready').hidden = !need && !stashed(game).length && !game.gear.some((_, i) => canUpgrade(game, i));
+  byId('heroes').classList.toggle('needs', need);
+  byId('gear').classList.toggle('needs', need);
+  if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
 }
@@ -264,8 +269,20 @@ function gearRow(i: number) {
   const holder = node('div', 'forge-row');
   holder.id = `row-${i}`;
   const info = node('div', 'row-info');
-  const effect = i % 3 === 0 ? 'attack' : i % 3 === 1 ? 'speed' : 'XP & gold';
+  const effect = i % 3 === 0 ? 'attack' : i % 3 === 1 ? 'speed & HP' : 'XP & gold';
   info.append(node('strong', '', gearName(i)), node('small', '', `${slots[i % 3]} · Lv ${row.level} · Tier ${row.tier} · +${effect}`));
+  const waiting = game.stash?.[i] ?? 0;
+  if (waiting > row.tier) {
+    const eq = button(`Equip Tier ${waiting}`, 'buy found', () => {
+      if (!equipFound(game, i)) return;
+      sfx('loot');
+      save();
+      holder.replaceWith(gearRow(i));
+      refreshHud();
+    });
+    eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
+    info.append(eq);
+  }
   const capped = row.level >= gearCap(game);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
     const look = gearLevel(row);
@@ -312,6 +329,19 @@ function showGear() {
   });
   best.id = 'upgrade-best';
   top.append(pool, best);
+  const found = stashed(game);
+  if (found.length) {
+    const all = button(`Equip ${found.length} found item${found.length > 1 ? 's' : ''}`, 'gold-button small', () => {
+      for (const i of stashed(game)) equipFound(game, i);
+      sfx('loot');
+      showNotice({ title: 'Found gear equipped', detail: 'Higher tiers: more attack, speed and HP.', gear: found[0], tone: 'loot' });
+      save();
+      showGear();
+      refreshHud();
+    });
+    all.id = 'equip-found';
+    top.append(all);
+  }
   const looks = node('section', 'looks');
   looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
   const grid = node('div', 'look-grid');
@@ -328,7 +358,7 @@ function showGear() {
     content.append(label);
     for (let s = 0; s < 3; s++) content.append(gearRow(idx * 3 + s));
   });
-  content.append(node('p', 'panel-meta', `Found loot is equipped automatically when it is a higher tier. Upgrade cap Lv ${gearCap(game)}.`));
+  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}.`));
   updateGear();
   close.focus();
 }
@@ -543,6 +573,8 @@ function showAway() {
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
   if (p.found?.length) line('Found', p.found.slice(0, 4).join(', ') + (p.found.length > 4 ? ` +${p.found.length - 4}` : ''));
   if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
+  if (p.wipes) line('Defeated', `${p.wipes} time${p.wipes > 1 ? 's' : ''} · regrouped at camp`, 'wipes');
+  if (world.needsUpgrades) line('Your heroes', 'need upgrades to push farther', 'wipes');
   const note = p.effective < p.seconds - 60
     ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
     : `Away ${duration(p.seconds)}.`;
@@ -552,8 +584,8 @@ function showAway() {
     save();
     sheet.close();
     music('overworld');
-    const best = found.find(f => f.equipped);
-    if (best) showNotice({ title: 'New gear equipped!', detail: `Found while away · Tier ${best.tier}`, gear: best.slot, tone: 'loot' });
+    const best = found.find(f => f.stashed);
+    if (best) showNotice({ title: 'Gear found while away', detail: `Tier ${best.tier} and more · equip it in Gear`, gear: best.slot, tone: 'loot' });
     else showNotice({ title: 'Pools refilled', detail: 'Spend XP on Heroes and gold on Gear.' });
     refreshHud();
   });

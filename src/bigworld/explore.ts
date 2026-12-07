@@ -12,6 +12,13 @@ export interface WorldSave {
   found?: Record<string, number>;
   shards?: number;
   tutorial?: number;
+  /** Recent party wipes (ms, newest last, at most 6) and party power at the last one (design §4.5). */
+  wipes?: number[];
+  farmPower?: number;
+  /** Farm mode: stay near the camp until the party gets stronger. */
+  farm?: boolean;
+  /** Where the party last regrouped after a wipe. */
+  camp?: V3;
 }
 
 export const REC = 33;

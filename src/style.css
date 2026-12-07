@@ -114,6 +114,10 @@ nav { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 2.3cqw; }
 .dot { width: 8px; height: 8px; border-radius: 100%; background: #6fdc8c; box-shadow: 0 0 0 2px #1f2a2a66; }
 .nav-action.primary .dot { background: #2f7a48; }
 .dot[hidden] { display: none; }
+.nav-action.needs { box-shadow: 0 0 0 2px #ff9a52, inset 0 -3px #1d202d83; }
+.nav-action.needs .dot { background: #ff9a52; }
+.buy.found { margin-top: .35em; padding: .35em .6em; font-size: .85em; background: #4a3f24; border-color: var(--gold); color: var(--gold); }
+.away-line.wipes strong { color: #ffb08a; }
 #sheet {
   color: var(--cream); bottom: max(10px, env(safe-area-inset-bottom)); top: auto;
   width: calc(100% - 2 * var(--pad)); max-width: 600px; max-height: min(87dvh, calc(100% - 2 * var(--pad)));
