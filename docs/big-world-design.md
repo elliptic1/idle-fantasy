@@ -675,11 +675,11 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
   - It handles wipes, respawn and farm mode exactly as online, and the walk is still capped at 600 tiles.
   - Rewards are paid at the encounter level the party ends up fighting at, so a party pushed back after a wipe earns farm-zone rates.
   - Idling forever can't beat the game or reach the far side: without spending, P never rises.
-- **Tuning targets** (measured with tools/balance.ts, stated in §9):
+- **Tuning targets** (measured with the stage-g sim, since replaced by tools/progress.ts; stated in §9):
   - A never-upgrading party stalls (first wipe, then farm mode) within roughly **15–30 minutes of walking**.
   - An engaged player who logs in twice a day and spends keeps pushing the frontier for **weeks**.
   - The antipode (danger ≈ 11) is a long-term goal.
-- **Measured** (stage g, `npx tsx tools/balance.ts <seed>`):
+- **Measured** (stage g, with the old `tools/balance.ts`, now removed; current pacing is §11.7 / `npx tsx tools/progress.ts <seed> 30`):
   - Never spends, seed 7: first wipe at 35 min, farm mode at 50 min, never more than 1,024 tiles from the start in 6 h.
   - Never spends, seed 11: first wipe at 100 min, farm at 110 min, max 811 tiles. Its start region is a coast-bound pocket, so the party walks ~350 tiles per 5 min but keeps turning back near spawn. The stall is the same; it is just reached later.
   - Never spends, 48 h offline (test): stays within 2,500 tiles.
@@ -753,7 +753,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(c)** Fog of war, journal, globe and local map, fast travel and Head there.
 - **(d)** Level-based economy and renown, offline walk and timeskip, v2→v3 migration, and tests (migration, determinism, seams, connectivity).
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
-- **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
+- **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and pacing-sim tuning (now tools/progress.ts).
 - **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
 - **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
 - **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
@@ -834,10 +834,12 @@ way you find and travel to places.
 - Hero level hard cap 65 (`MAX_HERO_LEVEL`); the cap is still 12 + 6 x renown below that. Job levels
   keep their own cap. Level costs are the FF-pacing curve (1.13^level).
 - `tools/progress.ts` / `tests/progress.test.ts`: a casual player (2 x 30 min a day) reaches renown
-  4-5 on day 7, 6-9 on day 14, 9-10 by day 21, Lv 65 around day 21-24, and stands at the antipode by
-  day 24-30 with power ~9.7 (the antipode is 9.5): just strong enough (seeds 7 and 1337). A day-7 save
-  left 14 days and then spent out reaches Lv 30-32 (its renown cap) with power 6.5-7: no skipping the
-  walk.
+  4 on day 7, 6-7 on day 14, 9 on day 21, renown 10 around day 22-24 and Lv 65 around day 24-25, and
+  stands at the antipode by day 30 (94-96% of the way) with power ~9.55 (the antipode is 9.5): just
+  strong enough (seeds 7 and 1337; gear UPGRADE_SCALE 300). A day-7 save left 14 days and then spent
+  out reaches Lv 29-31 (under its renown cap of 36) with power 6.5: no skipping the walk.
+- Lv 65 is set mostly by XP (levelCost), not gear gold: UPGRADE_SCALE 240-300 moves it only from day
+  ~19-24 to ~24-25. Moving it later needs a levelCost change.
 
 ### 11.8 Save migration
 - `world.gen` marks the world revision. An older world is re-laid on load (`migrate.ts`): the seed is

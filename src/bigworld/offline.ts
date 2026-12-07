@@ -164,7 +164,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
           } else if (opts.seek && !farm && hp > 0.6 && (out.walked + s) % 60 === 0) {
-            // A player steering for the frontier (tools/balance.ts only): the hardest way still under P + 0.2.
+            // A player steering for the frontier (opt-in `seek`; no caller since tools/progress.ts replaced tools/balance.ts): the hardest way still under P + 0.2.
             const want = power + 0.2;
             const cand = [0, 0.5, -0.5, 1, -1, 1.6, -1.6].map(a => ({ a, d: danger(seed, walk(p, turn(p, f, a), 60).p, pl.spawn) }))
               .filter(o => o.d <= want);

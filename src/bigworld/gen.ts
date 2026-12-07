@@ -165,7 +165,7 @@ export function dread(seed: number, p: V3) {
 
 /** Monster level shown to the player for a danger value (design §11.5): ~1-5 at home, ~65 at the antipode. */
 export function displayLevel(d: number) {
-  // Hero levels a party typically has at that power (tools/balance.ts, FF pacing), so "Lv 40" foes
+  // Hero levels a party typically has at that power (tools/progress.ts, FF pacing), so "Lv 40" foes
   // feel right for a Lv 40 party.
   const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
   const x = Math.max(0, d);

@@ -212,7 +212,7 @@ Jobs 0–3 keep their existing 1.0 sprites exactly (Arcanist's pointed hat was a
    - Job abilities raise DPS by roughly 5–20% depending on the party.
    - Protect, slow and heals reduce damage taken.
    - `partyPower()` includes the job-level attack bonus, but not cooldown abilities.
-   - `tools/balance.ts` was not re-tuned.
+   - The pacing sim (now `tools/progress.ts`) was not re-tuned.
 
 
 ## 12. Class change: growing up (FF1-style, midgame)
@@ -520,4 +520,4 @@ Open it from Settings → **Spell gallery (dev)** in dev builds, or with `?vfx` 
   - Each action's damage is capped at `1.25·dps·t + 0.3·dps − dealt`, with a minimum of 1 for a damaging hit. The 0.3 s slack lets the first discrete hits land.
   - When dealt falls below `0.85·dps·(t − maxInterval)`, the foe takes the difference as chip damage. This keeps support-heavy parties on pace, and the lag of one interval avoids top-ups between ordinary swings.
 - **Drain:** protect and slow can reduce the party's HP drain to ×0.7 at most (`painScaleClamped`). Heals are not clamped.
-- The lead re-runs `tools/balance.ts` after the merge and retunes within these bounds.
+- The lead re-runs `tools/progress.ts` after the merge and retunes within these bounds.

@@ -380,8 +380,8 @@ export function upgradeCost(i: number, row: Row) {
   const base = [12, 9, 15][i % 3];
   return Math.ceil(base * UPGRADE_SCALE * row.level ** 1.25 * 1.05 ** row.level * 1.6 ** (row.tier - 1) * Math.min(1, (row.level + 1) / 8));
 }
-/** Gold scale of gear upgrades. The spec's 600 re-fit to the real engine with tools/balance.ts (renown 10 ~ day 27). */
-export const UPGRADE_SCALE = 240;
+/** Gold scale of gear upgrades (the FF spec's 600, re-fit with tools/progress.ts: Lv 65 / renown 10 ~ day 22-25). */
+export const UPGRADE_SCALE = 300;
 
 // ---- Town Armory: buy the next tier of a row (keeps its level) -------------------------------
 export const MAX_TIER = 8;
