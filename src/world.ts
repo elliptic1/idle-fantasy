@@ -8,7 +8,8 @@ import { compass, placeLine, villagerLine, wrap } from './bigworld/town-talk';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
-import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
+import { boatBack, boatFront, drawLandmark, peak, poiSprite, seaMonster } from './bigworld/sprites';
+import { HORIZON, Heightfield, landmarkBox, marchColumn, occlusionAt, visibleLandmarks, type Column, type SkyLandmark } from './bigworld/skyline';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
@@ -49,6 +50,8 @@ const VICTORY_BEAT = 1.5;
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
 const DISSOLVE = 0.7;
+/** Skyline columns across the screen (2 px each; design §3.2). */
+const SKY_COLS = 90;
 const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
 const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
@@ -224,6 +227,9 @@ export class World {
   private inside: Inside | null = null;
   /** Camera up vector (parallel-transported) and the party's recent positions (followers walk on them). */
   private camUp: V3 | null = null;
+  private camClock = 0;
+  /** Real horizon (design §3.2): heightfield cache, the cached terrain layer and what was drawn last. */
+  private sky: { hf: Heightfield; layer: HTMLCanvasElement; p: V3 | null; up: V3 | null; at: number; pending: boolean; queue: number[]; cols: Column[]; marks: { s: SkyLandmark; box: { x: number; y: number; w: number; h: number; yb: number } }[] } | null = null;
   private trail: V3[] = [];
   /** Wandering (design §3, rev 3): the current waypoint, recent ones (not revisited), a short pause on arrival. */
   private wander: { p: V3; label: string; feature: boolean; until: number } | null = null;
@@ -920,7 +926,7 @@ export class World {
         this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
         break;
       }
-      case 'wreck': case 'dungeon': case 'castle': {
+      case 'wreck': case 'dungeon': case 'castle': case 'wonder': {
         // Castles and dungeons are entered (design §2.10). Ruined castles are journaled as dungeons.
         const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
         ex.record(castle?.ruined ? { ...entry, kind: 'dungeon' } : entry);
@@ -1238,6 +1244,107 @@ export class World {
     ctx.fillRect(0, 0, W, H);
   }
 
+  /**
+   * The real horizon (design §3.2): sky, then the skyline ray-marched from the heightfield (cached,
+   * rebuilt as the party moves), then landmarks clipped by nearer terrain, then a ground mist.
+   */
+  private drawSkyline(p: V3, up: V3, screen: (q: V3) => { x: number; y: number }) {
+    const ctx = this.ctx, g = this.game;
+    const sky = this.sky ??= { hf: new Heightfield(g.seed), layer: Object.assign(document.createElement('canvas'), { width: W, height: HORIZON + 24 }), p: null, up: null, at: -9, pending: true, cols: [], marks: [], queue: [] };
+    const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
+    const skyRgb = (i: number) => mix(hexRgb(ba.sky[i]), hexRgb(bb.sky[i]), amb.k);
+    const horizonRgb = skyRgb(2);
+    const haze = mix(horizonRgb, [190, 210, 240], 0.5);
+    const bottom = HORIZON + 10;
+    // Rebuild after ¾ tile of travel or ½° of camera turn; columns are re-marched over two frames
+    // (interleaved), so a rebuild never costs one frame the whole fan (design §3.2).
+    const moved = !sky.p || angle(sky.p, p) * RADIUS > 0.75 || !sky.up || angle(sky.up, up) > 0.5 * Math.PI / 180;
+    if (moved || (sky.pending && !sky.queue.length && this.clock - sky.at > 0.15)) {
+      sky.p = p; sky.up = up; sky.at = this.clock; sky.pending = false;
+      sky.queue = [];
+      for (let k = 0; k < SKY_COLS; k += 2) sky.queue.push(k);
+      for (let k = 1; k < SKY_COLS; k += 2) sky.queue.push(k);
+      sky.marks = [];
+      for (const s of visibleLandmarks(g.seed, p, up)) {
+        // Close enough to stand on the visible map: the map sprite shows it instead (one version only).
+        const m = screen(s.lm.p);
+        if (m.y >= HORIZON + 4 && m.y < H && m.x > -10 && m.x < W + 10) continue;
+        const gh = sky.hf.sample(s.lm.p)?.h ?? 0;
+        sky.marks.push({ s, box: landmarkBox(s, gh) });
+      }
+    }
+    if (sky.queue.length) {
+      sky.hf.budget = 60;
+      const lc = sky.layer.getContext('2d')!;
+      const cw = W / SKY_COLS;
+      for (const idx of sky.queue.splice(0, SKY_COLS / 2)) {
+        const x0 = idx * cw, x = x0 + cw / 2;
+        const col = marchColumn(sky.hf, sky.p!, sky.up!, x, bottom);
+        sky.cols[idx] = col;
+        lc.clearRect(x0, 0, cw, sky.layer.height);
+        lc.fillStyle = `rgb(${haze.join(',')})`;
+        lc.fillRect(x0, HORIZON - 2, cw, bottom - HORIZON + 2);
+        for (const sg of col.segs) {
+          const c = sg.c;
+          const t = c.water ? Tile.Sea : c.mountain ? Tile.Mountain : c.forest ? Tile.Forest : Tile.Ground;
+          const ia = (c.palA * 9 + t) * 3, ib = (c.palB * 9 + t) * 3;
+          let rgb = [0, 1, 2].map(k => COLOR_FLAT[ia + k] + (COLOR_FLAT[ib + k] - COLOR_FLAT[ia + k]) * c.mix);
+          if (sg.h > 34) rgb = mix(rgb, [240, 244, 255], clamp((sg.h - 34) / 22, 0, 0.9));
+          rgb = mix(rgb, haze, 1 - Math.exp(-sg.d / 260));
+          lc.fillStyle = `rgb(${rgb.join(',')})`;
+          const y0 = Math.floor(sg.y0), y1 = Math.ceil(sg.y1);
+          lc.fillRect(x0, y0, cw, y1 - y0);
+        }
+        if (sky.hf.budget <= 0) sky.pending = true;
+      }
+    }
+    // Sky gradient from the ambient biome blend.
+    const top = skyRgb(0), midc = skyRgb(1);
+    const grad = ctx.createLinearGradient(0, 0, 0, HORIZON);
+    grad.addColorStop(0, `rgb(${top.join(',')})`);
+    grad.addColorStop(0.6, `rgb(${midc.join(',')})`);
+    grad.addColorStop(1, `rgb(${horizonRgb.join(',')})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, HORIZON);
+    ctx.drawImage(sky.layer, 0, 0);
+    // Landmarks, far to near, each clipped by the terrain in front of it.
+    for (const { s, box } of sky.marks) {
+      const col = sky.cols[clamp(Math.floor(s.x / (W / SKY_COLS)), 0, SKY_COLS - 1)];
+      const occ = col ? occlusionAt(col, s.d, bottom) : bottom;
+      const k = 1 - Math.exp(-s.d / 260);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
+      drawLandmark(ctx, s.lm.kind, s.x, box.yb, box.h, this.planet.regions[s.lm.region]?.palette ?? 0,
+        (c, shade) => `rgb(${mix(c.map(v => clamp(v + shade, 0, 255)), haze, k).join(',')})`, this.clock);
+      ctx.restore();
+    }
+    // Ground mist where the skyline meets the map.
+    const mist = ctx.createLinearGradient(0, HORIZON - 4, 0, bottom + 12);
+    mist.addColorStop(0, `rgba(${haze.join(',')},0)`);
+    mist.addColorStop(0.55, `rgba(${haze.join(',')},0.55)`);
+    mist.addColorStop(1, `rgba(${haze.join(',')},0)`);
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, HORIZON - 4, W, bottom - HORIZON + 16);
+  }
+
+  /** A tap on the skyline steers toward what is there (design §3.2). */
+  private tapSky(x: number, y: number): boolean {
+    const sky = this.sky;
+    if (!sky || this.defeat || this.battle || y > HORIZON + 14) return false;
+    const hits = sky.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.yb + 3);
+    if (hits.length) {
+      const m = hits.sort((a, b) => a.s.d - b.s.d)[0].s;
+      this.headToward(m.lm.p, m.lm.name);
+      return true;
+    }
+    const col = sky.cols[clamp(Math.floor(x / (W / SKY_COLS)), 0, SKY_COLS - 1)];
+    const seg = col?.segs.find(sg => y >= sg.y0 - 1 && y < sg.y1 + 1);
+    if (!seg) return false;
+    const c = seg.c;
+    this.headToward(seg.p, c.water ? 'the coast' : c.mountain || seg.h > 30 ? 'the peaks' : c.forest ? 'the forest' : seg.h > 10 ? 'the hills' : 'the far lands');
+    return true;
+  }
+
   private drawWorld() {
     const g = this.game;
     const ctx = this.ctx;
@@ -1255,7 +1362,7 @@ export class World {
     };
     const at = (q: V3, k: number, render: () => void, bias = 0) => {
       const s = screen(q);
-      if (s.x < -30 || s.x > W + 30 || s.y < -20 || s.y > H + 50) return;
+      if (s.x < -30 || s.x > W + 30 || s.y < HORIZON + 4 || s.y > H + 50) return;
       objs.push({ y: s.y + bias, draw: () => {
         ctx.save();
         ctx.translate(Math.round(s.x), Math.round(s.y));
@@ -1270,7 +1377,7 @@ export class World {
     for (const poi of this.chart.pois) {
       const q = this.chart.fromChart(poi.cx, poi.cy);
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
-      at(q, 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
+      at(q, poi.kind === 'wonder' ? 1 : 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
     }
     if (this.enemy) { const e = this.enemy; at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false)); }
     if (this.treasure) {
@@ -1314,6 +1421,7 @@ export class World {
       }
       if (this.resting) at(walk(p, right, 1.2).p, 0.6, () => camp(ctx));
     }
+    this.drawSkyline(p, up, screen);
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
 
     // Intended heading: a soft chevron while the player steers (and briefly after).
@@ -1340,6 +1448,17 @@ export class World {
     const p = this.pos;
     let u = this.camUp ? tangent(p, this.camUp) : tangent(p, [0, 0, 1]);
     if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
+    // Ease toward the intended heading (never the meander), so what the party travels toward stands on
+    // the horizon (design §3.2): at most 12°/s, slower when nearly aligned.
+    const dt = clamp(this.clock - this.camClock, 0, 0.1);
+    this.camClock = this.clock;
+    const fi = tangent(p, cross(this.pole, p));
+    if (!this.battle && !this.defeat && fi.every(Number.isFinite)) {
+      const r = norm(cross(u, p));
+      const a = Math.atan2(dot(fi, r), dot(fi, u));
+      const step = Math.sign(a) * Math.min(Math.abs(a), Math.min(12 * Math.PI / 180, Math.abs(a) * 0.9) * dt);
+      u = tangent(p, [u[0] * Math.cos(step) + r[0] * Math.sin(step), u[1] * Math.cos(step) + r[1] * Math.sin(step), u[2] * Math.cos(step) + r[2] * Math.sin(step)]);
+    }
     this.camUp = u;
     return u;
   }
@@ -1859,7 +1978,8 @@ export class World {
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
   tap(x: number, y: number): boolean {
     const s = this.inside;
-    if (!s || s.fade || this.defeat) return false;
+    if (!s) return this.tapSky(x, y);
+    if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {
       if (!this.battle) this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' });
@@ -2119,7 +2239,7 @@ export class World {
         if (!want) continue;
         const dx = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5 - pc.x, dy = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5 - pc.y;
         const x = VIEW_X + dx * rx + dy * sx_, y = VIEW_Y + dx * ry + dy * sy_;
-        if (x < -20 || x > W + 20 || y < -10 || y > H + 40) continue;
+        if (x < -20 || x > W + 20 || y < HORIZON + 4 || y > H + 40) continue;
         const pal = chart.biome[idx];
         const k = t === Tile.Mountain ? 0.55 : 0.5;
         objs.push({ y, draw: () => {
@@ -2150,8 +2270,8 @@ export class World {
     const ripple = Math.floor(this.clock * 3);
     // Pixel (sx, sy) -> chart (x, y) is affine: start + sx * step.
     const ix = rc.x / PX, iy = rc.y / PX, jx = dc.x / PX, jy = dc.y / PX;
-    let a = 0;
-    for (let sy = 0; sy < H; sy++) {
+    let a = HORIZON * W * 4;
+    for (let sy = HORIZON; sy < H; sy++) {
       let x = pc.x + (0.5 - VIEW_X) * ix + (sy + 0.5 - VIEW_Y) * jx;
       let y = pc.y + (0.5 - VIEW_X) * iy + (sy + 0.5 - VIEW_Y) * jy;
       for (let sx = 0; sx < W; sx++, x += ix, y += iy, a += 4) {

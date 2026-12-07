@@ -371,10 +371,10 @@ function showGear() {
 // ---- Map: fogged globe + journal (Big World) ------------------------------------------------
 const KIND_LABEL: Record<string, string> = {
   town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
-  lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle',
+  lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle', wonder: 'Wonder',
 };
 const FILTERS: [string, string[]][] = [
-  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island']],
+  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island', 'wonder']],
   ['Wrecks', ['wreck']], ['Shards', ['shard']], ['Guardians', ['lair']],
 ];
 let mapView: GlobeView | null = null;
@@ -446,7 +446,7 @@ function showMap() {
   const counts = (kinds: string[]) => ex.journal.filter(j => kinds.includes(j.kind)).length;
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${Math.round(world.placeLevel)} · ${(ex.cellsSeen * 16).toLocaleString('en-US')} tiles explored · ` +
-    `Towns ${counts(['town', 'port', 'castle'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island'])} · Shards ${ex.shards}/25`);
+    `Towns ${counts(['town', 'port', 'castle'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island', 'wonder'])} · Shards ${ex.shards}/25`);
   content.append(canvas, tools, meta);
 
   const sel = ex.journal.find(j => j.id === mapSelected);

@@ -22,7 +22,7 @@ const BEACH = 0.009;
  *  interpolated per tile. That is ~16x cheaper per chunk and still a pure function of the tile. */
 const LATTICE = 4;
 
-export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle';
+export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle' | 'wonder';
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ export function dread(seed: number, p: V3) {
 export interface Region {
   id: number; p: V3; level: number; sea: boolean; palette: number; name: string; guardian: string;
 }
-export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3>; castles: Map<number, Castle | null> }
+export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3>; castles: Map<number, Castle | null>; wonders: Map<number, Wonder | null> }
 
 export const REGION_COUNT = 400;
 const BUCKETS = 16;
@@ -241,7 +241,7 @@ export function planet(seed: number): Planet {
       g.guardian = REGIONS[g.palette].bossName;
     }
   }
-  const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map(), castles: new Map() };
+  const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map(), castles: new Map(), wonders: new Map() };
   planets.set(seed, pl);
   return pl;
 }
@@ -386,6 +386,91 @@ export function castleOf(seed: number, id: number): Castle | null {
   return out;
 }
 
+// ---- wonders and the skyline (design §3.2) --------------------------------------------------
+export type WonderKind = 'tree' | 'obelisk' | 'peak' | 'volcano' | 'tower' | 'crystal';
+/** Wonder kind per biome palette (Sunpetal … Veilward). */
+export const WONDER_BY_PAL: WonderKind[] = ['tree', 'tree', 'obelisk', 'tree', 'peak', 'volcano', 'obelisk', 'tower', 'crystal', 'tower'];
+/** Skyline height in tiles (exaggerated for silhouette). */
+export const WONDER_HEIGHT: Record<WonderKind | 'castle', number> = { tree: 48, obelisk: 44, peak: 72, volcano: 64, tower: 60, crystal: 42, castle: 30 };
+export interface Wonder { region: number; p: V3; kind: WonderKind; name: string }
+const WONDER_NAMES: Record<WonderKind, string[]> = {
+  tree: ['The Elder Tree', 'The Great Oak', 'The Hollow Willow', 'The Thousand-Year Ash', 'The Lantern Tree', 'The Sky Elm'],
+  obelisk: ['The Sun Obelisk', 'The Coral Spire', 'The Needle of Dawn', 'The Tide Pillar', 'The Glass Needle', 'The Sand Clock'],
+  peak: ['The Ice Fang', 'The White Throne', 'Frostspire Peak', 'The Rime Horn', 'Mount Hush', 'The Glacier Crown'],
+  volcano: ['Mount Cinder', 'The Ash Crown', 'The Burning Hill', 'Mount Ember', 'The Red Maw', 'The Smoking Cone'],
+  tower: ['The Wind Tower', 'The Sky Spire', 'The Veiled Tower', 'The Tower of Hours', 'The Last Lighthouse', 'The Grey Spire'],
+  crystal: ['The Star Crystal', 'The Fallen Prism', 'The Shard Monolith', 'The Singing Crystal', 'The Moonstone', 'The Glimmer Spire'],
+};
+
+/** The wonder of a land region (one each): a tall, named, reachable landmark seen from far away. */
+export function wonderOf(seed: number, id: number): Wonder | null {
+  const pl = planet(seed);
+  if (pl.wonders.has(id)) return pl.wonders.get(id)!;
+  const g = pl.regions[id];
+  const h = ihash(seed ^ 0x3d0e, id, 0);
+  const home = regionAt(seed, pl.spawn) === id;
+  let out: Wonder | null = null;
+  if (!g.sea) {
+    const from = home ? pl.spawn : g.p;
+    const castle = castleOf(seed, id);
+    const a0 = (h >>> 4) % 16;
+    let found: V3 | null = null;
+    search: for (let r = home ? 150 : 60 + (h >>> 8) % 120; r < (home ? 300 : 400); r += 6) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a0 + a) * Math.PI / 8;
+        const q = offset(from, Math.cos(ang) * r, Math.sin(ang) * r);
+        const t = terrain(seed, q);
+        if (BLOCKED[t] || WATER[t] || regionAt(seed, q) !== id) continue;
+        if (castle && angle(q, castle.p) * RADIUS < 60) continue;
+        if (angle(q, lairOf(seed, id)) * RADIUS < 30) continue;
+        found = q; break search;
+      }
+    }
+    if (found) {
+      const t = tileOf(found);
+      const kind = WONDER_BY_PAL[g.palette];
+      out = { region: id, p: tileCenter(t.face, t.i, t.j), kind, name: WONDER_NAMES[kind][(h >>> 12) % 6] };
+    }
+  }
+  pl.wonders.set(id, out);
+  return out;
+}
+
+export interface Landmark { id: string; kind: WonderKind | 'castle'; p: V3; name: string; region: number; height: number }
+/** Skyline landmarks of a region: its castle and its wonder. */
+export function landmarksOf(seed: number, id: number): Landmark[] {
+  const out: Landmark[] = [];
+  const c = castleOf(seed, id);
+  if (c) out.push({ id: `castle:${id}`, kind: 'castle', p: c.p, name: c.name, region: id, height: WONDER_HEIGHT.castle });
+  const w = wonderOf(seed, id);
+  if (w) out.push({ id: `wonder:${id}`, kind: w.kind, p: w.p, name: w.name, region: id, height: WONDER_HEIGHT[w.kind] });
+  return out;
+}
+
+/** Skyline heightfield cell size in tiles (design §3.2). */
+export const SKY_CELL = 16;
+export interface SkyCell { h: number; water: boolean; mountain: boolean; forest: boolean; palA: number; palB: number; mix: number }
+const skyOne = new Float32Array(NF);
+/** Low-res heightfield cell (face, ci, cj): sampled at its lattice corner from the same fields as the tiles. */
+export function skyCell(seed: number, face: number, ci: number, cj: number): SkyCell {
+  const pl = planet(seed);
+  latticePoint(seed, face, ci * SKY_CELL / LATTICE, cj * SKY_CELL / LATTICE, skyOne, 0);
+  const e = skyOne[0], ridge = skyOne[1], pass = skyOne[2], moist = skyOne[4];
+  const p = fromFace(face, ci * SKY_CELL, cj * SKY_CELL);
+  const pb = paletteBlend(seed, p);
+  const palA = pb[0].pal, palB = pb.length > 1 ? pb[1].pal : palA;
+  const mix = pb.length > 1 ? pb[1].w / (pb[0].w + pb[1].w) : 0;
+  if (e < pl.seaLevel) return { h: 0, water: true, mountain: false, forest: false, palA, palB, mix };
+  const lift = e - pl.seaLevel;
+  const mountain = lift > 0.025 && ridge > 0.9 && pass > 0.5;
+  // Hills follow elevation; ranges rise with the ridge field (exaggerated for silhouette).
+  let h = Math.min(lift, 0.3) * 50;
+  if (lift > 0.02 && pass > 0.42) h += Math.max(0, ridge - 0.86) * 900;
+  const forest = !mountain && moist > 0.575;
+  if (forest) h += 4;
+  return { h, water: false, mountain, forest, palA, palB, mix };
+}
+
 // ---- chunks ------------------------------------------------------------------------------
 export interface Chunk {
   face: number; cx: number; cy: number; tiles: Uint8Array;
@@ -419,6 +504,7 @@ export function poiName(kind: PoiKind, h: number, region: Region) {
     case 'marvel': return `The ${MARVELS[(h >>> 4) % MARVELS.length]}`;
     case 'lair': return `${region.guardian}'s ${region.sea ? 'Maelstrom' : 'Lair'}`;
     case 'castle': return `Castle of ${region.name}`;
+    case 'wonder': return `Wonder of ${region.name}`;
   }
 }
 
@@ -554,6 +640,13 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       const ct = tileOf(c.p);
       if (ct.face === face && Math.floor(ct.i / CHUNK) === cx && Math.floor(ct.j / CHUNK) === cy) {
         pois.push({ id: `castle:${id}`, kind: 'castle', p: c.p, name: c.name, region: id });
+      }
+    }
+    const wd = wonderOf(seed, id);
+    if (wd) {
+      const wt = tileOf(wd.p);
+      if (wt.face === face && Math.floor(wt.i / CHUNK) === cx && Math.floor(wt.j / CHUNK) === cy) {
+        pois.push({ id: `wonder:${id}`, kind: 'wonder', p: wd.p, name: wd.name, region: id });
       }
     }
   }

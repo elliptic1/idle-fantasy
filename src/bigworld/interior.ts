@@ -1,7 +1,7 @@
 // Castles and dungeons (design §2.10): seeded interior floors. A pure function of
 // (world seed, POI id, floor), so saves only keep progress and opened chests.
 import { ihash } from './noise';
-import type { Castle, PoiKind } from './gen';
+import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
 export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port';
 export const T = { Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16 } as const;
@@ -48,6 +48,7 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
 };
 
 /** Region palette (content REGIONS index) to dungeon theme. */
+const WONDER_THEME: Record<WonderKind, Theme> = { tree: 'cave', obelisk: 'ruins', peak: 'ice', volcano: 'volcano', tower: 'tower', crystal: 'ruins' };
 const PALETTE_THEME: Theme[] = ['cave', 'cave', 'ruins', 'ruins', 'ice', 'volcano', 'wreck', 'tower', 'cave', 'tower'];
 
 export function planInterior(seed: number, poi: { id: string; kind: PoiKind; name: string; region: number }, level: number, palette: number, castle?: Castle | null): InteriorPlan | null {
@@ -59,6 +60,11 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
   }
   if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1 };
   if (poi.kind === 'wreck') return { ...base, kind: 'dungeon', theme: 'wreck', floors: 2 };
+  if (poi.kind === 'wonder') {
+    // Wonders (design §3.2): the climb or the delve, themed by kind.
+    const theme = WONDER_THEME[WONDER_BY_PAL[palette]];
+    return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 3 + Math.floor(Math.max(0, level) / 4)) };
+  }
   if (poi.kind !== 'dungeon') return null;
   const theme = h % 4 === 0 ? 'tower' : PALETTE_THEME[palette] ?? 'cave';
   return { ...base, kind: 'dungeon', theme, floors: Math.min(5, 2 + Math.floor(Math.max(0, level) / 3) + ((h >>> 3) & 1)) };

@@ -345,7 +345,7 @@ Todd's feedback on rev 2: the party walked forever down one straight road to a v
 
 Todd: distant features on the horizon must come from the actual world in that direction, not a painted backdrop. As the party walks toward one, it grows continuously until the party arrives and can climb or explore it. Tapping a visible landmark steers toward it.
 
-**Layout.** The top-down map (§3.1) now ends at a horizon line at screen y = 100, just under the HUD. Above it:
+**Layout.** The top-down map (§3.1) now ends at a horizon line at screen y = 116, just under the HUD. Above it:
 - A sky gradient, lerped from the ambient biome blend (§2.8).
 - A skyline strip showing what really lies beyond the top of the map, in a ±50° fan around camera "up". Camera up eases toward the intended heading, so the fan is where the party is going.
 - The map's last 16 px fade into haze, so the flat map meets the skyline as distance.
@@ -378,8 +378,8 @@ Todd: distant features on the horizon must come from the actual world in that di
 - A wonder is a POI (`wonder:<region>`, kind `wonder`). Its chunk places it like a castle, and it shows on the map as a tall sprite.
 - Walking into it enters a multi-floor interior (§2.10) with that theme: the climb or the delve, with a boss at the top or bottom. It is journaled under Sights and can't be re-entered once cleared.
 
-**Rendering** (rebuilt when the party has moved ¼ tile or the camera has turned ½°, otherwise blitted):
-- **Terrain.** A voxel-space ray march per 2-px column, near to far. Steps grow with distance, from 20 to 600 tiles.
+**Rendering** (rebuilt when the party has moved ¾ tile or the camera has turned ½°, re-marching half the columns per frame, interleaved; otherwise blitted):
+- **Terrain.** A voxel-space ray march per 2-px column (90 columns), near to far. Steps grow with distance, from 20 to 600 tiles.
   - Each sample's top is `base(d) − h · s(d)`. Only the part rising above everything nearer is drawn, so ranges occlude ranges.
   - Each column also keeps a distance-sorted occlusion profile and the visible segments, for landmarks and taps.
 - **Colour.**

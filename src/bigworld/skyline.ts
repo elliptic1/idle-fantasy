@@ -1,0 +1,149 @@
+// A real, reachable horizon (design §3.2). Pure projection and sampling shared by the renderer,
+// tap picking and tests: everything on the skyline comes from world data in that direction.
+import { landmarksOf, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
+import { angle, cross, dot, FACES, faceOf, N, norm, RADIUS, tangent, type V3 } from './sphere';
+
+const Q4 = 4 / Math.PI;
+
+/** Screen row of the horizon line (logical 180x320 canvas). */
+export const HORIZON = 116;
+/** Half-width of the skyline fan around camera "up" (radians). */
+export const FAN = 50 * Math.PI / 180;
+export const FOCAL_X = 90 / Math.tan(FAN);
+/** Terrain and landmark view distances (tiles). */
+export const MAX_VIEW = 600;
+export const LANDMARK_VIEW = 750;
+/** Nearest distance drawn on the skyline; nearer things are on the map. */
+export const NEAR = 14;
+const EYE = 10, S_K = 60, S_D0 = 60;
+
+/** Screen scale at distance d: grows continuously as the party approaches. */
+export const scaleAt = (d: number) => S_K / (d + S_D0);
+/** Curvature drop (tiles) of a point d tiles away on the planet. */
+export const dropAt = (d: number) => d * d / (2 * RADIUS);
+/** Screen row of the ground at distance d (sinks below the horizon line with curvature). */
+export const baseY = (d: number) => HORIZON + (EYE + dropAt(d)) * scaleAt(d);
+export const screenX = (bearing: number) => 90 + Math.tan(bearing) * FOCAL_X;
+export const bearingAtX = (x: number) => Math.atan((x - 90) / FOCAL_X);
+
+/** Bearing (radians, positive to the right of camera up) and distance (tiles) of q seen from p. */
+export function bearingOf(p: V3, up: V3, q: V3) {
+  const right = norm(cross(up, p));
+  const dir = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
+  return { bearing: Math.atan2(dot(dir, right), dot(dir, up)), d: angle(p, q) * RADIUS };
+}
+
+/** The point d tiles from p along bearing b (relative to camera up). */
+export function pointAt(p: V3, up: V3, b: number, d: number): V3 {
+  const right = norm(cross(up, p));
+  const dir: V3 = [up[0] * Math.cos(b) + right[0] * Math.sin(b), up[1] * Math.cos(b) + right[1] * Math.sin(b), up[2] * Math.cos(b) + right[2] * Math.sin(b)];
+  const t = d / RADIUS, c = Math.cos(t), s = Math.sin(t);
+  return norm([p[0] * c + dir[0] * s, p[1] * c + dir[1] * s, p[2] * c + dir[2] * s]);
+}
+
+/** Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget. */
+export class Heightfield {
+  private cells = new Map<number, SkyCell>();
+  budget = Infinity;
+  constructor(readonly seed: number, readonly cap = 30000) {}
+
+  cell(face: number, ci: number, cj: number): SkyCell | null {
+    const max = N / SKY_CELL;
+    ci = Math.max(0, Math.min(max, ci)); cj = Math.max(0, Math.min(max, cj));
+    const key = (face * 1024 + ci) * 1024 + cj;
+    const hit = this.cells.get(key);
+    if (hit) return hit;
+    if (this.budget <= 0) return null;
+    this.budget--;
+    const c = skyCell(this.seed, face, ci, cj);
+    this.cells.set(key, c);
+    if (this.cells.size > this.cap) this.cells.delete(this.cells.keys().next().value!);
+    return c;
+  }
+
+  /** Bilinear height and the nearest cell's attributes at p (null while cells are still pending). */
+  sample(p: V3): { h: number; c: SkyCell } | null {
+    const face = faceOf(p), F = FACES[face];
+    const dn = p[0] * F.n[0] + p[1] * F.n[1] + p[2] * F.n[2];
+    const fx = (Math.atan((p[0] * F.u[0] + p[1] * F.u[1] + p[2] * F.u[2]) / dn) * Q4 + 1) / 2 * N / SKY_CELL;
+    const fy = (Math.atan((p[0] * F.v[0] + p[1] * F.v[1] + p[2] * F.v[2]) / dn) * Q4 + 1) / 2 * N / SKY_CELL;
+    const ci = Math.floor(fx), cj = Math.floor(fy), u = fx - ci, v = fy - cj;
+    const a = this.cell(face, ci, cj), b = this.cell(face, ci + 1, cj), c = this.cell(face, ci, cj + 1), d = this.cell(face, ci + 1, cj + 1);
+    if (!a || !b || !c || !d) return null;
+    const out = this.out;
+    out.h = (a.h * (1 - u) + b.h * u) * (1 - v) + (c.h * (1 - u) + d.h * u) * v;
+    out.c = u < 0.5 ? (v < 0.5 ? a : c) : (v < 0.5 ? b : d);
+    return out;
+  }
+  private out = { h: 0, c: null as unknown as SkyCell };
+
+  get size() { return this.cells.size; }
+}
+
+export interface SkyLandmark { lm: Landmark; bearing: number; d: number; x: number; scale: number }
+
+/** Landmarks (castles, wonders) inside the fan and view distance, farthest first. */
+export function visibleLandmarks(seed: number, p: V3, up: V3): SkyLandmark[] {
+  const pl = planet(seed);
+  const out: SkyLandmark[] = [];
+  for (const g of pl.regions) {
+    if (angle(g.p, p) * RADIUS > LANDMARK_VIEW + 550) continue;
+    for (const lm of landmarksOf(seed, g.id)) {
+      const { bearing, d } = bearingOf(p, up, lm.p);
+      if (d < NEAR || d > LANDMARK_VIEW || Math.abs(bearing) > FAN) continue;
+      out.push({ lm, bearing, d, x: screenX(bearing), scale: scaleAt(d) });
+    }
+  }
+  return out.sort((a, b) => b.d - a.d);
+}
+
+/** Sample distances for the terrain ray march: dense near, sparse far. */
+export const MARCH: number[] = (() => {
+  const out: number[] = [];
+  for (let d = NEAR + 6; d <= MAX_VIEW; d += 3 + d * 0.05) out.push(d);
+  return out;
+})();
+const MARCH_COS = MARCH.map(d => Math.cos(d / RADIUS)), MARCH_SIN = MARCH.map(d => Math.sin(d / RADIUS));
+
+export interface Segment { y0: number; y1: number; d: number; p: V3; c: SkyCell; h: number }
+export interface Column { x: number; bearing: number; segs: Segment[]; /** distance and the highest top so far, near to far */ occ: { d: number; y: number }[] }
+
+/**
+ * Voxel-space ray march of one skyline column: walk outward along the bearing and keep only the parts
+ * of each sample that rise above everything nearer. Returns null while heightfield cells are pending.
+ */
+export function marchColumn(hf: Heightfield, p: V3, up: V3, x: number, bottom: number): Column {
+  const bearing = bearingAtX(x);
+  const col: Column = { x, bearing, segs: [], occ: [] };
+  let top = bottom;
+  const right = norm(cross(up, p)), cb = Math.cos(bearing), sb = Math.sin(bearing);
+  const dir = [up[0] * cb + right[0] * sb, up[1] * cb + right[1] * sb, up[2] * cb + right[2] * sb];
+  for (let i = 0; i < MARCH.length; i++) {
+    const d = MARCH[i], c = MARCH_COS[i], sn = MARCH_SIN[i];
+    const q: V3 = [p[0] * c + dir[0] * sn, p[1] * c + dir[1] * sn, p[2] * c + dir[2] * sn];
+    const s = hf.sample(q);
+    if (!s) continue;
+    const yt = baseY(d) - s.h * scaleAt(d);
+    if (yt < top) {
+      col.segs.push({ y0: yt, y1: top, d, p: q, c: s.c, h: s.h });
+      top = yt;
+      col.occ.push({ d, y: top });
+    }
+  }
+  return col;
+}
+
+/** Highest terrain top (smallest y) among samples nearer than d in a column. */
+export function occlusionAt(col: Column, d: number, bottom: number) {
+  let y = bottom;
+  for (const o of col.occ) { if (o.d >= d) break; y = o.y; }
+  return y;
+}
+
+/** Screen box of a landmark on the skyline (its base stands on the terrain height there). */
+export function landmarkBox(s: SkyLandmark, groundH: number) {
+  const yb = baseY(s.d) - groundH * s.scale;
+  const h = Math.max(3, s.lm.height * s.scale);
+  const w = Math.max(3, h * (s.lm.kind === 'volcano' ? 1.4 : s.lm.kind === 'castle' ? 1.1 : s.lm.kind === 'peak' ? 1.0 : 0.6));
+  return { x: s.x - w / 2, y: yb - h, w, h, yb };
+}
