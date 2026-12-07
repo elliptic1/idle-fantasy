@@ -40,7 +40,7 @@ function make(pxPerTile: number, heroScale: number): Cam {
   const dp = h / Math.tan(PITCH * Math.PI / 180);
   const f = (PARTY_Y - hy) * dp / h;
   const rv = 520 * (h / 10.1);
-  return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz: 0.5, heroScale };
+  return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz: 0.42, heroScale };
 }
 
 /** The default close chase view, and the widest view a pinch can pull out to. */

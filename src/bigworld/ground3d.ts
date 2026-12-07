@@ -314,8 +314,9 @@ export class Ground3D {
               const t = cell.water ? Tile.Sea : cell.snow ? Tile.Snow : cell.mountain ? Tile.Mountain : cell.forest ? Tile.Forest : Tile.Ground;
               const ia = (cell.palA * TILE_KINDS + t) * 3, ib = (cell.palB * TILE_KINDS + t) * 3, m = cell.mix;
               // Light from the slope toward the camera: rising ground is lit, the far side of a ridge never shows.
-              const lit = lastH < 0 ? 0 : Math.max(-14, Math.min(18, (s.h - lastH) * 2.2));
-              const n = hash3(Math.floor(d), sx >> 1, Math.round(s.h)) % 9 - 4;
+              const lit = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (s.h - lastH) * 1.3));
+              // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
+              const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
               let r = CF[ia] + (CF[ib] - CF[ia]) * m + lit + n, g = CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m + lit + n, b = CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m + lit + n;
               const k = 1 - Math.exp(-Math.max(0, d - 16) / fogS);
               r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
