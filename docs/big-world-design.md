@@ -213,6 +213,44 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 - **Reward**: ≈10 min of income, a guaranteed top-tier item and a journal entry. It respawns after 24 h.
 - Guardians gate nothing. 1.0's "24 kills to summon the boss" is gone.
 
+### 4.5 Party HP, wipes and the frontier stall (core balance)
+
+Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running would beat the game in 30–45 minutes. In 1.1, **power comes only from the player spending**, and **enemies hurt**, so an idle party stalls at its frontier.
+
+- **Spending is the only source of power.**
+  - XP and gold are still earned automatically, but hero levels, skills and gear upgrades only rise when the player taps Level or Upgrade. Unspent XP and gold do nothing.
+  - **Found loot no longer auto-equips.** A better drop waits in the Gear panel ("Equip found Tier N", with a Gear badge) until the player taps it. Paid grants still equip directly, because the purchase is the player's action.
+- **Party HP.** The party shares one HP pool (`game.hp`, 0..1 of max).
+  - Max HP is the sum of the heroes' HP. Hero HP grows with level and the armor row (Warrior and Knight are sturdier).
+  - **Toughness** T is defined like power P: the log₃.₄ of max HP over a reference, passed through `eff`. A new party has T ≈ P ≈ 1.
+- **Damage.** In a fight the party loses `0.02 × 3.4^(eff(L) − eff(T)) × size factor × Knight guard` of max HP per second.
+  - Size factors: normal 1, great 1.6, guardian 1.
+  - A fight lasts `monsterHp / partyDps`, so a normal foe at L = P = T costs about **8% HP**. The damage per fight scales as 3.4^(2L − P − T).
+  - So at P + 0.5 one fight costs ~27%, a great foe ~70%, and a few fights wipe the party. Both offence (levels, weapon) and defence (levels, armor) matter.
+- **Recovery.**
+  - Walking regenerates 3% of max HP per second.
+  - Below 30% the party stops and **rests** at a campfire (8%/s) until 95%, then walks on.
+  - Towns and ports heal 5× faster.
+  - No potions and no immortality.
+- **Wipe.** At 0 HP the heroes fall and fade (≈1.2 s), the screen dims, and they **reappear at a camp**: "The party regroups at …".
+  - The camp is the nearest discovered town or port whose danger is at most P − 0.3. If there is none, it's the first walkable point back toward the start with danger ≤ P − 0.5, a few regions back.
+  - The party respawns at 60% HP, facing the way it was going.
+  - There is no gold or item penalty, and purchases are never touched. The penalty is the walk back.
+- **No death loops.**
+  - After **2 wipes within 45 minutes** with no real power gain (P not more than 0.1 above P at the last wipe), the party enters **farm mode**.
+  - In farm mode the autopilot turns away from anything above P − 0.2 and stays within ~300 tiles of the camp. The HUD shows **"Your heroes need upgrades"**: a badge on Heroes and Gear plus a one-time toast.
+  - Farm mode ends as soon as spending lifts P by more than 0.1: "Stronger! The party heads for the frontier again."
+  - Outside farm mode the autopilot avoids zones above P + 0.6, so it pushes to the frontier but not far past it.
+- **Offline and timeskip use the same simulation** (shared code in bigworld/offline.ts):
+  - It runs in encounter cycles: walk → fight at L = encounterLevel(D, P) (a great foe every ~5.5 fights) → regen, resting when low.
+  - It handles wipes, respawn and farm mode exactly as online, and the walk is still capped at 600 tiles.
+  - Rewards are paid at the encounter level the party ends up fighting at, so a party pushed back after a wipe earns farm-zone rates.
+  - Idling forever can't beat the game or reach the far side: without spending, P never rises.
+- **Tuning targets** (measured with tools/balance.ts, stated in §9):
+  - A never-upgrading party stalls (first wipe, then farm mode) within roughly **15–30 minutes of walking**.
+  - An engaged player who logs in twice a day and spends keeps pushing the frontier for **weeks**.
+  - The antipode (danger ≈ 11) is a long-term goal.
+
 ## 5. Exploration UI
 
 - **Fog of war** covers land and sea alike. Cells are 4×4 face tiles, so a chunk is 64 bits, saved as base64 per touched chunk under `face:cx:cy`. The party reveals a radius of 10 tiles.
@@ -280,6 +318,7 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 - **(c)** Fog of war, journal, globe and local map, fast travel and Head there.
 - **(d)** Level-based economy and renown, offline walk and timeskip, v2→v3 migration, and tests (migration, determinism, seams, connectivity).
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
+- **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)

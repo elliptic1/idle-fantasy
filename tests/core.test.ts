@@ -270,3 +270,16 @@ test('module hooks: event bus isolates handlers, rewards and versioned module st
   const back = E.readSave(JSON.stringify(json), Date.now());
   assert.deepEqual((back.modules!.quests as { done: string[] }).done, ['q1']);
 });
+
+test('music context adapter maps world ambience to the director shape', async () => {
+  const { musicContextOf } = await import('../src/bigworld/music-context');
+  const base = { region: 4, neighbor: 9, biome: 1, neighborBiome: 4, mix: 0.3, danger: 6, power: 5, atSea: false, inTown: false, port: false,
+    inDungeon: false, dread: false, inBattle: false, battleKind: 'none' as const, boss: false, foeSize: 0 };
+  const c = musicContextOf(base);
+  assert.deepEqual(c.blend, { to: 4, mix: 0.3 });
+  assert.equal(c.area, 1);
+  assert.ok(Math.abs(c.danger - 2 / 3) < 0.01);
+  assert.equal(musicContextOf({ ...base, neighborBiome: 1 }).blend, null);
+  assert.equal(musicContextOf({ ...base, inBattle: true, battleKind: 'guardian', boss: true, atSea: true, foeSize: 3 }).battleKind, 'seaGuardian');
+  assert.equal(musicContextOf({ ...base, inBattle: true, battleKind: 'normal', foeSize: 2 }).battleKind, 'elite');
+});
