@@ -74,7 +74,7 @@ function urlFlag(name: string) {
 }
 
 const platform = Capacitor.getPlatform();
-const dev = import.meta.env.DEV;
+const dev = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV; // undefined under node (tests)
 const debugFlag = dev || urlFlag('analytics_debug');
 const core = new AnalyticsCore(noopBackend, { debug: debugFlag });
 
