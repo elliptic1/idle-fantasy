@@ -17,6 +17,9 @@ android {
         versionCode 1
         versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Firebase Analytics stays deactivated (no collection, no network) unless built with -Panalytics=on
+        // together with VITE_ANALYTICS=1 for the web layer (docs/analytics.md).
+        manifestPlaceholders = [analyticsDeactivated: (project.findProperty("analytics") == "on") ? "false" : "true"]
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -66,6 +69,9 @@ dependencies {
     implementation project(':capacitor-android')
     implementation "com.android.billingclient:billing:9.1.0"
     implementation "com.google.android.gms:play-services-games-v2:22.1.0"
+    // Firebase Analytics only (no Crashlytics / Perf / Ads). Config: app/google-services.json.
+    implementation platform("com.google.firebase:firebase-bom:35.2.0")
+    implementation "com.google.firebase:firebase-analytics"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
@@ -80,5 +86,5 @@ try {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    logger.warn("google-services.json not found, google-services plugin not applied. Firebase Analytics will be a no-op.")
 }

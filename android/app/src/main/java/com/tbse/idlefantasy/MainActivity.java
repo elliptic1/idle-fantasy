@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BillingPlugin.class);
         registerPlugin(PlayGamesPlugin.class);
         PlayGamesPlugin.initialize(this); // no-op until games_ids.xml has a real project id
+        registerPlugin(AnalyticsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

@@ -15,6 +15,8 @@ import {
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { PARTY_Z, W, H, R, ALT, F, CENTER_Y, SIN, COS, project } from './projection';
 import type { Sfx, Track } from './audio';
+import { analytics } from './analytics';
+import { heroTotal } from './analytics/game';
 import {
   drawHero, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, nearestHero, partyFrame, partyFwd, partySide,
   queueFoeTurn, queueTurn, setReach, HERO_SCALE,
@@ -301,6 +303,7 @@ export class World {
       this.enemy = this.rollEncounter(roll, boss);
       if (boss) {
         const adds = (this.enemy.group?.length ?? 1) - 1;
+        analytics.bossEncounter(REGIONS[g.region].bossName, g.region, g.region + 1);
         this.signals.toast({ title: `${REGIONS[g.region].bossName} blocks the way!`, detail: adds ? `It brings ${adds === 1 ? 'an escort' : `${adds} escorts`}. Defeat it to relight the Waystone.` : 'Defeat it to relight the Waystone.', tone: 'boss' });
       }
     }
@@ -541,6 +544,7 @@ export class World {
     }
     revive(KO_REVIVE);
     if (!won) {
+      analytics.bossResult(b.foe.name, g.region, 'loss', { danger: g.region + 1, duration: b.elapsed, hero_total_level: heroTotal(g) });
       bossRetreat(g);
       this.nextEnemy = this.clock + 3;
       this.signals.music('overworld');
@@ -558,7 +562,9 @@ export class World {
     this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
     if (size === 3) {
       const from = REGIONS[g.region].name;
+      analytics.bossResult(b.foe.name, g.region, 'win', { danger: g.region + 1, duration: b.elapsed, hero_total_level: heroTotal(g) });
       if (defeatBoss(g)) {
+        analytics.regionDiscovered(g.region, { danger: g.region + 1, name: REGIONS[g.region].name });
         this.signals.sound('region');
         this.signals.toast({ title: 'Waystone relit!', detail: `${from} is clear. The mist lifts over ${REGIONS[g.region].name}.`, tone: 'region' });
         this.signals.region();
@@ -577,6 +583,7 @@ export class World {
     const g = this.game;
     const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
     const r = loot(g, slot, tier);
+    analytics.lootFound({ tier, slot, equipped: r.equipped, source: source.includes('chest') ? 'chest' : 'battle' });
     if (r.equipped) {
       this.signals.sound('loot');
       this.signals.toast({ title: 'New gear equipped!', detail: `${source} · Tier ${tier}`, gear: slot, tone: 'loot' });
@@ -594,7 +601,9 @@ export class World {
     const g = this.game;
     g.chests++;
     let reward: TreasureReward, tier = t.tier, to: 'gear' | 'gold' = 'gold';
-    if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
+    const lootChest = g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0;
+    analytics.chestOpen(g.region, lootChest ? 'loot' : 'gold');
+    if (lootChest) {
       tier = Math.max(t.tier, g.chests === 1 ? 2 : 1);
       const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
       const before = { ...g.gear[slot] };
