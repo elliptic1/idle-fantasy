@@ -376,10 +376,11 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
     // armour texture from the armour row's forge style
     if (heavy || style === 'chain' || style === 'scale') {
       if (plated) {
-        b.poly([-3.3 + lx, T + 0.9, 3.3 + lx, T + 0.9, 3 + lx * 0.7, Wt - 1, -3 + lx * 0.7, Wt - 1], metal, roundLum(lx, 3.3, T, 7));
+        // a backplate panel down the spine (the job colour stays on the flanks), lames at the waist
+        b.poly([-2.4 + lx, T + 0.9, 2.4 + lx, T + 0.9, 2.1 + lx * 0.7, Wt - 1, -2.1 + lx * 0.7, Wt - 1], metal, roundLum(lx, 2.4, T, 7));
         b.line(lx, T + 1.2, lx * 0.7, Wt - 1.2, metal, 4, px);                               // spine ridge
-        for (const yy of [Wt - 2.8, Wt - 1.9]) b.line(-3 + lx * 0.7, yy, 3 + lx * 0.7, yy, metal2, 1, px);   // lames
-        if (look >= 2) for (const x of [-2.6, 2.6]) b.dot(x + lx, T + 1.5, trim, 4, 1);
+        for (const yy of [Wt - 2.8, Wt - 1.9]) b.line(-2.1 + lx * 0.7, yy, 2.1 + lx * 0.7, yy, metal2, 1, px);   // lames
+        if (look >= 2) for (const x of [-1.7, 1.7]) b.dot(x + lx, T + 1.5, trim, 4, 1);
       } else if (style === 'chain' || style === 'scale') {
         const chain = style === 'chain';
         b.tex(-5, T, 10, Wt - T + 2, torsoMat, (gx, gy, s) => chain ? ((gx + gy) & 1 ? Math.max(1, s - 1) : s) : (gy % 3 === 0 ? Math.max(1, s - 1) : (gx + (gy / 3 | 0)) % 4 === 0 ? Math.min(4, s + 1) : s));
@@ -583,8 +584,12 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
     switch (L.head) {
       case 'hair': {
         hairCap(hx, hy, hk === 'none' ? 'spiky' : hk);
-        band(hx, hy, -1.2, look >= 3 ? metal : acc, true);
-        if (look >= 3) b.dot(hx - 2.6, hy - 1.4, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.6)));
+        // the job's red headband; from rank 3 a metal circlet sits above it on the crown
+        band(hx, hy, -0.9, acc, true);
+        if (look >= 3) {
+          b.line(hx - 3.2, hy - 2.6, hx + 3.6, hy - 2.9, metal, 3, px * 2);
+          b.dot(hx + 0.2, hy - 3.1, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.6)));
+        }
         break;
       }
       case 'hood': {
@@ -596,7 +601,7 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
         b.poly([hx - 1.6, hy - 3.2, hx + 1.8, hy - 3.4, hx + 1.2 + sw * 0.3, hy - 6 - up * 0.3], main, 0.45);
         b.line(hx + 0.2, hy - 4.2, hx + 0.1, hy + 3.6, deep, 1, px);
         b.line(hx - 3.2, hy + 2.8, hx + 3.2, hy + 2.8, deep, 1, px);
-        if (job !== 2) { b.line(hx - 3.4, hy + 3.4, hx + 3.4, hy + 3.4, acc, 2, px * 2); b.line(hx + 0.1, hy + 3.4, hx + 0.1, hy - 2, acc, 2, px); }
+        if (job !== 2) b.line(hx - 3.4, hy + 3.4, hx + 3.4, hy + 3.4, acc, 2, px * 2);
         if (look >= 3) b.dot(hx, hy - 4.6, trim, 4, Math.max(1, Math.round(k * 0.6)));
         break;
       }
