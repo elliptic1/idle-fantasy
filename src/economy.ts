@@ -234,7 +234,8 @@ export function gearType(g: Game, i: number): GearType {
   const job = jobs[g.heroes[Math.floor(i / 3)].job];
   if (i % 3 === 0) return job.weapon;
   if (i % 3 === 1) return job.armor;
-  return 'ring';
+  // Trinket: Warriors and Rogues wear a cloak (drawn on the hero), the others a ring.
+  return job.name === 'Warrior' || job.name === 'Rogue' ? 'cloak' : 'ring';
 }
 
 export function gearLevel(row: Row) {

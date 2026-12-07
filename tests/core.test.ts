@@ -1,39 +1,54 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
 import * as E from '../src/economy';
 import { isMagic, MAGIC_JOBS, REGIONS, SPELLS } from '../src/content';
 
-test('forge matches the reference pixels, kind buffer, and names for all tiers', () => {
-  const html = readFileSync(new URL('../design/sprite-forge.html', import.meta.url), 'utf8');
-  const ref = {};
-  runInNewContext(html.match(/<script id="forge">([\s\S]*?)<\/script>/)![1], ref);
-  for (const seed of ['alpha', 'zeta-9', '12345']) {
+const pixKey = (px: Uint8ClampedArray) => Buffer.from(px).toString('base64');
+
+test('forge: deterministic, readable icons, a new look and a new name at every level', () => {
+  for (const seed of ['alpha', 'zeta-9:4']) {
     for (const type of TYPES) {
-      const seen = new Set();
-      for (const level of LEVEL_TIERS) {
-        const actual = generate(seed, type, level);
-        const expected = (ref as { SpriteForge: { generate: typeof generate } }).SpriteForge.generate(seed, type, level);
-        const key = Buffer.from(actual.pixels).toString('base64');
-        assert.equal(key, Buffer.from(expected.pixels).toString('base64'));
-        assert.equal(actual.name, expected.name);
-        assert.deepEqual(Buffer.from(actual.kind), Buffer.from(expected.kind));
-        assert.ok(actual.kind.filter(k => k === 1).length >= 15);
-        for (let i = 0; i < actual.size; i++) {
-          for (const j of [i, i * actual.size, (i + 1) * actual.size - 1, (actual.size - 1) * actual.size + i]) {
-            assert.notEqual(actual.kind[j], 1);
+      let prev = '';
+      const names = new Set<string>();
+      for (let level = 1; level <= 600; level++) {
+        const it = generate(seed, type, level, 2);
+        const key = pixKey(it.pixels);
+        assert.notEqual(key, prev, `${seed} ${type} ${level} looks like level ${level - 1}`);
+        prev = key;
+        assert.ok(!names.has(it.name), `${seed} ${type} name repeats: ${it.name}`);
+        names.add(it.name);
+        if (level % 50 === 1) {
+          assert.ok(it.kind.filter(k => k === 1).length >= 15, 'enough body pixels to read');
+          for (let i = 0; i < it.size; i++) {   // nothing solid touches the icon edge
+            for (const j of [i, i * it.size, (i + 1) * it.size - 1, (it.size - 1) * it.size + i]) assert.notEqual(it.kind[j], 1);
           }
+          assert.equal(it.palette.metal.length, 4);
         }
-        assert.ok(!seen.has(key));
-        seen.add(key);
       }
-      assert.deepEqual(generate(seed, type, 51).pixels, generate(seed, type, 54).pixels);
     }
   }
+  // Same seed, type, level and rarity: identical (also after the memo is cycled).
+  const a = generate('det', 'sword', 321, 3);
+  for (let i = 0; i < 500; i++) generate('flush', 'axe', i + 1);
+  const b = generate('det', 'sword', 321, 3);
+  assert.equal(pixKey(a.pixels), pixKey(b.pixels));
+  assert.equal(a.name, b.name);
+  assert.ok(TYPES.includes('cloak'));
+  assert.equal(LEVEL_TIERS.length, 8);
 });
 
+test('forge: no level cap; names stay unique far past 1000', () => {
+  for (const type of ['sword', 'cloak', 'ring'] as const) {
+    const names = new Set<string>();
+    for (let level = 900; level < 3900; level++) names.add(generate('hi', type, level, 5).name);
+    assert.equal(names.size, 3000, `${type}: every level from 900 to 3899 has its own name`);
+    const looks = new Set([10_000, 10_001, 1_000_000, 1_000_001].map(l => pixKey(generate('hi', type, l, 5).pixels)));
+    assert.equal(looks.size, 4, 'very high levels still change');
+  }
+  assert.match(generate('hi', 'sword', 1_000 + 2_000_000, 5).name, / Mk [IVXLCDM]+$/);
+  assert.equal(generate('hi', 'sword', 5e9).level, 1e9);
+});
 
 test('XP levels heroes only when tapped; gold upgrades items only when tapped', () => {
   const g = E.newGame(0, 1);

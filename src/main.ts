@@ -93,7 +93,7 @@ function music(t: Track) {
 }
 
 function gearName(i: number, row: Row = game.gear[i]) {
-  return generate(`${game.seed}:${i}`, gearType(game, i), gearLevel(row)).name;
+  return generate(`${game.seed}:${i}`, gearType(game, i), gearLevel(row), row.tier).name;
 }
 
 function gearPicture(i: number, row?: Row) {

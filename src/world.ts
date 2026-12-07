@@ -449,7 +449,7 @@ export class World {
       const before = { ...g.gear[slot] };
       const r = loot(g, slot, tier);
       const row = r.equipped ? g.gear[slot] : { ...before, tier };
-      const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row)).name;
+      const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row), row.tier).name;
       const rarity = rarityOf(tier).name;
       reward = {
         kind: 'item', icon: item(g, slot, row, false), name,

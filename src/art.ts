@@ -317,7 +317,7 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
   const type = gearType(g, i);
   const key = [g.seed, i, type, row.level, row.tier, detail].join('|');
   return remember(itemCache, key, 144, () => {
-    const result = generate(`${g.seed}:${i}`, type, gearLevel(row));
+    const result = generate(`${g.seed}:${i}`, type, gearLevel(row), row.tier);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 24;
     const ctx = canvas.getContext('2d')!;
@@ -351,27 +351,71 @@ function pose(p: number): Pose {
 }
 
 /**
- * Armour looks, from the equipped armour's tier and level (see armorLook): iron, steel,
- * silver, gold, mythril and royal. Better armour also grows pauldrons, gains trim and a plume.
+ * What a hero wears, derived from the sprite forge so it changes with every armour and
+ * trinket level and never runs out of looks:
+ * - metal / trim: the armour slot's generated palette (its metal and fittings) at this level;
+ * - rank: tier - 1 + level / 25 (uncapped), which grows pauldrons, trim bands and a tabard;
+ * - motif: a chest emblem picked per level (none, stripe, chevron, cross, studs);
+ * - cloak: the trinket slot's generated cloak (Warrior and Rogue), its cloth, lining and length.
+ * Nothing here is saved: it is recomputed from the gear rows (level and tier), so old saves
+ * simply show the new looks.
  */
-const ARMOR_METALS: RGB[][] = [
-  METAL,
-  rampHex('#3c4a6a', '#7888a8', '#b8c8dc', '#f4f8ff'),
-  rampHex('#40507a', '#8aa0c8', '#c8daf0', '#ffffff'),
-  GOLD,
-  rampHex('#0c4848', '#20908a', '#5ad8c8', '#d0fff4'),
-  rampHex('#3c1c6c', '#7c48c8', '#c098ff', '#f4e8ff'),
-];
-export const ARMOR_LOOKS = ARMOR_METALS.length;
+export interface Dress {
+  key: string;
+  metal: RGB[];
+  trim: RGB[];
+  rank: number;
+  motif: number;
+  cloak: null | { body: RGB[]; lining: RGB[]; len: number; wide: boolean; hem: boolean; stripe: boolean };
+}
+const PLAIN: Dress = { key: 'plain', metal: METAL, trim: LEATHER, rank: 0, motif: 0, cloak: null };
+const CLOAK_LEN: Record<string, number> = { short: 5, half: 8, long: 10, mantle: 9 };
 
-function buildHero(job: number, p: number, look = 0): Sprite {
+function strHash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const dressCache = new Map<string, Dress>();
+export function heroDress(g: Game, h: number): Dress {
+  const ai = h * 3 + 1, ti = h * 3 + 2;
+  const arow = g.gear[ai], trow = g.gear[ti];
+  if (!arow || !trow) return PLAIN;
+  const aType = gearType(g, ai), tType = gearType(g, ti);
+  const id = [g.seed, h, aType, arow.level, arow.tier, tType, trow.level, trow.tier].join('|');
+  return remember(dressCache, id, 64, () => {
+    const lvl = gearLevel(arow);
+    const a = generate(`${g.seed}:${ai}`, aType, lvl, arow.tier);
+    const rank = Math.max(0, arow.tier - 1 + Math.floor(lvl / 25));
+    const motif = rank >= 1 ? strHash(`${g.seed}|${ai}|${lvl}|motif`) % 5 : 0;
+    let cloak: Dress['cloak'] = null, ck = '';
+    if (tType === 'cloak') {
+      const c = generate(`${g.seed}:${ti}`, 'cloak', gearLevel(trow), trow.tier);
+      const parts = (c.parts ?? {}) as { style?: string; pattern?: string };
+      const style = parts.style ?? 'half';
+      cloak = {
+        body: rampHex(...c.palette.cloth), lining: rampHex(...c.palette.fit),
+        len: CLOAK_LEN[style] ?? 8, wide: style === 'mantle',
+        hem: parts.pattern === 'hem' || parts.pattern === 'zigzag' || parts.pattern === 'runes',
+        stripe: parts.pattern === 'stripe' || parts.pattern === 'diamonds',
+      };
+      ck = [...c.palette.cloth, ...c.palette.fit, style, cloak.hem, cloak.stripe].join('');
+    }
+    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck].join('');
+    return { key, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak };
+  });
+}
+
+function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
+  const look = Math.min(dress.rank, 6);
   const b = new Pix(24, 32, 12, 30);
   const P = pose(p);
   const main = b.mat(rampFrom(jobs[job].color));
   const deep = b.mat(rampFrom(jobs[job].color, -0.14));
   const skin = b.mat(SKIN);
-  const metal = b.mat(ARMOR_METALS[clamp(look, 0, ARMOR_LOOKS - 1)]);
-  const trim = b.mat(look >= 3 ? GOLD : look >= 1 ? ARMOR_METALS[look] : LEATHER);
+  const metal = b.mat(dress.metal);
+  const trim = b.mat(look >= 1 ? dress.trim : LEATHER);
   const leather = b.mat(LEATHER);
   const gold = b.mat(GOLD);
   const hair = b.mat([rampHex('#5c1c14', '#a8401c', '#e07030', '#ffb060'), rampHex('#4a3420', '#8a6034', '#c09450', '#ecc880'), rampHex('#1e1626', '#3a2838', '#5c3c4c', '#86606c'), rampHex('#3c3460', '#6c6094', '#9c90c0', '#d0c8ec')][job]);
@@ -423,11 +467,34 @@ function buildHero(job: number, p: number, look = 0): Sprite {
   }
 
   // job silhouettes
+  // chest emblem in the armour's trim, picked per level (under any cloak)
+  if (look >= 1 && job !== 2) {
+    const top = -13 + y, mid = robe ? -9 + y : -11 + y;
+    if (dress.motif === 1) b.rect(-1, top, 2, robe ? 9 : 5, trim, 2);
+    else if (dress.motif === 2) { b.line(-3, mid - 1, 0, mid + 1, trim, 2); b.line(0, mid + 1, 3, mid - 1, trim, 2); }
+    else if (dress.motif === 3) { b.rect(-1, mid - 2, 2, 5, trim, 2); b.rect(-3, mid - 1, 6, 1, trim, 2); }
+    else if (dress.motif === 4) { b.dot(-2, mid, trim, 3, 1); b.dot(1, mid, trim, 3, 1); b.dot(-2, mid + 2, trim, 3, 1); b.dot(1, mid + 2, trim, 3, 1); }
+  }
+
+  // generated cloak (trinket slot): cloth, lining collar, length and trim from the forge
+  const cl = dress.cloak;
+  if (cl && (job === 0 || job === 2)) {
+    const body = b.mat(cl.body), lining = b.mat(cl.lining);
+    const w = cl.wide ? 6 : job === 2 ? 4 : 5, bot = Math.min(-2, -14 + y + cl.len + (job === 2 ? 0 : 1));
+    b.poly([-4, -14 + y, 4, -14 + y, w + sway, bot, -w + sway, bot], body, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
+    b.line(-1 + sway * 0.5, -12 + y, -1 + sway, bot - 1, body, 0);
+    if (cl.stripe) b.line(sway * 0.5, -12 + y, sway, bot - 1, lining, 2);
+    b.rect(-w + sway, bot - 1, w * 2, 1, cl.hem ? lining : body, cl.hem ? 2 : 0);
+    b.rect(-4, -14 + y, 8, 1, lining, 2);
+  }
+
   if (job === 0) {
-    // Warrior: flowing cape, steel pauldrons, swept-up hair
-    b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -4, -5 + sway, -4], main, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
-    b.line(-1 + sway * 0.5, -12 + y, -1 + sway, -5, deep, 1);
-    b.rect(-5 + sway, -5, 10, 1, accent, 1);
+    // Warrior: flowing cape (the generated cloak, or the job colour without one), pauldrons, swept-up hair
+    if (!cl) {
+      b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -4, -5 + sway, -4], main, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
+      b.line(-1 + sway * 0.5, -12 + y, -1 + sway, -5, deep, 1);
+      b.rect(-5 + sway, -5, 10, 1, accent, 1);
+    }
     b.ell(-4.5, -13.5 + y, 2.2, 1.8, metal);
     b.ell(4.5, -13.5 + y, 2.2, 1.8, metal);
   } else if (job === 1) {
@@ -452,7 +519,7 @@ function buildHero(job: number, p: number, look = 0): Sprite {
   }
   if (job === 2 && look >= 1) { b.rect(-6, -10 + y + P.armL, 2, 2, metal, 2); b.rect(4, -10 + y + P.armR, 2, 2, metal, 2); }
   if (job === 0 && look >= 1) { b.rect(-4, -7 + y, 3, 2, metal, 2); b.rect(1, -7 + y, 3, 2, metal, 2); }
-  if (look >= 4 && job !== 3) b.poly([-3, -14 + y, 3, -14 + y, 4 + sway, -3, -4 + sway, -3], trim, (px, py) => 0.55 - px * 0.06 - (py + 14) * 0.02, { rim: false });
+  if (look >= 4 && job !== 3 && !cl) b.poly([-3, -14 + y, 3, -14 + y, 4 + sway, -3, -4 + sway, -3], trim, (px, py) => 0.55 - px * 0.06 - (py + 14) * 0.02, { rim: false });
 
   // head (back view)
   const hy = -18 + y;
@@ -505,23 +572,18 @@ export function heroHand(p: number): readonly [number, number] {
   return pose(p).hand;
 }
 
-/** Map an armour row to a look index 0..ARMOR_LOOKS-1: tier first, then every 25 levels. */
-export function armorLook(row: Row) {
-  return clamp(row.tier - 1 + Math.floor(row.level / 25), 0, ARMOR_LOOKS - 1);
-}
-
 /**
  * Draw just the hero body (cached per job, pose, armour look and flash). Weapons, shields and
  * effects are layered on top by the caller (party.ts).
  */
-export function heroBody(ctx: Context, job: number, p: number, look = 0, flash = false) {
+export function heroBody(ctx: Context, job: number, p: number, dress: Dress = PLAIN, flash = false) {
   const j = ((job % 4) + 4) % 4;
-  const base = remember(heroCache, `${j}|${p}|${look}`, 256, () => buildHero(j, p, look));
+  const base = remember(heroCache, `${j}|${p}|${dress.key}`, 256, () => buildHero(j, p, dress));
   blit(ctx, base);
   if (flash) {
     // Hit flash: a translucent white wash keeps the silhouette and outline readable.
     ctx.globalAlpha = 0.7;
-    blit(ctx, remember(heroFlashCache, `${j}|${p}|${look}`, 64, () => whiteOf(base)));
+    blit(ctx, remember(heroFlashCache, `${j}|${p}|${dress.key}`, 64, () => whiteOf(base)));
     ctx.globalAlpha = 1;
   }
 }
@@ -531,7 +593,7 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
   const j = ((job % 4) + 4) % 4;
   const frame = Math.floor(Math.max(0, phase) * 8) % 4;
   const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}|0`, 256, () => buildHero(j, p));
+  const s = remember(heroCache, `${j}|${p}|plain`, 256, () => buildHero(j, p));
   const P = pose(p);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));

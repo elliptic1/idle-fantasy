@@ -17,7 +17,7 @@
 // foe never moves when struck. A defeated foe fades out.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
+import { box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx } from './art';
 import { partyHp } from './combat';
 import { gearType, jobs, type Game } from './economy';
 import { isMagic, type Element } from './content';
@@ -462,7 +462,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const wType = gearType(g, i * 3);
   const weapon = item(g, i * 3, g.gear[i * 3], false);
   const armorRow = g.gear[i * 3 + 1];
-  const look = armorLook(armorRow);
+  const dress = heroDress(g, i);
   const hasShield = gearType(g, i * 3 + 1) === 'shield';
   const mine = b !== null && b === battleRef && cur.active && cur.kind === 0 && cur.hero === i;
   const spellTurn = mine && isMagic(cur.el);   // weapon skills swing the weapon; only magic is cast
@@ -476,7 +476,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const hpShown = shownHeroHp(i);
 
   box(ctx, '#00000038', -6, -1, 12, 3);
-  if (b && hpShown <= 0) { drawKo(ctx, job, look, i); return; }
+  if (b && hpShown <= 0) { drawKo(ctx, job, dress, i); return; }
   ctx.save();
   // Hit reactions (no flash): brace behind the shield, or stagger back a step.
   if (blocking) ctx.translate(0, Math.round(r));
@@ -491,13 +491,13 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (m >= 0.25 && m < 0.6) ctx.translate(0, -1);
   if (i === reachHero && reachK >= 0.95) ctx.translate(0, 2);   // kneel at the chest
 
-  heroBody(ctx, job, p, look);
+  heroBody(ctx, job, p, dress);
   const shieldImg = hasShield ? item(g, i * 3 + 1, armorRow, false) : null;
   if (shieldImg && !blocking) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(shieldImg, -14, -17 + (p < 4 ? (p & 1) : 0), 12, 12);
+    ctx.drawImage(shieldImg, -16, -19 + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
   }
-  if (look >= 5) {
+  if (dress.rank >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
     if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);
   }
@@ -540,7 +540,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     ctx.translate(hx + offX, hy + offY);
     ctx.rotate(angle);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(weapon, -4.5, -13.5, 18, 18);
+    ctx.drawImage(weapon, -4, -12, 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
     ctx.restore();
   }
   if (smearTo > smearFrom) {
@@ -574,7 +574,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
   if (shieldImg && blocking) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(shieldImg, -10, -26, 15, 15);
+    ctx.drawImage(shieldImg, -10, -27, 16, 16);
     if (r > 0.7) {   // one small spark at the moment of the block
       box(ctx, '#fff4b0', -7, -28, 9, 1);
       box(ctx, '#fff4b0', -3, -32, 1, 9);
@@ -630,13 +630,13 @@ function hpBar(ctx: Ctx, f: number) {
 }
 
 /** Knocked out: lying on the ground, dimmed, until the fight ends. */
-function drawKo(ctx: Ctx, job: number, look: number, i: number) {
+function drawKo(ctx: Ctx, job: number, dress: Dress, i: number) {
   const side = i < 2 ? -1 : 1;
   ctx.save();
   ctx.globalAlpha *= 0.75;
   ctx.translate(side * 4, -2);
   ctx.rotate(side * Math.PI / 2);
-  heroBody(ctx, job, 0, look);
+  heroBody(ctx, job, 0, dress);
   ctx.restore();
   const t = ctx.getTransform();
   headX[i] = t.c * -16 + t.e; headY[i] = t.d * -16 + t.f;
