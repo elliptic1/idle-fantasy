@@ -33,6 +33,10 @@ const COS = Math.cos(PITCH);
 const PARTY_Z = 2.3;   // camera distance behind the party: lower on screen than 1.0's 2.9
 const SPEED = 2.25;
 const BIOMES_TURF = BIOMES.map(b => b.turf);
+/** Visible world extent from the camera: the curved horizon is ~14 units ahead, ±8 sideways at most. */
+const VIEW_AHEAD = 16, VIEW_SIDE = 10;
+const CELL = 1.1;   // ground clumps per world unit
+const cellKey = (cx: number, cz: number) => cz * 4096 + ((cx + 2048) & 4095);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
 
@@ -60,7 +64,7 @@ const rays = Array.from({ length: W * H }, (_, i) => {
   return { x: R * Math.atan(t * dx / y), z: R * Math.atan(t * dz / y), fog: clamp((t - 8) / 13, 0, 1) * 0.7 };
 });
 
-function project(side: number, fwd: number) {
+export function project(side: number, fwd: number) {
   const x = Math.tan(side / R);
   const z = Math.tan(fwd / R);
   const y = R / Math.hypot(x, 1, z);
@@ -172,6 +176,14 @@ export class World {
   private nextChest = 14;
   private enemy: Target | null = null;
   private treasure: { x: number; z: number; tier: number } | null = null;
+  /** Chests the party walked past (manual steering): still drawn until they leave the screen behind the camera. */
+  private passed: { x: number; z: number; tier: number }[] = [];
+  /**
+   * Ground clump cells -> the blend they show, frozen when the cell is first seen in a band
+   * beyond the visible area (past the horizon and the screen sides). A region change therefore
+   * never repaints ground or props that are already on screen; only newly arriving land blends.
+   */
+  private readonly cells = new Map<number, { a: number; b: number; k: number }>();
   private battle: Battle | null = null;
   private rewardFloats: Float[] = [];
   private manualUntil = 0;
@@ -248,7 +260,7 @@ export class World {
       const dx = o.x - g.x;
       if (this.opening) setReach(o.hero, dx - (dx >= 0 ? 0.55 : -0.55), o.z - g.z - 0.05, this.reveal.reach());
     }
-    const still = !!this.battle || this.resting || !!this.opening;
+    const still = !!this.battle || this.resting || !!this.opening || this.closing;
     const speed = still ? 0 : SPEED;
     g.x += this.velocity * dt * (still ? 0 : 1);
     g.z += speed * dt;
@@ -259,7 +271,8 @@ export class World {
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
     if (this.battle) this.fight(dt);
-    else if (!this.resting && !this.opening) this.explore();
+    else if (!this.resting && !this.opening) this.explore(dt);
+    this.passed = this.passed.filter(t => t.z > g.z - PARTY_Z - 1.5);   // gone once behind the camera
 
     if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
@@ -271,10 +284,14 @@ export class World {
       this.treasure = null;
       this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
       if (Math.abs(g.x - t.x) <= 1.3) this.openChest(t);
+      else this.passed.push(t);   // walked past it: it stays put and scrolls off screen, never vanishes
     }
   }
 
-  private explore() {
+  /** The foe is lined up with the party and stepping into its battle spot (the party waits). */
+  private closing = false;
+
+  private explore(dt: number) {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, g.region);
@@ -292,9 +309,18 @@ export class World {
       this.enemy = { x: g.x + ((roll >>> 16) % 3 - 1) * 0.6, z: g.z + 10, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
       if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
     }
-    if (this.enemy && g.z + 1.2 >= this.enemy.z) {
-      if (Math.abs(g.x - this.enemy.x) < 1.6 || this.enemy.boss) this.startBattle(this.enemy);
-      else this.nextEnemy = this.clock + 0.8;
+    // A visible foe is never dropped. As the party nears it, it comes toward the party's lane
+    // (even if the party is detouring to a chest); when the party reaches its battle spot the
+    // party waits while it finishes lining up, then the fight starts exactly where it stands.
+    // During a chest reveal explore() isn't called, so the foe simply waits and engages after.
+    const e = this.enemy;
+    this.closing = false;
+    if (!e) return;
+    const ahead = e.z - g.z;
+    if (ahead < 7) e.x += clamp(g.x + 0.04 - e.x, -1, 1) * Math.min(1, dt * 2.6);
+    if (ahead <= foeDistance({ foe: { look: e.look } }) + 0.02) {
+      if (Math.abs(g.x + 0.04 - e.x) > 0.06) { this.closing = true; return; }
+      this.startBattle(e);
       this.enemy = null;
     }
   }
@@ -500,6 +526,7 @@ export class World {
       this.skyKey = key;
     }
     ctx.drawImage(this.sky, 0, 0);
+    this.freezeCells(cameraX, cameraZ);
     this.drawGround(cameraX, cameraZ);
     ctx.drawImage(this.buffer, 0, 0);
 
@@ -517,19 +544,12 @@ export class World {
       } });
     };
 
-    for (let z = Math.floor(cameraZ / 2) * 2; z < cameraZ + 22; z += 2) {
-      for (let x = Math.floor(cameraX / 2) * 2 - 10; x <= cameraX + 11; x += 2) {
-        const roll = hash(g.seed ^ 619, x, z);
-        const tx = x + (roll >>> 9 & 7) / 7;
-        const tz = z + (roll >>> 12 & 7) / 7;
-        if (Math.abs(pathX(tz) - tx) < 1.8 || Math.abs(tx - g.x) < 1.4) continue;
-        // Each prop belongs to the old or new region by a world-anchored noise threshold, so the
-        // new area's trees and rocks appear more often as the blend (and the road ahead) advances.
-        const region = bl.blending ? bl.regionFor((hash(roll, 7, 11) % 1000) / 1000, bl.localK(tz - cameraZ)) : bl.to;
-        if (roll % 10 < 4) at(tx, tz, () => tree(ctx, 0, 0, 0.8 + (roll >>> 16 & 3) / 10, region, roll));
-        else if (roll % 10 === 4) at(tx, tz, () => rock(ctx, region, roll));
-      }
+    for (const pr of this.props(cameraX, cameraZ)) {
+      const { x: tx, z: tz, roll, region, alpha } = pr;
+      const draw = pr.kind === 0 ? () => tree(ctx, 0, 0, 0.8 + (roll >>> 16 & 3) / 10, region, roll) : () => rock(ctx, region, roll);
+      at(tx, tz, alpha < 1 ? () => { ctx.globalAlpha = alpha; draw(); ctx.globalAlpha = 1; } : draw);
     }
+    for (const t of this.passed) at(t.x, t.z, () => chest(ctx, false, t.tier));
 
     if (this.enemy) {
       const e = this.enemy;
@@ -588,10 +608,71 @@ export class World {
     ctx.globalAlpha = 1;
   }
 
+  /** Cells still showing a mix (or a region other than the current one); 0 = plain fast path. */
+  private mixedCells = 0;
+
+  /**
+   * Freeze the blend for every ground cell in a band larger than the visible area (the horizon
+   * sits ~14 units ahead and the screen spans at most ±8 sideways there): cells get their blend
+   * before they can be seen, and forget it once they are behind the camera.
+   */
+  private freezeCells(cameraX: number, cameraZ: number) {
+    const bl = this.blend, g = this.game;
+    const dist = SPEED * BLEND_WALK_SECONDS;
+    // Strictly larger than the props() window (z from cameraZ-3, x ±(VIEW_SIDE+5) with jitter).
+    const z0 = Math.floor((cameraZ - 5) * CELL), z1 = Math.floor((cameraZ + VIEW_AHEAD + 5) * CELL);
+    const x0 = Math.floor((cameraX - VIEW_SIDE - 7) * CELL), x1 = Math.floor((cameraX + VIEW_SIDE + 7) * CELL);
+    for (let cz = z0; cz <= z1; cz++) {
+      const k = bl.from === bl.to ? 1 : clamp(bl.k + (cz / CELL - g.z) / dist, 0, 1);
+      for (let cx = x0; cx <= x1; cx++) {
+        const key = cellKey(cx, cz);
+        if (!this.cells.has(key)) this.cells.set(key, { a: bl.from, b: bl.to, k });
+      }
+    }
+    let mixed = 0;
+    for (const [key, c] of this.cells) {
+      const cz = Math.floor(key / 4096);
+      if (cz < z0 - 2) { this.cells.delete(key); continue; }
+      if ((c.a !== c.b && c.k > 0 && c.k < 1) || (c.k >= 1 ? c.b : c.a) !== bl.to) mixed++;
+    }
+    this.mixedCells = mixed;
+  }
+
+  /** The region a prop at (x, z) shows: from its cell's frozen blend (so it never changes on screen). */
+  private propRegion(x: number, z: number, noise: number) {
+    const c = this.cells.get(cellKey(Math.floor(x * CELL), Math.floor(z * CELL)));
+    if (!c) return this.blend.to;
+    return c.a === c.b ? c.b : noise < c.k ? c.b : c.a;
+  }
+
+  /**
+   * Trees and rocks: one world-anchored candidate per 2x2 cell, so a prop exists or not by its
+   * position alone (never by where the party stands). Props near the party's lane ahead fade
+   * down smoothly instead of being removed, so the heroes and the foe stay readable.
+   */
+  props(cameraX: number, cameraZ: number) {
+    const g = this.game, out: { x: number; z: number; roll: number; kind: number; region: number; alpha: number; key: string }[] = [];
+    for (let z = Math.floor((cameraZ - 1) / 2) * 2; z < cameraZ + VIEW_AHEAD + 2; z += 2) {
+      for (let x = Math.floor((cameraX - VIEW_SIDE - 3) / 2) * 2; x <= cameraX + VIEW_SIDE + 3; x += 2) {
+        const roll = hash(g.seed ^ 619, x, z);
+        const kind = roll % 10 < 4 ? 0 : roll % 10 === 4 ? 1 : -1;
+        if (kind < 0) continue;
+        const tx = x + (roll >>> 9 & 7) / 7;
+        const tz = z + (roll >>> 12 & 7) / 7;
+        if (Math.abs(pathX(tz) - tx) < 1.8) continue;
+        const dz = tz - g.z, dx = Math.abs(tx - g.x);
+        const near = clamp(1 - Math.max(0, dz - 3) / 2, 0, 1) * clamp(1 - Math.max(0, -1 - dz), 0, 1);
+        const side = clamp((dx - 0.6) / 1.0, 0, 1);
+        const alpha = 1 - near * (1 - side) * 0.75;
+        out.push({ x: tx, z: tz, roll, kind, region: this.propRegion(tx, tz, (hash(roll, 7, 11) % 1000) / 1000), alpha, key: `${x},${z}` });
+      }
+    }
+    return out;
+  }
+
   private drawGround(cameraX: number, cameraZ: number) {
     const bl = this.blend, mixed = bl.colours();
-    const blending = bl.blending;
-    const turfA = BIOMES_TURF[bl.from], turfB = BIOMES_TURF[bl.to];
+    const mixing = this.mixedCells > 0 || bl.blending;
     // Path, water and fog interpolate continuously; turf tiles scatter-mix (see below).
     let [r, g, b] = mixed.turf;
     const [pr, pg, pb] = mixed.path;
@@ -620,14 +701,20 @@ export class World {
       const flower = !road && !water && ray.fog < 0.1 && noise % 97 < 2;
       // 16-bit style: quantize turf shading into a few bands plus checker dithering.
       const band = ((patch % 5) - 2) * 7 + (((cx + z) & 1) && noise % 3 === 0 ? 5 : 0);
-      if (blending) {
+      if (mixing) {
         // Scatter mix: clumps of ground (with dithered edges) belong to the old or new region by a
-        // world-anchored noise threshold against the local blend progress; each tile keeps a
-        // quarter of the blended colour so neighbouring tiles never clash.
-        const clump = hash(seed ^ 0x5bd1, Math.floor(wx * 1.1), Math.floor(wz * 1.1)) % 1000;
-        const t = (clump * 0.8 + (noise % 1000) * 0.2) / 1000;
-        const src = bl.useNew(t, bl.localK(ray.z)) ? turfB : turfA;
-        r = src[0] + (mr - src[0]) * 0.25; g = src[1] + (mg - src[1]) * 0.25; b = src[2] + (mb - src[2]) * 0.25;
+        // world-anchored noise threshold against the blend frozen for that cell when it arrived
+        // (see freezeCells); each tile keeps a quarter of the blended colour so neighbours never clash.
+        const ccx = Math.floor(wx * CELL), ccz = Math.floor(wz * CELL);
+        const cell = this.cells.get(cellKey(ccx, ccz));
+        if (cell && cell.a !== cell.b) {
+          const t = ((hash(seed ^ 0x5bd1, ccx, ccz) % 1000) * 0.8 + (noise % 1000) * 0.2) / 1000;
+          const src = BIOMES_TURF[t < cell.k ? cell.b : cell.a];
+          r = src[0] + (mr - src[0]) * 0.25; g = src[1] + (mg - src[1]) * 0.25; b = src[2] + (mb - src[2]) * 0.25;
+        } else if (cell) {
+          const src = BIOMES_TURF[cell.b];
+          r = src[0] + (mr - src[0]) * 0.25; g = src[1] + (mg - src[1]) * 0.25; b = src[2] + (mb - src[2]) * 0.25;
+        } else { r = mr; g = mg; b = mb; }
       }
       const v = band + (noise % 7 - 3);
       let rr: number, gg: number, bb: number;
