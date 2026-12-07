@@ -13,6 +13,20 @@ export function generate(seed: string, type: GearType, level: number, rarity?: n
   element: string | null;
   material: string;
   parts: Record<string, unknown> | undefined;
+  /** Design parameters for hi-res re-rasters (weapons and shields; null for the rest). */
+  hd: ForgeHD | null;
   /** 4-shade hex ramps [dark, mid, light, shine]. */
   palette: { metal: string[]; fit: string[]; cloth: string[]; gem: string[] };
 };
+/** The builder's geometry (icon pixels; diagonal s / v space for weapons) plus material keys. */
+export interface ForgeHD {
+  [k: string]: unknown;
+  tier: number;
+  level: number;
+  mats: { metal: string; fit: string; wrap: string; cloth: string; gem: string; el: string | null };
+  /** Material key after any re-dye of the icon. */
+  dye: (key: string) => string;
+  shift: [number, number];
+  glow: string | null;
+}
+export function forgePalette(key: string): string[] | null;

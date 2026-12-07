@@ -31,10 +31,10 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem } from './art';
+import { box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
-import { burst, drawFx, glintOver, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
+import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
 import { HERO_LINE } from './foe-group';
 import { isMagic, type Element } from './content';
 import { jobOf, type Anim } from './jobs/data';
@@ -297,6 +297,41 @@ export function setHeroStates(down: readonly boolean[], air: readonly boolean[],
   heroDown = down; heroAir = air;
   if (hp) heroHpRef = hp;
 }
+// ---- poses the world asks for (hi-res sprites) ----------------------------------------------
+const idleOn = [false, false, false, false];
+let victoryOn = false;
+/**
+ * Hero i stands still: idle breathing instead of the walk cycle. Optional: a hero drawn with clock
+ * 0 outside battle (world.ts's still party) breathes anyway.
+ */
+export function setIdle(i: number, on: boolean) { if (i >= 0 && i < 4) idleOn[i] = on; }
+/**
+ * The victory beat: standing heroes raise their weapons and cheer. It also plays by itself while a
+ * won battle waits out its beat (b.done > 0); world.ts can hold it on past the battle with this.
+ */
+export function setVictory(on: boolean) { victoryOn = on; }
+/** Idle breath frame (0-3) at time t: in, deeper, back out, rest (~2.5 s a cycle). */
+const idleFrame = (t: number) => [0, 1, 2, 1][Math.floor(Math.max(0, t) * 1.6) % 4];
+/** Hi-res body pose for attack progress m of weapon style w (wind-up W, strike S fractions). */
+function attackPose(w: string, m: number, W: number, S: number, throwing: boolean) {
+  if (m >= 0.8) return POSE.IDLE + 1;
+  switch (w) {
+    case 'shoot': case 'strum': return POSE.CAST;
+    case 'staff': return m < 0.3 ? POSE.CAST : POSE.THRUST;
+    case 'spear': return m >= W && m < W + S + 0.12 ? POSE.THRUST : POSE.SWING;
+    case 'dagger': {
+      if (throwing) return m < 0.3 ? POSE.WIND : POSE.FOLLOW;
+      const u = m < 0.5 ? m / 0.5 : (m - 0.5) / 0.5;
+      return Math.sin(Math.PI * u) > 0.45 ? POSE.THRUST : POSE.SWING;
+    }
+    case 'iai': return m < 0.3 ? POSE.SWING : m < 0.42 ? POSE.STRIKE : POSE.FOLLOW;
+    case 'jump': return m < W ? POSE.WIND : POSE.THRUST;
+    case 'flurry': return Math.floor(m * 6) % 2 ? POSE.STRIKE : POSE.THRUST;
+    case 'spin': return Math.floor(m * 8) % 2 ? POSE.STRIKE : POSE.FOLLOW;
+    default: return m < W ? POSE.WIND : m < W + S ? POSE.STRIKE : POSE.FOLLOW;   // sword, axe
+  }
+}
+
 /** Is the current hero turn a real spell cast (cast pose, element burst)? Weapon skills swing. */
 const casting = () => cur.extra ? cur.spell !== null && !cur.extra.physical : isMagic(cur.el);
 const foePending = new Float64Array(NF);  // per foe: damage whose blow has not landed on screen yet
@@ -712,8 +747,9 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const job = g.heroes[i].job;
   const wType = styleOf(g, i);   // [jobs] attack style by job
   const prop = jobOf(job).look.prop;
-  const weapon = item(g, i * 3, g.gear[i * 3], false);
-  const armorRow = g.gear[i * 3 + 1];
+  const weapon = item(g, i * 3, g.gear[i * 3], false);   // 24 px icon (thrown knives fly in screen space)
+  const res = resOf(ctx), hd = res >= 2;                  // hi-res sprites at hero scale 1 and 1.5
+  const weaponImg = itemHD(g, i * 3, res);
   const dress = heroDress(g, i);
   const hasShield = gearType(g, i * 3 + 1) === 'shield';
   const mine = b !== null && b === battleRef && cur.active && cur.kind === 0 && cur.hero === i;
@@ -739,7 +775,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const W = wf ? wf.windup : 0.25, S = wf ? wf.snap : 0.2;
 
   box(ctx, '#00000038', -6, -1, 12, 3);
-  if (b && (hpShown <= 0 || (heroDown[i] && heroPending[i] <= 0))) { drawKo(ctx, job, dress, i); return; }
+  if (b && (hpShown <= 0 || (heroDown[i] && heroPending[i] <= 0))) { drawKo(ctx, job, dress, i, adult, weaponImg); return; }
   ctx.save();
   // Hit reactions (no flash): brace behind the shield, or stagger back a step.
   if (blocking) ctx.translate(0, Math.round(r));
@@ -753,17 +789,22 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (mine && wType === 'spin' && cur.t > 0.3 && cur.t < 0.7 && Math.floor(cur.t * 20) % 2) ctx.scale(-1, 1);
 
   let p: number;
+  const walkP = (t: number) => hd ? POSE.WALK + walkFrame(t) : Math.floor(Math.max(0, t) * 8) % 4;
+  const idleP = hd ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : 0;
+  const cheering = (victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine;
   if (c >= 0) p = 4;
-  else if (m >= 0) p = wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
-  else if (blocking || flinch) p = 5;
-  else if (i === reachHero) p = reachK >= 0.95 ? 5 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
-  else p = b ? 0 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
+  else if (m >= 0) p = hd ? attackPose(wType, m, W, S, throwing)
+    : wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
+  else if (blocking || flinch) p = hd ? (blocking ? POSE.BLOCK : POSE.FLINCH) : 5;
+  else if (i === reachHero) p = reachK >= 0.95 ? (hd ? POSE.KNEEL : 5) : walkP(clock + i / 11);
+  else if (cheering) p = hd ? (Math.floor(lastClock * 3.2 + i * 0.7) % 2 ? POSE.CHEER : POSE.VICTORY) : 4;
+  else p = b || idleOn[i] || clock === 0 ? idleP : walkP(clock + i / 11);
   if (m >= W && m < 0.6) ctx.translate(0, -1);
-  if (i === reachHero && reachK >= 0.95) ctx.translate(0, 2);   // kneel at the chest
+  if (i === reachHero && reachK >= 0.95 && !hd) ctx.translate(0, 2);   // kneel at the chest (the hi-res kneel pose lowers itself)
 
   heroBody(ctx, job, p, dress, false, adult);
   // Cloak stirring while the party waits in battle: a hem corner lifts now and then.
-  if (b && p === 0 && !reduceMotion) {
+  if (b && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4)) && !reduceMotion) {
     const hem = cloakHem(dress, job);
     if (hem) {
       const ph = Math.sin(clock * 2.3 + i * 1.9);
@@ -778,10 +819,14 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     for (let yy = 0; yy < 7; yy++) { const xx = Math.round(-6 + u * 14 - yy * 0.6); if (xx >= -4 && xx < 4) box(ctx, hShine[i], xx, top + yy, 1, 1); }
     ctx.globalAlpha = 1;
   }
-  const shieldImg = hasShield ? item(g, i * 3 + 1, armorRow, false) : null;
+  const shieldImg = hasShield ? itemHD(g, i * 3 + 1, res) : null;
   if (shieldImg && !blocking) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
+    if (hd) {
+      // strapped to the off forearm: it follows the arm through every pose, 1:1 hi-res pixels
+      const [ox, oy] = heroOffHand(p, adult);
+      ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
+    } else ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
   }
   if (dress.rank >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
@@ -789,7 +834,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
 
   // ---- weapon ----
-  const [hx, hy] = heroHand(p, adult);
+  const [hx, hy] = heroHand(p, adult, res);
   let angle = 0, offX = 0, offY = 0, show = !prop, smearFrom = 0, smearTo = 0;
   const tierGlow = TIER_GLOW[clamp(g.gear[i * 3].tier, 1, 7)];
   if (c >= 0) {
@@ -842,13 +887,22 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       if (wType === 'axe' && m < W) offY = -Math.round(3 * ease(m / W));   // [jobs] overhead wind-up
     }
   } else if (blocking) angle = 0.5;
+  else if (p === POSE.VICTORY || p === POSE.CHEER || (cheering && p === 4)) angle = -Math.PI / 4 + (p === POSE.CHEER ? 0.3 : 0);   // blade to the sky
 
+  // Hi-res smear frame: the arc the blade sweeps during the strike, in its metal and trail colours.
+  if (hd && show && smearTo > smearFrom) {
+    const trail = wf ? wf.trail : 2;
+    const cols = wf ? (trail >= 2 ? [wf.metal[1], wf.metal[2], wf.trailColor, wf.trailCore] : wf.metal) : ['#6a7896', '#a8b6cc', '#eef4fa', '#ffffff'];
+    ctx.globalAlpha = trail === 0 ? 0.45 : 0.8;
+    smear(ctx, hx + offX, hy + offY, smearFrom, smearTo, cols, wf ? Math.min(1.2, 0.85 + 0.15 * wf.arc) : 1);
+    ctx.globalAlpha = 1;
+  }
   if (show) {
     ctx.save();
     ctx.translate(hx + offX, hy + offY);
     ctx.rotate(angle);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(weapon, -4, -12, 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
+    ctx.drawImage(weaponImg, -4, -12, 16, 16);   // 16 local: a 32 / 48 px hi-res raster (1:1 at hero scale 1 / 1.5), or the 24 px icon
     ctx.restore();
   } else if (prop) {
     // [jobs] bow / harp in hand; the bowstring pulls back during the shot
@@ -945,7 +999,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     const rf = gearType(g, i * 3 + 2) === 'ring' ? feelOf(i, 2) : null;
     if (rf) {
       const k = c >= 0 ? c : m / W, env = Math.sin(Math.PI * Math.min(1, k));
-      const gx = -5, gy = -8 + P_ARM_L(p);
+      const [gx, gy] = hd ? heroOffHand(p, adult) : [-5, -8 + P_ARM_L(p)];
       ctx.globalAlpha = 0.45 * env;
       box(ctx, rf.gem[2], gx - 1, gy - 1, 3, 3);
       ctx.globalAlpha = 0.95 * env;
@@ -958,7 +1012,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (shieldImg && blocking) {
     // Block: the raised shield with a glint sweeping across its face (clipped to the shield),
     // while battle-fx deflects sparks in its metal colour from the contact point.
-    glintOver(ctx, shieldImg, -10, -27, 16, 1 - r, hShine[i], 0.8);
+    glintHD(ctx, shieldImg, -10, -27, 16, 1 - r, hShine[i], 0.8);
   }
   if (shieldImg) {
     const t = logical(ctx);
@@ -1014,14 +1068,36 @@ function hpBar(ctx: Ctx, f: number) {
   if (w) box(ctx, f > 0.5 ? '#8fe070' : f > 0.25 ? '#f2c94c' : '#ff6a5a', -6, 3, w, 2);
 }
 
-/** Knocked out: lying on the ground, dimmed, until the fight ends. */
-function drawKo(ctx: Ctx, job: number, dress: Dress, i: number) {
+/**
+ * Knocked out: the hero buckles (flinch, then a knee), then lies sprawled face down with the weapon
+ * dropped beside it, dimmed, until the fight ends. The 1x sprites lie the body on its side.
+ */
+function drawKo(ctx: Ctx, job: number, dress: Dress, i: number, adult = false, weapon: HTMLCanvasElement | null = null) {
   const side = i < 2 ? -1 : 1;
   ctx.save();
-  ctx.globalAlpha *= 0.75;
-  ctx.translate(side * 4, -2);
-  ctx.rotate(side * Math.PI / 2);
-  heroBody(ctx, job, 0, dress);
+  if (resOf(ctx) >= 2) {
+    const a = reduceMotion ? 9 : hHitAge[i];
+    if (a < 0.12) heroBody(ctx, job, POSE.FLINCH, dress, false, adult);
+    else if (a < 0.34) heroBody(ctx, job, POSE.KNEEL, dress, false, adult);
+    else {
+      ctx.globalAlpha *= 0.85;
+      if (weapon) {
+        ctx.save();
+        ctx.translate(side * 7, -2);
+        ctx.rotate(side < 0 ? -1.9 : 0.35);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(weapon, -8, -8, 16, 16);
+        ctx.restore();
+      }
+      if (side > 0) ctx.scale(-1, 1);   // sprawl toward the outside of the line
+      heroBody(ctx, job, POSE.KO, dress, false, adult);
+    }
+  } else {
+    ctx.globalAlpha *= 0.75;
+    ctx.translate(side * 4, -2);
+    ctx.rotate(side * Math.PI / 2);
+    heroBody(ctx, job, 0, dress);
+  }
   ctx.restore();
   const t = logical(ctx);
   headX[i] = t.c * -16 + t.e; headY[i] = t.d * -16 + t.f;
