@@ -7,7 +7,7 @@
   overflow: hidden;
   background: #0b0a1f;
   color: #fff;
-  font-family: system-ui, sans-serif;
+  font-family: var(--font);
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
@@ -74,10 +74,7 @@
     max(16px, env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom))
     max(16px, env(safe-area-inset-left));
-  background:
-    radial-gradient(120% 60% at 50% 0%, #1d1a4a 0%, transparent 70%),
-    radial-gradient(90% 50% at 50% 100%, #1a1238 0%, transparent 75%),
-    #090a1a;
+  background: linear-gradient(#1d1a4a 0 16%, #17163e 0 34%, #111132 0 56%, #0c0c24 0 80%, #090a1a 0);
   cursor: pointer;
   animation: intro-fade-in 0.45s ease both;
 }
@@ -96,8 +93,9 @@
   align-items: center;
   gap: 10px;
   color: #c8cdf5;
-  font: 700 12px/1 ui-monospace, monospace;
-  letter-spacing: 0.18em;
+  font: 700 var(--fs-s)/1 var(--font);
+  letter-spacing: 0.12em;
+  text-shadow: var(--px) var(--px) 0 var(--ink);
   text-transform: uppercase;
 }
 .intro-dots {
@@ -114,24 +112,24 @@
   box-shadow: 0 0 0 1px #0b0d24;
 }
 .intro-dots li.is-done { background: #8d93c9; }
-.intro-dots li.is-on { background: #f3c575; box-shadow: 0 0 0 1px #0b0d24, 0 0 6px #f3c57599; }
+.intro-dots li.is-on { background: #f3c575; box-shadow: 0 0 0 1px #0b0d24; }
 
 .intro-skip {
+  /* A PixelButton (menu tone), drawn here because the prologue builds its own DOM. */
   min-width: 44px;
-  min-height: 40px;
-  padding: 0 14px;
-  border: 2px solid #dfe4ff;
-  border-radius: 6px;
-  background: linear-gradient(#2c3c97, #151c55);
-  box-shadow: 0 0 0 2px #080a22, inset 0 0 0 1px #080a22;
+  min-height: 44px;
+  padding: 0 calc(5 * var(--px));
+  border: var(--px) solid var(--ink);
+  border-radius: 0;
+  background: #2c44b0;
+  box-shadow: inset var(--px) var(--px) 0 #6a8cf0, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #121c60;
   color: #fff;
-  font: 700 15px/1 system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  text-shadow: 1px 1px 0 #080a22;
+  font: 700 var(--fs-m)/1 var(--font);
+  text-shadow: var(--px) var(--px) 0 var(--ink);
   cursor: pointer;
 }
-.intro-skip:hover { background: linear-gradient(#3a4cb3, #1d2670); }
-.intro-skip:focus-visible { outline: 2px solid #aee1cf; outline-offset: 3px; }
+.intro-skip:active { transform: translate(var(--px), var(--px)); box-shadow: inset var(--px) var(--px) 0 #121c60; }
+.intro-skip:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
 
 .intro-stage {
   flex: 1;
@@ -147,13 +145,10 @@
   width: min(100%, calc(52dvh * 1.2));
   aspect-ratio: 180 / 150;
   margin-inline: auto;
-  border: 3px solid #e9ecff;
-  border-radius: 4px;
-  background: #000;
-  box-shadow:
-    0 0 0 3px #0a0c26,
-    inset 0 0 0 2px #0a0c26,
-    0 10px 30px #00000080;
+  border: calc(3 * var(--px)) solid transparent;
+  border-image: var(--frame-light) 3 / calc(3 * var(--px)) stretch;
+  border-radius: 0;
+  background: #000 padding-box;
 }
 .intro-vignette {
   display: block;
@@ -171,30 +166,27 @@
   width: 100%;
   margin: 0;
   padding: clamp(12px, 3.6cqw, 20px) clamp(14px, 4.2cqw, 24px) clamp(22px, 6cqw, 32px);
-  border: 3px solid #f2f4ff;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #2e42a8 0%, #1b2677 48%, #0f1549 100%);
-  box-shadow:
-    0 0 0 3px #090c28,
-    inset 0 0 0 2px #090c28,
-    inset 0 3px 0 2px #ffffff1c,
-    0 10px 28px #00000080;
+  /* The kit's window (PixelPanel look). */
+  border: calc(3 * var(--px)) solid transparent;
+  border-image: var(--frame-light) 3 / calc(3 * var(--px)) stretch;
+  border-radius: 0;
+  background: var(--win-blue) padding-box;
   color: #fff;
   text-align: left;
-  font: 600 clamp(16px, 4.5cqw, 24px)/1.5 system-ui, sans-serif;
-  text-shadow: 2px 2px 0 #080b26;
+  font: 400 var(--fs-l)/1.45 var(--font);
+  text-shadow: var(--px) var(--px) 0 var(--ink);
   cursor: pointer;
   appearance: none;
 }
 .intro-window:focus,
 .intro-window:focus-visible { outline: none; }
-.intro-window:focus-visible { border-color: #f3c575; }
+.intro-window:focus-visible { border-image-source: var(--frame-gold); }
 .intro-window .intro-name {
   display: block;
   margin-bottom: 0.2em;
-  color: #f3c575;
-  font: 700 clamp(11px, 3cqw, 15px)/1.2 ui-monospace, monospace;
-  letter-spacing: 0.16em;
+  color: var(--gold);
+  font: 700 var(--fs-s)/1.2 var(--font);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .intro-rest { opacity: 0; }

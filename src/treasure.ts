@@ -34,6 +34,7 @@
 // the reveal is only for chests opened on screen.
 import { box, chest, ink } from './art';
 import type { Sfx } from './audio';
+import { PIXEL_FONT } from './ui/font';
 
 type Ctx = CanvasRenderingContext2D;
 export type TreasureReward =
@@ -232,9 +233,12 @@ export class TreasureReveal {
       if (fade > 0) {
         const title = o.reward.kind === 'item' ? `Obtained ${o.reward.name}!` : o.reward.text;
         const note = o.reward.kind === 'item' ? (o.reward.note ?? rar.name) : '';
-        ctx.font = title.length > 30 ? 'bold 7px monospace' : 'bold 8px monospace';
+        // 11 px puts the pixel font's own pixels on canvas pixels (crisp); long names step down.
+        const fit = (px: number) => { ctx.font = `bold ${px}px ${PIXEL_FONT}`; return ctx.measureText(title).width <= 162; };
+        const big = fit(11);
+        if (!big && !fit(8)) ctx.font = `bold 7px ${PIXEL_FONT}`;
         const w = Math.min(176, Math.ceil(ctx.measureText(title).width) + 14);
-        const h = note ? 21 : 13;
+        const h = note ? (big ? 25 : 21) : (big ? 15 : 13);
         const x = Math.round(clamp(this.px - w / 2, 2, 178 - w));
         const y = Math.round(clamp(this.py - 18 * Math.max(1, this.scale) - h, 4, 300));
         ctx.globalAlpha = fade;
@@ -246,11 +250,11 @@ export class TreasureReveal {
         box(ctx, rar.color, x + w, y + 2, 3, h - 4);
         ctx.textAlign = 'center';
         ctx.fillStyle = o.reward.kind === 'gold' ? '#ffd76a' : rar.color;
-        ctx.fillText(title, x + w / 2, y + 9);
+        ctx.fillText(title, Math.round(x + w / 2), y + (big ? 11 : 9));
         if (note) {
-          ctx.font = 'bold 7px monospace';
+          ctx.font = `bold ${big && ctx.measureText(note).width <= 162 ? 11 : 7}px ${PIXEL_FONT}`;
           ctx.fillStyle = '#d8d0c0';
-          ctx.fillText(note, x + w / 2, y + 18);
+          ctx.fillText(note, Math.round(x + w / 2), y + (big ? 21 : 18));
         }
         ctx.globalAlpha = 1;
       }

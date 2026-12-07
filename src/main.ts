@@ -33,10 +33,12 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 /** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
+import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = byId('game');
+installPixelTheme(root);
 const canvas = byId<HTMLCanvasElement>('world');
 const sheet = byId<HTMLDialogElement>('sheet');
 const content = byId('sheet-content');
@@ -104,10 +106,9 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
   return el;
 }
 
+/** Every screen's buttons are PixelButtons (src/ui/pixel.ts); `className` picks the variant. */
 function button(label: string, className: string, onClick: () => void) {
-  const b = node('button', className, label);
-  b.addEventListener('click', onClick);
-  return b;
+  return pixelButtonFor(label, className, onClick);
 }
 
 function music(t: Track) {
@@ -143,7 +144,7 @@ function showNotice(n: Notice) {
   if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
   copy.append(node('small', '', n.detail));
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
-  notice.className = `notice ${n.tone ?? ''}`;
+  notice.className = `notice px-panel ${n.tone ?? ''}`;
   notice.hidden = false;
   noticeTime = performance.now() + (n.gear !== undefined || n.tone ? 4200 : 2400);
 }
@@ -355,7 +356,7 @@ function poolBar(id: string, kind: 'xp' | 'gold', label: string) {
   const pool = node('div', `pool ${kind === 'xp' ? 'xp-pool' : ''}`);
   const num = node('strong', '', format(kind === 'xp' ? game.xp : game.gold));
   num.id = id;
-  pool.append(node('span', kind === 'xp' ? 'xp-gem' : 'coin'), num, node('small', '', label));
+  pool.append(PixelIcon(kind === 'xp' ? 'gem' : 'coin'), num, node('small', '', label));
   pool.setAttribute('aria-live', 'polite');
   top.append(pool);
   return top;
@@ -682,7 +683,10 @@ function showShop() {
     const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
     const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, PRODUCTS.indexOf(p)); void shop.buy(p.id); });
     b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id);
-    row.append(node('span', `shop-icon ${p.id.split('.')[3]}`, ''), info, b);
+    const kind = p.id.split('.')[3];
+    const icon = node('span', `shop-icon ${kind}`);
+    icon.append(PixelIcon(kind === 'xp' ? 'gem' : kind === 'timeskip' ? 'hourglass' : kind === 'bundle' ? 'chest' : 'coin'));
+    row.append(icon, info, b);
     content.append(row);
   }
   if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
@@ -761,7 +765,7 @@ function showAway() {
   const note = p.effective < p.seconds - 60
     ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
     : `Away ${duration(p.seconds)}.`;
-  const go = button('Collect', 'gold-button', () => {
+  const go = button('Collect', 'gold-button collect', () => {
     const found = collect(game) ?? [];
     analytics.sessionReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, kills: p.kills, loot: p.loot.length, capped: p.capped });
     sfx('coin');

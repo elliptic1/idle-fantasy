@@ -38,6 +38,7 @@ import {
 } from './party';
 import { JobBattle } from './jobs/battle';
 import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
+import { PIXEL_FONT } from './ui/font';
 
 setNumberFormat(format);
 
@@ -2513,7 +2514,7 @@ export class World {
     this.drawOpening();
 
     const text = (str: string, x: number, y: number, color: string, size = 9) => {
-      ctx.font = `bold ${size}px monospace`;
+      ctx.font = `bold ${size}px ${PIXEL_FONT}`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = ink;
@@ -2536,7 +2537,7 @@ export class World {
       if (s.bubble) {
         // Pixel speech bubble above the speaker, kept on screen.
         const bl = s.bubble, lines = bl.lines;
-        ctx.font = 'bold 7px monospace';
+        ctx.font = `bold 7px ${PIXEL_FONT}`;
         const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
         const ax = ox + Math.round((bl.at.x + 0.5) * TILE), ay = oy + bl.at.y * TILE - 12;
         const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = Math.max(110, ay - bh - 4);
@@ -2568,7 +2569,7 @@ export class World {
   /** Hero damage floats and reward floats (screen space). */
   private drawFloats() {
     const ctx = this.ctx;
-    ctx.font = 'bold 10px monospace';
+    ctx.font = `bold 10px ${PIXEL_FONT}`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = ink;

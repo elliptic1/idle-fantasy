@@ -10,6 +10,7 @@ import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, SPEAKER_NAME, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, percent, type Quest } from './types';
+import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import './quests.css';
 
 export interface QuestHost {
@@ -35,7 +36,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
   return e;
 };
 const btn = (label: string, cls: string, fn: () => void) => {
-  const b = el('button', cls, label);
+  const b = pixelButtonFor(label, cls);
   b.addEventListener('click', e => { e.stopPropagation(); fn(); });
   return b;
 };
@@ -52,7 +53,7 @@ const count = (q: Quest) => {
 export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   // ---- tab button + badge -----------------------------------------------------------------
   const nav = document.querySelector('nav');
-  const tab = el('button', 'nav-action tab quests-tab');
+  const tab = el('button', 'tab quests-tab');
   tab.id = 'quests-tab';
   tab.setAttribute('aria-label', 'Quests');
   // A pip like the Heroes/Gear tabs (style.css .pip) when a quest is ready to claim.
@@ -60,12 +61,12 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   badge.id = 'quests-ready';
   badge.setAttribute('aria-hidden', 'true');
   badge.hidden = true;
-  tab.append(Object.assign(el('span', 'tab-icon', '⚑'), { ariaHidden: 'true' }), el('span', '', 'Quests'), badge);
+  tab.append(PixelIcon('quests', 'tab-icon'), el('span', '', 'Quests'), badge);
   tab.addEventListener('click', () => { host.sfx('select'); open(); });
   if (nav) { nav.append(tab); nav.classList.add('has-quests'); }
 
   // ---- HUD tracker ------------------------------------------------------------------------
-  const tracker = el('button', 'quest-tracker');
+  const tracker = el('button', 'quest-tracker px-panel px-panel--dark');
   tracker.id = 'quest-tracker';
   tracker.hidden = true;
   tracker.addEventListener('click', () => { host.sfx('select'); open(); });
@@ -337,14 +338,16 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const l = beat.lines[line];
     root.replaceChildren();
     root.scrollTop = 0;
-    const box = el('div', `q-dialogue${l.who === 'narrator' ? ' narrator' : ''}`);
-    if (l.who !== 'narrator') box.append(portrait(l.who));
-    const words = el('div', 'q-words');
-    if (l.who !== 'narrator') words.append(el('strong', '', SPEAKER_NAME[l.who]));
-    words.append(el('p', '', l.text));
-    box.append(words);
+    // PixelDialog: typewriter text with a soft blip; a tap while it types shows the whole line,
+    // a tap once it is out goes to the next line (like the classic menus).
+    const narrator = l.who === 'narrator';
+    const { box } = PixelDialog({
+      speaker: narrator ? undefined : SPEAKER_NAME[l.who], text: l.text, narrator,
+      portrait: narrator ? undefined : portrait(l.who), className: 'q-dialogue',
+      blip: () => host.sfx('blip'), onNext: () => next.click(),
+    });
     const last = line >= beat.lines.length - 1;
-    const next = btn(last ? 'Done' : 'Next ▸', 'gold-button small', () => {
+    const next = btn(last ? 'Done' : 'Next ▸', 'gold-button small is-cursor', () => {
       host.sfx('select');
       if (!reading) return;
       if (reading.line < reading.beat.lines.length - 1) { reading.line++; drawBeat(); return; }
@@ -357,7 +360,6 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const bar = el('div', 'q-dialogue-bar');
     bar.append(el('small', 'panel-meta', `${line + 1} / ${beat.lines.length}`), skip, next);
     root.append(box, bar);
-    box.addEventListener('click', () => next.click());
     next.focus();
   }
 

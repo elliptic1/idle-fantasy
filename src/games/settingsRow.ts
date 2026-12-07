@@ -1,4 +1,5 @@
 import { gamesServices } from './service';
+import { pixelButtonFor } from '../ui/pixel';
 import './games.css';
 
 // Self-contained "Google Play Games" block for the Settings sheet. Mount with one line:
@@ -12,8 +13,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return e;
 }
 function btn(label: string, className: string, onClick: () => void, disabled = false) {
-  const b = el('button', `nav-action ${className}`, label);
-  b.type = 'button';
+  const b = pixelButtonFor(label, `nav-action ${className}`);
   b.disabled = disabled;
   b.addEventListener('click', onClick);
   return b;
@@ -29,7 +29,7 @@ function ago(ms: number) {
 }
 
 export function playGamesRow(): HTMLElement {
-  const box = el('section', 'pg-row');
+  const box = el('section', 'pg-row px-panel px-panel--dark');
   box.setAttribute('aria-label', 'Google Play Games');
   let confirmLoad = false;
 

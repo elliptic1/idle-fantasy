@@ -22,6 +22,8 @@ export type Sfx =
   | 'hit' | 'crit' | 'spell' | 'heal' | 'coin' | 'xp' | 'levelup'
   | 'loot' | 'chest' | 'select' | 'upgrade' | 'region' | 'victory'
   | 'embark' | 'land' | 'wave'
+  // dialogue typewriter (src/ui/pixel.ts typewrite)
+  | 'blip'
   // per-material / element weapon hits and guard blocks (see gear-fx.ts)
   | 'thunk' | 'clang' | 'chime' | 'sizzle' | 'frost' | 'zap' | 'block';
 
@@ -313,6 +315,9 @@ function playSfx(c: Ctx, out: AudioNode, name: Sfx): void {
       break;
     case 'select':
       tone('p125', 1320, 0, 0.025, 0.16, { a: 0.001, d: 0.02, s: 0.5, r: 0.015 }, 1760);
+      break;
+    case 'blip':    // one soft square-wave tick per couple of letters while dialogue types
+      tone('p25', 990, 0, 0.012, 0.05, { a: 0.001, d: 0.012, s: 0.3, r: 0.01 });
       break;
     case 'upgrade':
       for (const [at, pk] of [[0, 1], [0.13, 0.55]] as const) {
