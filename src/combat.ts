@@ -13,26 +13,30 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, interval, monsterGold, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
+import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterGold, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
+import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
 export const ROUND_SIM = 1.15;
-/** Reference normal-fight length (sim seconds): the 1.1 balance sim's median normal fight. */
+/** Reference normal-fight length (sim seconds), for foeHit's strain (the standalone jobs path). */
 const BASE_FIGHT = 3.47;
-/**
- * Rounds a fight of BASE_FIGHT takes; longer fights grow with the square root (at least 2).
- * Deliberately uncapped: a party far below its region needs many rounds, takes many hits
- * and wipes, so it can't farm a region it doesn't belong in.
- */
-const PAR_ROUNDS = 3;
 /** Guardians: the old 40 s limit becomes this many rounds (each round = BOSS_TIME / BOSS_ROUNDS sim seconds). */
 export const BOSS_ROUNDS = 10;
-/** No one-shots: a fight lasts at least this many rounds of the party's expected damage (normal, great, guardian). */
-const MIN_ROUNDS = [0, 2, 3, 3];
+/**
+ * HP floor in rounds of the party's damage (normal, great, guardian). A normal foe may fall in one
+ * round (all four heroes act) when the party outclasses it: the old 2-round floor inflated weak
+ * foes' HP without their attack (Todd's "immune, but 4-5 rounds each" dungeon bug).
+ */
+const MIN_ROUNDS = [0, 1, 2, 3];
+/**
+ * A guardian's / boss's HP in normal foes of its level (most of the boss factor): with its longer
+ * rounds (BOSS_TIME / BOSS_ROUNDS) a boss lasts ~3.6x a normal foe, ~8 of its 10 rounds at even.
+ */
+export const BOSS_HP = 8;
 
-/** Foe HP for a new battle: the economy's monsterHp, raised so an overpowered party can't one-shot. */
+/** Foe HP for a new battle: the economy's monsterHp (bosses BOSS_HP), with the small floor above. */
 export function battleHp(g: Game, region: number, size: number) {
-  const base = monsterHp(region, size);
+  const base = size === 3 ? Math.ceil(28 * 3.4 ** eff(region) * BOSS_HP) : monsterHp(region, size);
   const sim = size === 3 ? BOSS_TIME / BOSS_ROUNDS : ROUND_SIM;
   const floor = MIN_ROUNDS[size] ? Math.ceil(MIN_ROUNDS[size] * partyDps(g) * sim) : 0;
   return Math.max(base, floor);
@@ -47,8 +51,9 @@ export function battleHp(g: Game, region: number, size: number) {
 export function roundSim(g: Game, hp: number, boss: boolean, bossTime: number, members = 1) {
   if (boss) return bossTime / BOSS_ROUNDS;
   const fight = hp / partyDps(g);
-  // A group fight runs a few more rounds (each foe needs its own finishing blows), not n times as many.
-  const rounds = Math.max(2, PAR_ROUNDS * Math.sqrt(fight / BASE_FIGHT)) * (1 + GROUP_ROUNDS * (members - 1));
+  // economy.fightRounds: 2.5 rounds at an even match. A group fight runs a few more rounds (each
+  // foe needs its own finishing blows), not n times as many.
+  const rounds = fightRounds(fight) * (1 + GROUP_ROUNDS * (members - 1));
   return fight / rounds;
 }
 
@@ -179,4 +184,34 @@ export function regen(dt: number, resting: boolean) {
 }
 export function revive(to: number) {
   for (let i = 0; i < 4; i++) partyHp[i] = Math.max(partyHp[i], to);
+}
+
+/**
+ * What a lone foe of `level` does against this party in the live battle (world.ts fight /
+ * foeAction, jobs land()): rounds for the party to kill it, and one of its turns as a fraction
+ * of the struck hero's max HP (averaged over the four heroes; no Protect / Cover). Used by
+ * tools/combat-dump.ts and the combat balance tests.
+ */
+/**
+ * A boss's move on its n-th turn (0-based). Every fourth turn it winds up (telegraphed: no damage,
+ * a warning shown a turn ahead), then lands a big single hit (economy.BOSS_BIG); the turn after a
+ * plain hit is an area attack, weaker per hero (BOSS_AOE). Below half HP it is enraged (phase 2,
+ * BOSS_ENRAGE), and its cycle tightens from four turns to three.
+ */
+export type BossMove = 'hit' | 'aoe' | 'windup' | 'big';
+export function bossMove(turn: number, last: BossMove | null, enraged: boolean): BossMove {
+  if (last === 'windup') return 'big';
+  const k = enraged ? turn % 3 : turn % 4;
+  if (enraged) return k === 0 ? 'aoe' : k === 1 ? 'windup' : 'hit';
+  return k === 1 ? 'aoe' : k === 2 ? 'windup' : 'hit';
+}
+
+export function expectedFight(g: Game, level: number, kind: 'normal' | 'mini' | 'boss') {
+  const size = kind === 'normal' ? 1 : kind === 'mini' ? 2 : 3, boss = kind === 'boss';
+  const hp = groupHp(g, level, [size])[0];
+  const rs = roundSim(g, hp, boss, BOSS_TIME, 1);
+  const rounds = hp / (partyDps(g) * rs);
+  const pool = foePain(g, level, size);
+  const hit = g.heroes.reduce((t, h) => { const j = jobOf(h.job); return t + pool * 4 * ARMOR_CLASS_DAMAGE[j.armorClass] / j.hp; }, 0) / 4;
+  return { rounds, hit, roundSim: rs, hp };
 }

@@ -9,8 +9,9 @@ test('walls: one zone is threat x1.22 (HP and hits), drops about x1.18, a retrea
     const up = E.uneff(E.eff(L) + E.ZONE);
     assert.ok(Math.abs(E.monsterHp(up, 1) / E.monsterHp(L, 1) - 1.22) < 0.01, `HP x1.22 per zone at L${L}`);
     const g = E.newGame(0, 1);
-    const dmg = E.damageRate(g, up, 1) / E.damageRate(g, L, 1);
-    assert.ok(Math.abs(dmg - 1.22) < 0.01, `hits x1.22 per zone at L${L}`);
+    const atk = E.foeAttack(up) / E.foeAttack(L);   // attack and HP scale from the same threat
+    assert.ok(Math.abs(atk - 1.22) < 0.01, `attack x1.22 per zone at L${L}`);
+    assert.ok(E.foePain(g, up, 1) > E.foePain(g, L, 1), `hits grow per zone at L${L}`);
     const gold = E.monsterGold(g, up, 1) / E.monsterGold(g, L, 1), xp = E.monsterXp(g, up, 1) / E.monsterXp(g, L, 1);
     if (L >= 2) assert.ok(gold > 1.14 && gold < 1.2 && xp > 1.14 && xp < 1.2, `drops ~x1.17 per zone (gold ${gold.toFixed(3)}, xp ${xp.toFixed(3)})`);
   }
