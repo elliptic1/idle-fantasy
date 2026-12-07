@@ -12,7 +12,7 @@ import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspe
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
 import { Shop } from './iap/billing';
-import { combatPace, cycleCombatPace } from './party';
+import { combatPace, cycleCombatPace, setWorldVisible } from './party';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
 
@@ -720,6 +720,7 @@ function frame(now: number) {
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     world.update(dt, playing && !sheet.open ? steer || Number(right) - Number(left) : 0);
   }
+  setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
   world.draw();
   canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {

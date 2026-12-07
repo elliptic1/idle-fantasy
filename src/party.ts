@@ -34,24 +34,31 @@ export interface BattleView {
 }
 
 // ---- formation ------------------------------------------------------------------------
+/**
+ * Heroes draw at this fixed sprite scale wherever they stand (world.ts passes it to at()).
+ * 1.5 = +20% over the old depth-rounded 1.25, and fixed so a hero stepping in and out of the
+ * battle arc no longer pops between 1.25 and 1.5. The world canvas is 180 px wide, so a true
+ * integer step would be 2x (+60%); 1.5 is the regular 2:3 pixel pattern.
+ */
+export const HERO_SCALE = 1.5;
 // World units (the road is ~2 units wide). Walking: 0.8 apart in a zig-zag. Fighting: a
 // half-circle around the foe (angles below), radius arcRadius (bigger for guardians).
 export const FORMATION = {
-  walkSpacing: 0.8,
-  walkStagger: 0.3,
-  arcRadius: 1.55,
-  arcRadiusBoss: 2.0,
+  walkSpacing: 0.95,
+  walkStagger: 0.32,
+  arcRadius: 1.95,
+  arcRadiusBoss: 2.45,
   /** How far (world units) the acting hero steps toward the foe: melee / ranged. */
   stepMelee: 0.62,
   stepRanged: 0.25,
 } as const;
-const ARC_ANGLE = [-0.95, -0.32, 0.32, 0.95];  // radians from straight behind the foe (the camera sits behind the party, so a shallow arc reads as a half-circle)
+const ARC_ANGLE = [-1.12, -0.46, 0.46, 1.12];  // radians from straight behind the foe (the camera sits behind the party, so a shallow arc reads as a half-circle)
 const ARC_SIN = ARC_ANGLE.map(Math.sin);
 const ARC_COS = ARC_ANGLE.map(Math.cos);
 
 /** Distance in front of the party where the foe stands (world.ts places it here). */
 export function foeDistance(b: { foe: { look: { size: number } } }) {
-  return b.foe.look.size === 3 ? 1.8 : 1.3;
+  return b.foe.look.size === 3 ? 2.5 : 1.95;
 }
 
 /**
@@ -80,11 +87,37 @@ let lastArcR: number = FORMATION.arcRadius;
 let scene: BattleView | null = null;
 let gameRef: Game | null = null;
 
+// ---- gear shine ------------------------------------------------------------------------------
+// When a hero's weapon, armor/shield or trinket gets better (upgrade, Upgrade best, loot, a
+// chest, a purchase), a soft glint sweeps across that piece on the play screen. Changes are
+// detected from the save itself, so every source is covered, and the glint waits until the
+// world is visible again (main.ts: setWorldVisible) so it isn't spent behind the Gear panel.
+const SHINE = 1.0;
+const gearSeen = new Int32Array(12).fill(-1);   // level * 16 + tier per slot; -1 = not seen yet
+const shineAge = new Float32Array(12).fill(9);
+const shineWait = new Float32Array(12).fill(-1);   // seconds until a pending shine starts; -1 none
+let worldVisible = true;
+export function setWorldVisible(v: boolean) { worldVisible = v; }
+function watchGear(g: Game, dt: number) {
+  let queued = 0;
+  for (let k = 0; k < 12; k++) {
+    const row = g.gear[k], v = row.level * 16 + row.tier;
+    if (gearSeen[k] >= 0 && v > gearSeen[k]) shineWait[k] = 0.25 + 0.15 * queued++;
+    gearSeen[k] = v;
+    shineAge[k] += dt;
+    if (shineWait[k] >= 0 && worldVisible) {
+      shineWait[k] -= dt;
+      if (shineWait[k] < 0) { shineWait[k] = -1; shineAge[k] = 0; }
+    }
+  }
+}
+
 /** Call once per frame before placing heroes. */
 export function partyFrame(clock: number, g: Game, b: BattleView | null) {
   const dt = clamp(clock - lastClock, 0, 0.1);
   lastClock = clock;
   gameRef = g;
+  watchGear(g, dt);
   blend += ((b ? 1 : 0) - blend) * Math.min(1, dt * 5);
   if (Math.abs(blend - (b ? 1 : 0)) < 0.002) blend = b ? 1 : 0;
   if (b) {
@@ -546,6 +579,30 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       box(ctx, '#fff4b0', -7, -28, 9, 1);
       box(ctx, '#fff4b0', -3, -32, 1, 9);
     }
+  }
+
+  // Gear shine: a thin diagonal glint sweeping across the improved piece, plus two twinkles.
+  for (let piece = 0; piece < 3; piece++) {
+    const a = shineAge[i * 3 + piece];
+    if (a >= SHINE) continue;
+    const u = a / SHINE;
+    // Piece bounds (hero-local px): weapon around the hand, shield on the arm, armor on the torso, trinket at the belt.
+    const [bx, by, bw, bh] = piece === 0 ? [hx + offX - 2, hy + offY - 16, 10, 16]
+      : piece === 1 ? (hasShield && !blocking ? [-14, -17, 12, 12] : [-6, -14, 12, 10])
+      : [-3, -7, 6, 4];
+    const sweep = bx - 4 + (bw + 8) * ease(Math.min(1, u / 0.7));
+    ctx.globalAlpha = 0.9 * (1 - Math.max(0, (u - 0.7) / 0.3));
+    for (let y = 0; y < bh; y++) {
+      const x = Math.round(sweep - y * 0.6);
+      if (x >= bx && x < bx + bw) box(ctx, '#fff6c8', x, by + y, 2, 1);
+    }
+    if (u > 0.35 && u < 0.9) {
+      const tw = u < 0.6 ? 0 : 1;
+      box(ctx, '#ffffff', bx + (tw ? bw - 2 : 1), by + (tw ? bh - 3 : 1), 1, 1);
+      box(ctx, '#ffe9a0', bx + (tw ? bw - 3 : 0), by + (tw ? bh - 3 : 1), 3, 1);
+      box(ctx, '#ffe9a0', bx + (tw ? bw - 2 : 1), by + (tw ? bh - 4 : 0), 1, 3);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Screen-space anchors for projectiles, foe hits and floating text.

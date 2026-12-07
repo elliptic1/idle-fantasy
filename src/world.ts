@@ -14,7 +14,7 @@ import {
 import type { Sfx, Track } from './audio';
 import {
   drawHero, drawShots, foeDistance, foeHits, foePose, nearestHero, partyFrame, partyFwd, partySide, queueFoeTurn, queueTurn,
-  setReach,
+  setReach, HERO_SCALE,
   roundPause, setNumberFormat, shownHp, stepTurns, turnsBusy,
 } from './party';
 
@@ -29,7 +29,7 @@ const PITCH = 0.81;
 const CENTER_Y = 202;
 const SIN = Math.sin(PITCH);
 const COS = Math.cos(PITCH);
-const PARTY_Z = 2.9;
+const PARTY_Z = 2.3;   // camera distance behind the party: lower on screen than 1.0's 2.9
 const SPEED = 2.25;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
@@ -487,13 +487,14 @@ export class World {
     ctx.drawImage(this.buffer, 0, 0);
 
     const objects: { depth: number; draw: () => void }[] = [];
-    const at = (x: number, z: number, render: () => void) => {
+    const at = (x: number, z: number, render: () => void, fixedScale = 0) => {
       const p = project(x - cameraX, z - cameraZ);
       if (!p) return;
+      const k = fixedScale || p.scale;
       objects.push({ depth: p.depth, draw: () => {
         ctx.save();
         ctx.translate(p.x, p.y);
-        ctx.scale(p.scale, p.scale);
+        ctx.scale(k, k);
         render();
         ctx.restore();
       } });
@@ -541,7 +542,7 @@ export class World {
     }
 
     partyFrame(this.clock, g, b);
-    for (let i = 0; i < 4; i++) at(g.x + partySide(i), g.z + partyFwd(i, b), () => drawHero(ctx, g, i, b, this.clock));
+    for (let i = 0; i < 4; i++) at(g.x + partySide(i), g.z + partyFwd(i, b), () => drawHero(ctx, g, i, b, this.clock), HERO_SCALE);
 
     if (this.opening) {
       const o = this.opening;

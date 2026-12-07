@@ -13,7 +13,7 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, interval, monsterHp, partyDps, perk, type Game } from './economy';
+import { attack, BOSS_TIME, interval, monsterHp, partyDps, perk, type Game } from './economy';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
 export const ROUND_SIM = 1.15;
@@ -27,13 +27,14 @@ const BASE_FIGHT = 3.47;
 const PAR_ROUNDS = 3;
 /** Guardians: the old 40 s limit becomes this many rounds (each round = BOSS_TIME / BOSS_ROUNDS sim seconds). */
 export const BOSS_ROUNDS = 10;
-/** No one-shots: a fight lasts at least this many rounds of the party's expected damage (normal, great). */
-const MIN_ROUNDS = [0, 2, 3, 0];
+/** No one-shots: a fight lasts at least this many rounds of the party's expected damage (normal, great, guardian). */
+const MIN_ROUNDS = [0, 2, 3, 3];
 
 /** Foe HP for a new battle: the economy's monsterHp, raised so an overpowered party can't one-shot. */
 export function battleHp(g: Game, region: number, size: number) {
   const base = monsterHp(region, size);
-  const floor = MIN_ROUNDS[size] ? Math.ceil(MIN_ROUNDS[size] * partyDps(g) * ROUND_SIM) : 0;
+  const sim = size === 3 ? BOSS_TIME / BOSS_ROUNDS : ROUND_SIM;
+  const floor = MIN_ROUNDS[size] ? Math.ceil(MIN_ROUNDS[size] * partyDps(g) * sim) : 0;
   return Math.max(base, floor);
 }
 
