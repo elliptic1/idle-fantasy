@@ -2,6 +2,10 @@ import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
 import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
+// [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
+import { isPromoted, jobLevel, sanitizeJobsState } from './jobs/state';
+import { migrateV3toV4 } from './jobs/migrate';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
@@ -17,12 +21,8 @@ import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
 //    purchases can never skip the adventure.
 // ---------------------------------------------------------------------------
 
-export const jobs = [
-  { name: 'Warrior', weapon: 'sword', armor: 'armor', color: '#e0604a', perk: '+20% battle gold' },
-  { name: 'Knight', weapon: 'spear', armor: 'shield', color: '#5f9de0', perk: 'Party attacks 10% faster' },
-  { name: 'Rogue', weapon: 'dagger', armor: 'helmet', color: '#7cc65a', perk: 'Finds more chests and loot' },
-  { name: 'Arcanist', weapon: 'staff', armor: 'armor', color: '#b07ef0', perk: '+15% experience' },
-] as const;
+/** [jobs] View of the job table used by gear, art and UI (index = hero.job; see jobs/data.ts). */
+export const jobs = JOBS.map(j => ({ name: j.name, weapon: j.weapon, armor: j.armor, color: j.color, perk: j.perk }));
 export const heroNames = ['Mira', 'Alden', 'Tavi', 'Iona'];
 export const slots = ['Weapon', 'Armor', 'Trinket'] as const;
 export const SAVE_KEY = 'idle-fantasy.v2';
@@ -45,7 +45,7 @@ export interface Away {
 /** 1.0 fields kept for the record after migration (unused by 1.1). */
 export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
 export interface Game {
-  version: 3;
+  version: 4;
   seed: number;
   xp: number; gold: number; xpTotal: number; goldTotal: number;
   distance: number;
@@ -75,8 +75,8 @@ export interface Game {
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
   return {
-    version: 3, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0,
-    heroes: [0, 1, 2, 3].map(job => ({ job, level: 1 })),
+    version: 4, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0,
+    heroes: NEW_PARTY.map(id => ({ job: JOB_INDEX[id], level: 1 })),
     gear: Array.from({ length: 12 }, () => ({ level: 1, tier: 1 })),
     level: 0, renown: 0, totalKills: 0, chests: 0,
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
@@ -98,21 +98,27 @@ export function levelCost(level: number) {
   return Math.ceil(8 * level ** 1.5 * 1.14 ** level);
 }
 
-export function count(g: Game, job: number) {
-  return g.heroes.filter(h => h.job === job).length;
+/** Heroes whose job has economy perk `kind` (0 gold, 1 speed, 2 loot, 3 XP; jobs 0-3 are those perks). */
+export function count(g: Game, kind: number) {
+  return g.heroes.filter(h => jobOf(h.job).perkKind === kind).length;
 }
 
-/** Diminishing perk for stacking the same job: 1, 1.5, 1.75, 1.875. */
-export function perk(g: Game, job: number) {
-  return 2 * (1 - 0.5 ** count(g, job));
+/** Diminishing perk for stacking the same perk: 1, 1.5, 1.75, 1.875. */
+export function perk(g: Game, kind: number) {
+  return 2 * (1 - 0.5 ** count(g, kind));
+}
+
+/** Hero-level skills of a job (1.0 lists for jobs 0-3, the job table's for the rest). */
+export function skillList(job: number): Spell[] {
+  return SPELLS[job] ?? jobOf(job).strikes ?? [];
 }
 
 export function spells(h: Hero): Spell[] {
-  return SPELLS[h.job].filter(s => h.level >= s.level);
+  return skillList(h.job).filter(s => h.level >= s.level);
 }
 
 export function nextSpell(h: Hero): Spell | undefined {
-  return SPELLS[h.job].find(s => h.level < s.level);
+  return skillList(h.job).find(s => h.level < s.level);
 }
 
 export function weaponMult(row: Row) {
@@ -121,14 +127,15 @@ export function weaponMult(row: Row) {
 
 export function attack(g: Game, i: number) {
   const h = g.heroes[i];
-  const base = [6, 5, 4.5, 5.5][h.job] + [2.4, 2.1, 2.0, 2.3][h.job] * (h.level - 1);
-  return base * weaponMult(g.gear[i * 3]);
+  const [b0, grow] = jobOf(h.job).atk;
+  // [jobs] each job level above 1 adds +3% attack in that job
+  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobLevel(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
 }
 
 /** Seconds between a hero's actions. Armor speeds the hero up; Knights speed up the party. */
 export function interval(g: Game, i: number) {
   const armor = g.gear[i * 3 + 1];
-  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1));
+  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd * (isPromoted(g, i) ? CLASS_CHANGE.spd : 1);
   return Math.max(0.35, 1.1 / Math.min(speed, 3.2));
 }
 
@@ -174,8 +181,9 @@ export const SIZE_DMG = [0, 1, 1.6, 1];
 export function heroHp(g: Game, i: number) {
   const h = g.heroes[i];
   const armor = g.gear[i * 3 + 1];
-  const base = [44, 52, 34, 30][h.job] * (1 + 0.55 * (h.level - 1));
-  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1);
+  // [jobs] 0-3 keep their stage (g) bases; other jobs scale from the job table's HP multiplier
+  const base = ([44, 52, 34, 30][h.job] ?? Math.round(38 * jobOf(h.job).hp)) * (1 + 0.55 * (h.level - 1));
+  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1) * (isPromoted(g, i) ? CLASS_CHANGE.hp : 1); // [jobs] class change
 }
 
 export const partyHp = (g: Game) => g.heroes.reduce((sum, _, i) => sum + heroHp(g, i), 0);
@@ -285,9 +293,12 @@ export function upgradeCost(i: number, row: Row) {
   return Math.ceil(base * row.level ** 1.25 * 1.15 ** row.level * 1.6 ** (row.tier - 1));
 }
 
+/** [jobs] Upgrade cap of gear row i: grown-up heroes (class change) get better gear access. */
+export const rowCap = (g: Game, i: number) => gearCap(g) + (isPromoted(g, Math.floor(i / 3)) ? CLASS_CHANGE.gearCap : 0);
+
 export function canUpgrade(g: Game, i: number) {
   const row = g.gear[i];
-  return !!row && row.level < gearCap(g) && g.gold >= upgradeCost(i, row);
+  return !!row && row.level < rowCap(g, i) && g.gold >= upgradeCost(i, row);
 }
 
 export function upgrade(g: Game, i: number) {
@@ -497,12 +508,12 @@ const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.
 const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 const vec = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(num) && Math.hypot(...(v as number[])) > 0.5;
 
-/** Fields shared by v2 and v3 saves. */
-function commonOk(g: any) {
+/** Fields shared by v2, v3 and v4 saves (v4 allows the full job table). */
+function commonOk(g: any, maxJob = 3) {
   return [g.xp, g.gold, g.xpTotal, g.goldTotal, g.distance, g.stamp].every(v => num(v) && v >= 0) &&
     int(g.seed, 0, 2 ** 32 - 1) &&
     int(g.totalKills, 0, Number.MAX_SAFE_INTEGER) && int(g.chests, 0, Number.MAX_SAFE_INTEGER) &&
-    Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every((h: Hero) => int(h.job, 0, 3) && int(h.level, 1, 1000)) &&
+    Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every((h: Hero) => int(h.job, 0, maxJob) && int(h.level, 1, 1000)) &&
     Array.isArray(g.gear) && g.gear.length === 12 && g.gear.every((r: Row) => int(r.level, 1, 1000) && int(r.tier, 1, 8)) &&
     g.iap && Array.isArray(g.iap.granted) && g.iap.granted.every((t: unknown) => typeof t === 'string') &&
     Array.isArray(g.iap.owned) && g.iap.owned.every((t: unknown) => typeof t === 'string') &&
@@ -516,9 +527,9 @@ function v2Ok(g: any) {
     Array.isArray(g.kills) && g.kills.length === REGIONS.length && g.kills.every((k: unknown) => int(k, 0, KILLS_FOR_BOSS));
 }
 
-function v3Ok(g: any) {
+function v3Ok(g: any, version = 3) {
   const w = g?.world;
-  return g && g.version === 3 && commonOk(g) && num(g.level) && g.level >= 0 && int(g.renown, 0, 100_000) &&
+  return g && g.version === version && commonOk(g, version >= 4 ? JOBS.length - 1 : 3) && num(g.level) && g.level >= 0 && int(g.renown, 0, 100_000) &&
     (w === undefined || (w && typeof w === 'object' && vec(w.p) && vec(w.f)));
 }
 
@@ -547,7 +558,11 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     let g = JSON.parse(raw);
     if (g && typeof g === 'object' && !g.iap) g.iap = { granted: [], owned: [] };
     if (v2Ok(g)) g = migrateV2toV3(g, place);
-    if (!v3Ok(g)) return newGame(now);
+    if (v3Ok(g)) g = migrateV3toV4(g); // [jobs]
+    if (!v3Ok(g, 4)) return newGame(now);
+    // [jobs] repair a damaged jobs block once per load (never trust stored module state)
+    if (!g.modules || typeof g.modules !== 'object' || Array.isArray(g.modules)) g.modules = {};
+    g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
     settleAbsence(g, now);
     return g as Game;
   } catch {

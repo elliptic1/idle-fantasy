@@ -18,11 +18,22 @@ import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
-  format, gearCap, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
+  partyDps,
 } from './economy';
 import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
+// [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
+import {
+  boatPose, drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn,
+  queueTurn, setHeroStates, setNumberFormat, shownHp, stepTurns, turnsBusy,
+  spellOver, spellUnder, spellZoom,
+} from './party';
+import { JobBattle } from './jobs/battle';
+import { clampHit, painScaleClamped, topUp } from './jobs/balance';
+
+setNumberFormat(format);
 
 const W = 180;
 const H = 320;
@@ -195,6 +206,8 @@ interface Battle {
   floats: Float[]; fx: Fx[]; flash: number; done: number;
   /** Damage taken since the last hit float, time to the next foe hit, and the hero last struck. */
   hurt: number; hitIn: number; struck: number; struckAt: number;
+  /** [jobs] damage dealt this fight (balance clamp, jobs/balance.ts). */
+  dealt: number;
 }
 
 export class World {
@@ -253,6 +266,8 @@ export class World {
   palette = 0;
   /** World events for optional modules (quests); see bigworld/events.ts. */
   readonly events = new EventBus();
+  /** [jobs] Hero HP, statuses and job AI for fights (docs/jobs-design.md §5). */
+  readonly jobs = new JobBattle();
   private seaTiles = 0;
   /** Resting at a campfire to recover HP, and the defeat/respawn sequence. */
   private resting = false;
@@ -345,6 +360,7 @@ export class World {
     this.enemy = null;
     this.treasure = null;
     this.battle = null;
+    this.jobs.end(); // [jobs]
     this.nextEnemy = this.clock + 2;
   }
 
@@ -559,6 +575,7 @@ export class World {
     this.resting = false; this.path = [];
     this.game.hp = 0;
     this.heroFloats = [];
+    this.jobs.end(); // [jobs]
     this.defeat = { t: 0, respawned: false, name: '' };
     this.signals.music('overworld');
   }
@@ -1051,63 +1068,76 @@ export class World {
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
-      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9,
+      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9, dealt: 0,
     };
+    // [jobs]
+    this.jobs.begin(this.game, {
+      boss: !!foe.boss, guardian: !!foe.guardian, size: foe.look.size, level: foe.level ?? this.game.level, seed: foe.look.seed,
+      family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: this.palette, atSea: this.boat,
+    });
+    setHeroStates(this.jobs.down, this.jobs.airborne);
     if (foe.boss) this.signals.music('battle');
   }
 
   private fight(dt: number) {
     const g = this.game;
     const b = this.battle!;
+    const jb = this.jobs;
     b.elapsed += dt;
-    b.flash = Math.max(0, b.flash - dt);
-    for (const f of b.floats) f.age += dt;
-    for (const f of b.fx) f.age += dt;
-    b.floats = b.floats.filter(f => f.age < 0.9);
-    b.fx = b.fx.filter(f => f.age < 0.55);
+    stepTurns(b, dt, this.signals.sound);
+    jb.step(dt);
+    b.flash = 0;   // no white flash on hits: knockback and sparks instead (party.ts)
     for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
     if (b.done) {
+      if (turnsBusy(b)) return;  // let the last queued turns play out before the payout
       b.done -= dt;
       if (b.done <= 0) this.finish(true);
       return;
     }
-    // The foe hits back (design §4.5): HP drains continuously; a hit float every ~0.9 s.
-    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt;
+    // The foe hits back (design §4.5): the party HP pool g.hp drains continuously and stays the
+    // balance authority. [jobs] Ward/Drag scale the drain, and job foe turns spread it over the
+    // heroes (per-hero HP, KOs, cover) instead of the old cosmetic hit floats.
+    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt * painScaleClamped(jb.painScale());
     g.hp = (g.hp ?? 1) - pain;
-    b.hurt += pain;
-    b.hitIn -= dt;
-    if (b.hitIn <= 0) {
-      b.hitIn = 0.9;
-      b.struck = hash(g.seed, b.actions[0] + b.actions[1], Math.floor(b.elapsed * 10)) % 4;
-      b.struckAt = this.clock;
-      const n = Math.max(1, Math.round(b.hurt * partyHp(g)));
-      b.hurt = 0;
-      this.heroFloats.push({ text: `-${format(n)}`, color: '#ff8a8a', age: 0, x: (b.struck - 1.5) * 15, y: 0 });
-    }
-    if (g.hp <= 0) { this.wipe(); return; }
-    for (let i = 0; i < 4 && b.hp > 0; i++) {
+    const hit = jb.foeStep(g, dt, pain);
+    if (hit) queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
+    if (g.hp <= 0 || jb.wiped()) { this.wipe(); return; }
+    const lvl = b.foe.level ?? g.level;
+    let fled = false;
+    const dps = partyDps(g);   // [jobs] balance bounds: dealt stays within 0.85x-1.25x of dps x elapsed
+    for (let i = 0; i < 4 && b.hp > 0 && !fled; i++) {
       if (b.elapsed < b.next[i]) continue;
-      b.next[i] += interval(g, i);
+      b.next[i] += interval(g, i) / jb.speed();
       b.actions[i]++;
       const h = g.heroes[i];
       const known = spells(h);
-      const spell = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
+      const special = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
       const crit = hash(g.seed, b.actions[i] * 7 + i, Math.floor(b.elapsed * 10)) % 10 === 0;
-      const dmg = Math.max(1, Math.round(attack(g, i) * (spell ? spell.power : 1) * (crit ? 2 : 1) * (0.9 + (hash(i, b.actions[i], 5) % 21) / 100)));
-      b.hp = Math.max(0, b.hp - dmg);
-      b.flash = 0.09;
-      const x = (hash(i, b.actions[i], 1) % 21) - 10;
-      if (spell) {
-        b.cast[i] = 0;
-        b.fx.push({ element: spell.element, age: 0 });
-        b.floats.push({ text: spell.name, color: '#bfe8ff', age: 0, x: 0, y: -50 });
-        this.signals.sound(spell.element === 'slash' || spell.element === 'earth' ? 'crit' : 'spell');
-      } else {
-        b.swing[i] = 0;
-        this.signals.sound(crit ? 'crit' : 'hit');
-      }
-      b.floats.push({ text: crit ? `${dmg}!` : String(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
+      const roll = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
+      const r = jb.act(g, i, { atk: attack(g, i), crit, roll, special, foeGold: monsterGold(g, lvl, b.foe.look.size) }, b.hp / b.max);
+      if (r.skip) continue;
+      if (r.gold) earnGold(g, r.gold);
+      // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
+      const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
+      if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
+      r.dmg = clampHit(r.dmg, b.dealt, dps, b.elapsed);
+      b.dealt += r.dmg;
+      b.hp = Math.max(0, b.hp - r.dmg);
+      if (r.spell) b.cast[i] = 0;
+      else b.swing[i] = 0;
+      const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
+      const vfx = r.vfx;
+      queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
+        support: r.support, weak: r.weak, gold: r.gold, physical, vfx,
+        heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) })),
+      });
+      if (r.flee) fled = true;
     }
+    if (fled) { this.finish(false, 'fled'); return; }
+    // [jobs] support-heavy parties still kill on 1.0 pace: chip damage up to the floor
+    const lag = Math.max(...g.heroes.map((_, i) => interval(g, i)));
+    const chip = Math.min(b.hp, topUp(b.dealt, dps, b.elapsed, lag));
+    if (chip > 0) { b.hp -= chip; b.dealt += chip; }
     if (b.hp <= 0) {
       b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
       if (b.foe.boss) this.signals.sound('victory');
@@ -1117,10 +1147,11 @@ export class World {
     else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
   }
 
-  private finish(won: boolean) {
+  private finish(won: boolean, why?: 'fled' | 'wiped') {
     const g = this.game;
     const b = this.battle!;
     this.battle = null;
+    this.jobs.end(); // [jobs] downed heroes regroup at camp
     const size = b.foe.look.size;
     const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
@@ -1138,7 +1169,11 @@ export class World {
     }
     if (!won && !b.foe.boss) {
       this.nextEnemy = this.clock + 4;
-      this.signals.toast({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
+      this.signals.toast(why === 'fled'
+        ? { title: 'The party slips away', detail: `Your thief led everyone clear of the ${b.foe.name}. Level up or steer for safer lands.`, tone: 'boss' }
+        : why === 'wiped'
+          ? { title: 'The party falls back', detail: `The ${b.foe.name} knocked out every hero. They regroup at camp; heal, level up, or steer for safer lands.`, tone: 'boss' }
+          : { title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
       this.avoidDanger(true);
       return;
     }
@@ -1504,25 +1539,42 @@ export class World {
     box(ctx, floor, 0, 136, W, 70);
     box(ctx, '#00000040', 0, 136, W, 70);
     box(ctx, edge, 0, 132, W, 4);
+    // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
+    // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
+    partyFrame(this.clock, g, b);
+    spellUnder(ctx, W, H);
     ctx.save();
     ctx.translate(90, 156);
+    box(ctx, '#00000040', -14, -1, 28, 3);
+    const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
+    ctx.save();
+    foePose(ctx, b);   // lunge, knockback and death fade
     const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
-    ctx.globalAlpha = beat;
-    this.drawBattleFoe(b);
+    ctx.globalAlpha *= beat;
+    foe(ctx, b.foe.look, this.clock, false);
+    foeHits(ctx, b);
+    ctx.restore();
+    box(ctx, ink, -16, top, 32, 5);
+    box(ctx, '#7a2f45', -15, top + 1, 30, 3);
+    const w = Math.ceil(30 * shownHp(b) / b.max);
+    if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
     ctx.globalAlpha = 1;
     ctx.restore();
+    // Heroes on the arc: party.ts formation units mapped onto the flat stage (far heroes drawn first).
     const cheer = b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
-    for (let i = 0; i < 4; i++) {
-      const swing = clamp(1 - b.swing[i] * 4, 0, 1), cast = clamp(1 - b.cast[i] * 2.5, 0, 1);
-      const hitNow = b.struck === i && this.clock - b.struckAt < 0.18;
+    const pos = [0, 1, 2, 3].map(i => ({ i, x: 90 + partySide(i) * 30, y: 156 + (foeDistance(b) - partyFwd(i, b)) * 36 }));
+    pos.sort((a, c) => a.y - c.y);
+    for (const { i, x, y } of pos) {
       const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
       ctx.save();
-      ctx.translate(90 + (i - 1.5) * 26 + (hitNow ? (Math.floor(this.clock * 40) & 1 ? 1 : -1) : 0), 202 - swing * 6 - hop);
+      ctx.translate(Math.round(x), Math.round(y) - hop);
       box(ctx, '#00000038', -6, -1, 12, 3);
-      avatar(ctx, g.heroes[i].job, 0, item(g, i * 3, g.gear[i * 3], false), swing, cast);
-      if (hitNow) { ctx.globalAlpha = 0.45; box(ctx, '#ff4040', -7, -22, 14, 22); ctx.globalAlpha = 1; }
+      drawHero(ctx, g, i, b, this.clock);
       ctx.restore();
     }
+    spellOver(ctx, W, H);
+    drawShots(ctx);
+    spellZoom(ctx, W, H);
   }
 
   // ---- castles and dungeons (design §2.10) ------------------------------------------------

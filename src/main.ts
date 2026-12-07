@@ -1,10 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
-import { SPELLS } from './content';
 import {
   attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  equipFound, interval, jobs, levelAll, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -17,8 +16,18 @@ import type { JournalEntry } from './bigworld/explore';
 import { angle, RADIUS } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
+import { combatPace, cycleCombatPace, rushCast } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { installQuests } from './quests'; // [quests]
+import { jobsSection } from './jobs/ui';
+import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { JOB_INDEX, jobOf } from './jobs/data';
+import { isPromoted, jobLevel, jobsState } from './jobs/state';
+import { playClassChange } from './jobs/cutscene';
+import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
+/** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
+const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
+if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -40,6 +49,7 @@ const keys = new Set<string>();
 let panel = '';
 let active = !document.hidden;
 let androidActive = true;
+let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
 let noticeTime = 0;
 let hudTime = 0;
@@ -95,13 +105,13 @@ function gearPicture(i: number, row?: Row) {
   return c;
 }
 
-function portrait(job: number) {
+function portrait(job: number, adult = false) {
   const c = node('canvas', 'portrait');
   c.width = c.height = 32;
   const ctx = c.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
-  ctx.translate(16, 29);
-  avatar(ctx, job, 0);
+  ctx.translate(16, adult ? 31 : 29);
+  avatar(ctx, job, 0, undefined, 0, 0, adult);
   return c;
 }
 
@@ -124,6 +134,15 @@ const world = new World(canvas, game, {
   save,
   region: () => { refreshHud(); if (panel === 'map') showMap(); },
 });
+// [jobs] remember the last town/port for job changes
+world.events.on('town_arrived', e => noteTown(game, e, world.pos));
+world.events.on('port_arrived', e => noteTown(game, e, world.pos));
+// [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
+world.events.on('castle_visited', e => noteTown(game, e, world.pos));
+{
+  const prev = world.interiorHooks.talk;
+  world.interiorHooks.talk = (role, place) => role === 'sage' ? { line: sageLine(game) } : prev?.(role, place);
+}
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
 if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
 
@@ -176,11 +195,28 @@ function refreshHud() {
   encounter.classList.toggle('boss', s.boss);
   // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
   const need = world.needsUpgrades;
-  byId('heroes-ready').hidden = !need && !game.heroes.some((_, i) => canLevel(game, i));
+  byId('heroes-ready').hidden = !need && !game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
   byId('gear-ready').hidden = !need && !stashed(game).length && !game.gear.some((_, i) => canUpgrade(game, i));
   byId('heroes').classList.toggle('needs', need);
   byId('gear').classList.toggle('needs', need);
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
+  // [jobs] free unlocks (renown / job levels) as soon as they are met
+  const fresh = refreshUnlocks(game);
+  if (fresh.length) {
+    showNotice({ title: `New job${fresh.length > 1 ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`, detail: 'Change jobs on the Heroes screen while at a town.', tone: 'level' });
+    save();
+  }
+  // [class change] grow up as soon as the party qualifies; play the celebration when nothing is open
+  if (classChange(game).length) save();
+  if (jobsState(game).cutscene && playing && !sheet.open && !classScene) {
+    const who = jobsState(game).promoted.map((p, i) => p ? i : -1).filter(i => i >= 0);
+    classScene = playClassChange(game, who, sfx).then(() => {
+      jobsState(game).cutscene = false;
+      classScene = null;
+      save();
+      refreshHud();
+    });
+  }
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
   quests?.refresh(); // [quests] tick + badge + HUD tracker
@@ -204,7 +240,7 @@ function heroRow(i: number) {
   const known = spells(h);
   const next = nextSpell(h);
   info.append(
-    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level}`),
+    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level} · JL ${jobLevel(game, i)}`),
     node('small', '', `ATK ${format(attack(game, i))} · SPD ${(1 / interval(game, i)).toFixed(2)}/s`),
     node('small', 'spells', known.length ? `Spells: ${known.map(s => s.name).join(', ')}` : 'No spells yet'),
   );
@@ -212,7 +248,7 @@ function heroRow(i: number) {
   const capped = h.level >= levelCap(game);
   const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
     if (!levelUp(game, i)) return;
-    const learned = SPELLS[h.job].find(s => s.level === h.level);
+    const learned = skillList(h.job).find(s => s.level === h.level);
     sfx('levelup');
     if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
     save();
@@ -223,7 +259,7 @@ function heroRow(i: number) {
   });
   b.id = `level-${i}`;
   b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
-  row.append(portrait(h.job), info, b);
+  row.append(portrait(h.job, isPromoted(game, i)), info, b);
   return row;
 }
 
@@ -248,7 +284,7 @@ function showHeroes() {
     const n = levelAll(game);
     if (!n) return;
     sfx('levelup');
-    const learned = game.heroes.flatMap((h, i) => SPELLS[h.job].filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
+    const learned = game.heroes.flatMap((h, i) => skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
     showNotice({ title: `${n} level${n > 1 ? 's' : ''} gained!`, detail: learned.length ? `New: ${learned.join(', ')}` : 'Your party grows stronger.', tone: 'level' });
     save();
     showHeroes();
@@ -257,26 +293,20 @@ function showHeroes() {
   top.append(pool, all);
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
-  content.append(node('h2', 'hero-label', 'Jobs'));
-  game.heroes.forEach((h, i) => {
-    const r = node('div', 'job-row');
-    const select = node('select');
-    select.setAttribute('aria-label', `${heroNames[i]}’s job`);
-    jobs.forEach((job, j) => {
-      const o = node('option', '', job.name);
-      o.value = String(j);
-      select.append(o);
-    });
-    select.value = String(h.job);
-    select.addEventListener('change', () => {
-      h.job = Number(select.value);
-      sfx('select');
+  // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
+  content.append(jobsSection({
+    game, node, button, portrait,
+    where: () => ({ inTown: world.ambience.inTown || !!world.interior, pos: world.pos }),
+    changed: (sound, n) => {
+      sfx(sound);
+      if (n) showNotice({ ...n, tone: 'level' });
       save();
+      refreshHud();
+      const top = content.scrollTop;
       showHeroes();
-    });
-    r.append(node('span', '', `${heroNames[i]} · ${jobs[h.job].perk}`), select);
-    content.append(r);
-  });
+      content.scrollTop = top;
+    },
+  }));
   updateHeroes();
   close.focus();
 }
@@ -301,7 +331,7 @@ function gearRow(i: number) {
     eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
     info.append(eq);
   }
-  const capped = row.level >= gearCap(game);
+  const capped = row.level >= rowCap(game, i);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
     const look = gearLevel(row);
     if (!upgrade(game, i)) return;
@@ -418,7 +448,7 @@ function showMap() {
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
   const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { rushCast(); canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const last = pts.get(e.pointerId);
     if (!last) return;
@@ -544,6 +574,9 @@ function showSettings() {
   body.append(
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
+    toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
+    toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
+    ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
@@ -578,7 +611,7 @@ function showAway() {
     ctx.save();
     ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 36 : 33);
     ctx.scale(0.8, 0.8);
-    avatar(ctx, game.heroes[i].job, 0);
+    avatar(ctx, game.heroes[i].job, 0, undefined, 0, 0, isPromoted(game, i));
     ctx.restore();
   }
   const lines = node('div', 'away-lines');
@@ -766,6 +799,7 @@ function frame(now: number) {
     }
   }
   world.draw();
+  canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);

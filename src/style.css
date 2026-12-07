@@ -28,6 +28,10 @@ button:disabled { cursor: default; }
 }
 #world { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; cursor: grab; }
 #world:active { cursor: grabbing; }
+/* Short, subtle zoom on the party during fights so weapons, shields and armour read clearly. */
+#world { transform-origin: 50% 64%; transition: transform .45s ease-out; }
+#world.battle-zoom { transform: scale(1.1); }
+@media (prefers-reduced-motion: reduce) { #world { transition: none; } #world.battle-zoom { transform: none; } }
 .hud {
   pointer-events: none; position: absolute; inset: 0 0 auto; padding: max(var(--pad), env(safe-area-inset-top)) var(--pad) 0;
   background: linear-gradient(#242839d9, #24283982 75%, transparent);
@@ -71,6 +75,8 @@ progress::-moz-progress-bar { background: #efbf75; }
   white-space: nowrap; pointer-events: none; box-shadow: 0 3px #302b3d48;
 }
 .encounter.battle { color: #ffd1ba; border-color: #ef9f8a; }
+/* During fights the label moves up out of the way of the foe (the view zooms in slightly). */
+.encounter.battle { top: 33%; }
 .notice {
   position: absolute; left: var(--pad); right: var(--pad); bottom: 25%;
   width: fit-content; max-width: calc(100% - 2 * var(--pad)); margin-inline: auto;
@@ -234,3 +240,36 @@ h1, h2, p { margin: 0; }
 .chip.on { border-color: #ffe066; color: #ffe066; }
 #gate[data-danger="mid"] { color: #ffd166; }
 #gate[data-danger="high"] { color: #ff7a7a; }
+
+/* [jobs] job cards and picker on the Heroes screen */
+.job-card strong { overflow-wrap: anywhere; }
+.job-pick { margin: -1.2cqw 0 3cqw; border: 1px solid #3c3f52; border-radius: 8px; padding: 0 2cqw; background: #262a3a; }
+.job-pick summary { cursor: pointer; padding: 2cqw 0; min-height: 44px; display: flex; align-items: center; color: #ffe8b0; font-size: clamp(13px, 3.2cqw, 18px); }
+.job-pick .job-row { gap: 2cqw; }
+.job-pick .job-row > span { flex: 1; min-width: 0; }
+.job-pick .job-row small { color: var(--subtle); }
+.job-pick .job-row.locked { opacity: .72; }
+.job-pick .job-row .portrait { width: 32px; height: 32px; flex: none; image-rendering: pixelated; }
+.job-pick .chip { min-height: 40px; flex: none; }
+.job-pick .chip:disabled { opacity: .5; }
+
+/* [jobs] class change cutscene (docs/jobs-design.md §12) */
+.class-change {
+  position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .6em; background: rgba(4, 4, 16, .92); cursor: pointer; padding: 16px;
+}
+.class-change canvas { width: min(100%, 640px); aspect-ratio: 4 / 3; image-rendering: pixelated; border: 2px solid #ffdb94; border-radius: 4px; }
+.class-change .cc-banner { color: #ffdb94; font: bold 1.3em Georgia, serif; text-align: center; min-height: 1.4em; text-shadow: 0 0 8px #ffe9a0; }
+.class-change .cc-hint { color: #a9a0b8; }
+.panel-meta.cc-status { color: #ffdb94; }
+
+/* [jobs] dev spell gallery (docs §14) */
+.vfx-gallery { position: fixed; inset: 0; z-index: 60; background: #0c0e1a; color: #e8e0d0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; overflow: auto; }
+.vfx-gallery header { display: flex; align-items: center; gap: .5em; }
+.vfx-gallery header button { margin-left: auto; }
+.vfx-gallery .vfx-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vfx-gallery select { max-width: 100%; font: inherit; padding: 4px; background: #1c2034; color: inherit; border: 1px solid #44507a; border-radius: 4px; }
+.vfx-gallery .vfx-levels { display: flex; flex-wrap: wrap; gap: 4px; }
+.vfx-gallery .chip.on { background: #ffdb94; color: #201810; }
+.vfx-gallery canvas { width: min(100%, 540px); image-rendering: pixelated; border: 1px solid #44507a; align-self: center; }
+.vfx-gallery .vfx-info { color: #a9a0b8; text-align: center; }
