@@ -694,11 +694,17 @@ interface Mats { A: number; B: number; D: number; bone: number; eye: number; met
 type Draw = (b: Pix, M: Mats, f: number, r: () => number) => void;
 
 const BOB = [0, -1, -1, 0];
+const STEP = [0, 1, 0, 1];
+/** Frame value from a 4-frame table, tweened at fractional frames (hi-res monsters run 8 frames). */
+function wv(t: readonly number[], f: number) {
+  const i = Math.floor(f), u = f - i, a = t[((i % 4) + 4) % 4], b = t[(((i + 1) % 4) + 4) % 4];
+  return u ? a + (b - a) * u : a;
+}
 
 const MONSTERS: Draw[] = [
   // 0 Slime: a round gel with a floating nucleus
   (b, M, f, r) => {
-    const sq = [0, 1, 0, -1][f] * 0.8;
+    const sq = wv([0, 1, 0, -1], f) * 0.8;
     const rx = 9 + sq, ry = 7 - sq;
     b.ell(0, -ry, rx, ry, M.A, { bias: 0.05 });
     b.ell(1.5, -ry + 1.5, 3, 2.2, M.B, { rim: false, bias: -0.1 });
@@ -707,15 +713,15 @@ const MONSTERS: Draw[] = [
     b.rect(rx - 4, -1, 2, 1, M.A, 1);
     b.rect(-3, -ry - 1, 1, 2, M.dark, 0);
     b.rect(2, -ry - 1, 1, 2, M.dark, 0);
-    b.dot(-6, -ry - 3, M.white, 4, Math.max(2, Math.round(b.k * 1.4)));
+    b.dot(-6, -ry - 3, M.white, 4, Math.max(2, Math.round(b.k / b.ds * 1.4)));
     b.dot(-4, -ry - 4.5, M.white, 3);
     if (r() < 0.5) { b.dot(5, -ry + 2, M.B, 3); b.dot(-5, -2.5, M.B, 3); }
   },
   // 1 Beetle: domed carapace with a single tall horn
   (b, M, f, r) => {
-    const step = f % 2;
+    const step = wv(STEP, f);
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
-      b.line(s * 5, -4 - i * 1.5, s * (9.5 + (i === 1 ? 1.5 : 0)), (i === 1 && step ? -1 : 0), M.D, 1, 1.2);
+      b.line(s * 5, -4 - i * 1.5, s * (9.5 + (i === 1 ? 1.5 : 0)), (i === 1 ? -step : 0), M.D, 1, 1.2);
     }
     b.ell(0, -8, 10, 6.5, M.A);
     b.line(0, -14, 0, -7, M.A, 0);
@@ -731,8 +737,8 @@ const MONSTERS: Draw[] = [
   },
   // 2 Wisp: lantern-flame spirit with a trailing tail
   (b, M, f) => {
-    const cy = -12 + [0, -1, -2, -1][f];
-    const w = [0, 1, 0, -1][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
+    const w = wv([0, 1, 0, -1], f);
     b.poly([-4, cy + 6, -1 + w, cy + 10, 1, cy + 6], M.A, 0.3);
     b.poly([-6, cy, -5 - w, cy - 7, -2, cy - 3, 0 + w, cy - 12, 2, cy - 3, 5 - w, cy - 8, 6, cy], M.B, (x, y) => 0.95 - (y - cy) * -0.03 - x * 0.04);
     b.ell(0, cy, 6, 5.5, M.A, { bias: 0.15 });
@@ -745,7 +751,7 @@ const MONSTERS: Draw[] = [
   },
   // 3 Wolf: lean prowler facing left
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.limb(7, -10, 11, -15 - st, 1.4, M.A);
     b.cyl(4, -6, 2, 6, M.D);
     b.cyl(-5, -6, 2, 6 - st, M.D);
@@ -763,7 +769,7 @@ const MONSTERS: Draw[] = [
   },
   // 4 Mushroom: cap walker on stubby feet
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.ell(-3, -1.5 - st, 2.5, 1.6, M.D);
     b.ell(3, -1.5 - (1 - st), 2.5, 1.6, M.D);
     b.limb(-4, -6, -7, -4 + st, 0.9, M.bone);
@@ -772,15 +778,15 @@ const MONSTERS: Draw[] = [
     b.rect(-2, -7, 1, 2, M.dark, 0);
     b.rect(1, -7, 1, 2, M.dark, 0);
     b.rect(-1, -4, 2, 1, M.dark, 0);
-    b.ell(0, -13 + BOB[f] * 0.5, 10, 5.5, M.A);
-    b.rect(-7, -9 + BOB[f] * 0.5, 14, 1, M.bone, 1);
+    b.ell(0, -13 + wv(BOB, f) * 0.5, 10, 5.5, M.A);
+    b.rect(-7, -9 + wv(BOB, f) * 0.5, 14, 1, M.bone, 1);
     const n = 3 + Math.floor(r() * 3);
     for (let i = 0; i < n; i++) b.ell(-6 + r() * 12, -16 + r() * 4, 1.4, 1.1, M.white, { rim: false, bias: 0.3 });
   },
   // 5 Bat: leathery flier
   (b, M, f) => {
-    const cy = -13 + [0, -1, -2, -1][f];
-    const tip = [-8, -3, 3, -3][f];
+    const cy = -13 + wv([0, -1, -2, -1], f);
+    const tip = wv([-8, -3, 3, -3], f);
     for (const s of [-1, 1]) {
       b.poly([s * 2, cy - 2, s * 12, cy + tip, s * 11, cy + tip + 5, s * 8.5, cy + 2, s * 6, cy + 4, s * 3.5, cy + 3],
         M.D, (x, y) => 0.55 - Math.abs(x) * 0.03 - (y - cy) * 0.04);
@@ -798,7 +804,7 @@ const MONSTERS: Draw[] = [
   },
   // 6 Serpent: coiled with a raised head
   (b, M, f, r) => {
-    const hb = BOB[f];
+    const hb = wv(BOB, f);
     b.ell(0, -2.8, 9, 3, M.A);
     b.rect(-6, -1, 12, 1, M.B, 2);
     b.ell(1, -6, 7, 2.8, M.A);
@@ -814,7 +820,7 @@ const MONSTERS: Draw[] = [
   },
   // 7 Crab: armoured shell with snapping claws
   (b, M, f) => {
-    const open = f % 2;
+    const open = wv(STEP, f);
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 5, -5 + i, s * (10 + i * 0.5), -(i === 1 ? open : 0), M.D, 1, 1.2);
     b.limb(-3, -10, -3, -14, 0.7, M.A);
     b.limb(2, -10, 2, -14, 0.7, M.A);
@@ -834,8 +840,8 @@ const MONSTERS: Draw[] = [
   },
   // 8 Imp: small horned trickster with a spade tail
   (b, M, f) => {
-    const cy = BOB[f] - 1;
-    const fl = f % 2;
+    const cy = wv(BOB, f) - 1;
+    const fl = wv(STEP, f);
     for (const s of [-1, 1]) b.poly([s * 3, -10 + cy, s * 10, -16 + cy - fl * 2, s * 9, -10 + cy, s * 6, -8 + cy], M.D, 0.35);
     b.limb(3, -4 + cy, 8, -7 + cy, 0.6, M.D);
     b.limb(8, -7 + cy, 9, -11 + cy, 0.6, M.D);
@@ -857,7 +863,7 @@ const MONSTERS: Draw[] = [
   },
   // 9 Golem: stacked stone with glowing runes
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.cyl(-6, -7, 4.5, 7 - st, M.D);
     b.cyl(1.5, -7, 4.5, 7 - (1 - st), M.D);
     b.ell(-10, -12 + st * 0.5, 3.2, 4.6, M.D);
@@ -878,7 +884,7 @@ const MONSTERS: Draw[] = [
   },
   // 10 Treant: walking tree with branch arms
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.limb(-2, -4, -6, 0 - st, 1.1, M.D);
     b.limb(2, -4, 6, 0 - (1 - st), 1.1, M.D);
     b.limb(0, -4, 1, 0, 1, M.D);
@@ -903,7 +909,7 @@ const MONSTERS: Draw[] = [
   },
   // 11 Crystal: faceted shardling with orbiting fragments
   (b, M, f, r) => {
-    const cy = -12 + [0, -1, -2, -1][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
     const tw = r() < 0.5 ? 1 : -1;
     const orbit = (front: boolean) => {
       for (let i = 0; i < 3; i++) {
@@ -927,8 +933,8 @@ const MONSTERS: Draw[] = [
   },
   // 12 Moth: eyeball body on patterned wings
   (b, M, f) => {
-    const cy = -12 + [0, -1, -2, -1][f];
-    const up = [0, -3, 0, 3][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
+    const up = wv([0, -3, 0, 3], f);
     for (const s of [-1, 1]) {
       b.poly([s * 2, cy - 1, s * 11, cy - 9 + up, s * 12, cy - 2 + up * 0.5, s * 6, cy + 2], M.A, (x, y) => 0.6 - Math.abs(x) * 0.02 - (y - cy) * 0.03);
       b.poly([s * 2, cy + 1, s * 8, cy + 3 - up * 0.3, s * 6, cy + 8, s * 2, cy + 5], M.D, 0.35);
@@ -947,8 +953,8 @@ const MONSTERS: Draw[] = [
   },
   // 13 Scorpion: segmented tail arched over its back
   (b, M, f) => {
-    const sw = [0, 0.5, 1, 0.5][f];
-    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 4, -4 + i * 0.5, s * (9 + i), -((i + f) % 2), M.D, 1, 1.1);
+    const sw = wv([0, 0.5, 1, 0.5], f);
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 4, -4 + i * 0.5, s * (9 + i), -wv(STEP, i + f), M.D, 1, 1.1);
     const seg: [number, number][] = [[2, -7], [4, -11], [4.5 + sw, -15], [3 + sw, -18.5], [0 + sw, -20.5]];
     seg.forEach(([x, y], i) => b.ell(x, y, 2.8 - i * 0.3, 2.3 - i * 0.2, M.A));
     b.poly([-1 + sw, -21.5, -4 + sw, -18, -1.5 + sw, -19], M.bone, 0.6);
@@ -964,7 +970,7 @@ const MONSTERS: Draw[] = [
   },
   // 14 Boar: armoured charger facing left
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.cyl(5, -6, 2.5, 6 - st, M.D);
     b.cyl(-4, -6, 2.5, 6 - (1 - st), M.D);
     b.ell(1, -9, 8, 5.5, M.A);
@@ -986,8 +992,8 @@ const MONSTERS: Draw[] = [
   },
   // 15 Drake: small winged dragon facing left
   (b, M, f, r) => {
-    const fl = [0, -3, -5, -3][f];
-    const cy = BOB[f];
+    const fl = wv([0, -3, -5, -3], f);
+    const cy = wv(BOB, f);
     b.poly([3, -12 + cy, 10, -20 + cy + fl, 13, -15 + cy + fl * 0.5, 7, -10 + cy], M.D, 0.3);
     b.limb(6, -7 + cy, 10, -6 + cy, 1.4, M.A);
     b.limb(10, -6 + cy, 13, -9 + cy, 1, M.A);
@@ -1011,10 +1017,13 @@ const MONSTERS: Draw[] = [
 
 const SIZE_K = { 1: 1, 2: 1.4, 3: 2 } as const;
 const monsterCache = new Map<string, Sprite>();
+/** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
+const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean): Sprite {
+function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1): Sprite {
+  const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
-    const base = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|0`, 640, () => buildMonster(arch, hue, size, f, seed, false));
+    const base = remember(cache, `${arch}|${hue}|${size}|${f}|${seed}|0|${res}`, cap, () => buildMonster(arch, hue, size, f, seed, false, res));
     const c = document.createElement('canvas');
     c.width = base.c.width;
     c.height = base.c.height;
@@ -1025,9 +1034,12 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     x.fillRect(0, 0, c.width, c.height);
     return { c, ox: base.ox, oy: base.oy };
   }
+  // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
+  // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   const k = SIZE_K[size];
-  const W = Math.ceil(32 * k) + 4, H = Math.ceil(28 * k) + 6;
-  const b = new Pix(W, H, Math.floor(W / 2), H - 3, k);
+  const W = (Math.ceil(32 * k) + 4) * res, H = (Math.ceil(28 * k) + 6) * res;
+  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  b.ds = res;
   const r = rng(seed * 7919 + arch * 131 + 17);
   const M: Mats = {
     hue,
@@ -1050,11 +1062,12 @@ export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: b
   const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
   const size = kind.size === 2 || kind.size === 3 ? kind.size : 1;
   const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
-  const f = Math.floor(Math.max(0, phase) * fast) % 4;
+  const res = resOf(ctx);
+  const f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
   const seed = (kind.seed >>> 0) & 15;
-  const s = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}`, 640,
-    () => buildMonster(arch, hue, size, f, seed, flash));
-  blit(ctx, s);
+  const s = remember(res > 1 ? monsterHdCache : monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}`, res > 1 ? 200 : 640,
+    () => buildMonster(arch, hue, size, f, seed, flash, res));
+  blitAt(ctx, s, res);
 }
 
 // ---------------------------------------------------------------- flora
