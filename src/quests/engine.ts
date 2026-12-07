@@ -272,10 +272,19 @@ export class QuestSystem {
     if (s.done || this.st.quests.some(q => q.source === 'story')) return;
     const ch = CHAPTERS[s.chapter];
     if (!ch) { s.done = true; return; }
+    if (this.storyGate()) return;
     const q = makeQuest(`story:${ch.n}`, 'story', 'story', `Chapter ${ch.n}: ${ch.title}`, ch.blurb, this.tierHere(),
       ch.steps.map(({ beat: _b, ...o }) => ({ ...o })), { ...ch.reward });
     this.queueBeat(beatId(ch.n, 'intro'));
     this.issue(q, !this.tracked || this.tracked.source !== 'board');
+  }
+
+  /** The next chapter, while it waits on a Renown gate (checked again every tick); null when not gated. */
+  storyGate(): { n: number; title: string; renown: number } | null {
+    const s = this.st.story;
+    const ch = s.done ? undefined : CHAPTERS[s.chapter];
+    if (!ch?.renown || (this.game.renown ?? 0) >= ch.renown) return null;
+    return { n: ch.n, title: ch.title, renown: ch.renown };
   }
 
   /** Offer a family's side chain the first time the party enters those lands. */
@@ -598,6 +607,7 @@ export class QuestSystem {
     this.lastPos = pos;
     this.presence();
     this.proximity(pos);
+    if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story') && !this.storyGate()) this.ensureStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
     const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
     this.applyBias(this.st.autopilot && !farm ? this.target() : null);

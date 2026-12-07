@@ -17,6 +17,8 @@ export interface Chapter {
   steps: StepDef[];
   outro: Line[];
   reward: Reward;
+  /** The chapter is not issued until the party's Renown reaches this (the story waits, it never locks). */
+  renown?: number;
 }
 
 export const SPEAKER_NAME: Record<Speaker, string> = {
@@ -179,14 +181,52 @@ export const CHAPTERS: Chapter[] = [
     ],
     outro: [
       L('narrator', 'The guardian falls with a sound like a dropped bell, and the cold lets go a little.'),
-      L('glim', 'It wasn\'t a shard. It was a very shiny tooth. But it saw where the shard went: to a city that never stopped burning.'),
+      L('glim', 'It wasn\'t a shard. It was a very shiny tooth. But it saw where the shard went: past the dragon king\'s mountain.'),
       L('tavi', 'So we fought a giant for directions.'),
       L('glim', 'Good directions, though.'),
     ],
     reward: { xpMin: 22, goldMin: 22 },
   },
   {
-    n: 7, title: 'The City That Kept Burning', family: 5,
+    n: 7, title: 'Proof of Courage', family: 5, renown: 5,
+    blurb: 'Emberjaw, the old dragon king, will not say where the next shard went until the party proves its courage.',
+    intro: [
+      L('glim', 'The next shard flew past a mountain with a dragon on it. A large one. With opinions.'),
+      L('pell', 'Emberjaw! The dragon king. He\'s guarded the ember passes since before maps. He corrected one of mine once. With fire.'),
+      L('pell', 'He tests everyone who asks him anything. Mostly, they come back. Mostly, they come back taller.'),
+      L('tavi', 'Taller is good. I\'d like to be taller.'),
+      L('alden', 'Then we go and ask politely, and we pass his test.'),
+    ],
+    steps: [
+      { kind: 'region', count: 1, family: 5, label: 'Climb into the ember lands' },
+      {
+        kind: 'kill', count: 25, family: 5, label: 'Prove your strength: defeat 25 foes in the ember lands',
+        beat: [
+          L('narrator', 'A shadow crosses the sun. Far above, something very large is watching, and taking notes.'),
+          L('iona', 'Is he judging our footwork?'),
+          L('glim', 'He\'s a dragon. He\'s judging everything.'),
+        ],
+      },
+      {
+        kind: 'boss', count: 1, family: 5, label: 'Face Emberjaw\'s champion: defeat an ember guardian',
+        beat: [
+          L('narrator', 'The guardian bows low and steps aside. Behind it, a stair of cooled lava climbs to the dragon\'s perch.'),
+          L('narrator', 'EMBERJAW: "You did not run. Good. Most run. Come up, small walkers."'),
+        ],
+      },
+      { kind: 'landmark', count: 1, family: 5, label: 'Climb to the dragon king\'s perch' },
+    ],
+    outro: [
+      L('narrator', 'EMBERJAW: "Courage is not having no fear. It is walking with it in your pocket, like that chatty star."'),
+      L('glim', 'Rude. Accurate, but rude.'),
+      L('narrator', 'EMBERJAW: "Take my mark. When you have grown strong enough to carry it, you will grow up to meet it."'),
+      L('mira', 'Grow up? We\'re grown. Mostly.'),
+      L('narrator', 'EMBERJAW: "Mostly. Your shard went to the city that never stopped burning. Go. And mind my passes."'),
+    ],
+    reward: { xpMin: 24, goldMin: 24, title: 'Dragon-Proven', unlocks: [{ type: 'flag', flag: 'quest:proof_of_courage' }] },
+  },
+  {
+    n: 8, title: 'The City That Kept Burning', family: 5,
     blurb: 'A fallen city, still warm. A shard is getting comfortable in its vaults.',
     intro: [
       L('narrator', 'A fallen city, still warm from its last fire. The streets glow like coals.'),
@@ -205,7 +245,7 @@ export const CHAPTERS: Chapter[] = [
     reward: { xpMin: 24, goldMin: 24, gearTier: 0 },
   },
   {
-    n: 8, title: 'Glass Tides', family: 6,
+    n: 9, title: 'Glass Tides', family: 6,
     blurb: 'A ship took a shard and sank on the reef. Ships are bad at holding stars.',
     intro: [
       L('pell', 'The coral shores! I mapped them once. Then the tide moved them. I stopped mapping coral.'),
@@ -226,7 +266,7 @@ export const CHAPTERS: Chapter[] = [
     reward: { xpMin: 26, goldMin: 26 },
   },
   {
-    n: 9, title: 'Where the Wind Stands Up', family: 7,
+    n: 10, title: 'Where the Wind Stands Up', family: 7,
     blurb: 'A shard is riding the wind over the steppe.',
     intro: [
       L('narrator', 'Wind-carved pillars under a violet sky. All the grass leans one way, as if it\'s listening.'),
@@ -245,7 +285,7 @@ export const CHAPTERS: Chapter[] = [
     reward: { xpMin: 28, goldMin: 28, gearTier: 0 },
   },
   {
-    n: 10, title: 'The Crater\'s Heart', family: 8,
+    n: 11, title: 'The Crater\'s Heart', family: 8,
     blurb: 'Where the star first touched the world, the ground still glows.',
     intro: [
       L('narrator', 'Where the star first touched the world, a crater still glows.'),
@@ -274,7 +314,7 @@ export const CHAPTERS: Chapter[] = [
     reward: { xpMin: 32, goldMin: 32, gearTier: 1 },
   },
   {
-    n: 11, title: 'The Veilward Rim', family: 9,
+    n: 12, title: 'The Veilward Rim', family: 9,
     blurb: 'The far side of the world. Everything hums.',
     intro: [
       L('pell', 'The Veilward Rim! I never got that far. My knees reached the coast and filed a complaint.'),

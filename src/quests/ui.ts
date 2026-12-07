@@ -140,7 +140,12 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     root.append(el('h2', 'hero-label', 'Story'));
     const story = st.quests.find(q => q.source === 'story');
     if (story) root.append(card(story));
-    else root.append(el('p', 'panel-meta', st.story.done ? 'The Sideways Star is complete. The world keeps going round.' : 'The next chapter begins soon.'));
+    else {
+      const gate = sys.storyGate();
+      root.append(el('p', 'panel-meta', st.story.done ? 'The Sideways Star is complete. The world keeps going round.'
+        : gate ? `Chapter ${gate.n}: ${gate.title} begins at Renown ${gate.renown}. Win fights in tougher lands to earn it.`
+        : 'The next chapter begins soon.'));
+    }
 
     // Steering toggle
     const steer = btn(st.autopilot ? 'Head toward quest: On' : 'Head toward quest: Off', `nav-action q-toggle${st.autopilot ? ' on' : ''}`, () => {

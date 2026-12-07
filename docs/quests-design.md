@@ -20,7 +20,7 @@ Quests give the always-forward walk a reason to steer: somewhere to go, somethin
 | `board` | Quest board of the last town or port visited | 4 offers (5 at ports); up to **4 active** | Each local day (seed + town id + day) | Yes |
 | `daily` | Quests tab | 3 | Local midnight | No (they just expire) |
 | `weekly` | Quests tab | 2 | Local Monday midnight | No |
-| `story` | Quests tab | 1 chapter at a time, 11 chapters | Next chapter on claim | No |
+| `story` | Quests tab | 1 chapter at a time, 12 chapters | Next chapter on claim | No |
 | `side` | Quests tab, one chain per biome family | Up to **2 active** chains | Unlocks on entering that family's lands | Yes (restarts the chain) |
 
 ### 2.1 Town and port boards
@@ -67,7 +67,7 @@ Counts scale gently with the tier. Rewards (§4) scale with the tier.
 
 A star falls over the start meadow and breaks into shards that scatter across the planet. The four heroes, an elderly cartographer named **Pell** and **Glim**, a small talkative shard that hitched a ride, chase the pieces around the world.
 
-**11 chapters**, each in a different biome family, roughly in danger order. Each chapter has 2–4 steps and short pixel-dialogue beats: an opening, an optional beat mid-chapter, and a closing on claim. The full script is in `src/quests/story.ts`.
+**12 chapters**, each leading to a biome family, roughly in danger order. Each chapter has 2–4 steps and short pixel-dialogue beats: an opening, an optional beat mid-chapter, and a closing on claim. The full script is in `src/quests/story.ts`.
 
 | # | Chapter | Biome family | Steps | Highlights |
 | --- | --- | --- | --- | --- |
@@ -77,11 +77,12 @@ A star falls over the start meadow and breaks into shards that scatter across th
 | 4 | Over the Edge of the Map | Ocean | Arrive at a port · **cross an ocean (≥ 150 tiles)** · defeat 3 sea monsters | First ocean crossing; title *Salt-Stained* |
 | 5 | Lanterns in the Fen | Fen | Reach the fen · **find a Star Shard** | First shard in the story |
 | 6 | Cold Songs | Snow | Reach the snowfields · **defeat a guardian** | |
-| 7 | The City That Kept Burning | Ember | Reach the ember lands · clear a dungeon there | |
-| 8 | Glass Tides | Coast | Reach the coral lands · salvage a wreck · defeat 5 sea monsters | |
-| 9 | Where the Wind Stands Up | Steppe | Reach the steppe · find a Star Shard | |
-| 10 | The Crater's Heart | Crater | Reach the crater · defeat a guardian there · find a Star Shard | |
-| 11 | The Veilward Rim | Veil | Reach the rim · visit a landmark there | Title *Starbound*; epilogue |
+| 7 | Proof of Courage | Ember | **Waits for Renown ≥ 5** · reach the ember lands · defeat 25 foes there · **defeat a guardian there** · visit a landmark there | Emberjaw the dragon king's trial; title *Dragon-Proven*; sets `quest:proof_of_courage`, which the jobs class change reads (jobs-design §12) |
+| 8 | The City That Kept Burning | Ember | Reach the ember lands · clear a dungeon there | |
+| 9 | Glass Tides | Coast | Reach the coral lands · salvage a wreck · defeat 5 sea monsters | |
+| 10 | Where the Wind Stands Up | Steppe | Reach the steppe · find a Star Shard | |
+| 11 | The Crater's Heart | Crater | Reach the crater · defeat a guardian there · find a Star Shard | |
+| 12 | The Veilward Rim | Veil | Reach the rim · visit a landmark there | Title *Starbound*; epilogue |
 
 "Reach the X lands" means entering any region whose palette is in that family. When a step starts, it picks the **nearest such region** (by great-circle angle from the party) as the heading target, so "Head toward quest" knows where to go. A shard step aims the bias at the chapter's family region. Shards are rare, about 1 per 120 chunks, so the shard chapters are the long ones.
 
@@ -305,7 +306,7 @@ Commands: `npm test` (tsx --test) and `npm run build` (tsc + vite).
 **Implemented**
 - `src/quests/` holds the module:
   - `types.ts`, `rng.ts` and `calendar.ts`;
-  - `generate.ts` (boards, dailies, weeklies), `story.ts` (11 chapters plus dialogue) and `side.ts` (10 chains);
+  - `generate.ts` (boards, dailies, weeklies), `story.ts` (12 chapters plus dialogue) and `side.ts` (10 chains);
   - `engine.ts` (QuestSystem), `adapter.ts` (QuestWorld / QuestEconomy and the real adapters) and `analytics.ts` (the stub sink);
   - `ui.ts` with `quests.css`, and `index.ts` (installQuests).
 - `main.ts` has four call sites, all marked `// [quests]`: install, `refreshHud` → `quests.refresh()`, `updateActivity` → `quests.syncOffline()`, and `showMap` draw → `quests.drawGlobe()`. No other Big World file is touched.
@@ -350,3 +351,5 @@ Todd asked for many more jobs (t217u), and the `jobs` branch builds them. Quest 
 
   Each of those jobs keeps its renown alternative on the jobs side, so the trials are a shortcut, never a gate. The side-quest limit is now 3 active.
 - **Job ids** follow `src/jobs/data.ts` on the jobs branch, with no underscores: `redmage`, `darkknight`, `timemage`, `bluemage`, `whitemage`, `blackmage`. No content uses `unlockJob` yet. The jobs design gates other jobs by job levels, renown and shards, so direct unlocks are left to the jobs thread to request.
+
+**Class change trial.** Chapter 7, *Proof of Courage*, is the trial the jobs class change waits for. The story holds at that chapter until Renown ≥ 5: the Quests tab says when it begins, and the check runs every tick. Claiming the chapter grants `{type:'flag', flag:'quest:proof_of_courage'}`, which goes through the same bridge (`setFlag` → the jobs branch's `setJobFlag`). The jobs module promotes the heroes once it also sees Renown ≥ 5 and every hero at Lv ≥ 25. Without the quests module, Renown 8 qualifies instead, so neither branch can soft-lock the other.

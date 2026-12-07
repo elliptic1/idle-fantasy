@@ -620,3 +620,31 @@ test('farm mode suppresses the quest heading bias', () => {
   sys.tick();
   assert.equal(world.bias, null);
 });
+
+test('Proof of Courage: waits for Renown 5, then sets quest:proof_of_courage for the jobs class change', async () => {
+  const { setQuestJobsBridge } = await import('../src/quests/jobs-bridge');
+  const { hasQuestFlag } = await import('../src/quests/flags');
+  const ch = CHAPTERS.find(c => c.title === 'Proof of Courage')!;
+  assert.equal(ch.renown, 5);
+  assert.ok(ch.steps.some(s => s.kind === 'boss'), 'the trial needs active play');
+  const got: string[] = [];
+  setQuestJobsBridge({ unlockJob: () => {}, setFlag: (_g, f) => got.push(f) });
+  const { world, game, sys } = setup();
+  game.renown = 2;
+  sys.st.quests = sys.st.quests.filter(q => q.source !== 'story');
+  sys.st.story.chapter = ch.n - 1;
+  sys.tick();
+  assert.equal(sys.byId(`story:${ch.n}`), undefined, 'gated below Renown 5');
+  assert.deepEqual(sys.storyGate(), { n: ch.n, title: ch.title, renown: 5 });
+  game.renown = 5;
+  sys.tick();
+  const q = sys.byId(`story:${ch.n}`)!;
+  assert.ok(q, 'issued once Renown 5 is reached');
+  assert.equal(sys.storyGate(), null);
+  finish(world, sys, q);
+  sys.claim(q.id);
+  assert.ok(hasQuestFlag(game, 'quest:proof_of_courage'));
+  assert.deepEqual(got, ['quest:proof_of_courage']);
+  assert.ok(sys.byId(`story:${ch.n + 1}`), 'story continues');
+  setQuestJobsBridge(null);
+});
