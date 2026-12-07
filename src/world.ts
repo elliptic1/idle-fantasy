@@ -2,6 +2,7 @@ import { box, chest, ink, item, monster, rock, tree, ARCHETYPES, type MonsterLoo
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BIOMES } from './palettes';
+import { BiomeBlend, BLEND_WALK_SECONDS, type BlendedBiome } from './biome-blend';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
   BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, loot,
@@ -31,6 +32,7 @@ const SIN = Math.sin(PITCH);
 const COS = Math.cos(PITCH);
 const PARTY_Z = 2.3;   // camera distance behind the party: lower on screen than 1.0's 2.9
 const SPEED = 2.25;
+const BIOMES_TURF = BIOMES.map(b => b.turf);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
 
@@ -75,8 +77,11 @@ export function pathX(z: number) {
   return Math.sin(z * 0.045) * 1.45 + Math.sin(z * 0.011) * 1.8;
 }
 
-function drawSky(ctx: Context, region: number, shift: number) {
-  const t = BIOMES[region];
+/**
+ * Sky, sun/moon, stars, clouds and far ridges from (possibly blended) biome colours. `night`
+ * (0..1) fades the moon, stars and night clouds in, so a day-to-night region blend is gradual.
+ */
+function drawSky(ctx: Context, t: BlendedBiome, shift: number) {
   // Dithered banded gradient for a 16-bit sky.
   const bands = 14;
   const lerp = (a: string, b: string, k: number) => {
@@ -95,28 +100,32 @@ function drawSky(ctx: Context, region: number, shift: number) {
     }
   }
   box(ctx, t.sky[2], 0, top, W, H - top);
-  // Sun / moon.
-  const night = region === 3 || region === 8 || region === 9;
+  // Sun / moon: the disc's colours slide from sun to moon with the night factor.
+  const n = t.night;
   const sx = 128, sy = 70;
   for (let i = -12; i <= 12; i++) {
     const r = Math.floor(Math.sqrt(144 - i * i));
-    box(ctx, night ? (i < 4 ? '#f4f1ff' : '#cfc8ef') : (i < 5 ? '#fff4c4' : '#ffd890'), sx - r, sy + i, r * 2 + 1, 1);
+    box(ctx, i < 4 ? lerp('#fff4c4', '#f4f1ff', n) : lerp('#ffd890', '#cfc8ef', n), sx - r, sy + i, r * 2 + 1, 1);
   }
-  if (night) {
+  if (n > 0) {
+    ctx.globalAlpha = n;
     for (let k = 0; k < 40; k++) {
-      const h = hash(region * 77, k, 3);
+      const h = hash(3 * 77, k, 3);
       box(ctx, k % 5 ? '#c9c6f0' : '#ffffff', h % W, (h >>> 8) % 110, 1, 1);
     }
+    ctx.globalAlpha = 1;
   }
   for (const [x, y, w] of [[16, 92, 44], [104, 108, 50], [60, 74, 28], [146, 52, 24], [-10, 118, 48]]) {
     const m = ((x - shift * 0.6) % 220 + 220) % 220 - 30;
-    box(ctx, night ? '#5a5a88' : '#ffffffcc', m, y, w, 2);
-    box(ctx, night ? '#6a6a98' : '#ffffffee', m + 7, y - 3, w - 14, 3);
+    // Day clouds are translucent white, night clouds dusky violet: crossfade them with the night factor.
+    if (n < 1) { ctx.globalAlpha = 1 - n; box(ctx, '#ffffffcc', m, y, w, 2); box(ctx, '#ffffffee', m + 7, y - 3, w - 14, 3); }
+    if (n > 0) { ctx.globalAlpha = n; box(ctx, '#5a5a88', m, y, w, 2); box(ctx, '#6a6a98', m + 7, y - 3, w - 14, 3); }
+    ctx.globalAlpha = 1;
   }
   for (let layer = 0; layer < 2; layer++) {
     for (let x = 0; x < W; x += 2) {
-      const n = x + layer * 18 + shift * (layer + 1) * 0.17;
-      const y = (layer ? 136 : 126) + Math.sin(n * 0.05) * 7 - Math.abs(Math.sin(n * 0.11)) * 6;
+      const nn = x + layer * 18 + shift * (layer + 1) * 0.17;
+      const y = (layer ? 136 : 126) + Math.sin(nn * 0.05) * 7 - Math.abs(Math.sin(nn * 0.11)) * 6;
       box(ctx, t.ridge[layer], x, y, 2, 50);
       if (layer === 0) box(ctx, t.sky[2], x, y, 1, 1);
     }
@@ -171,6 +180,8 @@ export class World {
   /** The chest being opened on screen (the reward is already granted; see openChest). */
   private opening: { x: number; z: number; tier: number; hero: number } | null = null;
   private readonly reveal = new TreasureReveal();
+  /** The landscape's walking-distance blend toward the current region (see biome-blend.ts). */
+  readonly blend: BiomeBlend;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -180,6 +191,7 @@ export class World {
     this.sky = document.createElement('canvas');
     this.buffer.width = this.sky.width = W;
     this.buffer.height = this.sky.height = H;
+    this.blend = new BiomeBlend(game.region);
   }
 
   get status() {
@@ -241,6 +253,8 @@ export class World {
     g.x += this.velocity * dt * (still ? 0 : 1);
     g.z += speed * dt;
     g.distance += speed * dt * 4;
+    // The landscape becomes the new region over BLEND_WALK_SECONDS of walking (paused while still).
+    this.blend.update(g.region, speed * dt / (SPEED * BLEND_WALK_SECONDS));
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
@@ -263,14 +277,17 @@ export class World {
   private explore() {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
-      const info = REGIONS[g.region];
       const roll = hash(g.seed, ++this.spawnCount, g.region);
       const boss = bossReady(g);
+      // Across a biome blend the roster (looks and names) comes from the new region with the
+      // blend's probability; stats always use g.region, so rewards and offline math are unchanged.
+      const shown = boss ? g.region : this.blend.regionFor(((roll >>> 20) % 1000) / 1000);
+      const info = REGIONS[shown];
       const pick = roll % info.roster.length;
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       const archetype = boss ? info.boss : info.roster[pick];
       const hue = boss ? (info.hue[0] + 180) % 360 : info.hue[pick];
-      const adj = ADJECTIVES[g.region][(roll >>> 12) % 4];
+      const adj = ADJECTIVES[shown][(roll >>> 12) % 4];
       const name = boss ? info.bossName : `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       this.enemy = { x: g.x + ((roll >>> 16) % 3 - 1) * 0.6, z: g.z + 10, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll }, name, boss };
       if (boss) this.signals.toast({ title: `${info.bossName} blocks the way!`, detail: 'Defeat it to relight the Waystone.', tone: 'boss' });
@@ -475,11 +492,11 @@ export class World {
     const ctx = this.ctx;
     const cameraZ = g.z - PARTY_Z;
     const cameraX = g.x;
-    const region = g.region;
+    const bl = this.blend;
     const shift = Math.floor(cameraX * 3);
-    const key = `${region}:${shift}`;
+    const key = `${bl.from}>${bl.to}:${Math.round(bl.k * 96)}:${shift}`;   // ~96 sky steps over a blend
     if (key !== this.skyKey) {
-      drawSky(this.sky.getContext('2d')!, region, shift);
+      drawSky(this.sky.getContext('2d')!, bl.colours(), shift);
       this.skyKey = key;
     }
     ctx.drawImage(this.sky, 0, 0);
@@ -506,6 +523,9 @@ export class World {
         const tx = x + (roll >>> 9 & 7) / 7;
         const tz = z + (roll >>> 12 & 7) / 7;
         if (Math.abs(pathX(tz) - tx) < 1.8 || Math.abs(tx - g.x) < 1.4) continue;
+        // Each prop belongs to the old or new region by a world-anchored noise threshold, so the
+        // new area's trees and rocks appear more often as the blend (and the road ahead) advances.
+        const region = bl.blending ? bl.regionFor((hash(roll, 7, 11) % 1000) / 1000, bl.localK(tz - cameraZ)) : bl.to;
         if (roll % 10 < 4) at(tx, tz, () => tree(ctx, 0, 0, 0.8 + (roll >>> 16 & 3) / 10, region, roll));
         else if (roll % 10 === 4) at(tx, tz, () => rock(ctx, region, roll));
       }
@@ -569,11 +589,15 @@ export class World {
   }
 
   private drawGround(cameraX: number, cameraZ: number) {
-    const biome = BIOMES[this.game.region];
-    const [r, g, b] = biome.turf;
-    const [pr, pg, pb] = biome.path;
-    const [wr, wg, wb] = biome.water;
-    const [fr, fg, fb] = biome.fog;
+    const bl = this.blend, mixed = bl.colours();
+    const blending = bl.blending;
+    const turfA = BIOMES_TURF[bl.from], turfB = BIOMES_TURF[bl.to];
+    // Path, water and fog interpolate continuously; turf tiles scatter-mix (see below).
+    let [r, g, b] = mixed.turf;
+    const [pr, pg, pb] = mixed.path;
+    const [wr, wg, wb] = mixed.water;
+    const [fr, fg, fb] = mixed.fog;
+    const [mr, mg, mb] = mixed.turf;
     const data = this.ground.data;
     const seed = this.game.seed;
     const roads = new Map<number, number>();
@@ -596,6 +620,15 @@ export class World {
       const flower = !road && !water && ray.fog < 0.1 && noise % 97 < 2;
       // 16-bit style: quantize turf shading into a few bands plus checker dithering.
       const band = ((patch % 5) - 2) * 7 + (((cx + z) & 1) && noise % 3 === 0 ? 5 : 0);
+      if (blending) {
+        // Scatter mix: clumps of ground (with dithered edges) belong to the old or new region by a
+        // world-anchored noise threshold against the local blend progress; each tile keeps a
+        // quarter of the blended colour so neighbouring tiles never clash.
+        const clump = hash(seed ^ 0x5bd1, Math.floor(wx * 1.1), Math.floor(wz * 1.1)) % 1000;
+        const t = (clump * 0.8 + (noise % 1000) * 0.2) / 1000;
+        const src = bl.useNew(t, bl.localK(ray.z)) ? turfB : turfA;
+        r = src[0] + (mr - src[0]) * 0.25; g = src[1] + (mg - src[1]) * 0.25; b = src[2] + (mb - src[2]) * 0.25;
+      }
       const v = band + (noise % 7 - 3);
       let rr: number, gg: number, bb: number;
       if (water) {

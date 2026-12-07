@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
 import * as E from '../src/economy';
 import { gearFeel, guardOf, matClass } from '../src/gear-fx';
+import { BiomeBlend, BLEND_WALK_SECONDS, blendBiome } from '../src/biome-blend';
+import { BIOMES } from '../src/palettes';
 import { isMagic, MAGIC_JOBS, REGIONS, SPELLS } from '../src/content';
 
 const pixKey = (px: Uint8ClampedArray) => Buffer.from(px).toString('base64');
@@ -296,4 +298,51 @@ test('gear feel: material, element and type drive swing, trail, impact, hit-stop
   const kinds = new Set<string>();
   for (let l = 1; l < 200; l += 7) kinds.add(guardOf(gearFeel('g', 1, 'armor', l, 3)).kind);
   assert.ok(kinds.has('cloth') && (kinds.has('plate') || kinds.has('chain')));
+});
+
+test('biome blend: walking slowly turns the land into the next region, reversibly, with no pops', () => {
+  assert.ok(BLEND_WALK_SECONDS >= 45 && BLEND_WALK_SECONDS <= 90);
+  const bl = new BiomeBlend(0);
+  const fps = 30, step = 1 / (BLEND_WALK_SECONDS * fps);
+  // Waystone relit: nothing changes at once.
+  bl.update(1, 0);
+  assert.equal(bl.from, 0); assert.equal(bl.to, 1); assert.equal(bl.k, 0);
+  let maxJump = 0, prevK = bl.k, prevSky = bl.colours().sky[0];
+  const skyJump = (a: string, b: string) => Math.max(...[1, 3, 5].map(i => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+  for (let f = 0; f < BLEND_WALK_SECONDS * fps * 0.4; f++) {
+    bl.update(1, step);
+    maxJump = Math.max(maxJump, skyJump(prevSky, bl.colours().sky[0])); prevSky = bl.colours().sky[0];
+    assert.ok(bl.k >= prevK); prevK = bl.k;
+  }
+  assert.ok(Math.abs(bl.k - 0.4) < 0.01, 'progress follows walking distance');
+  assert.ok(maxJump <= 2, `sky colour moves at most 2 levels a frame (${maxJump})`);
+  // Standing still (battle, rest) pauses the blend.
+  bl.update(1, 0); assert.ok(Math.abs(bl.k - 0.4) < 0.01);
+  // Retreat back to region 0: it reverses from where it is (same picture, no jump).
+  const before = bl.colours();
+  bl.update(0, 0);
+  assert.equal(bl.from, 1); assert.equal(bl.to, 0);
+  assert.deepEqual(bl.colours().turf, before.turf);
+  for (let f = 0; f < BLEND_WALK_SECONDS * fps; f++) bl.update(0, step);
+  assert.equal(bl.blending, false); assert.equal(bl.to, 0);
+  // A third target mid-blend: rewinds (under half) and then heads there; never jumps.
+  bl.update(1, 0); for (let f = 0; f < BLEND_WALK_SECONDS * fps * 0.2; f++) bl.update(1, step);
+  let last = bl.colours().turf;
+  for (let f = 0; f < BLEND_WALK_SECONDS * fps * 1.5; f++) {
+    bl.update(2, step);
+    const c = bl.colours().turf;
+    assert.ok(Math.max(...c.map((v, i) => Math.abs(v - last[i]))) <= 2, 'turf colour never jumps');
+    last = c;
+  }
+  assert.equal(bl.to, 2); assert.equal(bl.blending, false);
+  // Ends match the real biomes exactly; the horizon leads only mid-blend.
+  assert.deepEqual(blendBiome(BIOMES[0], BIOMES[1], 0).turf, BIOMES[0].turf);
+  assert.deepEqual(blendBiome(BIOMES[0], BIOMES[1], 1).sky, BIOMES[1].sky);
+  const b2 = new BiomeBlend(0); b2.update(1, 0);
+  assert.equal(b2.localK(20), 0, 'no new tiles appear the instant a blend starts');
+  b2.update(1, 0.5);
+  assert.ok(b2.localK(20) > b2.localK(6) && b2.localK(6) === b2.k, 'the road ahead changes first');
+  // Scatter: about k of things use the new region.
+  let n = 0; for (let i = 0; i < 1000; i++) n += b2.regionFor(i / 1000) === 1 ? 1 : 0;
+  assert.ok(Math.abs(n - 500) < 5);
 });
