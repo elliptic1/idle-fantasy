@@ -468,10 +468,21 @@ export class World {
     this.explorer.reveal(p, this.tileSource);
   }
 
+  /** Why a warp to `id` cannot start right now, or null if it can (the Map / quest board toast it). */
+  warpBlocker(id: string): string | null {
+    const e = this.explorer.journal.find(x => x.id === id);
+    if (!e) return 'You can only warp to places you have visited.';
+    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') return 'Only towns, ports and castles can be warped to. Walk there instead.';
+    if (this.travel) return 'Already warping. Hold on a moment.';
+    if (this.inside) return `Leave ${this.inside.plan.name} first: warps start from the overworld.`;
+    if (this.battle) return 'Not during a battle. Finish the fight first.';
+    return null;
+  }
+
   /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
   fastTravel(id: string) {
     const e = this.explorer.journal.find(x => x.id === id);
-    if (!e || (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') || this.travel || this.inside) return false;
+    if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
     this.enemy = null; this.treasure = null;

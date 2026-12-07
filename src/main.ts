@@ -35,6 +35,7 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
+import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { foundSummary } from './ui/away';
 import './style.css';
 
@@ -111,6 +112,24 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
 /** Every screen's buttons are PixelButtons (src/ui/pixel.ts); `className` picks the variant. */
 function button(label: string, className: string, onClick: () => void) {
   return pixelButtonFor(label, className, onClick);
+}
+
+/** Warp / Walk there button: pixel icon + label (ui/travel.ts wording, shared with the quest board). */
+function travelButton(kind: TravelKind, onClick: () => void) {
+  const b = button(travelLabel(kind), 'buy travel-btn', onClick);
+  b.prepend(PixelIcon(TRAVEL[kind].icon));
+  b.setAttribute('aria-label', TRAVEL[kind].hint);
+  return b;
+}
+/** Warp to a visited town; a toast says why when it cannot start (never a silent no-op). */
+function warpTo(id: string) {
+  const why = world.warpBlocker(id);
+  if (why || !world.fastTravel(id)) {
+    showNotice({ title: 'Can\u2019t warp right now', detail: why ?? 'Try again in a moment.', tone: 'boss' });
+    return false;
+  }
+  save(); sheet.close(); refreshHud();
+  return true;
 }
 
 function music(t: Track) {
@@ -210,7 +229,7 @@ quests = installQuests({
     toast: showNotice,
     sfx,
     save: () => { save(); },
-    travel: id => { if (!world.fastTravel(id)) return false; save(); sheet.close(); refreshHud(); return true; },
+    travel: id => warpTo(id),
   },
 });
 
@@ -674,11 +693,12 @@ function placeRow(j: JournalEntry, selected: boolean) {
   const info = node('div', 'row-info');
   const reg = world.planet.regions[j.region];
   const dist = Math.round(angle(world.pos, j.p) * RADIUS);
-  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away`));
-  const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
-  const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
-    if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
-    else { quests?.system.setAutopilot(false); /* [quests] an explicit Head there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
+  const kind: TravelKind = warpable(j.kind) ? 'warp' : 'walk';
+  info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away`),
+    node('small', 'travel-hint', dist < 2 ? 'You are here' : TRAVEL[kind].hint));
+  const b = travelButton(kind, () => {
+    if (kind === 'warp') warpTo(j.id);
+    else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
   });
   b.disabled = dist < 2;
   const dot = node('span', 'map-index', '◆');

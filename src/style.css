@@ -232,6 +232,7 @@ h1, h2, p { margin: 0; }
 .forge-row.just-forged { animation: temper .6s steps(4); }
 @keyframes temper { from { background: #f8d05866; } to { background: #00000038; } }
 .map-row.here { border-color: var(--gold); }
+.travel-hint { color: var(--text-dim, #b8c0e0); font-style: italic; }
 .gear, .portrait {
   flex: 0 0 auto; width: calc(24 * var(--px)); height: calc(24 * var(--px)); image-rendering: pixelated;
   border: var(--px) solid var(--ink); background: #10143a;

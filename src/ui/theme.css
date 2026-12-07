@@ -147,6 +147,10 @@ img, canvas { image-rendering: pixelated; }
 .px-icon--hand { background-image: var(--icon-hand); width: calc(8 * var(--px)); height: calc(5.5 * var(--px)); }
 .px-icon--more { background-image: var(--icon-more); width: calc(3.5 * var(--px)); height: calc(2.5 * var(--px)); }
 .px-icon--sparkle { background-image: var(--icon-sparkle); width: calc(3.5 * var(--px)); height: calc(3.5 * var(--px)); }
+.px-icon--crystal { background-image: var(--icon-crystal); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--boot { background-image: var(--icon-boot); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+/* Warp / Walk there buttons: icon then label on one line. */
+.travel-btn { display: inline-flex; align-items: center; gap: calc(1.5 * var(--px)); }
 
 /* ---- PixelBar: outlined meter with a lit top row ------------------------------------------- */
 .px-bar {
