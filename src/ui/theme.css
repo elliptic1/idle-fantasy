@@ -1,0 +1,189 @@
+/* 16-bit UI kit (src/ui/pixel.ts): tokens + the .px-* components. Every menu, button, bar and
+   dialog in the game uses these, so the whole shell matches the overworld art.
+   Rules: one pixel font, square pixel frames (9-slice border-image from src/ui/icons.ts), flat
+   or banded fills, hard 1-pixel shadows. No rounded corners, blur, soft shadows or smooth web
+   gradients. --px is one UI pixel, snapped to the game canvas's whole-number scale. */
+/* Symbols Pixelify Sans lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
+@font-face { font-family: 'Idle Symbols'; src: url(./fonts/idle-symbols.woff2) format('woff2'); font-display: block; }
+:root {
+  --px: 2px;
+  --font: 'Pixelify Sans', 'Idle Symbols', monospace;
+
+  /* Palette (shared with the scene). */
+  --ink: #10102a;          /* outlines and text shadow */
+  --white: #f4f4ff;
+  --text: #f4f4ff;
+  --text-dim: #b8bcd8;
+  --text-dark: #10102a;
+  --gold: #f8d058;
+  --gold-hi: #fff0a0;
+  --gold-lo: #a86c28;
+  --xp: #78e0a0;
+  --xp-hi: #d8ffe8;
+  --xp-lo: #2c8a58;
+  --danger: #ff8070;
+  --warn: #ffd060;
+  --steel: #c8cce0;
+  --steel-hi: #ffffff;
+  --steel-lo: #6a6e88;
+  --magic: #c8b0ff;
+
+  /* Window fills: 8 hard bands top to bottom, like the classic blue menu gradient. */
+  --win-blue: linear-gradient(#4462d4 0 12.5%, #3d5ac8 0 25%, #3752bc 0 37.5%, #314ab0 0 50%, #2b42a4 0 62.5%, #253a98 0 75%, #20328c 0 87.5%, #1a2a80 0);
+  --win-green: linear-gradient(#2e8a6a 0 12.5%, #2a8064 0 25%, #26765c 0 37.5%, #226c54 0 50%, #1e624c 0 62.5%, #1a5844 0 75%, #164e3c 0 87.5%, #124434 0);
+  --win-gold: linear-gradient(#8a5a30 0 12.5%, #82542c 0 25%, #7a4e28 0 37.5%, #724824 0 50%, #6a4220 0 62.5%, #623c1c 0 75%, #5a3618 0 87.5%, #523014 0);
+  --win-purple: linear-gradient(#6a44b0 0 12.5%, #623fa6 0 25%, #5a3a9c 0 37.5%, #523592 0 50%, #4a3088 0 62.5%, #422b7e 0 75%, #3a2674 0 87.5%, #32216a 0);
+  --win-red: linear-gradient(#a03a3a 0 12.5%, #963636 0 25%, #8c3232 0 37.5%, #822e2e 0 50%, #782a2a 0 62.5%, #6e2626 0 75%, #642222 0 87.5%, #5a1e1e 0);
+  --win-dark: linear-gradient(#262a5a 0 25%, #20244e 0 50%, #1a1e44 0 75%, #15183a 0);
+  --row: #1c2a78;          /* list rows inside a window */
+  --row-line: #5a6cd0;
+
+  /* Font sizes (whole px). */
+  --fs-xs: 12px;
+  --fs-s: 14px;
+  --fs-m: 16px;
+  --fs-l: 20px;
+  --fs-xl: 26px;
+}
+/* Wider game frames (tablets): one step up. Container queries style #game's children, which
+   pass the sizes down. */
+@container (min-width: 500px) { #game > * { --fs-xs: 14px; --fs-s: 16px; --fs-m: 19px; --fs-l: 24px; --fs-xl: 32px; } }
+
+/* No anti-aliased UI text where the platform allows it; pixel images stay crisp. */
+html { -webkit-font-smoothing: none; -moz-osx-font-smoothing: grayscale; font-smooth: never; }
+img, canvas { image-rendering: pixelated; }
+
+/* ---- PixelPanel: a framed window ------------------------------------------------------ */
+.px-panel {
+  --win: var(--win-blue);
+  border: calc(3 * var(--px)) solid transparent;
+  border-image: var(--frame-light) 3 / calc(3 * var(--px)) stretch;
+  border-radius: 0;
+  background: var(--win) padding-box;
+  color: var(--text);
+  text-shadow: var(--px) var(--px) 0 var(--ink);
+}
+.px-panel--green { --win: var(--win-green); border-image-source: var(--frame-green); }
+.px-panel--gold { --win: var(--win-gold); border-image-source: var(--frame-gold); }
+.px-panel--purple { --win: var(--win-purple); }
+.px-panel--red { --win: var(--win-red); border-image-source: var(--frame-red); }
+.px-panel--dark { --win: var(--win-dark); border-image-source: var(--frame-dim); }
+
+/* ---- PixelButton: bevel (light top-left, dark bottom-right), 1-pixel press --------------- */
+.px-btn {
+  --face: var(--steel); --hi: var(--steel-hi); --lo: var(--steel-lo); --fg: var(--text-dark);
+  position: relative;
+  min-height: 44px; min-width: 44px;
+  padding: calc(2 * var(--px)) calc(5 * var(--px));
+  border: var(--px) solid var(--ink);
+  border-radius: 0;
+  background: var(--face);
+  box-shadow: inset var(--px) var(--px) 0 var(--hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--lo);
+  color: var(--fg);
+  font: 700 var(--fs-s)/1.1 var(--font);
+  text-shadow: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.px-btn:active:not(:disabled) {
+  transform: translate(var(--px), var(--px));
+  box-shadow: inset var(--px) var(--px) 0 var(--lo);
+}
+.px-btn:disabled {
+  --face: #8a8ea4; --hi: #a8acc0; --lo: #5a5e74; --fg: #3c4054;
+  cursor: default;
+  /* Dithered: a 1-pixel checker over the greyed face. */
+  background-image: conic-gradient(#10102a40 25%, transparent 0 50%, #10102a40 0 75%, transparent 0);
+  background-size: calc(2 * var(--px)) calc(2 * var(--px));
+}
+.px-btn--gold { --face: var(--gold); --hi: var(--gold-hi); --lo: var(--gold-lo); --fg: #2a1808; }
+.px-btn--xp { --face: var(--xp); --hi: var(--xp-hi); --lo: var(--xp-lo); --fg: #0c2a18; }
+.px-btn--menu {
+  --face: #2c44b0; --hi: #6a8cf0; --lo: #121c60; --fg: var(--text);
+  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-align: left;
+  padding-left: calc(14 * var(--px));
+}
+.px-btn--chip { --face: #2c44b0; --hi: #6a8cf0; --lo: #121c60; --fg: var(--text); min-height: 40px; padding-inline: calc(4 * var(--px)); font-weight: 400; text-shadow: var(--px) var(--px) 0 var(--ink); }
+.px-btn--chip.on { --face: var(--gold); --hi: var(--gold-hi); --lo: var(--gold-lo); --fg: #2a1808; text-shadow: none; }
+
+/* The hand cursor: points at the focused / selected entry, bobbing in 1-pixel steps. Menu
+   entries carry it inside their left padding; other buttons show it just outside. */
+.px-btn::before {
+  content: ''; position: absolute; top: 50%; right: calc(100% + var(--px));
+  width: calc(8 * var(--px)); height: calc(5.5 * var(--px)); margin-top: calc(-2.75 * var(--px));
+  background: var(--icon-hand) center / 100% 100% no-repeat; image-rendering: pixelated;
+  opacity: 0; pointer-events: none;
+}
+.px-btn--menu::before { right: auto; left: calc(3 * var(--px)); }
+.px-btn:focus-visible { outline: none; }
+/* Keyboard focus, the screen's default action (.is-cursor), and a focused menu entry (the hand
+   sits inside those, so it never covers a neighbour). */
+.px-btn:focus-visible::before, .px-btn.is-cursor::before, .px-btn--menu:focus::before { opacity: 1; animation: px-hand 0.6s steps(1) infinite; }
+.px-btn.is-cursor { margin-left: calc(9 * var(--px)); }
+@media (hover: hover) { .px-btn:hover:not(:disabled)::before { opacity: 1; } }
+@keyframes px-hand { 50% { transform: translateX(calc(-1 * var(--px))); } }
+
+/* ---- PixelIcon ------------------------------------------------------------------------- */
+.px-icon {
+  display: inline-block; flex: 0 0 auto; width: calc(8 * var(--px)); height: calc(8 * var(--px));
+  background: center / 100% 100% no-repeat; image-rendering: pixelated; font-style: normal;
+}
+.px-icon--world { background-image: var(--icon-world); }
+.px-icon--heroes { background-image: var(--icon-heroes); }
+.px-icon--gear { background-image: var(--icon-gear); }
+.px-icon--map { background-image: var(--icon-map); }
+.px-icon--quests { background-image: var(--icon-quests); }
+.px-icon--shop { background-image: var(--icon-shop); }
+.px-icon--settings { background-image: var(--icon-settings); }
+.px-icon--coin { background-image: var(--icon-coin); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--gem { background-image: var(--icon-gem); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--hourglass { background-image: var(--icon-hourglass); }
+.px-icon--chest { background-image: var(--icon-chest); }
+.px-icon--close { background-image: var(--icon-close); width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.px-icon--hand { background-image: var(--icon-hand); width: calc(8 * var(--px)); height: calc(5.5 * var(--px)); }
+.px-icon--more { background-image: var(--icon-more); width: calc(3.5 * var(--px)); height: calc(2.5 * var(--px)); }
+.px-icon--sparkle { background-image: var(--icon-sparkle); width: calc(3.5 * var(--px)); height: calc(3.5 * var(--px)); }
+
+/* ---- PixelBar: outlined meter with a lit top row ------------------------------------------- */
+.px-bar {
+  --fill: var(--gold); --fill-hi: var(--gold-hi); --fill-lo: var(--gold-lo);
+  position: relative; display: block; height: calc(3 * var(--px)); overflow: hidden;
+  border: var(--px) solid var(--ink); background: #20244a;
+}
+.px-bar > i { display: block; height: 100%; background: linear-gradient(var(--fill-hi) 0 34%, var(--fill) 0 70%, var(--fill-lo) 0); }
+progress.px-bar::-webkit-progress-value { background: linear-gradient(var(--fill-hi) 0 34%, var(--fill) 0 70%, var(--fill-lo) 0); }
+.px-bar--xp { --fill: var(--xp); --fill-hi: var(--xp-hi); --fill-lo: var(--xp-lo); }
+.px-bar--hp { --fill: #ff7060; --fill-hi: #ffc0b0; --fill-lo: #a03028; }
+progress.px-bar { appearance: none; -webkit-appearance: none; width: 100%; padding: 0; }
+progress.px-bar::-webkit-progress-bar { background: #20244a; }
+progress.px-bar::-moz-progress-bar { background: linear-gradient(var(--fill-hi) 0 34%, var(--fill) 0 70%, var(--fill-lo) 0); }
+
+/* ---- PixelDialog: dialogue window with typewriter text ----------------------------------------- */
+.px-dialog { position: relative; display: flex; gap: calc(5 * var(--px)); align-items: flex-start; padding: calc(4 * var(--px)) calc(5 * var(--px)) calc(7 * var(--px)); cursor: pointer; }
+.px-dialog-words { min-width: 0; flex: 1; }
+.px-dialog-words strong { display: block; margin-bottom: var(--px); color: var(--gold); font: 700 var(--fs-m)/1.2 var(--font); }
+.px-dialog-words p { margin: 0; overflow-wrap: anywhere; font: 400 var(--fs-m)/1.45 var(--font); color: var(--text); }
+.px-dialog--narrator .px-dialog-words p { color: #d8dcff; }
+.px-dialog-more { position: absolute; right: calc(5 * var(--px)); bottom: calc(3 * var(--px)); opacity: 0; }
+.px-dialog.is-done .px-dialog-more { opacity: 1; animation: px-more 0.8s steps(1) infinite; }
+@keyframes px-more { 50% { transform: translateY(var(--px)); } }
+.px-type-rest { visibility: hidden; }
+
+/* ---- Toggles / selects / disclosure, pixel style --------------------------------------------- */
+.px-select, select {
+  appearance: none; -webkit-appearance: none;
+  min-height: 44px; padding: 0 calc(10 * var(--px)) 0 calc(4 * var(--px));
+  border: var(--px) solid var(--ink); border-radius: 0;
+  background: var(--icon-more) right calc(3 * var(--px)) center / calc(3.5 * var(--px)) calc(2.5 * var(--px)) no-repeat, #2c44b0;
+  box-shadow: inset var(--px) var(--px) 0 #6a8cf0, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #121c60;
+  color: var(--text); font: 400 var(--fs-s)/1 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink);
+}
+select option { background: #1a2a80; color: var(--text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .px-btn::before, .px-dialog-more { animation: none !important; }
+}

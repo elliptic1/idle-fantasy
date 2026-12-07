@@ -33,10 +33,13 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 /** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
+import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
+import { foundSummary } from './ui/away';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = byId('game');
+installPixelTheme(root);
 const canvas = byId<HTMLCanvasElement>('world');
 const sheet = byId<HTMLDialogElement>('sheet');
 const content = byId('sheet-content');
@@ -104,10 +107,9 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', tex
   return el;
 }
 
+/** Every screen's buttons are PixelButtons (src/ui/pixel.ts); `className` picks the variant. */
 function button(label: string, className: string, onClick: () => void) {
-  const b = node('button', className, label);
-  b.addEventListener('click', onClick);
-  return b;
+  return pixelButtonFor(label, className, onClick);
 }
 
 function music(t: Track) {
@@ -143,7 +145,7 @@ function showNotice(n: Notice) {
   if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
   copy.append(node('small', '', n.detail));
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
-  notice.className = `notice ${n.tone ?? ''}`;
+  notice.className = `notice px-panel ${n.tone ?? ''}`;
   notice.hidden = false;
   noticeTime = performance.now() + (n.gear !== undefined || n.tone ? 4200 : 2400);
 }
@@ -179,7 +181,7 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.talk = (role, place) => role === 'sage' ? { line: sageLine(game) } : prev?.(role, place);
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway() };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -355,7 +357,7 @@ function poolBar(id: string, kind: 'xp' | 'gold', label: string) {
   const pool = node('div', `pool ${kind === 'xp' ? 'xp-pool' : ''}`);
   const num = node('strong', '', format(kind === 'xp' ? game.xp : game.gold));
   num.id = id;
-  pool.append(node('span', kind === 'xp' ? 'xp-gem' : 'coin'), num, node('small', '', label));
+  pool.append(PixelIcon(kind === 'xp' ? 'gem' : 'coin'), num, node('small', '', label));
   pool.setAttribute('aria-live', 'polite');
   top.append(pool);
   return top;
@@ -682,7 +684,10 @@ function showShop() {
     const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
     const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, PRODUCTS.indexOf(p)); void shop.buy(p.id); });
     b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id);
-    row.append(node('span', `shop-icon ${p.id.split('.')[3]}`, ''), info, b);
+    const kind = p.id.split('.')[3];
+    const icon = node('span', `shop-icon ${kind}`);
+    icon.append(PixelIcon(kind === 'xp' ? 'gem' : kind === 'timeskip' ? 'hourglass' : kind === 'bundle' ? 'chest' : 'coin'));
+    row.append(icon, info, b);
     content.append(row);
   }
   if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
@@ -746,22 +751,37 @@ function showAway() {
   const lines = node('div', 'away-lines');
   const line = (label: string, value: string, cls = '') => {
     const d = node('div', `away-line ${cls}`);
-    d.append(node('span', '', label), node('strong', '', value));
+    const v = node('strong', '', value);
+    d.append(node('span', '', label), v);
     lines.append(d);
+    return v;
   };
   line('Experience', `+${format(p.xp)} XP`, 'xp');
   line('Gold', `+${format(p.gold)} G`, 'gold');
   line('Foes defeated', format(p.kills));
   line('Explored', `${world.placeName} · Lv ${Math.round(p.level)}`);
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
-  if (p.found?.length) line('Found', p.found.slice(0, 4).join(', ') + (p.found.length > 4 ? ` +${p.found.length - 4}` : ''));
+  if (p.found?.length) {
+    // Big World runs can find many places: show three, the rest behind a tap (a scrolling list).
+    const f = foundSummary(p.found);
+    const v = line('Found', f.shown, 'found');
+    if (f.more) {
+      const more = button(`+${f.more} more`, 'chip away-more', () => {
+        const list = node('ul', 'away-found');
+        for (const n of f.rest) list.append(node('li', '', n));
+        more.replaceWith(list);
+      });
+      more.setAttribute('aria-label', `Show ${f.more} more places found`);
+      v.append(' ', more);
+    }
+  }
   if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
   if (p.wipes) line('Defeated', `${p.wipes} time${p.wipes > 1 ? 's' : ''} · regrouped at camp`, 'wipes');
   if (world.needsUpgrades) line('Your heroes', 'need upgrades to push farther', 'wipes');
   const note = p.effective < p.seconds - 60
     ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
     : `Away ${duration(p.seconds)}.`;
-  const go = button('Collect', 'gold-button', () => {
+  const go = button('Collect', 'gold-button collect', () => {
     const found = collect(game) ?? [];
     analytics.sessionReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, kills: p.kills, loot: p.loot.length, capped: p.capped });
     sfx('coin');

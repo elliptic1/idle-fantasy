@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#20232e">
+  <meta name="theme-color" content="#1a2a80">
   <meta name="description" content="Lead four heroes across an endless pixel world in Idle Fantasy.">
   <link rel="icon" href="./icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
@@ -17,33 +17,33 @@
       <h1 class="sr-only">Idle Fantasy</h1>
       <div class="masthead bar">
         <div class="ledger">
-          <div class="stat xp-cell" title="Experience"><span class="xp-gem" aria-hidden="true"></span><strong id="xp" aria-describedby="xp-label">0</strong><span id="xp-label" class="sr-only">XP</span></div>
-          <div class="stat" title="Gold"><span class="coin" aria-hidden="true"></span><strong id="gold" aria-describedby="gold-label">0</strong><span id="gold-label" class="sr-only">gold</span></div>
+          <div class="stat xp-cell px-panel px-panel--dark" title="Experience"><i class="px-icon px-icon--gem" aria-hidden="true"></i><strong id="xp" aria-describedby="xp-label">0</strong><span id="xp-label" class="sr-only">XP</span></div>
+          <div class="stat px-panel px-panel--dark" title="Gold"><i class="px-icon px-icon--coin" aria-hidden="true"></i><strong id="gold" aria-describedby="gold-label">0</strong><span id="gold-label" class="sr-only">gold</span></div>
         </div>
-        <div class="mast-actions"><button id="shop" class="icon-button shop-button" aria-label="Shop">🜚<span>Shop</span></button><button id="settings" class="icon-button" aria-label="Settings">⚙</button></div>
+        <div class="mast-actions"><button id="shop" class="px-btn px-btn--gold icon-button shop-button" aria-label="Shop"><span>Shop</span></button><button id="settings" class="px-btn icon-button" aria-label="Settings"></button></div>
       </div>
       <div class="journey">
         <div><span id="biome">Sunpetal Downs</span><span><em id="xp-rate"></em><span id="gate"></span></span></div>
-        <progress id="journey" max="1" value="0" aria-label="Party power toward the next renown"></progress>
+        <progress id="journey" class="px-bar" max="1" value="0" aria-label="Party power toward the next renown"></progress>
       </div>
     </header>
-    <div id="encounter" class="encounter" hidden></div>
-    <div id="notice" class="notice" role="status" hidden></div>
+    <div id="encounter" class="encounter px-panel" hidden></div>
+    <div id="notice" class="notice px-panel" role="status" hidden></div>
     <footer class="controls">
-      <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
-      <div id="hint" class="hint" role="status" hidden></div>
-      <nav aria-label="Expedition" class="tabs">
-        <button id="world-tab" class="nav-action tab" aria-current="page"><span class="tab-icon" aria-hidden="true">◈</span><span>World</span></button>
-        <button id="heroes" class="nav-action tab"><span class="tab-icon" aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="pip xp-pip" hidden>Level up!</i></button>
-        <button id="gear" class="nav-action tab"><span class="tab-icon" aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="pip" hidden>Upgrade!</i></button>
-        <button id="map" class="nav-action tab"><span class="tab-icon" aria-hidden="true">◎</span><span>Map</span></button>
+      <div class="steer px-panel px-panel--dark" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
+      <div id="hint" class="hint px-panel px-panel--gold" role="status" hidden></div>
+      <nav aria-label="Expedition" class="tabs px-panel">
+        <button id="world-tab" class="tab" aria-current="page"><span class="tab-icon" aria-hidden="true"></span><span>World</span></button>
+        <button id="heroes" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Heroes</span><i id="heroes-ready" class="pip xp-pip" hidden>Level up!</i></button>
+        <button id="gear" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Gear</span><i id="gear-ready" class="pip" hidden>Upgrade!</i></button>
+        <button id="map" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Map</span></button>
       </nav>
     </footer>
     <div id="scrim" class="scrim" hidden></div>
-    <dialog id="sheet" aria-labelledby="sheet-title">
+    <dialog id="sheet" class="px-panel" aria-labelledby="sheet-title">
       <div class="sheet-head">
         <div class="sheet-titles"><h1 id="sheet-title"></h1><p id="sheet-sub" class="sheet-sub"></p></div>
-        <button id="close-sheet" class="icon-button" aria-label="Close">×</button>
+        <button id="close-sheet" class="px-btn icon-button" aria-label="Close"></button>
       </div>
       <div id="sheet-content"></div>
     </dialog>

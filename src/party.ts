@@ -42,6 +42,7 @@ import { isPromoted } from './jobs/state';
 import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
 import { drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
+import { PIXEL_FONT } from './ui/font';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -662,7 +663,7 @@ const fDy = new Float32Array(FLOATS);
 const fSize = new Uint8Array(FLOATS);
 const fAge = new Float32Array(FLOATS);
 const fLife = new Float32Array(FLOATS);
-const FONTS = ['', '', '', '', '', '', '', 'bold 7px monospace', 'bold 8px monospace', 'bold 9px monospace', 'bold 10px monospace', 'bold 11px monospace'];
+const FONTS = ['', '', '', '', '', '', '', `bold 7px ${PIXEL_FONT}`, `bold 8px ${PIXEL_FONT}`, `bold 9px ${PIXEL_FONT}`, `bold 10px ${PIXEL_FONT}`, `bold 11px ${PIXEL_FONT}`];
 // Damage fan around the foe (screen px from its middle), one slot per hero on the side that
 // hero stands, so numbers from different heroes never land on the same spot.
 const FAN_X = [-28, -12, 12, 28];

@@ -28,7 +28,7 @@ export function openSpellGallery() {
   const list = entries();
   const wrap = document.createElement('div');
   wrap.className = 'vfx-gallery';
-  wrap.innerHTML = `<header><strong>Spell gallery</strong> <small>dev</small><button class="chip" data-x>Close</button></header>`;
+  wrap.innerHTML = `<header><strong>Spell gallery</strong> <small>dev</small><button class="px-btn px-btn--chip" data-x>Close</button></header>`;
   const sel = document.createElement('select');
   list.forEach((e, k) => sel.append(new Option(e.label, String(k))));
   const levels = document.createElement('div');
@@ -37,11 +37,11 @@ export function openSpellGallery() {
   const lvBtns: HTMLButtonElement[] = [];
   for (let l = 1; l <= VFX_LEVEL_MAX; l++) {
     const b = document.createElement('button');
-    b.className = 'chip'; b.textContent = `L${l}`;
+    b.className = 'px-btn px-btn--chip'; b.textContent = `L${l}`;
     b.onclick = () => { level = l; grid = false; sync(); restart(); };
     lvBtns.push(b); levels.append(b);
   }
-  const mk = (label: string, on: () => void) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = label; b.onclick = on; return b; };
+  const mk = (label: string, on: () => void) => { const b = document.createElement('button'); b.className = 'px-btn px-btn--chip'; b.textContent = label; b.onclick = on; return b; };
   const gridBtn = mk('Compare L1–L6', () => { grid = !grid; sync(); restart(); });
   const recast = mk('Recast (new seed)', () => { seed++; restart(); });
   const autoBtn = mk('', () => { auto = !auto; sync(); });

@@ -4,6 +4,7 @@
 import { avatar } from '../art';
 import { heroNames, type Game } from '../economy';
 import { jobOf, withArticle } from './data';
+import { PixelPanel } from '../ui/pixel';
 
 export type FanfareCue = 'start' | 'hero' | 'finale';
 type Fanfare = (cue: FanfareCue, hero?: number) => void;
@@ -32,12 +33,14 @@ export function playClassChange(g: Game, who: number[], sound: (name: 'levelup' 
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const banner = document.createElement('div');
-    banner.className = 'cc-banner';
+    banner.className = 'cc-banner px-panel';
     banner.setAttribute('aria-live', 'polite');
     const hint = document.createElement('small');
     hint.className = 'cc-hint';
     hint.textContent = 'Tap to continue';
-    wrap.append(cv, banner, hint);
+    const frameBox = PixelPanel('cc-frame');
+    frameBox.append(cv);
+    wrap.append(frameBox, banner, hint);
     document.body.append(wrap);
     const ctx = cv.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;

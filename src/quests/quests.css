@@ -1,64 +1,51 @@
-/* Quests UI (docs/quests-design.md §6). Uses the tokens and card styles from style.css. */
+/* Quests UI (docs/quests-design.md §6), on the 16-bit kit (src/ui/theme.css) and the row styles
+   in style.css. The dialogue box itself is a PixelDialog. */
 
-/* A fifth tab (World / Heroes / Gear / Map / Quests): equal columns, slightly smaller labels. */
-nav.has-quests { grid-template-columns: repeat(5, 1fr); gap: 1.4cqw; }
-nav.has-quests .tab { font-size: clamp(11px, 3.1cqw, 19px); padding-inline: .1em; }
-.quests-tab:not(.selected) .tab-icon { color: #ffd792; }
-
-/* One slim line under the region strip; tap to open. */
+/* One slim window under the region strip; tap to open. */
 .quest-tracker {
-  pointer-events: auto; display: block; width: 100%; margin-top: 4px; padding: 3px 9px;
-  border: 1px solid #f3c57566; border-radius: 7px; background: #232a39d9; color: #fff0d3;
-  font: 600 clamp(10px, 2.8cqw, 15px)/1.35 system-ui, sans-serif; text-align: left;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px #1c1830;
+  pointer-events: auto; display: block; width: 100%; margin-top: calc(2 * var(--px)); padding: 0 calc(3 * var(--px));
+  min-height: 0; color: var(--text); font: 400 var(--fs-s)/1.6 var(--font); text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.quest-tracker:hover { background: #2e3548e6; }
-.quest-tracker.ready { color: #a8f0c6; border-color: #6fdc8c99; }
+.quest-tracker.ready { color: var(--xp); --win: var(--win-green); border-image-source: var(--frame-green); }
 
-.q-meta { margin-bottom: 1.6cqw; }
-.q-card { align-items: flex-start; }
-.q-card.tracked { border-color: #e6b36a; }
-.q-card.ready { border-color: #6fdc8c; background: #27352f; }
+.q-meta { margin-bottom: calc(2 * var(--px)); }
+.q-card { display: flex; align-items: flex-start; gap: calc(3 * var(--px)); padding: calc(2 * var(--px)); margin-bottom: calc(2 * var(--px));
+  border: var(--px) solid var(--ink); background: #00000038;
+  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22; }
+.q-card.tracked { border-color: var(--gold); }
+.q-card.ready { border-color: var(--xp); background: #2c8a5833; }
 .q-card.done { opacity: .75; }
 .q-icon {
-  flex: 0 0 auto; display: grid; place-items: center; width: clamp(30px, 8cqw, 46px); height: clamp(30px, 8cqw, 46px);
-  border-radius: 6px; background: #383b51; color: var(--gold); font-size: clamp(15px, 4.2cqw, 24px);
+  flex: 0 0 auto; display: grid; place-items: center; width: calc(16 * var(--px)); height: calc(16 * var(--px));
+  border: var(--px) solid var(--ink); background: #10143a; color: var(--gold); font: 400 var(--fs-l)/1 var(--font);
 }
 .q-card .row-info small { line-height: 1.3; }
-.q-step { color: #ffe0a1 !important; }
-.q-reward { color: #a8f0c6 !important; }
-.q-giver { color: #a59fb0 !important; }
-.q-bar { height: 5px; margin-top: 5px; border-radius: 3px; background: #4a515c; overflow: hidden; }
-.q-bar i { display: block; height: 100%; width: 0; background: #efbf75; transition: width .3s; }
-.q-card.ready .q-bar i { background: #6fdc8c; }
-.q-actions { display: grid; gap: 1.2cqw; flex: 0 0 auto; justify-items: stretch; }
-.q-actions .buy, .q-actions .gold-button { min-width: 17cqw; }
-.buy.q-abandon { background: #3a3346; border-color: #6e6378; color: #e8d6d6; }
-.q-tracked { display: grid; place-items: center; min-height: 32px; color: #e6b36a; font-size: clamp(10px, 2.6cqw, 14px); font-weight: 700; }
-.q-toggle { width: 100%; margin: 1.6cqw 0 .6cqw; }
-.q-toggle.on { border-color: #ffdf9b; box-shadow: inset 0 0 0 1px #ffdf9b, inset 0 -3px #1d202d83; color: #ffe0a1; }
-.q-streak { margin: -.6cqw 0 1.6cqw; color: #ffd792; }
-.q-board { margin-top: 1cqw; }
+.q-step { color: var(--gold-hi) !important; }
+.q-reward { color: var(--xp) !important; }
+.q-giver { color: #a8acc8 !important; }
+/* Progress: a PixelBar look on the existing <div class="q-bar"><i></i></div>. */
+.q-bar { height: calc(3 * var(--px)); margin-top: calc(2 * var(--px)); border: var(--px) solid var(--ink); background: #20244a; overflow: hidden; }
+.q-bar i { display: block; height: 100%; width: 0; background: linear-gradient(var(--gold-hi) 0 34%, var(--gold) 0 70%, var(--gold-lo) 0); transition: width .3s steps(4); }
+.q-card.ready .q-bar i { background: linear-gradient(var(--xp-hi) 0 34%, var(--xp) 0 70%, var(--xp-lo) 0); }
+.q-actions { display: grid; gap: calc(2 * var(--px)); flex: 0 0 auto; justify-items: stretch; }
+.q-actions .px-btn { min-width: calc(34 * var(--px)); }
+.q-abandon, .q-skip { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--px) var(--px) 0 var(--ink); }
+.q-tracked { display: grid; place-items: center; min-height: 32px; color: var(--gold); font: 700 var(--fs-xs) var(--font); }
+.q-toggle { width: 100%; margin: calc(2 * var(--px)) 0 var(--px); }
+.q-toggle.on { --face: #3a5ad0; color: var(--gold-hi); }
+.q-streak { margin: calc(-1 * var(--px)) 0 calc(2 * var(--px)); color: var(--gold); }
+.q-board { margin-top: var(--px); }
 
 .q-beat {
-  display: flex; align-items: center; gap: 2.2cqw; padding: 2cqw; margin-bottom: 2cqw;
-  border-radius: 9px; border: 1px solid #c9b8ff; background: #2f2c46;
+  display: flex; align-items: center; gap: calc(3 * var(--px)); padding: calc(2 * var(--px)); margin-bottom: calc(3 * var(--px));
+  border: var(--px) solid var(--magic); background: #5c3ca055;
 }
-.q-beat-icon { font-size: clamp(18px, 5cqw, 28px); color: #c9b8ff; width: 1.6em; text-align: center; }
+.q-beat-icon { font: 400 var(--fs-xl)/1 var(--font); color: var(--magic); width: 1.6em; text-align: center; }
 
-/* Pixel dialogue box. */
-.q-dialogue {
-  display: flex; gap: 3cqw; align-items: flex-start; padding: 3cqw; min-height: 34cqw;
-  border: 2px solid #e6d6b0; border-radius: 4px; background: #1c1f2e;
-  box-shadow: inset 0 0 0 2px #3c3550, 0 4px #12142080; cursor: pointer;
-}
-.q-dialogue.narrator { border-color: #8f88a8; }
-.q-dialogue.narrator p { font-style: italic; color: #d8d0e8; }
-.q-portrait { width: clamp(52px, 15cqw, 84px) !important; height: clamp(52px, 15cqw, 84px) !important; border: 2px solid #6b6274; }
-.q-words { min-width: 0; flex: 1; }
-.q-words strong { display: block; margin-bottom: 1cqw; color: var(--gold); font: bold clamp(14px, 3.8cqw, 22px) Georgia, serif; }
-.q-words p { font: clamp(13px, 3.6cqw, 20px)/1.45 ui-monospace, monospace; color: var(--cream); }
-.q-dialogue-bar { display: flex; align-items: center; justify-content: flex-end; gap: 2cqw; margin-top: 2.4cqw; }
+/* Dialogue (PixelDialog): roomy, with a framed portrait. */
+.q-dialogue { min-height: calc(56 * var(--px)); }
+.q-portrait { width: calc(28 * var(--px)) !important; height: calc(28 * var(--px)) !important; }
+.q-dialogue-bar { display: flex; align-items: center; justify-content: flex-end; gap: calc(3 * var(--px)); margin-top: calc(3 * var(--px)); }
 .q-dialogue-bar small { margin-right: auto; }
-.buy.q-skip { background: #3a3346; border-color: #6e6378; color: #e8d6d6; }
 @media (prefers-reduced-motion: reduce) { .q-bar i { transition: none; } }
