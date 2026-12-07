@@ -1,4 +1,4 @@
-import { avatar, box, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
+import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import { BLOCKED, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
@@ -11,16 +11,18 @@ import { Explorer, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, earnGold, earnXp, encounterLevel, interval, loot,
-  format, gearCap, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
+  attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
+  format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
 } from './economy';
+import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
   boatPose, drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, setHeroStates, setNumberFormat, shownHp, stepTurns, turnsBusy,
 } from './party';
-import { JobBattle, heroMaxHp } from './jobs/battle';
+import { JobBattle } from './jobs/battle';
 
 setNumberFormat(format);
 
@@ -82,6 +84,8 @@ function project(side: number, fwd: number) {
 
 const TURN_RATE = 2.4;
 const TRAVEL_FADE = 1.2;
+/** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
+const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
 /** Seconds without input before autopilot detours and danger avoidance resume. */
 const IDLE_AUTOPILOT = 6;
@@ -224,6 +228,8 @@ interface Battle {
   foe: Target; hp: number; max: number; elapsed: number;
   next: number[]; actions: number[]; swing: number[]; cast: number[];
   floats: Float[]; fx: Fx[]; flash: number; done: number;
+  /** Damage taken since the last hit float, time to the next foe hit, and the hero last struck. */
+  hurt: number; hitIn: number; struck: number; struckAt: number;
 }
 
 export class World {
@@ -242,6 +248,7 @@ export class World {
   private treasure: { p: V3; tier: number } | null = null;
   private battle: Battle | null = null;
   private rewardFloats: Float[] = [];
+  private heroFloats: Float[] = [];
   private manualUntil = 0;
   private spawnCount = 0;
   private nextRegionCheck = 0;
@@ -271,6 +278,10 @@ export class World {
   /** [jobs] Hero HP, statuses and job AI for fights (docs/jobs-design.md §5). */
   readonly jobs = new JobBattle();
   private seaTiles = 0;
+  /** Resting at a campfire to recover HP, and the defeat/respawn sequence. */
+  private resting = false;
+  private defeat: { t: number; respawned: boolean; name: string } | null = null;
+  private farmShown = false;
   private arrived = new Map<string, number>();
   /** Optional heading bias from a module: a target point the autopilot drifts toward (drag overrides). */
   bias: V3 | null = null;
@@ -321,6 +332,8 @@ export class World {
 
   get status() {
     const b = this.battle;
+    if (this.defeat) return { label: 'The party has fallen…', battle: false, boss: false, timer: 0 };
+    if (this.resting) return { label: 'Resting at a campfire', battle: false, boss: false, timer: 0 };
     if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
@@ -420,6 +433,10 @@ export class World {
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
     this.power = partyPower(this.game);
     this.game.level = encounterLevel(this.placeLevel, this.power);
+    if (this.farmShown && !farming(this.game.world!, this.power)) {
+      this.farmShown = false;
+      this.signals.toast({ title: 'Stronger!', detail: 'The party heads for the frontier again.', tone: 'level' });
+    }
     if (id === this.region) return;
     this.region = id;
     const reg = this.planet.regions[id];
@@ -437,6 +454,7 @@ export class World {
     const w = g.world!;
     this.clock += dt;
     this.chart.update(w.p);
+    if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
     this.updateAmbient(dt);
     this.updateTravel(dt);
@@ -454,7 +472,7 @@ export class World {
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
-    if (!this.battle) {
+    if (!this.battle && !this.resting) {
       const step = SPEED * dt;
       let next = walk(w.p, w.f, step);
       if (this.chart.blocked(next.p)) {
@@ -478,6 +496,7 @@ export class World {
       }
     }
     this.updateBoat(dt);
+    this.recover(dt);
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
       this.explorer.reveal(w.p, this.tileSource);
@@ -486,10 +505,11 @@ export class World {
     if (this.delve && !this.battle && !this.travel && this.clock >= this.delve.next) this.delveFight();
     for (const f of this.rewardFloats) f.age += dt;
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
+    for (const f of this.heroFloats) f.age += dt;
+    this.heroFloats = this.heroFloats.filter(f => f.age < 0.9);
 
     if (this.battle) this.fight(dt);
-    else if (!this.travel) this.explore();
-    if (!this.battle) this.jobs.regen(dt, this.inTown); // [jobs]
+    else if (!this.travel && !this.resting) this.explore();
     this.emitPlace();
 
     if (!this.treasure && !this.battle && !this.travel && this.clock >= this.nextChest) {
@@ -511,6 +531,54 @@ export class World {
       }
     }
   }
+
+  /** HP recovery out of battle: walking, resting at a campfire when low, faster in towns. */
+  private recover(dt: number) {
+    const g = this.game;
+    if (this.battle) return;
+    const hp = g.hp ?? 1;
+    if (!this.resting && hp < REST_AT) this.resting = true;
+    const rate = this.resting ? REST_RATE : this.inTown ? TOWN_RATE : REGEN;
+    g.hp = Math.min(1, hp + rate * dt);
+    if (this.resting && g.hp >= REST_UNTIL) this.resting = false;
+  }
+
+  /** HP reached 0: the heroes fall, then regroup at a camp (design §4.5). */
+  private wipe() {
+    this.battle = null; this.enemy = null; this.treasure = null; this.delve = null;
+    this.resting = false; this.path = [];
+    this.game.hp = 0;
+    this.heroFloats = [];
+    this.jobs.end(); // [jobs]
+    this.defeat = { t: 0, respawned: false, name: '' };
+    this.signals.music('overworld');
+  }
+
+  private updateDefeat(dt: number) {
+    const d = this.defeat!, g = this.game, w = g.world!;
+    d.t += dt;
+    if (!d.respawned && d.t >= FALL + DIM) {
+      const power = partyPower(g);
+      const camp = respawnPoint(g.seed, w, power, this.pos);
+      recordWipe(w, power, Date.now());
+      this.jump(camp.p, camp.f);
+      w.camp = camp.p;
+      g.hp = RESPAWN_HP;
+      d.respawned = true; d.name = camp.name;
+      const farm = farming(w, power);
+      this.farmShown = farm;
+      this.signals.toast(farm
+        ? { title: 'Your heroes need upgrades', detail: `Beaten again. The party regroups at ${camp.name} and trains nearby until you level heroes or upgrade gear.`, tone: 'boss' }
+        : { title: 'The party was defeated', detail: `They regroup at ${camp.name}. Spend XP and gold to grow stronger.`, tone: 'boss' });
+      this.signals.save();
+    }
+    if (d.t >= FALL + DIM + RISE) this.defeat = null;
+  }
+
+  /** Farm mode after repeated wipes: the HUD shows an upgrade nudge until power rises. */
+  get needsUpgrades() { return farming(this.game.world!, this.power); }
+
+  get resting_() { return this.resting; }
 
   /** Smooth the palette weights toward what is under and ahead of the party (≈2 s time constant). */
   private updateAmbient(dt: number) {
@@ -588,8 +656,17 @@ export class World {
       const f = turn(p, fi, a);
       return { a, d: danger(seed, walk(p, f, 40).p, spawn), f };
     };
+    const w = this.game.world!;
+    const farm = farming(w, this.power);
+    if (farm && w.camp && angle(p, w.camp) * RADIUS > FARM_RADIUS) {
+      // Farm mode: stay near the camp, where the fights are winnable.
+      this.pole = norm(cross(p, bearingTo(p, w.camp)));
+      w.pole = this.pole;
+      this.path = [];
+      return;
+    }
     const ahead = at(0);
-    if (!force && ahead.d <= this.power + 1) return;
+    if (!force && ahead.d <= dangerLimit(this.power, farm)) return;
     const options = [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI].map(at);
     const best = options.reduce((m, o) => o.d < m.d ? o : m, options[0]);
     if (!force && best.d >= ahead.d) return;
@@ -855,7 +932,7 @@ export class World {
     this.battle = {
       foe, hp: max, max, elapsed: 0,
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
-      floats: [], fx: [], flash: 0, done: 0,
+      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9,
     };
     // [jobs]
     this.jobs.begin(this.game, {
@@ -881,12 +958,14 @@ export class World {
       if (b.done <= 0) this.finish(true);
       return;
     }
-    // [jobs] The foe's turn: real damage on one hero (see jobs/battle.ts).
-    const hit = jb.foeStep(g, dt);
-    if (hit) {
-      queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroMaxHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
-      if (jb.wiped()) { this.finish(false, 'wiped'); return; }
-    }
+    // The foe hits back (design §4.5): the party HP pool g.hp drains continuously and stays the
+    // balance authority. [jobs] Ward/Drag scale the drain, and job foe turns spread it over the
+    // heroes (per-hero HP, KOs, cover) instead of the old cosmetic hit floats.
+    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt * jb.painScale();
+    g.hp = (g.hp ?? 1) - pain;
+    const hit = jb.foeStep(g, dt, pain);
+    if (hit) queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
+    if (g.hp <= 0 || jb.wiped()) { this.wipe(); return; }
     const lvl = b.foe.level ?? g.level;
     let fled = false;
     for (let i = 0; i < 4 && b.hp > 0 && !fled; i++) {
@@ -901,13 +980,16 @@ export class World {
       const r = jb.act(g, i, { atk: attack(g, i), crit, roll, special, foeGold: monsterGold(g, lvl, b.foe.look.size) }, b.hp / b.max);
       if (r.skip) continue;
       if (r.gold) earnGold(g, r.gold);
+      // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
+      const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
+      if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
       b.hp = Math.max(0, b.hp - r.dmg);
       if (r.support || (r.name && !(r.choice === 'attack' && !special))) b.cast[i] = 0;
       else b.swing[i] = 0;
       const physical = r.choice === 'strike' || r.choice === 'drain' || r.choice === 'sacrifice' || r.choice === 'jump' || (r.choice === 'dance' && !r.support);
       queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
         support: r.support, weak: r.weak, gold: r.gold, physical,
-        heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroMaxHp(g, x.target)) })),
+        heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) })),
       });
       if (r.flee) fled = true;
     }
@@ -1006,7 +1088,10 @@ export class World {
     const g = this.game;
     const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
     const r = loot(g, slot, tier);
-    if (r.equipped) {
+    if (r.stashed) {
+      this.signals.sound('loot');
+      this.signals.toast({ title: `Found a Tier ${tier} ${slots[slot % 3].toLowerCase()}!`, detail: `${source} · Equip it in Gear`, gear: slot, tone: 'loot' });
+    } else if (r.equipped) {
       this.signals.sound('loot');
       this.signals.toast({ title: 'New gear equipped!', detail: `${source} · Tier ${tier}`, gear: slot, tone: 'loot' });
     } else {
@@ -1141,17 +1226,26 @@ export class World {
       for (let i = 0; i < 4; i++) {
         const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8)
           : cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
+        // Defeat: each hero topples and fades in turn; after the camp respawn they fade back in.
+        const d = this.defeat;
+        const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
+        const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
         // Half-circle around the foe in fights, spread zig-zag while walking (party.ts).
         place(partySide(i), partyFwd(i, b), () => {
+          ctx.globalAlpha = (1 - fall * 0.85) * rise;
           ctx.translate(0, -hop);
-          drawHero(ctx, g, i, b, this.clock);
+          if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
+          drawHero(ctx, g, i, b, d || this.resting ? 0 : this.clock);
+          ctx.globalAlpha = 1;
         });
       }
     }
+    if (this.resting && t <= 0.5) place(0, 1.1, () => camp(ctx));
 
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
     drawShots(ctx);   // projectiles and fanned floating numbers (screen space)
     this.drawWeather();
+    this.drawHp();
     const tr = this.travel;
     if (tr) {
       const k = tr.phase === 'out' ? tr.t / TRAVEL_FADE : 1 - tr.t / TRAVEL_FADE;
@@ -1165,6 +1259,13 @@ export class World {
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = ink;
+    for (const fl of this.heroFloats) {
+      ctx.globalAlpha = clamp(1.2 - fl.age * 1.3, 0, 1);
+      const y = 176 - fl.age * 18;
+      ctx.strokeText(fl.text, 90 + fl.x, y);
+      ctx.fillStyle = fl.color;
+      ctx.fillText(fl.text, 90 + fl.x, y);
+    }
     for (const fl of this.rewardFloats) {
       if (fl.age < 0) continue;
       ctx.globalAlpha = clamp(1.5 - fl.age, 0, 1);
@@ -1174,6 +1275,27 @@ export class World {
       ctx.fillText(fl.text, 90, y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** Party HP bar under the heroes (shown when hurt or fighting), and the defeat dimming. */
+  private drawHp() {
+    const ctx = this.ctx, g = this.game;
+    const hp = clamp(g.hp ?? 1, 0, 1);
+    const d = this.defeat;
+    if (hp < 0.995 || this.battle || d) {
+      const x = 68, y = 222, w = 44;
+      box(ctx, ink, x - 1, y - 1, w + 2, 5);
+      box(ctx, '#3a2030', x, y, w, 3);
+      const fill = Math.round(w * hp);
+      if (fill) box(ctx, hp > 0.6 ? '#7ee07a' : hp > REST_AT ? '#f0d060' : '#ff6a5a', x, y, fill, 3);
+      box(ctx, '#ffffff55', x, y, fill, 1);
+    }
+    if (d) {
+      const k = d.t < FALL ? d.t / FALL * 0.35 : d.t < FALL + DIM ? 0.35 + (d.t - FALL) / DIM * 0.5 : 0.85 * (1 - (d.t - FALL - DIM) / RISE);
+      ctx.globalAlpha = clamp(k, 0, 0.85);
+      box(ctx, '#0a0612', 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
   }
 
   /** Weather particles; each palette's count and alpha follow its share of the ambient blend. */

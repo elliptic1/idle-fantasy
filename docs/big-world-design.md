@@ -177,12 +177,12 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 
 ### 4.1 Danger field
 
-`D(p) = 11 · smooth(θ / π) + w(θ) · (2 · (n(p) − 0.5) + 3 · dread(p))`
+`D(p) = 11 · (θ / π)^0.8 + w(θ) · (2 · (n(p) − 0.5) + 3 · dread(p))`
 
-- θ is the great-circle angle from the spawn point. That gives 0 at spawn, about 5.5 at the equator from spawn, and 11 at the antipode.
+- θ is the great-circle angle from the spawn point. That gives 0 at spawn, about 6.3 at the equator from spawn, and 11 at the antipode. The power curve (1.1 balance; it was a smoothstep) makes danger rise right away near the start, so an idle party meets its frontier within the first ~1,000 tiles.
 - `n` is low-frequency noise (period ~1,500 tiles), which adds ±1 level of local variation.
 - `dread` is ridged noise, thresholded into **Dread zones** (~8% of the surface) that add up to +3. They're marked red on the map. At sea they show as Maelstrom waters. These are the tough zones you steer around.
-- `w(θ)` ramps from 0 to 1 over the first 800 tiles, so the start is always calm.
+- `w(θ)` ramps from 0 to 1 over the first 3,000 tiles, so the start is never a noise spike.
 - A region's displayed level is D at its seed point. Encounters use D where the encounter happens, so levels change smoothly across borders.
 
 ### 4.2 Party power and encounter level
@@ -194,7 +194,7 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
   - `e(L) = L` up to 9, then `9 + 0.6 (L − 9)`, so numbers stay readable forever;
   - loot tier ≤ `tierCap(e(L))`.
 - **Fights can fail.** A normal fight that lasts 30 s ends with "The party retreats", with no penalty; then autopilot turns away. At L = P + 2 a fight takes about 46 s, so zones more than about two levels above you are effectively walls. They're soft walls you outgrow, not gates.
-- **Renown** replaces 1.0's `unlocked` for the caps. It is the highest floor(L) of a foe defeated **while watched**:
+- **Renown** replaces 1.0's `unlocked` for the caps. It is the highest L of a foe defeated **while watched**, rounded to the nearest level (rounding, not floor, so the party floor P − 1.5 can never freeze renown below the caps it needs):
   - `levelCap = 12 + 10·renown`, `gearCap = 15 + 12·renown`.
   - Offline time and purchases never raise renown, so they can't skip the adventure.
 - The HUD shows region name · Lv N, and a colour against party power: green ≤ P, yellow ≤ P+1, red above.
@@ -239,7 +239,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **No death loops.**
   - After **2 wipes within 45 minutes** with no real power gain (P not more than 0.1 above P at the last wipe), the party enters **farm mode**.
   - In farm mode the autopilot turns away from anything above P − 0.2 and stays within ~300 tiles of the camp. The HUD shows **"Your heroes need upgrades"**: a badge on Heroes and Gear plus a one-time toast.
-  - Farm mode ends as soon as spending lifts P by more than 0.1: "Stronger! The party heads for the frontier again."
+  - Farm mode ends as soon as spending lifts P by more than 0.1: "Stronger! The party heads for the frontier again." It also lapses after **3 hours without a wipe**, so a party that can't upgrade (level cap) tries the frontier again instead of farming forever.
   - Outside farm mode the autopilot avoids zones above P + 0.6, so it pushes to the frontier but not far past it.
 - **Offline and timeskip use the same simulation** (shared code in bigworld/offline.ts):
   - It runs in encounter cycles: walk → fight at L = encounterLevel(D, P) (a great foe every ~5.5 fights) → regen, resting when low.
@@ -250,6 +250,12 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
   - A never-upgrading party stalls (first wipe, then farm mode) within roughly **15–30 minutes of walking**.
   - An engaged player who logs in twice a day and spends keeps pushing the frontier for **weeks**.
   - The antipode (danger ≈ 11) is a long-term goal.
+- **Measured** (stage g, `npx tsx tools/balance.ts <seed>`):
+  - Never spends, seed 7: first wipe at 35 min, farm mode at 50 min, never more than 1,024 tiles from the start in 6 h.
+  - Never spends, seed 11: first wipe at 100 min, farm at 110 min, max 811 tiles. Its start region is a coast-bound pocket, so the party walks ~350 tiles per 5 min but keeps turning back near spawn. The stall is the same; it is just reached later.
+  - Never spends, 48 h offline (test): stays within 2,500 tiles.
+  - Engaged, 2 × 30 min/day: day 1 P ≈ 5.1–5.4, renown 4–5. Day 7 P ≈ 6.7, renown 5–6. Day 42 P ≈ 7.2, renown 7, frontier danger ≈ 6.8–6.9, 5,600–8,300 tiles out. Progress keeps coming for weeks but slows (exponential level costs, tier caps), so the far side (danger 9–11) is months of play.
+  - Seed 11 also exposed a pre-existing spawn bug: the start clearing could sit inside a mountain massif. `findSpawn` now requires at least 6 of 16 rays from the spawn to be free of blocked tiles out to 90 tiles (tested on six seeds).
 
 ## 5. Exploration UI
 

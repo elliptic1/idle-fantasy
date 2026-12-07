@@ -75,7 +75,7 @@ test('spells unlock with hero level and every name is original to this game', ()
 test('renown: watched wins raise the caps; levels are continuous and stay readable', () => {
   const g = E.newGame(0, 3);
   assert.equal(E.levelCap(g), 12);
-  assert.ok(!E.recordKill(g, 0.7));
+  assert.ok(!E.recordKill(g, 0.4));
   assert.ok(E.recordKill(g, 2.4));
   assert.equal(g.renown, 2);
   assert.equal(E.levelCap(g), 32);
@@ -136,14 +136,32 @@ test('backwards clock leaves the high-water timestamp intact; bad saves reset', 
   assert.equal(E.readSave(JSON.stringify({ ...g, world: { p: [0, 0, 0], f: [1, 0, 0] } }), 450_000).xp, 0, 'corrupt world block resets safely');
 });
 
-test('loot auto-equips higher tiers and salvages the rest; numbers stay readable', () => {
+test('found loot waits in the stash until equipped; paid grants equip; numbers stay readable', () => {
   const g = E.newGame(0, 6);
-  assert.deepEqual(E.loot(g, 0, 2), { equipped: true, gold: 0 });
+  assert.deepEqual(E.loot(g, 0, 2), { equipped: false, stashed: true, gold: 0 });
+  assert.equal(g.gear[0].tier, 1, 'no auto-equip: power only rises when the player acts');
+  assert.deepEqual(E.stashed(g), [0]);
+  assert.ok(E.equipFound(g, 0));
   assert.equal(g.gear[0].tier, 2);
+  assert.deepEqual(E.stashed(g), []);
   const r = E.loot(g, 0, 1);
-  assert.ok(!r.equipped && r.gold > 0);
+  assert.ok(!r.equipped && !r.stashed && r.gold > 0);
+  assert.ok(E.loot(g, 1, 3, true).equipped, 'paid grants equip directly');
   assert.ok(E.lootTier(0, 0) <= E.tierCap(0));
   assert.ok(E.monsterXp(g, 9, 3) < 1e9, 'endgame boss XP stays far below billions');
+});
+
+test('fights hurt: damage scales with level, offence and defence both matter', () => {
+  const g = E.newGame(0, 6);
+  const P = E.partyPower(g);
+  const even = E.fightDamage(g, P, 1);
+  assert.ok(even > 0.04 && even < 0.12, `even fight costs ${even}`);
+  assert.ok(E.fightDamage(g, P + 0.5, 1) > even * 2.5, 'half a level above hurts a lot more');
+  assert.ok(E.fightDamage(g, P + 0.5, 2) > 0.7, 'a great foe above the party nearly wipes it');
+  assert.ok(E.fightDamage(g, P - 1.5, 1) < 0.01, 'the party floor is safe');
+  const before = E.fightDamage(g, 2, 1);
+  g.gear[1].tier = 3; g.gear[4].tier = 3; g.gear[7].tier = 3; g.gear[10].tier = 3;
+  assert.ok(E.fightDamage(g, 2, 1) < before * 0.6, 'armor reduces damage');
 });
 
 test('format abbreviates six-digit values without scientific notation or rounding into the next unit', () => {
@@ -223,22 +241,48 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.ok(E.collect(away));
 });
 
-test('offline walk: capped at 600 tiles, reveals fog, never enters much harder lands', async () => {
-  const { offlineWalk } = await import('../src/bigworld/offline');
+test('offline walk: capped at 600 tiles, reveals fog, same fights and wipes as live play', async () => {
+  const { offlineWalk, farming, FARM_RETRY } = await import('../src/bigworld/offline');
   const { planet, danger } = await import('../src/bigworld/gen');
   const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
   const seed = 2024;
   const pl = planet(seed);
-  const w = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
-  const r = offlineWalk(seed, w, 10_000, 0.5, 0);
+  const g = E.newGame(0, seed);
+  g.world = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
+  const r = offlineWalk(g, 8 * 3600, 1e12);
   assert.ok(r.walked <= 600 && r.walked > 50, `walked ${r.walked}`);
   assert.ok(r.cells > 50);
-  assert.ok(angle(w.p, pl.spawn) * RADIUS <= 601);
-  assert.ok(danger(seed, w.p, pl.spawn) <= 0.5 + 0.5 + 0.6, 'ends in lands the party can handle');
-  // A weak party facing only dangerous lands stops instead of walking in.
-  const far = { p: [-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]] as [number, number, number], f: tangent([-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]], [1, 0, 0]) };
-  const stuck = offlineWalk(seed, far, 600, 0, 0);
-  assert.ok(stuck.walked < 30, 'refuses to walk deeper into lands far above its power');
+  assert.ok(angle(g.world.p, pl.spawn) * RADIUS <= 601);
+  assert.ok(g.hp! > 0 && g.hp! <= 1);
+  // A weak party dropped near the antipode is beaten, regroups far back, and ends up farming.
+  const far = E.newGame(0, seed);
+  const anti = [-pl.spawn[0], -pl.spawn[1], -pl.spawn[2]] as [number, number, number];
+  far.world = { p: anti, f: tangent(anti, [1, 0, 0]) };
+  const lost = offlineWalk(far, 4 * 3600, 1e12);
+  assert.ok(lost.wipes >= 2, `wipes ${lost.wipes}`);
+  assert.ok(danger(seed, far.world.p, pl.spawn) < 3, 'regrouped in easier lands');
+  const last = far.world.wipes!.at(-1)!;
+  far.world.farm = true; // the sim may have let it lapse after FARM_RETRY; re-arm and check both edges
+  assert.ok(farming(far.world, E.partyPower(far), last + 60_000), 'repeated wipes switch on farm mode');
+  assert.ok(!farming(far.world, E.partyPower(far), last + FARM_RETRY + 1), 'farm mode lapses so a capped party retries');
+  assert.ok(far.world.camp, 'camp recorded');
+});
+
+test('a party that never spends stalls near the start, even left running for two days', async () => {
+  const { offlineWalk } = await import('../src/bigworld/offline');
+  const { planet } = await import('../src/bigworld/gen');
+  const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
+  const seed = 7;
+  const pl = planet(seed);
+  const g = E.newGame(0, seed);
+  g.world = { p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]) };
+  let max = 0;
+  for (let k = 0; k < 48; k++) {
+    offlineWalk(g, 3600, 1e12 + k * 3600_000, Infinity);
+    max = Math.max(max, angle(g.world.p, pl.spawn) * RADIUS);
+  }
+  assert.ok(max < 2500, `never-spending party reached ${Math.round(max)} tiles (antipode is 16,384)`);
+  assert.equal(E.partyPower(g), E.partyPower(E.newGame(0, seed)), 'no power without spending');
 });
 
 test('module hooks: event bus isolates handlers, rewards and versioned module state', async () => {

@@ -64,6 +64,10 @@ const one = new Float32Array(4 * NF);
 /** Terrain of tile (face, i, j). Identical to what generateChunk produces for that tile. */
 export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
+  return classify(seed, pl.seaLevel, tileFields(seed, face, i, j), angle(tileCenter(face, i, j), pl.spawn) * RADIUS, i, j);
+}
+
+function tileFields(seed: number, face: number, i: number, j: number) {
   const li = Math.floor(i / LATTICE), lj = Math.floor(j / LATTICE);
   latticePoint(seed, face, li, lj, one, 0);
   latticePoint(seed, face, li + 1, lj, one, NF);
@@ -76,7 +80,7 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
     const b = one[2 * NF + k] + (one[3 * NF + k] - one[2 * NF + k]) * u;
     f[k] = a + (b - a) * v;
   }
-  return classify(seed, pl.seaLevel, f, angle(tileCenter(face, i, j), pl.spawn) * RADIUS, i, j);
+  return f;
 }
 
 /** Terrain under unit vector p. */
@@ -89,8 +93,11 @@ export function terrain(seed: number, p: V3): Tile {
 export function danger(seed: number, p: V3, spawn: V3) {
   const theta = angle(p, spawn);
   const s = theta / Math.PI;
-  const base = 11 * s * s * (3 - 2 * s);
-  const w = Math.min(1, theta * RADIUS / 800);
+  // Rises steadily from the start (≈1.3 at 1,200 tiles, 3.6 a quarter of the way round, 11 at the
+  // antipode), so a party that never spends meets its frontier early (design §4.5).
+  const base = 11 * Math.pow(s, 0.8);
+  // Local variation fades in over the first 3,000 tiles, so there are no easy valleys near the start.
+  const w = Math.min(1, theta * RADIUS / 3000);
   if (w === 0) return 0;
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
   const n = fbm3(seed ^ 0xd00d, x / 1500, y / 1500, z / 1500, 2);
@@ -132,9 +139,33 @@ function findSpawn(seed: number, sea: number): V3 {
       const q = offset(p, Math.cos(a * Math.PI / 4) * 60, Math.sin(a * Math.PI / 4) * 60);
       if (elevation(seed, q) < sea) inland = false;
     }
-    if (inland) return p;
+    if (inland && open(seed, sea, p)) return p;
   }
   return [0, 0, 1];
+}
+
+/**
+ * The start must not sit in a pocket walled in by mountains (the start area itself is kept clear,
+ * so a spawn inside a massif would be an enclosed clearing). Cast 16 rays from the clearing's edge
+ * out to 90 tiles, ignoring the clearing, and require at least 6 to be free of mountains and cliffs.
+ */
+function open(seed: number, sea: number, p: V3) {
+  let clear = 0;
+  for (let a = 0; a < 16; a++) {
+    let ok = true;
+    for (let r = SAFE_RADIUS - 2; r <= 90 && ok; r += 1) {
+      const q = offset(p, Math.cos(a * Math.PI / 8) * r, Math.sin(a * Math.PI / 8) * r);
+      const t = tileOf(q);
+      if (BLOCKED[rawTile(seed, sea, t.face, t.i, t.j)]) ok = false;
+    }
+    if (ok) clear++;
+  }
+  return clear >= 6;
+}
+
+/** Tile type ignoring the start clearing (usable while the planet is being built). */
+function rawTile(seed: number, sea: number, face: number, i: number, j: number) {
+  return classify(seed, sea, tileFields(seed, face, i, j), 1e9, i, j);
 }
 
 /** Point `dx`, `dy` tiles from p in a local (arbitrary but fixed) tangent frame. */

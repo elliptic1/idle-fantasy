@@ -76,11 +76,18 @@ export class JobBattle {
   coverBy = -1; coverTurns = 0; coverK = 0.7;
   stolen = false;
   private foeTimer = 0;
+  /** Pool damage (fraction of party HP) since the last foe turn, when world.ts drives g.hp. */
+  private acc = 0;
   private foeTurns = 0;
   private turns = 0;
 
   begin(g: Game, foe: FoeInfo) {
     this.foe = foe;
+    this.acc = 0;
+    // Start from the shared party HP pool (big-world §4.5): everybody up, at the pool's level.
+    const pool = Math.max(0.01, Math.min(1, g.hp ?? 1));
+    this.hp.fill(pool);
+    this.down.fill(false);
     this.threat = foeThreat(foe.level, partyPower(g), foe.size, foe.guardian);
     this.protectTurns = this.hasteT = this.slowT = this.songT = this.coverTurns = 0;
     this.coverBy = -1;
@@ -109,6 +116,8 @@ export class JobBattle {
   wiped() { return this.down.every(Boolean); }
   /** Average party HP 0..1 (for §4.5's pool / the HUD). */
   partyHp() { return this.hp.reduce((t, h, i) => t + (this.down[i] ? 0 : h), 0) / 4; }
+  /** Multiplier on the pool's damage rate: Ward/Shield Wall (protect) and Drag (slow). */
+  painScale() { return (this.protectTurns > 0 ? this.protectK : 1) / (this.slowT > 0 ? this.slowK : 1); }
   /** Party speed multiplier from haste (divide intervals by this). */
   speed() { return this.hasteT > 0 ? this.hasteK : 1; }
 
@@ -254,8 +263,9 @@ export class JobBattle {
   }
 
   /** Advance the foe's clock; returns a hit when the foe takes its turn. */
-  foeStep(g: Game, dt: number): FoeHit | null {
+  foeStep(g: Game, dt: number, pain?: number): FoeHit | null {
     if (!this.foe) return null;
+    if (pain !== undefined) this.acc += pain;
     this.foeTimer += dt / (this.slowT > 0 ? this.slowK : 1);
     if (this.foeTimer < FOE_EVERY) return null;
     this.foeTimer -= FOE_EVERY;
@@ -269,10 +279,14 @@ export class JobBattle {
       this.coverTurns--;
     }
     const job = jobOf(g.heroes[target].job);
-    let frac = this.threat * ARMOR_CLASS_DAMAGE[job.armorClass] / job.hp;
-    if (covered) frac *= this.coverK;
     const blocked = this.protectTurns > 0;
-    if (blocked) { frac *= this.protectK; this.protectTurns--; }
+    // Pool mode: the pool damage since the last turn lands on one hero (x4: one of four shares);
+    // protect already scaled the pool via painScale(). Standalone mode uses the threat estimate.
+    const pool = pain !== undefined;
+    let frac = (pool ? this.acc * 4 : this.threat) * ARMOR_CLASS_DAMAGE[job.armorClass] / job.hp;
+    this.acc = 0;
+    if (covered) frac *= this.coverK;
+    if (blocked) { if (!pool) frac *= this.protectK; this.protectTurns--; }
     this.hp[target] = Math.max(0, this.hp[target] - frac);
     const ko = this.hp[target] <= 1e-6;
     if (ko) { this.hp[target] = 0; this.down[target] = true; if (this.coverBy === target) this.coverTurns = 0; }

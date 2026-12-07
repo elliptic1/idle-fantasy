@@ -146,3 +146,24 @@ test('chunk blend data is continuous across chunk edges and matches regionAt', (
     }
   }
 });
+
+test('the start is never a clearing walled in by mountains', () => {
+  for (const seed of [7, 11, 99, 1337, 2024, 4242]) {
+    const pl = planet(seed);
+    const t = tileOf(pl.spawn);
+    const seen = new Set([`${t.i},${t.j}`]);
+    const queue: [number, number][] = [[t.i, t.j]];
+    let far = 0;
+    while (queue.length && far < 120) {
+      const [i, j] = queue.shift()!;
+      far = Math.max(far, Math.hypot(i - t.i, j - t.j));
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const a = i + di, b = j + dj, k = `${a},${b}`;
+        if (seen.has(k) || a < 0 || b < 0 || a >= N || b >= N) continue;
+        seen.add(k);
+        if (!BLOCKED[tileAt(seed, t.face, a, b)]) queue.push([a, b]);
+      }
+    }
+    assert.ok(far >= 120, `seed ${seed}: party can only get ${far.toFixed(0)} tiles from the start`);
+  }
+});
