@@ -12,7 +12,7 @@ export interface GlobeScene { explorer: Explorer; party: V3; heading: V3; pole: 
 
 export const KIND_COLOR: Record<PoiKind, string> = {
   town: '#ffe066', port: '#ffd08a', dungeon: '#ff8a5c', landmark: '#c8c4ff', shard: '#ffffff',
-  lair: '#ff4a6a', island: '#9ff0a0', wreck: '#c0a080', marvel: '#7ad8ff',
+  lair: '#ff4a6a', island: '#9ff0a0', wreck: '#c0a080', marvel: '#7ad8ff', castle: '#f0e0ff',
 };
 
 /** Screen position of a surface point, or null when it is on the far side. */

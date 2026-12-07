@@ -215,7 +215,7 @@ Todd asked for castles and real dungeons in the classic JRPG style. Walking onto
   - `dungeon_cleared` (now with theme and floors) and `boss_defeated` (with dungeon id).
 - **`world.interiorHooks.talk(role, castle)`** may return `{ line, action? }` to replace an NPC's line, which is the quests thread's quest-giver hook. A non-null `action` callback runs when the party meets that NPC. The class-change trial (jobs, quests) hangs off the sage.
 - **Music.** `world.ambience` gains `inCastle` and `interior: { theme, floor, depth, boss }`, and the music adapter maps them to a `castle` or `dungeon` scene plus a theme for music-themes.
-- **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/analytics.ts. The 1.1 guardrail is no analytics or data collection, so it is a **local no-op**: a 50-entry in-memory ring for QA, with no network and no storage.
+- **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/bigworld/track.ts. Big World sends nothing itself: a 50-entry in-memory ring for QA, plus an optional sink. After the merge, the analytics module (branch `analytics`, src/analytics/) installs the sink with `setTrackSink`.
 
 **Saves:** `WorldSave.interiors` maps a POI id to `{ f: deepest floor, c: opened-chest bitmask per floor, m?: mini-boss beaten, b?: cleared time, o?: last offer day }`. It is capped at 300 entries, dropping the oldest. `WorldSave.inside = { id, floor }` while inside. Everything else is regenerated from the seed.
 

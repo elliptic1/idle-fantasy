@@ -43,7 +43,7 @@ let playing = false;           // false while title/prologue overlays are up
 let noticeTime = 0;
 let hudTime = 0;
 let lastSave = 0;
-let dragging: { id: number; x: number } | undefined;
+let dragging: { id: number; x: number; y: number; t: number; moved: number } | undefined;
 let steer = 0;
 let storageError = false;
 let track: Track = 'title';
@@ -384,10 +384,10 @@ function showGear() {
 // ---- Map: fogged globe + journal (Big World) ------------------------------------------------
 const KIND_LABEL: Record<string, string> = {
   town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
-  lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel',
+  lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle',
 };
 const FILTERS: [string, string[]][] = [
-  ['All', []], ['Towns', ['town', 'port']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island']],
+  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon']], ['Sights', ['landmark', 'marvel', 'island']],
   ['Wrecks', ['wreck']], ['Shards', ['shard']], ['Guardians', ['lair']],
 ];
 let mapView: GlobeView | null = null;
@@ -460,7 +460,7 @@ function showMap() {
   const counts = (kinds: string[]) => ex.journal.filter(j => kinds.includes(j.kind)).length;
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${Math.round(world.placeLevel)} · ${(ex.cellsSeen * 16).toLocaleString('en-US')} tiles explored · ` +
-    `Towns ${counts(['town', 'port'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island'])} · Shards ${ex.shards}/25`);
+    `Towns ${counts(['town', 'port', 'castle'])} · Dungeons ${counts(['dungeon'])} · Sights ${counts(['landmark', 'marvel', 'island'])} · Shards ${ex.shards}/25`);
   content.append(canvas, tools, meta);
 
   const sel = ex.journal.find(j => j.id === mapSelected);
@@ -486,7 +486,7 @@ function placeRow(j: JournalEntry, selected: boolean) {
   const reg = world.planet.regions[j.region];
   const dist = Math.round(angle(world.pos, j.p) * RADIUS);
   info.append(node('strong', '', j.name), node('small', '', `${KIND_LABEL[j.kind]} · ${reg?.name ?? ''} · ${dist.toLocaleString('en-US')} tiles away`));
-  const town = j.kind === 'town' || j.kind === 'port';
+  const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
   const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
     if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
     else { quests?.system.setAutopilot(false); /* [quests] an explicit Head there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
@@ -662,13 +662,21 @@ document.addEventListener('keydown', () => initAudio());
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary) return;
   canvas.setPointerCapture(e.pointerId);
-  dragging = { id: e.pointerId, x: e.clientX };
+  dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
 });
 canvas.addEventListener('pointermove', e => {
-  if (dragging?.id === e.pointerId) steer = Math.max(-1, Math.min(1, (e.clientX - dragging.x) / 45));
+  if (dragging?.id !== e.pointerId) return;
+  dragging.moved = Math.max(dragging.moved, Math.hypot(e.clientX - dragging.x, e.clientY - dragging.y));
+  // Inside castles and dungeons the party walks itself; drags don't steer there.
+  steer = world.interior ? 0 : Math.max(-1, Math.min(1, (e.clientX - dragging.x) / 45));
 });
 function release(e: PointerEvent) {
   if (e.pointerId !== dragging?.id) return;
+  // A short tap without dragging goes to the world (boss door, Leave, castle offers; design §2.10).
+  if (e.type === 'pointerup' && dragging.moved < 10 && performance.now() - dragging.t < 500) {
+    const r = canvas.getBoundingClientRect();
+    if (world.tap((e.clientX - r.left) / r.width * canvas.width, (e.clientY - r.top) / r.height * canvas.height)) { save(); refreshHud(); }
+  }
   dragging = undefined;
   steer = 0;
 }
@@ -742,7 +750,9 @@ function frame(now: number) {
   if (panel !== 'away') {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
-    const input = playing && !sheet.open ? steer || Number(right) - Number(left) : 0;
+    const inside = !!world.interior;
+    const input = playing && !sheet.open && !inside ? steer || Number(right) - Number(left) : 0;
+    steerBar.style.visibility = inside ? 'hidden' : '';
     world.update(dt, input);
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
