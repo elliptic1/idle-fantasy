@@ -212,12 +212,17 @@ function measureChrome() {
 }
 
 function showSheet(name: string, title: string) {
+  // Re-rendering the open panel (pick a job, upgrade, buy...) keeps the scroll position; only
+  // opening a different panel starts at the top. Callers fill `content` synchronously after
+  // this returns, so the restore runs once the new rows are in.
+  const keep = sheet.open && panel === name ? content.scrollTop : 0;
   panel = name;
   byId('sheet-title').textContent = title;
   byId('sheet-sub').textContent = SUBTITLES[name] ?? '';
   close.hidden = name === 'away';
   content.replaceChildren();
   content.scrollTop = 0;
+  if (keep) queueMicrotask(() => { content.scrollTop = keep; });
   sheet.dataset.panel = name;
   selectTab(name);
   hideHint();
@@ -474,7 +479,6 @@ function showMap() {
 
 // ---- Shop (Google Play in-app purchases; unavailable on the web build) -------------------
 function showShop() {
-  const scroll = panel === 'shop' ? content.scrollTop : 0;
   showSheet('shop', 'Shop');
   const r = rates(game);
   const intro = shop.state === 'web'
@@ -501,7 +505,6 @@ function showShop() {
   }
   if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
   content.append(node('p', 'panel-meta', 'No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
-  content.scrollTop = scroll;
   close.focus();
 }
 
