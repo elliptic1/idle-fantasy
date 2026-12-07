@@ -1,7 +1,7 @@
 // Jobs section of the Heroes screen (docs/jobs-design.md §9). DOM only; all rules live in
 // progression.ts. main.ts passes its small DOM helpers so styles stay consistent.
 import { format, heroNames, type Game } from '../economy';
-import { JOBS, jobOf } from './data';
+import { JOBS, jobOf, withArticle } from './data';
 import { isPromoted, jobLevel } from './state';
 import {
   attuneJob, canJobLevel, changeJob, jobChangeAllowed, jobLevelCap, jobLevelCost, jobLevelUp, jobUnlockStatus,
@@ -67,7 +67,7 @@ export function jobsSection(ui: JobsUi): HTMLElement {
       if (s.unlocked) {
         const b = button('Become', 'chip', () => {
           const res = changeJob(g, i, def.id, ui.where());
-          ui.changed('select', res.ok ? { title: `${heroNames[i]} is now a ${name}`, detail: `JL ${jobLevel(g, i)} · ${def.role}` } : { title: 'Can’t change jobs here', detail: res.reason });
+          ui.changed('select', res.ok ? { title: `${heroNames[i]} is now ${withArticle(name)}`, detail: `JL ${jobLevel(g, i)} · ${def.role}` } : { title: 'Can’t change jobs here', detail: res.reason });
         });
         b.disabled = !at.ok;
         r.append(b);

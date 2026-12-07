@@ -490,6 +490,9 @@ export const CLASS_CHANGE = {
   atk: 1.25, hp: 1.3, spd: 1.05, gearCap: 12,
 } as const;
 
+/** 'a Knight' / 'an Evoker'. */
+export const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
+
 export const JOB_INDEX: Record<JobId, number> = Object.fromEntries(JOB_IDS.map((id, i) => [id, i])) as Record<JobId, number>;
 export const STARTING_JOBS: JobId[] = JOBS.filter(j => j.starting).map(j => j.id);
 export const JOB_LEVEL_MAX = 8;

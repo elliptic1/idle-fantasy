@@ -21,6 +21,7 @@ import type { Sfx, Track } from './audio';
 import {
   boatPose, drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, setHeroStates, setNumberFormat, shownHp, stepTurns, turnsBusy,
+  spellOver, spellUnder, spellZoom,
 } from './party';
 import { JobBattle } from './jobs/battle';
 
@@ -988,8 +989,9 @@ export class World {
       if (r.spell) b.cast[i] = 0;
       else b.swing[i] = 0;
       const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
+      const vfx = r.vfx;
       queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
-        support: r.support, weak: r.weak, gold: r.gold, physical,
+        support: r.support, weak: r.weak, gold: r.gold, physical, vfx,
         heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) })),
       });
       if (r.flee) fled = true;
@@ -1243,8 +1245,11 @@ export class World {
     }
     if (this.resting && t <= 0.5) place(0, 1.1, () => camp(ctx));
 
+    spellUnder(ctx, W, H);   // [jobs] cast: dim, rune, aura, scorch (under the sprites)
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+    spellOver(ctx, W, H);    // [jobs] cast: the procedural effect
     drawShots(ctx);   // projectiles and fanned floating numbers (screen space)
+    spellZoom(ctx, W, H);    // [jobs] subtle zoom on big casts
     this.drawWeather();
     this.drawHp();
     const tr = this.travel;

@@ -15,13 +15,17 @@ import type { JournalEntry } from './bigworld/explore';
 import { angle, RADIUS } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
-import { combatPace, cycleCombatPace } from './party';
+import { combatPace, cycleCombatPace, rushCast } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { jobsSection } from './jobs/ui';
 import { canJobLevel, classChange, noteTown, refreshUnlocks } from './jobs/progression';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobLevel, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
+import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
+/** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
+const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
+if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -419,7 +423,7 @@ function showMap() {
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
   const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { rushCast(); canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const last = pts.get(e.pointerId);
     if (!last) return;
@@ -546,6 +550,8 @@ function showSettings() {
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
+    toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
+    ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),

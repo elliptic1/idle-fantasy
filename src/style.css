@@ -262,3 +262,14 @@ h1, h2, p { margin: 0; }
 .class-change .cc-banner { color: #ffdb94; font: bold 1.3em Georgia, serif; text-align: center; min-height: 1.4em; text-shadow: 0 0 8px #ffe9a0; }
 .class-change .cc-hint { color: #a9a0b8; }
 .panel-meta.cc-status { color: #ffdb94; }
+
+/* [jobs] dev spell gallery (docs §14) */
+.vfx-gallery { position: fixed; inset: 0; z-index: 60; background: #0c0e1a; color: #e8e0d0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; overflow: auto; }
+.vfx-gallery header { display: flex; align-items: center; gap: .5em; }
+.vfx-gallery header button { margin-left: auto; }
+.vfx-gallery .vfx-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vfx-gallery select { max-width: 100%; font: inherit; padding: 4px; background: #1c2034; color: inherit; border: 1px solid #44507a; border-radius: 4px; }
+.vfx-gallery .vfx-levels { display: flex; flex-wrap: wrap; gap: 4px; }
+.vfx-gallery .chip.on { background: #ffdb94; color: #201810; }
+.vfx-gallery canvas { width: min(100%, 540px); image-rendering: pixelated; border: 1px solid #44507a; align-self: center; }
+.vfx-gallery .vfx-info { color: #a9a0b8; text-align: center; }

@@ -6,7 +6,10 @@ import type { Element, Spell } from '../content';
 import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, type Ability } from './data';
 import { isMagic } from '../content';
 import { chooseAction, type BattleSnapshot, type Choice } from './ai';
-import { learnedAbilities } from './progression';
+import { learnedAbilities, skillIndex } from './progression';
+import { isPromoted, jobLevel } from './state';
+import { hash32, vfxForAbility, vfxForSkill, type SpellPlan } from './vfx/gen';
+import { vfxReduced } from './vfx/settings';
 import { ownElementOf, terrainElement, weaknessOf } from './weakness';
 
 export interface FoeInfo { boss: boolean; guardian: boolean; size: number; family: string; level: number; seed: number; biome: number; atSea: boolean }
@@ -42,6 +45,8 @@ export interface ActOut {
   choice: Choice['rule'];
   /** A spell (cast pose, magic burst); false for weapon skills, ki, songs, dances, dark sword. */
   spell: boolean;
+  /** Procedural cast effect for spells (docs §14); absent for everything else. */
+  vfx?: SpellPlan;
 }
 export interface FoeHit { target: number; frac: number; covered: boolean; ko: boolean; blocked: boolean }
 
@@ -183,6 +188,7 @@ export class JobBattle {
         out.name = input.special.name;
         out.spell = job.magic.base.length > 0 && isMagic(input.special.element);   // only mages cast their hero-level skill
         hit(input.special.power, input.special.element);
+        if (out.spell) out.vfx = vfxForSkill(input.special, skillIndex(g, i, input.special), { jl: jobLevel(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), reduced: vfxReduced() });
       }
       else hit(1, null);
       return out;
@@ -258,6 +264,7 @@ export class JobBattle {
       case 'flee': out.support = true; out.flee = true; break;
       case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; break;
     }
+    if (out.spell) out.vfx = vfxForAbility(ab, { jl: jobLevel(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
     return out;
   }
 

@@ -3,7 +3,7 @@
 // DOM + canvas only; the rules live in progression.ts. Tap to skip ahead / continue.
 import { avatar } from '../art';
 import { heroNames, type Game } from '../economy';
-import { jobOf } from './data';
+import { jobOf, withArticle } from './data';
 
 export type FanfareCue = 'start' | 'hero' | 'finale';
 type Fanfare = (cue: FanfareCue, hero?: number) => void;
@@ -63,7 +63,7 @@ export function playClassChange(g: Game, who: number[], sound: (name: 'levelup' 
         fired = k;
         const i = order[k];
         cue('hero', i);
-        banner.textContent = `${heroNames[i]} became a ${jobOf(g.heroes[i].job).adv.name}!`;
+        banner.textContent = `${heroNames[i]} became ${withArticle(jobOf(g.heroes[i].job).adv.name)}!`;
       }
       if (t >= total && fired === order.length - 1 && !done) {
         done = true;

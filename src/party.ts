@@ -18,6 +18,8 @@ import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
 import type { Element } from './content';
 import type { Sfx } from './audio';
+import type { SpellPlan } from './jobs/vfx/gen';
+import { drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -153,7 +155,16 @@ export interface TurnExtra {
   physical?: boolean;
   /** Foe turns: damage shown on the hit hero, and why it was reduced. */
   amount?: number; ko?: boolean; blocked?: boolean; covered?: boolean;
+  /** [jobs] procedural spell effect (docs §14): makes this a full cast sequence. */
+  vfx?: SpellPlan;
 }
+// [jobs] spell casts: the plan of the cast on screen, tap-to-rush, and the lingering scorch decal.
+let cast: SpellPlan | null = null;
+let rush = 1;
+let linger: { plan: SpellPlan; at: P; age: number } | null = null;
+const SPELL_TURN = 1.35;   // seconds per cast at Normal pace (1.0-1.6 s; less when the queue backs up)
+const footX = new Float32Array(4), footY = new Float32Array(4);
+let foeFootX = 90, foeFootY = 170;
 const qFoe = new Uint8Array(Q);
 const qExtra: (TurnExtra | null)[] = new Array(Q).fill(null);
 let foeDriven = false;
@@ -191,6 +202,7 @@ function resetFor(b: BattleView) {
   turnsTaken.fill(0);
   fLive.fill(0);
   fxEl = null;
+  cast = null; linger = null; rush = 1;
 }
 
 /**
@@ -253,6 +265,7 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null; cur.extra = qExtra[q];
       cur.target = qHero[q];
       cur.dur = Math.max(0.3, FOE_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
+      cast = null;
     } else if (qLen) {
       const q = qHead;
       qHead = (qHead + 1) % Q; qLen--;
@@ -260,6 +273,9 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       cur.active = true; cur.kind = 0; cur.hero = qHero[q]; cur.t = 0; cur.impacted = false;
       cur.dmg = qDmg[q]; cur.crit = qCrit[q] === 1; cur.hits = qHits[q]; cur.spell = qSpell[q]; cur.el = qEl[q];
       cur.dur = Math.max(0.24, HERO_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
+      cast = cur.extra?.vfx ?? null;
+      rush = 1;
+      if (cast) cur.dur = clamp(SPELL_TURN * k / (1 + 0.2 * Math.min(qLen, 6)), 0.85, 1.6);
       turnsTaken[cur.hero]++;
       if (cur.spell) floatAt(1, cur.hero, cur.spell, '#bfe8ff', 0, 0, 8, cur.dur + 0.25);
     } else if (!foeDriven && b.hp > 0 && b.done <= 0 && b.elapsed > 1 && sinceFoe > FOE_EVERY * k) {
@@ -267,18 +283,20 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null; cur.extra = null;
       cur.target = mix32(b.foe.look.seed, foeTurns++) % 4;
       cur.dur = FOE_TURN * k;
+      cast = null;
     }
   }
+  if (linger) { linger.age += dt / 1.6; if (linger.age >= 1) linger = null; }
   if (!cur.active) return;
-  cur.t += dt / cur.dur;
-  if (!cur.impacted && cur.t >= (cur.kind ? FOE_IMPACT : IMPACT)) {
+  cur.t += dt * (cast && cur.kind === 0 ? rush : 1) / cur.dur;
+  if (!cur.impacted && cur.t >= (cur.kind ? FOE_IMPACT : cast ? PHASE.impact : IMPACT)) {
     cur.impacted = true;
     const x = cur.extra;
     if (cur.kind === 0 && x?.support) {
       // [jobs] heal / buff / steal / leap: numbers over the allies, nothing on the foe.
       for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
       if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
-      if (cur.el) { fxEl = cur.el; fxAge = 0; }
+      if (cur.el && !cast) { fxEl = cur.el; fxAge = 0; }
       sound(x.physical ? 'select' : 'spell');
     } else if (cur.kind === 0) {
       if (x?.weak) floatAt(0, cur.hero, 'Weak', '#9fe8ff', 0, -10, 7, 0.8);
@@ -287,7 +305,8 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       const text = `${fmt(cur.dmg)}${cur.crit ? '!' : ''}${cur.hits > 1 ? ` x${cur.hits}` : ''}`;
       floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
       if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
-      if (cur.el) { fxEl = cur.el; fxAge = 0; }
+      if (cur.el && !cast) { fxEl = cur.el; fxAge = 0; }
+      if (cast) linger = { plan: cast, at: { x: foeFootX, y: foeFootY }, age: 0 };
       impactKind = cur.spell && !x?.physical ? 4 : impactOf(weaponOf(cur.hero));   // weapon skills spark like weapons
       impactAge = 0; impactHero = cur.hero;
       sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
@@ -611,6 +630,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const t = ctx.getTransform();
   headX[i] = t.c * headH + t.e;
   headY[i] = t.d * headH + t.f;
+  footX[i] = t.e; footY[i] = t.f;
   if (shotKind[i]) {
     const lx = hx + offX + (wType === 'dagger' ? 6 : 0), ly = hy + offY + (wType === 'dagger' ? -10 : -17);
     shotX[i] = t.a * lx + t.c * ly + t.e;
@@ -640,6 +660,7 @@ export function foePose(ctx: Ctx, b: BattleView) {
   foeX = t.c * mid + t.e;
   foeY = t.d * mid + t.f;
   foeK = t.a;
+  foeFootX = t.e; foeFootY = t.f;
 }
 
 /** Weapon-shaped impact spark and spell burst on the foe (foe-local coordinates). */
@@ -764,4 +785,59 @@ export function boatFront(ctx: Ctx, clock: number, moving: boolean) {
     box(ctx, '#ffffffcc', h - 3 + f, -1, 6, 2);
     box(ctx, '#ffffff88', -8 + f * 3, 1, 16, 1);
   }
+}
+
+// ---- [jobs] spell casts (docs §14) ------------------------------------------------------------
+function castScene(W: number, H: number): CastScene | null {
+  if (!cast || !scene || scene !== battleRef || !cur.active || cur.kind !== 0) return null;
+  const h = cur.hero;
+  const allies: P[] = [];
+  if (cast.target === 'ally') {
+    for (const x of cur.extra?.heals ?? []) if (x.amount > 0 || cur.extra?.heals?.length === 1) allies.push({ x: footX[x.target], y: footY[x.target] });
+    if (!allies.length) allies.push({ x: footX[h], y: footY[h] });
+  } else for (let i = 0; i < 4; i++) allies.push({ x: footX[i], y: footY[i] });
+  return { plan: cast, t: cur.t, caster: { x: footX[h], y: footY[h] }, target: { x: foeX, y: foeY }, ground: { x: foeFootX, y: foeFootY }, allies, W, H };
+}
+
+/** Under the sprites: screen dim + vignette, the rune circle and aura under the caster, scorch. */
+export function spellUnder(ctx: Ctx, W: number, H: number) {
+  const s = castScene(W, H);
+  if (s) drawUnder(ctx, s);
+  else if (linger && scene) drawScorch(ctx, linger.plan, linger.at, 0.3 + linger.age * 0.7);
+}
+
+/** Over the sprites: the generated effect, light shafts and the impact flash. */
+export function spellOver(ctx: Ctx, W: number, H: number) {
+  const s = castScene(W, H);
+  if (s) drawOver(ctx, s);
+}
+
+let zoomCanvas: HTMLCanvasElement | null = null;
+/** Subtle camera zoom toward the target on big casts (post-process; never a shake). */
+export function spellZoom(ctx: Ctx, W: number, H: number) {
+  const s = castScene(W, H);
+  if (!s) return;
+  const z = zoomOf(s.plan, s.t);
+  if (z <= 1.002) return;
+  const cv = ctx.canvas;
+  zoomCanvas ??= document.createElement('canvas');
+  if (zoomCanvas.width !== cv.width || zoomCanvas.height !== cv.height) { zoomCanvas.width = cv.width; zoomCanvas.height = cv.height; }
+  const zc = zoomCanvas.getContext('2d')!;
+  zc.drawImage(cv, 0, 0);
+  const fx = s.plan.target === 'foe' ? (s.target.x + s.caster.x) / 2 : s.caster.x, fy = s.plan.target === 'foe' ? (s.target.y + s.caster.y) / 2 : s.caster.y - 14;
+  const sx = cv.width / W, sy = cv.height / H;
+  const w = cv.width / z, hgt = cv.height / z;
+  const x0 = clamp(fx * sx - w / 2, 0, cv.width - w), y0 = clamp(fy * sy - hgt / 2, 0, cv.height - hgt);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(zoomCanvas, x0, y0, w, hgt, 0, 0, cv.width, cv.height);
+  ctx.restore();
+}
+
+/** Tap during a cast: play the rest of it 2.5x faster. Returns true when a cast was sped up. */
+export function rushCast(): boolean {
+  if (!cast || !cur.active || cur.kind !== 0) return false;
+  rush = 2.5;
+  return true;
 }

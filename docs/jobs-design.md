@@ -372,3 +372,142 @@ It is enforced in data (`src/jobs/data.ts`) and by tests that fail if any non-ma
 | Dancer / Muse | Performer | none | Whirl (dance), Healing Step (dance), Sword Dance, Grand Waltz (dance) | Starlight Waltz (dance), Grand Finale (dance) | dagger | helmet / hat | light |
 | Berserker / Warlord | Physical | none | Frenzy, Crushing Blow, Bloodlust, Rampage | Skull Splitter, Blood Feast | axe | body armor | heavy |
 | Sage / Archsage | Mage | white+black, tier ≤ 3 | *Kindle* (black 1), *Mend* (white 1), *Revive* (white 2), *Tempest* (black 2), *Aurora* (white 2) | *Full Revival* (white 3), *Primal Word* (white 3) | staff | body armor | robe |
+
+## 14. Spell VFX: procedural casts
+
+Casting is a big moment, and only magic jobs cast (§13). Every spell turn gets an effect generated
+for that cast: recognizable as its spell, never identical twice, and bigger as the spell's level
+rises.
+
+### Cast sequence (FF3-style, about 1.0–1.6 s)
+
+`SPELL_TURN` is 1.35 s at Normal pace. It shrinks when turns pile up, never below 0.85 s.
+**Tapping the battle plays the rest of the cast 2.5× faster** (`rushCast`).
+
+| Turn progress | What happens |
+|---|---|
+| 0–0.25 | The caster steps forward with the staff raised (cast pose). |
+| 0.08–0.82 | A rune circle grows under the caster's feet, rotating, with a star polygon and glyph ticks. An aura in the element colour surrounds the caster with rising motes. The screen dims with a tinted vignette. |
+| 0.36–0.96 | The generated effect plays on the target: the foe, one ally, or the whole party. |
+| 0.70 | Impact: damage or heal numbers fan out (fix-gold-hud floats), a flash ring, and a scorch decal. |
+| 0.5–0.96 | Subtle zoom toward the action on level 4+ spells. There is **never a screen shake**. |
+
+### The generator (`src/jobs/vfx/gen.ts`, pure and deterministic)
+
+`vfxPlan({ id, family, level, seed, target?, sub?, hue?, reduced? })` returns a `SpellPlan`: plain
+JSON with no DOM access and no `Math.random`.
+
+- **Identity** comes from the spell id plus the family. It picks the hue range and hue inside the
+  element's family, the saturation and lightness, the shape for each layer (for example flame or
+  petal tongues), the symmetry, the motion curve (out, inout, back, linear), the spin direction and
+  the rune geometry. So Ember and Inferno are both fire but look different, and every Ember looks
+  like Ember.
+- **Per-cast variation** comes from the spell id, the cast seed and the level. It jitters counts
+  (±15%), hue (±6°), spread, timing and the per-particle seeds. The seed is
+  `hash(foe.seed, turn, hero)`, so a replayed fight looks the same.
+- **Emitters** each have a shape, a motion, an origin, a count, a life window, four colours
+  (light, mid, dark, accent), a size, a spread, a symmetry, branching (lightning forks), a spin and
+  a seed.
+  - Shapes: flame, column, shard, bolt, ring, spiral, petal, mote, feather, clock, bubble, rock,
+    silhouette, shield, sparkle.
+  - Motions: rise, fall, burst, implode, orbit, sweep, drift, strike, ground (gravity), stay.
+  - Origins: target, ground, sky, allies.
+- **Families**, each with its own recipe of layers unlocked by level:
+
+| Family | Look | Scorch |
+|---|---|---|
+| fire | Flame tongues or petals, embers, ground ring, flame columns, a burst of petals, falling fire, a double ring | burn (embers) |
+| ice | Imploding shards, frost sparkles, falling icicles, a crystal bloom (6–8-fold symmetry), ice pillars | frost |
+| lightning | Forked bolts from the sky (forks grow with level), sparks, then a sweep of bolts across the field | crack |
+| holy | A light column from above, sparkles, falling feathers, more columns, a petal burst; light shafts from L2 | glow ring |
+| heal | On allies: rising motes, sparkles, a ring at the feet, feathers, a light pillar on each ally | — |
+| dark | Imploding spirals and motes, a dark ring, orbiting spirals, dark petals, dark pillars | stain |
+| time | A clock face with turning hands, ripple rings, orbiting motes, more clocks, time fracture shards | — |
+| summon | A big procedural creature (serpent, bird, fox, bear, stag or giant, chosen from the spell name) rising behind the foe; its element family then strikes | from the element |
+| wind | Orbiting gust spirals, sweeping leaves, rings, wide gusts | — |
+| earth | Rocks thrown from the ground (gravity), dust, rising spikes, a shockwave, falling boulders, stone pillars | crack |
+| poison | Rising and popping bubbles, drifting motes, a ground ring, a burst, orbiting fumes | stain |
+| support | On allies: hex shields, sparkles, rising rings, orbiting motes, pillars (haste is gold, protect is blue) | — |
+
+**Levels 1–8.** Higher levels change the effect like this:
+
+- Counts grow ×1.5 per level above each layer's unlock level.
+- Size and spread scale by `1 + 0.17 × (level − 1)`.
+- New layers unlock at their minimum level.
+- Light shafts appear from each family's shaft level.
+- Scorch decals appear from L3.
+- From L5, a **sweep** spreads the effect across the field (multi-target look).
+- The zoom is `1 + 0.012 × (level − 3)` from L4, capped at **1.06**.
+- Dim and screen coverage grow with level.
+
+Gallery and test example, Ember: L1 is a small flame burst; L4 adds rings, columns and a petal
+burst; L6+ adds falling fire, a sweep, shafts, a scorch and zoom.
+
+**Which level a cast is.** For job abilities:
+`abilityLevel = clamp(2 × spellTier − 1 + (JL ≥ 5) + promoted, 1, 8)`. So Fire-, Fira- and
+Firaga-class spells start at L1, L3 and L5, and grow with job level and the class change. Mages'
+hero-level skills use their index (L1–L5), +1 once promoted.
+
+**Family mapping** (`familyOf`):
+
+- heal, healAll and raise → heal
+- protect and haste → support
+- slow → time
+- summon → summon, with the element as a second family
+- time-school magic → time, with a meteor second family
+- otherwise the element: fire, ice, storm → lightning, holy, shadow → dark, earth
+- explicit picks: Tempest and Mimic Roar → wind, Learned Lore → poison
+
+`vfxForAbility` returns `null` for anything that is not a spell.
+
+### Renderer (`src/jobs/vfx/render.ts`)
+
+- **Pixel art.** Every mark is an integer `fillRect` on the 180×320 battle canvas (upscaled with
+  pixelated CSS): dots, spans, Bresenham-style lines and ellipse spans.
+- **Stateless frames.** Particle positions are closed-form functions of (seed, index, time), with
+  no allocation per particle and no simulation state. Frames can be scrubbed (gallery) or sped up
+  (tap).
+- **Draw order.**
+  - `drawUnder` runs before the sprites: dim, vignette, scorch, rune and aura.
+  - `drawOver` runs after the sprites: light shafts, emitters and the impact flash.
+  - `spellZoom` is a post-process crop with nearest-neighbour scaling.
+  - The scorch decal lingers for about 1.6 s after the turn.
+- **Phone budget.**
+  - Particles per cast are capped at 220 (`VFX_CAP`).
+  - Draw ops per frame are capped at 2600 (`OP_BUDGET`). The heaviest family at L8 (lightning)
+    wants about 2500.
+
+### Reduced effects
+
+Settings has a **Spell effects: full / reduced** toggle (`localStorage`). It defaults to the OS
+reduce-motion setting. Reduced mode means:
+
+- particle cap 70 and op budget 1400;
+- half the layers and half the dim;
+- at most one light shaft;
+- no zoom and no sweep;
+- one rune ring with no star polygon.
+
+### Spell gallery (dev)
+
+Open it from Settings → **Spell gallery (dev)** in dev builds, or with `?vfx` in the URL.
+
+- Pick any spell (every spell ability of every job, plus one demo per family).
+- Choose L1–L8, or **Compare L1–L6** side by side.
+- Recast with a new seed (or tap the canvas), with auto-recast on by default. Toggle reduced
+  effects.
+- A stats line shows layers, particles, ops, shafts, scorch, zoom and sweep.
+- QA hook: `window.__vfx.{pick, level, grid, seed, freeze}`.
+
+### Tests (`tests/vfx.test.ts`)
+
+- **Determinism by seed:** the same input gives a deep-equal plan and identical JSON.
+- **Identity:** the shape, motion and rune signature are the same across seeds, while the details
+  differ. Different fire spells have different looks.
+- **Level growth:** more layers and particles, shafts, scorch, sweep, coverage and dim; zoom ≤ 1.06;
+  no shake field.
+- **Reduced mode:** the cap holds, with no zoom or sweep.
+- **Coverage:** every magic-job spell maps to a family, and weapon skills return `null`.
+- **Battle:** only magic jobs' turns carry a plan.
+- **Renderer** (with a recorder context): identical draw calls for identical input, integer
+  coordinates, and the op budget is never exceeded at any moment of an L8 cast in any family.

@@ -1,6 +1,6 @@
 // Job unlocks, job levels and job changes (docs/jobs-design.md §1, §3, §4). All spending is explicit:
 // job levels cost XP from the shared pool, attuning costs Star Shards.
-import { levelCost, type Game } from '../economy';
+import { levelCost, skillList, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
 import { CLASS_CHANGE, JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
 import { bestJobLevel, isPromoted, jobLevel, jobsState } from './state';
@@ -105,6 +105,11 @@ export const learnedAbilities = (g: Game, i: number, job = g.heroes[i].job): Abi
   jobAbilities(g, i, job).filter(a => a.jl <= jobLevel(g, i, job));
 export const nextAbility = (g: Game, i: number, job = g.heroes[i].job): Ability | undefined =>
   jobAbilities(g, i, job).filter(a => a.jl > jobLevel(g, i, job)).sort((x, y) => x.jl - y.jl)[0];
+/** Index (0-4) of a hero-level skill in hero i's list (visual level of a mage's 1.0 spell). */
+export function skillIndex(g: Game, i: number, s: { name: string }): number {
+  const list = skillList(g.heroes[i].job);
+  return Math.max(0, list.findIndex(x => x.name === s.name));
+}
 /** Display title of hero i's job: the grown-up form's name once promoted. */
 export const jobTitle = (g: Game, i: number, job = g.heroes[i].job) => isPromoted(g, i) ? jobOf(job).adv.name : jobOf(job).name;
 
