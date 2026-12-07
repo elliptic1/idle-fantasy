@@ -211,6 +211,27 @@ export class Pix {
     }
   }
 
+  /**
+   * Texture pass: re-shade the pixels of material `only` inside a unit rect. fn gets the pixel's
+   * grid position (relative to the origin) and current shade (0 line, 1-4 ramp) and returns the
+   * new shade, or -1 to leave it.
+   */
+  tex(x: number, y: number, w: number, h: number, only: number, fn: (px: number, py: number, s: number) => number) {
+    const k = this.k, X0 = Math.floor(x * k), Y0 = Math.floor(y * k), X1 = Math.ceil((x + w) * k), Y1 = Math.ceil((y + h) * k);
+    for (let py = Y0; py < Y1; py++) for (let px = X0; px < X1; px++) {
+      const v = this.get(px + this.ox, py + this.oy);
+      if (v < 0 || Math.floor(v / 5) !== only) continue;
+      const ns = fn(px, py, v % 5);
+      if (ns >= 0) this.put(px + this.ox, py + this.oy, only * 5 + ns);
+    }
+  }
+
+  /** Material index at a unit position (-1 empty). */
+  matAt(x: number, y: number) {
+    const v = this.get(Math.floor(x * this.k) + this.ox, Math.floor(y * this.k) + this.oy);
+    return v < 0 ? -1 : Math.floor(v / 5);
+  }
+
   /** A thick shaded limb from a to b (round-ish capsule). */
   limb(x0: number, y0: number, x1: number, y1: number, r: number, m: number, o: Opt = {}) {
     const k = this.k, ax = x0 * k, ay = y0 * k, bx = x1 * k, by = y1 * k, R = Math.max(0.7, r * k);

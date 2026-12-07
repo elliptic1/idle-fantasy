@@ -6,7 +6,11 @@ import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
 import { JOBS, jobOf } from './jobs/data';
 import { BIOMES } from './palettes';
 import type { Context, RGB } from './pix';
-import { BARK, BONE, CRIMSON, EYES, GOLD, LEATHER, METAL, Pix, SKIN, type Sprite, WHITE, blit, clamp, ramp, rampFrom, rampHex, remember, rgbHsl, rng, sprite, toward } from './pix';
+import { buildGearHD, type GearKey } from './gear-hd';
+import { POSE, buildHeroHD, hdHand, hdOffHand, hdPose, legacyPose, type Dress } from './hero-hd';
+export { POSE } from './hero-hd';
+export { resOf } from './pix';
+import { blitAt, hexRgb, resOf, BARK, BONE, CRIMSON, EYES, GOLD, LEATHER, METAL, Pix, SKIN, type Sprite, WHITE, blit, clamp, ramp, rampFrom, rampHex, remember, rgbHsl, rng, sprite, toward } from './pix';
 
 export const ink = '#1c1830';
 
@@ -30,6 +34,7 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
     canvas.width = canvas.height = 24;
     const ctx = canvas.getContext('2d')!;
     ctx.putImageData(new ImageData(result.pixels, 24, 24), 0, 0);
+    itemInfo.set(canvas, { seed: `${g.seed}:${i}`, type, level: gearLevel(row), tier: row.tier, detail });
     if (detail && row.level > 0) {
       const mark = temper[row.level % temper.length];
       const pips = 1 + row.level % 5;
@@ -43,6 +48,40 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
     }
     return canvas;
   });
+}
+
+/** Which forge item each icon canvas shows, so an icon can be swapped for its hi-res raster. */
+const itemInfo = new WeakMap<HTMLCanvasElement, GearKey & { detail: boolean }>();
+const gearHdCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * The hand-held piece (weapon / shield) of gear row i re-rasterized from the forge's design at
+ * `res` backing pixels per unit for a slot `units` wide (16 for the hand slot): a 32 px canvas on
+ * the map, 48 px on the battle stage, so it draws 1:1 like the hero. res < 2: the 24 px icon.
+ */
+export function itemHD(g: Game, i: number, res: number, units = 16): HTMLCanvasElement {
+  const row = g.gear[i];
+  if (res < 2) return item(g, i, row, false);
+  const key: GearKey = { seed: `${g.seed}:${i}`, type: gearType(g, i), level: gearLevel(row), tier: row.tier };
+  return gearRaster(key, res, units) ?? item(g, i, row, false);
+}
+
+/** Hi-res raster of an icon made by item() (any other canvas comes back unchanged). */
+export function gearHD(icon: HTMLCanvasElement, res: number, units = 16): HTMLCanvasElement {
+  const info = res >= 2 ? itemInfo.get(icon) : undefined;
+  return info ? gearRaster(info, res, units) ?? icon : icon;
+}
+
+function gearRaster(key: GearKey, res: number, units: number) {
+  const size = Math.round(units * res);
+  const id = `${key.seed}|${key.type}|${key.level}|${key.tier}|${size}`;
+  const hit = gearHdCache.get(id);
+  if (hit) return hit;
+  const c = buildGearHD(key, size);
+  if (!c) return null;
+  if (gearHdCache.size >= 96) gearHdCache.delete(gearHdCache.keys().next().value!);
+  gearHdCache.set(id, c);
+  return c;
 }
 
 // ---------------------------------------------------------------- party avatar
@@ -68,14 +107,7 @@ function pose(p: number): Pose {
  * Nothing here is saved: it is recomputed from the gear rows (level and tier), so old saves
  * simply show the new looks.
  */
-export interface Dress {
-  key: string;
-  metal: RGB[];
-  trim: RGB[];
-  rank: number;
-  motif: number;
-  cloak: null | { body: RGB[]; lining: RGB[]; len: number; wide: boolean; hem: boolean; stripe: boolean };
-}
+export type { Dress } from './hero-hd';
 const PLAIN: Dress = { key: 'plain', metal: METAL, trim: LEATHER, rank: 0, motif: 0, cloak: null };
 const CLOAK_LEN: Record<string, number> = { short: 5, half: 8, long: 10, mantle: 9 };
 
@@ -110,8 +142,9 @@ export function heroDress(g: Game, h: number): Dress {
       };
       ck = [...c.palette.cloth, ...c.palette.fit, style, cloak.hem, cloak.stripe].join('');
     }
-    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck].join('');
-    return { key, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak };
+    const style = (a.parts as { style?: string; shape?: string } | undefined)?.style ?? '';
+    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style].join('');
+    return { key, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, style: aType === 'armor' ? style : '' };
   });
 }
 
@@ -456,43 +489,68 @@ function whiteOf(s: Sprite): Sprite {
   return { c, ox: s.ox, oy: s.oy };
 }
 
-/** Hand position (weapon grip) for a pose: 0-3 walk frames, 4 cast, 5 attack. */
-export function heroHand(p: number, adult = false): readonly [number, number] {
-  const h = pose(p).hand;
+/**
+ * Hand position (weapon grip) for a pose: 0-3 walk frames, 4 cast, 5 attack, and the hi-res
+ * poses (hero-hd.ts POSE). res: the raster the body is drawn at (resOf); 1 = the classic 1x
+ * sprites, 2-3 hi-res. Left out, poses 0-5 keep their 1.0 grips.
+ */
+export function heroHand(p: number, adult = false, res = 0): readonly [number, number] {
+  if (res >= 2 || (res === 0 && p > 5)) return hdHand(p, adult);
+  const h = pose(legacyPose(p)).hand;
   return adult ? [h[0], h[1] - ADULT_LIFT] : h;   // [jobs] grown-ups hold their weapon higher
 }
 
+/** Cap on cached hi-res hero frames (about 30 KB each at 3x): 4 heroes x ~30 poses x 2 rasters. */
+const HD_CAP = 320;
+const heroHdCache = new Map<string, Sprite>();
+function heroSprite(j: number, p: number, dress: Dress, adult: boolean, res: number) {
+  if (res < 2) {
+    const lp = legacyPose(p);
+    return remember(heroCache, `${j}|${lp}|${dress.key}|${adult ? 1 : 0}`, 256, () => buildAny(j, lp, dress, adult));
+  }
+  return remember(heroHdCache, `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}`, HD_CAP, () => buildHeroHD(j, p, dress, adult, res));
+}
+
 /**
- * Draw just the hero body (cached per job, pose, armour look and flash). Weapons, shields and
- * effects are layered on top by the caller (party.ts).
+ * Draw just the hero body (cached per job, pose, armour look, raster and flash). Weapons,
+ * shields and effects are layered on top by the caller (party.ts). The raster follows the
+ * transform: one sprite pixel per backing pixel at hero scale 1 (2x) and 1.5 (3x) on the 2x world
+ * canvas, the classic 1x sprites anywhere coarser.
  */
 export function heroBody(ctx: Context, job: number, p: number, dress: Dress = PLAIN, flash = false, adult = false) {
   const j = jobKey(job);   // [jobs]
-  const key = `${j}|${p}|${dress.key}|${adult ? 1 : 0}`;
-  const base = remember(heroCache, key, 256, () => buildAny(j, p, dress, adult));
-  blit(ctx, base);
+  const res = resOf(ctx);
+  const base = heroSprite(j, p, dress, adult, res);
+  blitAt(ctx, base, res);
   if (flash) {
     // Hit flash: a translucent white wash keeps the silhouette and outline readable.
     ctx.globalAlpha = 0.7;
-    blit(ctx, remember(heroFlashCache, key, 64, () => whiteOf(base)));
+    const key = `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}`;
+    blitAt(ctx, remember(heroFlashCache, key, 64, () => whiteOf(base)), res);
     ctx.globalAlpha = 1;
   }
 }
 const heroFlashCache = new Map<string, Sprite>();
 
+/** Walk frame (0-7 of the 8-frame cycle) at a walk phase: the 1.0 speed, 16 frames per unit. */
+export const walkFrame = (phase: number) => Math.floor(Math.max(0, phase) * 16) % 8;
+
 export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false) {
   const j = jobKey(job);   // [jobs]
-  const frame = Math.floor(Math.max(0, phase) * 8) % 4;
-  const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}|plain|${adult ? 1 : 0}`, 256, () => buildAny(j, p, PLAIN, adult));
-  const P = pose(p);
+  const res = resOf(ctx);
+  const hd = res >= 2;
+  let p: number;
+  if (attack > 0.04) p = hd ? (attack > 0.7 ? POSE.WIND : attack > 0.35 ? POSE.STRIKE : POSE.FOLLOW) : 5;
+  else if (cast > 0.04) p = 4;
+  else p = hd ? POSE.WALK + walkFrame(phase) : Math.floor(Math.max(0, phase) * 8) % 4;
+  const s = heroSprite(j, p, PLAIN, adult, res);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));
-  blit(ctx, s);
-  const [hx, hy] = P.hand;
+  blitAt(ctx, s, res);
+  const [hx, hy] = heroHand(p, adult, res);
   if (gear) {
     let angle = 0;
-    if (p === 5) {
+    if (p === 5 || (hd && attack > 0.04)) {
       const a = Math.min(1, attack);
       if (a > 0.7) angle = -1.3 * (1 - a) / 0.3;
       else {
@@ -504,9 +562,9 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
     ctx.translate(hx, hy);
     ctx.rotate(angle);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(gear, -4.5, -13.5, 18, 18);
+    ctx.drawImage(hd ? gearHD(gear, res, 18) : gear, -4.5, -13.5, 18, 18);
     ctx.restore();
-    if (p === 5 && attack < 0.6 && attack > 0.15) {
+    if (p !== 4 && attack < 0.6 && attack > 0.15) {
       ctx.globalAlpha = 0.5;
       for (let i = 0; i < 6; i++) box(ctx, '#fff6d0', hx + 2 + i * 2, hy - 15 + i * i * 0.5, 2, 1);
       ctx.globalAlpha = 1;
@@ -524,6 +582,103 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
     box(ctx, '#ffffff', gx - 1, gy - 1, 2, 2);
     ctx.globalAlpha = 1;
   }
+  ctx.restore();
+}
+
+/** Body bob (units, + down) of a pose: what a strapped shield and the cloak hem move with. */
+export function heroBob(p: number, res: number) {
+  return res >= 2 ? hdPose(p).bob - (hdPose(p).breath >= 2 ? 0.5 : 0) : p < 4 ? p & 1 : 0;
+}
+/** Off-hand position (shield arm, ring hand) of a hi-res pose. */
+export function heroOffHand(p: number, adult = false): readonly [number, number] { return hdOffHand(p, adult); }
+
+/**
+ * Swing smear: the classic one-frame motion arc a blade leaves in pixel art, a crescent around the
+ * grip from angle `from` to `to` (the party's weapon angles; 0 = the icon's up-right blade) between
+ * the blade's base and tip, in the weapon's metal and trail colours. Drawn at the grip at the
+ * context's raster, cached per quantized arc.
+ */
+const smearCache = new Map<string, Sprite>();
+export function smear(ctx: Context, hx: number, hy: number, from: number, to: number, colors: readonly string[], reach = 1) {
+  const res = resOf(ctx);
+  const q = (a: number) => Math.round(a * 10) / 10;
+  const a0 = q(Math.min(from, to)), a1 = q(Math.max(from, to));
+  if (a1 - a0 < 0.15) return;
+  const key = `${a0}|${a1}|${colors.join('')}|${reach}|${res}`;
+  const s = remember(smearCache, key, 48, () => {
+    const k = res, b = new Pix(40 * k, 40 * k, 20 * k, 20 * k, k);
+    const m = b.mat(colors.map(hexRgb));
+    // the weapon icon's blade runs up-right from the grip: angle a points along (cos(a - pi/4), sin(a - pi/4))
+    const r0 = 4.5 * reach, r1 = 12.5 * reach, n = Math.max(3, Math.ceil((a1 - a0) / 0.12));
+    const pts: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * i / n - Math.PI / 4;
+      pts.push(3 + Math.cos(a) * r1, -2 + Math.sin(a) * r1);
+    }
+    for (let i = n; i >= 0; i--) {
+      const u = i / n, a = a0 + (a1 - a0) * u - Math.PI / 4, r = r1 - (r1 - r0) * (0.25 + 0.75 * u);
+      pts.push(3 + Math.cos(a) * r, -2 + Math.sin(a) * r);
+    }
+    const lead = to >= from ? a1 : a0;
+    b.poly(pts, m, (x, y) => {
+      const a = Math.atan2(y + 2, x - 3) + Math.PI / 4, d = Math.hypot(x - 3, y + 2);
+      const near = 1 - Math.min(1, Math.abs(a - lead) / Math.max(0.3, a1 - a0));
+      return 0.15 + near * 0.8 + (d / r1 - 0.7) * 0.4;
+    }, { rim: false });
+    return { c: b.canvas(), ox: b.ox, oy: b.oy };
+  });
+  ctx.save();
+  ctx.translate(hx, hy);
+  blitAt(ctx, s, res);
+  ctx.restore();
+}
+
+/** Glint sweeping across any icon (hi-res or 24 px), clipped to its pixels; u runs 0..1. */
+let glintScratch: HTMLCanvasElement | null = null;
+export function glintHD(ctx: Context, img: HTMLCanvasElement, dx: number, dy: number, size: number, u: number, color: string, alpha: number) {
+  const n = img.width;
+  glintScratch ??= document.createElement('canvas');
+  if (glintScratch.width !== n) { glintScratch.width = glintScratch.height = n; }
+  const c = glintScratch.getContext('2d')!;
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, n, n);
+  c.drawImage(img, 0, 0);
+  c.globalCompositeOperation = 'source-atop';
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
+  const f = n / 24, band = (-8 + 40 * u) * f;
+  for (let yy = 0; yy < n; yy++) c.fillRect(Math.round(band - yy * 0.7), yy, Math.max(1, Math.round(3 * f)), 1);
+  c.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(glintScratch, dx, dy, size, size);
+}
+
+/** QA sprite sheet columns (.qa/sheet.ts): label and pose id. */
+export const SHEET_POSES: [string, number][] = [
+  ...Array.from({ length: 8 }, (_, i) => [`walk${i}`, POSE.WALK + i] as [string, number]),
+  ['idle0', POSE.IDLE], ['idle1', POSE.IDLE + 1], ['idle2', POSE.IDLE + 2],
+  ['wind', POSE.WIND], ['strike', POSE.STRIKE], ['follow', POSE.FOLLOW], ['thrust', POSE.THRUST], ['cast', POSE.CAST],
+  ['flinch', POSE.FLINCH], ['block', POSE.BLOCK], ['kneel', POSE.KNEEL], ['KO', POSE.KO], ['victory', POSE.VICTORY], ['cheer', POSE.CHEER],
+];
+/** QA: one sheet cell, hero h of g in pose p with its hi-res weapon and shield (no turn logic). */
+export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress: Dress, adult: boolean) {
+  const res = resOf(ctx);
+  const job = g.heroes[h].job;
+  const shield = gearType(g, h * 3 + 1) === 'shield' ? itemHD(g, h * 3 + 1, res) : null;
+  const angle = p === POSE.CAST ? -Math.PI / 4 : p === POSE.WIND ? -2 : p === POSE.STRIKE ? 0.2 : p === POSE.FOLLOW ? 1.9 : p === POSE.VICTORY || p === POSE.CHEER ? -0.8 : p === POSE.BLOCK ? 0.5 : p === POSE.KO ? 1.9 : 0;
+  heroBody(ctx, job, p, dress, false, adult);
+  if (shield && p !== POSE.KO) {
+    ctx.imageSmoothingEnabled = false;
+    if (p === POSE.BLOCK) ctx.drawImage(shield, -10, -27 - (adult ? 3 : 0), 16, 16);
+    else ctx.drawImage(shield, -16, -19 - (adult ? 3 : 0) + (p >= POSE.WALK ? hdPose(p).bob : 0), 16, 16);
+  }
+  if (jobOf(job).look.prop) return;
+  const [hx, hy] = heroHand(p, adult, res);
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(angle);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(itemHD(g, h * 3, res), -4, -12, 16, 16);
   ctx.restore();
 }
 

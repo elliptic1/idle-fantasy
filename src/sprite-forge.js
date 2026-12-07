@@ -202,12 +202,14 @@ function buildSword(g, c, dagger) {
     if (gs === 'knob' && av >= gh - 1 && av <= gh && (s === g0 - 0.5 || s === g0 + guardT)) g.set(x, y, c.fit);
   });
   // gems
-  if (t >= 4 || (t === 3 && R.chance(0.5))) {
+  const guardGem = t >= 4 || (t === 3 && R.chance(0.5));
+  if (guardGem) {
     const [gx, gy] = d2p(g0 + (guardT - 0.5) / 2, 0);
     gem(g, gx, gy - (t >= 6 && !dagger ? 0 : 1), t >= 6 && !dagger ? 3 : 2, c.gem);
   }
   if (t >= 4) gem(g, px, py - 1, 2, c.gem);
   c.parts = { shape, guard: gs };
+  c.hd = { s0, p1, g0, b0, b1, shape, baseW, fuller, serrate, gh, gs, guardT, pomLen, blade, pommel: [px, py], guardGem, dagger };
 }
 
 function buildAxe(g, c) {
@@ -251,6 +253,7 @@ function buildAxe(g, c) {
   if (topSpike) { g.newPart(); diag((x, y, s, v) => { if (s > ht && s <= ht + 1.5 && (v === 0 || (v === -1 && s <= ht + 1))) g.set(x, y, head); }); }
   if (t >= 4) { const [gx, gy] = d2p(hc, -Math.round(L / 2) - 2); gem(g, gx, gy, t >= 6 ? 3 : 2, c.gem); }
   c.parts = { double, topSpike };
+  c.hd = { hb, ht, hc, L, H, p, curv, double, topSpike, head, haftMat };
 }
 
 function buildSpear(g, c) {
@@ -275,6 +278,7 @@ function buildSpear(g, c) {
   if (t >= 2) { g.newPart(); const [qx, qy] = d2p(sh - 1, 0); [[1, 1], [1, 2], [2, 2], [1, 3], [2, 3], [2, 4]].forEach(([dx, dy]) => g.set(qx + dx, qy + dy, c.cloth)); }
   if (t >= 4) { g.newPart(); diag((x, y, s, v) => { if (s >= -10 && s < -9 && v === 0) g.set(x, y, c.fit); }); const [gx, gy] = d2p(sh - 0.75, 0); gem(g, gx, gy, 2, c.gem); }
   c.parts = { style };
+  c.hd = { tip, hl, sh, wmax, style, head };
 }
 
 function buildStaff(g, c) {
@@ -288,6 +292,7 @@ function buildStaff(g, c) {
   if (t >= 2) { g.newPart(); diag((x, y, s, v) => { if ((Math.abs(s + 3) < 0.6 || (s >= sb && s <= sb + 0.5)) && Math.abs(v) <= 1) g.set(x, y, c.fit); }); }
   const orbMat = c.elMat || c.gem;
   let kind = t === 0 ? 'knob' : t === 1 ? 'rod' : t < 4 ? R.pick(['orb', 'crystal']) : R.pick(['orb', 'ring', 'crystal']);
+  c.hd = { st, sb, shaft, kind, orbMat, f };
   if (kind === 'knob') {
     g.newPart(); const [hx, hy] = d2p(st + 1, 0); disc(g, hx, hy, 1.6, 'wood');
     g.newPart(); g.set(hx + 2, hy - 1, 'leaf', 2); g.set(hx + 3, hy - 2, 'leaf', 3); g.set(hx + 2, hy - 2, 'leaf', 1);
@@ -369,6 +374,7 @@ function buildShield(g, c) {
   if (t >= 4) { g.newPart(); disc(g, CX, cy, 2.3, c.fit); gem(g, CX, cy, 3, c.gem); }
   else if (t <= 2 || emblem === 'pale') { g.newPart(); disc(g, CX, cy, 1.5, rim, (x, y) => grad(x, y, CX, cy, 1.5, 1.5)); }
   c.parts = { shape, emblem };
+  c.hd = { shape, hw, top, bot, rimW, field, rim, cy, emblem, inside, prof };
 }
 
 function buildHelmet(g, c) {
@@ -666,6 +672,7 @@ function finish(g, c) {
   let x0 = N, y0 = N, x1 = -1, y1 = -1;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (g.has(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const dx = Math.floor((N - (x0 + x1 + 1)) / 2), dy = Math.floor((N - (y0 + y1 + 1)) / 2);
+  c.shift = [dx, dy];
   if (dx || dy) {
     const m = g.m.slice(), t = g.t.slice(), p = g.p.slice();
     g.m.fill(null); g.t.fill(-1); g.p.fill(-1);
@@ -694,6 +701,7 @@ function finish(g, c) {
         MAT_WORD[key] = MAT_WORD[from];
       }
       for (let i = 0; i < N * N; i++) if (g.m[i] === from) g.m[i] = key;
+      c.dyed = [from, key];
     }
   }
   // auto-shade: light comes from the upper-left
@@ -791,7 +799,12 @@ function build(seed, type, level, rarity, salt) {
   BUILDERS[type](g, c);
   const name = makeName(c);
   const out = finish(g, c);
-  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look: level, element: el, material: c.metal, parts: c.parts,
+  // Design parameters for hi-res re-rasters (art.ts / gear-hd.ts): the builder's geometry, its
+  // material keys (re-dyed like the icon) and the recentring shift. Not part of the icon.
+  const mat = (k) => (k && c.dyed && k === c.dyed[0] ? c.dyed[1] : k);
+  const hd = c.hd ? { ...c.hd, tier, level, mats: { metal: mat(c.metal), fit: mat(c.fit), wrap: mat(c.wrap), cloth: mat(cloth), gem: mat(c.gem), el: mat(c.elMat) }, dye: mat, shift: c.shift || [0, 0],
+    glow: el ? ELEMENTS[el].glow : level >= 1000 ? PAL[c.gem][2] : null } : null;
+  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look: level, element: el, material: c.metal, parts: c.parts, hd,
     palette: { metal: PAL[c.metal], fit: PAL[c.fit], cloth: PAL[c.wrap === 'leather' ? cloth : c.wrap], gem: PAL[c.gem] } };
 }
 function pixHash(px) { let h = 2166136261; for (let i = 0; i < px.length; i += 1) { h ^= px[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -816,4 +829,6 @@ function generate(seed, type, level, rarity = 0) {
   memo.set(key, out);
   return out;
 }
-export { generate, TYPES, LEVEL_TIERS };
+/** A forge material's 4-shade ramp [dark, mid, light, shine] by key (fixed or generated). */
+function forgePalette(key) { return PAL[key] || null; }
+export { generate, forgePalette, TYPES, LEVEL_TIERS };
