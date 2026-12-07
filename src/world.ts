@@ -44,6 +44,7 @@ import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
 import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
+import { Drift, Squad } from './bigworld/squad';
 
 setNumberFormat(format);
 
@@ -209,6 +210,10 @@ interface Inside {
   visitMax: number;
   /** Towns: roofs over the buildings (lifted when the leader is inside), a smoothed camera (tiles), a note in the action bar. */
   roofs: Roof[] | null; camX: number; camY: number; note: { text: string; t: number } | null;
+  /** Dungeons: all four heroes on their own paths to the same goal (squad.ts); seconds on this goal. */
+  squad: Squad | null; goalT: number;
+  /** The last interior view transform (map tiles to screen), for battle staging. */
+  view: { ox: number; oy: number; z: number; px: number; py: number; zk: number };
 }
 /** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
 export interface InteriorHooks {
@@ -289,6 +294,10 @@ export class World {
   private room = 1;
   private walkT = 0;
   private readonly spots: Spot[] = [];
+  /** Each hero's own drift on top of the loose group (overworld). */
+  private drift: Drift | null = null;
+  /** QA screenshots only: per-hero footstep trails in dungeons (null = off). */
+  qaTrails: { x: number; y: number }[][] | null = null;
   private readonly heroAt: { x: number; y: number; d: number }[] = [];
   private perf = { ema: 4, step: 1, far: FAR_MAX, at: 0 };
   private markList: SkyLandmark[] | null = null;
@@ -423,8 +432,8 @@ export class World {
     const s = this.inside;
     if (s) {
       if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true, timer: 0 };
-      // Towns and castles show their name on the canvas title card; the HUD label stays clear of speech bubbles.
-      return { label: s.plan.kind === 'dungeon' ? `${s.plan.name} · ${this.floorLabel()}` : '', battle: false, boss: false, timer: 0 };
+      // The action bar shows the place and floor; the HUD label stays clear of the party and speech bubbles.
+      return { label: '', battle: false, boss: false, timer: 0 };
     }
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the reveal banner says it
@@ -1557,7 +1566,7 @@ export class World {
       return;
     }
     if (!won) return;
-    if (!this.inside) this.victoryT = 0.7;
+    if (!this.inside || this.inside.squad) this.victoryT = 0.7;
     // Every member counts as a kill (quests, achievements); the battle counts once for renown.
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
@@ -1886,6 +1895,7 @@ export class World {
         this.updateRoom(dt, pc, Math.abs(turnA));
         // The line pivots a little toward the heading (the camera catches up and it straightens again).
         const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
+        (this.drift ??= new Drift(hash(g.seed, 0x5a, 3))).apply(spots, dt, this.moving, this.room);
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
           const s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
@@ -2100,7 +2110,7 @@ export class World {
     const ctx = this.ctx, g = this.game;
     // On the overworld the fight plays out right on the map (design §3.3): no dim, no floor; heroes
     // and foes ease from their map spots to their battle spots as the camera comes in.
-    const seamless = !this.inside;
+    const seamless = !this.inside || !!this.inside.squad;
     const k = seamless ? this.stageK : 1;
     if (!seamless) {
       ctx.globalAlpha = 0.62;
@@ -2155,7 +2165,8 @@ export class World {
       const to = stageFeet(partySide(i), partyFwd(i, b));
       const from = this.heroAt[i];
       const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
-      const hk = k >= 1 || !from ? HERO_SCALE : this.camera.heroScale + (HERO_SCALE - this.camera.heroScale) * k;
+      const k0 = this.inside ? 1 : this.camera.heroScale;
+      const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       objs.push({ y: at.y + 0.01 * i, draw: () => {
         const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
@@ -2234,7 +2245,7 @@ export class World {
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
       advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
-      roofs: null, camX: 0, camY: 0, note: null,
+      roofs: null, camX: 0, camY: 0, note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
@@ -2265,12 +2276,13 @@ export class World {
     const s = this.inside!, g = this.game;
     s.floor = n;
     s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked() });
-    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n));
+    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n), s.plan.kind === 'dungeon');
     s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5)) : null;
     s.camX = s.map.start.x; s.camY = s.map.start.y; s.note = null;
     const st = s.map.start;
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
+    s.squad = s.plan.kind === 'dungeon' ? new Squad(s.map, st, hash(g.seed, hashId(s.plan.id), n * 13 + 1), hash(g.seed, hashId(s.plan.id), n)) : null;
     s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
     // Towns and castles: the party splits up (design §2.11), seeded per visit (the minute it started).
@@ -2324,7 +2336,8 @@ export class World {
     s.time += dt;
     if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
     const ck = Math.min(1, dt * 4);
-    s.camX += (s.x - s.camX) * ck; s.camY += (s.y - s.camY) * ck;
+    const fx = s.squad ? s.squad.w.reduce((a, h) => a + h.x, 0) / 4 : s.x, fy = s.squad ? s.squad.w.reduce((a, h) => a + h.y, 0) / 4 : s.y;
+    s.camX += (fx - s.camX) * ck; s.camY += (fy - s.camY) * ck;
     if (s.fade) {
       const fd = s.fade;
       fd.t += dt;
@@ -2369,8 +2382,11 @@ export class World {
     if (!s.goal) {
       s.goal = this.nextGoal();
       if (!s.goal) { this.leaveInterior(); return; }
-      s.route = this.routeTo(s.goal);
+      s.goalT = 0;
+      if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' ? 1 : 0); }
+      else s.route = this.routeTo(s.goal);
     }
+    if (s.squad) { this.stepSquad(s, s.squad, s.goal, dt); return; }
     let step = IN_SPEED * dt;
     while (step > 0 && s.route.length) {
       const n = s.route[0];
@@ -2392,10 +2408,37 @@ export class World {
     s.trail.unshift(c);
     s.trail.length = 4;
     this.game.distance += 1;
-    if (s.plan.kind !== 'dungeon' || s.goal?.kind === 'boss' && s.route.length < 3) return;
+    const left = s.squad ? s.squad.distOf(s.map, s.squad.lead(s.map)) : s.route.length;
+    if (s.plan.kind !== 'dungeon' || s.goal?.kind === 'boss' && left < 3) return;
     if (--s.stepIn <= 0) {
       s.stepIn = 14 + hash(this.game.seed, this.spawnCount, 17) % 9;
       this.interiorFight('fight');
+    }
+  }
+
+  /**
+   * Dungeons: everyone walks their own way to the goal (squad.ts). The hero nearest the goal leads (the
+   * encounter count runs off their steps); whoever gets there first acts on it (opens the chest).
+   */
+  private stepSquad(s: Inside, sq: Squad, goal: Goal, dt: number) {
+    const hit = sq.step(s.map, dt, IN_SPEED * 0.8);
+    s.goalT += dt;
+    const L = sq.w[sq.lead(s.map)];
+    s.x = L.x; s.y = L.y;
+    this.moving = sq.w.some(h => h.moving);
+    const c = { x: Math.round(L.x), y: Math.round(L.y) };
+    if (c.x !== s.cell.x || c.y !== s.cell.y) {
+      this.enterCell(c);
+      if (this.battle || s.fade) return;
+    }
+    if (hit >= 0) {
+      const h = sq.w[hit];
+      s.x = h.x; s.y = h.y; s.cell = { x: Math.round(h.x), y: Math.round(h.y) };
+      this.arrive(goal);
+    } else if (s.goalT > 40) {
+      // Failsafe: a squad wedged somewhere regroups at the goal.
+      sq.reset(s.map, goal.at);
+      s.goal = null;
     }
   }
 
@@ -2777,6 +2820,21 @@ export class World {
     } else {
       this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel('boss'), interior: 'boss' });
     }
+    // Dungeons: no cut. Foes come at the party from where it met them; the other heroes run in.
+    const b = this.battle, sq = s.squad;
+    if (b && sq) {
+      const m = s.map, L = sq.w[sq.lead(m)];
+      const src = kind === 'mini' && m.miniBoss ? m.miniBoss : kind === 'boss' && m.boss ? m.boss : { x: L.x + L.dir * 1.5, y: L.y - 1.2 };
+      const at = this.inScreen(src.x, src.y), fk = (kind === 'fight' ? 0.5 : kind === 'mini' ? 0.38 : 0.3) * s.view.z;
+      this.foeFrom = b.foes.map((_, j) => ({ x: at.x + (j - (b.foes.length - 1) / 2) * 12, y: at.y - (j % 2) * 6, k: fk }));
+    }
+  }
+
+  /** A map position (tiles) in a squad interior, on screen (as last drawn). */
+  private inScreen(x: number, y: number) {
+    const v = this.inside!.view;
+    const zx = (v.ox + (x + 0.5) * TILE) * v.z, zy = (v.oy + (y + 1) * TILE - 1) * v.z;
+    return { x: (zx - v.px) * v.zk + v.px, y: (zy - v.py) * v.zk + v.py };
   }
 
   private interiorWon(b: Battle, lvl: number) {
@@ -2838,9 +2896,20 @@ export class World {
   private drawInside() {
     const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
-    // Towns and castles: a closer camera that follows the leader around the map, clamped to its edges.
-    const near = s.plan.kind !== 'dungeon';
-    const Z = near ? IN_ZOOM : 1;
+    // A closer camera that follows the party around the map, clamped to its edges (towns and castles:
+    // the leader; dungeons: the middle of the squad). Same tile size on screen as the overworld.
+    const near = true;
+    const Z = IN_ZOOM;
+    const sq = s.squad, bt = this.battle;
+    // Dungeon fights stage seamlessly (design §3.3): the view eases in on the party as foes close.
+    const dt = clamp(this.clock - this.drawClock, 0, 0.1);
+    this.drawClock = this.clock;
+    if (sq) {
+      this.stageT = clamp(this.stageT + (bt ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
+      this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
+      this.victoryT = Math.max(0, this.victoryT - dt);
+      setVictory(this.victoryT > 0);
+    }
     let ox: number, oy: number;
     if (near) {
       const vw = W / Z, mw = m.w * TILE, mh = m.h * TILE, band = IN_VIEW_BOTTOM - IN_VIEW_TOP;
@@ -2852,9 +2921,19 @@ export class World {
     }
     s.cam = { ox, oy };
     ctx.save();
+    if (sq) {
+      // Zoom about the party (fixed when the fight begins, so the foes' and heroes' start spots hold).
+      const zk = 1 + (STAGE_CLOSER - 1) * this.stageK;
+      if (!bt && this.stageK === 0) {
+        const cx = sq.w.reduce((a, h) => a + h.x, 0) / 4, cy = sq.w.reduce((a, h) => a + h.y, 0) / 4;
+        s.view.px = (ox + (cx + 0.5) * TILE) * Z; s.view.py = (oy + (cy + 0.5) * TILE) * Z;
+      }
+      s.view.ox = ox; s.view.oy = oy; s.view.z = Z; s.view.zk = zk;
+      ctx.translate(s.view.px, s.view.py); ctx.scale(zk, zk); ctx.translate(-s.view.px, -s.view.py);
+    }
     ctx.scale(Z, Z);
     ctx.drawImage(s.art, ox, oy);
-    const x0 = Math.floor(-ox / TILE) - 1, y0 = Math.floor(-oy / TILE) - 1;
+    const x0 = Math.floor(-ox / TILE) - 2, y0 = Math.floor(-oy / TILE) - 2;
     drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
     const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
     const objs: { y: number; draw: () => void }[] = [];
@@ -2904,7 +2983,8 @@ export class World {
         avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false));
       });
       for (const mt of s.mates) this.drawMate(at, mt, heroK);
-    } else for (let i = 3; i >= 0; i--) {
+    } else if (sq) this.drawSquad(sq, objs, Z);
+    else for (let i = 3; i >= 0; i--) {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
       at(c.x, c.y + i * 0.001, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
@@ -2977,6 +3057,56 @@ export class World {
       }
     }
     this.drawFloats();
+  }
+
+  /**
+   * Dungeons: the four heroes, each where its own path has taken it, at the overworld hero size. In a
+   * fight the stage draws them; just after one, they walk back from their battle spots.
+   */
+  private drawSquad(sq: Squad, objs: { y: number; draw: () => void }[], Z: number) {
+    const ctx = this.ctx, g = this.game, v = this.inside!.view, b = this.battle, k = this.stageK;
+    if (this.qaTrails) {
+      // QA only (?qa screenshots): each hero's recent footsteps in its own colour.
+      const cols = ['#ff5a5a', '#5ad0ff', '#ffe066', '#9fe070'];
+      sq.w.forEach((h, i) => {
+        const tr = this.qaTrails![i] ??= [];
+        const l = tr.at(-1);
+        if (!l || Math.hypot(l.x - h.x, l.y - h.y) > 0.12) tr.push({ x: h.x, y: h.y });
+        if (tr.length > 400) tr.shift();
+        for (const p of tr) box(ctx, cols[i], v.ox + (p.x + 0.5) * TILE - 1, v.oy + (p.y + 0.5) * TILE + 2, 2, 2);
+      });
+    }
+    sq.w.forEach((h, i) => {
+      const map = this.inScreen(h.x, h.y);
+      if (b) return;
+      if (k === 0) this.heroAt[i] = { x: map.x, y: map.y, d: 0 };
+      const ls = this.lastStage[i], e = ls ? k : 0;
+      const sx = map.x + ((ls?.x ?? 0) - map.x) * e, sy = map.y + ((ls?.y ?? 0) - map.y) * e;
+      const zx = ((sx - v.px) / v.zk + v.px) / Z, zy = ((sy - v.py) / v.zk + v.py) / Z;
+      const scale = (1 + (HERO_SCALE - 1) * e) / (Z * v.zk);
+      const hop = this.victoryT > 0 ? Math.round(Math.abs(Math.sin(this.victoryT * 9 - i * 0.6)) * 5 * Math.min(1, this.victoryT * 3)) : 0;
+      const still = !h.moving || e > 0;
+      setIdle(i, still);
+      objs.push({ y: h.y + i * 0.001, draw: () => {
+        ctx.save();
+        ctx.translate(Math.round(zx * Z) / Z, Math.round(zy * Z) / Z - hop / Z);
+        ctx.scale(scale, scale);
+        box(ctx, '#00000038', -8, hop - 1, 16, 3);
+        if (h.dir < 0) ctx.scale(-1, 1);
+        drawHero(ctx, g, i, null, still || hop ? 0 : h.walk);
+        ctx.restore();
+        if (h.look && !hop) {
+          // Glancing at a torch, a statue, some bones: a little "?" over the head.
+          const bx = zx - 3, by = zy - 40 / Z - 7 + Math.round(Math.sin(this.clock * 4 + i)) * 0.5;
+          box(ctx, ink, bx - 0.7, by - 0.7, 7.4, 7.4);
+          box(ctx, '#fbf8ef', bx, by, 6, 6);
+          ctx.font = `bold 6px ${PIXEL_FONT}`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#2a2438';
+          ctx.fillText('?', bx + 3, by + 5.2);
+        }
+      } });
+    });
   }
 
   /** A hero on an outside stair (the rooftops) stands a little higher. */

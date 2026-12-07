@@ -2,12 +2,13 @@
 import { box, ink } from '../art';
 import { ihash } from './noise';
 import { T, THEMES, type Building, type Floor, type Theme } from './interior';
+import { decorAt } from './squad';
 
 export const TILE = 12;
 type Ctx = CanvasRenderingContext2D;
 
 /** Static floor art: walls with a lit top edge, floor speckle, carpet, stairs, throne, counters. */
-export function renderFloor(f: Floor, theme: Theme, seed: number): HTMLCanvasElement {
+export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = f.w * TILE; c.height = f.h * TILE;
   const ctx = c.getContext('2d')!;
@@ -100,6 +101,19 @@ export function renderFloor(f: Floor, theme: Theme, seed: number): HTMLCanvasEle
     }
   }
   if (f.tier) { castleGate(ctx, f); return c; }
+  // Dungeons: torches on the wall faces and old bones on the floor (heroes stop to look at them; squad.ts).
+  if (decor) for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) {
+    const d = decorAt(f, seed, x, y), px = x * TILE, py = y * TILE;
+    if (d === 'torch') {
+      ctx.globalAlpha = 0.18; box(ctx, '#ffb04a', px - 6, py + 2, TILE + 12, TILE + 10); ctx.globalAlpha = 0.22; box(ctx, '#ffd27a', px - 2, py + 4, TILE + 4, TILE + 4); ctx.globalAlpha = 1;
+      box(ctx, ink, px + 4, py + 4, 4, 7); box(ctx, '#6e4a2e', px + 5, py + 6, 2, 5);
+      box(ctx, '#ff8a2a', px + 4, py + 1, 4, 4); box(ctx, '#ffe066', px + 5, py + 2, 2, 2);
+    } else if (d === 'bones') {
+      box(ctx, '#00000030', px + 1, py + 8, 10, 3);
+      box(ctx, '#e8e2cc', px + 2, py + 6, 3, 3); box(ctx, ink, px + 3, py + 7, 1, 1);   // skull
+      box(ctx, '#d8d0b8', px + 5, py + 8, 6, 1); box(ctx, '#d8d0b8', px + 6, py + 6, 1, 4); box(ctx, '#d8d0b8', px + 8, py + 9, 3, 1);
+    }
+  }
   // Old-style buildings drawn into the floor (kept for floors without roofs).
   for (const b of f.buildings ?? []) {
     const px = b.x * TILE, py = b.y * TILE, w = b.w * TILE, hh = b.h * TILE;

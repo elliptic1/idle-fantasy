@@ -412,6 +412,36 @@ Todd asked for calm town stops between the fights. Towns and ports (§2.7) becom
 - A tutorial hint ("Drag left or right to turn", with pulsing arrows) shows until the player has steered for about 1.2 s. Then a toast confirms that the party walks on its own, and the bar settles to "Drag to turn · the party walks on its own". The flag is `world.tutorial` in the save, so migrated 1.0 players see it once too.
 
 
+#### 2.10.1 Dungeon squads (no single file)
+
+In dungeons the party does not walk in single file. All four heroes head for the same goal (the next
+chest, the stairs, the boss door), but each takes its own path (`src/bigworld/squad.ts`):
+
+- **One flow field per goal.** A BFS distance field is cached per goal (up to 12 per floor), so there
+  is no per-frame A*. Each hero steps cell to cell downhill on it, diagonals included where both sides
+  are open.
+- **Each hero's own path.** A seeded per-hero taste for cells and a lane side break ties, so the four
+  routes differ. Each hero also has its own pace (0.9-1.1x), and a small lateral offset applies where
+  there is room.
+- **Local avoidance.** Heroes reserve the cell they are in and the one they are entering. The hero
+  nearest the goal moves first; the others wait or sidestep. Doorways and corridors therefore take
+  one or two at a time, and the heroes fan out again in the next room.
+- **Cohesion.** The front-runner slows when the last hero is more than 3 tiles of path behind, and
+  waits beyond 5. Stragglers hurry.
+- **Glances.** Now and then a hero stops for about a second to look at a torch, a statue, some bones
+  or a pool (seeded decor drawn into the floor art), shows a "?", and catches up.
+- **Goals and fights.** Whoever reaches a chest first opens it. Encounters count the steps of the
+  hero nearest the goal. When an encounter starts, all four join the same fight: the view eases in on
+  the party (the overworld's seamless staging, §3.3), the heroes run from their own spots to their
+  battle spots, and foes step in from where they were met. After a win, everyone walks back out and
+  carries on along their own paths.
+- **View.** Dungeons now use the same close camera as towns (18 px per tile on screen, the overworld
+  hero size).
+
+Towns and castles already split the party (companions, §2.11.1). On the overworld, each hero drifts
+on its own over the loose side-by-side group (`Drift`): its own pace ahead or behind, a slow wander
+across the line, and give-way spacing.
+
 #### 2.11.1 Towns, rev 2 (procedural districts, companions, exploration)
 
 - **Sizes.** Towns are seeded procedural maps in three tiers (`town-gen.ts`). A screen at the town camera shows about 10 x 12 tiles.
