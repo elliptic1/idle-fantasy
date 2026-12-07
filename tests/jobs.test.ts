@@ -1,0 +1,359 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+import { SPELLS } from '../src/content';
+import { TYPES } from '../src/sprite-forge.js';
+// Monster families from art.ts ARCHETYPES (art.ts needs a DOM, so the names are listed here).
+const ARCHETYPES_FOR_TESTS = ['Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab', 'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake'];
+import {
+  JOB_IDS, JOB_INDEX, JOB_LEVEL_MAX, JOB_QUEST_FLAGS, JOBS, NEW_PARTY, STARTING_JOBS, jobOf, type JobId,
+} from '../src/jobs/data';
+import { bestJobLevel, jobLevel, jobsState, sanitizeJobsState } from '../src/jobs/state';
+import {
+  attuneJob, canJobLevel, changeJob, grantJobUnlock, jobChangeAllowed, jobLevelCap, jobLevelCost, jobLevelUp,
+  jobUnlockStatus, noteTown, refreshUnlocks, setJobFlag, shardsAvailable,
+} from '../src/jobs/progression';
+import { migrateV3toV4 } from '../src/jobs/migrate';
+import { setJobsAnalytics } from '../src/jobs/analytics';
+import { chooseAction, type BattleSnapshot } from '../src/jobs/ai';
+import { JobBattle, foeThreat } from '../src/jobs/battle';
+import { weaknessOf, WEAKNESS_FAMILIES } from '../src/jobs/weakness';
+
+const ELEMENTS = ['fire', 'ice', 'storm', 'holy', 'shadow', 'earth', 'slash'];
+const fresh = () => E.newGame(0, 42);
+const id = (j: JobId) => JOB_INDEX[j];
+
+// ---- data -----------------------------------------------------------------------------------
+test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers', () => {
+  assert.equal(JOBS.length, 21);
+  assert.equal(new Set(JOB_IDS).size, JOBS.length);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => j.id), ['warrior', 'knight', 'thief', 'blackmage']);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => j.atk), [[6, 2.4], [5, 2.1], [4.5, 2.0], [5.5, 2.3]]);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => j.perkKind), [0, 1, 2, 3]);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => j.spd), [1, 1, 1, 1]);
+  assert.deepEqual(JOBS.slice(0, 4).map(j => [j.weapon, j.armor]), [['sword', 'armor'], ['spear', 'shield'], ['dagger', 'helmet'], ['staff', 'armor']]);
+  for (const name of ['Warrior', 'White Mage', 'Black Mage', 'Red Mage', 'Thief', 'Paladin', 'Monk', 'Knight', 'Ranger', 'Dragoon', 'Summoner', 'Bard', 'Ninja', 'Samurai', 'Dark Knight', 'Time Mage', 'Blue Mage', 'Geomancer', 'Dancer', 'Berserker', 'Sage']) {
+    assert.ok(JOBS.some(j => j.name === name), name);
+  }
+  assert.deepEqual([...STARTING_JOBS].sort(), ['blackmage', 'monk', 'thief', 'warrior', 'whitemage']);
+  const abilityIds = new Set<string>();
+  const colors = new Set<string>();
+  for (const j of JOBS) {
+    assert.ok(j.abilities.length >= 3 && j.abilities.length <= 5, `${j.id} has 3-5 abilities`);
+    assert.ok(j.abilities.some(a => a.jl === 1), `${j.id} learns something at JL 1`);
+    for (let k = 1; k < j.abilities.length; k++) assert.ok(j.abilities[k].jl >= j.abilities[k - 1].jl, `${j.id} abilities sorted`);
+    for (const a of j.abilities) {
+      assert.ok(!abilityIds.has(a.id), `unique ability id ${a.id}`);
+      abilityIds.add(a.id);
+      assert.ok(a.jl >= 1 && a.jl <= JOB_LEVEL_MAX && a.power > 0 && a.cd >= 1, a.id);
+      if (a.element) assert.ok(ELEMENTS.includes(a.element), a.id);
+      assert.ok(j.ai.includes(a.kind), `${j.id}: the AI uses ${a.kind} (${a.id})`);
+    }
+    for (const rule of j.ai) assert.ok(j.abilities.some(a => a.kind === rule), `${j.id}: rule ${rule} has an ability`);
+    assert.ok((TYPES as string[]).includes(j.weapon) && ['armor', 'shield', 'helmet'].includes(j.armor), j.id);
+    assert.ok(/^#[0-9a-f]{6}$/i.test(j.color) && /^#[0-9a-f]{6}$/i.test(j.look.main), j.id);
+    colors.add(j.color);
+    const skills = E.skillList(id(j.id));
+    assert.equal(skills.length, 5, `${j.id} hero-level skills`);
+    if (id(j.id) < 4) assert.equal(skills, SPELLS[id(j.id)]);
+    for (const s of skills) assert.ok(ELEMENTS.includes(s.element));
+    assert.ok(j.starting || j.unlock, `${j.id} is starting or unlockable`);
+  }
+  assert.equal(colors.size, JOBS.length, 'every job has its own colour');
+});
+
+test('job data: unlock prerequisites are acyclic and every job is reachable', () => {
+  const order: JobId[] = [...STARTING_JOBS];
+  for (let pass = 0; pass < JOBS.length; pass++) {
+    for (const j of JOBS) if (!order.includes(j.id) && (j.unlock?.jobs ?? []).every(([r]) => order.includes(r))) order.push(j.id);
+  }
+  assert.equal(order.length, JOBS.length, `unreachable: ${JOB_IDS.filter(x => !order.includes(x))}`);
+  for (const j of JOBS) for (const [, lv] of j.unlock?.jobs ?? []) assert.ok(lv >= 1 && lv <= JOB_LEVEL_MAX);
+  for (const q of JOB_QUEST_FLAGS) {
+    assert.ok(q.flag.startsWith('quest:'));
+    assert.ok(JOBS[id(q.job)].unlock?.questOrRenown !== undefined, `${q.job} has a renown alternative`);
+  }
+});
+
+// ---- unlocks ----------------------------------------------------------------------------------
+test('unlocks: prerequisites, renown, quest flag or renown, attune spending, quest API', () => {
+  const g = fresh();
+  const st = jobsState(g);
+  assert.deepEqual(st.unlocked, ['warrior', 'thief', 'blackmage', 'whitemage', 'monk']);
+  assert.deepEqual(jobUnlockStatus(g, 'paladin').missing, ['Warrior Lv 4', 'White Mage Lv 4', 'Renown 4']);
+
+  // Knight: Warrior Lv 2 + Renown 2 (free) unlocks on refresh.
+  st.levels[0].warrior = 2;
+  assert.deepEqual(refreshUnlocks(g), []);
+  g.renown = 2;
+  assert.deepEqual(refreshUnlocks(g), ['knight']);
+
+  // Red Mage: needs both mage levels, then 1 shard to attune.
+  st.levels[2].whitemage = 3; st.levels[3].blackmage = 3;
+  const red = jobUnlockStatus(g, 'redmage');
+  assert.equal(red.ready, true); assert.equal(red.shards, 1); assert.equal(red.canAttune, false);
+  assert.equal(attuneJob(g, 'redmage'), false, 'no shards yet');
+  g.world = { p: [0, 0, 1], f: [1, 0, 0], shards: 3 } as any;
+  assert.equal(shardsAvailable(g), 3);
+  assert.equal(attuneJob(g, 'redmage'), true);
+  assert.equal(shardsAvailable(g), 2);
+  assert.equal(g.world!.shards, 3, 'shards keep their reward bonus');
+  assert.ok(st.unlocked.includes('redmage'));
+
+  // Bard: quest flag OR renown 5.
+  assert.equal(jobUnlockStatus(g, 'bard').unlocked, false);
+  assert.deepEqual(setJobFlag(g, 'quest:lost_verse'), ['bard']);
+  // Geomancer: Monk Lv 2 + (quest or Renown 5).
+  st.levels[1].monk = 2;
+  assert.equal(jobUnlockStatus(g, 'geomancer').ready, false);
+  g.renown = 5;
+  assert.ok(refreshUnlocks(g).includes('geomancer'));
+
+  // Quest API grants directly.
+  assert.equal(grantJobUnlock(g, 'sage'), true);
+  assert.equal(grantJobUnlock(g, 'sage'), false);
+  assert.ok(jobUnlockStatus(g, 'sage').unlocked);
+});
+
+// ---- job levels -------------------------------------------------------------------------------
+test('job levels: cost grows, capped by renown, XP spent exactly, refused without XP', () => {
+  for (let jl = 1; jl < JOB_LEVEL_MAX; jl++) {
+    assert.ok(jobLevelCost(1, jl + 1) > jobLevelCost(1, jl));
+    assert.ok(jobLevelCost(40, jl) >= jobLevelCost(1, jl), 'follows hero level');
+  }
+  const g = fresh();
+  assert.equal(jobLevelCap(g), 2);
+  g.renown = 99;
+  assert.equal(jobLevelCap(g), JOB_LEVEL_MAX);
+  g.renown = 0;
+  assert.equal(canJobLevel(g, 0), false);
+  assert.equal(jobLevelUp(g, 0), null);
+  const cost = jobLevelCost(g.heroes[0].level, 1);
+  E.earnXp(g, cost + 5);
+  const learned = jobLevelUp(g, 0)!;
+  assert.deepEqual(learned.map(a => a.id), ['sunder']);
+  assert.equal(g.xp, 5);
+  assert.equal(jobLevel(g, 0), 2);
+  E.earnXp(g, 1e9);
+  assert.equal(jobLevelUp(g, 0), null, 'renown cap 2');
+  assert.ok(E.attack(g, 0) > (6 + 0) * E.weaponMult(g.gear[0]), '+3% attack per job level');
+});
+
+// ---- migration --------------------------------------------------------------------------------
+test('migration: v3 saves become v4 with jobs kept, unlocked and levelled; IAP untouched', () => {
+  const v3 = {
+    ...E.newGame(5, 7), version: 3, renown: 3, level: 3, xp: 1234,
+    heroes: [{ job: 0, level: 31 }, { job: 1, level: 30 }, { job: 2, level: 5 }, { job: 3, level: 60 }],
+    iap: { granted: ['tok-1'], owned: ['com.tbse.idlefantasy.bundle.starter'] },
+    modules: { quests: { version: 2, x: 1 } },
+  };
+  const raw = JSON.stringify(v3);
+  const g = E.readSave(raw, 5);
+  assert.equal(g.version, 4);
+  assert.deepEqual(g.heroes.map(h => jobOf(h.job).name), ['Warrior', 'Knight', 'Thief', 'Black Mage']);
+  assert.deepEqual(g.heroes.map(h => h.level), [31, 30, 5, 60]);
+  assert.deepEqual(g.iap, v3.iap);
+  assert.equal(g.xp, 1234);
+  assert.deepEqual(g.modules!.quests, { version: 2, x: 1 }, 'other modules untouched');
+  const st = jobsState(g);
+  assert.ok(st.unlocked.includes('knight'), 'a 1.0 Knight stays a Knight');
+  for (const s of STARTING_JOBS) assert.ok(st.unlocked.includes(s));
+  // min(cap = 2 + renown 3 = 5, 1 + floor(level / 15))
+  assert.deepEqual([0, 1, 2, 3].map(i => jobLevel(g, i)), [3, 3, 1, 5]);
+  // Re-reading a v4 save is stable.
+  const again = E.readSave(JSON.stringify(g), 5);
+  assert.deepEqual(again.modules!.jobs, g.modules!.jobs);
+  assert.deepEqual(again.heroes, g.heroes);
+});
+
+test('migration: corrupt jobs block is repaired; bad job index falls back safely', () => {
+  const g = fresh();
+  g.modules = { jobs: { version: 1, unlocked: ['nope', 'sage', 7], levels: 'x', flags: [1, 'quest:a'], attuned: -3 } };
+  const st = sanitizeJobsState(g.modules.jobs, g);
+  assert.ok(st.unlocked.includes('sage') && !st.unlocked.includes('nope' as JobId));
+  assert.deepEqual(st.levels, [{}, {}, {}, {}]);
+  assert.deepEqual(st.flags, ['quest:a']);
+  assert.equal(st.attuned, 0);
+  const broken = { ...fresh(), heroes: [{ job: 99, level: 1 }, { job: 0, level: 1 }, { job: 0, level: 1 }, { job: 0, level: 1 }] };
+  const loaded = E.readSave(JSON.stringify(broken), 1);
+  assert.ok(loaded.heroes.every(h => h.job < JOBS.length), 'invalid save -> new game, never a crash');
+  assert.deepEqual(migrateV3toV4({ ...fresh(), version: 3, renown: 0 }).version, 4);
+});
+
+test('new game: party of Warrior, Thief, White Mage, Black Mage', () => {
+  assert.deepEqual(fresh().heroes.map(h => JOBS[h.job].id), NEW_PARTY);
+  assert.deepEqual(NEW_PARTY, ['warrior', 'thief', 'whitemage', 'blackmage']);
+});
+
+// ---- job change -------------------------------------------------------------------------------
+test('job change: party of 4 kept, town gate, locked refused, levels kept per job, analytics fired', () => {
+  const events: [string, any][] = [];
+  setJobsAnalytics((name, params) => events.push([name, params]));
+  try {
+    const g = fresh();
+    g.totalKills = 10;
+    g.world = { p: [0, 0, 1], f: [1, 0, 0], shards: 0 } as any;
+    assert.equal(jobChangeAllowed(g).ok, false);
+    assert.equal(changeJob(g, 0, 'monk').ok, false, 'away from towns');
+    noteTown(g, { id: 't1', name: 'Mossgate' }, [0, 0, 1]);
+    assert.equal(jobChangeAllowed(g).ok, true);
+    assert.equal(changeJob(g, 0, 'paladin').ok, false, 'locked');
+    jobsState(g).levels[0].warrior = 2;
+    assert.equal(changeJob(g, 0, 'monk').ok, true);
+    assert.equal(g.heroes.length, 4);
+    assert.equal(JOBS[g.heroes[0].job].id, 'monk');
+    assert.equal(jobLevel(g, 0), 1);
+    assert.equal(changeJob(g, 0, 'warrior', { inTown: true }).ok, true);
+    assert.equal(jobLevel(g, 0), 2, 'job level restored');
+    assert.equal(changeJob(g, 9, 'warrior').ok, false);
+    // Far from the town: refused again.
+    g.world!.p = [1, 0, 0];
+    assert.equal(changeJob(g, 1, 'monk').ok, false);
+    // Duplicate jobs are fine; the party never grows or shrinks.
+    for (let i = 0; i < 4; i++) changeJob(g, i, 'blackmage', { inTown: true });
+    assert.equal(g.heroes.length, 4);
+    assert.ok(g.heroes.every(h => JOBS[h.job].id === 'blackmage'));
+    assert.equal(E.count(g, 3), 4, 'perk counts by category');
+    const change = events.find(e => e[0] === 'job_change')!;
+    assert.deepEqual(Object.keys(change[1]).sort(), ['from_job', 'hero', 'hero_level', 'job_level', 'to_job', 'town']);
+    assert.equal(change[1].town, 'Mossgate');
+    E.earnXp(g, 1e9);
+    jobLevelUp(g, 0);
+    assert.ok(events.some(e => e[0] === 'job_level_up' && e[1].job === 'blackmage' && e[1].job_level === 2));
+  } finally {
+    setJobsAnalytics(null);
+  }
+});
+
+test('gear family: the job decides weapon and armor row types, tiers are kept', () => {
+  const g = fresh();
+  g.gear[1].tier = 5;
+  g.heroes[0].job = id('paladin');
+  assert.equal(E.gearType(g, 0), 'sword');
+  assert.equal(E.gearType(g, 1), 'shield');
+  g.heroes[0].job = id('berserker');
+  assert.equal(E.gearType(g, 0), 'axe');
+  assert.equal(E.gearType(g, 1), 'armor');
+  assert.equal(g.gear[1].tier, 5);
+});
+
+// ---- AI ---------------------------------------------------------------------------------------
+function snap(job: JobId, over: Partial<BattleSnapshot> = {}, jl = JOB_LEVEL_MAX): BattleSnapshot {
+  return {
+    self: 0,
+    allies: [0, 1, 2, 3].map(() => ({ hp: 1, down: false, airborne: false })),
+    learned: JOBS[id(job)].abilities.filter(a => a.jl <= jl),
+    cooldowns: {},
+    foe: { hpFrac: 1, boss: false, weak: [], own: 'earth', terrain: 'storm' },
+    status: { protect: false, haste: false, slow: false, song: false, cover: false, stolen: false },
+    threat: 0.02,
+    ...over,
+  };
+}
+const ai = (job: JobId, s: BattleSnapshot) => chooseAction(JOBS[id(job)], s);
+
+test('AI: healers heal under the threshold, raise the fallen, ward against strong foes', () => {
+  const low = snap('whitemage', { allies: [{ hp: 1, down: false, airborne: false }, { hp: 0.3, down: false, airborne: false }, { hp: 0.9, down: false, airborne: false }, { hp: 1, down: false, airborne: false }] });
+  const heal = ai('whitemage', low);
+  assert.equal(heal.rule, 'heal'); assert.equal(heal.target, 1);
+  const two = snap('whitemage', { allies: [{ hp: 0.4, down: false, airborne: false }, { hp: 0.3, down: false, airborne: false }, { hp: 0.9, down: false, airborne: false }, { hp: 1, down: false, airborne: false }] });
+  assert.equal(ai('whitemage', two).rule, 'healAll');
+  assert.equal(ai('whitemage', snap('whitemage', {}, 1)).rule, 'attack', 'nothing to do at JL 1 -> attack');
+  const fallen = snap('whitemage', { allies: [{ hp: 1, down: false, airborne: false }, { hp: 0.2, down: false, airborne: false }, { hp: 0, down: true, airborne: false }, { hp: 1, down: false, airborne: false }] });
+  const r = ai('whitemage', fallen);
+  assert.equal(r.rule, 'raise'); assert.equal(r.target, 2);
+  assert.equal(ai('whitemage', snap('whitemage', { foe: { hpFrac: 1, boss: true, weak: [], own: 'earth', terrain: 'storm' } })).rule, 'protect');
+  assert.equal(ai('whitemage', snap('whitemage', { cooldowns: { mend: 1 }, allies: low.allies })).rule, 'magic', 'heal on cooldown');
+  assert.equal(ai('paladin', snap('paladin', { allies: [{ hp: 1, down: false, airborne: false }, { hp: 0.45, down: false, airborne: false }, { hp: 1, down: false, airborne: false }, { hp: 1, down: false, airborne: false }] })).rule, 'strike', 'paladin heals only under 40%');
+});
+
+test('AI: black mages pick the elemental weakness, else the strongest spell', () => {
+  const weakIce = ai('blackmage', snap('blackmage', { foe: { hpFrac: 1, boss: false, weak: ['ice'], own: 'earth', terrain: 'storm' } }, 4));
+  assert.equal(weakIce.ability!.id, 'frost'); assert.equal(weakIce.element, 'ice');
+  const none = ai('blackmage', snap('blackmage', {}, 8));
+  assert.equal(none.ability!.id, 'void_tide');
+  const cooled = ai('blackmage', snap('blackmage', { cooldowns: { void_tide: 3, inferno: 2 } }, 8));
+  assert.equal(cooled.ability!.id, 'bolt');
+  for (const fam of WEAKNESS_FAMILIES) for (const el of weaknessOf(fam)) assert.ok(ELEMENTS.includes(el));
+  for (const fam of ARCHETYPES_FOR_TESTS) assert.ok(weaknessOf(fam).length >= 1, `${fam} has a weakness`);
+});
+
+test('AI: thieves steal once and flee only when losing; paladins cover; dragoons jump; berserkers attack', () => {
+  assert.equal(ai('thief', snap('thief')).rule, 'steal');
+  assert.notEqual(ai('thief', snap('thief', { status: { protect: false, haste: false, slow: false, song: false, cover: false, stolen: true } })).rule, 'steal');
+  const losing = { allies: [0, 1, 2, 3].map(() => ({ hp: 0.2, down: false, airborne: false })) };
+  assert.equal(ai('thief', snap('thief', { ...losing, foe: { hpFrac: 0.9, boss: false, weak: [], own: 'earth', terrain: 'storm' } })).rule, 'flee');
+  assert.notEqual(ai('thief', snap('thief', { ...losing, foe: { hpFrac: 0.9, boss: true, weak: [], own: 'earth', terrain: 'storm' } })).rule, 'flee', 'never from bosses');
+  assert.notEqual(ai('thief', snap('thief', { ...losing, foe: { hpFrac: 0.3, boss: false, weak: [], own: 'earth', terrain: 'storm' } })).rule, 'flee', 'not when winning');
+  const cover = ai('paladin', snap('paladin', { allies: [{ hp: 0.9, down: false, airborne: false }, { hp: 1, down: false, airborne: false }, { hp: 0.2, down: false, airborne: false }, { hp: 1, down: false, airborne: false }] }));
+  assert.equal(cover.rule, 'cover'); assert.equal(cover.target, 2);
+  assert.equal(ai('dragoon', snap('dragoon')).rule, 'jump');
+  const bz = ai('berserker', snap('berserker'));
+  assert.equal(bz.rule, 'strike');
+  assert.ok(JOBS[id('berserker')].berserk);
+  assert.equal(ai('bard', snap('bard')).rule, 'song');
+  assert.equal(ai('timemage', snap('timemage')).rule, 'haste');
+  assert.equal(ai('monk', snap('monk', { allies: [{ hp: 0.3, down: false, airborne: false }, ...losing.allies.slice(1)] })).rule, 'chakra');
+  assert.equal(ai('darkknight', snap('darkknight')).rule, 'sacrifice');
+  assert.equal(ai('bluemage', snap('bluemage', { foe: { hpFrac: 1, boss: false, weak: ['fire'], own: 'fire', terrain: 'storm' } }, 4)).element, 'fire');
+});
+
+// ---- battle runtime ---------------------------------------------------------------------------
+test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected, camp revives', () => {
+  const g = fresh();
+  E.earnXp(g, 1e9);
+  g.renown = 9;
+  for (let k = 0; k < 8; k++) jobLevelUp(g, 2); // White Mage to JL 8
+  const b = new JobBattle();
+  b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: E.partyPower(g) + 2, seed: 3, biome: 0, atSea: false });
+  assert.ok(b.threat > 0.12 && b.threat <= 1.5);
+  assert.ok(foeThreat(0, 5, 1, false) < foeThreat(5, 5, 1, false));
+  let hits = 0;
+  for (let t = 0; t < 60 && !b.wiped(); t++) if (b.foeStep(g, 0.5)) hits++;
+  assert.ok(hits > 0);
+  assert.ok(b.hp.some(h => h < 1));
+  // The white mage (hero 2) acts: heals or raises somebody if possible.
+  if (!b.down[2]) {
+    const before = b.hp.slice();
+    const r = b.act(g, 2, { atk: 10, crit: false, roll: 1, special: null, foeGold: 50 }, 1);
+    assert.ok(r.support || r.dmg > 0);
+    if (r.choice === 'heal' || r.choice === 'healAll' || r.choice === 'raise') assert.ok(b.hp.some((h, i) => h > before[i]));
+  }
+  for (let t = 0; t < 400 && !b.wiped(); t++) b.foeStep(g, 1);
+  assert.ok(b.wiped());
+  assert.equal(b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 1 }, 1).skip, true, 'downed heroes skip');
+  b.end();
+  assert.ok(b.down.every(d => !d) && b.hp.every(h => h >= 0.25), 'camp revives');
+  b.regen(100, false);
+  assert.ok(b.hp.every(h => h === 1));
+});
+
+test('battle: steal pays gold once, weakness boosts damage, jump lands next turn', () => {
+  const g = fresh();
+  g.heroes[0].job = id('thief');
+  const b = new JobBattle();
+  b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: 0, seed: 1, biome: 0, atSea: false });
+  const steal = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+  assert.equal(steal.choice, 'steal'); assert.equal(steal.gold, 60);
+  const next = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+  assert.equal(next.gold, 0);
+  // Black Mage vs a fire-weak Slime: Ember (fire) is chosen and boosted.
+  g.heroes[3].job = id('blackmage');
+  const ember = b.act(g, 3, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+  assert.equal(ember.element, 'fire'); assert.ok(ember.weak);
+  assert.equal(ember.dmg, Math.round(10 * 1.7 * 1.3 * 1.5));
+  // Dragoon: leap, then dive.
+  g.heroes[1].job = id('dragoon');
+  const up = b.act(g, 1, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+  assert.equal(up.choice, 'jump'); assert.equal(up.dmg, 0); assert.ok(b.airborne[1]);
+  const down = b.act(g, 1, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+  assert.equal(down.name, 'Dive'); assert.equal(down.dmg, 24); assert.ok(!b.airborne[1]);
+});
+
+test('bestJobLevel counts unlocked jobs as Lv 1 and the best hero', () => {
+  const g = fresh();
+  assert.equal(bestJobLevel(g, 'monk'), 1);
+  assert.equal(bestJobLevel(g, 'paladin'), 0);
+  jobsState(g).levels[3].monk = 4;
+  assert.equal(bestJobLevel(g, 'monk'), 4);
+});

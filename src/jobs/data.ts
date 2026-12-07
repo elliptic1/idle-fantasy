@@ -249,7 +249,7 @@ const DEFS: Record<JobId, Def> = {
       a('call_stonebear', 'Call Stonebear', 'summon', 6, 4.0, 5, 'A bear of living rock.', { element: 'earth' }),
       a('call_dawnstag', 'Call Dawnstag', 'summon', 8, 5.0, 6, 'A stag of morning light.', { element: 'holy' }),
     ],
-    ai: ['summon', 'magic'],
+    ai: ['summon'],
     strikes: strikes([['Spirit Flick', 'holy'], ['Wisp Lash', 'storm'], ['Ember Familiar', 'fire'], ['Moonfox Bite', 'ice'], ['Elder Call', 'earth']]),
     unlock: { jobs: [['blackmage', 4]], shards: 3 },
   },
