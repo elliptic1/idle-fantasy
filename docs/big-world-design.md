@@ -121,23 +121,57 @@ Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mos
 
 A straight walk sweeps about 1.3 chunks every 14 s, so a POI comes into view about every 20–25 s. Autopilot makes short detours (≤14 tiles) to things in view. Collecting 25 shards takes roughly 30–40 h of play.
 
-### 2.8 Seamless region transitions (no scene cuts)
+### 2.8 Seamless region transitions: one open world, true gradients (rev 4)
 
-Todd's 1.0 feedback was that the cut after a region boss felt abrupt. In 1.1 there are no levels, only one continuous planet. So every change of place must read as the party walking there.
+Todd's feedback, first on 1.0 and again on the old level-based dev build: area changes were too abrupt. 1.1 is **one seamless open world**. There are no levels, stages or area loads anywhere. A biome is a continuous region of the one planet, and every change of place must read as the party walking there, over minutes.
 
-- **Blend band.** Each tile knows its nearest region A, its second-nearest region B and a mix weight `t`. `t` is a smoothstep across a **48-tile band** centred on the (noise-warped) border between A and B: 0.5 on the border, 0 or 1 at the band edges. The weight is computed in the generator, so the chart, the offline walk and the map all agree.
-  - **Ground.** Each tile takes palette A or B by ordered dithering: a 4×4 Bayer threshold plus a per-tile hash compared against `t`. Each pixel's colour is also lerped between A's and B's colour for that tile type, so the band shows scattered tiles that drift from one colour to the other, with no seam line.
-  - **Props.** Prop density and kind crossfade the same way. Each biome's density curve is weighted by `t`, and the kind (pine, palm, cactus, crystal…) is picked by the dither, so trees thin out into cacti across the band.
-  - **Sky, fog and ambient light.** These are not switched per tile. They come from a continuous `ambient` blend sampled at the party and 20 tiles ahead, smoothed with a ~2 s time constant. Sky gradient, fog colour, sun tint and cloud colour all lerp. Sea tint at sea works the same way.
-  - **Weather and particles.** Weather per biome (petals, ash, snow, spores, motes) has an intensity equal to that biome's share of the blend, so one fades out as the next fades in.
-  - **HUD.** The region name changes, with the region toast, when the dominant region flips (`t` crosses 0.5, with a little hysteresis). The level shown is the continuous danger value, so it never jumps.
-- **Music context for the music thread.** World exposes `world.ambience`, sampled every frame. It is a plain object: `{ region, neighbor, biome, neighborBiome, mix (0..1 toward neighbor), danger, atSea, inTown, inBattle, battleKind ('normal'|'delve'|'guardian'), boss }`.
-  - It also emits `signals.place(ambience)` when the dominant region or biome changes, or when at-sea, town or battle flips.
-  - The music layer (branch `music-themes`, via `setMusicContext`) owns the crossfade and samples `mix` for it. World never cuts the music itself.
-- **After a guardian or delve win.** A 1.5 s victory beat follows: party pose, loot pop and the victory sting. The foe sprite fades, and then the party simply walks on from where it stands. There is no teleport, no camera cut and no fade to black.
-- **Fast travel** may keep a fade, but bookends it with motion:
-  - **Walk-out (≈1.2 s).** The party keeps walking while the screen tints toward the destination's sky colour and fades.
-  - **Arrival (≈1.2 s).** The party is placed 6 tiles before the town, facing it. The view fades in with the party already walking toward the town gate.
+**Rules (all hold in the roaming top-down view, §3.1):**
+1. No level, stage or area load. Chunks stream in the background around the party (§2.4); nothing ever pauses the walk.
+2. Wide blend bands with noise-weighted mixing (below).
+3. Props thin out and change species gradually.
+4. Ground palette, sky (the battle backdrop and fast-travel tint), fog and lighting interpolate continuously.
+5. The enemy mix shifts gradually.
+6. Music crossfades through the music thread's `setMusicContext({ biome, blend: { to, mix } })`.
+7. Never a hard cut, a fade to black or a title card. A subtle region-name toast mid-band is fine. Bosses never trigger a scene change: guardians and dungeon bosses fight on the same battle stage over the dimmed map.
+
+**Blend weights (generator).**
+- **Band width.** `BLEND_BAND` is **360 tiles** (it was 48): 180 tiles each side of the noise-warped border.
+  - At walking speed (2.25 tiles/s) a straight crossing takes about 2.7 minutes, or about 11 screens.
+  - A region is ~1,000 tiles across, so each still keeps a pure core roughly 600 tiles wide.
+- **Every nearby region gets a weight.** For each region `i` among the bucket candidates, `gap_i` is the distance (tiles) from the point to the bisector with the nearest region. Its weight is `w_i = 1 − smoothstep(gap_i / 180)`.
+  - The nearest region always has weight 1, and on a border both sides have 1.
+  - Weights change continuously everywhere, including at three-region corners. The old top-two rule jumped there when the second and third regions swapped.
+  - `regionBlend` still returns the nearest region `a`, the next `b` and `t = w_b / (w_a + w_b)` (0.5 on the border, 0 at the band edge).
+  - `paletteBlend` sums the weights per biome palette, so two neighbouring regions with the same biome don't blend with themselves.
+- **Noise-weighted mix.** The chunk generator samples palette weights and a 40-tile value-noise field every 8 tiles, and interpolates both per tile.
+  - The mix toward the second palette is pushed up or down by the noise (up to ±0.2 around the middle of the band, fading to nothing at the band edges).
+  - So the neighbouring biome arrives as organic fingers and islands, not as a straight ramp.
+  - The stored per-tile `mix` (0..1) is continuous; it is the colour weight.
+- **Per-tile biome.** Each tile belongs to the neighbouring biome when its noisy mix beats 0.5 plus a ±0.15 per-tile jitter.
+  - The first stray tiles appear roughly 120 tiles before the border. They grow into patches, then become the majority past the border.
+  - The per-tile biome picks prop species and enemy rosters. The colour always uses the continuous mix.
+- **Tile types.** Terrain types (ground, forest, sand, mountain, water…) come from planet-wide noise fields that never had region borders. A forest or a coast runs straight through a band; only its colours and species change.
+
+**What changes across the band.**
+- **Ground.** Every pixel lerps between the two palettes' colours for its tile type by the tile's mix. There is no dithered seam, only drifting colour.
+- **Props.** Tree density lerps between the two biomes' density curves by the mix. Species (round tree, pine, cactus, reed, snow pine, dead tree, coral, spire, crystal, veil) follow the per-tile biome. Over the band a meadow's round trees thin out while the first cacti appear in noisy clumps.
+- **Lighting and fog.** Each biome has a light tint and a fog colour and strength (dusky violet for Moonfen and Veilward, cold blue for Rimecrest, warm haze for the dunes, ember red for the ashlands).
+  - They come from the ambient blend: palette weights averaged at the party and around it, plus 20 tiles ahead, smoothed with a ~2 s time constant. They are applied as a full-screen multiply tint and an edge fog every frame.
+  - With all ten weights averaged, there is no jump even where three biomes meet.
+- **Sky.** There is no sky in the top-down view. The battle-stage backdrop and the fast-travel tint use the ambient lerp of turf, path and sky colours.
+- **Weather.** Particles per biome (petals, leaves, sand, fireflies, snow, ash, spray, seeds, sparkles, motes) scale with that biome's share of the ambient blend.
+- **Enemies.** A new foe's roster, colours and name adjective come from the palette under its spawn tile, drawn with the tile's mix: palette B with probability `mix`, otherwise A. Mid-band you meet both biomes' monsters in proportion, shifting as you walk. Danger (and so foe level) is the continuous danger field (§4.1), so it never steps at a border.
+- **Region name.** The held region flips only once the party is clearly past the border (mix toward the old one below 0.4). That flip shows a small region toast ("name · Lv"), the only on-screen sign of a border, landing in the middle of the band.
+- **Music.** `world.ambience` carries the held biome (the music `area`/`biome`), the strongest other biome (`neighborBiome`) and `mix`, its share of the two (0..1).
+  - The held biome hands over at mix ≥ 0.6 and hands back below 0.4, which matches the director's dead band.
+  - `musicContextOf()` turns this into `{ biome, blend: { to, mix } }`. `main.ts` calls `setMusicContext(musicContextOf(world.ambience))` every frame when the audio module provides it (after the `music-themes` merge). Until then it is a no-op.
+  - The director thins the texture through the band and hands over through a pivot chord at the next bar. World never cuts the music.
+
+**Transitions that are not borders.** None of these may cut or fade to black:
+- **Interiors (§2.10, §2.11).** Entering, leaving and taking stairs freeze the last frame and dissolve it into the new view over 0.7 s. There is no iris and no title card. The place name arrives as a toast, and the dungeon's floor shows in the HUD label.
+- **Fast travel.** The party walks out for 1.2 s, the view dissolves into the arrival (party 6 tiles before the town, already walking in), and a toast names the town.
+- **Guardian and dungeon-boss wins.** A 1.5 s victory beat follows: the foe fades and the party walks on from where it stands.
+- **A wipe (§4.5).** The heroes fall and the view dims to at most 45%, never black. Then the view dissolves to the party getting up at camp.
 - Offline and timeskip are unaffected (no rendering).
 
 ### 2.9 Hooks for optional modules (quests)
@@ -205,7 +239,7 @@ Todd asked for castles and real dungeons in the classic JRPG style. Walking onto
   - Each offer is shown in-canvas as "Buy Tier N Armor · 1.2k G"; the price is ≈5 min of gold income.
   - The party waits ~6 s at each counter. A tap buys and equips the item. Offers restock daily per castle.
 
-**Transitions:** entering shows a 0.6 s iris in the theme colour plus a title card ("B1 · The Hollow Crypt"). Each staircase uses a short fade. Leaving reverses the iris to the overworld.
+**Transitions:** entering, each staircase and leaving dissolve the last frame into the new view over 0.7 s (§2.8 rule 7: no iris, no title card, no fade to black). The name arrives as a toast, and the HUD label shows the floor ("The Hollow Crypt · B1").
 
 **Hooks for other modules**
 - **Quests and jobs.** These events go on the same `world.events` bus (§2.9):
@@ -252,7 +286,7 @@ Todd asked for calm town stops between the fights. Towns and ports (§2.7) becom
 - **Church:** a blessing line.
 - **Quest board:** `npc_met` role `board`, through `world.interiorHooks.talk('board', …)`. The quests module (branch `quests`) supplies the line and action; without it, a flavour line shows.
 - **Hidden item:** a sparkle on one seeded tile, which gives a small gold or gear find. It's found once per town per day.
-- Walking out of the gate returns to the overworld with the iris transition, and roaming and fights resume.
+- Walking out of the gate dissolves back to the overworld (§2.8), and roaming and fights resume.
 
 **Player taps**
 - **Leave:** the same Leave button as other interiors; leaves now.
@@ -464,7 +498,8 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
 - **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
 - **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
-- **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
+- **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival.
+- **(k)** True gradients (§2.8 rev 4): 360-tile bands with all-region weights and noise-weighted mixing, per-biome lighting and fog, gradual enemy mix, held-biome music blend via `setMusicContext`, dissolves instead of the iris, title card, fast-travel fade and wipe blackout.
 
 ## 10. Open questions for Todd (defaults are used until answered)
 
