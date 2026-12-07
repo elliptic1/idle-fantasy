@@ -407,6 +407,20 @@ export function heroDress(g: Game, h: number): Dress {
   });
 }
 
+/** The generated cloak's hem (half-width, bottom y in hero-local px) for pose 0, or null. */
+const hemCache = new WeakMap<Dress, { w: number; bot: number; color: string; lining: string }>();
+export function cloakHem(dress: Dress, job: number): null | { w: number; bot: number; color: string; lining: string } {
+  const cl = dress.cloak;
+  if (!cl || (job !== 0 && job !== 2)) return null;
+  const hit = hemCache.get(dress);
+  if (hit) return hit;
+  const w = cl.wide ? 6 : job === 2 ? 4 : 5, bot = Math.min(-2, -14 + cl.len + (job === 2 ? 0 : 1));
+  const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const v = { w, bot, color: css(cl.body[1]), lining: css(cl.lining[2]) };
+  hemCache.set(dress, v);
+  return v;
+}
+
 function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
   const look = Math.min(dress.rank, 6);
   const b = new Pix(24, 32, 12, 30);
@@ -423,7 +437,8 @@ function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
   const y = P.bob;
   const robe = job === 3;
   const legMat = job === 1 ? metal : leather;
-  const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
+  // Cloaks and robes flare back on the swing (pose 5) and lift on a cast (pose 4).
+  const sway = p === 5 ? -2 : p === 4 ? 1 : [0, 1, 0, -1][p % 4];
 
   // legs
   if (!robe) {

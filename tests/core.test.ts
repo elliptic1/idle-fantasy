@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
 import * as E from '../src/economy';
+import { gearFeel, guardOf, matClass } from '../src/gear-fx';
 import { isMagic, MAGIC_JOBS, REGIONS, SPELLS } from '../src/content';
 
 const pixKey = (px: Uint8ClampedArray) => Buffer.from(px).toString('base64');
@@ -256,4 +257,43 @@ test('not everybody has everything: only magic jobs know spells', () => {
     }
   }
   assert.ok(SPELLS[3].some(s => isMagic(s.element)), 'the Arcanist still casts');
+});
+
+test('gear feel: material, element and type drive swing, trail, impact, hit-stop and sound', () => {
+  assert.equal(matClass('wood'), 'wood');
+  assert.equal(matClass('v_iron_3'), 'iron');
+  assert.equal(matClass('p_metal_200_50_50'), 'alloy');
+  const find = (pred: (f: ReturnType<typeof gearFeel>) => boolean, from: number, to: number) => {
+    for (let s = 0; s < 40; s++) for (let l = from; l <= to; l++) { const f = gearFeel(`fx${s}`, 0, 'sword', l, 1); if (pred(f)) return f; }
+    throw new Error('not found');
+  };
+  const wood = find(f => f.mat === 'wood', 1, 4);
+  const iron = find(f => f.mat === 'iron', 1, 4);
+  const fire = find(f => f.el === 'fire', 50, 600);
+  assert.equal(wood.trail, 0); assert.equal(wood.impact, 'thunk'); assert.equal(wood.sfx, 'thunk');
+  assert.equal(iron.trail, 1); assert.equal(iron.impact, 'spark'); assert.equal(iron.sfx, 'clang');
+  assert.equal(fire.trail, 3); assert.equal(fire.impact, 'fire'); assert.ok(fire.linger > 0); assert.equal(fire.sfx, 'sizzle');
+  assert.ok(wood.windup > iron.windup * 0.95, 'wood winds up at least as long as iron');
+  // Axes are heavier than daggers: longer wind-up and more hit-stop.
+  const axe = gearFeel('w', 0, 'axe', 30, 3), dagger = gearFeel('w', 0, 'dagger', 30, 3);
+  assert.ok(axe.windup > dagger.windup && axe.hitStop > dagger.hitStop);
+  // Calm: hit-stop stays short, timings stay inside the attack window, at any level.
+  for (const l of [1, 7, 60, 333, 5000, 1e6]) for (const t of ['sword', 'axe', 'spear', 'dagger', 'staff'] as const) {
+    const f = gearFeel('calm', 0, t, l, 4);
+    assert.ok(f.hitStop > 0.02 && f.hitStop <= 0.095, `${t} ${l} hit-stop ${f.hitStop}`);
+    assert.ok(f.windup + f.snap < 0.62 && f.sparks <= 16 && f.trailLen <= 9);
+  }
+  // Deterministic, and it keeps changing level to level.
+  assert.deepEqual(gearFeel('d', 3, 'spear', 77, 2), gearFeel('d', 3, 'spear', 77, 2));
+  let same = 0;
+  for (let l = 2; l < 300; l++) {
+    const a = gearFeel('v', 0, 'sword', l - 1, 3), b = gearFeel('v', 0, 'sword', l, 3);
+    if (a.windup === b.windup && a.arc === b.arc && a.sparks === b.sparks && a.trailColor === b.trailColor) same++;
+  }
+  assert.equal(same, 0, 'neighbouring levels never feel identical');
+  // Guards: shields and plate deflect, padded armour puffs.
+  assert.equal(guardOf(gearFeel('g', 4, 'shield', 40, 3)).kind, 'shield');
+  const kinds = new Set<string>();
+  for (let l = 1; l < 200; l += 7) kinds.add(guardOf(gearFeel('g', 1, 'armor', l, 3)).kind);
+  assert.ok(kinds.has('cloth') && (kinds.has('plate') || kinds.has('chain')));
 });

@@ -68,7 +68,7 @@ const ELEMENTS = {
 const ELEMENT_KEYS = Object.keys(ELEMENTS);
 const GEM_KEYS = ['ruby', 'sapphire', 'emerald', 'amethyst', 'topaz'];
 const CLOTH_KEYS = ['cloth_red', 'cloth_blue', 'cloth_green', 'cloth_purple'];
-const METAL_BY_TIER = [['bronze', 'iron', 'copper', 'darkiron'], ['iron', 'bronze', 'copper', 'darkiron', 'brass'], ['steel', 'iron', 'brass', 'darkiron', 'copper'], ['silver', 'steel', 'brass', 'mithril'], ['silver', 'steel', 'mithril', 'rosegold'], ['azure', 'crimson', 'mithril', 'rosegold'], ['obsidian', 'crimson', 'azure', 'mithril'], ['crystal', 'azure', 'obsidian', 'mithril']];
+const METAL_BY_TIER = [['wood', 'bronze', 'iron', 'copper', 'darkiron'], ['iron', 'bronze', 'copper', 'darkiron', 'brass'], ['steel', 'iron', 'brass', 'darkiron', 'copper'], ['silver', 'steel', 'brass', 'mithril'], ['silver', 'steel', 'mithril', 'rosegold'], ['azure', 'crimson', 'mithril', 'rosegold'], ['obsidian', 'crimson', 'azure', 'mithril'], ['crystal', 'azure', 'obsidian', 'mithril']];
 const FIT_BY_TIER = [['iron'], ['bronze', 'iron'], ['iron', 'bronze'], ['gold', 'bronze', 'silver'], ['gold'], ['gold', 'silver'], ['gold', 'obsidian'], ['gold', 'diamond']];
 const MAT_WORD = { bronze: 'Bronze', iron: 'Iron', steel: 'Steel', silver: 'Silver', gold: 'Golden', azure: 'Azurite', crimson: 'Crimson', obsidian: 'Obsidian', crystal: 'Crystal', flint: 'Flint', wood: 'Oaken', leather: 'Leather', copper: 'Copper', darkiron: 'Blackiron', brass: 'Brass', mithril: 'Mithril', rosegold: 'Rosegold' };
 
@@ -767,8 +767,9 @@ function build(seed, type, level, rarity, salt) {
   const L = makeRng(`${seed}|${type}|line`);                                  // identity of this item line
   const R = makeRng(`${seed}|${type}|${rarity}|lv|${level}${salt ? `|${salt}` : ''}`);  // this level's look
   const element = L.pick(ELEMENT_KEYS);
-  // The line has a home element, but top-tier levels often roll another so their glow keeps changing.
-  const el = tier >= 6 ? (R.chance(0.45) ? element : R.pick(ELEMENT_KEYS)) : null;
+  // Enchanted from tier 4 (level 50) now and then, always from tier 6 (level 200); top-tier
+  // levels often roll another element so their glow keeps changing.
+  const el = tier >= 6 ? (R.chance(0.45) ? element : R.pick(ELEMENT_KEYS)) : tier >= 4 && R.chance(0.2 + 0.15 * (tier - 4)) ? element : null;
   // Palettes: tier pools, plus generated ramps (any hue) more often as the level climbs.
   const procChance = level >= 1000 ? 1 : tier >= 2 ? Math.min(0.75, 0.12 + 0.09 * tier) : 0;
   const metal = R.chance(procChance) ? procMat(R, 'metal') : R.pick(METAL_BY_TIER[tier]);

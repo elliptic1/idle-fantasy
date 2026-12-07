@@ -8,7 +8,9 @@
 export type Track = 'title' | 'overworld' | 'battle' | 'camp' | 'prologue';
 export type Sfx =
   | 'hit' | 'crit' | 'spell' | 'heal' | 'coin' | 'xp' | 'levelup'
-  | 'loot' | 'chest' | 'select' | 'upgrade' | 'region' | 'victory';
+  | 'loot' | 'chest' | 'select' | 'upgrade' | 'region' | 'victory'
+  // per-material / element weapon hits and guard blocks (see gear-fx.ts)
+  | 'thunk' | 'clang' | 'chime' | 'sizzle' | 'frost' | 'zap' | 'block';
 
 // ---------------------------------------------------------------------------
 // Pattern data
@@ -691,6 +693,36 @@ function playSfx(c: Ctx, out: AudioNode, name: Sfx): void {
     case 'hit':
       noise(c, out, t, 0.09, 'bandpass', 1400, 0.9, 'sfx', 350, 1.2);
       tone('p50', 240, 0, 0.07, 0.35, { a: 0.001, d: 0.06, s: 0.2, r: 0.03 }, 70);
+      break;
+    case 'thunk':   // wood / stone: a dull knock
+      noise(c, out, t, 0.07, 'lowpass', 700, 0.9, 'sfx', 250);
+      tone('triangle', 150, 0, 0.06, 0.45, { a: 0.001, d: 0.06, s: 0.1, r: 0.03 }, 80);
+      break;
+    case 'clang':   // iron / steel: short bright ring over the hit
+      noise(c, out, t, 0.06, 'bandpass', 2600, 0.6, 'sfx', 1200, 2);
+      tone('p50', 1180, 0, 0.03, 0.1, { a: 0.001, d: 0.12, s: 0, r: 0.08 });
+      tone('sine', 2470, 0, 0.02, 0.08, { a: 0.001, d: 0.16, s: 0, r: 0.1 });
+      break;
+    case 'chime':   // precious metals, mithril, crystal, holy
+      noise(c, out, t, 0.05, 'highpass', 3000, 0.4, 'sfx');
+      bell('E6', 0, 0.16, 0.3);
+      bell('B6', 0.03, 0.1, 0.25);
+      break;
+    case 'sizzle':  // fire / venom
+      noise(c, out, t, 0.22, 'bandpass', 3200, 0.45, 'sfx', 1600, 1.5);
+      tone('p50', 200, 0, 0.06, 0.25, { a: 0.001, d: 0.06, s: 0.2, r: 0.03 }, 90);
+      break;
+    case 'frost':   // ice: glassy tinkle
+      noise(c, out, t, 0.05, 'highpass', 5000, 0.4, 'sfx');
+      ['A6', 'E7', 'C#7'].forEach((m, i) => bell(m, i * 0.03, 0.08, 0.15));
+      break;
+    case 'zap':     // storm: a falling buzz
+      tone('p125', 1400, 0, 0.09, 0.12, { a: 0.001, d: 0.08, s: 0.3, r: 0.03 }, 300);
+      noise(c, out, t, 0.1, 'highpass', 4000, 0.4, 'sfx');
+      break;
+    case 'block':   // shield / plate takes the blow
+      noise(c, out, t, 0.05, 'bandpass', 1800, 0.7, 'sfx', 700);
+      tone('p50', 620, 0, 0.03, 0.12, { a: 0.001, d: 0.09, s: 0, r: 0.05 });
       break;
     case 'crit':
       noise(c, out, t, 0.14, 'highpass', 2400, 0.8, 'sfx', 900);
