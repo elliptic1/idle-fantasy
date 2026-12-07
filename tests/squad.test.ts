@@ -73,13 +73,14 @@ test('chests: the first hero to get beside it is the one who opens it', () => {
   assert.ok(opened >= 8);
 });
 
-test('overworld drift: heroes wander on their own around the loose group but never overlap', () => {
+test('overworld drift: heroes wander on their own around the loose group and never stack', () => {
   const d = new Drift(3);
   let moved = 0;
   for (let k = 0; k < 600; k++) {
     const spots = [-1.5, -0.5, 0.5, 1.5].map(s => ({ lat: s * 1.3, fwd: 0 }));
     d.apply(spots, 1 / 30, true, 1);
-    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) assert.ok(Math.hypot(spots[i].lat - spots[j].lat, spots[i].fwd - spots[j].fwd) >= 0.89);
+    // Walking (t279u): they may pass close beside each other, but never on the exact same spot.
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) assert.ok(Math.hypot(spots[i].lat - spots[j].lat, spots[i].fwd - spots[j].fwd) >= 0.29);
     spots.forEach((s, i) => { assert.ok(Math.abs(s.fwd) < 1.2); moved += Math.abs(s.lat - [-1.5, -0.5, 0.5, 1.5][i] * 1.3) + Math.abs(s.fwd); });
   }
   assert.ok(moved / 2400 > 0.08, 'each hero drifts off its slot');

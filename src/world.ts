@@ -1,3 +1,4 @@
+import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
@@ -211,7 +212,7 @@ interface Inside {
   /** Seconds a town visit may run before the party heads out: longer while there are spots left to find. */
   visitMax: number;
   /** Towns: roofs over the buildings (lifted when the leader is inside), a smoothed camera (tiles), a note in the action bar. */
-  roofs: Roof[] | null; camX: number; camY: number; note: { text: string; t: number } | null;
+  roofs: Roof[] | null; camX: number; camY: number; follow: Follow; note: { text: string; t: number } | null;
   /** Dungeons: all four heroes on their own paths to the same goal (squad.ts); seconds on this goal. */
   squad: Squad | null; goalT: number;
   /** The last interior view transform (map tiles to screen), for battle staging. */
@@ -2333,7 +2334,7 @@ export class World {
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
       advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
-      roofs: null, camX: 0, camY: 0, note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
+      roofs: null, camX: 0, camY: 0, follow: followAt(0, 0), note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
@@ -2367,6 +2368,7 @@ export class World {
     s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n), s.plan.kind === 'dungeon');
     s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5)) : null;
     s.camX = s.map.start.x; s.camY = s.map.start.y; s.note = null;
+    followSnap(s.follow, s.camX, s.camY);
     const st = s.map.start;
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
@@ -2417,15 +2419,26 @@ export class World {
     this.signals.save();
   }
 
+  /**
+   * Towns, castles and dungeons. The camera follows AFTER the party has moved this frame (no one-frame
+   * lag), with a dead zone and a critically damped spring (camfollow.ts) on the party's centre: towns
+   * and castles the leader, dungeons the middle of the squad.
+   */
   private updateInside(dt: number) {
+    const s = this.inside!;
+    this.updateInsideParty(dt);
+    if (this.inside !== s) return;   // left (or changed floor and the follow was snapped)
+    const fx = s.squad ? s.squad.w.reduce((a, h) => a + h.x, 0) / 4 : s.x, fy = s.squad ? s.squad.w.reduce((a, h) => a + h.y, 0) / 4 : s.y;
+    followStep(s.follow, fx, fy, dt);
+    s.camX = s.follow.x; s.camY = s.follow.y;
+  }
+
+  private updateInsideParty(dt: number) {
     const s = this.inside!;
     this.ageFloats(dt);
     this.emitPlace();
     s.time += dt;
     if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
-    const ck = Math.min(1, dt * 4);
-    const fx = s.squad ? s.squad.w.reduce((a, h) => a + h.x, 0) / 4 : s.x, fy = s.squad ? s.squad.w.reduce((a, h) => a + h.y, 0) / 4 : s.y;
-    s.camX += (fx - s.camX) * ck; s.camY += (fy - s.camY) * ck;
     if (s.fade) {
       const fd = s.fade;
       fd.t += dt;

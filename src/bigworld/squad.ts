@@ -46,6 +46,7 @@ export class Squad {
   private readonly prog: number[] = [];
   private readonly wait: number[] = [];
   private readonly off: { x: number; y: number }[] = [];
+  private readonly spreading = [false, false, false, false];
 
   /** `decor` is the floor-art seed (decorAt), so heroes look at what is drawn. */
   constructor(f: Floor, start: Cell, private readonly seed: number, decor = seed) {
@@ -63,7 +64,7 @@ export class Squad {
   private place(f: Floor, at: Cell) {
     const spots = Squad.around(f, at, 4);
     this.w.forEach((h, i) => {
-      this.cell[i] = { ...spots[i] }; this.next[i] = null; this.prog[i] = 0; this.wait[i] = 0;
+      this.cell[i] = { ...spots[i] }; this.next[i] = null; this.prog[i] = 0; this.wait[i] = 0; this.spreading[i] = false;
       h.x = spots[i].x; h.y = spots[i].y; h.pause = 0; h.look = null;
     });
   }
@@ -106,11 +107,38 @@ export class Squad {
     return this.dist(f, c.x, c.y);
   }
 
+  /**
+   * Who else is on cell (x, y): 2 = someone resting there (idle, glancing or arrived), 1 = someone
+   * walking through it or heading into it, 0 = free. (Todd, t279u: people pass close beside each
+   * other; only stopping on the same spot is ruled out.)
+   */
   private taken(i: number, x: number, y: number) {
+    let k = 0;
     for (let j = 0; j < 4; j++) {
       if (j === i) continue;
       const c = this.cell[j], n = this.next[j];
-      if (c.x === x && c.y === y || n && n.x === x && n.y === y) return true;
+      if (c.x === x && c.y === y) { if (!n) return 2; k = 1; }
+      else if (n && n.x === x && n.y === y) k = 1;
+    }
+    return k;
+  }
+
+  /**
+   * Gentle spacing at rest: a hero stopped on the same cell as another resting hero steps to the
+   * nearest free neighbour (any direction). Returns true when it set off.
+   */
+  private spread(f: Floor, i: number) {
+    const c = this.cell[i];
+    let shared = false;
+    // The one who steps aside: not someone glancing at a torch; between two plain resters, the later index.
+    for (let j = 0; j < 4; j++) if (j !== i && !this.next[j] && this.cell[j].x === c.x && this.cell[j].y === c.y && (this.w[j].pause > 0 || j < i)) shared = true;
+    if (!shared) return false;
+    for (const [dx, dy] of DIRS) {
+      const x = c.x + dx, y = c.y + dy;
+      if (!passable(f, x, y) || this.taken(i, x, y)) continue;
+      if (dx && dy && (!passable(f, c.x + dx, c.y) || !passable(f, c.x, c.y + dy))) continue;
+      this.next[i] = { x, y }; this.prog[i] = 0; this.wait[i] = 0;
+      return true;
     }
     return false;
   }
@@ -121,7 +149,11 @@ export class Squad {
     let best: Cell | null = null, bs = Infinity;
     for (const [dx, dy] of DIRS) {
       const x = c.x + dx, y = c.y + dy;
-      if (!passable(f, x, y) || this.taken(i, x, y)) continue;
+      if (!passable(f, x, y)) continue;
+      // Walk past or beside the others; never stop on someone's spot (the goal end) or walk through
+      // someone standing still. Sharing a cell with a walker costs a little, so lanes still spread.
+      const tk = this.taken(i, x, y);
+      if (tk === 2 || tk && this.dist(f, x, y) <= this.reach) continue;
       // Diagonals only where both sides are open (no corner cutting).
       if (dx && dy && (!passable(f, c.x + dx, c.y) || !passable(f, c.x, c.y + dy))) continue;
       const v = this.dist(f, x, y), drop = d - v;
@@ -129,7 +161,7 @@ export class Squad {
       if (drop <= 0 && !(drop === 0 && this.wait[i] > 0.5)) continue;
       // My own preferences: a seeded taste per cell and my lane side, so the four paths differ.
       const side = h.lane * (dx * (h.dir || 1) - dy);
-      const score = -drop / Math.hypot(dx, dy) * 2 + (ihash(this.seed + i * 977, x, y) % 100) / 140 - side;
+      const score = -drop / Math.hypot(dx, dy) * 2 + (ihash(this.seed + i * 977, x, y) % 100) / 140 - side + (tk ? PASS_COST : 0);
       if (score < bs) { bs = score; best = { x, y }; }
     }
     return best;
@@ -151,7 +183,11 @@ export class Squad {
       const h = this.w[i];
       h.moving = false;
       const c = this.cell[i];
-      if (!this.next[i] && this.dist(f, c.x, c.y) <= this.reach) { if (arrived < 0) arrived = i; this.settle(f, i, dt); continue; }
+      if (!this.next[i] && this.dist(f, c.x, c.y) <= this.reach) {
+        if (arrived < 0) arrived = i;
+        if (!this.spread(f, i)) { this.settle(f, i, dt); continue; }
+        this.spreading[i] = true;
+      }
       if (h.pause > 0) {
         h.pause -= dt;
         if (h.look) h.dir = h.look.x < h.x ? -1 : h.look.x > h.x ? 1 : h.dir;
@@ -175,15 +211,19 @@ export class Squad {
           }
         }
         if (sp > 0) this.next[i] = this.choose(f, i);
-        if (!this.next[i]) { this.wait[i] += dt; this.settle(f, i, dt); continue; }
+        if (!this.next[i]) {
+          if (!this.spread(f, i)) { this.wait[i] += dt; this.settle(f, i, dt); continue; }
+          this.spreading[i] = true;
+        }
         this.wait[i] = 0; this.prog[i] = 0;
       }
+      if (this.spreading[i]) sp = Math.max(sp, speed * 0.5);   // a gentle step aside, even when waiting up
       const n = this.next[i]!, len = Math.hypot(n.x - c.x, n.y - c.y);
       this.prog[i] += sp * dt / len;
       if (n.x !== c.x) h.dir = n.x < c.x ? -1 : 1;
       h.moving = sp > 0;
       if (h.moving) h.walk += dt;
-      if (this.prog[i] >= 1) { this.cell[i] = n; this.next[i] = null; this.prog[i] = 0; }
+      if (this.prog[i] >= 1) { this.cell[i] = n; this.next[i] = null; this.prog[i] = 0; this.spreading[i] = false; }
       this.settle(f, i, dt);
     }
     return arrived;
@@ -212,6 +252,9 @@ export class Squad {
   }
 }
 
+/** Score cost of sharing a cell with a walking hero (a downhill step is worth 2): mild, never a stall. */
+const PASS_COST = 0.6;
+
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 
 /**
@@ -219,9 +262,13 @@ const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -
  * hero drifting on its own on top of it: its own pace (a step ahead or behind while walking), a slow
  * wander across the line, and a little give-way so nobody overlaps. Seeded and allocation-free.
  */
+/** Overworld spacing (tiles): resting heroes keep this far apart; walking ones only avoid exact overlap. */
+export const SEP_REST = 0.9, SEP_WALK = 0.3;
+
 export class Drift {
   private readonly o = [0, 1, 2, 3].map(i => ({ lat: 0, fwd: 0, tl: 0, tf: 0, next: 0.3 * i }));
   private t = 0;
+  private sep = SEP_REST;
   constructor(private readonly seed: number) {}
 
   /** Adds each hero's own drift to `spots` (lat/fwd in tiles), in place. `room` 0 = a tight pass. */
@@ -240,11 +287,15 @@ export class Drift {
       h.fwd += (h.tf - h.fwd) * Math.min(1, dt);
       spots[i].lat += h.lat; spots[i].fwd += h.fwd;
     });
-    // Give way: push apart any two closer than 0.9 tiles.
-    for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+    // Spacing (Todd, t279u): at rest keep 0.9 tiles apart so nobody stacks; while walking only a
+    // gentle nudge off an exact overlap, so heroes slide past each other. Eased, so stopping or
+    // setting off never pops anyone sideways.
+    this.sep += ((moving ? SEP_WALK : SEP_REST) - this.sep) * Math.min(1, dt * 2);
+    const sep = this.sep;
+    for (let pass = 0; pass < 3; pass++) for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
       const a = spots[i], b = spots[j], dl = a.lat - b.lat, df = a.fwd - b.fwd, d = Math.hypot(dl, df);
-      if (d >= 0.9) continue;
-      const ul = d > 1e-4 ? dl / d : (i < j ? -1 : 1), uf = d > 1e-4 ? df / d : 0, push = (0.9 - d) / 2;
+      if (d >= sep) continue;
+      const ul = d > 1e-4 ? dl / d : (i < j ? -1 : 1), uf = d > 1e-4 ? df / d : 0, push = (sep - d) / 2;
       a.lat += ul * push; a.fwd += uf * push; b.lat -= ul * push; b.fwd -= uf * push;
     }
     return spots;
