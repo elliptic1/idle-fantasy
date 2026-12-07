@@ -1,13 +1,14 @@
 import type { GearType } from './sprite-forge.js';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
-import { offlineWalk, OFFLINE_MAX_TILES, OFFLINE_SPEED } from './bigworld/offline';
+import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
 //  - Experience (XP) is the hero pool: tap to level heroes (stats, skills, spells).
 //  - Gold is the item pool: tap to upgrade weapon / armor / trinket.
-//  - Nothing is auto-spent. Found loot auto-equips if it is a higher tier.
+//  - Nothing is auto-spent and nothing levels by itself: found loot waits in a stash until the
+//    player equips it (design §4.5). Paid grants equip directly.
 //  - Offline: full rate 8 h, 60% for the next 16 h, 30% for the next 24 h, nothing
 //    after 48 h away -> hard cap of 24.8 equivalent hours.
 //  - Big World (1.1, design docs/big-world-design.md §4): monsters scale with a continuous
@@ -38,6 +39,8 @@ export interface Away {
   loot: { slot: number; tier: number }[]; level: number; capped: boolean;
   /** Offline walk: tiles walked and names of places found on the way. */
   walked?: number; found?: string[];
+  /** Party wipes while away (the party regrouped at a camp). */
+  wipes?: number;
 }
 /** 1.0 fields kept for the record after migration (unused by 1.1). */
 export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
@@ -64,6 +67,10 @@ export interface Game {
   legacy?: Legacy;
   /** Saved state of optional modules (quests…), keyed by module name; see moduleState(). */
   modules?: Record<string, unknown>;
+  /** Party HP as a fraction of max (design §4.5). Missing = full. */
+  hp?: number;
+  /** Found gear waiting to be equipped: best pending tier per gear row (0 = none). */
+  stash?: number[];
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
@@ -151,6 +158,44 @@ export function partyPower(g: Game) {
   const e = Math.log(Math.max(1e-9, partyDps(g) * 4 / 28)) / Math.log(3.4);
   return e <= 9 ? e : 9 + (e - 9) / 0.6; // invert eff()
 }
+
+// ---- party HP and damage (design §4.5) ------------------------------------------
+export const HP_REF = 48;
+/** HP regenerated per second (fraction of max) while walking; resting and towns are faster. */
+export const REGEN = 0.03;
+export const REST_RATE = 0.08;
+export const TOWN_RATE = 0.15;
+/** The party stops to rest below this HP fraction and walks on above REST_UNTIL. */
+export const REST_AT = 0.3;
+export const REST_UNTIL = 0.95;
+export const RESPAWN_HP = 0.6;
+export const SIZE_DMG = [0, 1, 1.6, 1];
+
+export function heroHp(g: Game, i: number) {
+  const h = g.heroes[i];
+  const armor = g.gear[i * 3 + 1];
+  const base = [44, 52, 34, 30][h.job] * (1 + 0.55 * (h.level - 1));
+  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1);
+}
+
+export const partyHp = (g: Game) => g.heroes.reduce((sum, _, i) => sum + heroHp(g, i), 0);
+
+/** Toughness T: like party power, the log-3.4 level of max HP (a new party has T ≈ P ≈ 1). */
+export function partyToughness(g: Game) {
+  const e = Math.log(Math.max(1e-9, partyHp(g) / HP_REF)) / Math.log(3.4);
+  return e <= 9 ? e : 9 + (e - 9) / 0.6;
+}
+
+/** Fraction of max HP the party loses per second of fighting a foe of `level` and `size`. */
+export function damageRate(g: Game, level: number, size: number) {
+  const guard = 1 - 0.08 * perk(g, 1);
+  return 0.02 * 3.4 ** (eff(level) - eff(partyToughness(g))) * SIZE_DMG[size] * guard;
+}
+
+export const fightSeconds = (g: Game, level: number, size: number) => monsterHp(level, size) / Math.max(1e-9, partyDps(g));
+
+/** HP fraction one whole fight costs. */
+export const fightDamage = (g: Game, level: number, size: number) => damageRate(g, level, size) * fightSeconds(g, level, size);
 
 // ---- monsters & rewards -----------------------------------------------------
 export const SIZE_HP = [0, 1, 2.6, 14];
@@ -292,15 +337,36 @@ export function gearLevel(row: Row) {
 }
 
 /** Equip a dropped item if it is a higher tier; otherwise salvage it for gold. */
-export function loot(g: Game, slot: number, tier: number) {
+/**
+ * A found item. Better than the equipped row: it waits in the stash (or equips at once when
+ * `equip`, used for paid grants). Otherwise it is salvaged for gold.
+ */
+export function loot(g: Game, slot: number, tier: number, equip = false) {
   const row = g.gear[slot];
   if (tier > row.tier) {
-    row.tier = tier;
-    return { equipped: true, gold: 0 };
+    if (equip) {
+      row.tier = tier;
+      if (g.stash && g.stash[slot] <= tier) g.stash[slot] = 0;
+      return { equipped: true, stashed: false, gold: 0 };
+    }
+    g.stash ??= Array(12).fill(0);
+    if (tier > g.stash[slot]) { g.stash[slot] = tier; return { equipped: false, stashed: true, gold: 0 }; }
   }
   const gold = Math.ceil(monsterGold(g, g.level, 1) * 4 * tier);
   earnGold(g, gold);
-  return { equipped: false, gold };
+  return { equipped: false, stashed: false, gold };
+}
+
+/** Rows with a better found item waiting. */
+export const stashed = (g: Game) => (g.stash ?? []).map((t, i) => t > g.gear[i].tier ? i : -1).filter(i => i >= 0);
+
+/** Equip the found item waiting for row `slot` (the player's tap). */
+export function equipFound(g: Game, slot: number) {
+  const t = g.stash?.[slot] ?? 0;
+  if (t <= g.gear[slot].tier) return false;
+  g.gear[slot].tier = t;
+  g.stash![slot] = 0;
+  return true;
 }
 
 export function lootTier(region: number, roll: number) {
@@ -312,7 +378,9 @@ export function lootTier(region: number, roll: number) {
 /** A watched win at encounter level `level` (live play only; offline never calls this). */
 export function recordKill(g: Game, level: number) {
   g.totalKills++;
-  const r = Math.floor(Math.max(0, level) + 1e-9);
+  // Rounded, not floored: with fights that hurt, the frontier sits a little under party power, so a
+  // floor would deadlock the caps (design §4.5).
+  const r = Math.floor(Math.max(0, level) + 0.5);
   if (r > g.renown) { g.renown = r; return true; }
   return false;
 }
@@ -331,21 +399,21 @@ export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 360
  * the level caps) never moves, and loot tiers are capped by level, so no amount of idle time
  * (offline or purchased) skips content.
  */
-export function idleRewards(g: Game, eff: number) {
-  const r = rates(g);
+export function idleRewards(g: Game, eff: number, level = g.level) {
+  const r = rates(g, level);
   const kills = Math.floor(eff * r.kps);
   g.totalKills += kills;
   const found: { slot: number; tier: number }[] = [];
   const finds = Math.min(3, Math.floor(eff / 5400));
   for (let k = 0; k < finds; k++) {
     const roll = (g.seed ^ Math.imul(g.totalKills + k, 2654435761)) >>> 0;
-    found.push({ slot: roll % 12, tier: lootTier(g.level, roll >>> 4) });
+    found.push({ slot: roll % 12, tier: lootTier(level, roll >>> 4) });
   }
   return { xp: Math.floor(eff * r.xp), gold: Math.floor(eff * r.gold), kills, loot: found };
 }
 
 // ---- purchases ----------------------------------------------------------------------
-export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[] }
+export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[]; wipes?: number }
 
 /**
  * Apply a paid grant (hours of the current-region idle rate). XP and gold go into the pools;
@@ -358,18 +426,19 @@ export function applyGrant(g: Game, grant: { xpHours?: number; goldHours?: numbe
   out.xp += Math.floor((grant.xpHours ?? 0) * 3600 * r.xp);
   out.gold += Math.floor((grant.goldHours ?? 0) * 3600 * r.gold);
   if (grant.skipHours) {
+    // The skip runs the same frontier simulation as time away (walk cap, fights, wipes), then pays
+    // the idle rate at the level the party ended up fighting at.
+    if (g.world) {
+      const w = offlineWalk(g, grant.skipHours * 3600, Date.now());
+      out.walked = w.walked; out.found = w.found; out.wipes = w.wipes;
+    }
     const s = idleRewards(g, grant.skipHours * 3600);
     out.xp += s.xp;
     out.gold += s.gold;
     out.kills = s.kills;
-    // The skip also walks the party on, exactly like time away (capped, avoiding danger).
-    if (g.world) {
-      const w = offlineWalk(g.seed, g.world, grant.skipHours * 3600 * OFFLINE_SPEED, partyPower(g), Date.now());
-      out.walked = w.walked; out.found = w.found;
-    }
     const tier = Math.max(1, tierCap(g.level) - 1);
     const slot = g.gear.findIndex(row => row.tier < tier);
-    if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier) });
+    if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier, true) });
   }
   earnXp(g, out.xp);
   earnGold(g, out.gold);
@@ -396,16 +465,18 @@ export function settleAbsence(g: Game, now: number) {
     if (prior) { prior.seconds = totalAway; prior.capped = true; }
     return;
   }
+  // Same simulation as live play: walk (capped per absence), fight, rest, wipe and regroup.
+  const walkedBefore = prior?.walked ?? 0;
+  const trip = g.world ? offlineWalk(g, eff, now, Math.max(0, OFFLINE_MAX_TILES - walkedBefore)) : null;
   const { xp, gold, kills, loot: found } = idleRewards(g, eff);
   if (xp < 1 && !prior) return;
-  const walkedBefore = prior?.walked ?? 0;
-  const trip = g.world ? offlineWalk(g.seed, g.world, Math.min(eff * OFFLINE_SPEED, OFFLINE_MAX_TILES - walkedBefore), partyPower(g), now) : null;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,
     xp: (prior?.xp ?? 0) + xp, gold: (prior?.gold ?? 0) + gold, kills: (prior?.kills ?? 0) + kills,
     loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600,
     walked: walkedBefore + (trip?.walked ?? 0), found: [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40),
+    wipes: (prior?.wipes ?? 0) + (trip?.wipes ?? 0),
   };
 }
 

@@ -109,12 +109,13 @@ Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mos
 | Kind | Rate | Reaching it |
 | --- | --- | --- |
 | Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. |
-| Dungeon | 1 / 8 chunks | A **delve**: 3 fights at local level +0.5, then a guaranteed loot-tier item. Active play only. Re-delve after 10 min. |
+| Dungeon | 1 / 8 chunks | An enterable multi-floor interior (§2.10). The boss needs active play. |
+| Castle | ~1 / 3 land regions | An enterable castle (§2.10): ruler, armory and shop offers, chapel heal, and a fast-travel point. Ruined castles are dungeons. |
 | Landmark | 1 / 5 chunks | Journal entry, a flavour line and a small XP burst. |
 | Star Shard | 1 / 120 chunks | A permanent +1% XP and gold, up to +25%. Not sold. Active play only. It can lie on land or float at sea. |
 | Port | Towns on a coast | A town with a pier. Same effect as a town, plus a fast-travel point. |
 | Island | 1 / 12 ocean chunks | A small seeded island with a name ("Gull's Rest"). Journal entry and a small XP burst. Most also hold a landmark or a chest. |
-| Wreck | 1 / 10 ocean chunks | A ghost-ship hull on the reef. A chest with a guaranteed loot-tier item, opened once. Active play only. |
+| Wreck | 1 / 10 ocean chunks | A ghost-ship hull on the reef: a 2-floor sunken-ship dungeon (§2.10). |
 | Sea marvel | 1 / 8 ocean chunks | Ocean landmarks such as the Drowned Bell, a Coral Arch, the Leviathan's Rib or a Lighthouse. Journal entry, flavour line and a small XP burst. |
 | Guardian lair | 1 per region | Optional boss fight (§4.3). |
 
@@ -157,6 +158,67 @@ Quests are built in a separate module (branch `quests`, docs/quests-design.md). 
 - **Heading bias:** set `world.bias` to a target point. While the autopilot is idle, it drifts the intended circle toward that point by about 6% a second. Drag steering always overrides, and `null` clears it.
 - **Saves:** `moduleState(game, key, version, defaults, migrate?)` keeps versioned module state under `game.modules[key]`. New fields get their defaults, and older versions are merged and migrated.
 
+### 2.10 Castles and dungeons (enterable interiors)
+
+Todd asked for castles and real dungeons in the classic JRPG style. Walking onto a castle or dungeon tile switches to an **interior view**. Interiors are seeded, so a save only stores progress and opened chests.
+
+**Placement and kinds**
+- **Castles** are new POIs: one in about a third of the land regions (~80 on a planet, a few per continent). Each belongs to its region's kingdom and is named after it ("Castle Amberwick"). Its ruler is a king or queen from a seeded name list.
+  - The castle sits near its region's centre, on land and away from the guardian lair. The start region always has an intact castle within ~300 tiles.
+  - **Ruined and haunted castles:** in regions above danger 4, about half of the castles are ruined (and some haunted). These act as 3-floor dungeons whose boss is the fallen ruler.
+- **Dungeons** keep their 1.0 rate (1 per 8 land chunks) but become real multi-floor interiors. Wrecks become short 2-floor sunken-ship dungeons, entered from the boat.
+- **Themes** come from the region palette, plus some seeded variety (a quarter of dungeons are towers anywhere). Each theme has its own tileset palette and wall style:
+  - cave (Sunpetal Downs, Briarwood, Starfall Crater), ruins (Amber Dunes, Moonfen), ice cavern (Rimecrest), volcano (Ember Ruins), tower (Skyspire Steppe, Veilward Rim);
+  - plus sunken ship (wrecks, Glasscoral Shoals) and haunted keep (ruined castles).
+
+**Dungeon layout** (per seed, POI id and floor; generated on entry in ~1 ms)
+- **Depth** is 2–5 floors: `2 + floor(D/3)`, plus a seeded 0/1, capped at 5. Wrecks have 2 floors and ruined castles 3.
+- **Floors** are 24×24 tiles (towers are 16×16 rings). Each has 6–9 rooms joined by corridors, with the stairs up in the first room and the stairs down in the room farthest from them.
+- **Chests:** 1–3 per floor in dead-end rooms, with gold or a gear drop at the floor's tier. The floor-1 entrance stair doubles as the exit.
+- **Mini-boss:** a great foe guards the stairs down on the middle floor (dungeons with 3+ floors).
+- **Boss:** a size-3 foe in the bottom chamber guards the treasure: a guaranteed loot-tier item plus a gold chest.
+
+**Difficulty**
+- It follows the regional danger tier. Interior encounter level is `L = max(D_entrance + 0.35·floor, P − 1.5)`: the mini-boss is L + 0.5 (great size) and the boss is L + 1.
+- Everything inside uses the §4.5 HP rules: damage, resting at a campfire when low, and wipes.
+- A wipe inside plays the normal defeat sequence and regroups the party at its camp outside. The floor reached and the opened chests are kept.
+- Encounters come every 14–22 steps and use the region's roster, tinted for the theme.
+
+**Idle and active play**
+- The autopilot walks each floor by itself: it opens the floor's chests in nearest order, takes the stairs down, and fights the mini-boss.
+- **A boss needs active play** (the same rule as guardians and quests): the party stops at the boss door with "Tap to face <boss>".
+  - After 60 s with no tap, it climbs back out and walks on. Progress is kept, so the next visit starts at the deepest floor reached.
+- **Leave:** a small Leave button in the interior view exits at any time (progress is kept).
+- **After clearing,** the party exits through the boss chamber's portal with a transition and stands at the entrance facing away. A cleared dungeon shows "Cleared" in the journal and is not re-entered.
+- **Offline time never progresses an interior.** If the app closes inside, the party rests there: idle income is paid at the floor's level, with no walking. Next session it resumes at the start of that floor.
+
+**Castles (intact)**
+- A castle is one floor: courtyard, then great hall, then throne room, with side rooms for the armory, shop, chapel and barracks. NPCs stand at fixed spots:
+  - the ruler on the throne;
+  - 2–4 guards;
+  - a smith (armory) and a merchant (shop);
+  - a sage in the trial hall (inactive unless a module hooks it).
+- **A visit:** the party crosses the courtyard and greets the ruler (a seeded flavour line), then passes the armory and the shop. Each offers one item, then the chapel heals the party to full, and the party leaves.
+  - The autopilot visits a castle at most once per 10 min; otherwise it walks past.
+  - Castles count as towns: a Rested burst, a camp for wipe respawns, and a fast-travel point.
+- **Offers stay player-driven** (§4.5: power only from spending). The armory offers a weapon or armor piece and the shop a trinket, each at `tierCap(L)`.
+  - Each offer is shown in-canvas as "Buy Tier N Armor · 1.2k G"; the price is ≈5 min of gold income.
+  - The party waits ~6 s at each counter. A tap buys and equips the item. Offers restock daily per castle.
+
+**Transitions:** entering shows a 0.6 s iris in the theme colour plus a title card ("B1 · The Hollow Crypt"). Each staircase uses a short fade. Leaving reverses the iris to the overworld.
+
+**Hooks for other modules**
+- **Quests and jobs.** These events go on the same `world.events` bus (§2.9):
+  - `castle_visited` (id, name, region, ruler, first);
+  - `npc_met` (castleId, role: ruler / guard / smith / merchant / sage, name);
+  - `dungeon_entered` (id, name, theme, floors) and `dungeon_floor` (id, floor);
+  - `dungeon_cleared` (now with theme and floors) and `boss_defeated` (with dungeon id).
+- **`world.interiorHooks.talk(role, castle)`** may return `{ line, action? }` to replace an NPC's line, which is the quests thread's quest-giver hook. A non-null `action` callback runs when the party meets that NPC. The class-change trial (jobs, quests) hangs off the sage.
+- **Music.** `world.ambience` gains `inCastle` and `interior: { theme, floor, depth, boss }`, and the music adapter maps them to a `castle` or `dungeon` scene plus a theme for music-themes.
+- **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/analytics.ts. The 1.1 guardrail is no analytics or data collection, so it is a **local no-op**: a 50-entry in-memory ring for QA, with no network and no storage.
+
+**Saves:** `WorldSave.interiors` maps a POI id to `{ f: deepest floor, c: opened-chest bitmask per floor, m?: mini-boss beaten, b?: cleared time, o?: last offer day }`. It is capped at 300 entries, dropping the oldest. `WorldSave.inside = { id, floor }` while inside. Everything else is regenerated from the seed.
+
 ## 3. Steering and movement
 
 - **Input is drag only, as in 1.0.** Horizontal drag turns at up to 2.4 rad/s, proportional to the drag offset. ←/→ and A/D keys work too. There is no tap-to-walk.
@@ -177,12 +239,12 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
 
 ### 4.1 Danger field
 
-`D(p) = 11 · smooth(θ / π) + w(θ) · (2 · (n(p) − 0.5) + 3 · dread(p))`
+`D(p) = 11 · (θ / π)^0.8 + w(θ) · (2 · (n(p) − 0.5) + 3 · dread(p))`
 
-- θ is the great-circle angle from the spawn point. That gives 0 at spawn, about 5.5 at the equator from spawn, and 11 at the antipode.
+- θ is the great-circle angle from the spawn point. That gives 0 at spawn, about 6.3 at the equator from spawn, and 11 at the antipode. The power curve (1.1 balance; it was a smoothstep) makes danger rise right away near the start, so an idle party meets its frontier within the first ~1,000 tiles.
 - `n` is low-frequency noise (period ~1,500 tiles), which adds ±1 level of local variation.
 - `dread` is ridged noise, thresholded into **Dread zones** (~8% of the surface) that add up to +3. They're marked red on the map. At sea they show as Maelstrom waters. These are the tough zones you steer around.
-- `w(θ)` ramps from 0 to 1 over the first 800 tiles, so the start is always calm.
+- `w(θ)` ramps from 0 to 1 over the first 3,000 tiles, so the start is never a noise spike.
 - A region's displayed level is D at its seed point. Encounters use D where the encounter happens, so levels change smoothly across borders.
 
 ### 4.2 Party power and encounter level
@@ -194,7 +256,7 @@ This is the cleanest fit for a sphere. **Danger is a smooth field over the plane
   - `e(L) = L` up to 9, then `9 + 0.6 (L − 9)`, so numbers stay readable forever;
   - loot tier ≤ `tierCap(e(L))`.
 - **Fights can fail.** A normal fight that lasts 30 s ends with "The party retreats", with no penalty; then autopilot turns away. At L = P + 2 a fight takes about 46 s, so zones more than about two levels above you are effectively walls. They're soft walls you outgrow, not gates.
-- **Renown** replaces 1.0's `unlocked` for the caps. It is the highest floor(L) of a foe defeated **while watched**:
+- **Renown** replaces 1.0's `unlocked` for the caps. It is the highest L of a foe defeated **while watched**, rounded to the nearest level (rounding, not floor, so the party floor P − 1.5 can never freeze renown below the caps it needs):
   - `levelCap = 12 + 10·renown`, `gearCap = 15 + 12·renown`.
   - Offline time and purchases never raise renown, so they can't skip the adventure.
 - The HUD shows region name · Lv N, and a colour against party power: green ≤ P, yellow ≤ P+1, red above.
@@ -239,7 +301,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **No death loops.**
   - After **2 wipes within 45 minutes** with no real power gain (P not more than 0.1 above P at the last wipe), the party enters **farm mode**.
   - In farm mode the autopilot turns away from anything above P − 0.2 and stays within ~300 tiles of the camp. The HUD shows **"Your heroes need upgrades"**: a badge on Heroes and Gear plus a one-time toast.
-  - Farm mode ends as soon as spending lifts P by more than 0.1: "Stronger! The party heads for the frontier again."
+  - Farm mode ends as soon as spending lifts P by more than 0.1: "Stronger! The party heads for the frontier again." It also lapses after **3 hours without a wipe**, so a party that can't upgrade (level cap) tries the frontier again instead of farming forever.
   - Outside farm mode the autopilot avoids zones above P + 0.6, so it pushes to the frontier but not far past it.
 - **Offline and timeskip use the same simulation** (shared code in bigworld/offline.ts):
   - It runs in encounter cycles: walk → fight at L = encounterLevel(D, P) (a great foe every ~5.5 fights) → regen, resting when low.
@@ -250,6 +312,12 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
   - A never-upgrading party stalls (first wipe, then farm mode) within roughly **15–30 minutes of walking**.
   - An engaged player who logs in twice a day and spends keeps pushing the frontier for **weeks**.
   - The antipode (danger ≈ 11) is a long-term goal.
+- **Measured** (stage g, `npx tsx tools/balance.ts <seed>`):
+  - Never spends, seed 7: first wipe at 35 min, farm mode at 50 min, never more than 1,024 tiles from the start in 6 h.
+  - Never spends, seed 11: first wipe at 100 min, farm at 110 min, max 811 tiles. Its start region is a coast-bound pocket, so the party walks ~350 tiles per 5 min but keeps turning back near spawn. The stall is the same; it is just reached later.
+  - Never spends, 48 h offline (test): stays within 2,500 tiles.
+  - Engaged, 2 × 30 min/day: day 1 P ≈ 5.1–5.4, renown 4–5. Day 7 P ≈ 6.7, renown 5–6. Day 42 P ≈ 7.2, renown 7, frontier danger ≈ 6.8–6.9, 5,600–8,300 tiles out. Progress keeps coming for weeks but slows (exponential level costs, tier caps), so the far side (danger 9–11) is months of play.
+  - Seed 11 also exposed a pre-existing spawn bug: the start clearing could sit inside a mountain massif. `findSpawn` now requires at least 6 of 16 rays from the spawn to be free of blocked tiles out to 90 tiles (tested on six seeds).
 
 ## 5. Exploration UI
 
@@ -319,6 +387,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(d)** Level-based economy and renown, offline walk and timeskip, v2→v3 migration, and tests (migration, determinism, seams, connectivity).
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
 - **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
+- **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)
