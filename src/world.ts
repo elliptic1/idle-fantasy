@@ -4,7 +4,7 @@ import { ADJECTIVES, REGIONS, type Element } from './content';
 import { BLOCKED, castleOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
-import { track } from './analytics';
+import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, peak, poiSprite, seaMonster } from './bigworld/sprites';
