@@ -108,7 +108,7 @@ Each chunk gets 0–2 POIs from its hash. Land kinds roll in chunks that are mos
 
 | Kind | Rate | Reaching it |
 | --- | --- | --- |
-| Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. |
+| Town | 1 / 10 chunks | Journal entry, plus a "Rested" XP and gold burst (≈90 s of income; again after 30 min). It becomes a **free fast-travel** point. Often a peaceful walk-in visit (§2.11). |
 | Dungeon | 1 / 8 chunks | An enterable multi-floor interior (§2.10). The boss needs active play. |
 | Castle | ~1 / 3 land regions | An enterable castle (§2.10): ruler, armory and shop offers, chapel heal, and a fast-travel point. Ruined castles are dungeons. |
 | Landmark | 1 / 5 chunks | Journal entry, a flavour line and a small XP burst. |
@@ -218,6 +218,53 @@ Todd asked for castles and real dungeons in the classic JRPG style. Walking onto
 - **Analytics stubs:** `track('dungeon_enter' | 'dungeon_clear' | 'castle_visit', props)` in src/bigworld/track.ts. Big World sends nothing itself: a 50-entry in-memory ring for QA, plus an optional sink. After the merge, the analytics module (branch `analytics`, src/analytics/) installs the sink with `setTrackSink`.
 
 **Saves:** `WorldSave.interiors` maps a POI id to `{ f: deepest floor, c: opened-chest bitmask per floor, m?: mini-boss beaten, b?: cleared time, o?: last offer day }`. It is capped at 300 entries, dropping the oldest. `WorldSave.inside = { id, floor }` while inside. Everything else is regenerated from the seed.
+
+### 2.11 Peaceful town visits
+
+Todd asked for calm town stops between the fights. Towns and ports (§2.7) become small **walkable town interiors**, built on the §2.10 interior system.
+
+**When the party goes in**
+- Walking onto a town or port still gives the Rested burst and the `town_arrived` / `port_arrived` events. Then the party enters the town if both of these hold:
+  - no town visit in the last **2.5 min** (1.5 min when the region is at least a level below party power);
+  - not this same town in the last 10 min.
+- Otherwise it walks through as before. Towns come about every couple of minutes of travel, so this means one visit every few minutes, and more often in safe lands.
+
+**The town**
+- One seeded screen of 24×22 tiles per town id: a hedge border with a gate, a cross of roads, and four buildings (inn, shop, church, a house).
+  - There's also a quest board by the crossroads, a well, and trees.
+  - Ports add a strip of harbour water with a pier.
+- The tileset uses a calm grass-and-road palette, and NPCs stand at fixed spots:
+  - an innkeeper, a shopkeeper and a priest at their doors;
+  - 4–6 villagers on the streets.
+- **No encounters.** Damage, resting and wipes can't happen in town.
+
+**The visit** (idle default ≈ 30–90 s)
+- The party walks a seeded route:
+  - 3 villager chats, then the shop, the inn, the church and the quest board, in a shuffled order;
+  - a hidden item, if today's is still there; then out through the gate.
+- **Villagers** talk in pixel speech bubbles above their heads (~3 s each). Lines are procedurally flavoured from four pools:
+  - **rumours** about the nearest dungeon or castle in view, with its compass direction ("They say the Ember Vault lies north-east of here");
+  - **lore** about the region;
+  - **hints** toward Star Shards ("a star fell to the south-west") and quests;
+  - **jokes.**
+- **Inn:** heals the party to full.
+- **Shop:** the same tap-to-buy offer as a castle shop (§2.10), one per town per day. The party waits ~4 s.
+- **Church:** a blessing line.
+- **Quest board:** `npc_met` role `board`, through `world.interiorHooks.talk('board', …)`. The quests module (branch `quests`) supplies the line and action; without it, a flavour line shows.
+- **Hidden item:** a sparkle on one seeded tile, which gives a small gold or gear find. It's found once per town per day.
+- Walking out of the gate returns to the overworld with the iris transition, and roaming and fights resume.
+
+**Player taps**
+- **Leave:** the same Leave button as other interiors; leaves now.
+- **Stay:** toggles lingering. While on, the party keeps wandering between villagers instead of leaving (a "Staying" label shows).
+- **Tap an NPC:** the party walks to that NPC and talks to it next.
+
+**Hooks**
+- Ambience: `inTown: true` plus `interior.theme` 'town' or 'port', so the music adapter returns `scene: 'town'` for calm town music.
+- Events: `town_visited` {id, name, regionId, port}, and `npc_met` with the new town roles: villager, innkeeper, shopkeeper, priest, board.
+- Analytics stubs: `track('town_visit')` and `track('npc_talk', { role })` (§2.10 sink).
+
+**Saves:** `interiors[id]` gains `h` (the day the hidden item was found). The rest is the same as §2.10, including resuming inside after a reload.
 
 ## 3. Steering and movement
 
@@ -388,6 +435,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(e)** Polish: POI, boat and sea-monster art, audio cues (waves, embark), UI, the tutorial hint and a performance pass. Then v1.1.0 / vc2 AAB, screenshots, merge and the Pages update.
 - **(g)** Core balance (§4.5): party HP and damage, rest, wipes and camp respawn, farm mode and the upgrade nudge, loot stash (no auto-equip), the offline/timeskip simulation with wipes, and tools/balance.ts tuning.
 - **(h)** Castles and dungeons (§2.10): castle placement and names, interior generator (themes, floors, chests, mini-boss and boss), interior view and auto-walk, boss tap, castle visit with offers, saves, events, analytics stub, ambience and music fields, and tests.
+- **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival. Wire `setMusicContext` once it lands on `music-themes`.
 
 ## 10. Open questions for Todd (defaults are used until answered)
