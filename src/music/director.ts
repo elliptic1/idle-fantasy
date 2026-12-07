@@ -10,7 +10,12 @@ export type BattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian'
 
 export interface MusicContext {
   /** Which screen is up. 'world' = exploring. */
-  scene: 'title' | 'prologue' | 'camp' | 'world';
+  scene: 'title' | 'prologue' | 'camp' | 'world' | 'town' | 'castle' | 'dungeon';
+  /** Interior tileset from big-world (cave, ruins, ice, volcano, tower, wreck, haunted, castle, town, port). */
+  theme?: string | null;
+  /** Interior floor (0-based) and depth; deeper floors raise the danger layers. */
+  floor?: number;
+  depth?: number;
   /** Region index (1.0 regions 0..9) or a biome/area name ('meadow', 'forest', 'ocean', ...). */
   area: number | string;
   /** Biome palette index/name if different from area (big-world regions carry a palette). */
@@ -117,13 +122,16 @@ export class Director {
   private pending: { theme: ThemeId; since: number } | null = null;
   private inBattleTheme = false;
 
-  update(c: MusicContext, now: number): Decision {
+  update(raw: MusicContext, now: number): Decision {
+    const c = normalizeContext(raw);
     const battling = c.scene === 'world' && c.inBattle;
     if (battling && this.battleSince === null) this.battleSince = now;
     if (!battling) this.battleSince = null;
     const guardian = battling && (c.boss || c.battleKind === 'guardian' || c.battleKind === 'seaGuardian');
     const longFight = battling && this.battleSince !== null && (now - this.battleSince >= BATTLE_THEME_AFTER || c.battleKind === 'elite');
     let energy = Math.max(0, Math.min(1, c.danger || 0));
+    // Each floor down adds a little weight (up to +0.4).
+    if (c.inDungeon) energy = Math.max(energy, Math.min(0.4, 0.08 * Math.max(c.floor ?? 0, c.depth ?? 0)));
     if (battling) energy = Math.max(energy, 0.55);
 
     let want: ThemeId;
@@ -131,7 +139,7 @@ export class Director {
     let presence = 1;
     let blended = false;
     if (c.scene !== 'world') {
-      want = c.scene;
+      want = c.scene as ThemeId; // normalized: title | prologue | camp
     } else if (guardian || longFight) {
       want = battleTheme(c);
       kind = 'stinger';
@@ -160,7 +168,9 @@ export class Director {
     // Area changes settle before switching; scene changes, battles and
     // returns from battle are immediate.
     // A blend weight already carries its own hysteresis, so it hands over at once.
-    const immediate = blended || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
+    // Entering/leaving towns, ports and interiors is a discrete event (no border to flicker on).
+    const discrete = INTERIORS.has(want) || (this.current !== null && INTERIORS.has(this.current));
+    const immediate = blended || discrete || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
     if (!immediate) {
       if (!this.pending || this.pending.theme !== want) this.pending = { theme: want, since: now };
       if (now - this.pending.since < AREA_SETTLE) {
@@ -176,3 +186,22 @@ export class Director {
 
 const BATTLE_THEMES = new Set<ThemeId>(['battle', 'seaBattle', 'guardian', 'seaGuardian']);
 const BIOME_OR_PLACE = new Set<ThemeId>([...BIOME_THEMES, 'ocean', 'dread', 'maelstrom', 'town', 'port', 'dungeon']);
+
+const INTERIORS = new Set<ThemeId>(['town', 'port', 'dungeon']);
+const SCENES = new Set(['title', 'prologue', 'camp', 'world']);
+
+/** Accept big-world's interior scenes ('town', 'castle', 'dungeon') and any
+ *  unknown scene safely: they are places in the world, never silence. */
+export function normalizeContext(c: MusicContext): MusicContext {
+  const scene = c.scene as string;
+  if (SCENES.has(scene)) return c;
+  if (scene === 'town') {
+    return { ...c, scene: 'world', inTown: true, port: c.port || c.theme === 'port', inDungeon: false };
+  }
+  if (scene === 'castle' || scene === 'dungeon') {
+    // Castle and per-tileset interior themes are a planned follow-up; until
+    // then every interior plays the dungeon theme.
+    return { ...c, scene: 'world', inDungeon: true, inTown: false };
+  }
+  return { ...c, scene: 'world' };
+}

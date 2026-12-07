@@ -442,6 +442,13 @@ setMusicContext({
 });
 ```
 
+Big-world's `musicContextOf()` output is accepted as is:
+- `scene: 'town'` plays `town`, or `port` when `theme === 'port'` or `port` is set.
+- `scene: 'castle' | 'dungeon'` plays `dungeon` for now; castle and per-tileset interior themes are a planned follow-up.
+- Each interior `floor`/`depth` adds +0.08 energy, up to 0.4.
+- Entering or leaving a town, port or interior switches at the next bar, with no 2.5 s settle.
+- Unknown scenes are treated as the world, never as silence.
+
 Partial updates merge, and it's cheap to call every frame. On big-world today, `main.ts` calls it each frame with `area: game.region`, `inBattle: world.fighting` and `boss`. Wiring the 1.1 world means passing the new fields from the chart, POIs and boat state. No audio code needs to change.
 
 **Selection order:**

@@ -109,3 +109,16 @@ test('presence curve is smooth, symmetric and bounded', () => {
     prev = p;
   }
 });
+
+test('big-world interior scenes map to places, never silence', () => {
+  const d = new Director();
+  const base = { ...DEFAULT_CONTEXT, area: 2 };
+  assert.equal(d.update({ ...base, scene: 'town', theme: 'town' }, 0).theme, 'town');
+  assert.equal(d.update({ ...base, scene: 'town', theme: 'port' }, 1).theme, 'port');
+  assert.equal(d.update({ ...base, scene: 'dungeon', theme: 'cave', floor: 0 }, 2).theme, 'dungeon');
+  assert.equal(d.update({ ...base, scene: 'castle', theme: 'castle' }, 3).theme, 'dungeon');
+  assert.ok(d.update({ ...base, scene: 'dungeon', theme: 'cave', floor: 3 }, 4).energy >= 0.24);
+  assert.equal(d.update({ ...base, scene: 'dungeon', inBattle: true, battleKind: 'guardian', boss: true }, 5).theme, 'guardian');
+  assert.equal(d.update({ ...base, scene: 'mystery' as never }, 6).theme, 'desert');
+  assert.equal(d.update({ ...base, scene: 'world' }, 20).theme, 'desert');
+});
