@@ -4,7 +4,7 @@
      REPLACE_WITH_ID_FROM_PLAY_CONSOLE means "not created in Play Console yet": the app then skips that id (and skips
      Play Games entirely while game_services_project_id is a placeholder). -->
 <resources>
-    <string name="game_services_project_id" translatable="false">REPLACE_WITH_ID_FROM_PLAY_CONSOLE</string>
+    <string name="game_services_project_id" translatable="false">804494729152</string>
 
     <!-- Achievements -->
     <string name="achievement_first_kill" translatable="false">REPLACE_WITH_ID_FROM_PLAY_CONSOLE</string>
