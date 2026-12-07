@@ -2,5 +2,13 @@
   "appId": "com.tbse.idlefantasy",
   "appName": "Idle Fantasy",
   "webDir": "dist",
-  "android": { "backgroundColor": "#20232e" }
+  "android": {
+    "backgroundColor": "#20232e"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_travel",
+      "iconColor": "#F0B040"
+    }
+  }
 }

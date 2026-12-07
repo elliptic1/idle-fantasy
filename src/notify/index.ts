@@ -1,0 +1,76 @@
+// Local travel notifications (design §12.5). Device-local only: @capacitor/local-notifications
+// schedules them with the OS alarm service (inexact: SCHEDULE_EXACT_ALARM is stripped in the
+// manifest). No server, no push service, no network. On the web this is a no-op.
+//
+// When: re-planned on every open and every pause from forecast.ts (the same offline walk, run
+// ahead on a copy of the save). Permission (POST_NOTIFICATIONS, Android 13+) is asked once, on the
+// first long leg of the main story (quest 4 onward), never at launch. A Settings switch turns
+// them off (cancels everything pending).
+import { Capacitor } from '@capacitor/core';
+import { moduleState, type Game } from '../economy';
+import { forecast } from './forecast';
+import { ALL_NOTIFY_IDS, DEFAULT_NOTIFY, planNotifications, type Planned } from './plan';
+
+export interface NotifyState { on: boolean; asked: boolean; quietFrom: number; quietTo: number }
+export const notifyState = (g: Game) =>
+  moduleState<NotifyState>(g, 'notify', 1, { on: DEFAULT_NOTIFY.on, asked: false, quietFrom: DEFAULT_NOTIFY.quietFrom, quietTo: DEFAULT_NOTIFY.quietTo });
+
+/** The main quest number from which the permission is asked (the first long leg). */
+export const ASK_FROM_QUEST = 4;
+const CHANNEL = 'travel';
+
+type LN = typeof import('@capacitor/local-notifications').LocalNotifications;
+let plugin: Promise<LN | null> | null = null;
+function ln(): Promise<LN | null> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve(null);
+  plugin ??= import('@capacitor/local-notifications')
+    .then(async m => {
+      try { await m.LocalNotifications.createChannel({ id: CHANNEL, name: 'Travel', description: 'Your party\'s journey: arrivals, boss doors, and when they need upgrades', importance: 3 }); } catch { /* old Android / web */ }
+      return m.LocalNotifications;
+    })
+    .catch(() => null);
+  return plugin;
+}
+
+/** Ask for the notification permission once, at the first long leg (call while in the foreground). */
+export async function maybeAsk(g: Game, mainQuestN: number) {
+  const st = notifyState(g);
+  if (st.asked || !st.on || mainQuestN < ASK_FROM_QUEST) return;
+  const p = await ln();
+  if (!p) return;
+  st.asked = true;
+  try {
+    const cur = await p.checkPermissions();
+    if (cur.display !== 'granted') await p.requestPermissions();
+  } catch (err) { console.warn('notify permission', err); }
+}
+
+/** Cancel everything this game scheduled. */
+export async function cancelAll() {
+  const p = await ln();
+  if (!p) return;
+  try { await p.cancel({ notifications: ALL_NOTIFY_IDS.map(id => ({ id })) }); } catch { /* none pending */ }
+}
+
+/** What would be scheduled now (pure; also used by tests and the debug view). */
+export function planFor(g: Game, now: number): Planned[] {
+  const st = notifyState(g);
+  return planNotifications(forecast(g, now), st, now);
+}
+
+/** Re-plan: cancel what is pending, then schedule from a fresh forecast. Safe to call often. */
+export async function reschedule(g: Game, now = Date.now()) {
+  const p = await ln();
+  if (!p) return;
+  await cancelAll();
+  const st = notifyState(g);
+  if (!st.on) return;
+  try {
+    if ((await p.checkPermissions()).display !== 'granted') return;
+    const plan = planFor(g, now);
+    if (!plan.length) return;
+    await p.schedule({
+      notifications: plan.map(n => ({ id: n.id, title: n.title, body: n.body, channelId: CHANNEL, schedule: { at: new Date(n.at), allowWhileIdle: true } })),
+    });
+  } catch (err) { console.warn('notify schedule', err); }
+}

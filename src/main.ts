@@ -1,5 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
+import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
+import { mainN } from './quests/engine';
 import { avatar, camp, item } from './art';
 import {
   attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
@@ -974,12 +976,19 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); analytics.settingChange('music', game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
+    ...(native ? [toggle(() => notifyState(game).on ? 'Travel notifications: on' : 'Travel notifications: off', () => {
+      const st = notifyState(game);
+      st.on = !st.on;
+      sfx('select');
+      if (st.on) { st.asked = false; void askNotifications(game, 99).then(() => rescheduleNotifications(game)); } else void cancelNotifications();
+    })] : []),
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
-    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until Renown ${EARLY_RENOWN}), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
+    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until Renown ${EARLY_RENOWN}), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
+    ...(native ? [node('p', 'panel-meta', 'Travel notifications are scheduled on this device only (none between 10pm and 8am): when the party reaches a place, waits at a boss door, or needs upgrades.')] : []),
   );
   const privacy = node('a', '', 'Privacy policy ↗');
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
@@ -1027,8 +1036,12 @@ function showAway() {
   line('Foes defeated', format(p.kills));
   line('Explored', `${world.placeName} · Lv ${displayLevel(p.level)}`);
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
-  if (p.arrived) line('Arrived at', p.arrived, 'found');
+  if (p.passed?.length) line('Passed', p.passed.join(' · '), 'found');
+  const dest = game.world?.dest;
+  if (p.arrived && dest?.hold && dest.name === p.arrived) line('Boss awaits', `${p.arrived} · the party waits at the door`, 'found');
+  else if (p.arrived) line('Arrived at', p.arrived, 'found');
   else if (p.halted) line('Stopped', p.halted);
+  if (p.stuck) line('Stuck near', `${p.stuck} · upgrade to push on`, 'wipes');
   if (p.found?.length) {
     // Big World runs can find many places: show three, the rest behind a tap (a scrolling list).
     const f = foundSummary(p.found);
@@ -1045,7 +1058,23 @@ function showAway() {
   }
   if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
   if (p.wipes) line('Defeated', `${p.wipes} time${p.wipes > 1 ? 's' : ''} · regrouped at camp`, 'wipes');
-  if (world.needsUpgrades) line('Your heroes', 'need upgrades to push farther', 'wipes');
+  if (world.needsUpgrades && !p.stuck) line('Your heroes', 'need upgrades to push farther', 'wipes');
+  if (p.journal?.length) {
+    // Travel journal (design §12.4): the road in short notes, newest last, behind a tap when long.
+    const notes = p.journal.map(j => j.text);
+    const list = node('ul', 'away-found away-journal');
+    for (const n of notes.slice(-3)) list.append(node('li', '', n));
+    const v = line('On the road', '', 'journal');
+    v.replaceWith(list);
+    if (notes.length > 3) {
+      const more = button(`+${notes.length - 3} earlier`, 'chip away-more', () => {
+        list.replaceChildren(...notes.map(n => node('li', '', n)));
+        more.remove();
+      });
+      more.setAttribute('aria-label', `Show ${notes.length - 3} earlier travel notes`);
+      list.after(more);
+    }
+  }
   const note = p.effective < p.seconds - 60
     ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
     : `Away ${duration(p.seconds)}.`;
@@ -1188,6 +1217,7 @@ function updateActivity() {
     settleAbsence(game, Date.now());
     world.resync();
     quests?.syncOffline(); // [quests] credit time away
+    syncNotifications(true);
     previous = performance.now();
     if (!game.muted) resumeAudio();
     if (playing && game.pending) showAway();
@@ -1201,6 +1231,15 @@ function updateActivity() {
     analytics.flush();
   }
   save();
+  if (!open) syncNotifications(false);
+}
+
+/** Travel notifications (src/notify, design §12.5): re-planned on every open and pause; asked for once on the first long leg. */
+function syncNotifications(foreground: boolean) {
+  if (!native) return;
+  const q = quests?.system.mainQuest;
+  if (foreground && q) void askNotifications(game, mainN(q));
+  void rescheduleNotifications(game);
 }
 document.addEventListener('visibilitychange', updateActivity);
 window.addEventListener('pagehide', () => { world.suspend(); if (active) save(); analytics.flush(); });

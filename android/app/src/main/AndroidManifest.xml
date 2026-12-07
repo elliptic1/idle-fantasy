@@ -65,4 +65,9 @@
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <!-- Local notifications (story legs: arrived / stuck / boss awaits / milestones), scheduled on the
+         device from the predicted travel time; no server or push service. POST_NOTIFICATIONS is asked
+         for on the first long leg, not at launch. Inexact alarms are enough (quiet hours shift them
+         anyway), so the plugin's exact-alarm permission is stripped. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>

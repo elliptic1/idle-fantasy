@@ -353,6 +353,11 @@ strong.tappable:hover { color: var(--gold-hi); }
   list-style: none; text-align: left; border: var(--px) solid var(--ink); background: #00000038; font-weight: 400;
 }
 .away-found li { overflow-wrap: anywhere; }
+/* Travel journal (design §12.4): a full-width list under its label. */
+.away-line.journal { flex-direction: column; align-items: stretch; gap: 0; }
+.away-journal { font-size: var(--fs-xs); }
+.away-journal li + li { margin-top: var(--px); }
+.away-line.journal .away-more { align-self: flex-start; }
 .away-line.xp strong { color: var(--xp); font-size: var(--fs-l); }
 .away-line.gold strong { color: var(--gold); font-size: var(--fs-l); }
 .away-line.wipes strong { color: var(--danger); }
