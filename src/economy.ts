@@ -85,8 +85,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
 }
 
 // ---- caps ---------------------------------------------------------------------
-export const levelCap = (g: Game) => 12 + 10 * g.renown;
-export const gearCap = (g: Game) => 15 + 12 * g.renown;
+// FF pacing (Todd): about 1 classic-FF play hour per idle day; renown 10 (end of the main story) ~ day 27.
+export const levelCap = (g: Game) => 12 + 6 * g.renown;
+export const gearCap = (g: Game) => 10 + 12 * g.renown;
 /** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
 export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
 export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) * 0.8));
@@ -125,7 +126,7 @@ export const retreatLevel = (power: number, level: number) => uneff(eff(Math.max
 
 // ---- heroes -----------------------------------------------------------------
 export function levelCost(level: number) {
-  return Math.ceil(8 * level ** 1.5 * 1.14 ** level);
+  return Math.ceil(360 * level ** 1.5 * 1.13 ** level * Math.min(1, (level + 2) / 14));
 }
 
 /** Heroes whose job has economy perk `kind` (0 gold, 1 speed, 2 loot, 3 XP; jobs 0-3 are those perks). */
@@ -372,7 +373,37 @@ export function levelAll(g: Game) {
 
 export function upgradeCost(i: number, row: Row) {
   const base = [12, 9, 15][i % 3];
-  return Math.ceil(base * row.level ** 1.25 * 1.15 ** row.level * 1.6 ** (row.tier - 1));
+  return Math.ceil(base * UPGRADE_SCALE * row.level ** 1.25 * 1.05 ** row.level * 1.6 ** (row.tier - 1) * Math.min(1, (row.level + 1) / 8));
+}
+/** Gold scale of gear upgrades. The spec's 600 re-fit to the real engine with tools/balance.ts (renown 10 ~ day 27). */
+export const UPGRADE_SCALE = 240;
+
+// ---- Town Armory: buy the next tier of a row (keeps its level) -------------------------------
+export const MAX_TIER = 8;
+/** Gold for the next tier of row i: x3 per tier, trinkets and armor cheaper than weapons. */
+export function tierPrice(i: number, row: Row) {
+  return Math.ceil(24000 * 3 ** (row.tier - 1) * [1, 0.8, 0.6][i % 3]);
+}
+/** The Armory stocks the next tier of row i (tier cap of the current encounter level, max 8). */
+export const armoryHas = (g: Game, i: number) => !!g.gear[i] && g.gear[i].tier < MAX_TIER && g.gear[i].tier + 1 <= tierCap(g.level);
+export const canBuyTier = (g: Game, i: number) => armoryHas(g, i) && g.gold >= tierPrice(i, g.gear[i]);
+export function buyTier(g: Game, i: number) {
+  if (!canBuyTier(g, i)) return false;
+  const row = g.gear[i];
+  g.gold -= tierPrice(i, row);
+  row.tier++;
+  if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
+  return true;
+}
+/** Buy every affordable Armory tier, cheapest first. Returns tiers bought. */
+export function buyTiers(g: Game) {
+  let n = 0;
+  for (;;) {
+    let best = -1;
+    g.gear.forEach((r, i) => { if (canBuyTier(g, i) && (best < 0 || tierPrice(i, r) < tierPrice(best, g.gear[best]))) best = i; });
+    if (best < 0 || !buyTier(g, best)) return n;
+    n++;
+  }
 }
 
 /** [jobs] Upgrade cap of gear row i: grown-up heroes (class change) get better gear access. */
@@ -465,9 +496,11 @@ export function equipFound(g: Game, slot: number) {
   return true;
 }
 
+/** Found-gear tier: mostly a tier or two under the shop (3% cap+1, 10% cap, 32% cap-1, 55% cap-2). */
 export function lootTier(region: number, roll: number) {
-  const cap = tierCap(region);
-  return Math.max(1, cap - (roll % 3 === 0 ? 1 : 0) - (roll % 7 === 0 ? 1 : 0));
+  const cap = tierCap(region), r = (roll >>> 0) % 100;
+  const t = r < 3 ? cap + 1 : r < 13 ? cap : r < 45 ? cap - 1 : cap - 2;
+  return Math.max(1, Math.min(MAX_TIER, t));
 }
 
 // ---- kills & renown -------------------------------------------------------------
@@ -493,6 +526,9 @@ export function effectiveSeconds(seconds: number) {
   return eq * 3600;
 }
 export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 24.8
+/** Early game (renown < 3) an absence pays at most this many full-rate hours, so the opening is played. */
+export const EARLY_RENOWN = 3, EARLY_MAX_HOURS = 4;
+export const awayCap = (g: Game) => g.renown < EARLY_RENOWN ? EARLY_MAX_HOURS * 3600 : Infinity;
 
 /**
  * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
@@ -560,7 +596,7 @@ export function settleAbsence(g: Game, now: number) {
   const prior = g.pending;
   const totalAway = (prior?.seconds ?? 0) + elapsed;
   // Effective time is computed on the whole absence so repeated short peeks can't reset the taper.
-  const eff = effectiveSeconds(totalAway) - (prior?.effective ?? 0);
+  const eff = Math.min(effectiveSeconds(totalAway), awayCap(g)) - (prior?.effective ?? 0);
   if (eff <= 0) {
     if (prior) { prior.seconds = totalAway; prior.capped = true; }
     return;
@@ -574,7 +610,7 @@ export function settleAbsence(g: Game, now: number) {
   g.pending = {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,
     xp: (prior?.xp ?? 0) + xp, gold: (prior?.gold ?? 0) + gold, kills: (prior?.kills ?? 0) + kills,
-    loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600,
+    loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600 || (prior?.effective ?? 0) + eff >= awayCap(g),
     walked: walkedBefore + (trip?.walked ?? 0), found: [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40),
     wipes: (prior?.wipes ?? 0) + (trip?.wipes ?? 0),
   };
@@ -700,3 +736,6 @@ export function duration(seconds: number) {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
 }
+
+/** Live play (app in the foreground) pays this much more XP and gold per battle than idle time. */
+export const ACTIVE_BONUS = 1.5;

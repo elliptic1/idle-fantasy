@@ -246,6 +246,27 @@ h1, h2, p { margin: 0; }
 .party-row .next { color: #a8acc8; }
 .buy { min-width: calc(30 * var(--px)); font-size: var(--fs-s); }
 .buy.found { margin-top: var(--px); }
+/* Town Armory (FF pacing): next-tier buy button, the stock banner and a sparkle on new stock. */
+.buy.armory { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; white-space: normal; margin-top: var(--px); background: #2a4fb8; border-color: #9fc0ff; color: #fff; }
+.buy.armory:disabled { background: #2a3550; border-color: #5a6a90; color: #b8c4dc; }
+.armory-banner { position: relative; display: grid; gap: var(--px); margin: calc(2 * var(--px)) 0; padding: calc(2 * var(--px)) calc(3 * var(--px));
+  border: var(--px) solid #9fc0ff; background: #1c2f6e; box-shadow: inset 0 0 0 var(--px) #0a1438; overflow: hidden; }
+.armory-banner strong { color: #ffe9a0; }
+.armory-banner small { color: #d6e2ff; }
+.armory-banner.fresh::after, .forge-row.just-bought::after, #gear.armory-new::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(circle at 12% 30%, #fff 0 1px, transparent 2px),
+    radial-gradient(circle at 78% 22%, #ffe9a0 0 1px, transparent 2px),
+    radial-gradient(circle at 55% 75%, #fff 0 1px, transparent 2px),
+    radial-gradient(circle at 92% 68%, #9fe8ff 0 1px, transparent 2px);
+  animation: sparkle 1.2s steps(6) 3;
+}
+.forge-row.just-bought { position: relative; }
+#gear.armory-new { position: relative; }
+#gear.armory-new::after { animation-iteration-count: infinite; }
+@keyframes sparkle { 0%, 100% { opacity: 0; transform: translateY(2px); } 50% { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .armory-banner.fresh::after, .forge-row.just-bought::after, #gear.armory-new::after { animation: none; opacity: .8; } }
 .small { min-height: 44px; font-size: var(--fs-s); }
 .party-row select { max-width: 37%; }
 .job-row { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); padding: var(--px) 0; border-bottom: var(--px) solid #00000055; font-size: var(--fs-s); }

@@ -135,7 +135,7 @@ export class GameAnalytics {
   jobChange(hero: number, jobName: string) { return this.track(EVENTS.job_change, { character: `hero_${hero}`, job: slug(jobName) }); }
 
   /** gear_upgrade: `method` says whether Upgrade best / Upgrade all was used. */
-  gearUpgrade(p: { slot: number | string; item?: string; level_from?: number; level_to?: number; tier_from?: number; tier_to?: number; cost: number; upgrades?: number; method: 'single' | 'best' | 'all' }) {
+  gearUpgrade(p: { slot: number | string; item?: string; level_from?: number; level_to?: number; tier_from?: number; tier_to?: number; cost: number; upgrades?: number; method: 'single' | 'best' | 'all' | 'armory' }) {
     this.spend('gold', p.cost, `gear_${p.method}`, p.upgrades ?? 1);
     return this.track(EVENTS.gear_upgrade, {
       slot: String(p.slot), item: p.item, level_from: p.level_from, level_to: p.level_to,

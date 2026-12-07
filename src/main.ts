@@ -3,7 +3,7 @@ import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import {
   attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
-  equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  ACTIVE_BONUS, EARLY_MAX_HOURS, EARLY_RENOWN, armoryHas, buyTier, moduleState, tierPrice, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -284,6 +284,7 @@ function refreshHud() {
   setBadge('gear-ready', badgeText('gear', can, short), can.gear);
   byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
   byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
+  maybeArmoryNews();
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
   else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
   if (hintTimer && performance.now() > hintTimer) hideHint();
@@ -551,6 +552,23 @@ function gearRow(i: number) {
     eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
     info.append(eq);
   }
+  if (armoryHas(game, i)) {
+    const price = tierPrice(i, row);
+    const t = button(`Armory T${row.tier + 1} · ${format(price)}\u00a0G`, 'buy armory', () => {
+      const from = { ...row };
+      if (!buyTier(game, i)) return;
+      analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost: price, method: 'armory' });
+      sfx('loot');
+      showNotice({ title: `Tier ${row.tier} ${slots[i % 3].toLowerCase()}!`, detail: `${shopkeeperLine(row.tier)} Level ${row.level} kept.`, gear: i, tone: 'loot' });
+      save();
+      showGear();
+      document.getElementById(`row-${i}`)?.classList.add('just-forged', 'just-bought');
+      refreshHud();
+    });
+    t.id = `tier-${i}`;
+    t.setAttribute('aria-label', `Buy a Tier ${row.tier + 1} ${slots[i % 3].toLowerCase()} for ${heroNames[Math.floor(i / 3)]} at the Armory`);
+    info.append(t);
+  }
   const capped = row.level >= rowCap(game, i);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
     const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
@@ -570,6 +588,32 @@ function gearRow(i: number) {
   return holder;
 }
 
+/** Town Armory: what it stocks now (the highest tier any row can buy next, 0 = nothing new). */
+function armoryStock() {
+  return game.gear.reduce((m, r, i) => armoryHas(game, i) ? Math.max(m, r.tier + 1) : m, 0);
+}
+const armorySeen = () => moduleState(game, 'armory', 1, { tier: 1, told: 1 });
+const SHOP_LINES = [
+  'The smith grins: “Fresh from the forge. Mind the edge.”',
+  'The armorer: “Came in on this morning’s cart. Feel that balance!”',
+  'The shopkeeper: “Rarest stock I’ve had all season. For you, a fair price.”',
+  'The armorer: “Dwarven work. They don’t make many of these.”',
+  'The smith whispers: “Folk say this was tempered in dragonfire.”',
+  'The shopkeeper: “Heroes from the capital paid double for less.”',
+  'The armorer: “The last of its kind this side of the sea.”',
+];
+const shopkeeperLine = (tier: number) => SHOP_LINES[(tier + game.seed) % SHOP_LINES.length];
+
+/** A new Armory tier came in stock: tell the player once (shopkeeper line, Gear tab sparkle). */
+function maybeArmoryNews() {
+  const stock = armoryStock(), seen = armorySeen();
+  if (!stock || stock <= seen.told) return;
+  seen.told = stock;
+  save();
+  showNotice({ title: `The Armory has Tier ${stock} gear!`, detail: shopkeeperLine(stock), tone: 'loot' });
+  byId('gear').classList.add('armory-new');
+}
+
 function updateGear() {
   if (!document.getElementById('pool-gold')) return;
   setPool('pool-gold', game.gold);
@@ -577,6 +621,8 @@ function updateGear() {
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !can.upgrade[i];
+    const t = document.getElementById(`tier-${i}`) as HTMLButtonElement | null;
+    if (t) t.disabled = !can.armory[i];
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
@@ -584,6 +630,7 @@ function updateGear() {
 
 function showGear() {
   showSheet('gear', 'Gear');
+  byId('gear').classList.remove('armory-new');
   const top = poolBar('pool-gold', 'gold', 'gold to spend');
   const best = button('Upgrade best', 'gold-button small', () => {
     const gold0 = game.gold;
@@ -612,13 +659,22 @@ function showGear() {
   }
   // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
   content.append(top);
+  const stock = armoryStock();
+  if (stock) {
+    const fresh = stock > armorySeen().tier;
+    const shop = node('div', `armory-banner${fresh ? ' fresh' : ''}`);
+    shop.append(node('strong', '', fresh ? `New at the Armory: Tier ${stock}!` : `Armory stock: up to Tier ${stock}`), node('small', '', shopkeeperLine(stock)));
+    content.append(shop);
+    armorySeen().tier = Math.max(armorySeen().tier, stock);
+    save();
+  }
   game.heroes.forEach((h, idx) => {
     const label = node('h2', 'hero-label', heroNames[idx]);
     label.append(node('span', '', jobs[h.job].name));
     content.append(label);
     for (let s = 0; s < 3; s++) content.append(gearRow(idx * 3 + s));
   });
-  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}.`));
+  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}. The Armory sells the next tier (your level is kept); new stock arrives as you reach stronger lands.`));
   updateGear();
   close.focus();
 }
@@ -812,7 +868,7 @@ function showSettings() {
     button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
-    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
+    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until Renown ${EARLY_RENOWN}), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
   );
   const privacy = node('a', '', 'Privacy policy ↗');
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';

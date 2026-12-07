@@ -22,7 +22,7 @@ import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  ACTIVE_BONUS, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -1566,7 +1566,9 @@ export class World {
       if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
     // [groups] the whole group pays out (combat.groupReward): every member's XP and gold at its group share.
-    const { xp, gold } = groupReward(g, lvl, sizes);
+    // Live play pays ACTIVE_BONUS over the idle rate (FF pacing: watching should feel better than idling).
+    const base = groupReward(g, lvl, sizes);
+    const xp = Math.ceil(base.xp * ACTIVE_BONUS), gold = Math.ceil(base.gold * ACTIVE_BONUS);
     earnXp(g, xp);
     earnGold(g, gold);
     if (recordKill(g, lvl, n)) {
@@ -1580,7 +1582,8 @@ export class World {
       this.interiorWon(b, lvl);
     } else if (b.foe.rare) {
       this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name);
-    } else if (hash(g.seed, g.totalKills, 77) % 100 < (3 + 2 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
+    } else if (hash(g.seed, g.totalKills, 77) % 1000 < 10 * (0.75 + 0.5 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
+      // FF pacing: found gear is rare (0.75% a battle, +0.5% per loot perk); the Armory is the main source.
       // A bigger group is likelier to drop something (+25% per extra member).
       this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), `Dropped by ${by}`);
     }
@@ -1638,7 +1641,7 @@ export class World {
   private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
     g.chests++;
-    if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
+    if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
       const gold = monsterGold(g, g.level, 2) * 3;
@@ -2713,7 +2716,9 @@ export class World {
       if (g.gear[sl].tier < tier && (slot < 0 || g.gear[sl].tier < g.gear[slot].tier)) slot = sl;
     }
     if (slot < 0) return null;
-    const price = Math.max(50, Math.ceil(rates(g).gold * 300));
+    // Priced like the Town Armory: every tier step from the row's tier to the offered one.
+    let price = 0;
+    for (let t = g.gear[slot].tier; t < tier; t++) price += tierPrice(slot, { level: g.gear[slot].level, tier: t });
     return { slot, tier, price, bit, label: `Buy Tier ${tier} ${slots[slot % 3]} · ${format(price)} G` };
   }
 
@@ -2739,7 +2744,7 @@ export class World {
     g.chests++;
     const lvl = this.interiorLevel();
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
-    if (hash(g.seed, g.chests, 19) % 2 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
+    if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
       const gold = Math.ceil(monsterGold(g, lvl, 2) * 3 * (1 + 0.5 * s.floor));
       earnGold(g, gold);
