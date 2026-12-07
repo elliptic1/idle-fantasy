@@ -84,3 +84,28 @@ test('interior saves: progress capped, offline time never walks out of an interi
   assert.equal(m.scene, 'dungeon'); assert.equal(m.theme, 'volcano'); assert.equal(m.battleKind, 'guardian');
   assert.equal(musicContextOf({ ...base, inDungeon: false, inBattle: false, battleKind: 'none', boss: false, inCastle: true, interior: { theme: 'castle', floor: 0, depth: 1, boss: false } }).scene, 'castle');
 });
+
+test('town visits: seeded town screens are walkable, every stop reachable, villagers talk (design §2.11)', async () => {
+  const { villagerLine, wrap, compass } = await import('../src/bigworld/town-talk');
+  for (let k = 0; k < 40; k++) {
+    const kind = k % 3 ? 'town' : 'port';
+    const plan = planInterior(500 + k, { id: `2:${k}:${k}:0`, kind, name: 'Mossford', region: 4 }, 1, k % 10)!;
+    assert.equal(plan.kind, 'town');
+    const f = generateFloor(plan, 0, 20000 + k);
+    assert.deepEqual(f.tiles, generateFloor(plan, 0, 20000 + k).tiles, 'deterministic');
+    assert.ok(f.buildings!.length === 4 && f.npcs.filter(n => n.role === 'villager').length >= 3);
+    for (const st of f.stops) {
+      const here = st.at.x === f.start.x && st.at.y === f.start.y;
+      assert.ok(here || pathTo(f, f.start, st.at).length > 0, `town ${k} stop ${st.kind} reachable`);
+    }
+    assert.equal(f.stops.at(-1)!.kind, 'exit');
+    assert.ok(['inn', 'shop', 'church', 'board'].every(kd => f.stops.some(s => s.kind === kd)));
+  }
+  const ctx = { region: 'Moonfen', places: [{ name: 'The Ember Vault', kind: 'dungeon' as const, dir: 'north-east' }], shard: 'south', port: false };
+  const lines = new Set<string>();
+  for (let n = 0; n < 60; n++) lines.add(villagerLine(1, 2, n, 3, ctx));
+  assert.ok(lines.size > 15, 'varied chatter');
+  assert.ok([...lines].some(l => l.includes('The Ember Vault') && l.includes('north-east')), 'rumours name nearby places');
+  assert.ok(wrap('a b c d e f g h i j k l m n o p q r s t u v w x y z aa bb cc dd ee ff gg hh ii jj kk ll mm nn', 12, 3).length <= 3);
+  assert.equal(compass(0), 'north'); assert.equal(compass(Math.PI / 2), 'east'); assert.equal(compass(-Math.PI / 4), 'north-west');
+});

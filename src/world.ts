@@ -2,8 +2,9 @@ import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCH
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import { BLOCKED, castleOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
-import { generateFloor, hashId, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
+import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
+import { compass, placeLine, villagerLine, wrap } from './bigworld/town-talk';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
@@ -84,8 +85,11 @@ const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
 /** Interiors (design §2.10): walk speed in tiles/s, fades, boss-door patience, counter wait, title card. */
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6, TITLE_CARD = 2.2;
-const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
-const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2 };
+const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
+/** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
+const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
+const DAY = () => Math.floor(Date.now() / 86_400_000);
 const RULER_LINES = [
   'Welcome, travellers. The roads grow dark beyond our borders.',
   'Our scouts speak of shards falling from the sky. Keep your eyes open.',
@@ -243,10 +247,13 @@ interface Inside {
   atBoss: boolean; bossWait: number; bossSeen: boolean;
   stop: number; wait: number; offer: Offer | null; title: number;
   poi: PoiRef; entry: { p: V3; f: V3 };
+  /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
+  advance: boolean; linger: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
+  cam: { ox: number; oy: number };
 }
 /** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
 export interface InteriorHooks {
-  talk?: (role: NpcRole, castle: { id: string; name: string; regionId: number; ruler: string; npc: string }) => { line: string; action?: () => void } | null | undefined;
+  talk?: (role: NpcRole, place: { id: string; kind: 'castle' | 'town'; name: string; regionId: number; ruler: string; npc: string }) => { line: string; action?: () => void } | null | undefined;
 }
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
@@ -294,6 +301,7 @@ export class World {
   private nextReveal = 0;
   /** Inside a castle or dungeon (design §2.10). */
   private inside: Inside | null = null;
+  private lastTownVisit = -1e9;
   /** Optional hooks for castle NPCs (quests and jobs modules). */
   interiorHooks: InteriorHooks = {};
   private lairBlock = new Map<string, number>();
@@ -374,7 +382,8 @@ export class World {
     const s = this.inside;
     if (s) {
       if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true, timer: 0 };
-      return { label: `${s.plan.name}${s.plan.kind === 'dungeon' ? ' · ' + this.floorLabel() : ''}`, battle: false, boss: false, timer: 0 };
+      // Towns and castles show their name on the canvas title card; the HUD label stays clear of speech bubbles.
+      return { label: s.plan.kind === 'dungeon' ? `${s.plan.name} · ${this.floorLabel()}` : '', battle: false, boss: false, timer: 0 };
     }
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
@@ -654,8 +663,8 @@ export class World {
     const b = this.battle;
     return {
       region: this.region, neighbor: other, biome: this.palette, neighborBiome: reg[other]?.palette ?? this.palette,
-      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat, inTown: this.inTown,
-      port: this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
+      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: this.inTown || this.inside?.plan.kind === 'town',
+      port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
       foeSize: b?.foe.look.size ?? 0,
       inCastle: this.inside?.plan.kind === 'castle',
@@ -842,11 +851,16 @@ export class World {
           this.arrived.set(q.id, this.clock);
           this.events.emit(q.kind === 'port' ? 'port_arrived' : 'town_arrived', { id: q.id, name: q.name, regionId: q.region, first: isNew, fastTravel: false });
         }
-        if (now - last < 30 * 60_000) { if (isNew) ex.record(entry); return; }
-        ex.record(entry); ex.mark(q.id, now);
-        const b = burst(90, true);
-        this.signals.sound('chest');
-        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        // Peaceful visit (design §2.11): every few minutes of travel, sooner in safe lands; not the same town twice in 10 min.
+        const gap = this.placeLevel <= this.power - 1 ? TOWN_GAP_SAFE : TOWN_GAP;
+        const visit = this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 && !this.battle;
+        if (now - last >= 30 * 60_000) {
+          ex.record(entry); ex.mark(q.id, now);
+          const b = burst(90, true);
+          this.signals.sound('chest');
+          this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+        } else if (isNew) ex.record(entry);
+        if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
         break;
       }
       case 'landmark': case 'island': case 'marvel': {
@@ -1315,6 +1329,7 @@ export class World {
     const first = !w.interiors?.[q.id];
     const prog = interiorProgress(w, q.id);
     if (plan.kind === 'dungeon' && prog.b) return false;
+    void prog;
     const entry = { p: w.p, f: w.f };
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null;
     const at = { x: 0, y: 0 };
@@ -1322,12 +1337,16 @@ export class World {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null, title: 0,
+      advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
     this.loadFloor(Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
     if (!resume) {
-      if (plan.kind === 'castle') {
+      if (plan.kind === 'town') {
+        this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
+        track('town_visit', { port: plan.theme === 'port', first, region: q.region });
+      } else if (plan.kind === 'castle') {
         this.events.emit('castle_visited', { id: q.id, name: q.name, regionId: q.region, ruler: `${castle!.title} ${castle!.ruler}`, first });
         for (const n of this.inside.map.npcs.filter(n => n.role === 'guard').slice(0, 2)) this.events.emit('npc_met', { castleId: q.id, role: 'guard', name: n.name });
         track('castle_visit', { first, region: q.region });
@@ -1345,13 +1364,13 @@ export class World {
   private loadFloor(n: number) {
     const s = this.inside!, g = this.game;
     s.floor = n;
-    s.map = generateFloor(s.plan, n);
+    s.map = generateFloor(s.plan, n, DAY());
     s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n));
     const st = s.map.start;
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
     s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
-    s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.title = TITLE_CARD;
+    s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.title = TITLE_CARD; s.bubble = null;
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
@@ -1383,6 +1402,8 @@ export class World {
     this.ageFloats(dt);
     this.emitPlace();
     s.title = Math.max(0, s.title - dt);
+    s.time += dt;
+    if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
     if (s.fade) {
       const fd = s.fade;
       fd.t += dt;
@@ -1408,7 +1429,7 @@ export class World {
     if (this.resting) return;
     if (s.wait > 0) {
       s.wait -= dt;
-      if (s.wait <= 0) { s.offer = null; s.goal = null; s.stop++; }
+      if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
       return;
     }
     if (s.atBoss) {
@@ -1451,8 +1472,22 @@ export class World {
 
   private nextGoal(): Goal | null {
     const s = this.inside!, m = s.map;
-    if (s.plan.kind === 'castle') {
-      const st = m.stops[s.stop];
+    if (s.plan.kind !== 'dungeon') {
+      if (s.talkTo !== null) {
+        const i = s.talkTo;
+        s.talkTo = null;
+        return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
+      }
+      let st: Stop | undefined = m.stops[s.stop];
+      // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
+      if (s.plan.kind === 'town' && !s.linger && s.time > TOWN_VISIT_MAX) st = m.stops[s.stop = m.stops.length - 1];
+      if (st?.kind === 'exit' && s.linger) {
+        const vill = m.npcs.map((n, i) => ({ n, i })).filter(o => o.n.role === 'villager' || s.plan.kind === 'castle');
+        if (vill.length) {
+          const o = vill[hash(this.game.seed, Math.floor(s.time), 23) % vill.length];
+          return { kind: 'stop', at: o.n.at, index: -1 - o.i };
+        }
+      }
       return st ? { kind: st.kind === 'exit' ? 'exit' : 'stop', at: st.at, index: s.stop } : { kind: 'exit', at: m.up };
     }
     const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
@@ -1476,7 +1511,7 @@ export class World {
     if (target.x === s.cell.x && target.y === s.cell.y) return [];
     const path = pathTo(m, s.cell, target);
     // Stop beside chests (solid) and in front of the boss.
-    if (goal.kind === 'chest' || goal.kind === 'boss') path.pop();
+    if (goal.kind === 'chest' || goal.kind === 'boss' || (goal.kind === 'stop' && !passable(m, target.x, target.y))) path.pop();
     return path;
   }
 
@@ -1501,23 +1536,31 @@ export class World {
         break;
       case 'portal': this.leaveInterior(); break;
       case 'exit': this.leaveInterior(); break;
-      case 'stop': this.castleStop(s.map.stops[goal.index!]); break;
+      case 'stop': {
+        const i = goal.index!;
+        s.advance = i >= 0;
+        this.castleStop(i >= 0 ? s.map.stops[i] : { at: goal.at, kind: 'talk', npc: -1 - i });
+        break;
+      }
     }
     void g;
   }
 
   private castleStop(stop: Stop) {
-    const s = this.inside!, g = this.game, c = s.plan.castle!;
-    const talk = (role: NpcRole, fallback: string) => {
-      const n = s.map.npcs.find(x => x.role === role)!;
+    const s = this.inside!, g = this.game, c = s.plan.castle;
+    const talk = (role: NpcRole, fallback: string, who?: { name: string; at: Cell }) => {
+      const n = who ?? s.map.npcs.find(x => x.role === role) ?? { name: role === 'board' ? 'the quest board' : role, at: stop.at };
       this.events.emit('npc_met', { castleId: s.plan.id, role, name: n.name });
+      track('npc_talk', { role, kind: s.plan.kind });
       let line = fallback;
       try {
-        const r = this.interiorHooks.talk?.(role, { id: s.plan.id, name: s.plan.name, regionId: s.plan.region, ruler: `${c.title} ${c.ruler}`, npc: n.name });
+        const r = this.interiorHooks.talk?.(role, { id: s.plan.id, kind: s.plan.kind === 'town' ? 'town' : 'castle', name: s.plan.name, regionId: s.plan.region, ruler: c ? `${c.title} ${c.ruler}` : '', npc: n.name });
         if (r) { line = r.line; r.action?.(); }
       } catch (err) { console.error('interior hook failed', err); }
       return { n, line };
     };
+    const say = (at: Cell, line: string, t = 3.2) => { if (line) s.bubble = { at, lines: wrap(line, 27, 5), t }; };
+    const day = DAY(), town = hashId(s.plan.id);
     switch (stop.kind) {
       case 'ruler': {
         const { n, line } = talk('ruler', RULER_LINES[hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000)) % RULER_LINES.length]);
@@ -1545,8 +1588,76 @@ export class World {
         s.wait = line ? 2.5 : 0.8;
         break;
       }
+      case 'talk': {
+        const npc = s.map.npcs[stop.npc!];
+        if (!npc) { s.wait = 0.1; break; }
+        const { line } = talk(npc.role, villagerLine(g.seed, town, stop.npc!, day, this.talkContext()), npc);
+        say(npc.at, line);
+        s.wait = 3.2;
+        break;
+      }
+      case 'inn': {
+        const { n, line } = talk('innkeeper', placeLine('inn', g.seed, town, day));
+        say(n.at, line, 2.6);
+        if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+        g.hp = 1; this.resting = false;
+        this.signals.sound('xp');
+        s.wait = 2.6;
+        break;
+      }
+      case 'shop': {
+        const { n, line } = talk('shopkeeper', placeLine('shop', g.seed, town, day));
+        say(n.at, line, 4.5);
+        s.offer = this.makeOffer('merchant');
+        s.wait = s.offer ? 4.5 : 2;
+        break;
+      }
+      case 'church': {
+        const { n, line } = talk('priest', placeLine('church', g.seed, town, day));
+        say(n.at, line, 2.4);
+        s.wait = 2.4;
+        break;
+      }
+      case 'board': {
+        const { line } = talk('board', placeLine('board', g.seed, town, day));
+        say(stop.at, line, 3);
+        s.wait = 3;
+        break;
+      }
+      case 'hidden': {
+        const prog = this.progress();
+        s.wait = 0.6;
+        if (prog.h === day) break;
+        prog.h = day;
+        this.signals.sound('chest');
+        const lvl = encounterLevel(this.placeLevel, partyPower(g));
+        if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
+        else {
+          const gold = Math.ceil(monsterGold(g, lvl, 1) * 2);
+          earnGold(g, gold);
+          this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+          this.signals.toast({ title: 'Something shiny!', detail: `Found ${format(gold)} gold tucked away in ${s.plan.name}.` });
+        }
+        this.signals.save();
+        break;
+      }
       case 'exit': this.leaveInterior(); break;
     }
+  }
+
+  /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
+  private talkContext() {
+    const s = this.inside!, p = s.poi.p;
+    const north = tangent(p, [0, 0, 1]), east = cross(north, p);
+    const dirTo = (q: V3) => { const t = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); return compass(Math.atan2(dot(t, east), dot(t, north))); };
+    const places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair'; dir: string }[] = [];
+    let shard: string | undefined;
+    for (const q of this.chart.pois) {
+      if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
+      if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
+      else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
+    }
+    return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
   }
 
   /** Armory (weapon or armor) and shop (trinket) offers: one item each per castle per day (design §2.10). */
@@ -1654,6 +1765,20 @@ export class World {
       return true;
     }
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
+    if (s.plan.kind === 'town' && hit(STAY_BTN)) {
+      s.linger = !s.linger;
+      this.signals.toast({ title: s.linger ? `Staying in ${s.plan.name}` : 'Moving on soon', detail: s.linger ? 'The party wanders and chats until you tap Leave or Stay again.' : 'The party finishes its visit and walks out of the gate.' });
+      return true;
+    }
+    if (s.plan.kind !== 'dungeon' && !this.battle) {
+      // Tap an NPC (its sprite stands on its tile and the one above).
+      const tx = Math.floor((x - s.cam.ox) / TILE), ty = Math.floor((y - s.cam.oy) / TILE);
+      const i = s.map.npcs.findIndex(n => n.at.x === tx && (n.at.y === ty || n.at.y === ty + 1));
+      if (i >= 0) {
+        s.talkTo = i; s.goal = null; s.route = []; s.wait = 0; s.offer = null; s.advance = false;
+        return true;
+      }
+    }
     if (s.atBoss && !this.battle) {
       s.atBoss = false;
       this.interiorFight('boss');
@@ -1666,6 +1791,7 @@ export class World {
     const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
     const ox = Math.round(90 - (s.x + 0.5) * TILE), oy = Math.round(212 - (s.y + 0.5) * TILE);
+    s.cam = { ox, oy };
     ctx.drawImage(s.art, ox, oy);
     const x0 = Math.floor(-ox / TILE) - 1, y0 = Math.floor(-oy / TILE) - 1;
     drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + W / TILE + 2, y0 + H / TILE + 2);
@@ -1684,10 +1810,22 @@ export class World {
         avatar(ctx, NPC_JOB[n.role], 0);
         if (n.role === 'ruler') { box(ctx, ink, -5, -27, 10, 5); box(ctx, '#ffe066', -4, -26, 8, 3); box(ctx, '#ffe066', -4, -28, 2, 2); box(ctx, '#ffe066', 2, -28, 2, 2); }
         if (n.role === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#c8b8ff', -1, -29, 2, 4); }
+        if (n.role === 'innkeeper') { box(ctx, '#f4f0e8', -5, -12, 10, 8); }
+        if (n.role === 'shopkeeper') { box(ctx, '#3c8a4c', -6, -25, 12, 4); }
+        if (n.role === 'priest') { box(ctx, '#f4f0ff', -6, -26, 12, 5); box(ctx, '#ffe066', -1, -12, 2, 5); }
+        if (n.role === 'villager') { const c = ['#b8483c', '#3c6cb8', '#c8a03c', '#6a4aa8'][n.name.length % 4]; box(ctx, c, -6, -25, 12, 4); box(ctx, c, -4, -27, 8, 2); }
       });
     }
     if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
     if (m.boss && !prog.b && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, 0.3, () => foe(ctx, look, this.clock, false)); }
+    if (m.hidden && prog.h !== DAY()) {
+      const c = m.hidden, tw = Math.floor(this.clock * 4) % 4;
+      objs.push({ y: c.y - 0.5, draw: () => {
+        const px = ox + c.x * TILE + 6, py = oy + c.y * TILE + 6;
+        box(ctx, '#fff6c2', px - (tw === 0 ? 3 : 1), py, tw === 0 ? 6 : 2, 1);
+        box(ctx, '#fff6c2', px, py - (tw === 2 ? 3 : 1), 1, tw === 2 ? 6 : 2);
+      } });
+    }
     const lead = { x: s.x, y: s.y };
     for (let i = 3; i >= 0; i--) {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
@@ -1738,7 +1876,7 @@ export class World {
       ctx.globalAlpha = clamp(s.title * 1.5, 0, 1);
       box(ctx, '#05040acc', 0, 132, W, 30);
       text(s.plan.name, 90, 146, th.accent, 10);
-      text(s.plan.kind === 'castle' ? `${s.plan.castle!.title} ${s.plan.castle!.ruler}'s court` : `${this.floorLabel()} of ${s.plan.floors} · ${THEMES[s.plan.theme].label}`, 90, 157, '#e8e4f4', 8);
+      text(s.plan.kind === 'castle' ? `${s.plan.castle!.title} ${s.plan.castle!.ruler}'s court` : s.plan.kind === 'town' ? `${THEMES[s.plan.theme].label} · ${this.planet.regions[s.plan.region]?.name ?? ''}` : `${this.floorLabel()} of ${s.plan.floors} · ${THEMES[s.plan.theme].label}`, 90, 157, '#e8e4f4', 8);
       ctx.globalAlpha = 1;
     }
     if (!b && !s.fade) {
@@ -1747,6 +1885,27 @@ export class World {
       box(ctx, ink, L.x, L.y, L.w, L.h);
       box(ctx, '#2c2840', L.x + 1, L.y + 1, L.w - 2, L.h - 2);
       text('Leave', L.x + L.w / 2, L.y + 9.5, '#e8e4f4', 8);
+      if (s.plan.kind === 'town') {
+        const S = STAY_BTN;
+        box(ctx, ink, S.x, S.y, S.w, S.h);
+        box(ctx, s.linger ? '#3c6a3c' : '#2c2840', S.x + 1, S.y + 1, S.w - 2, S.h - 2);
+        text(s.linger ? 'Staying' : 'Stay', S.x + S.w / 2, S.y + 9.5, s.linger ? '#fff6c2' : '#e8e4f4', 8);
+      }
+      if (s.bubble) {
+        // Pixel speech bubble above the speaker, kept on screen.
+        const bl = s.bubble, lines = bl.lines;
+        ctx.font = 'bold 7px monospace';
+        const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
+        const ax = ox + Math.round((bl.at.x + 0.5) * TILE), ay = oy + bl.at.y * TILE - 12;
+        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = Math.max(110, ay - bh - 4);
+        box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
+        box(ctx, '#fbf8ef', bx, by, bw, bh);
+        box(ctx, ink, ax - 2, by + bh + 1, 4, 1); box(ctx, ink, ax - 1, by + bh + 2, 2, 2);
+        box(ctx, '#fbf8ef', ax - 1, by + bh, 2, 2);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#2a2438';
+        lines.forEach((l, k) => ctx.fillText(l, bx + 4, by + 9 + k * 8));
+      }
       if (s.atBoss) {
         const pulse = 0.65 + Math.sin(this.clock * 5) * 0.35;
         box(ctx, '#05040acc', 0, 108, W, 26);

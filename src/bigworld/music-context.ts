@@ -7,7 +7,7 @@ export type MusicBattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuar
 
 export interface WorldMusicContext {
   /** 'castle' and 'dungeon' inside interiors (design §2.10); `theme` names the dungeon tileset. */
-  scene: 'world' | 'castle' | 'dungeon';
+  scene: 'world' | 'castle' | 'dungeon' | 'town';
   theme: string | null;
   floor: number;
   depth: number;
@@ -36,7 +36,7 @@ export function musicContextOf(a: Ambience): WorldMusicContext {
   // The director's `mix` runs 0..1 across the whole band (0.5 at the border), like Ambience.mix.
   const blend = a.neighborBiome !== a.biome && a.mix > 0.02 ? { to: a.neighborBiome, mix: a.mix } : null;
   return {
-    scene: a.inCastle ? 'castle' : a.interior ? 'dungeon' : 'world', theme: a.interior?.theme ?? null,
+    scene: a.inCastle ? 'castle' : a.interior?.theme === 'town' || a.interior?.theme === 'port' ? 'town' : a.interior ? 'dungeon' : 'world', theme: a.interior?.theme ?? null,
     floor: a.interior?.floor ?? 0, depth: a.interior?.depth ?? 0, area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
     atSea: a.atSea, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
     inBattle: a.inBattle, battleKind, boss: a.boss, blend,

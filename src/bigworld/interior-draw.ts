@@ -71,6 +71,50 @@ export function renderFloor(f: Floor, theme: Theme, seed: number): HTMLCanvasEle
         box(ctx, '#ffe066', px + 5, py, 2, 5);
         box(ctx, '#ffe066', px + 3, py + 1, 6, 1);
         break;
+      case T.Road:
+        box(ctx, (x + y) % 2 ? '#c8b08a' : '#bea67e', px, py, TILE, TILE);
+        box(ctx, '#a08a64', px + (h % 7), py + ((h >>> 3) % 7), 4, 3);
+        box(ctx, '#d8c49c', px + ((h >>> 6) % 8), py + ((h >>> 9) % 8), 3, 2);
+        break;
+      case T.Board:
+        box(ctx, '#5a3c26', px + 2, py + 6, 2, 6); box(ctx, '#5a3c26', px + 8, py + 6, 2, 6);
+        box(ctx, ink, px, py - 1, 12, 9);
+        box(ctx, '#8a6040', px + 1, py, 10, 7);
+        box(ctx, '#f4ecd8', px + 2, py + 1, 3, 4); box(ctx, '#f4ecd8', px + 6, py + 2, 4, 3);
+        break;
+      case T.Tree:
+        box(ctx, '#00000030', px + 1, py + 9, 10, 3);
+        box(ctx, '#5a3c26', px + 5, py + 6, 2, 5);
+        box(ctx, ink, px, py - 4, 12, 11);
+        box(ctx, '#3c8a3c', px + 1, py - 3, 10, 9);
+        box(ctx, '#5cac4c', px + 2, py - 3, 5, 4);
+        break;
+    }
+  }
+  // Town buildings: a front wall with door and windows under a coloured roof, and a sign.
+  for (const b of f.buildings ?? []) {
+    const px = b.x * TILE, py = b.y * TILE, w = b.w * TILE, hh = b.h * TILE;
+    const roof = b.kind === 'inn' ? '#b8483c' : b.kind === 'shop' ? '#3c6cb8' : b.kind === 'church' ? '#d8d4e8' : '#c8a03c';
+    const front = Math.round(hh * 0.45);
+    box(ctx, ink, px - 1, py - 1, w + 2, hh + 1);
+    for (let k = 0; k < hh - front; k++) box(ctx, k % 3 === 2 ? '#00000030' : roof, px, py + k, w, 1);
+    box(ctx, '#ffffff30', px, py, w, 2);
+    box(ctx, '#e8dcc0', px, py + hh - front, w, front);
+    box(ctx, '#00000030', px, py + hh - front, w, 2);
+    const dx = b.door.x * TILE;
+    box(ctx, ink, dx + 2, py + hh - 10, 8, 10);
+    box(ctx, '#6e4a2e', dx + 3, py + hh - 9, 6, 9);
+    box(ctx, '#ffe066', dx + 7, py + hh - 5, 1, 1);
+    for (let wx = px + 4; wx < px + w - 6; wx += 14) if (Math.abs(wx + 2 - (dx + 6)) > 8) { box(ctx, ink, wx, py + hh - front + 4, 6, 5); box(ctx, '#ffe9a0', wx + 1, py + hh - front + 5, 4, 3); }
+    const sx = px + w - 9, sy = py + 2;
+    if (b.kind === 'church') {
+      box(ctx, ink, px + (w >> 1) - 3, py - 12, 6, 13);
+      box(ctx, '#e8e4f0', px + (w >> 1) - 2, py - 11, 4, 12);
+      box(ctx, '#ffe066', px + (w >> 1) - 1, py - 18, 2, 7); box(ctx, '#ffe066', px + (w >> 1) - 3, py - 16, 6, 2);
+    } else if (b.kind === 'inn') {
+      box(ctx, ink, sx - 1, sy - 1, 9, 9); box(ctx, '#f4ecd8', sx, sy, 7, 7); box(ctx, '#c88a3c', sx + 2, sy + 2, 3, 4); box(ctx, '#ffffff', sx + 2, sy + 1, 3, 1);
+    } else if (b.kind === 'shop') {
+      box(ctx, ink, sx - 1, sy - 1, 9, 9); box(ctx, '#f4ecd8', sx, sy, 7, 7); box(ctx, '#ffd040', sx + 2, sy + 2, 3, 3);
     }
   }
   return c;
