@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { avatar, camp, item } from './art';
 import {
-  attack, bestUpgrade, canLevel, canUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
+  attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
   equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
@@ -25,7 +25,8 @@ import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
 import { jobsSection } from './jobs/ui';
-import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobLevel, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
@@ -220,6 +221,19 @@ if (ANALYTICS_ENABLED) {
 }
 
 // ---- HUD --------------------------------------------------------------------
+/** Steady badge; one pulse only when its count rises (something newly affordable). */
+const badgeCounts: Record<string, number> = {};
+const narrow = matchMedia('(max-width: 400px)');
+function setBadge(id: string, text: string | null, n: number) {
+  const el = byId(id);
+  const was = badgeCounts[id] ?? 0;
+  badgeCounts[id] = text ? n : 0;
+  el.hidden = !text;
+  if (!text) return;
+  if (el.textContent !== text) el.textContent = text;
+  if (n > was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+}
+
 function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
@@ -238,14 +252,14 @@ function refreshHud() {
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
   // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
+  // Badges come only from afford.ts (the same checks the buttons use): shown only when an action
+  // is affordable now, with the count. Farm mode outlines the tabs (.needs) but never fakes a badge.
   const need = world.needsUpgrades;
-  const levelReady = game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
-  const foundReady = stashed(game).length > 0;
-  const gearReady = foundReady || game.gear.some((_, i) => canUpgrade(game, i));
-  byId('heroes-ready').hidden = !need && !levelReady;
-  byId('gear-ready').hidden = !need && !gearReady;
-  byId('heroes-ready').textContent = need && !levelReady ? 'Upgrade!' : 'Level up!';
-  byId('gear-ready').textContent = foundReady ? 'Equip!' : 'Upgrade!';
+  const can = affordable(game);
+  const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
+  const short = narrow.matches && can.heroes > 0 && can.gear > 0;
+  setBadge('heroes-ready', badgeText('heroes', can, short), can.heroes);
+  setBadge('gear-ready', badgeText('gear', can, short), can.gear);
   byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
   byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
@@ -407,11 +421,12 @@ function heroRow(i: number) {
 function updateHeroes() {
   if (!document.getElementById('pool-xp')) return;
   setPool('pool-xp', game.xp);
+  const can = affordable(game);
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !canLevel(game, i);
+    if (b) b.disabled = !can.level[i];
   });
-  byId<HTMLButtonElement>('level-all').disabled = !game.heroes.some((_, i) => canLevel(game, i));
+  byId<HTMLButtonElement>('level-all').disabled = !can.level.some(Boolean);
 }
 
 function showHeroes() {
@@ -492,10 +507,10 @@ function gearRow(i: number) {
 function updateGear() {
   if (!document.getElementById('pool-gold')) return;
   setPool('pool-gold', game.gold);
-  const best = bestUpgrade(game);
+  const best = bestUpgrade(game), can = affordable(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !canUpgrade(game, i);
+    if (b) b.disabled = !can.upgrade[i];
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;

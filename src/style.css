@@ -143,14 +143,15 @@ h1, h2, p { margin: 0; }
   background: #5a7ae8; box-shadow: inset 0 0 0 var(--px) var(--gold), inset 0 0 0 calc(2 * var(--px)) #2a3a9a;
 }
 .tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: calc(-3 * var(--px)); }
-/* "Level up!" / "Upgrade!" / "Claim!" pips: tiny gold tags that bob in 1-pixel steps. */
+/* "Level up! 2" / "Upgrade! 3" / "Claim!" pips: tiny gold tags centred over their own tab. */
 .pip {
-  position: absolute; top: calc(-5 * var(--px)); right: calc(-1 * var(--px)); z-index: 1; padding: 0 calc(1.5 * var(--px));
+  position: absolute; top: calc(-5 * var(--px)); left: 50%; translate: -50% 0; z-index: 1; padding: 0 var(--px);
   border: var(--px) solid var(--ink); background: var(--gold); color: #2a1808;
   font: 700 var(--fs-xs)/1.4 var(--font); font-style: normal; text-shadow: none; white-space: nowrap;
   box-shadow: inset var(--px) var(--px) 0 var(--gold-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--gold-lo);
-  animation: pip-bob 1.2s steps(1) infinite;
 }
+/* Steady badge; one pulse when something newly becomes affordable (main.ts setBadge). */
+.pip.pulse { animation: pip-bob .3s steps(1) 2; }
 .pip.xp-pip { background: var(--xp); color: #0c2a18; box-shadow: inset var(--px) var(--px) 0 var(--xp-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--xp-lo); }
 .tab.selected .pip { animation: none; }
 @keyframes pip-bob { 50% { transform: translateY(calc(-1 * var(--px))); } }
