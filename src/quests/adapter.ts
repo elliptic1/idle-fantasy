@@ -1,5 +1,6 @@
 // Narrow interfaces between the quest module and the rest of the game (docs/quests-design.md §5).
 // The real adapters wrap the Big World `World` and economy.ts; tests use fakes.
+import type { TalkHook } from './talk';
 import { CHUNK, CHUNKS_PER_FACE, danger, generateChunk, type Chunk, type Poi, type Region } from '../bigworld/gen';
 import type { JournalEntry } from '../bigworld/explore';
 import type { EventBus } from '../bigworld/events';
@@ -68,6 +69,8 @@ export interface WorldLike {
   readonly events: EventBus;
   bias: V3 | null;
   fastTravel(id: string): boolean;
+  /** Town/castle interiors (big-world §2.10–2.11); absent on older worlds. */
+  interiorHooks?: { talk?: TalkHook };
 }
 
 export function worldAdapter(w: WorldLike): QuestWorld {

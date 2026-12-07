@@ -353,3 +353,14 @@ Todd asked for many more jobs (t217u), and the `jobs` branch builds them. Quest 
 - **Job ids** follow `src/jobs/data.ts` on the jobs branch, with no underscores: `redmage`, `darkknight`, `timemage`, `bluemage`, `whitemage`, `blackmage`. No content uses `unlockJob` yet. The jobs design gates other jobs by job levels, renown and shards, so direct unlocks are left to the jobs thread to request.
 
 **Class change trial.** Chapter 7, *Proof of Courage*, is the trial the jobs class change waits for. The story holds at that chapter until Renown ≥ 5: the Quests tab says when it begins, and the check runs every tick. Claiming the chapter grants `{type:'flag', flag:'quest:proof_of_courage'}`, which goes through the same bridge (`setFlag` → the jobs branch's `setJobFlag`). The jobs module promotes the heroes once it also sees Renown ≥ 5 and every hero at Lv ≥ 25. Without the quests module, Renown 8 qualifies instead, so neither branch can soft-lock the other.
+
+## 13. Town and castle interiors (big-world §2.10–2.11)
+
+`src/quests/talk.ts` speaks for quests through `world.interiorHooks.talk`. `installQuests` installs it, so main.ts needs no change. Any hook already there stays as the fallback.
+
+- **Quest board** (town). Its bubble says how many notices are posted, or that quests are ready to claim. A toast then points to the Quests tab. It never accepts or claims anything, so the player chooses.
+- **Villagers** (about half of them) give a compass hint toward the tracked quest's current step.
+- **Innkeeper** mentions today's dailies that are left, and the streak.
+- **Priest** names the next story step, or the Renown gate.
+- **Castle sage** in the trial hall stays silent except during *Proof of Courage*. It explains the Renown 5 gate and then points the party to Emberjaw.
+- Other roles return null, so the world's own lines show.

@@ -648,3 +648,32 @@ test('Proof of Courage: waits for Renown 5, then sets quest:proof_of_courage for
   assert.ok(sys.byId(`story:${ch.n + 1}`), 'story continues');
   setQuestJobsBridge(null);
 });
+
+test('town interiors: the quest board and townsfolk speak for quests; nothing is accepted or claimed; other hooks still run', async () => {
+  const { installQuestTalk, compassTo } = await import('../src/quests/talk');
+  const { world, sys } = setup();
+  const notes: string[] = [];
+  const hooks: { talk?: import('../src/quests/talk').TalkHook } = { talk: role => role === 'smith' ? { line: 'old hook' } : null };
+  installQuestTalk(hooks, sys, n => notes.push(n.detail));
+  const place = { id: TOWN.townId, kind: 'town' as const, name: 'Mossgate', regionId: 0, ruler: '', npc: 'Board' };
+  world.entries.push({ id: TOWN.townId, kind: 'town', name: 'Mossgate', region: 0, p: TOWN.p, at: 1 });
+  world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
+  const before = sys.st.quests.length;
+  const r = hooks.talk!('board', place)!;
+  assert.match(r.line, /4 notices posted/);
+  r.action!();
+  assert.match(notes[0], /4 posted\. Open Quests/);
+  assert.equal(sys.st.quests.length, before, 'the board never accepts by itself');
+  // A finished quest: the board says so, and it stays unclaimed.
+  const q = sys.st.quests.find(x => x.source === 'daily')!;
+  finish(world, sys, q);
+  assert.match(hooks.talk!('board', place)!.line, /done! Claim/);
+  assert.equal(q.state, 'ready');
+  assert.match(hooks.talk!('innkeeper', place)?.line ?? '', /errand/);
+  assert.match(hooks.talk!('priest', place)?.line ?? '', /Next for you/);
+  assert.equal(hooks.talk!('smith', place)?.line, 'old hook', 'unhandled roles fall through to the previous hook');
+  assert.equal(hooks.talk!('sage', { ...place, kind: 'castle' }), null, 'the trial sage stays silent outside the trial');
+  // Compass words are relative to the planet's north pole.
+  assert.equal(compassTo(P(1, 0, 0), P(1, 0, 0.1)), 'north');
+  assert.equal(compassTo(P(1, 0, 0), P(1, 0.1, 0)), 'east');
+});
