@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BLEND_BAND, BLOCKED, CHUNK, generateChunk, offset, planet, regionAt, regionBlend, terrain, tileAt, WATER } from '../src/bigworld/gen';
+import { BLEND_BAND, BLOCKED, CHUNK, generateChunk, offset, paletteBlend, planet, regionAt, regionBlend, terrain, tileAt, WATER } from '../src/bigworld/gen';
 import { ihash, u01 } from '../src/bigworld/noise';
 import { angle, FACES, fromFace, N, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 
@@ -125,7 +125,52 @@ test('region borders blend over a wide band with no seams (design §2.8)', () =>
     }
   }
   assert.ok(crossings >= 2, `found ${crossings} palette crossings`);
-  assert.equal(BLEND_BAND, 48);
+  assert.equal(BLEND_BAND, 360);
+});
+
+test('biome gradients are wide and continuous, also at three-region corners (design §2.8 rev 4)', () => {
+  const seed = 4242;
+  const vec = (p: ReturnType<typeof unit>) => { const v = new Float64Array(10); for (const { pal, w } of paletteBlend(seed, p)) v[pal] = w; return v; };
+  let bands = 0, longest = 0;
+  for (let k = 0; k < 12; k++) {
+    let pos = unit(seed + 21, k), f = tangent(pos, unit(seed + 22, k));
+    let prev = vec(pos), run = 0;
+    for (let s = 0; s < 4000; s++) {
+      const n = walk(pos, f, 1); pos = n.p; f = n.f;
+      const v = vec(pos);
+      let l1 = 0, top = 0;
+      for (let i = 0; i < 10; i++) { l1 += Math.abs(v[i] - prev[i]); top = Math.max(top, v[i]); }
+      // Never more than a small step per tile: no seams anywhere, corners included.
+      assert.ok(l1 < 0.05, `palette weights jump ${l1.toFixed(3)} at step ${s}`);
+      // Length of each stretch where more than one biome shows.
+      if (top < 0.98) run++; else { if (run > 0) { bands++; longest = Math.max(longest, run); } run = 0; }
+      prev = v;
+    }
+  }
+  assert.ok(bands >= 3, `crossed ${bands} bands`);
+  // A straight crossing spends well over 100 tiles (several screens) mixing biomes.
+  assert.ok(longest >= 200, `longest band ${longest} tiles`);
+});
+
+test('the neighbouring biome arrives in noisy patches, not a straight line', () => {
+  const seed = 4242;
+  let mixed = 0;
+  for (let cx = 40; cx < 120 && mixed < 3; cx += 3) {
+    const c = generateChunk(seed, 1, cx, 50);
+    const share = c.biome.reduce((n, b, k) => n + (b !== c.palA[k] ? 1 : 0), 0) / c.biome.length;
+    if (share > 0.08 && share < 0.92) {
+      mixed++;
+      // Each row holds both biomes in varied proportion (noise), not a clean split.
+      let rowsWithBoth = 0;
+      for (let j = 0; j < CHUNK; j++) {
+        let a = 0;
+        for (let i = 0; i < CHUNK; i++) if (c.biome[j * CHUNK + i] !== c.palA[j * CHUNK + i]) a++;
+        if (a > 0 && a < CHUNK) rowsWithBoth++;
+      }
+      assert.ok(rowsWithBoth > CHUNK / 2, `rows with both biomes: ${rowsWithBoth}`);
+    }
+  }
+  assert.ok(mixed >= 1, 'found a mixed chunk');
 });
 
 test('chunk blend data is continuous across chunk edges and matches regionAt', () => {

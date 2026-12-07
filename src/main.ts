@@ -8,7 +8,9 @@ import {
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
+import * as audio from './audio';
 import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
+import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
 import { hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, type GlobeView } from './bigworld/mapview';
@@ -18,6 +20,8 @@ import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
+
+const musicFacade = audio as unknown as { setMusicContext?: (c: object) => void };
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = byId('game');
@@ -735,6 +739,8 @@ function frame(now: number) {
     const input = playing && !sheet.open && !inside ? steer || Number(right) - Number(left) : 0;
     steerBar.style.visibility = inside ? 'hidden' : '';
     world.update(dt, input);
+    // Biome crossfades (design §2.8): the music-themes branch provides setMusicContext; a no-op until merged.
+    if (playing) musicFacade.setMusicContext?.(musicContextOf(world.ambience));
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
       steerHint();

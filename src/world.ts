@@ -44,8 +44,10 @@ const TRAVEL_FADE = 1.2;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
-/** Interiors (design §2.10): walk speed in tiles/s, fades, boss-door patience, counter wait, title card. */
-const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6, TITLE_CARD = 2.2;
+/** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
+const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6;
+/** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
+const DISSOLVE = 0.7;
 const LEAVE_BTN = { x: 4, y: 92, w: 36, h: 13 }, STAY_BTN = { x: 44, y: 92, w: 44, h: 13 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
 const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
@@ -114,11 +116,27 @@ const WEATHER: { color: string; fall: number; drift: number; size: number; twink
   { color: '#c8a8ff', fall: -4, drift: 3, size: 1, twinkle: true }, // Veilward: motes
 ];
 const WEATHER_COUNT = 22;
+/** Per-biome light (multiply tint) and edge fog (design §2.8 rev 4); blended by the ambient weights. */
+const LIGHT: { tint: number[]; fog: number[]; fogA: number }[] = [
+  { tint: [255, 252, 244], fog: [226, 240, 228], fogA: 0.10 }, // Sunpetal: clear morning
+  { tint: [222, 238, 218], fog: [122, 164, 132], fogA: 0.24 }, // Briarwood: green shade
+  { tint: [255, 238, 204], fog: [246, 222, 170], fogA: 0.20 }, // Amber Dunes: heat haze
+  { tint: [196, 194, 228], fog: [120, 110, 140], fogA: 0.36 }, // Moonfen: dusk mist
+  { tint: [228, 238, 255], fog: [236, 242, 252], fogA: 0.30 }, // Rimecrest: cold glare
+  { tint: [255, 212, 192], fog: [128, 80, 70], fogA: 0.30 },   // Ember Ruins: ember glow
+  { tint: [224, 246, 250], fog: [204, 240, 240], fogA: 0.16 }, // Glasscoral: sea light
+  { tint: [252, 246, 236], fog: [232, 226, 214], fogA: 0.14 }, // Skyspire: high, thin air
+  { tint: [204, 208, 242], fog: [64, 64, 116], fogA: 0.30 },   // Starfall: starlit
+  { tint: [218, 198, 242], fog: [94, 72, 124], fogA: 0.34 },   // Veilward: violet gloom
+];
 
 export interface Ambience {
-  region: number; neighbor: number; biome: number; neighborBiome: number;
-  /** 0..1 toward the neighbour region (0.5 on the border). */
+  region: number; neighbor: number;
+  /** Held ambient biome and the strongest other one; `mix` 0..1 is the other's share (hands over at 0.6). */
+  biome: number; neighborBiome: number;
   mix: number;
+  /** 0..1 toward the neighbour region (0.5 on the border). */
+  regionMix: number;
   danger: number; power: number; atSea: boolean; inTown: boolean; port: boolean; inDungeon: boolean; dread: boolean;
   inBattle: boolean; battleKind: 'none' | 'normal' | 'dungeon' | 'guardian'; boss: boolean;
   /** Inside a castle, and the interior's theme, floor (0-based), depth and whether the boss is near (design §2.10). */
@@ -149,7 +167,7 @@ interface Inside {
   goal: Goal | null; stepIn: number;
   fade: { kind: 'in' | 'stairs' | 'out'; t: number; done?: boolean; why?: Notice } | null;
   atBoss: boolean; bossWait: number; bossSeen: boolean;
-  stop: number; wait: number; offer: Offer | null; title: number;
+  stop: number; wait: number; offer: Offer | null;
   poi: PoiRef; entry: { p: V3; f: V3 };
   /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
   advance: boolean; linger: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
@@ -233,6 +251,14 @@ export class World {
   /** Smoothed palette weights at the party (sky, fog, weather). */
   private amb = new Float32Array(BIOMES.length);
   private ambSnap = true;
+  /** Held biome for the music blend: hands over at mix 0.6, back below 0.4 (design §2.8). */
+  private musicBiome = -1;
+  private musicOther = 0;
+  private musicMix = 0;
+  /** Frozen last frame dissolving into the current view (design §2.8 rule 7). */
+  private dissolve: { img: HTMLCanvasElement; t: number } | null = null;
+  /** A place whose name a discovery toast just showed (so entering it doesn't repeat it). */
+  private namedPlace = '';
   private blend = { a: 0, b: 0, t: 0 };
   private inTown = false;
   private inPort = false;
@@ -412,6 +438,7 @@ export class World {
     const g = this.game;
     const w = g.world!;
     this.clock += dt;
+    if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
     this.chart.update(w.p);
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
@@ -526,6 +553,7 @@ export class World {
       const power = partyPower(g);
       const camp = respawnPoint(g.seed, w, power, this.pos);
       recordWipe(w, power, Date.now());
+      this.snapshot();
       this.jump(camp.p, camp.f);
       w.camp = camp.p;
       g.hp = RESPAWN_HP;
@@ -545,16 +573,29 @@ export class World {
 
   get resting_() { return this.resting; }
 
-  /** Smooth the palette weights toward what is under and ahead of the party (≈2 s time constant). */
+  /** Smooth the palette weights toward what is under, around and ahead of the party (≈2 s time constant). */
   private updateAmbient(dt: number) {
     const target = new Float32Array(BIOMES.length);
-    for (const q of [this.pos, this.ahead(20)]) {
+    const probes = [this.pos, this.ahead(20), this.ahead(10, 12), this.ahead(10, -12), this.ahead(-10, 12), this.ahead(-10, -12)];
+    for (const q of probes) {
       const bl = this.chart.blendAt(q);
-      if (bl) { target[bl.a] += 0.5 * (1 - bl.t); target[bl.b] += 0.5 * bl.t; } else target[this.palette] += 0.5;
+      const w = 1 / probes.length;
+      if (bl) { target[bl.a] += w * (1 - bl.t); target[bl.b] += w * bl.t; } else target[this.palette] += w;
     }
     const k = this.ambSnap ? 1 : Math.min(1, dt / 2);
     this.ambSnap = false;
     for (let i = 0; i < target.length; i++) this.amb[i] += (target[i] - this.amb[i]) * k;
+    // Held music biome with the director's dead band: hand over at 0.6, back below 0.4.
+    let top = 0;
+    this.amb.forEach((w, i) => { if (w > this.amb[top]) top = i; });
+    if (this.musicBiome < 0 || this.amb[this.musicBiome] < 0.02) this.musicBiome = top;
+    let other = -1;
+    this.amb.forEach((w, i) => { if (i !== this.musicBiome && (other < 0 || w > this.amb[other])) other = i; });
+    const held = this.amb[this.musicBiome], oth = other >= 0 ? this.amb[other] : 0;
+    let mix = held + oth > 0 ? oth / (held + oth) : 0;
+    if (mix >= 0.6) { const t = this.musicBiome; this.musicBiome = other; other = t; mix = 1 - mix; }
+    this.musicOther = other >= 0 && oth > 0.004 ? other : this.musicBiome;
+    this.musicMix = this.musicOther === this.musicBiome ? 0 : mix;
   }
 
   /** The two strongest ambient palettes and the mix toward the second. */
@@ -572,8 +613,8 @@ export class World {
     const mix = bl.a === this.region ? bl.t : 1 - bl.t;
     const b = this.battle;
     return {
-      region: this.region, neighbor: other, biome: this.palette, neighborBiome: reg[other]?.palette ?? this.palette,
-      mix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: this.inTown || this.inside?.plan.kind === 'town',
+      region: this.region, neighbor: other, biome: this.musicBiome < 0 ? this.palette : this.musicBiome, neighborBiome: this.musicBiome < 0 ? this.palette : this.musicOther,
+      mix: Math.round(this.musicMix * 1000) / 1000, regionMix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: this.inTown || this.inside?.plan.kind === 'town',
       port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
       foeSize: b?.foe.look.size ?? 0,
@@ -598,6 +639,7 @@ export class World {
     if (tr.phase === 'out' && tr.t >= TRAVEL_FADE) {
       // Arrive 6 tiles before the town, facing it, already walking in.
       const back = walk(tr.p, this.heading, -6).p;
+      this.snapshot();
       this.jump(back, bearingTo(back, tr.p));
       this.manualUntil = this.clock + 4;
       this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
@@ -846,6 +888,7 @@ export class World {
           ex.record(entry); ex.mark(q.id, now);
           const b = burst(90, true);
           this.signals.sound('chest');
+          this.namedPlace = q.id;
           this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         } else if (isNew) ex.record(entry);
         if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
@@ -881,6 +924,7 @@ export class World {
         if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
           const b = burst(90, true);
+          this.namedPlace = q.id;
           this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
         ex.mark(q.id, now);
@@ -932,7 +976,10 @@ export class World {
       const side = ((roll >>> 16) % 3 - 1) * 0.6;
       const p = this.ahead(10, side);
       if (this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
-      const info = REGIONS[this.palette];
+      // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
+      const bl = this.chart.blendAt(p);
+      const pal = bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette;
+      const info = REGIONS[pal];
       const boss = false;
       const sea = this.chart.water(p);
       const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
@@ -946,7 +993,7 @@ export class World {
       } else {
         const pick = roll % info.roster.length;
         archetype = info.roster[pick]; hue = info.hue[pick];
-        const adj = ADJECTIVES[this.palette][(roll >>> 12) % 4];
+        const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
         name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       }
       this.enemy = { p, look: { archetype, hue, size: size as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level };
@@ -1145,7 +1192,50 @@ export class World {
    * the map never spins when the party turns.
    */
   draw() {
-    if (this.inside) { this.drawInside(); return; }
+    if (this.inside) this.drawInside(); else this.drawWorld();
+    const d = this.dissolve;
+    if (d) {
+      const k = clamp(1 - d.t / DISSOLVE, 0, 1);
+      this.ctx.globalAlpha = k * k * (3 - 2 * k);
+      this.ctx.drawImage(d.img, 0, 0);
+      this.ctx.globalAlpha = 1;
+    }
+  }
+
+  /** Freeze the current frame so the next view dissolves out of it. */
+  private snapshot() {
+    const src = this.ctx.canvas;
+    const img = this.dissolve?.img ?? document.createElement('canvas');
+    img.width = src.width; img.height = src.height;
+    img.getContext('2d')!.drawImage(src, 0, 0);
+    this.dissolve = { img, t: 0 };
+  }
+
+  /** Per-biome light and fog from the smoothed ambient weights (all ten, so three-way corners stay smooth). */
+  private drawLight() {
+    const ctx = this.ctx;
+    let sum = 0, fa = 0;
+    const t = [0, 0, 0], f = [0, 0, 0];
+    this.amb.forEach((w, i) => {
+      if (w <= 0) return;
+      sum += w; fa += LIGHT[i].fogA * w;
+      for (let k = 0; k < 3; k++) { t[k] += LIGHT[i].tint[k] * w; f[k] += LIGHT[i].fog[k] * w; }
+    });
+    if (sum <= 0) return;
+    const tr = t.map(v => Math.round(v / sum)), fr = f.map(v => Math.round(v / sum));
+    fa /= sum;
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgb(${tr.join(',')})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    const g = ctx.createRadialGradient(VIEW_X, VIEW_Y - 40, 70, VIEW_X, VIEW_Y - 40, 210);
+    g.addColorStop(0, `rgba(${fr.join(',')},0)`);
+    g.addColorStop(1, `rgba(${fr.join(',')},${fa.toFixed(3)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  private drawWorld() {
     const g = this.game;
     const ctx = this.ctx;
     const p = this.pos;
@@ -1233,19 +1323,12 @@ export class World {
       ctx.globalAlpha = 1;
     }
     this.drawWeather();
+    this.drawLight();
     if (b) {
-      const pal = BIOMES[this.palette];
-      this.drawBattleStage(b, `rgb(${pal.turf.join(',')})`, `rgb(${pal.path.join(',')})`);
+      const amb = this.ambient, pa = BIOMES[amb.a], pb = BIOMES[amb.b];
+      this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
     this.drawHp();
-    const tr = this.travel;
-    if (tr) {
-      const k = tr.phase === 'out' ? tr.t / TRAVEL_FADE : 1 - tr.t / TRAVEL_FADE;
-      ctx.globalAlpha = clamp(k * k * (3 - 2 * k), 0, 1);
-      ctx.fillStyle = BIOMES[tr.palette].sky[2];
-      ctx.fillRect(0, 0, W, H);
-      ctx.globalAlpha = 1;
-    }
     this.drawFloats();
   }
 
@@ -1341,12 +1424,13 @@ export class World {
     if (plan.kind === 'dungeon' && prog.b) return false;
     void prog;
     const entry = { p: w.p, f: w.f };
+    if (!resume) this.snapshot();
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null;
     const at = { x: 0, y: 0 };
     this.inside = {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
-      atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null, title: 0,
+      atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
       advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
@@ -1355,9 +1439,11 @@ export class World {
     if (!resume) {
       if (plan.kind === 'town') {
         this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
+        if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
         track('town_visit', { port: plan.theme === 'port', first, region: q.region });
       } else if (plan.kind === 'castle') {
         this.events.emit('castle_visited', { id: q.id, name: q.name, regionId: q.region, ruler: `${castle!.title} ${castle!.ruler}`, first });
+        if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${castle!.title} ${castle!.ruler}'s court`, tone: 'region' });
         for (const n of this.inside.map.npcs.filter(n => n.role === 'guard').slice(0, 2)) this.events.emit('npc_met', { castleId: q.id, role: 'guard', name: n.name });
         track('castle_visit', { first, region: q.region });
       } else {
@@ -1366,6 +1452,7 @@ export class World {
         this.signals.toast({ title: `Entering ${q.name}`, detail: `${THEMES[plan.theme].label} · ${plan.floors} floors · Lv ${Math.round(this.interiorLevel())}`, tone: 'boss' });
       }
     }
+    this.namedPlace = '';
     this.signals.sound('region');
     this.signals.save();
     return true;
@@ -1380,7 +1467,7 @@ export class World {
     s.x = st.x; s.y = st.y; s.cell = { ...st };
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
     s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
-    s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.title = TITLE_CARD; s.bubble = null;
+    s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
@@ -1411,7 +1498,6 @@ export class World {
     const s = this.inside!;
     this.ageFloats(dt);
     this.emitPlace();
-    s.title = Math.max(0, s.title - dt);
     s.time += dt;
     if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
     if (s.fade) {
@@ -1419,14 +1505,16 @@ export class World {
       fd.t += dt;
       if (fd.kind === 'in' && fd.t >= IN_FADE) s.fade = null;
       else if (fd.kind === 'stairs') {
-        if (!fd.done && fd.t >= STAIRS / 2) {
+        if (!fd.done) {
           fd.done = true;
+          this.snapshot();
           this.loadFloor(s.floor + 1);
           this.events.emit('dungeon_floor', { id: s.plan.id, floor: s.floor, floors: s.plan.floors });
           this.signals.save();
         }
         if (fd.t >= STAIRS) s.fade = null;
-      } else if (fd.kind === 'out' && fd.t >= IN_FADE) {
+      } else if (fd.kind === 'out') {
+        this.snapshot();
         this.exitInterior();
         if (fd.why) this.signals.toast(fd.why);
         return;
@@ -1861,14 +1949,6 @@ export class World {
       ctx.fillStyle = color;
       ctx.fillText(str, x, y);
     };
-    // Title card on entering and on each new floor.
-    if (s.title > 0 && !b) {
-      ctx.globalAlpha = clamp(s.title * 1.5, 0, 1);
-      box(ctx, '#05040acc', 0, 132, W, 30);
-      text(s.plan.name, 90, 146, th.accent, 10);
-      text(s.plan.kind === 'castle' ? `${s.plan.castle!.title} ${s.plan.castle!.ruler}'s court` : s.plan.kind === 'town' ? `${THEMES[s.plan.theme].label} · ${this.planet.regions[s.plan.region]?.name ?? ''}` : `${this.floorLabel()} of ${s.plan.floors} · ${THEMES[s.plan.theme].label}`, 90, 157, '#e8e4f4', 8);
-      ctx.globalAlpha = 1;
-    }
     if (!b && !s.fade) {
       // Leave button.
       const L = LEAVE_BTN;
@@ -1911,17 +1991,6 @@ export class World {
       }
     }
     this.drawFloats();
-    if (s.fade) {
-      const fd = s.fade;
-      const k = fd.kind === 'in' ? 1 - fd.t / IN_FADE : fd.kind === 'out' ? fd.t / IN_FADE : 1 - Math.abs(fd.t / STAIRS * 2 - 1);
-      // Iris: a shrinking/growing window around the party, the rest in the theme's wall colour.
-      const r = Math.round((1 - clamp(k, 0, 1)) * 200);
-      ctx.fillStyle = '#05040a';
-      ctx.beginPath();
-      ctx.rect(0, 0, W, H);
-      ctx.arc(90, 206, Math.max(0, r), 0, Math.PI * 2, true);
-      ctx.fill();
-    }
   }
 
   /** The foe in battle with its HP bar, spell effects and damage floats, drawn at the current origin. */
@@ -1991,8 +2060,9 @@ export class World {
       box(ctx, '#ffffff55', x, y, fill, 1);
     }
     if (d) {
-      const k = d.t < FALL ? d.t / FALL * 0.35 : d.t < FALL + DIM ? 0.35 + (d.t - FALL) / DIM * 0.5 : 0.85 * (1 - (d.t - FALL - DIM) / RISE);
-      ctx.globalAlpha = clamp(k, 0, 0.85);
+      // Dims to at most 45%, never black; the respawn dissolves in (design §2.8 rule 7).
+      const k = d.t < FALL ? d.t / FALL * 0.3 : d.t < FALL + DIM ? 0.3 + (d.t - FALL) / DIM * 0.15 : 0.45 * (1 - (d.t - FALL - DIM) / RISE);
+      ctx.globalAlpha = clamp(k, 0, 0.45);
       box(ctx, '#0a0612', 0, 0, W, H);
       ctx.globalAlpha = 1;
     }
