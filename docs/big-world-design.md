@@ -86,6 +86,103 @@ About 40% of the surface is ocean, so the land alone is about 2.4 × 10⁸ tiles
 - **At sea:** wave glints, foam at the bow and gull sprites. The ground renderer draws animated water. Shallows show sand and reef texture through the water.
 - **Battles at sea** stage the foe on the water in front of the boat, and the heroes attack from the boat.
 
+### 2.5.2 Elevation, water and altitude biomes (rev 6)
+
+Todd: a real heightfield drives the land. Lowlands collect water, highlands rise into foothills, plateaus, cliffs, passes and snowy peaks. The map, the skyline, movement and enemies all read the same heights.
+
+**One altitude function** (`altitudeOf` in `gen.ts`). It uses the same lattice fields as every tile, so tiles, the chart, the skyline heightfield (§3.2) and enemy bands always agree.
+- Altitude is in tiles above sea level (0 at the shore, about 60 on the highest peaks).
+- **Lowland and plateau.** `min(lift, 0.3) · 50`, where `lift` is elevation minus sea level from the continental fBm. It caps at 15, so broad high ground becomes flat-topped **plateaus**.
+- **Ranges.** Ridged noise adds `(ridge − 0.86) · 900` wherever the pass field is above 0.42.
+  - The 0.86–0.90 band is **foothills** (higher ground, still walkable).
+  - Above that come **cliffs** and then **mountains** (impassable, as before).
+  - Where the pass field dips the range drops away: those are the **passes**, so a range is never a closed wall.
+- **Continent and ocean masks are unchanged.** The sea level still gives ~40% ocean (tested).
+
+**Snow line and altitude biomes.**
+- The snow line sits at `36 − 18·|latitude|` tiles (latitude −1..1 from the planet's axis), plus ±3 of noise. It is lower toward the poles.
+- Walkable ground above it becomes **Snow**. Peaks above it are drawn with white caps, on the map and on the skyline alike.
+- **Marsh** forms on wet lowland: altitude under 3, moisture above 0.56, and not forest. It also fans out around river mouths as **deltas**.
+- The region palette (§2.6, tied to danger) still sets the base colours. Altitude, moisture and latitude decide which tile appears: snow, marsh, forest, sand, meadow.
+
+**Rivers and lakes: a flow and drainage pass.**
+- **Hydro cells.** Cells are 32 tiles (one chunk), grouped in **hydro blocks** of 32×32 cells (1,024 tiles) per cube face. Each block is computed once with a 12-cell margin and cached (64 blocks), about 40 ms per block.
+  - **Flow.** Every land cell drains to its lowest of 8 neighbours (steepest descent), but only if that neighbour is lower. A cell next to the sea drains into the sea.
+  - **Drainage.** Cells are processed from high to low. Each passes its accumulated catchment downhill, weighted by rainfall (0.5 + moisture).
+- **Rivers.** A cell whose catchment reaches 14 becomes a river that runs to its downstream cell.
+  - Width grows with the log of the catchment, from 1 to 4 tiles. Rivers 3 or more tiles wide are open water (Shallows, crossed by boat).
+  - The course is warped up to 4 tiles by smooth noise, so it meanders instead of running cell to cell in straight lines.
+  - Every river step goes strictly downhill. It ends at the sea or in a basin.
+- **Lakes and deltas.**
+  - A basin (a cell with no lower neighbour) that collects at least 7 becomes a **lake**: a noisy disc of Shallows, 4–14 tiles in radius.
+  - A river cell that drains into the sea gets a **delta** of marsh and sand at its mouth.
+- **Kept clear.** Water never covers the spawn clearing (12 tiles) or the tiles within 3 tiles of a castle, wonder or guardian lair. Those are still placed from the water-free terrain, so their placement doesn't depend on hydrology.
+- **Limits.**
+  - Rivers stop at cube-face edges (blocks don't cross faces).
+  - A river head can shift by a cell where two blocks meet (truncated catchments).
+  - Rivers are too thin to show on the skyline. Lakes and seas do.
+
+**Movement.**
+- **Slopes.** Speed is scaled by `1 / (1 + 0.06 · grade)`, where grade is the altitude change per tile along the heading. Uphill is slower than downhill, so a steep climb runs at about 60% speed.
+- **Terrain.** Snow costs 15% and marsh 25%.
+- **Rivers.** River tiles can't be walked. Crossings are:
+  - **fords** (shallow, 45% speed) on about half of the narrow river segments;
+  - **bridges** wherever the trail field crosses a river (a road over water);
+  - **wide rivers and lakes** by boat (§2.5.1).
+  - A* routes to the nearest crossing (§3). The offline walk slides along a river like any obstacle.
+- **Cliffs and mountains** stay impassable, so the party goes round through the passes.
+
+**Rendering.**
+- **Hillshade.** Each chart cell stores its altitude. The ground is lit from the north-west by the altitude gradient, at ±18% brightness.
+  - **Contour lines** are darkened every 6 altitude units, and only on slopes, so plains stay clean.
+  - Cliff and mountain tiles keep their own edge art.
+- **Height offset.** Standing sprites (trees, peaks, places, foes, the party) rise by half a pixel per altitude unit relative to the party, clamped to ±8 px. Hilltops sit visibly higher, and the party's own feet stay put.
+- **New tile art:**
+  - flowing river water with glints;
+  - fords drawn as shallow riffles with stepping stones;
+  - bridges as planks;
+  - marsh as dark wet ground with reeds;
+  - snow as white with blue shading.
+- **Skyline.** The skyline heightfield (§3.2) is now `altitudeOf` at each cell, with the same snow line, so distant snowcaps match what the party finds.
+
+**Enemies by altitude and water** (`src/bigworld/fauna.ts`, pure and tested):
+- **Mountain roster**, each species with its own minimum altitude (normalised altitude `a` = altitude / 60):
+
+  | Species | Minimum `a` |
+  | --- | --- |
+  | Harpy | 0.30 |
+  | Rock Golem | 0.40 |
+  | Mountain Troll | 0.45 |
+  | Yeti | above the snow line |
+  | Griffon | 0.55 |
+  | Wyvern | 0.62 |
+
+  The chance of drawing from it is `smoothstep(0.25, 0.55, a)`.
+- **Water roster** by local wetness (the share of water, river and marsh tiles within 5 tiles):
+
+  | Species | Needs |
+  | --- | --- |
+  | Frog | wetness 0.15 |
+  | Lizardfolk | wetness 0.2 |
+  | Crab | wetness 0.25 |
+  | Water Serpent | wetness 0.4 |
+  | Bog Wraith | marsh share 0.2 |
+
+  The chance of drawing from it is `0.7 · wetness` (it fades with altitude).
+- **Otherwise** the biome roster (§2.8), so all three blend gradually, like the biome blend.
+- **Rare peak spawns.** Above `a` = 0.75 there is a 4% chance of an elder: Elder Wyvern, Storm Griffon or Frost Titan. It is a size-2 foe with a guaranteed gear drop one tier above normal.
+- Foe level stays the continuous danger field (§4.1). Altitude changes who you meet, not how hard the land is.
+- **Deterministic by seed.** Nothing new is saved, so saves are unchanged.
+
+**Tests** (`tests/terrain.test.ts`):
+- Every river cell's downstream cell is lower, and following it reaches the sea or a lake.
+- River tiles appear in chunks.
+- Lakes sit in basins.
+- The snow line falls with latitude.
+- Mountain species are only ever picked above their band, and water species only at their wetness.
+- Elders only appear above 0.75.
+- The ocean share and spawn connectivity still hold.
+
 ### 2.6 Regions and biomes
 
 - The planet is split into **~400 named regions**: a spherical Voronoi of seeded, jittered Fibonacci-sphere points, with noise-warped borders.
@@ -554,6 +651,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
 - **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival.
+- **(m)** Terrain elevation (§2.5.2): shared altitude, snow line by latitude, marsh, rivers by flow and drainage with fords and bridges, lakes, deltas, hillshade and contours, height offsets, slope speed, altitude and water enemy rosters with rare peak elders, tests.
 - **(l)** Real horizon (§3.2): skyline strip from a cached low-res heightfield and per-region landmark index, curvature, atmospheric perspective, camera easing toward the intended heading, reachable wonders (new POI kind with themed interiors), tap-to-steer on the skyline, tests.
 - **(k)** True gradients (§2.8 rev 4): 360-tile bands with all-region weights and noise-weighted mixing, per-biome lighting and fog, gradual enemy mix, held-biome music blend via `setMusicContext`, dissolves instead of the iris, title card, fast-travel fade and wipe blackout.
 
