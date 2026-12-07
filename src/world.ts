@@ -1269,8 +1269,12 @@ export class World {
     if (actor < 4) {
       if (this.heroAction(actor)) { this.finish(false, 'fled'); return; }
     } else this.foeAction(actor - 4);
+    // The pool mirrors the heroes (downed heroes count 0), so the HUD bar and after-fight HP match
+    // what happened. Defeat is every hero down, nothing else: the pool used to drain by the full
+    // hit (overkill included) and hit 0 with heroes still standing (Todd: Cinder Drake, 2 of 4 down).
+    g.hp = jb.wiped() ? 0 : Math.max(0.01, jb.partyHp());
     if (b.hp <= 0) this.won(b);
-    else if ((g.hp ?? 1) <= 0 || jb.wiped()) b.wipe = 1.2;
+    else if (jb.wiped()) b.wipe = 1.2;
   }
 
   /** The last foe fell: a short beat (longer for bosses), then the payout. */
@@ -1302,9 +1306,7 @@ export class World {
     const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size) }, b.hp / b.max);
     if (r.skip) return false;
     if (r.gold) earnGold(g, r.gold);
-    // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
-    const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
-    if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
+    // [jobs] heals and life costs land on the heroes; fight() syncs the pool g.hp from them.
     const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
     const heals = r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) }));
     const applied = this.applied.fill(0), splash = this.splash.fill(0);
@@ -1407,7 +1409,7 @@ export class World {
   }
 
   /**
-   * Foe j's turn (economy.foePain: attack vs party defence, ratio damage) drains the shared pool g.hp
+   * Foe j's turn (economy.foePain: attack vs party defence, ratio damage; fight() syncs the pool g.hp)
    * (group members at combat.groupHitScale, a guardian's escorts at ADD_HIT; Ward / Drag scale it,
    * never below the jobs floor), and the job layer lands it on one hero (per-hero HP, Cover, KO).
    */
@@ -1441,7 +1443,6 @@ export class World {
       if (move === 'aoe') {
         const each = pain * BOSS_AOE;
         const hits = jb.foeTurnAll(g, each, cap);
-        g.hp = (g.hp ?? 1) - each * hits.length;
         for (const hit of hits) {
           queueFoeTurn(b, hit.target, Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), hit.frac, 1,
             foeStyle(m.look.archetype, true), 'Sweep', m.look.hue, j, { blocked: hit.blocked, covered: false });
@@ -1449,7 +1450,6 @@ export class World {
         return;
       }
       if (move === 'big') pain *= BOSS_BIG;
-      g.hp = (g.hp ?? 1) - pain;
       const hit = jb.foeTurn(g, pain, cap);
       if (!hit) return;
       const blows = move === 'big' ? 1 : 2 + (hash(g.seed, b.round * 31 + j, m.look.seed) >>> 8) % 2;
@@ -1459,7 +1459,6 @@ export class World {
         { blocked: hit.blocked, covered: hit.covered });
       return;
     }
-    g.hp = (g.hp ?? 1) - pain;
     const hit = jb.foeTurn(g, pain, cap);
     if (!hit) return;
     queueFoeTurn(b, hit.target, Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), hit.frac, 1,
@@ -1480,7 +1479,7 @@ export class World {
       if (b.foe.interior === 'boss') {
         s.atBoss = true; s.bossWait = 0;
         this.signals.music('overworld');
-        this.signals.toast({ title: `${b.foe.name} holds its ground`, detail: 'Grow stronger, then tap to face it again.', tone: 'boss' });
+        this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Grow stronger, then tap to face it again.`, tone: 'boss' });
       } else {
         this.leaveInterior({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong. Level up and come back; progress is kept.`, tone: 'boss' });
       }
@@ -1533,7 +1532,7 @@ export class World {
     this.signals.music('overworld');
     if (!won) {
       this.lairBlock.set(id, this.clock + 60);
-      this.signals.toast({ title: `${b.foe.name} holds its ground`, detail: 'Guardians are optional. Grow stronger and come back.', tone: 'boss' });
+      this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Guardians are optional; grow stronger and come back.`, tone: 'boss' });
       this.signals.save();
       return;
     }

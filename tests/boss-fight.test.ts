@@ -83,3 +83,49 @@ test('boss threat: final-floor threat; the boss door turns back a party under th
   assert.ok(E.powerRatio(P, lv) >= E.WALL_RATIO, 'entering at even power, the boss is still a fair fight');
   assert.ok(E.powerRatio(P - 0.3, lv) < E.WALL_RATIO, 'a weaker party is turned back at the door');
 });
+
+/**
+ * Todd (705174a, Cinder Drake): heroes fell one at a time and after TWO the fight ended "The party
+ * has fallen" with heroes still up. The defeat check also fired when the shared pool g.hp hit 0, and
+ * the pool drained by the full hit, overkill included. Defeat must be every hero down, nothing else.
+ */
+function downedFight(downed: number, r: number) {
+  const g = PARTIES['mid game (renown 3, Lv 12)'](); g.seed = 77;
+  const toasts: string[] = [];
+  const sig = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string }) => toasts.push(n.title) : noop }) as never;
+  const w = new World({ getContext: () => fakeCtx } as never, g, sig) as unknown as Record<string, any>;
+  w.nextEnemy = 1e9; w.nextChest = 1e9; g.hp = 1;
+  w.startBattle({ p: w.ahead(1.2, 0), look: { archetype: 3, hue: 200, size: 3, seed: 9 }, name: 'Cinder Drake', boss: true, level: levelAtRatio(E.partyPower(g), r), interior: 'boss' });
+  const b = w.battle, jb = w.jobs;
+  for (let i = 0; i < downed; i++) { jb.down[i] = true; jb.hp[i] = 0; }
+  g.hp = 0;   // a drained pool (overkill on the two KOs) used to end the fight on its own
+  let fallen = false, rounds = 0;
+  for (let f = 0; f < 30 * 400 && w.battle; f++) {
+    w.update(1 / 30, 0);
+    if (!w.battle) break;
+    rounds = b.round;
+    const allDown = jb.down.every(Boolean);
+    if (b.wipe > 0) assert.ok(allDown, `wipe with ${jb.down.filter((d: boolean) => !d).length} heroes standing`);
+    if (w.status.label === 'The party has fallen…') { assert.ok(allDown, '"has fallen" shown with heroes standing'); fallen = true; }
+  }
+  return { won: b.hp <= 0, fallen, rounds, defeat: !!w.defeat, toasts, alive: jb.down.filter((d: boolean) => !d).length };
+}
+
+test('defeat: 2 of 4 heroes down, the fight goes on until the boss or the last heroes fall', () => {
+  const win = downedFight(2, 2.5);
+  assert.ok(win.won && !win.fallen && !win.defeat, 'two heroes beat the boss');
+  assert.ok(win.rounds >= 2, `fight continued (${win.rounds} rounds)`);
+  const lose = downedFight(2, 0.75);
+  assert.ok(lose.rounds >= 2, `fight continued (${lose.rounds} rounds)`);
+  // Either every hero fell (a real wipe) or the rounds ran out: then it says so honestly.
+  if (lose.defeat) assert.ok(lose.fallen);
+  else assert.ok(lose.toasts.includes('The party retreated'), `timer end labelled ${lose.toasts.join(', ')}`);
+});
+
+test('defeat: 3 down and 1 standing is still a fight', () => {
+  const win = downedFight(3, 4);
+  assert.ok(win.won && !win.defeat, 'the last hero finishes the boss');
+  const lose = downedFight(3, 0.75);
+  assert.ok(lose.rounds >= 2, `fight continued (${lose.rounds} rounds)`);
+  if (lose.defeat) assert.ok(lose.fallen, 'a real wipe');
+});
