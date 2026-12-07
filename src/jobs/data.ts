@@ -220,6 +220,7 @@ const DEFS: Record<JobId, Def> = {
       a('shelter', 'Shelter', 'cover', 1, 0.6, 3, 'Takes blows meant for a weak ally.'),
       a('shield_strike', 'Shield Strike', 'strike', 2, 1.8, 3, 'Slams the foe with the shield’s rim.', { element: 'earth' }),
       a('vigil', 'Vigil', 'protect', 4, 0.55, 8, 'Plants the shield: the party takes less damage.'),
+      a('lay_hands', 'Lay on Hands', 'heal', 6, 0.22, 4, 'A light healing touch for a badly hurt ally.', { school: 'ki' }),
       a('crusader_strike', 'Crusader Strike', 'strike', 8, 3.0, 6, 'An oath-sworn overhead blow.'),
     ],
     ai: ['cover', 'heal', 'protect', 'magic', 'strike'],

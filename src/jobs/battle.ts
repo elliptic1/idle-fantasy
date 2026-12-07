@@ -5,7 +5,7 @@ import { eff, partyPower, type Game } from '../economy';
 import type { Element, Spell } from '../content';
 import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, type Ability } from './data';
 import { isMagic } from '../content';
-import { chooseAction, type BattleSnapshot, type Choice } from './ai';
+import { chooseAction, PRIMARY_HEALERS, type BattleSnapshot, type Choice } from './ai';
 import { learnedAbilities, skillIndex } from './progression';
 import { isPromoted, jobLevel } from './state';
 import { hash32, vfxForAbility, vfxForSkill, type SpellPlan } from './vfx/gen';
@@ -23,6 +23,8 @@ export interface ActInput {
   special: Spell | null;
   /** Gold a kill of this foe would pay (for steal). */
   foeGold: number;
+  /** HP left on the foe this hero would hit (finishing-blow scoring); omit if unknown. */
+  foeHp?: number;
 }
 export interface ActOut {
   /** Hero is down (or the fight is over): no action. */
@@ -47,6 +49,8 @@ export interface ActOut {
   spell: boolean;
   /** Procedural cast effect for spells (docs §14); absent for everything else. */
   vfx?: SpellPlan;
+  /** [ai] Cover: the ally this hero now guards (for the shield effect). */
+  coverTarget?: number;
 }
 export interface FoeHit { target: number; frac: number; covered: boolean; ko: boolean; blocked: boolean }
 
@@ -88,6 +92,14 @@ export class JobBattle {
   private acc = 0;
   private foeTurns = 0;
   private turns = 0;
+  /** [ai] This round: heroes who already acted, allies already healed (intent reservation). */
+  private readonly acted = [false, false, false, false];
+  private reserved: number[] = [];
+  /** [ai] The boss is winding up a telegraphed blow (world.ts sets it on the wind-up turn). */
+  telegraph = false;
+
+  /** [ai] A new round starts: everyone may act again, heal reservations clear. */
+  newRound() { this.acted.fill(false); this.reserved = []; }
 
   begin(g: Game, foe: FoeInfo) {
     this.foe = foe;
@@ -103,6 +115,8 @@ export class JobBattle {
     this.foeTimer = 0;
     this.foeTurns = 0;
     this.turns = 0;
+    this.telegraph = false;
+    this.newRound();
     this.airborne.fill(false);
     this.jumpPower.fill(0);
     for (const c of this.cds) for (const k of Object.keys(c)) delete c[k];
@@ -146,7 +160,22 @@ export class JobBattle {
       foe: { hpFrac: 1, boss: f.boss || f.guardian, weak: weaknessOf(f.family), own: ownElementOf(f.family), terrain: terrainElement(f.biome, f.atSea) },
       status: { protect: this.protectTurns > 0, haste: this.hasteT > 0, slow: this.slowT > 0, song: this.songT > 0, cover: this.coverTurns > 0 && this.coverBy >= 0, stolen: this.stolen },
       threat: this.threat,
+      telegraph: this.telegraph,
+      reserved: this.reserved.slice(),
+      healerReady: this.healerReady(g, i),
+      mag: jobOf(g.heroes[i].job).mag,
+      seed: hash(f.seed, this.turns, i),
     };
+  }
+
+  /** [ai] Another primary healer (White Mage / Sage) is up, has a heal ready and has not acted this round. */
+  private healerReady(g: Game, self: number) {
+    for (let k = 0; k < 4; k++) {
+      if (k === self || this.down[k] || this.airborne[k] || this.acted[k]) continue;
+      if (!PRIMARY_HEALERS.includes(jobOf(g.heroes[k].job).id)) continue;
+      if (learnedAbilities(g, k).some(a => (a.kind === 'heal' || a.kind === 'healAll') && (this.cds[k][a.id] ?? 0) <= 1)) return true;
+    }
+    return false;
   }
 
   /** Hero i acts. foeHpFrac is the foe's HP before this action. */
@@ -154,6 +183,7 @@ export class JobBattle {
     const out: ActOut = { skip: false, dmg: 0, hits: 1, name: null, element: null, support: false, heals: [], raised: [], gold: 0, flee: false, selfCost: 0, weak: false, choice: 'attack', spell: false };
     if (!this.foe || this.down[i]) { out.skip = true; return out; }
     this.turns++;
+    this.acted[i] = true;
     const job = jobOf(g.heroes[i].job);
     const c = this.cds[i];
     for (const k of Object.keys(c)) c[k] = Math.max(0, c[k] - 1);
@@ -179,6 +209,7 @@ export class JobBattle {
 
     const snap = this.snapshot(g, i);
     snap.foe.hpFrac = foeHpFrac;
+    if (input.foeHp && input.foeHp > 0) snap.hitFrac = base / input.foeHp;
     const choice = chooseAction(job, snap);
     out.choice = choice.rule;
     const ab: Ability | undefined = choice.ability;
@@ -233,6 +264,7 @@ export class JobBattle {
         const amount = Math.min(1 - this.hp[t], ab.power * mag);
         this.hp[t] += amount;
         out.heals.push({ target: t, amount });
+        this.reserved.push(t);
         break;
       }
       case 'chakra': {
@@ -242,7 +274,7 @@ export class JobBattle {
         out.heals.push({ target: i, amount });
         break;
       }
-      case 'healAll': out.support = true; this.healAll(ab.power * mag, out); break;
+      case 'healAll': out.support = true; this.healAll(ab.power * mag, out); this.reserved.push(0, 1, 2, 3); break;
       case 'raise': {
         out.support = true;
         const t = choice.target!;
@@ -262,7 +294,7 @@ export class JobBattle {
         out.gold = Math.max(1, Math.round(input.foeGold * ab.power));
         break;
       case 'flee': out.support = true; out.flee = true; break;
-      case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; break;
+      case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; out.coverTarget = choice.target; break;
     }
     if (out.spell) out.vfx = vfxForAbility(ab, { jl: jobLevel(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
     return out;

@@ -279,6 +279,9 @@ export interface TurnExtra {
   blocked?: boolean; covered?: boolean;
   /** [jobs] procedural spell effect (docs §14): makes this a full cast sequence. */
   vfx?: SpellPlan;
+  /** [ai] Protect: a shield shimmer over the party; Cover: a shield over the guarded ally. */
+  aura?: 'shield' | 'cover';
+  auraOn?: number;
 }
 // [jobs] spell casts: the plan of the cast on screen, tap-to-rush, and the lingering scorch decal.
 let cast: SpellPlan | null = null;
@@ -438,6 +441,7 @@ export function foeStanding(b: BattleView, j: number) { return b !== battleRef ?
 export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (b !== battleRef) resetFor(b);
   for (let j = 0; j < NF; j++) { sinceRecoil[j] += dt; recoilAge[j] = Math.min(RECOIL_TIME, recoilAge[j] + dt); }
+  for (let k = 0; k < AURAS; k++) if (auraHero[k] >= 0) auraAge[k] += dt;   // [ai] support shields
   // Safety net: a foe the sim has beaten with nothing left to show (e.g. HP set from outside) still goes down.
   if (!cur.active && qLen === 0) for (let j = 0; j < b.foes.length; j++) if (b.foes[j].hp <= 0 || b.hp <= 0) knockOut(b, j);
   const k = COMBAT_PACES[pace].k;
@@ -484,6 +488,8 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
     cur.impacted = true;
     const x = cur.extra;
     for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
+    if (x.aura === 'shield') for (let k = 0; k < 4; k++) { if (!heroDown[k]) auraAt(k, 'shield'); }
+    else if (x.aura === 'cover') { auraAt(cur.hero, 'cover'); if (x.auraOn !== undefined) auraAt(x.auraOn, 'cover'); }
     if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
     if (cur.el && !cast) { fxEl = cur.el; fxAge = 0; fxFoes = 1 << cur.tgt; }
     sound(x.physical ? 'select' : 'spell');
@@ -668,6 +674,33 @@ const FONTS = ['', '', '', '', '', '', '', `bold 7px ${PIXEL_FONT}`, `bold 8px $
 // hero stands, so numbers from different heroes never land on the same spot.
 const FAN_X = [-28, -12, 12, 28];
 const FAN_Y = [6, -6, -6, 6];
+
+// [ai] Small support effects: a pixel shield that rises and fades over a hero (Protect, Cover).
+const AURAS = 6;
+const auraHero = new Int8Array(AURAS).fill(-1), auraAge = new Float32Array(AURAS), auraKind = new Uint8Array(AURAS);
+const AURA_LIFE = 0.7;
+function auraAt(hero: number, kind: 'shield' | 'cover') {
+  let k = auraHero.indexOf(-1);
+  if (k < 0) k = auraAge.indexOf(Math.max(...auraAge));
+  auraHero[k] = hero; auraAge[k] = 0; auraKind[k] = kind === 'shield' ? 0 : 1;
+}
+function drawAuras(ctx: Ctx) {
+  for (let k = 0; k < AURAS; k++) {
+    const i = auraHero[k];
+    if (i < 0) continue;
+    const a = auraAge[k];
+    if (a >= AURA_LIFE) { auraHero[k] = -1; continue; }
+    const u = a / AURA_LIFE, x = Math.round(bodyX[i]), y = Math.round(bodyY[i] - 4 - u * 6);
+    const col = auraKind[k] === 0 ? '#9fd8ff' : '#ffe08a';
+    ctx.globalAlpha = clamp(1.4 - u * 1.4, 0, 1);
+    // A 7x8 heater shield in outline, with a bright rim pixel.
+    box(ctx, ink, x - 4, y - 5, 9, 1); box(ctx, ink, x - 4, y - 5, 1, 6); box(ctx, ink, x + 4, y - 5, 1, 6);
+    box(ctx, ink, x - 3, y + 1, 1, 2); box(ctx, ink, x + 3, y + 1, 1, 2); box(ctx, ink, x - 2, y + 3, 5, 1);
+    box(ctx, col, x - 3, y - 4, 7, 5); box(ctx, col, x - 2, y + 1, 5, 2);
+    box(ctx, '#ffffff', x - 2, y - 3, 1, 2);
+  }
+  ctx.globalAlpha = 1;
+}
 
 function floatAt(anchor: number, hero: number, text: string, color: string, dx: number, dy: number, size: number, life: number, stroke = ink, foe = 0) {
   let slot = -1, oldest = 0, oldAge = -1, stack = 0;
@@ -1234,6 +1267,7 @@ export function drawShots(ctx: Ctx) {
     ctx.globalAlpha = 1;
   }
   drawFx(ctx);
+  drawAuras(ctx);
   // Floating text.
   ctx.textAlign = 'center';
   ctx.lineWidth = 3;
