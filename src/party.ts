@@ -7,9 +7,12 @@
 // the hero steps back. If the sim gets ahead, turns speed up rather than overlap. The only
 // timing hook: world.ts waits for turnsBusy() before paying out a won fight.
 //
-// Hit feedback is deliberately calm (no white flashes, no blinking): a few pixels of
-// knockback / shake and a weapon-shaped impact spark at the contact point, at most one
-// impact per turn, so rapid hits cannot strobe. A defeated foe fades out.
+// Hit feedback is deliberately calm (no white flashes, no blinking, no shake): a one-shot
+// weapon-shaped spark at the contact point, plus a gentle recoil that pushes the foe 1px
+// away and eases back. Recoil can start at most once every RECOIL_GAP seconds per foe, so
+// fast hits read as sparks on a still sprite instead of a vibration. Only crits (2px) and a
+// boss crossing a phase (3px) get a stronger single nudge. With prefers-reduced-motion the
+// foe never moves when struck. A defeated foe fades out.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
 import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
@@ -153,7 +156,32 @@ const turnsTaken = new Uint16Array(4);
 let battleRef: BattleView | null = null;
 let sinceFoe = 0;
 let foeTurns = 0;
-let foeShake = 0;        // seconds left of the foe's knockback after a hit
+// Recoil: one eased push away from the striker, rate-limited (see the header comment).
+const RECOIL_GAP = 0.4;   // seconds before another recoil may start
+const RECOIL_TIME = 0.3;  // out-and-back duration
+let recoilAge = RECOIL_TIME, recoilPx = 0, recoilDir = 0, sinceRecoil = RECOIL_GAP;
+let phaseMark = 1;        // next boss HP fraction that counts as a phase change
+let reduceMotion = false;
+try {
+  const mq = matchMedia('(prefers-reduced-motion: reduce)');
+  reduceMotion = mq.matches;
+  mq.addEventListener?.('change', e => { reduceMotion = e.matches; });
+} catch { /* no matchMedia (tests): keep motion on */ }
+
+/** Start a recoil of px pixels away from hero `from`; ignored inside the rate-limit window unless forced. */
+function nudge(px: number, from: number, force: boolean) {
+  if (reduceMotion || (!force && sinceRecoil < RECOIL_GAP)) return;
+  recoilPx = px; recoilAge = 0; sinceRecoil = 0;
+  recoilDir = from < 0 ? 0 : FAN_X[from] < 0 ? 1 : -1;
+}
+
+/**
+ * For the lead's boss phases: one stronger nudge when a boss changes phase. Presentation
+ * also fires it on its own when a boss's shown HP first drops below half.
+ */
+export function bossPhaseChange(b: BattleView) {
+  if (b === battleRef) nudge(3, -1, true);
+}
 let deathFade = 0;
 
 function resetFor(b: BattleView) {
@@ -163,7 +191,8 @@ function resetFor(b: BattleView) {
   cur.active = false;
   sinceFoe = 0;
   foeTurns = 0;
-  foeShake = 0;
+  recoilAge = RECOIL_TIME; recoilPx = 0; sinceRecoil = RECOIL_GAP;
+  phaseMark = 0.5;
   deathFade = 0;
   turnsTaken.fill(0);
   fLive.fill(0);
@@ -202,7 +231,8 @@ export function shownHp(b: BattleView) {
 export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (b !== battleRef) resetFor(b);
   sinceFoe += dt;
-  foeShake = Math.max(0, foeShake - dt);
+  sinceRecoil += dt;
+  recoilAge = Math.min(RECOIL_TIME, recoilAge + dt);
   if (b.hp <= 0 && !cur.active && qLen === 0) deathFade = Math.min(1, deathFade + dt / 0.4);
   const k = COMBAT_PACES[pace].k;
   if (!cur.active) {
@@ -227,7 +257,8 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
     cur.impacted = true;
     if (cur.kind === 0) {
       qPendingDmg = Math.max(0, qPendingDmg - cur.dmg);
-      foeShake = 0.16;
+      if (b.foe.boss && shownHp(b) <= b.max * phaseMark && b.hp > 0) { phaseMark = -1; nudge(3, cur.hero, true); }
+      else nudge(cur.crit ? 2 : 1, cur.hero, false);
       const text = `${fmt(cur.dmg)}${cur.crit ? '!' : ''}${cur.hits > 1 ? ` x${cur.hits}` : ''}`;
       floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
       if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
@@ -265,6 +296,7 @@ function mix32(a: number, b: number) {
 
 /** 0..1 reaction strength of hero i to the current foe turn. */
 function recoil(i: number) {
+  if (reduceMotion) return 0;
   if (!cur.active || cur.kind !== 1 || cur.target !== i || cur.t < FOE_IMPACT) return 0;
   return 1 - (cur.t - FOE_IMPACT) / (1 - FOE_IMPACT);
 }
@@ -462,7 +494,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
 // ---- foe -------------------------------------------------------------------------------------
 /**
- * Apply the foe's lunge (its own turn), a few pixels of knockback when struck and the death
+ * Apply the foe's lunge (its own turn), its gentle recoil when struck and the death
  * fade to the current transform, and remember its screen position. Call before monster().
  */
 export function foePose(ctx: Ctx, b: BattleView) {
@@ -470,10 +502,17 @@ export function foePose(ctx: Ctx, b: BattleView) {
   if (b === battleRef && cur.active && cur.kind === 1) {
     const u = cur.t;
     const k = u < FOE_IMPACT ? ease(u / FOE_IMPACT) : 1 - ease((u - FOE_IMPACT) / (1 - FOE_IMPACT));
-    dy = 7 * k;
-    dx = (cur.target - 1.5) * 3 * k;
+    const m = reduceMotion ? 0.4 : 1;   // its own attack, not hit feedback: kept, but softer
+    dy = 7 * k * m;
+    dx = (cur.target - 1.5) * 3 * k * m;
   }
-  if (foeShake > 0) { dy -= 2; dx += (Math.floor(foeShake * 60) & 1) ? 1 : -1; }
+  if (b === battleRef && recoilAge < RECOIL_TIME) {
+    // Quick ease out (first 30%), slow ease back: no oscillation, one push per recoil.
+    const u = recoilAge / RECOIL_TIME;
+    const k = u < 0.3 ? ease(u / 0.3) : 1 - ease((u - 0.3) / 0.7);
+    dy -= recoilPx * k;
+    dx += recoilDir * recoilPx * 0.5 * k;
+  }
   ctx.translate(Math.round(dx), Math.round(dy));
   if (b === battleRef && deathFade > 0) ctx.globalAlpha = 1 - deathFade;
   const t = ctx.getTransform();
