@@ -149,7 +149,7 @@ export class JobBattle {
     const job = jobOf(g.heroes[i].job);
     const c = this.cds[i];
     for (const k of Object.keys(c)) c[k] = Math.max(0, c[k] - 1);
-    if (this.songT > 0) this.hp[i] = Math.min(1, this.hp[i] + 0.03);
+    if (this.songT > 0) { const add = Math.min(1 - this.hp[i], 0.03); this.hp[i] += add; if (add > 0) out.heals.push({ target: i, amount: add }); }
 
     const base = input.atk * input.roll * (input.crit ? 2 : 1) * (this.songT > 0 ? this.songK : 1) * (job.berserk ? 1.5 : 1);
     const weak = weaknessOf(this.foe.family);

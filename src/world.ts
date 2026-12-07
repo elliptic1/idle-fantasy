@@ -347,6 +347,7 @@ export class World {
     this.enemy = null;
     this.treasure = null;
     this.battle = null;
+    this.jobs.end(); // [jobs]
     this.nextEnemy = this.clock + 2;
     this.skyKey = '';
   }

@@ -57,7 +57,9 @@ export function sanitizeJobsState(raw: unknown, g: Pick<Game, 'heroes'>): JobsSt
 export function jobsState(g: Game): JobsState {
   g.modules ??= {};
   const cur = g.modules[JOBS_KEY] as JobsState | undefined;
-  if (cur && cur.version === JOBS_STATE_VERSION && Array.isArray(cur.levels) && cur.levels.length === 4 && Array.isArray(cur.unlocked)) return cur;
+  if (cur && cur.version === JOBS_STATE_VERSION && Array.isArray(cur.unlocked) && Array.isArray(cur.flags) &&
+    Array.isArray(cur.levels) && cur.levels.length === 4 && cur.levels.every(l => !!l && typeof l === 'object') &&
+    Number.isInteger(cur.attuned) && (cur.lastTown === null || typeof cur.lastTown === 'object')) return cur;
   const st = sanitizeJobsState(cur, g);
   g.modules[JOBS_KEY] = st;
   return st;

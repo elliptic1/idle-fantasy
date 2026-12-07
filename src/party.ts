@@ -202,6 +202,8 @@ export function queueTurn(b: BattleView, hero: number, dmg: number, crit: boolea
   if (qLen === Q) {
     // Far behind the sim: fold into the newest queued turn instead of dropping it.
     const k = (qHead + Q - 1) % Q;
+    // [jobs] only into a hero attack turn; otherwise show the damage at once on the bar
+    if (qFoe[k] || qExtra[k]?.support) { qPendingDmg = Math.max(0, qPendingDmg - dmg); return; }
     qDmg[k] += dmg; qHits[k]++; qCrit[k] |= crit ? 1 : 0;
     return;
   }

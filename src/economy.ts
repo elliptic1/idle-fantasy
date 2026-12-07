@@ -4,7 +4,7 @@ import type { WorldSave } from './bigworld/explore';
 import { offlineWalk, OFFLINE_MAX_TILES } from './bigworld/offline';
 // [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
 import { JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
-import { jobLevel } from './jobs/state';
+import { jobLevel, sanitizeJobsState } from './jobs/state';
 import { migrateV3toV4 } from './jobs/migrate';
 
 // ---------------------------------------------------------------------------
@@ -557,6 +557,9 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (v2Ok(g)) g = migrateV2toV3(g, place);
     if (v3Ok(g)) g = migrateV3toV4(g); // [jobs]
     if (!v3Ok(g, 4)) return newGame(now);
+    // [jobs] repair a damaged jobs block once per load (never trust stored module state)
+    if (!g.modules || typeof g.modules !== 'object' || Array.isArray(g.modules)) g.modules = {};
+    g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
     settleAbsence(g, now);
     return g as Game;
   } catch {

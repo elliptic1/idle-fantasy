@@ -180,6 +180,18 @@ test('migration: corrupt jobs block is repaired; bad job index falls back safely
   assert.deepEqual(migrateV3toV4({ ...fresh(), version: 3, renown: 0 }).version, 4);
 });
 
+test('migration: a v4 save with a damaged jobs block loads and stays playable', () => {
+  for (const jobs of [{ version: 1, unlocked: [], levels: [null, {}, {}, {}], flags: null, attuned: 0, lastTown: null }, 'x', [1, 2], null]) {
+    const g = { ...fresh(), modules: { jobs } };
+    const loaded = E.readSave(JSON.stringify(g), 1);
+    assert.equal(loaded.version, 4);
+    assert.doesNotThrow(() => refreshUnlocks(loaded));
+    E.earnXp(loaded, 1e9);
+    assert.ok(jobLevelUp(loaded, 0));
+    assert.equal(changeJob(loaded, 0, 'monk', { inTown: true }).ok, true);
+  }
+});
+
 test('new game: party of Warrior, Thief, White Mage, Black Mage', () => {
   assert.deepEqual(fresh().heroes.map(h => JOBS[h.job].id), NEW_PARTY);
   assert.deepEqual(NEW_PARTY, ['warrior', 'thief', 'whitemage', 'blackmage']);
