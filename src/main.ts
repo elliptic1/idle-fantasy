@@ -155,7 +155,7 @@ const world = new World(canvas, game, {
     const el = byId(kind === 'gear' ? 'gear' : 'gold');
     const c = canvas.getBoundingClientRect(), r = el.getBoundingClientRect();
     if (!c.width || !r.width) return null;
-    return { x: (r.left + r.width / 2 - c.left) / c.width * canvas.width, y: (r.top + r.height / 2 - c.top) / c.height * canvas.height };
+    return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
   },
   collected: kind => {
     const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
@@ -873,7 +873,7 @@ function release(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
     // A quick tap during a chest reveal skips it (the reward is already granted).
     if (world.revealing) world.skipReveal();
-    else if (world.tap((e.clientX - r.left) / r.width * canvas.width, (e.clientY - r.top) / r.height * canvas.height)) { save(); refreshHud(); }
+    else if (world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320)) { save(); refreshHud(); }
     else if (!world.interior && performance.now() - lastTap < 350) { world.toggleZoom(); lastTap = 0; }
     else lastTap = performance.now();
   }

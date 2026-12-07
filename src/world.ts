@@ -29,7 +29,7 @@ import {
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
-import { stageFeet, STAGE_BOTTOM, STAGE_TOP } from './projection';
+import { stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
@@ -322,7 +322,12 @@ export class World {
   private travel: { id: string; port: boolean; region: number; name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
+    // 2x backing pixels under a base scale (projection.ts BASE): logical 180x320 drawing everywhere,
+    // hi-res sprites drawn 1:1.
+    canvas.width = W * BASE; canvas.height = H * BASE;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.ctx.setTransform(BASE, 0, 0, BASE, 0, 0);
+    setBase(this.ctx, BASE);
     this.ctx.imageSmoothingEnabled = false;
     this.ground = this.ctx.createImageData(W, H);
     this.buffer = document.createElement('canvas');
@@ -1581,7 +1586,7 @@ export class World {
     if (d) {
       const k = clamp(1 - d.t / DISSOLVE, 0, 1);
       this.ctx.globalAlpha = k * k * (3 - 2 * k);
-      this.ctx.drawImage(d.img, 0, 0);
+      this.ctx.drawImage(d.img, 0, 0, W, H);
       this.ctx.globalAlpha = 1;
     }
   }

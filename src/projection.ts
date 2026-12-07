@@ -33,3 +33,16 @@ export function stageFeet(side: number, fwd: number) {
 export function groundAt(sx: number, sy: number) {
   return { side: (sx - STAGE.cx) / STAGE.sx, fwd: (STAGE.feet - sy) / STAGE.sy };
 }
+
+/**
+ * The world canvas has 2x backing pixels (360x640) under a base scale of 2, so hi-res sprites can
+ * draw 1:1 while everything else keeps working in logical 180x320 units. A context's base scale
+ * is stored on it; logical() is getTransform() in logical units (screen positions of sprite parts).
+ */
+export const BASE = 2;
+export function setBase(ctx: CanvasRenderingContext2D, k: number) { (ctx as unknown as { __base?: number }).__base = k; }
+export function baseOf(ctx: CanvasRenderingContext2D) { return (ctx as unknown as { __base?: number }).__base ?? 1; }
+export function logical(ctx: CanvasRenderingContext2D) {
+  const m = ctx.getTransform(), k = baseOf(ctx);
+  return k === 1 ? m : new DOMMatrix([m.a / k, m.b / k, m.c / k, m.d / k, m.e / k, m.f / k]);
+}

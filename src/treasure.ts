@@ -1,3 +1,4 @@
+import { logical } from './projection';
 // TreasureReveal: the "you opened a chest" moment, as a reusable canvas component.
 //
 // Used by world.ts for road chests; built so the big-world explorer and dungeons can reuse it
@@ -188,7 +189,7 @@ export class TreasureReveal {
     ctx.globalAlpha = 1;
     // Remember where the chest is on screen: the prize rises from here in drawOverlay, above
     // every sprite, so the hero kneeling beside the chest never hides it.
-    const m = ctx.getTransform();
+    const m = logical(ctx);
     this.cx = m.e + m.c * -12; this.cy = m.f + m.d * -12; this.scale = m.a;
   }
 
