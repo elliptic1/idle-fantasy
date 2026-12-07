@@ -3,16 +3,16 @@
 import { ihash } from './noise';
 import type { Castle, PoiKind } from './gen';
 
-export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle';
-export const T = { Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11 } as const;
+export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port';
+export const T = { Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16 } as const;
 /** Tiles the party cannot stand on (NPCs block separately). */
-export const SOLID = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1]);
+export const SOLID = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 1, 1]);
 
 export interface Cell { x: number; y: number }
-export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage';
+export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board';
 export interface Npc { role: NpcRole; name: string; at: Cell }
 /** A castle visit is a sequence of stops: where to stand, and what happens there. */
-export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' }
+export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'; npc?: number }
 export interface Floor {
   w: number; h: number; tiles: Uint8Array;
   /** Where the party appears (next to the stairs up / the gate). */
@@ -20,9 +20,12 @@ export interface Floor {
   chests: Cell[];
   miniBoss: Cell | null; boss: Cell | null; portal: Cell | null;
   npcs: Npc[]; stops: Stop[];
+  /** Town: a small hidden find (a sparkle), and building fronts by name. */
+  hidden?: Cell | null;
+  buildings?: { kind: 'inn' | 'shop' | 'church' | 'house'; x: number; y: number; w: number; h: number; door: Cell }[];
 }
 export interface InteriorPlan {
-  id: string; kind: 'dungeon' | 'castle'; theme: Theme; name: string;
+  id: string; kind: 'dungeon' | 'castle' | 'town'; theme: Theme; name: string;
   /** Number of floors (castles: 1). */
   floors: number;
   /** Danger at the entrance; encounter level is max(level + 0.35 * floor, P - 1.5). */
@@ -39,6 +42,8 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
   tower: { wall: '#5c5878', top: '#8c88a8', floor: '#2a283c', floor2: '#323048', accent: '#c8b8ff', hazard: '#6a5aa8', label: 'Tower' },
   wreck: { wall: '#5a4028', top: '#8a6a44', floor: '#2a2018', floor2: '#33281e', accent: '#7ad8c8', hazard: '#1c4a5a', label: 'Sunken ship' },
   haunted: { wall: '#3c3848', top: '#5e5a70', floor: '#1c1a24', floor2: '#24212e', accent: '#9ff0c8', hazard: '#3a2a4a', label: 'Haunted keep' },
+  town: { wall: '#3c6a3c', top: '#5c9a4c', floor: '#6aa84c', floor2: '#72b052', accent: '#ffe066', hazard: '#4a8ac8', label: 'Town' },
+  port: { wall: '#3c6a3c', top: '#5c9a4c', floor: '#6aa84c', floor2: '#72b052', accent: '#9ff0ff', hazard: '#3a78b8', label: 'Port town' },
   castle: { wall: '#8c889c', top: '#c8c4d8', floor: '#5a5466', floor2: '#625c6e', accent: '#d84a4a', hazard: '#4a8ac8', label: 'Castle' },
 };
 
@@ -52,6 +57,7 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
     if (castle.ruined) return { ...base, kind: 'dungeon', theme: 'haunted', floors: 3, castle };
     return { ...base, kind: 'castle', theme: 'castle', floors: 1, castle };
   }
+  if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1 };
   if (poi.kind === 'wreck') return { ...base, kind: 'dungeon', theme: 'wreck', floors: 2 };
   if (poi.kind !== 'dungeon') return null;
   const theme = h % 4 === 0 ? 'tower' : PALETTE_THEME[palette] ?? 'cave';
@@ -115,8 +121,9 @@ export function besideOf(f: Floor, from: Cell, target: Cell): Cell {
 interface Room { x: number; y: number; w: number; h: number }
 const center = (r: Room): Cell => ({ x: r.x + (r.w >> 1), y: r.y + (r.h >> 1) });
 
-export function generateFloor(plan: InteriorPlan, floor: number): Floor {
+export function generateFloor(plan: InteriorPlan, floor: number, day = 0): Floor {
   if (plan.kind === 'castle') return castleFloor(plan);
+  if (plan.kind === 'town') return townFloor(plan, day);
   const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0xd00d, hashId(plan.id), floor); return () => ihash(base, k++, 7); })();
   const tower = plan.theme === 'tower';
   const W = tower ? 18 : 24, H = tower ? 18 : 24;
@@ -264,3 +271,94 @@ function castleFloor(plan: InteriorPlan): Floor {
   ];
   return { w: W, h: H, tiles, start: { x: 11, y: 26 }, up: { x: 11, y: 27 }, down: null, chests: [], miniBoss: null, boss: null, portal: null, npcs, stops };
 }
+
+const VILLAGERS = ['Old Tam', 'Mira', 'Little Pip', 'Goodwife Ada', 'Bertram', 'Nell', 'Farmer Joss', 'Wenna', 'Ulric', 'Dot', 'Captain Rook', 'Sefa'];
+
+/** A seeded town screen (design §2.11): hedge border, cross roads, inn, shop, church, a house, quest board, well, trees. */
+function townFloor(plan: InteriorPlan, day: number): Floor {
+  const W = 24, H = 22;
+  const tiles = new Uint8Array(W * H).fill(T.Floor);
+  const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0x70e1, hashId(plan.id), 0); return () => ihash(base, k++, 13); })();
+  for (let x = 0; x < W; x++) { tiles[x] = T.Wall; tiles[(H - 1) * W + x] = T.Wall; }
+  for (let y = 0; y < H; y++) { tiles[y * W] = T.Wall; tiles[y * W + W - 1] = T.Wall; }
+  const port = plan.theme === 'port';
+  if (port) for (let y = 1; y < H - 1; y++) for (let x = W - 4; x < W - 1; x++) tiles[y * W + x] = T.Hazard;
+  const roadX = 11, roadY = 10 + rnd() % 2;
+  for (let y = 1; y < H - 1; y++) { tiles[y * W + roadX] = T.Road; tiles[y * W + roadX + 1] = T.Road; }
+  for (let x = 1; x < (port ? W - 2 : W - 1); x++) tiles[roadY * W + x] = T.Road;
+  if (port) for (let x = W - 4; x < W - 1; x++) tiles[roadY * W + x] = T.Road; // the pier
+  const right = port ? W - 5 : W - 2;
+  const kinds = ['inn', 'shop', 'church', 'house'] as const;
+  // Shuffle which quadrant holds which building.
+  const order = [0, 1, 2, 3].sort((a, b) => ((ihash(plan.seed, hashId(plan.id), a) & 255) - (ihash(plan.seed, hashId(plan.id), b) & 255)));
+  const quads = [
+    { x0: 2, x1: roadX - 2, y0: 2, y1: roadY - 2 }, { x0: roadX + 3, x1: right, y0: 2, y1: roadY - 2 },
+    { x0: 2, x1: roadX - 2, y0: roadY + 2, y1: H - 4 }, { x0: roadX + 3, x1: right, y0: roadY + 2, y1: H - 4 },
+  ];
+  const buildings: NonNullable<Floor['buildings']> = [];
+  quads.forEach((q, i) => {
+    const kind = kinds[order[i]];
+    const w = Math.min(q.x1 - q.x0 + 1, 5 + rnd() % 2), h = Math.min(q.y1 - q.y0, 4);
+    const x = q.x0 + rnd() % Math.max(1, q.x1 - q.x0 + 2 - w), y = q.y0;
+    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) tiles[yy * W + xx] = T.Roof;
+    const door = { x: x + (w >> 1), y: y + h - 1 };
+    tiles[door.y * W + door.x] = T.Door;
+    // A path from the door to the nearest road.
+    for (let yy = door.y + 1; yy < H - 1 && tiles[yy * W + door.x] !== T.Road; yy++) { if (tiles[yy * W + door.x] === T.Floor) tiles[yy * W + door.x] = T.Road; else break; }
+    buildings.push({ kind, x, y, w, h, door });
+  });
+  const board = { x: roadX + 2, y: roadY - 1 };
+  tiles[board.y * W + board.x] = T.Board;
+  const well = { x: roadX - 2, y: roadY + 1 };
+  tiles[well.y * W + well.x] = T.Hazard;
+  tiles[(H - 1) * W + roadX] = T.Up;
+  const f: Floor = { w: W, h: H, tiles, start: { x: roadX, y: H - 2 }, up: { x: roadX, y: H - 1 }, down: null, chests: [], miniBoss: null, boss: null, portal: null, npcs: [], stops: [], buildings };
+  // Trees on open grass, never cutting anything off.
+  for (let k = 0; k < 14; k++) {
+    const x = 1 + rnd() % (W - 2), y = 1 + rnd() % (H - 2), i = y * W + x;
+    if (tiles[i] !== T.Floor) continue;
+    tiles[i] = T.Tree;
+    if (!reachable(f) || !blocksNothing(f, { x, y }) || buildings.some(b => Math.abs(b.door.x - x) + Math.abs(b.door.y + 1 - y) < 2)) tiles[i] = T.Floor;
+  }
+  // NPCs: keepers beside their doors, villagers on the streets.
+  const front = (b: typeof buildings[number]) => ({ x: b.door.x, y: b.door.y + 1 });
+  const free = (c: Cell) => passable(f, c.x, c.y) && !(c.x === f.start.x && c.y === f.start.y);
+  const keeper: Record<string, NpcRole> = { inn: 'innkeeper', shop: 'shopkeeper', church: 'priest' };
+  for (const b of buildings) {
+    const role = keeper[b.kind];
+    if (!role) continue;
+    for (const dx of [1, -1, 2, -2]) {
+      const c = { x: b.door.x + dx, y: b.door.y + 1 };
+      if (free(c)) { f.npcs.push({ role, name: role === 'innkeeper' ? 'the innkeeper' : role === 'shopkeeper' ? 'the shopkeeper' : 'the priest', at: c }); break; }
+    }
+  }
+  const villagers = 4 + rnd() % 3;
+  for (let a = 0; a < 60 && f.npcs.filter(n => n.role === 'villager').length < villagers; a++) {
+    const c = { x: 1 + rnd() % (W - 2), y: 1 + rnd() % (H - 3) };
+    if (!free(c) || f.npcs.some(n => Math.abs(n.at.x - c.x) + Math.abs(n.at.y - c.y) < 3)) continue;
+    f.npcs.push({ role: 'villager', name: VILLAGERS[rnd() % VILLAGERS.length], at: c });
+    if (!reachable(f) || buildings.some(b => !passableOrStart(f, front(b)))) f.npcs.pop();
+  }
+  // Hidden find: a different tile each day.
+  for (let a = 0; a < 30; a++) {
+    const h = ihash(plan.seed ^ 0x41de, hashId(plan.id), day * 31 + a);
+    const c = { x: 1 + h % (W - 2), y: 1 + (h >>> 8) % (H - 3) };
+    if (free(c) && tiles[c.y * W + c.x] === T.Floor) { f.hidden = c; break; }
+  }
+  // The visit route: three villager chats and the four places, shuffled; the hidden find; the gate.
+  const stops: Stop[] = [];
+  const vill = f.npcs.map((n, i) => ({ n, i })).filter(o => o.n.role === 'villager');
+  for (const { n, i } of vill.slice(0, 3)) stops.push({ at: n.at, kind: 'talk', npc: i });
+  for (const b of buildings) {
+    const kind = b.kind === 'house' ? null : b.kind === 'inn' ? 'inn' : b.kind === 'shop' ? 'shop' : 'church';
+    if (kind) stops.push({ at: front(b), kind });
+  }
+  stops.push({ at: board, kind: 'board' });
+  stops.sort((a, b) => (ihash(plan.seed, a.at.x * 31 + a.at.y, day) & 1023) - (ihash(plan.seed, b.at.x * 31 + b.at.y, day) & 1023));
+  if (f.hidden) stops.push({ at: f.hidden, kind: 'hidden' });
+  stops.push({ at: f.start, kind: 'exit' });
+  f.stops = stops;
+  return f;
+}
+
+const passableOrStart = (f: Floor, c: Cell) => passable(f, c.x, c.y);
