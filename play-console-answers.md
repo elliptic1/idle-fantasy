@@ -48,19 +48,28 @@ Build: `com.tbse.idlefantasy` 1.0.0 (versionCode 1), commit `19a27b3`.
 
 | Field | Answer |
 | --- | --- |
-| Does the app collect or share any required user data types? | No |
-| Data collected | None |
-| Data shared | None |
+> **Updated for the `analytics` branch (Google Analytics for Firebase).** The table below describes builds that include Firebase Analytics. The 1.0.0 answers ("No data collected") apply only to builds without it. Update the Play Console form **before** you upload a build with analytics, and deploy the updated `docs/privacy.html` first.
+
+| Field | Answer |
+| --- | --- |
+| Does the app collect or share any required user data types? | **Yes** (collected; not shared) |
+| Data collected | **App activity → App interactions** (screens, game milestones, settings toggles, purchase-flow events). **App info and performance → Diagnostics**: none. No Crashlytics or Performance Monitoring. Leave unticked. **Device or other IDs**: the Firebase app-instance ID. **Financial info → Purchase history**: the `purchase` event (product, price, Play order id), plus any automatic `in_app_purchase` events. |
+| Data shared | **None.** Google processes the data as a service provider for the developer, which Play does not count as "sharing". |
+| Purpose (each type) | **Analytics** only. Not advertising or marketing, not personalization, not fraud prevention. |
+| Processed ephemerally? | No |
+| Required or optional? | **Optional.** Players can turn it off in Settings → Anonymous usage stats. |
 | Account creation | No accounts |
-| Data deletion request | Not applicable. Progress is stored locally. Players can clear it from Android’s App info → Storage → Clear storage. |
-| Is data encrypted in transit? | Not applicable. The app itself sends no user data off the device. Google Play Billing traffic is handled by Google Play over its own encrypted connection. |
+| Data deletion request | Analytics data is not linked to a person. Clearing app storage resets the app-instance ID, and GA4 data retention is set to the property's retention period. Progress is stored locally and can be cleared from Android’s App info → Storage → Clear storage. |
+| Is data encrypted in transit? | **Yes.** Firebase sends over HTTPS. Google Play Billing traffic goes over Play's own encrypted connection. |
+| Advertising ID | **No.** The manifest strips `com.google.android.gms.permission.AD_ID` and the ad-services permissions, and turns off ad-id collection. |
 
 What actually happens:
 - **Purchases.** Payments and purchase history are handled by Google Play, under Google's privacy policy. The developer has no server and receives no payment details. The app gets the purchase token and product ID from Play on the device. It stores the tokens in the local save so a purchase can't be granted twice, then acknowledges or consumes the purchase through Play. That on-device processing is not "collection" under Google's data-safety definitions, since nothing is sent to the developer.
-- **Manifest.** The merged manifest has `com.android.vending.BILLING`, `INTERNET` and `ACCESS_NETWORK_STATE`. All three come from the Google Play Billing Library, which needs them to talk to the Play Store app and Google's servers. The game itself makes no network requests. It has no analytics, advertising, crash-reporting or cloud-save SDKs.
+- **Analytics (analytics branch and later).** Google Analytics for Firebase logs anonymous gameplay events, with no user ID, no Advertising ID, no Play Games identity and no location params. Every event is listed in [docs/analytics.md](docs/analytics.md). Before submitting, compare with Google's own list of what the SDK collects: [Firebase data disclosure for Google Play](https://firebase.google.com/docs/android/play-data-disclosure). If that page lists "Approximate location" for Analytics (derived from IP), tick **Location → Approximate location** with purpose Analytics as well.
+- **Manifest.** The merged manifest has `com.android.vending.BILLING`, `INTERNET` and `ACCESS_NETWORK_STATE`. The Play Billing Library and Firebase use them, and the app manifest also declares the last two explicitly. Firebase also adds `WAKE_LOCK` and the Play Install Referrer binding. `AD_ID`, `ACCESS_ADSERVICES_AD_ID` and `ACCESS_ADSERVICES_ATTRIBUTION` are removed. It has no advertising, crash-reporting or cloud-save SDKs.
 - **Backup.** `android:allowBackup="true"` means Android Auto Backup may include the local save, purchase-token ledger included, in the user's own Google backup. That transfer is handled by Android and the developer never receives it.
 
-Todd should confirm the "No data collected" reading against current guidance before submitting: [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
+Todd should confirm these answers against current guidance before submitting: [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
 
 ### 2a. In-app products (create in Play Console → Monetize → Products → In-app products)
 

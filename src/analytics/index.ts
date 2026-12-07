@@ -5,7 +5,8 @@
 // Event taxonomy: docs/analytics.md.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { AnalyticsCore, noopBackend, type Backend } from './core';
-import { WEB_MEASUREMENT_ID, WEB_SEND_IN_DEV } from './config';
+import { ANALYTICS_ENABLED, WEB_MEASUREMENT_ID, WEB_SEND_IN_DEV } from './config';
+export { ANALYTICS_ENABLED } from './config';
 import { GameAnalytics, type KeyValueStore } from './game';
 import type { CleanParams } from './taxonomy';
 
@@ -77,7 +78,9 @@ const dev = import.meta.env.DEV;
 const debugFlag = dev || urlFlag('analytics_debug');
 const core = new AnalyticsCore(noopBackend, { debug: debugFlag });
 
-if (platform === 'android') {
+if (!ANALYTICS_ENABLED) {
+  if (debugFlag) console.debug('[analytics] disabled at build time (set VITE_ANALYTICS=1 to enable)');
+} else if (platform === 'android') {
   core.setBackend(nativeBackend());
   // Turn on console logging for the debug variant (BuildConfig.DEBUG on the native side).
   registerPlugin<IdleAnalyticsPlugin>('IdleAnalytics').info()

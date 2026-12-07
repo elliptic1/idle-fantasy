@@ -27,6 +27,8 @@
         </activity>
 
         <!-- Firebase Analytics privacy defaults: no Advertising ID, no ad personalization signals. -->
+        <!-- Off by default: Firebase never collects or sends unless the build sets -Panalytics=on. -->
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="${analyticsDeactivated}" />
         <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
         <meta-data android:name="google_analytics_default_allow_ad_personalization_signals" android:value="false" />
         <meta-data android:name="google_analytics_default_allow_ad_user_data" android:value="false" />

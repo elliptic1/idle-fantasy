@@ -19,6 +19,8 @@ import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { installQuests } from './quests'; // [quests]
+import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
+import { setTrackSink } from './bigworld/track';
 import { jobsSection } from './jobs/ui';
 import { canJobLevel, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -176,8 +178,15 @@ quests = installQuests({
   },
 });
 
+// [analytics] Big World events and interior track() calls feed the analytics module (a no-op backend unless enabled).
+if (ANALYTICS_ENABLED) {
+  bridgeWorldEvents(analytics, world.events);
+  setTrackSink((name, props) => analytics.track(name, props));
+}
+
 // ---- HUD --------------------------------------------------------------------
 function refreshHud() {
+  if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
@@ -224,6 +233,7 @@ function refreshHud() {
 
 function showSheet(name: string, title: string) {
   panel = name;
+  if (ANALYTICS_ENABLED) analytics.screen(name);
   byId('sheet-title').textContent = title;
   close.hidden = name === 'away';
   content.replaceChildren();
@@ -577,6 +587,7 @@ function showSettings() {
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
+    ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
@@ -585,7 +596,7 @@ function showSettings() {
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
-  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.'));
+  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.' + (ANALYTICS_ENABLED ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
   void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); })); });
   content.append(body);

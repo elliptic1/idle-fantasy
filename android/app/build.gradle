@@ -17,6 +17,9 @@ android {
         versionCode 2
         versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Firebase Analytics stays deactivated (no collection, no network) unless built with -Panalytics=on
+        // together with VITE_ANALYTICS=1 for the web layer (docs/analytics.md).
+        manifestPlaceholders = [analyticsDeactivated: (project.findProperty("analytics") == "on") ? "false" : "true"]
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
