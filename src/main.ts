@@ -8,8 +8,7 @@ import {
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import * as audio from './audio';
-import { initAudio, resumeAudio, setMuted, setMusic, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
+import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
@@ -20,8 +19,6 @@ import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
 import { PRODUCTS } from './iap/catalog';
 import './style.css';
-
-const musicFacade = audio as unknown as { setMusicContext?: (c: object) => void };
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = byId('game');
@@ -538,6 +535,8 @@ function showSettings() {
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
   body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.'));
+  // music-themes: audition overlay, debug builds / ?music-debug only.
+  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); })); });
   content.append(body);
   close.focus();
 }
@@ -739,8 +738,8 @@ function frame(now: number) {
     const input = playing && !sheet.open && !inside ? steer || Number(right) - Number(left) : 0;
     steerBar.style.visibility = inside ? 'hidden' : '';
     world.update(dt, input);
-    // Biome crossfades (design §2.8): the music-themes branch provides setMusicContext; a no-op until merged.
-    if (playing) musicFacade.setMusicContext?.(musicContextOf(world.ambience));
+    // Biome crossfades (design §2.8) through the music director.
+    if (playing) setMusicContext(musicContextOf(world.ambience));
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
       steerHint();
