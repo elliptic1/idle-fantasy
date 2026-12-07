@@ -115,9 +115,13 @@ jobUnlockStatus(game, jobId)                     // { unlocked, ready, missing: 
 
 The world sim (`world.ts fight()`) keeps deciding *when* each hero acts (`interval()`) and keeps the fight timer, rewards and outcome. Each hero action now asks `src/jobs/battle.ts`:
 
-- `JobBattle` holds per-hero HP fractions (kept between fights; they regenerate 4% per second while walking and 12% per second in towns), statuses (protect, haste, slow, song, cover, airborne), cooldowns and once-per-fight flags (steal).
-- **Foe turns** happen every 2.6 s (×1.35 when slowed), aimed at a seeded living hero (or the coverer). Damage as a fraction of that hero's HP is `0.12 × 3.4^(eff(L) − eff(P)) × size (1, 1.6, guardian 1.3) × class × protect / job HP`. At the party floor (L = P − 1.5) a hit costs about 2%. At the frontier (L = P) it costs about 12%. Bosses and pushes past P make healers matter.
-- **KO and wipe.** A hero at 0 HP is down: it's skipped until raised, and the camp revives it after the fight at 25%. If all four are down, the fight is lost and takes 1.1's retreat path. §4.5 (party HP pool, owned by the lead) can read `jobBattle.partyHp()` instead of keeping a second pool.
+- **Party HP (merged with big-world stage (g)).** The shared pool `game.hp` and its drain `damageRate()` stay the balance authority: walking regen, campfire rests, wipes and farm mode are unchanged. `JobBattle` adds detail inside a fight:
+  - Each fight starts with every hero at the pool's level.
+  - Every 2.6 s (×1.35 when Drag slows the foe) a **foe turn** puts the pool damage since the last turn on one seeded living hero, or on the coverer. That's ×4 (one of four shares) × armor class ÷ job HP, so heroes can be knocked out (KO) individually.
+  - Ward and Shield Wall (protect) and Drag (slow) scale the pool's drain (`painScale()`).
+  - Heals, drain and chakra add to the pool (a full heal on one hero = ¼ of the pool). Dark Knight's life cost takes from it.
+- **KO and wipe.** A downed hero is skipped until raised and stands up at the next fight. When the pool hits 0, or all four heroes are down, it's stage (g)'s `wipe()`: fall, camp respawn, farm mode.
+- Without the pool (unit tests), `JobBattle` uses its own estimate `0.12 × 3.4^(eff(L) − eff(P)) × size` per foe turn.
 - **The AI** (`src/jobs/ai.ts`, pure and unit-tested) walks the job's ordered rule list and takes the first rule whose ability is learned, off cooldown and whose condition holds:
   - White Mage: raise a fallen ally → heal all when 2+ are under 50% → heal the lowest under 55% → ward (protect) on bosses/strong foes → holy magic → attack.
   - Black Mage / Summoner / Sage / Red Mage: heal/raise rules first (Sage and Red Mage only), then elemental magic choosing the **foe's weakness** when a learned spell has it, otherwise the strongest spell.
@@ -187,8 +191,23 @@ Jobs 0–3 keep their existing 1.0 sprites exactly (Arcanist's pointed hat was a
 - **AI choice:** heal under threshold, raise the fallen, weakness picking, steal once, flee only when losing, cover, jump, berserker.
 - **Job change:** the party-of-4 invariant, the town gate, locked jobs refused, levels kept per job, and analytics events fired.
 
-## 11. Hooks needed from the lead (big-world)
+## 11. Hooks and touchpoints for the lead (big-world)
 
-1. §4.5 party HP: read `JobBattle.partyHp()` (0..1 average) or replace its per-hero model, rather than adding a second pool.
-2. Keep calling `jobs.onAction()` from `fight()`, and `jobs.tick()` from the walk loop for regen.
-3. Balance: job abilities raise DPS by roughly 5–20% depending on the party. `partyPower()` includes the job-level attack bonus, but not cooldown abilities.
+1. `economy.ts`, marked `// [jobs]`:
+   - The `jobs` view is derived from `JOBS`.
+   - `attack`, `interval` and `heroHp` read the job table.
+   - `perk` / `count` work by perk category.
+   - `skillList`.
+   - `Game.version` is 4, migrated through `readSave`.
+   - The new party is Warrior, Thief, White Mage, Black Mage.
+2. `world.ts fight()`:
+   - `jobs.act()` runs per hero action.
+   - `jobs.foeStep(g, dt, pain)` and `painScale()` run around stage (g)'s drain.
+   - Heals go back into `g.hp`.
+   - `wipe()` and `finish()` call `jobs.end()`.
+   - The fix-gold-hud `party.ts` presentation is wired in (the cherry-picked commits are marked `cherry picked from`).
+3. Balance:
+   - Job abilities raise DPS by roughly 5–20% depending on the party.
+   - Protect, slow and heals reduce damage taken.
+   - `partyPower()` includes the job-level attack bonus, but not cooldown abilities.
+   - `tools/balance.ts` was not re-tuned.
