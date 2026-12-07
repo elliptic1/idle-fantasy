@@ -1,6 +1,8 @@
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
-import { ADJECTIVES, REGIONS, type Element } from './content';
+import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
+import { generate } from './sprite-forge.js';
+import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
@@ -20,18 +22,22 @@ import {
   attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
   format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
-  partyDps,
+  partyDps, gearLevel, gearType, heroNames,
 } from './economy';
+// [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
+import { ADD_HIT, BOSS_ROUNDS, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
+import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
+import { stageFeet, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
-  boatPose, drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn,
-  queueTurn, setHeroStates, setNumberFormat, shownHp, stepTurns, turnsBusy,
+  boatPose, drawHero, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
+  queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
   spellOver, spellUnder, spellZoom,
 } from './party';
 import { JobBattle } from './jobs/battle';
-import { clampHit, painScaleClamped, topUp } from './jobs/balance';
+import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
 
 setNumberFormat(format);
 
@@ -175,9 +181,21 @@ export interface Signals {
   region: () => void;
   /** Place context changed (region, biome, sea, town, battle): for the music layer (design §2.8). */
   place?: (a: Ambience) => void;
+  /** Canvas-px position of the HUD element a treasure prize flies to ('gear' tab or 'gold' counter). */
+  anchor?: (kind: 'gear' | 'gold') => { x: number; y: number } | null;
+  /** The prize landed there (e.g. pulse the tab). */
+  collected?: (kind: 'gear' | 'gold') => void;
 }
 
-interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean }
+/** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
+interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: number }
+/**
+ * An encounter: `look` / `name` are the leader's look and the group's label. `group` (2-6 members,
+ * foe-group.ts) is absent for a lone monster, which keeps the classic spot in front of the party.
+ */
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[] }
+/** [groups] A group member in battle (party.ts reads it as a FoeView). */
+interface Member extends MemberSpec { hp: number; max: number }
 type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit'; at: Cell; index?: number };
 interface Offer { slot: number; tier: number; price: number; label: string; bit: number }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
@@ -201,13 +219,20 @@ export interface InteriorHooks {
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
+  /** The encounter; hp / max are the whole group's totals (the fight is won at 0). */
   foe: Target; hp: number; max: number; elapsed: number;
-  next: number[]; actions: number[]; swing: number[]; cast: number[];
+  /** [groups] Every member, leader first; KO'd members stay in the list with hp 0 (their turns are skipped). */
+  foes: Member[]; archetypes: number[];
+  actions: number[]; swing: number[]; cast: number[];
   floats: Float[]; fx: Fx[]; flash: number; done: number;
-  /** Damage taken since the last hit float, time to the next foe hit, and the hero last struck. */
-  hurt: number; hitIn: number; struck: number; struckAt: number;
-  /** [jobs] damage dealt this fight (balance clamp, jobs/balance.ts). */
+  /** [jobs] damage dealt this fight (balance clamp, jobs/balance.ts): HP actually removed, splash included. */
   dealt: number;
+  /** [groups] Rounds: actors in speed order (0..3 heroes, 4 + j foe j), next index, pause between rounds. */
+  round: number; order: number[]; pos: number; pause: number;
+  /** Sim seconds elapsed (rounds x sim seconds per round): the clamp, statuses and the time limits count this. */
+  sim: number; roundSim: number;
+  /** Seconds left of the wipe beat (every hero down) before the camp respawn starts. */
+  wipe: number;
 }
 
 export class World {
@@ -223,6 +248,10 @@ export class World {
   private enemy: Target | null = null;
   private treasure: { p: V3; tier: number } | null = null;
   private battle: Battle | null = null;
+  /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
+  private opening: { p: V3 | null; tier: number } | null = null;
+  private readonly treasureReveal = new TreasureReveal();
+  private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null }[] = [];
   private rewardFloats: Float[] = [];
   private heroFloats: Float[] = [];
   private manualUntil = 0;
@@ -341,7 +370,8 @@ export class World {
     const b = this.battle;
     if (this.defeat) return { label: 'The party has fallen…', battle: false, boss: false, timer: 0 };
     if (this.resting) return { label: 'Resting at a campfire', battle: false, boss: false, timer: 0 };
-    if (b) return { label: b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(0, BOSS_TIME - b.elapsed) : 0 };
+    // [groups] timer = rounds left for bosses (the HUD shows "N rounds left")
+    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : this.battleLabel(b), battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
     const s = this.inside;
     if (s) {
       if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true, timer: 0 };
@@ -349,11 +379,24 @@ export class World {
       return { label: s.plan.kind === 'dungeon' ? `${s.plan.name} · ${this.floorLabel()}` : '', battle: false, boss: false, timer: 0 };
     }
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
+    if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the reveal banner says it
     if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
   get fighting() { return !!this.battle; }
+
+  /** [groups] The encounter pill: the group's label, with how many are still standing once some fall. */
+  private battleLabel(b: Battle) {
+    const n = b.foes.length;
+    if (n <= 1) return b.foe.name;
+    let up = 0;   // as shown on screen: a foe counts as down once its knockout plays
+    for (let j = 0; j < n; j++) if (foeStanding(b, j)) up++;
+    return up < n && up > 0 ? `${b.foe.name} · ${up} left` : b.foe.name;
+  }
+  /** True while a chest is being opened on screen (a tap calls skipReveal()). */
+  get revealing() { return this.treasureReveal.busy; }
+  skipReveal() { this.treasureReveal.skip(); }
 
   /** Clear encounters (after travel or a region unlock). */
   reset() {
@@ -361,6 +404,9 @@ export class World {
     this.treasure = null;
     this.battle = null;
     this.jobs.end(); // [jobs]
+    this.treasureReveal.cancel();
+    this.opening = null;
+    this.revealQueue = [];
     this.nextEnemy = this.clock + 2;
   }
 
@@ -468,6 +514,8 @@ export class World {
     const w = g.world!;
     this.clock += dt;
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
+    // Treasure reveal (presentation only; the reward is already granted): the party waits for it.
+    if (this.opening && !this.treasureReveal.update(dt)) this.nextReveal_();
     this.chart.update(w.p);
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
@@ -488,7 +536,7 @@ export class World {
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
-    if (!this.battle && !this.resting && this.clock >= this.pauseUntil) {
+    if (!this.battle && !this.resting && !this.opening && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
       const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
@@ -526,10 +574,10 @@ export class World {
     this.ageFloats(dt);
 
     if (this.battle) this.fight(dt);
-    else if (!this.travel && !this.resting) this.explore();
+    else if (!this.travel && !this.resting && !this.opening) this.explore();
     this.emitPlace();
 
-    if (!this.treasure && !this.battle && !this.travel && this.clock >= this.nextChest) {
+    if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
       const p = this.ahead(11, dir * 1.7);
       if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
@@ -538,10 +586,10 @@ export class World {
     if (this.treasure) {
       const t = this.treasure;
       const l = this.local(t.p);
-      if (Math.hypot(l.side, l.fwd) <= 1.0) {
+      if (Math.hypot(l.side, l.fwd) <= 1.0 && !this.battle && !this.opening) {
         this.treasure = null;
         this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
-        this.openChest(t.tier);
+        this.openChest(t.tier, t.p);
       } else if (Math.hypot(l.side, l.fwd) > 26) {
         this.treasure = null;
         this.nextChest = this.clock + 20;
@@ -571,7 +619,9 @@ export class World {
       w.p = s.entry.p; w.f = s.entry.f;
       this.explorer.mark(s.poi.id, Date.now());
     }
-    this.battle = null; this.enemy = null; this.treasure = null;
+    // The foe and any chest stay where they are while the heroes fall: jump() clears them at the
+    // respawn, under the dissolve, so nothing vanishes on screen.
+    this.battle = null;
     this.resting = false; this.path = [];
     this.game.hp = 0;
     this.heroFloats = [];
@@ -977,8 +1027,12 @@ export class World {
           ? { archetype: 6, hue: 190, size: 3, seed: q.region, special: q.region % 2 ? 'kraken' : 'ghost' }
           : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
         this.enemy = null;
-        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level: Math.max(reg.level, g.level) + 1 });
-        this.signals.toast({ title: `${reg.guardian} awakens!`, detail: 'An optional guardian. Win within 40 s for a great reward.', tone: 'boss' });
+        const level = Math.max(reg.level, g.level) + 1;
+        // [groups] guardians bring escorts in the far lands (none at sea: sea guardians are one huge beast)
+        const group = sea ? undefined : this.guardianGroup(look, reg.guardian, info, level, q.region);
+        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level, group });
+        const adds = (group?.length ?? 1) - 1;
+        this.signals.toast({ title: `${reg.guardian} awakens!`, detail: `An optional guardian${adds ? ` with ${adds === 1 ? 'an escort' : `${adds} escorts`}` : ''}. Win within ${BOSS_ROUNDS} rounds for a great reward.`, tone: 'boss' });
         break;
       }
     }
@@ -1018,7 +1072,11 @@ export class World {
       const info = REGIONS[pal];
       const boss = false;
       const sea = this.chart.water(p);
-      const size = boss ? 3 : (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
+      // [groups] 1-6 monsters (foe-group.ts groupSize); the danger level stands in for 1.0's region.
+      const lvl = g.level;
+      const n = Math.min(MAX_GROUP, groupSize(Math.min(9, Math.floor(lvl)), lvl - Math.floor(lvl), hash(g.seed, this.spawnCount, 913), g.totalKills < 6));
+      // A Great monster leads groups of up to five (six never leaves room for its size).
+      const size = boss ? 3 : n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       let archetype: number, hue: number, name: string, special: MonsterLook['special'];
       let fauna: FaunaPick = { kind: 'biome' };
       if (boss) {
@@ -1039,19 +1097,81 @@ export class World {
         name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
       }
       const rare = fauna.kind === 'elder';
-      this.enemy = { p, look: { archetype, hue, size: (rare ? 2 : size) as 1 | 2 | 3, seed: roll, special }, name, boss, level: g.level, rare };
+      const look: MonsterLook = { archetype, hue, size: (rare ? 2 : size) as 1 | 2 | 3, seed: roll, special };
+      const enemy: Target = { p, look, name, boss, level: g.level, rare };
+      // A fauna or elder pick can lead the group; sea monsters with their own art (kraken, ghost
+      // ship) always come alone, and sea packs come from the rest of the sea roster.
+      const count = special ? 1 : rare ? Math.min(5, n) : n;
+      if (count > 1) this.rollGroup(enemy, count, roll, pal, sea);
+      this.enemy = enemy;
     }
     if (this.enemy) {
       const l = this.local(this.enemy.p);
-      const near = Math.hypot(l.side, l.fwd) < (this.enemy.boss ? 3 : 1.5);
+      // A group stops the party a step further out (its front row stands a little ahead).
+      const engage = this.enemy.boss ? 3 : this.enemy.group ? 2.2 : 1.5;
+      const near = Math.hypot(l.side, l.fwd) < engage;
       if (near) {
         this.startBattle(this.enemy);
         this.enemy = null;
       } else if (Math.hypot(l.side, l.fwd) > 26) {
+        // 26 tiles is well off screen (the view spans about 9 tiles to each side and 21 ahead).
         this.enemy = null;
         this.nextEnemy = this.clock + 0.8;
       }
     }
+  }
+
+  /**
+   * [groups] Fill `e.group` with `n` members led by `e`'s monster: about 55% share the leader's
+   * kind (a pack), the rest are other locals from the same roster (the blended biome's, or the
+   * plain sea roster at sea), laid out on the battle stage by foe-group.ts. Stats stay level-based.
+   */
+  private rollGroup(e: Target, n: number, roll: number, pal: number, sea: boolean) {
+    const info = REGIONS[pal];
+    const plainSea = SEA_ROSTER.filter(m => !m.special);
+    const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
+    const lead: MemberSpec = { look: e.look, name: e.name.replace(/^Great /, ''), side: 0, fwd: 0 };
+    const members: MemberSpec[] = [lead];
+    for (let k = 1; k < n; k++) {
+      const r = hash(roll, k, 41);
+      let look: MonsterLook, name: string;
+      if (r % 100 < 55) {
+        // Pack: the leader's kind (a Great or elder leader's pack are ordinary-sized kin).
+        look = { archetype: e.look.archetype, hue: e.look.hue, size: 1, seed: r };
+        name = lead.name;
+      } else if (sea) {
+        const m = plainSea[(r >>> 8) % plainSea.length];
+        look = { archetype: m.archetype, hue: (m.hue + (r >>> 20) % 30) % 360, size: 1, seed: r };
+        name = m.name;
+      } else {
+        const idx = (r >>> 8) % info.roster.length;
+        look = { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r };
+        name = `${adj} ${ARCHETYPES[look.archetype] ?? 'Beast'}`;
+      }
+      members.push({ look, name, side: 0, fwd: 0 });
+    }
+    const slots = groupSlots(members.map(m => m.look.size));
+    if (!slots) return;   // never happens (tests lay out every composition)
+    members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
+    const same = members.every(m => m.look.archetype === e.look.archetype && m.look.size === e.look.size);
+    e.group = members;
+    e.name = same ? `${e.name} ×${n}` : `${e.name} +${n - 1}`;
+  }
+
+  /** [groups] A lair guardian's escorts (foe-group.ts guardianAdds, by the lair's level), or undefined alone. */
+  private guardianGroup(look: MonsterLook, name: string, info: { roster: number[]; hue: number[] }, level: number, seed: number): MemberSpec[] | undefined {
+    const adds = guardianAdds(Math.min(9, Math.floor(level)));
+    if (!adds) return undefined;
+    const members: MemberSpec[] = [{ look, name, side: 0, fwd: 0 }];
+    for (let k = 1; k <= adds; k++) {
+      const r = hash(this.game.seed, seed * 7 + k, 61);
+      const idx = r % info.roster.length;
+      members.push({ look: { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r }, name: ARCHETYPES[info.roster[idx]] ?? 'Beast', side: 0, fwd: 0 });
+    }
+    const slots = groupSlots(members.map(m => m.look.size));
+    if (!slots) return undefined;
+    members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
+    return members;
   }
 
   /** Altitude/water species for a spawn at p, or { kind: 'biome' } for the regional roster. */
@@ -1064,87 +1184,241 @@ export class World {
   }
 
   private startBattle(foe: Target) {
-    const max = monsterHp(foe.level ?? this.game.level, foe.look.size);
+    const g = this.game;
+    const lvl = foe.level ?? g.level;
+    // [groups] every member's HP (combat.groupHp: n^-0.35 each, the no-one-shot floor on the total)
+    const specs: MemberSpec[] = foe.group ?? [{ look: foe.look, name: foe.name, side: 0.04, fwd: foeDistance({ foe }) }];
+    const hps = groupHp(g, lvl, specs.map(m => m.look.size));
+    const foes: Member[] = specs.map((m, j) => ({ ...m, hp: hps[j], max: hps[j] }));
+    const max = hps.reduce((a, v) => a + v, 0);
     this.battle = {
-      foe, hp: max, max, elapsed: 0,
-      next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
-      floats: [], fx: [], flash: 0, done: 0, hurt: 0, hitIn: 0.9, struck: -1, struckAt: -9, dealt: 0,
+      foe, hp: max, max, elapsed: 0, foes, archetypes: foes.map(m => m.look.archetype),
+      actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
+      floats: [], fx: [], flash: 0, done: 0, dealt: 0,
+      round: 0, order: [], pos: 0, pause: 0.35, sim: 0, roundSim: roundSim(g, max, foe.boss, BOSS_TIME, foes.length), wipe: 0,
     };
     // [jobs]
     this.jobs.begin(this.game, {
-      boss: !!foe.boss, guardian: !!foe.guardian, size: foe.look.size, level: foe.level ?? this.game.level, seed: foe.look.seed,
+      boss: !!foe.boss, guardian: !!foe.guardian, size: foe.look.size, level: lvl, seed: foe.look.seed,
       family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: this.palette, atSea: this.boat,
     });
-    setHeroStates(this.jobs.down, this.jobs.airborne);
+    setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
     if (foe.boss) this.signals.music('battle');
   }
 
+  /**
+   * FF-style rounds (fix-gold-hud, design/06 and /08) on Big World's balance (design §4.5): every
+   * round all standing actors (four heroes, then each foe as actor 4 + j) act once, fastest first;
+   * one action resolves, party.ts animates it, and the next waits for it (turnsBusy). A round
+   * stands for `roundSim` sim seconds of the old continuous fight, so heroes deal their DPS share
+   * of it (through the job AI), foes drain the shared HP pool g.hp at damageRate for it, the jobs
+   * damage clamp and the status timers count sim seconds, and kill / XP / gold pacing is unchanged.
+   */
   private fight(dt: number) {
     const g = this.game;
     const b = this.battle!;
     const jb = this.jobs;
     b.elapsed += dt;
     stepTurns(b, dt, this.signals.sound);
-    jb.step(dt);
-    b.flash = 0;   // no white flash on hits: knockback and sparks instead (party.ts)
+    b.flash = 0;   // no white flash on hits: recoil and sparks instead (party.ts)
     for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
+    if (b.wipe > 0) {
+      if (turnsBusy(b)) return;  // let the knockout blow land first
+      b.wipe -= dt;
+      if (b.wipe <= 0) this.wipe();
+      return;
+    }
     if (b.done) {
       if (turnsBusy(b)) return;  // let the last queued turns play out before the payout
       b.done -= dt;
       if (b.done <= 0) this.finish(true);
       return;
     }
-    // The foe hits back (design §4.5): the party HP pool g.hp drains continuously and stays the
-    // balance authority. [jobs] Ward/Drag scale the drain, and job foe turns spread it over the
-    // heroes (per-hero HP, KOs, cover) instead of the old cosmetic hit floats.
-    const pain = damageRate(g, b.foe.level ?? g.level, b.foe.look.size) * dt * painScaleClamped(jb.painScale());
-    g.hp = (g.hp ?? 1) - pain;
-    const hit = jb.foeStep(g, dt, pain);
-    if (hit) queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
-    if (g.hp <= 0 || jb.wiped()) { this.wipe(); return; }
+    // One action at a time: wait for party.ts to finish animating the last one.
+    if (turnsBusy(b)) return;
+    if (b.pause > 0) { b.pause -= dt; return; }
     const lvl = b.foe.level ?? g.level;
-    let fled = false;
-    const dps = partyDps(g);   // [jobs] balance bounds: dealt stays within 0.85x-1.25x of dps x elapsed
-    for (let i = 0; i < 4 && b.hp > 0 && !fled; i++) {
-      if (b.elapsed < b.next[i]) continue;
-      b.next[i] += interval(g, i) / jb.speed();
-      b.actions[i]++;
-      const h = g.heroes[i];
-      const known = spells(h);
-      const special = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
-      const crit = hash(g.seed, b.actions[i] * 7 + i, Math.floor(b.elapsed * 10)) % 10 === 0;
-      const roll = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
-      const r = jb.act(g, i, { atk: attack(g, i), crit, roll, special, foeGold: monsterGold(g, lvl, b.foe.look.size) }, b.hp / b.max);
-      if (r.skip) continue;
-      if (r.gold) earnGold(g, r.gold);
-      // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
-      const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
-      if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
-      r.dmg = clampHit(r.dmg, b.dealt, dps, b.elapsed);
-      b.dealt += r.dmg;
-      b.hp = Math.max(0, b.hp - r.dmg);
-      if (r.spell) b.cast[i] = 0;
-      else b.swing[i] = 0;
-      const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
-      const vfx = r.vfx;
-      queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
-        support: r.support, weak: r.weak, gold: r.gold, physical, vfx,
-        heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) })),
-      });
-      if (r.flee) fled = true;
+    if (b.pos >= b.order.length) {
+      if (b.round > 0) {
+        b.sim += b.roundSim;
+        jb.step(b.roundSim);   // [jobs] haste / slow / songs last by sim time
+        // [jobs] support-heavy parties still kill on 1.0 pace: chip damage up to the floor, on the
+        // weakest standing foe (its bar and knockout follow on screen).
+        const lag = Math.max(...g.heroes.map((_, i) => interval(g, i)));
+        const chip = Math.min(b.hp, topUp(b.dealt, partyDps(g), b.sim, lag));
+        if (chip > 0) this.chipFoes(chip);
+        if (b.hp <= 0) { this.won(b); return; }
+        if (b.foe.boss ? b.round >= BOSS_ROUNDS : b.sim >= FIGHT_LIMIT) { this.finish(false); return; }
+      }
+      b.round++;
+      turnOrder(g, b.archetypes, Math.min(9, lvl), b.foe.boss, b.order);
+      b.pos = 0;
+      if (b.round > 1) { b.pause = roundPause(); return; }
     }
-    if (fled) { this.finish(false, 'fled'); return; }
-    // [jobs] support-heavy parties still kill on 1.0 pace: chip damage up to the floor
-    const lag = Math.max(...g.heroes.map((_, i) => interval(g, i)));
-    const chip = Math.min(b.hp, topUp(b.dealt, dps, b.elapsed, lag));
-    if (chip > 0) { b.hp -= chip; b.dealt += chip; }
-    if (b.hp <= 0) {
-      b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
-      if (b.foe.boss) this.signals.sound('victory');
-      return;
+    const actor = b.order[b.pos++];
+    if (actor < 4) {
+      if (this.heroAction(actor)) { this.finish(false, 'fled'); return; }
+    } else this.foeAction(actor - 4);
+    if (b.hp <= 0) this.won(b);
+    else if ((g.hp ?? 1) <= 0 || jb.wiped()) b.wipe = 1.2;
+  }
+
+  /** The last foe fell: a short beat (longer for bosses), then the payout. */
+  private won(b: Battle) {
+    b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
+    if (b.foe.boss) this.signals.sound('victory');
+  }
+
+  /**
+   * Hero i's action this round: the job AI picks it (jobs.act), sized to one round of the hero's
+   * DPS; pickTarget() names the foe and spells / sweeping skills splash onto neighbours. The jobs
+   * clamp caps the HP actually removed (target + splash), so a group never double-counts.
+   * Returns true when the hero led the party away (Thief Flee).
+   */
+  private heroAction(i: number): boolean {
+    const g = this.game;
+    const b = this.battle!;
+    const jb = this.jobs;
+    const lvl = b.foe.level ?? g.level;
+    b.actions[i]++;
+    const h = g.heroes[i];
+    const known = spells(h);
+    const special = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
+    const crit = hash(g.seed, b.actions[i] * 7 + i, b.round * 5 + this.spawnCount) % 10 === 0;
+    const roll = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
+    // One round of this hero's attacks (combat.heroActionDamage): attack x roundSim / interval.
+    const atk = attack(g, i) * b.roundSim * jb.speed() / interval(g, i);
+    const lead = this.firstStanding();
+    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size) }, b.hp / b.max);
+    if (r.skip) return false;
+    if (r.gold) earnGold(g, r.gold);
+    // [jobs] heals and life costs move the shared pool (a full single-hero heal = 1/4 of it)
+    const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
+    if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
+    const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
+    const heals = r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) }));
+    const applied = this.applied.fill(0), splash = this.splash.fill(0);
+    let t = lead, dmg = 0;
+    if (!r.support && r.dmg > 0) {
+      // [jobs] balance clamp on the whole group: the blow and its splash share one budget of
+      // DEALT_MAX x partyDps x sim seconds (through the end of this round).
+      const now = b.sim + b.roundSim, dps = partyDps(g);
+      dmg = clampHit(r.dmg, b.dealt, dps, now);
+      t = this.pickTarget(i, dmg);
+      if (t < 0) return false;
+      applied[t] = this.damageFoe(t, dmg);
+      b.dealt += applied[t];
+      // Spells and sweeping skills catch neighbours of the target too (a group fight's AoE):
+      // magic hits the two nearest others for half, ground-shakers (earth) two for 35%, blade
+      // sweeps (slash) one for 40%. Overkill is wasted, never carried over.
+      const el = r.element;
+      if (r.name && el && b.foes.length > 1) {
+        const magic = isMagic(el), k = magic ? 0.5 : el === 'earth' ? 0.35 : 0.4;
+        for (const o of this.nearestFoes(t, magic || el === 'earth' ? 2 : 1)) {
+          const room = Math.floor(dealtCap(dps, now) - b.dealt);
+          if (room <= 0) break;
+          splash[o] = Math.max(1, Math.min(room, Math.round(dmg * k)));
+          applied[o] = this.damageFoe(o, splash[o]);
+          b.dealt += applied[o];
+        }
+      }
     }
-    if (b.foe.boss && b.elapsed >= BOSS_TIME) this.finish(false);
-    else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
+    if (r.spell) b.cast[i] = 0;
+    else b.swing[i] = 0;
+    queueTurn(b, i, dmg, crit && !r.support, r.name, r.element, Math.max(0, t), splash, applied,
+      { support: r.support, weak: r.weak, gold: r.gold, physical, vfx: r.vfx, heals });
+    return r.flee;
+  }
+  private readonly applied = new Float64Array(6);
+  private readonly splash = new Float64Array(6);
+
+  /** Take up to `dmg` HP from foe j (and the group total); returns what it actually lost. */
+  private damageFoe(j: number, dmg: number) {
+    const b = this.battle!, m = b.foes[j];
+    const lost = Math.min(dmg, Math.max(0, m.hp));
+    m.hp -= lost;
+    b.hp = Math.max(0, b.hp - lost);
+    return lost;
+  }
+
+  /** [jobs] floor top-up: off the weakest standing foes first. */
+  private chipFoes(chip: number) {
+    const b = this.battle!;
+    while (chip > 0 && b.hp > 0) {
+      let w = -1;
+      for (let j = 0; j < b.foes.length; j++) if (b.foes[j].hp > 0 && (w < 0 || b.foes[j].hp < b.foes[w].hp)) w = j;
+      if (w < 0) break;
+      const lost = this.damageFoe(w, chip);
+      b.dealt += lost;
+      chip -= lost;
+    }
+  }
+
+  private firstStanding() {
+    const b = this.battle!;
+    for (let j = 0; j < b.foes.length; j++) if (b.foes[j].hp > 0) return j;
+    return 0;
+  }
+
+  /**
+   * Hero i's target: a foe this blow finishes (the toughest such, so nothing is wasted), else
+   * the weakest standing foe (focus fire thins a group fastest), ties going to the foe nearest
+   * the hero's side of the line, so the party spreads out on a fresh group.
+   */
+  private pickTarget(i: number, dmg: number) {
+    const b = this.battle!;
+    const heroSide = b.foes.length > 1 ? HERO_LINE[i].side : 0;
+    let kill = -1, weak = -1;
+    for (let j = 0; j < b.foes.length; j++) {
+      const m = b.foes[j];
+      if (m.hp <= 0) continue;
+      if (m.hp <= dmg) { if (kill < 0 || m.hp > b.foes[kill].hp) kill = j; continue; }
+      if (weak < 0) { weak = j; continue; }
+      const w = b.foes[weak], fw = w.hp / w.max, fm = m.hp / m.max;
+      if (fm < fw - 0.02 || (Math.abs(fm - fw) <= 0.02 && Math.abs(m.side - heroSide) < Math.abs(w.side - heroSide))) weak = j;
+    }
+    return kill >= 0 ? kill : weak;
+  }
+
+  /** The `count` standing foes nearest foe t (by battle spot), for splash damage. */
+  private nearestFoes(t: number, count: number) {
+    const b = this.battle!, at = b.foes[t], out: number[] = [];
+    const d = (m: Member) => Math.hypot(m.side - at.side, (m.fwd - at.fwd) * 0.6);
+    for (let n = 0; n < count; n++) {
+      let best = -1;
+      for (let j = 0; j < b.foes.length; j++) {
+        if (j === t || b.foes[j].hp <= 0 || out.includes(j)) continue;
+        if (best < 0 || d(b.foes[j]) < d(b.foes[best])) best = j;
+      }
+      if (best < 0) break;
+      out.push(best);
+    }
+    return out;
+  }
+
+  /**
+   * Foe j's turn (design §4.5 numbers): one round of its damageRate drains the shared pool g.hp
+   * (group members at combat.groupHitScale, a guardian's escorts at ADD_HIT; Ward / Drag scale it,
+   * never below the jobs floor), and the job layer lands it on one hero (per-hero HP, Cover, KO).
+   */
+  private foeAction(j: number) {
+    const g = this.game;
+    const b = this.battle!;
+    const jb = this.jobs;
+    const m = b.foes[j];
+    if (!m || m.hp <= 0) return;   // knocked out: its turn is skipped
+    const lvl = b.foe.level ?? g.level;
+    const guardian = b.foe.boss && j === 0;
+    const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
+    const pain = damageRate(g, lvl, m.look.size) * b.roundSim * scale * painScaleClamped(jb.painScale());
+    g.hp = (g.hp ?? 1) - pain;
+    const hit = jb.foeTurn(g, pain);
+    if (!hit) return;
+    const hits = guardian ? 2 + (hash(g.seed, b.round * 31 + j, m.look.seed) >>> 8) % 2 : 1;
+    const per = hit.frac / hits;
+    queueFoeTurn(b, hit.target, Math.max(1, Math.round(per * heroHp(g, hit.target))), per, hits,
+      foeStyle(m.look.archetype, guardian), attackName(m.look.archetype, guardian), m.look.hue, j,
+      { blocked: hit.blocked, covered: hit.covered });
   }
 
   private finish(won: boolean, why?: 'fled' | 'wiped') {
@@ -1152,7 +1426,7 @@ export class World {
     const b = this.battle!;
     this.battle = null;
     this.jobs.end(); // [jobs] downed heroes regroup at camp
-    const size = b.foe.look.size;
+    const size = b.foe.look.size, sizes = b.foes.map(m => m.look.size), n = b.foes.length;
     const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
     if (!won && b.foe.interior && this.inside) {
@@ -1178,26 +1452,31 @@ export class World {
       return;
     }
     if (!won) return;
-    const type = b.foe.look.special ?? ARCHETYPES[b.foe.look.archetype] ?? 'Beast';
-    const tier = Math.floor(lvl);
-    this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size });
-    if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
-    const xp = monsterXp(g, lvl, size);
-    const gold = monsterGold(g, lvl, size);
+    // Every member counts as a kill (quests, achievements); the battle counts once for renown.
+    for (const m of b.foes) {
+      const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
+      const tier = Math.floor(lvl);
+      this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size });
+      if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
+    }
+    // [groups] the whole group pays out (combat.groupReward): every member's XP and gold at its group share.
+    const { xp, gold } = groupReward(g, lvl, sizes);
     earnXp(g, xp);
     earnGold(g, gold);
-    if (recordKill(g, lvl)) {
+    if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
     }
-    this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${gold} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.sound('xp');
-    this.nextEnemy = this.clock + (size > 1 ? 4 : 2.4);
+    this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
+    const by = n > 1 ? `the ${b.foes[0].name}'s group` : `the ${b.foe.name}`;
     if (b.foe.interior && this.inside) {
       this.interiorWon(b, lvl);
     } else if (b.foe.rare) {
-      this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foe.name);
-    } else if (hash(g.seed, g.totalKills, 77) % 100 < 3 + 2 * perk(g, 2)) {
-      this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), 'Dropped by the ' + b.foe.name);
+      this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name);
+    } else if (hash(g.seed, g.totalKills, 77) % 100 < (3 + 2 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
+      // A bigger group is likelier to drop something (+25% per extra member).
+      this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), `Dropped by ${by}`);
     }
     this.signals.save();
   }
@@ -1219,42 +1498,64 @@ export class World {
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
-    recordKill(g, b.foe.level ?? g.level);
+    recordKill(g, b.foe.level ?? g.level, b.foes.length);
     const lair = this.chart.pois.find(q => q.id === id);
     const regionId = lair?.region ?? this.region;
     this.events.emit('boss_defeated', { id, name: b.foe.name, regionId, sea: !!this.planet.regions[regionId]?.sea, level: b.foe.level ?? g.level });
     this.signals.save();
   }
 
-  private dropLoot(tier: number, source: string) {
+  /**
+   * Found gear (battle drops, guardian hoards, dungeon treasure, chests): granted at once, then
+   * shown as a treasure reveal (treasure.ts): the chest pops at `at` (default: at the party), the
+   * prize rises with its procedural name (sprite-forge) and flies to the Gear tab or gold counter.
+   */
+  private dropLoot(tier: number, source: string, at: V3 | null = null, chestTier = tier) {
     const g = this.game;
     const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
+    const before = { ...g.gear[slot] };
     const r = loot(g, slot, tier);
-    if (r.stashed) {
-      this.signals.sound('loot');
-      this.signals.toast({ title: `Found a Tier ${tier} ${slots[slot % 3].toLowerCase()}!`, detail: `${source} · Equip it in Gear`, gear: slot, tone: 'loot' });
-    } else if (r.equipped) {
-      this.signals.sound('loot');
-      this.signals.toast({ title: 'New gear equipped!', detail: `${source} · Tier ${tier}`, gear: slot, tone: 'loot' });
-    } else {
-      this.signals.sound('coin');
-      this.signals.toast({ title: 'Loot salvaged', detail: `Tier ${tier} spare sold for ${r.gold.toLocaleString('en-US')} gold` });
-    }
+    const row = r.equipped ? g.gear[slot] : { ...before, tier };
+    const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row), row.tier).name;
+    const rarity = rarityOf(tier).name;
+    const who = heroNames[Math.floor(slot / 3)];
+    const note = r.stashed ? `${rarity} · ${who}: equip in Gear`
+      : r.equipped ? `${rarity} · equipped on ${who}`
+      : `${rarity} spare · sold for ${format(r.gold)} gold`;
+    // The reveal's banner replaces the old toast (the source shows in the note while it hovers).
+    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: `${note} · ${source}` }, to: r.gold > 0 ? 'gold' : 'gear', p: at });
   }
 
-  private openChest(tier: number) {
+  /** Chest picked up on the overworld: grant the reward (same rolls as before), save, then reveal it. */
+  private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
     g.chests++;
-    this.signals.sound('chest');
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
-      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest');
+      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
       const gold = monsterGold(g, g.level, 2) * 3;
       earnGold(g, gold);
-      this.rewardFloats.push({ text: `+${gold} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
-      this.signals.toast({ title: 'Treasure chest', detail: `+${gold.toLocaleString('en-US')} gold` });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
     }
     this.signals.save();
+  }
+
+  /** Queue a treasure reveal (presentation only: the reward is already granted and saved). */
+  private reveal(r: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null }) {
+    this.revealQueue.push(r);
+    if (!this.opening) this.nextReveal_();
+  }
+
+  /** Start the next queued reveal, or clear the opening when none is left. */
+  private nextReveal_() {
+    const r = this.revealQueue.shift();
+    if (!r) { this.opening = null; return; }
+    this.opening = { p: r.p, tier: r.chestTier };
+    this.treasureReveal.start({
+      tier: r.tier, chestTier: r.chestTier, reward: r.reward, sound: this.signals.sound,
+      target: () => this.signals.anchor?.(r.to) ?? null,
+      onDone: () => this.signals.collected?.(r.to),
+    });
   }
 
   /**
@@ -1446,7 +1747,19 @@ export class World {
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
       at(q, poi.kind === 'wonder' ? 1 : 0.62, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
     }
-    if (this.enemy) { const e = this.enemy; at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false)); }
+    if (this.enemy) {
+      const e = this.enemy;
+      if (e.group) {
+        // [groups] the whole group on the map, in its stage formation shrunk to a small cluster
+        // (back row behind), so nobody appears or vanishes when the fight starts.
+        const g0 = e.group;
+        for (let j = g0.length - 1; j >= 0; j--) {
+          const m = g0[j];
+          at(e.p, m.look.size === 1 ? 0.45 : 0.55, () => { ctx.translate(Math.round(m.side * 10), -Math.round((m.fwd - g0[0].fwd) * 9)); foe(ctx, m.look, this.clock + j * 0.37, false); }, -0.001 * j);
+        }
+      } else at(e.p, e.look.size === 1 ? 0.5 : 0.6, () => foe(ctx, e.look, this.clock, false));
+    }
+    if (this.opening?.p) { const o = this.opening, op = o.p!; at(op, 0.5, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
       const t = this.treasure;
       at(t.p, 0.5, () => {
@@ -1507,7 +1820,25 @@ export class World {
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
     this.drawHp();
+    this.drawOpening();
     this.drawFloats();
+  }
+
+  /**
+   * The treasure reveal's banner and fly-in (screen space). A chest that has no spot on the map (a
+   * battle drop, a dungeon hoard) pops right in front of the party.
+   */
+  private drawOpening() {
+    const o = this.opening;
+    if (!o) return;
+    if (!o.p || this.inside) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(VIEW_X + 12, this.inside ? 168 : VIEW_Y + 2);
+      this.treasureReveal.drawChest(ctx, o.tier);
+      ctx.restore();
+    }
+    this.treasureReveal.drawOverlay(this.ctx);
   }
 
   /** Screen "up" on the sphere: parallel-transported from the last frame (north at first). */
@@ -1530,48 +1861,68 @@ export class World {
     return u;
   }
 
-  /** A battle plays out on a stage in front of the dimmed map (overworld and interiors alike). */
+  /**
+   * A battle plays out on a stage in front of the dimmed map (overworld and interiors alike).
+   * [groups] Up to six foes stand at their own stage spots (projection.ts STAGE; a group at a fixed
+   * 1x, foe-group.ts), each with its own HP bar, recoil and knockout; heroes at HERO_SCALE on the
+   * arc (a lone foe) or the low line (a group). Everything sorts by feet so nothing hides another.
+   */
   private drawBattleStage(b: Battle, floor: string, edge: string) {
     const ctx = this.ctx, g = this.game;
     ctx.globalAlpha = 0.62;
     box(ctx, '#05040a', 0, 0, W, H);
     ctx.globalAlpha = 1;
-    box(ctx, floor, 0, 136, W, 70);
-    box(ctx, '#00000040', 0, 136, W, 70);
-    box(ctx, edge, 0, 132, W, 4);
+    box(ctx, floor, 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
+    box(ctx, '#00000040', 0, STAGE_TOP, W, STAGE_BOTTOM - STAGE_TOP);
+    box(ctx, edge, 0, STAGE_TOP - 4, W, 4);
+    box(ctx, edge, 0, STAGE_BOTTOM, W, 2);
     // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
     // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
     partyFrame(this.clock, g, b);
     spellUnder(ctx, W, H);
-    ctx.save();
-    ctx.translate(90, 156);
-    box(ctx, '#00000040', -14, -1, 28, 3);
-    const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
-    ctx.save();
-    foePose(ctx, b);   // lunge, knockback and death fade
+    const objs: { y: number; draw: () => void }[] = [];
+    const grp = b.foes.length > 1;
     const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
-    ctx.globalAlpha *= beat;
-    foe(ctx, b.foe.look, this.clock, false);
-    foeHits(ctx, b);
-    ctx.restore();
-    box(ctx, ink, -16, top, 32, 5);
-    box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-    const w = Math.ceil(30 * shownHp(b) / b.max);
-    if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-    ctx.globalAlpha = 1;
-    ctx.restore();
-    // Heroes on the arc: party.ts formation units mapped onto the flat stage (far heroes drawn first).
+    b.foes.forEach((m, j) => {
+      if (!foeVisible(b, j)) return;
+      const at = stageFeet(m.side, m.fwd);
+      objs.push({ y: at.y, draw: () => {
+        const up = foeStanding(b, j), size = m.look.size;
+        ctx.save();
+        ctx.translate(at.x, at.y);
+        const half = grp ? (size === 3 ? 26 : size === 2 ? 18 : 12) : 14;
+        if (up) box(ctx, '#00000040', -half, -1, half * 2, 3);
+        ctx.save();
+        foePose(ctx, b, j);   // its lunge, the recoil when struck, and its knockout
+        if (j === 0) ctx.globalAlpha *= beat;
+        foe(ctx, m.look, this.clock + j * 0.37, false);   // no white flash: recoil + sparks instead
+        foeHits(ctx, b, j);
+        ctx.restore();
+        if (up) {
+          const top = foeBarY(size, grp), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
+          box(ctx, ink, -bw / 2, top, bw, grp ? 4 : 5);
+          box(ctx, '#7a2f45', -bw / 2 + 1, top + 1, bw - 2, grp ? 2 : 3);
+          const w = Math.ceil((bw - 2) * shownFoeHp(b, j) / m.max);
+          if (w) box(ctx, b.foe.boss && j === 0 ? '#ff9a52' : '#9fe070', -bw / 2 + 1, top + 1, w, grp ? 2 : 3);
+        }
+        ctx.restore();
+      } });
+    });
+    // Heroes: party.ts formation units mapped onto the stage (the arc, or the low line for groups).
     const cheer = b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
-    const pos = [0, 1, 2, 3].map(i => ({ i, x: 90 + partySide(i) * 30, y: 156 + (foeDistance(b) - partyFwd(i, b)) * 36 }));
-    pos.sort((a, c) => a.y - c.y);
-    for (const { i, x, y } of pos) {
-      const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
-      ctx.save();
-      ctx.translate(Math.round(x), Math.round(y) - hop);
-      box(ctx, '#00000038', -6, -1, 12, 3);
-      drawHero(ctx, g, i, b, this.clock);
-      ctx.restore();
+    for (let i = 0; i < 4; i++) {
+      const at = stageFeet(partySide(i), partyFwd(i, b));
+      objs.push({ y: at.y + 0.01 * i, draw: () => {
+        const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
+        ctx.save();
+        ctx.translate(at.x, at.y - hop);
+        box(ctx, '#00000038', -9, hop - 1, 18, 3);
+        ctx.scale(HERO_SCALE, HERO_SCALE);
+        drawHero(ctx, g, i, b, this.clock);
+        ctx.restore();
+      } });
     }
+    objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
     spellOver(ctx, W, H);
     drawShots(ctx);
     spellZoom(ctx, W, H);
@@ -1730,7 +2081,7 @@ export class World {
     if (this.battle) { this.fight(dt); return; }
     this.recover(dt);
     this.moving = false;
-    if (this.resting) return;
+    if (this.resting || this.opening) return;   // a treasure reveal holds the party
     if (s.wait > 0) {
       s.wait -= dt;
       if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
@@ -2011,14 +2362,13 @@ export class World {
   private interiorChest() {
     const s = this.inside!, g = this.game;
     g.chests++;
-    this.signals.sound('chest');
     const lvl = this.interiorLevel();
-    if (hash(g.seed, g.chests, 19) % 2 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3))), `Chest on ${this.floorLabel()} of ${s.plan.name}`);
+    const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
+    if (hash(g.seed, g.chests, 19) % 2 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
       const gold = Math.ceil(monsterGold(g, lvl, 2) * 3 * (1 + 0.5 * s.floor));
       earnGold(g, gold);
-      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
-      this.signals.toast({ title: 'Treasure chest', detail: `+${format(gold)} gold · ${this.floorLabel()}` });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
     }
     this.signals.save();
   }
@@ -2057,7 +2407,6 @@ export class World {
       const gold = Math.ceil(r.gold * 300);
       earnGold(g, gold);
       g.chests++;
-      this.signals.sound('chest');
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
       this.events.emit('boss_defeated', { id: s.plan.id, name: b.foe.name, regionId: s.plan.region, sea: false, level: lvl, dungeon: s.plan.id });
@@ -2155,6 +2504,7 @@ export class World {
     const b = this.battle;
     if (b) this.drawBattleStage(b, th.floor2, th.wall);
     this.drawHp();
+    this.drawOpening();
 
     const text = (str: string, x: number, y: number, color: string, size = 9) => {
       ctx.font = `bold ${size}px monospace`;
@@ -2209,34 +2559,6 @@ export class World {
     this.drawFloats();
   }
 
-  /** The foe in battle with its HP bar, spell effects and damage floats, drawn at the current origin. */
-  private drawBattleFoe(b: Battle) {
-    const ctx = this.ctx;
-    box(ctx, '#00000040', -14, -1, 28, 3);
-    const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
-    ctx.globalAlpha = beat;
-    foe(ctx, b.foe.look, this.clock, b.flash > 0);
-    ctx.globalAlpha = 1;
-    const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
-    box(ctx, ink, -16, top, 32, 5);
-    box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-    const w = Math.ceil(30 * b.hp / b.max);
-    if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-    for (const fx of b.fx) spellFx(ctx, fx.element, fx.age / 0.55);
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = ink;
-    for (const fl of b.floats) {
-      ctx.globalAlpha = clamp(1.4 - fl.age * 1.6, 0, 1);
-      const y = top + fl.y + 28 - fl.age * 22;
-      ctx.strokeText(fl.text, fl.x, y);
-      ctx.fillStyle = fl.color;
-      ctx.fillText(fl.text, fl.x, y);
-    }
-    ctx.globalAlpha = 1;
-  }
-
   /** Hero damage floats and reward floats (screen space). */
   private drawFloats() {
     const ctx = this.ctx;
@@ -2268,7 +2590,8 @@ export class World {
     const hp = clamp(g.hp ?? 1, 0, 1);
     const d = this.defeat;
     if (hp < 0.995 || this.battle || d) {
-      const x = 68, y = 222, w = 44;
+      // On the battle stage the heroes stand lower (HERO_SCALE, the group line): the pool bar sits under them.
+      const x = 68, y = this.battle ? STAGE_BOTTOM + 5 : 222, w = 44;
       box(ctx, ink, x - 1, y - 1, w + 2, 5);
       box(ctx, '#3a2030', x, y, w, 3);
       const fill = Math.round(w * hp);

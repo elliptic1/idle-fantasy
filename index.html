@@ -14,16 +14,16 @@
   <main id="game" aria-label="Idle Fantasy">
     <canvas id="world" width="180" height="320" aria-label="Overworld. Your party explores on its own. Drag or use the arrow keys to nudge it."></canvas>
     <header class="hud">
-      <div class="masthead">
-        <div class="title"><span aria-hidden="true">✦</span> Idle Fantasy</div>
+      <h1 class="sr-only">Idle Fantasy</h1>
+      <div class="masthead bar">
+        <div class="ledger">
+          <div class="stat xp-cell" title="Experience"><span class="xp-gem" aria-hidden="true"></span><strong id="xp" aria-describedby="xp-label">0</strong><span id="xp-label" class="sr-only">XP</span></div>
+          <div class="stat" title="Gold"><span class="coin" aria-hidden="true"></span><strong id="gold" aria-describedby="gold-label">0</strong><span id="gold-label" class="sr-only">gold</span></div>
+        </div>
         <div class="mast-actions"><button id="shop" class="icon-button shop-button" aria-label="Shop">🜚<span>Shop</span></button><button id="settings" class="icon-button" aria-label="Settings">⚙</button></div>
       </div>
-      <div class="ledger">
-        <div class="xp-cell"><span class="xp-gem" aria-hidden="true"></span><strong id="xp">0</strong><small>XP <em id="xp-rate"></em></small></div>
-        <div><span class="coin" aria-hidden="true"></span><strong id="gold">0</strong><small>gold</small></div>
-      </div>
       <div class="journey">
-        <div><span id="biome">Sunpetal Downs</span><span id="gate">0 / 24</span></div>
+        <div><span id="biome">Sunpetal Downs</span><span><em id="xp-rate"></em><span id="gate"></span></span></div>
         <progress id="journey" max="1" value="0" aria-label="Party power toward the next renown"></progress>
       </div>
     </header>
@@ -31,15 +31,18 @@
     <div id="notice" class="notice" role="status" hidden></div>
     <footer class="controls">
       <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
-      <nav aria-label="Expedition">
-        <button id="heroes" class="nav-action primary"><span aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="gear" class="nav-action"><span aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="map" class="nav-action"><span aria-hidden="true">◎</span><span>Map</span></button>
+      <div id="hint" class="hint" role="status" hidden></div>
+      <nav aria-label="Expedition" class="tabs">
+        <button id="world-tab" class="nav-action tab" aria-current="page"><span class="tab-icon" aria-hidden="true">◈</span><span>World</span></button>
+        <button id="heroes" class="nav-action tab"><span class="tab-icon" aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="pip xp-pip" hidden>Level up!</i></button>
+        <button id="gear" class="nav-action tab"><span class="tab-icon" aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="pip" hidden>Upgrade!</i></button>
+        <button id="map" class="nav-action tab"><span class="tab-icon" aria-hidden="true">◎</span><span>Map</span></button>
       </nav>
     </footer>
+    <div id="scrim" class="scrim" hidden></div>
     <dialog id="sheet" aria-labelledby="sheet-title">
       <div class="sheet-head">
-        <h1 id="sheet-title"></h1>
+        <div class="sheet-titles"><h1 id="sheet-title"></h1><p id="sheet-sub" class="sheet-sub"></p></div>
         <button id="close-sheet" class="icon-button" aria-label="Close">×</button>
       </div>
       <div id="sheet-content"></div>

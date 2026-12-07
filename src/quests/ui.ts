@@ -52,14 +52,15 @@ const count = (q: Quest) => {
 export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   // ---- tab button + badge -----------------------------------------------------------------
   const nav = document.querySelector('nav');
-  const tab = el('button', 'nav-action quests-tab');
+  const tab = el('button', 'nav-action tab quests-tab');
   tab.id = 'quests-tab';
   tab.setAttribute('aria-label', 'Quests');
-  const badge = el('i', 'dot');
+  // A pip like the Heroes/Gear tabs (style.css .pip) when a quest is ready to claim.
+  const badge = el('i', 'pip', 'Claim!');
   badge.id = 'quests-ready';
   badge.setAttribute('aria-hidden', 'true');
   badge.hidden = true;
-  tab.append(Object.assign(el('span', '', '⚑'), { ariaHidden: 'true' }), el('span', '', 'Quests'), badge);
+  tab.append(Object.assign(el('span', 'tab-icon', '⚑'), { ariaHidden: 'true' }), el('span', '', 'Quests'), badge);
   tab.addEventListener('click', () => { host.sfx('select'); open(); });
   if (nav) { nav.append(tab); nav.classList.add('has-quests'); }
 

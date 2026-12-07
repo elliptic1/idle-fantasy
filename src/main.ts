@@ -16,7 +16,7 @@ import type { JournalEntry } from './bigworld/explore';
 import { angle, RADIUS } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
-import { combatPace, cycleCombatPace, rushCast } from './party';
+import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { PRODUCTS } from './iap/catalog';
 import { installQuests } from './quests'; // [quests]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
@@ -49,6 +49,9 @@ const storage = {
 };
 // 1.0 saves are backed up once to idle-fantasy.v2.bak, then migrated (party placed on the planet).
 const game = loadSave(storage, Date.now(), (region, seed) => ({ ...placeForRegion(seed, region) }));
+const scrim = byId('scrim');
+const footer = document.querySelector<HTMLElement>('.controls')!;
+const hint = byId('hint');
 const native = Capacitor.isNativePlatform();
 const keys = new Set<string>();
 let panel = '';
@@ -63,6 +66,19 @@ let dragging: { id: number; x: number; y: number; t: number; moved: number } | u
 let steer = 0;
 let storageError = false;
 let track: Track = 'title';
+let hintTimer = 0;
+const HINTS_KEY = 'idle-fantasy.hints';
+// Tabs and the page each one selects. The world view is selected whenever no sheet is open.
+const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', gear: 'gear', map: 'map', quests: 'quests-tab', shop: 'shop', settings: 'settings' };
+const SUBTITLES: Record<string, string> = {
+  heroes: 'Spend XP to level up your party',
+  gear: 'Spend gold to upgrade each item',
+  map: 'Places your party has found on the globe',
+  quests: 'Story, dailies and the town boards',
+  shop: 'Optional boosts',
+  settings: '',
+  away: '',
+};
 const queue: Notice[] = [];
 let quests: ReturnType<typeof installQuests> | undefined; // [quests]
 
@@ -100,7 +116,7 @@ function music(t: Track) {
 }
 
 function gearName(i: number, row: Row = game.gear[i]) {
-  return generate(`${game.seed}:${i}`, gearType(game, i), gearLevel(row)).name;
+  return generate(`${game.seed}:${i}`, gearType(game, i), gearLevel(row), row.tier).name;
 }
 
 function gearPicture(i: number, row?: Row) {
@@ -134,6 +150,20 @@ function showNotice(n: Notice) {
 
 const world = new World(canvas, game, {
   toast: showNotice,
+  anchor: kind => {
+    // Where a chest prize flies: the Gear tab or the gold counter, in canvas pixels.
+    const el = byId(kind === 'gear' ? 'gear' : 'gold');
+    const c = canvas.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (!c.width || !r.width) return null;
+    return { x: (r.left + r.width / 2 - c.left) / c.width * canvas.width, y: (r.top + r.height / 2 - c.top) / c.height * canvas.height };
+  },
+  collected: kind => {
+    const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
+    el.classList.remove('got');
+    void (el as HTMLElement).offsetWidth;  // restart the pulse
+    el.classList.add('got');
+    setTimeout(() => el.classList.remove('got'), 700);
+  },
   sound: sfx,
   music,
   save,
@@ -192,7 +222,7 @@ function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
-  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)}/min`;
+  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
   byId('biome').textContent = `${world.placeName} · Lv ${Math.round(world.placeLevel)}`;
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
   const over = world.placeLevel - world.power;
@@ -202,13 +232,23 @@ function refreshHud() {
   byId<HTMLProgressElement>('journey').value = Math.max(0, Math.min(1, world.power - Math.floor(world.power)));
   const s = world.status;
   encounter.hidden = !s.label || !playing;
-  encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
+  encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
   // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
   const need = world.needsUpgrades;
-  byId('heroes-ready').hidden = !need && !game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
-  byId('gear-ready').hidden = !need && !stashed(game).length && !game.gear.some((_, i) => canUpgrade(game, i));
+  const levelReady = game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
+  const foundReady = stashed(game).length > 0;
+  const gearReady = foundReady || game.gear.some((_, i) => canUpgrade(game, i));
+  byId('heroes-ready').hidden = !need && !levelReady;
+  byId('gear-ready').hidden = !need && !gearReady;
+  byId('heroes-ready').textContent = need && !levelReady ? 'Upgrade!' : 'Level up!';
+  byId('gear-ready').textContent = foundReady ? 'Equip!' : 'Upgrade!';
+  byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
+  byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
+  if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
+  else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
+  if (hintTimer && performance.now() > hintTimer) hideHint();
   byId('heroes').classList.toggle('needs', need);
   byId('gear').classList.toggle('needs', need);
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
@@ -231,17 +271,101 @@ function refreshHud() {
   }
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
+  if (panel === 'shop') setPool('pool-shop', game.gold);
   quests?.refresh(); // [quests] tick + badge + HUD tracker
 }
 
+function selectTab(name: string) {
+  for (const [tab, id] of Object.entries(TABS)) {
+    const el = document.getElementById(id);
+    if (!el) continue;   // the Quests tab is mounted by the quests module
+    const on = tab === name;
+    el.classList.toggle('selected', on);
+    if (on) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  root.dataset.panel = name;
+}
+
+/** Keep the sheet between the masthead and the tab bar so the tabs stay visible and tappable. */
+function measureChrome() {
+  const box = root.getBoundingClientRect();
+  const nav = document.querySelector('.tabs')!.getBoundingClientRect();
+  const mast = document.querySelector('.masthead')!.getBoundingClientRect();
+  root.style.setProperty('--nav-h', `${Math.round(box.bottom - nav.top + 8)}px`);
+  root.style.setProperty('--top-h', `${Math.round(mast.bottom - box.top + 8)}px`);
+}
+
 function showSheet(name: string, title: string) {
+  // Re-rendering the open panel (pick a job, upgrade, buy...) keeps the scroll position; only
+  // opening a different panel starts at the top. Callers fill `content` synchronously after
+  // this returns, so the restore runs once the new rows are in.
+  const keep = sheet.open && panel === name ? content.scrollTop : 0;
   panel = name;
   if (ANALYTICS_ENABLED) analytics.screen(name);
   byId('sheet-title').textContent = title;
+  byId('sheet-sub').textContent = SUBTITLES[name] ?? '';
   close.hidden = name === 'away';
   content.replaceChildren();
   content.scrollTop = 0;
-  if (!sheet.open) sheet.showModal();
+  if (keep) queueMicrotask(() => { content.scrollTop = keep; });
+  sheet.dataset.panel = name;
+  selectTab(name);
+  hideHint();
+  measureChrome();
+  footer.inert = name === 'away';
+  scrim.hidden = false;
+  if (!sheet.open) sheet.show();
+}
+
+function closeSheet() {
+  if (sheet.open && panel !== 'away') sheet.close();
+}
+
+// ---- one-time hints pointing at a tab ----------------------------------------------------
+function hintsSeen(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(HINTS_KEY) ?? '{}') ?? {}; } catch { return {}; }
+}
+
+function hideHint() {
+  hint.hidden = true;
+  hintTimer = 0;
+}
+
+function maybeHint(key: string, tabId: string, text: string) {
+  if (!playing || sheet.open || !hint.hidden) return;
+  const seen = hintsSeen();
+  if (seen[key]) return;
+  seen[key] = true;
+  try { localStorage.setItem(HINTS_KEY, JSON.stringify(seen)); } catch { /* hint may repeat next session */ }
+  const tab = byId(tabId).getBoundingClientRect();
+  const foot = footer.getBoundingClientRect();
+  hint.textContent = text;
+  hint.style.setProperty('--arrow-x', `${Math.round(tab.left + tab.width / 2 - foot.left)}px`);
+  hint.hidden = false;
+  hintTimer = performance.now() + 7000;
+}
+
+/**
+ * Pinned pool header (sticky at the top of the sheet while its list scrolls): icon + abbreviated
+ * number + label, styled like the slim HUD. Returns the bar; the number lives in #<id>.
+ */
+function poolBar(id: string, kind: 'xp' | 'gold', label: string) {
+  const top = node('div', 'pool-bar');
+  const pool = node('div', `pool ${kind === 'xp' ? 'xp-pool' : ''}`);
+  const num = node('strong', '', format(kind === 'xp' ? game.xp : game.gold));
+  num.id = id;
+  pool.append(node('span', kind === 'xp' ? 'xp-gem' : 'coin'), num, node('small', '', label));
+  pool.setAttribute('aria-live', 'polite');
+  top.append(pool);
+  return top;
+}
+
+function setPool(id: string, value: number) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const text = format(value);
+  if (el.textContent !== text) el.textContent = text;
 }
 
 // ---- Heroes (spend XP) ----------------------------------------------------------
@@ -260,7 +384,9 @@ function heroRow(i: number) {
   if (next) info.append(node('small', 'next', `Learns ${next.name} at Lv ${next.level}`));
   const capped = h.level >= levelCap(game);
   const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
+    const before = game.heroes.map(x => x.level), xp0 = game.xp;
     if (!levelUp(game, i)) return;
+    if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
     const learned = skillList(h.job).find(s => s.level === h.level);
     sfx('levelup');
     if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
@@ -277,9 +403,8 @@ function heroRow(i: number) {
 }
 
 function updateHeroes() {
-  const pool = document.getElementById('pool-xp');
-  if (!pool) return;
-  pool.textContent = `${format(game.xp)} XP to spend`;
+  if (!document.getElementById('pool-xp')) return;
+  setPool('pool-xp', game.xp);
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !canLevel(game, i);
@@ -289,13 +414,12 @@ function updateHeroes() {
 
 function showHeroes() {
   showSheet('heroes', 'Heroes');
-  const top = node('div', 'pool-bar');
-  const pool = node('strong', 'pool xp-pool');
-  pool.id = 'pool-xp';
+  const top = poolBar('pool-xp', 'xp', 'XP to spend');
   const all = button('Level all', 'gold-button small', () => {
-    const before = game.heroes.map(h => h.level);
+    const before = game.heroes.map(h => h.level), xp0 = game.xp;
     const n = levelAll(game);
     if (!n) return;
+    analytics.levelUps(before, game, xp0 - game.xp, 'all', j => jobs[j].name);
     sfx('levelup');
     const learned = game.heroes.flatMap((h, i) => skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
     showNotice({ title: `${n} level${n > 1 ? 's' : ''} gained!`, detail: learned.length ? `New: ${learned.join(', ')}` : 'Your party grows stronger.', tone: 'level' });
@@ -303,7 +427,7 @@ function showHeroes() {
     showHeroes();
   });
   all.id = 'level-all';
-  top.append(pool, all);
+  top.append(all);
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
   // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
@@ -346,8 +470,9 @@ function gearRow(i: number) {
   }
   const capped = row.level >= rowCap(game, i);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
-    const look = gearLevel(row);
+    const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
     if (!upgrade(game, i)) return;
+    analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost, method: 'single' });
     sfx('upgrade');
     if (Math.floor(gearLevel(row) / 5) !== Math.floor(look / 5)) showNotice({ title: 'Reforged!', detail: 'A new look for a stronger item.', gear: i, tone: 'loot' });
     save();
@@ -363,9 +488,8 @@ function gearRow(i: number) {
 }
 
 function updateGear() {
-  const pool = document.getElementById('pool-gold');
-  if (!pool) return;
-  pool.textContent = `${format(game.gold)} gold to spend`;
+  if (!document.getElementById('pool-gold')) return;
+  setPool('pool-gold', game.gold);
   const best = bestUpgrade(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
@@ -377,19 +501,19 @@ function updateGear() {
 
 function showGear() {
   showSheet('gear', 'Gear');
-  const top = node('div', 'pool-bar');
-  const pool = node('strong', 'pool');
-  pool.id = 'pool-gold';
+  const top = poolBar('pool-gold', 'gold', 'gold to spend');
   const best = button('Upgrade best', 'gold-button small', () => {
+    const gold0 = game.gold;
     const n = upgradeBest(game);
     if (!n) return;
+    analytics.gearUpgrade({ slot: 'multiple', cost: gold0 - game.gold, upgrades: n, method: 'best' });
     sfx('upgrade');
     showNotice({ title: `${n} upgrade${n > 1 ? 's' : ''} forged`, detail: 'Gold spent on the best-value gear.' });
     save();
     showGear();
   });
   best.id = 'upgrade-best';
-  top.append(pool, best);
+  top.append(best);
   const found = stashed(game);
   if (found.length) {
     const all = button(`Equip ${found.length} found item${found.length > 1 ? 's' : ''}`, 'gold-button small', () => {
@@ -403,16 +527,8 @@ function showGear() {
     all.id = 'equip-found';
     top.append(all);
   }
-  const looks = node('section', 'looks');
-  looks.append(node('strong', '', `Gear reforges into a new shape every 5 levels`));
-  const grid = node('div', 'look-grid');
-  for (const level of [1, 5, 10, 25, 50, 100]) {
-    const sw = node('div');
-    sw.append(gearPicture(0, { level, tier: 1 }), node('small', '', `Lv ${level}`));
-    grid.append(sw);
-  }
-  looks.append(grid);
-  content.append(top, looks);
+  // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
+  content.append(top);
   game.heroes.forEach((h, idx) => {
     const label = node('h2', 'hero-label', heroNames[idx]);
     label.append(node('span', '', jobs[h.job].name));
@@ -545,7 +661,6 @@ function placeRow(j: JournalEntry, selected: boolean) {
 
 // ---- Shop (Google Play in-app purchases; unavailable on the web build) -------------------
 function showShop() {
-  const scroll = panel === 'shop' ? content.scrollTop : 0;
   showSheet('shop', 'Shop');
   const r = rates(game);
   const intro = shop.state === 'web'
@@ -553,7 +668,7 @@ function showShop() {
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
     : 'Optional boosts if you would rather not wait. Packs scale with the lands you are exploring, go into your XP and gold pools, and never raise your Renown.';
-  content.append(node('p', 'panel-meta shop-intro', intro));
+  content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   for (const p of PRODUCTS) {
     const row = node('div', 'shop-row');
     const info = node('div', 'row-info');
@@ -565,14 +680,13 @@ function showShop() {
     const pending = shop.pendingIds.has(p.id);
     const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : '—');
     const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
-    const b = button(label, 'buy shop-buy', () => { sfx('select'); void shop.buy(p.id); });
+    const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, PRODUCTS.indexOf(p)); void shop.buy(p.id); });
     b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id);
     row.append(node('span', `shop-icon ${p.id.split('.')[3]}`, ''), info, b);
     content.append(row);
   }
   if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them.'));
   content.append(node('p', 'panel-meta', 'No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
-  content.scrollTop = scroll;
   close.focus();
 }
 
@@ -585,13 +699,13 @@ function showSettings() {
     return b;
   };
   body.append(
-    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); }),
-    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); }),
-    toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); }),
+    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); analytics.settingChange('sfx', !game.muted); }),
+    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); analytics.settingChange('music', game.music); }),
+    toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
-    button('Replay the prologue', 'nav-action', () => { sheet.close(); startPrologue(); }),
+    button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours, and keeps walking (up to 600 tiles, avoiding dangerous lands). Dungeons, wrecks, Star Shards and guardians wait for you.`),
@@ -649,6 +763,7 @@ function showAway() {
     : `Away ${duration(p.seconds)}.`;
   const go = button('Collect', 'gold-button', () => {
     const found = collect(game) ?? [];
+    analytics.sessionReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, kills: p.kills, loot: p.loot.length, capped: p.capped });
     sfx('coin');
     save();
     sheet.close();
@@ -668,14 +783,18 @@ function startGame() {
   playing = true;
   music(game.pending ? 'camp' : 'overworld');
   refreshHud();
+  analytics.screen('world');
   if (game.pending) showAway();
 }
 
 function startPrologue() {
   playing = false;
   music('prologue');
+  analytics.screen('prologue');
+  if (!game.introSeen) analytics.tutorialBegin();
   playPrologue(root, {
     onDone: () => {
+      if (!game.introSeen) analytics.tutorialComplete();
       game.introSeen = true;
       save();
       startGame();
@@ -687,9 +806,11 @@ function boot() {
   setMuted(game.muted);
   setMusicEnabled(game.music);
   music('title');
+  analytics.screen('title');
   showTitle(root, {
     continuing: game.introSeen,
     onStart: () => {
+      analytics.gameStart(game.introSeen, game);
       initAudio();
       sfx('select');
       if (!game.introSeen) startPrologue();
@@ -702,11 +823,23 @@ function boot() {
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
 byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
-byId('shop').addEventListener('click', () => { sfx('select'); showShop(); void shop.restore(); });
+byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.viewItemList(PRODUCTS, shop.state); void shop.restore(); });
 byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });
+byId('world-tab').addEventListener('click', () => { if (sheet.open) { sfx('select'); closeSheet(); } });
 close.addEventListener('click', () => sheet.close());
-sheet.addEventListener('cancel', e => { if (panel === 'away') e.preventDefault(); });
-sheet.addEventListener('close', () => { if (!sheet.open) panel = ''; });
+scrim.addEventListener('click', closeSheet);
+hint.addEventListener('click', hideHint);
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.open) { e.preventDefault(); closeSheet(); } });
+window.addEventListener('resize', () => { if (sheet.open) measureChrome(); });
+sheet.addEventListener('close', () => {
+  if (sheet.open) return;
+  panel = '';
+  scrim.hidden = true;
+  footer.inert = false;
+  delete sheet.dataset.panel;
+  selectTab('world');
+  analytics.screen('world');
+});
 document.addEventListener('pointerdown', () => initAudio());
 document.addEventListener('keydown', () => initAudio());
 
@@ -726,7 +859,9 @@ function release(e: PointerEvent) {
   // A short tap without dragging goes to the world (boss door, Leave, castle offers; design §2.10).
   if (e.type === 'pointerup' && dragging.moved < 10 && performance.now() - dragging.t < 500) {
     const r = canvas.getBoundingClientRect();
-    if (world.tap((e.clientX - r.left) / r.width * canvas.width, (e.clientY - r.top) / r.height * canvas.height)) { save(); refreshHud(); }
+    // A quick tap during a chest reveal skips it (the reward is already granted).
+    if (world.revealing) world.skipReveal();
+    else if (world.tap((e.clientX - r.left) / r.width * canvas.width, (e.clientY - r.top) / r.height * canvas.height)) { save(); refreshHud(); }
   }
   dragging = undefined;
   steer = 0;
@@ -759,11 +894,12 @@ function updateActivity() {
     steer = 0;
     dragging = undefined;
     suspendAudio();
+    analytics.flush();
   }
   save();
 }
 document.addEventListener('visibilitychange', updateActivity);
-window.addEventListener('pagehide', () => { if (active) save(); });
+window.addEventListener('pagehide', () => { if (active) save(); analytics.flush(); });
 if (native) {
   void App.addListener('appStateChange', state => {
     androidActive = state.isActive;
@@ -813,6 +949,7 @@ function frame(now: number) {
       showNotice({ title: 'Nice steering!', detail: 'Let go and the party keeps walking on its own, around the whole world.' });
     }
   }
+  setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
   world.draw();
   canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {
@@ -832,6 +969,7 @@ function frame(now: number) {
 }
 world.draw();
 save();
+selectTab('world');
 refreshHud();
 boot();
 void shop.start();

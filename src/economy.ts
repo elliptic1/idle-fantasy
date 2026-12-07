@@ -337,10 +337,13 @@ export function upgradeBest(g: Game) {
 
 // ---- loot -------------------------------------------------------------------
 export function gearType(g: Game, i: number): GearType {
-  const job = jobs[g.heroes[Math.floor(i / 3)].job];
+  const ji = g.heroes[Math.floor(i / 3)].job;
+  const job = jobs[ji];
   if (i % 3 === 0) return job.weapon;
   if (i % 3 === 1) return job.armor;
-  return 'ring';
+  // Trinket: the Warrior and the Thief (the 1.0 Rogue; art.ts cloakHem draws jobs 0 and 2) wear a
+  // cloak drawn on the hero, everyone else a ring.
+  return ji === 0 || ji === 2 ? 'cloak' : 'ring';
 }
 
 export function gearLevel(row: Row) {
@@ -386,9 +389,13 @@ export function lootTier(region: number, roll: number) {
 }
 
 // ---- kills & renown -------------------------------------------------------------
-/** A watched win at encounter level `level` (live play only; offline never calls this). */
-export function recordKill(g: Game, level: number) {
-  g.totalKills++;
+/**
+ * A watched win at encounter level `level` (live play only; offline never calls this). `count` is
+ * the number of monsters in the battle (enemy groups): each counts toward the lifetime total, the
+ * battle counts once toward renown.
+ */
+export function recordKill(g: Game, level: number, count = 1) {
+  g.totalKills += Math.max(1, Math.floor(count));
   // Rounded, not floored: with fights that hurt, the frontier sits a little under party power, so a
   // floor would deadlock the caps (design §4.5).
   const r = Math.floor(Math.max(0, level) + 0.5);
@@ -581,11 +588,28 @@ export function loadSave(storage: { getItem(k: string): string | null; setItem(k
 }
 
 // ---- formatting -----------------------------------------------------------------
+const SUFFIXES = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+/**
+ * Short, fixed-width numbers for the HUD, buttons and floats: up to 9,999 in full,
+ * then three significant digits with a suffix (12.3K, 456K, 4.56M, 1.2B, 7T, 3.1Qa...).
+ * Always rounds down so a price never looks affordable when it is not.
+ */
 export function format(n: number) {
-  const scales = [[1e12, 1e12, 'T'], [1e9, 1e9, 'B'], [1e6, 1e6, 'M']] as const;
-  for (const [min, d, s] of scales) if (n >= min) return (n / d).toPrecision(3).replace(/\.0+$|(\.\d*?)0+$/, '$1') + s;
-  if (n >= 100_000) return `${Math.floor(n / 1000)}K`;
-  return Math.floor(n).toLocaleString('en-US');
+  if (Number.isNaN(n)) return '0';
+  const sign = n < 0 ? '-' : '';
+  n = Math.abs(n);
+  if (n < 10_000) return sign + Math.floor(n).toLocaleString('en-US');
+  if (!Number.isFinite(n)) return sign + '∞';
+  let e = Math.floor(Math.log10(n) / 3);
+  if (e >= SUFFIXES.length) return sign + n.toExponential(2).replace('+', '');
+  let v = n / 1000 ** e;
+  if (v >= 1000 && e + 1 < SUFFIXES.length) { e++; v /= 1000; }
+  if (v < 1) { e--; v *= 1000; }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  const f = 10 ** digits;
+  let text = (Math.floor(v * f * (1 + 1e-12)) / f).toFixed(digits);
+  if (digits) text = text.replace(/\.?0+$/, '');
+  return sign + text + SUFFIXES[e];
 }
 
 export function duration(seconds: number) {

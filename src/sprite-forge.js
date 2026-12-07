@@ -1,9 +1,21 @@
-// Generator from design/sprite-forge.html. Preserve the reference pixel output.
+// Procedural gear icons and names, grown from design/sprite-forge.html.
+//
+// Every level of every item has its own look and name, forever:
+// - Looks: seeded by item line (save seed + slot) + type + rarity tier + level, so the same
+//   item at the same level always draws the same pixels, and every level rerolls the
+//   silhouette parts (blade/head/guard/pommel, staff tops, shield shapes, armor style and
+//   pauldrons, cloak length/hem/clasp, ring band and stone) within its tier's pools. Palettes
+//   mix fixed ramps with generated ones (any hue), engraved runes grow with level, and from
+//   level 1000 every item gets a glow. A safety net guarantees a level never draws exactly
+//   like the level before it. No level cap (1.0 froze at 999 and changed every 5 levels).
+// - Names: see makeName(): a permutation over tiered word pools guarantees one item line
+//   never repeats a name for over a million levels, and a Mk numeral covers the rest.
+// The design page's reference pixels are no longer reproduced (Todd asked for this change).
 // ---------- constants ----------
 const N = 24, C = N - 1, CX = 11;
 const LEVEL_TIERS = [1, 5, 10, 25, 50, 100, 200, 500];
 const LOOK_EVERY = 5;
-const TYPES = ['sword', 'dagger', 'axe', 'spear', 'staff', 'shield', 'helmet', 'armor', 'ring'];
+const TYPES = ['sword', 'dagger', 'axe', 'spear', 'staff', 'shield', 'helmet', 'armor', 'ring', 'cloak'];
 const OUTLINE = '#140e1e';
 
 // palettes: [dark, mid, light, shine]
@@ -39,6 +51,11 @@ const PAL = {
   el_shadow: ['#1a0830', '#481a80', '#9050e0', '#e4c6ff'],
   el_holy: ['#7c5c1c', '#e4c45c', '#fff4b0', '#ffffff'],
   el_venom: ['#183808', '#3e9e16', '#8ee03e', '#e8ffb0'],
+  copper: ['#4a1e12', '#94442a', '#d07a4a', '#f6b88a'],
+  darkiron: ['#1e1e26', '#3e404c', '#666a7a', '#a0a4b4'],
+  brass: ['#4c3812', '#8e6e22', '#c8a444', '#f2dc8e'],
+  mithril: ['#3a5a6a', '#78a8b8', '#b8e2ea', '#f4ffff'],
+  rosegold: ['#5a2a2a', '#a8605a', '#e09c8c', '#ffe0d4'],
 };
 const ELEMENTS = {
   fire:   { glow: '#ff6a1a', gem: 'ruby',     adj: ['Blazing', 'Infernal', 'Cinderborn'], first: ['Ember', 'Cinder', 'Pyre', 'Ash', 'Sunfire'] },
@@ -51,9 +68,31 @@ const ELEMENTS = {
 const ELEMENT_KEYS = Object.keys(ELEMENTS);
 const GEM_KEYS = ['ruby', 'sapphire', 'emerald', 'amethyst', 'topaz'];
 const CLOTH_KEYS = ['cloth_red', 'cloth_blue', 'cloth_green', 'cloth_purple'];
-const METAL_BY_TIER = [['bronze'], ['iron'], ['steel', 'iron'], ['silver', 'steel'], ['silver', 'steel'], ['azure', 'crimson', 'azure'], ['obsidian', 'crimson', 'azure'], ['crystal', 'azure', 'obsidian']];
+const METAL_BY_TIER = [['wood', 'bronze', 'iron', 'copper', 'darkiron'], ['iron', 'bronze', 'copper', 'darkiron', 'brass'], ['steel', 'iron', 'brass', 'darkiron', 'copper'], ['silver', 'steel', 'brass', 'mithril'], ['silver', 'steel', 'mithril', 'rosegold'], ['azure', 'crimson', 'mithril', 'rosegold'], ['obsidian', 'crimson', 'azure', 'mithril'], ['crystal', 'azure', 'obsidian', 'mithril']];
 const FIT_BY_TIER = [['iron'], ['bronze', 'iron'], ['iron', 'bronze'], ['gold', 'bronze', 'silver'], ['gold'], ['gold', 'silver'], ['gold', 'obsidian'], ['gold', 'diamond']];
-const MAT_WORD = { bronze: 'Bronze', iron: 'Iron', steel: 'Steel', silver: 'Silver', gold: 'Golden', azure: 'Azurite', crimson: 'Crimson', obsidian: 'Obsidian', crystal: 'Crystal', flint: 'Flint', wood: 'Oaken', leather: 'Leather' };
+const MAT_WORD = { bronze: 'Bronze', iron: 'Iron', steel: 'Steel', silver: 'Silver', gold: 'Golden', azure: 'Azurite', crimson: 'Crimson', obsidian: 'Obsidian', crystal: 'Crystal', flint: 'Flint', wood: 'Oaken', leather: 'Leather', copper: 'Copper', darkiron: 'Blackiron', brass: 'Brass', mithril: 'Mithril', rosegold: 'Rosegold' };
+
+// ---------- generated palettes: any hue, so colours never run out ----------
+const PROC_WORDS = ['Cinnabar', 'Emberite', 'Amberine', 'Sunsteel', 'Verdite', 'Jadeite', 'Tidesteel', 'Azurine', 'Cobaltite', 'Duskite', 'Violium', 'Rosine'];
+function hsl(h, s, l) {
+  h = ((h % 360) + 360) % 360; s = clamp(s, 0, 100) / 100; l = clamp(l, 0, 100) / 100;
+  const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+/** A 4-tone ramp (dark, mid, light, shine) for a seeded hue; registered as a material key. */
+function procMat(R, kind) {
+  const h = R.int(0, 359);
+  const sat = kind === 'metal' ? R.int(22, 62) : kind === 'gem' ? R.int(60, 90) : R.int(40, 78);
+  const l = kind === 'metal' ? R.int(40, 54) : kind === 'gem' ? R.int(44, 56) : R.int(32, 46);
+  const key = `p_${kind}_${h}_${sat}_${l}`;
+  if (!PAL[key]) {
+    PAL[key] = [hsl(h - 12, sat, l - 27), hsl(h, sat, l), hsl(h + 8, sat - 6, l + 19), hsl(h + 14, sat - 30, Math.min(96, l + 40))];
+    RGB[key] = PAL[key].map(hexRgb);
+    MAT_WORD[key] = PROC_WORDS[Math.floor(h / 30)];
+  }
+  return key;
+}
 
 // ---------- seeded RNG ----------
 function hashStr(s) { let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -462,46 +501,159 @@ function buildRing(g, c) {
   c.parts = { band };
 }
 
-const BUILDERS = { sword: (g, c) => buildSword(g, c, false), dagger: (g, c) => buildSword(g, c, true), axe: buildAxe, spear: buildSpear, staff: buildStaff, shield: buildShield, helmet: buildHelmet, armor: buildArmor, ring: buildRing };
+function buildCloak(g, c) {
+  const R = c.R, t = c.tier, f = c.f;
+  const style = R.pick(t === 0 ? ['short', 'half', 'half'] : t < 3 ? ['short', 'half', 'long'] : ['half', 'long', 'long', 'mantle']);
+  const len = style === 'short' ? 10 : style === 'half' ? 13 : style === 'mantle' ? 8 : 16 + Math.round(f * 2);
+  const flare = style === 'mantle' ? 4 : R.int(1, 3) + (t >= 4 ? 1 : 0);
+  const main = c.wrap === 'leather' ? R.pick(CLOTH_KEYS) : c.wrap;
+  const lining = t >= 2 && R.chance(0.6) ? procMat(R, 'cloth') : R.pick(CLOTH_KEYS);
+  const top = Math.max(2, Math.round((N - len - 4) / 2)), bot = top + 2 + len;
+  const pattern = R.pick(t === 0 ? ['plain', 'tatter', 'stripe'] : t < 4 ? ['plain', 'stripe', 'hem', 'zigzag', 'diamonds'] : ['hem', 'zigzag', 'diamonds', 'runes', 'stripe']);
+  const hwAt = (y) => 3 + (y - top) / (bot - top) * (flare + 2.5);
+  g.newPart();
+  for (let y = top + 2; y <= bot; y++) for (let x = 0; x < N; x++) {
+    const ax = Math.abs(x - CX), hw = hwAt(y);
+    if (ax > hw) continue;
+    if (pattern === 'tatter' && y >= bot - 1 && (x + y) % 3 === 0) continue;
+    let tone = grad(x, y, CX - 1, top + 6, hw + 2, len);
+    if (ax >= hw - 0.8 && x > CX) tone = 0;                     // inner fold shadow
+    let mat = main;
+    if (pattern === 'stripe' && ax % 4 === 1) tone = Math.max(0, tone - 1);
+    if (pattern === 'hem' && y >= bot - 1) mat = c.fit;
+    if (pattern === 'zigzag' && y >= bot - 3 && (y - (bot - 3)) === Math.abs(((x + 1) % 4) - 2)) mat = c.fit;
+    if (pattern === 'diamonds' && y > top + 4 && y < bot - 1 && (Math.abs(x - CX) + y) % 5 === 0 && (x - CX + y) % 2 === 0) mat = lining;
+    if (pattern === 'runes' && y > top + 4 && y < bot - 2 && (x * 7 + y * 3 + c.level) % 11 === 0) { mat = c.gem; tone = 3; }
+    g.set(x, y, mat, tone);
+  }
+  // collar / hood rim in the lining colour
+  g.newPart();
+  for (let y = top; y < top + 3; y++) for (let x = CX - 5; x <= CX + 5; x++) {
+    if (y === top && Math.abs(x - CX) > 3) continue;
+    g.set(x, y, lining, y === top ? 3 : 2);
+  }
+  // clasps (and a chain between them from tier 3)
+  g.newPart();
+  const cs = t >= 4 ? 3 : t >= 1 ? 2 : 1;
+  if (t >= 3) for (let x = CX - 2; x <= CX + 2; x++) g.set(x, top + 2, c.fit, 2);
+  gem(g, CX - 4, top + 1, cs, t >= 2 ? c.gem : c.fit);
+  gem(g, CX + 3, top + 1, cs, t >= 2 ? c.gem : c.fit);
+  c.parts = { style, pattern, lining };
+}
+
+const BUILDERS = { sword: (g, c) => buildSword(g, c, false), dagger: (g, c) => buildSword(g, c, true), axe: buildAxe, spear: buildSpear, staff: buildStaff, shield: buildShield, helmet: buildHelmet, armor: buildArmor, ring: buildRing, cloak: buildCloak };
 
 // ---------- names ----------
+// The noun follows the look (a saber is called a Saber); the rest comes from tiered pools.
+// Name form by level band:
+//   1-9      "Rough Bronze Saber"                 quality (by tier) + material + noun
+//   10-49    "Copper Saber of Embers"             material + noun + of <virtue>
+//   50-199   "Gleaming Wyrmfang"                  adjective + compound
+//   200-999  "Wyrmfang of Seven Winters"          compound + epithet
+//   1000+    "Wyrmfang of the Hallowed Crown"     compound + of the <adjective> <thing>
+// Within a band, the words are picked by a permutation of the level (index * prime + line
+// offset, mod the band's combination count), so one item line never repeats a name inside a
+// band, and bands have different shapes so they can't collide either. Band 1000+ has ~1.2M
+// combinations per line; past that a Mk numeral is appended, so names never repeat at all.
 const NOUNS = {
   sword: ['Sword', 'Blade', 'Longsword'], dagger: ['Dagger', 'Knife', 'Dirk'], axe: ['Axe', 'Hatchet', 'Cleaver'], spear: ['Spear', 'Pike', 'Lance'],
   staff: ['Staff', 'Rod', 'Scepter'], shield: ['Shield', 'Buckler', 'Kite'], helmet: ['Helm', 'Cap', 'Casque'], armor: ['Mail', 'Cuirass', 'Hauberk'], ring: ['Ring', 'Band', 'Signet'],
+  cloak: ['Cloak', 'Cape', 'Mantle'],
 };
 const SUFFIX = {
-  sword: ['fang', 'brand', 'edge', 'bane', 'song', 'reaver'], dagger: ['tooth', 'sting', 'whisper', 'needle'], axe: ['cleaver', 'splitter', 'maw', 'bite'],
-  spear: ['lance', 'spire', 'talon', 'reach'], staff: ['call', 'spire', 'root', 'heart'], shield: ['ward', 'wall', 'bulwark', 'guard'],
-  helmet: ['crown', 'crest', 'visage', 'brow'], armor: ['mantle', 'plate', 'shell', 'heart'], ring: ['loop', 'eye', 'seal', 'coil'],
+  sword: ['fang', 'brand', 'edge', 'bane', 'song', 'reaver', 'oath', 'gleam'], dagger: ['tooth', 'sting', 'whisper', 'needle', 'kiss', 'thorn'], axe: ['cleaver', 'splitter', 'maw', 'bite', 'hewer', 'rend'],
+  spear: ['lance', 'spire', 'talon', 'reach', 'pike', 'strike'], staff: ['call', 'spire', 'root', 'heart', 'bloom', 'wake'], shield: ['ward', 'wall', 'bulwark', 'guard', 'aegis', 'hold'],
+  helmet: ['crown', 'crest', 'visage', 'brow', 'helm', 'halo'], armor: ['mantle', 'plate', 'shell', 'heart', 'hide', 'scale'], ring: ['loop', 'eye', 'seal', 'coil', 'band', 'stone'],
+  cloak: ['shroud', 'veil', 'wing', 'drift', 'shade', 'wrap'],
 };
-const QUALITY = [['Plain', 'Crude', 'Simple', 'Rough'], ['Sturdy', 'Forged', 'Trusty'], ['Tempered', 'Honed', 'Keen'], ['Fine', 'Polished', 'Engraved'], ['Gilded', 'Jeweled', 'Ornate'], ['Runed', 'Exalted', 'Masterwork']];
-const FIRST = ['Wyrm', 'Dawn', 'Dusk', 'Star', 'Moon', 'Raven', 'Lion', 'Rune', 'Oath', 'Gale', 'Iron', 'Wolf'];
-const EPITHET = ['of the Last Dawn', 'of Seven Winters', 'the Unbroken', 'of the Hollow King', 'the Oathkeeper', 'of the Drowned Sun', 'the Worldsplitter', 'of Falling Stars'];
-function makeName(c) {
-  const R = c.R, t = c.tier, type = c.type;
-  let noun = R.pick(NOUNS[type]);
-  const p = c.parts || {};
+const QUALITY = [
+  ['Plain', 'Crude', 'Simple', 'Rough', 'Worn', 'Rustic', 'Homespun'], ['Sturdy', 'Forged', 'Trusty', 'Solid', 'Hardy', 'Stout', 'Reliable'],
+  ['Tempered', 'Honed', 'Keen', 'Balanced', 'Seasoned', 'Hardened', 'Trued'], ['Fine', 'Polished', 'Engraved', 'Burnished', 'Etched', 'Inlaid', 'Chased'],
+  ['Gilded', 'Jeweled', 'Ornate', 'Regal', 'Lustrous', 'Filigreed', 'Noble'], ['Runed', 'Exalted', 'Masterwork', 'Storied', 'Peerless', 'Fabled', 'Sigiled'],
+  ['Mythic', 'Ascendant', 'Starforged', 'Eternal', 'Sovereign', 'Hallowed', 'Primal'], ['Godforged', 'Worldborn', 'Celestial', 'Undying', 'Paragon', 'Empyreal', 'Timeless'],
+];
+const VIRTUE = ['Valor', 'Embers', 'Tides', 'Thorns', 'Echoes', 'the Wolf', 'the Hearth', 'Dawn', 'Ashes', 'Storms', 'the Oak', 'Mercy', 'Ruin', 'Frost', 'the Lantern',
+  'Whispers', 'the Wild', 'Resolve', 'Rivers', 'the Vow', 'Sparks', 'the Fox', 'Cinders', 'the Moon', 'Gales', 'Stone', 'the Owl', 'Mists', 'the Bear', 'Lightning',
+  'Ivy', 'the Tower', 'Thunder', 'the Serpent', 'Starlight', 'Harvest', 'the Hawk', 'Courage', 'Twilight', 'the Deep', 'Brambles', 'Cobalt', 'the Pilgrim', 'Hope',
+  'the Forge', 'Silence', 'Daybreak', 'the Stag', 'Rain', 'Wonder'];
+const FIRST = ['Wyrm', 'Dawn', 'Dusk', 'Star', 'Moon', 'Raven', 'Lion', 'Rune', 'Oath', 'Gale', 'Iron', 'Wolf', 'Ember', 'Cinder', 'Pyre', 'Ash', 'Sun', 'Frost', 'Rime',
+  'Winter', 'Storm', 'Thunder', 'Spark', 'Night', 'Void', 'Grave', 'Shade', 'Halo', 'Bright', 'Lumen', 'Thorn', 'Viper', 'Blight', 'Moss', 'Storm', 'Hollow', 'Gold',
+  'Blood', 'Bone', 'Sky', 'Sea', 'Tide', 'Mist', 'Stone', 'Oak', 'Hawk', 'Bear', 'Fox', 'Stag', 'Owl', 'Drake', 'Glimmer', 'Soul', 'Doom', 'Hope', 'Wild', 'Echo',
+  'Sorrow', 'Glory', 'Crown', 'Dream', 'Fate', 'Wraith', 'Comet'].filter((w, i, a) => a.indexOf(w) === i);
+const ADJ = ['Gleaming', 'Ancient', 'Fabled', 'Hallowed', 'Sundered', 'Wrathful', 'Blazing', 'Glacial', 'Umbral', 'Radiant', 'Stormy', 'Venomous', 'Silent', 'Restless',
+  'Burning', 'Frozen', 'Hidden', 'Wandering', 'Sleeping', 'Shattered', 'Golden', 'Crimson', 'Azure', 'Verdant', 'Ashen', 'Starlit', 'Moonlit', 'Sunlit', 'Hollow',
+  'Endless', 'Forgotten', 'Howling', 'Weeping', 'Thorned', 'Gilded', 'Iron', 'Lost', 'Last', 'First', 'Eternal', 'Fallen', 'Rising', 'Drowned', 'Broken', 'Bright',
+  'Dread', 'Quiet', 'Wild'];
+const EPITHET = ['of the Last Dawn', 'of Seven Winters', 'the Unbroken', 'of the Hollow King', 'the Oathkeeper', 'of the Drowned Sun', 'the Worldsplitter', 'of Falling Stars',
+  'the Lightbringer', 'of Nine Rivers', 'the Unyielding', 'of the Ember Throne', 'the Stormcaller', 'of the Endless Sea', 'the Wanderer', 'of the First Flame',
+  'the Mournful', 'of the Silver Moon', 'the Dawnseeker', 'of Old Kings', 'the Merciless', 'of the Quiet Wood', 'the Shieldbreaker', 'of the Burning Sky',
+  'the Steadfast', 'of a Thousand Oaths', 'the Starborn', 'of the Frozen Peak', 'the Nightwalker', 'of the Lost Choir', 'the Truebound', 'of the Western Wind',
+  'the Kingmaker', 'of the Deep Roots', 'the Ever-Bright', 'of the Pale Rider', 'the Wyrmslayer', 'of the Gilded Age', 'the Fearless', 'of the Twin Suns',
+  'the Faithful', 'of the Ninth Gate', 'the Dreamer', 'of Ashen Fields', 'the Vigilant', 'of the Sunken City', 'the Radiant', 'of the Long Night'];
+const THING = ['Crown', 'Tide', 'Ember', 'Gale', 'Throne', 'Veil', 'Star', 'Wyrm', 'Dawn', 'Choir', 'Abyss', 'Forge', 'Tower', 'Grove', 'Storm', 'Moon', 'Sun', 'Flame',
+  'Gate', 'Peak', 'Vale', 'Sea', 'Sky', 'Oath', 'Wolf', 'Lion', 'Raven', 'Serpent', 'Hearth', 'Spire', 'Comet', 'Hollow', 'Rose', 'Mire', 'Dune', 'Glade', 'Rift',
+  'Keep', 'Harbor', 'Lantern', 'Bell', 'Song', 'Night', 'Frost', 'Cinder', 'Thorn', 'Echo', 'Isle'];
+const PRIME = 1000003;   // coprime with every band's combination count (all small factors)
+
+function roman(n) {
+  const R = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+  let s = ''; for (const [v, r] of R) while (n >= v) { s += r; n -= v; } return s;
+}
+/** Decode `index` in a band with combination count M into digits of the given radices (a permutation of the level). */
+function pickDigits(level, base, line, radices) {
+  const M = radices.reduce((a, b) => a * b, 1);
+  let idx = ((level - base) % M * PRIME + line) % M;
+  return radices.map((r) => { const d = idx % r; idx = Math.floor(idx / r); return d; });
+}
+function nounFor(c) {
+  const R = c.R, t = c.tier, type = c.type, p = c.parts || {};
+  let noun = NOUNS[type][hashStr(`${c.seed}|${type}|noun`) % NOUNS[type].length];
   if (type === 'shield') noun = p.shape === 'round' ? 'Buckler' : p.shape === 'tower' ? 'Tower Shield' : p.shape === 'kite' ? 'Kite Shield' : 'Shield';
   if (type === 'sword' && p.shape === 'saber') noun = 'Saber';
   if (type === 'sword' && p.shape === 'broad') noun = 'Broadsword';
   if (type === 'sword' && p.shape === 'flame') noun = 'Flamberge';
   if (type === 'axe' && p.double) noun = 'Battleaxe';
-  if (type === 'armor') noun = { padded: 'Jerkin', chain: 'Chainmail', scale: 'Scale Mail', plate: R.pick(['Breastplate', 'Cuirass']) }[p.style];
+  if (type === 'armor') noun = { padded: 'Jerkin', chain: 'Chainmail', scale: 'Scale Mail', plate: R.chance(0.5) ? 'Breastplate' : 'Cuirass' }[p.style];
   if (type === 'helmet') noun = p.deco === 'horns' ? 'Horned Helm' : p.deco === 'wings' ? 'Winged Helm' : p.style === 'cap' ? 'Cap' : p.style === 'barbute' ? 'Barbute' : 'Helm';
+  if (type === 'cloak') noun = p.style === 'short' ? 'Capelet' : p.style === 'mantle' ? 'Mantle' : p.style === 'half' ? 'Cape' : 'Cloak';
   if (type === 'staff' && t === 0) noun = 'Walking Staff';
+  return noun;
+}
+function makeName(c) {
+  const t = c.tier, type = c.type, p = c.parts || {}, L = c.level;
   let matKey = c.metal;
   if (type === 'shield' && t <= 1) matKey = 'wood';
   if ((type === 'helmet' || type === 'armor') && t === 0) matKey = 'leather';
   if (type === 'staff' && t < 5) matKey = 'wood';
   if (type === 'ring') matKey = p.band;
-  if (type === 'axe' && t === 0) matKey = 'flint';
-  const word = MAT_WORD[matKey] || 'Iron';
-  const compound = (firsts) => R.pick(firsts) + R.pick(SUFFIX[type]);
-  if (t <= 3) return `${R.pick(QUALITY[t])} ${word} ${noun}`;
-  if (t <= 5) return R.chance(0.5) ? `${R.pick(QUALITY[t])} ${word} ${noun}` : `${R.pick(QUALITY[t])} ${compound(FIRST)}`;
-  const E = ELEMENTS[c.el];
-  if (t === 6) return `${R.pick(E.adj)} ${compound(E.first)}`;
-  return `${compound(E.first)} ${R.pick(EPITHET)}`;
+  if (type === 'cloak') matKey = null;
+  const word = matKey ? (MAT_WORD[matKey] || 'Iron') : '';
+  const noun = nounFor(c);
+  const line = hashStr(`${c.seed}|${type}|${c.rarity}|names`);
+  const SUF = SUFFIX[type];
+  const lead = (s) => (word ? `${word} ` : '') + s;
+  if (L < 10) {
+    const Q = QUALITY[Math.min(t, QUALITY.length - 1)];
+    const [q] = pickDigits(L, 1, line, [Q.length]);
+    return `${Q[q]} ${lead(noun)}`;
+  }
+  if (L < 50) {
+    const [v] = pickDigits(L, 10, line, [VIRTUE.length]);
+    return `${lead(noun)} of ${VIRTUE[v]}`;
+  }
+  if (L < 200) {
+    const [a, f, x] = pickDigits(L, 50, line, [ADJ.length, FIRST.length, SUF.length]);
+    return `${ADJ[a]} ${FIRST[f]}${SUF[x]}`;
+  }
+  if (L < 1000) {
+    const [f, x, e] = pickDigits(L, 200, line, [FIRST.length, SUF.length, EPITHET.length]);
+    return `${FIRST[f]}${SUF[x]} ${EPITHET[e]}`;
+  }
+  const radices = [FIRST.length, SUF.length, ADJ.length, THING.length];
+  const M = radices.reduce((a, b) => a * b, 1);
+  const [f, x, a, th] = pickDigits(L, 1000, line, radices);
+  const cycle = Math.floor((L - 1000) / M);
+  return `${FIRST[f]}${SUF[x]} of the ${ADJ[a]} ${THING[th]}${cycle ? ` Mk ${roman(cycle + 1)}` : ''}`;
 }
 
 // ---------- finishing: center, shade, outline, glow ----------
@@ -521,6 +673,27 @@ function finish(g, c) {
       const i = y * N + x, nx = x + dx, ny = y + dy;
       if (m[i] === null || nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
       const j = ny * N + nx; g.m[j] = m[i]; g.t[j] = t[i]; g.p[j] = p[i];
+    }
+  }
+  // optional re-dye of the most-used material (a lighter / darker / shifted shade)
+  if (c.dye) {
+    const count = {};
+    for (let i = 0; i < N * N; i++) if (g.m[i] !== null) count[g.m[i]] = (count[g.m[i]] || 0) + 1;
+    const from = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    if (from) {
+      const key = `v_${from}_${c.dye}`;
+      if (!PAL[key]) {
+        const [r, gg, b] = RGB[from][1].map((v) => v / 255);
+        const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 2, d = mx - mn;
+        const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+        const h = !d ? 0 : mx === r ? 60 * (((gg - b) / d) % 6) : mx === gg ? 60 * ((b - r) / d + 2) : 60 * ((r - gg) / d + 4);
+        const dl = [10, -10, 18, -16, 6][(c.dye - 1) % 5] + Math.floor((c.dye - 1) / 5) * 4, dh = [0, 0, 14, -14, 28][(c.dye - 1) % 5];
+        const L0 = l * 100 + dl, S0 = sat * 100;
+        PAL[key] = [hsl(h + dh - 10, S0, L0 - 26), hsl(h + dh, S0, L0), hsl(h + dh + 6, S0 - 6, L0 + 18), hsl(h + dh + 10, S0 - 25, Math.min(96, L0 + 38))];
+        RGB[key] = PAL[key].map(hexRgb);
+        MAT_WORD[key] = MAT_WORD[from];
+      }
+      for (let i = 0; i < N * N; i++) if (g.m[i] === from) g.m[i] = key;
     }
   }
   // auto-shade: light comes from the upper-left
@@ -545,9 +718,21 @@ function finish(g, c) {
     const i = y * N + x; if (kind[i]) continue;
     if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => { const xx = x + a, yy = y + b; return xx >= 0 && yy >= 0 && xx < N && yy < N && kind[yy * N + xx] === 1; })) { put(i, OUT_RGB, 255); kind[i] = 2; }
   }
-  // elemental glow + sparkles
-  if (c.el) {
-    const glow = hexRgb(ELEMENTS[c.el].glow);
+  // engraved runes: a few bright marks on the body that multiply with level (2 at 10, 6 by ~640)
+  const runes = c.level >= 10 ? Math.min(8, Math.floor(Math.log2(c.level / 5))) : 0;
+  if (runes) {
+    const RR = makeRng(`${c.seed}|${c.type}|rune|${c.level}`);
+    const rc = RGB[c.gem][3];
+    for (let k = 0, tries = 0; k < runes && tries < 300; tries++) {
+      const i = RR.int(0, N * N - 1);
+      if (kind[i] !== 1 || tone[i] < 1) continue;
+      put(i, rc, 255); k++;
+    }
+  }
+  // elemental glow + sparkles (every item glows from level 1000, in its stone's colour)
+  const glowHex = c.el ? ELEMENTS[c.el].glow : c.level >= 1000 ? PAL[c.gem][2] : null;
+  if (glowHex) {
+    const glow = hexRgb(glowHex);
     const ring = (from, alpha, dither) => {
       const add = [];
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -562,7 +747,7 @@ function finish(g, c) {
     ring(2, 150, false);
     if (c.tier >= 7) ring(3, 90, true);
     const S = makeRng(`${c.seed}|${c.type}|spark|${c.look}`);
-    const count = c.tier >= 7 ? 3 : 2;
+    const count = (c.tier >= 7 ? 3 : 2) + (c.level >= 1000 ? Math.min(3, Math.floor(Math.log10(c.level / 1000)) + 1) : 0);
     for (let k = 0, tries = 0; k < count && tries < 200; tries++) {
       const x = S.int(1, N - 2), y = S.int(1, N - 2);
       let free = true;
@@ -577,23 +762,58 @@ function finish(g, c) {
 }
 
 // ---------- public API ----------
-function generate(seed, type, level) {
-  level = clamp(Math.floor(level), 1, 999);
-  const tier = tierOf(level), look = lookIndex(level);
-  const L = makeRng(`${seed}|${type}|line`);           // identity of this item line (stable across levels)
-  const R = makeRng(`${seed}|${type}|look|${look}`);    // the current look (rerolls every LOOK_EVERY levels)
-  const element = L.pick(ELEMENT_KEYS), cloth = L.pick(CLOTH_KEYS), lineGem = L.pick(GEM_KEYS);
-  const el = tier >= 6 ? element : null;
+function build(seed, type, level, rarity, salt) {
+  const tier = tierOf(level);
+  const L = makeRng(`${seed}|${type}|line`);                                  // identity of this item line
+  const R = makeRng(`${seed}|${type}|${rarity}|lv|${level}${salt ? `|${salt}` : ''}`);  // this level's look
+  const element = L.pick(ELEMENT_KEYS);
+  // Enchanted from tier 4 (level 50) now and then, always from tier 6 (level 200); top-tier
+  // levels often roll another element so their glow keeps changing.
+  const el = tier >= 6 ? (R.chance(0.45) ? element : R.pick(ELEMENT_KEYS)) : tier >= 4 && R.chance(0.2 + 0.15 * (tier - 4)) ? element : null;
+  // Palettes: tier pools, plus generated ramps (any hue) more often as the level climbs.
+  const procChance = level >= 1000 ? 1 : tier >= 2 ? Math.min(0.75, 0.12 + 0.09 * tier) : 0;
+  const metal = R.chance(procChance) ? procMat(R, 'metal') : R.pick(METAL_BY_TIER[tier]);
+  const cloth = tier >= 1 && R.chance(0.45) ? procMat(R, 'cloth') : R.pick(CLOTH_KEYS);
+  const gemKey = tier >= 3 && R.chance(0.3) ? procMat(R, 'gem') : R.pick(GEM_KEYS);
   const c = {
-    seed, type, level, tier, look, R, el, cloth,
+    seed, type, level, tier, look: level, rarity, R, el, cloth,
+    // Size/detail growth: as before up to 500, then keeps creeping up slowly.
     f: clamp(Math.log(level) / Math.log(500), 0, 1),
-    metal: R.pick(METAL_BY_TIER[tier]), fit: R.pick(FIT_BY_TIER[tier]),
-    elMat: el ? 'el_' + el : null, gem: el ? ELEMENTS[el].gem : lineGem,
+    metal, fit: R.pick(FIT_BY_TIER[tier]),
+    elMat: el ? 'el_' + el : null, gem: el ? ELEMENTS[el].gem : gemKey,
   };
-  c.wrap = tier <= 2 ? 'leather' : cloth;
+  c.wrap = tier <= 1 && R.chance(0.6) ? 'leather' : cloth;
+  // Reroll (the previous level drew the same): also re-dye the main material. Even and odd
+  // levels use disjoint dye shades and undyed builds never use them, so a rerolled level can't
+  // match its neighbour whether or not that neighbour was rerolled too.
+  if (salt >= 1) c.dye = 2 * (salt - 1) + 1 + (level % 2);
   const g = new Grid();
   BUILDERS[type](g, c);
   const name = makeName(c);
   const out = finish(g, c);
-  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look, element: el, material: c.metal, parts: c.parts };
-}export { generate, TYPES, LEVEL_TIERS };
+  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look: level, element: el, material: c.metal, parts: c.parts,
+    palette: { metal: PAL[c.metal], fit: PAL[c.fit], cloth: PAL[c.wrap === 'leather' ? cloth : c.wrap], gem: PAL[c.gem] } };
+}
+function pixHash(px) { let h = 2166136261; for (let i = 0; i < px.length; i += 1) { h ^= px[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
+const memo = new Map();
+/**
+ * Icon (24x24 RGBA), name and palette for one item at one level. Deterministic: the same
+ * (seed, type, level, rarity) always returns the same result. `rarity` is the loot tier
+ * (1..8) if the item has one. Level has no cap.
+ */
+function generate(seed, type, level, rarity = 0) {
+  level = clamp(Math.floor(level) || 1, 1, 1e9);
+  const key = `${seed}|${type}|${level}|${rarity}`;
+  const hit = memo.get(key);
+  if (hit) return hit;
+  let out = build(seed, type, level, rarity, 0);
+  if (level > 1) {
+    // Safety net: never draw exactly like the previous level (reroll with a salt if so).
+    const prev = pixHash(build(seed, type, level - 1, rarity, 0).pixels);
+    for (let salt = 1; salt < 8 && pixHash(out.pixels) === prev; salt++) out = { ...build(seed, type, level, rarity, salt), name: out.name };
+  }
+  if (memo.size > 400) memo.delete(memo.keys().next().value);
+  memo.set(key, out);
+  return out;
+}
+export { generate, TYPES, LEVEL_TIERS };

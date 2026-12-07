@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Debug-only overrides so the dev build installs next to the Play build. -->
+<resources>
+    <string name="app_name">Idle Fantasy (dev)</string>
+    <string name="title_activity_main">Idle Fantasy (dev)</string>
+</resources>

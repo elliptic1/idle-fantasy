@@ -1,39 +1,55 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { generate, TYPES, LEVEL_TIERS } from '../src/sprite-forge.js';
 import * as E from '../src/economy';
+import { gearFeel, guardOf, matClass } from '../src/gear-fx';
 import { isMagic, MAGIC_JOBS, REGIONS, SPELLS } from '../src/content';
 
-test('forge matches the reference pixels, kind buffer, and names for all tiers', () => {
-  const html = readFileSync(new URL('../design/sprite-forge.html', import.meta.url), 'utf8');
-  const ref = {};
-  runInNewContext(html.match(/<script id="forge">([\s\S]*?)<\/script>/)![1], ref);
-  for (const seed of ['alpha', 'zeta-9', '12345']) {
+const pixKey = (px: Uint8ClampedArray) => Buffer.from(px).toString('base64');
+
+test('forge: deterministic, readable icons, a new look and a new name at every level', () => {
+  for (const seed of ['alpha', 'zeta-9:4']) {
     for (const type of TYPES) {
-      const seen = new Set();
-      for (const level of LEVEL_TIERS) {
-        const actual = generate(seed, type, level);
-        const expected = (ref as { SpriteForge: { generate: typeof generate } }).SpriteForge.generate(seed, type, level);
-        const key = Buffer.from(actual.pixels).toString('base64');
-        assert.equal(key, Buffer.from(expected.pixels).toString('base64'));
-        assert.equal(actual.name, expected.name);
-        assert.deepEqual(Buffer.from(actual.kind), Buffer.from(expected.kind));
-        assert.ok(actual.kind.filter(k => k === 1).length >= 15);
-        for (let i = 0; i < actual.size; i++) {
-          for (const j of [i, i * actual.size, (i + 1) * actual.size - 1, (actual.size - 1) * actual.size + i]) {
-            assert.notEqual(actual.kind[j], 1);
+      let prev = '';
+      const names = new Set<string>();
+      for (let level = 1; level <= 600; level++) {
+        const it = generate(seed, type, level, 2);
+        const key = pixKey(it.pixels);
+        assert.notEqual(key, prev, `${seed} ${type} ${level} looks like level ${level - 1}`);
+        prev = key;
+        assert.ok(!names.has(it.name), `${seed} ${type} name repeats: ${it.name}`);
+        names.add(it.name);
+        if (level % 50 === 1) {
+          assert.ok(it.kind.filter(k => k === 1).length >= 15, 'enough body pixels to read');
+          for (let i = 0; i < it.size; i++) {   // nothing solid touches the icon edge
+            for (const j of [i, i * it.size, (i + 1) * it.size - 1, (it.size - 1) * it.size + i]) assert.notEqual(it.kind[j], 1);
           }
+          assert.equal(it.palette.metal.length, 4);
         }
-        assert.ok(!seen.has(key));
-        seen.add(key);
       }
-      assert.deepEqual(generate(seed, type, 51).pixels, generate(seed, type, 54).pixels);
     }
   }
+  // Same seed, type, level and rarity: identical (also after the memo is cycled).
+  const a = generate('det', 'sword', 321, 3);
+  for (let i = 0; i < 500; i++) generate('flush', 'axe', i + 1);
+  const b = generate('det', 'sword', 321, 3);
+  assert.equal(pixKey(a.pixels), pixKey(b.pixels));
+  assert.equal(a.name, b.name);
+  assert.ok(TYPES.includes('cloak'));
+  assert.equal(LEVEL_TIERS.length, 8);
 });
 
+test('forge: no level cap; names stay unique far past 1000', () => {
+  for (const type of ['sword', 'cloak', 'ring'] as const) {
+    const names = new Set<string>();
+    for (let level = 900; level < 3900; level++) names.add(generate('hi', type, level, 5).name);
+    assert.equal(names.size, 3000, `${type}: every level from 900 to 3899 has its own name`);
+    const looks = new Set([10_000, 10_001, 1_000_000, 1_000_001].map(l => pixKey(generate('hi', type, l, 5).pixels)));
+    assert.equal(looks.size, 4, 'very high levels still change');
+  }
+  assert.match(generate('hi', 'sword', 1_000 + 2_000_000, 5).name, / Mk [IVXLCDM]+$/);
+  assert.equal(generate('hi', 'sword', 5e9).level, 1e9);
+});
 
 test('XP levels heroes only when tapped; gold upgrades items only when tapped', () => {
   const g = E.newGame(0, 1);
@@ -170,7 +186,16 @@ test('format abbreviates six-digit values without scientific notation or roundin
   assert.equal(E.format(100_000), '100K');
   assert.equal(E.format(193_137), '193K');
   assert.equal(E.format(999_999), '999K');
-  assert.equal(E.format(99_999), '99,999');
+  assert.equal(E.format(99_999), '99.9K');
+  assert.equal(E.format(9_999), '9,999');
+  assert.equal(E.format(12_345), '12.3K');
+  assert.equal(E.format(4_567_890), '4.56M');
+  assert.equal(E.format(1_200_000_000), '1.2B');
+  assert.equal(E.format(7e12), '7T');
+  assert.equal(E.format(3.14e15), '3.14Qa');
+  assert.equal(E.format(999_999_999), '999M');
+  assert.equal(E.format(-12_345), '-12.3K');
+  assert.ok(E.format(1e40).length <= 8);
   assert.equal(E.format(1_000_000), '1M');
 });
 
@@ -328,6 +353,55 @@ test('music context adapter maps world ambience to the director shape', async ()
   assert.equal(musicContextOf({ ...base, inBattle: true, battleKind: 'normal', foeSize: 2 }).battleKind, 'elite');
 });
 
+test('rounds: speed order, no one-shots, guardian check unchanged, underpowered parties lose', async () => {
+  const C = await import('../src/combat');
+  const E = await import('../src/economy');
+  const g = E.newGame(0, 5);
+  // Speed order: an armored hero acts before slower ones; the foe is actor 4.
+  g.gear[2 * 3 + 1].tier = 4;
+  const order = C.turnOrder(g, 0, 0, false, []);
+  assert.equal(order.length, 5);
+  assert.equal(order[0], 2);
+  assert.ok(order.includes(4));
+  // Overpowered party in region 0: HP is raised so the fight still takes >= 2 rounds.
+  for (const h of g.heroes) h.level = 40;
+  const hp = C.battleHp(g, 0, 1);
+  const sim = C.roundSim(g, hp, false, E.BOSS_TIME);
+  assert.ok(hp / (E.partyDps(g) * sim) >= 2 - 1e-9);
+  // Guardian rounds cover exactly the old time limit.
+  assert.equal(C.roundSim(g, 1, true, E.BOSS_TIME) * C.BOSS_ROUNDS, E.BOSS_TIME);
+  // A fresh party deep in region 6 takes heavy hits; at par far lighter.
+  const weak = E.newGame(0, 5);
+  assert.ok(C.foeHit(weak, 6, 1, 0, 1) > 3 * C.foeHit(g, 0, 1, 0, 1));
+});
+
+test('treasure reveal: timings by rarity, sounds, skip, cancel', async () => {
+  const { TreasureReveal, rarityOf } = await import('../src/treasure');
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(t => rarityOf(t).name),
+    ['Common', 'Uncommon', 'Rare', 'Rare', 'Epic', 'Epic', 'Legendary', 'Legendary']);
+  const run = (tier: number, skipAt = -1) => {
+    const r = new TreasureReveal();
+    const sounds: string[] = [];
+    let done = 0, t = 0;
+    r.start({ tier, reward: { kind: 'gold', text: '+5 gold' }, sound: s => sounds.push(s), onDone: () => done++ });
+    while (r.busy && t < 5) { if (skipAt >= 0 && t >= skipAt && t < skipAt + 0.01) r.skip(); r.update(1 / 120); t += 1 / 120; }
+    return { t, sounds, done };
+  };
+  const common = run(1), epic = run(5);
+  assert.ok(Math.abs(common.t - 1.4) < 0.02 && Math.abs(epic.t - 1.8) < 0.02);
+  assert.deepEqual(common.sounds, ['chest', 'coin']);
+  assert.equal(common.done, 1);
+  const skipped = run(5, 0.1);
+  assert.ok(skipped.t < 0.4, `skip finishes quickly (${skipped.t})`);
+  assert.deepEqual(skipped.sounds, ['chest']);
+  assert.equal(skipped.done, 1);
+  const r = new TreasureReveal();
+  r.start({ tier: 1, reward: { kind: 'gold', text: '+1' }, onDone: () => assert.fail('cancel must not call onDone') });
+  r.cancel();
+  assert.equal(r.busy, false);
+  assert.equal(r.update(1), false);
+});
+
 test('not everybody has everything: only magic jobs know spells', () => {
   for (const [job, list] of SPELLS.entries()) {
     for (const s of list) {
@@ -335,4 +409,43 @@ test('not everybody has everything: only magic jobs know spells', () => {
     }
   }
   assert.ok(SPELLS[3].some(s => isMagic(s.element)), 'the Arcanist still casts');
+});
+
+test('gear feel: material, element and type drive swing, trail, impact, hit-stop and sound', () => {
+  assert.equal(matClass('wood'), 'wood');
+  assert.equal(matClass('v_iron_3'), 'iron');
+  assert.equal(matClass('p_metal_200_50_50'), 'alloy');
+  const find = (pred: (f: ReturnType<typeof gearFeel>) => boolean, from: number, to: number) => {
+    for (let s = 0; s < 40; s++) for (let l = from; l <= to; l++) { const f = gearFeel(`fx${s}`, 0, 'sword', l, 1); if (pred(f)) return f; }
+    throw new Error('not found');
+  };
+  const wood = find(f => f.mat === 'wood', 1, 4);
+  const iron = find(f => f.mat === 'iron', 1, 4);
+  const fire = find(f => f.el === 'fire', 50, 600);
+  assert.equal(wood.trail, 0); assert.equal(wood.impact, 'thunk'); assert.equal(wood.sfx, 'thunk');
+  assert.equal(iron.trail, 1); assert.equal(iron.impact, 'spark'); assert.equal(iron.sfx, 'clang');
+  assert.equal(fire.trail, 3); assert.equal(fire.impact, 'fire'); assert.ok(fire.linger > 0); assert.equal(fire.sfx, 'sizzle');
+  assert.ok(wood.windup > iron.windup * 0.95, 'wood winds up at least as long as iron');
+  // Axes are heavier than daggers: longer wind-up and more hit-stop.
+  const axe = gearFeel('w', 0, 'axe', 30, 3), dagger = gearFeel('w', 0, 'dagger', 30, 3);
+  assert.ok(axe.windup > dagger.windup && axe.hitStop > dagger.hitStop);
+  // Calm: hit-stop stays short, timings stay inside the attack window, at any level.
+  for (const l of [1, 7, 60, 333, 5000, 1e6]) for (const t of ['sword', 'axe', 'spear', 'dagger', 'staff'] as const) {
+    const f = gearFeel('calm', 0, t, l, 4);
+    assert.ok(f.hitStop > 0.02 && f.hitStop <= 0.095, `${t} ${l} hit-stop ${f.hitStop}`);
+    assert.ok(f.windup + f.snap < 0.62 && f.sparks <= 16 && f.trailLen <= 9);
+  }
+  // Deterministic, and it keeps changing level to level.
+  assert.deepEqual(gearFeel('d', 3, 'spear', 77, 2), gearFeel('d', 3, 'spear', 77, 2));
+  let same = 0;
+  for (let l = 2; l < 300; l++) {
+    const a = gearFeel('v', 0, 'sword', l - 1, 3), b = gearFeel('v', 0, 'sword', l, 3);
+    if (a.windup === b.windup && a.arc === b.arc && a.sparks === b.sparks && a.trailColor === b.trailColor) same++;
+  }
+  assert.equal(same, 0, 'neighbouring levels never feel identical');
+  // Guards: shields and plate deflect, padded armour puffs.
+  assert.equal(guardOf(gearFeel('g', 4, 'shield', 40, 3)).kind, 'shield');
+  const kinds = new Set<string>();
+  for (let l = 1; l < 200; l += 7) kinds.add(guardOf(gearFeel('g', 1, 'armor', l, 3)).kind);
+  assert.ok(kinds.has('cloth') && (kinds.has('plate') || kinds.has('chain')));
 });

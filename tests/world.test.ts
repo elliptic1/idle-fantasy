@@ -1,0 +1,97 @@
+// World entity lifetime on Big World: nothing visible may vanish on screen (Todd's bug reports: a
+// monster beside a chest disappeared as the party reached the chest), and group fights (design/08)
+// on the sphere: members fall one by one, knocked-out foes never act, the whole group pays out.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+
+// Minimal canvas stand-ins: the world's update logic never needs real pixels.
+const noop = () => {};
+const fakeCtx: unknown = new Proxy({}, {
+  get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop,
+  set: () => true,
+});
+const g0 = globalThis as unknown as { document?: unknown };
+g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
+(globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+const { World } = await import('../src/world');
+
+const signals = new Proxy({}, { get: () => noop }) as never;
+function makeWorld(level = 3) {
+  const g = E.newGame(0, 4242);
+  g.level = level;
+  for (const h of g.heroes) h.level = 80;
+  g.gear.forEach(r => { r.level = 160; r.tier = 6; });
+  const w = new World({ getContext: () => fakeCtx } as never, g, signals);
+  return { w, g, W: w as unknown as Record<string, any> };
+}
+const DT = 1 / 30;
+// The overworld view (world.ts drawWorld: VIEW_X 90 / VIEW_Y 206 at 10 px per tile) spans 9 tiles
+// to each side, about 20.6 ahead and 11.4 behind: anything within that (+ a sprite margin) is visible.
+const onScreen = (l: { side: number; fwd: number }) => Math.abs(l.side) < 9 + 3 && l.fwd < 20.6 + 3 && l.fwd > -11.4 - 3;
+
+test('monsters and chests leave the map only by engaging / opening, or once well off screen', () => {
+  const { w, W } = makeWorld();
+  let engaged = 0, opened = 0;
+  for (let f = 0; f < 30 * 90; f++) {
+    const e = W.enemy, t = W.treasure;
+    const le = e ? w.local(e.p) : null, lt = t ? w.local(t.p) : null;
+    w.update(DT, f >= 30 * 50 && f < 30 * 70 ? 0.6 : 0);   // walk on, then steer away a while so some pass by
+    if (e && W.enemy !== e) {
+      if (W.battle?.foe === e) engaged++;
+      else assert.ok(!onScreen(le!), `a monster vanished on screen at ${le!.side.toFixed(1)}, ${le!.fwd.toFixed(1)}`);
+    }
+    if (t && W.treasure !== t) {
+      if (W.opening || W.revealQueue.length || Math.hypot(lt!.side, lt!.fwd) <= 1.2) opened++;
+      else assert.ok(!onScreen(lt!), 'a chest vanished on screen');
+    }
+    if (W.battle && W.battle.done === 0) W.battle.hp = Math.min(W.battle.hp, 1);   // keep fights short
+    if (W.revealing) w.skipReveal();
+  }
+  assert.ok(engaged > 0, 'encounters happened');
+});
+
+test('a party wipe keeps the foe and any chest on the map (the respawn clears them under the dissolve)', () => {
+  const { w, W } = makeWorld();
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  const foe = { p: w.ahead(1.2, 0), look: { archetype: 1, hue: 40, size: 1, seed: 7 }, name: 'Test Wolf', boss: false };
+  const chest = { p: w.ahead(6, 2), tier: 2 };
+  W.treasure = chest;
+  W.startBattle(foe);
+  W.enemy = foe;   // as drawn behind the stage
+  W.wipe();
+  assert.equal(W.battle, null);
+  assert.equal(W.enemy, foe, 'the foe is still there while the heroes fall');
+  assert.equal(W.treasure, chest, 'the chest is still there while the heroes fall');
+});
+
+test('a group fight: members fall one by one, knocked-out foes never act, the whole group pays out', () => {
+  const { w, g, W } = makeWorld(4);
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  const look = { archetype: 2, hue: 120, size: 1, seed: 99 };
+  const e: any = { p: w.ahead(2, 0), look, name: 'Test Imp', boss: false, level: 4 };
+  W.rollGroup(e, 4, 12345, 0, false);
+  assert.equal(e.group?.length, 4, 'a group of four');
+  assert.match(e.name, /×4|\+3/, 'the group name counts its members');
+  W.startBattle(e);
+  const b = W.battle;
+  const kills0 = g.totalKills;
+  const seenDown = new Set<number>();
+  let labelLeft = false;
+  for (let f = 0; f < 30 * 400 && W.battle; f++) {
+    g.hp = 1;   // the heroes never fall: this test is about the foes
+    const before = b.foes.map((m: any) => m.hp);
+    w.update(DT, 0);
+    b.foes.forEach((m: any, j: number) => {
+      assert.ok(m.hp <= before[j] + 1e-9, 'foe HP only goes down');
+      if (m.hp <= 0) seenDown.add(j);
+    });
+    assert.ok(Math.abs(b.foes.reduce((a: number, m: any) => a + Math.max(0, m.hp), 0) - b.hp) < 1e-6 * b.max + 1e-6, 'pool = sum of members');
+    if (/· \d left/.test(W.status.label)) labelLeft = true;
+    if (W.revealing) w.skipReveal();
+  }
+  assert.equal(W.battle, null, 'the fight ended');
+  assert.equal(seenDown.size, 4, 'every member was knocked out');
+  assert.equal(g.totalKills - kills0, 4, 'each monster counts toward the lifetime total');
+  assert.ok(labelLeft, 'the encounter pill showed "· N left" as members fell');
+});

@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { applyGrant, markGranted, type Game, type PurchaseGrant } from '../economy';
 import { PRODUCTS, productById, type Product } from './catalog';
+import { analytics } from '../analytics';
 
 // Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
 // Rewards are granted only for purchases Play reports as PURCHASED. Tokens are recorded in the
@@ -36,8 +37,11 @@ export interface ShopEvents {
 export class Shop {
   state: ShopState = Capacitor.getPlatform() === 'android' ? 'connecting' : 'web';
   prices = new Map<string, string>();
+  /** Raw price for analytics (value + ISO currency). */
+  priceInfo = new Map<string, { micros: number; currency: string }>();
   pendingIds = new Set<string>();
   private busy = false;
+  private loggedPending = new Set<string>();
   private connecting = false;
   private listening = false;
 
@@ -56,8 +60,8 @@ export class Shop {
     try {
       if (!this.listening) {
         await IdleBilling.addListener('purchasesUpdated', e => {
-          if (e.canceled) this.events.canceled();
-          else if (e.error !== undefined) this.events.error(`Purchase failed (code ${e.error}).`);
+          if (e.canceled) { analytics.purchaseCancel(); this.events.canceled(); }
+          else if (e.error !== undefined) { analytics.purchaseError(e.error); this.events.error(`Purchase failed (code ${e.error}).`); }
           else void this.process(e.purchases ?? [], e.snapshot === true);
         });
         this.listening = true;
@@ -66,7 +70,7 @@ export class Shop {
       if (!c.available) { this.state = 'unavailable'; this.events.changed(); return; }
       const { products } = await IdleBilling.queryProducts({ ids: PRODUCTS.map(p => p.id) });
       this.prices.clear();
-      for (const p of products) this.prices.set(p.id, p.price);
+      for (const p of products) { this.prices.set(p.id, p.price); this.priceInfo.set(p.id, { micros: p.priceMicros, currency: p.currency }); }
       this.state = 'ready';
       this.events.changed();
       await this.restore();
@@ -91,7 +95,8 @@ export class Shop {
     this.busy = true;
     try {
       const r = await IdleBilling.purchase({ id });
-      if (!r.launched) this.events.error('The store could not start this purchase.');
+      if (!r.launched) { analytics.purchaseError(r.responseCode); this.events.error('The store could not start this purchase.'); }
+      else analytics.beginCheckout(p, this.priceInfo.get(id)?.micros, this.priceInfo.get(id)?.currency);
     } catch {
       this.events.error('The store is not available right now.');
     } finally {
@@ -107,7 +112,7 @@ export class Shop {
       for (const id of pu.productIds) {
         const product = productById(id);
         if (!product) continue;
-        if (pu.state === 'pending') { this.pendingIds.add(id); this.events.pending(product); continue; }
+        if (pu.state === 'pending') { if (!this.loggedPending.has(pu.token)) { this.loggedPending.add(pu.token); analytics.purchasePending(product); } this.pendingIds.add(id); this.events.pending(product); continue; }
         if (pu.state !== 'purchased') continue;
         this.pendingIds.delete(id);
         const before = structuredClone(g);
@@ -126,7 +131,11 @@ export class Shop {
           this.events.error('Purchase will be retried when progress can be saved.');
           continue;
         }
-        if (result) this.events.granted(product, result);
+        if (result) {
+          const price = this.priceInfo.get(id);
+          analytics.purchase(product, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency, xp: result.xp, gold: result.gold });
+          this.events.granted(product, result);
+        }
         try {
           await IdleBilling.finish({ token: pu.token, consume: product.consumable });
         } catch { /* retried via restore() on the next connect */ }

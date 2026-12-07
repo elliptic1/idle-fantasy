@@ -284,6 +284,21 @@ export class JobBattle {
     this.foeTimer += dt / (this.slowT > 0 ? this.slowK : 1);
     if (this.foeTimer < FOE_EVERY) return null;
     this.foeTimer -= FOE_EVERY;
+    return this.land(g, pain !== undefined);
+  }
+
+  /**
+   * [groups] A foe's turn in world.ts's FF-style rounds: `pain` (fraction of the party HP pool,
+   * already scaled by painScale()) lands on one hero right away, with Cover and Ward as in foeStep.
+   */
+  foeTurn(g: Game, pain: number): FoeHit | null {
+    if (!this.foe) return null;
+    this.acc += pain;
+    return this.land(g, true);
+  }
+
+  private land(g: Game, pool: boolean): FoeHit | null {
+    if (!this.foe) return null;
     const targets = [0, 1, 2, 3].filter(k => !this.down[k] && !this.airborne[k]);
     if (!targets.length) return null;
     let target = targets[hash(this.foe.seed, this.foeTurns++, 7) % targets.length];
@@ -297,7 +312,6 @@ export class JobBattle {
     const blocked = this.protectTurns > 0;
     // Pool mode: the pool damage since the last turn lands on one hero (x4: one of four shares);
     // protect already scaled the pool via painScale(). Standalone mode uses the threat estimate.
-    const pool = pain !== undefined;
     let frac = (pool ? this.acc * 4 : this.threat) * ARMOR_CLASS_DAMAGE[job.armorClass] / job.hp;
     this.acc = 0;
     if (covered) frac *= this.coverK;

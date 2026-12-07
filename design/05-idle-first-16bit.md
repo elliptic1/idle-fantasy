@@ -59,7 +59,7 @@ Keep https://elliptic1.github.io/idle-fantasy/play/ working (GitHub Pages serves
 
 **Pools (t170u).** Battles add **XP** (primary, big green number on the HUD with a per-minute rate) and **gold**. Nothing is auto-spent.
 - *Heroes* screen: tap a hero to buy one level (`8·L^1.5·1.14^L` XP), or **Level all** (always buys the cheapest level next). Levels raise ATK and teach five original spells/skills per job at fixed levels. Spells cast automatically every 4th action.
-- *Gear* screen: tap to upgrade a slot with gold (`base·L^1.25·1.15^L·1.6^(tier-1)`), or **Upgrade best** (greedy best power-per-gold). Weapon = attack, armor = speed, trinket = XP/gold find. sprite-forge art changes every 5 levels and on tier jumps.
+- *Gear* screen: tap to upgrade a slot with gold (`base·L^1.25·1.15^L·1.6^(tier-1)`), or **Upgrade best** (greedy best power-per-gold). Weapon = attack, armor = speed, trinket = XP/gold find. sprite-forge art changes every 5 levels and on tier jumps; the Gear screen never previews future looks (1.1: they are a surprise, announced by a 'Reforged!' notice when reached).
 - Loot from chests and rare monster drops auto-equips if it is a higher tier; otherwise it is salvaged for gold.
 
 **Regions.** Ten regions around the planet (Sunpetal Downs → The Veilward Rim), each with its own palette, flora, monster roster (16 original archetypes × hue × size) and a guardian.
