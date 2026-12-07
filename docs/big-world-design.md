@@ -388,7 +388,7 @@ Todd: distant features on the horizon must come from the actual world in that di
   - The result reads as layered parallax: near hills strong and dark and sliding fast, mid ranges paler, far peaks faint blue and nearly still.
 - **Landmarks** are drawn after the terrain as pixel silhouettes in the same haze: tower, volcano with smoke, great tree, ice peak, crystal, castle.
   - Each stands on its terrain height and is clipped by the occlusion profile of nearer terrain in its column, so a castle can hide behind a ridge.
-  - Inside ~14 tiles it leaves the skyline and is the map sprite instead.
+  - Once its map sprite is on the visible map (about 8.6 tiles ahead) it leaves the skyline; there is no gap in between.
 
 **Steering by tapping.** A tap above the horizon line first checks the landmark boxes, then the terrain segment under the finger in that column, giving its world point and distance.
 - `headToward` sets the intended heading along the great circle toward it ("Heading for Castle Ravenhold" or "Heading for the peaks"). Roaming then trends there (§3.1), and the camera turns so it stays centred on the horizon.

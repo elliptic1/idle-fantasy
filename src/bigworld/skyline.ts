@@ -13,8 +13,10 @@ export const FOCAL_X = 90 / Math.tan(FAN);
 /** Terrain and landmark view distances (tiles). */
 export const MAX_VIEW = 600;
 export const LANDMARK_VIEW = 750;
-/** Nearest distance drawn on the skyline; nearer things are on the map. */
+/** Nearest terrain distance on the skyline (the map shows nearer ground). */
 export const NEAR = 14;
+/** Landmarks hand over to their map sprite only once that sprite is on the visible map (≈8.6 tiles ahead). */
+export const LANDMARK_NEAR = 4;
 const EYE = 10, S_K = 60, S_D0 = 60;
 
 /** Screen scale at distance d: grows continuously as the party approaches. */
@@ -90,7 +92,7 @@ export function visibleLandmarks(seed: number, p: V3, up: V3): SkyLandmark[] {
     if (angle(g.p, p) * RADIUS > LANDMARK_VIEW + 550) continue;
     for (const lm of landmarksOf(seed, g.id)) {
       const { bearing, d } = bearingOf(p, up, lm.p);
-      if (d < NEAR || d > LANDMARK_VIEW || Math.abs(bearing) > FAN) continue;
+      if (d < LANDMARK_NEAR || d > LANDMARK_VIEW || Math.abs(bearing) > FAN) continue;
       out.push({ lm, bearing, d, x: screenX(bearing), scale: scaleAt(d) });
     }
   }

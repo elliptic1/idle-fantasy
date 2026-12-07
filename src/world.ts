@@ -1,10 +1,10 @@
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
-import { BLOCKED, castleOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, TILE } from './bigworld/interior-draw';
-import { compass, placeLine, villagerLine, wrap } from './bigworld/town-talk';
+import { compass, placeLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { track } from './bigworld/track';
 import { Chart, WIN } from './bigworld/stream';
 import { placeForRegion } from './bigworld/place';
@@ -1261,9 +1261,13 @@ export class World {
     const moved = !sky.p || angle(sky.p, p) * RADIUS > 0.75 || !sky.up || angle(sky.up, up) > 0.5 * Math.PI / 180;
     if (moved || (sky.pending && !sky.queue.length && this.clock - sky.at > 0.15)) {
       sky.p = p; sky.up = up; sky.at = this.clock; sky.pending = false;
-      sky.queue = [];
-      for (let k = 0; k < SKY_COLS; k += 2) sky.queue.push(k);
-      for (let k = 1; k < SKY_COLS; k += 2) sky.queue.push(k);
+      // Columns still waiting from the last rebuild go first, so none stays stale while the camera turns.
+      const order: number[] = [];
+      for (let k = 0; k < SKY_COLS; k += 2) order.push(k);
+      for (let k = 1; k < SKY_COLS; k += 2) order.push(k);
+      const waiting = new Set(sky.queue);
+      sky.queue = [...sky.queue, ...order.filter(k => !waiting.has(k))];
+      sky.hf.budget = 60;
       sky.marks = [];
       for (const s of visibleLandmarks(g.seed, p, up)) {
         // Close enough to stand on the visible map: the map sprite shows it instead (one version only).
@@ -1274,7 +1278,7 @@ export class World {
       }
     }
     if (sky.queue.length) {
-      sky.hf.budget = 60;
+      sky.hf.budget = Math.max(sky.hf.budget, 30);
       const lc = sky.layer.getContext('2d')!;
       const cw = W / SKY_COLS;
       for (const idx of sky.queue.splice(0, SKY_COLS / 2)) {
@@ -1330,7 +1334,7 @@ export class World {
   /** A tap on the skyline steers toward what is there (design §3.2). */
   private tapSky(x: number, y: number): boolean {
     const sky = this.sky;
-    if (!sky || this.defeat || this.battle || y > HORIZON + 14) return false;
+    if (!sky || this.defeat || this.battle || this.travel || y > HORIZON + 14) return false;
     const hits = sky.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.yb + 3);
     if (hits.length) {
       const m = hits.sort((a, b) => a.s.d - b.s.d)[0].s;
@@ -1870,13 +1874,22 @@ export class World {
     const s = this.inside!, p = s.poi.p;
     const north = tangent(p, [0, 0, 1]), east = cross(north, p);
     const dirTo = (q: V3) => { const t = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); return compass(Math.atan2(dot(t, east), dot(t, north))); };
-    const places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair'; dir: string }[] = [];
+    const places: { name: string; kind: TalkContext['places'][number]['kind']; dir: string }[] = [];
     let shard: string | undefined;
     for (const q of this.chart.pois) {
       if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
       if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
       else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
     }
+    // Wonders are seen from far away (design §3.2): the nearest one within 700 tiles is worth a rumour.
+    let wonder: { name: string; p: V3; d: number } | null = null;
+    for (const g of this.planet.regions) {
+      if (angle(g.p, p) * RADIUS > 1300) continue;
+      const wd = wonderOf(this.game.seed, g.id);
+      const d = wd ? angle(wd.p, p) * RADIUS : 1e9;
+      if (wd && d > 30 && d < 700 && (!wonder || d < wonder.d)) wonder = { name: wd.name, p: wd.p, d };
+    }
+    if (wonder) places.push({ name: wonder.name, kind: 'wonder', dir: dirTo(wonder.p) });
     return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
   }
 

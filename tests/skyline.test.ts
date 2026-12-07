@@ -102,14 +102,14 @@ test('walking toward a landmark makes it grow continuously, centred on the headi
   assert.ok(target);
   let p = pl.spawn, f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
   let last = 0, steps = 0;
-  while (angle(p, target) * RADIUS > 20) {
+  while (angle(p, target) * RADIUS > 6) {
     const s = visibleLandmarks(seed, p, f).find(v => angle(v.lm.p, target!) < 1e-9);
     assert.ok(s, 'stays on the skyline while approaching');
     assert.ok(Math.abs(s.x - 90) < 1, 'straight ahead is the screen centre');
     assert.ok(s.scale > last, 'grows every step');
     assert.ok(Math.abs(s.scale - scaleAt(s.d)) < 1e-12);
     last = s.scale;
-    const n = walk(p, f, 25); p = n.p; f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
+    const n = walk(p, f, Math.min(25, angle(p, target) * RADIUS - 5)); p = n.p; f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
     steps++;
   }
   assert.ok(steps >= 15);

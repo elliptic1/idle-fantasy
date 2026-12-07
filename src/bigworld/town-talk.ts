@@ -5,7 +5,7 @@ import { ihash } from './noise';
 export interface TalkContext {
   region: string;
   /** Nearby places worth a rumour, with a compass direction from the town. */
-  places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair'; dir: string }[];
+  places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair' | 'wonder'; dir: string }[];
   /** Direction to a Star Shard in view, if any. */
   shard?: string;
   port: boolean;
@@ -38,6 +38,10 @@ const CASTLE = [
   '{name} is {dir} of here. The court is generous to travellers, they say.',
   'If you pass {name} out {dir}, the armory there keeps a fine blade or two.',
 ];
+const WONDER = [
+  'On a clear day you can see {name} from the hill, off to the {dir}. Tap it and walk there, my gran says.',
+  '{name} stands {dir} of here. Folk climb it for the view. Some come back.',
+];
 const LAIR = ['Something big sleeps {dir} of here. Even the wolves walk around it.'];
 const WRECK = ['A ship went down {dir} of the harbour. The tide still brings up coins some mornings.'];
 const SHARD = [
@@ -64,7 +68,7 @@ export function villagerLine(seed: number, town: number, npc: number, day: numbe
   const place = ctx.places.length ? ctx.places[(h >>> 12) % ctx.places.length] : null;
   if (ctx.shard && roll < 15) return fill(pick(SHARD), { dir: ctx.shard });
   if (place && roll < 55) {
-    const pool = place.kind === 'castle' ? CASTLE : place.kind === 'lair' ? LAIR : place.kind === 'wreck' ? WRECK : RUMOUR;
+    const pool = place.kind === 'castle' ? CASTLE : place.kind === 'lair' ? LAIR : place.kind === 'wreck' ? WRECK : place.kind === 'wonder' ? WONDER : RUMOUR;
     return fill(pick(pool), { name: place.name, dir: place.dir });
   }
   if (roll < 65) return pick(QUEST);
