@@ -124,6 +124,8 @@ The web build has no payment path, so these never fire there except `view_item_l
 | `dungeon_enter` | 🔌 | `theme`, `floors`, `floor` | Big World `src/bigworld/track.ts`, via `setTrackSink` |
 | `dungeon_clear` | 🔌 | `theme`, `floors` | Same. Kept alongside the event-bus `dungeon_cleared`, so a cleared dungeon logs both. |
 | `castle_visit` | 🔌 | `first`, `region` | Same |
+| `town_visit` | 🔌 | `port`, `first`, `region` | Same. Overlaps the bus-driven `town_discovered` on a first visit. |
+| `npc_talk` | 🔌 | `role` (villager · innkeeper · shopkeeper · priest · board · ruler · guard · smith · merchant · sage), `kind` (`town` · `castle`) | Same |
 | `shard_found` | 🔌 | `shard_id`, `counted`, `total` | Big World. Also counts toward `earn_virtual_currency` with `shards` / `exploration`. |
 
 The classic world uses `danger` = region index + 1. Big World passes its own danger/encounter level.
@@ -157,7 +159,7 @@ import { analytics, bridgeWorldEvents } from './analytics';
 bridgeWorldEvents(analytics, world.events);
 ```
 
-`WORLD_EVENT_MAP` in `src/analytics/game.ts` maps the bus events to analytics events: `region_entered`, `boss_defeated`, `town_arrived`, `port_arrived`, `landmark_reached`, `dungeon_cleared`, `wreck_cleared`, `shard_found` and `ocean_crossed`. It also accepts the proposed events `party_wiped {regionId, level}`, `party_respawned {regionId, at}` and `ocean_embarked {regionId, portId}`. You can emit those, or call `analytics.partyWipe()`, `analytics.partyRespawn()` and `analytics.oceanEmbark()` directly. Big World's `src/bigworld/track.ts` stubs (`dungeon_enter`, `dungeon_clear`, `castle_visit`) connect with one more line: `setTrackSink((name, props) => analytics.track(name, props))`. `kill` is deliberately left out, because earnings are batched from the save totals. Big World also replaces the classic boss, region and travel call sites in `world.ts` / `main.ts`. When merging, keep the `analytics.*` one-liners next to the matching code.
+`WORLD_EVENT_MAP` in `src/analytics/game.ts` maps the bus events to analytics events: `region_entered`, `boss_defeated`, `town_arrived`, `port_arrived`, `landmark_reached`, `dungeon_cleared`, `wreck_cleared`, `shard_found` and `ocean_crossed`. It also accepts the proposed events `party_wiped {regionId, level}`, `party_respawned {regionId, at}` and `ocean_embarked {regionId, portId}`. You can emit those, or call `analytics.partyWipe()`, `analytics.partyRespawn()` and `analytics.oceanEmbark()` directly. Big World's `src/bigworld/track.ts` stubs (`dungeon_enter`, `dungeon_clear`, `castle_visit`, `town_visit`, `npc_talk`) connect with one more line: `setTrackSink((name, props) => analytics.track(name, props))`. `kill` is deliberately left out, because earnings are batched from the save totals. Big World also replaces the classic boss, region and travel call sites in `world.ts` / `main.ts`. When merging, keep the `analytics.*` one-liners next to the matching code.
 
 **Quests.** Call `analytics.questAccept({ quest_id, quest_type, danger, source, region_id })`, then `questComplete`, `questClaim` (with `reward_xp` / `reward_gold`) and `questAbandon`. Use `analytics.screen('quests')` for a quests screen if it does not go through `showSheet` (which logs automatically).
 
