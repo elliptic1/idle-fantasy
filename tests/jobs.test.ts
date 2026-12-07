@@ -49,7 +49,7 @@ test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers', () => {
       if (a.element) assert.ok(ELEMENTS.includes(a.element), a.id);
       assert.ok(j.ai.includes(a.kind), `${j.id}: the AI uses ${a.kind} (${a.id})`);
     }
-    for (const rule of j.ai) assert.ok(j.abilities.some(a => a.kind === rule), `${j.id}: rule ${rule} has an ability`);
+    for (const rule of j.ai) assert.ok([...j.abilities, ...j.adv.abilities].some(a => a.kind === rule), `${j.id}: rule ${rule} has an ability`);
     assert.ok((TYPES as string[]).includes(j.weapon) && ['armor', 'shield', 'helmet'].includes(j.armor), j.id);
     assert.ok(/^#[0-9a-f]{6}$/i.test(j.color) && /^#[0-9a-f]{6}$/i.test(j.look.main), j.id);
     colors.add(j.color);
@@ -476,4 +476,65 @@ test('class change: renown alternative, force API and old saves without the fiel
   const bad = sanitizeJobsState({ promoted: ['yes', 1, true, null], cutscene: 'true' }, old);
   assert.deepEqual(bad.promoted, [false, false, true, false]);
   assert.equal(bad.cutscene, false);
+});
+
+// ---- "not everybody has everything" (docs §13) --------------------------------------------------
+test('strict kits: only magic jobs know spells; physical jobs get weapon skills only', async () => {
+  const { isSpell, spellTier, MAGIC_JOB_IDS, PHYSICAL_JOB_IDS, SHIELD_JOB_IDS } = await import('../src/jobs/data');
+  const { isMagic, PHYSICAL } = await import('../src/content');
+  for (const j of JOBS) {
+    const magicJob = MAGIC_JOB_IDS.includes(j.id);
+    if (!magicJob) assert.deepEqual(j.magic.base, [], `${j.id} is not a magic job: no spell schools`);
+    if (PHYSICAL_JOB_IDS.includes(j.id)) assert.deepEqual(j.magic.adv, [], `${j.id} is physical in both forms`);
+    for (const [form, list, schools] of [['base', j.abilities, j.magic.base], ['adv', j.adv.abilities, j.magic.adv]] as const) {
+      for (const a of list) {
+        if (isSpell(a)) {
+          assert.ok((schools as readonly string[]).includes(a.school), `${j.id} (${form}) must not cast ${a.name} (${a.school})`);
+          assert.ok(spellTier(a) <= j.magic.maxTier, `${j.id}: ${a.name} is tier ${spellTier(a)} > ${j.magic.maxTier}`);
+        } else if (a.school === 'dark') {
+          assert.equal(j.id, 'darkknight', `${a.name}: only the Dark Knight wields the dark sword`);
+          assert.ok(a.kind === 'sacrifice' || a.kind === 'drain', `${a.name}: dark sword skills cost or drain HP`);
+        } else {
+          assert.ok(!isMagic(a.element), `${j.id}: weapon skill ${a.name} carries magic (${a.element})`);
+        }
+      }
+    }
+    // hero-level skills (1.0 "spells"): non-mages only physical (Dark Knight: dark sword)
+    if (!magicJob) for (const s of E.skillList(id(j.id))) {
+      assert.ok(PHYSICAL.includes(s.element) || (j.id === 'darkknight' && s.element === 'shadow'), `${j.id}: hero skill ${s.name} is magic (${s.element})`);
+    }
+  }
+  // every magic job really casts
+  for (const m of MAGIC_JOB_IDS) assert.ok(JOBS[id(m)].abilities.some(isSpell), `${m} casts`);
+  // hybrids
+  const red = JOBS[id('redmage')];
+  assert.ok([...red.abilities, ...red.adv.abilities].filter(isSpell).every(a => spellTier(a) === 1 && (a.school === 'white' || a.school === 'black')), 'Red Mage: low-tier white/black only');
+  assert.ok(red.abilities.some(a => !isSpell(a)), 'Red Mage also fences');
+  const pal = JOBS[id('paladin')];
+  assert.equal(pal.abilities.filter(isSpell).length, 0, 'Paladin: no spells before the class change');
+  const palSpells = pal.adv.abilities.filter(isSpell);
+  assert.ok(palSpells.length >= 1 && palSpells.length <= 2, 'Lightbringer: a couple of spells');
+  assert.ok(palSpells.every(a => a.school === 'white' && (a.kind === 'heal' || a.element === 'holy')), 'Lightbringer: holy / heal only');
+  const dk = JOBS[id('darkknight')];
+  assert.equal([...dk.abilities, ...dk.adv.abilities].filter(isSpell).length, 0, 'Dark Knight: no spells');
+  assert.ok(dk.abilities.some(a => a.kind === 'sacrifice' && a.school === 'dark'), 'Dark Knight: dark sword with HP cost');
+  // gear: mages never wear heavy armor or shields; only knights and paladins carry shields
+  for (const j of JOBS) {
+    if (MAGIC_JOB_IDS.includes(j.id)) { assert.notEqual(j.armorClass, 'heavy', `${j.id}: no heavy armor`); assert.notEqual(j.armor, 'shield', `${j.id}: no shield`); }
+    if (j.armor === 'shield') assert.ok(SHIELD_JOB_IDS.includes(j.id), `${j.id}: only knights and paladins carry shields`);
+  }
+  assert.deepEqual(JOBS.filter(j => j.armor === 'shield').map(j => j.id).sort(), [...SHIELD_JOB_IDS].sort());
+});
+
+test('battle: a Knight never casts (weapon skill turns are physical), a Black Mage does', () => {
+  const g = fresh();
+  const b = new JobBattle();
+  b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: 1, seed: 7, biome: 0, atSea: false });
+  g.heroes[0].job = id('knight');
+  const knightSkill = E.skillList(id('knight'))[4];
+  const k = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: knightSkill, foeGold: 10 }, 1);
+  assert.equal(k.spell, false, `Knight's ${k.name} is not a spell`);
+  g.heroes[3].job = id('blackmage');
+  const m = b.act(g, 3, { atk: 10, crit: false, roll: 1, special: null, foeGold: 10 }, 1);
+  assert.equal(m.spell, true, `Black Mage's ${m.name} is a spell`);
 });

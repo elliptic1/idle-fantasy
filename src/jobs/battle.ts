@@ -3,7 +3,8 @@
 // it asks act() what a hero does and foeStep() when the foe strikes.
 import { eff, partyPower, type Game } from '../economy';
 import type { Element, Spell } from '../content';
-import { ARMOR_CLASS_DAMAGE, jobOf, type Ability } from './data';
+import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, type Ability } from './data';
+import { isMagic } from '../content';
 import { chooseAction, type BattleSnapshot, type Choice } from './ai';
 import { learnedAbilities } from './progression';
 import { ownElementOf, terrainElement, weaknessOf } from './weakness';
@@ -39,6 +40,8 @@ export interface ActOut {
   selfCost: number;
   weak: boolean;
   choice: Choice['rule'];
+  /** A spell (cast pose, magic burst); false for weapon skills, ki, songs, dances, dark sword. */
+  spell: boolean;
 }
 export interface FoeHit { target: number; frac: number; covered: boolean; ko: boolean; blocked: boolean }
 
@@ -143,7 +146,7 @@ export class JobBattle {
 
   /** Hero i acts. foeHpFrac is the foe's HP before this action. */
   act(g: Game, i: number, input: ActInput, foeHpFrac: number): ActOut {
-    const out: ActOut = { skip: false, dmg: 0, hits: 1, name: null, element: null, support: false, heals: [], raised: [], gold: 0, flee: false, selfCost: 0, weak: false, choice: 'attack' };
+    const out: ActOut = { skip: false, dmg: 0, hits: 1, name: null, element: null, support: false, heals: [], raised: [], gold: 0, flee: false, selfCost: 0, weak: false, choice: 'attack', spell: false };
     if (!this.foe || this.down[i]) { out.skip = true; return out; }
     this.turns++;
     const job = jobOf(g.heroes[i].job);
@@ -176,12 +179,17 @@ export class JobBattle {
     const ab: Ability | undefined = choice.ability;
     if (!ab) {
       // Plain attack, or the hero-level skill every 4th action (as in 1.0).
-      if (input.special) { out.name = input.special.name; hit(input.special.power, input.special.element); }
+      if (input.special) {
+        out.name = input.special.name;
+        out.spell = job.magic.base.length > 0 && isMagic(input.special.element);   // only mages cast their hero-level skill
+        hit(input.special.power, input.special.element);
+      }
       else hit(1, null);
       return out;
     }
     c[ab.id] = ab.cd;
     out.name = ab.name;
+    out.spell = isSpell(ab);
     const mag = job.mag;
     switch (ab.kind) {
       case 'strike': hit(ab.power, ab.element, ab.hits ?? 1); break;

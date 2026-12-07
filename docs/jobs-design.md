@@ -25,15 +25,15 @@ The index is the save value (`hero.job`). Indices 0–3 keep their 1.0 meaning, 
 | 3 | Black Mage (was Arcanist) | Elemental magic | staff | armor · robe | bolt cast | +15% XP |
 | 4 | White Mage | Heal, raise, ward | staff | helmet · robe | holy cast | — |
 | 5 | Monk | Fists, counters, self-heal | staff (knuckle staff) | helmet · light | flurry | +20% battle gold |
-| 6 | Red Mage | Light magic of both kinds | sword | armor · light | slash + cast | +15% XP |
-| 7 | Paladin | Cover, holy blade, heal | sword | shield · heavy | overhead smash | party attacks faster |
+| 6 | Red Mage | Low-tier white + black magic, rapier | sword | armor · light | slash + cast | +15% XP |
+| 7 | Paladin | Cover, shield (holy/heal spells only after the class change) | sword | shield · heavy | overhead smash | party attacks faster |
 | 8 | Ranger | Bow volleys | dagger (bow drawn) | helmet · light | bow shot | more chests and loot |
 | 9 | Dragoon | Jump | spear | armor · heavy | jump | +20% battle gold |
 | 10 | Summoner | Summons | staff | helmet · robe | bolt cast | +15% XP |
 | 11 | Bard | Songs (buffs, regen) | dagger (harp drawn) | helmet · light | strum | party attacks faster |
 | 12 | Ninja | Throw, speed | dagger | helmet · light | throw | more chests and loot |
 | 13 | Samurai | Quick-draw | sword | armor · heavy | quick-draw | +20% battle gold |
-| 14 | Dark Knight | Power for HP | sword | armor · heavy | overhead smash | +20% battle gold |
+| 14 | Dark Knight | Dark sword: power for HP (no spells) | sword | armor · heavy | overhead smash | +20% battle gold |
 | 15 | Time Mage | Haste, slow | staff | helmet · robe | bolt cast | party attacks faster |
 | 16 | Blue Mage | Monster lore | sword | helmet · light | slash + cast | +15% XP |
 | 17 | Geomancer | Terrain magic | axe | helmet · light | overhead smash | more chests and loot |
@@ -50,7 +50,7 @@ The index is the save value (`hero.job`). Indices 0–3 keep their 1.0 meaning, 
 - **Cost.** Job level n → n+1 costs `ceil(levelCost(max(heroLevel, 3n)) × (0.5 + 0.25n))` XP. It follows the hero's level, so it stays a real choice next to a hero level at every stage of the game.
 - **Cap.** `jobLevelCap = min(8, 2 + renown)`. Like the hero and gear caps, it rises only with watched wins.
 - **Abilities.** Each job learns 3–5 abilities at job levels 1, 2, 4, 6 (and 8 for some). They're used automatically by the battle AI (§5).
-- **Hero-level skills** (the 1.0 "spells", learned with hero levels at 3/9/18/32/55) stay. Jobs 0–3 keep their 1.0 lists exactly. New jobs get five original skills on the same power curve. The AI uses them as its default every-4th-action special, as in 1.0.
+- **Hero-level skills** (the 1.0 "spells", learned with hero levels at 3/9/18/32/55) stay. Jobs 0–3 keep their 1.0 levels and power, but Warrior, Knight and Rogue skills are now physical weapon skills only (§13). New jobs get five original skills on the same power curve. The AI uses them as its default every-4th-action special, as in 1.0.
 
 Ability effect kinds (data in `src/jobs/data.ts`, executed by `src/jobs/battle.ts`):
 
@@ -253,18 +253,18 @@ Sage are already base jobs here, so the advanced names avoid clashing with them:
 | Job | Grown-up form | New abilities |
 |---|---|---|
 | Warrior | **Champion** | Valor Rend (JL 1), Rally Cry (JL 5) |
-| Knight | **Templar** | Bulwark (JL 1), Sacred Lance (JL 5) |
+| Knight | **Templar** | Bulwark (JL 1), Grand Lance (JL 5) |
 | Thief | **Nightblade** | Mug (JL 1), Blade Storm (JL 5) |
 | Black Mage | **Black Wizard** | Firestorm (JL 1), Glacier (JL 3), Thunderhead (JL 5) |
 | White Mage | **White Wizard** | Full Mend (JL 1), Rebirth (JL 3), Holy Lance (JL 5) |
 | Monk | **Master** | Iron Body (JL 1), Dragon Palm (JL 5) |
-| Red Mage | **Red Wizard** | Searing Cross (JL 1), Mend More (JL 3) |
-| Paladin | **Lightbringer** | Dawn Shield (JL 1), Radiant Blade (JL 5) |
+| Red Mage | **Red Wizard** | Riposte (JL 1), Frost Flick (JL 3) |
+| Paladin | **Lightbringer** | Cure (JL 1), Dawn Guard (JL 3), Holy (JL 5) |
 | Ranger | **Sniper** | Deadeye (JL 1), Storm of Arrows (JL 5) |
-| Dragoon | **Wyrmlord** | Sky Dive (JL 1), Wyrm Breath (JL 5) |
+| Dragoon | **Wyrmlord** | Sky Dive (JL 1), Wyrm Fang (JL 5) |
 | Summoner | **Evoker** | Call Tidewyrm (JL 1), Call Starfather (JL 5) |
 | Bard | **Minstrel** | Heroic Anthem (JL 1), Requiem (JL 5) |
-| Ninja | **Kage** | Mirror Blades (JL 1), Thunder Scroll (JL 5) |
+| Ninja | **Kage** | Mirror Blades (JL 1), Grand Throw (JL 5) |
 | Samurai | **Sword Saint** | Moonlit Draw (JL 1), Thousand Petals (JL 5) |
 | Dark Knight | **Dread Knight** | Soul Eater (JL 1), Black Moon (JL 5) |
 | Time Mage | **Chronomancer** | Hourglass Hold (JL 1), Comet (JL 5) |
@@ -300,3 +300,75 @@ fires once per hero.
 **Tests.** `tests/jobs.test.ts` covers: data validity (unique names and ids, AI coverage), the
 eligibility rules and the renown alternative, `force`, permanence across job change and save round
 trip, the stat, HP and gear-cap bump, analytics, and old or corrupt saves.
+
+
+## 13. Not everybody has everything: strict kits
+
+Hard design rule from Todd: each job has a strict, distinct kit, and **spells belong to magic jobs**.
+It is enforced in data (`src/jobs/data.ts`) and by tests that fail if any non-magic job has a spell.
+
+**Schools.** Every ability has a `school`.
+
+- **Spells:** `white`, `black`, `time`, `summon`, `blue`, `geo`. Their tier (1–3) comes from their
+  strength via `spellTier()`.
+- **Not spells:** `weapon` (Cover, Power Strike, Jump, Steal, Throw, Kick, Aim…), `ki` (Monk),
+  `song` (Bard), `dance` (Dancer) and `dark` (the Dark Knight's dark sword).
+- Weapon, ki, song and dance skills may only carry a physical element (`slash` or `earth`) or none.
+
+**Who casts.**
+
+- **Mages** may cast only their own schools: White Mage, Black Mage, Red Mage, Time Mage,
+  Summoner, Sage, Blue Mage, Geomancer, and their grown-up Wizard forms (`MAGIC_JOB_IDS`).
+- **Pure physical jobs** never cast, in either form: Warrior, Knight, Monk / Master, Thief,
+  Ninja, Samurai, Berserker, Dragoon, Ranger (`PHYSICAL_JOB_IDS`). Their hero-level skills are
+  physical too.
+- **Performers** (Bard, Dancer) use songs and dances, not spells.
+- **Deliberate, limited hybrids:**
+  - **Red Mage / Red Wizard:** tier-1 white and black spells only, plus rapier skills.
+  - **Paladin:** no spells at all until the class change. The Lightbringer then gets exactly
+    two: Cure (heal) and Holy.
+  - **Dark Knight:** a dark sword that costs HP (Dark Edge, Night Fall, Abyss) or drains it
+    (Life Thief, Soul Eater). Not spells.
+
+**Gear.**
+
+- Mages never wear heavy armor or shields: their armor class is robe or light.
+- Only Knights and Paladins carry shields (`SHIELD_JOB_IDS`), so only they get the best shields.
+- Heavy armor goes to Warrior, Knight, Paladin, Dragoon, Samurai, Dark Knight and Berserker.
+
+**Presentation.**
+
+- Only spells use the cast pose, the ranged step, the magic burst and the spell sound.
+- Weapon skills, stances, steals, songs and the dark sword swing or strum the weapon instead.
+- `JobBattle.act` returns `spell`, and `world.ts` passes `physical = !spell` to the turn
+  queue.
+- The 1.0 bug where the Knight "cast" Dawn Oath, Aegis Wave and Starlit Charge is fixed both
+  here and on fix-gold-hud (`334ec20`). Those skills are now Guardian Strike, Bulwark Charge and
+  Lancer's Charge (physical). The Warrior and the Rogue lost their storm and shadow skills the
+  same way.
+
+**Matrix** (italic = spell, with school and tier):
+
+| Job | Type | Spells | Abilities | Grown-up adds | Weapon | Armor slot | Armor class |
+|---|---|---|---|---|---|---|---|
+| Warrior / Champion | Physical | none | Power Slash, Sunder, Brace, Twin Cleave, Last Stand | Valor Rend, Rally Cry | sword | body armor | heavy |
+| Knight / Templar | Physical | none | Guard, Lance Drive, Shield Wall, Valor Thrust | Bulwark, Grand Lance | spear | shield (best) | heavy |
+| Thief / Nightblade | Physical | none | Pilfer, Slip Away, Backstab, Shadowstep, Gilded Fingers | Mug, Blade Storm | dagger | helmet / hat | light |
+| Black Mage / Black Wizard | Mage | black, tier ≤ 3 | *Ember* (black 1), *Frost* (black 1), *Bolt* (black 1), *Inferno* (black 2), *Void Tide* (black 3) | *Firestorm* (black 3), *Glacier* (black 3), *Thunderhead* (black 3) | staff | body armor | robe |
+| White Mage / White Wizard | Mage | white, tier ≤ 3 | *Mend* (white 1), *Revive* (white 2), *Ward* (white 1), *Mend All* (white 2), *Radiance* (white 2) | *Full Mend* (white 3), *Rebirth* (white 3), *Holy Lance* (white 3) | staff | helmet / hat | robe |
+| Monk / Master | Physical | none | Twin Fist, Inner Calm (ki), Rising Palm, Hundred Blows | Iron Body (ki), Dragon Palm | staff | helmet / hat | light |
+| Red Mage / Red Wizard | Hybrid mage | white+black, tier ≤ 1 | *Flicker* (black 1), *Mend* (white 1), *Chill* (black 1), Fencer’s Lunge, *Spark* (black 1) | Riposte, *Frost Flick* (black 1) | sword | body armor | light |
+| Paladin / Lightbringer | Hybrid (spells after class change) | — → white, tier ≤ 2 | Shelter, Shield Strike, Vigil, Crusader Strike | *Cure* (white 1), Dawn Guard, *Holy* (white 2) | sword | shield (best) | heavy |
+| Ranger / Sniper | Physical | none | Aim, Twin Arrows, Piercing Arrow, Arrow Rain | Deadeye, Storm of Arrows | dagger | helmet / hat | light |
+| Dragoon / Wyrmlord | Physical | none | Leap, Wyrm Thrust, High Leap, Wyrmbite | Sky Dive, Wyrm Fang | spear | body armor | heavy |
+| Summoner / Evoker | Mage | summon, tier ≤ 3 | *Call Cinderwyrm* (summon 3), *Call Rimefox* (summon 3), *Call Thunderroc* (summon 3), *Call Stonebear* (summon 3), *Call Dawnstag* (summon 3) | *Call Tidewyrm* (summon 3), *Call Starfather* (summon 3) | staff | helmet / hat | robe |
+| Bard / Minstrel | Performer | none | Marching Tune (song), Soothing Air (song), Battle Hymn (song), Shrill Note (song) | Heroic Anthem (song), Requiem (song) | dagger | helmet / hat | light |
+| Ninja / Kage | Physical | none | Shuriken, Vanish, Throw, Thousand Stars | Mirror Blades, Grand Throw | dagger | helmet / hat | light |
+| Samurai / Sword Saint | Physical | none | Quick Draw, Petal Cut, Moon Arc, Golden Edge | Moonlit Draw, Thousand Petals | sword | body armor | heavy |
+| Dark Knight / Dread Knight | Physical (dark sword) | none | Dark Edge (dark), Life Thief (dark), Night Fall (dark), Abyss (dark) | Soul Eater (dark), Black Moon (dark) | sword | body armor | heavy |
+| Time Mage / Chronomancer | Mage | time, tier ≤ 3 | *Quicken* (time 1), *Drag* (time 1), *Gravity Well* (time 2), *Meteor Rain* (time 3) | *Hourglass Hold* (time 2), *Comet* (time 3) | staff | helmet / hat | robe |
+| Blue Mage / Lore Master | Mage | blue, tier ≤ 3 | *Learned Lore* (blue 1), *Dew Drop* (blue 1), *Mimic Roar* (blue 2), *Star Breath* (blue 2) | *Beast Mimicry* (blue 3), *White Wind* (blue 2) | sword | helmet / hat | light |
+| Geomancer / Earthwarden | Mage | geo, tier ≤ 3 | *Lay of the Land* (geo 1), *Moss Balm* (geo 1), *Quake* (geo 2), *Wild Ground* (geo 2) | *Living World* (geo 3), *Spring Water* (geo 2) | axe | helmet / hat | light |
+| Dancer / Muse | Performer | none | Whirl (dance), Healing Step (dance), Sword Dance, Grand Waltz (dance) | Starlight Waltz (dance), Grand Finale (dance) | dagger | helmet / hat | light |
+| Berserker / Warlord | Physical | none | Frenzy, Crushing Blow, Bloodlust, Rampage | Skull Splitter, Blood Feast | axe | body armor | heavy |
+| Sage / Archsage | Mage | white+black, tier ≤ 3 | *Kindle* (black 1), *Mend* (white 1), *Revive* (white 2), *Tempest* (black 2), *Aurora* (white 2) | *Full Revival* (white 3), *Primal Word* (white 3) | staff | body armor | robe |

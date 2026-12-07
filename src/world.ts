@@ -985,9 +985,9 @@ export class World {
       const healed = r.heals.reduce((t, x) => t + x.amount, 0) - r.selfCost;
       if (healed) g.hp = Math.max(0.01, Math.min(1, (g.hp ?? 1) + healed / 4));
       b.hp = Math.max(0, b.hp - r.dmg);
-      if (r.support || (r.name && !(r.choice === 'attack' && !special))) b.cast[i] = 0;
+      if (r.spell) b.cast[i] = 0;
       else b.swing[i] = 0;
-      const physical = r.choice === 'strike' || r.choice === 'drain' || r.choice === 'sacrifice' || r.choice === 'jump' || (r.choice === 'dance' && !r.support);
+      const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
       queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
         support: r.support, weak: r.weak, gold: r.gold, physical,
         heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) })),
