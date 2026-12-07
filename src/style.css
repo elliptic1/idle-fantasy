@@ -236,3 +236,15 @@ h1, h2, p { margin: 0; }
 .chip.on { border-color: #ffe066; color: #ffe066; }
 #gate[data-danger="mid"] { color: #ffd166; }
 #gate[data-danger="high"] { color: #ff7a7a; }
+
+/* [jobs] job cards and picker on the Heroes screen */
+.job-card strong { overflow-wrap: anywhere; }
+.job-pick { margin: -1.2cqw 0 3cqw; border: 1px solid #3c3f52; border-radius: 8px; padding: 0 2cqw; background: #262a3a; }
+.job-pick summary { cursor: pointer; padding: 2cqw 0; min-height: 44px; display: flex; align-items: center; color: #ffe8b0; font-size: clamp(13px, 3.2cqw, 18px); }
+.job-pick .job-row { gap: 2cqw; }
+.job-pick .job-row > span { flex: 1; min-width: 0; }
+.job-pick .job-row small { color: var(--subtle); }
+.job-pick .job-row.locked { opacity: .72; }
+.job-pick .job-row .portrait { width: 32px; height: 32px; flex: none; image-rendering: pixelated; }
+.job-pick .chip { min-height: 40px; flex: none; }
+.job-pick .chip:disabled { opacity: .5; }

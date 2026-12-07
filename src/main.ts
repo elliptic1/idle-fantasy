@@ -17,6 +17,10 @@ import { placeForRegion } from './bigworld/place';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace } from './party';
 import { PRODUCTS } from './iap/catalog';
+import { jobsSection } from './jobs/ui';
+import { canJobLevel, noteTown, refreshUnlocks } from './jobs/progression';
+import { JOB_INDEX, jobOf } from './jobs/data';
+import { jobLevel } from './jobs/state';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -121,6 +125,9 @@ const world = new World(canvas, game, {
   save,
   region: () => { refreshHud(); if (panel === 'map') showMap(); },
 });
+// [jobs] remember the last town/port for job changes
+world.events.on('town_arrived', e => noteTown(game, e, world.pos));
+world.events.on('port_arrived', e => noteTown(game, e, world.pos));
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
 if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game };
 
@@ -157,7 +164,13 @@ function refreshHud() {
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${Math.ceil(s.timer)}s` : s.label;
   encounter.classList.toggle('battle', s.battle);
   encounter.classList.toggle('boss', s.boss);
-  byId('heroes-ready').hidden = !game.heroes.some((_, i) => canLevel(game, i));
+  byId('heroes-ready').hidden = !game.heroes.some((_, i) => canLevel(game, i) || canJobLevel(game, i));
+  // [jobs] free unlocks (renown / job levels) as soon as they are met
+  const fresh = refreshUnlocks(game);
+  if (fresh.length) {
+    showNotice({ title: `New job${fresh.length > 1 ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`, detail: 'Change jobs on the Heroes screen while at a town.', tone: 'level' });
+    save();
+  }
   byId('gear-ready').hidden = !game.gear.some((_, i) => canUpgrade(game, i));
   if (panel === 'heroes') updateHeroes();
   if (panel === 'gear') updateGear();
@@ -181,7 +194,7 @@ function heroRow(i: number) {
   const known = spells(h);
   const next = nextSpell(h);
   info.append(
-    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level}`),
+    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level} · JL ${jobLevel(game, i)}`),
     node('small', '', `ATK ${format(attack(game, i))} · SPD ${(1 / interval(game, i)).toFixed(2)}/s`),
     node('small', 'spells', known.length ? `Spells: ${known.map(s => s.name).join(', ')}` : 'No spells yet'),
   );
@@ -234,26 +247,20 @@ function showHeroes() {
   top.append(pool, all);
   content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
   game.heroes.forEach((_, i) => content.append(heroRow(i)));
-  content.append(node('h2', 'hero-label', 'Jobs'));
-  game.heroes.forEach((h, i) => {
-    const r = node('div', 'job-row');
-    const select = node('select');
-    select.setAttribute('aria-label', `${heroNames[i]}’s job`);
-    jobs.forEach((job, j) => {
-      const o = node('option', '', job.name);
-      o.value = String(j);
-      select.append(o);
-    });
-    select.value = String(h.job);
-    select.addEventListener('change', () => {
-      h.job = Number(select.value);
-      sfx('select');
+  // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
+  content.append(jobsSection({
+    game, node, button, portrait,
+    where: () => ({ inTown: world.ambience.inTown, pos: world.pos }),
+    changed: (sound, n) => {
+      sfx(sound);
+      if (n) showNotice({ ...n, tone: 'level' });
       save();
+      refreshHud();
+      const top = content.scrollTop;
       showHeroes();
-    });
-    r.append(node('span', '', `${heroNames[i]} · ${jobs[h.job].perk}`), select);
-    content.append(r);
-  });
+      content.scrollTop = top;
+    },
+  }));
   updateHeroes();
   close.focus();
 }

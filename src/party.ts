@@ -14,6 +14,7 @@
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
 import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
 import { gearType, jobs, type Game } from './economy';
+import { jobOf, type Anim } from './jobs/data';
 import type { Element } from './content';
 import type { Sfx } from './audio';
 
@@ -109,7 +110,7 @@ export function partyFwd(i: number, _b?: unknown) {
 }
 
 function stepLen(i: number) {
-  return ranged(i, cur.spell !== null) ? FORMATION.stepRanged : FORMATION.stepMelee;
+  return ranged(i, cur.spell !== null && !cur.extra?.physical) ? FORMATION.stepRanged : FORMATION.stepMelee;
 }
 
 /** 0..1 how far hero i has stepped out of the arc for its turn. */
@@ -140,6 +141,25 @@ const qHits = new Uint8Array(Q);
 const qSpell: (string | null)[] = new Array(Q).fill(null);
 const qEl: (Element | null)[] = new Array(Q).fill(null);
 let qHead = 0, qLen = 0, qPendingDmg = 0;
+// [jobs] support turns (heals, buffs, steal, leap) and real foe turns driven by jobs/battle.ts.
+/** Extra presentation for a turn (all optional). */
+export interface TurnExtra {
+  support?: boolean;
+  heals?: { target: number; amount: number }[];
+  gold?: number;
+  weak?: boolean;
+  /** A named physical move (swing, not a cast). */
+  physical?: boolean;
+  /** Foe turns: damage shown on the hit hero, and why it was reduced. */
+  amount?: number; ko?: boolean; blocked?: boolean; covered?: boolean;
+}
+const qFoe = new Uint8Array(Q);
+const qExtra: (TurnExtra | null)[] = new Array(Q).fill(null);
+let foeDriven = false;
+let heroDown: readonly boolean[] = [false, false, false, false];
+let heroAir: readonly boolean[] = [false, false, false, false];
+/** [jobs] Live hero states from jobs/battle.ts (downed heroes kneel, leaping ones leave the field). */
+export function setHeroStates(down: readonly boolean[], air: readonly boolean[]) { heroDown = down; heroAir = air; }
 const HERO_TURN = 0.62;  // seconds per hero turn at Normal pace (sped up when the queue backs up)
 const FOE_TURN = 0.6;
 const FOE_EVERY = 2.6;   // a cosmetic foe turn after this long without one
@@ -148,6 +168,7 @@ const FOE_IMPACT = 0.45;
 const cur = {
   active: false, kind: 0, hero: -1, target: -1, t: 0, dur: 1, impacted: false,
   dmg: 0, crit: false, hits: 1, spell: null as string | null, el: null as Element | null,
+  extra: null as TurnExtra | null,
 };
 const turnsTaken = new Uint16Array(4);
 let battleRef: BattleView | null = null;
@@ -165,6 +186,7 @@ function resetFor(b: BattleView) {
   foeTurns = 0;
   foeShake = 0;
   deathFade = 0;
+  foeDriven = false;
   turnsTaken.fill(0);
   fLive.fill(0);
   fxEl = null;
@@ -174,7 +196,7 @@ function resetFor(b: BattleView) {
  * Queue a hero action that the sim has already resolved (damage is already off the foe's
  * HP). Called from world.ts's fight() instead of spawning floats directly.
  */
-export function queueTurn(b: BattleView, hero: number, dmg: number, crit: boolean, spell: string | null, el: Element | null) {
+export function queueTurn(b: BattleView, hero: number, dmg: number, crit: boolean, spell: string | null, el: Element | null, extra: TurnExtra | null = null) {
   if (b !== battleRef) resetFor(b);
   qPendingDmg += dmg;
   if (qLen === Q) {
@@ -185,6 +207,21 @@ export function queueTurn(b: BattleView, hero: number, dmg: number, crit: boolea
   }
   const k = (qHead + qLen) % Q;
   qHero[k] = hero; qDmg[k] = dmg; qCrit[k] = crit ? 1 : 0; qHits[k] = 1; qSpell[k] = spell; qEl[k] = el;
+  qFoe[k] = 0; qExtra[k] = extra;
+  qLen++;
+}
+
+/**
+ * [jobs] Queue a real foe turn (jobs/battle.ts already applied the damage): the foe lunges at
+ * `target`, and the hit shows over that hero. Turns off the cosmetic foe turns for this fight.
+ */
+export function queueFoeTurn(b: BattleView, target: number, extra: TurnExtra) {
+  if (b !== battleRef) resetFor(b);
+  foeDriven = true;
+  if (qLen === Q) return;
+  const k = (qHead + qLen) % Q;
+  qHero[k] = target; qDmg[k] = 0; qCrit[k] = 0; qHits[k] = 1; qSpell[k] = null; qEl[k] = null;
+  qFoe[k] = 1; qExtra[k] = extra;
   qLen++;
 }
 
@@ -206,17 +243,25 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (b.hp <= 0 && !cur.active && qLen === 0) deathFade = Math.min(1, deathFade + dt / 0.4);
   const k = COMBAT_PACES[pace].k;
   if (!cur.active) {
-    if (qLen) {
+    if (qLen && qFoe[qHead]) {
+      // [jobs] a real foe turn
       const q = qHead;
       qHead = (qHead + 1) % Q; qLen--;
+      cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null; cur.extra = qExtra[q];
+      cur.target = qHero[q];
+      cur.dur = Math.max(0.3, FOE_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
+    } else if (qLen) {
+      const q = qHead;
+      qHead = (qHead + 1) % Q; qLen--;
+      cur.extra = qExtra[q];
       cur.active = true; cur.kind = 0; cur.hero = qHero[q]; cur.t = 0; cur.impacted = false;
       cur.dmg = qDmg[q]; cur.crit = qCrit[q] === 1; cur.hits = qHits[q]; cur.spell = qSpell[q]; cur.el = qEl[q];
       cur.dur = Math.max(0.24, HERO_TURN * k / (1 + 0.45 * Math.min(qLen, 6)));
       turnsTaken[cur.hero]++;
       if (cur.spell) floatAt(1, cur.hero, cur.spell, '#bfe8ff', 0, 0, 8, cur.dur + 0.25);
-    } else if (b.hp > 0 && b.done <= 0 && b.elapsed > 1 && sinceFoe > FOE_EVERY * k) {
+    } else if (!foeDriven && b.hp > 0 && b.done <= 0 && b.elapsed > 1 && sinceFoe > FOE_EVERY * k) {
       sinceFoe = 0;
-      cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null;
+      cur.active = true; cur.kind = 1; cur.t = 0; cur.impacted = false; cur.spell = null; cur.extra = null;
       cur.target = mix32(b.foe.look.seed, foeTurns++) % 4;
       cur.dur = FOE_TURN * k;
     }
@@ -225,7 +270,15 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   cur.t += dt / cur.dur;
   if (!cur.impacted && cur.t >= (cur.kind ? FOE_IMPACT : IMPACT)) {
     cur.impacted = true;
-    if (cur.kind === 0) {
+    const x = cur.extra;
+    if (cur.kind === 0 && x?.support) {
+      // [jobs] heal / buff / steal / leap: numbers over the allies, nothing on the foe.
+      for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
+      if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
+      if (cur.el) { fxEl = cur.el; fxAge = 0; }
+      sound('spell');
+    } else if (cur.kind === 0) {
+      if (x?.weak) floatAt(0, cur.hero, 'Weak', '#9fe8ff', 0, -10, 7, 0.8);
       qPendingDmg = Math.max(0, qPendingDmg - cur.dmg);
       foeShake = 0.16;
       const text = `${fmt(cur.dmg)}${cur.crit ? '!' : ''}${cur.hits > 1 ? ` x${cur.hits}` : ''}`;
@@ -235,6 +288,13 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
       impactKind = cur.spell ? 4 : impactOf(weaponOf(cur.hero));
       impactAge = 0; impactHero = cur.hero;
       sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
+    } else if (x) {
+      // [jobs] real foe damage
+      if (x.amount && x.amount > 0) floatAt(2, cur.target, `-${fmt(x.amount)}`, '#ff7a6a', 0, 0, 9, 1.0);
+      if (x.ko) floatAt(2, cur.target, 'Down', '#c8c0d8', 0, -10, 7, 1.1);
+      else if (x.covered) floatAt(2, cur.target, 'Cover', '#cfe6ff', 0, -10, 7, 0.8);
+      else if (x.blocked) floatAt(2, cur.target, 'Ward', '#e8f4ff', 0, -10, 7, 0.8);
+      sound('hit');
     } else {
       const shield = gameRef ? gearType(gameRef, cur.target * 3 + 1) === 'shield' : false;
       floatAt(2, cur.target, shield ? 'Block' : 'Dodge', shield ? '#cfe6ff' : '#e8e0d0', 0, 0, 8, 0.8);
@@ -270,14 +330,49 @@ function recoil(i: number) {
 }
 
 // ---- gear lookups ----------------------------------------------------------------------------
-function weaponOf(i: number) { return gameRef ? gearType(gameRef, i * 3) : 'sword'; }
+// [jobs] Attack style comes from the job (jobs/data.ts anim): the first five reuse the weapon
+// animations below (sword swing, spear thrust, dagger stab/throw, staff bolt, axe smash).
+const ANIM_STYLE: Record<Anim, string> = {
+  slash: 'sword', thrust: 'spear', stab: 'dagger', bolt: 'staff', smash: 'axe',
+  flurry: 'flurry', shoot: 'shoot', jump: 'jump', strum: 'strum', spin: 'spin', iai: 'iai',
+};
+const styleOf = (g: Game, i: number) => ANIM_STYLE[jobOf(g.heroes[i].job).anim];
+function weaponOf(i: number) { return gameRef ? styleOf(gameRef, i) : 'sword'; }
 function ranged(i: number, spell: boolean) {
   const w = weaponOf(i);
-  return spell || w === 'staff' || (w === 'dagger' && turnsTaken[i] % 2 === 0);
+  return spell || w === 'staff' || w === 'shoot' || w === 'strum' || (w === 'dagger' && turnsTaken[i] % 2 === 0);
 }
 /** Impact spark style: 0 slash, 1 pierce, 2 blunt burst, 3 arcane, 4 spell (element burst). */
 function impactOf(w: string) {
-  return w === 'spear' ? 1 : w === 'axe' ? 2 : w === 'staff' ? 3 : 0;
+  return w === 'spear' || w === 'shoot' || w === 'jump' ? 1 : w === 'axe' || w === 'flurry' ? 2 : w === 'staff' || w === 'strum' ? 3 : 0;
+}
+
+// [jobs] Hand-held props drawn instead of the weapon icon (the gear row stays a dagger).
+function drawProp(ctx: Ctx, kind: 'bow' | 'harp', x: number, y: number, glow: string, pull: number) {
+  if (kind === 'bow') {
+    for (let k = -7; k <= 7; k++) box(ctx, '#7c5038', x + 3 - Math.round(Math.abs(k) * Math.abs(k) / 16), y - 8 + k, 2, 1);
+    box(ctx, glow, x + 3, y - 15, 1, 1); box(ctx, glow, x + 3, y - 1, 1, 1);
+    const sx = x - Math.round(pull * 4);
+    box(ctx, '#e8e0d0', sx, y - 14, 1, 13);
+    if (pull > 0.1) box(ctx, '#d8c8a0', sx, y - 8, 7, 1);
+  } else {
+    box(ctx, ink, x - 1, y - 15, 9, 14);
+    box(ctx, '#c08a3c', x, y - 14, 2, 12);
+    box(ctx, '#e8b848', x, y - 14, 7, 2);
+    for (let k = 0; k < 3; k++) box(ctx, '#f4eee2', x + 2 + k * 2, y - 12, 1, 10 - k * 2);
+    box(ctx, glow, x + 6, y - 15, 1, 1);
+  }
+}
+let arrowImg: HTMLCanvasElement | null = null;
+function arrow() {
+  if (arrowImg) return arrowImg;
+  const c = document.createElement('canvas');
+  c.width = c.height = 12;
+  const x = c.getContext('2d')!;
+  box(x, '#8c5838', 2, 9, 7, 1);
+  box(x, '#eef4fa', 9, 8, 2, 3);
+  box(x, '#e03848', 1, 8, 2, 1); box(x, '#e03848', 1, 10, 2, 1);
+  return arrowImg = c;
 }
 
 const TIER_GLOW = ['#fff6d0', '#fff6d0', '#a8e8ff', '#ffe48c', '#9ff0d8', '#e0b4ff', '#ff9ac8', '#ffffff'];
@@ -330,13 +425,28 @@ let impactKind = 0, impactAge = 9, impactHero = 0;
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
   const job = g.heroes[i].job;
-  const wType = gearType(g, i * 3);
+  const wType = styleOf(g, i);   // [jobs] attack style by job
+  const prop = jobOf(job).look.prop;
   const weapon = item(g, i * 3, g.gear[i * 3], false);
   const armorRow = g.gear[i * 3 + 1];
   const look = armorLook(armorRow);
   const hasShield = gearType(g, i * 3 + 1) === 'shield';
   const mine = b !== null && b === battleRef && cur.active && cur.kind === 0 && cur.hero === i;
-  const spellTurn = mine && cur.spell !== null;
+  const spellTurn = mine && cur.spell !== null && !cur.extra?.physical;
+  // [jobs] downed heroes kneel, faded; a leaping Dragoon is off-screen until its dive.
+  if (b && !mine && (heroDown[i] || heroAir[i])) {
+    const t0 = ctx.getTransform();
+    headX[i] = t0.c * -34 + t0.e;
+    headY[i] = t0.d * -34 + t0.f;
+    if (heroAir[i]) { box(ctx, '#00000028', -3, -1, 6, 2); return; }
+    box(ctx, '#00000030', -7, -1, 14, 3);
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.translate(0, 4);
+    heroBody(ctx, job, 0, armorLook(g.gear[i * 3 + 1]));
+    ctx.restore();
+    return;
+  }
   // Attack animation progress 0..1 inside the turn (after stepping out, before stepping back).
   const m = mine && !spellTurn && cur.t >= 0.25 && cur.t < 0.8 ? (cur.t - 0.25) / 0.55 : -1;
   const c = spellTurn && cur.t >= 0.25 && cur.t < 0.8 ? (cur.t - 0.25) / 0.55 : -1;
@@ -350,10 +460,17 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   // Hit reactions: brace behind the shield, or hop aside (no flash).
   if (blocking) ctx.translate(0, Math.round(r));
   if (dodging) ctx.translate(Math.round(Math.sin(r * Math.PI) * 4) * (i < 2 ? -1 : 1), 0);
+  // [jobs] Dragoon leap (support turn) and dive (attack turn); Dancer spin.
+  if (mine && wType === 'jump') {
+    const t = cur.t;
+    const up = cur.extra?.support ? ease(clamp((t - 0.2) / 0.45, 0, 1)) : 1 - ease(clamp((t - 0.1) / 0.38, 0, 1));
+    ctx.translate(0, -Math.round(up * 110));
+  }
+  if (mine && wType === 'spin' && cur.t > 0.3 && cur.t < 0.7 && Math.floor(cur.t * 20) % 2) ctx.scale(-1, 1);
 
   let p: number;
   if (c >= 0) p = 4;
-  else if (m >= 0) p = m < 0.25 && wType !== 'spear' && wType !== 'dagger' ? 4 : m < 0.8 ? 5 : 0;
+  else if (m >= 0) p = wType === 'shoot' || wType === 'strum' ? 4 : m < 0.25 && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking) p = 5;
   else p = b ? 0 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
   if (m >= 0.25 && m < 0.6) ctx.translate(0, -1);
@@ -371,12 +488,30 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   // ---- weapon ----
   const [hx, hy] = heroHand(p);
-  let angle = 0, offX = 0, offY = 0, show = true, smearFrom = 0, smearTo = 0;
+  let angle = 0, offX = 0, offY = 0, show = !prop, smearFrom = 0, smearTo = 0;
   const tierGlow = TIER_GLOW[clamp(g.gear[i * 3].tier, 1, 7)];
   if (c >= 0) {
     angle = -Math.PI / 4;
   } else if (m >= 0) {
-    if (wType === 'spear') {
+    if (wType === 'jump') {
+      angle = Math.PI * 0.75;   // spear points down for the dive
+    } else if (wType === 'flurry') {
+      angle = -Math.PI / 4 + 0.3;
+      offY = -Math.round(6 * Math.abs(Math.sin(m * 3 * Math.PI)));
+      offX = Math.floor(m * 6) % 2 ? 2 : -1;
+    } else if (wType === 'shoot') {
+      if (m >= 0.4 && m < 0.6) { shotKind[i] = 1; shotProg[i] = (m - 0.4) / 0.2; shotImg[i] = arrow(); }
+    } else if (wType === 'strum') {
+      if (m >= 0.3 && m < 0.5) { shotKind[i] = 3; shotProg[i] = (m - 0.3) / 0.2; shotColor[i] = jobs[job].color; }
+    } else if (wType === 'iai') {
+      // Sheathed until the draw, then one instant cut with a long streak.
+      if (m < 0.3) { angle = 2.2; offY = 4; }
+      else if (m < 0.42) { const u = (m - 0.3) / 0.12; angle = -1.2 + 2.8 * u; smearFrom = -1.2; smearTo = angle; }
+      else angle = 1.6 - 1.2 * ease((m - 0.42) / 0.58);
+    } else if (wType === 'spin') {
+      angle = -Math.PI / 4 + Math.sin(m * Math.PI * 4) * 1.2;
+      offY = -Math.round(3 * Math.sin(m * Math.PI));
+    } else if (wType === 'spear') {
       angle = -Math.PI / 4;
       offY = m < 0.25 ? 4 * ease(m / 0.25) : m < 0.45 ? 4 - 15 * ease((m - 0.25) / 0.2) : -11 + 11 * ease((m - 0.45) / 0.55);
     } else if (wType === 'dagger') {
@@ -399,6 +534,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       else if (m < 0.45) { const u = ease((m - 0.25) / 0.2); angle = -2.1 + 3.8 * u; smearFrom = -2.1; smearTo = angle; }
       else angle = 1.7 - 1.5 * ease((m - 0.45) / 0.55);
       if (wType === 'axe' && m >= 0.25) offY = 1;
+      if (wType === 'axe' && m < 0.25) offY = -Math.round(3 * ease(m / 0.25));   // overhead wind-up
     }
   } else if (blocking) angle = 0.5;
 
@@ -409,6 +545,24 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(weapon, -4.5, -13.5, 18, 18);
     ctx.restore();
+  } else if (prop) {
+    // [jobs] bow / harp in hand; the bowstring pulls back during the shot
+    const pull = wType === 'shoot' && m >= 0 && m < 0.45 ? ease(m / 0.45) : 0;
+    drawProp(ctx, prop, hx - 2 + offX, hy + 2 + offY, tierGlow, pull);
+    if (wType === 'strum' && (m >= 0 || c >= 0)) {
+      const u = m >= 0 ? m : c;
+      for (let k = 0; k < 3; k++) {
+        const ny = hy - 14 - ((u * 30 + k * 8) % 18);
+        box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 4 + k * 3, ny, 2, 2);
+        box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 5 + k * 3, ny - 3, 1, 3);
+      }
+    }
+  }
+  if (wType === 'iai' && m >= 0.3 && m < 0.5) {
+    ctx.globalAlpha = 0.8;
+    box(ctx, '#ffffff', -10, hy - 18, 34, 1);
+    box(ctx, tierGlow, -6, hy - 17, 26, 1);
+    ctx.globalAlpha = 1;
   }
   if (smearTo > smearFrom) {
     ctx.globalAlpha = 0.6;

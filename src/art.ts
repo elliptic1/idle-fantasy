@@ -3,6 +3,7 @@
 // dithering, selective dark outlines), rendered once to offscreen canvases and cached.
 import { generate } from './sprite-forge.js';
 import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
+import { JOBS, jobOf } from './jobs/data';
 import { BIOMES } from './palettes';
 
 type Context = CanvasRenderingContext2D;
@@ -487,6 +488,150 @@ function buildHero(job: number, p: number, look = 0): Sprite {
   return sprite(b);
 }
 
+// [jobs] Jobs 4+ are built from their look spec (jobs/data.ts): body, headgear, cape/scarf,
+// pauldrons and sash over the same lit-pixel renderer and poses as the 1.0 heroes (back view).
+function buildJobHero(job: number, p: number, look = 0): Sprite {
+  const L = jobOf(job).look;
+  const b = new Pix(24, 32, 12, 30);
+  const P = pose(p);
+  const main = b.mat(rampFrom(L.main));
+  const deep = b.mat(rampFrom(L.main, -0.14));
+  const acc = b.mat(rampFrom(L.accent));
+  const hair = b.mat(rampFrom(L.hair));
+  const trimC = b.mat(look >= 3 ? GOLD : rampFrom(L.trim));
+  const skin = b.mat(SKIN);
+  const metal = b.mat(ARMOR_METALS[clamp(look, 0, ARMOR_LOOKS - 1)]);
+  const leather = b.mat(LEATHER);
+  const y = P.bob;
+  const robe = L.body === 'robe';
+  const heavy = L.body === 'heavy';
+  const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
+
+  if (L.cape && !P.up) b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -3, -5 + sway, -3], acc, (px, py) => 0.6 - px * 0.07 - (py + 14) * 0.02);
+  // legs
+  if (!robe) {
+    const legMat = heavy ? metal : L.body === 'gi' ? main : leather;
+    for (const [x, lift] of [[-4, P.liftL], [1, P.liftR]] as const) {
+      b.cyl(x, -7 + y, 3, 7 - y - lift, legMat);
+      b.cyl(x, -2 - lift, 3, 2, heavy ? metal : leather, { bias: -0.15 });
+    }
+  } else {
+    b.cyl(-4, -2 - P.liftL, 3, 2, leather);
+    b.cyl(1, -2 - P.liftR, 3, 2, leather);
+  }
+  const armMat = heavy ? metal : robe ? main : L.body === 'gi' ? skin : main;
+  const drawArm = (x: number, top: number, len: number) => {
+    b.cyl(x, top, 2, len, armMat);
+    b.rect(x, top + len, 2, 1, heavy ? metal : skin, 2);
+  };
+  if (P.up) { drawArm(-6, -20, 6); drawArm(4, -20, 6); }
+  // torso
+  if (robe) {
+    b.poly([-4, -14 + y, 4, -14 + y, 6 + sway * 0.5, -1, -6 + sway * 0.5, -1], main, (px, py) => 0.5 - px * 0.08 - (py + 14) * 0.012);
+    b.rect(-6, -2, 12, 1, trimC, 2);
+    b.line(-1, -13 + y, -1, -3, acc, 2);
+    if (look >= 1) b.rect(-6, -3, 12, 1, metal, 3);
+  } else {
+    b.cyl(-4, -14 + y, 8, 8, main);
+    if (heavy) b.rect(-1, -14 + y, 2, 6, trimC, 2);
+    b.rect(-4, -8 + y, 8, 1, L.sash ? acc : leather, 1);
+    if (L.sash) b.line(2, -8 + y, 4, -4 + y + sway, acc, 2, 1);
+  }
+  if (L.cape && !P.up) b.rect(-5 + sway, -4, 10, 1, trimC, 1);
+  if (!P.up) { drawArm(-6, -13 + y + P.armL, 5); drawArm(4, -13 + y + P.armR, 5); }
+  if (L.pauldrons || look >= 2) {
+    const r = robe ? 1.8 : look >= 2 ? 2.8 : 2.3;
+    b.ell(-4.6, -13.5 + y, r, r * 0.8, metal);
+    b.ell(4.6, -13.5 + y, r, r * 0.8, metal);
+  }
+  if (L.scarf) {
+    b.ell(0, -12.5 + y, 5, 2.2, acc);
+    b.line(2, -14 + y, 5, -13 + y + sway, acc, 2, 1);
+    b.line(5, -13 + y + sway, 8, -12 + y - sway, acc, 2, 1);
+  }
+
+  // head (back view)
+  const hy = -18 + y;
+  b.rect(-1, hy + 3, 2, 1, skin, 1);
+  const hairBack = () => { b.ell(0, hy, 4, 4, hair); b.dot(-5, hy, skin, 2, 1); b.dot(4, hy, skin, 2, 1); };
+  switch (L.head) {
+    case 'hood':
+      b.ell(0, hy, 4.6, 4.4, main);
+      b.ell(0, hy - 1, 3.4, 3, main, { rim: false, bias: 0.2 });
+      b.poly([-2, hy - 3, 2, hy - 3, 0, hy - 6], main, 0.5);
+      b.line(-3, hy + 3, 3, hy + 3, acc, 2);
+      b.line(0, hy + 3, 0, hy - 2, acc, 2);
+      break;
+    case 'hat':
+      b.cyl(-3, hy - 1, 6, 4, hair, { bias: -0.2 });
+      b.ell(0, hy - 1.5, 6.5, 1.8, deep);
+      b.poly([-3.5, hy - 2, 3.5, hy - 2, 2, hy - 7, 4 + sway * 0.5, hy - 10, 0, hy - 7.5], main, 0.5);
+      break;
+    case 'horned':
+      b.ell(0, hy, 4.4, 4.2, heavy || L.body === 'gi' ? metal : main);
+      b.line(-4, hy - 1, -6, hy - 5, trimC, 3, 1);
+      b.line(4, hy - 1, 6, hy - 5, trimC, 3, 1);
+      b.dot(-6, hy - 6, trimC, 4, 1); b.dot(6, hy - 6, trimC, 4, 1);
+      break;
+    case 'plume':
+      b.ell(0, hy, 4.4, 4.2, metal);
+      b.cyl(-1, hy - 6, 2, 6, acc);
+      break;
+    case 'dragon':
+      b.ell(0, hy, 4.5, 4.3, main);
+      b.poly([-2, hy - 3, 2, hy - 3, 0, hy - 8], trimC, 0.6);
+      b.line(-4, hy - 1, -7, hy - 3, acc, 3, 1);
+      b.line(4, hy - 1, 7, hy - 3, acc, 3, 1);
+      b.rect(-4, hy + 1, 8, 1, metal, 2);
+      break;
+    case 'bandana':
+      hairBack();
+      b.rect(-4, hy - 1, 8, 2, acc, 2);
+      b.line(3, hy, 6, hy + 2 + sway, acc, 2, 1);
+      break;
+    case 'feather':
+      hairBack();
+      b.ell(0, hy - 2.5, 5.5, 1.6, main);
+      b.ell(0, hy - 3.5, 3.4, 1.8, main);
+      b.line(2, hy - 4, 6, hy - 9 - sway, acc, 3, 1);
+      break;
+    case 'straw':
+    case 'wide':
+      hairBack();
+      b.ell(0, hy - 2, 7, 1.8, L.head === 'wide' ? acc : main);
+      b.ell(0, hy - 3.5, 3.2, 2, L.head === 'wide' ? acc : main);
+      break;
+    case 'turban':
+      b.ell(0, hy, 4.6, 4.4, acc);
+      b.ell(0, hy - 2, 4, 2.4, acc, { bias: 0.2 });
+      b.dot(0, hy - 3, trimC, 4, 1);
+      break;
+    case 'mask':
+      b.ell(0, hy, 4.3, 4.2, main);
+      b.rect(-4, hy, 8, 1, acc, 2);
+      b.line(3, hy, 6, hy + 3 + sway, acc, 2, 1);
+      break;
+    case 'circlet':
+      hairBack();
+      b.ell(-2.5, hy - 3, 2, 1.8, hair, { rim: false, bias: 0.15 });
+      b.rect(-4, hy - 1, 8, 1, trimC, 3);
+      if (!heavy) b.line(-2, hy + 3, -3, hy + 7, hair, 2, 1);
+      break;
+    case 'crown':
+      hairBack();
+      b.rect(-4, hy - 2, 8, 1, trimC, 3);
+      for (const x of [-3, 0, 3]) b.rect(x, hy - 4, 1, 2, trimC, 4);
+      break;
+    default:
+      hairBack();
+  }
+  return sprite(b);
+}
+
+/** [jobs] Build the body sprite for any job: 1.0 art for 0-3, look specs for 4+. */
+const buildAny = (job: number, p: number, look = 0) => job >= 4 && job < JOBS.length ? buildJobHero(job, p, look) : buildHero(job, p, look);
+const jobKey = (job: number) => job >= 4 && job < JOBS.length ? job : ((job % 4) + 4) % 4;
+
 /** A white silhouette of a sprite, for the hit flash. */
 function whiteOf(s: Sprite): Sprite {
   const c = document.createElement('canvas');
@@ -515,8 +660,8 @@ export function armorLook(row: Row) {
  * effects are layered on top by the caller (party.ts).
  */
 export function heroBody(ctx: Context, job: number, p: number, look = 0, flash = false) {
-  const j = ((job % 4) + 4) % 4;
-  const base = remember(heroCache, `${j}|${p}|${look}`, 256, () => buildHero(j, p, look));
+  const j = jobKey(job);   // [jobs]
+  const base = remember(heroCache, `${j}|${p}|${look}`, 256, () => buildAny(j, p, look));
   blit(ctx, base);
   if (flash) {
     // Hit flash: a translucent white wash keeps the silhouette and outline readable.
@@ -528,10 +673,10 @@ export function heroBody(ctx: Context, job: number, p: number, look = 0, flash =
 const heroFlashCache = new Map<string, Sprite>();
 
 export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0) {
-  const j = ((job % 4) + 4) % 4;
+  const j = jobKey(job);   // [jobs]
   const frame = Math.floor(Math.max(0, phase) * 8) % 4;
   const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}|0`, 256, () => buildHero(j, p));
+  const s = remember(heroCache, `${j}|${p}|0`, 256, () => buildAny(j, p));
   const P = pose(p);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));

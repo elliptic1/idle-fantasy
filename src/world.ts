@@ -15,6 +15,14 @@ import {
   format, gearCap, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyPower, perk, rates, recordKill, spells, tierCap, type Game,
 } from './economy';
 import type { Sfx, Track } from './audio';
+// [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
+import {
+  boatPose, drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn,
+  queueTurn, setHeroStates, setNumberFormat, shownHp, stepTurns, turnsBusy,
+} from './party';
+import { JobBattle, heroMaxHp } from './jobs/battle';
+
+setNumberFormat(format);
 
 const W = 180;
 const H = 320;
@@ -260,6 +268,8 @@ export class World {
   palette = 0;
   /** World events for optional modules (quests); see bigworld/events.ts. */
   readonly events = new EventBus();
+  /** [jobs] Hero HP, statuses and job AI for fights (docs/jobs-design.md §5). */
+  readonly jobs = new JobBattle();
   private seaTiles = 0;
   private arrived = new Map<string, number>();
   /** Optional heading bias from a module: a target point the autopilot drifts toward (drag overrides). */
@@ -479,6 +489,7 @@ export class World {
 
     if (this.battle) this.fight(dt);
     else if (!this.travel) this.explore();
+    if (!this.battle) this.jobs.regen(dt, this.inTown); // [jobs]
     this.emitPlace();
 
     if (!this.treasure && !this.battle && !this.travel && this.clock >= this.nextChest) {
@@ -846,47 +857,61 @@ export class World {
       next: this.game.heroes.map((_, i) => 0.25 + i * 0.22), actions: [0, 0, 0, 0], swing: [9, 9, 9, 9], cast: [9, 9, 9, 9],
       floats: [], fx: [], flash: 0, done: 0,
     };
+    // [jobs]
+    this.jobs.begin(this.game, {
+      boss: !!foe.boss, guardian: !!foe.guardian, size: foe.look.size, level: foe.level ?? this.game.level, seed: foe.look.seed,
+      family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: this.palette, atSea: this.boat,
+    });
+    setHeroStates(this.jobs.down, this.jobs.airborne);
     if (foe.boss) this.signals.music('battle');
   }
 
   private fight(dt: number) {
     const g = this.game;
     const b = this.battle!;
+    const jb = this.jobs;
     b.elapsed += dt;
-    b.flash = Math.max(0, b.flash - dt);
-    for (const f of b.floats) f.age += dt;
-    for (const f of b.fx) f.age += dt;
-    b.floats = b.floats.filter(f => f.age < 0.9);
-    b.fx = b.fx.filter(f => f.age < 0.55);
+    stepTurns(b, dt, this.signals.sound);
+    jb.step(dt);
+    b.flash = 0;   // no white flash on hits: knockback and sparks instead (party.ts)
     for (let i = 0; i < 4; i++) { b.swing[i] += dt; b.cast[i] += dt; }
     if (b.done) {
+      if (turnsBusy(b)) return;  // let the last queued turns play out before the payout
       b.done -= dt;
       if (b.done <= 0) this.finish(true);
       return;
     }
-    for (let i = 0; i < 4 && b.hp > 0; i++) {
+    // [jobs] The foe's turn: real damage on one hero (see jobs/battle.ts).
+    const hit = jb.foeStep(g, dt);
+    if (hit) {
+      queueFoeTurn(b, hit.target, { amount: Math.max(1, Math.round(hit.frac * heroMaxHp(g, hit.target))), ko: hit.ko, blocked: hit.blocked, covered: hit.covered });
+      if (jb.wiped()) { this.finish(false, 'wiped'); return; }
+    }
+    const lvl = b.foe.level ?? g.level;
+    let fled = false;
+    for (let i = 0; i < 4 && b.hp > 0 && !fled; i++) {
       if (b.elapsed < b.next[i]) continue;
-      b.next[i] += interval(g, i);
+      b.next[i] += interval(g, i) / jb.speed();
       b.actions[i]++;
       const h = g.heroes[i];
       const known = spells(h);
-      const spell = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
+      const special = known.length && b.actions[i] % 4 === 0 ? known[known.length - 1] : null;
       const crit = hash(g.seed, b.actions[i] * 7 + i, Math.floor(b.elapsed * 10)) % 10 === 0;
-      const dmg = Math.max(1, Math.round(attack(g, i) * (spell ? spell.power : 1) * (crit ? 2 : 1) * (0.9 + (hash(i, b.actions[i], 5) % 21) / 100)));
-      b.hp = Math.max(0, b.hp - dmg);
-      b.flash = 0.09;
-      const x = (hash(i, b.actions[i], 1) % 21) - 10;
-      if (spell) {
-        b.cast[i] = 0;
-        b.fx.push({ element: spell.element, age: 0 });
-        b.floats.push({ text: spell.name, color: '#bfe8ff', age: 0, x: 0, y: -50 });
-        this.signals.sound(spell.element === 'slash' || spell.element === 'earth' ? 'crit' : 'spell');
-      } else {
-        b.swing[i] = 0;
-        this.signals.sound(crit ? 'crit' : 'hit');
-      }
-      b.floats.push({ text: crit ? `${dmg}!` : String(dmg), color: crit ? '#ffe066' : spell ? '#e6d2ff' : '#fff6e0', age: 0, x, y: -34 });
+      const roll = 0.9 + (hash(i, b.actions[i], 5) % 21) / 100;
+      const r = jb.act(g, i, { atk: attack(g, i), crit, roll, special, foeGold: monsterGold(g, lvl, b.foe.look.size) }, b.hp / b.max);
+      if (r.skip) continue;
+      if (r.gold) earnGold(g, r.gold);
+      b.hp = Math.max(0, b.hp - r.dmg);
+      if (r.support || (r.name && !(r.choice === 'attack' && !special))) b.cast[i] = 0;
+      else b.swing[i] = 0;
+      const physical = r.choice === 'strike' || r.choice === 'drain' || r.choice === 'sacrifice' || r.choice === 'jump' || (r.choice === 'dance' && !r.support);
+      queueTurn(b, i, r.dmg, crit && !r.support, r.name, r.element, {
+        support: r.support, weak: r.weak, gold: r.gold, physical,
+        heals: r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroMaxHp(g, x.target)) })),
+      });
+      if (r.flee) fled = true;
     }
+    if (fled) { this.finish(false, 'fled'); return; }
     if (b.hp <= 0) {
       b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
       if (b.foe.boss) this.signals.sound('victory');
@@ -896,10 +921,11 @@ export class World {
     else if (!b.foe.boss && b.elapsed >= FIGHT_LIMIT) this.finish(false);
   }
 
-  private finish(won: boolean) {
+  private finish(won: boolean, why?: 'fled' | 'wiped') {
     const g = this.game;
     const b = this.battle!;
     this.battle = null;
+    this.jobs.end(); // [jobs] downed heroes regroup at camp
     const size = b.foe.look.size;
     const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
@@ -911,7 +937,11 @@ export class World {
     }
     if (!won && !b.foe.boss) {
       this.nextEnemy = this.clock + 4;
-      this.signals.toast({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
+      this.signals.toast(why === 'fled'
+        ? { title: 'The party slips away', detail: `Your thief led everyone clear of the ${b.foe.name}. Level up or steer for safer lands.`, tone: 'boss' }
+        : why === 'wiped'
+          ? { title: 'The party falls back', detail: `The ${b.foe.name} knocked out every hero. They regroup at camp; heal, level up, or steer for safer lands.`, tone: 'boss' }
+          : { title: 'The party retreats', detail: `The ${b.foe.name} is too strong here. Steer for safer lands, or level up.`, tone: 'boss' });
       this.avoidDanger(true);
       return;
     }
@@ -1062,35 +1092,25 @@ export class World {
 
     const b = this.battle;
     if (b) {
-      place(0.04, b.foe.look.size === 3 ? 1.8 : 1.3, () => {
+      place(0.04, foeDistance(b), () => {
         box(ctx, '#00000040', -14, -1, 28, 3);
-        const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
-        ctx.globalAlpha = beat;
-        foe(ctx, b.foe.look, this.clock, b.flash > 0);
-        ctx.globalAlpha = 1;
         const top = b.foe.look.size === 3 ? -52 : b.foe.look.size === 2 ? -38 : -30;
+        ctx.save();
+        foePose(ctx, b);   // lunge, knockback and death fade (party.ts)
+        const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+        ctx.globalAlpha *= beat;
+        foe(ctx, b.foe.look, this.clock, false);  // no white flash: knockback + sparks instead
+        foeHits(ctx, b);
+        ctx.restore();
         box(ctx, ink, -16, top, 32, 5);
         box(ctx, '#7a2f45', -15, top + 1, 30, 3);
-        const w = Math.ceil(30 * b.hp / b.max);
+        const w = Math.ceil(30 * shownHp(b) / b.max);
         if (w) box(ctx, b.foe.boss ? '#ff9a52' : '#9fe070', -15, top + 1, w, 3);
-        for (const fx of b.fx) spellFx(ctx, fx.element, fx.age / 0.55);
-        ctx.font = 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = ink;
-        for (const fl of b.floats) {
-          ctx.globalAlpha = clamp(1.4 - fl.age * 1.6, 0, 1);
-          const y = top + fl.y + 28 - fl.age * 22;
-          ctx.strokeText(fl.text, fl.x, y);
-          ctx.fillStyle = fl.color;
-          ctx.fillText(fl.text, fl.x, y);
-        }
         ctx.globalAlpha = 1;
       });
     }
 
-    const swingOf = (i: number) => b ? clamp(1 - b.swing[i] * 4, 0, 1) : 0;
-    const castOf = (i: number) => b ? clamp(1 - b.cast[i] * 2.5, 0, 1) : 0;
+    partyFrame(this.clock, g, b);
     const t = this.boatT;
     if (t > 0) {
       // In the boat: back (mast, deck), the four heroes seated, then the hull front.
@@ -1104,8 +1124,9 @@ export class World {
           const hop = Math.round(Math.sin(Math.min(1, (t - 0.5) * 2) * Math.PI) * 6);
           for (let i = 0; i < 4; i++) {
             ctx.save();
-            ctx.translate((i - 1.5) * 11, -5 - hop + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-            avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swingOf(i), castOf(i));
+            const seat = boatPose(i);
+            ctx.translate(Math.round(seat.x * 11 / 13), Math.round(seat.y) - hop + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+            drawHero(ctx, g, i, b, this.clock);
             ctx.restore();
           }
         }
@@ -1118,18 +1139,18 @@ export class World {
     const cheer = b && b.foe.boss && b.done > 0 ? VICTORY_BEAT - b.done : -1;
     if (t <= 0.5) {
       for (let i = 0; i < 4; i++) {
-        const swing = swingOf(i);
         const hop = t > 0 ? Math.round(Math.sin(t * 2 * Math.PI / 2) * 8)
           : cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
-        place((i - 1.5) * 0.55, -(i % 2) * 0.17 + swing * 0.5, () => {
-          box(ctx, '#00000038', -6, -1, 12, 3);
+        // Half-circle around the foe in fights, spread zig-zag while walking (party.ts).
+        place(partySide(i), partyFwd(i, b), () => {
           ctx.translate(0, -hop);
-          avatar(ctx, g.heroes[i].job, b ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), swing, castOf(i));
+          drawHero(ctx, g, i, b, this.clock);
         });
       }
     }
 
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
+    drawShots(ctx);   // projectiles and fanned floating numbers (screen space)
     this.drawWeather();
     const tr = this.travel;
     if (tr) {

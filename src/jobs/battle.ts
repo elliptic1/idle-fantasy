@@ -279,3 +279,9 @@ export class JobBattle {
     return { target, frac, covered, ko, blocked };
   }
 }
+
+/** Display HP of hero i (numbers for the floating text; the sim works in fractions). */
+export function heroMaxHp(g: Game, i: number) {
+  const h = g.heroes[i];
+  return Math.round((60 + 14 * (h.level - 1)) * jobOf(h.job).hp);
+}
