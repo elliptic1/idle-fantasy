@@ -449,7 +449,9 @@ Big-world's `musicContextOf()` output is accepted as is:
 - Entering or leaving a town, port or interior switches at the next bar, with no 2.5 s settle.
 - Unknown scenes are treated as the world, never as silence.
 
-Partial updates merge, and it's cheap to call every frame. On big-world today, `main.ts` calls it each frame with `area: game.region`, `inBattle: world.fighting` and `boss`. Wiring the 1.1 world means passing the new fields from the chart, POIs and boat state. No audio code needs to change.
+Partial updates merge, and it's cheap to call every frame.
+
+**Merge note.** big-world's `main.ts` calls `setMusicContext(musicContextOf(world.ambience))` every frame. When the branches merge, keep that call and drop music-themes' interim line (`setMusicContext({ area: game.region, ... })`); the interim line would override the planet's held biome with the 1.0 region index. big-world's held biome flips at mix 0.6 and back below 0.4, the same thresholds as the director, and a test replays that stream. On big-world today, `main.ts` calls it each frame with `area: game.region`, `inBattle: world.fighting` and `boss`. Wiring the 1.1 world means passing the new fields from the chart, POIs and boat state. No audio code needs to change.
 
 **Selection order:**
 1. The scene: title, prologue or camp.

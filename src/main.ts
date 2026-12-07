@@ -605,7 +605,7 @@ function frame(now: number) {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);
   }
-  // music-themes: feed region and battle state to the music director (area themes, battle layers).
+  // music-themes: interim 1.0 wiring. On merge with big-world, DROP this line and keep musicContextOf(world.ambience).
   if (playing) setMusicContext({ area: game.region, inBattle: world.fighting, boss: world.status.boss && world.fighting });
   if (now >= hudTime) {
     refreshHud();

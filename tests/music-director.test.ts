@@ -122,3 +122,19 @@ test('big-world interior scenes map to places, never silence', () => {
   assert.equal(d.update({ ...base, scene: 'mystery' as never }, 6).theme, 'desert');
   assert.equal(d.update({ ...base, scene: 'world' }, 20).theme, 'desert');
 });
+
+test('big-world held-biome stream: world flips area at 0.6 and inverts mix; music follows without flicker', () => {
+  const d = new Director();
+  const w = (area: number, to: number, mix: number, now: number) =>
+    d.update(ctx({ area, biome: area, blend: mix > 0.02 ? { to, mix } : null }), now).theme;
+  // Walk from meadow (0) into forest (1) across a wide band.
+  let t = 0;
+  for (const m of [0, 0.2, 0.4, 0.55, 0.59]) assert.equal(w(0, 1, m, t++), 'meadow');
+  // World hands over at 0.6: area becomes forest, mix measured back toward meadow.
+  assert.equal(w(1, 0, 0.4, t++), 'forest');
+  for (const m of [0.45, 0.55, 0.5, 0.42]) assert.equal(w(1, 0, m, t++), 'forest'); // dithering at the border
+  for (const m of [0.3, 0.1, 0]) assert.equal(w(1, 0, m, t++), 'forest');
+  // Turn back: rises toward meadow, world flips back at 0.6 -> area meadow, mix 0.4 toward forest.
+  for (const m of [0.2, 0.5, 0.59]) assert.equal(w(1, 0, m, t++), 'forest');
+  assert.equal(w(0, 1, 0.4, t++), 'meadow');
+});
