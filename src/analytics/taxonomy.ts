@@ -33,6 +33,8 @@ export const EVENTS = {
   dungeon_enter: 'dungeon_enter',
   dungeon_clear: 'dungeon_clear',
   castle_visit: 'castle_visit',
+  town_visit: 'town_visit',
+  npc_talk: 'npc_talk',
   wreck_cleared: 'wreck_cleared',
   shard_found: 'shard_found',
   chest_open: 'chest_open',
