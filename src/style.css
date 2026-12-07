@@ -299,3 +299,8 @@ h1, h2, p { margin: 0; }
 #sheet[data-panel="gear"] .sheet-sub { color: #f3dfbd; }
 #sheet[data-panel="map"] .sheet-head { background: linear-gradient(#2e4a6e, #23354f); }
 #sheet[data-panel="shop"] .sheet-head { background: linear-gradient(#5a3670, #3d2650); }
+
+/* A chest prize landed on this tab / counter. */
+.got { animation: got-pulse 0.6s ease-out; }
+@keyframes got-pulse { 0% { transform: scale(1); } 35% { transform: scale(1.14); filter: brightness(1.35); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .got { animation: none; } }

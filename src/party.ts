@@ -99,12 +99,32 @@ export function partyFrame(clock: number, g: Game, b: BattleView | null) {
   for (let i = 0; i < 4; i++) hHitAge[i] += dt;
 }
 
+// ---- reaching (treasure, interactions) ------------------------------------------------------
+let reachHero = -1, reachSide = 0, reachFwd = 0, reachK = 0;
+/**
+ * Walk hero i toward (side, fwd) world units from the party centre and kneel there; k 0..1
+ * blends from its formation spot (TreasureReveal.reach() drives k). Pass i = -1 to clear.
+ */
+export function setReach(i: number, side: number, fwd: number, k: number) {
+  reachHero = k > 0 ? i : -1; reachSide = side; reachFwd = fwd; reachK = clamp(k, 0, 1);
+}
+/** The hero standing closest to (side, fwd) in the walking formation. */
+export function nearestHero(side: number, fwd: number) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const dx = (i - 1.5) * FORMATION.walkSpacing - side, dz = -(i % 2) * FORMATION.walkStagger - fwd;
+    const d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+
 /** Sideways offset (world units) of hero i from the party centre. */
 export function partySide(i: number) {
   const walk = (i - 1.5) * FORMATION.walkSpacing;
   const arc = ARC_SIN[i] * lastArcR + 0.04;
-  const side = walk + (arc - walk) * blend;
-  return side * (1 - stepOf(i) * stepLen(i) / lastArcR);
+  const side = (walk + (arc - walk) * blend) * (1 - stepOf(i) * stepLen(i) / lastArcR);
+  return i === reachHero ? side + (reachSide - side) * ease(reachK) : side;
 }
 
 /** Forward offset (world units) of hero i from the party centre. */
@@ -112,7 +132,8 @@ export function partyFwd(i: number, _b?: unknown) {
   const walk = -(i % 2) * FORMATION.walkStagger;
   const arc = lastFoeZ - ARC_COS[i] * lastArcR;
   const z = walk + (arc - walk) * blend;
-  return z + (lastFoeZ - z) * stepOf(i) * stepLen(i) / lastArcR - recoil(i) * 0.1;
+  const fwd = z + (lastFoeZ - z) * stepOf(i) * stepLen(i) / lastArcR - recoil(i) * 0.1;
+  return i === reachHero ? fwd + (reachFwd - fwd) * ease(reachK) : fwd;
 }
 
 function stepLen(i: number) {
@@ -432,8 +453,10 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (c >= 0) p = 4;
   else if (m >= 0) p = m < 0.25 && wType !== 'spear' && wType !== 'dagger' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking || flinch) p = 5;
+  else if (i === reachHero) p = reachK >= 0.95 ? 5 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
   else p = b ? 0 : Math.floor(Math.max(0, clock + i / 11) * 8) % 4;
   if (m >= 0.25 && m < 0.6) ctx.translate(0, -1);
+  if (i === reachHero && reachK >= 0.95) ctx.translate(0, 2);   // kneel at the chest
 
   heroBody(ctx, job, p, look);
   const shieldImg = hasShield ? item(g, i * 3 + 1, armorRow, false) : null;

@@ -206,3 +206,30 @@ test('rounds: speed order, no one-shots, guardian check unchanged, underpowered 
   const weak = E.newGame(0, 5);
   assert.ok(C.foeHit(weak, 6, 1, 0, 1) > 3 * C.foeHit(g, 0, 1, 0, 1));
 });
+
+test('treasure reveal: timings by rarity, sounds, skip, cancel', async () => {
+  const { TreasureReveal, rarityOf } = await import('../src/treasure');
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(t => rarityOf(t).name),
+    ['Common', 'Uncommon', 'Rare', 'Rare', 'Epic', 'Epic', 'Legendary', 'Legendary']);
+  const run = (tier: number, skipAt = -1) => {
+    const r = new TreasureReveal();
+    const sounds: string[] = [];
+    let done = 0, t = 0;
+    r.start({ tier, reward: { kind: 'gold', text: '+5 gold' }, sound: s => sounds.push(s), onDone: () => done++ });
+    while (r.busy && t < 5) { if (skipAt >= 0 && t >= skipAt && t < skipAt + 0.01) r.skip(); r.update(1 / 120); t += 1 / 120; }
+    return { t, sounds, done };
+  };
+  const common = run(1), epic = run(5);
+  assert.ok(Math.abs(common.t - 1.4) < 0.02 && Math.abs(epic.t - 1.8) < 0.02);
+  assert.deepEqual(common.sounds, ['chest', 'coin']);
+  assert.equal(common.done, 1);
+  const skipped = run(5, 0.1);
+  assert.ok(skipped.t < 0.4, `skip finishes quickly (${skipped.t})`);
+  assert.deepEqual(skipped.sounds, ['chest']);
+  assert.equal(skipped.done, 1);
+  const r = new TreasureReveal();
+  r.start({ tier: 1, reward: { kind: 'gold', text: '+1' }, onDone: () => assert.fail('cancel must not call onDone') });
+  r.cancel();
+  assert.equal(r.busy, false);
+  assert.equal(r.update(1), false);
+});

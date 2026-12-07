@@ -1,9 +1,11 @@
-import { box, chest, ink, monster, rock, tree, ARCHETYPES, type MonsterLook } from './art';
+import { box, chest, ink, item, monster, rock, tree, ARCHETYPES, type MonsterLook } from './art';
+import { generate } from './sprite-forge.js';
+import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, type Element } from './content';
 import {
   BIG_CHANCE, BOSS_TIME, bossReady, bossRetreat, defeatBoss, earnGold, earnXp, format, loot,
-  lootTier, monsterGold, monsterXp, perk, recordKill, spells, type Game,
+  gearLevel, gearType, heroNames, lootTier, monsterGold, monsterXp, perk, recordKill, spells, type Game,
 } from './economy';
 import {
   BOSS_ROUNDS, KO_REVIVE, REST_BELOW, REST_UNTIL, WIPE_REVIVE, alive, attackName, battleHp, foeHit, foeStyle,
@@ -11,7 +13,8 @@ import {
 } from './combat';
 import type { Sfx, Track } from './audio';
 import {
-  drawHero, drawShots, foeDistance, foeHits, foePose, partyFrame, partyFwd, partySide, queueFoeTurn, queueTurn,
+  drawHero, drawShots, foeDistance, foeHits, foePose, nearestHero, partyFrame, partyFwd, partySide, queueFoeTurn, queueTurn,
+  setReach,
   roundPause, setNumberFormat, shownHp, stepTurns, turnsBusy,
 } from './party';
 
@@ -127,6 +130,10 @@ export interface Signals {
   music: (t: Track) => void;
   save: () => void;
   region: () => void;
+  /** Canvas-px position of the HUD element a chest prize flies to ('gear' tab or 'gold' counter). */
+  anchor?: (kind: 'gear' | 'gold') => { x: number; y: number } | null;
+  /** The prize landed there (e.g. pulse the tab). */
+  collected?: (kind: 'gear' | 'gold') => void;
 }
 
 interface Target { x: number; z: number; look: MonsterLook; name: string; boss: boolean }
@@ -161,6 +168,9 @@ export class World {
   private manualUntil = 0;
   private spawnCount = 0;
   private resting = false;
+  /** The chest being opened on screen (the reward is already granted; see openChest). */
+  private opening: { x: number; z: number; tier: number; hero: number } | null = null;
+  private readonly reveal = new TreasureReveal();
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -177,17 +187,24 @@ export class World {
     if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : b.foe.name, battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
     if (this.resting) return { label: 'Resting…', battle: false, boss: false, timer: 0 };
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
+    if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the banner says it
     if (this.treasure) return { label: 'Treasure spotted', battle: false, boss: false, timer: 0 };
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
   get fighting() { return !!this.battle; }
+  /** True while a chest is being opened on screen (a tap calls skipReveal()). */
+  get revealing() { return this.reveal.busy; }
+  skipReveal() { this.reveal.skip(); }
 
   /** Called when the region changes (travel or unlock): clear encounters. */
   reset() {
     this.enemy = null;
     this.treasure = null;
     this.battle = null;
+    this.reveal.cancel();
+    this.opening = null;
+    setReach(-1, 0, 0, 0);
     this.nextEnemy = this.clock + 2;
     this.skyKey = '';
   }
@@ -212,7 +229,14 @@ export class World {
       regen(dt, this.resting);
       if (this.resting && Math.min(partyHp[0], partyHp[1], partyHp[2], partyHp[3]) >= REST_UNTIL) this.resting = false;
     }
-    const still = !!this.battle || this.resting;
+    if (this.opening) {
+      const o = this.opening;
+      this.reveal.update(dt);
+      // Kneel beside the chest (on the party's side of it) so the chest stays in view.
+      const dx = o.x - g.x;
+      if (this.opening) setReach(o.hero, dx - (dx >= 0 ? 0.55 : -0.55), o.z - g.z - 0.05, this.reveal.reach());
+    }
+    const still = !!this.battle || this.resting || !!this.opening;
     const speed = still ? 0 : SPEED;
     g.x += this.velocity * dt * (still ? 0 : 1);
     g.z += speed * dt;
@@ -221,17 +245,18 @@ export class World {
     this.rewardFloats = this.rewardFloats.filter(f => f.age < 1.4);
 
     if (this.battle) this.fight(dt);
-    else if (!this.resting) this.explore();
+    else if (!this.resting && !this.opening) this.explore();
 
     if (!this.treasure && !this.battle && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(g.z)) % 2 ? -1 : 1;
       this.treasure = { x: g.x + dir * 1.7, z: g.z + 11, tier: lootTier(g.region, hash(g.seed, g.chests, 9)) };
     }
-    if (this.treasure && g.z + 0.4 >= this.treasure.z) {
+    // Reaching a chest: stop just short of it; the nearest hero steps up and opens it.
+    if (this.treasure && !this.battle && g.z + 0.9 >= this.treasure.z) {
       const t = this.treasure;
       this.treasure = null;
       this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
-      if (Math.abs(g.x - t.x) <= 1.0) this.openChest(t.tier);
+      if (Math.abs(g.x - t.x) <= 1.3) this.openChest(t);
     }
   }
 
@@ -410,19 +435,39 @@ export class World {
     }
   }
 
-  private openChest(tier: number) {
+  /**
+   * Grant the chest's reward right away (same rolls as before), save, then play the reveal.
+   * The reveal is presentation only: skipping or cancelling it changes nothing.
+   */
+  private openChest(t: { x: number; z: number; tier: number }) {
     const g = this.game;
     g.chests++;
-    this.signals.sound('chest');
+    let reward: TreasureReward, tier = t.tier, to: 'gear' | 'gold' = 'gold';
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 3 === 0) {
-      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest');
+      tier = Math.max(t.tier, g.chests === 1 ? 2 : 1);
+      const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
+      const before = { ...g.gear[slot] };
+      const r = loot(g, slot, tier);
+      const row = r.equipped ? g.gear[slot] : { ...before, tier };
+      const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row)).name;
+      const rarity = rarityOf(tier).name;
+      reward = {
+        kind: 'item', icon: item(g, slot, row, false), name,
+        note: r.equipped ? `${rarity} · equipped on ${heroNames[Math.floor(slot / 3)]}` : `${rarity} spare · sold for ${format(r.gold)} gold`,
+      };
+      to = r.equipped ? 'gear' : 'gold';
     } else {
       const gold = monsterGold(g, g.region, 2) * 3;
       earnGold(g, gold);
-      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
-      this.signals.toast({ title: 'Treasure chest', detail: `+${format(gold)} gold` });
+      reward = { kind: 'gold', text: `+${format(gold)} gold` };
     }
     this.signals.save();
+    this.opening = { ...t, hero: nearestHero(t.x - g.x, t.z - g.z) };
+    this.reveal.start({
+      tier, chestTier: t.tier, reward, sound: this.signals.sound,
+      target: () => this.signals.anchor?.(to) ?? null,
+      onDone: () => { this.opening = null; setReach(-1, 0, 0, 0); this.signals.collected?.(to); },
+    });
   }
 
   draw() {
@@ -498,8 +543,14 @@ export class World {
     partyFrame(this.clock, g, b);
     for (let i = 0; i < 4; i++) at(g.x + partySide(i), g.z + partyFwd(i, b), () => drawHero(ctx, g, i, b, this.clock));
 
+    if (this.opening) {
+      const o = this.opening;
+      at(o.x, o.z, () => this.reveal.drawChest(ctx, o.tier));
+    }
+
     objects.sort((a, c) => c.depth - a.depth).forEach(o => o.draw());
     drawShots(ctx);
+    this.reveal.drawOverlay(ctx);
 
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';

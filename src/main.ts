@@ -127,6 +127,20 @@ function showNotice(n: Notice) {
 
 const world = new World(canvas, game, {
   toast: showNotice,
+  anchor: kind => {
+    // Where a chest prize flies: the Gear tab or the gold counter, in canvas pixels.
+    const el = byId(kind === 'gear' ? 'gear' : 'gold');
+    const c = canvas.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (!c.width || !r.width) return null;
+    return { x: (r.left + r.width / 2 - c.left) / c.width * canvas.width, y: (r.top + r.height / 2 - c.top) / c.height * canvas.height };
+  },
+  collected: kind => {
+    const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
+    el.classList.remove('got');
+    void (el as HTMLElement).offsetWidth;  // restart the pulse
+    el.classList.add('got');
+    setTimeout(() => el.classList.remove('got'), 700);
+  },
   sound: sfx,
   music,
   save,
@@ -626,6 +640,12 @@ sheet.addEventListener('close', () => {
 document.addEventListener('pointerdown', () => initAudio());
 document.addEventListener('keydown', () => initAudio());
 
+// A quick tap on the world skips a chest reveal (the reward is already granted).
+let tapAt = { t: 0, x: 0, y: 0 };
+canvas.addEventListener('pointerdown', e => { tapAt = { t: e.timeStamp, x: e.clientX, y: e.clientY }; });
+canvas.addEventListener('pointerup', e => {
+  if (world.revealing && e.timeStamp - tapAt.t < 400 && Math.hypot(e.clientX - tapAt.x, e.clientY - tapAt.y) < 12) world.skipReveal();
+});
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary) return;
   canvas.setPointerCapture(e.pointerId);
