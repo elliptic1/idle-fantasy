@@ -37,7 +37,7 @@ import type { Sfx, Track } from './audio';
 import {
   boatPose, drawHero, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
-  spellOver, spellUnder, spellZoom,
+  spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
 import { JobBattle } from './jobs/battle';
 import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
@@ -1744,6 +1744,7 @@ export class World {
     this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
     this.victoryT = Math.max(0, this.victoryT - dt);
+    setVictory(this.victoryT > 0);
     const cam = this.camera;
     const pc = chart.toChart(p);
     const ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
@@ -1861,8 +1862,8 @@ export class World {
           const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
           const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
           const still = d || this.resting || !this.moving;
-          // Idle: a slow breath every couple of seconds; walking: the walk cycle.
-          const breathe = still && !fall && Math.sin(this.clock * 2.2 + i * 1.3) > 0.55 ? -1 : 0;
+          // Idle: the hi-res idle frames breathe on their own; walking: the walk cycle; a win: the victory pose.
+          setIdle(i, !!still && !fall);
           this.heroAt[i] = { x: s.x, y: s.y, d: s.d };
           if (b) continue;   // the fight draws them (drawBattleStage), easing out of these spots
           // Just after a fight: walk back from the battle spots into formation, scale easing down.
@@ -1872,7 +1873,7 @@ export class World {
           at(spot, hs + (HERO_SCALE - hs) * k, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-            ctx.translate(0, breathe - hop);
+            ctx.translate(0, -hop);
             drawHero(ctx, g, i, null, still || hop ? 0 : this.walkT + i * 0.031);
             ctx.globalAlpha = 1;
           }, 0, true);
