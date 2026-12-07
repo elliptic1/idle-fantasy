@@ -23,10 +23,12 @@
 //   reveal.cancel();             // drop it immediately (region change, wipe...)
 //   reveal.busy;
 //
-// Timeline (1x): the hero steps up 0-0.3 s, the lid pops at 0.3 s with sparkles and the jingle,
-// the prize rises and hovers with its "Obtained X!" banner in the rarity colour, then flies to
-// `target` over the last 0.35 s. Total 1.4 s (common), 1.6 s (rare: glow), 1.8 s (epic and up:
-// glow rays, extra sparkle, fanfare). Smooth motion only: no flashing.
+// Timeline (Todd: a savoured moment, so every beat runs SLOW = 2x the 1.0 timings): the hero
+// steps up 0-0.6 s, the lid rattles and pops at 0.6 s with sparkles and the jingle, the prize
+// rises (0.76-1.4 s) and hovers, gently bobbing, under its "Obtained X!" banner in the rarity
+// colour, then flies to `target` over the last 0.7 s. Total 2.8 s (common), 3.2 s (rare: glow),
+// 3.6 s (epic and up: glow rays, extra sparkle, fanfare). skip() still lands the prize in 0.25 s.
+// Smooth motion only: no flashing.
 //
 // Offline / idle: never call start(). Grant the reward and log it (the big-world journal);
 // the reveal is only for chests opened on screen.
@@ -62,13 +64,15 @@ export function rarityOf(tier: number) {
 
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
 const ease = (t: number) => t * t * (3 - 2 * t);
-const REACH = 0.3, OPEN = 0.3, RISE = 0.38, RISEN = 0.7, BANNER = 0.45, FLY = 0.35;
+/** Every beat of the reveal is this many times its 1.0 length (anticipation, lid, rise, glow, banner, fly-in). */
+export const SLOW = 2;
+const REACH = 0.3 * SLOW, OPEN = 0.3 * SLOW, RISE = 0.38 * SLOW, RISEN = 0.7 * SLOW, BANNER = 0.45 * SLOW, FLY = 0.35 * SLOW;
 const SPARKS = 18;
 
 export class TreasureReveal {
   private opts: TreasureOptions | null = null;
   private t = 0;
-  private total = 1.4;
+  private total = 1.4 * SLOW;
   private opened = false;
   private announced = false;
   private finished = false;
@@ -88,7 +92,7 @@ export class TreasureReveal {
     this.t = 0;
     this.opened = this.announced = this.finished = false;
     const tier = opts.tier;
-    this.total = tier >= 5 ? 1.8 : tier >= 3 ? 1.6 : 1.4;
+    this.total = (tier >= 5 ? 1.8 : tier >= 3 ? 1.6 : 1.4) * SLOW;
     this.sage.fill(9);
   }
 
@@ -114,7 +118,7 @@ export class TreasureReveal {
       if (this.sage[k] >= this.slife[k]) continue;
       this.sage[k] += dt;
       this.sx[k] += this.svx[k] * dt; this.sy[k] += this.svy[k] * dt;
-      this.svy[k] += 40 * dt;
+      this.svy[k] += 40 / SLOW * dt;
     }
     if (this.t >= this.total && !this.finished) {
       this.finished = true;
@@ -129,8 +133,8 @@ export class TreasureReveal {
     if (!this.opts) return 0;
     const t = this.t;
     if (t < REACH) return ease(t / REACH);
-    const back = this.total - 0.4;
-    return t < back ? 1 : 1 - ease(clamp((t - back) / 0.4, 0, 1));
+    const back = this.total - 0.4 * SLOW;
+    return t < back ? 1 : 1 - ease(clamp((t - back) / (0.4 * SLOW), 0, 1));
   }
 
   private open() {
@@ -139,10 +143,10 @@ export class TreasureReveal {
     const n = (this.opts?.tier ?? 1) >= 5 ? SPARKS : 12;
     for (let k = 0; k < n; k++) {
       const a = -Math.PI / 2 + (k / n - 0.5) * 2.4;
-      const v = 28 + (k * 37 % 23);
+      const v = (28 + (k * 37 % 23)) / Math.sqrt(SLOW);
       this.sx[k] = 0; this.sy[k] = -12;
       this.svx[k] = Math.cos(a) * v; this.svy[k] = Math.sin(a) * v;
-      this.sage[k] = 0; this.slife[k] = 0.45 + (k % 4) * 0.08;
+      this.sage[k] = 0; this.slife[k] = (0.45 + (k % 4) * 0.08) * SLOW;
     }
   }
 
@@ -154,21 +158,23 @@ export class TreasureReveal {
     const flyAt = this.total - FLY;
     // Rare+ glow behind the open chest: soft rays that swell and fade (no blinking).
     if (this.opened && o.tier >= 3 && t < flyAt + 0.1) {
-      const g = clamp((t - OPEN) / 0.2, 0, 1) * (1 - clamp((t - flyAt) / 0.1, 0, 1));
+      const g = clamp((t - OPEN) / (0.2 * SLOW), 0, 1) * (1 - clamp((t - flyAt) / (0.1 * SLOW), 0, 1));
       ctx.globalAlpha = 0.28 * g;
       const rays = o.tier >= 5 ? 7 : 4;
       for (let k = 0; k < rays; k++) {
-        const a = -Math.PI / 2 + (k - (rays - 1) / 2) * 0.32 + Math.sin(t * 1.5) * 0.05;
+        const a = -Math.PI / 2 + (k - (rays - 1) / 2) * 0.32 + Math.sin(t * 1.5 / SLOW) * 0.05;
         for (let d = 6; d < (o.tier >= 5 ? 40 : 28); d += 2) box(ctx, rar.color, Math.round(Math.cos(a) * d) - 1, -12 + Math.round(Math.sin(a) * d), 3, 2);
       }
       ctx.globalAlpha = 1;
     }
     // Lid: a little rattle before it pops, then the open sprite with a 1px hop.
     if (!this.opened) {
-      const shake = t > OPEN - 0.1 ? Math.round(Math.sin((t - OPEN + 0.1) * 60) * 0.6) : 0;
+      // Anticipation: a slow rattle that builds over the last beat before the lid pops.
+      const w = 0.1 * SLOW, k = (t - OPEN + w) / w;
+      const shake = k > 0 ? Math.round(Math.sin((t - OPEN + w) * 60 / SLOW * 1.5) * (0.4 + 0.6 * k)) : 0;
       ctx.translate(shake, 0); chest(ctx, false, o.chestTier ?? o.tier); ctx.translate(-shake, 0);
     } else {
-      const hop = t < OPEN + 0.08 ? -1 : 0;
+      const hop = t < OPEN + 0.08 * SLOW ? -1 : 0;
       ctx.translate(0, hop); chest(ctx, true, o.chestTier ?? o.tier); ctx.translate(0, -hop);
     }
     // Sparkles.
@@ -190,7 +196,7 @@ export class TreasureReveal {
     const u = ease(clamp((t - RISE) / (RISEN - RISE), 0, 1));
     const s = Math.max(1, this.scale);
     this.px = this.cx;
-    this.py = this.cy - (30 * u + (t > RISEN ? Math.sin((t - RISEN) * 6) : 0)) * s;
+    this.py = this.cy - (30 * u + (t > RISEN ? Math.sin((t - RISEN) * 6 / SLOW) : 0)) * s;
     return 0.5 + 0.5 * u;
   }
 
@@ -222,7 +228,7 @@ export class TreasureReveal {
     if (t >= RISE && t < flyAt) this.drawPrize(ctx, this.px, this.py, ps * Math.max(1, this.scale));
     // Banner: "Obtained X!" in a pixel ribbon, rarity coloured, above the hovering prize.
     if (t >= BANNER) {
-      const fade = clamp((t - BANNER) / 0.1, 0, 1) * (1 - clamp((t - flyAt) / 0.2, 0, 1));
+      const fade = clamp((t - BANNER) / (0.1 * SLOW), 0, 1) * (1 - clamp((t - flyAt) / (0.2 * SLOW), 0, 1));
       if (fade > 0) {
         const title = o.reward.kind === 'item' ? `Obtained ${o.reward.name}!` : o.reward.text;
         const note = o.reward.kind === 'item' ? (o.reward.note ?? rar.name) : '';

@@ -95,3 +95,30 @@ test('a group fight: members fall one by one, knocked-out foes never act, the wh
   assert.equal(g.totalKills - kills0, 4, 'each monster counts toward the lifetime total');
   assert.ok(labelLeft, 'the encounter pill showed "· N left" as members fell');
 });
+
+test('the 2x chest reveal plays in full with the party holding still: no walking, no fight, no skipped frames', () => {
+  const { w, W } = makeWorld();
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  for (let k = 0; k < 30; k++) w.update(DT, 0);   // walking
+  for (let k = 0; k < 30 * 30 && (W.battle || W.revealing); k++) { if (W.battle) W.battle.hp = 0; if (W.revealing) w.skipReveal(); w.update(DT, 0); }
+  assert.equal(W.battle, null, 'no fight in progress (chests only open between fights)');
+  W.enemy = null; W.nextEnemy = 1e9;
+  W.openChest(5, w.ahead(0.8, 0));                  // the party reaches a chest (what update() does at <= 1.0)
+  assert.ok(W.revealing, 'the reveal started');
+  // A foe walks up during the reveal: it must wait, not vanish, and not start a fight mid-reveal.
+  const foe = { p: w.ahead(5, 0), look: { archetype: 1, hue: 40, size: 1, seed: 7 }, name: 'Test Wolf', boss: false, level: 3 };
+  W.enemy = foe;
+  const at = JSON.stringify(W.pos);
+  let t = 0;
+  while (W.revealing && t < 10) {
+    w.update(DT, 0); t += DT;
+    if (W.revealing) {
+      assert.equal(JSON.stringify(W.pos), at, 'the party holds still for the whole reveal');
+      assert.equal(W.battle, null, 'no battle starts mid-reveal');
+      assert.equal(W.enemy, foe, 'the waiting foe stays put');
+    }
+  }
+  assert.ok(t > 3.4 && t < 4, `an epic reveal runs its full ~3.6 s (${t.toFixed(2)} s)`);
+  for (let k = 0; k < 30 * 3; k++) w.update(DT, 0);
+  assert.notEqual(JSON.stringify(W.pos), at, 'walking resumes after the reveal');
+});

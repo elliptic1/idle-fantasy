@@ -569,7 +569,7 @@ export class World {
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
       this.explorer.reveal(w.p, this.tileSource);
-      if (!this.battle && !this.travel) this.checkPlaces();
+      if (!this.battle && !this.travel && !this.opening) this.checkPlaces();   // a treasure reveal holds places (lairs, towns) too
     }
     this.ageFloats(dt);
 

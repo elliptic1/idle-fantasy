@@ -384,11 +384,18 @@ test('treasure reveal: timings by rarity, sounds, skip, cancel', async () => {
     const sounds: string[] = [];
     let done = 0, t = 0;
     r.start({ tier, reward: { kind: 'gold', text: '+5 gold' }, sound: s => sounds.push(s), onDone: () => done++ });
-    while (r.busy && t < 5) { if (skipAt >= 0 && t >= skipAt && t < skipAt + 0.01) r.skip(); r.update(1 / 120); t += 1 / 120; }
+    while (r.busy && t < 8) { if (skipAt >= 0 && t >= skipAt && t < skipAt + 0.01) r.skip(); r.update(1 / 120); t += 1 / 120; }
     return { t, sounds, done };
   };
-  const common = run(1), epic = run(5);
-  assert.ok(Math.abs(common.t - 1.4) < 0.02 && Math.abs(epic.t - 1.8) < 0.02);
+  const common = run(1), rare = run(3), epic = run(5);
+  // Twice the 1.0 timings (Todd: a savoured moment): 2.8 / 3.2 / 3.6 s.
+  assert.ok(Math.abs(common.t - 2.8) < 0.02 && Math.abs(rare.t - 3.2) < 0.02 && Math.abs(epic.t - 3.6) < 0.02, `${common.t} ${rare.t} ${epic.t}`);
+  // Every beat is stretched, not just the hold: the lid pops at 0.6 s and the prize sound at 0.76 s.
+  const beats = new TreasureReveal(), heard: [string, number][] = [];
+  let bt = 0;
+  beats.start({ tier: 1, reward: { kind: 'gold', text: '+5' }, sound: s => heard.push([s, bt]) });
+  while (beats.busy) { beats.update(1 / 120); bt += 1 / 120; }
+  assert.ok(Math.abs(heard[0][1] - 0.6) < 0.02 && Math.abs(heard[1][1] - 0.76) < 0.02, JSON.stringify(heard));
   assert.deepEqual(common.sounds, ['chest', 'coin']);
   assert.equal(common.done, 1);
   const skipped = run(5, 0.1);
