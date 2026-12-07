@@ -638,6 +638,18 @@ function showMap() {
   const list = ex.journal.filter(j => !kinds.length || kinds.includes(j.kind));
   if (!list.length) content.append(node('p', 'panel-meta', 'Nothing here yet. Places appear in the journal when your party reaches them.'));
   for (const j of list.slice(0, 120)) content.append(placeRow(j, false));
+  // Rumours the companions picked up wandering towns and castles (newest first).
+  const heard = (game.world?.rumours ?? []).slice().reverse();
+  if (heard.length && !kinds.length) {
+    content.append(node('h3', 'map-heard', 'Heard in town'));
+    for (const r of heard) {
+      const row = node('div', 'map-row');
+      const info = node('div', 'row-info');
+      info.append(node('strong', '', `“${r.text}”`), node('small', '', `${r.who} · ${r.place}`));
+      row.append(info);
+      content.append(row);
+    }
+  }
   draw();
   close.focus();
 }

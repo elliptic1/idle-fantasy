@@ -8,6 +8,8 @@ export interface WorldSave {
   /** chunkKey -> base64 of a 33-byte record: seen, water, blocked, dread masks (8 bytes each) + palette. */
   fog?: Record<string, string>;
   journal?: JournalEntry[];
+  /** Rumours companions heard in towns and castles (newest last, at most 8). */
+  rumours?: { text: string; who: string; place: string; at: number }[];
   /** POI id -> last resolved time (ms). */
   found?: Record<string, number>;
   shards?: number;

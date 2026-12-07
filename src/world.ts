@@ -41,6 +41,8 @@ import {
 import { JobBattle } from './jobs/battle';
 import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
 import { PIXEL_FONT } from './ui/font';
+import { JOBS } from './jobs/data';
+import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 
 setNumberFormat(format);
 
@@ -79,6 +81,8 @@ const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchan
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
 const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
 const DAY = () => Math.floor(Date.now() / 86_400_000);
+/** Small keepsakes companions pick up in town (flavour only). */
+const MATE_TRINKETS = ['a lucky pebble', 'a faded ribbon', 'a sprig of mint', 'a bent old coin', 'a bright feather', 'a carved wooden bird', 'a smooth sea-glass', 'a pressed flower'];
 const RULER_LINES = [
   'Welcome, travellers. The roads grow dark beyond our borders.',
   'Our scouts speak of shards falling from the sky. Keep your eyes open.',
@@ -193,6 +197,10 @@ interface Inside {
   /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
   advance: boolean; linger: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
   cam: { ox: number; oy: number };
+  /** Towns and castles: the three companions off on their own agendas; the walk back to the gate when leaving. */
+  mates: Mate[] | null; regroup: { why?: Notice; t: number } | null;
+  /** Seconds an idle town visit lasts before the party heads out (seeded, 45-85). */
+  visitMax: number;
 }
 /** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
 export interface InteriorHooks {
@@ -2153,7 +2161,7 @@ export class World {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
       atBoss: false, bossWait: 0, bossSeen: false, stop: 0, wait: 0, offer: null,
-      advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 },
+      advance: true, linger: false, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
@@ -2190,15 +2198,32 @@ export class World {
     s.route = []; s.trail = [st, st, st, st]; s.goal = null;
     s.stepIn = 14 + hash(g.seed, hashId(s.plan.id), n * 7) % 9;
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
+    // Towns and castles: the party splits up (design §2.11), seeded per visit (the minute it started).
+    s.regroup = null;
+    s.visitMax = 45 + hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000) + 3) % 41;
+    s.mates = s.plan.kind === 'dungeon' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
+      g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0);
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
   }
 
   /** Leave with the iris-out transition (progress is kept); an optional notice after arriving outside. */
-  private leaveInterior(why?: Notice) {
+  private leaveInterior(why?: Notice, force = false) {
     const s = this.inside;
     if (!s || s.fade?.kind === 'out') return;
+    if (s.mates?.length && !force) {
+      // Everyone walks back to the gate first and leaves together (a second Leave tap skips the wait).
+      if (!s.regroup) {
+        s.regroup = { why, t: 0 };
+        regroup(s.map, s.mates);
+        s.goal = { kind: 'exit', at: s.map.up }; s.route = this.routeTo(s.goal);
+        s.wait = 0; s.offer = null; s.talkTo = null; s.atBoss = false;
+        return;
+      }
+      if (!allHome(s.mates) && s.regroup.t < 14) return;
+      why = why ?? s.regroup.why;
+    }
     s.fade = { kind: 'out', t: 0, why };
     s.offer = null; s.atBoss = false;
   }
@@ -2242,6 +2267,10 @@ export class World {
         return;
       }
       if (s.fade) return;
+    }
+    if (s.mates) {
+      for (const e of stepMates(s.map, s.mates, dt)) this.mateFind(e);
+      if (s.regroup) s.regroup.t += dt;
     }
     if (this.battle) { this.fight(dt); return; }
     this.recover(dt);
@@ -2300,7 +2329,7 @@ export class World {
       }
       let st: Stop | undefined = m.stops[s.stop];
       // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
-      if (s.plan.kind === 'town' && !s.linger && s.time > TOWN_VISIT_MAX) st = m.stops[s.stop = m.stops.length - 1];
+      if (s.plan.kind === 'town' && !s.linger && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
       if (st?.kind === 'exit' && s.linger) {
         const vill = m.npcs.map((n, i) => ({ n, i })).filter(o => o.n.role === 'villager' || s.plan.kind === 'castle');
         if (vill.length) {
@@ -2465,6 +2494,43 @@ export class World {
     }
   }
 
+  /**
+   * A companion's small discovery in town (design §2.11): a keepsake, a few coins, or a rumour from
+   * the person they were with. Toasted under the hero's name; rumours go through the quest talk hook
+   * (so they can carry quest hints) and into the journal's "Heard in town" list.
+   */
+  private mateFind(e: FindEvent) {
+    const s = this.inside!, g = this.game, w = g.world!;
+    const who = heroNames[e.mate] ?? 'A companion';
+    const town = hashId(s.plan.id), day = DAY();
+    const r = hash(g.seed, town, day * 31 + e.mate * 7 + Math.floor(s.time));
+    if (e.kind === 'gold') {
+      const gold = Math.max(1, Math.ceil(monsterGold(g, encounterLevel(this.placeLevel, partyPower(g)), 1) * 0.4));
+      earnGold(g, gold);
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      this.signals.toast({ title: `${who} found ${format(gold)} gold`, detail: `Spotted ${e.label}, glinting in the dust.` });
+      this.signals.sound('coin');
+    } else if (e.kind === 'item') {
+      const thing = MATE_TRINKETS[r % MATE_TRINKETS.length];
+      this.signals.toast({ title: `${who} found ${thing}`, detail: `Picked up ${e.label}. A keepsake for the road.` });
+    } else {
+      const npc = e.npc !== undefined ? s.map.npcs[e.npc] : undefined;
+      if (!npc) return;
+      let line = villagerLine(g.seed, town, e.npc!, day + 1 + e.mate, this.talkContext());
+      try {
+        const c = s.plan.castle;
+        const h = this.interiorHooks.talk?.(npc.role, { id: s.plan.id, kind: s.plan.kind === 'town' ? 'town' : 'castle', name: s.plan.name, regionId: s.plan.region, ruler: c ? `${c.title} ${c.ruler}` : '', npc: npc.name });
+        if (h?.line) line = h.line;
+      } catch (err) { console.error('interior hook failed', err); }
+      this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name });
+      this.signals.toast({ title: `${who} heard a rumour`, detail: `${npc.name}: "${line}"`, tone: 'region' });
+      const log = w.rumours ?? (w.rumours = []);
+      log.push({ text: line, who: npc.name, place: s.plan.name, at: Date.now() });
+      if (log.length > 8) log.splice(0, log.length - 8);
+    }
+    this.signals.save();
+  }
+
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
   private talkContext() {
     const s = this.inside!, p = s.poi.p;
@@ -2589,10 +2655,11 @@ export class World {
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {
-      if (!this.battle) this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' });
+      if (!this.battle) this.leaveInterior({ title: `Left ${s.plan.name}`, detail: s.plan.kind === 'dungeon' ? 'Progress and opened chests are kept.' : 'Come back any time.' }, !!s.regroup);
       return true;
     }
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
+    if (s.regroup) return false;   // walking to the gate: Leave again to go now
     if (s.plan.kind === 'town' && hit(STAY_BTN)) {
       s.linger = !s.linger;
       this.signals.toast({ title: s.linger ? `Staying in ${s.plan.name}` : 'Moving on soon', detail: s.linger ? 'The party wanders and chats until you tap Leave or Stay again.' : 'The party finishes its visit and walks out of the gate.' });
@@ -2655,7 +2722,14 @@ export class World {
       } });
     }
     const lead = { x: s.x, y: s.y };
-    for (let i = 3; i >= 0; i--) {
+    if (s.mates) {
+      // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
+      at(lead.x, lead.y, 0.55, () => {
+        box(ctx, '#00000038', -6, -1, 12, 3);
+        avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false));
+      });
+      for (const mt of s.mates) this.drawMate(at, mt);
+    } else for (let i = 3; i >= 0; i--) {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
       at(c.x, c.y + i * 0.001, 0.55, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
@@ -2664,6 +2738,19 @@ export class World {
     }
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+    if (s.mates && !this.battle) for (const mt of s.mates) if (mt.emote) {
+      // Emote bubble over the companion's head.
+      const ex = ox + Math.round((mt.x + 0.5) * TILE), ey = oy + Math.round((mt.y + 1) * TILE) - 24 - (mt.pose === 'sit' ? -3 : 0);
+      ctx.font = `bold 7px ${PIXEL_FONT}`;
+      const tw = Math.max(5, Math.ceil(ctx.measureText(mt.emote).width)), bw = tw + 5;
+      const bx = Math.round(ex - bw / 2), by = ey - 9 + Math.round(Math.sin(this.clock * 3 + mt.i) * 0.8);
+      box(ctx, ink, bx - 1, by - 1, bw + 2, 10);
+      box(ctx, '#fbf8ef', bx, by, bw, 8);
+      box(ctx, ink, ex - 1, by + 9, 2, 1);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = mt.emote === '!' ? '#c8402c' : mt.emote === '♪' ? '#3c6cb8' : '#2a2438';
+      ctx.fillText(mt.emote, ex, by + 7);
+    }
 
     // Battle: the map dims and the fight plays out in front of it.
     const b = this.battle;
@@ -2722,6 +2809,32 @@ export class World {
       }
     }
     this.drawFloats();
+  }
+
+  /** One wandering companion in town: walking, or sitting, looking about, nodding, petting a cat. */
+  private drawMate(at: (cx: number, cy: number, k: number, fn: () => void) => void, mt: Mate) {
+    const ctx = this.ctx, g = this.game, i = mt.i, t = this.clock;
+    const walking = mt.state === 'walk';
+    at(mt.x, mt.y + i * 0.001, 0.55, () => {
+      box(ctx, '#00000038', -6, -1, 12, 3);
+      if (mt.pose === 'pet' && !walking) {
+        // A little cat at the hero's feet, tail flicking.
+        const cx = mt.dir * 11, tail = Math.floor(t * 3) % 2;
+        box(ctx, ink, cx - 5, -7, 10, 7);
+        box(ctx, '#d8a060', cx - 4, -6, 8, 5);
+        box(ctx, '#d8a060', cx + mt.dir * 3 - 1, -9, 3, 3);
+        box(ctx, ink, cx + mt.dir * 3, -8, 1, 1);
+        box(ctx, '#d8a060', cx - mt.dir * 5 - (mt.dir < 0 ? 0 : 1), -10 + tail, 2, 5);
+      }
+      if (mt.pose === 'sit' && !walking) { box(ctx, ink, -9, -6, 18, 5); box(ctx, '#8a5a34', -8, -5, 16, 3); }
+      ctx.save();
+      if (mt.dir < 0) ctx.scale(-1, 1);
+      const bob = walking || mt.state === 'home' ? 0 : mt.pose === 'nod' ? -Math.round(Math.abs(Math.sin(t * 5 + i))) * 1.5
+        : mt.pose === 'sit' ? 5 : mt.pose === 'pet' ? 3 + Math.round(Math.sin(t * 4)) : -Math.round(Math.sin(t * 1.6 + i) * 0.6);
+      ctx.translate(0, bob);
+      avatar(ctx, g.heroes[i].job, walking ? t * (mt.pace / 3.2) + i / 7 : 0, item(g, i * 3, g.gear[i * 3], false));
+      ctx.restore();
+    });
   }
 
   /** Hero damage floats and reward floats (screen space). */

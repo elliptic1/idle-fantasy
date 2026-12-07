@@ -1,0 +1,255 @@
+// Town and castle visits (design §2.11): the party splits up. The leader does the stops (NPCs,
+// shop, inn, church, board, the audience); the other three wander off on small job-flavoured
+// agendas of their own, then everyone meets at the gate and leaves together.
+// Pure and seeded: the same floor, seed and party give the same visit. Cheap: a few BFS paths per
+// companion per visit, a handful of numbers per frame.
+import { pathTo, passable, T, type Cell, type Floor } from './interior';
+
+/** What kind of hero this is, for picking an agenda (from the job's role and armour). */
+export type Arche = 'fighter' | 'mage' | 'rogue' | 'healer';
+export type Emote = '♪' | '!' | '?' | '…' | 'zzz';
+/** Idle animations: sit on a bench, look around, nod along, pet a cat, or just stand. */
+export type Pose = 'stand' | 'sit' | 'look' | 'nod' | 'pet';
+/** A small discovery at an activity: a trinket (flavour), a few coins, or a rumour from someone nearby. */
+export type FindKind = 'item' | 'gold' | 'rumour';
+
+export interface Act {
+  /** Where to stand (always a passable cell), and the thing being looked at (for facing). */
+  at: Cell; face: Cell;
+  pose: Pose; dur: number; emote?: Emote;
+  /** Short phrase for toasts: "by the well", "at the weapon shop". */
+  label: string;
+  find?: FindKind;
+  /** The NPC index this act is about (an elder, a villager to help), for rumours. */
+  npc?: number;
+}
+
+export interface Mate {
+  /** Hero slot (1..3; 0 is usually the leader). */
+  i: number;
+  x: number; y: number; cell: Cell; route: Cell[];
+  acts: Act[]; k: number;
+  /** Seconds left at the current act (or of a pause on the way); tiles per second. */
+  t: number; pace: number;
+  /** Walking, or doing something (an act index), or waiting at the gate. */
+  state: 'walk' | 'act' | 'pause' | 'home';
+  pose: Pose; emote: Emote | null; emoteT: number;
+  /** -1 facing left, 1 facing right (sprites flip). */
+  dir: number;
+  /** Seeded stream for pauses on the way. */
+  r: number;
+}
+
+/** A find (or rumour) that happened this frame, for the game to resolve into a toast. */
+export interface FindEvent { mate: number; kind: FindKind; label: string; npc?: number }
+
+const rng = (seed: number) => {
+  let s = seed >>> 0 || 1;
+  return () => { s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d); s = Math.imul(s ^ (s >>> 12), 0x297a2d39); s ^= s >>> 15; return (s >>> 0) / 4294967296; };
+};
+
+const near = (f: Floor, c: Cell, taken: Set<number>, from: Cell): Cell => {
+  // The nearest free passable cell to c (c itself if it is), reachable from the gate.
+  for (let r = 0; r <= 3; r++) {
+    let best: Cell | null = null, bd = Infinity;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = c.x + dx, y = c.y + dy;
+      if (!passable(f, x, y) || taken.has(y * f.w + x)) continue;
+      const d = Math.abs(dx) + Math.abs(dy) + (dy < 0 ? 0.3 : 0);   // prefer standing in front (below)
+      if (d < bd) { bd = d; best = { x, y }; }
+    }
+    if (best && (best.x === from.x && best.y === from.y || pathTo(f, from, best).length)) return best;
+  }
+  return { ...from };
+};
+
+interface Site { at: Cell; label: string; npc?: number }
+
+/** Interesting places on this floor, by kind. */
+function sites(f: Floor, kind: 'town' | 'castle') {
+  const s: Record<string, Site[]> = { shop: [], bench: [], water: [], books: [], elder: [], tavern: [], church: [], villager: [], market: [], hall: [] };
+  const tile = (x: number, y: number) => f.tiles[y * f.w + x];
+  if (kind === 'town') {
+    for (const b of f.buildings ?? []) {
+      if (b.kind === 'shop') s.shop.push({ at: b.door, label: 'at the weapon shop' });
+      if (b.kind === 'inn') s.tavern.push({ at: b.door, label: 'at the tavern' });
+      if (b.kind === 'church') s.church.push({ at: b.door, label: 'at the church' });
+      if (b.kind === 'house') s.books.push({ at: b.door, label: 'at the old library' });
+    }
+    f.npcs.forEach((n, i) => {
+      if (n.role !== 'villager') return;
+      (/^(Old|Goodwife|Farmer|Captain)/.test(n.name) ? s.elder : s.villager).push({ at: n.at, label: `with ${n.name}`, npc: i });
+    });
+    if (!s.elder.length && s.villager.length) s.elder.push(s.villager[0]);
+    for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) {
+      const t = tile(x, y);
+      if (t === T.Tree && (x * 7 + y * 3) % 2 === 0) s.bench.push({ at: { x, y }, label: 'on a bench under a tree' });
+      if (t === T.Hazard && passable(f, x, y + 1)) s.water.push({ at: { x, y }, label: f.w > 20 && x > f.w - 5 ? 'down by the pier' : 'by the well' });
+      if (t === T.Road && [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => tile(x + dx, y + dy) === T.Road).length >= 3) s.market.push({ at: { x, y }, label: 'at the market' });
+      if (t === T.Board) s.market.push({ at: { x, y }, label: 'by the notice board' });
+    }
+  } else {
+    f.npcs.forEach((n, i) => {
+      if (n.role === 'smith') s.shop.push({ at: n.at, label: `in the armory with ${n.name}`, npc: i });
+      if (n.role === 'merchant') s.tavern.push({ at: n.at, label: `haggling with ${n.name}`, npc: i });
+      if (n.role === 'sage') { s.books.push({ at: n.at, label: 'in the trial hall', npc: i }); s.elder.push({ at: n.at, label: `with ${n.name}`, npc: i }); }
+      if (n.role === 'guard' && n.at.y > f.h / 2) s.villager.push({ at: n.at, label: `with ${n.name} at the gate`, npc: i });
+    });
+    for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) {
+      const t = tile(x, y);
+      if (t === T.Pillar) s.bench.push({ at: { x, y }, label: 'by the great hall pillars' });
+      if (t === T.Hazard) s.water.push({ at: { x, y }, label: 'by the courtyard fountain' });
+      if (t === T.Altar) s.church.push({ at: { x, y }, label: 'in the chapel' });
+      if (t === T.Floor && y > 18 && y < 25 && (x === 6 || x === 16)) s.market.push({ at: { x, y }, label: 'in the courtyard' });
+      if (t === T.Floor && y >= 9 && y <= 16 && x >= 6 && x <= 16 && (x + y) % 5 === 0) s.hall.push({ at: { x, y }, label: 'in the great hall' });
+    }
+  }
+  return s;
+}
+
+/** The agenda each kind of hero picks from (first match with a site wins per slot), then anyone's. */
+const AGENDA: Record<Arche, [string, Pose, Emote | undefined][][]> = {
+  fighter: [[['shop', 'look', '!']], [['bench', 'sit', 'zzz'], ['water', 'sit', '…']]],
+  mage: [[['books', 'look', '?'], ['water', 'look', '…']], [['elder', 'nod', '…']]],
+  rogue: [[['tavern', 'nod', '♪'], ['cat', 'pet', '♪']], [['market', 'look', '?']]],
+  healer: [[['church', 'nod', '…'], ['villager', 'nod', '!']], [['water', 'stand', '♪']]],
+};
+const ANYONE: [string, Pose, Emote | undefined][] = [['market', 'look', '?'], ['water', 'stand', '♪'], ['idle', 'look', undefined], ['hall', 'look', '?'], ['bench', 'sit', 'zzz'], ['cat', 'pet', '♪']];
+
+/**
+ * Plan a visit: each companion (every hero but the leader) gets 3-5 activities. `seed` should
+ * differ per visit (world seed, place, visit time) so visits vary but replay identically.
+ */
+export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arches: Arche[], leader: number): Mate[] {
+  const all = sites(f, kind);
+  const taken = new Set<number>();
+  const start = f.start;
+  const out: Mate[] = [];
+  const freeCells: Cell[] = [];
+  // In a castle the throne room is the leader's (the audience); companions keep to the other halls.
+  const throne = (c: Cell) => kind === 'castle' && c.x >= 7 && c.x <= 15 && c.y <= 8;
+  for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) if (passable(f, x, y) && f.tiles[y * f.w + x] !== T.Up && !throne({ x, y })) freeCells.push({ x, y });
+  arches.forEach((a, i) => {
+    if (i === leader) return;
+    const r = rng(seed ^ Math.imul(i + 1, 0x9e3779b1));
+    const acts: Act[] = [];
+    const used = new Set<string>();
+    const add = (kindName: string, pose: Pose, emote: Emote | undefined) => {
+      let site: Site | undefined;
+      if (kindName === 'cat' || kindName === 'idle') {
+        if (!freeCells.length) return false;
+        const c = freeCells[Math.floor(r() * freeCells.length)];
+        site = { at: c, label: kindName === 'cat' ? 'petting a stray cat' : 'taking in the sights' };
+      } else {
+        const list = all[kindName]?.filter(x => !used.has(`${x.at.x},${x.at.y}`) && !throne(x.at)) ?? [];
+        if (!list.length) return false;
+        site = list[Math.floor(r() * list.length)];
+      }
+      used.add(`${site.at.x},${site.at.y}`);
+      const at = near(f, site.at, taken, start);
+      taken.add(at.y * f.w + at.x);
+      const roll = r();
+      const find: FindKind | undefined = roll < 0.12 ? 'item' : roll < 0.2 ? 'gold' : roll < 0.34 && site.npc !== undefined ? 'rumour' : undefined;
+      acts.push({ at, face: site.at, pose, emote, label: site.label, dur: 4 + r() * 6, find, npc: site.npc });
+      return true;
+    };
+    for (const slot of AGENDA[a]) {
+      // Shuffle the alternatives so a mage is sometimes at the well and sometimes the library.
+      const opts = slot.slice().sort(() => r() - 0.5);
+      opts.some(o => add(...o));
+    }
+    for (let n = 0, tries = 0; acts.length < 3 + Math.floor(r() * 3) && tries < 12; tries++) n += add(...ANYONE[Math.floor(r() * ANYONE.length)]) ? 1 : 0;
+    const st = { ...start };
+    out.push({
+      i, x: st.x, y: st.y, cell: st, route: [], acts, k: -1, t: 0.3 + i * 0.35 + r() * 0.4,
+      pace: 2.3 + r() * 1.1, state: 'pause', pose: 'look', emote: null, emoteT: 0, dir: r() < 0.5 ? -1 : 1, r: Math.floor(r() * 2 ** 31),
+    });
+  });
+  return out;
+}
+
+/** Where companions wait at the gate: beside and just inside of it (never on the gate tile itself). */
+export function gateSpots(f: Floor, n: number): Cell[] {
+  const g = f.up, out: Cell[] = [], taken = new Set<number>([g.y * f.w + g.x]);
+  for (const [dx, dy] of [[-1, -1], [1, -1], [0, -1], [-1, -2], [1, -2], [0, -2], [-2, -1], [2, -1], [-1, 0], [1, 0]]) {
+    const x = g.x + dx, y = g.y + dy;
+    if (out.length >= n) break;
+    if (passable(f, x, y) && !taken.has(y * f.w + x)) { out.push({ x, y }); taken.add(y * f.w + x); }
+  }
+  while (out.length < n) out.push({ ...f.start });
+  return out;
+}
+
+/** Send everyone to the gate (the visit is over). */
+export function regroup(f: Floor, mates: Mate[]) {
+  const spots = gateSpots(f, mates.length);
+  mates.forEach((m, j) => {
+    m.acts = [{ at: spots[j], face: { x: f.up.x, y: f.up.y - 4 }, pose: 'stand', dur: 1e9, label: 'at the gate' }];
+    m.k = -1; m.t = 0.15 * j; m.state = 'pause'; m.route = []; m.emote = null;
+  });
+}
+
+/** True when everyone is standing at their gate spot. */
+export const allHome = (mates: Mate[]) => mates.every(m => m.state === 'home');
+
+/** Advance the companions by dt. Returns the finds that happened (at most one per companion). */
+export function stepMates(f: Floor, mates: Mate[], dt: number, out: FindEvent[] = []): FindEvent[] {
+  for (const m of mates) {
+    if (m.emote && (m.emoteT -= dt) <= 0) m.emote = null;
+    if (m.state === 'home') continue;
+    if (m.state === 'act' || m.state === 'pause') {
+      if ((m.t -= dt) > 0) {
+        if (m.state === 'act' && m.pose === 'look' && Math.floor((m.t + dt) / 1.1) !== Math.floor(m.t / 1.1)) m.dir = -m.dir;
+        // The emote comes back now and then while the activity lasts.
+        const a = m.acts[m.k];
+        if (m.state === 'act' && a?.emote && !m.emote && Math.floor((m.t + dt) / 3.5) !== Math.floor(m.t / 3.5)) { m.emote = a.emote; m.emoteT = 1.8; }
+        continue;
+      }
+      if (m.state === 'act' || m.route.length === 0) {
+        // On to the next activity (looping back to the first when the list runs out).
+        if (!m.acts.length) { m.state = 'home'; continue; }
+        m.k = (m.k + 1) % m.acts.length;
+        const a = m.acts[m.k];
+        m.route = a.at.x === m.cell.x && a.at.y === m.cell.y ? [] : pathTo(f, m.cell, a.at);
+      }
+      m.state = 'walk'; m.pose = 'stand';
+    }
+    // Walking: along the route at this hero's own pace, now and then pausing to look around.
+    let step = m.pace * dt;
+    while (step > 0 && m.route.length) {
+      const n = m.route[0];
+      const dx = n.x - m.x, dy = n.y - m.y, d = Math.hypot(dx, dy);
+      if (Math.abs(dx) > 0.01) m.dir = dx < 0 ? -1 : 1;
+      if (d <= step) {
+        m.x = n.x; m.y = n.y; step -= d; m.cell = n; m.route.shift();
+        m.r = (Math.imul(m.r ^ (m.r >>> 13), 0x5bd1e995) ^ 0x2545f491) >>> 0;
+        if (m.route.length > 2 && m.r % 41 === 0) { m.state = 'pause'; m.t = 0.5 + (m.r % 7) / 10; m.pose = 'look'; break; }
+      } else { m.x += dx / d * step; m.y += dy / d * step; step = 0; }
+    }
+    if (m.state === 'walk' && !m.route.length) {
+      const a = m.acts[m.k];
+      if (!a) { m.state = 'pause'; m.t = 1; continue; }
+      m.x = a.at.x; m.y = a.at.y; m.cell = { ...a.at };
+      m.state = a.dur > 1e8 ? 'home' : 'act';
+      m.t = a.dur; m.pose = a.pose;
+      if (a.face.x !== a.at.x) m.dir = a.face.x < a.at.x ? -1 : 1;
+      if (a.emote) { m.emote = a.emote; m.emoteT = a.pose === 'sit' ? a.dur : 2.4; }
+      if (a.find) {
+        out.push({ mate: m.i, kind: a.find, label: a.label, npc: a.npc });
+        a.find = undefined;   // once per visit
+        m.emote = '!'; m.emoteT = 1.6;
+      }
+    }
+  }
+  return out;
+}
+
+/** The archetype for a job, from its armour class and weapon (jobs/data.ts). */
+export function archeOf(job: { name: string; armorClass?: string; weapon?: string }): Arche {
+  if (job.name === 'White Mage') return 'healer';
+  if (job.armorClass === 'robe') return 'mage';
+  if (job.armorClass === 'light' && job.weapon === 'dagger') return 'rogue';
+  if (job.name === 'Monk' || job.name === 'Red Mage') return job.name === 'Monk' ? 'fighter' : 'mage';
+  return job.armorClass === 'light' ? 'rogue' : 'fighter';
+}
