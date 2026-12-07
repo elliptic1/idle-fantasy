@@ -322,7 +322,7 @@ Todd's feedback on rev 2: the party walked forever down one straight road to a v
 - The ground is an orthographic map of the 96×96 chart, at **10 px per tile** (18×32 tiles on screen). The party stands just below the centre.
 - It uses the same per-pixel affine chart lookup as before, so it costs the same. Each pixel still blends the two region palettes (§2.8), with sub-tile speckle, water glints and shoreline foam.
 - Trees, peaks, rocks, palms, places, roaming foes, chests and the heroes are **standing sprites sorted by screen row**, as in the classic 8/16-bit overworlds. Forests are thick, ranges read as walls of peaks, and towns and castles are visible landmarks.
-- **Camera "up"** starts at north and is parallel-transported along the sphere every frame. The map never spins when the party turns, and nothing breaks near the poles. Crossing a cube face only re-anchors the chart and doesn't rotate the view.
+- **Camera "up"** starts at north and is parallel-transported along the sphere every frame, so nothing breaks near the poles, and crossing a cube face only re-anchors the chart. Since rev 5 (§3.2) it also turns slowly (≤12°/s, eased) toward the *intended* heading, never toward the meander, so whatever the party travels toward stands on the horizon.
 - The sky, horizon and fog-distance tables are gone. Weather particles stay as an overlay.
 - **Battles:** the map dims, and the fight plays on a strip-shaped stage in front of it (foe above, heroes below). Interiors use the same stage.
 - The four heroes follow the leader's trail (a position every ~0.45 tiles) instead of walking in a line abreast. In the boat they sit in it.
@@ -340,6 +340,61 @@ Todd's feedback on rev 2: the party walked forever down one straight road to a v
 - Drag steering is unchanged: it sets the intended heading, a chevron shows it for a moment, and roaming resumes after 6 s.
 
 **Offline:** the offline walk keeps its straight-line steering. It's a statistical simulation of distance and fights, and its numbers (§4.5) don't depend on the wander shape.
+
+### 3.2 A real, reachable horizon (rev 5)
+
+Todd: distant features on the horizon must come from the actual world in that direction, not a painted backdrop. As the party walks toward one, it grows continuously until the party arrives and can climb or explore it. Tapping a visible landmark steers toward it.
+
+**Layout.** The top-down map (§3.1) now ends at a horizon line at screen y = 100, just under the HUD. Above it:
+- A sky gradient, lerped from the ambient biome blend (§2.8).
+- A skyline strip showing what really lies beyond the top of the map, in a ±50° fan around camera "up". Camera up eases toward the intended heading, so the fan is where the party is going.
+- The map's last 16 px fade into haze, so the flat map meets the skyline as distance.
+
+**Projection** (pure functions in `src/bigworld/skyline.ts`, shared by the renderer, tap picking and tests):
+- **Screen x.** Bearing `b` relative to camera up (positive to the right) maps to `x = 90 + tan(b) · 75.5`.
+- **Scale.** Distance `d` tiles scales by `s(d) = 60 / (d + 60)`. It is 0.83 at the map's edge and 0.09 at 600 tiles, so a feature grows smoothly as the party approaches.
+- **Curvature.** A feature's base sits at `100 + (12 + d²/2R) · s(d)`. The `d²/2R` term is the planet's curvature drop (R = 5,215), so far bases sink below the horizon line.
+  - At 600 tiles a range has dropped 34 tiles, so only tall peaks, volcanoes and towers peek over the curve.
+  - Terrain is drawn out to **600 tiles** (about 4.5 min of walking), landmarks out to **750**.
+
+**Data: a low-res heightfield plus a landmark index (cheap).**
+- **Heightfield cells** every 16 tiles of face coordinates (`skyCell`). Each cell holds a height, a water flag, a forest flag, a mountain flag and the two-palette biome mix.
+  - Heights come from the same lattice fields as the tiles: elevation, ridge and pass, plus the forest canopy. Mountains are exaggerated for silhouette.
+  - Cells are computed on demand (at most 60 per frame) and cached (up to 30,000), so a fresh view fills in over a few frames and moving costs only the new edge.
+  - Samples are bilinear between cells, so near ridges aren't blocky.
+- **Landmark index per region** (`landmarksOf`): its castle (§2.10) and its **wonder**, both pure functions of seed and region, cached on the planet. Only regions whose seed is within 1,300 tiles are scanned.
+
+**Wonders (new, reachable).** Every land region has one tall, named wonder, placed 60–400 tiles from its centre (in the start region 150–300 tiles from the spawn, so one is on the first horizon). It always stands on a walkable tile. Its kind follows the biome:
+
+| Biome | Wonder | Inside |
+| --- | --- | --- |
+| Sunpetal, Briarwood, Moonfen | Great tree | Root caves |
+| Amber Dunes, Glasscoral | Obelisk / coral spire | Ruins |
+| Rimecrest | Ice peak | Ice cavern |
+| Ember Ruins | Volcano (smoking) | Volcano |
+| Skyspire, Veilward | Tower | Tower |
+| Starfall | Crystal | Ruins |
+
+- A wonder is a POI (`wonder:<region>`, kind `wonder`). Its chunk places it like a castle, and it shows on the map as a tall sprite.
+- Walking into it enters a multi-floor interior (§2.10) with that theme: the climb or the delve, with a boss at the top or bottom. It is journaled under Sights and can't be re-entered once cleared.
+
+**Rendering** (rebuilt when the party has moved ¼ tile or the camera has turned ½°, otherwise blitted):
+- **Terrain.** A voxel-space ray march per 2-px column, near to far. Steps grow with distance, from 20 to 600 tiles.
+  - Each sample's top is `base(d) − h · s(d)`. Only the part rising above everything nearer is drawn, so ranges occlude ranges.
+  - Each column also keeps a distance-sorted occlusion profile and the visible segments, for landmarks and taps.
+- **Colour.**
+  - The tile colour of the cell's biome mix (§2.8): turf, forest, mountain grey, sea, plus snow on high peaks.
+  - Atmospheric perspective: lerped toward a pale blue haze (sky horizon colour mixed with `#bed2f0`) by `1 − e^(−d/260)`.
+  - The result reads as layered parallax: near hills strong and dark and sliding fast, mid ranges paler, far peaks faint blue and nearly still.
+- **Landmarks** are drawn after the terrain as pixel silhouettes in the same haze: tower, volcano with smoke, great tree, ice peak, crystal, castle.
+  - Each stands on its terrain height and is clipped by the occlusion profile of nearer terrain in its column, so a castle can hide behind a ridge.
+  - Inside ~14 tiles it leaves the skyline and is the map sprite instead.
+
+**Steering by tapping.** A tap above the horizon line first checks the landmark boxes, then the terrain segment under the finger in that column, giving its world point and distance.
+- `headToward` sets the intended heading along the great circle toward it ("Heading for Castle Ravenhold" or "Heading for the peaks"). Roaming then trends there (§3.1), and the camera turns so it stays centred on the horizon.
+- Mountains themselves are walls. The party arrives at their foot and A* finds the passes (§3); summits are climbed through wonders.
+
+**Correctness test** (`tests/skyline.test.ts`): for many positions and camera headings, every landmark projected onto the skyline at screen x has a bearing, recomputed from the world data (`castleOf`/`wonderOf` position), that maps back to the same x (to 0.5 px). A tap at that x picks the same landmark, and `pointAt(bearing, d)` lands on the landmark's tile. The heightfield's mountain cells match the tile generator's mountains. Walking toward a landmark makes its projected size grow monotonically.
 
 ## 4. Difficulty: a danger field plus a party floor
 
@@ -499,6 +554,7 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
 - **(i)** Peaceful town visits (§2.11): town and port interiors, villager speech bubbles with rumours, lore, hints and jokes, inn, shop, church, quest board, hidden item, Stay / Leave / tap-to-talk, pacing, events, track stubs, and the town music scene.
 - **(j)** Roaming (§3.1): top-down 3/4 overworld renderer with parallel-transported camera, standing sprites, battle stage, follower trail; wandering waypoints (places and natural features), meander, discovery pauses and small finds.
 - **(f)** Seamless transitions (§2.8): generator blend weights, dithered and lerped ground, crossfaded props, ambient sky, fog and weather blend, `world.ambience` plus the `place` signal for the music layer, guardian victory walk-on, and fast-travel walk-out and arrival.
+- **(l)** Real horizon (§3.2): skyline strip from a cached low-res heightfield and per-region landmark index, curvature, atmospheric perspective, camera easing toward the intended heading, reachable wonders (new POI kind with themed interiors), tap-to-steer on the skyline, tests.
 - **(k)** True gradients (§2.8 rev 4): 360-tile bands with all-region weights and noise-weighted mixing, per-biome lighting and fog, gradual enemy mix, held-biome music blend via `setMusicContext`, dissolves instead of the iris, title card, fast-travel fade and wipe blackout.
 
 ## 10. Open questions for Todd (defaults are used until answered)
