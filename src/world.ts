@@ -1522,8 +1522,10 @@ export class World {
     const note = r.stashed ? `${rarity} · ${who}: equip in Gear`
       : r.equipped ? `${rarity} · equipped on ${who}`
       : `${rarity} spare · sold for ${format(r.gold)} gold`;
-    // The reveal's banner replaces the old toast (the source shows in the note while it hovers).
-    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: `${note} · ${source}` }, to: r.gold > 0 ? 'gold' : 'gear', p: at });
+    // The reveal's banner replaces the old toast. Its note line must fit the 176 px ribbon (about 40
+    // characters at 7 px), so the source ("Dropped by ...") shows only when it fits.
+    const full = `${note} · ${source}`;
+    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at });
   }
 
   /** Chest picked up on the overworld: grant the reward (same rolls as before), save, then reveal it. */
