@@ -20,7 +20,7 @@
 import { armorLook, box, heroBody, heroHand, ink, item, spellFx } from './art';
 import { partyHp } from './combat';
 import { gearType, jobs, type Game } from './economy';
-import type { Element } from './content';
+import { isMagic, type Element } from './content';
 import type { Sfx } from './audio';
 
 type Ctx = CanvasRenderingContext2D;
@@ -137,7 +137,7 @@ export function partyFwd(i: number, _b?: unknown) {
 }
 
 function stepLen(i: number) {
-  return ranged(i, cur.spell !== null) ? FORMATION.stepRanged : FORMATION.stepMelee;
+  return ranged(i, isMagic(cur.el)) ? FORMATION.stepRanged : FORMATION.stepMelee;
 }
 
 /** 0..1 how far hero i has stepped out of the arc for its turn. */
@@ -313,7 +313,7 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
     floatAt(0, cur.hero, text, cur.crit ? '#ffe066' : cur.spell ? '#e6d2ff' : '#fff6e0', 0, 0, cur.crit ? 11 : 9, 1.0);
     if (cur.crit) floatAt(0, cur.hero, 'CRIT', '#ff9a52', 0, -10, 7, 0.8);
     if (cur.el) { fxEl = cur.el; fxAge = 0; }
-    impactKind = cur.spell ? 4 : impactOf(weaponOf(cur.hero));
+    impactKind = isMagic(cur.el) ? 4 : impactOf(weaponOf(cur.hero));
     impactAge = 0; impactHero = cur.hero;
     sound(cur.spell ? (cur.el === 'slash' || cur.el === 'earth' ? 'crit' : 'spell') : cur.crit ? 'crit' : 'hit');
   }
@@ -432,7 +432,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const look = armorLook(armorRow);
   const hasShield = gearType(g, i * 3 + 1) === 'shield';
   const mine = b !== null && b === battleRef && cur.active && cur.kind === 0 && cur.hero === i;
-  const spellTurn = mine && cur.spell !== null;
+  const spellTurn = mine && isMagic(cur.el);   // weapon skills swing the weapon; only magic is cast
   // Attack animation progress 0..1 inside the turn (after stepping out, before stepping back).
   const m = mine && !spellTurn && cur.t >= 0.25 && cur.t < 0.8 ? (cur.t - 0.25) / 0.55 : -1;
   const c = spellTurn && cur.t >= 0.25 && cur.t < 0.8 ? (cur.t - 0.25) / 0.55 : -1;
