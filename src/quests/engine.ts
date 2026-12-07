@@ -29,6 +29,8 @@ interface Signal {
   port?: boolean;
   amount?: number;
   offline?: boolean;
+  /** Arrived by free fast travel: never completes deliveries or other targeted town steps. */
+  fastTravel?: boolean;
 }
 
 const PASSIVE_PLACES = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
@@ -45,7 +47,10 @@ export interface QuestOptions {
 
 /** Load (and defensively clean) the quest save from the game, through the module-state mechanism. */
 export function loadQuestSave(game: Game, now: number): QuestSave {
+  const fresh = !game.modules?.quests;
   const st = moduleState<QuestSave>(game, 'quests', QUEST_SAVE_VERSION, defaultSave(now), migrateQuestSave);
+  // First install: an away summary from before quests existed is never credited.
+  if (fresh && game.pending) st.off = { kills: Math.floor(game.pending.kills) || 0, walked: Math.floor(game.pending.walked ?? 0) || 0 };
   return sanitize(st, now);
 }
 
@@ -64,6 +69,9 @@ function cleanObjective(o: unknown): Objective | null {
   const x = o as Objective;
   if (!KINDS.includes(x.kind) || !isNum(x.count) || x.count <= 0) return null;
   if (x.p !== undefined && !isV3(x.p)) delete x.p;
+  for (const k of ['monsterType', 'targetId', 'notId'] as const) if (x[k] !== undefined && typeof x[k] !== 'string') return null;
+  for (const k of ['family', 'regionId', 'minDistance', 'near'] as const) if (x[k] !== undefined && !isNum(x[k])) return null;
+  for (const k of ['port', 'distinct'] as const) if (x[k] !== undefined && typeof x[k] !== 'boolean') delete x[k];
   x.label = typeof x.label === 'string' ? x.label : x.kind;
   return x;
 }
@@ -107,6 +115,10 @@ function sanitize(st: QuestSave, now: number): QuestSave {
   st.story = sy && isNum(sy.chapter) ? { chapter: Math.max(0, Math.min(CHAPTERS.length, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100) } : d.story;
   st.side = st.side && typeof st.side === 'object' ? st.side : {};
   for (const [k, v] of Object.entries(st.side)) if (v !== 'offered' && v !== 'active' && v !== 'done') delete st.side[k];
+  // The side map must agree with the quest list (no stuck chains, no duplicate side quests).
+  for (const [k, v] of Object.entries(st.side)) if (v === 'active' && !st.quests.some(q => q.id === `side:${k}`)) st.side[k] = 'offered';
+  for (const q of st.quests) if (q.source === 'side') st.side[q.id.slice(5)] = 'active';
+  if (st.quests.filter(q => q.source === 'story').length > 1) st.quests = st.quests.filter((q, i, a) => q.source !== 'story' || a.findIndex(x => x.source === 'story') === i);
   const o = st.off;
   st.off = o && isNum(o.kills) && isNum(o.walked) ? o : d.off;
   const b = st.board;
@@ -266,7 +278,7 @@ export class QuestSystem {
 
   startSide(family: number) {
     const chain = SIDE_CHAINS.find(c => c.family === family);
-    if (!chain || this.st.side[String(family)] !== 'offered') return false;
+    if (!chain || this.st.side[String(family)] !== 'offered' || this.byId(`side:${family}`)) return false;
     if (this.activeOf('side').length >= MAX_SIDE_ACTIVE) return false;
     this.st.side[String(family)] = 'active';
     this.issue(makeQuest(`side:${family}`, 'side', 'side', chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), { ...chain.reward }), true);
@@ -278,7 +290,8 @@ export class QuestSystem {
   board() {
     const b = this.st.board;
     if (!b) return null;
-    const day = this.today;
+    // Never earlier than the last rolled day: a clock set back can't conjure a fresh board.
+    const day = Math.max(this.today, this.st.dayKey);
     const key = `${b.townId}:${day}`;
     if (this.boardCache?.key !== key) this.boardCache = { key, offers: generateBoard(this.world, b, day) };
     const taken = new Set(this.st.taken);
@@ -319,6 +332,7 @@ export class QuestSystem {
     if (o.regionId !== undefined && o.regionId !== s.regionId) return false;
     if (o.family !== undefined && this.palette(s.regionId) !== o.family) return false;
     if (o.port && !s.port) return false;
+    if (s.fastTravel && o.kind === 'town' && (o.targetId !== undefined || o.notId !== undefined)) return false;
     if (o.minDistance !== undefined && (s.distance ?? 0) < o.minDistance) return false;
     return true;
   }
@@ -405,8 +419,8 @@ export class QuestSystem {
     this.signal({ kind: 'region', regionId, offline });
   }
 
-  private place(kind: 'landmark' | 'town', id: string, regionId: number, port: boolean, first: boolean, offline = false) {
-    this.signal({ kind, id, regionId, port, offline });
+  private place(kind: 'landmark' | 'town', id: string, regionId: number, port: boolean, first: boolean, offline = false, fastTravel = false) {
+    this.signal({ kind, id, regionId, port, offline, fastTravel });
     if (first && !this.st.counted.includes(id)) {
       this.st.counted.push(id);
       if (this.st.counted.length > COUNTED_CAP) this.st.counted.splice(0, this.st.counted.length - COUNTED_CAP);
@@ -418,7 +432,7 @@ export class QuestSystem {
     const entry = this.world.journal().find(j => j.id === e.id);
     const town: BoardTown = { townId: e.id, name: e.name, regionId: e.regionId, p: entry?.p ?? this.world.pos(), port };
     this.st.board = town;
-    this.place('town', e.id, e.regionId, port, e.first);
+    this.place('town', e.id, e.regionId, port, e.first, false, e.fastTravel);
     this.version++;
   }
 
@@ -531,7 +545,17 @@ export class QuestSystem {
     }
     this.lastPos = pos;
     this.presence();
+    this.proximity(pos);
     this.applyBias(this.st.autopilot ? this.target() : null);
+  }
+
+  /** A named landmark step also completes on arrival, even if the place was discovered before (landmark_reached fires once). */
+  private proximity(pos: V3) {
+    for (const q of [...this.st.quests]) {
+      const o = current(q);
+      if (q.state !== 'active' || o?.kind !== 'landmark' || !o.targetId || !o.p) continue;
+      if (angle(pos, o.p) * RADIUS <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region() });
+    }
   }
 
   /**
@@ -539,10 +563,13 @@ export class QuestSystem {
    * on the offline walk, and the region the party ended in. Never claims; active-only kinds never move.
    */
   syncOffline() {
+    this.rollover(); // credit goes to today's dailies after an overnight absence
     const st = this.st;
     const p = this.game.pending;
     if (!p) st.off = { kills: 0, walked: 0 };
     else {
+      // A summary smaller than what we credited is a new absence (the old one was collected unseen).
+      if (Math.floor(p.kills) < st.off.kills || Math.floor(p.walked ?? 0) < st.off.walked) st.off = { kills: 0, walked: 0 };
       const dk = Math.max(0, Math.floor(p.kills) - st.off.kills);
       const dw = Math.max(0, Math.floor(p.walked ?? 0) - st.off.walked);
       st.off = { kills: Math.floor(p.kills), walked: Math.floor(p.walked ?? 0) };
@@ -571,6 +598,7 @@ export class QuestSystem {
     }
     st.journalMark = Math.max(st.journalMark, this.clock());
     this.presence(this.world.region(), true);
+    this.lastPos = this.world.pos(); // the offline walk is not live travel
     this.version++;
   }
 }

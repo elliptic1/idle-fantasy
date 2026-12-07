@@ -9,7 +9,7 @@ import type { QuestWorld } from './adapter';
 import { periodSeed, rng, type Rng } from './rng';
 import type { BoardTown, Objective, Quest, QuestSource, Reward } from './types';
 
-export type BoardWorld = Pick<QuestWorld, 'seed' | 'regions' | 'levelAt' | 'poisNear'>;
+export type BoardWorld = Pick<QuestWorld, 'seed' | 'regions' | 'levelAt' | 'poisNear'> & Partial<Pick<QuestWorld, 'isKnown'>>;
 
 const plural = (n: number, s: string) => n === 1 ? s : s.endsWith('y') ? s.slice(0, -1) + 'ies' : s.endsWith('s') || s.endsWith('sh') ? s + 'es' : s === 'Wolf' ? 'Wolves' : s + 's';
 
@@ -75,7 +75,8 @@ export function generateBoard(world: BoardWorld, town: BoardTown, day: number): 
   const dungeons = sortNear(near.filter(q => q.kind === 'dungeon'));
   const sights = sortNear(near.filter(q => q.kind === 'landmark' || q.kind === 'island' || q.kind === 'marvel'));
   const towns = sortNear(near.filter(q => q.kind === 'town' || q.kind === 'port'));
-  const wrecks = sortNear(near.filter(q => q.kind === 'wreck'));
+  // A wreck's chest opens once (wreck_cleared fires only then), so never offer one already found.
+  const wrecks = sortNear(near.filter(q => q.kind === 'wreck' && !world.isKnown?.(q.id)));
   const used = new Set<string>();
   const take = (list: Poi[]) => {
     const free = list.filter(q => !used.has(q.id)).slice(0, 4);
@@ -102,7 +103,9 @@ export function generateBoard(world: BoardWorld, town: BoardTown, day: number): 
   const want = town.port ? 5 : 4;
   const usedTypes = new Map<string, number>();
   for (let k = 0, guard = 0; offers.length < want && guard < 40; guard++) {
-    const kind = r.weighted(kinds.filter(([t, w]) => w > 0 && (usedTypes.get(t) ?? 0) < (t === 'hunt' ? 2 : 1)));
+    const open = kinds.filter(([t, w]) => w > 0 && (usedTypes.get(t) ?? 0) < (t === 'hunt' ? 2 : 1));
+    if (!open.length) break;
+    const kind = r.weighted(open);
     const q = makeOffer(kind, `b:${town.townId}:${day}:${k}`, r, { world, town, level, tier, roster, take, neighbour, dungeons, sights, towns, wrecks });
     if (!q) continue;
     usedTypes.set(kind, (usedTypes.get(kind) ?? 0) + 1);

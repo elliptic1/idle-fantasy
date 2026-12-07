@@ -471,7 +471,7 @@ test('side chains: offered on entering a family, start, abandon restarts, finish
 // ---- 9. heading bias -------------------------------------------------------------------------
 test('head toward quest: bias follows the tracked objective, cleared when off or already there', () => {
   const { world, sys } = setup();
-  const q = makeQuest('go', 'board', 'explore', 'Go', '', 1, [{ kind: 'landmark', count: 1, targetId: 'lm', p: P(0, 1, 0), label: 'go' }], { xpMin: 1, goldMin: 1 });
+  const q = makeQuest('go', 'board', 'explore', 'Go', '', 1, [{ kind: 'dungeon', count: 1, targetId: 'dg', p: P(0, 1, 0), label: 'go' }], { xpMin: 1, goldMin: 1 });
   sys.st.quests.push(q);
   sys.track('go');
   sys.tick();
@@ -504,4 +504,61 @@ test('head toward quest: bias follows the tracked objective, cleared when off or
   world.bias = P(0, 0, 1);
   sys.tick();
   assert.deepEqual(world.bias, P(0, 0, 1));
+});
+
+// ---- regressions from review ----------------------------------------------------------------
+test('review fixes: known wrecks, empty surroundings, clock-back board, fast-travel deliveries, proximity landmarks', () => {
+  // Looted wrecks are never offered; a town with nothing around still builds a board without throwing.
+  const w = fakeWorld(42);
+  const known = { ...w, isKnown: (id: string) => id === '0:4:1:0' };
+  for (let d = 0; d < 40; d++) for (const q of generateBoard(known, PORT, d)) assert.ok(!q.steps.some(o => o.targetId === '0:4:1:0'));
+  const empty = { ...w, poisNear: () => [] as Poi[] };
+  for (let d = 0; d < 40; d++) { const b = generateBoard(empty, TOWN, d); assert.ok(b.length >= 1 && b.length <= 4); b.forEach(wellFormed); }
+
+  const { world, sys, clock } = setup();
+  world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
+  const today = sys.board()!.offers.map(o => o.id);
+  clock.t -= 86_400_000;
+  assert.deepEqual(sys.board()!.offers.map(o => o.id), today, 'setting the clock back shows the same board');
+  clock.t += 86_400_000;
+
+  const add = (steps: Quest['steps']) => { const q = makeQuest(`r:${Math.random()}`, 'board', 'deliver', 'D', '', 1, steps, { xpMin: 1, goldMin: 1 }); sys.st.quests.push(q); return q; };
+  const deliver = add([{ kind: 'town', count: 1, targetId: 'brindle', label: 'deliver' }]);
+  world.bus.emit('town_arrived', { id: 'brindle', name: 'B', regionId: 0, first: false, fastTravel: true });
+  assert.equal(deliver.state, 'active', 'fast travel does not deliver');
+  world.bus.emit('town_arrived', { id: 'brindle', name: 'B', regionId: 0, first: false, fastTravel: false });
+  assert.equal(deliver.state, 'ready', 'walking in does');
+
+  const visit = add([{ kind: 'landmark', count: 1, targetId: 'lm-known', p: P(0, 1, 0), label: 'visit' }]);
+  sys.tick();
+  assert.equal(visit.state, 'active');
+  world.at = P(0, 1, 0);
+  sys.tick();
+  assert.equal(visit.state, 'ready', 'arriving at an already-discovered landmark completes the step');
+});
+
+test('review fixes: overnight offline credit lands on today\'s dailies; first install ignores an old away summary', () => {
+  const { game, sys, clock } = setup();
+  const yesterday = sys.st.dailyIds.slice();
+  clock.t = Date.UTC(2026, 11, 8, 13, 0); // next morning
+  game.pending = { seconds: 36000, effective: 30000, xp: 1, gold: 1, kills: 400, loot: [], level: 1, capped: false, walked: 600, found: [] };
+  sys.syncOffline();
+  assert.notDeepEqual(sys.st.dailyIds, yesterday, 'rolled over before crediting');
+  const travel = sys.quests.find(q => q.source === 'daily' && q.steps[0].kind === 'travel');
+  if (travel) assert.ok(travel.have > 0 || travel.state === 'ready', 'today\'s travel daily got the walk');
+
+  const g = E.newGame(0, 5);
+  g.pending = { seconds: 36000, effective: 30000, xp: 1, gold: 1, kills: 999, loot: [], level: 1, capped: false, walked: 600, found: [] };
+  assert.deepEqual(loadQuestSave(g, 0).off, { kills: 999, walked: 600 });
+});
+
+test('review fixes: malformed side map and objectives are repaired on load', () => {
+  const g = E.newGame(0, 9);
+  const side0 = { id: 'side:0', source: 'side', type: 'side', title: 'S', steps: [{ kind: 'kill', count: 3, label: 'k' }], step: 0, have: 0, state: 'active', reward: { xpMin: 1, goldMin: 1 } };
+  const evil = { ...side0, id: 'b:x', source: 'board', steps: [{ kind: 'kill', count: 3, label: 'k', monsterType: 7 }] };
+  g.modules = { quests: { version: 1, quests: [side0, evil], side: { 0: 'offered', 3: 'active' } } };
+  const st = loadQuestSave(g, 0);
+  assert.deepEqual(st.quests.map(q => q.id), ['side:0'], 'non-string monsterType dropped');
+  assert.equal(st.side['0'], 'active', 'a side quest present means its chain is active');
+  assert.equal(st.side['3'], 'offered', 'an active chain without its quest is offered again');
 });

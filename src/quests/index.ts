@@ -15,17 +15,22 @@ export function installQuests(opts: { game: Game; world: WorldLike; host: QuestH
   system.start();
   const ui = mountQuestUi(system, opts.host);
   let last = 0;
+  let reported = false;
+  // A quest bug must never stop the game loop or its autosave: log once and carry on.
+  const report = (err: unknown) => { if (!reported) { reported = true; console.error('quests failed', err); } };
   return {
     system,
     open: ui.open,
     /** Tick (rollover, travel, presence, bias) and update the tab badge, tracker and open sheet. */
     refresh() {
       const now = performance.now();
-      if (now - last >= 100) { last = now; system.tick(); }
-      ui.refresh();
+      try {
+        if (now - last >= 100) { last = now; system.tick(); }
+        ui.refresh();
+      } catch (err) { report(err); }
     },
     /** After settleAbsence(): credit the time away. */
-    syncOffline() { system.syncOffline(); ui.refresh(); },
+    syncOffline() { try { system.syncOffline(); ui.refresh(); } catch (err) { report(err); } },
     drawGlobe(ctx: CanvasRenderingContext2D, view: GlobeView) { ui.drawGlobe(ctx, view); },
   };
 }

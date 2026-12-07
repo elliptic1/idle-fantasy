@@ -459,7 +459,7 @@ function placeRow(j: JournalEntry, selected: boolean) {
   const town = j.kind === 'town' || j.kind === 'port';
   const b = button(town ? 'Travel' : 'Head there', 'buy', () => {
     if (town) { if (world.fastTravel(j.id)) { save(); sheet.close(); refreshHud(); } }
-    else { world.headToward(j.p, j.name); sheet.close(); }
+    else { quests?.system.setAutopilot(false); /* [quests] an explicit Head there wins over Head toward quest */ world.headToward(j.p, j.name); sheet.close(); }
   });
   b.disabled = dist < 2;
   const dot = node('span', 'map-index', '◆');

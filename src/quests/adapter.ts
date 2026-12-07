@@ -17,6 +17,8 @@ export interface QuestWorld {
   /** POIs in the (2r+1)² chunks around p (same cube face). */
   poisNear(p: V3, r: number): Poi[];
   journal(): readonly JournalEntry[];
+  /** Already in the journal (discovered / looted). */
+  isKnown?(id: string): boolean;
   readonly events: Pick<EventBus, 'on'>;
   getBias(): V3 | null;
   setBias(p: V3 | null): void;
@@ -62,7 +64,7 @@ export interface WorldLike {
   readonly region: number;
   readonly planet: { regions: Region[]; spawn: V3 };
   readonly chart: { chunk(face: number, cx: number, cy: number): Chunk };
-  readonly explorer: { journal: JournalEntry[] };
+  readonly explorer: { journal: JournalEntry[]; known(id: string): boolean };
   readonly events: EventBus;
   bias: V3 | null;
   fastTravel(id: string): boolean;
@@ -78,6 +80,7 @@ export function worldAdapter(w: WorldLike): QuestWorld {
     levelAt: p => danger(seed, p, w.planet.spawn),
     poisNear: (p, r) => poisAround(seed, p, r, (f, x, y) => w.chart.chunk(f, x, y)),
     journal: () => w.explorer.journal,
+    isKnown: id => w.explorer.known(id),
     events: w.events,
     getBias: () => w.bias,
     setBias: p => { w.bias = p; },
