@@ -363,11 +363,11 @@ test('rounds: speed order, no one-shots, guardian check unchanged, underpowered 
   assert.equal(order.length, 5);
   assert.equal(order[0], 2);
   assert.ok(order.includes(4));
-  // Overpowered party in region 0: HP is raised so the fight still takes >= 2 rounds.
+  // Overpowered party in region 0: HP is raised so the foe still lasts a full round (MIN_ROUNDS).
   for (const h of g.heroes) h.level = 40;
   const hp = C.battleHp(g, 0, 1);
   const sim = C.roundSim(g, hp, false, E.BOSS_TIME);
-  assert.ok(hp / (E.partyDps(g) * sim) >= 2 - 1e-9);
+  assert.ok(hp / (E.partyDps(g) * sim) >= 1 - 1e-9);
   // Guardian rounds cover exactly the old time limit.
   assert.equal(C.roundSim(g, 1, true, E.BOSS_TIME) * C.BOSS_ROUNDS, E.BOSS_TIME);
   // A fresh party deep in region 6 takes heavy hits; at par far lighter.

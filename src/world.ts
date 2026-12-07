@@ -19,7 +19,7 @@ import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, damageRate, earnGold, earnXp, encounterLevel, interval, loot,
+  attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
   format, gearCap, heroHp, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
@@ -1216,7 +1216,7 @@ export class World {
    * round all standing actors (four heroes, then each foe as actor 4 + j) act once, fastest first;
    * one action resolves, party.ts animates it, and the next waits for it (turnsBusy). A round
    * stands for `roundSim` sim seconds of the old continuous fight, so heroes deal their DPS share
-   * of it (through the job AI), foes drain the shared HP pool g.hp at damageRate for it, the jobs
+   * of it (through the job AI), each foe turn drains the shared HP pool g.hp by economy.foePain, the jobs
    * damage clamp and the status timers count sim seconds, and kill / XP / gold pacing is unchanged.
    */
   private fight(dt: number) {
@@ -1402,7 +1402,7 @@ export class World {
   }
 
   /**
-   * Foe j's turn (design §4.5 numbers): one round of its damageRate drains the shared pool g.hp
+   * Foe j's turn (economy.foePain: attack vs party defence, ratio damage) drains the shared pool g.hp
    * (group members at combat.groupHitScale, a guardian's escorts at ADD_HIT; Ward / Drag scale it,
    * never below the jobs floor), and the job layer lands it on one hero (per-hero HP, Cover, KO).
    */
@@ -1415,7 +1415,7 @@ export class World {
     const lvl = b.foe.level ?? g.level;
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
-    const pain = damageRate(g, lvl, m.look.size) * b.roundSim * scale * painScaleClamped(jb.painScale());
+    const pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale());
     g.hp = (g.hp ?? 1) - pain;
     const hit = jb.foeTurn(g, pain);
     if (!hit) return;
@@ -1971,10 +1971,10 @@ export class World {
     return { archetype: info.roster[pick], hue: info.hue[pick], size: 2, seed: h ^ s.floor };
   }
 
-  /** Encounter level inside: the entrance danger plus 0.35 per floor, never below the party floor. */
-  private interiorLevel(extra = 0) {
+  /** Encounter level inside (economy.dungeonLevel): threat x1.07 per floor; mini/boss at the entrance's threat. */
+  private interiorLevel(kind: 'normal' | 'mini' | 'boss' = 'normal') {
     const s = this.inside!;
-    return encounterLevel(s.plan.level + 0.35 * s.floor, partyPower(this.game)) + extra;
+    return dungeonLevel(s.plan.level, partyPower(this.game), s.floor, kind);
   }
 
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
@@ -2392,10 +2392,10 @@ export class World {
       });
     } else if (kind === 'mini') {
       const look = this.bossLook('mini');
-      this.startBattle({ p: this.pos, look, name: `${ARCHETYPES[look.archetype]} Captain`, boss: false, level: this.interiorLevel(0.5), interior: 'mini' });
+      this.startBattle({ p: this.pos, look, name: `${ARCHETYPES[look.archetype]} Captain`, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
       this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${ARCHETYPES[look.archetype]} Captain · ${this.floorLabel()}`, tone: 'boss' });
     } else {
-      this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel(1), interior: 'boss' });
+      this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel('boss'), interior: 'boss' });
     }
   }
 

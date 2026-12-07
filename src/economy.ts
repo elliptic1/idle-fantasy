@@ -94,6 +94,18 @@ export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) 
 export const uneff = (e: number) => e <= 9 ? Math.max(0, e) : 9 + (e - 9) / 0.6;
 /** Encounter level from the local danger and party power (design §4.2). */
 export const encounterLevel = (danger: number, power: number) => Math.max(0, danger, power - 1.5);
+/** Dungeon threat per floor: x1.07, so a 5-floor dungeon's last floor is ~x1.3 (gradual). */
+export const FLOOR_THREAT = 1.07;
+/**
+ * Encounter level inside a dungeon / castle (world.ts interiorLevel): the entrance's level with
+ * threat x1.07 per floor for normal foes. The mini-boss (a Great foe: x1.5 attack, ~x1.5 HP) and
+ * the boss (x2.5 attack, BOSS_HP) fight at the entrance's threat: their size class is their step
+ * up, so a boss chamber at an even match is the same ~8-of-10-round gear check as a guardian.
+ */
+export function dungeonLevel(entrance: number, power: number, floor: number, kind: 'normal' | 'mini' | 'boss' = 'normal') {
+  const climb = kind === 'normal' ? floor : 0;
+  return uneff(eff(encounterLevel(entrance, power)) + climb * Math.log(FLOOR_THREAT) / Math.log(3.4));
+}
 
 // ---- walls and retreat (design-research 01: spend, push to even fights, wipe, fall back a little) --
 // A "zone" is one step of enemy threat x1.22. Monster HP and damage scale 3.4^eff(L), so one zone
@@ -196,7 +208,10 @@ export const TOWN_RATE = 0.15;
 export const REST_AT = 0.3;
 export const REST_UNTIL = 0.95;
 export const RESPAWN_HP = 0.6;
-export const SIZE_DMG = [0, 1, 1.6, 1];
+/** Foe attack threat by size: normal, Great / mini-boss x1.5, guardian / boss x2.5. */
+export const SIZE_ATK = [0, 1, 1.5, 2.5];
+/** A guardian's turn lands as 2-3 blows; together they take this share of one full x2.5 hit. */
+export const SIZE_HIT = [0, 1, 1, 0.6];
 
 export function heroHp(g: Game, i: number) {
   const h = g.heroes[i];
@@ -214,10 +229,51 @@ export function partyToughness(g: Game) {
   return e <= 9 ? e : 9 + (e - 9) / 0.6;
 }
 
-/** Fraction of max HP the party loses per second of fighting a foe of `level` and `size`. */
-export function damageRate(g: Game, level: number, size: number) {
+// ---- symmetric combat (Todd's dungeon bug: foes hit for ~0 yet took 4-5 rounds each) ----------
+// One threat number per encounter (its level) sets BOTH the foe's HP (monsterHp) and its attack
+// (foeAttack), x3.4 per level / x1.22 per zone. The party answers with one number too: its power
+// P (offence) sets kill speed, and its defence is the same P scaled by a bounded armor edge
+// (armor invested vs weapon), so neither side can run away from the other: at an even match a
+// normal foe dies in ~2.5 rounds and a fresh hero takes ~8 of its hits to fall.
+/** Foe attack: the same threat curve as its HP (x1.22 per zone). */
+export const foeAttack = (level: number) => 3.4 ** eff(level);
+const armorRow = (level: number, tier: number) => (1 + 0.16 * (level - 1)) * 1.6 ** (tier - 1);
+/**
+ * One hero's armor edge: its armor row against an armor row matched to its weapon row (same
+ * level and tier), ^0.35, within 0.7..1.4. 1 when armor keeps pace with the weapon; lagging armor
+ * takes harder hits, extra armor softer ones, but it never makes a hero immune or glass.
+ */
+export function armorEdge(g: Game, i: number) {
+  const a = g.gear[i * 3 + 1], w = g.gear[i * 3];
+  return Math.max(0.7, Math.min(1.4, (armorRow(a.level, a.tier) / armorRow(w.level, w.tier)) ** 0.35));
+}
+export const partyEdge = (g: Game) => g.heroes.reduce((t, _, i) => t + armorEdge(g, i), 0) / g.heroes.length;
+/** Party defence on the foeAttack scale: power, times the armor edge. */
+export const partyDefense = (g: Game) => 3.4 ** eff(partyPower(g)) * partyEdge(g);
+/** Below this share of raw attack a hit never drops (ratio damage never rounds to nothing). */
+export const HIT_MIN_RAW = 0.08;
+/** Damage from attack vs defence: atk^2 / (atk + def), at least HIT_MIN_RAW x atk; 1 at atk = def. */
+export function hitCurve(atk: number, def: number) {
+  const d = Math.max(1e-9, def);
+  return 2 * Math.max(HIT_MIN_RAW * atk, atk * atk / (atk + d)) / d;
+}
+/** A fresh hero's share of max HP one even-match foe turn takes (~8 hits to fall). */
+export const HIT_EVEN = 0.125;
+/**
+ * Share of the party HP pool one foe turn takes (the jobs layer lands it on one hero as x4,
+ * by armor class and job HP). Knights guard the party.
+ */
+export function foePain(g: Game, level: number, size: number) {
   const guard = 1 - 0.08 * perk(g, 1);
-  return 0.02 * 3.4 ** (eff(level) - eff(partyToughness(g))) * SIZE_DMG[size] * guard;
+  return HIT_EVEN / 4 * hitCurve(foeAttack(level) * SIZE_ATK[size], partyDefense(g)) * SIZE_HIT[size] * guard;
+}
+/** Rounds a fight of `fight` sim seconds takes: 2.2 at an even match (4 s; live kills land in round 2-3), x0.75 power of length. */
+export const PAR_ROUNDS = 2.2, EVEN_FIGHT = 4, ROUND_EXP = 0.75;
+export const fightRounds = (fight: number) => Math.max(1, PAR_ROUNDS * (Math.max(0, fight) / EVEN_FIGHT) ** ROUND_EXP);
+/** Fraction of max HP the party loses per second of fighting (offline sim): foePain per round. */
+export function damageRate(g: Game, level: number, size: number) {
+  const f = fightSeconds(g, level, size);
+  return foePain(g, level, size) * fightRounds(f) / Math.max(1e-9, f);
 }
 
 export const fightSeconds = (g: Game, level: number, size: number) => monsterHp(level, size) / Math.max(1e-9, partyDps(g));
