@@ -950,13 +950,16 @@ function packState(): PackState {
   return { game, threat: at === undefined ? undefined : at + (o!.kind === 'dungeon' ? 0.3 : 0) };
 }
 
+/** Store name shown in shop messages: Google Play on Android, the App Store on iOS. */
+const storeName = Capacitor.getPlatform() === 'ios' ? 'the App Store' : 'Google Play';
+
 /** Offers are frozen for a shop visit: recomputed only when the sheet opens (or after a purchase lands). */
 function showShop(refreeze = panel !== 'shop') {
   showSheet('shop', 'Shop');
   const intro = shop.state === 'web'
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
-    : shop.state === 'connecting' ? 'Connecting to Google Play…'
-    : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
+    : shop.state === 'connecting' ? `Connecting to ${storeName}…`
+    : shop.state === 'unavailable' ? `${storeName === 'Google Play' ? 'Google Play' : 'The App Store'} is not available right now. Try again later.`
     : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never raises Renown or skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
@@ -987,7 +990,7 @@ function showShop(refreeze = panel !== 'shop') {
     row.append(shopIcon(p), info, b);
     content.append(row);
   }
-  if (shop.pendingIds.size) content.append(node('p', 'panel-meta', 'Pending purchases are granted automatically once Google Play confirms them, with the amounts shown when you bought them.'));
+  if (shop.pendingIds.size) content.append(node('p', 'panel-meta', `Pending purchases are granted automatically once ${storeName} confirms them, with the amounts shown when you bought them.`));
   content.append(node('p', 'panel-meta', 'The amounts shown are exactly what you get. No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
   close.focus();
 }

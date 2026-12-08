@@ -38,7 +38,8 @@ export interface ShopEvents {
 }
 
 export class Shop {
-  state: ShopState = Capacitor.getPlatform() === 'android' ? 'connecting' : 'web';
+  // Android: Play Billing (BillingPlugin.java). iOS: StoreKit 2 (ios/App/App/IdleBillingPlugin.swift), same bridge contract.
+  state: ShopState = Capacitor.getPlatform() === 'android' || Capacitor.getPlatform() === 'ios' ? 'connecting' : 'web';
   prices = new Map<string, string>();
   /** Raw price for analytics (value + ISO currency). */
   priceInfo = new Map<string, { micros: number; currency: string }>();
@@ -52,7 +53,7 @@ export class Shop {
 
   constructor(private readonly game: Game, private readonly events: ShopEvents) {}
 
-  /** True when real purchases are possible (native Android with Play Billing connected). */
+  /** True when real purchases are possible (native Android with Play Billing, or iOS with StoreKit, connected). */
   get available() { return this.state === 'ready'; }
 
   owned(id: string) { return this.game.iap.owned.includes(id); }
