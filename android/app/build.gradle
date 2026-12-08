@@ -14,8 +14,8 @@ android {
         applicationId "com.tbse.idlefantasy"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        versionCode 3
+        versionName "1.1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // Firebase Analytics stays deactivated (no collection, no network) unless built with -Panalytics=on
         // together with VITE_ANALYTICS=1 for the web layer (docs/analytics.md).
