@@ -34,6 +34,7 @@ import { gamesServices, playGamesRow } from './games'; // [play-games]
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
 import { jobsSection, openJobPicker, type JobsUi } from './jobs/ui';
 import { openHeroView } from './ui/heroView';
+import { handleBack, pushBack } from './ui/backstack';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -378,8 +379,14 @@ function showSheet(name: string, title: string) {
   measureChrome();
   footer.inert = name === 'away';
   scrim.hidden = false;
-  if (!sheet.open) sheet.show();
+  if (!sheet.open) {
+    sheet.show();
+    // System Back / Escape close the sheet (the away report swallows Back until it is claimed).
+    releaseSheet?.();
+    releaseSheet = pushBack({ name: 'sheet', close: closeSheet, blocking: () => panel === 'away' });
+  }
 }
+let releaseSheet: (() => void) | null = null;
 
 function closeSheet() {
   if (sheet.open && panel !== 'away') sheet.close();
@@ -1178,10 +1185,12 @@ byId('world-tab').addEventListener('click', () => { if (sheet.open) { sfx('selec
 close.addEventListener('click', () => sheet.close());
 scrim.addEventListener('click', closeSheet);
 hint.addEventListener('click', hideHint);
-window.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.open) { e.preventDefault(); closeSheet(); } });
+// Escape and the Android Back gesture / button close the topmost overlay (src/ui/backstack.ts).
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && handleBack()) { e.preventDefault(); e.stopPropagation(); } }, true);
 window.addEventListener('resize', () => { if (sheet.open) measureChrome(); });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  releaseSheet?.(); releaseSheet = null;
   panel = '';
   scrim.hidden = true;
   footer.inert = false;
@@ -1281,13 +1290,12 @@ if (native) {
     if (state.isActive) void shop.restore();
     updateActivity();
   });
+  // Back closes the topmost overlay (Hero view, then a job picker on it, then the sheet); only on
+  // the bare world does it do the platform default (save, then minimise like a root activity).
   void App.addListener('backButton', () => {
-    if (sheet.open) {
-      if (panel !== 'away') sheet.close();
-    } else {
-      save();
-      void App.minimizeApp();
-    }
+    if (handleBack()) return;
+    save();
+    void App.minimizeApp();
   });
 }
 

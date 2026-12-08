@@ -9,6 +9,11 @@
     "LocalNotifications": {
       "smallIcon": "ic_stat_travel",
       "iconColor": "#F0B040"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
     }
   }
 }

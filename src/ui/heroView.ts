@@ -18,8 +18,9 @@ import { jobLevel, isPromoted } from '../jobs/state';
 import { jobTitle, learnedAbilities, nextAbility } from '../jobs/progression';
 import { rarityOf } from '../treasure';
 import { BASE, setBase } from '../projection';
-import { PixelBar, PixelButton, PixelIcon, PixelPanel } from './pixel';
+import { PixelBar, PixelButton, PixelPanel } from './pixel';
 import { bestTier, heroStats, stageScale } from './heroStats';
+import { pushBack } from './backstack';
 
 export interface HeroViewDeps {
   game: Game;
@@ -126,14 +127,16 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
   const head = d.node('div', 'hero-view-head');
+  // Back (top left) returns to the Heroes list, like the system Back; prev / next flank the stage.
+  const backBtn = PixelButton('', 'stone', () => close(), 'icon-button hv-back');
+  backBtn.textContent = '◀'; backBtn.setAttribute('aria-label', 'Back to Heroes');
   const prev = PixelButton('', 'stone', () => go(-1), 'icon-button hv-prev');
-  prev.textContent = '◀'; prev.setAttribute('aria-label', 'Previous hero');
+  prev.textContent = '‹'; prev.setAttribute('aria-label', 'Previous hero');
   const next = PixelButton('', 'stone', () => go(1), 'icon-button hv-next');
-  next.textContent = '▶'; next.setAttribute('aria-label', 'Next hero');
+  next.textContent = '›'; next.setAttribute('aria-label', 'Next hero');
   const title = d.node('h2', 'hv-title');
-  const x = PixelButton('', 'stone', () => close(), 'icon-button hv-close');
-  x.append(PixelIcon('close')); x.setAttribute('aria-label', 'Close');
-  head.append(prev, title, next, x);
+  const count = d.node('span', 'hv-count');
+  head.append(backBtn, title, count);
   const body = d.node('div', 'hero-view-body');
 
   // The stage: a framed window with the scene canvas, the banner and the page dots.
@@ -142,11 +145,15 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   canvas.setAttribute('aria-label', 'Tap the hero to pose');
   const banner = d.node('div', 'hv-banner');
   const dots = d.node('div', 'hv-dots');
-  stage.append(canvas, banner, dots);
+  stage.append(canvas, banner, dots, prev, next);
+  // Taps on the arrows are not stage taps (no pose, no swipe).
+  for (const b of [prev, next]) b.addEventListener('pointerdown', e => e.stopPropagation());
   const info = d.node('div', 'hv-info');
   body.append(stage, info);
   root.append(head, body);
-  host.append(root);
+  // Dims the world edge to edge (behind the system bars too); the window itself clears the insets.
+  const backing = d.node('div', 'hero-view-backing');
+  host.append(backing, root);
 
   // Off-screen layers: the sprite (backing px), its silhouette (glow), the shimmer, the backdrop and
   // the composed stage at sprite-pixel resolution.
@@ -269,6 +276,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   function render() {
     const h = g.heroes[i], job = jobOf(h.job), jl = jobLevel(g, i);
     title.textContent = heroNames[i];
+    count.textContent = `${i + 1}/${g.heroes.length}`;
     dots.replaceChildren(...g.heroes.map((_, n) => d.node('span', n === i ? 'on' : '')));
     banner.replaceChildren(
       d.node('strong', 'hv-job', `${jobTitle(g, i)} · JL ${jl}`),
@@ -324,16 +332,20 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     d.sound('select');
     render();
   }
+  let closed = false;
   function close() {
+    if (closed) return;
+    closed = true;
+    release();
     cancelAnimationFrame(raf);
     removeEventListener('resize', layout);
     document.removeEventListener('keydown', key, true);
     root.remove();
+    backing.remove();
     d.onClose();
   }
   const key = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    else if (e.key === 'ArrowLeft') go(-1);
+    if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);
   };
 
@@ -353,9 +365,10 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   stage.addEventListener('pointercancel', () => { down = false; });
   addEventListener('resize', layout);
   document.addEventListener('keydown', key, true);
+  const release = pushBack({ name: 'hero-view', close });
   render();
   raf = requestAnimationFrame(frame);
-  queueMicrotask(() => x.focus());
+  queueMicrotask(() => backBtn.focus());
   return { close, refresh: render, get hero() { return i; } };
 }
 

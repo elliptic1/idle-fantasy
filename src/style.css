@@ -35,7 +35,7 @@ h1, h2, p { margin: 0; }
 /* ---- HUD: two counter windows + Shop / Settings, then the region strip ---------------------- */
 .hud {
   pointer-events: none; position: absolute; inset: 0 0 auto;
-  padding: max(calc(3 * var(--px)), env(safe-area-inset-top)) var(--pad) 0;
+  padding: calc(var(--sa-top) + 3 * var(--px)) calc(var(--sa-right) + var(--pad)) 0 calc(var(--sa-left) + var(--pad));
 }
 .masthead { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); }
 .ledger { display: flex; gap: calc(3 * var(--px)); min-width: 0; flex: 1 1 auto; }
@@ -107,7 +107,7 @@ h1, h2, p { margin: 0; }
 /* ---- bottom: steering hint + tab bar ------------------------------------------------------- */
 .controls {
   position: absolute; inset: auto 0 0; z-index: 7;
-  padding: 0 var(--pad) max(var(--pad), env(safe-area-inset-bottom));
+  padding: 0 calc(var(--sa-right) + var(--pad)) max(var(--pad), var(--sa-bottom)) calc(var(--sa-left) + var(--pad));
   pointer-events: none;
 }
 .steer {
@@ -300,14 +300,26 @@ strong.tappable:hover { color: var(--gold-hi); }
 .job-picker .px-btn--chip { flex: none; }
 
 /* ---- Hero status screen (src/ui/heroView.ts, t295u) --------------------------------------- */
-.hero-view { position: absolute; z-index: 20; inset: calc(2 * var(--px)); display: flex; flex-direction: column; min-width: 0; }
+/* Edge to edge: the window clears the status bar / cutout and the gesture or 3-button nav bar;
+   the dim backing (::before) still runs behind the bars. */
+.hero-view {
+  position: absolute; z-index: 20; display: flex; flex-direction: column; min-width: 0;
+  inset: calc(var(--sa-top) + 2 * var(--px)) calc(var(--sa-right) + 2 * var(--px)) calc(var(--sa-bottom) + 2 * var(--px)) calc(var(--sa-left) + 2 * var(--px));
+}
+.hero-view-backing { position: absolute; inset: 0; z-index: 19; background: #05061ad8; }
 .hero-view-head {
   display: flex; align-items: center; gap: calc(2 * var(--px)); padding: calc(2 * var(--px)) calc(3 * var(--px));
   border-bottom: var(--px) solid #ffffff55;
 }
 .hv-title { flex: 1; min-width: 0; text-align: center; font: 700 var(--fs-xl)/1 var(--font); color: var(--white); overflow-wrap: anywhere; }
-.hero-view-head .icon-button { min-width: 40px; min-height: 40px; padding: 0; }
-.hv-close .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.hero-view-head .icon-button { min-width: 44px; min-height: 44px; padding: 0; }
+.hv-count { min-width: 44px; text-align: center; font: 700 var(--fs-s)/1 var(--font); color: #c8cce8; }
+.hv-prev, .hv-next {
+  position: absolute; top: 50%; translate: 0 -50%; z-index: 1; min-width: 36px; min-height: 52px; padding: 0;
+  font: 700 var(--fs-xl)/1 var(--font); opacity: .85;
+}
+.hv-prev { left: calc(2 * var(--px)); }
+.hv-next { right: calc(2 * var(--px)); }
 .hero-view-body {
   flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: calc(3 * var(--px)); padding: calc(3 * var(--px)) calc(3 * var(--px)) calc(4 * var(--px));
@@ -426,7 +438,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* [jobs] class change cutscene (docs/jobs-design.md §12). */
 .class-change {
   position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: calc(4 * var(--px)); background: #04041cf0; cursor: pointer; padding: 16px; font-family: var(--font);
+  gap: calc(4 * var(--px)); background: #04041cf0; cursor: pointer; font-family: var(--font);
+  padding: calc(var(--sa-top) + 16px) calc(var(--sa-right) + 16px) calc(var(--sa-bottom) + 16px) calc(var(--sa-left) + 16px);
 }
 .class-change canvas { width: min(100%, 640px); aspect-ratio: 4 / 3; image-rendering: pixelated; }
 .class-change .cc-frame { width: min(100%, 640px); line-height: 0; }

@@ -11,6 +11,7 @@ import '@fontsource/pixelify-sans/latin-400.css';
 import '@fontsource/pixelify-sans/latin-700.css';
 import './theme.css';
 import { FRAMES, frameUrl, ICONS, iconUrl, type IconName } from './icons';
+import { pushBack } from './backstack';
 
 /** Canvas text in the scene uses the same pixel font as the menus. */
 export { PIXEL_FONT } from './font';
@@ -156,7 +157,7 @@ export function PixelDialog(opts: { speaker?: string; text: string; portrait?: H
 
 /**
  * A modal pixel window over the game (job picker, info "?", class-change details): a dimmed
- * backdrop, a framed panel with a title and a close X. Tap the backdrop, the X or Escape to
+ * backdrop, a framed panel with a title and a close X. Tap the backdrop, the X, Escape or Back to
  * close. Returns the panel's body (fill it) and close().
  */
 export function PixelModal(title: string, opts: { host?: HTMLElement; className?: string; onClose?: () => void } = {}) {
@@ -183,14 +184,14 @@ export function PixelModal(title: string, opts: { host?: HTMLElement; className?
   const close = () => {
     if (!open) return;
     open = false;
+    release();
     back.remove();
-    document.removeEventListener('keydown', key, true);
     opts.onClose?.();
   };
-  const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   x.addEventListener('click', close);
   back.addEventListener('click', e => { if (e.target === back) close(); });
-  document.addEventListener('keydown', key, true);
+  // System Back and Escape close the topmost overlay (src/ui/backstack.ts, wired in main.ts).
+  const release = pushBack({ name: `modal:${title}`, close });
   host.append(back);
   queueMicrotask(() => x.focus());
   return { body, close, window: win };

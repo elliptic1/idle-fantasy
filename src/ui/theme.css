@@ -6,6 +6,13 @@
 /* Symbols Pixelify Sans lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
 @font-face { font-family: 'Idle Symbols'; src: url(./fonts/idle-symbols.woff2) format('woff2'); font-display: block; }
 :root {
+  /* Android edge to edge (t296u): the system bar / cutout insets. env() works on WebView 140+ with
+     viewport-fit=cover; Capacitor's SystemBars also injects --safe-area-inset-* from WindowInsets,
+     so take whichever is larger (both are 0 where the WebView is already padded by the bars). */
+  --sa-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sa-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  --sa-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --sa-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   --px: 2px;
   --font: 'Pixelify Sans', 'Idle Symbols', monospace;
 
@@ -195,7 +202,8 @@ select option { background: #1a2a80; color: var(--text); }
 /* ---- PixelModal ------------------------------------------------------------------------ */
 .px-modal-back {
   position: absolute; inset: 0; z-index: 30; display: grid; place-items: center;
-  padding: calc(4 * var(--px)); background: #05061acc;
+  padding: calc(var(--sa-top) + 4 * var(--px)) calc(var(--sa-right) + 4 * var(--px)) calc(var(--sa-bottom) + 4 * var(--px)) calc(var(--sa-left) + 4 * var(--px));
+  background: #05061acc;
 }
 .px-modal {
   width: min(100%, 560px); max-height: calc(100% - 8 * var(--px)); display: flex; flex-direction: column; min-width: 0;
