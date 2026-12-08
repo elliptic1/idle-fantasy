@@ -34,7 +34,7 @@ test('monsters and chests leave the map only by engaging / opening, or once well
   const { w, W } = makeWorld();
   let engaged = 0, opened = 0;
   for (let f = 0; f < 30 * 90; f++) {
-    const e = W.enemy, t = W.treasure;
+    const e = W.enemy, t = W.treasure, wasInside = !!W.inside;
     const le = e ? w.local(e.p) : null, lt = t ? w.local(t.p) : null;
     w.update(DT, f >= 30 * 50 && f < 30 * 70 ? 0.6 : 0);   // walk on, then steer away a while so some pass by
     if (e && W.enemy !== e) {
@@ -43,6 +43,7 @@ test('monsters and chests leave the map only by engaging / opening, or once well
     }
     if (t && W.treasure !== t) {
       if (W.opening || W.revealQueue.length || Math.hypot(lt!.side, lt!.fwd) <= 1.2) opened++;
+      else if (!wasInside && W.inside) { /* walked into a place: the whole view changes, nothing vanished */ }
       else assert.ok(!onScreen(lt!), 'a chest vanished on screen');
     }
     if (W.battle && W.battle.done === 0) W.battle.hp = Math.min(W.battle.hp, 1);   // keep fights short

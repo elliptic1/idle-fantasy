@@ -80,6 +80,10 @@ export class Ground3D {
   private det = 1;
   private input: GroundInput | null = null;
   private skyRow = new Uint32Array(VH);
+  /** Per column: first non-sky row, and the near-field-only top (for silhouette smoothing). */
+  private top = new Int16Array(VW);
+  private nearTop = new Int16Array(VW);
+  private readonly q2: V3 = [0, 0, 1];
   private step = 1;
   // Per depth step, shared by every column: depth, projected row base and height scale, texture
   // resolution and occlusion bin. Rebuilt when the camera changes.
@@ -267,27 +271,33 @@ export class Ground3D {
           const fk = kFog[k];
           if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
           const col = pack(r, g, b);
-          // A tall span is a slope or cliff face rising toward us: the top rows catch the light, the face is shaded.
+          // A tall span is a slope or cliff face rising toward us. The shade grows smoothly with the
+          // span, and only a real cliff (a tall span) gets a lit lip: a lit band on every sample of a
+          // steady slope striped it like a staircase (t298u).
           const span = ytop - yi;
-          const face = span > 3 ? pack(r * 0.8, g * 0.8, b * 0.84) : col;
-          if (step === 1) for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) px[o] = row - yi < 2 ? col : face;
-          else for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) { const cc = row - yi < 2 ? col : face; for (let kk = 0; kk < step && sx + kk < VW; kk++) px[o + kk] = cc; }
+          const fk2 = span <= 3 ? 1 : Math.max(0.8, 1 - (span - 3) * 0.025);
+          const face = fk2 < 1 ? pack(r * fk2, g * fk2, b * (fk2 + 0.04)) : col;
+          const lip = span >= 10 ? 1 : 0;
+          if (step === 1) for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) px[o] = row - yi < lip ? col : face;
+          else for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) { const cc = row - yi < lip ? col : face; for (let kk = 0; kk < step && sx + kk < VW; kk++) px[o + kk] = cc; }
           ytop = yi;
           if (ytop <= 0) break;
         }
       }
       if (k >= kN) d = kD[kN - 1];
+      this.nearTop[sx] = ytop;
       // ---- far field: the low-res heightfield, out to the horizon ----
       // At half horizontal resolution: an odd column takes the far rows from the column to its left.
       if (ytop > 0 && step === 1 && (sx & 1)) {
         const lb = (sx - 1) * NB;
         while (bin < NB) { const o = occ[lb + bin]; occ[sx * NB + bin] = o < ytop ? o : ytop; bin++; }
         for (let row = 0, o = sx; row < ytop; row++, o += VW) px[o] = px[o - 1];
+        this.top[sx] = Math.min(ytop, this.top[sx - 1]);
         continue;
       }
       if (ytop > 0) {
         const far = inp.far;
-        let lastH = -1;
+        let lastH = -1, stepPrev = 1;
         while (d < far) {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const u = d - c.dp, L = lx * d, dist = Math.hypot(u, L);
@@ -307,7 +317,23 @@ export class Ground3D {
               ytop = yi;
             }
           } else if (s && s.c) {
-            const ys = hy + f * (ch + drop(c, d) - (s.h - h0) * vz) / d;
+            let ys = hy + f * (ch + drop(c, d) - (s.h - h0) * vz) / d;
+            // A ridge's true crest usually falls between two samples: when this sample raises the
+            // silhouette, probe two depths in the step before it so crests don't snap to the sample
+            // grid (t298u: stair-stepped mountain edges and flat-topped "towers").
+            if (ys < ytop - 0.5 && lastH >= 0) {
+              for (let j = 1; j <= 2; j++) {
+                const dj = d - stepPrev * j / 3;
+                const uj = dj - c.dp, Lj = lx * dj, dist2 = Math.hypot(uj, Lj);
+                const a2 = dist2 / RADIUS, c2 = Math.cos(a2), s2 = Math.sin(a2) / (dist2 || 1);
+                const q2 = this.q2;
+                q2[0] = p[0] * c2 + (fw[0] * uj + rt[0] * Lj) * s2;
+                q2[1] = p[1] * c2 + (fw[1] * uj + rt[1] * Lj) * s2;
+                q2[2] = p[2] * c2 + (fw[2] * uj + rt[2] * Lj) * s2;
+                const sj = hf.sample(q2);
+                if (sj) { const yj = hy + f * (ch + drop(c, dj) - (sj.h - h0) * vz) / dj; if (yj < ys) ys = yj; }
+              }
+            }
             const yi = ys < 0 ? 0 : Math.round(ys);
             if (yi < ytop) {
               const cell = s.c;
@@ -331,14 +357,48 @@ export class Ground3D {
             lastH = s.h;
           }
           d += stepD;
+          stepPrev = stepD;
         }
       }
       while (bin < NB) { occ[sx * NB + bin] = ytop; bin++; }
+      this.top[sx] = ytop;
       // ---- sky ----
       for (let row = 0; row < ytop; row++) {
         let o = row * VW + sx;
         const cc = skyRow[row];
         for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
+      }
+    }
+    this.smoothSkyline(step);
+  }
+
+  /**
+   * Smooth the skyline between columns that were not marched on their own (adaptive quality draws
+   * every 2nd or 3rd column; at full quality odd columns borrow the far field from the left): the
+   * silhouette top is interpolated between the marched neighbours instead of repeating as blocks.
+   */
+  private smoothSkyline(step: number) {
+    const px = this.px, top = this.top, nearTop = this.nearTop, sky = this.skyRow;
+    const fill = (x: number, from: number, tgt: number, src: number, ceil: number) => {
+      if (tgt < from) for (let row = Math.max(0, tgt); row < from; row++) px[row * VW + x] = px[row * VW + src];
+      else for (let row = from, end = Math.min(tgt, ceil); row < end; row++) px[row * VW + x] = sky[row];
+    };
+    if (step === 1) {
+      for (let x = 1; x < VW - 1; x += 2) {
+        const a = top[x - 1], b = top[x + 1];
+        if (a >= nearTop[x]) continue;             // the near field already sets this column's top
+        const tgt = Math.round((a + b) / 2);
+        fill(x, a, tgt, x + 1, nearTop[x]);
+        top[x] = Math.min(nearTop[x], tgt);
+      }
+      return;
+    }
+    for (let x0 = 0; x0 + step < VW; x0 += step) {
+      const a = top[x0], b = top[x0 + step];
+      if (a === b) continue;
+      for (let kk = 1; kk < step; kk++) {
+        const x = x0 + kk, tgt = Math.round(a + (b - a) * kk / step);
+        fill(x, a, tgt, x0 + step, VH);
       }
     }
   }

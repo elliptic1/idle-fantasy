@@ -3,6 +3,7 @@
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
 import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { ihash } from './noise';
+import { crowdAt, layoutProps } from './flora';
 import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
 
 export const WIN = 96;
@@ -19,6 +20,11 @@ export class Chart {
   readonly palB = new Uint8Array(WIN * WIN);
   readonly mix = new Uint8Array(WIN * WIN);
   readonly tid = new Uint32Array(WIN * WIN);
+  /** Clustered props per cell (flora.ts Prop), laid out once per rebuild. */
+  readonly props = new Uint8Array(WIN * WIN);
+  private readonly cFace = new Uint8Array(WIN * WIN);
+  private readonly cI = new Int32Array(WIN * WIN);
+  private readonly cJ = new Int32Array(WIN * WIN);
   /** Altitude × 4 per cell (design §2.5.2). */
   readonly alt = new Uint8Array(WIN * WIN);
   /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
@@ -129,9 +135,11 @@ export class Chart {
         this.mix[d] = c.mix[s];
         this.alt[d] = c.alt[s];
         this.tid[d] = ihash(fs, i, j);
+        this.cFace[d] = face; this.cI[d] = i; this.cJ[d] = j;
       }
     }
     this.pois = pois;
+    layoutProps({ seed: this.seed, w: WIN, h: WIN, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props);
     const alt = this.alt, shade = this.shade;
     for (let y = 0; y < WIN; y++) for (let x = 0; x < WIN; x++) {
       const k = y * WIN + x;
@@ -220,6 +228,12 @@ export class Chart {
       else if (t === Tile.Marsh) { marsh++; wet++; } else if (WATER[t] || t === Tile.River || t === Tile.Ford) wet++;
     }
     return n ? { wet: wet / n, marsh: marsh / n, snow: snow / n } : { wet: 0, marsh: 0, snow: 0 };
+  }
+
+  /** Props (trees, rocks, reeds...) within r tiles of p: 0 in a clearing (encounters prefer those). */
+  crowd(p: V3, r = 3) {
+    const c = this.toChart(p);
+    return c ? crowdAt(this.props, WIN, WIN, c.x, c.y, r) : 0;
   }
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }

@@ -16,6 +16,8 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, FAR_MAX } from './bigworld/ground3d';
+import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
+import { Prop } from './bigworld/flora';
 import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
@@ -118,9 +120,6 @@ const SEA_ROSTER: { archetype: number; name: string; hue: number; special?: 'kra
 ];
 
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
-/** Relative tree density per palette (Sunpetal … Veilward). */
-const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75];
-
 const hexRgb = (h: string) => { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
 const mixHex = (a: string, b: string, k: number) => { const x = hexRgb(a), y = hexRgb(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(',')})`; };
 const NIGHT = (pal: number) => pal === 3 || pal === 8 || pal === 9;
@@ -312,6 +311,11 @@ export class World {
   /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased); its linear clock. */
   private stageK = 0;
   private stageT = 0;
+  /** Battle lane fade (lane.ts): props between the party and the foes fade out during a fight on the map. */
+  private laneT = 0;
+  /** Encounter spawns put off because the party was deep in a grove (prefer clearings). */
+  private spawnWaits = 0;
+  private lane: Box | null = null;
   /** Where the heroes last stood in the fight (screen px), so they walk back into formation from there. */
   private readonly lastStage: { x: number; y: number }[] = [];
   /** The map group's screen spots this frame, and the ones a starting fight eases its foes out of. */
@@ -1221,9 +1225,20 @@ export class World {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, this.region);
-      const side = ((roll >>> 16) % 3 - 1) * 0.6;
-      const p = this.ahead(10, side);
-      if (this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
+      // Fights read best in the open (t299u): of a few spots ahead, take the clearest; in the thick of
+      // a grove, wait a moment (up to a few tries) for the party to walk out into a clearing.
+      const side0 = ((roll >>> 16) % 3 - 1) * 0.6;
+      let p = this.ahead(10, side0), best = Infinity;
+      for (const [fwd, side] of [[10, side0], [10, 0], [12, -0.6], [12, 0.6], [14, 0], [8, 0]]) {
+        const q = this.ahead(fwd, side);
+        if (this.chart.blocked(q)) continue;
+        // Crowding around the spot and halfway back to the party (the battle lane).
+        const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
+        if (c < best) { best = c; p = q; }
+      }
+      if (best === Infinity || this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
+      if (best > 4 && this.spawnWaits < 3) { this.spawnWaits++; this.nextEnemy = this.clock + 1.5; return; }
+      this.spawnWaits = 0;
       // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
       const bl = this.chart.blendAt(p);
       const pal = bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette;
@@ -1871,6 +1886,12 @@ export class World {
     const staged = !!this.battle && !this.inside;
     this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
+    this.laneT = laneStep(this.laneT, dt, staged);
+    if (staged) {
+      const b = this.battle!;
+      this.lane = laneBox(b.foes.map(m => stageFeet(m.side, m.fwd)), [0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b))),
+        !!b.foe.boss || b.foes.some(m => m.look.size === 3));
+    } else if (this.laneT === 0) this.lane = null;   // keep the last lane while props fade back in
     this.victoryT = Math.max(0, this.victoryT - dt);
     setVictory(this.victoryT > 0);
     const cam = this.camera;
@@ -1920,7 +1941,10 @@ export class World {
       const s = proj(poi.cx, poi.cy);
       if (!s || s.d > 62) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
-      at(s, s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K, () => poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)));
+      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K;
+      const la = laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT);
+      if (la <= 0.01) continue;
+      at(s, pk, () => { ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)); });
     }
     const sf = this.stageK;
     if (this.enemy && sf < 0.999) {
@@ -3418,20 +3442,10 @@ export class World {
     for (let cy = 1; cy < WIN - 1; cy++) {
       for (let cx = 1; cx < WIN - 1; cx++) {
         const idx = cy * WIN + cx;
-        const t = chart.tiles[idx];
-        if (t === Tile.Sea || t === Tile.Road || t === Tile.River || t === Tile.Bridge || t === Tile.Ford) continue;
+        // Clustered layout (flora.ts, t299u): groves, outcrops and clearings, laid out per chart rebuild.
+        const prop = chart.props[idx];
+        if (!prop) continue;
         const h = chart.tid[idx];
-        const dens = FLORA_DENSITY[chart.palA[idx]] + (FLORA_DENSITY[chart.palB[idx]] - FLORA_DENSITY[chart.palA[idx]]) * chart.mix[idx] / 255;
-        const want = t === Tile.Forest ? (h % 1000) < 760 * Math.min(1.3, dens)
-          : t === Tile.Mountain ? h % 3 !== 0
-          : t === Tile.Cliff ? h % 5 === 0
-          : t === Tile.Ground ? (h % 23 === 0 && (h >>> 20) % 100 < 100 * dens) || h % 37 === 1
-          : t === Tile.Sand ? h % 29 === 0
-          : t === Tile.Shallows ? h % 41 === 0
-          : t === Tile.Marsh ? h % 3 === 0
-          : t === Tile.Snow ? h % 31 === 0
-          : false;
-        if (!want) continue;
         const px = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5, py = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5;
         const c = g3.toCam(px, py);
         if (c.d < dMin || c.d > dMax || Math.abs(c.lat) > c.d * 0.46 + 2) continue;
@@ -3445,18 +3459,21 @@ export class World {
         const v = (h >>> 16) & 3, look = h % 6;
         let spr: Billboard;
         let k = k0;
-        if (t === Tile.Marsh) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
-        else if (t === Tile.Snow) spr = billboard(`snowrock|${pal}|${look}`, c2 => { rock(c2, pal, look * 7919); box(c2, '#eef4fb', -3, -7, 6, 2); });
-        else if (t === Tile.Mountain) { spr = billboard(`peak|${pal}|${look}`, c2 => peak(c2, pal, look * 7919)); k *= 1.15; }
-        else if (t === Tile.Cliff) spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
-        else if (t === Tile.Forest || (t === Tile.Ground && h % 23 === 0)) spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
-        else if (t === Tile.Sand) spr = billboard(`palm|${look}`, c2 => tree(c2, 0, 0, 0.8, 6, look * 7919));
+        if (prop === Prop.Reed) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
+        else if (prop === Prop.SnowRock) spr = billboard(`snowrock|${pal}|${look}`, c2 => { rock(c2, pal, look * 7919); box(c2, '#eef4fb', -3, -7, 6, 2); });
+        else if (prop === Prop.Peak) { spr = billboard(`peak|${pal}|${look}`, c2 => peak(c2, pal, look * 7919)); k *= 1.15; }
+        else if (prop === Prop.Tree) spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
+        else if (prop === Prop.Palm) spr = billboard(`palm|${look}`, c2 => tree(c2, 0, 0, 0.8, 6, look * 7919));
         else spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
         // A prop standing between the camera and the party turns see-through where it covers them.
         const xray = c.d < cam.dp + 0.6 && Math.abs(x - VIEW_X) < 48 && y > PARTY_Y - 30;
+        // During a fight on the map, props in the battle lane fade out (lane.ts, t299u). The box is
+        // the sprite's visible core (the 64x80 canvas has empty margins around the art).
+        const la = laneAlpha({ x0: x - 12 * k, x1: x + 12 * k, y0: y - 44 * k, y1: y + 2 * k }, this.lane, this.laneT);
+        if (la <= 0.01) continue;
         objs.push({ d: c.d, draw: () => {
           const w = spr.c.width * k, hh = spr.c.height * k;
-          if (xray) ctx.globalAlpha = 0.4;
+          ctx.globalAlpha = (xray ? 0.4 : 1) * la;
           const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
           if (occ < y) {
             ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();

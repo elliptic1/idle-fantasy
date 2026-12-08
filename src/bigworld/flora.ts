@@ -1,0 +1,153 @@
+// Clustered prop placement (Todd, t299u: "the trees and rocks are just everywhere randomly, instead of
+// it looking like there's a clearing and a group of trees and a rocky place"). Replaces the per-tile
+// uniform scatter with zones picked by low-frequency noise:
+//   groves:   clumps of trees with dense centres and sparse edges (reed beds in a marsh, palm oases
+//             on sand); Forest tiles are one big grove;
+//   outcrops: boulder fields and rocky outcrops (each biome's rock: tundra ice spires, shardland
+//             crystals, desert stone, snow-capped rocks on snow);
+//   clearings: everywhere else, open meadow with only the odd straggler.
+// Inside a zone, candidates keep a Poisson-disc-like spacing: a candidate stands only if no
+// neighbouring candidate within its spacing radius has a higher priority (a deterministic, local
+// maximal-independent-set, so the result is the same however the chart is cut). Roads, bridges and
+// fords keep a one-tile margin clear. Pure and deterministic from the world seed and tile position
+// (face, i, j), so the same spot always grows the same props for every save; Chart.rebuild runs it
+// once per recentre (about every 16 tiles), never per frame.
+import { Tile } from './gen';
+import { ihash, vnoise3 } from './noise';
+
+export const Prop = { None: 0, Tree: 1, Rock: 2, Reed: 3, Palm: 4, SnowRock: 5, Peak: 6 } as const;
+export type Prop = typeof Prop[keyof typeof Prop];
+
+/** Grove richness per biome palette (plains, forest, desert, swamp, tundra, lava, coast, hills, mountains, veil). */
+export const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75];
+/** Outcrop richness per biome palette. */
+export const ROCK_DENSITY = [0.55, 0.35, 0.85, 0.3, 0.9, 1, 0.5, 1, 1, 0.75];
+
+/** Zone noise scales (tiles): groves and outcrops are tens of tiles across. */
+const GROVE_SCALE = 21, ROCK_SCALE = 17;
+const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** Raw zone noise at a face tile (grove, rock), before shaping. */
+function rawZones(seed: number, face: number, i: number, j: number, out: Float64Array, o: number) {
+  const z = face * 977.3;
+  out[o] = 0.65 * vnoise3(seed ^ 0x6a0e, i / GROVE_SCALE, j / GROVE_SCALE, z) + 0.35 * vnoise3(seed ^ 0x6a1f, i / (GROVE_SCALE * 0.45), j / (GROVE_SCALE * 0.45), z);
+  out[o + 1] = 0.65 * vnoise3(seed ^ 0x70c4, i / ROCK_SCALE, j / ROCK_SCALE, z + 31) + 0.35 * vnoise3(seed ^ 0x70d5, i / (ROCK_SCALE * 0.45), j / (ROCK_SCALE * 0.45), z + 31);
+}
+
+/** Zone noise is sampled every ZG tiles on a face-aligned lattice and interpolated (deterministic, ~14x cheaper). */
+const ZG = 4;
+type ZoneCache = Map<number, Float64Array>;
+function corner(seed: number, face: number, ci: number, cj: number, cache: ZoneCache) {
+  const key = (face * 8192 + ci) * 8192 + cj;
+  let v = cache.get(key);
+  if (!v) { v = new Float64Array(2); rawZones(seed, face, ci * ZG, cj * ZG, v, 0); cache.set(key, v); }
+  return v;
+}
+
+/** Grove and outcrop strength (0..1 each) at a face tile: 0 is a clearing. */
+export function zonesAt(seed: number, face: number, i: number, j: number, cache: ZoneCache = new Map()) {
+  const ci = Math.floor(i / ZG), cj = Math.floor(j / ZG), u = (i - ci * ZG) / ZG, v = (j - cj * ZG) / ZG;
+  const a = corner(seed, face, ci, cj, cache), b = corner(seed, face, ci + 1, cj, cache);
+  const c = corner(seed, face, ci, cj + 1, cache), d = corner(seed, face, ci + 1, cj + 1, cache);
+  const gz = (a[0] * (1 - u) + b[0] * u) * (1 - v) + (c[0] * (1 - u) + d[0] * u) * v;
+  const rz = (a[1] * (1 - u) + b[1] * u) * (1 - v) + (c[1] * (1 - u) + d[1] * u) * v;
+  return { grove: sstep(0.58, 0.74, gz), rock: sstep(0.64, 0.79, rz) };
+}
+
+export interface FloraInput {
+  seed: number;
+  /** Grid width and height (cells). */
+  w: number; h: number;
+  tiles: ArrayLike<number>;
+  /** Face tile coordinates of each cell. */
+  face: ArrayLike<number>; i: ArrayLike<number>; j: ArrayLike<number>;
+  /** Biome blend per cell: palettes A and B and the mix toward B (0..255). */
+  palA: ArrayLike<number>; palB: ArrayLike<number>; mix: ArrayLike<number>;
+  /** Per-cell identity hash (Chart.tid): props on mountains and cliffs keep their old look. */
+  tid: ArrayLike<number>;
+}
+
+const CLEAR = new Uint8Array(16);
+CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
+
+/**
+ * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains and cliffs
+ * keep the old per-tile rule (peaks and rocks are part of the terrain there).
+ */
+export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)): Uint8Array {
+  const { w, h, tiles, tid } = inp;
+  const n = w * h;
+  const kind = new Uint8Array(n), prio = new Uint32Array(n), rad = new Uint8Array(n);
+  const cache: ZoneCache = new Map();
+  out.fill(0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x, t = tiles[k];
+    if (t === Tile.Sea || t === Tile.River || CLEAR[t]) continue;
+    if (t === Tile.Mountain) { if (tid[k] % 3 !== 0) out[k] = Prop.Peak; continue; }
+    if (t === Tile.Cliff) { if (tid[k] % 5 === 0) out[k] = Prop.Rock; continue; }
+    if (t === Tile.Shallows) { if (tid[k] % 41 === 0) out[k] = Prop.Rock; continue; }
+    // Keep paths clear: no props on or right beside roads, bridges and fords.
+    let nearRoad = false;
+    for (let dy = -1; dy <= 1 && !nearRoad; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy;
+      if (xx >= 0 && yy >= 0 && xx < w && yy < h && CLEAR[tiles[yy * w + xx]]) { nearRoad = true; break; }
+    }
+    if (nearRoad) continue;
+    const m = inp.mix[k] / 255, pa = inp.palA[k], pb = inp.palB[k];
+    const dens = FLORA_DENSITY[pa] + (FLORA_DENSITY[pb] - FLORA_DENSITY[pa]) * m;
+    const rocky = ROCK_DENSITY[pa] + (ROCK_DENSITY[pb] - ROCK_DENSITY[pa]) * m;
+    const z = zonesAt(inp.seed, inp.face[k], inp.i[k], inp.j[k], cache);
+    let g = z.grove * Math.min(1.2, dens), r = z.rock * rocky;
+    if (t === Tile.Forest) g = Math.max(g, 0.75 + 0.25 * z.grove);   // a forest is one big grove, densest in its heart
+    const hh = ihash(inp.seed ^ 0x51ab, inp.i[k] + inp.face[k] * 8192, inp.j[k]);
+    const u = (hh & 0xffff) / 65536;
+    let want: number = Prop.None, strength = 0;
+    if (g >= r && g > 0.02) {
+      // Dense centres, sparse edges.
+      if (u < 0.25 + 0.75 * g) { want = t === Tile.Marsh ? Prop.Reed : t === Tile.Sand ? Prop.Palm : t === Tile.Snow ? Prop.SnowRock : Prop.Tree; strength = g; }
+    } else if (r > 0.02) {
+      if (u < 0.2 + 0.7 * r) { want = t === Tile.Snow ? Prop.SnowRock : Prop.Rock; strength = r; }
+    }
+    if (want === Prop.None) {
+      // Clearings: mostly empty, the odd straggler between zones.
+      if (u > 0.9985) want = t === Tile.Marsh ? Prop.Reed : t === Tile.Sand ? Prop.Palm : t === Tile.Snow ? Prop.SnowRock : Prop.Tree;
+      else if (u < 0.001) want = t === Tile.Snow ? Prop.SnowRock : Prop.Rock;
+      strength = 0;
+    }
+    if (want === Prop.None) continue;
+    kind[k] = want;
+    prio[k] = hh >>> 1 | 1;
+    // Spacing: tight in a grove's heart or a boulder field, looser at the edges and between stragglers.
+    rad[k] = strength > 0.35 ? 1 : 2;
+  }
+  // Poisson-disc-like thinning: keep a candidate only if it outranks every candidate within its radius.
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x;
+    if (!kind[k]) continue;
+    const R = rad[k], p = prio[k];
+    let keep = true;
+    for (let dy = -R; dy <= R && keep; dy++) for (let dx = -R; dx <= R; dx++) {
+      if (!dx && !dy) continue;
+      if (R === 1 && dx && dy) continue;                 // hearts: only the 4 neighbours (trees can touch diagonally)
+      if (dx * dx + dy * dy > R * R + 1) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const q = yy * w + xx;
+      if (kind[q] && prio[q] > p) { keep = false; break; }
+    }
+    if (keep) out[k] = kind[k];
+  }
+  return out;
+}
+
+/** Props within radius r (cells) of a cell: how crowded a spot is (encounters prefer clearings). */
+export function crowdAt(props: ArrayLike<number>, w: number, h: number, cx: number, cy: number, r = 3) {
+  let n = 0;
+  const x0 = Math.floor(cx), y0 = Math.floor(cy);
+  for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
+    if (x < 0 || y < 0 || x >= w || y >= h || (x - x0) ** 2 + (y - y0) ** 2 > r * r) continue;
+    const v = props[y * w + x];
+    if (v && v !== Prop.Peak) n++;
+  }
+  return n;
+}
