@@ -278,6 +278,8 @@ const world = new World(canvas, game, {
   },
   itemCard: c => showCard(c),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
+  // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
+  scoutMap: () => { if (!playing || sheet.open) return; mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true; showMap(); },
   collected: kind => {
     const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
     el.classList.remove('got');
@@ -1015,7 +1017,14 @@ function showMap() {
     }
     requestAnimationFrame(loop);
   };
-  const zoomTo = (z: number) => { fly = null; view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw(); };
+  // t419u: pinching in past the closest map view goes back down to the world, seen from bird's-eye.
+  let overZoom = 1;
+  const zoomTo = (z: number) => {
+    fly = null;
+    overZoom = view.zoom >= ZOOM_MAX && z > ZOOM_MAX ? overZoom * z / view.zoom : 1;
+    if (overZoom > 1.6) { overZoom = 1; closeSheet(); world.scoutFromMap(); return; }
+    view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw();
+  };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
@@ -1701,13 +1710,21 @@ document.addEventListener('keydown', () => initAudio());
 const pinch = new Map<number, { x: number; y: number }>();
 let pinchDist = 0, lastTap = 0;
 const spread = () => { const [a, b] = [...pinch.values()]; return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0; };
-canvas.addEventListener('pointerdown', e => { pinch.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pinch.size === 2) { pinchDist = spread(); dragging = undefined; steer = 0; } });
+// Scout camera (t419u): pulling out past the wide view, or a two-finger drag up, climbs to hilltop and bird's-eye.
+const midY = () => { const [a, b] = [...pinch.values()]; return a && b ? (a.y + b.y) / 2 : 0; };
+let pinchMid = 0;
+canvas.addEventListener('pointerdown', e => { pinch.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pinch.size === 2) { pinchDist = spread(); pinchMid = midY(); dragging = undefined; steer = 0; } });
 canvas.addEventListener('pointermove', e => {
   if (!pinch.has(e.pointerId)) return;
   pinch.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pinch.size === 2 && !world.interior) { const d = spread(); if (pinchDist > 0 && d > 0) world.zoomBy(d / pinchDist); pinchDist = d; }
+  if (pinch.size === 2 && !world.interior) {
+    const d = spread(), m = midY();
+    if (pinchDist > 0 && d > 0) world.zoomBy(d / pinchDist, true);
+    if (pinchMid) world.scoutDrag((m - pinchMid) / canvas.getBoundingClientRect().height * 320);
+    pinchDist = d; pinchMid = m;
+  }
 });
-for (const name of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(name, e => { pinch.delete(e.pointerId); pinchDist = 0; });
+for (const name of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(name, e => { if (pinch.size === 2) world.scoutRelease(); pinch.delete(e.pointerId); pinchDist = 0; pinchMid = 0; });
 canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDefault(); world.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary || pinch.size > 1) return;

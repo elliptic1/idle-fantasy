@@ -61,6 +61,8 @@ import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
 import { specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
+import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
 import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 
@@ -73,6 +75,8 @@ const PX_REF = 18, PROP_K = 1.25;
 /** The party's screen column; its feet stand on row PARTY_Y. */
 const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
+/** Places that get floating labels up high (t419u). */
+const SCOUT_LABEL = new Set(['town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 const SPEED = 2.25;
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
@@ -201,6 +205,8 @@ export interface Signals {
   collected?: (kind: 'gear' | 'gold') => void;
   /** t393u: a found item's reveal card (shown as the prize rises out of the chest). */
   itemCard?: (card: ItemCard) => void;
+  /** t419u: the scout camera rose past bird's-eye: open the world map aligned with the view (main.ts). */
+  scoutMap?: () => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
   armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean }) => void;
 }
@@ -327,6 +333,10 @@ export class World {
   /** Landmark arrival moment (t400u) and where its card sits on screen this frame. */
   private arrival: Arrival | null = null;
   private arrivalAt: { x: number; y: number } | null = null;
+  /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
+  readonly scout = new ScoutCam();
+  /** Label candidates gathered while drawing the scout view this frame. */
+  private scoutCands: LabelIn[] = [];
   private courseAt = 0;
   private aim: V3 | null = null;
   private aimAt = 0;
@@ -706,6 +716,9 @@ export class World {
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
     this.updateArrival(dt);
+    // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
+    this.scout.step(dt, { battle: !!this.battle || !!this.arrival, steering: !!steer });
+    if (this.scout.takeMap()) this.signals.scoutMap?.();
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
     this.updateAmbient(dt);
     this.updateTravel(dt);
@@ -2252,15 +2265,31 @@ export class World {
   }
 
   /** Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera. */
-  zoomBy(f: number) {
+  zoomBy(f: number, held = false) {
+    // t419u: past the widest chase view a pull-out climbs into the scout camera, and back down first.
+    if (!this.inside && f > 0 && ((f < 1 && this.zoomGoal >= 0.999) || (f > 1 && this.scout.goal > 0))) {
+      this.scout.nudge(-Math.log2(f), held);
+      return;
+    }
     this.zoomGoal = clamp(this.zoomGoal - Math.log2(f) * 0.8, 0, 1);
     try { localStorage.setItem(ZOOM_KEY, String(Math.round(this.zoomGoal * 100) / 100)); } catch { /* private mode */ }
   }
-  toggleZoom() { this.zoomBy(this.zoomGoal > 0.5 ? 4 : 0.25); }
+  toggleZoom() { if (this.scout.up) { this.scout.set('walk'); return; } this.zoomBy(this.zoomGoal > 0.5 ? 4 : 0.25); }
+  /** Two-finger drag (logical px, up negative) climbs or descends the scout camera (t419u). */
+  scoutDrag(dy: number) { if (!this.inside) this.scout.nudge(-dy / 110); }
+  /** Fingers lifted after a pinch or drag: the scout camera settles on a stop. */
+  scoutRelease() { this.scout.release(); }
+  /** Back from the map zoomed all the way in: the world seen from bird's-eye (t419u). */
+  scoutFromMap() { if (!this.inside) this.scout.fromMap(); }
+  /** The camera's forward heading (the map aligns its "up" with it on the handoff). */
+  get viewUp(): V3 { return this.camUp ?? this.heading; }
   get zoomLevel() { return this.zoomGoal; }
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
-  get camera(): Cam { return camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1)); }
+  get camera(): Cam {
+    const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1));
+    return this.inside ? walk : this.scout.camera(walk);
+  }
 
   /**
    * The chase camera (design §3.3): the ground ray-marched from behind and above the party, then
@@ -2308,9 +2337,10 @@ export class World {
     const sky = skyGradient([skyRgb(0), skyRgb(1), skyRgb(2)], this.light, this.weather.cloud);
     const haze = this.hazeOf(sky[2]);
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
-    this.hf.budget = 48;
+    const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
+    this.hf.budget = sl > 0.05 ? 96 : 48;
     const t0 = performance.now();
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: haze.dist, clock: this.clock, step: this.perf.step, far: this.perf.far });
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep });
     this.tunePerf(performance.now() - t0);
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -2346,18 +2376,21 @@ export class World {
     this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
     const arr = this.arrival, labels: { name: string; x: number; y: number; a: number }[] = [];
+    this.scoutCands = [];
     this.arrivalAt = null;
     let arrC: { x: number; y: number } | null = null;
     for (const poi of chart.pois) {
       const s = proj(poi.cx, poi.cy);
-      if (!s || s.d > 62) continue;
+      if (!s || s.d > cam.dp + 50) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
       const spec = this.lmSpec(poi);
       const here = arr?.id === poi.id;
       const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (here ? arr!.scale : 1);
       if (here) { arrC = { x: poi.cx, y: poi.cy }; this.arrivalAt = { x: s.x, y: s.y - ((spec?.h ?? 32) + 8) * pk - 4 }; }
+      // Up high (t419u): towns and landmarks get floating labels.
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
       // Landmarks already visited wear a small name label when near (t400u).
-      else if (spec && s.d < 26 && this.explorer.known(poi.id)) labels.push({ name: poi.name, x: s.x, y: s.y - spec.h * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
+      if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - spec.h * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
       const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
       const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
@@ -2470,6 +2503,7 @@ export class World {
     }
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
     for (const l of labels) if (!b) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
+    if (this.scout.up) this.drawScout(cam, proj, up, h0);
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after).
     if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b && pc) {
@@ -2538,7 +2572,7 @@ export class World {
     for (const q of this.farPlaces) {
       const { bearing, d } = bearingOf(p, up, q.p);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
-      if (cd < 30 || d > 170) continue;
+      if (cd < 30 + cam.dp - 12 || d > 170 + (cam.dp - 12) * 2) continue;
       const x = colAt(cam, cd, lat);
       if (x < -20 || x > W + 20) continue;
       const gh = this.hf.sample(q.p)?.h ?? h0;
@@ -2549,6 +2583,7 @@ export class World {
       const pal = this.planet.regions[q.region]?.palette ?? this.palette;
       const hz = 1 - Math.exp(-Math.max(0, cd - 16) / 420);
       this.marks.push({ lm: q, d: cd, box: { x: x - Math.max(4, 16 * k), y: yb - Math.max(6, 34 * k), w: Math.max(8, 32 * k), h: Math.max(6, 34 * k) } });
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: q.name, x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2 });
       objs.push({ d: cd, draw: () => {
         ctx.save();
         if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
@@ -2566,7 +2601,7 @@ export class World {
       if (cd < 8) continue;
       // Close enough to stand in the near field: its map sprite (a chart place) shows it instead.
       const c = this.chart.toChart(s.lm.p);
-      if (c && c.x > 2 && c.y > 2 && c.x < WIN - 2 && c.y < WIN - 2 && cd < 60) continue;
+      if (c && c.x > 2 && c.y > 2 && c.x < WIN - 2 && c.y < WIN - 2 && cd < cam.dp + 48) continue;
       const x = colAt(cam, cd, lat);
       if (x < -40 || x > W + 40) continue;
       const gh = this.hf.sample(s.lm.p)?.h ?? h0;
@@ -2577,6 +2612,7 @@ export class World {
       if (occ < yb - hpx) continue;
       const k = 1 - Math.exp(-Math.max(0, cd - 16) / 260);
       this.marks.push({ lm: s.lm, d: cd, box: { x: x - w / 2, y: yb - hpx, w, h: hpx } });
+      if (this.scout.overlay > 0) this.scoutCands.push({ text: s.lm.name, x, y: yb - hpx - 2, d: cd, prio: 1 });
       objs.push({ d: cd, draw: () => {
         ctx.save();
         if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
@@ -2585,6 +2621,106 @@ export class World {
         ctx.restore();
       } });
     }
+  }
+
+  /** The ground point under screen (x, y) in the current view, or null (sky, the party's own spot). */
+  private groundAt(x: number, y: number): V3 | null {
+    const hit = this.g3.pick(x, y);
+    const cam = this.camera;
+    if (!hit || hit.d < cam.dp + 1) return null;
+    const p = this.pos, up = this.camUp ?? this.heading, right = norm(cross(up, p));
+    const u = hit.d - cam.dp, dist = Math.hypot(u, hit.lat), a = dist / RADIUS;
+    const dir = norm([up[0] * u + right[0] * hit.lat, up[1] * u + right[1] * hit.lat, up[2] * u + right[2] * hit.lat]);
+    return norm([p[0] * Math.cos(a) + dir[0] * Math.sin(a), p[1] * Math.cos(a) + dir[1] * Math.sin(a), p[2] * Math.cos(a) + dir[2] * Math.sin(a)]);
+  }
+
+  /**
+   * A tap in the scout view (t419u): a labelled place walks there; open ground walks to that spot
+   * (walk anywhere, atlas.ts: mountains and sea snap to the nearest walkable ground). Same
+   * destination and route as a tap on the Map.
+   */
+  private scoutTap(x: number, y: number): boolean {
+    this.scout.touch();
+    const hits = this.marks.filter(({ box }) => x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4);
+    if (hits.length) {
+      const m = hits.sort((a, b) => a.d - b.d)[0];
+      this.walkTo((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
+      return true;
+    }
+    if (y < 44) return false;
+    const q = this.groundAt(x, y);
+    if (!q) return false;
+    const spot = spotAt(this.game.seed, q, this.pos);
+    if (!spot) return false;
+    this.walkTo(spotId(spot.p), spotName(spot), spot.p);
+    this.signals.sound('select');
+    return true;
+  }
+
+  /**
+   * The scout view's overlays (t419u): the party's beacon, the dotted path to the destination,
+   * floating labels for towns, landmarks and the destination, and the fade into the map.
+   */
+  private drawScout(cam: Cam, proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number } | null, up: V3, h0: number) {
+    const ctx = this.ctx, sc = this.scout, ov = sc.overlay, p = this.pos;
+    /** Screen spot of any point on the planet: the chart near, the heightfield far. */
+    const spotOf = (q: V3) => {
+      const c = this.chart.toChart(q);
+      if (c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) return proj(c.x, c.y);
+      const { bearing, d } = bearingOf(p, up, q);
+      const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
+      if (cd < 2) return null;
+      const gh = this.hf.sample(q)?.h ?? h0;
+      return { d: cd, x: colAt(cam, cd, lat), y: rowAt(cam, cd, gh - h0) };
+    };
+    const dest = this.game.world!.dest;
+    if (ov > 0 && dest) {
+      // Dotted path: dots every few tiles along the way, marching toward the destination.
+      const total = angle(p, dest.p) * RADIUS;
+      const gap = Math.max(1.5, cam.dp / 14), off = (this.clock * 3) % gap;
+      const dir = tangent(p, [dest.p[0] - p[0], dest.p[1] - p[1], dest.p[2] - p[2]]);
+      ctx.globalAlpha = 0.9 * ov;
+      for (let t = 1.5 + off, n = 0; t < Math.min(total, 1500) && n < 160; t += gap * (1 + t / 400), n++) {
+        const s = spotOf(walk(p, dir, t).p);
+        if (!s || s.y < 40 || s.y > H || s.x < 0 || s.x > W) continue;
+        const r = s.d < cam.dp + 30 ? 2 : 1;
+        box(ctx, ink, Math.round(s.x) - r, Math.round(s.y) - r, r * 2 + 1, r * 2 + 1);
+        box(ctx, '#ffe066', Math.round(s.x) - r + 1, Math.round(s.y) - r + 1, r * 2 - 1, r * 2 - 1);
+      }
+      ctx.globalAlpha = 1;
+      const ds = spotOf(dest.p);
+      if (ds) this.scoutCands.push({ text: `▶ ${dest.name}`, x: ds.x, y: ds.y - 14, d: ds.d, prio: 3, color: '#ffe066' });
+    }
+    if (ov > 0) {
+      ctx.font = `bold 7px ${PIXEL_FONT}`;
+      // Keep clear of the party's beacon.
+      const cands = this.scoutCands.filter(c => Math.abs(c.x - CX) > 26 || c.y < PARTY_Y - 60 || c.y > PARTY_Y + 12);
+      const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44);
+      ctx.textAlign = 'center';
+      for (const l of lab) {
+        ctx.globalAlpha = ov;
+        box(ctx, 'rgba(20,16,32,0.78)', Math.round(l.x - l.w / 2), Math.round(l.y - 8), Math.round(l.w), 10);
+        box(ctx, l.color ?? '#9ff0c8', Math.round(l.x) - 1, Math.round(l.y) + 2, 2, 3);
+        ctx.fillStyle = l.color ?? '#fff6c2';
+        ctx.fillText(l.text, Math.round(l.x), Math.round(l.y));
+      }
+      ctx.globalAlpha = 1;
+    }
+    // The party: a pulsing ring and a marker, so it stays easy to find from up high.
+    const k = Math.min(1, sc.level * 1.5);
+    if (k > 0.05) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.clock * 4), r = 7 + pulse * 3;
+      ctx.globalAlpha = k * (0.55 + 0.35 * pulse);
+      ctx.strokeStyle = '#fff6c2'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(CX, PARTY_Y - 1, r * 1.6, r * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = k;
+      const by = PARTY_Y - 30 * cam.heroScale - 16 - Math.round(pulse * 2);
+      box(ctx, ink, CX - 4, by - 1, 9, 6); box(ctx, '#ffe066', CX - 3, by, 7, 4);
+      box(ctx, ink, CX - 2, by + 5, 5, 2); box(ctx, '#ffe066', CX - 1, by + 4, 3, 2);
+      ctx.globalAlpha = 1;
+    }
+    // Past bird's-eye: fade toward the map's night-blue as it takes over.
+    if (sc.fade > 0) { ctx.globalAlpha = sc.fade; box(ctx, '#0b1022', 0, 0, W, H); ctx.globalAlpha = 1; }
   }
 
   /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
@@ -2596,6 +2732,8 @@ export class World {
       this.headToward(m.lm.p, m.lm.name);
       return true;
     }
+    // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
+    if (this.scout.level > 0.5) return this.scoutTap(x, y);
     // Only the ground well above the party steers (taps on the party and the HUD band stay free).
     if (y > PARTY_Y - 34) return false;
     const hit = this.g3.pick(x, y);
@@ -4017,7 +4155,8 @@ export class World {
 
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
-    const dMin = depthOfRow(cam, H + 30), dMax = cam.dp + 46;
+    // Up high (t419u) the trees between the camera and the party would hide it: only the ground beyond stands.
+    const dMin = Math.max(depthOfRow(cam, H + 30), this.scout.level > 0.3 ? cam.dp - 0.5 : 0), dMax = cam.dp + 46;
     for (let cy = 1; cy < WIN - 1; cy++) {
       for (let cx = 1; cx < WIN - 1; cx++) {
         const idx = cy * WIN + cx;
