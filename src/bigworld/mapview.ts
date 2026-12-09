@@ -4,7 +4,7 @@
 // with danger rings, rumoured ones a '?'; the sea moves.
 import { BIOMES } from '../palettes';
 import type { Explorer } from './explore';
-import { cross, dot, faceCoords, faceOf, N, norm, type V3 } from './sphere';
+import { angle, cross, dot, faceCoords, faceOf, N, norm, RADIUS, type V3 } from './sphere';
 import type { PoiKind } from './gen';
 import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
 import { drawGlyph, pixelRing } from './glyphs';
@@ -12,8 +12,10 @@ import { PIXEL_FONT } from '../ui/font';
 
 export const MAP_PX = 180;
 const HALF = MAP_PX / 2;
-/** Zoom range: the whole globe at 1; about four tiles per map pixel at the top (fog cells are 4 tiles). */
-export const ZOOM_MIN = 1, ZOOM_MAX = 1024;
+/** Zoom range: the whole globe at 1; at the top a map pixel is under a tile, so a walking party
+ *  visibly moves (t395u; at 1024 it crept a pixel every few seconds). Close up, explored ground is
+ *  the 4-tile fog cells, drawn as blocks. */
+export const ZOOM_MIN = 1, ZOOM_MAX = 8192;
 /** Above this zoom, explored ground is drawn from the fog cells (the real tiles). */
 const DETAIL_ZOOM = 180;
 
@@ -62,6 +64,28 @@ export function centreGlobe(v: GlobeView, p: V3) {
   const up: V3 = Math.abs(v.c[2]) > 0.98 ? [1, 0, 0] : [0, 0, 1];
   const d = dot(up, v.c);
   v.u = norm([up[0] - v.c[0] * d, up[1] - v.c[1] * d, up[2] - v.c[2] * d]);
+}
+
+/**
+ * The party marker on the Map (t395u): it glides after the live party every frame (an ease of
+ * ~80 ms, so frame-to-frame steps and the 8 fps terrain redraw never show as jumps), stays put
+ * while the party does (fights, rests), and snaps across a warp or a respawn.
+ */
+export class PartyMarker {
+  p: V3 | null = null;
+  step(live: V3, dt: number): V3 {
+    if (!this.p || angle(this.p, live) * RADIUS > 60) { this.p = live; return live; }
+    const a = 1 - Math.exp(-Math.max(0, dt) * 12), q = this.p;
+    this.p = norm([q[0] + (live[0] - q[0]) * a, q[1] + (live[1] - q[1]) * a, q[2] + (live[2] - q[2]) * a]);
+    return this.p;
+  }
+}
+
+/** Follow (after the Party button): keep p at the centre, turning "up" as little as possible. */
+export function followGlobe(v: GlobeView, p: V3) {
+  const c = norm(p), u = tangent(v.u, c), n = Math.hypot(u[0], u[1], u[2]);
+  if (n < 1e-9) { centreGlobe(v, p); return; }
+  v.c = c; v.u = [u[0] / n, u[1] / n, u[2] / n];
 }
 
 /** The Map opens at zoom 6; flying to the party ends a little closer than that (t377u). */
@@ -294,8 +318,9 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(pp.x, pp.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
     }
-    ctx.fillStyle = '#10121e'; ctx.fillRect(Math.round(pp.x) - 3, Math.round(pp.y) - 3, 7, 7);
-    ctx.fillStyle = '#ff5a5a'; ctx.fillRect(Math.round(pp.x) - 2, Math.round(pp.y) - 2, 5, 5);
+    // Not snapped to whole pixels: close up the marker glides as the party walks (t395u).
+    ctx.fillStyle = '#10121e'; ctx.fillRect(pp.x - 3.5, pp.y - 3.5, 7, 7);
+    ctx.fillStyle = '#ff5a5a'; ctx.fillRect(pp.x - 2.5, pp.y - 2.5, 5, 5);
   }
 }
 

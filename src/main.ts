@@ -13,7 +13,7 @@ import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMus
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
-import { centreGlobe, hitGlobe, KIND_COLOR, MAP_PX, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { centreGlobe, followGlobe, hitGlobe, KIND_COLOR, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
 import { placeDanger, placesOf, type PlaceTier } from './bigworld/places';
@@ -769,6 +769,8 @@ interface MapEntry {
   visited: boolean; rumoured: boolean; catalog: boolean; danger: number;
 }
 let mapView: GlobeView | null = null;
+/** The Map follows the party (set by the Party button, cleared by a drag or Home); kept across reopenings. */
+let mapFollow = false;
 let mapFilter = 'All';
 let mapSelected: string | undefined;
 // ETA cache: recomputed when the party has moved on (route sampling costs a little per place).
@@ -823,24 +825,37 @@ function showMap() {
   const draw = () => { dirty = true; };
   // The Party / Home buttons fly the view there (t377u); a drag, pinch or wheel takes over at once.
   let fly: GlobeFly | null = null, flyAt = 0;
-  const flyTo = (p: V3, zoom = view.zoom) => {
+  // Follow: after flying to the party the view stays on it as it walks, until a drag, Home or a tap.
+  let follow = mapFollow;
+  const flyTo = (p: V3, zoom = view.zoom, thenFollow = false) => {
     fly = planFly(view, p, zoom, reducedMotion.matches); flyAt = performance.now();
+    follow = mapFollow = thenFollow;
     if (fly.dur === 0) { stepFly(view, fly, 0); fly = null; }
     draw();
   };
-  // Redraw while the Map is open: on changes at once, and ~8 fps for waves, lava and the pulse.
+  // The party marker tracks the live party every frame (t395u), gliding; the view moves only in follow.
+  const marker = new PartyMarker();
+  let frameAt = performance.now(), drawnParty: V3 | null = null;
+  const toParty = () => flyTo(marker.step(world.pos, 0), Math.max(view.zoom, PARTY_ZOOM), true);
+  // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
+    const party = marker.step(world.pos, Math.min(0.1, (now - frameAt) / 1000));
+    frameAt = now;
     if (fly) {
       if (!stepFly(view, fly, Math.min(0.1, (now - flyAt) / 1000))) fly = null;
       flyAt = now; dirty = true;
-    }
+    } else if (follow) { followGlobe(view, party); }
+    // Redraw once the party has moved a fifth of a map pixel (only the marker moves), or in follow a
+    // whole pixel (the ground moves, which rebuilds the terrain pixels).
+    if (!drawnParty || angle(drawnParty, party) * MAP_PX / 2 * view.zoom >= (follow ? 1 : 0.2)) dirty = true;
     if (dirty || now - last > 125) {
+      drawnParty = party;
       dirty = false; last = now;
       if ((markerZoom >= 16) !== (view.zoom >= 16)) { markers = globeMarkers(entries, view.zoom); markerZoom = view.zoom; }
       const dest = game.world?.dest;
       renderGlobe(ctx, img, view, {
-        explorer: ex, terrain, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
+        explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
         markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
@@ -854,7 +869,7 @@ function showMap() {
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
   const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; follow = mapFollow = false; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const lastPt = pts.get(e.pointerId);
     if (!lastPt) return;
@@ -886,12 +901,12 @@ function showMap() {
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('wheel', e => { e.preventDefault(); fly = null; zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
-  canvas.addEventListener('dblclick', () => flyTo(world.pos, Math.max(view.zoom, PARTY_ZOOM)));
+  canvas.addEventListener('dblclick', toParty);
 
   const tools = node('div', 'map-tools');
   tools.append(
     button('−', 'buy', () => zoomTo(view.zoom / 2)),
-    button('Party', 'buy', () => flyTo(world.pos, Math.max(view.zoom, PARTY_ZOOM))),
+    button('Party', 'buy', toParty),
     button('Home', 'buy', () => flyTo(world.planet.spawn)),
     button('+', 'buy', () => zoomTo(view.zoom * 2)),
   );
@@ -983,7 +998,7 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   row.addEventListener('click', e => {
     if (e.target === b || b.contains(e.target as Node)) return;
     mapSelected = j.id;
-    if (mapView) centreGlobe(mapView, j.p);
+    if (mapView) { centreGlobe(mapView, j.p); mapFollow = false; }
     showMap();
   });
   return row;
