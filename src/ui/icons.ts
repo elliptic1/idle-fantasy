@@ -239,6 +239,17 @@ export const ICONS = {
     '..kwk..',
     '...k...',
   ],
+  /** Purple Gems (t378u): the premium currency, a cut violet stone. */
+  pgem: [
+    '..kkkk..',
+    '.kwpppk.',
+    'kwwpppPk',
+    'kppppPPk',
+    '.kpppPk.',
+    '..kpPk..',
+    '...kk...',
+    '........',
+  ],
   /** Warp (fast travel to a visited town): a warp crystal. */
   crystal: [
     '...kk...',

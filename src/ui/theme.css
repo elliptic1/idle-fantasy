@@ -152,6 +152,7 @@ img, canvas { image-rendering: pixelated; }
 .px-icon--settings { background-image: var(--icon-settings); }
 .px-icon--coin { background-image: var(--icon-coin); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--gem { background-image: var(--icon-gem); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--pgem { background-image: var(--icon-pgem); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--hourglass { background-image: var(--icon-hourglass); }
 .px-icon--chest { background-image: var(--icon-chest); }
 .px-icon--close { background-image: var(--icon-close); width: calc(5 * var(--px)); height: calc(5 * var(--px)); }

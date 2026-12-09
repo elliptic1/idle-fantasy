@@ -4,7 +4,7 @@ import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyS
 import { mainN } from './quests/engine';
 import { avatar, camp, item } from './art';
 import {
-  attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, heroNames,
+  attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
   ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryHas, buyTier, moduleState, tierPrice, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
@@ -24,8 +24,10 @@ import { migrateWorld } from './bigworld/migrate';
 import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
-import { PRODUCTS, type Product } from './iap/catalog';
-import { makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
+import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
+import { buyHaste, DYE_GEMS, DYES, dyeOf, EXCHANGE, gemCount, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
+import { MAIN } from './quests/story';
+import { exchangeGold, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests } from './quests'; // [quests]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
 import { setTrackSink } from './bigworld/track';
@@ -128,21 +130,35 @@ function button(label: string, className: string, onClick: () => void) {
 }
 
 /** Warp / Walk there button: pixel icon + label (ui/travel.ts wording, shared with the quest board). */
-function travelButton(kind: TravelKind, onClick: () => void) {
-  const b = button(travelLabel(kind), 'buy travel-btn', onClick);
+function travelButton(kind: TravelKind, onClick: () => void, gems?: number) {
+  const b = button(travelLabel(kind, gems), 'buy travel-btn', onClick);
   b.prepend(PixelIcon(TRAVEL[kind].icon));
+  if (kind === 'warp' && gems) b.append(PixelIcon('pgem'));   // t378u: warps cost Purple Gems
   b.setAttribute('aria-label', TRAVEL[kind].hint);
   return b;
 }
 /** Warp to a visited town; a toast says why when it cannot start (never a silent no-op). */
 function warpTo(id: string) {
   const why = world.warpBlocker(id);
-  if (why || !world.fastTravel(id)) {
-    showNotice({ title: 'Can\u2019t warp right now', detail: why ?? 'Try again in a moment.', tone: 'boss' });
+  if (why) {
+    showNotice({ title: 'Can\u2019t warp right now', detail: why, tone: 'boss' });
     return false;
   }
+  // t378u: a warp costs Purple Gems by the walking time it saves; short of gems, offer the gem shop.
+  const cost = warpCostTo(id);
+  if (gemCount(game) < cost) { showGemsShort(cost, 'warp there'); return false; }
+  if (!world.fastTravel(id)) {
+    showNotice({ title: 'Can\u2019t warp right now', detail: 'Try again in a moment.', tone: 'boss' });
+    return false;
+  }
+  spendGems(game, cost);
   save(); sheet.close(); refreshHud();
   return true;
+}
+/** Gem price of a warp to a journal place (by great-circle distance from the party). */
+function warpCostTo(id: string) {
+  const e = world.explorer.journal.find(x => x.id === id);
+  return warpGems(e ? angle(world.pos, e.p) * RADIUS : 0);
 }
 
 function music(t: Track) {
@@ -211,8 +227,9 @@ if (worldMigrated || game.world?.relaid) {
   save();
   if (told) queue.push({ title: 'The world has grown', detail: 'Your party is back home on a much larger world. Heroes, gold and gear are kept. Listen for rumours in town to find new places.' } as Notice);
 }
-world.events.on('town_arrived', e => noteTown(game, e, world.pos));
-world.events.on('port_arrived', e => noteTown(game, e, world.pos));
+world.events.on('town_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
+world.events.on('port_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
+world.events.on('castle_visited', () => checkStarterGems());
 // [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
 world.events.on('castle_visited', e => noteTown(game, e, world.pos));
 {
@@ -237,7 +254,13 @@ const shop = new Shop(game, {
   canceled: () => { if (panel === 'shop') showShop(); },
   error: message => showNotice({ title: 'Store', detail: message }),
   quote: p => makeQuote(packState(), p.id, p.pack.tier, p.pack.lean, !!p.pack.gear, Date.now()),
-  changed: () => { if (panel === 'shop') showShop(); },
+  changed: () => { if (panel === 'shop') showShop(); else if (panel === 'gems') showGems(); },
+  gems: (p, n) => {
+    sfx('loot');
+    showNotice({ title: `${p.name} received!`, detail: `+${n} Purple Gems`, tone: 'loot' });
+    refreshHud();
+    if (panel === 'gems') showGems();
+  },
   save,
 });
 
@@ -256,6 +279,13 @@ quests = installQuests({
 });
 // World rev 7 (design §11.4): whoever gave a board, story or side quest tells of a place further out.
 quests.system.onClaimed = q => {
+  // t378u: a main-story chapter boss pays one Purple Gem (once per quest).
+  const n = /^main:(\d+)$/.exec(q.id)?.[1];
+  const m = n ? MAIN.find(x => x.n === +n) : undefined;
+  if (m && m.steps.some(st => st.role === 'boss') && grantBossGem(game, m.n)) {
+    showNotice({ title: '+1 Purple Gem', detail: `A gem from the chapter's boss. Gems pay for warps and more.`, tone: 'loot' });
+    save(); refreshHud();
+  }
   if (q.source === 'daily' || q.source === 'weekly') return;
   const [p] = world.revealRumours(world.pos, 1, 'your quest giver');
   if (p) showNotice({ title: `Word of ${p.name}`, detail: `Your quest giver told you of it · added to the Map`, tone: 'region' });
@@ -286,6 +316,7 @@ function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
+  byId('gem-count').textContent = format(gemCount(game));
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
   byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
@@ -298,6 +329,11 @@ function refreshHud() {
   encounter.hidden = !s.label || !playing;
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
   encounter.classList.toggle('battle', s.battle);
+  // t378u: Rally after a wipe (Purple Gems).
+  const rk = playing ? world.rallyKind : null;
+  const rallyBtn = rallyButton();
+  rallyBtn.hidden = !rk;
+  if (rk) rallyBtn.querySelector('span')!.textContent = rk === 'revive' ? `Rally here · ${RALLY_GEMS}` : `Full heal · ${RALLY_GEMS}`;
   encounter.classList.toggle('boss', s.boss);
   // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
   // Badges come only from afford.ts (the same checks the buttons use): shown only when an action
@@ -938,7 +974,7 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   const b = travelButton(kind, () => {
     if (kind === 'warp') warpTo(j.id);
     else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.walkTo(j.id, j.name, j.p); save(); sheet.close(); }
-  });
+  }, kind === 'warp' ? warpGems(dist) : undefined);
   b.disabled = here || (going && kind === 'walk');
   row.append(glyphIcon(j), info, b);
   row.addEventListener('click', e => {
@@ -979,6 +1015,15 @@ function showShop(refreeze = panel !== 'shop') {
     const goldSide = ctx.need.gold / Math.max(1, ctx.day.gold) >= ctx.need.xp / Math.max(1, ctx.day.xp);
     bestPack = needDays <= MAX_UNIT_DAYS * TIERS[1].bonus ? 'com.tbse.idlefantasy.timeskip.4h' : goldSide ? 'com.tbse.idlefantasy.gold.vault' : 'com.tbse.idlefantasy.xp.grimoire';
   }
+  // t378u: Purple Gems have their own page (packs, exchange, Haste, dyes).
+  {
+    const row = node('div', 'shop-row gem-entry');
+    const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
+    const info = node('div', 'row-info');
+    info.append(node('strong', '', 'Purple Gems'), node('small', '', `You have ${gemCount(game)}. Warps, Haste, gold exchange and outfit dyes.`));
+    row.append(icon, info, button('Open', 'buy shop-buy', () => { sfx('select'); showGems(); }));
+    content.append(row);
+  }
   const main = quests?.system.mainQuest;
   if (shop.state !== 'web' && main) content.append(node('p', 'panel-meta shop-goal', `Sized for your next quest: ${main.title}.`));
   for (const p of PRODUCTS) {
@@ -1012,6 +1057,158 @@ function shopIcon(p: Product) {
   const icon = node('span', `shop-icon ${kind}`);
   icon.append(PixelIcon(kind === 'xp' ? 'gem' : kind === 'timeskip' ? 'hourglass' : kind === 'bundle' ? 'chest' : 'coin'));
   return icon;
+}
+
+// ---- Purple Gems (t378u) -----------------------------------------------------------
+// Real money buys gems (gem packs); gems pay for warps, a gem -> gold exchange, Haste, Rally and
+// outfit dyes. Fights and quests pay gold only (plus a starter grant and one gem per chapter boss).
+let gemGold: number[] = [];
+let dyePick: { hero: number; dye: number } | null = null;
+/** The one-time starter grant, as soon as there is a town, port or castle to warp to. */
+function checkStarterGems() {
+  const unlocked = mapEntries().some(e => e.visited && warpable(e.kind));
+  if (grantStarter(game, unlocked)) {
+    showNotice({ title: `+${STARTER_GEMS} Purple Gems`, detail: 'Warping is unlocked! Warps to towns you have visited cost Purple Gems; walking there is always free.', tone: 'loot' });
+    save(); refreshHud();
+  }
+}
+function gemBar() {
+  const top = node('div', 'pool-bar');
+  const pool = node('div', 'pool gem-pool');
+  pool.append(PixelIcon('pgem'), node('strong', '', format(gemCount(game))), node('small', '', 'Purple Gems'));
+  pool.setAttribute('aria-live', 'polite');
+  top.append(pool);
+  return top;
+}
+function gemPrice(n: number) {
+  const b = node('span', 'gem-price');
+  b.append(document.createTextNode(String(n)), PixelIcon('pgem'));
+  return b;
+}
+/** Short of gems for something: say how many it costs and offer the gem shop. */
+function showGemsShort(cost: number, what: string) {
+  showSheet('gems-short', 'Not enough gems');
+  const have = gemCount(game);
+  const row = node('div', 'shop-row gem-short');
+  const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
+  const info = node('div', 'row-info');
+  info.append(node('strong', '', `It costs ${cost} Purple Gems to ${what}.`), node('small', '', `You have ${have}. You need ${cost - have} more.`));
+  row.append(icon, info);
+  content.append(gemBar(), row,
+    node('p', 'panel-meta', 'Purple Gems come from gem packs, plus a few from the story. Walking anywhere is always free.'),
+    button('Get Purple Gems', 'buy gem-cta', () => { sfx('select'); showGems(); }));
+  close.focus();
+}
+function showGems(refreeze = panel !== 'gems') {
+  showSheet('gems', 'Purple Gems');
+  if (refreeze || gemGold.length !== EXCHANGE.length) {
+    const st = packState(), ctx = packContext(st);
+    gemGold = EXCHANGE.map(x => exchangeGold(st, x.tier, ctx));
+    dyePick = null;
+  }
+  const intro = shop.state === 'web'
+    ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you get the starter gems and one per chapter boss.'
+    : 'Purple Gems pay for warps and a few conveniences. Fights and quests pay gold; gems come from gem packs (and one per chapter boss).';
+  content.append(gemBar(), node('p', 'panel-meta shop-intro', intro));
+  content.append(node('h2', 'hero-label', 'Gem packs'));
+  for (const p of GEM_PRODUCTS) content.append(gemPackRow(p));
+  content.append(node('h2', 'hero-label', 'Spend gems'));
+  EXCHANGE.forEach((x, i) => {
+    const gold = gemGold[i] ?? 0;
+    content.append(spendRow('coin', x.label, gold > 0 ? `+${format(gold)} gold, sized to what your party needs next` : 'Your Armory is at its caps: nothing to buy', x.gems, gold > 0, () => {
+      if (spendGems(game, x.gems)) { grantGold(game, gold); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `Exchanged ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
+    }));
+  });
+  const left = hasteLeft(game, Date.now());
+  content.append(spendRow('hourglass', left ? `Haste · ${Math.ceil(left / 60000)} min left` : 'Haste', `Double XP and gold for an hour, live and while you're away${left ? ' (adds an hour)' : ''}`, HASTE.gems, true, () => {
+    if (buyHaste(game, Date.now())) { sfx('upgrade'); showNotice({ title: 'Haste!', detail: 'Double XP and gold for the next hour.', tone: 'level' }); save(); refreshHud(); showGems(); }
+  }));
+  content.append(node('small', 'panel-meta', `Rally (${RALLY_GEMS} gems): after a defeat, a button lets the party get up where it fell, or heal fully right after it regroups.`));
+  content.append(node('h2', 'hero-label', 'Outfit dyes'));
+  game.heroes.forEach((_, i) => content.append(dyeRow(i)));
+  content.append(node('p', 'panel-meta', 'The amounts shown are exactly what you get. No loot boxes. Warps can always be replaced by walking.'));
+  close.focus();
+}
+function gemPackRow(p: GemProduct) {
+  const row = node('div', 'shop-row gem-pack');
+  const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
+  const info = node('div', 'row-info');
+  info.append(node('strong', '', p.name), node('small', 'shop-now gem-now', `+${p.gems.toLocaleString('en-US')} Purple Gems`));
+  const pending = shop.pendingIds.has(p.id);
+  const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : p.placeholderUsd);
+  const listed = shop.prices.has(p.id);
+  const label = pending ? 'Pending' : shop.available && listed ? price : shop.state === 'web' ? price : 'Not yet';
+  const b = button(label, 'buy shop-buy', () => { sfx('select'); void shop.buyGems(p.id); });
+  b.disabled = pending || !shop.available || !listed;
+  if (!listed && shop.state !== 'web') info.append(node('small', '', 'Not available in the store yet'));
+  row.append(icon, info, b);
+  return row;
+}
+function spendRow(icon: 'coin' | 'hourglass', title: string, detail: string, cost: number, enabled: boolean, act: () => void) {
+  const row = node('div', 'shop-row gem-spend');
+  const ic = node('span', `shop-icon ${icon === 'coin' ? 'gold' : 'timeskip'}`); ic.append(PixelIcon(icon));
+  const info = node('div', 'row-info');
+  info.append(node('strong', '', title), node('small', '', detail));
+  const b = button('', 'buy shop-buy gem-buy', () => {
+    if (gemCount(game) < cost) { showGemsShort(cost, title.toLowerCase().startsWith('haste') ? 'buy Haste' : 'make this exchange'); return; }
+    act();
+  });
+  b.append(gemPrice(cost));
+  b.disabled = !enabled;
+  b.setAttribute('aria-label', `${title} for ${cost} Purple Gems`);
+  row.append(ic, info, b);
+  return row;
+}
+function dyeRow(i: number) {
+  const row = node('div', 'shop-row dye-row');
+  const info = node('div', 'row-info');
+  const cur = dyeOf(game, i);
+  info.append(node('strong', '', `${heroNames[i]} · ${cur === null ? 'own colours' : DYES[cur].name}`));
+  const sw = node('div', 'dye-swatches');
+  const swatch = (d: number | null) => {
+    const b = node('button', `dye${cur === d ? ' on' : ''}${d !== null && !ownsDye(game, i, d) ? ' locked' : ''}`);
+    b.type = 'button';
+    if (d === null) b.classList.add('own'); else { b.style.background = `linear-gradient(135deg, ${DYES[d].main} 60%, ${DYES[d].accent} 60%)`; }
+    b.setAttribute('aria-label', d === null ? `${heroNames[i]}: own colours` : `${heroNames[i]}: ${DYES[d].name}${ownsDye(game, i, d) ? '' : `, ${DYE_GEMS} gems`}`);
+    b.addEventListener('click', () => {
+      sfx('select');
+      if (d === null || ownsDye(game, i, d)) { setDye(game, i, d); dyePick = null; save(); showGems(false); return; }
+      dyePick = { hero: i, dye: d }; showGems(false);
+    });
+    return b;
+  };
+  sw.append(swatch(null), ...DYES.map((_, d) => swatch(d)));
+  info.append(sw);
+  row.append(info);
+  if (dyePick?.hero === i) {
+    const d = dyePick.dye;
+    const b = button('', 'buy shop-buy gem-buy', () => {
+      if (gemCount(game) < DYE_GEMS) { showGemsShort(DYE_GEMS, `dye ${heroNames[i]}'s outfit`); return; }
+      if (setDye(game, i, d)) { sfx('upgrade'); dyePick = null; save(); refreshHud(); showGems(false); }
+    });
+    b.append(document.createTextNode(`${DYES[d].name} · `), gemPrice(DYE_GEMS));
+    row.append(b);
+  }
+  return row;
+}
+let rallyEl: HTMLButtonElement | null = null;
+/** The Rally button (made on first use: refreshHud can run before this part of the module). */
+function rallyButton() {
+  if (rallyEl) return rallyEl;
+  const act = () => {
+    if (!world.rallyKind) return;
+    if (gemCount(game) < RALLY_GEMS) { showGemsShort(RALLY_GEMS, 'rally the party'); return; }
+    if (spendGems(game, RALLY_GEMS) && world.rally()) { showNotice({ title: 'Rally!', detail: 'The heroes are back on their feet at full strength.', tone: 'level' }); save(); refreshHud(); }
+  };
+  const b = button('', 'px-btn px-btn--gold rally-btn', () => {});
+  // It floats over the world canvas, which can hold pointer capture from a drag (the pointerup and
+  // click then go to the canvas): act on pointerdown; keyboard clicks (detail 0) still work.
+  b.addEventListener('pointerdown', e => { if (!e.isPrimary) return; e.preventDefault(); e.stopPropagation(); act(); });
+  b.addEventListener('click', e => { if (e.detail === 0) act(); });
+  b.append(PixelIcon('pgem'), node('span', '', ''));
+  b.hidden = true;
+  byId('game').append(b);
+  return (rallyEl = b);
 }
 
 // ---- Settings ---------------------------------------------------------------------
@@ -1191,6 +1388,7 @@ function boot() {
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
 byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
+byId('gems').addEventListener('click', () => { sfx('select'); showGems(); void shop.restore(); });
 byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.viewItemList(PRODUCTS, shop.state); void shop.restore(); });
 byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });
 byId('world-tab').addEventListener('click', () => { if (sheet.open) { sfx('select'); closeSheet(); } });
@@ -1365,6 +1563,7 @@ function frame(now: number) {
 world.draw();
 save();
 selectTab('world');
+checkStarterGems();   // t378u: saves that already have warping unlocked get the starter gems once
 refreshHud();
 boot();
 void shop.start();

@@ -46,6 +46,10 @@ h1, h2, p { margin: 0; }
 .stat strong { font: 700 var(--fs-l)/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; min-width: 0; }
 .xp-cell strong { color: var(--xp); }
 .stat:not(.xp-cell) strong { color: var(--gold); }
+/* Purple Gems (t378u): a compact counter that opens the gem shop. */
+:root { --gem: #c89cff; }
+button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: inherit; color: inherit; }
+.stat.gem-cell strong { color: var(--gem); }
 .mast-actions { position: relative; z-index: 7; display: flex; gap: calc(3 * var(--px)); }
 .icon-button { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(3 * var(--px)); }
 .icon-button .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
@@ -456,3 +460,24 @@ strong.tappable:hover { color: var(--gold-hi); }
 .vfx-gallery .vfx-levels { display: flex; flex-wrap: wrap; gap: 4px; }
 .vfx-gallery canvas { width: min(100%, 540px); image-rendering: pixelated; border: 2px solid var(--steel); align-self: center; }
 .vfx-gallery .vfx-info { color: var(--text-dim); text-align: center; }
+
+/* ---- Purple Gems (t378u) ---- */
+.gem-pool strong { color: var(--gem); }
+.shop-icon.gems { background: #2a1848; }
+.shop-now.gem-now { color: var(--gem); }
+.gem-price { display: inline-flex; align-items: center; gap: calc(var(--px)); color: var(--gem); font-variant-numeric: tabular-nums; }
+.gem-buy { min-width: 64px; }
+.travel-btn .px-icon--pgem { margin-left: calc(var(--px)); }
+.gem-cta { width: 100%; margin-top: calc(3 * var(--px)); }
+.dye-row .row-info { gap: calc(2 * var(--px)); }
+.dye-swatches { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); margin-top: calc(var(--px)); }
+.dye-swatches .dye { width: 28px; height: 28px; padding: 0; border: 2px solid #10102a; box-shadow: inset 0 0 0 1px #ffffff40; cursor: pointer; image-rendering: pixelated; }
+.dye-swatches .dye.own { background: repeating-linear-gradient(45deg, #c8cce0 0 4px, #7c8098 4px 8px); }
+.dye-swatches .dye.on { outline: 2px solid var(--gold-hi); outline-offset: 1px; }
+.dye-swatches .dye.locked { opacity: 0.75; }
+.rally-btn {
+  position: absolute; top: 62%; left: 50%; transform: translateX(-50%); z-index: 6;
+  display: inline-flex; align-items: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(4 * var(--px));
+  font: 700 var(--fs-m, 14px)/1 var(--font); pointer-events: auto;
+}
+.rally-btn[hidden] { display: none; }

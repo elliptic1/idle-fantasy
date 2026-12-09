@@ -12,6 +12,7 @@ import { ALL_CHAINS, chainKey } from './side';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, percent, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import { TRAVEL, travelLabel } from '../ui/travel';
+import { warpGems } from '../gems';
 import './quests.css';
 
 export interface QuestHost {
@@ -237,8 +238,9 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       const row = el('div', 'party-row q-card');
       const info = el('div', 'row-info');
       info.append(el('strong', '', `${b.town.name} is ${b.distance.toLocaleString('en-US')} tiles away`), el('small', '', 'Boards can be read in town.'), el('small', 'travel-hint', TRAVEL.warp.hint));
-      const warp = btn(travelLabel('warp'), 'buy travel-btn', () => { if (host.travel(b.town.townId)) host.save(); });
+      const warp = btn(travelLabel('warp', warpGems(b.distance)), 'buy travel-btn', () => { if (host.travel(b.town.townId)) host.save(); });
       warp.prepend(PixelIcon(TRAVEL.warp.icon));
+      warp.append(PixelIcon('pgem'));   // t378u: warps cost Purple Gems
       warp.setAttribute('aria-label', TRAVEL.warp.hint);
       row.append(el('span', 'q-icon', '⚑'), info, warp);
       box.append(row);
