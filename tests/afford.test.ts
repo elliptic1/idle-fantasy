@@ -25,8 +25,8 @@ const cheapestGold = (g: E.Game) => Math.min(...g.gear.map((r, i) => r.level < E
 test('badges: none while both pools are below the cheapest cost', () => {
   const g = party();
   g.xp = cheapestXp(g) - 1; g.gold = cheapestGold(g) - 1;
-  assert.notEqual(E.format(g.xp), String(g.xp), 'costs format with a suffix (rounded); the check uses raw numbers');
-  assert.equal(E.format(g.xp + 1), E.format(g.xp), 'one short and exactly affordable look the same when formatted');
+  // t423u: costs are small plain numbers now, so one short and exactly affordable read differently.
+  assert.notEqual(E.format(g.xp + 1), E.format(g.xp));
   const a = affordable(g);
   assert.equal(badgeText('heroes', a), null);
   assert.equal(badgeText('gear', a), null);

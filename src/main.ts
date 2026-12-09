@@ -1125,15 +1125,15 @@ function showGems(refreeze = panel !== 'gems') {
     dyePick = null;
   }
   const intro = shop.state === 'web'
-    ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you get the starter gems and one per chapter boss.'
-    : 'Purple Gems pay for warps and a few conveniences. Fights and quests pay gold; gems come from gem packs (and one per chapter boss).';
+    ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you start with a few, find one in a rare chest, and get one per chapter boss.'
+    : 'Purple Gems pay for warps and a few conveniences. Gold comes from chests and quests; gems come from gem packs, a rare chest and each chapter boss.';
   content.append(gemBar(), node('p', 'panel-meta shop-intro', intro));
   content.append(node('h2', 'hero-label', 'Gem packs'));
   for (const p of GEM_PRODUCTS) content.append(gemPackRow(p));
   content.append(node('h2', 'hero-label', 'Spend gems'));
   EXCHANGE.forEach((x, i) => {
     const gold = gemGold[i] ?? 0;
-    content.append(spendRow('coin', x.label, gold > 0 ? `+${format(gold)} gold, sized to what your party needs next` : 'Your Armory is at its caps: nothing to buy', x.gems, gold > 0, () => {
+    content.append(spendRow('coin', x.label, gold > 0 ? `+${format(gold)} gold (a Gold Sack is the better deal)` : 'Your Armory is at its caps: nothing to buy', x.gems, gold > 0, () => {
       if (spendGems(game, x.gems)) { grantGold(game, gold); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `Exchanged ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
     }));
   });

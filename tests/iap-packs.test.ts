@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { PRODUCTS, productById } from '../src/iap/catalog';
-import { applyQuote, dayIncome, makeQuote, need, packContext, packGrant, TIERS, toCap, type Tier } from '../src/iap/packs';
+import { applyQuote, dayIncome, GOLD_UPGRADES, makeQuote, need, packContext, packGrant, TIERS, toCap, type Tier } from '../src/iap/packs';
 import { Shop, type NativePurchase } from '../src/iap/billing';
 import { simulate } from '../tools/progress';
 
@@ -22,27 +22,29 @@ test('the existing product ids are unchanged and each maps to a pack tier', () =
   assert.equal(PRODUCTS.filter(p => !p.consumable).map(p => p.id).join(), 'com.tbse.idlefantasy.bundle.starter');
 });
 
-test('packs scale with progress: thousands at the start, hundreds of millions two weeks in', () => {
+test('packs scale with progress, in small numbers (t423u): hundreds at the start, low thousands two weeks in', () => {
   const fresh = E.newGame(0, 7);
   const early = packGrant({ game: fresh }, 1);
   const late = packGrant({ game: at(14), threat: E.partyPower(at(14)) + 0.5 }, 1);
-  assert.ok(early.xp + early.gold > 100 && early.xp + early.gold < 100_000, `early hero pack ${early.gold} G + ${early.xp} XP`);
-  assert.ok(late.xp + late.gold > 1e8, `day-14 hero pack ${E.format(late.gold)} G + ${E.format(late.xp)} XP`);
+  assert.ok(early.xp + early.gold > 100 && early.xp + early.gold < 20_000, `early hero pack ${early.gold} G + ${early.xp} XP`);
+  assert.ok(late.gold > 2 * early.gold && late.gold < 3_000 && late.xp < 100_000, `day-14 hero pack ${late.gold} G + ${late.xp} XP`);
   for (const t of [0, 1, 2] as Tier[]) {
     const a = packGrant({ game: at(7) }, t), b = packGrant({ game: at(7) }, (t + 1) as Tier);
     assert.ok(value(b, at(7)) > value(a, at(7)), `tier ${t + 1} is bigger than tier ${t}`);
   }
 });
 
-test('a pack is about its stated days of income (with the volume bonus), or more when the next quest needs more', () => {
+test('a pack is its stated days of XP (its share of them) plus gold counted in gear upgrades (t423u)', () => {
   for (const d of [1, 7]) {
-    const g = at(d);
+    const g = at(d), unitG = E.goldUnit(g), day = dayIncome(g);
     for (const t of [0, 1, 2, 3] as Tier[]) {
       const s = { game: g }, n = need(s);
       const unit = Math.min(2.5, Math.max(1, value(n, g)));
-      const v = value(packGrant(s, t), g);
       const want = TIERS[t].days * TIERS[t].bonus * unit;
-      assert.ok(Math.abs(v - want) / want < 0.02, `day ${d} tier ${t}: ${v.toFixed(2)} vs ${want.toFixed(2)} days`);
+      const gold = packGrant(s, t, 'gold'), xp = packGrant(s, t, 'xp');
+      assert.ok(Math.abs(gold.gold / unitG - GOLD_UPGRADES[t]) < 0.1 * GOLD_UPGRADES[t] + 0.05, `day ${d} tier ${t}: ${gold.gold} gold is ${GOLD_UPGRADES[t]} upgrades of ${unitG}`);
+      const xd = xp.xp / day.xp;
+      assert.ok(xd > 0.6 * want && xd <= want * 1.01, `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
     }
   }
   // A stall (the story threat well above the party) makes the unit bigger, up to 2.5 days.
@@ -51,8 +53,7 @@ test('a pack is about its stated days of income (with the volume bonus), or more
   assert.ok(stuck > calm && stuck <= 2.5 * TIERS[1].bonus * 1.01, `stalled hero pack ${stuck.toFixed(2)} days vs ${calm.toFixed(2)}`);
   // Leaning: gold-named packs lean gold, XP-named lean XP, at the same total.
   const gold = packGrant({ game: g }, 1, 'gold'), xp = packGrant({ game: g }, 1, 'xp');
-  const d = dayIncome(g);
-  assert.ok(gold.gold / d.gold > gold.xp / d.xp && xp.xp / d.xp > xp.gold / d.gold);
+  assert.ok(gold.gold > xp.gold && xp.xp > gold.xp);
 });
 
 test('grants respect the caps: never more than the party can still use', () => {

@@ -6,6 +6,8 @@ import type { JournalEntry } from '../bigworld/explore';
 import type { EventBus } from '../bigworld/events';
 import { tileOf, type V3 } from '../bigworld/sphere';
 import { grantGear, grantGold, grantXp, rates, tierCap, type Game } from '../economy';
+/** Share of a minute of chest gold a quest pays per reward minute (t423u: gold is mostly chests). */
+const QUEST_GOLD = 0.25;
 
 export interface QuestWorld {
   readonly seed: number;
@@ -44,7 +46,8 @@ export interface QuestEconomy {
 export const economyAdapter: QuestEconomy = {
   grantXp, grantGold,
   grantGear: (g, tier) => grantGear(g, tier),
-  perMinute: (g, level) => { const r = rates(g, level); return { xp: r.xp * 60, gold: r.gold * 60 }; },
+  // t423u: quests pay XP at the minute rate but only a small purse of gold (gold is mostly chests).
+  perMinute: (g, level) => { const r = rates(g, level); return { xp: r.xp * 60, gold: r.gold * 60 * QUEST_GOLD }; },
   tierCap,
 };
 

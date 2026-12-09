@@ -1,5 +1,5 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
-import { hasteMult } from './gems';
+import { earnGems, hasteMult } from './gems';
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
@@ -31,7 +31,7 @@ import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  ACTIVE_BONUS, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  ACTIVE_BONUS, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -1949,18 +1949,18 @@ export class World {
       this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size });
       if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
-    // [groups] the whole group pays out (combat.groupReward): every member's XP and gold at its group share.
+    // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
     // Live play pays ACTIVE_BONUS over the idle rate (FF pacing: watching should feel better than idling).
     const base = groupReward(g, lvl, sizes);
     // t378u: Haste (gems) doubles it for its hour.
     const boost = ACTIVE_BONUS * hasteMult(g, Date.now());
-    const xp = Math.ceil(base.xp * boost), gold = Math.ceil(base.gold * boost);
+    // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
+    const xp = Math.max(1, Math.round(base.xp * boost));
     earnXp(g, xp);
-    earnGold(g, gold);
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
     }
-    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
     this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
     const by = n > 1 ? `the ${b.foes[0].name}'s group` : `the ${b.foe.name}`;
@@ -2023,6 +2023,16 @@ export class World {
     this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at });
   }
 
+  /** t423u: about one chest in a hundred also holds a Purple Gem (a sparkle and a callout). */
+  private gemChest() {
+    const g = this.game;
+    if (hash(g.seed, g.chests, 71) % 10_000 >= GEM_CHEST_CHANCE * 10_000) return;
+    earnGems(g, 1);
+    this.rewardFloats.push({ text: '+1 Purple Gem', color: '#d8a8ff', age: -0.35, x: 0, y: 18 });
+    this.signals.sound('chest');
+    this.signals.toast({ title: 'A Purple Gem!', detail: 'Tucked in the bottom of the chest, sparkling. Gems open warps on the Map.', tone: 'loot' });
+  }
+
   /** Chest picked up on the overworld: grant the reward (same rolls as before), save, then reveal it. */
   private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
@@ -2030,9 +2040,10 @@ export class World {
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
-      const gold = monsterGold(g, g.level, 2) * 3;
+      const gold = chestGold(g);
       earnGold(g, gold);
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
+      this.gemChest();
     }
     this.signals.save();
   }
@@ -3049,7 +3060,7 @@ export class World {
         const lvl = encounterLevel(this.placeLevel, partyPower(g));
         if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
         else {
-          const gold = Math.ceil(monsterGold(g, lvl, 1) * 2);
+          const gold = chestGold(g, 0.5);
           earnGold(g, gold);
           this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
           this.signals.toast({ title: 'Something shiny!', detail: `Found ${format(gold)} gold tucked away in ${s.plan.name}.` });
@@ -3101,7 +3112,7 @@ export class World {
     const town = hashId(s.plan.id), day = DAY();
     const r = hash(g.seed, town, day * 31 + e.mate * 7 + Math.floor(s.time));
     if (e.kind === 'gold') {
-      const gold = Math.max(1, Math.ceil(monsterGold(g, encounterLevel(this.placeLevel, partyPower(g)), 1) * 0.4));
+      const gold = chestGold(g, 0.15);
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.signals.toast({ title: `${who} found ${format(gold)} gold`, detail: `Spotted ${e.label}, glinting in the dust.` });
@@ -3173,7 +3184,7 @@ export class World {
       if (n === spots.length && !prog.xr) {
         prog.xr = 1;
         const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
-        const gold = Math.ceil(monsterGold(this.game, lvl, 1) * (3 + spots.length / 4));
+        const gold = chestGold(this.game, 1 + spots.length / 16);
         earnGold(this.game, gold);
         this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
         this.signals.sound('victory');
@@ -3252,9 +3263,10 @@ export class World {
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
-      const gold = Math.ceil(monsterGold(g, lvl, 2) * 3 * (1 + 0.5 * s.floor));
+      const gold = chestGold(g, 0.8 * (1 + 0.25 * s.floor));
       earnGold(g, gold);
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
+      this.gemChest();
     }
     // World rev 7 (design §11.4): about one dungeon chest in four holds an old map of somewhere further out.
     if (hash(g.seed, g.chests, 23) % 4 === 0) {
@@ -3314,7 +3326,7 @@ export class World {
     const s = this.inside!, g = this.game, prog = this.progress();
     if (b.foe.interior === 'mini') {
       prog.m = 1;
-      const gold = Math.ceil(monsterGold(g, lvl, 2) * 4);
+      const gold = chestGold(g, 1.2);
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {

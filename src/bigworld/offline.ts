@@ -109,7 +109,8 @@ export interface WalkResult {
   /** Seconds the party spent stalled (beaten back, farming the last safe zone, or held at a wall). */
   stalled?: number;
   /** Gold from chests and small dungeons found on the way (paid with the away rewards). */
-  bonusGold?: number;
+  /** Chests (and small dungeons cleared) on the way: t423u pays at most OFFLINE_CHESTS of them per absence. */
+  chests?: number;
   /** Travel journal (design §12.4): notable things on the way, oldest first. */
   journal?: TravelNote[];
 }
@@ -407,17 +408,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         const prog = interiorProgress(w, q.id, at());
         prog.b = at();
         ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now });
-        const gold = Math.floor(rates(g, L).gold * 1200);
-        out.bonusGold = (out.bonusGold ?? 0) + gold;
-        note(`Cleared ${q.name} on the way: +${gold.toLocaleString('en-US')} G.`);
+        out.chests = (out.chests ?? 0) + 1;
+        note(`Cleared ${q.name} on the way.`);
       }
     }
     if (out.walked - lastChest >= CHEST_EVERY) {
       lastChest = out.walked;
-      const gold = Math.floor(rates(g, L).gold * 600);
-      out.bonusGold = (out.bonusGold ?? 0) + gold;
+      out.chests = (out.chests ?? 0) + 1;
       const near = nearName(p);
-      note(`Found a chest${near ? ` near ${near}` : ' in the wilds'}: +${gold.toLocaleString('en-US')} G.`);
+      note(`Found a chest${near ? ` near ${near}` : ' in the wilds'}.`);
     }
     const land = biomeAt(seed, p, pl.spawn, pl.seaLevel);
     // The scenery: the first time this absence the party walks into each kind of land.

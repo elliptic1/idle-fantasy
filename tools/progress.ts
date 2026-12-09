@@ -59,7 +59,7 @@ export function simulate(seed: number, days: number, marks = [1, 7, 14, 30]) {
         const eff = Math.min(E.effectiveSeconds(away), E.awayCap(g));
         wipes += offlineWalk(g, away, start, Infinity, { coarse: true }).wipes;
         const r = E.idleRewards(g, eff);
-        E.earnXp(g, r.xp); E.earnGold(g, r.gold);
+        E.earnXp(g, r.xp); E.earnGold(g, r.gold + E.OFFLINE_CHESTS * E.chestGold(g));   // t423u: the chests the walk passed
         for (const l of r.loot) E.loot(g, l.slot, l.tier);
       }
       for (let m = 0; m < 30; m += 5) { spendAll(g); wipes += live(g, 300, start + m * 60_000).wipes; }

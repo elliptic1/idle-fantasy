@@ -7,6 +7,9 @@ import * as G from '../src/gems';
 import { ALL_PRODUCT_IDS, GEM_PRODUCTS, PRODUCTS, gemProductById } from '../src/iap/catalog';
 import { exchangeGold, makeQuote, packContext } from '../src/iap/packs';
 import { Shop, type NativePurchase } from '../src/iap/billing';
+
+/** A save from before t423u (no gem block yet): new games now start with STARTER_GEMS already paid. */
+const oldSave = (now: number, seed: number) => { const g = E.newGame(now, seed); delete g.gems; return g; };
 import { daysFor, IDLE_PACE } from '../src/bigworld/travel';
 
 test('gem pack ids are new, final and separate from the 8 existing products', () => {
@@ -36,7 +39,7 @@ test('save: gems are repaired on load (missing, damaged, clamped) and kept acros
 });
 
 test('earning and spending: never negative, a short spend changes nothing', () => {
-  const g = E.newGame(0, 1);
+  const g = oldSave(0, 1);
   G.earnGems(g, 10.9); G.earnGems(g, -4);
   assert.equal(G.gemCount(g), 10);
   assert.equal(G.spendGems(g, 11), false);
@@ -46,7 +49,7 @@ test('earning and spending: never negative, a short spend changes nothing', () =
 });
 
 test('starter grant once when warping unlocks; one gem per chapter boss, once each', () => {
-  const g = E.newGame(0, 1);
+  const g = oldSave(0, 1);
   assert.equal(G.grantStarter(g, false), false);
   assert.equal(G.gemCount(g), 0);
   assert.equal(G.grantStarter(g, true), true);
@@ -75,7 +78,7 @@ test('warp cost tiers by walking time saved: 3 / 6 / 10 / 15 gems', () => {
 });
 
 test('Haste: an hour of 2x, extends a running one; away time pays 2x for the covered part only', () => {
-  const g = E.newGame(0, 1);
+  const g = oldSave(0, 1);
   const now = 1_000_000_000;
   assert.equal(G.buyHaste(g, now), false, 'needs gems');
   G.earnGems(g, 100);
@@ -98,14 +101,14 @@ test('Haste: an hour of 2x, extends a running one; away time pays 2x for the cov
   assert.ok(r > 1.95 && r <= 2.01, `xp ratio ${r}`);
 });
 
-test('gem -> gold exchange is sized to the need, a day is about twice half a day, 0 at the caps', () => {
-  const early = E.newGame(0, 7);
-  const late = E.newGame(0, 7);
+test('gem -> gold exchange is sized in upgrades (t423u): one upgrade is about twice half of one, 0 at the caps', () => {
+  const early = oldSave(0, 7);
+  const late = oldSave(0, 7);
   late.heroes.forEach(h => { h.level = 40; }); late.renown = 6; late.level = 30; late.gear.forEach(r => { r.level = 60; r.tier = 4; });
   const e0 = exchangeGold({ game: early }, 0), e1 = exchangeGold({ game: early }, 1);
   const l0 = exchangeGold({ game: late }, 0);
   assert.ok(e0 > 0 && e1 > e0 * 1.8 && e1 < e0 * 2.6, `half ${e0} day ${e1}`);
-  assert.ok(l0 > e0 * 50, `late ${l0} vs early ${e0}`);
+  assert.ok(l0 > e0 * 5 && l0 < 2000, `late ${l0} vs early ${e0}`);
   const ctx = packContext({ game: early });
   assert.equal(exchangeGold({ game: early }, 0, { ...ctx, cap: { xp: ctx.cap.xp, gold: 0 } }), 0);
 });
@@ -125,7 +128,7 @@ const buy = (token: string, id: string, state: NativePurchase['state'] = 'purcha
 const run = (s: Shop, l: NativePurchase[], snap = false) => (s as unknown as { process: (l: NativePurchase[], snap: boolean) => Promise<void> }).process(l, snap);
 
 test('gem packs grant exactly once per purchase token (replay, restore snapshot, reload)', async () => {
-  const g = E.readSave(null, Date.now());
+  const g = E.readSave(null, Date.now()); delete g.gems;
   const { s, gems } = shopFor(g);
   const id = 'com.tbse.idlefantasy.gems.450';
   await run(s, [buy('gem-tok-1', id, 'pending')]);
@@ -145,7 +148,7 @@ test('gem packs grant exactly once per purchase token (replay, restore snapshot,
 });
 
 test('a gem grant that cannot be saved is rolled back and paid on the retry', async () => {
-  const g = E.readSave(null, Date.now());
+  const g = E.readSave(null, Date.now()); delete g.gems;
   let can = false;
   const { s } = shopFor(g, () => can);
   await run(s, [buy('gem-tok-9', 'com.tbse.idlefantasy.gems.80')]);
@@ -157,7 +160,7 @@ test('a gem grant that cannot be saved is rolled back and paid on the retry', as
 });
 
 test('existing packs still go through the frozen-quote path untouched', async () => {
-  const g = E.readSave(null, Date.now());
+  const g = E.readSave(null, Date.now()); delete g.gems;
   const { s } = shopFor(g);
   const gold0 = g.gold, xp0 = g.xp;
   await run(s, [buy('pack-tok', 'com.tbse.idlefantasy.gold.sack')]);
@@ -166,7 +169,7 @@ test('existing packs still go through the frozen-quote path untouched', async ()
 });
 
 test('dyes: bought once per hero, worn for free after; own colours are free', () => {
-  const g = E.newGame(0, 1);
+  const g = oldSave(0, 1);
   assert.equal(G.setDye(g, 0, 2), false, 'needs gems');
   G.earnGems(g, 50);
   assert.equal(G.setDye(g, 0, 2), true);

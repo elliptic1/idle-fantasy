@@ -13,7 +13,7 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterGold, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
+import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
 import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
@@ -91,19 +91,18 @@ export function groupHp(g: Game, region: number, sizes: readonly number[]): numb
   return base.map(h => Math.max(1, Math.ceil(h * k)));
 }
 
-/** XP and gold for beating the whole group (the loot roll is in world.ts). */
+/** XP for beating the whole group (t423u: kills pay no gold; the loot roll is in world.ts). */
 export function groupReward(g: Game, region: number, sizes: readonly number[]) {
   const n = sizes.length;
-  let xp = 0, gold = 0;
+  let xp = 0;
   if (sizes[0] === 3) {
-    xp = monsterXp(g, region, 3) + (n - 1) * Math.ceil(monsterXp(g, region, 1) * ADD_REWARD);
-    gold = monsterGold(g, region, 3) + (n - 1) * Math.ceil(monsterGold(g, region, 1) * ADD_REWARD);
+    xp = monsterXp(g, region, 3) + (n - 1) * monsterXp(g, region, 1) * ADD_REWARD;
   } else {
     const share = groupShare(n);
-    for (const s of sizes) { xp += monsterXp(g, region, s) * share; gold += monsterGold(g, region, s) * share; }
-    xp = Math.ceil(xp); gold = Math.ceil(gold);
+    for (const s of sizes) xp += monsterXp(g, region, s) * share;
   }
-  return { xp, gold };
+  // (Unrounded: t423u kill XP is small; world.ts rounds what it pays, at least 1.)
+  return { xp };
 }
 
 /** Damage of one hero action: its old DPS share over one round (spells and crits as before). */

@@ -106,12 +106,14 @@ test('renown: watched wins raise the caps; levels are continuous and stay readab
   assert.ok(Math.abs(E.monsterHp(P, 1) / E.partyDps(g) - 4) < 0.05);
 });
 
-test('offline: full 8h, tapering, hard cap at 48h away (24.8 equivalent hours)', () => {
+test('offline (t423u): full 2 h, then half rate, credit stops at 8 h away (5 equivalent hours)', () => {
   const H = 3600;
-  assert.equal(E.effectiveSeconds(4 * H), 4 * H);
-  assert.equal(E.effectiveSeconds(8 * H), 8 * H);
-  assert.ok(Math.abs(E.effectiveSeconds(24 * H) - 17.6 * H) < 1e-6);
-  assert.ok(Math.abs(E.MAX_EFFECTIVE_HOURS - 24.8) < 1e-9);
+  assert.equal(E.effectiveSeconds(1 * H), 1 * H);
+  assert.equal(E.effectiveSeconds(2 * H), 2 * H);
+  assert.equal(E.effectiveSeconds(4 * H), 3 * H);
+  assert.equal(E.effectiveSeconds(8 * H), 5 * H);
+  assert.equal(E.effectiveSeconds(24 * H), 5 * H);
+  assert.equal(E.MAX_EFFECTIVE_HOURS, 5);
   assert.equal(E.effectiveSeconds(15 * 24 * H), E.effectiveSeconds(48 * H));
 });
 
@@ -243,9 +245,12 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   const g = E.loadSave(storage, 1000, place);
   assert.equal(store.get(E.BACKUP_KEY), raw, 'raw v2 JSON backed up');
   assert.equal(g.version, 4); // v2 -> v3 -> v4 (jobs)
-  for (const k of ['seed', 'xp', 'gold', 'xpTotal', 'goldTotal', 'distance', 'totalKills', 'chests', 'muted', 'music', 'introSeen', 'stamp'] as const) {
+  for (const k of ['seed', 'distance', 'totalKills', 'chests', 'muted', 'music', 'introSeen', 'stamp'] as const) {
     assert.deepEqual(g[k], v2[k], k);
   }
+  // t423u: the pools move onto the small-numbers curve (same buying power, smaller numbers).
+  assert.equal(g.econ, E.ECON_SCALE);
+  for (const k of ['xp', 'gold', 'xpTotal', 'goldTotal'] as const) assert.ok(g[k] > 0 && g[k] < v2[k], `${k} ${g[k]} rescaled from ${v2[k]}`);
   assert.deepEqual(g.heroes, v2.heroes);
   assert.deepEqual(g.gear, v2.gear);
   assert.deepEqual(g.iap, v2.iap, 'IAP ledger untouched');

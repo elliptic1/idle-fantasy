@@ -12,8 +12,9 @@ test('walls: one zone is threat x1.22 (HP and hits), drops about x1.18, a retrea
     const atk = E.foeAttack(up) / E.foeAttack(L);   // attack and HP scale from the same threat
     assert.ok(Math.abs(atk - 1.22) < 0.01, `attack x1.22 per zone at L${L}`);
     assert.ok(E.foePain(g, up, 1) > E.foePain(g, L, 1), `hits grow per zone at L${L}`);
-    const gold = E.monsterGold(g, up, 1) / E.monsterGold(g, L, 1), xp = E.monsterXp(g, up, 1) / E.monsterXp(g, L, 1);
-    if (L >= 2) assert.ok(gold > 1.14 && gold < 1.2 && xp > 1.14 && xp < 1.2, `drops ~x1.17 per zone (gold ${gold.toFixed(3)}, xp ${xp.toFixed(3)})`);
+    // t423u: kills pay XP only (gold is chests), so only XP climbs with the zone.
+    const xp = E.monsterXp(g, up, 1) / E.monsterXp(g, L, 1);
+    if (L >= 2) assert.ok(xp > 1.14 && xp < 1.2, `XP ~x1.17 per zone (${xp.toFixed(3)})`);
   }
   assert.equal(E.powerRatio(3, 3), 1);
   const wallL = E.uneff(E.eff(4) + 1.2 * E.ZONE);   // a fight 1.2 zones above the party's power

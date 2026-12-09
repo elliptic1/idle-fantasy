@@ -12,7 +12,7 @@
 // job level cap, Armory tier cap, gear upgrade cap). The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
-  ACTIVE_BONUS, awayCap, effectiveSeconds, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, chestGold, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { jobLevelCap, jobLevelCost } from '../jobs/progression';
@@ -42,7 +42,8 @@ export interface PackState {
 export function dayIncome(g: Game): Bundle {
   // Same as idleRewards for the away part (which also counts kills, so it is not called here).
   const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * ACTIVE_BONUS;
-  return { xp: r.xp * away, gold: r.gold * away };
+  // t423u: away time pays XP only; gold is the few chests the walk passes plus the session's chests.
+  return { xp: r.xp * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }
 
 /** Everything the party could still spend before its caps: hero and job levels, Armory tiers, upgrades. */
@@ -131,10 +132,19 @@ export function packContext(s: PackState): PackContext {
 
 /** Round to 3 significant digits (stable, readable numbers on the button). */
 const nice = (n: number) => {
-  if (n < 1000) return Math.floor(n);
+  if (n < 1000) return n < 100 ? Math.floor(n) : Math.floor(n / 5) * 5;
   const k = 10 ** (Math.floor(Math.log10(n)) - 2);
   return Math.floor(n / k) * k;
 };
+
+/**
+ * t423u (Todd): gold packs are sized in gear upgrades, not days of income: a $0.99 Gold Sack is
+ * about one upgrade (a few hundred gold mid-game), the bigger packs scale with their price. A pack
+ * that leans to XP (or a mix) carries the matching smaller share. One "upgrade" is the cheapest
+ * thing the party can buy next (economy.goldUnit, the same yardstick chests use).
+ */
+export const GOLD_UPGRADES = [1, 3.3, 6, 12] as const;
+const LEAN_GOLD: Record<Lean, number> = { gold: 1, mix: 0.6, xp: 0.25 };
 
 /**
  * The pack grant for a tier: tier.days x tier.bonus units of need, split toward the bottleneck
@@ -151,7 +161,7 @@ export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = pa
   // Named packs always lean their way (at least 65/35), more so when that side is also the bottleneck.
   if (lean === 'gold') share = Math.min(0.85, Math.max(0.65, share + 0.2));
   if (lean === 'xp') share = Math.max(0.15, Math.min(0.35, share - 0.2));
-  let gold = total * share * dg, xp = total * (1 - share) * dx;
+  let gold = GOLD_UPGRADES[tier] * LEAN_GOLD[lean] * goldUnit(s.game), xp = total * (1 - share) * dx;
   // Never more than the party can use: what one side cannot use moves to the other (if it can).
   if (gold > cap.gold) { xp += (gold - cap.gold) / dg * dx; gold = cap.gold; }
   if (xp > cap.xp) { const spare = (xp - cap.xp) / dx * dg; xp = cap.xp; gold = Math.min(cap.gold, gold + spare); }
@@ -163,10 +173,8 @@ export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = pa
  * at what the party can still spend on gear. 0 when the Armory is at its caps.
  */
 export function exchangeGold(s: PackState, tier: Tier, ctx = packContext(s)): number {
-  const { day, need: n, cap } = ctx;
-  const unit = Math.min(MAX_UNIT_DAYS, Math.max(1, days(n, day)));
-  const total = TIERS[tier].days * TIERS[tier].bonus * unit;
-  return nice(Math.min(cap.gold, total * Math.max(1, day.gold)));
+  // t423u: half an upgrade (60 gems) or one upgrade (110 gems): never cheaper than a Gold Sack.
+  return nice(Math.min(ctx.cap.gold, [0.5, 1, 3, 6][tier] * goldUnit(s.game)));
 }
 
 /** A frozen offer: shown on the button when the shop opens, applied exactly on purchase. */

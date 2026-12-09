@@ -22,7 +22,8 @@ export interface GemState {
 }
 
 export const GEM_MAX = 1_000_000;
-export const STARTER_GEMS = 15;
+/** t423u (Todd): a new party starts with 3 (older saves get them when warping unlocks). */
+export const STARTER_GEMS = 3;
 export const BOSS_GEMS = 1;
 
 /** Warp cost tiers by the walking time saved (days at idle pace): under 1 day, 1-3, 3-10, more. */
@@ -34,7 +35,8 @@ export const HASTE = { gems: 30, ms: 3600_000, mult: 2 } as const;
 /** Rally after a wipe: stand up where the party fell (or finish the camp rest) at full HP. */
 export const RALLY_GEMS = 5;
 /** Gem -> gold exchange: pack tiers (iap/packs.ts TIERS) with a gem price. */
-export const EXCHANGE = [{ id: 'gems.gold.half', tier: 0 as const, gems: 60, label: 'Half a day of gold' }, { id: 'gems.gold.day', tier: 1 as const, gems: 110, label: 'A day of gold' }];
+// t423u: gems never turn into gold cheaply: 110 gems (more than a $0.99 Pouch) buy what a $0.99 Gold Sack does.
+export const EXCHANGE = [{ id: 'gems.gold.half', tier: 0 as const, gems: 60, label: 'Half an upgrade of gold' }, { id: 'gems.gold.day', tier: 1 as const, gems: 110, label: 'One upgrade of gold' }];
 
 /** Outfit dyes: main and accent colours (16-bit ramps are derived from these). */
 export const DYES = [

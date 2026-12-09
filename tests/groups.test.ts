@@ -75,7 +75,7 @@ test('groups: HP and rewards grow sub-linearly and stay in step; guardian check 
     assert.ok(k > 1 && k < n, `group of ${n} is tougher than one monster but less than ${n}`);
     const r = C.groupReward(g, region, Array(n).fill(1));
     assert.ok(Math.abs(r.xp / one.xp - k) / k < 0.05, 'XP per HP unchanged');
-    assert.ok(Math.abs(r.gold / one.gold - k) / k < 0.05, 'gold per HP unchanged');
+    assert.ok(!('gold' in r), 'kills pay no gold (t423u)');
     // A full round of n foes deals less than n times one foe, more than one foe.
     const round = n * C.groupHitScale(n);
     assert.ok(round > 1 && round <= 0.75 * n);

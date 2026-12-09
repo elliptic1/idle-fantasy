@@ -13,26 +13,24 @@ test('caps: hero level 12 + 6/renown (hard max 65), gear level 10 + 12/renown', 
   }
 });
 
-test('costs: level and upgrade formulas with their gentle early ramps', () => {
-  const lc = (l: number) => Math.ceil(360 * l ** 1.5 * 1.13 ** l * Math.min(1, (l + 2) / 14));
+test('costs (t423u): gentle level and upgrade curves in the hundreds and low thousands', () => {
+  const lc = (l: number) => Math.round((100 + 20 * l + 0.5 * l * l) / 10) * 10;
   for (const l of [1, 5, 12, 13, 30, 60]) assert.equal(E.levelCost(l), lc(l));
-  assert.ok(E.levelCost(1) < 100, 'the first level is quick');
-  const uc = (i: number, lvl: number, tier: number) =>
-    Math.ceil([12, 9, 15][i % 3] * E.UPGRADE_SCALE * lvl ** 1.25 * 1.05 ** lvl * 1.6 ** (tier - 1) * Math.min(1, (lvl + 1) / 8));
+  assert.equal(E.levelCost(1), 120, 'the first level is quick');
+  const uc = (i: number, lvl: number, tier: number) => Math.round([50, 45, 55][i % 3] * lvl ** 0.75 * (1 + 0.05 * (tier - 1)) / 5) * 5;
   for (const [i, lvl, tier] of [[0, 1, 1], [1, 7, 2], [2, 20, 5], [5, 90, 8]]) assert.equal(E.upgradeCost(i, { level: lvl, tier }), uc(i, lvl, tier));
   for (let l = 1; l < 80; l++) assert.ok(E.levelCost(l + 1) > E.levelCost(l), `levelCost rises at ${l}`);
 });
 
 test('Town Armory: x3 tier ladder, weapon > armor > trinket, keeps the level, gated by the tier cap', () => {
+  // t423u: a gentle ladder, 200 gold for the first tier up to about 2,400 for the last.
   for (let t = 1; t < 8; t++) {
-    assert.equal(E.tierPrice(0, { level: 1, tier: t }), Math.ceil(24000 * 3 ** (t - 1)));
-    if (t > 1) {
-      const r = E.tierPrice(0, { level: 1, tier: t }) / E.tierPrice(0, { level: 1, tier: t - 1 });
-      assert.ok(Math.abs(r - 3) < 1e-3, `x3 from tier ${t - 1} to ${t}`);
-    }
+    assert.equal(E.tierPrice(0, { level: 1, tier: t }), Math.round(200 * t ** 1.2 / 10) * 10);
+    if (t > 1) assert.ok(E.tierPrice(0, { level: 1, tier: t }) > E.tierPrice(0, { level: 1, tier: t - 1 }), `rises to tier ${t}`);
   }
-  assert.equal(E.tierPrice(1, { level: 1, tier: 1 }), 19200);
-  assert.equal(E.tierPrice(2, { level: 1, tier: 1 }), 14400);
+  assert.ok(E.tierPrice(0, { level: 1, tier: 7 }) <= 2500);
+  assert.equal(E.tierPrice(1, { level: 1, tier: 1 }), 160);
+  assert.equal(E.tierPrice(2, { level: 1, tier: 1 }), 120);
   const g = E.newGame(0, 2);
   g.gold = 1e12;
   g.level = 0;
@@ -43,7 +41,7 @@ test('Town Armory: x3 tier ladder, weapon > armor > trinket, keeps the level, ga
   const gold = g.gold;
   assert.ok(E.buyTier(g, 0));
   assert.deepEqual(g.gear[0], { level: 17, tier: 2 }, 'tier +1, level kept');
-  assert.equal(gold - g.gold, 24000);
+  assert.equal(gold - g.gold, 200);
   while (E.buyTier(g, 0));
   assert.equal(g.gear[0].tier, E.tierCap(4), 'stops at the tier cap of the current lands');
   g.level = 40;
@@ -75,7 +73,7 @@ test('lootTier: 3% cap+1, 10% cap, 32% cap-1, 55% cap-2 (within 2%), clamped to 
   }
 });
 
-test('offline: 10 days away pays ~1.41x a 1-day absence; early game caps at 4 effective hours', () => {
+test('offline (t423u): 10 days away pays the same as one (8 h of credit); early game caps at 4 effective hours', () => {
   const H = 3600, day = 86_400_000;
   const pay = (renown: number, ms: number) => {
     const g = E.newGame(0, 9);
@@ -85,12 +83,14 @@ test('offline: 10 days away pays ~1.41x a 1-day absence; early game caps at 4 ef
     return g.pending!;
   };
   const one = pay(4, day), ten = pay(4, 10 * day);
-  assert.ok(Math.abs(ten.effective / one.effective - 24.8 / 17.6) < 1e-6);
-  assert.ok(Math.abs(ten.xp / one.xp - 1.41) < 0.01, `ratio ${ten.xp / one.xp}`);
+  assert.equal(ten.effective, one.effective);
+  assert.equal(one.effective, E.MAX_EFFECTIVE_HOURS * H);
+  assert.ok(Math.abs(ten.xp / one.xp - 1) < 0.05, `ratio ${ten.xp / one.xp}`);
+  assert.ok(ten.gold <= E.OFFLINE_CHESTS * E.chestGold(E.newGame(0, 9)) * 2, `gold ${ten.gold}: at most two chests`);
   const early = pay(2, day);
   assert.equal(early.effective, E.EARLY_MAX_HOURS * H);
   assert.ok(early.capped, 'the early cap is shown as a limit');
-  assert.equal(pay(2, 3 * H * 1000).effective, 3 * H, 'short absences are not affected');
+  assert.equal(pay(2, 2 * H * 1000).effective, 2 * H, 'short absences are not affected');
   assert.ok(E.ACTIVE_BONUS > 1, 'live play beats idle per minute');
 });
 

@@ -105,7 +105,7 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
         if (r.wipes || r.stalled) out.stalls++;
         const eff = Math.min(E.effectiveSeconds(away), E.awayCap(g)) * (1 - Math.min(1, (r.stalled ?? 0) / away) * (1 - STALL_RATE));
         const rw = E.idleRewards(g, eff);
-        E.earnXp(g, rw.xp); E.earnGold(g, rw.gold + (r.bonusGold ?? 0));
+        E.earnXp(g, rw.xp); E.earnGold(g, rw.gold + Math.min(E.OFFLINE_CHESTS, Math.floor(away / 1800) + (r.chests ?? 0)) * E.chestGold(g));   // t423u: the chests passed
         for (const l of rw.loot) E.loot(g, l.slot, l.tier);
         // The boss step never moves while away (it is the dungeon clear: active only).
         progress(false, d - 1 + hour / 24);
