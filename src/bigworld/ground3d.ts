@@ -12,6 +12,7 @@ import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
+import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TRAIL_GRADE, TRAIL_HALF, trailOffset, TREAD } from './slopes';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -166,8 +167,47 @@ export class Ground3D {
     const alt = chart.alt;
     const hx = Math.min(WIN - 2, Math.max(0, Math.floor(x - 0.5))), hy = Math.min(WIN - 2, Math.max(0, Math.floor(y - 0.5)));
     const ux = Math.min(1, Math.max(0, x - 0.5 - hx)), uy = Math.min(1, Math.max(0, y - 0.5 - hy)), k = hy * WIN + hx;
-    return ((alt[k] * (1 - ux) + alt[k + 1] * ux) * (1 - uy) + (alt[k + WIN] * (1 - ux) + alt[k + WIN + 1] * ux) * uy) / 4;
+    const a0 = alt[k], a1 = alt[k + 1], a2 = alt[k + WIN], a3 = alt[k + WIN + 1];
+    const h = ((a0 * (1 - ux) + a1 * ux) * (1 - uy) + (a2 * (1 - ux) + a3 * ux) * uy) / 4;
+    // Sprites stand on the ledges the renderer draws (slopes.ts), not on the smooth slope under them.
+    const cx = Math.min(WIN - 1, Math.max(0, Math.floor(x))), cy = Math.min(WIN - 1, Math.max(0, Math.floor(y)));
+    if (!CLIMB[chart.tiles[cy * WIN + cx]]) return h;
+    const gx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) / 4, gy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) / 4;
+    const ci = cy * WIN + cx;
+    return ledgeHeight(h, Math.hypot(gx, gy), ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
   }
+
+  /** Steepness (tiles of rise per tile) of the chart ground around a point. */
+  gradeAt(chart: Chart, x: number, y: number) {
+    const cx = Math.min(WIN - 2, Math.max(1, Math.floor(x))), cy = Math.min(WIN - 2, Math.max(1, Math.floor(y))), k = cy * WIN + cx, a = chart.alt;
+    return Math.hypot(a[k + 1] - a[k - 1], a[k + WIN] - a[k - WIN]) / 8;
+  }
+
+  /** Per column: the camera depth where the near field (the tile chart) stopped. */
+  private readonly nearEnd = new Float32Array(VW);
+  /** How far the detailed ground reaches in the column at screen x (props past it would float). */
+  nearReach(x: number) {
+    const s = this.step;
+    return this.nearEnd[Math.min(VW - 1, Math.max(0, Math.floor(x / s) * s))];
+  }
+
+  /** Snow line (tiles) of the chart: where snow tiles meet bare ground; Infinity with no snow. */
+  private snowLine(chart: Chart) {
+    if (this.snowFor === chart.anchor && this.snowAlt === this.snowAlt) return this.snowAlt;
+    const t = chart.tiles, a = chart.alt;
+    let sum = 0, n = 0;
+    for (let y = 1; y < WIN - 1; y++) for (let x = 1; x < WIN - 1; x++) {
+      const k = y * WIN + x;
+      if (t[k] !== Tile.Snow) continue;
+      if (t[k - 1] === Tile.Snow && t[k + 1] === Tile.Snow && t[k - WIN] === Tile.Snow && t[k + WIN] === Tile.Snow) continue;
+      sum += a[k]; n++;
+    }
+    this.snowFor = chart.anchor;
+    this.snowAlt = n >= 4 ? sum / n / 4 : Infinity;
+    return this.snowAlt;
+  }
+  private snowFor: unknown = null;
+  private snowAlt = NaN;
 
   /** Screen row of the highest terrain nearer than camera depth d in the column at screen x. */
   occAt(x: number, d: number) {
@@ -209,15 +249,29 @@ export class Ground3D {
 
     this.tables(c, h0, fogS);
     const kFog = this.kFog;
-    /** Ground height (tiles) at a chart point: bilinear, but water lies flat at its own level. */
+    const snowAlt = this.snowLine(chart);
+    const cI = chart.cI, cJ = chart.cJ;
+    // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and the
+    // slope's gradient (tiles per tile, chart axes). Read by texel right after it samples the height.
+    let sK = 0, sRaw = 0, sGx = 0, sGy = 0, sWob = 0;
+    /** Ground height (tiles) at a chart point: bilinear, water flat at its own level, slopes terraced. */
     const heightAt = (x: number, y: number) => {
       const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
       const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
       const idx = (y | 0) * WIN + (x | 0), t = tiles[idx];
+      sK = 0;
       if (WATER[t] || t === Tile.River) return alt[idx] * 0.25;
       const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
       const top = a0 + (a1 - a0) * ux;
-      return (top + ((a2 + (a3 - a2) * ux) - top) * uy) * 0.25;
+      const h = (top + ((a2 + (a3 - a2) * ux) - top) * uy) * 0.25;
+      if (!CLIMB[t]) return h;
+      sGx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) * 0.25; sGy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) * 0.25;
+      const grade = Math.hypot(sGx, sGy);
+      sRaw = h;
+      sK = terraceK(grade);
+      if (sK <= 0) return h;
+      sWob = ledgeWobble(cI[idx] + x - (x | 0), cJ[idx] + y - (y | 0));
+      return ledgeHeight(h, grade, sWob);
     };
     /** The textured, hill-shaded, hazed ground colour at a chart point. */
     const texel = (x: number, y: number, d: number, res: number, fk: number) => {
@@ -276,14 +330,60 @@ export class Ground3D {
         } else if (t === Tile.Forest) {
           v -= 10;
           if (n % 5 === 0) v -= 10; else if (n % 7 === 0) v += 8;
-        } else if (t === Tile.Snow) {
-          if (n % 13 === 0) { b += 8; v -= 10; }
-          else if (n % 53 === 0) v += 26;
         } else if (t === Tile.Mountain || t === Tile.Cliff) {
-          // Rock strata by height, cracks, and the odd grass tuft clinging on.
-          if (Math.floor(av / 6) & 1) v -= 7;
+          // Impassable rock (never terraced): sheer, darker faces with strata by height and cracks.
+          v -= 6;
+          if (Math.floor(av / 6) & 1) v -= 8;
           if (n % 11 === 0) v -= 18;
-          else if (n % 29 === 3) { r -= 12; g += 6; b -= 14; }
+          else if (n % 37 === 3) v += 10;
+        }
+        const k = sK;
+        if (k > 0 || t === Tile.Snow) {
+          // A climbable slope (slopes.ts): lit grass treads with a bright front lip, shadowed rock
+          // risers with strata; tufts and the odd shrub on the treads. Snow tiles lie over rock.
+          const ir = (palA[idx] * TILE_KINDS + Tile.Mountain) * 3;
+          const rr = CF[ir] + 6, rg = CF[ir + 1] + 6, rb = CF[ir + 2] + 6;
+          const ph = k > 0 ? stepPhase(sRaw + sWob) : 0;
+          if (t === Tile.Snow) { r = rr; g = rg; b = rb; }
+          if (k > 0 && ph >= TREAD) {
+            const m = 0.8 * k;
+            r += (rr - r) * m; g += (rg - g) * m; b += (rb - b) * m;
+            v += -14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0) + (n % 9 === 0 ? -10 : 0);
+          } else if (k > 0) {
+            v += 7 * k + (ph < 0.09 ? 14 * k : 0);
+            if (t !== Tile.Snow && res >= 4 && n % 19 === 0) { r -= 14; g += 4; b -= 12; }   // a tuft
+          }
+          // Switchback trail (slopes.ts): worn earth across the slope, world-anchored.
+          if (k > 0 && t !== Tile.Road && Math.hypot(sGx, sGy) >= TRAIL_GRADE) {
+            const ay = Math.abs(sGy) >= Math.abs(sGx);
+            const off = Math.abs(trailOffset(cI[idx] + fx, cJ[idx] + fy, sRaw, ay));
+            if (off < TRAIL_HALF) {
+              const ip = (palA[idx] * TILE_KINDS + Tile.Road) * 3;
+              r = CF[ip]; g = CF[ip + 1]; b = CF[ip + 2];
+              v = (off > TRAIL_HALF * 0.7 ? -10 : 0) + (n % 13 === 0 ? 10 : 0) + (k > 0 && ph >= TREAD ? -8 : 4);
+            }
+          }
+        }
+        if (snowAlt < 1e9 || t === Tile.Snow) {
+          // Snow by altitude, thickening toward the peaks (no jagged tile-edge streaks); risers and
+          // sheer rock hold less of it. Dithered per texel so the edge stays pixel art.
+          const line = snowAlt < 1e9 ? snowAlt : av / 4 + 2;
+          const jit = ((n >>> 5) % 9 - 4) / 4;
+          let cov = snowCover(av / 4, line, jit);
+          if (t === Tile.Snow) cov = Math.max(cov, 0.7);
+          // Risers and sheer rock only whiten well above the line: bands of rock between snowy ledges
+          // lower down, all white near the peaks.
+          if (BLOCKED[t] || (k > 0 && stepPhase(sRaw + sWob) >= TREAD)) cov = Math.min(cov, snowCover(av / 4, line + 9, jit));
+          // A crisp edge: solid inside, dithered only in a narrow band (no camouflage checker).
+          cov = cov < 0.35 ? 0 : cov > 0.65 ? 1 : (cov - 0.35) / 0.3;
+          const is = (palA[idx] * TILE_KINDS + Tile.Snow) * 3;
+          if (res < 8) {
+            // Far off, texels are big: blend rather than dither (no white blocks).
+            if (cov > 0.02) { r += (CF[is] - r) * cov; g += (CF[is + 1] - g) * cov; b += (CF[is + 2] - b) * cov; }
+          } else if (cov > 0 && (n >>> 9) % 100 < cov * 100) {
+            r = CF[is]; g = CF[is + 1]; b = CF[is + 2];
+            v = (n % 13 === 0 ? -10 : n % 53 === 0 ? 20 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -16 : 0);
+          }
         }
         v += hs | 0;
         r += v; g += v; b += v;
@@ -372,6 +472,7 @@ export class Ground3D {
       }
       if (k >= kN) d = kD[kN - 1];
       this.nearTop[sx] = ytop;
+      for (let kk = 0; kk < step && sx + kk < VW; kk++) this.nearEnd[sx + kk] = d;
       // ---- far field: the low-res heightfield, out to the horizon ----
       // At half horizontal resolution: an odd column takes the far rows from the column to its left.
       if (ytop > 0 && step === 1 && (sx & 1)) {
@@ -417,8 +518,17 @@ export class Ground3D {
           let r = c0 + lit + n, g = c1 + lit + n, b = c2 + lit + n;
           const k = 1 - Math.exp(-Math.max(0, dd - 16) / fogS);
           r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
-          const col = pack(r, g, b);
-          for (let row = yi; row < ytop; row++) {
+          const col = pack(r, g, b), span = ytop - yi;
+          if (span > 4) {
+            // A tall rise (the first far sample behind the near field's edge, or a near face): shade it
+            // as a face, lit along its top and darkening down, not one flat block of colour.
+            for (let row = yi; row < ytop; row++) {
+              const t2 = (row - yi) / span, kk2 = row === yi ? 1.08 : 1 - 0.2 * t2;
+              const cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
+              let o = row * VW + sx;
+              for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
+            }
+          } else for (let row = yi; row < ytop; row++) {
             let o = row * VW + sx;
             for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col;
           }

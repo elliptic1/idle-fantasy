@@ -3,7 +3,8 @@
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
 import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { ihash } from './noise';
-import { crowdAt, layoutProps } from './flora';
+import { crowdAt, layoutProps, Prop } from './flora';
+import { CLIMB, G1 } from './slopes';
 import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
 
 export const WIN = 96;
@@ -25,8 +26,8 @@ export class Chart {
   /** Tree size class per cell (trees.ts TreeSize), laid out with the props. */
   readonly tsize = new Uint8Array(WIN * WIN);
   private readonly cFace = new Uint8Array(WIN * WIN);
-  private readonly cI = new Int32Array(WIN * WIN);
-  private readonly cJ = new Int32Array(WIN * WIN);
+  readonly cI = new Int32Array(WIN * WIN);
+  readonly cJ = new Int32Array(WIN * WIN);
   /** Altitude × 4 per cell (design §2.5.2). */
   readonly alt = new Uint8Array(WIN * WIN);
   /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
@@ -142,12 +143,16 @@ export class Chart {
     }
     this.pois = pois;
     layoutProps({ seed: this.seed, w: WIN, h: WIN, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props, this.tsize);
-    const alt = this.alt, shade = this.shade;
+    const alt = this.alt, shade = this.shade, props = this.props, tiles = this.tiles, tid = this.tid;
     for (let y = 0; y < WIN; y++) for (let x = 0; x < WIN; x++) {
       const k = y * WIN + x;
       const dx = alt[x < WIN - 1 ? k + 1 : k] - alt[x > 0 ? k - 1 : k];
       const dy = alt[y < WIN - 1 ? k + WIN : k] - alt[y > 0 ? k - WIN : k];
       shade[k] = Math.max(-32, Math.min(32, Math.round(-(dx + dy) * 0.9)));
+      // Boulders and outcrops on climbable mountainsides (slopes.ts): a steep walkable cell sometimes
+      // carries a rock (snow-capped up in the snow), so the slope reads as rough ground.
+      const grade = Math.hypot(dx, dy) / 8;
+      if (!props[k] && CLIMB[tiles[k]] && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = tiles[k] === Tile.Snow ? Prop.SnowRock : Prop.Rock;
     }
   }
 

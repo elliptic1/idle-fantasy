@@ -27,6 +27,7 @@ import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, walkGate } from './bigworld/facing';
+import { CLIMB, TRAIL_GRADE, trailHeading } from './bigworld/slopes';
 import { camAt, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { lineClear, planRoute } from './bigworld/path';
@@ -367,6 +368,12 @@ export class World {
   private h0 = -1;
   private room = 1;
   private walkT = 0;
+  /** How hard the party is climbing (0 level ground .. 1 a steep rise ahead), smoothed. */
+  private climb = 0;
+  /** How steep the ground under the party is (0 level .. 1 a mountainside), smoothed: it bunches up. */
+  private steep = 0;
+  /** Dust and pebbles kicked up while climbing (screen px, logical canvas). */
+  private grit: { x: number; y: number; vx: number; vy: number; t: number; life: number; c: string; s: number }[] = [];
   private readonly spots: Spot[] = [];
   /** Each hero's own drift on top of the loose group (overworld). */
   private drift: Drift | null = null;
@@ -756,7 +763,11 @@ export class World {
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
       const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
       // Biomes set the pace too (rev 7, design §11.2): deserts, swamps, snow and highlands are slower going.
-      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade));
+      // Climbing (a steep rise ahead): slower still, shorter steps, the party bunched up (drawWorld).
+      this.climb += (clamp((grade - 0.35) / 1.4, 0, 1) - this.climb) * Math.min(1, dt * 3);
+      const pcs = this.chart.toChart(w.p), steep = pcs ? this.g3.gradeAt(this.chart, pcs.x, pcs.y) : 0;
+      this.steep += (clamp((steep - 0.5) / 2.5, 0, 1) - this.steep) * Math.min(1, dt * 2);
+      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
       // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
       // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
       this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
@@ -1104,7 +1115,38 @@ export class World {
         meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
       }
     }
+    // Up (or down) a steep mountainside the party takes the switchback trail drawn on it (slopes.ts).
+    if (idle && why !== 'goal') { const sw = this.switchback(target); if (sw) { target = sw; meander = 0; } }
     return this.steerToward(target, why) + meander;
+  }
+
+  /**
+   * On a steep walkable slope, a point a few tiles on along the switchback trail, in whichever
+   * direction (up or down) heads most nearly toward `target`; null off the slopes or when the trail
+   * would lead well away from it.
+   */
+  private switchback(target: V3): V3 | null {
+    const chart = this.chart, pc = chart.toChart(this.pos), tc = chart.toChart(target);
+    if (!pc || !tc) return null;
+    const x = Math.floor(pc.x), y = Math.floor(pc.y);
+    if (x < 1 || y < 1 || x >= WIN - 1 || y >= WIN - 1) return null;
+    const k = y * WIN + x, a = chart.alt;
+    if (!CLIMB[chart.tiles[k]]) return null;
+    const gx = (a[k + 1] - a[k - 1]) / 8, gy = (a[k + WIN] - a[k - WIN]) / 8;
+    if (Math.hypot(gx, gy) < TRAIL_GRADE) return null;
+    const alongY = Math.abs(gy) >= Math.abs(gx), upSign = Math.sign(alongY ? gy : gx) || 1;
+    const wx = chart.cI[k] + pc.x - x, wy = chart.cJ[k] + pc.y - y;
+    // Smooth (unterraced) height here, as the renderer lays the trail out by it.
+    const h = a[k] / 4 + gx * (pc.x - x - 0.5) + gy * (pc.y - y - 0.5), grade = Math.hypot(gx, gy);
+    const tx = tc.x - pc.x, ty = tc.y - pc.y, tl = Math.hypot(tx, ty) || 1;
+    let best: [number, number] | null = null, bestDot = Math.cos(80 * Math.PI / 180);
+    for (const go of [upSign, -upSign]) {
+      const d = trailHeading(wx, wy, h, grade, alongY, go, upSign);
+      const c = (d[0] * tx + d[1] * ty) / tl;
+      if (c > bestDot) { bestDot = c; best = d; }
+    }
+    if (!best) return null;
+    return chart.fromChart(pc.x + best[0] * 3, pc.y + best[1] * 3);
   }
 
   /**
@@ -2441,7 +2483,7 @@ export class World {
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.
     const b = this.battle, d = this.defeat;
     if (!b) partyFrame(this.clock, g, null);
-    if (this.moving) this.walkT += dt;
+    if (this.moving) this.walkT += dt * (1 - 0.3 * this.climb);   // shorter, slower steps uphill
     if (pc) {
       const hs = cam.heroScale;
       if (this.boatT > 0.5) {
@@ -2469,6 +2511,10 @@ export class World {
         // The line pivots a little toward the heading (the camera catches up and it straightens again).
         const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
         (this.drift ??= new Drift(hash(g.seed, 0x5a, 3))).apply(spots, dt, this.moving, this.room);
+        // Climbing, the party bunches up: a hero a tile ahead on a steep slope stood a whole ledge higher.
+        // On a mountainside heroes a tile apart, ahead or beside, stand a whole ledge apart in height.
+        const bunch = Math.max(this.climb, this.steep);
+        if (bunch > 0) for (const sp of spots) { sp.fwd *= 1 - 0.8 * bunch; sp.lat *= 1 - 0.55 * this.steep; }
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
           let s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
@@ -2485,6 +2531,11 @@ export class World {
           setIdle(i, !!still && !fall);
           this.heroAt[i] = { x: s.x, y: s.y, d: s.d };
           if (b) continue;   // the fight draws them (drawBattleStage), easing out of these spots
+          if (this.moving && this.climb > 0.2 && !still && this.grit.length < 40 && hash(i, Math.floor(this.clock * 20), 77) % 100 < 22 * this.climb) {
+            const r = hash(i, Math.floor(this.clock * 50), 78), stone = r % 3 === 0;
+            this.grit.push({ x: s.x + (r % 9) - 4, y: s.y - 1, vx: ((r >>> 4) % 11 - 5) * 3, vy: stone ? -18 - (r >>> 8) % 10 : -6 - (r >>> 8) % 6,
+              t: 0, life: stone ? 0.5 : 0.8, c: stone ? '#6b5a48' : '#c9b89a', s: stone ? 1 : 2 });
+          }
           // Just after a fight: walk back from the battle spots into formation, scale easing down.
           const ls = this.lastStage[i], k = ls ? sf : 0;
           const spot = k > 0 ? { d: s.d, x: s.x + (ls.x - s.x) * k, y: s.y + (ls.y - s.y) * k } : s;
@@ -2493,6 +2544,8 @@ export class World {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
             ctx.translate(0, -hop);
+            // Climbing: hunched into the slope a little (seen from behind, the shoulders drop).
+            if (this.climb > 0.05 && !still) ctx.scale(1, 1 - 0.07 * this.climb);
             drawHero(ctx, g, i, null, still || hop ? 0 : this.walkT + i * 0.031);
             ctx.globalAlpha = 1;
           }, 0, true);
@@ -2501,6 +2554,16 @@ export class World {
       if (this.resting) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
+    // Dust puffs and pebbles from the heroes' feet while they climb.
+    if (this.grit.length) {
+      for (const q of this.grit) {
+        q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += (q.s === 1 ? 70 : 8) * dt;
+        ctx.globalAlpha = Math.max(0, 1 - q.t / q.life) * 0.85;
+        box(ctx, q.c, Math.round(q.x), Math.round(q.y), q.s, q.s);
+      }
+      ctx.globalAlpha = 1;
+      this.grit = this.grit.filter(q => q.t < q.life);
+    }
     for (const l of labels) if (!b) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
     if (this.scout.up) this.drawScout(cam, proj, up, h0);
 
@@ -4186,6 +4249,11 @@ export class World {
         if (k0 < 0.12) continue;
         const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
         if (x < -70 || x > W + 70 || y < 0 || y > H + 60) continue;
+        // Past the detailed ground in this column the low-res far field stands at other heights: a
+        // prop there would hang in the air over it (the floating rocks on mountainsides).
+        if (c.d > g3.nearReach(x) - 0.8) continue;
+        // Nothing loose rests on a sheer face: a rock there looked like a sticker on a wall.
+        if ((prop === Prop.Rock || prop === Prop.SnowRock) && g3.gradeAt(chart, px, py) > 3) continue;
         const pal = chart.biome[idx];
         const v = (h >>> 16) & 3, look = h % 6;
         // Trees come in sizes (flora.ts, t383u): saplings keep the small flora sprite, young, mature
