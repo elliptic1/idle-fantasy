@@ -1550,7 +1550,8 @@ function frame(now: number) {
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     const inside = !!world.interior;
     const input = playing && !sheet.open && !inside ? steer || Number(right) - Number(left) : 0;
-    steerBar.style.visibility = inside ? 'hidden' : '';
+    // t401u: no drag hint over a fight (nothing to steer while the party battles); interiors steer themselves.
+    steerBar.style.visibility = inside || world.fighting ? 'hidden' : '';
     world.update(dt, input);
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));
