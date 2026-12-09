@@ -86,6 +86,8 @@ const ZOOM_KEY = 'idle-fantasy.zoom';
 /** Places that get floating labels up high (t419u). */
 const SCOUT_LABEL = new Set(['town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 const SPEED = 2.25;
+/** Climbing single file (drawWorld): each hero's place behind the leader, in tiles along the way. */
+const FILE = [0.15, -0.2, -0.55, -0.9];
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -2512,9 +2514,13 @@ export class World {
         const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
         (this.drift ??= new Drift(hash(g.seed, 0x5a, 3))).apply(spots, dt, this.moving, this.room);
         // Climbing, the party bunches up: a hero a tile ahead on a steep slope stood a whole ledge higher.
-        // On a mountainside heroes a tile apart, ahead or beside, stand a whole ledge apart in height.
-        const bunch = Math.max(this.climb, this.steep);
-        if (bunch > 0) for (const sp of spots) { sp.fwd *= 1 - 0.8 * bunch; sp.lat *= 1 - 0.55 * this.steep; }
+        // On a mountainside heroes a tile apart, ahead or beside, stand a whole ledge apart in height:
+        // climbing, the party closes up into a tight single file along the trail (the way it walks).
+        const bunch = Math.min(1, Math.max(this.climb, this.steep) * 1.6);
+        if (bunch > 0) spots.forEach((sp, i) => {
+          sp.lat *= 1 - bunch;
+          sp.fwd += (FILE[i] - sp.fwd) * bunch;
+        });
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
           let s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);

@@ -348,7 +348,8 @@ export class Ground3D {
           if (k > 0 && ph >= TREAD) {
             const m = 0.8 * k;
             r += (rr - r) * m; g += (rg - g) * m; b += (rb - b) * m;
-            v += -14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0) + (n % 9 === 0 ? -10 : 0);
+            // Riser: strata by height only (no per-texel speckle, which striped tall risers column by column).
+            v = ((tid[idx] % 5) - 2) - 14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0);
           } else if (k > 0) {
             v += 7 * k + (ph < 0.09 ? 14 * k : 0);
             if (t !== Tile.Snow && res >= 4 && n % 19 === 0) { r -= 14; g += 4; b -= 12; }   // a tuft
@@ -390,14 +391,42 @@ export class Ground3D {
       }
       // Haze with distance.
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+      // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
+      // riser, snowfields, any terraced slope), and its height, palette and haze.
+      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0);
+      tH = av / 4; tPal = palA[idx]; tFk = fk;
       return pack(r, g, b);
     };
+    let tFace = false, tH = 0, tPal = 0, tFk = 0;
     /**
      * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
-     * toward us: shaded a little darker, with a lit lip on a real cliff.
+     * toward us: shaded a little darker, with a lit lip on a real cliff. On rock and terraced slopes
+     * (the last texel's tFace) a tall span is drawn as a layered face instead (each row its own
+     * height, `rpt` rows per tile of height): strata, snow above the line, darker toward the foot,
+     * so faces read as rock, never as one-colour vertical stripes.
      */
-    const paint = (sx: number, y0: number, y1: number, col: number) => {
+    const paint = (sx: number, y0: number, y1: number, col: number, rpt = 0) => {
       const span = y1 - y0;
+      if (span > 2 && tFace && rpt > 0) {
+        const ir = (tPal * TILE_KINDS + Tile.Mountain) * 3, is = (tPal * TILE_KINDS + Tile.Snow) * 3;
+        const sline = snowAlt < 1e9 ? snowAlt + 7 : 1e9;
+        for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
+          let cc = col;
+          if (row > y0) {
+            const hr2 = tH - (row - y0) / rpt, band = Math.floor(hr2 * 1.6), bh = (band * 2654435761) >>> 0;
+            const down = (row - y0) / span;
+            let r: number, g: number, b: number, v = -4 - 18 * down + (band & 1 ? -7 : 3) + (bh % 7 === 0 ? -12 : 0);
+            if (sline < 1e9 && snowCover(hr2, sline, ((bh >>> 8) % 9 - 4) / 4) > 0.5 && bh % 5 !== 0) { r = CF[is]; g = CF[is + 1]; b = CF[is + 2]; v -= 6; }
+            else { r = CF[ir] + 6; g = CF[ir + 1] + 6; b = CF[ir + 2] + 6; }
+            r += v; g += v; b += v + 2 * down;
+            if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
+            cc = pack(r, g, b);
+          }
+          px[o] = cc;
+          for (let kk = 1; kk < step && sx + kk < VW; kk++) px[o + kk] = cc;
+        }
+        return;
+      }
       let face = col;
       if (span > 3) {
         const k2 = Math.max(0.8, 1 - (span - 3) * 0.025);
@@ -456,7 +485,7 @@ export class Ground3D {
             const yij = ysj < 0 ? 0 : (ysj + 0.5) | 0;
             if (yij >= ytop) continue;
             if (dLast >= 0 && dj - dLast > gap) rim(sx, ytop, 0.8);
-            paint(sx, yij, ytop, texel(xj, yj, dj, res, fk0 + (fk1 - fk0) * j / n));
+            paint(sx, yij, ytop, texel(xj, yj, dj, res, fk0 + (fk1 - fk0) * j / n), f * vz / dj);
             raised = Math.max(raised, ytop - yij);
             ytop = yij; dLast = dj;
             if (ytop <= 0) break;
@@ -464,7 +493,7 @@ export class Ground3D {
           steep = raised - kFlat[k] / n >= 2;
         } else if (span > 0) {
           if (dLast >= 0 && d - dLast > gap) rim(sx, ytop, 0.8);
-          paint(sx, yi, ytop, texel(x, y, d, kRes[k], kFog[k]));
+          paint(sx, yi, ytop, texel(x, y, d, kRes[k], kFog[k]), f * vz / d);
           ytop = yi; dLast = d;
           steep = false;
         } else steep = false;
@@ -522,8 +551,11 @@ export class Ground3D {
           if (span > 4) {
             // A tall rise (the first far sample behind the near field's edge, or a near face): shade it
             // as a face, lit along its top and darkening down, not one flat block of colour.
+            // Strata by height (world-anchored, so neighbouring columns line up: no vertical stripes).
+            const rpt = f * vz / dd;
             for (let row = yi; row < ytop; row++) {
-              const t2 = (row - yi) / span, kk2 = row === yi ? 1.08 : 1 - 0.2 * t2;
+              const t2 = (row - yi) / span, band = Math.floor((h - (row - yi) / rpt) * 1.2);
+              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - (band & 1 ? 0.05 : 0) * (1 - k);
               const cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
