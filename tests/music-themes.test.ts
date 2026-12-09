@@ -8,8 +8,8 @@ import type { ThemeId } from '../src/music/types.ts';
 const BATTLE: ThemeId[] = ['battle', 'seaBattle', 'guardian', 'seaGuardian'];
 const SHORT: ThemeId[] = [...BATTLE, 'prologue', 'camp'];
 
-test('all 23 themes are registered', () => {
-  assert.equal(THEME_IDS.length, 23);
+test('all 24 themes are registered', () => {
+  assert.equal(THEME_IDS.length, 24);
   for (const id of THEME_IDS) assert.equal(THEMES[id].id, id);
 });
 

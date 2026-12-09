@@ -5,6 +5,7 @@
 import { MusicEngine } from './engine';
 import { buildOutput, MUSIC_LEVEL } from './mixer';
 import type { ThemeId } from './types';
+import { RainSound, type RainParams } from './rain';
 
 /** Raw renders are attenuated by this factor (multiply stats back). */
 export const RAW_SCALE = 4;
@@ -68,6 +69,41 @@ export async function renderTheme(Ctor: OfflineCtor, id: ThemeId, o: RenderOpts)
       // fall back to scheduling ahead so the render is never silent.
       eng.schedule(t + chunk + 0.2);
     });
+  }
+  return ctx.startRendering();
+}
+
+/** What a weather render plays at time t: rain parameters, the theme and the music duck (0..1). */
+export type WeatherCue = (t: number) => { rain: RainParams; theme: ThemeId; duck: number };
+
+/**
+ * Render rain ambience and music together at the game's real levels (music bus at -18 dB, rain into
+ * the master, compressor on), following `cue` every quarter second (t390u tests and demo).
+ */
+export async function renderWeather(Ctor: OfflineCtor, o: { seconds: number; sampleRate?: number; cue: WeatherCue; rnd?: () => number }): Promise<AudioBuffer> {
+  const sr = o.sampleRate ?? 44100;
+  const ctx = new Ctor(2, Math.ceil(o.seconds * sr), sr);
+  const out = buildOutput(ctx, true, false);
+  const duck = ctx.createGain();
+  duck.connect(out.musicBus);
+  const eng = new MusicEngine(ctx, duck, { verb: out.musicVerb, echo: out.musicEcho });
+  const rain = new RainSound(ctx, out.master, o.rnd);
+  const step = 0.25;
+  let duckTo = -1;
+  const apply = (t: number) => {
+    const c = o.cue(t);
+    if (eng.theme !== c.theme) eng.play(c.theme, eng.theme ? 'bar' : 'cut');
+    if (duckTo < 0) duck.gain.value = c.duck;
+    else if (c.duck !== duckTo) duck.gain.setTargetAtTime(c.duck, t, c.duck ? 2.2 : 1.6);
+    duckTo = c.duck;
+    rain.set(c.rain);
+    rain.schedule(t + step + 0.2);
+    eng.schedule(t + step + 0.2);
+  };
+  apply(0);
+  for (let t = step; t < o.seconds; t += step) {
+    const at = t;
+    void ctx.suspend(at).then(() => { apply(at); void ctx.resume(); }).catch(() => apply(at));
   }
   return ctx.startRendering();
 }

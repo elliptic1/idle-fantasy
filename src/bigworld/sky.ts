@@ -74,7 +74,7 @@ const GREY_SKY = [[118, 126, 140], [146, 152, 162], [172, 176, 184]];
 export function skyGradient(base: number[][], L: DayLight, cloud: number): number[][] {
   const warmSky = L.morning ? DAWN_SKY : DUSK_SKY;
   return base.map((c, i) => {
-    let v = lerp(c, GREY_SKY[i], cloud * 0.78);
+    let v = lerp(c, GREY_SKY[i], cloud * 0.86);
     v = lerp(v, warmSky[i], L.warm * (i === 0 ? 0.55 : 0.85) * (1 - cloud * 0.6));
     v = lerp(v, lerp(NIGHT_SKY[i], GREY_SKY[i].map(x => x * 0.22), cloud), L.night * 0.92);
     return v.map(Math.round);

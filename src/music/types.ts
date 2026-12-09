@@ -11,7 +11,8 @@ export type ThemeId =
   | 'shoals' | 'steppe' | 'crater' | 'veil'
   | 'dread' | 'maelstrom' | 'ocean'
   | 'town' | 'port' | 'dungeon'
-  | 'battle' | 'seaBattle' | 'guardian' | 'seaGuardian';
+  | 'battle' | 'seaBattle' | 'guardian' | 'seaGuardian'
+  | 'rain';
 
 export type Role = 'lead' | 'counter' | 'pad' | 'bass' | 'arp' | 'drums' | 'drone' | 'perc';
 

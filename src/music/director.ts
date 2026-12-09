@@ -37,6 +37,10 @@ export interface MusicContext {
    *  (index or name, like `area`) and `mix` 0..1 how far the party is toward
    *  it (0 = fully in `area`, 1 = fully in `to`). null/omitted = no border. */
   blend?: { to: number | string; mix: number } | null;
+  /** Weather at the party (t390u): while it rains outdoors the area music gives way to the rain. */
+  weather?: 'clear' | 'rain';
+  /** This rainy spell plays the soft rain theme instead of rain alone (audio.ts ducks the rest). */
+  rainTheme?: boolean;
 }
 
 export const DEFAULT_CONTEXT: MusicContext = {
@@ -79,6 +83,7 @@ export function areaTheme(area: number | string | undefined): ThemeId {
 /** Theme for the world when not fighting. */
 export function exploreTheme(c: MusicContext): ThemeId {
   if (c.inDungeon) return 'dungeon';
+  if (c.weather === 'rain' && c.rainTheme) return 'rain';
   if (c.inTown) return c.port ? 'port' : 'town';
   if (c.dread) return c.atSea ? 'maelstrom' : 'dread';
   if (c.atSea) return 'ocean';

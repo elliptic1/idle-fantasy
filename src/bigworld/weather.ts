@@ -75,11 +75,12 @@ export function rainThemeDay(seed: number, region: number, day: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Debug override: ?weather=rain|snow|storm|clear|rainbow and ?hour=19.5 (or the debug settings
+// Debug override: ?weather=rain|rainsong|snow|storm|clear|rainbow and ?hour=19.5 (or the debug settings
 // button, kept in localStorage) so the rain can be heard and screenshots pinned.
 // ---------------------------------------------------------------------------
 
-export type ForceKind = 'rain' | 'storm' | 'snow' | 'clear' | 'rainbow';
+/** 'rainsong' is rain with the rain theme; plain 'rain' is rain alone. */
+export type ForceKind = 'rain' | 'rainsong' | 'storm' | 'snow' | 'clear' | 'rainbow';
 export interface Forced { kind?: ForceKind; hour?: number }
 const FORCE_KEY = 'idle-fantasy.weather-debug';
 
@@ -92,7 +93,7 @@ export function readForced(): Forced {
   try {
     const q = new URLSearchParams((globalThis as { location?: Location }).location?.search ?? '');
     const k = q.get('weather');
-    if (k && ['rain', 'storm', 'snow', 'clear', 'rainbow'].includes(k)) f.kind = k as ForceKind;
+    if (k && ['rain', 'rainsong', 'storm', 'snow', 'clear', 'rainbow'].includes(k)) f.kind = k as ForceKind;
     const h = q.get('hour');
     if (h !== null && Number.isFinite(+h)) f.hour = +h;
   } catch { /* none */ }
@@ -108,8 +109,8 @@ export function writeForced(f: Forced) {
   } catch { /* private mode */ }
 }
 
-const CYCLE: (ForceKind | undefined)[] = [undefined, 'rain', 'storm', 'snow', 'rainbow', 'clear'];
-/** Step the debug weather: auto -> rain -> storm -> snow -> rainbow -> clear -> auto. */
+const CYCLE: (ForceKind | undefined)[] = [undefined, 'rain', 'rainsong', 'storm', 'snow', 'rainbow', 'clear'];
+/** Step the debug weather: auto -> rain -> rain + theme -> storm -> snow -> rainbow -> clear -> auto. */
 export function cycleForcedWeather() {
   const f = readForced();
   f.kind = CYCLE[(CYCLE.indexOf(f.kind) + 1) % CYCLE.length];
@@ -127,7 +128,7 @@ export function cycleForcedHour() {
 
 function forcedRoll(k: ForceKind): { roll: Roll; rainbow: boolean } {
   switch (k) {
-    case 'rain': return { roll: { precip: 'rain', intensity: 0.75, cloud: 0.85, storm: false }, rainbow: false };
+    case 'rain': case 'rainsong': return { roll: { precip: 'rain', intensity: 0.75, cloud: 0.85, storm: false }, rainbow: false };
     case 'storm': return { roll: { precip: 'rain', intensity: 1, cloud: 0.95, storm: true }, rainbow: false };
     case 'snow': return { roll: { precip: 'snow', intensity: 0.8, cloud: 0.8, storm: false }, rainbow: false };
     case 'rainbow': return { roll: { precip: null, intensity: 0, cloud: 0.1, storm: false }, rainbow: true };
@@ -170,13 +171,15 @@ export class WeatherState {
     const roll = f ? f.roll : rollWeather(inp.seed, inp.region, inp.palette, bucketOf(inp.ms), inp.alt);
     const bow = f ? f.rainbow : rainbowAt(inp.seed, inp.region, inp.palette, inp.ms, inp.alt);
     const day = Math.floor((inp.ms - new Date(inp.ms).getTimezoneOffset() * 60_000) / 86_400_000);
-    this.rainTheme = rainThemeDay(inp.seed, inp.region, day);
+    const fk = inp.forced?.kind;
+    this.rainTheme = fk === 'rainsong' ? true : fk === 'rain' || fk === 'storm' ? false : rainThemeDay(inp.seed, inp.region, day);
     // A save that opens mid-shower starts in it; changes after that ease in and out.
     const k = this.first ? 1 : Math.min(1, dt / (roll.intensity > this.wet ? 20 : 25));
     const kc = this.first ? 1 : Math.min(1, dt / 12);
     this.first = false;
     if (roll.precip) this.precip = roll.precip;
-    this.wet += (roll.intensity - this.wet) * k;
+    if (roll.intensity >= this.wet) this.wet += (roll.intensity - this.wet) * k;
+    else this.wet = Math.max(roll.intensity, this.wet - Math.max((this.wet - roll.intensity) * k, dt * 0.02));
     if (this.wet < 0.01 && !roll.precip) { this.wet = 0; this.precip = null; }
     this.cloud += (roll.cloud - this.cloud) * kc;
     this.storm = roll.storm;
