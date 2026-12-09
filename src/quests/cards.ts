@@ -1,0 +1,116 @@
+// Quest cards (t398u): what one compact card on the Quests screen shows, and in what order.
+// Pure (no DOM), so tests can check content and ordering. ui.ts turns a CardModel into DOM.
+//
+// A card is: a source icon, a short title (4 words at most), one objective icon + progress bar
+// with numbers (3/5), and its rewards as icon + number chips. Everything wordy (the full title,
+// the objective sentence, the blurb, the giver, step k of n) goes behind tap-to-expand.
+import type { IconName } from '../ui/icons';
+import { current, percent, type ObjectiveKind, type Quest } from './types';
+
+export const MAX_TITLE_WORDS = 4;
+
+/** Short words a trimmed title should not end on ("Escort the" → "Escort"). */
+const TAIL = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'at', 'for', 'from', 'with', 'by', 'or', '·', '-', '–']);
+
+/**
+ * A title of at most `max` words. "Daily: Sea Legs" → "Sea Legs" (the card's icon already says
+ * daily/weekly); a longer title keeps its first words and drops a dangling "of"/"the".
+ */
+export function shortTitle(title: string, max = MAX_TITLE_WORDS): string {
+  const bare = title.replace(/^(daily|weekly|board|side|story)\s*:\s*/i, '').trim();
+  const words = bare.split(/\s+/).filter(Boolean);
+  if (words.length <= max) return words.join(' ');
+  const out = words.slice(0, max);
+  while (out.length > 1 && TAIL.has(out[out.length - 1].toLowerCase())) out.pop();
+  return out.join(' ').replace(/[,:;·–-]+$/, '') + '…';
+}
+
+/** One pixel icon per objective kind: what to do, without the sentence. */
+export const OBJECTIVE_ICON: Record<ObjectiveKind, IconName> = {
+  kill: 'gear', sea_kill: 'gear', boss: 'gear', clear: 'chest', dungeon: 'chest', wreck: 'chest',
+  travel: 'boot', ocean: 'boot', reach: 'boot', region: 'map', landmark: 'map', discover: 'map',
+  town: 'quests', shard: 'crystal',
+};
+
+/** The card's source glyph (Idle Symbols), as in the HUD tracker. */
+export const SOURCE_GLYPH: Record<Quest['source'], string> = { story: '✦', board: '⚑', daily: '☀', weekly: '❖', side: '❧' };
+export const SOURCE_NAME: Record<Quest['source'], string> = { story: 'Story', board: 'Board', daily: 'Daily', weekly: 'Weekly', side: 'Side quest' };
+
+export interface RewardLike {
+  xp: number; gold: number; gearTier: number; title?: string;
+  unlocks: readonly { type: string }[];
+}
+export interface RewardChip { icon: IconName; text: string; label: string }
+
+/** Rewards as icon + short value chips: XP, gold, gear tier, then a title or job if any. */
+export function rewardChips(r: RewardLike, fmt: (n: number) => string = n => Math.floor(n).toLocaleString('en-US')): RewardChip[] {
+  const out: RewardChip[] = [];
+  if (r.xp > 0) out.push({ icon: 'gem', text: fmt(r.xp), label: `${fmt(r.xp)} XP` });
+  if (r.gold > 0) out.push({ icon: 'coin', text: fmt(r.gold), label: `${fmt(r.gold)} gold` });
+  if (r.gearTier) out.push({ icon: 'gear', text: `T${r.gearTier}`, label: `Tier ${r.gearTier} gear` });
+  if (r.title) out.push({ icon: 'sparkle', text: '', label: `Title: ${r.title}` });
+  if (r.unlocks.some(u => u.type === 'unlockJob')) out.push({ icon: 'heroes', text: '', label: 'New job' });
+  else if (r.unlocks.length) out.push({ icon: 'heroes', text: '', label: 'Job trial' });
+  return out;
+}
+
+export interface CardModel {
+  id: string;
+  glyph: string;
+  /** At most MAX_TITLE_WORDS words. */
+  title: string;
+  fullTitle: string;
+  objIcon: IconName;
+  /** "3/5"; '' once ready. */
+  progress: string;
+  /** 0-100. */
+  pct: number;
+  ready: boolean;
+  /** Tap-to-expand lines: the objective sentence, step, blurb, giver. */
+  details: string[];
+}
+
+const n = (v: number) => Math.floor(v).toLocaleString('en-US');
+
+export function cardModel(q: Quest): CardModel {
+  const o = current(q);
+  const ready = q.state !== 'active';
+  const progress = !ready && o ? `${n(Math.min(q.have, o.count))}/${n(o.count)}` : '';
+  const details: string[] = [];
+  if (o && !ready) details.push(q.steps.length > 1 ? `${o.label} (step ${q.step + 1} of ${q.steps.length})` : o.label);
+  if (ready) details.push('Complete: claim your reward.');
+  if (q.blurb) details.push(q.blurb);
+  if (q.giver) details.push(`From ${q.giver.name}`);
+  return {
+    id: q.id, glyph: SOURCE_GLYPH[q.source], title: shortTitle(q.title), fullTitle: q.title,
+    objIcon: o ? OBJECTIVE_ICON[o.kind] : 'quests', progress, pct: percent(q), ready, details,
+  };
+}
+
+const SOURCE_RANK: Record<Quest['source'], number> = { story: 0, side: 1, board: 2, daily: 3, weekly: 4 };
+
+/**
+ * Card order on the Quests screen: ready-to-claim first (they need a tap), then active quests
+ * (tracked one first, then story, side, board, daily, weekly; furthest along first within a
+ * source), and claimed ones last (they collapse into the Done section).
+ */
+export function orderQuests(qs: readonly Quest[], tracked: string | null): Quest[] {
+  const stateRank = (q: Quest) => (q.state === 'ready' ? 0 : q.state === 'active' ? 1 : 2);
+  return qs.map((q, i) => ({ q, i })).sort((a, b) =>
+    stateRank(a.q) - stateRank(b.q)
+    || Number(b.q.id === tracked) - Number(a.q.id === tracked)
+    || SOURCE_RANK[a.q.source] - SOURCE_RANK[b.q.source]
+    || percent(b.q) - percent(a.q)
+    || a.i - b.i,
+  ).map(x => x.q);
+}
+
+/** Splits the ordered list into the three sections the screen shows. */
+export function questSections(qs: readonly Quest[], tracked: string | null) {
+  const all = orderQuests(qs, tracked);
+  return {
+    ready: all.filter(q => q.state === 'ready'),
+    active: all.filter(q => q.state === 'active'),
+    done: all.filter(q => q.state === 'claimed'),
+  };
+}

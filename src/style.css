@@ -43,7 +43,7 @@ h1, h2, p { margin: 0; }
   display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; height: 44px; padding: 0 calc(3 * var(--px));
   white-space: nowrap;
 }
-.stat strong { font: 700 var(--fs-l)/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; min-width: 0; }
+.stat strong { font: 700 var(--fs-m)/1 var(--font); letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; min-width: 0; }
 .xp-cell strong { color: var(--xp); }
 .stat:not(.xp-cell) strong { color: var(--gold); }
 /* Purple Gems (t378u): a compact counter that opens the gem shop. */
@@ -60,7 +60,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .journey { margin: calc(2 * var(--px)) 0 0; }
 .journey > div {
   display: flex; justify-content: space-between; align-items: baseline; gap: calc(4 * var(--px));
-  font-size: var(--fs-s); line-height: 1.2; text-shadow: var(--px) var(--px) 0 var(--ink); white-space: nowrap;
+  font-size: var(--fs-s); line-height: 1.2; text-shadow: var(--text-shadow); white-space: nowrap;
 }
 .journey > div > span:last-child { display: flex; gap: .8em; min-width: 0; }
 #biome { color: var(--gold); font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -163,7 +163,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--px);
   min-height: 52px; padding: calc(1.5 * var(--px)) 0 var(--px);
   border: var(--px) solid transparent; border-radius: 0; background: transparent;
-  color: var(--text); font: 700 var(--fs-s)/1 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink);
+  color: var(--text); font: 700 var(--fs-s)/1 var(--font); text-shadow: var(--text-shadow);
   -webkit-tap-highlight-color: transparent;
 }
 .tab .tab-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
@@ -177,7 +177,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .pip {
   position: absolute; top: calc(-5 * var(--px)); left: 50%; translate: -50% 0; z-index: 1; padding: 0 var(--px);
   border: var(--px) solid var(--ink); background: var(--gold); color: #2a1808;
-  font: 700 var(--fs-xs)/1.4 var(--font); font-style: normal; text-shadow: none; white-space: nowrap;
+  font: 700 13px/1.35 var(--font); font-style: normal; text-shadow: none; white-space: nowrap;   /* t398u: a short tag, so 13px keeps neighbours apart */
   box-shadow: inset var(--px) var(--px) 0 var(--gold-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--gold-lo);
 }
 /* Steady badge; one pulse when something newly becomes affordable (main.ts setBadge). */
@@ -484,7 +484,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .class-change canvas { width: min(100%, 640px); aspect-ratio: 4 / 3; image-rendering: pixelated; }
 .class-change .cc-frame { width: min(100%, 640px); line-height: 0; }
 .class-change .cc-frame canvas { width: 100%; }
-.class-change .cc-banner { max-width: min(92vw, 640px); overflow-wrap: anywhere; color: var(--gold-hi); font: 700 var(--fs-xl)/1.2 var(--font); text-align: center; min-height: 1.4em; text-shadow: var(--px) var(--px) 0 var(--ink); }
+.class-change .cc-banner { max-width: min(92vw, 640px); overflow-wrap: anywhere; color: var(--gold-hi); font: 700 var(--fs-xl)/1.2 var(--font); text-align: center; min-height: 1.4em; text-shadow: var(--text-shadow); }
 .class-change .cc-hint { color: var(--text-dim); font-size: var(--fs-s); }
 
 /* [jobs] dev spell gallery (docs §14). */

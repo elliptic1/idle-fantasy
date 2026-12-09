@@ -95,7 +95,7 @@
   color: #c8cdf5;
   font: 700 var(--fs-s)/1 var(--font);
   letter-spacing: 0.12em;
-  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-shadow: var(--text-shadow);
   text-transform: uppercase;
 }
 .intro-dots {
@@ -125,7 +125,7 @@
   box-shadow: inset var(--px) var(--px) 0 #6a8cf0, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #121c60;
   color: #fff;
   font: 700 var(--fs-m)/1 var(--font);
-  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-shadow: var(--text-shadow);
   cursor: pointer;
 }
 .intro-skip:active { transform: translate(var(--px), var(--px)); box-shadow: inset var(--px) var(--px) 0 #121c60; }
@@ -174,7 +174,7 @@
   color: #fff;
   text-align: left;
   font: 400 var(--fs-l)/1.45 var(--font);
-  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-shadow: var(--text-shadow);
   cursor: pointer;
   appearance: none;
 }

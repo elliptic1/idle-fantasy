@@ -9,7 +9,8 @@ import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
-import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, percent, type Quest } from './types';
+import { cardModel, questSections, rewardChips, shortTitle, SOURCE_GLYPH } from './cards';
+import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import { TRAVEL, travelLabel } from '../ui/travel';
 import { warpGems } from '../gems';
@@ -29,7 +30,7 @@ export interface QuestHost {
 }
 
 export const PANEL = 'quests';
-const SOURCE_ICON: Record<Quest['source'], string> = { story: '✦', board: '⚑', daily: '☀', weekly: '❖', side: '❧' };
+const SOURCE_ICON = SOURCE_GLYPH;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const e = document.createElement(tag);
@@ -128,30 +129,24 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     updaters = [];
     renderedKey = key();
     const st = sys.st;
+    const now = Date.now();
 
-    const meta = el('p', 'panel-meta q-meta', `${st.claimed} quests done${st.title ? ` · Title: ${st.title}` : ''}`);
-    root.append(meta);
-
+    // t398u: compact cards. Ready first, then active (tracked, story, side, board, daily, weekly),
+    // then the board and side questlines on offer; finished things collapse into "Done".
     const beat = sys.nextBeat();
     if (beat) {
-      const card = el('div', 'q-beat');
-      card.append(el('span', 'q-beat-icon', '✉'), el('div', 'row-info'), btn('Read', 'buy', () => { host.sfx('select'); startBeat(beat); }));
-      (card.children[1] as HTMLElement).append(el('strong', '', 'A new story scene'), el('small', '', `${sys.unreadBeats} unread`));
-      root.append(card);
+      const row = el('div', 'q-card q-beat');
+      const main = el('div', 'q-main');
+      const body = el('div', 'q-body');
+      body.append(el('strong', 'q-title', 'New story scene'));
+      main.append(el('span', 'q-icon', '✉'), body);
+      const actions = el('div', 'q-actions');
+      actions.append(btn('Read', 'gold-button small', () => { host.sfx('select'); startBeat(beat); }));
+      row.append(main, actions);
+      root.append(row);
     }
 
-    // Story
-    root.append(el('h2', 'hero-label', `Story · ${STORY_TITLE}`));
-    const story = st.quests.find(q => q.source === 'story');
-    const m = story ? MAIN.find(x => `main:${x.n}` === story.id) : undefined;
-    if (m) root.append(el('p', 'panel-meta', `Chapter ${m.chapter} of ${MAIN[MAIN.length - 1].chapter}: ${m.chapterTitle}`));
-    if (story) root.append(card(story));
-    else root.append(el('p', 'panel-meta', st.story.done
-      ? 'The Starforge burns again. The whole world is yours to roam: every place, side quest and board stays open.'
-      : 'The next chapter begins soon.'));
-
-    // Steering toggle
-    const steer = btn(st.autopilot ? 'Head toward quest: On' : 'Head toward quest: Off', `nav-action q-toggle${st.autopilot ? ' on' : ''}`, () => {
+    const steer = btn(st.autopilot ? '➜ Head to quest: On' : '➜ Head to quest: Off', `chip q-toggle${st.autopilot ? ' on' : ''}`, () => {
       sys.setAutopilot(!st.autopilot);
       host.sfx('select');
       host.toast(st.autopilot
@@ -163,96 +158,149 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     steer.setAttribute('aria-pressed', String(st.autopilot));
     root.append(steer);
 
-    // Ready to claim (all sources)
-    const ready = st.quests.filter(q => q.state === 'ready' && q.source !== 'story');
-    if (ready.length) { root.append(el('h2', 'hero-label', 'Ready to claim')); for (const q of ready) root.append(card(q)); }
+    const { ready, active } = questSections(st.quests, st.tracked);
+    if (ready.length) {
+      root.append(el('h2', 'hero-label', 'Ready'));
+      for (const q of ready) root.append(card(q));
+    }
 
-    // Accepted board + side quests
-    const mine = st.quests.filter(q => q.state === 'active' && (q.source === 'board' || q.source === 'side'));
-    const h = el('h2', 'hero-label', 'Your quests');
-    h.append(el('span', '', `${sys.activeOf('board').length}/${MAX_BOARD_ACTIVE} board · ${sys.activeOf('side').length}/${MAX_SIDE_ACTIVE} side`));
-    root.append(h);
-    if (mine.length) for (const q of mine) root.append(card(q));
-    else root.append(el('p', 'panel-meta', 'Pick up quests from town and port boards, or start a side questline below.'));
+    const ah = el('h2', 'hero-label', 'Active');
+    ah.append(el('span', 'q-resets', `☀ ${hm(msUntilNextDay(now))} · ❖ ${hm(msUntilNextWeek(now))}`));
+    ah.title = 'Dailies and weeklies reset in';
+    root.append(ah);
+    for (const q of active) root.append(card(q));
+    if (!active.length) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
+    if (!active.some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
 
-    // Dailies + weekly
-    const now = Date.now();
-    const dh = el('h2', 'hero-label', 'Daily');
-    dh.append(el('span', '', `resets in ${hm(msUntilNextDay(now))}`));
-    root.append(dh);
-    const streak = sys.streak;
-    root.append(el('p', 'panel-meta q-streak', streak
-      ? `Streak: ${streak} day${streak > 1 ? 's' : ''} · daily and weekly rewards +${Math.round(sys.streakBonus * 100)}%`
-      : 'Finish a daily each day to build a streak (up to +50% rewards).'));
-    for (const q of st.quests.filter(q => q.source === 'daily' && q.state === 'active')) root.append(card(q));
-    const wh = el('h2', 'hero-label', 'Weekly');
-    wh.append(el('span', '', `resets in ${hm(msUntilNextWeek(now))}`));
-    root.append(wh);
-    for (const q of st.quests.filter(q => q.source === 'weekly' && q.state === 'active')) root.append(card(q));
-    if (!st.quests.some(q => q.source === 'weekly' && q.state === 'active')) root.append(el('p', 'panel-meta', 'This week\'s quests are done. New ones on Monday.'));
-
-    // Board
     root.append(boardSection());
-
-    // Side questlines
-    root.append(el('h2', 'hero-label', 'Side questlines'));
-    let locked = 0;
-    for (const c of ALL_CHAINS) {
-      const k = chainKey(c);
-      const s = st.side[k];
-      if (!s) { locked++; continue; }
-      if (s === 'active') continue; // listed under Your quests
-      const row = el('div', `party-row q-card${s === 'done' ? ' done' : ''}`);
-      const info = el('div', 'row-info');
-      info.append(el('strong', '', `${FAMILY_NAMES[c.family]} · ${c.title}`), el('small', '', s === 'done' ? `✓ Title earned: ${c.reward.title}` : c.blurb));
-      if (s === 'offered') info.append(el('small', 'q-reward', `${c.steps.length} steps · title “${c.reward.title}”`));
-      row.append(el('span', 'q-icon', SOURCE_ICON.side), info);
-      if (s === 'offered') {
-        const b = btn('Start', 'buy', () => { if (sys.startSide(k)) { host.sfx('select'); host.save(); render(); } });
-        b.disabled = sys.activeOf('side').length >= MAX_SIDE_ACTIVE;
-        row.append(b);
-      }
-      root.append(row);
-    }
-    if (locked) root.append(el('p', 'panel-meta', `${locked} more questline${locked > 1 ? 's' : ''} wait in lands you haven't reached yet.`));
-
-    // Titles
-    if (st.titles.length) {
-      root.append(el('h2', 'hero-label', 'Titles'));
-      const chips = el('div', 'map-filters');
-      for (const t of st.titles) chips.append(btn(t, `chip${t === st.title ? ' on' : ''}`, () => { sys.wearTitle(t === st.title ? null : t); host.sfx('select'); host.save(); render(); }));
-      root.append(chips);
-    }
-    root.append(el('p', 'panel-meta', 'Hunts, travel and exploring move on while you\'re away. Dungeons, wrecks, guardians, sea monsters, ocean crossings and Star Shards wait for you. Finished quests wait to be claimed.'));
+    root.append(sideSection());
+    root.append(doneSection());
     root.scrollTop = scroll;
+  }
+
+  /** Expanded cards (tap a card for its story and full objective); kept across re-renders. */
+  const expanded = new Set<string>();
+
+  /** One compact card: icon, short title, objective icon + bar + 3/5, reward chips; details on tap. */
+  function cardShell(id: string, glyph: string, title: string, fullTitle: string, details: string[], cls = '') {
+    const row = el('div', `q-card${cls ? ` ${cls}` : ''}`);
+    const main = el('button', 'q-main');
+    main.type = 'button';
+    const body = el('div', 'q-body');
+    const head = el('strong', 'q-title', title);
+    body.append(head);
+    main.append(el('span', 'q-icon', glyph), body);
+    const more = el('div', 'q-details');
+    if (fullTitle !== title) more.append(el('p', 'q-full', fullTitle));
+    for (const d of details) more.append(el('p', '', d));
+    const open = expanded.has(id);
+    more.hidden = !open;
+    main.setAttribute('aria-expanded', String(open));
+    main.setAttribute('aria-label', `${fullTitle}. ${open ? 'Hide' : 'Show'} details`);
+    main.addEventListener('click', () => {
+      const now = !expanded.has(id);
+      if (now) expanded.add(id); else expanded.delete(id);
+      more.hidden = !now;
+      main.setAttribute('aria-expanded', String(now));
+      main.setAttribute('aria-label', `${fullTitle}. ${now ? 'Hide' : 'Show'} details`);
+      row.classList.toggle('open', now);
+    });
+    row.classList.toggle('open', open);
+    const actions = el('div', 'q-actions');
+    row.append(main, actions, more);
+    return { row, body, actions, more };
+  }
+
+  function chips(r: ReturnType<QuestSystem['rewardFor']>) {
+    const box = el('div', 'q-rewards');
+    const list = rewardChips(r, format);
+    box.setAttribute('aria-label', `Reward: ${list.map(c => c.label).join(', ')}`);
+    for (const c of list) {
+      const chip = el('span', 'q-chip');
+      chip.title = c.label;
+      chip.append(PixelIcon(c.icon));
+      if (c.text) chip.append(el('b', '', c.text));
+      box.append(chip);
+    }
+    return box;
+  }
+
+  function progressRow(q: Quest) {
+    const m = cardModel(q);
+    const row = el('div', 'q-prog');
+    const bar = el('div', 'q-bar');
+    const fill = el('i');
+    bar.append(fill);
+    const num = el('span', 'q-num');
+    row.append(PixelIcon(m.objIcon, 'q-obj'), bar, num);
+    const upd = () => {
+      const c = cardModel(q);
+      num.textContent = c.ready ? '✓' : c.progress;
+      fill.style.width = `${c.pct}%`;
+      row.title = current(q)?.label ?? '';
+    };
+    upd();
+    return { row, upd };
+  }
+
+  function card(q: Quest, extra: string[] = []) {
+    const m = cardModel(q);
+    const tracked = sys.st.tracked === q.id;
+    const lore = [...m.details];
+    if (q.source === 'story') {
+      const mq = MAIN.find(x => `main:${x.n}` === q.id);
+      if (mq) lore.push(`${STORY_TITLE} · Chapter ${mq.chapter} of ${MAIN[MAIN.length - 1].chapter}: ${mq.chapterTitle}`);
+    }
+    const { row, body, actions, more } = cardShell(q.id, m.glyph, m.title, m.fullTitle, [...lore, ...extra], `${q.state}${tracked ? ' tracked' : ''}`);
+    const prog = progressRow(q);
+    updaters.push(prog.upd);
+    body.append(prog.row, chips(sys.rewardFor(q)));
+    if (q.state === 'ready') {
+      actions.append(btn('Claim', 'gold-button small', () => claim(q)));
+    } else if (tracked) {
+      const t = el('span', 'q-tracked');
+      t.append(PixelIcon('quests'));
+      t.setAttribute('role', 'img');
+      t.setAttribute('aria-label', 'Tracked');
+      t.title = 'Tracked';
+      actions.append(t);
+    } else {
+      actions.append(btn('Track', 'buy', () => { sys.track(q.id); host.sfx('select'); host.save(); render(); }));
+    }
+    if (q.state === 'active' && (q.source === 'board' || q.source === 'side')) {
+      more.append(btn('Abandon', 'buy q-abandon', () => {
+        if (!confirmAbandon(q)) return;
+        sys.abandon(q.id); host.sfx('select'); host.save(); render();
+      }));
+    }
+    return row;
   }
 
   function boardSection() {
     const box = el('section', 'q-board');
     const b = sys.board();
-    const h = el('h2', 'hero-label', b ? `${b.town.name}'s board` : 'Quest board');
-    if (b) h.append(el('span', '', b.town.port ? 'Port' : 'Town'));
+    const h = el('h2', 'hero-label', b ? `${b.town.name}` : 'Quest board');
+    h.append(el('span', '', `⚑ ${sys.activeOf('board').length}/${MAX_BOARD_ACTIVE}`));
     box.append(h);
-    if (!b) { box.append(el('p', 'panel-meta', 'Visit a town or port to see its quest board.')); return box; }
+    if (!b) { box.append(el('p', 'panel-meta', 'Visit a town to see its board.')); return box; }
     if (!b.inRange) {
-      const row = el('div', 'party-row q-card');
-      const info = el('div', 'row-info');
-      info.append(el('strong', '', `${b.town.name} is ${b.distance.toLocaleString('en-US')} tiles away`), el('small', '', 'Boards can be read in town.'), el('small', 'travel-hint', TRAVEL.warp.hint));
+      const { row, body, actions } = cardShell(`board:${b.town.townId}`, '⚑', `${b.distance.toLocaleString('en-US')} tiles away`,
+        `${b.town.name}'s board`, ['Boards can be read in town.', TRAVEL.warp.hint]);
+      body.append(el('small', 'q-sub', 'Board is in town'));
       const warp = btn(travelLabel('warp', warpGems(b.distance)), 'buy travel-btn', () => { if (host.travel(b.town.townId)) host.save(); });
       warp.prepend(PixelIcon(TRAVEL.warp.icon));
       warp.append(PixelIcon('pgem'));   // t378u: warps cost Purple Gems
       warp.setAttribute('aria-label', TRAVEL.warp.hint);
-      row.append(el('span', 'q-icon', '⚑'), info, warp);
+      actions.append(warp);
       box.append(row);
       return box;
     }
-    if (!b.offers.length) box.append(el('p', 'panel-meta', 'Nothing left on this board today. New notices at midnight.'));
+    if (!b.offers.length) box.append(el('p', 'panel-meta', 'Board empty. New notices at midnight.'));
     for (const o of b.offers) {
-      const row = el('div', 'party-row q-card offer');
-      const info = el('div', 'row-info');
-      const r = sys.rewardFor(o);
-      info.append(el('strong', '', o.title), el('small', '', o.blurb), el('small', 'q-step', o.steps.map(s => s.label).join(' → ')),
-        el('small', 'q-reward', rewardText(r)));
+      const m = cardModel(o);
+      const steps = o.steps.length > 1 ? [o.steps.map(s => s.label).join(' → ')] : [];
+      const { row, body, actions } = cardShell(`offer:${o.id}`, m.glyph, m.title, m.fullTitle, [...steps, ...m.details], 'offer');
+      body.append(progressRow(o).row, chips(sys.rewardFor(o)));
       const acc = btn(b.full ? 'Full' : 'Accept', 'buy', () => {
         if (!sys.accept(o.id)) return;
         host.sfx('select');
@@ -261,52 +309,64 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
         render();
       });
       acc.disabled = b.full;
-      row.append(el('span', 'q-icon', SOURCE_ICON.board), info, acc);
+      actions.append(acc);
       box.append(row);
     }
-    if (b.full) box.append(el('p', 'panel-meta', `You can carry ${MAX_BOARD_ACTIVE} board quests at once. Finish or abandon one to take another.`));
+    if (b.full) box.append(el('p', 'panel-meta', `Board quests full (${MAX_BOARD_ACTIVE}).`));
     return box;
   }
 
-  function rewardText(r: ReturnType<QuestSystem['rewardFor']>) {
-    return `Reward: ${format(r.xp)} XP · ${format(r.gold)} gold${r.gearTier ? ` · Tier ${r.gearTier} gear` : ''}${r.title ? ` · title “${r.title}”` : ''}${r.unlocks.some(u => u.type === 'unlockJob') ? ' · new job' : r.unlocks.length ? ' · job trial' : ''}`;
+  function sideSection() {
+    const box = el('section', 'q-side');
+    const st = sys.st;
+    const offered = ALL_CHAINS.filter(c => st.side[chainKey(c)] === 'offered');
+    const h = el('h2', 'hero-label', 'Side quests');
+    h.append(el('span', '', `❧ ${sys.activeOf('side').length}/${MAX_SIDE_ACTIVE}`));
+    box.append(h);
+    for (const c of offered) {
+      const k = chainKey(c);
+      const { row, body, actions } = cardShell(`side:${k}`, SOURCE_GLYPH.side, shortTitle(c.title), c.title,
+        [c.blurb, `${FAMILY_NAMES[c.family]} · ${c.steps.length} steps`, `Title: “${c.reward.title}”`], 'offer');
+      const r = el('div', 'q-rewards');
+      const chip = el('span', 'q-chip');
+      chip.title = `Title: ${c.reward.title}`;
+      chip.append(PixelIcon('sparkle'), el('b', '', 'Title'));
+      r.append(chip);
+      body.append(r);
+      const b = btn('Start', 'buy', () => { if (sys.startSide(k)) { host.sfx('select'); host.save(); render(); } });
+      b.disabled = sys.activeOf('side').length >= MAX_SIDE_ACTIVE;
+      actions.append(b);
+      box.append(row);
+    }
+    const locked = ALL_CHAINS.filter(c => !st.side[chainKey(c)]).length;
+    if (!offered.length) box.append(el('p', 'panel-meta', locked ? 'More wait in far lands.' : 'None on offer.'));
+    return box;
   }
 
-  function card(q: Quest) {
-    const tracked = sys.st.tracked === q.id;
-    const row = el('div', `party-row q-card ${q.state}${tracked ? ' tracked' : ''}`);
-    const info = el('div', 'row-info');
-    const step = el('small', 'q-step');
-    const bar = el('div', 'q-bar');
-    const fill = el('i');
-    bar.append(fill);
-    const steps = q.steps.length > 1 ? ` (step ${Math.min(q.step + 1, q.steps.length)}/${q.steps.length})` : '';
-    const upd = () => {
-      const o = current(q);
-      step.textContent = q.state === 'ready' ? '✓ Complete · ready to claim' : `${o?.label ?? ''}${steps} · ${count(q)}`;
-      fill.style.width = `${percent(q)}%`;
-    };
-    upd();
-    updaters.push(upd);
-    info.append(el('strong', '', q.title), step, bar);
-    if (q.giver) info.append(el('small', 'q-giver', `From ${q.giver.name}`));
-    info.append(el('small', 'q-reward', rewardText(sys.rewardFor(q))));
-    row.append(el('span', 'q-icon', SOURCE_ICON[q.source]), info);
-    const actions = el('div', 'q-actions');
-    if (q.state === 'ready') {
-      actions.append(btn('Claim', 'gold-button small', () => claim(q)));
-    } else {
-      if (!tracked) actions.append(btn('Track', 'buy', () => { sys.track(q.id); host.sfx('select'); host.save(); render(); }));
-      else actions.append(Object.assign(el('span', 'q-tracked', 'Tracked'), {}));
-      if (q.source === 'board' || q.source === 'side') {
-        actions.append(btn('Abandon', 'buy q-abandon', () => {
-          if (!confirmAbandon(q)) return;
-          sys.abandon(q.id); host.sfx('select'); host.save(); render();
-        }));
-      }
+  /** Finished things and the fine print, collapsed by default. */
+  function doneSection() {
+    const st = sys.st;
+    const d = el('details', 'q-done');
+    if (expanded.has('done')) d.open = true;
+    d.addEventListener('toggle', () => { if (d.open) expanded.add('done'); else expanded.delete('done'); });
+    const sum = el('summary', 'q-done-sum');
+    sum.append(el('span', '', `✓ Done · ${st.claimed}`));
+    if (st.title) sum.append(el('span', 'q-title-worn', `✦ ${st.title}`));
+    d.append(sum);
+    const doneChains = ALL_CHAINS.filter(c => st.side[chainKey(c)] === 'done');
+    for (const c of doneChains) d.append(el('p', 'q-done-row', `❧ ${c.title} · ✓ ${c.reward.title}`));
+    if (st.titles.length) {
+      d.append(el('p', 'q-done-h', 'Titles'));
+      const t = el('div', 'map-filters');
+      for (const x of st.titles) t.append(btn(x, `chip${x === st.title ? ' on' : ''}`, () => { sys.wearTitle(x === st.title ? null : x); host.sfx('select'); host.save(); render(); }));
+      d.append(t);
     }
-    row.append(actions);
-    return row;
+    const streak = sys.streak;
+    d.append(el('p', 'panel-meta', streak
+      ? `Streak: ${streak} day${streak > 1 ? 's' : ''} · daily and weekly rewards +${Math.round(sys.streakBonus * 100)}%`
+      : 'Finish a daily each day to build a streak (up to +50% rewards).'));
+    d.append(el('p', 'panel-meta', 'Hunts, travel and exploring move on while you\'re away. Dungeons, wrecks, guardians, sea monsters, ocean crossings and Star Shards wait for you.'));
+    return d;
   }
 
   function confirmAbandon(q: Quest) {
