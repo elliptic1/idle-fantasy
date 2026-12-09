@@ -1,6 +1,7 @@
 // 16-bit style pixel art for Idle Fantasy. Everything is original and procedural:
 // sprites are composed from lit primitives on a small grid (4-shade ramps, Bayer
 // dithering, selective dark outlines), rendered once to offscreen canvases and cached.
+import { DYES, dyeOf } from './gems';
 import { generate } from './sprite-forge.js';
 import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
 import { JOBS, jobOf } from './jobs/data';
@@ -119,6 +120,14 @@ function strHash(s: string) {
 
 const dressCache = new Map<string, Dress>();
 export function heroDress(g: Game, h: number): Dress {
+  const base = gearDress(g, h);
+  // Purple Gems dye (t378u): same armour, the outfit in the chosen colours.
+  const d = dyeOf(g, h), dye = d === null ? undefined : DYES[d];
+  if (!dye) return base;
+  return remember(dyedCache, `${base.key}|dye${d}`, 64, () => ({ ...base, key: `${base.key}|dye${d}`, dye: { main: dye.main, accent: dye.accent } }));
+}
+const dyedCache = new Map<string, Dress>();
+function gearDress(g: Game, h: number): Dress {
   const ai = h * 3 + 1, ti = h * 3 + 2;
   const arow = g.gear[ai], trow = g.gear[ti];
   if (!arow || !trow) return PLAIN;
@@ -321,9 +330,9 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
   const A = adult ? ADULT_LIFT : 0;
   const b = new Pix(24, 32 + A + 2, 12, 30 + A + 2);
   const P = pose(p);
-  const main = b.mat(rampFrom(L.main));
-  const deep = b.mat(rampFrom(L.main, -0.14));
-  const acc = b.mat(rampFrom(L.accent));
+  const main = b.mat(rampFrom(dress.dye?.main ?? L.main));
+  const deep = b.mat(rampFrom(dress.dye?.main ?? L.main, -0.14));
+  const acc = b.mat(rampFrom(dress.dye?.accent ?? L.accent));
   const hair = b.mat(rampFrom(L.hair));
   const trimC = b.mat(look >= 3 ? dress.trim : rampFrom(L.trim));
   const skin = b.mat(SKIN);

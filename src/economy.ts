@@ -1,4 +1,5 @@
 import type { GearType } from './sprite-forge.js';
+import { HASTE, hasteShare, sanitizeGems, type GemState } from './gems';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
 import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
@@ -82,6 +83,8 @@ export interface Game {
   hp?: number;
   /** Found gear waiting to be equipped: best pending tier per gear row (0 = none). */
   stash?: number[];
+  /** Purple Gems (gems.ts, t378u): the premium currency and what it bought (Haste, dyes). */
+  gems?: GemState;
 }
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
@@ -619,6 +622,8 @@ export function markGranted(g: Game, token: string) {
 
 export function settleAbsence(g: Game, now: number) {
   const elapsed = (now - g.stamp) / 1000;
+  // t378u: the part of this absence covered by Haste pays HASTE.mult x.
+  const haste = 1 + (HASTE.mult - 1) * hasteShare(g, g.stamp, now);
   g.stamp = Math.max(g.stamp, now);
   if (elapsed < 90) return;
   const prior = g.pending;
@@ -651,8 +656,9 @@ export function settleAbsence(g: Game, now: number) {
   // Stalled time (beaten back, farming the last safe zone, held at a wall) pays at STALL_RATE;
   // lost fights pay nothing at all (design §12.3), so idling cannot brute-force a wall.
   const stallShare = trip && elapsed > 0 ? Math.min(1, (trip.stalled ?? 0) / elapsed) : 0;
-  const { xp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)));
-  const gold = idleGold + (trip?.bonusGold ?? 0);
+  const { xp: idleXp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)));
+  const xp = Math.floor(idleXp * haste);
+  const gold = Math.floor(idleGold * haste) + (trip?.bonusGold ?? 0);
   if (xp < 1 && !prior) return;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {
@@ -737,6 +743,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
     const quotes = sanitizeQuotes(g.iap.quotes);
     if (quotes) g.iap.quotes = quotes; else delete g.iap.quotes;
+    // t378u: gems are additive (still version 4); repair or create the block.
+    g.gems = sanitizeGems(g.gems);
     // World rev 7: re-lay an older world before the time away is walked on it.
     if (g.world) migrateWorld(g);
     settleAbsence(g, now);

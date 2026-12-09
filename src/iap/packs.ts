@@ -158,6 +158,17 @@ export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = pa
   return { xp: nice(xp), gold: nice(gold) };
 }
 
+/**
+ * Gem -> gold exchange (t378u): a tier's worth of need, all as gold (same unit as the packs), capped
+ * at what the party can still spend on gear. 0 when the Armory is at its caps.
+ */
+export function exchangeGold(s: PackState, tier: Tier, ctx = packContext(s)): number {
+  const { day, need: n, cap } = ctx;
+  const unit = Math.min(MAX_UNIT_DAYS, Math.max(1, days(n, day)));
+  const total = TIERS[tier].days * TIERS[tier].bonus * unit;
+  return nice(Math.min(cap.gold, total * Math.max(1, day.gold)));
+}
+
 /** A frozen offer: shown on the button when the shop opens, applied exactly on purchase. */
 export type PackQuote = IapQuote;
 

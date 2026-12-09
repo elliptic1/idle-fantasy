@@ -25,6 +25,8 @@ export interface Dress {
   motif: number;
   cloak: null | { body: RGB[]; lining: RGB[]; len: number; wide: boolean; hem: boolean; stripe: boolean };
   style?: string;
+  /** Outfit dye (Purple Gems cosmetic, gems.ts DYES): replaces the job's main and accent colours. */
+  dye?: { main: string; accent: string };
 }
 
 /** Extra height (units) of a grown-up (class-changed) hero. Same as art.ts ADULT_LIFT. */
@@ -218,9 +220,9 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
   const old = job <= 3;
 
   // materials
-  const main = b.mat(rampFrom(L.main));
-  const deep = b.mat(rampFrom(L.main, -0.14));
-  const acc = b.mat(rampFrom(L.accent));
+  const main = b.mat(rampFrom(dress.dye?.main ?? L.main));
+  const deep = b.mat(rampFrom(dress.dye?.main ?? L.main, -0.14));
+  const acc = b.mat(rampFrom(dress.dye?.accent ?? L.accent));
   const hair = b.mat(rampFrom(L.hair));
   const trim = b.mat(look >= 3 || (old && look >= 1) ? dress.trim : rampFrom(L.trim));
   const skin = b.mat(SKIN);

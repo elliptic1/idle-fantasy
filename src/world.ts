@@ -1,4 +1,5 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
+import { hasteMult } from './gems';
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
@@ -723,6 +724,7 @@ export class World {
     const rate = this.resting ? REST_RATE : this.inTown ? TOWN_RATE : REGEN;
     g.hp = Math.min(1, hp + rate * dt);
     if (this.resting && g.hp >= REST_UNTIL) this.resting = false;
+    if (this.afterWipe && g.hp >= REST_UNTIL) this.afterWipe = false;
   }
 
   /** HP reached 0: the heroes fall, then regroup at a camp (design §4.5). */
@@ -760,6 +762,7 @@ export class World {
       this.jump(camp.p, camp.f);
       w.camp = camp.p;
       g.hp = RESPAWN_HP;
+      this.afterWipe = true;
       d.respawned = true; d.name = camp.name;
       const farm = farming(w, power);
       this.farmShown = farm;
@@ -771,6 +774,29 @@ export class World {
       this.signals.save();
     }
     if (d.t >= FALL + DIM + RISE) this.defeat = null;
+  }
+
+  /** The party is still weak after a wipe (a Rally heals it at once). */
+  private afterWipe = false;
+  /**
+   * Rally (Purple Gems, t378u): 'revive' while the heroes are falling (they get up where they are,
+   * at full HP, and are not sent back to camp); 'heal' while they are still weak after a wipe.
+   */
+  get rallyKind(): 'revive' | 'heal' | null {
+    if (this.defeat && !this.defeat.respawned) return 'revive';
+    if (this.afterWipe && !this.battle && (this.game.hp ?? 1) < REST_UNTIL) return 'heal';
+    return null;
+  }
+  /** Do the Rally (the caller has charged the gems). False when there is nothing to rally from. */
+  rally() {
+    const k = this.rallyKind;
+    if (!k) return false;
+    if (k === 'revive') this.defeat = null;
+    this.game.hp = 1;
+    this.resting = false;
+    this.afterWipe = false;
+    this.signals.sound('heal');
+    return true;
   }
 
   /** Farm mode after repeated wipes: the HUD shows an upgrade nudge until power rises. */
@@ -1677,7 +1703,9 @@ export class World {
     // [groups] the whole group pays out (combat.groupReward): every member's XP and gold at its group share.
     // Live play pays ACTIVE_BONUS over the idle rate (FF pacing: watching should feel better than idling).
     const base = groupReward(g, lvl, sizes);
-    const xp = Math.ceil(base.xp * ACTIVE_BONUS), gold = Math.ceil(base.gold * ACTIVE_BONUS);
+    // t378u: Haste (gems) doubles it for its hour.
+    const boost = ACTIVE_BONUS * hasteMult(g, Date.now());
+    const xp = Math.ceil(base.xp * boost), gold = Math.ceil(base.gold * boost);
     earnXp(g, xp);
     earnGold(g, gold);
     if (recordKill(g, lvl, n)) {
