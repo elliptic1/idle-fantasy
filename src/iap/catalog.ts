@@ -28,3 +28,19 @@ export const PRODUCTS: Product[] = [
 ];
 
 export const productById = (id: string) => PRODUCTS.find(p => p.id === id);
+
+/**
+ * Purple Gem packs (t378u): consumable INAPP products that grant a fixed number of gems (gems.ts).
+ * Ids are final; the products are NOT yet created in Play Console (they show as unavailable until
+ * they are). Granted once per purchase token through the same ledger as the packs above.
+ */
+export interface GemProduct { id: string; name: string; gems: number; placeholderUsd: string; consumable: true; kind: 'gems' }
+export const GEM_PRODUCTS: GemProduct[] = [
+  { id: 'com.tbse.idlefantasy.gems.80', name: 'Pouch of Gems', gems: 80, placeholderUsd: '$0.99', consumable: true, kind: 'gems' },
+  { id: 'com.tbse.idlefantasy.gems.450', name: 'Bag of Gems', gems: 450, placeholderUsd: '$4.99', consumable: true, kind: 'gems' },
+  { id: 'com.tbse.idlefantasy.gems.1000', name: 'Chest of Gems', gems: 1000, placeholderUsd: '$9.99', consumable: true, kind: 'gems' },
+  { id: 'com.tbse.idlefantasy.gems.2200', name: 'Hoard of Gems', gems: 2200, placeholderUsd: '$19.99', consumable: true, kind: 'gems' },
+];
+export const gemProductById = (id: string) => GEM_PRODUCTS.find(p => p.id === id);
+/** Every product id queried from Play. */
+export const ALL_PRODUCT_IDS = [...PRODUCTS.map(p => p.id), ...GEM_PRODUCTS.map(p => p.id)];

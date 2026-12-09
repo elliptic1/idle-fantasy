@@ -1,7 +1,8 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { markGranted, type Game, type PurchaseGrant } from '../economy';
 import { applyQuote, emptyQuote, type PackQuote } from './packs';
-import { PRODUCTS, productById, type Product } from './catalog';
+import { ALL_PRODUCT_IDS, gemProductById, productById, type GemProduct, type Product } from './catalog';
+import { earnGems, gemsOf } from '../gems';
 import { analytics } from '../analytics';
 
 // Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
@@ -35,6 +36,8 @@ export interface ShopEvents {
   save: () => boolean;
   /** A fresh quote for a product (used when a purchase arrives with no frozen quote, e.g. a restore on another device). */
   quote: (p: Product) => PackQuote;
+  /** Purple Gems were granted (t378u). */
+  gems?: (p: GemProduct, n: number) => void;
 }
 
 export class Shop {
@@ -73,7 +76,7 @@ export class Shop {
       }
       const c = await IdleBilling.connect();
       if (!c.available) { this.state = 'unavailable'; this.events.changed(); return; }
-      const { products } = await IdleBilling.queryProducts({ ids: PRODUCTS.map(p => p.id) });
+      const { products } = await IdleBilling.queryProducts({ ids: ALL_PRODUCT_IDS });
       this.prices.clear();
       for (const p of products) { this.prices.set(p.id, p.price); this.priceInfo.set(p.id, { micros: p.priceMicros, currency: p.currency }); }
       this.state = 'ready';
@@ -96,6 +99,21 @@ export class Shop {
   /** Freeze the offers for this shop visit (the numbers on the buttons). */
   setOffers(list: PackQuote[]) {
     this.offers = new Map(list.map(q => [q.id, q]));
+  }
+
+  /** Buy a Purple Gem pack (t378u): a fixed amount, nothing to freeze. */
+  async buyGems(id: string) {
+    const p = gemProductById(id);
+    if (!p || !this.available || this.busy) return;
+    this.busy = true;
+    try {
+      const r = await IdleBilling.purchase({ id });
+      if (!r.launched) this.events.error('The store could not start this purchase.');
+    } catch {
+      this.events.error('The store is not available right now.');
+    } finally {
+      this.busy = false;
+    }
   }
 
   async buy(id: string) {
@@ -126,6 +144,8 @@ export class Shop {
     if (snapshot) this.pendingIds.clear();
     for (const pu of list) {
       for (const id of pu.productIds) {
+        const gp = gemProductById(id);
+        if (gp) { await this.processGems(pu, gp); continue; }
         const product = productById(id);
         if (!product) continue;
         if (pu.state === 'pending') { if (!this.loggedPending.has(pu.token)) { this.loggedPending.add(pu.token); analytics.purchasePending(product); } this.pendingIds.add(id); this.events.pending(product); continue; }
@@ -164,5 +184,26 @@ export class Shop {
       }
     }
     this.events.changed();
+  }
+
+  /** A gem pack purchase: grant its gems once per token (recorded before finish), then consume it. */
+  private async processGems(pu: NativePurchase, p: GemProduct) {
+    const g = this.game;
+    if (pu.state === 'pending') { this.pendingIds.add(p.id); return; }
+    if (pu.state !== 'purchased') return;
+    this.pendingIds.delete(p.id);
+    gemsOf(g);   // so a failed save can roll the gem count back too
+    const before = structuredClone(g);
+    const fresh = markGranted(g, pu.token);
+    if (fresh) earnGems(g, p.gems * Math.max(1, Math.floor(pu.quantity || 1)));
+    if (!this.events.save()) {
+      Object.assign(g, before);
+      this.events.error('Purchase will be retried when progress can be saved.');
+      return;
+    }
+    if (fresh) this.events.gems?.(p, p.gems * Math.max(1, Math.floor(pu.quantity || 1)));
+    try {
+      await IdleBilling.finish({ token: pu.token, consume: true });
+    } catch { /* retried via restore() on the next connect */ }
   }
 }
