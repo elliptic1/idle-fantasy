@@ -19,6 +19,9 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, FAR_MAX } from './bigworld/ground3d';
+import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
+import { readForced, WeatherState, type Forced } from './bigworld/weather';
+import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
@@ -407,6 +410,15 @@ export class World {
   /** Smoothed palette weights at the party (sky, fog, weather). */
   private amb = new Float32Array(BIOMES.length);
   private ambSnap = true;
+  /** Weather and day/night (t389u: bigworld/weather.ts, sky.ts, precip.ts). */
+  readonly weather = new WeatherState();
+  private precip = new Precip(W, H);
+  private light: DayLight = dayLightNow();
+  private skyTint = [255, 255, 255];
+  private lamps: { x: number; y: number; k: number }[] = [];
+  private skyAt = -1;
+  private forced: Forced = {};
+  private precipTurn = 0;
   /** Held biome for the music blend: hands over at mix 0.6, back below 0.4 (design §2.8). */
   private musicBiome = -1;
   private musicOther = 0;
@@ -2121,6 +2133,35 @@ export class World {
     this.dissolve = { img, t: 0 };
   }
 
+  /** Day/night from the device clock and the seeded regional weather (t389u); cheap, once a frame. */
+  private updateSky(dt: number, alt: number) {
+    const now = Date.now();
+    if (now - this.skyAt > 1000) {
+      this.skyAt = now;
+      const forced = this.forced = readForced();
+      const d = new Date(now);
+      this.light = forced.hour !== undefined ? dayLight(forced.hour, dayOfYear(d)) : dayLightNow(d);
+    }
+    this.weather.update(dt, { seed: this.game.seed, region: Math.max(0, this.region), palette: this.palette, alt, ms: now, forced: this.forced });
+    const indoors = !!this.inside && this.inside.plan.kind !== 'town';
+    this.skyTint = indoors ? [255, 255, 255] : sceneTint(this.light, this.weather.cloud);
+  }
+
+  /** What the rain audio needs this frame (audio.ts setWeatherAudio). */
+  get weatherAudio() {
+    const w = this.weather, indoors = !!this.inside && this.inside.plan.kind !== 'town';
+    return { precip: w.precip, wet: indoors ? 0 : w.wet, storm: w.storm, bolts: w.bolts, sinceRain: w.sinceRain, rainTheme: w.rainTheme,
+      inTown: this.inTown || this.inside?.plan.kind === 'town', night: this.light.night };
+  }
+
+  /** Rain or snow over the view, then lightning (screen space; call before the light pass). */
+  private drawPrecip(dt: number) {
+    const w = this.weather;
+    const turn = (this.turned - this.precipTurn) * 60;
+    this.precipTurn = this.turned;
+    this.precip.draw(this.ctx, dt, w.precip, w.wet, w.storm ? 70 : 18, Math.abs(turn) < 40 ? turn : 0);
+  }
+
   /** Per-biome light and fog from the smoothed ambient weights (all ten, so three-way corners stay smooth). */
   private drawLight() {
     const ctx = this.ctx;
@@ -2131,8 +2172,8 @@ export class World {
       sum += w; fa += LIGHT[i].fogA * w;
       for (let k = 0; k < 3; k++) { t[k] += LIGHT[i].tint[k] * w; f[k] += LIGHT[i].fog[k] * w; }
     });
-    if (sum <= 0) return;
-    const tr = t.map(v => Math.round(v / sum)), fr = f.map(v => Math.round(v / sum));
+    if (sum <= 0) { sum = 1; t.fill(255); }
+    const tr = tintMul(t.map(v => Math.round(v / sum)), this.skyTint), fr = tintMul(f.map(v => Math.round(v / sum)), this.skyTint);
     fa /= sum;
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = `rgb(${tr.join(',')})`;
@@ -2227,14 +2268,18 @@ export class World {
     const h0 = this.h0;
     const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
     const skyRgb = (i: number) => mix(hexRgb(ba.sky[i]), hexRgb(bb.sky[i]), amb.k);
-    const sky = [skyRgb(0), skyRgb(1), skyRgb(2)];
+    this.updateSky(dt, h0);
+    const sky = skyGradient([skyRgb(0), skyRgb(1), skyRgb(2)], this.light, this.weather.cloud);
     const haze = this.hazeOf(sky[2]);
+    haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
     this.hf.budget = 48;
     const t0 = performance.now();
     g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: haze.dist, clock: this.clock, step: this.perf.step, far: this.perf.far });
     this.tunePerf(performance.now() - t0);
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
+    drawSkyLayer(ctx, W, this.light, this.weather.cloud, this.weather.rainbow, this.clock, x => g3.occAt(x, 1e6), this.turned);
+    this.lamps.length = 0;
 
     const objs: { d: number; draw: () => void }[] = [];
     /** Screen spot of a chart point standing on the ground (`lift` tiles above it). */
@@ -2272,7 +2317,13 @@ export class World {
       const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
       const la = laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
-      at(s, pk * (ar ? ar.scale : 1), () => { ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)); });
+      at(s, pk * (ar ? ar.scale : 1), () => {
+        ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id));
+        if ((poi.kind === 'town' || poi.kind === 'port') && this.light.night + this.light.warm > 0.05) {
+          const m = ctx.getTransform();   // lit windows after the night tint (t389u)
+          for (const [wx, wy] of TOWN_WINDOWS) this.lamps.push({ x: (m.e + m.a * wx) / BASE, y: (m.f + m.d * wy) / BASE, k: m.a / BASE });
+        }
+      });
     }
     const sf = this.stageK;
     if (this.enemy && sf < 0.999) {
@@ -2382,7 +2433,10 @@ export class World {
       ctx.globalAlpha = 1;
     }
     this.drawWeather();
+    this.drawPrecip(dt);
     this.drawLight();
+    drawNightLamps(ctx, this.lamps, this.light, this.clock);
+    drawFlash(ctx, W, H, this.weather.flash);
     if (b) {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
@@ -3566,6 +3620,21 @@ export class World {
       ctx.fillText(mt.emote, ex, by + 7);
     }
     ctx.restore();
+    // Weather and night over the open-air town map (t389u); other interiors are under a roof.
+    this.updateSky(dt, 0);
+    if (s.plan.kind === 'town') {
+      this.drawPrecip(dt);
+      if (this.skyTint.some(v => v < 254)) {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = `rgb(${this.skyTint.join(',')})`;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      this.lamps.length = 0;
+      for (const r of s.roofs ?? []) this.lamps.push({ x: (ox + r.x + r.c.width / 2) * Z, y: (oy + r.y + r.c.height + 4) * Z, k: Z * 0.8 });
+      drawNightLamps(ctx, this.lamps, this.light, this.clock);
+      drawFlash(ctx, W, H, this.weather.flash);
+    }
 
     // Battle: the map dims and the fight plays out in front of it.
     const b = this.battle;
@@ -3814,7 +3883,7 @@ export class World {
     for (const [pal, w] of parts) {
       if (w < 0.03) continue;
       const wx = WEATHER[pal];
-      const n = Math.round(WEATHER_COUNT * w);
+      const n = Math.round(WEATHER_COUNT * w * (1 - this.weather.wet * 0.8));
       for (let i = 0; i < n; i++) {
         const h = hash(pal * 131, i, 9);
         const speed = 0.6 + (h % 50) / 100;
