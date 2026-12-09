@@ -39,7 +39,8 @@ import {
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
-import { stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
+import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
+import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
@@ -354,6 +355,9 @@ export class World {
   /** Encounter spawns put off because the party was deep in a grove (prefer clearings). */
   private spawnWaits = 0;
   private lane: Box | null = null;
+  /** Arena clear-out (arena.ts, t401u): props in and around the fight shrink and fade out, regrow as the party walks on. */
+  private arenaT = 0;
+  private arena: ArenaMask | null = null;
   /** Forest fight backdrop (backdrop.ts, t415u): the ring of trees laid out for this fight, if any. */
   private ring: { trees: { v: V3; size: number; look: number }[]; flora: string } | null = null;
   /** Where the heroes last stood in the fight (screen px), so they walk back into formation from there. */
@@ -2165,6 +2169,11 @@ export class World {
       this.lane = laneBox(b.foes.map(m => stageFeet(m.side, m.fwd)), [0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b))),
         !!b.foe.boss || b.foes.some(m => m.look.size === 3));
     } else if (this.laneT === 0) this.lane = null;   // keep the last lane while props fade back in
+    this.arenaT = arenaStep(this.arenaT, dt, staged, this.moving);
+    if (staged) {
+      const b = this.battle!;
+      this.arena = arenaMask([0, 1, 2, 3].map(i => ({ side: partySide(i), fwd: partyFwd(i, b) })), b.foes.map(m => ({ side: m.side, fwd: m.fwd })));
+    } else if (this.arenaT === 0) this.arena = null;   // keep the last arena while props regrow
     this.victoryT = Math.max(0, this.victoryT - dt);
     setVictory(this.victoryT > 0);
     const cam = this.camera;
@@ -2220,9 +2229,10 @@ export class World {
       if (!s || s.d > 62) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
       const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K;
-      const la = laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT);
+      const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
+      const la = laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
-      at(s, pk, () => { ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)); });
+      at(s, pk * (ar ? ar.scale : 1), () => { ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id)); });
     }
     const sf = this.stageK;
     if (this.enemy && sf < 0.999) {
@@ -3843,12 +3853,16 @@ export class World {
         const xray = c.d < cam.dp + 0.6 && y > PARTY_Y - 30 && bx1 > VIEW_X - 40 && bx0 < VIEW_X + 40 && by0 < PARTY_Y;
         // During a fight on the map, props in the battle lane fade out (lane.ts, t299u). The box is
         // the sprite's visible core (the small sprites' 64x80 canvas has empty margins around the art).
-        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT);
+        // Props standing in the arena (between and around the fighters, by their feet on the stage)
+        // shrink and fade out as the fight locks in (arena.ts, t401u).
+        const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(x, y)) ? arenaLook(this.arenaT) : null;
+        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
         if (la <= 0.01) continue;
+        const ks = k * (ar ? ar.scale : 1);
         objs.push({ d: c.d, draw: () => {
-          const w = spr.c.width * k, hh = spr.c.height * k;
+          const w = spr.c.width * ks, hh = spr.c.height * ks;
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
-          const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
+          const dx = Math.round(x - spr.ox * ks), dy = Math.round(y - spr.oy * ks);
           if (occ < y) {
             ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
             ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
