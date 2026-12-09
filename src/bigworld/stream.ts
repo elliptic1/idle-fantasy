@@ -22,6 +22,8 @@ export class Chart {
   readonly tid = new Uint32Array(WIN * WIN);
   /** Clustered props per cell (flora.ts Prop), laid out once per rebuild. */
   readonly props = new Uint8Array(WIN * WIN);
+  /** Tree size class per cell (trees.ts TreeSize), laid out with the props. */
+  readonly tsize = new Uint8Array(WIN * WIN);
   private readonly cFace = new Uint8Array(WIN * WIN);
   private readonly cI = new Int32Array(WIN * WIN);
   private readonly cJ = new Int32Array(WIN * WIN);
@@ -139,7 +141,7 @@ export class Chart {
       }
     }
     this.pois = pois;
-    layoutProps({ seed: this.seed, w: WIN, h: WIN, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props);
+    layoutProps({ seed: this.seed, w: WIN, h: WIN, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props, this.tsize);
     const alt = this.alt, shade = this.shade;
     for (let y = 0; y < WIN; y++) for (let x = 0; x < WIN; x++) {
       const k = y * WIN + x;

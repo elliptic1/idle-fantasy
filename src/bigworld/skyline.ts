@@ -43,6 +43,9 @@ export function pointAt(p: V3, up: V3, b: number, d: number): V3 {
   return norm([p[0] * c + dir[0] * s, p[1] * c + dir[1] * s, p[2] * c + dir[2] * s]);
 }
 
+/** A heightfield sample: height, nearest cell, and the four surrounding cells with their weights. */
+export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array }
+
 /** Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget. */
 export class Heightfield {
   private cells = new Map<number, SkyCell>();
@@ -64,7 +67,7 @@ export class Heightfield {
   }
 
   /** Bilinear height and the nearest cell's attributes at p (null while cells are still pending). */
-  sample(p: V3): { h: number; c: SkyCell } | null {
+  sample(p: V3): SkySample | null {
     const face = faceOf(p), F = FACES[face];
     const dn = p[0] * F.n[0] + p[1] * F.n[1] + p[2] * F.n[2];
     const fx = (Math.atan((p[0] * F.u[0] + p[1] * F.u[1] + p[2] * F.u[2]) / dn) * Q4 + 1) / 2 * N / SKY_CELL;
@@ -73,11 +76,19 @@ export class Heightfield {
     const a = this.cell(face, ci, cj), b = this.cell(face, ci + 1, cj), c = this.cell(face, ci, cj + 1), d = this.cell(face, ci + 1, cj + 1);
     if (!a || !b || !c || !d) return null;
     const out = this.out;
-    out.h = (a.h * (1 - u) + b.h * u) * (1 - v) + (c.h * (1 - u) + d.h * u) * v;
+    // Smoothstep weights, not plain bilinear: a lone high cell rises as a rounded summit instead of
+    // a four-sided pyramid, so far ridges read as hills rather than saw teeth (t382u). Heights at the
+    // cell centres are unchanged.
+    const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+    out.h = (a.h * (1 - su) + b.h * su) * (1 - sv) + (c.h * (1 - su) + d.h * su) * sv;
     out.c = u < 0.5 ? (v < 0.5 ? a : c) : (v < 0.5 ? b : d);
+    // The four cells and their weights, for colours that blend across cells instead of switching
+    // at the nearest one (a hard switch painted ridges in vertical blocks, t382u).
+    out.cells[0] = a; out.cells[1] = b; out.cells[2] = c; out.cells[3] = d;
+    out.wt[0] = (1 - su) * (1 - sv); out.wt[1] = su * (1 - sv); out.wt[2] = (1 - su) * sv; out.wt[3] = su * sv;
     return out;
   }
-  private out = { h: 0, c: null as unknown as SkyCell };
+  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4) };
 
   get size() { return this.cells.size; }
 }

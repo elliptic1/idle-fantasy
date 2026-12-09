@@ -74,10 +74,10 @@ CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
  * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains and cliffs
  * keep the old per-tile rule (peaks and rocks are part of the terrain there).
  */
-export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)): Uint8Array {
+export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h), sizes?: Uint8Array): Uint8Array {
   const { w, h, tiles, tid } = inp;
   const n = w * h;
-  const kind = new Uint8Array(n), prio = new Uint32Array(n), rad = new Uint8Array(n);
+  const kind = new Uint8Array(n), prio = new Uint32Array(n), rad = new Uint8Array(n), str = new Float32Array(n);
   const cache: ZoneCache = new Map();
   out.fill(0);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -117,6 +117,7 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
     if (want === Prop.None) continue;
     kind[k] = want;
     prio[k] = hh >>> 1 | 1;
+    str[k] = Math.min(1, strength);
     // Spacing: tight in a grove's heart or a boulder field, looser at the edges and between stragglers.
     rad[k] = strength > 0.35 ? 1 : 2;
   }
@@ -137,7 +138,47 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
     }
     if (keep) out[k] = kind[k];
   }
+  if (sizes) treeSizes(inp, out, prio, str, sizes);
   return out;
+}
+
+/**
+ * Size classes for trees and palms (trees.ts TreeSize: shrub, young, mature, old growth), t383u.
+ * A grove's heart grows old giants, its edges and the clearings' stragglers stay young or small.
+ * Big trees keep their distance: a mature tree yields to a bigger (or equal, higher-ranked) one beside
+ * it, an old giant to another giant within two cells, so a canopy has a few towering crowns with smaller trees
+ * between. Deterministic per tile like the layout (desired classes depend only on the tile).
+ */
+function treeSizes(inp: FloraInput, props: Uint8Array, prio: Uint32Array, str: Float32Array, sizes: Uint8Array) {
+  const { w, h } = inp, n = w * h;
+  const want = new Uint8Array(n);
+  sizes.fill(0);
+  for (let k = 0; k < n; k++) {
+    const pr = props[k];
+    if (pr !== Prop.Tree && pr !== Prop.Palm) continue;
+    const g = str[k], u = (ihash(inp.seed ^ 0x7ee5, inp.i[k] + inp.face[k] * 8192, inp.j[k]) & 0xffff) / 65536;
+    const pOld = 0.03 + 0.4 * g * g, pMature = pOld + 0.22 + 0.3 * g, pYoung = pMature + 0.32;
+    want[k] = u < pOld ? 3 : u < pMature ? 2 : u < pYoung ? 1 : 0;
+  }
+  /** Does a tree wanting at least class `min`, and outranking one that wants `mine`, stand within radius R of (x, y)? */
+  const outranked = (x: number, y: number, R: number, min: number, mine: number, p: number) => {
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      if ((!dx && !dy) || dx * dx + dy * dy > R * R + 1) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const q = yy * w + xx, wq = want[q];
+      // Outranked by a bigger tree, or an equal one with the higher priority.
+      if (wq >= min && (wq > mine || (wq === mine && prio[q] > p))) return true;
+    }
+    return false;
+  };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x;
+    let c = want[k];
+    if (c === 3 && outranked(x, y, 2, 3, 3, prio[k])) c = 2;
+    if (c === 2 && outranked(x, y, 1, 2, want[k], prio[k])) c = 1;
+    sizes[k] = c;
+  }
 }
 
 /** Props within radius r (cells) of a cell: how crowded a spot is (encounters prefer clearings). */

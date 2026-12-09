@@ -19,6 +19,7 @@ import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bi
 import { Ground3D, FAR_MAX } from './bigworld/ground3d';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
+import { bigTree, speciesFor } from './bigworld/trees';
 import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { astar, lineClear } from './bigworld/path';
@@ -3506,28 +3507,37 @@ export class World {
         const k0 = pxAt(cam, c.d) / PX_REF * PROP_K;
         if (k0 < 0.12) continue;
         const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
-        if (x < -30 || x > W + 30 || y < 0 || y > H + 60) continue;
-        const occ = g3.occAt(x, c.d - 0.6);
-        if (occ < y - 50 * k0) continue;
+        if (x < -70 || x > W + 70 || y < 0 || y > H + 60) continue;
         const pal = chart.biome[idx];
         const v = (h >>> 16) & 3, look = h % 6;
+        // Trees come in sizes (flora.ts, t383u): saplings keep the small flora sprite, young, mature
+        // and old-growth trees are drawn at their real height (trees.ts), several heroes tall.
+        const size = prop === Prop.Tree || prop === Prop.Palm ? chart.tsize[idx] : 0;
         let spr: Billboard;
-        let k = k0;
-        if (prop === Prop.Reed) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
+        let k = k0, top = 50, half = 12;
+        if (size > 0) {
+          const t = bigTree(prop === Prop.Palm ? 'palm' : speciesFor(BIOMES[pal]?.flora ?? 'round', look), size, (h >>> 3) % 12);
+          spr = t; top = t.h; half = t.w / 2;
+        }
+        else if (prop === Prop.Reed) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
         else if (prop === Prop.SnowRock) spr = billboard(`snowrock|${pal}|${look}`, c2 => { rock(c2, pal, look * 7919); box(c2, '#eef4fb', -3, -7, 6, 2); });
         else if (prop === Prop.Peak) { spr = billboard(`peak|${pal}|${look}`, c2 => peak(c2, pal, look * 7919)); k *= 1.15; }
         else if (prop === Prop.Tree) spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
         else if (prop === Prop.Palm) spr = billboard(`palm|${look}`, c2 => tree(c2, 0, 0, 0.8, 6, look * 7919));
         else spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
-        // A prop standing between the camera and the party turns see-through where it covers them.
-        const xray = c.d < cam.dp + 0.6 && Math.abs(x - VIEW_X) < 48 && y > PARTY_Y - 30;
+        const occ = g3.occAt(x, c.d - 0.6);
+        if (occ < y - top * k) continue;
+        // A prop standing between the camera and the party turns see-through where it covers them
+        // (a big tree's whole crown counts).
+        const bx0 = x - half * k, bx1 = x + half * k, by0 = y - top * k;
+        const xray = c.d < cam.dp + 0.6 && y > PARTY_Y - 30 && bx1 > VIEW_X - 40 && bx0 < VIEW_X + 40 && by0 < PARTY_Y;
         // During a fight on the map, props in the battle lane fade out (lane.ts, t299u). The box is
-        // the sprite's visible core (the 64x80 canvas has empty margins around the art).
-        const la = laneAlpha({ x0: x - 12 * k, x1: x + 12 * k, y0: y - 44 * k, y1: y + 2 * k }, this.lane, this.laneT);
+        // the sprite's visible core (the small sprites' 64x80 canvas has empty margins around the art).
+        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT);
         if (la <= 0.01) continue;
         objs.push({ d: c.d, draw: () => {
           const w = spr.c.width * k, hh = spr.c.height * k;
-          ctx.globalAlpha = (xray ? 0.4 : 1) * la;
+          ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
           const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
           if (occ < y) {
             ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();

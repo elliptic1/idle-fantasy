@@ -8,7 +8,7 @@
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
 import { BLOCKED, TILE_KINDS, Tile, WATER } from './gen';
-import type { Heightfield } from './skyline';
+import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
@@ -52,6 +52,26 @@ const hash3 = (s: number, x: number, y: number) => {
 const c8 = (v: number) => v < 0 ? 0 : v > 255 ? 255 : v | 0;
 const pack = (r: number, g: number, b: number) => (255 << 24 | c8(b) << 16 | c8(g) << 8 | c8(r)) >>> 0;
 
+/**
+ * Target silhouette tops for the far skyline (t382u): a 7-wide median drops one- to three-column
+ * spikes and notches left by sampling each column on its own, then a 1-2-1 blur turns stairs into
+ * slopes. Columns whose top is set by the near field (top >= ceil) keep it, and no target goes
+ * below the near field's own top. Writes into and returns `out`.
+ */
+export function despeckle(top: ArrayLike<number>, ceil: ArrayLike<number>, out: Int16Array) {
+  const n = out.length, med = new Int16Array(n), win = new Int16Array(7);
+  for (let x = 0; x < n; x++) {
+    for (let j = -3, m = 0; j <= 3; j++) win[m++] = top[x + j < 0 ? 0 : x + j >= n ? n - 1 : x + j];
+    win.sort();
+    med[x] = win[3];
+  }
+  for (let x = 0; x < n; x++) {
+    const t = top[x], nt = ceil[x];
+    out[x] = t >= nt ? t : Math.min(nt, Math.round((med[x > 0 ? x - 1 : 0] + 2 * med[x] + med[x < n - 1 ? x + 1 : x]) / 4));
+  }
+  return out;
+}
+
 export interface GroundInput {
   cam: Cam;
   chart: Chart;
@@ -84,6 +104,7 @@ export class Ground3D {
   private top = new Int16Array(VW);
   private nearTop = new Int16Array(VW);
   private readonly q2: V3 = [0, 0, 1];
+  private readonly med = new Int16Array(VW);
   private step = 1;
   // Per depth step, shared by every column: depth, projected row base and height scale, texture
   // resolution and occlusion bin. Rebuilt when the camera changes.
@@ -93,6 +114,8 @@ export class Ground3D {
   private kRes = new Uint8Array(512);
   private kBin = new Int8Array(512);
   private kFog = new Float32Array(512);
+  /** Rows flat ground climbs from the previous step to this one (a steeper rise is a slope). */
+  private kFlat = new Float32Array(512);
   private kFogS = NaN;
   private kN = 0;
   private kCam: Cam | null = null;
@@ -111,6 +134,7 @@ export class Ground3D {
       this.kFog[n] = d > 16 ? 1 - Math.exp(-(d - 16) / fogS) : 0;
       while (bin < NB && BD[bin] <= d) bin++;
       this.kBin[n] = bin;   // bins below this index are complete once this step is reached
+      this.kFlat[n] = n > 0 ? this.kBase[n - 1] - this.kBase[n] : 0;
       n++;
       d += stepAt(c, d) * 1.15;
     }
@@ -181,108 +205,166 @@ export class Ground3D {
 
     this.tables(c, h0, fogS);
     const kFog = this.kFog;
-    const kD = this.kD, kBase = this.kBase, kScale = this.kScale, kRes = this.kRes, kBin = this.kBin, kN = this.kN;
+    /** Ground height (tiles) at a chart point: bilinear, but water lies flat at its own level. */
+    const heightAt = (x: number, y: number) => {
+      const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
+      const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
+      const idx = (y | 0) * WIN + (x | 0), t = tiles[idx];
+      if (WATER[t] || t === Tile.River) return alt[idx] * 0.25;
+      const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
+      const top = a0 + (a1 - a0) * ux;
+      return (top + ((a2 + (a3 - a2) * ux) - top) * uy) * 0.25;
+    };
+    /** The textured, hill-shaded, hazed ground colour at a chart point. */
+    const texel = (x: number, y: number, d: number, res: number, fk: number) => {
+      const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t = tiles[idx];
+      const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
+      const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
+      const av = heightAt(x, y) * 4;
+      const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
+      const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
+      const c1 = CF[ia + 1] + (((CF[ib + 1] - CF[ia + 1]) * m) >> 8);
+      const c2 = CF[ia + 2] + (((CF[ib + 2] - CF[ia + 2]) * m) >> 8);
+      const fx = x - cx, fy = y - cy;
+      // Texture resolution falls off with distance so far tiles don't sparkle.
+      const su = (fx * res) | 0, sv = (fy * res) | 0;
+      const n = hash3(tid[idx], su, sv);
+      const hs = res === 8 ? (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy : shade[idx];
+      let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
+      let r = c0, g = c1, b = c2;
+      if (WATER[t] || t === Tile.River || t === Tile.Ford) {
+        // Shimmer: world-anchored wave bands drifting with time, plus sparkles.
+        const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;
+        v = (n % 5) - 2 + (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
+        if (d < 30 && hash3(tid[idx] ^ ripple, su, sv) % 31 === 0) v += 44;
+        r += v; g += v; b += v;
+        // Foam where water meets land.
+        if (t === Tile.Shallows && ((fx < 0.2 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && !WATER[tiles[idx + 1]])
+          || (fy < 0.2 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && !WATER[tiles[idx + WIN]]))) {
+          const foam = (Math.sin(clock * 2 + x + y) + 1) * 10;
+          r += 30 + foam; g += 30 + foam; b += 26 + foam;
+        }
+        if (t === Tile.Ford && n % 6 === 0) { r += 46; g += 42; b += 30; }
+      } else if (t === Tile.Bridge) {
+        const rail = fx < 0.14 || fx > 0.86;
+        v = rail ? -34 : (sv & 1 ? -10 : 4) + (n % 3);
+        r += v; g += v; b += v;
+      } else if (t === Tile.Marsh && n % 5 === 0) {
+        const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;
+        r = CF[iw] + 8; g = CF[iw + 1] + 8; b = CF[iw + 2] + 8;
+      } else if (t === Tile.Flowers && n % 7 === 0) {
+        const k = n % 3; r = [250, 255, 240][k]; g = [230, 150, 240][k]; b = [120, 190, 255][k];
+      } else {
+        if (BLOCKED[t]) v *= 2;
+        if (t === Tile.Ground || t === Tile.Flowers) {
+          // Grass blades: bright tips over dark roots; farther off, tufts and the odd stone.
+          if (res === 8) { const bl = n % 11; if (bl === 0) v += 16; else if (bl === 1) v -= 12; else if (bl === 2) v += 7; }
+          else { const bl = n % 13; if (bl === 0) v -= 11; else if (bl === 1) v += 9; else if (n % 97 === 5) { r += 18; g += 10; b += 14; } }
+        } else if (t === Tile.Road) {
+          const edge = (fx < 0.18 && tiles[idx - 1] !== t) || (fx > 0.82 && tiles[idx + 1] !== t)
+            || (fy < 0.18 && tiles[idx - WIN] !== t) || (fy > 0.82 && tiles[idx + WIN] !== t);
+          if (edge) v -= 14;
+          else if (n % 17 === 0) v += 14;   // pebbles
+        } else if (t === Tile.Sand) {
+          // Ripples across the dunes.
+          const rip = (y * 3 + Math.sin(x * 1.7) * 0.4) % 1;
+          if (rip < 0.18) v += 10; else if (rip < 0.3) v -= 6;
+        } else if (t === Tile.Forest) {
+          v -= 10;
+          if (n % 5 === 0) v -= 10; else if (n % 7 === 0) v += 8;
+        } else if (t === Tile.Snow) {
+          if (n % 13 === 0) { b += 8; v -= 10; }
+          else if (n % 53 === 0) v += 26;
+        } else if (t === Tile.Mountain || t === Tile.Cliff) {
+          // Rock strata by height, cracks, and the odd grass tuft clinging on.
+          if (Math.floor(av / 6) & 1) v -= 7;
+          if (n % 11 === 0) v -= 18;
+          else if (n % 29 === 3) { r -= 12; g += 6; b -= 14; }
+        }
+        v += hs | 0;
+        r += v; g += v; b += v;
+      }
+      // Haze with distance.
+      if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+      return pack(r, g, b);
+    };
+    /**
+     * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
+     * toward us: shaded a little darker, with a lit lip on a real cliff.
+     */
+    const paint = (sx: number, y0: number, y1: number, col: number) => {
+      const span = y1 - y0;
+      let face = col;
+      if (span > 3) {
+        const k2 = Math.max(0.8, 1 - (span - 3) * 0.025);
+        face = pack((col & 255) * k2, (col >>> 8 & 255) * k2, (col >>> 16 & 255) * (k2 + 0.04));
+      }
+      const lip = span >= 10 ? 1 : 0;
+      for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
+        const cc = row - y0 < lip ? col : face;
+        px[o] = cc;
+        for (let kk = 1; kk < step && sx + kk < VW; kk++) px[o + kk] = cc;
+      }
+    };
+    /** Darken (k < 1) or lighten (k > 1) the top pixel of the nearer surface: a ridge line. */
+    const rim = (sx: number, row: number, k: number) => {
+      if (row <= 0 || row >= VH) return;
+      for (let kk = 0, o = row * VW + sx; kk < step && sx + kk < VW; kk++, o++) {
+        const v = px[o];
+        px[o] = k < 1 ? pack((v & 255) * k, (v >>> 8 & 255) * k, (v >>> 16 & 255) * (k + 0.05))
+          : pack((v & 255) + (hr - (v & 255)) * (k - 1), (v >>> 8 & 255) + (hg - (v >>> 8 & 255)) * (k - 1), (v >>> 16 & 255) + (hb - (v >>> 16 & 255)) * (k - 1));
+      }
+    };
+    const kFlat = this.kFlat, kD = this.kD, kBase = this.kBase, kScale = this.kScale, kRes = this.kRes, kBin = this.kBin, kN = this.kN;
     for (let sx = 0; sx < VW; sx += step) {
       const lx = (sx + step * 0.5 - CX) / f;
       // Chart step per tile of depth along this column.
       const ax = fd.x + rd.x * lx, ay = fd.y + rd.y * lx;
       let ytop = VH, bin = 0, d = kD[0], k = 0;
       // ---- near field: the tile chart ----
+      // A sample that rises well above the last one is a slope facing the camera. Filling its whole
+      // span with one texel painted hillsides as flat wedges with stair-stepped edges (t382u), so such
+      // a step is re-marched in sub-steps, each row getting its own texel; the step after a steep
+      // rise is re-marched too, so a crest between two samples isn't shaved off.
+      let steep = false, dLast = -1;
       for (; k < kN; k++) {
         d = kD[k];
         const x = camX + ax * d, y = camY + ay * d;
         if (x < 1 || y < 1 || x >= WIN - 2 || y >= WIN - 2) break;
         const kb = kBin[k];
         while (bin < kb) { occ[sx * NB + bin] = ytop; bin++; }
-        const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
-        const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
-        const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
-        const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t = tiles[idx];
-        // Water lies flat at its own level (no bilinear slope down to the bed).
-        const hgt = WATER[t] || t === Tile.River ? alt[idx] * 0.25 : ((a0 + (a1 - a0) * ux) + ((a2 + (a3 - a2) * ux) - (a0 + (a1 - a0) * ux)) * uy) * 0.25;
+        const hgt = heightAt(x, y);
         const ys = kBase[k] - hgt * kScale[k];
         const yi = ys < 0 ? 0 : (ys + 0.5) | 0;
-        if (yi < ytop) {
-          const av = hgt * 4;
-          // ---- texel ----
-          const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
-          const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
-          const c1 = CF[ia + 1] + (((CF[ib + 1] - CF[ia + 1]) * m) >> 8);
-          const c2 = CF[ia + 2] + (((CF[ib + 2] - CF[ia + 2]) * m) >> 8);
-          const fx = x - cx, fy = y - cy;
-          // Texture resolution falls off with distance so far tiles don't sparkle.
-          const res = kRes[k];
-          const su = (fx * res) | 0, sv = (fy * res) | 0;
-          const n = hash3(tid[idx], su, sv);
-          const hs = res === 8 ? (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy : shade[idx];
-          let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
-          let r = c0, g = c1, b = c2;
-          if (WATER[t] || t === Tile.River || t === Tile.Ford) {
-            // Shimmer: world-anchored wave bands drifting with time, plus sparkles.
-            const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;
-            v = (n % 5) - 2 + (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
-            if (d < 30 && hash3(tid[idx] ^ ripple, su, sv) % 31 === 0) v += 44;
-            r += v; g += v; b += v;
-            // Foam where water meets land.
-            if (t === Tile.Shallows && ((fx < 0.2 && !WATER[tiles[idx - 1]]) || (fx > 0.8 && !WATER[tiles[idx + 1]])
-              || (fy < 0.2 && !WATER[tiles[idx - WIN]]) || (fy > 0.8 && !WATER[tiles[idx + WIN]]))) {
-              const foam = (Math.sin(clock * 2 + x + y) + 1) * 10;
-              r += 30 + foam; g += 30 + foam; b += 26 + foam;
-            }
-            if (t === Tile.Ford && n % 6 === 0) { r += 46; g += 42; b += 30; }
-          } else if (t === Tile.Bridge) {
-            const rail = fx < 0.14 || fx > 0.86;
-            v = rail ? -34 : (sv & 1 ? -10 : 4) + (n % 3);
-            r += v; g += v; b += v;
-          } else if (t === Tile.Marsh && n % 5 === 0) {
-            const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;
-            r = CF[iw] + 8; g = CF[iw + 1] + 8; b = CF[iw + 2] + 8;
-          } else if (t === Tile.Flowers && n % 7 === 0) {
-            const k = n % 3; r = [250, 255, 240][k]; g = [230, 150, 240][k]; b = [120, 190, 255][k];
-          } else {
-            if (BLOCKED[t]) v *= 2;
-            if (t === Tile.Ground || t === Tile.Flowers) {
-              // Grass blades: bright tips over dark roots.
-              if (res === 8) { const bl = n % 11; if (bl === 0) v += 16; else if (bl === 1) v -= 12; else if (bl === 2) v += 7; }
-            } else if (t === Tile.Road) {
-              const edge = (fx < 0.18 && tiles[idx - 1] !== t) || (fx > 0.82 && tiles[idx + 1] !== t)
-                || (fy < 0.18 && tiles[idx - WIN] !== t) || (fy > 0.82 && tiles[idx + WIN] !== t);
-              if (edge) v -= 14;
-              else if (n % 17 === 0) v += 14;   // pebbles
-            } else if (t === Tile.Sand) {
-              // Ripples across the dunes.
-              const rip = (y * 3 + Math.sin(x * 1.7) * 0.4) % 1;
-              if (rip < 0.18) v += 10; else if (rip < 0.3) v -= 6;
-            } else if (t === Tile.Forest) {
-              v -= 10;
-              if (n % 5 === 0) v -= 10; else if (n % 7 === 0) v += 8;
-            } else if (t === Tile.Snow) {
-              if (n % 13 === 0) { b += 8; v -= 10; }
-              else if (n % 53 === 0) v += 26;
-            } else if (t === Tile.Mountain || t === Tile.Cliff) {
-              // Rock strata by height, and cracks.
-              if (Math.floor(av / 6) & 1) v -= 7;
-              if (n % 11 === 0) v -= 18;
-            }
-            v += hs | 0;
-            r += v; g += v; b += v;
+        const span = ytop - yi;
+        // A drawn sample after a run of hidden ones is ground seen over a nearer crest: outline the crest.
+        const gap = k > 0 ? Math.max(1.6, (d - kD[k - 1]) * 2.5) : 1e9;
+        const extra = span - kFlat[k];
+        if (k > 0 && (extra >= 2 || (steep && span > -24))) {
+          const d0 = kD[k - 1], n = span > 10 ? 10 : span > 3 ? span : 3;
+          const res = kRes[k], fk0 = kFog[k - 1], fk1 = kFog[k];
+          let raised = 0;
+          for (let j = 1; j <= n; j++) {
+            const dj = j === n ? d : d0 + (d - d0) * j / n;
+            const xj = camX + ax * dj, yj = camY + ay * dj;
+            const hj = j === n ? hgt : heightAt(xj, yj);
+            const ysj = j === n ? ys : hy + f * (ch + drop(c, dj) + h0 * vz - hj * vz) / dj;
+            const yij = ysj < 0 ? 0 : (ysj + 0.5) | 0;
+            if (yij >= ytop) continue;
+            if (dLast >= 0 && dj - dLast > gap) rim(sx, ytop, 0.8);
+            paint(sx, yij, ytop, texel(xj, yj, dj, res, fk0 + (fk1 - fk0) * j / n));
+            raised = Math.max(raised, ytop - yij);
+            ytop = yij; dLast = dj;
+            if (ytop <= 0) break;
           }
-          // Haze with distance.
-          const fk = kFog[k];
-          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
-          const col = pack(r, g, b);
-          // A tall span is a slope or cliff face rising toward us. The shade grows smoothly with the
-          // span, and only a real cliff (a tall span) gets a lit lip: a lit band on every sample of a
-          // steady slope striped it like a staircase (t298u).
-          const span = ytop - yi;
-          const fk2 = span <= 3 ? 1 : Math.max(0.8, 1 - (span - 3) * 0.025);
-          const face = fk2 < 1 ? pack(r * fk2, g * fk2, b * (fk2 + 0.04)) : col;
-          const lip = span >= 10 ? 1 : 0;
-          if (step === 1) for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) px[o] = row - yi < lip ? col : face;
-          else for (let row = yi, o = yi * VW + sx; row < ytop; row++, o += VW) { const cc = row - yi < lip ? col : face; for (let kk = 0; kk < step && sx + kk < VW; kk++) px[o + kk] = cc; }
-          ytop = yi;
-          if (ytop <= 0) break;
-        }
+          steep = raised - kFlat[k] / n >= 2;
+        } else if (span > 0) {
+          if (dLast >= 0 && d - dLast > gap) rim(sx, ytop, 0.8);
+          paint(sx, yi, ytop, texel(x, y, d, kRes[k], kFog[k]));
+          ytop = yi; dLast = d;
+          steep = false;
+        } else steep = false;
+        if (ytop <= 0) break;
       }
       if (k >= kN) d = kD[kN - 1];
       this.nearTop[sx] = ytop;
@@ -296,17 +378,53 @@ export class Ground3D {
         continue;
       }
       if (ytop > 0) {
-        const far = inp.far;
-        let lastH = -1, stepPrev = 1;
-        while (d < far) {
-          while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
-          const u = d - c.dp, L = lx * d, dist = Math.hypot(u, L);
+        const far = inp.far, q = this.q;
+        let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d;
+        /** Sample the heightfield at depth dd along this column (into q). */
+        const sampleAt = (dd: number) => {
+          const u = dd - c.dp, L = lx * dd, dist = Math.hypot(u, L);
           const a = dist / RADIUS, cs = Math.cos(a), sn = Math.sin(a) / (dist || 1);
-          const q = this.q;
           q[0] = p[0] * cs + (fw[0] * u + rt[0] * L) * sn;
           q[1] = p[1] * cs + (fw[1] * u + rt[1] * L) * sn;
           q[2] = p[2] * cs + (fw[2] * u + rt[2] * L) * sn;
-          const s = hf.sample(q) ?? (lastH < 0 ? { h: h0, c: null } : null);
+          return hf.sample(q);
+        };
+        /** Draw a far sample if it rises above the silhouette; returns how many rows it raised. */
+        const drawFar = (dd: number, h: number, sm: SkySample) => {
+          const ys = hy + f * (ch + drop(c, dd) - (h - h0) * vz) / dd;
+          const yi = ys < 0 ? 0 : Math.round(ys);
+          if (yi >= ytop) return 0;
+          // A ridge seen over a nearer one: a faint lit line along the nearer crest, so ranges read
+          // as layers fading into the haze instead of one flat cut-out (t382u).
+          if (dd > dDrawn * 1.3 + 4) rim(sx, ytop, 1.22);
+          // Ground colour blended over the four surrounding cells (smoothstep weights, as the height).
+          let c0 = 0, c1 = 0, c2 = 0;
+          for (let i = 0; i < 4; i++) {
+            const w = sm.wt[i], cell = sm.cells[i];
+            if (w < 0.004) continue;
+            const t = cell.water ? Tile.Sea : cell.snow ? Tile.Snow : cell.mountain ? Tile.Mountain : cell.forest ? Tile.Forest : Tile.Ground;
+            const ia = (cell.palA * TILE_KINDS + t) * 3, ib = (cell.palB * TILE_KINDS + t) * 3, m = cell.mix;
+            c0 += (CF[ia] + (CF[ib] - CF[ia]) * m) * w; c1 += (CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m) * w; c2 += (CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m) * w;
+          }
+          // Light from the slope toward the camera: rising ground is lit, the far side of a ridge never shows.
+          const lit = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (h - lastH) * 1.3));
+          // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
+          const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
+          let r = c0 + lit + n, g = c1 + lit + n, b = c2 + lit + n;
+          const k = 1 - Math.exp(-Math.max(0, dd - 16) / fogS);
+          r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
+          const col = pack(r, g, b);
+          for (let row = yi; row < ytop; row++) {
+            let o = row * VW + sx;
+            for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col;
+          }
+          const raised = ytop - yi;
+          ytop = yi; dDrawn = dd;
+          return raised;
+        };
+        while (d < far) {
+          while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
+          const s = sampleAt(d) ?? (lastH < 0 ? { h: h0, c: null } : null);
           const stepD = Math.max(1, d * 0.045);
           if (s && !s.c) {
             // Far cells still loading: a hazy plain to the horizon rather than a gap of sky.
@@ -317,44 +435,24 @@ export class Ground3D {
               ytop = yi;
             }
           } else if (s && s.c) {
-            let ys = hy + f * (ch + drop(c, d) - (s.h - h0) * vz) / d;
-            // A ridge's true crest usually falls between two samples: when this sample raises the
-            // silhouette, probe two depths in the step before it so crests don't snap to the sample
-            // grid (t298u: stair-stepped mountain edges and flat-topped "towers").
-            if (ys < ytop - 0.5 && lastH >= 0) {
-              for (let j = 1; j <= 2; j++) {
-                const dj = d - stepPrev * j / 3;
-                const uj = dj - c.dp, Lj = lx * dj, dist2 = Math.hypot(uj, Lj);
-                const a2 = dist2 / RADIUS, c2 = Math.cos(a2), s2 = Math.sin(a2) / (dist2 || 1);
-                const q2 = this.q2;
-                q2[0] = p[0] * c2 + (fw[0] * uj + rt[0] * Lj) * s2;
-                q2[1] = p[1] * c2 + (fw[1] * uj + rt[1] * Lj) * s2;
-                q2[2] = p[2] * c2 + (fw[2] * uj + rt[2] * Lj) * s2;
-                const sj = hf.sample(q2);
-                if (sj) { const yj = hy + f * (ch + drop(c, dj) - (sj.h - h0) * vz) / dj; if (yj < ys) ys = yj; }
+            const h = s.h;
+            const ys = hy + f * (ch + drop(c, d) - (h - h0) * vz) / d;
+            // A ridge's true crest usually falls between two samples, and snapping it to the sample
+            // grid draws ridges as saw teeth (t298u, t382u). When this sample raises the silhouette,
+            // or the one before did (the crest may lie just past it), re-march the step before it
+            // in thirds and draw those too.
+            let raised = 0;
+            if (lastH >= 0 && (rising || ys < ytop - 1.5)) {
+              for (let j = 2; j >= 1; j--) {
+                const dj = d - stepPrev * j / 3, sj = sampleAt(dj);
+                if (sj && sj.c) { const hj = sj.h; raised += drawFar(dj, hj, sj); lastH = hj; }
               }
+              sampleAt(d);   // restore q (and the sample) for the main sample
             }
-            const yi = ys < 0 ? 0 : Math.round(ys);
-            if (yi < ytop) {
-              const cell = s.c;
-              const t = cell.water ? Tile.Sea : cell.snow ? Tile.Snow : cell.mountain ? Tile.Mountain : cell.forest ? Tile.Forest : Tile.Ground;
-              const ia = (cell.palA * TILE_KINDS + t) * 3, ib = (cell.palB * TILE_KINDS + t) * 3, m = cell.mix;
-              // Light from the slope toward the camera: rising ground is lit, the far side of a ridge never shows.
-              const lit = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (s.h - lastH) * 1.3));
-              // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
-              const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
-              let r = CF[ia] + (CF[ib] - CF[ia]) * m + lit + n, g = CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m + lit + n, b = CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m + lit + n;
-              const k = 1 - Math.exp(-Math.max(0, d - 16) / fogS);
-              r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
-              const col = pack(r, g, b);
-              for (let row = yi; row < ytop; row++) {
-                let o = row * VW + sx;
-                for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col;
-              }
-              ytop = yi;
-              if (ytop <= 0) break;
-            }
-            lastH = s.h;
+            raised += drawFar(d, h, s as SkySample);   // s is the heightfield's sample, restored above
+            rising = raised >= 2;
+            lastH = h;
+            if (ytop <= 0) break;
           }
           d += stepD;
           stepPrev = stepD;
@@ -391,15 +489,29 @@ export class Ground3D {
         fill(x, a, tgt, x + 1, nearTop[x]);
         top[x] = Math.min(nearTop[x], tgt);
       }
-      return;
-    }
-    for (let x0 = 0; x0 + step < VW; x0 += step) {
-      const a = top[x0], b = top[x0 + step];
-      if (a === b) continue;
-      for (let kk = 1; kk < step; kk++) {
-        const x = x0 + kk, tgt = Math.round(a + (b - a) * kk / step);
-        fill(x, a, tgt, x0 + step, VH);
+    } else {
+      for (let x0 = 0; x0 < VW; x0 += step) {
+        const x1 = Math.min(VW - 1, x0 + step), a = top[x0], b = x0 + step < VW ? top[x0 + step] : a;
+        for (let kk = 1; kk < step && x0 + kk < VW; kk++) {
+          const x = x0 + kk;
+          nearTop[x] = Math.min(nearTop[x0], nearTop[x1]);
+          const tgt = a === b ? a : Math.round(a + (b - a) * kk / step);
+          if (tgt !== a) fill(x, a, tgt, x1, VH);
+          top[x] = tgt;
+        }
       }
+    }
+    // Despeckle the far silhouette (t382u): a ridge sampled along each column independently still
+    // leaves one- to three-column spikes and notches. A 7-wide median removes those and a 1-2-1 blur
+    // turns the stairs into slopes. Only where the far field sets the top; the near field is exact.
+    const tgt = despeckle(top, nearTop, this.med);
+    for (let x = 0; x < VW; x++) {
+      const t = top[x], tg = tgt[x];
+      if (tg === t) continue;
+      if (tg < t) {
+        const src = x === 0 ? 1 : x === VW - 1 ? VW - 2 : top[x - 1] <= top[x + 1] ? x - 1 : x + 1;
+        for (let row = Math.max(0, tg); row < t; row++) px[row * VW + x] = px[row * VW + src];
+      } else for (let row = t; row < tg; row++) px[row * VW + x] = sky[row];
     }
   }
 
