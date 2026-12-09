@@ -9,6 +9,8 @@
 // and snaps --px (one UI pixel) to the game canvas's integer scale.
 import '@fontsource/pixelify-sans/latin-400.css';
 import '@fontsource/pixelify-sans/latin-700.css';
+import '@fontsource/atkinson-hyperlegible/latin-400.css';   // t398u: body text, numbers, buttons
+import '@fontsource/atkinson-hyperlegible/latin-700.css';
 import './theme.css';
 import { FRAMES, frameUrl, ICONS, iconUrl, type IconName } from './icons';
 import { pushBack } from './backstack';

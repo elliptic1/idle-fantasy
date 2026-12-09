@@ -1,6 +1,7 @@
 /* 16-bit UI kit (src/ui/pixel.ts): tokens + the .px-* components. Every menu, button, bar and
    dialog in the game uses these, so the whole shell matches the overworld art.
-   Rules: one pixel font, square pixel frames (9-slice border-image from src/ui/icons.ts), flat
+   Rules: two fonts (t398u: the pixel face for titles and headers only, Atkinson Hyperlegible for
+   body text, numbers and buttons so they read at phone size), square pixel frames (9-slice border-image from src/ui/icons.ts), flat
    or banded fills, hard 1-pixel shadows. No rounded corners, blur, soft shadows or smooth web
    gradients. --px is one UI pixel, snapped to the game canvas's whole-number scale. */
 /* Symbols Pixelify Sans lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
@@ -18,7 +19,14 @@
   --sa-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
   --sa-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   --px: 2px;
-  --font: 'Idle Digits', 'Pixelify Sans', 'Idle Symbols', monospace;
+  /* t398u: body text, numbers and buttons use a clean, highly legible face (Atkinson Hyperlegible,
+     bundled via @fontsource; its 0/O, 1/l/I, 5/S and 9 are designed to be told apart). Idle Symbols
+     follows it for the arrows, stars and quest glyphs. Titles and headers keep the pixel stack. */
+  --font: 'Atkinson Hyperlegible', 'Idle Symbols', system-ui, sans-serif;
+  --font-pixel: 'Idle Digits', 'Pixelify Sans', 'Idle Symbols', monospace;
+  /* A hard 1-pixel shadow keeps the contrast; a full UI pixel (--px) only behind pixel titles,
+     where it would double the strokes of the smooth body face. */
+  --text-shadow: 1px 1px 0 var(--ink);
 
   /* Palette (shared with the scene). */
   --ink: #10102a;          /* outlines and text shadow */
@@ -49,20 +57,29 @@
   --row: #1c2a78;          /* list rows inside a window */
   --row-line: #5a6cd0;
 
-  /* Font sizes (whole px). */
-  --fs-xs: 12px;
-  --fs-s: 14px;
-  --fs-m: 16px;
+  /* Font sizes (whole px). t398u: body text is at least 14px (most of it 16px) on a phone. */
+  --fs-xs: 14px;
+  --fs-s: 16px;
+  --fs-m: 17px;
   --fs-l: 20px;
   --fs-xl: 26px;
 }
 /* Wider game frames (tablets): one step up. Container queries style #game's children, which
    pass the sizes down. */
-@container (min-width: 500px) { #game > * { --fs-xs: 14px; --fs-s: 16px; --fs-m: 19px; --fs-l: 24px; --fs-xl: 32px; } }
+@container (min-width: 500px) { #game > * { --fs-xs: 15px; --fs-s: 17px; --fs-m: 19px; --fs-l: 24px; --fs-xl: 32px; } }
 
-/* No anti-aliased UI text where the platform allows it; pixel images stay crisp. */
-html { -webkit-font-smoothing: none; -moz-osx-font-smoothing: grayscale; font-smooth: never; }
+/* Body text is smooth (readable); the pixel titles below stay un-smoothed where the platform allows
+   it; pixel images stay crisp. */
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 img, canvas { image-rendering: pixelated; }
+/* t398u: the pixel font is for titles and headers only (sheet titles, section headers, modal and
+   dialogue titles). Everything else inherits --font. Use .px-title for any new header. */
+.px-title, .sheet-head h1, .px-modal-head h2, .hero-label, .hv-title, .hv-h, .px-dialog-words strong,
+.intro-chapter, .intro-window .intro-name {
+  font-family: var(--font-pixel) !important; -webkit-font-smoothing: none; font-smooth: never;
+  text-shadow: var(--px) var(--px) 0 var(--ink) !important;
+}
+.hero-label > span { font-family: var(--font) !important; -webkit-font-smoothing: antialiased; text-shadow: var(--text-shadow) !important; }
 
 /* ---- PixelPanel: a framed window ------------------------------------------------------ */
 .px-panel {
@@ -72,7 +89,7 @@ img, canvas { image-rendering: pixelated; }
   border-radius: 0;
   background: var(--win) padding-box;
   color: var(--text);
-  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-shadow: var(--text-shadow);
 }
 .px-panel--green { --win: var(--win-green); border-image-source: var(--frame-green); }
 .px-panel--gold { --win: var(--win-gold); border-image-source: var(--frame-gold); }
@@ -114,11 +131,11 @@ img, canvas { image-rendering: pixelated; }
 .px-btn--xp { --face: var(--xp); --hi: var(--xp-hi); --lo: var(--xp-lo); --fg: #0c2a18; }
 .px-btn--menu {
   --face: #2c44b0; --hi: #6a8cf0; --lo: #121c60; --fg: var(--text);
-  text-shadow: var(--px) var(--px) 0 var(--ink);
+  text-shadow: var(--text-shadow);
   text-align: left;
   padding-left: calc(14 * var(--px));
 }
-.px-btn--chip { --face: #2c44b0; --hi: #6a8cf0; --lo: #121c60; --fg: var(--text); min-height: 40px; padding-inline: calc(4 * var(--px)); font-weight: 400; text-shadow: var(--px) var(--px) 0 var(--ink); }
+.px-btn--chip { --face: #2c44b0; --hi: #6a8cf0; --lo: #121c60; --fg: var(--text); min-height: 40px; padding-inline: calc(4 * var(--px)); font-weight: 400; text-shadow: var(--text-shadow); }
 .px-btn--chip.on { --face: var(--gold); --hi: var(--gold-hi); --lo: var(--gold-lo); --fg: #2a1808; text-shadow: none; }
 
 /* The hand cursor: points at the focused / selected entry, bobbing in 1-pixel steps. Menu
@@ -196,7 +213,7 @@ progress.px-bar::-moz-progress-bar { background: linear-gradient(var(--fill-hi) 
   border: var(--px) solid var(--ink); border-radius: 0;
   background: var(--icon-more) right calc(3 * var(--px)) center / calc(3.5 * var(--px)) calc(2.5 * var(--px)) no-repeat, #2c44b0;
   box-shadow: inset var(--px) var(--px) 0 #6a8cf0, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #121c60;
-  color: var(--text); font: 400 var(--fs-s)/1 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink);
+  color: var(--text); font: 400 var(--fs-s)/1 var(--font); text-shadow: var(--text-shadow);
 }
 select option { background: #1a2a80; color: var(--text); }
 
