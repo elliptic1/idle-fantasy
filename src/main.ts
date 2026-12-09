@@ -12,6 +12,7 @@ import { generate } from './sprite-forge.js';
 import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
+import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
 import { centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
@@ -1597,12 +1598,41 @@ function boot() {
   analytics.screen('title');
   showTitle(root, {
     continuing: game.introSeen,
-    onStart: () => {
+    auto: game.introSeen,   // t420u: a returning player's splash fades into the world by itself
+    onStart: auto => {
       analytics.gameStart(game.introSeen, game);
-      initAudio();
-      sfx('select');
+      startAudio(auto);
+      if (!auto) sfx('select');
       if (!game.introSeen) startPrologue();
       else startGame();
+    },
+  });
+}
+
+/** Sound starts on the splash tap; after an automatic fade it starts on the first touch instead. */
+function startAudio(auto = false) {
+  initAudio();
+  if (!auto) return;
+  const unlock = () => { initAudio(); window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true); };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
+}
+
+/** t420u: back after more than 5 minutes away, the splash shows again, then fades into the world. */
+let hiddenAt: number | null = null;
+let splashUp = false;
+function resumeSplash() {
+  if (splashUp || !game.introSeen) return;
+  splashUp = true;
+  const wasPlaying = playing;
+  playing = false;
+  showTitle(root, {
+    continuing: true,
+    auto: true,
+    onStart: () => {
+      splashUp = false;
+      playing = wasPlaying;
+      if (playing && game.pending) showAway();
     },
   });
 }
@@ -1690,6 +1720,9 @@ function updateActivity() {
   if (open === active) return;
   active = open;
   if (open) {
+    const longAway = splashOnResume(hiddenAt, Date.now());
+    hiddenAt = null;
+    if (longAway && playing) resumeSplash();
     settleAbsence(game, Date.now());
     world.resync();
     quests?.syncOffline(); // [quests] credit time away
@@ -1704,6 +1737,7 @@ function updateActivity() {
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     suspendAudio();
+    hiddenAt = Date.now();
     analytics.flush();
   }
   save();
