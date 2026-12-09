@@ -233,9 +233,11 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
   const spots: Spot[] = [];
   const stops: Stop[] = [];
   const spot = (at: Cell, kind: SpotKind, name: string, chest?: number) => spots.push({ at: { ...at }, kind, name, district: districtAt(at), chest });
+  // t381u: an armory town (even a hamlet) always has its armory, placed first so it always fits.
   const want: { kind: BuildingKind; near: DistrictKind; n?: number }[] = [
+    ...(plan.armory ? [{ kind: 'armory' as const, near: 'market' as const }] : []),
     { kind: 'inn', near: 'inn' }, { kind: 'shop', near: 'market' }, { kind: 'church', near: 'temple' },
-    ...(small ? [] : [{ kind: 'armory' as const, near: 'market' as const }, { kind: 'library' as const, near: 'temple' as const }]),
+    ...(small ? [] : [...(plan.armory ? [] : [{ kind: 'armory' as const, near: 'market' as const }]), { kind: 'library' as const, near: 'temple' as const }]),
   ];
   const houses = small ? 2 : big ? 7 : 3;
   for (let i = 0; i < houses; i++) want.push({ kind: 'house', near: small ? (i ? 'temple' : 'inn') : i % 4 === 3 ? 'inn' : i % 4 === 2 && big ? 'temple' : 'residential', n: i % 2 });
@@ -258,7 +260,7 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     }
     return true;
   };
-  const essential = new Set<BuildingKind>(['inn', 'shop', 'church']);
+  const essential = new Set<BuildingKind>(['inn', 'shop', 'church', ...(plan.armory ? ['armory' as const] : [])]);
   let placed: Building | null = null;
   for (const b of want) {
     placed = null;
@@ -486,6 +488,9 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     const c = { x: 1 + h % (W - 2), y: 1 + (h >>> 8) % (H - 3) };
     if (passable(f, c.x, c.y) && (get(c.x, c.y) === T.Floor || get(c.x, c.y) === T.Flower) && reach(c)) { f.hidden = c; break; }
   }
+  // t381u: in an armory town the party heads for the armory first.
+  const smith = plan.armory ? ordered.findIndex(s => s.kind === 'smith') : -1;
+  if (smith > 0) ordered.unshift(...ordered.splice(smith, 1));
   if (f.hidden) ordered.push({ at: f.hidden, kind: 'hidden' });
   ordered.push({ at: start, kind: 'exit' });
   f.stops = ordered;

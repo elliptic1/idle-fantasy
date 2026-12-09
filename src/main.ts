@@ -5,7 +5,7 @@ import { mainN } from './quests/engine';
 import { avatar, camp, item } from './art';
 import {
   attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
-  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryHas, buyTier, moduleState, tierPrice, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
+  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -52,6 +52,7 @@ import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
+import { armoryStock } from './bigworld/armories';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -267,6 +268,7 @@ const world = new World(canvas, game, {
     return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
   },
   itemCard: c => showCard(c),
+  armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
   collected: kind => {
     const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
     el.classList.remove('got');
@@ -405,7 +407,6 @@ function refreshHud() {
   setBadge('gear-ready', badgeText('gear', can, short), can.gear);
   byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
   byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
-  maybeArmoryNews();
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
   else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
   if (hintTimer && performance.now() > hintTimer) hideHint();
@@ -461,6 +462,7 @@ function showSheet(name: string, title: string) {
   // opening a different panel starts at the top. Callers fill `content` synchronously after
   // this returns, so the restore runs once the new rows are in.
   const keep = sheet.open && panel === name ? content.scrollTop : 0;
+  if (panel === 'armory' && name !== 'armory') { armoryOpen = null; world.shopHold = 0; }   // t381u: the party walks on
   panel = name;
   if (ANALYTICS_ENABLED) analytics.screen(name);
   byId('sheet-title').textContent = title;
@@ -679,23 +681,6 @@ function gearRow(i: number) {
     eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
     info.append(eq);
   }
-  if (armoryHas(game, i)) {
-    const price = tierPrice(i, row);
-    const t = button(`Armory T${row.tier + 1} · ${format(price)}\u00a0G`, 'buy armory', () => {
-      const from = { ...row };
-      if (!buyTier(game, i)) return;
-      analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost: price, method: 'armory' });
-      sfx('loot');
-      showNotice({ title: `Tier ${row.tier} ${slots[i % 3].toLowerCase()}!`, detail: `${shopkeeperLine(row.tier)} Level ${row.level} kept.`, gear: i, tone: 'loot' });
-      save();
-      showGear();
-      document.getElementById(`row-${i}`)?.classList.add('just-forged', 'just-bought');
-      refreshHud();
-    });
-    t.id = `tier-${i}`;
-    t.setAttribute('aria-label', `Buy a Tier ${row.tier + 1} ${slots[i % 3].toLowerCase()} for ${heroNames[Math.floor(i / 3)]} at the Armory`);
-    info.append(t);
-  }
   const capped = row.level >= rowCap(game, i);
   const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
     const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
@@ -715,30 +700,70 @@ function gearRow(i: number) {
   return holder;
 }
 
-/** Town Armory: what it stocks now (the highest tier any row can buy next, 0 = nothing new). */
-function armoryStock() {
-  return game.gear.reduce((m, r, i) => armoryHas(game, i) ? Math.max(m, r.tier + 1) : m, 0);
+// ---- t381u: armories are real town shops (bigworld/armories.ts) ----------------------------------
+/** The Gear screen's pointer to the next armory: where, how far, Tier what. */
+function armoryHint() {
+  const next = world.nextArmory();
+  const box = node('div', 'armory-banner');
+  if (!next) {
+    box.append(node('strong', '', 'Every armory visited'), node('small', '', 'Tier 8 is the finest steel there is. Keep upgrading levels here.'));
+    return box;
+  }
+  const tiles = Math.round(angle(world.pos, next.place.p) * RADIUS);
+  const walk = etaSeconds(game.seed, world.pos, next.place.p, 10);
+  box.append(node('strong', '', `Next armory: Tier ${next.tier} gear at ${next.place.name}`),
+    node('small', '', `About ${tiles.toLocaleString('en-US')} tiles away (${duration(walk)} on foot). Walk there and step inside to shop.`));
+  const find = button('Find on Map', 'small', () => { mapSelected = next.place.id; showMap(); });
+  box.append(find);
+  return box;
 }
-const armorySeen = () => moduleState(game, 'armory', 1, { tier: 1, told: 1 });
-const SHOP_LINES = [
-  'The smith grins: “Fresh from the forge. Mind the edge.”',
-  'The armorer: “Came in on this morning’s cart. Feel that balance!”',
-  'The shopkeeper: “Rarest stock I’ve had all season. For you, a fair price.”',
-  'The armorer: “Dwarven work. They don’t make many of these.”',
-  'The smith whispers: “Folk say this was tempered in dragonfire.”',
-  'The shopkeeper: “Heroes from the capital paid double for less.”',
-  'The armorer: “The last of its kind this side of the sea.”',
-];
-const shopkeeperLine = (tier: number) => SHOP_LINES[(tier + game.seed) % SHOP_LINES.length];
 
-/** A new Armory tier came in stock: tell the player once (shopkeeper line, Gear tab sparkle). */
-function maybeArmoryNews() {
-  const stock = armoryStock(), seen = armorySeen();
-  if (!stock || stock <= seen.told) return;
-  seen.told = stock;
-  save();
-  showNotice({ title: `The Armory has Tier ${stock} gear!`, detail: shopkeeperLine(stock), tone: 'loot' });
-  byId('gear').classList.add('armory-new');
+/** Armory shop sheet (FF-style): the keeper's line, NEW on a first visit, Tier N stock for every hero. */
+let armoryOpen: { tier: number; town: string; keeper: string; line: string; first: boolean } | null = null;
+function showArmory(shop = armoryOpen) {
+  if (!shop) return;
+  armoryOpen = shop;
+  showSheet('armory', `${shop.town} Armory`);
+  const head = node('div', `armory-banner${shop.first ? ' fresh' : ''}`);
+  head.append(node('strong', '', `${shop.first ? 'NEW! ' : ''}Tier ${shop.tier} gear`), node('small', '', `${shop.keeper}: \u201c${shop.line}\u201d`));
+  content.append(poolBar('pool-gold', 'gold', 'gold to spend'), head);
+  const stock = armoryStock(game, shop.tier);
+  game.heroes.forEach((h, hero) => {
+    const label = node('h2', 'hero-label', heroNames[hero]);
+    label.append(node('span', '', jobs[h.job].name));
+    content.append(label);
+    const row = node('div', 'armory-hero');
+    row.append(portrait(h.job, isPromoted(game, hero)));
+    const list = node('div', 'armory-items');
+    for (let k = 0; k < 3; k++) {
+      const slot = hero * 3 + k, item = stock.find(x => x.slot === slot);
+      const cur = game.gear[slot];
+      const line = node('div', 'armory-item');
+      if (!item) {
+        line.append(gearPicture(slot), node('small', '', `${gearName(slot)} · Tier ${cur.tier}: as good as it gets here`));
+      } else {
+        const next = { ...cur, tier: shop.tier };
+        const card = itemCard(game, slot, shop.tier, gearName(slot, next), '');
+        const text = node('div', '');
+        text.append(node('strong', '', card.name), node('small', '', `${slots[slot % 3]} · ${card.stats} · Lv ${cur.level} kept`));
+        const buy = button(`${format(item.price)}\u00a0G`, 'buy', () => {
+          const from = { ...cur };
+          if (!buyAt(game, slot, shop.tier)) return;
+          analytics.gearUpgrade({ slot, item: slots[slot % 3].toLowerCase(), level_from: from.level, level_to: from.level, tier_from: from.tier, tier_to: shop.tier, cost: item.price, method: 'armory' });
+          sfx('loot');
+          showNotice({ title: `${card.name}!`, detail: `Tier ${shop.tier} for ${heroNames[hero]} · level ${cur.level} kept.`, gear: slot, tone: 'loot' });
+          save(); refreshHud(); showArmory();
+        });
+        buy.disabled = game.gold < item.price;
+        buy.setAttribute('aria-label', `Buy ${card.name} for ${heroNames[hero]}, ${item.price} gold`);
+        line.append(gearPicture(slot, next), text, buy);
+      }
+      list.append(line);
+    }
+    row.append(list);
+    content.append(row);
+  });
+  content.append(node('p', 'panel-meta', 'Bought gear is equipped at once; the upgrade level is kept. The party waits at the counter while the shop is open.'));
 }
 
 function updateGear() {
@@ -748,8 +773,6 @@ function updateGear() {
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !can.upgrade[i];
-    const t = document.getElementById(`tier-${i}`) as HTMLButtonElement | null;
-    if (t) t.disabled = !can.armory[i];
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
@@ -757,7 +780,6 @@ function updateGear() {
 
 function showGear() {
   showSheet('gear', 'Gear');
-  byId('gear').classList.remove('armory-new');
   const top = poolBar('pool-gold', 'gold', 'gold to spend');
   const best = button('Upgrade best', 'gold-button small', () => {
     const gold0 = game.gold;
@@ -786,22 +808,14 @@ function showGear() {
   }
   // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
   content.append(top);
-  const stock = armoryStock();
-  if (stock) {
-    const fresh = stock > armorySeen().tier;
-    const shop = node('div', `armory-banner${fresh ? ' fresh' : ''}`);
-    shop.append(node('strong', '', fresh ? `New at the Armory: Tier ${stock}!` : `Armory stock: up to Tier ${stock}`), node('small', '', shopkeeperLine(stock)));
-    content.append(shop);
-    armorySeen().tier = Math.max(armorySeen().tier, stock);
-    save();
-  }
+  content.append(armoryHint());   // t381u: tiers are bought at the armories now
   game.heroes.forEach((h, idx) => {
     const label = node('h2', 'hero-label', heroNames[idx]);
     label.append(node('span', '', jobs[h.job].name));
     content.append(label);
     for (let s = 0; s < 3; s++) content.append(gearRow(idx * 3 + s));
   });
-  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}. The Armory sells the next tier (your level is kept); new stock arrives as you reach stronger lands.`));
+  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}. Better tiers are sold at the armories in towns further out (your level is kept).`));
   updateGear();
   close.focus();
 }
@@ -1298,6 +1312,8 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); analytics.settingChange('music', game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
+    // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
+    toggle(() => armoryState(game).auto ? 'Armory auto-buy: on' : 'Armory auto-buy: off', () => { const st = armoryState(game); st.auto = !st.auto; sfx('select'); save(); analytics.settingChange('armory_auto', st.auto); }),
     ...(native ? [toggle(() => notifyState(game).on ? 'Travel notifications: on' : 'Travel notifications: off', () => {
       const st = notifyState(game);
       st.on = !st.on;
@@ -1477,6 +1493,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape' && handleBack()
 window.addEventListener('resize', () => { if (sheet.open) measureChrome(); });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  if (panel === 'armory') { armoryOpen = null; world.shopHold = 0; }   // the party walks on
   releaseSheet?.(); releaseSheet = null;
   panel = '';
   scrim.hidden = true;

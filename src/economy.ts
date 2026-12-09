@@ -106,6 +106,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     iap: { granted: [], owned: [] },
     // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
     gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false,
+    modules: { armories: { ...ARMORY_DEFAULTS, version: 1 } },
   };
 }
 
@@ -431,7 +432,11 @@ export function moduleState<T extends object>(g: Game, key: string, version: num
   let st: T & { version: number };
   if (!old || typeof old !== 'object') st = { ...structuredClone(defaults), version };
   else if ((old.version ?? 0) < version) st = { ...structuredClone(defaults), ...old, ...(migrate?.(old, old.version ?? 0) ?? {}), version };
-  else st = { ...structuredClone(defaults), ...old } as T & { version: number };
+  else {
+    // Current version: fill missing fields in place, so every caller shares one live object.
+    st = old as T & { version: number };
+    for (const [k, v] of Object.entries(structuredClone(defaults))) if (!(k in st)) (st as Record<string, unknown>)[k] = v;
+  }
   g.modules[key] = st;
   return st;
 }
@@ -489,8 +494,36 @@ export function tierPrice(i: number, row: Row) {
 export function legacyTierPrice(i: number, row: Row) {
   return Math.ceil(24000 * 3 ** (row.tier - 1) * [1, 0.8, 0.6][i % 3]);
 }
-/** The Armory stocks the next tier of row i (tier cap of the current encounter level, max 8). */
-export const armoryHas = (g: Game, i: number) => !!g.gear[i] && g.gear[i].tier < MAX_TIER && g.gear[i].tier + 1 <= tierCap(g.level);
+/**
+ * t381u: armories are real town shops (bigworld/armories.ts). Armory N (in a town of the tier-N
+ * lands) sells Tier N gear; the party must have walked there. `known` = highest armory heard of,
+ * `visited` = highest walked into, `seen` = highest whose shop was opened (the NEW sparkle),
+ * `auto` = buy affordable stock on a visit (an optional idle setting, off by default).
+ */
+export interface ArmoryState { known: number; visited: number; seen: number; auto: boolean }
+export const ARMORY_DEFAULTS: ArmoryState = { known: 1, visited: 0, seen: 0, auto: false };
+export const armoryState = (g: Game) => moduleState<ArmoryState>(g, 'armories', 1, ARMORY_DEFAULTS);
+/** Highest armory tier the party has visited (0 = none yet). */
+export const armoryVisited = (g: Game) => (g.modules?.armories as Partial<ArmoryState> | undefined)?.visited ?? 0;
+/** Gold to raise row i to `tier` at an armory (every tier step, the level is kept). */
+export function tierCost(i: number, row: Row, tier: number) {
+  let price = 0;
+  for (let t = row.tier; t < tier; t++) price += tierPrice(i, { level: row.level, tier: t });
+  return price;
+}
+/** Buy Tier `tier` for row i at its armory (the level is kept). False if not affordable or not better. */
+export function buyAt(g: Game, i: number, tier: number) {
+  const row = g.gear[i];
+  if (!row || tier <= row.tier || tier > MAX_TIER) return false;
+  const price = tierCost(i, row, tier);
+  if (g.gold < price) return false;
+  g.gold -= price;
+  row.tier = tier;
+  if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
+  return true;
+}
+/** Some armory the party has walked into stocks the next tier of row i (any of them: the sims and price yardsticks). */
+export const armoryHas = (g: Game, i: number) => !!g.gear[i] && g.gear[i].tier < MAX_TIER && g.gear[i].tier + 1 <= armoryVisited(g);
 export const canBuyTier = (g: Game, i: number) => armoryHas(g, i) && g.gold >= tierPrice(i, g.gear[i]);
 export function buyTier(g: Game, i: number) {
   if (!canBuyTier(g, i)) return false;
@@ -851,6 +884,11 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     g.gems = sanitizeGems(g.gems);
     // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
     g.dragged = g.dragged === true;
+    // t381u: a save from before real armories knows and has visited every tier it could already buy.
+    if (!g.modules.armories) {
+      const top = Math.min(MAX_TIER, Math.max(1, tierCap(g.level), ...g.gear.map((r: Row) => r.tier)));
+      g.modules.armories = { known: Math.min(MAX_TIER, top + 1), visited: top, seen: top, auto: false, version: 1 };
+    }
     // t423u: move gold and XP from the old exponential curve onto the small-numbers one.
     if (g.econ !== ECON_SCALE) rescaleEconomy(g);
     // World rev 7: re-lay an older world before the time away is walked on it.

@@ -1,5 +1,6 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { earnGems, hasteMult } from './gems';
+import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
 import { itemCard, type ItemCard } from './ui/lootCard';
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
@@ -33,7 +34,7 @@ import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
   ACTIVE_BONUS, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
-  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game,
+  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
@@ -89,7 +90,9 @@ const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
 /** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
-const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60, OFFER_WAIT = 6;
+const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
+/** t381u: seconds the party waits at an armory counter (longer while the shop sheet is open, up to this). */
+const ARMORY_HOLD = 90;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
 const DISSOLVE = 0.7;
 /** The interior action bar (a pixel window above the nav tabs): place, progress, and Leave on the right. */
@@ -193,6 +196,8 @@ export interface Signals {
   collected?: (kind: 'gear' | 'gold') => void;
   /** t393u: a found item's reveal card (shown as the prize rises out of the chest). */
   itemCard?: (card: ItemCard) => void;
+  /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
+  armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean }) => void;
 }
 
 /** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
@@ -445,6 +450,8 @@ export class World {
       w.f = tangent(w.p, w.f);
     }
     this.explorer = new Explorer(game.seed, game.world!);
+    // t381u: every armory the party knows of is on the Map (rumoured if not reached yet).
+    for (let t = 1; t <= armoryState(game).known; t++) { const a = armoryOf(game.seed, t); if (a) this.explorer.addRumour(a.place.id); }
     const pole = game.world!.pole;
     this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
     game.world!.pole = this.pole;
@@ -1345,7 +1352,12 @@ export class World {
         }
         // Peaceful visit (design §2.11): every few minutes of travel, sooner in safe lands; not the same town twice in 10 min.
         const gap = this.placeLevel <= this.power - 1 ? TOWN_GAP_SAFE : TOWN_GAP;
-        const visit = this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 && !this.battle && !this.foeNear;
+        // t381u: an armory town is always visited when the party has not been in yet, or when its stock
+        // holds something better the party can afford now (with a note as it walks up).
+        const arm = armoryAt(g.seed, q.id), ast = armoryState(g);
+        const calls = !!arm && (arm.tier > ast.visited || armoryStock(g, arm.tier).some(x => x.price <= g.gold));
+        const visit = (calls || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000) && !this.battle && !this.foeNear;
+        if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
           const b = burst(90, true);
@@ -2685,6 +2697,9 @@ export class World {
     const castle = q.kind === 'castle' || q.kind === 'ruins' ? placeById(g.seed, q.id)?.castle ?? castleOf(g.seed, q.region) : null;
     const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier);
     if (!plan) return false;
+    // t381u: an armory town: its armory building, visited first; walking in counts as visiting it.
+    const arm = plan.kind === 'town' ? armoryAt(g.seed, q.id) : null;
+    if (arm) plan.armory = arm.tier;
     const first = !w.interiors?.[q.id];
     const prog = interiorProgress(w, q.id);
     if (plan.kind === 'dungeon' && prog.b) return false;
@@ -2705,6 +2720,7 @@ export class World {
     this.loadFloor(Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
     if (!resume) {
       if (plan.kind === 'town') {
+        if (arm) this.visitArmory(arm.tier);
         this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
         if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
         track('town_visit', { port: plan.theme === 'port', first, region: q.region });
@@ -2835,6 +2851,8 @@ export class World {
     this.moving = false;
     if (this.resting || this.opening) return;   // a treasure reveal holds the party
     if (s.wait > 0) {
+      // t381u: the party waits at the counter while the armory shop is open.
+      if (this.shopHold > 0) { this.shopHold -= dt; return; }
       s.wait -= dt;
       if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
       return;
@@ -3013,9 +3031,13 @@ export class World {
         break;
       }
       case 'smith': case 'merchant': {
-        talk(stop.kind, '');
-        s.offer = this.makeOffer(stop.kind);
-        s.wait = s.offer ? OFFER_WAIT : 0.8;
+        // t381u: tiers are bought only at the armories (bigworld/armories.ts), in their towns.
+        const { n, line } = talk(stop.kind, '');
+        if (stop.kind === 'smith' && s.plan.armory) { this.armoryCounter(s.plan.armory, n); break; }
+        const next = this.nextArmory();
+        const hint = stop.kind === 'smith' && next ? `Our forge only mends. For Tier ${next.tier} steel, the armory at ${next.place.name} is the place.` : line;
+        if (hint) say(n.at, hint, 3);
+        s.wait = hint ? 3 : 0.8;
         break;
       }
       case 'chapel': {
@@ -3051,9 +3073,8 @@ export class World {
       }
       case 'shop': {
         const { n, line } = talk('shopkeeper', placeLine('shop', g.seed, town, day));
-        say(n.at, line, 4.5);
-        s.offer = this.makeOffer('merchant');
-        s.wait = s.offer ? 4.5 : 2;
+        say(n.at, line, 3);
+        s.wait = 3;
         break;
       }
       case 'church': {
@@ -3236,24 +3257,57 @@ export class World {
     return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
   }
 
-  /** Armory (weapon or armor) and shop (trinket) offers: one item each per castle per day (design §2.10). */
-  private makeOffer(kind: 'smith' | 'merchant'): Offer | null {
-    const g = this.game, prog = this.progress();
-    const day = Math.floor(Date.now() / 86_400_000);
-    if (prog.o !== day) { prog.o = day; prog.bought = 0; }
-    const bit = kind === 'smith' ? 1 : 2;
-    if ((prog.bought ?? 0) & bit) return null;
-    const tier = Math.max(1, tierCap(this.interiorLevel()));
-    let slot = -1;
-    for (let i = 0; i < 4; i++) for (const k of kind === 'smith' ? [0, 1] : [2]) {
-      const sl = i * 3 + k;
-      if (g.gear[sl].tier < tier && (slot < 0 || g.gear[sl].tier < g.gear[slot].tier)) slot = sl;
+  /** t381u: the next armory the party has heard of but not walked into (null when all are visited). */
+  nextArmory() {
+    const st = armoryState(this.game);
+    if (st.visited >= MAX_TIER) return null;
+    return armoryOf(this.game.seed, Math.max(st.visited + 1, 1));
+  }
+
+  /** t381u: hold the town visit while the armory shop is open (main.ts), at most ARMORY_HOLD seconds. */
+  shopHold = 0;
+
+  /** t381u: walked into armory N: visited, and the next armory is heard of (rumour, journal, toast). */
+  private visitArmory(tier: number) {
+    const g = this.game, st = armoryState(g), w = g.world!;
+    if (tier <= st.visited) return;
+    st.visited = tier;
+    st.known = Math.max(st.known, tier);
+    const next = armoryOf(g.seed, tier + 1);
+    if (next && st.known < tier + 1) {
+      st.known = tier + 1;
+      this.explorer.addRumour(next.place.id);
+      const text = `The armory at ${next.place.name} sells Tier ${tier + 1} gear, about ${Math.round(angle(this.pos, next.place.p) * RADIUS).toLocaleString('en-US')} tiles from here.`;
+      const log = w.rumours ?? (w.rumours = []);
+      log.push({ text, who: 'the smith', place: this.inside?.plan.name ?? this.placeName, at: Date.now() });
+      if (log.length > 12) log.splice(0, log.length - 12);
+      this.events.emit('place_rumoured', { id: next.place.id, name: next.place.name, kind: next.place.kind });
+      this.signals.toast({ title: `Rumour: an armory at ${next.place.name}`, detail: `The smith says it sells Tier ${tier + 1} gear. It is on your Map now.`, tone: 'region' });
     }
-    if (slot < 0) return null;
-    // Priced like the Town Armory: every tier step from the row's tier to the offered one.
-    let price = 0;
-    for (let t = g.gear[slot].tier; t < tier; t++) price += tierPrice(slot, { level: g.gear[slot].level, tier: t });
-    return { slot, tier, price, bit, label: `Buy Tier ${tier} ${slots[slot % 3]} · ${format(price)} G` };
+    this.signals.save();
+  }
+
+  /** t381u: at armory N's counter: the shop opens (or, with auto-buy on, the party buys what it can afford). */
+  private armoryCounter(tier: number, keeper: { name: string; at: Cell }) {
+    const s = this.inside!, g = this.game, st = armoryState(g);
+    this.visitArmory(tier);
+    const first = st.seen < tier;
+    st.seen = Math.max(st.seen, tier);
+    const line = keeperLine(tier, first);
+    s.bubble = { at: keeper.at, lines: wrap(line, 27, 5), t: 3.5 };
+    if (st.auto) {
+      const bought = autoBuy(g, tier);
+      if (bought.length) {
+        this.signals.sound('loot');
+        this.signals.toast({ title: `Bought ${bought.length} Tier ${tier} item${bought.length > 1 ? 's' : ''}`, detail: `At ${s.plan.name} (auto-buy is on in Settings)`, gear: bought[0], tone: 'loot' });
+        this.signals.save();
+      }
+      s.wait = 3;
+      return;
+    }
+    this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first });
+    s.wait = ARMORY_HOLD;
+    this.shopHold = this.signals.armoryShop ? ARMORY_HOLD : 0;
   }
 
   private buyOffer() {
@@ -3556,7 +3610,7 @@ export class World {
         const O = OFFER_BTN, afford = g.gold >= s.offer.price;
         box(ctx, ink, O.x, O.y, O.w, O.h);
         box(ctx, afford ? '#3c6a3c' : '#4a3c3c', O.x + 1, O.y + 1, O.w - 2, O.h - 2);
-        box(ctx, '#ffffff30', O.x + 1, O.y + 1, Math.round((O.w - 2) * clamp(s.wait / OFFER_WAIT, 0, 1)), 2);
+        box(ctx, '#ffffff30', O.x + 1, O.y + 1, Math.round((O.w - 2) * clamp(s.wait / 6, 0, 1)), 2);
         text(s.offer.label, 90, O.y + 12.5, afford ? '#fff6c2' : '#c8b8b8', 7);
       }
     }

@@ -22,7 +22,7 @@ test('costs (t423u): gentle level and upgrade curves in the hundreds and low tho
   for (let l = 1; l < 80; l++) assert.ok(E.levelCost(l + 1) > E.levelCost(l), `levelCost rises at ${l}`);
 });
 
-test('Town Armory: x3 tier ladder, weapon > armor > trinket, keeps the level, gated by the tier cap', () => {
+test('Armory tiers: a gentle ladder, weapon > armor > trinket, keeps the level, sold only by armories visited (t381u)', () => {
   // t423u: a gentle ladder, 200 gold for the first tier up to about 2,400 for the last.
   for (let t = 1; t < 8; t++) {
     assert.equal(E.tierPrice(0, { level: 1, tier: t }), Math.round(200 * t ** 1.2 / 10) * 10);
@@ -36,15 +36,23 @@ test('Town Armory: x3 tier ladder, weapon > armor > trinket, keeps the level, ga
   g.level = 0;
   assert.equal(E.tierCap(0), 1);
   assert.ok(!E.armoryHas(g, 0) && !E.buyTier(g, 0), 'nothing in stock at the start');
-  g.level = 4;   // tierCap 4
+  g.level = 4;   // strong lands, but no armory walked into yet: still nothing
+  assert.ok(!E.armoryHas(g, 0));
+  E.armoryState(g).visited = 4;
   g.gear[0].level = 17;
   const gold = g.gold;
   assert.ok(E.buyTier(g, 0));
   assert.deepEqual(g.gear[0], { level: 17, tier: 2 }, 'tier +1, level kept');
   assert.equal(gold - g.gold, 200);
   while (E.buyTier(g, 0));
-  assert.equal(g.gear[0].tier, E.tierCap(4), 'stops at the tier cap of the current lands');
-  g.level = 40;
+  assert.equal(g.gear[0].tier, 4, 'stops at the best armory visited');
+  // At armory N's counter a row jumps straight to Tier N, paying every step.
+  const row = { ...g.gear[1] }, cost = E.tierCost(1, row, 6), g1 = g.gold;
+  assert.ok(E.buyAt(g, 1, 6));
+  assert.equal(g1 - g.gold, cost);
+  assert.deepEqual(g.gear[1], { level: row.level, tier: 6 });
+  assert.ok(!E.buyAt(g, 1, 5), 'never a step down');
+  E.armoryState(g).visited = 8;
   while (E.buyTier(g, 0));
   assert.equal(g.gear[0].tier, E.MAX_TIER);
   g.gold = 0;
@@ -101,16 +109,12 @@ test('drops: battle gear 0.75% + 0.5% per loot perk, chests 1 in 12 (world.ts)',
   assert.match(src, /hash\(g\.seed, g\.chests, 5\) % 12 === 0/);
 });
 
-test('afford: Armory tiers count toward the Gear badge only when in stock and affordable', async () => {
+test('afford (t381u): Armory tiers never badge the Gear tab (they are bought in the armory towns)', async () => {
   const { affordable, badgeText } = await import('../src/afford');
   const g = E.newGame(0, 3);
-  g.level = 4; g.gold = 0;
-  g.gear.forEach(r => { r.level = E.rowCap(g, 0); });   // no upgrades possible
+  g.level = 4; g.gold = 1e9;
+  E.armoryState(g).visited = 8;
+  g.gear.forEach((r, i) => { r.level = E.rowCap(g, i); });   // no upgrades possible
   assert.equal(affordable(g).gear, 0);
-  g.gold = E.tierPrice(2, g.gear[2]);   // exactly one trinket tier (the cheapest row kind)
-  const a = affordable(g);
-  assert.ok(a.armory[2] && !a.armory[0]);
-  assert.equal(badgeText('gear', a), `Armory! ${a.gear}`);
-  g.level = 0;   // tier cap 1: nothing in stock
-  assert.equal(affordable(g).gear, 0);
+  assert.equal(badgeText('gear', affordable(g)), null);
 });

@@ -28,6 +28,9 @@ export function spendAll(g: E.Game) {
     if (!best) break;
     (best as { buy: () => unknown }).buy();
   }
+  // t381u: armories are town shops; the party walks into armory N as it reaches the tier-N lands
+  // (bigworld/armories.ts puts it there, on the way out), so the sim marks it visited then.
+  const st = E.armoryState(g); st.visited = Math.max(st.visited, E.tierCap(g.level));
   E.buyTiers(g);
   E.upgradeBest(g);
 }

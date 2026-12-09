@@ -55,6 +55,8 @@ export interface InteriorPlan {
   castle?: Castle;
   /** Towns: size from the place catalog (places.ts); otherwise town-gen picks by hash. */
   tier?: TownTier;
+  /** t381u: this town holds armory N (bigworld/armories.ts): it always has an armory building, visited first. */
+  armory?: number;
 }
 
 export const THEMES: Record<Theme, { wall: string; top: string; floor: string; floor2: string; accent: string; hazard: string; label: string }> = {

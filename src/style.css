@@ -298,6 +298,16 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 @keyframes sparkle { 0%, 100% { opacity: 0; transform: translateY(2px); } 50% { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .armory-banner.fresh::after, .forge-row.just-bought::after, #gear.armory-new::after { animation: none; opacity: .8; } }
 .small { min-height: 44px; font-size: var(--fs-s); }
+/* t381u: the armory shop (one row per hero: portrait, then weapon / armor / trinket stock). */
+.armory-hero { display: flex; gap: calc(3 * var(--px)); align-items: flex-start; margin-bottom: calc(3 * var(--px)); }
+.armory-hero > .portrait { flex: none; }
+.armory-items { flex: 1; min-width: 0; display: grid; gap: calc(2 * var(--px)); }
+.armory-item { display: flex; align-items: center; gap: calc(3 * var(--px)); padding: calc(2 * var(--px)); border: var(--px) solid var(--ink); background: #00000038; }
+.armory-item > div { flex: 1; min-width: 0; display: grid; }
+.armory-item strong { color: #ffe9a0; overflow-wrap: anywhere; }
+.armory-item small { color: var(--text); font-size: var(--fs-s); overflow-wrap: anywhere; }
+.armory-item .buy { flex: none; }
+.armory-banner .small { justify-self: start; }
 .party-row select { max-width: 37%; }
 .job-row { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); padding: var(--px) 0; border-bottom: var(--px) solid #00000055; font-size: var(--fs-s); }
 .job-card strong { overflow-wrap: anywhere; }
