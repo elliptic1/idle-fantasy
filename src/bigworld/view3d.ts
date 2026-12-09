@@ -34,13 +34,19 @@ const PX_CLOSE = 18;
 /** Camera pitch toward the party (degrees): 35-45 reads as "behind and above". */
 export const PITCH = 40;
 
-function make(pxPerTile: number, heroScale: number): Cam {
-  const hy = 74;
+function make(pxPerTile: number, heroScale: number): Cam { return camOf(pxPerTile, heroScale); }
+
+/**
+ * A camera with the party's feet at PARTY_Y: `pxPerTile` there, looking down at `pitch` degrees, the
+ * flat-ground vanishing line at row `hy`, altitude drawn at `vz`. The chase views use the defaults;
+ * the scout camera (scoutcam.ts, t419u) climbs and tilts with the same model.
+ */
+export function camOf(pxPerTile: number, heroScale: number, pitch = PITCH, hy = 74, vz = 0.42): Cam {
   const h = (PARTY_Y - hy) / pxPerTile;
-  const dp = h / Math.tan(PITCH * Math.PI / 180);
+  const dp = h / Math.tan(pitch * Math.PI / 180);
   const f = (PARTY_Y - hy) * dp / h;
   const rv = 520 * (h / 10.1);
-  return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz: 0.42, heroScale };
+  return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz, heroScale };
 }
 
 /** The default close chase view, and the widest view a pinch can pull out to. */

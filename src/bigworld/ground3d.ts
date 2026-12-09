@@ -87,6 +87,8 @@ export interface GroundInput {
   clock: number;
   /** Columns per sample (1 full, 2 half) and the far-field distance. */
   step: number; far: number;
+  /** Far-field step multiplier (1 normal; the high scout camera samples distant ground coarser, t419u). */
+  farStep?: number;
 }
 
 export class Ground3D {
@@ -126,7 +128,9 @@ export class Ground3D {
     this.kCam = c; this.kH0 = h0; this.kFogS = fogS;
     // Rows under the bottom bar (about row 296 down) are hidden: start the march just above it.
     let d = depthOfRow(c, VH - 20), n = 0, bin = 0;
-    while (n < 512 && d < 90) {
+    // The near field reaches the far edge of the chart (a high scout camera stands well behind the party, t419u).
+    const nearMax = Math.max(90, c.dp + WIN / 2 + 2);
+    while (n < 512 && d < nearMax) {
       this.kD[n] = d;
       this.kBase[n] = c.hy + c.f * (c.h + drop(c, d) + h0 * c.vz) / d;
       this.kScale[n] = c.f * c.vz / d;
@@ -378,7 +382,7 @@ export class Ground3D {
         continue;
       }
       if (ytop > 0) {
-        const far = inp.far, q = this.q;
+        const far = inp.far, q = this.q, farK = inp.farStep ?? 1;
         let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d;
         /** Sample the heightfield at depth dd along this column (into q). */
         const sampleAt = (dd: number) => {
@@ -425,7 +429,7 @@ export class Ground3D {
         while (d < far) {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const s = sampleAt(d) ?? (lastH < 0 ? { h: h0, c: null } : null);
-          const stepD = Math.max(1, d * 0.045);
+          const stepD = Math.max(1, d * 0.045 * farK);
           if (s && !s.c) {
             // Far cells still loading: a hazy plain to the horizon rather than a gap of sky.
             const ys = hy + f * (ch + drop(c, d)) / d, yi = ys < 0 ? 0 : Math.round(ys);
