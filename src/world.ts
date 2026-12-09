@@ -60,6 +60,8 @@ import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
+import { specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
 import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 
 setNumberFormat(format);
@@ -322,6 +324,9 @@ export class World {
   private stallWalk = 0;
   private stalls = 0;
   private noWayFor = '';
+  /** Landmark arrival moment (t400u) and where its card sits on screen this frame. */
+  private arrival: Arrival | null = null;
+  private arrivalAt: { x: number; y: number } | null = null;
   private courseAt = 0;
   private aim: V3 | null = null;
   private aimAt = 0;
@@ -700,6 +705,7 @@ export class World {
     this.chart.update(this.chartFocus());
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
+    this.updateArrival(dt);
     if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
     this.updateAmbient(dt);
     this.updateTravel(dt);
@@ -1316,6 +1322,29 @@ export class World {
   }
 
   /** The Walk there goal cannot be reached on foot from here: stop at the nearest point and say so (once). */
+  /** Procedural look of a chunk landmark (t396u); other places keep their fixed sprites. */
+  private lmSpec(q: { kind: string; id: string; name: string; region: number }): LandmarkSpec | undefined {
+    return q.kind === 'landmark' ? specOfPoi(this.game.seed, q) : undefined;
+  }
+
+  /** Step the landmark arrival moment: the party holds still while it plays; a fight ends it. */
+  private updateArrival(dt: number) {
+    const a = this.arrival;
+    if (!a) return;
+    if (this.battle) a.skip();
+    a.step(dt);
+    if (a.done) this.arrival = null;
+  }
+
+  /** A tap during the arrival moment skips to its end. */
+  private skipArrival() {
+    const a = this.arrival;
+    if (!a || a.left <= 0.7) return false;   // already easing out: the tap goes to the view
+    a.skip();
+    this.pauseUntil = Math.min(this.pauseUntil, this.clock + a.left);
+    return true;
+  }
+
   private noWay() {
     const w = this.game.world!, d = w.dest;
     this.path = []; this.detourSide = 0; this.bent = false;
@@ -1385,6 +1414,13 @@ export class World {
         if (!isNew) return;
         ex.record(entry); ex.mark(q.id, now);
         this.events.emit('landmark_reached', { id: q.id, kind: q.kind, name: q.name, regionId: q.region });
+        // First visit to a landmark: the arrival moment (t400u) shows its name and lore instead of a toast.
+        const moment = q.kind === 'landmark' && !this.battle && !this.foeNear && !arrivalSeen(g, q.id);
+        if (moment) {
+          markArrival(g, q.id);
+          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q));
+          this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
+        }
         // Now and then a discovery hides a chest.
         if (hash(g.seed, hashId(q.id), 53) % 100 < 15 && !this.treasure) {
           const c = walk(q.p, rightOf(this.pos, this.heading), 1.5).p;
@@ -1392,7 +1428,7 @@ export class World {
         }
         const b = burst(30, false);
         this.signals.sound('region');
-        this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
+        if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
         break;
       }
       case 'shard': {
@@ -2224,7 +2260,7 @@ export class World {
   get zoomLevel() { return this.zoomGoal; }
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
-  get camera(): Cam { return camAt(this.zoom, 1 + (STAGE_CLOSER - 1) * this.stageK); }
+  get camera(): Cam { return camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1)); }
 
   /**
    * The chase camera (design §3.3): the ground ray-marched from behind and above the party, then
@@ -2309,16 +2345,24 @@ export class World {
     if (this.ring?.trees.length && this.stageK > 0.01) this.drawRing(objs, cam, h0);
     this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
+    const arr = this.arrival, labels: { name: string; x: number; y: number; a: number }[] = [];
+    this.arrivalAt = null;
+    let arrC: { x: number; y: number } | null = null;
     for (const poi of chart.pois) {
       const s = proj(poi.cx, poi.cy);
       if (!s || s.d > 62) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
-      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K;
-      const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
-      const la = laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
+      const spec = this.lmSpec(poi);
+      const here = arr?.id === poi.id;
+      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (here ? arr!.scale : 1);
+      if (here) { arrC = { x: poi.cx, y: poi.cy }; this.arrivalAt = { x: s.x, y: s.y - ((spec?.h ?? 32) + 8) * pk - 4 }; }
+      // Landmarks already visited wear a small name label when near (t400u).
+      else if (spec && s.d < 26 && this.explorer.known(poi.id)) labels.push({ name: poi.name, x: s.x, y: s.y - spec.h * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
+      const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
+      const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
       at(s, pk * (ar ? ar.scale : 1), () => {
-        ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id));
+        ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec);
         if ((poi.kind === 'town' || poi.kind === 'port') && this.light.night + this.light.warm > 0.05) {
           const m = ctx.getTransform();   // lit windows after the night tint (t389u)
           for (const [wx, wy] of TOWN_WINDOWS) this.lamps.push({ x: (m.e + m.a * wx) / BASE, y: (m.f + m.d * wy) / BASE, k: m.a / BASE });
@@ -2395,7 +2439,12 @@ export class World {
         (this.drift ??= new Drift(hash(g.seed, 0x5a, 3))).apply(spots, dt, this.moving, this.room);
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
-          const s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
+          let s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
+          // Arrival (t400u): the party gathers round the landmark as it would round a foe.
+          if (s && arr && arrC && arr.k > 0) {
+            const o = ARRIVAL_SPOTS[i], t = proj(arrC.x + g3.fx * o.fwd + g3.rx * o.side, arrC.y + g3.fy * o.fwd + g3.ry * o.side);
+            if (t) s = { d: s.d + (t.d - s.d) * arr.k, x: s.x + (t.x - s.x) * arr.k, y: s.y + (t.y - s.y) * arr.k, k: s.k };
+          }
           if (!s) continue;
           const fall = d && !d.respawned ? clamp((d.t - i * 0.15) / (FALL - 0.45), 0, 1) : 0;
           const rise = d && d.respawned ? clamp((d.t - FALL - DIM) / RISE, 0, 1) : 1;
@@ -2420,6 +2469,7 @@ export class World {
       if (this.resting) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
+    for (const l of labels) if (!b) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after).
     if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b && pc) {
@@ -2441,6 +2491,7 @@ export class World {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
+    if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W);
     this.drawHp();
     this.drawOpening();
     this.drawFloats();
@@ -2505,7 +2556,7 @@ export class World {
         ctx.scale(Math.max(0.16, k), Math.max(0.16, k));
         // Distant places fade into the haze, so they sit in the same air as the far terrain.
         ctx.globalAlpha = 1 - hz * 0.6;
-        poiSprite(ctx, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id));
+        poiSprite(ctx, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id), this.lmSpec(q));
         ctx.restore();
       } });
     }
@@ -3475,6 +3526,7 @@ export class World {
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
   tap(x: number, y: number): boolean {
     const s = this.inside;
+    if (!s && this.skipArrival()) return true;
     if (!s) return this.tapView(x, y);
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;

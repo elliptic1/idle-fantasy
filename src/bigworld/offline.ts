@@ -12,6 +12,7 @@ import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
 import { offlineEncounter } from './engage';
+import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, turn, walk, type V3 } from './sphere';
 import {
   BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, REGEN, REST_AT, REST_RATE, REST_UNTIL,
@@ -106,6 +107,8 @@ export interface WalkResult {
   stuck?: string;
   /** [t399u] Groups passed up as no test, groups kept clear of or outrun, and ambushes suffered. */
   skipped?: number; fled?: number; ambushes?: number;
+  /** t400u: landmark arrival moments played on the way (each costs ARRIVAL_SECS of game time). */
+  arrivals?: number;
   /** Seconds the party spent stalled (beaten back, farming the last safe zone, or held at a wall). */
   stalled?: number;
   /** Gold from chests and small dungeons found on the way (paid with the away rewards). */
@@ -261,7 +264,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
           out.cells += ex.reveal(p, src);
           for (const q of chart.globalTile(p).chunk.pois) {
             if (!PASSIVE.has(q.kind) || angle(p, q.p) * RADIUS > 4) continue;
-            if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) out.found.push(q.name);
+            if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) {
+              out.found.push(q.name);
+              // t400u: a first landmark visit plays its arrival moment (marked seen, so it won't replay live).
+              if (q.kind === 'landmark' && !arrivalSeen(g, q.id)) { markArrival(g, q.id); t += ARRIVAL_SECS; out.arrivals = (out.arrivals ?? 0) + 1; }
+            }
           }
         }
       }
