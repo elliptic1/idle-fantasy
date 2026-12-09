@@ -5,6 +5,10 @@
    gradients. --px is one UI pixel, snapped to the game canvas's whole-number scale. */
 /* Symbols Pixelify Sans lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
 @font-face { font-family: 'Idle Symbols'; src: url(./fonts/idle-symbols.woff2) format('woff2'); font-display: block; }
+/* Digits only (t372u: Pixelify's 9 and 5 read as S, its 0 as O): tools/pixel-digits.py. Listed first,
+   limited to 0-9 by unicode-range, so numbers use these and every letter stays Pixelify Sans. */
+@font-face { font-family: 'Idle Digits'; src: url(./fonts/idle-digits.woff2) format('woff2'); font-weight: 400; font-display: block; unicode-range: U+0030-0039; }
+@font-face { font-family: 'Idle Digits'; src: url(./fonts/idle-digits-bold.woff2) format('woff2'); font-weight: 700; font-display: block; unicode-range: U+0030-0039; }
 :root {
   /* Android edge to edge (t296u): the system bar / cutout insets. env() works on WebView 140+ with
      viewport-fit=cover; Capacitor's SystemBars also injects --safe-area-inset-* from WindowInsets,
@@ -14,7 +18,7 @@
   --sa-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
   --sa-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   --px: 2px;
-  --font: 'Pixelify Sans', 'Idle Symbols', monospace;
+  --font: 'Idle Digits', 'Pixelify Sans', 'Idle Symbols', monospace;
 
   /* Palette (shared with the scene). */
   --ink: #10102a;          /* outlines and text shadow */
