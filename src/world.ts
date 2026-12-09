@@ -24,6 +24,7 @@ import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { lineClear, planRoute } from './bigworld/path';
 import { LongRoute } from './bigworld/route';
+import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
@@ -195,7 +196,11 @@ interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: numbe
  * An encounter: `look` / `name` are the leader's look and the group's label. `group` (2-6 members,
  * foe-group.ts) is absent for a lone monster, which keeps the classic spot in front of the party.
  */
-interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[] }
+interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[];
+  /** [t399u] Wild groups: temperament and pace, the party's call, and a chase under way (with its outcome). */
+  traits?: FoeTraits; pick?: Pick; chase?: { outcome: 'caught' | 'escaped'; t: number; ambush: boolean }; passed?: boolean;
+  /** Left behind (bubble shown): it stays on the map until well off screen, and no longer matters. */
+  left?: boolean }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
 type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot'; at: Cell; index?: number };
@@ -237,6 +242,8 @@ interface Battle {
   foe: Target; hp: number; max: number; elapsed: number;
   /** [groups] Every member, leader first; KO'd members stay in the list with hp 0 (their turns are skipped). */
   foes: Member[]; archetypes: number[];
+  /** [t399u] Caught by a faster monster: the foes take the first turn of round one. */
+  ambush?: boolean;
   actions: number[]; swing: number[]; cast: number[];
   floats: Float[]; fx: Fx[]; flash: number; done: number;
   /** [jobs] damage dealt this fight (balance clamp, jobs/balance.ts): HP actually removed, splash included. */
@@ -723,7 +730,7 @@ export class World {
     this.ageFloats(dt);
 
     if (this.battle) this.fight(dt);
-    else if (!this.travel && !this.resting && !this.opening) this.explore();
+    else if (!this.travel && !this.resting && !this.opening) this.explore(dt);
     this.emitPlace();
 
     if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
@@ -998,9 +1005,20 @@ export class World {
     const dest = this.game.world!.dest;
     if (idle) this.updateLong();
     if (idle) {
-      const goal = this.enemy ?? this.treasure;
+      // [t399u] Only a group worth fighting (or one that caught the party) pulls it off its way;
+      // a chaser it can outrun, or a group too dangerous to face, it turns away from.
+      const e = this.enemy;
+      const goal = e && this.worthFighting(e) ? e : this.treasure;
+      const near = e && !e.left && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
+      const shun = near && (near.chase || near.pick?.choice === 'avoid') ? near : null;
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
-      if (goal && angle(goal.p, this.pos) * RADIUS < 16) { target = goal.p; why = 'goal'; }
+      if (shun) { target = walk(this.pos, bearingTo(this.pos, shun.p).map(x => -x) as V3, 10).p; why = 'goal'; }
+      else if (near && this.local(near.p).fwd > 0) {
+        // Walking on past a group it will not fight: give it a few tiles' berth, on the side it is already on.
+        const side = this.local(near.p).side > 0 ? -1 : 1;
+        target = walk(near.p, rightOf(near.p, this.game.world!.f).map(x => x * side) as V3, 4).p; why = 'goal';
+      }
+      else if (goal && angle(goal.p, this.pos) * RADIUS < 16) { target = goal.p; why = 'goal'; }
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
       else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) this.wander = null;   // walking round a range: no side trips until the way on is open
@@ -1413,7 +1431,7 @@ export class World {
     if (this.boat && this.moving) this.seaTiles += SPEED * dt;
   }
 
-  private explore() {
+  private explore(dt = 1 / 30) {
     const g = this.game;
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, this.region);
@@ -1468,15 +1486,54 @@ export class World {
       // ship) always come alone, and sea packs come from the rest of the sea roster.
       const count = special ? 1 : rare ? Math.min(5, n) : n;
       if (count > 1) this.rollGroup(enemy, count, roll, pal, sea);
+      // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
+      enemy.traits = foeTraits(g.seed, roll, archetype);
+      enemy.pick = pickBattle(g, {
+        hp: g.hp ?? 1, power: this.power, level: enemy.level ?? g.level, size: look.size, count: enemy.group?.length ?? 1,
+        need: nextNeed(g), urgent: !!g.world!.dest, behind: farming(g.world!, this.power),
+        quest: questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat),
+      });
       this.enemy = enemy;
     }
     if (this.enemy) {
+      const e = this.enemy;
+      // [t399u] Groups the party passes up: a provoked one gives chase, and the faster side wins.
+      if (this.passingUp(e)) {
+        const d = angle(e.p, this.pos) * RADIUS;
+        if (e.left) {
+          if (d > 26) { this.enemy = null; this.nextEnemy = this.clock + 0.8; }
+          return;
+        }
+        if (!e.chase && e.traits && provoked(e.traits, d)) {
+          const pace = partyPace(g);
+          e.chase = { outcome: chase(e.traits, pace), t: 0, ambush: ambushed(e.traits, pace) };
+        }
+        if (e.chase) {
+          e.chase.t += dt;
+          // The chaser closes in when it is the faster, and falls behind when it is not.
+          const pace = e.chase.outcome === 'caught' ? 1.7 : 0.75;
+          const to = bearingTo(e.p, this.pos);
+          if (d > 0.8) e.p = walk(e.p, to, Math.min(d - 0.8, SPEED * pace * dt)).p;
+          if (e.chase.outcome === 'escaped' && (e.chase.t > 4 || d > e.traits!.aggro + 8)) { this.skipped(e, 'fled!'); return; }
+        } else if (!e.passed && d < 6) e.passed = true;
+        else if (e.passed && d > 8) { this.skipped(e, e.pick!.choice === 'avoid' ? 'fled!' : 'ignored'); return; }
+        if (!e.chase || e.chase.outcome === 'escaped') {
+          if (d > 26) { this.enemy = null; this.nextEnemy = this.clock + 0.8; }
+          return;
+        }
+      }
       const l = this.local(this.enemy.p);
       // A group stops the party a step further out (its front row stands a little ahead).
       const engage = this.enemy.boss ? 3 : this.enemy.group ? 2.2 : 1.5;
       const near = Math.hypot(l.side, l.fwd) < engage;
       if (near) {
+        if (e.chase?.ambush) this.heroFloats.push({ text: 'ambushed!', color: '#ff8a7a', age: 0, x: 0, y: -12 });
+        if (e.chase) {
+          const outcome = e.chase.ambush ? 'ambushed' : 'caught';
+          this.events.emit('encounter', { name: e.name, choice: e.pick!.choice, outcome, text: outcome === 'ambushed' ? `Ambushed by ${e.name}!` : `${e.name} ran the party down.` });
+        }
         this.startBattle(this.enemy);
+        if (e.chase?.ambush && this.battle) this.battle.ambush = true;
         this.enemy = null;
       } else if (Math.hypot(l.side, l.fwd) > 26) {
         // 26 tiles is well off screen (the view spans about 9 tiles to each side and 21 ahead).
@@ -1484,6 +1541,23 @@ export class World {
         this.nextEnemy = this.clock + 0.8;
       }
     }
+  }
+
+  /** [t399u] A wild group the party chose not to fight (and has not been run down by yet). */
+  private passingUp(e: Target) { return !!e.pick && e.pick.choice !== 'fight'; }
+
+  /** [t399u] Whether the party should walk into this group: it chose to, or the group caught it. */
+  private worthFighting(e: Target) { return !this.passingUp(e) || e.chase?.outcome === 'caught'; }
+
+  /** [t399u] Leave a group behind: a bubble over the party, a log line, and a short lull before the next. */
+  private skipped(e: Target, text: 'ignored' | 'fled!') {
+    this.heroFloats.push({ text, color: text === 'ignored' ? '#c8d2dc' : '#ffd27a', age: 0, x: 0, y: -12 });
+    const outcome = text === 'ignored' ? 'ignored' : 'fled';
+    this.events.emit('encounter', {
+      name: e.name, choice: e.pick?.choice ?? 'ignore', outcome,
+      text: outcome === 'ignored' ? `Walked past ${e.name}.` : e.chase ? `Outran ${e.name}.` : `Gave ${e.name} a wide berth.`,
+    });
+    e.left = true;
   }
 
   /**
@@ -1621,6 +1695,8 @@ export class World {
       b.round++;
       jb.newRound();   // [ai] heal reservations and "has acted" reset each round
       turnOrder(g, b.archetypes, Math.min(9, lvl), b.foe.boss, b.order);
+      // [t399u] Ambushed: the monsters strike first in round one.
+      if (b.round === 1 && b.ambush) b.order.sort((x, y) => (y >= 4 ? 1 : 0) - (x >= 4 ? 1 : 0));
       b.pos = 0;
       if (b.round > 1) { b.pause = roundPause(); return; }
     }

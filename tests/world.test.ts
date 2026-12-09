@@ -32,8 +32,9 @@ const onScreen = (l: { side: number; fwd: number }) => Math.abs(l.side) < 9 + 3 
 
 test('monsters and chests leave the map only by engaging / opening, or once well off screen', () => {
   const { w, W } = makeWorld();
-  let engaged = 0, opened = 0;
+  let engaged = 0, opened = 0, passed = 0;
   for (let f = 0; f < 30 * 90; f++) {
+    if (W.enemy?.left && !W.enemy.counted) { W.enemy.counted = true; passed++; }   // [t399u] walked past (it stays on the map)
     const e = W.enemy, t = W.treasure, wasInside = !!W.inside;
     const le = e ? w.local(e.p) : null, lt = t ? w.local(t.p) : null;
     w.update(DT, f >= 30 * 50 && f < 30 * 70 ? 0.6 : 0);   // walk on, then steer away a while so some pass by
@@ -49,7 +50,8 @@ test('monsters and chests leave the map only by engaging / opening, or once well
     if (W.battle && W.battle.done === 0) W.battle.hp = Math.min(W.battle.hp, 1);   // keep fights short
     if (W.revealing) w.skipReveal();
   }
-  assert.ok(engaged > 0, 'encounters happened');
+  // [t399u] This party is level 80 in easy country: it walks past most groups instead of fighting them.
+  assert.ok(engaged + passed > 0, 'encounters happened');
 });
 
 test('a party wipe keeps the foe and any chest on the map (the respawn clears them under the dissolve)', () => {

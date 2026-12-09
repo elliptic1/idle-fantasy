@@ -114,7 +114,7 @@ export function heroActionDamage(g: Game, i: number, sim: number, spellPower: nu
 // ---- turn order ---------------------------------------------------------------------------
 // Foe speed by archetype (ARCHETYPES in art.ts), scaled up by region so later foes keep pace
 // with heroes whose armor makes them faster. Heroes' speed is 1 / interval (armor + Knights).
-const FOE_SPEED = [0.75, 0.9, 1.25, 1.35, 0.7, 1.45, 1.1, 0.85, 1.2, 0.6, 0.65, 0.95, 1.15, 1.05, 1.0, 1.1];
+export const FOE_SPEED = [0.75, 0.9, 1.25, 1.35, 0.7, 1.45, 1.1, 0.85, 1.2, 0.6, 0.65, 0.95, 1.15, 1.05, 1.0, 1.1];
 export function foeSpeed(archetype: number, region: number, boss: boolean) {
   return (boss ? 1 : FOE_SPEED[archetype] ?? 1) * (1 + 0.2 * region);
 }

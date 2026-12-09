@@ -19,6 +19,8 @@ export interface WorldEvents {
   shard_found: { id: string; name: string; counted: boolean; total: number };
   /** A place was heard of (world rev 7): it now shows on the Map as rumoured. */
   place_rumoured: { id: string; name: string; kind: string };
+  /** [t399u] A wild group the party sized up: passed by, fled, or caught it (ambushed or not). `text` is the log line. */
+  encounter: { name: string; choice: 'fight' | 'ignore' | 'avoid'; outcome: 'ignored' | 'fled' | 'caught' | 'ambushed'; text: string };
 }
 export type WorldEvent = keyof WorldEvents;
 type Handler<K extends WorldEvent> = (e: WorldEvents[K]) => void;

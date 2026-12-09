@@ -11,6 +11,7 @@ import { IDLE_PACE, paceAt } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
+import { offlineEncounter } from './engage';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, turn, walk, type V3 } from './sphere';
 import {
   BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, REGEN, REST_AT, REST_RATE, REST_UNTIL,
@@ -103,6 +104,8 @@ export interface WalkResult {
   passed?: string[];
   /** Where the party got stuck (a nearby known place), if it did. */
   stuck?: string;
+  /** [t399u] Groups passed up as no test, groups kept clear of or outrun, and ambushes suffered. */
+  skipped?: number; fled?: number; ambushes?: number;
   /** Seconds the party spent stalled (beaten back, farming the last safe zone, or held at a wall). */
   stalled?: number;
   /** Gold from chests and small dungeons found on the way (paid with the away rewards). */
@@ -268,6 +271,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const L = encounterLevel(danger(seed, p, pl.spawn), power);
     out.level = L;
     const size = cycle % bigEvery === 0 ? 2 : 1;
+    // [t399u] The party picks its battles offline too: groups it passes up (and outruns) cost nothing.
+    const meet = offlineEncounter(g, { seed, cycle, hp, power, level: L, size, urgent: !!dest() && !farm, behind: farm });
+    if (!meet.fight) {
+      if (meet.outcome === 'fled') out.fled = (out.fled ?? 0) + 1; else out.skipped = (out.skipped ?? 0) + 1;
+      if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
+      continue;
+    }
+    if (meet.outcome === 'ambushed') out.ambushes = (out.ambushes ?? 0) + 1;
     const secs = Math.min(FIGHT_LIMIT, fightSeconds(g, L, size));
     hp -= fightDamage(g, L, size) * secs / Math.max(1e-9, fightSeconds(g, L, size));
     t += secs + 0.6;
@@ -287,6 +298,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
   }
 
+  // [t399u] One line for the battles the party picked (a line per skip would drown the journal).
+  if (out.skipped || out.fled || out.ambushes) {
+    const bits = [out.skipped && `walked past ${out.skipped} easy group${out.skipped > 1 ? 's' : ''}`, out.fled && `kept clear of ${out.fled}`, out.ambushes && `was ambushed ${out.ambushes} time${out.ambushes > 1 ? 's' : ''}`].filter(Boolean);
+    note(`On the road the party ${bits.join(', ')}.`);
+  }
   // ---- the coarse walk: long absences cover real distance (design §11.6) ----
   // Each step is COARSE_DT of sim time at IDLE_PACE x the terrain's speed (fights and rests are in
   // the pace). The party heads for its destination, or keeps on outward, but never into country more
