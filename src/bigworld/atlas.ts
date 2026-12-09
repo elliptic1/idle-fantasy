@@ -152,3 +152,47 @@ export function dangerWarning(top: number, power: number, display: (d: number) =
   if (over <= 1) return null;
   return `${over > 2 ? 'Deadly' : 'Dangerous'}: Lv ${display(top)} monsters on the way. The party will be beaten back until it grows stronger.`;
 }
+
+// ---- t391u: place states on the Map ----------------------------------------------------------
+
+/** How a known place shows on the globe: a gold '!' (a reason to go), a gold '?' (heard of, not yet
+ *  reached), or its own icon, dimmed (been there). */
+export type PlaceMark = 'goal' | 'rumour' | 'visited';
+export interface WhyGo { kind: 'armory' | 'quest' | 'dest'; text: string }
+/** What the Map knows that could send the party somewhere. */
+export interface Reasons {
+  /** The next armory to visit (the tier above the last one visited). */
+  armory?: { id: string; tier: number };
+  /** Active quests: the place each one's current step points at (by id, or by position). */
+  quests?: { title: string; id?: string; p?: V3 }[];
+  /** The Walk there destination. */
+  dest?: { id: string };
+}
+
+/** Why go to a place, most important first (empty: no reason beyond curiosity). */
+export function whyGo(id: string, p: V3, r: Reasons): WhyGo[] {
+  const out: WhyGo[] = [];
+  if (r.dest?.id === id) out.push({ kind: 'dest', text: 'Your party is walking here' });
+  if (r.armory?.id === id) out.push({ kind: 'armory', text: `The next armory: Tier ${r.armory.tier} gear` });
+  for (const q of r.quests ?? []) {
+    if (q.id === id || (!q.id && q.p && angle(q.p, p) * RADIUS < 8)) out.push({ kind: 'quest', text: `Quest: ${q.title}` });
+  }
+  return out;
+}
+
+/** The marker rule: a reason beats everything; otherwise heard-of is '?' and been-there is dimmed. */
+export function placeMark(e: { visited: boolean; rumoured: boolean }, why: WhyGo[]): PlaceMark {
+  if (why.length) return 'goal';
+  return e.rumoured && !e.visited ? 'rumour' : 'visited';
+}
+
+/** "Visited just now" / "Visited 3 h ago" / "Visited 5 days ago" / "Not yet explored". */
+export function visitedText(at: number | undefined, now: number) {
+  if (at === undefined) return 'Not yet explored';
+  const s = Math.max(0, (now - at) / 1000);
+  if (s < 120) return 'Visited just now';
+  if (s < 3600) return `Visited ${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `Visited ${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400);
+  return `Visited ${d} day${d > 1 ? 's' : ''} ago`;
+}

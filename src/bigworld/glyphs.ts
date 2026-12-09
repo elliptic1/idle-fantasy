@@ -130,6 +130,18 @@ const G: Record<string, string[]> = {
     'kkkkkkkkk',
     '.........',
   ],
+  // t391u: a reason to go (the next armory, a quest, the chosen destination).
+  goal: [
+    '...kkk...',
+    '..kyyyk..',
+    '..kyyyk..',
+    '..kyyyk..',
+    '...kyk...',
+    '...kyk...',
+    '...kkk...',
+    '...kyk...',
+    '...kkk...',
+  ],
   rumour: [
     '..kkkkk..',
     '.kyyyyyk.',

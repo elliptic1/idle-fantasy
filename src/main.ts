@@ -53,7 +53,8 @@ import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryStock } from './bigworld/armories';
-import { dangerWarning, etaDH, placeLore, placeServices, routeDanger, spotAt, spotId, spotName, type Spot } from './bigworld/atlas';
+import { dangerWarning, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
+import { current as questStep } from './quests/types';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -850,6 +851,8 @@ const ETA_GROUPS: [number, string][] = [[86400, 'Within a day'], [5 * 86400, 'A 
 interface MapEntry {
   id: string; name: string; kind: string; tier?: PlaceTier; p: V3; region: number;
   visited: boolean; rumoured: boolean; catalog: boolean; danger: number;
+  /** When the party was there (journal), if it was. */
+  at?: number;
 }
 let mapView: GlobeView | null = null;
 /** The Map follows the party (set by the Party button, cleared by a drag or Home); kept across reopenings. */
@@ -873,34 +876,65 @@ function mapEntries(): MapEntry[] {
   for (const q of placesOf(seed)) {
     const visited = ex.known(q.id), rumoured = !visited && ex.rumored(q.id);
     if (!visited && !rumoured) continue;
-    out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited, rumoured, catalog: true, danger: placeDanger(seed, q) });
+    out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited, rumoured, catalog: true, danger: placeDanger(seed, q), at: visited ? ex.journal.find(x => x.id === q.id)?.at : undefined });
   }
   for (const j of ex.journal) {
     if (j.id.startsWith('pl:')) continue;
-    out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn) });
+    out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn), at: j.at });
   }
   return out;
 }
 
 /** Cluster rank: the selected place, then armories, cities, towns and ports, castles, the rest. */
 const RANK: Record<string, number> = { town: 5, port: 5, castle: 4, dungeon: 3, volcano: 3, tower: 2, cave: 2, ruins: 2, shrine: 1 };
+/** t391u: what could send the party somewhere: the next armory, active quests, the Walk there goal. */
+function mapReasons(): Reasons {
+  const next = world.nextArmory();
+  return {
+    armory: next ? { id: next.place.id, tier: next.tier } : undefined,
+    quests: (quests?.system.quests ?? []).filter(q => q.state === 'active').map(q => ({ title: q.title, id: questStep(q)?.targetId, p: questStep(q)?.p })),
+    dest: game.world?.dest,
+  };
+}
 function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
-  const power = partyPower(game);
+  const power = partyPower(game), why = mapReasons();
   return entries.filter(e => e.catalog || zoom >= 16).map(e => {
     const arm = e.catalog ? armoryAt(game.seed, e.id)?.tier : undefined;
+    const mark = placeMark(e, whyGo(e.id, e.p, why));
     return {
       id: e.id, p: e.p, label: e.name,
-      glyph: e.rumoured ? 'rumour' : glyphName(e.kind, e.tier),
+      glyph: mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier),
       tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
-      ring: e.catalog && !e.rumoured ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
-      faint: e.rumoured, armory: arm,
-      rank: (arm ? 10 : 0) + (e.tier === 'city' ? 1 : 0) + (RANK[e.kind] ?? 0) + (e.visited ? 0.5 : 0) + (e.catalog ? 2 : 0),
+      ring: e.catalog && mark === 'visited' ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
+      dim: mark === 'visited', armory: arm,
+      rank: (mark === 'goal' ? 20 : 0) + (arm ? 10 : 0) + (e.tier === 'city' ? 1 : 0) + (RANK[e.kind] ?? 0) + (e.catalog ? 2 : 0),
     };
   });
 }
 /** t385u: a tapped spot on the globe (not a place), kept while the Map is reopened. */
 let mapSpot: Spot | null = null;
 
+/** t391u: Map preferences kept in the save (the marker key has been seen). */
+const mapUi = (g: typeof game) => moduleState<{ legend: boolean }>(g, 'mapui', 1, { legend: false });
+let legendOpen = false;
+function mapLegend() {
+  const box = node('div', 'map-legend px-panel');
+  box.append(node('strong', '', 'Map key'));
+  const item = (draw: (c: CanvasRenderingContext2D) => void, text: string) => {
+    const row = node('div', 'map-legend-row');
+    const c = node('canvas', 'map-glyph');
+    c.width = c.height = 13;
+    draw(c.getContext('2d')!);
+    row.append(c, node('span', '', text));
+    box.append(row);
+  };
+  item(x => drawGlyph(x, 'goal', 6, 6), 'A reason to go: the next armory, a quest, or where you are walking');
+  item(x => drawGlyph(x, 'rumour', 6, 6), 'Heard of, not yet explored');
+  item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); }, 'Been there (the ring: danger against your party)');
+  item(x => { x.fillStyle = '#ffffff'; x.fillRect(5, 1, 1, 11); x.fillStyle = '#ffa040'; x.fillRect(6, 1, 5, 4); }, 'Your Walk there goal');
+  box.append(button('Got it', 'buy', () => { mapUi(game).legend = true; legendOpen = false; save(); showMap(); }));
+  return box;
+}
 function showMap() {
   showSheet('map', 'World Map');
   const ex = world.explorer;
@@ -1010,13 +1044,18 @@ function showMap() {
     button('Party', 'buy', toParty),
     button('Home', 'buy', () => flyTo(world.planet.spawn)),
     button('+', 'buy', () => zoomTo(view.zoom * 2)),
+    button('Key', 'buy', () => { legendOpen = !legendOpen; showMap(); }),
   );
   const known = entries.filter(e => e.catalog), visited = known.filter(e => e.visited).length;
   const fromHome = Math.round(angle(world.pos, world.planet.spawn) * RADIUS);
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
     `Places known ${known.length} (visited ${visited}) · Shards ${ex.shards}/25`);
-  content.append(canvas, tools, meta);
+  content.append(canvas, tools);
+  // t391u: the marker key, shown the first time the Map opens (and from the Key button).
+  const ui = mapUi(game);
+  if (!ui.legend || legendOpen) content.append(mapLegend());
+  content.append(meta);
   const dest = game.world?.dest;
   if (dest) {
     const left = etaSeconds(game.seed, world.pos, dest.p);
@@ -1069,7 +1108,10 @@ function glyphIcon(e: MapEntry) {
   c.width = c.height = 13;
   const x = c.getContext('2d')!;
   if (e.catalog) pixelRing(x, 6, 6, 6, DANGER_COLOR[dangerTier(e.danger, partyPower(game))]);
-  drawGlyph(x, e.rumoured ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
+  const mark = placeMark(e, whyGo(e.id, e.p, mapReasons()));
+  if (mark === 'visited') x.globalAlpha = 0.72;
+  drawGlyph(x, mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
+  x.globalAlpha = 1;
   return c;
 }
 /** The danger line of a card: level and label here, and a warning when the way there is beyond the party. */
@@ -1098,7 +1140,10 @@ function placeCard(j: MapEntry) {
   const dist = Math.round(angle(world.pos, j.p) * RADIUS), here = dist < 3;
   const head = node('div', 'map-card-head');
   head.append(glyphIcon(j), node('strong', '', j.name));
-  card.append(head, node('small', '', `${what} · ${reg?.name ?? ''}${j.rumoured ? ' · Rumoured' : j.visited ? ' · Visited' : ''}`));
+  card.append(head, node('small', '', `${what} · ${reg?.name ?? ''}`));
+  // t391u: been there or not, and why go.
+  card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
+  for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
   if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
   card.append(...threatLines(j.p, j.danger));
   const services = place ? placeServices(game.seed, place) : [];

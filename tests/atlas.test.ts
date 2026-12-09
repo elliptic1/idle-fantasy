@@ -10,7 +10,7 @@ import { homeOf, placesOf } from '../src/bigworld/places';
 import { armoriesOf } from '../src/bigworld/armories';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { clusterMarkers, glyphScale, projectGlobe, unprojectGlobe, type GlobeMarker, type GlobeView } from '../src/bigworld/mapview';
-import { BIOME_LABEL, dangerWarning, etaDH, placeLore, placeServices, routeDanger, spotAt, spotId } from '../src/bigworld/atlas';
+import { BIOME_LABEL, dangerWarning, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, visitedText, whyGo } from '../src/bigworld/atlas';
 import { notifyState, planFor, stallKey } from '../src/notify';
 
 const seed = 7;
@@ -139,3 +139,38 @@ test('stuck notification: one per stall; a stronger party stuck again gets a new
 });
 
 void planet; void E.MAX_TIER;
+
+test('map place states: a reason to go beats everything; heard-of is ?; been there is the dimmed icon', () => {
+  const [a, b, c] = placesOf(seed).filter(q => q.kind === 'town').slice(1, 4);
+  const none = whyGo(a.id, a.p, {});
+  assert.deepEqual(none, []);
+  assert.equal(placeMark({ visited: false, rumoured: true }, none), 'rumour');
+  assert.equal(placeMark({ visited: true, rumoured: false }, none), 'visited');
+  // The next armory, an active quest (by id or by position) and the Walk there goal are reasons.
+  const r = { armory: { id: a.id, tier: 3 }, quests: [{ title: 'Wolves at the gate', id: b.id }, { title: 'Lost letter', p: c.p }], dest: { id: c.id } };
+  assert.deepEqual(whyGo(a.id, a.p, r).map(w => w.kind), ['armory']);
+  assert.match(whyGo(a.id, a.p, r)[0].text, /Tier 3/);
+  assert.deepEqual(whyGo(b.id, b.p, r).map(w => w.text), ['Quest: Wolves at the gate']);
+  assert.deepEqual(whyGo(c.id, c.p, r).map(w => w.kind), ['dest', 'quest']);
+  for (const q of [a, b, c]) {
+    assert.equal(placeMark({ visited: false, rumoured: true }, whyGo(q.id, q.p, r)), 'goal');
+    assert.equal(placeMark({ visited: true, rumoured: false }, whyGo(q.id, q.p, r)), 'goal');
+  }
+  // Visited times.
+  const now = 1e12;
+  assert.equal(visitedText(undefined, now), 'Not yet explored');
+  assert.equal(visitedText(now - 30_000, now), 'Visited just now');
+  assert.equal(visitedText(now - 20 * 60_000, now), 'Visited 20 min ago');
+  assert.equal(visitedText(now - 5 * 3600_000, now), 'Visited 5 h ago');
+  assert.equal(visitedText(now - 86400_000, now), 'Visited 1 day ago');
+  assert.equal(visitedText(now - 3 * 86400_000, now), 'Visited 3 days ago');
+});
+
+test('the map key is remembered in the save', () => {
+  const g = E.newGame(0, seed);
+  const ui = E.moduleState<{ legend: boolean }>(g, 'mapui', 1, { legend: false });
+  assert.equal(ui.legend, false);
+  ui.legend = true;
+  const back = E.readSave(JSON.stringify(g), g.stamp);
+  assert.equal(E.moduleState<{ legend: boolean }>(back, 'mapui', 1, { legend: false }).legend, true);
+});

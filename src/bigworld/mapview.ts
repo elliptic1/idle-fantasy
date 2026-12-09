@@ -25,6 +25,8 @@ export interface GlobeMarker {
   id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string;
   /** t384u: rumoured places are drawn faint; armory towns carry their tier; `rank` wins a cluster. */
   faint?: boolean; armory?: number; rank?: number;
+  /** t391u: been there (the icon is drawn dimmer). */
+  dim?: boolean;
 }
 export interface GlobeScene {
   explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
@@ -338,6 +340,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
   for (const { m, sp, n } of shown) {
     if (m.faint) ctx.globalAlpha = 0.55;
+    else if (m.dim) ctx.globalAlpha = 0.72;
     if (m.ring) pixelRing(ctx, sp.x, sp.y, 6 * sc, m.ring);
     drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
     ctx.globalAlpha = 1;
@@ -356,7 +359,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       if (r[0] < 0 || r[2] > MAP_PX || r[3] > MAP_PX || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
       taken.push(r);
       ctx.fillStyle = '#10121eb0'; ctx.fillRect(Math.round(r[0]), r[1], w, 9);
-      ctx.fillStyle = m.faint ? '#9aa0bc' : m.armory ? '#ffe08a' : '#e8ecff';
+      ctx.fillStyle = m.faint || m.dim ? '#b4b8cc' : m.glyph === 'goal' || m.glyph === 'rumour' ? '#ffe08a' : '#e8ecff';
       ctx.fillText(m.label, x, y);
     }
   }
