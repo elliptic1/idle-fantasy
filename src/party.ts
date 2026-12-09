@@ -31,7 +31,7 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -52,7 +52,7 @@ const snapEase = (t: number) => 1 - (1 - t) ** 3;
 
 /** One foe of the encounter as the presentation reads it (world.ts's Member). */
 export interface FoeView {
-  look: { size: number; seed: number; hue: number };
+  look: { size: number; seed: number; hue: number; archetype?: number; special?: string };
   hp: number; max: number;
   /** Battle spot, party-relative world units (a lone foe: the classic spot in front). */
   side: number; fwd: number;
@@ -592,11 +592,27 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
   if (cur.t >= 1) cur.active = false;
 }
 
+/** A wild beast (wolves, boars, bats…; not sea specials): it dissolves in a poof when beaten (t403u). */
+function beastAt(b: BattleView, j: number) {
+  const l = b.foes[j]?.look;
+  return !!l && !l.special && l.archetype !== undefined && BEASTS.has(l.archetype) && !b.foe.boss;
+}
+
 /** Foe j's last HP is gone on screen: start its knockout (a hop, a squash, motes in its colour). */
 function knockOut(b: BattleView, j: number) {
   if (koStarted[j] || !b.foes[j]) return;
   koStarted[j] = 1; koAge[j] = 0;
   const hue = b.foes[j].look.hue, size = b.foes[j].look.size;
+  if (beastAt(b, j)) {
+    // t403u: a wild beast leaves no body: a puff of smoke, a scatter of sparkles, gone.
+    const n = size === 3 ? 2 : size === 2 ? 1.5 : 1;
+    burst(PK.dust, foeX[j], foeY[j], 22 * n, '#cfc8de', '#8a82a2', 14, 0.75);
+    burst(PK.dust, foeX[j], foeY[j] - 3, 10 * n, '#eeeaf6', '#b4aec4', 7, 0.9);
+    burst(PK.dust, foeFootX[j], foeFootY[j] - 2, 10 * n, '#a8a2ba', '#e0dcea', 12, 0.6, Math.PI * 0.9);
+    burst(PK.spark, foeX[j], foeY[j], 14 * n, '#ffffff', '#ffe68a', 30, 0.6);
+    burst(PK.mote, foeX[j], foeY[j], 6 * n, `hsl(${hue},80%,80%)`, '#fff4d8', 18, 0.8);
+    return;
+  }
   const c1 = `hsl(${hue},80%,78%)`, c2 = `hsl(${hue},60%,55%)`;
   burst(PK.mote, foeX[j], foeY[j], size === 3 ? 14 : size === 2 ? 10 : 7, c1, '#fff4d8', 22, 0.7);
   burst(PK.dust, foeFootX[j], foeFootY[j] - 1, size === 3 ? 6 : 4, '#d8c8a4', c2, 12, 0.45, 1.2, -Math.PI / 2);
@@ -1197,8 +1213,13 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
     dy -= recoilPx[j] * k;
     dx += recoilDir[j] * recoilPx[j] * 0.5 * k;
   }
-  let squash = 0;
-  if (mine && koStarted[j]) {
+  let squash = 0, poof = 0;
+  if (mine && koStarted[j] && beastAt(b, j)) {
+    // t403u: beasts swell a touch and vanish into their smoke in the first third (no hop, no body).
+    const u = Math.min(1, koAge[j] / KO_TIME);
+    poof = ease(Math.min(1, u / 0.35));
+    ctx.globalAlpha *= 1 - poof;
+  } else if (mine && koStarted[j]) {
     // Knockout: a little hop (first 25%), then it squashes into the ground and fades as motes rise.
     const u = Math.min(1, koAge[j] / KO_TIME);
     if (u < 0.25) dy -= (reduceMotion ? 1 : 3) * Math.sin(Math.PI * u / 0.25);
@@ -1214,6 +1235,7 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
   foeTop[j] = t.d * foeBarY(size, isGroup(b)) + t0.f;
   foeK[j] = t.a;
   if (squash > 0) ctx.scale(1 + 0.3 * squash, Math.max(0.15, 1 - 0.85 * squash));   // about the feet
+  if (poof > 0) ctx.scale(1 + 0.15 * poof, 1 + 0.15 * poof);
 }
 
 /**

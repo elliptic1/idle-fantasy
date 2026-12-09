@@ -698,6 +698,16 @@ export const ARCHETYPES: string[] = [
   'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
   'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',
 ];
+/**
+ * What the player reads (t403u): ARCHETYPES stays the internal type (quests, weaknesses, analytics,
+ * kill events key on 'Wolf'); the wolf shows as a Shadow Wolf. Wild names drop the land adjective
+ * for it ("Shadow Wolf", not "Meadow Shadow Wolf").
+ */
+export const FOE_NAMES: string[] = ARCHETYPES.map(n => n === 'Wolf' ? 'Shadow Wolf' : n);
+export const foeName = (archetype: number) => FOE_NAMES[archetype] ?? 'Beast';
+export const wildName = (adj: string, archetype: number) => archetype === 3 ? foeName(3) : `${adj} ${foeName(archetype)}`;
+/** Wild beasts (t403u): they dissolve in a smoke-and-sparkle poof when beaten, no body left behind. */
+export const BEASTS: ReadonlySet<number> = new Set([1, 3, 5, 6, 7, 12, 13, 14, 15]);
 
 interface Mats { A: number; B: number; D: number; bone: number; eye: number; metal: number; white: number; red: number; dark: number; hue: number }
 type Draw = (b: Pix, M: Mats, f: number, r: () => number) => void;
@@ -758,23 +768,52 @@ const MONSTERS: Draw[] = [
     b.dot(7, cy - 9 + f, M.B, 3, 1);
     b.dot(2 - w, cy + 11, M.A, 3, 1);
   },
-  // 3 Wolf: lean prowler facing left
+  // 3 Shadow Wolf (t403u, Todd: "The wolf looks like a dog and I feel bad killing it"): a hunched
+  // night beast facing left in an attack crouch: charcoal-indigo hide, raised spiky hackles, a jagged
+  // tail, ears pinned back, red glowing eyes over bared white fangs, dark wisps rising off it.
   (b, M, f, r) => {
-    const st = wv(STEP, f);
-    b.limb(7, -10, 11, -15 - st, 1.4, M.A);
-    b.cyl(4, -6, 2, 6, M.D);
-    b.cyl(-5, -6, 2, 6 - st, M.D);
-    b.ell(1, -9, 7.5, 4.5, M.A);
-    b.cyl(6, -7, 2.5, 7 - st, M.A);
-    b.cyl(-3, -7, 2.5, 7 - (1 - st), M.A);
-    b.ell(-5, -11.5, 4, 4.2, r() < 0.5 ? M.B : M.D);
-    b.poly([-8, -15, -7, -19.5, -5, -15], M.A, 0.6);
-    b.poly([-5.5, -15, -4, -19, -3, -14.5], M.D, 0.3);
-    b.ell(-7, -13, 3.5, 3, M.A);
-    b.ell(-10, -11.5, 2.6, 1.7, M.A);
-    b.dot(-13, -12.5, M.dark, 0, 1);
-    b.dot(-8, -14, M.eye, 4);
-    b.dot(-10, -10, M.bone, 4, 1);
+    const st = wv(STEP, f), br = wv([0, 0.5, 1, 0.5], f);
+    // Wisps of shadow drifting up off its back.
+    for (let i = 0; i < 5; i++) {
+      const x = -9 + r() * 20, rise = ((f * 1.5 + i * 2.3) % 7);
+      b.dot(x, -18.5 - rise, M.B, rise < 3 ? 2 : 3, 1);
+    }
+    // Jagged tail, held stiff and low (no wag).
+    b.poly([8, -14, 12.5, -16.5, 12, -14.2, 15.5, -17.5, 14, -12.8, 16.5, -13, 11, -10.5], M.D, 0.35);
+    // Far legs.
+    b.cyl(6, -7.5, 2.4, 7.5 - st, M.D);
+    b.cyl(-5.5, -7.5, 2.4, 7.5 - (1 - st), M.D);
+    // Hunched body: hips high, chest low and forward.
+    b.ell(3, -11.5, 8, 4.8, M.A);
+    b.ell(-4, -10, 5.5, 5.2, M.A);
+    // Near legs, thick, with pale claws.
+    b.cyl(7.5, -8.5, 2.8, 8.5 - (1 - st), M.A);
+    b.cyl(-7, -8, 3, 8 - st, M.A);
+    for (const x of [-8.2, -6.6, 6.6, 8.2]) b.dot(x, -0.8, M.bone, 3, 1);
+    // Raised hackles: a ridge of spikes from the nape to the hips.
+    for (let i = 0; i < 7; i++) {
+      const x = -8 + i * 2.5, y = -14.2 - Math.sin(i / 6 * Math.PI) * 1.8;
+      const tall = (i === 1 || i === 2 ? 4.5 : i === 3 ? 4 : 3) + br * 0.4;
+      b.poly([x - 1.3, y + 2.2, x + 0.6, y - tall, x + 1.5, y + 2], M.B, 0.25);
+    }
+    // Head low and thrust forward; ears pinned flat back.
+    b.ell(-10.5, -10, 4.2, 3.6, M.A);
+    b.poly([-9.5, -12.6, -4.5, -16.2, -7, -11.6], M.B, 0.3);
+    // Snarling jaws: a long upper snout, the gaping mouth, the lower jaw dropped open.
+    b.poly([-12.5, -12.4, -19.5, -10.6, -19.5, -9.6, -12.5, -9], M.A, 0.5);
+    b.poly([-18.8, -9.6, -12.5, -9, -12.5, -6.6, -16.5, -5.8], M.red, 0.1);
+    b.poly([-12.5, -6.8, -17.5, -5.6, -17.2, -4.8, -12, -5.4], M.A, 0.3);
+    // Bared fangs: two long upper, two lower, bright white.
+    for (const [x, y0, y1] of [[-18.2, -9.8, -7.3], [-15.2, -9.4, -7.1], [-16.7, -5.4, -7.5], [-13.8, -5.8, -7.8]] as const) {
+      const top = Math.min(y0, y1), len = Math.abs(y1 - y0);
+      b.rect(x - 0.5, top, 1, len * 0.7, M.white, 3);
+      b.dot(x - 0.2, y1 > y0 ? y1 - 0.8 : y1, M.white, 4, 1);
+    }
+    b.dot(-19.6, -11.1, M.dark, 0, 1);
+    // Heavy brow over a glowing red eye.
+    b.poly([-13, -12.4, -8.6, -11.8, -9, -13.2], M.D, 0.2);
+    b.dot(-11.6, -11.4, M.red, 2, 2);
+    b.dot(-11.2, -11.2, M.eye, 4, 1);
   },
   // 4 Mushroom: cap walker on stubby feet
   (b, M, f, r) => {
@@ -804,10 +843,16 @@ const MONSTERS: Draw[] = [
     b.ell(0, cy, 4, 4.5, M.A);
     b.poly([-3.5, cy - 2, -3, cy - 8, -1, cy - 3.5], M.A, 0.6);
     b.poly([0.5, cy - 3.5, 2.5, cy - 8, 3, cy - 2], M.A, 0.3);
-    b.dot(-2, cy - 1, M.eye, 4);
-    b.dot(1, cy - 1, M.eye, 4);
-    b.dot(-1, cy + 2, M.white, 3, 1);
-    b.dot(0, cy + 2, M.white, 3, 1);
+    // t403u: a monster, not a pet: hooked wing claws, angry brows over red eyes, long fangs.
+    for (const s of [-1, 1]) b.poly([s * 11.5, cy + tip - 0.5, s * 13.5, cy + tip - 2.5, s * 12.2, cy + tip + 1], M.bone, 0.7);
+    b.line(-3.2, cy - 2.6, -0.8, cy - 1.6, M.D, 0);
+    b.line(2.2, cy - 2.6, -0.2, cy - 1.6, M.D, 0);
+    b.dot(-2, cy - 1, M.red, 2, 2);
+    b.dot(1, cy - 1, M.red, 2, 2);
+    b.dot(-1.8, cy - 0.8, M.eye, 4, 1);
+    b.dot(1.2, cy - 0.8, M.eye, 4, 1);
+    b.poly([-1.8, cy + 1.6, -1.2, cy + 4, -0.7, cy + 1.6], M.white, 0.9);
+    b.poly([0.2, cy + 1.6, 0.7, cy + 4, 1.2, cy + 1.6], M.white, 0.9);
     b.dot(-2, cy + 4.5, M.D, 1, 1);
     b.dot(1, cy + 4.5, M.D, 1, 1);
   },
@@ -987,7 +1032,8 @@ const MONSTERS: Draw[] = [
     b.line(-1, -14.5, -1, -10, M.metal, 1);
     b.line(3, -15, 3, -10, M.metal, 1);
     b.line(7, -14, 7, -10, M.metal, 1);
-    for (let i = 0; i < 4; i++) b.dot(-4 + i * 3, -16 + (i % 2) * 0.5, M.D, 1, 1);
+    // t403u: a war boar, not a pig: a crest of bristle spikes down the back.
+    for (let i = 0; i < 6; i++) b.poly([-6 + i * 2.4, -14.2, -5 + i * 2.4, -18 - (i % 2) * 1.2, -4 + i * 2.4, -14.2], M.D, 0.25);
     b.cyl(7, -6, 2.5, 6 - (1 - st), M.A);
     b.cyl(-2, -6, 2.5, 6 - st, M.A);
     b.ell(-7, -9.5, 4, 3.8, M.A);
@@ -995,7 +1041,11 @@ const MONSTERS: Draw[] = [
     b.ell(-10.5, -8, 2, 2, M.B);
     b.dot(-12, -8.5, M.dark, 0, 1);
     b.poly([-10, -6, -12, -9.5, -11, -6], M.bone, 0.8);
-    b.dot(-8, -11, M.red, 4);
+    // Big curved tusks and a glowing eye under a heavy brow.
+    b.poly([-10.4, -6.4, -12.6, -7.2, -14.2, -11.6, -13.4, -11.4, -12.2, -8.4, -10.4, -7.6], M.white, 0.9);
+    b.poly([-9.5, -12.2, -5.5, -11.6, -6, -12.8], M.D, 0.2);
+    b.dot(-8, -11, M.red, 2, 2);
+    b.dot(-7.8, -10.8, M.eye, 4, 1);
     b.dot(9.5, -11, M.D, 2, 1);
     if (r() < 0.5) b.dot(1, -12, M.B, 4);
   },
@@ -1046,17 +1096,32 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
   // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
   // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   const k = SIZE_K[size];
-  const W = (Math.ceil(32 * k) + 4) * res, H = (Math.ceil(28 * k) + 6) * res;
+  // The Shadow Wolf's long snout and tail need a wider canvas (t403u).
+  const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil(28 * k) + 6) * res;
   const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
   b.ds = res;
   const r = rng(seed * 7919 + arch * 131 + 17);
-  const M: Mats = {
+  // t403u: the Shadow Wolf's hide is charcoal-indigo whatever the land (the hue only tints it a
+  // little); it, the bats and the boars glare with red eyes.
+  const shade = toward(hue, 255, 120);
+  const M: Mats = arch === 3 ? {
+    hue,
+    A: b.mat(ramp(shade, 0.24, 0.32)),
+    B: b.mat(ramp(shade, 0.3, 0.2)),
+    D: b.mat(rampHex('#06050c', '#110e1e', '#1f1a32', '#302a48')),
+    bone: b.mat(BONE),
+    eye: b.mat(EYES[1]),
+    metal: b.mat(METAL),
+    white: b.mat(WHITE),
+    red: b.mat(CRIMSON),
+    dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
+  } : {
     hue,
     A: b.mat(arch === 10 ? ramp(hue, 0.55, 0.46) : ramp(hue, 0.62, 0.52)),
     B: b.mat(arch === 9 ? ramp(hue, 0.9, 0.62) : ramp(toward(hue, 55, 30), 0.6, 0.64)),
     D: b.mat(arch === 9 ? ramp(hue, 0.12, 0.5) : arch === 10 ? BARK : ramp(toward(hue, 250, 20), 0.42, 0.36)),
     bone: b.mat(BONE),
-    eye: b.mat(EYES[Math.floor(r() * EYES.length)]),
+    eye: b.mat(arch === 5 || arch === 14 ? EYES[1] : EYES[Math.floor(r() * EYES.length)]),
     metal: b.mat(METAL),
     white: b.mat(WHITE),
     red: b.mat(CRIMSON),

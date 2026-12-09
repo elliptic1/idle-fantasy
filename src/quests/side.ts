@@ -60,7 +60,7 @@ export const SIDE_CHAINS: SideChain[] = [
     family: 4, title: 'Frostbitten but Fine',
     blurb: 'The snowfield wolves have been howling a tune. It is catchy. It must stop.',
     steps: [
-      { kind: 'kill', count: 10, monsterType: 'Wolf', family: 4, label: 'Defeat 10 Wolves in the snowfields' },
+      { kind: 'kill', count: 10, monsterType: 'Wolf', family: 4, label: 'Defeat 10 Shadow Wolves in the snowfields' },
       { kind: 'landmark', count: 1, family: 4, label: 'Find where the tune started' },
       { kind: 'boss', count: 1, family: 4, label: 'Defeat the guardian of a snow region' },
     ],

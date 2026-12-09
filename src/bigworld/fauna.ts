@@ -3,12 +3,12 @@
 
 export interface Species { name: string; archetype: number; hue: number; min: number }
 
-/** Mountain species with their minimum normalised altitude (altitude / ALT_MAX). Yetis need snow. */
+/** Mountain species with their minimum normalised altitude (altitude / ALT_MAX). Frost Wolves need snow. */
 export const MOUNTAIN: Species[] = [
   { name: 'Harpy', archetype: 5, hue: 30, min: 0.30 },
   { name: 'Rock Golem', archetype: 9, hue: 35, min: 0.40 },
   { name: 'Mountain Troll', archetype: 9, hue: 95, min: 0.45 },
-  { name: 'Yeti', archetype: 3, hue: 200, min: 0.40 },
+  { name: 'Frost Wolf', archetype: 3, hue: 200, min: 0.40 },   // t403u: was 'Yeti' (a Shadow Wolf of the snows)
   { name: 'Griffon', archetype: 15, hue: 42, min: 0.55 },
   { name: 'Wyvern', archetype: 15, hue: 130, min: 0.62 },
 ];
@@ -44,7 +44,7 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 export const mountainWeight = (a: number) => smooth(0.25, 0.55, a);
 export const waterWeight = (wet: number, a: number) => Math.min(1, 0.7 * wet) * (1 - smooth(0.2, 0.4, a));
 
-export const eligibleMountain = (s: Species, i: FaunaInput) => i.a >= s.min && (s.name !== 'Yeti' || i.snow);
+export const eligibleMountain = (s: Species, i: FaunaInput) => i.a >= s.min && (s.name !== 'Frost Wolf' || i.snow);
 export const eligibleWater = (s: Species, i: FaunaInput) => s.name === 'Bog Wraith' ? i.marsh >= s.min : i.wet >= s.min;
 
 /** Who appears, from three independent rolls in 0..1: elder, roster and species. Blends gradually with altitude and wetness. */

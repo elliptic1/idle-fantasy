@@ -104,7 +104,7 @@ test('mountain enemies only spawn above their altitude band', () => {
       const pick = pickFauna(input(a, { snow, wet, marsh: wet / 2 }), (r * 0.37) % 1, (r * 0.61) % 1, (r * 0.13) % 1);
       if (pick.kind === 'mountain') {
         assert.ok(a >= pick.species.min, `${pick.species.name} at ${a.toFixed(2)} below ${pick.species.min}`);
-        if (pick.species.name === 'Yeti') assert.ok(snow, 'yetis need snow');
+        if (pick.species.name === 'Frost Wolf') assert.ok(snow, 'frost wolves need snow');
       }
       if (pick.kind === 'elder') assert.ok(a >= ELDER_MIN, `${pick.species.name} at ${a.toFixed(2)}`);
       if (pick.kind === 'water') assert.ok(wet > 0, 'water species need water nearby');

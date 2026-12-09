@@ -1,6 +1,6 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { hasteMult } from './gems';
-import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, type MonsterLook } from './art';
+import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
@@ -1480,7 +1480,7 @@ export class World {
         const pick = roll % info.roster.length;
         archetype = info.roster[pick]; hue = info.hue[pick];
         const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
-        name = `${size === 2 ? 'Great ' : ''}${adj} ${ARCHETYPES[archetype] ?? 'Beast'}`;
+        name = `${size === 2 ? 'Great ' : ''}${wildName(adj, archetype)}`;
       }
       const rare = fauna.kind === 'elder';
       const look: MonsterLook = { archetype, hue, size: (rare ? 2 : size) as 1 | 2 | 3, seed: roll, special };
@@ -1588,7 +1588,7 @@ export class World {
       } else {
         const idx = (r >>> 8) % info.roster.length;
         look = { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r };
-        name = `${adj} ${ARCHETYPES[look.archetype] ?? 'Beast'}`;
+        name = wildName(adj, look.archetype);
       }
       members.push({ look, name, side: 0, fwd: 0 });
     }
@@ -1608,7 +1608,7 @@ export class World {
     for (let k = 1; k <= adds; k++) {
       const r = hash(this.game.seed, seed * 7 + k, 61);
       const idx = r % info.roster.length;
-      members.push({ look: { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r }, name: ARCHETYPES[info.roster[idx]] ?? 'Beast', side: 0, fwd: 0 });
+      members.push({ look: { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r }, name: foeName(info.roster[idx]), side: 0, fwd: 0 });
     }
     const slots = groupSlots(members.map(m => m.look.size));
     if (!slots) return undefined;
@@ -2624,7 +2624,7 @@ export class World {
     if (s.plan.theme === 'haunted' && c) return `The Fallen ${c.title} ${c.ruler}`;
     if (s.plan.id === STARFORGE_ID) return STARFORGE_BOSS;
     const info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
-    return `${ARCHETYPES[info.boss]} of ${s.plan.name.replace(/^The /, 'the ')}`;
+    return `${foeName(info.boss)} of ${s.plan.name.replace(/^The /, 'the ')}`;
   }
 
   private bossLook(kind: 'mini' | 'boss'): MonsterLook {
@@ -3274,12 +3274,12 @@ export class World {
       const pick = roll % info.roster.length, archetype = info.roster[pick];
       this.startBattle({
         p: this.pos, look: { archetype, hue: info.hue[pick], size: 1, seed: roll },
-        name: `${ADJECTIVES[pal][roll % 4]} ${ARCHETYPES[archetype]}`, boss: false, level: this.interiorLevel(), interior: 'fight',
+        name: wildName(ADJECTIVES[pal][roll % 4], archetype), boss: false, level: this.interiorLevel(), interior: 'fight',
       });
     } else if (kind === 'mini') {
       const look = this.bossLook('mini');
-      this.startBattle({ p: this.pos, look, name: `${ARCHETYPES[look.archetype]} Captain`, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
-      this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${ARCHETYPES[look.archetype]} Captain · ${this.floorLabel()}`, tone: 'boss' });
+      this.startBattle({ p: this.pos, look, name: `${foeName(look.archetype)} Captain`, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
+      this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${foeName(look.archetype)} Captain · ${this.floorLabel()}`, tone: 'boss' });
     } else {
       this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel('boss'), interior: 'boss' });
     }

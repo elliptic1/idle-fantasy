@@ -11,7 +11,7 @@ import type { BoardTown, Objective, Quest, QuestSource, Reward } from './types';
 
 export type BoardWorld = Pick<QuestWorld, 'seed' | 'regions' | 'levelAt' | 'poisNear'> & Partial<Pick<QuestWorld, 'isKnown'>>;
 
-const plural = (n: number, s: string) => n === 1 ? s : s.endsWith('y') ? s.slice(0, -1) + 'ies' : s.endsWith('s') || s.endsWith('sh') ? s + 'es' : s === 'Wolf' ? 'Wolves' : s + 's';
+export const plural = (n: number, s: string) => n === 1 ? s : s.endsWith('y') ? s.slice(0, -1) + 'ies' : s.endsWith('s') || s.endsWith('sh') ? s + 'es' : s.endsWith('Wolf') ? s.slice(0, -1) + 'ves' : s + 's';
 
 /** Monster type names that spawn in lands of a palette (matches the `kill` event's monsterType). */
 export function rosterTypes(palette: number): string[] {
@@ -128,9 +128,10 @@ function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null 
     case 'hunt': {
       const t = r.pick(c.roster);
       const n = Math.min(20, 5 + r.int(0, 5) + Math.floor(tier / 2));
-      const T = plural(2, t);
+      const shown = t === 'Wolf' ? 'Shadow Wolf' : t;   // t403u: wolves show as Shadow Wolves (the type stays 'Wolf')
+      const T = plural(2, shown);
       return quest(id, 'board', 'hunt', fill(r.pick(HUNT_TITLES), { T }), fill(r.pick(HUNT_BLURBS), { N: n, T }), tier,
-        [{ kind: 'kill', count: n, monsterType: t, label: `Defeat ${n} ${plural(n, t)}`, p: home?.p }], R.hunt(n), town);
+        [{ kind: 'kill', count: n, monsterType: t, label: `Defeat ${n} ${plural(n, shown)}`, p: home?.p }], R.hunt(n), town);
     }
     case 'explore': {
       const s = c.take(c.sights);
