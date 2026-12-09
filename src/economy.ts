@@ -87,6 +87,8 @@ export interface Game {
   stash?: number[];
   /** Purple Gems (gems.ts, t378u): the premium currency and what it bought (Haste, dyes). */
   gems?: GemState;
+  /** The player has dragged to steer at least once: the drag hint is gone for good (t392u). */
+  dragged?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
   econ?: number;
 }
@@ -103,7 +105,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
     iap: { granted: [], owned: [] },
     // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
-    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE,
+    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false,
   };
 }
 
@@ -847,6 +849,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (quotes) g.iap.quotes = quotes; else delete g.iap.quotes;
     // t378u: gems are additive (still version 4); repair or create the block.
     g.gems = sanitizeGems(g.gems);
+    // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
+    g.dragged = g.dragged === true;
     // t423u: move gold and XP from the old exponential curve onto the small-numbers one.
     if (g.econ !== ECON_SCALE) rescaleEconomy(g);
     // World rev 7: re-lay an older world before the time away is walked on it.

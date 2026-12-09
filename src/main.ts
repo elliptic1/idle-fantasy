@@ -49,6 +49,8 @@ if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/ga
 import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { foundSummary } from './ui/away';
+import { NoticeQueue } from './notices';
+import { showDragHint } from './hints';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -79,7 +81,6 @@ let active = !document.hidden;
 let androidActive = true;
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
-let noticeTime = 0;
 let hudTime = 0;
 let lastSave = 0;
 let dragging: { id: number; x: number; y: number; t: number; moved: number } | undefined;
@@ -99,7 +100,7 @@ const SUBTITLES: Record<string, string> = {
   settings: '',
   away: '',
 };
-const queue: Notice[] = [];
+const notices = new NoticeQueue<Notice>();   // t379u: timed, tap to close, no repeats
 let quests: ReturnType<typeof installQuests> | undefined; // [quests]
 
 function save() {
@@ -188,7 +189,10 @@ function portrait(job: number, adult = false) {
 }
 
 function showNotice(n: Notice) {
-  if (!notice.hidden && performance.now() < noticeTime - 1200) { queue.push(n); return; }
+  const shown = notices.push(n, performance.now());
+  if (shown) drawNotice(shown);
+}
+function drawNotice(n: Notice) {
   const copy = node('div');
   copy.append(node('strong', '', n.title));
   if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
@@ -196,11 +200,17 @@ function showNotice(n: Notice) {
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
   notice.className = `notice px-panel ${n.tone ?? ''}${n.tap ? ' tap' : ''}`;
   notice.hidden = false;
-  noticeTime = performance.now() + (n.gear !== undefined || n.tone ? 4200 : 2400);
+}
+function tickNotices(now = performance.now(), tapped = false) {
+  const r = tapped ? notices.dismiss(now) : notices.tick(now);
+  if (r === 'hide') notice.hidden = true;
+  else if (r) drawNotice(r);
 }
 
-// A tappable notice ("No way through") goes away on a tap; the rest let drags through to steer.
-notice.addEventListener('pointerdown', () => { if (notice.classList.contains('tap')) noticeTime = 0; });
+// t379u: every notice closes on a tap (and times out on its own; see notices.ts).
+notice.addEventListener('pointerdown', e => { e.stopPropagation(); tickNotices(performance.now(), true); });
+// Timed on its own clock too, so a notice never outlives a paused or hidden frame loop.
+setInterval(() => tickNotices(), 250);
 
 const world = new World(canvas, game, {
   toast: showNotice,
@@ -228,7 +238,7 @@ if (worldMigrated || game.world?.relaid) {
   const told = game.world!.relaid;
   game.world!.relaid = undefined;
   save();
-  if (told) queue.push({ title: 'The world has grown', detail: 'Your party is back home on a much larger world. Heroes, gold and gear are kept. Listen for rumours in town to find new places.' } as Notice);
+  if (told) notices.queue.push({ title: 'The world has grown', detail: 'Your party is back home on a much larger world. Heroes, gold and gear are kept. Listen for rumours in town to find new places.' } as Notice);
 }
 world.events.on('town_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
 world.events.on('port_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
@@ -1551,7 +1561,9 @@ function frame(now: number) {
     const inside = !!world.interior;
     const input = playing && !sheet.open && !inside ? steer || Number(right) - Number(left) : 0;
     // t401u: no drag hint over a fight (nothing to steer while the party battles); interiors steer themselves.
-    steerBar.style.visibility = inside || world.fighting ? 'hidden' : '';
+    // t392u (Todd): the hint goes away for good the first time the player drags (saved with the game).
+    if (input && !game.dragged) { game.dragged = true; save(); }
+    steerBar.style.visibility = inside || world.fighting || !showDragHint(game) ? 'hidden' : '';
     world.update(dt, input);
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));
@@ -1570,11 +1582,7 @@ function frame(now: number) {
   }
   if (now >= hudTime) {
     refreshHud();
-    if (noticeTime <= now) {
-      notice.hidden = true;
-      const next = queue.shift();
-      if (next) showNotice(next);
-    }
+    tickNotices(now);
     if (now - lastSave > 5_000) save();
     hudTime = now + 150;
   }

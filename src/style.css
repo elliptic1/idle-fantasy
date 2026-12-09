@@ -83,10 +83,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   position: absolute; left: var(--pad); right: var(--pad); bottom: 25%;
   width: fit-content; max-width: calc(100% - 2 * var(--pad)); margin-inline: auto;
   display: flex; align-items: center; gap: calc(4 * var(--px)); padding: calc(2 * var(--px)) calc(5 * var(--px));
-  pointer-events: none; font-size: var(--fs-s);
+  pointer-events: auto; cursor: pointer; font-size: var(--fs-s);   /* t379u: every notice closes on a tap */
   animation: px-pop .18s steps(3);
 }
-.notice.tap { pointer-events: auto; cursor: pointer; }
 .notice.loot { bottom: 26%; --win: var(--win-gold); border-image-source: var(--frame-gold); }
 .notice.level { --win: var(--win-green); border-image-source: var(--frame-green); }
 .notice.region, .notice.boss { --win: var(--win-purple); }

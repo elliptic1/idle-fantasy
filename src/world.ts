@@ -282,6 +282,8 @@ export class World {
   private manualUntil = 0;
   /** Seconds of continuous drag steering (a long drag cancels "Walk there"). */
   private steerHeld = 0;
+  /** The "Heading changed" note was shown during this drag (once per drag: t379u). */
+  private steerNoted = false;
   private spawnCount = 0;
   private nextRegionCheck = 0;
   private moving = false;
@@ -681,12 +683,20 @@ export class World {
     this.updateTravel(dt);
 
     let turnBy = 0;
-    if (!steer) this.steerHeld = 0;
+    if (!steer) { this.steerHeld = 0; this.steerNoted = false; }
     if (steer) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
       turnBy = steer * TURN_RATE * dt;
-      if (w.dest && (this.steerHeld += dt) > 1.2) { this.clearDestination(); this.signals.toast({ title: 'Course changed', detail: 'Walk there was cancelled. Pick a place on the Map to set off again.' }); }
+      // t379u: a long drag takes over from "Walk there". The story's own walk is not cancelled (the
+      // quest would set it again every tick, and each cancel used to queue another toast): the
+      // player steers, and the story walk picks up again once they let go. A walk the player chose
+      // on the Map ends, with one short note per drag.
+      if (w.dest && !w.dest.story && (this.steerHeld += dt) > 1.2) {
+        this.clearDestination();
+        if (!this.steerNoted) this.signals.toast({ title: 'Heading changed', detail: 'Walk there stopped. Pick a place on the Map to set off again.' });
+        this.steerNoted = true;
+      }
       this.path = [];
       this.endDetour();
     } else if (!this.battle) {
