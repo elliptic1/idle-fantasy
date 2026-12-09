@@ -20,6 +20,8 @@ export interface WorldEvents {
   /** A place was heard of (world rev 7): it now shows on the Map as rumoured. */
   place_rumoured: { id: string; name: string; kind: string };
   /** [t399u] A wild group the party sized up: passed by, fled, or caught it (ambushed or not). `text` is the log line. */
+  /** [t416u] A species met in battle (monsters/bestiary.ts): `first` shows the New monster! banner; `page` / `book` completed (gems paid). */
+  monster_seen: { id: string; name: string; home: number; rank: 'local' | 'rare' | 'boss'; first: boolean; page?: { home: number; gems: number }; book?: { gems: number } };
   encounter: { name: string; choice: 'fight' | 'ignore' | 'avoid'; outcome: 'ignored' | 'fled' | 'caught' | 'ambushed'; text: string };
 }
 export type WorldEvent = keyof WorldEvents;

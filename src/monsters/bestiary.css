@@ -1,0 +1,52 @@
+/* Bestiary (t416u): sheet page and the "New monster!" banner, on the 16-bit kit (src/ui/theme.css).
+   Fonts: var(--font) and the shared --fs-* sizes only, so the game-wide readable font (par/ui-screens)
+   applies here unchanged when it lands. */
+
+.bst-head { margin-bottom: calc(3 * var(--px)); }
+.bst-head strong { display: block; color: var(--gold-hi); font: 700 var(--fs-m)/1.3 var(--font); }
+.bst-head small, .bst-page small { display: block; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; margin-top: var(--px); }
+.bst-tabs { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); margin-bottom: calc(3 * var(--px)); }
+.bst-tabs .px-btn--chip { min-height: 36px; font-size: var(--fs-xs); }
+.bst-tabs .px-btn--chip.done:not(.on) { --face: #2c7a4c; --hi: #6ac88a; --lo: #144024; }
+.bst-page { margin-bottom: calc(3 * var(--px)); }
+.bst-page strong { display: block; font: 700 var(--fs-m)/1.3 var(--font); }
+
+.bst-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: calc(2 * var(--px)); }
+.bst-card {
+  display: flex; align-items: center; gap: calc(3 * var(--px)); padding: calc(2 * var(--px)); min-width: 0;
+  border: var(--px) solid var(--ink); background: #00000038;
+  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
+}
+.bst-card.rare { border-color: #e8d070; }
+.bst-card.boss { border-color: #e06070; }
+.bst-card.unmet { background: #0000005c; }
+.bst-card.unmet .bst-info strong { color: var(--text-dim); letter-spacing: .2em; }
+.bst-sprite { flex: 0 0 auto; image-rendering: pixelated; background: #10143a; border: var(--px) solid var(--ink); }
+.bst-info { min-width: 0; flex: 1; }
+.bst-info strong { display: inline; font: 700 var(--fs-s)/1.3 var(--font); overflow-wrap: anywhere; }
+.bst-info small { display: block; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; margin-top: var(--px); }
+.bst-info .bst-count { color: var(--xp); }
+.bst-tag { margin-left: calc(2 * var(--px)); padding: 0 var(--px); font: 700 var(--fs-xs)/1.2 var(--font); font-style: normal; border: var(--px) solid currentColor; }
+.bst-tag.rare { color: #f4dc78; }
+.bst-tag.boss { color: #ff8a8a; }
+.bst-entry { width: 100%; margin-top: calc(2 * var(--px)); }
+
+/* "New monster!" banner: drops in near the top of the world view, ~3 s or a tap. */
+.bst-banner {
+  position: absolute; z-index: 30; top: 17%; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: calc(4 * var(--px)); padding: calc(3 * var(--px)) calc(6 * var(--px));
+  max-width: calc(100% - 2 * var(--pad, 16px)); pointer-events: auto; cursor: pointer;
+  --win: var(--win-gold); border-image-source: var(--frame-gold);
+  animation: bst-in .24s steps(4);
+}
+.bst-banner.rare { --win: var(--win-purple); }
+.bst-banner.boss { --win: var(--win-red); border-image-source: var(--frame-red); }
+.bst-banner.out { animation: bst-out .22s steps(3) forwards; }
+.bst-banner .bst-sprite { width: 64px; height: 64px; }
+.bst-banner-words { min-width: 0; }
+.bst-banner-words strong { display: block; color: var(--text); font: 700 var(--fs-l)/1.2 var(--font); overflow-wrap: anywhere; }
+.bst-banner-words small { display: block; color: var(--text); font-size: var(--fs-xs); line-height: 1.3; }
+.bst-banner-words .bst-banner-kicker { color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); letter-spacing: .06em; }
+@keyframes bst-in { from { transform: translate(-50%, -40px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }
+@keyframes bst-out { to { transform: translate(-50%, -24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .bst-banner, .bst-banner.out { animation: none; } }

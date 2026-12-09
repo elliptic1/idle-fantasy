@@ -67,6 +67,7 @@ import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, mark
 import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
+import { seeMonster, winMonster } from './monsters/bestiary';
 import { HOME, speciesById } from './monsters/species';
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
@@ -1714,8 +1715,17 @@ export class World {
     });
     setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
     if (foe.boss) this.signals.music('battle');
+    this.metMonsters(foes);
   }
 
+  /** [t416u] Bestiary: every species in this fight is met (first time: the "New monster!" banner; a page or the book may complete). */
+  private metMonsters(foes: readonly MemberSpec[]) {
+    const ids = [...new Set(foes.map(m => m.look.species).filter((id): id is string => !!id))];
+    for (const id of ids) {
+      const r = seeMonster(this.game, id);
+      if (r) this.events.emit('monster_seen', { id, name: r.species.name, home: r.species.home, rank: r.species.rank, first: r.first, page: r.page, book: r.book });
+    }
+  }
 
   /**
    * FF-style rounds (fix-gold-hud, design/06 and /08) on Big World's balance (design §4.5): every
@@ -2009,6 +2019,7 @@ export class World {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
       const tier = Math.floor(lvl);
       this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size, species: m.look.species });
+      if (m.look.species) winMonster(g, m.look.species);
       if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
     // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
@@ -2056,6 +2067,7 @@ export class World {
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
     recordKill(g, b.foe.level ?? g.level, b.foes.length);
+    for (const m of b.foes) if (m.look.species) winMonster(g, m.look.species);   // [t416u]
     const lair = this.chart.pois.find(q => q.id === id);
     const regionId = lair?.region ?? this.region;
     this.events.emit('boss_defeated', { id, name: b.foe.name, regionId, sea: !!this.planet.regions[regionId]?.sea, level: b.foe.level ?? g.level });

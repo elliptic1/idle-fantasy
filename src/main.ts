@@ -31,6 +31,7 @@ import { buyHaste, DYE_GEMS, DYES, dyeOf, EXCHANGE, gemCount, grantBossGem, gran
 import { MAIN } from './quests/story';
 import { exchangeGold, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests } from './quests'; // [quests]
+import { installBestiary } from './monsters/bestiary-ui'; // [t416u]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
 import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
@@ -108,6 +109,7 @@ const SUBTITLES: Record<string, string> = {
   gear: 'Spend gold to upgrade each item',
   map: 'Places you know of: tap one to find it, then walk or warp',
   quests: 'Story, dailies and the town boards',
+  bestiary: 'Every monster you have met, land by land',
   shop: 'Optional boosts',
   settings: '',
   away: '',
@@ -348,6 +350,12 @@ quests = installQuests({
     save: () => { save(); },
     travel: id => warpTo(id),
   },
+});
+// [t416u] Bestiary: the New monster! banner, page / book gems, and the screen (opened from the Map).
+const bestiaryUi = installBestiary({
+  game, events: world.events, root, toast: showNotice, sfx, save: () => { save(); },
+  open: (name, title) => { showSheet(name, title); return content; },
+  known: id => world.explorer.known(id),
 });
 // World rev 7 (design §11.4): whoever gave a board, story or side quest tells of a place further out.
 quests.system.onClaimed = q => {
@@ -1089,7 +1097,7 @@ function showMap() {
   // t391u: the marker key, shown the first time the Map opens (and from the Key button).
   const ui = mapUi(game);
   if (!ui.legend || legendOpen) content.append(mapLegend());
-  content.append(meta);
+  content.append(meta, bestiaryUi.entry());   // [t416u]
   const dest = game.world?.dest;
   if (dest) {
     const left = etaSeconds(game.seed, world.pos, dest.p);
