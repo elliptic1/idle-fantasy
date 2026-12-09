@@ -64,6 +64,59 @@ export function centreGlobe(v: GlobeView, p: V3) {
   v.u = norm([up[0] - v.c[0] * d, up[1] - v.c[1] * d, up[2] - v.c[2] * d]);
 }
 
+/** The Map opens at zoom 6; flying to the party ends a little closer than that (t377u). */
+export const PARTY_ZOOM = 8;
+
+/**
+ * A short eased flight of the view (t377u): the centre slides along the shortest great-circle arc,
+ * "up" turns smoothly, and the zoom eases from z0 to z1. A long arc at high zoom pulls back a
+ * little in the middle so the ground doesn't smear past. Already there: a small zoom pulse.
+ */
+export interface GlobeFly { c0: V3; u0: V3; c1: V3; u1: V3; z0: number; z1: number; arc: number; dip: number; pulse: number; dur: number; t: number }
+
+export function planFly(v: GlobeView, p: V3, zoom = v.zoom, reduced = false): GlobeFly {
+  const end: GlobeView = { c: v.c, u: v.u, zoom: v.zoom };
+  centreGlobe(end, p);
+  const z0 = v.zoom, z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom));
+  const arc = Math.acos(Math.max(-1, Math.min(1, dot(v.c, end.c))));
+  const there = arc < 0.002 && Math.abs(Math.log(z1 / z0)) < 0.05;
+  const dip = Math.max(0, Math.log(Math.max(z0, z1) * arc / 3));
+  const reach = Math.min(1, arc * Math.max(z0, z1) / 4);
+  const dur = reduced ? 0 : there ? 0.35 : 0.6 + 0.6 * reach;
+  return { c0: v.c, u0: v.u, c1: end.c, u1: end.u, z0, z1, arc, dip, pulse: there && !reduced ? 0.1 : 0, dur, t: 0 };
+}
+
+const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+const tangent = (a: V3, c: V3): V3 => { const d = dot(a, c); return [a[0] - c[0] * d, a[1] - c[1] * d, a[2] - c[2] * d]; };
+
+/** Advance a flight by dt seconds and apply it to the view; false once it has landed. */
+export function stepFly(v: GlobeView, f: GlobeFly, dt: number): boolean {
+  f.t = f.dur > 0 ? Math.min(1, f.t + dt / f.dur) : 1;
+  const e = ease(f.t);
+  // Centre: along the great circle from c0 toward c1 (any direction will do when they're antipodal).
+  let dir = tangent(f.c1, f.c0);
+  if (Math.hypot(...dir) < 1e-9) dir = f.u0;
+  dir = norm(dir);
+  const a = f.arc * e;
+  const c: V3 = f.t >= 1 ? f.c1 : norm([f.c0[0] * Math.cos(a) + dir[0] * Math.sin(a), f.c0[1] * Math.cos(a) + dir[1] * Math.sin(a), f.c0[2] * Math.cos(a) + dir[2] * Math.sin(a)]);
+  // Up: both ends laid flat at the new centre, then turned part of the way between them.
+  let u: V3 = f.u1;
+  if (f.t < 1) {
+    const ua = tangent(f.u0, c), ub = tangent(f.u1, c);
+    if (Math.hypot(...ua) > 1e-6 && Math.hypot(...ub) > 1e-6) {
+      const pa = norm(ua), pb = norm(ub);
+      const turn = Math.atan2(dot(cross(pa, pb), c), dot(pa, pb)) * e;
+      const s = cross(c, pa);
+      u = norm([pa[0] * Math.cos(turn) + s[0] * Math.sin(turn), pa[1] * Math.cos(turn) + s[1] * Math.sin(turn), pa[2] * Math.cos(turn) + s[2] * Math.sin(turn)]);
+    } else u = norm(tangent(f.u1, c));
+  }
+  const bump = Math.sin(Math.PI * e);
+  const lz = Math.log(f.z0) + (Math.log(f.z1) - Math.log(f.z0)) * e - f.dip * bump + f.pulse * bump;
+  v.c = c; v.u = u;
+  v.zoom = f.t >= 1 ? f.z1 : Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.exp(lz)));
+  return f.t < 1;
+}
+
 const hash2 = (i: number, j: number, k: number) => {
   let h = Math.imul(i ^ 0x27d4eb2d, 0x9e3779b1) ^ Math.imul(j + 0x165667b1, 0x85ebca77) ^ (k * 0x632be5ab);
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);

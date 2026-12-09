@@ -13,7 +13,7 @@ import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMus
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
-import { centreGlobe, hitGlobe, KIND_COLOR, MAP_PX, renderGlobe, rotateGlobe, ZOOM_MAX, ZOOM_MIN, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { centreGlobe, hitGlobe, KIND_COLOR, MAP_PX, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
 import { placeDanger, placesOf, type PlaceTier } from './bigworld/places';
@@ -271,6 +271,7 @@ if (ANALYTICS_ENABLED) {
 /** Steady badge; one pulse only when its count rises (something newly affordable). */
 const badgeCounts: Record<string, number> = {};
 const narrow = matchMedia('(max-width: 400px)');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function setBadge(id: string, text: string | null, n: number) {
   const el = byId(id);
   const was = badgeCounts[id] ?? 0;
@@ -781,9 +782,20 @@ function showMap() {
   let markers = globeMarkers(entries, view.zoom), markerZoom = view.zoom;
   let dirty = true, last = 0;
   const draw = () => { dirty = true; };
+  // The Party / Home buttons fly the view there (t377u); a drag, pinch or wheel takes over at once.
+  let fly: GlobeFly | null = null, flyAt = 0;
+  const flyTo = (p: V3, zoom = view.zoom) => {
+    fly = planFly(view, p, zoom, reducedMotion.matches); flyAt = performance.now();
+    if (fly.dur === 0) { stepFly(view, fly, 0); fly = null; }
+    draw();
+  };
   // Redraw while the Map is open: on changes at once, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
+    if (fly) {
+      if (!stepFly(view, fly, Math.min(0.1, (now - flyAt) / 1000))) fly = null;
+      flyAt = now; dirty = true;
+    }
     if (dirty || now - last > 125) {
       dirty = false; last = now;
       if ((markerZoom >= 16) !== (view.zoom >= 16)) { markers = globeMarkers(entries, view.zoom); markerZoom = view.zoom; }
@@ -798,12 +810,12 @@ function showMap() {
     }
     requestAnimationFrame(loop);
   };
-  const zoomTo = (z: number) => { view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw(); };
+  const zoomTo = (z: number) => { fly = null; view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw(); };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
   const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { rushCast(); canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const lastPt = pts.get(e.pointerId);
     if (!lastPt) return;
@@ -834,14 +846,14 @@ function showMap() {
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', e => { e.preventDefault(); zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
-  canvas.addEventListener('dblclick', () => { centreGlobe(view, world.pos); draw(); });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); fly = null; zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
+  canvas.addEventListener('dblclick', () => flyTo(world.pos, Math.max(view.zoom, PARTY_ZOOM)));
 
   const tools = node('div', 'map-tools');
   tools.append(
     button('−', 'buy', () => zoomTo(view.zoom / 2)),
-    button('Party', 'buy', () => { centreGlobe(view, world.pos); draw(); }),
-    button('Home', 'buy', () => { centreGlobe(view, world.planet.spawn); draw(); }),
+    button('Party', 'buy', () => flyTo(world.pos, Math.max(view.zoom, PARTY_ZOOM))),
+    button('Home', 'buy', () => flyTo(world.planet.spawn)),
     button('+', 'buy', () => zoomTo(view.zoom * 2)),
   );
   const known = entries.filter(e => e.catalog), visited = known.filter(e => e.visited).length;
