@@ -65,6 +65,10 @@ import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/sco
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
 import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
+// [t416u] region-exclusive monsters, the bestiary and the secret isle
+import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
+import { HOME, speciesById } from './monsters/species';
+import { sparkle } from './monsters/sparkle';
 
 setNumberFormat(format);
 
@@ -131,14 +135,10 @@ const FIGHT_LIMIT = 30;
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
   if (look.special) seaMonster(ctx, look.special, look.size, clock, flash);
   else monster(ctx, look, clock, flash);
+  if (look.shiny) sparkle(ctx, look.size, clock, look.seed);   // [t416u] a rare's tell
 }
 
-const SEA_ROSTER: { archetype: number; name: string; hue: number; special?: 'kraken' | 'ghost' }[] = [
-  { archetype: 6, name: 'Kraken', hue: 280, special: 'kraken' }, { archetype: 9, name: 'Ghost Ship', hue: 150, special: 'ghost' },
-  { archetype: 6, name: 'Sea Serpent', hue: 175 }, { archetype: 7, name: 'Giant Crab', hue: 8 },
-  { archetype: 0, name: 'Drift Jelly', hue: 300 }, { archetype: 5, name: 'Storm Ray', hue: 205 },
-  { archetype: 9, name: 'Reef Golem', hue: 165 }, { archetype: 15, name: 'Brine Drake', hue: 190 },
-];
+// [t416u] The sea roster now lives in monsters/species.ts (HOME.Sea).
 
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
 const hexRgb = (h: string) => { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
@@ -1486,18 +1486,18 @@ export class World {
         ex.record(entry);
         if (now - last < 24 * 3600_000 || (this.lairBlock.get(q.id) ?? 0) > this.clock || this.battle) return;
         const reg = this.planet.regions[q.region];
-        const info = REGIONS[reg.palette];
+        // [t416u] The area boss is its home's boss species (monsters/species.ts).
         const sea = reg.sea;
-        const look: MonsterLook = sea
-          ? { archetype: 6, hue: 190, size: 3, seed: q.region, special: q.region % 2 ? 'kraken' : 'ghost' }
-          : { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: q.region };
+        const home = sea ? HOME.Sea : reg.palette;
+        const look = guardianLook(home, q.region, sea)!;
+        const bossName = reg.guardian;
         this.enemy = null;
         const level = Math.max(reg.level, g.level) + 1;
         // [groups] guardians bring escorts in the far lands (none at sea: sea guardians are one huge beast)
-        const group = sea ? undefined : this.guardianGroup(look, reg.guardian, info, level, q.region);
-        this.startBattle({ p: q.p, look, name: reg.guardian, boss: true, guardian: q.id, level, group });
+        const group = sea ? undefined : this.guardianGroup(look, bossName, home, level, q.region);
+        this.startBattle({ p: q.p, look, name: bossName, boss: true, guardian: q.id, level, group });
         const adds = (group?.length ?? 1) - 1;
-        this.signals.toast({ title: `${reg.guardian} awakens!`, detail: `An optional guardian${adds ? ` with ${adds === 1 ? 'an escort' : `${adds} escorts`}` : ''}. Win within ${BOSS_ROUNDS} rounds for a great reward.`, tone: 'boss' });
+        this.signals.toast({ title: `${bossName} awakens!`, detail: `An optional guardian${adds ? ` with ${adds === 1 ? 'an escort' : `${adds} escorts`}` : ''}. Win within ${BOSS_ROUNDS} rounds for a great reward.`, tone: 'boss' });
         break;
       }
     }
@@ -1545,7 +1545,6 @@ export class World {
       // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
       const bl = this.chart.blendAt(p);
       const pal = bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette;
-      const info = REGIONS[pal];
       const boss = false;
       const sea = this.chart.water(p);
       // [groups] 1-6 monsters (foe-group.ts groupSize); the danger level stands in for 1.0's region.
@@ -1553,32 +1552,16 @@ export class World {
       const n = Math.min(MAX_GROUP, groupSize(Math.min(9, Math.floor(lvl)), lvl - Math.floor(lvl), hash(g.seed, this.spawnCount, 913), g.totalKills < 6));
       // A Great monster leads groups of up to five (six never leaves room for its size).
       const size = boss ? 3 : n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
-      let archetype: number, hue: number, name: string, special: MonsterLook['special'];
-      let fauna: FaunaPick = { kind: 'biome' };
-      if (boss) {
-        archetype = info.boss; hue = (info.hue[0] + 180) % 360; name = info.bossName;
-      } else if (sea) {
-        const m = SEA_ROSTER[roll % SEA_ROSTER.length];
-        archetype = m.archetype; hue = (m.hue + (roll >>> 20) % 30) % 360; name = `${size === 2 ? 'Great ' : ''}${m.name}`;
-        special = m.special;
-      } else if ((fauna = this.faunaAt(p, roll)).kind !== 'biome') {
-        // Altitude and water species (design §2.5.2), blending in with height and wetness.
-        const sp = fauna.species;
-        archetype = sp.archetype; hue = (sp.hue + (roll >>> 20) % 20) % 360;
-        name = fauna.kind === 'elder' ? sp.name : `${size === 2 ? 'Great ' : ''}${sp.name}`;
-      } else {
-        const pick = roll % info.roster.length;
-        archetype = info.roster[pick]; hue = info.hue[pick];
-        const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
-        name = `${size === 2 ? 'Great ' : ''}${wildName(adj, archetype)}`;
-      }
-      const rare = fauna.kind === 'elder';
-      const look: MonsterLook = { archetype, hue, size: (rare ? 2 : size) as 1 | 2 | 3, seed: roll, special };
+      // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
+      // sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
+      const fauna: FaunaPick = sea ? { kind: 'biome' } : this.faunaAt(p, roll);
+      const home = spawnHome(pal, sea, false, fauna);
+      const wild = wildSpecies(home, fauna, (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2);
+      const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
-      // A fauna or elder pick can lead the group; sea monsters with their own art (kraken, ghost
-      // ship) always come alone, and sea packs come from the rest of the sea roster.
-      const count = special ? 1 : rare ? Math.min(5, n) : n;
-      if (count > 1) this.rollGroup(enemy, count, roll, pal, sea);
+      // A rare always comes alone; so do sea monsters with their own art (kraken, ghost ship).
+      const count = special || rare ? 1 : n;
+      if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home);
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
       enemy.traits = foeTraits(g.seed, roll, archetype);
       enemy.pick = pickBattle(g, {
@@ -1655,32 +1638,18 @@ export class World {
 
   /**
    * [groups] Fill `e.group` with `n` members led by `e`'s monster: about 55% share the leader's
-   * kind (a pack), the rest are other locals from the same roster (the blended biome's, or the
-   * plain sea roster at sea), laid out on the battle stage by foe-group.ts. Stats stay level-based.
+   * kind (a pack), the rest are other locals of the same bestiary home (the blended biome's, the
+   * sea's or the isle's), laid out on the battle stage by foe-group.ts. Stats stay level-based.
    */
-  private rollGroup(e: Target, n: number, roll: number, pal: number, sea: boolean) {
-    const info = REGIONS[pal];
-    const plainSea = SEA_ROSTER.filter(m => !m.special);
-    const adj = ADJECTIVES[pal][(roll >>> 12) % 4];
+  private rollGroup(e: Target, n: number, roll: number, home: number) {
+    // [t416u] Members are locals of the same home (monsters/species.ts): the biome's, the sea's or the isle's.
     const lead: MemberSpec = { look: e.look, name: e.name.replace(/^Great /, ''), side: 0, fwd: 0 };
     const members: MemberSpec[] = [lead];
     for (let k = 1; k < n; k++) {
       const r = hash(roll, k, 41);
-      let look: MonsterLook, name: string;
-      if (r % 100 < 55) {
-        // Pack: the leader's kind (a Great or elder leader's pack are ordinary-sized kin).
-        look = { archetype: e.look.archetype, hue: e.look.hue, size: 1, seed: r };
-        name = lead.name;
-      } else if (sea) {
-        const m = plainSea[(r >>> 8) % plainSea.length];
-        look = { archetype: m.archetype, hue: (m.hue + (r >>> 20) % 30) % 360, size: 1, seed: r };
-        name = m.name;
-      } else {
-        const idx = (r >>> 8) % info.roster.length;
-        look = { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r };
-        name = wildName(adj, look.archetype);
-      }
-      members.push({ look, name, side: 0, fwd: 0 });
+      // Pack: the leader's kind (a Great leader's pack are ordinary-sized kin); else another local.
+      const other = r % 100 < 55 ? null : memberOf(home, r >>> 8, r);
+      members.push(other ? { ...other, side: 0, fwd: 0 } : { look: { ...e.look, size: 1, seed: r }, name: lead.name, side: 0, fwd: 0 });
     }
     const slots = groupSlots(members.map(m => m.look.size));
     if (!slots) return;   // never happens (tests lay out every composition)
@@ -1691,14 +1660,14 @@ export class World {
   }
 
   /** [groups] A lair guardian's escorts (foe-group.ts guardianAdds, by the lair's level), or undefined alone. */
-  private guardianGroup(look: MonsterLook, name: string, info: { roster: number[]; hue: number[] }, level: number, seed: number): MemberSpec[] | undefined {
+  private guardianGroup(look: MonsterLook, name: string, home: number, level: number, seed: number): MemberSpec[] | undefined {
     const adds = guardianAdds(Math.min(9, Math.floor(level)));
     if (!adds) return undefined;
     const members: MemberSpec[] = [{ look, name, side: 0, fwd: 0 }];
     for (let k = 1; k <= adds; k++) {
       const r = hash(this.game.seed, seed * 7 + k, 61);
-      const idx = r % info.roster.length;
-      members.push({ look: { archetype: info.roster[idx], hue: info.hue[idx], size: 1, seed: r }, name: foeName(info.roster[idx]), side: 0, fwd: 0 });
+      const m = memberOf(home, r, r);   // [t416u] the boss's own locals escort it
+      if (m) members.push({ ...m, side: 0, fwd: 0 });
     }
     const slots = groupSlots(members.map(m => m.look.size));
     if (!slots) return undefined;
@@ -1740,6 +1709,7 @@ export class World {
     setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
     if (foe.boss) this.signals.music('battle');
   }
+
 
   /**
    * FF-style rounds (fix-gold-hud, design/06 and /08) on Big World's balance (design §4.5): every
@@ -2032,7 +2002,7 @@ export class World {
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
       const tier = Math.floor(lvl);
-      this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size });
+      this.events.emit('kill', { monsterType: type, regionId: this.region, dangerTier: tier, atSea: this.boat, size: m.look.size, species: m.look.species });
       if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
     // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
@@ -2924,8 +2894,9 @@ export class World {
     const s = this.inside!, info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
     const h = hashId(s.plan.id);
     if (kind === 'boss') return { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: h };
-    const pick = h % info.roster.length;
-    return { archetype: info.roster[pick], hue: info.hue[pick], size: 2, seed: h ^ s.floor };
+    // [t416u] a dungeon's captains are locals of its land
+    const m = memberOf(this.planet.regions[s.plan.region]?.palette ?? 0, h, h ^ s.floor);
+    return m ? { ...m.look, size: 2 } : { archetype: info.roster[0], hue: info.hue[0], size: 2, seed: h ^ s.floor };
   }
 
   /** Encounter level inside (economy.dungeonLevel): threat x1.07 per floor; mini/boss at the entrance's threat. */
@@ -3607,15 +3578,18 @@ export class World {
     const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
     if (kind === 'fight') {
       const roll = hash(g.seed, this.spawnCount++, 71);
-      const pick = roll % info.roster.length, archetype = info.roster[pick];
+      // [t416u] dungeon fights are the land's own locals
+      const m = memberOf(pal, roll, roll);
+      const archetype = info.roster[roll % info.roster.length];
       this.startBattle({
-        p: this.pos, look: { archetype, hue: info.hue[pick], size: 1, seed: roll },
-        name: wildName(ADJECTIVES[pal][roll % 4], archetype), boss: false, level: this.interiorLevel(), interior: 'fight',
+        p: this.pos, look: m?.look ?? { archetype, hue: info.hue[roll % info.roster.length], size: 1, seed: roll },
+        name: m?.name ?? wildName(ADJECTIVES[pal][roll % 4], archetype), boss: false, level: this.interiorLevel(), interior: 'fight',
       });
     } else if (kind === 'mini') {
       const look = this.bossLook('mini');
-      this.startBattle({ p: this.pos, look, name: `${foeName(look.archetype)} Captain`, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
-      this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${foeName(look.archetype)} Captain · ${this.floorLabel()}`, tone: 'boss' });
+      const cap = `${speciesById(look.species)?.name ?? foeName(look.archetype)} Captain`;
+      this.startBattle({ p: this.pos, look, name: cap, boss: false, level: this.interiorLevel('mini'), interior: 'mini' });
+      this.signals.toast({ title: 'A mini-boss blocks the stairs', detail: `${cap} · ${this.floorLabel()}`, tone: 'boss' });
     } else {
       this.startBattle({ p: this.pos, look: this.bossLook('boss'), name: this.bossName(), boss: true, level: this.interiorLevel('boss'), interior: 'boss' });
     }

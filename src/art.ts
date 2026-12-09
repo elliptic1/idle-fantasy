@@ -9,6 +9,8 @@ import { BIOMES } from './palettes';
 import type { Context, RGB } from './pix';
 import { buildGearHD, type GearKey } from './gear-hd';
 import { POSE, buildHeroHD, hdHand, hdOffHand, hdPose, legacyPose, type Dress } from './hero-hd';
+import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
+import type { Trait } from './monsters/species';
 export { POSE } from './hero-hd';
 export { resOf } from './pix';
 import { blitAt, hexRgb, resOf, BARK, BONE, CRIMSON, EYES, GOLD, LEATHER, METAL, Pix, SKIN, type Sprite, WHITE, blit, clamp, ramp, rampFrom, rampHex, remember, rgbHsl, rng, sprite, toward } from './pix';
@@ -693,7 +695,9 @@ export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress
 
 // ---------------------------------------------------------------- monsters
 
-export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost' }
+export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost';
+  /** t416u: the species (monsters/species.ts): its trait overlay and accent hue, and a rare's sparkle tell. */
+  species?: string; trait?: Trait; hue2?: number; shiny?: boolean }
 export const ARCHETYPES: string[] = [
   'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
   'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',
@@ -1079,10 +1083,10 @@ const monsterCache = new Map<string, Sprite>();
 /** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
 const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1): Sprite {
+function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0): Sprite {
   const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
-    const base = remember(cache, `${arch}|${hue}|${size}|${f}|${seed}|0|${res}`, cap, () => buildMonster(arch, hue, size, f, seed, false, res));
+    const base = remember(cache, `${arch}|${hue}|${size}|${f}|${seed}|0|${res}|${trait ?? ''}|${hue2}`, cap, () => buildMonster(arch, hue, size, f, seed, false, res, trait, hue2));
     const c = document.createElement('canvas');
     c.width = base.c.width;
     c.height = base.c.height;
@@ -1097,17 +1101,18 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
   // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   const k = SIZE_K[size];
   // The Shadow Wolf's long snout and tail need a wider canvas (t403u).
-  const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil(28 * k) + 6) * res;
+  const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil((28 + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
   const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
   b.ds = res;
   const r = rng(seed * 7919 + arch * 131 + 17);
   // t403u: the Shadow Wolf's hide is charcoal-indigo whatever the land (the hue only tints it a
   // little); it, the bats and the boars glare with red eyes.
-  const shade = toward(hue, 255, 120);
+  // t416u: the other wolves (a species trait set) wear their own land's colours, still dark.
+  const shade = toward(hue, 255, trait ? 25 : 120), fur = trait ? [0.42, 0.44, 0.5, 0.3] : [0.24, 0.32, 0.3, 0.2];
   const M: Mats = arch === 3 ? {
     hue,
-    A: b.mat(ramp(shade, 0.24, 0.32)),
-    B: b.mat(ramp(shade, 0.3, 0.2)),
+    A: b.mat(ramp(shade, fur[0], fur[1])),
+    B: b.mat(ramp(shade, fur[2], fur[3])),
     D: b.mat(rampHex('#06050c', '#110e1e', '#1f1a32', '#302a48')),
     bone: b.mat(BONE),
     eye: b.mat(EYES[1]),
@@ -1128,6 +1133,7 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
   };
   MONSTERS[arch](b, M, f, r);
+  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);   // t416u: the species' own look
   return sprite(b);
 }
 
@@ -1139,8 +1145,9 @@ export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: b
   const res = resOf(ctx);
   const f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
   const seed = (kind.seed >>> 0) & 15;
-  const s = remember(res > 1 ? monsterHdCache : monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}`, res > 1 ? 200 : 640,
-    () => buildMonster(arch, hue, size, f, seed, flash, res));
+  const trait = kind.trait, hue2 = trait ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
+  const s = remember(res > 1 ? monsterHdCache : monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}|${trait ?? ''}|${hue2}`, res > 1 ? 200 : 640,
+    () => buildMonster(arch, hue, size, f, seed, flash, res, trait, hue2));
   blitAt(ctx, s, res);
 }
 

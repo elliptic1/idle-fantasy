@@ -3,6 +3,7 @@
 // for dailies and weeklies, so the same save on the same day always sees the same quests.
 import { REGIONS } from '../content';
 import { ARCHETYPES } from '../art';
+import { homeFamilies } from '../monsters/species';
 import type { Poi } from '../bigworld/gen';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { QuestWorld } from './adapter';
@@ -15,8 +16,8 @@ export const plural = (n: number, s: string) => n === 1 ? s : s.endsWith('y') ? 
 
 /** Monster type names that spawn in lands of a palette (matches the `kill` event's monsterType). */
 export function rosterTypes(palette: number): string[] {
-  const info = REGIONS[Math.max(0, Math.min(REGIONS.length - 1, palette))];
-  return [...new Set(info.roster.map(i => ARCHETYPES[i] ?? 'Beast'))];
+  // t416u: the biome's own species (monsters/species.ts), one per roster family.
+  return homeFamilies(Math.max(0, Math.min(REGIONS.length - 1, palette))).map(i => ARCHETYPES[i] ?? 'Beast');
 }
 
 function quest(id: string, source: QuestSource, type: string, title: string, blurb: string, tier: number, steps: Objective[], reward: Reward, giver?: BoardTown): Quest {

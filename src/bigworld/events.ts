@@ -1,6 +1,6 @@
 // World event bus (for optional modules such as quests). Pure: no DOM, never throws into the game.
 export interface WorldEvents {
-  kill: { monsterType: string; regionId: number; dangerTier: number; atSea: boolean; size: number };
+  kill: { monsterType: string; regionId: number; dangerTier: number; atSea: boolean; size: number; /** [t416u] monsters/species.ts id */ species?: string };
   sea_monster_killed: { monsterType: string; regionId: number; dangerTier: number };
   region_entered: { regionId: number; name: string; biome: number; sea: boolean; level: number };
   landmark_reached: { id: string; kind: 'landmark' | 'island' | 'marvel'; name: string; regionId: number };
