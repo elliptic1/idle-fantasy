@@ -3,6 +3,7 @@
 import { box, ink } from '../art';
 import { BIOMES } from '../palettes';
 import { WONDER_BY_PAL, type PoiKind, type WonderKind } from './gen';
+import { drawProcLandmark, type LandmarkSpec } from './landmarks';
 
 type Ctx = CanvasRenderingContext2D;
 const rgb = (c: number[], k = 0) => `rgb(${Math.max(0, Math.min(255, c[0] + k))},${Math.max(0, Math.min(255, c[1] + k))},${Math.max(0, Math.min(255, c[2] + k))})`;
@@ -53,8 +54,8 @@ export function boatFront(ctx: Ctx, clock: number, moving: boolean) {
   }
 }
 
-/** Sprite for a place of interest. */
-export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: number, seen: boolean) {
+/** Sprite for a place of interest. Chunk landmarks draw their procedural look when given its spec (t396u). */
+export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: number, seen: boolean, spec?: LandmarkSpec) {
   const b = BIOMES[palette];
   switch (kind) {
     case 'town':
@@ -87,6 +88,7 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       break;
     }
     case 'landmark': {
+      if (spec) { drawProcLandmark(ctx, spec, clock); break; }
       box(ctx, ink, -6, -32, 12, 32);
       box(ctx, '#a8a4b8', -5, -31, 10, 31);
       box(ctx, '#c8c4d8', -5, -31, 3, 31);
