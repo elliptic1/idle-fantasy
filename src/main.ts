@@ -13,10 +13,10 @@ import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMus
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
-import { centreGlobe, followGlobe, hitGlobe, KIND_COLOR, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
-import { placeDanger, placesOf, type PlaceTier } from './bigworld/places';
+import { placeById, placeDanger, placesOf, type PlaceTier } from './bigworld/places';
 import { etaSeconds, formatEta } from './bigworld/travel';
 import { angle, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
@@ -52,7 +52,8 @@ import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
-import { armoryStock } from './bigworld/armories';
+import { armoryAt, armoryStock } from './bigworld/armories';
+import { dangerWarning, etaDH, placeLore, placeServices, routeDanger, spotAt, spotId, spotName, type Spot } from './bigworld/atlas';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -300,7 +301,7 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.questsDone = () => quests?.system.st.claimed ?? 0;
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway() };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway(), placesOf };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -373,6 +374,17 @@ function setBadge(id: string, text: string | null, n: number) {
   if (n > was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
 }
 
+/** t384u: the Walk there goal and its ETA under the HUD (ETA refreshed every few seconds). */
+let destEta = { id: '', at: 0, text: '' };
+function hudDest() {
+  const el = byId('dest'), d = game.world?.dest;
+  el.hidden = !d;
+  if (!d) return;
+  const now = performance.now();
+  if (destEta.id !== d.id || now - destEta.at > 5000) destEta = { id: d.id, at: now, text: etaDH(etaSeconds(game.seed, world.pos, d.p, 12)) };
+  const text = `${d.name} · ${destEta.text}`;
+  if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
+}
 function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);
   byId('xp').textContent = format(game.xp);
@@ -380,6 +392,7 @@ function refreshHud() {
   byId('gem-count').textContent = format(gemCount(game));
   byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
   byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
+  hudDest();
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
   const over = world.placeLevel - world.power;
   const gate = byId('gate');
@@ -869,15 +882,24 @@ function mapEntries(): MapEntry[] {
   return out;
 }
 
+/** Cluster rank: the selected place, then armories, cities, towns and ports, castles, the rest. */
+const RANK: Record<string, number> = { town: 5, port: 5, castle: 4, dungeon: 3, volcano: 3, tower: 2, cave: 2, ruins: 2, shrine: 1 };
 function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
   const power = partyPower(game);
-  return entries.filter(e => e.catalog || zoom >= 16).map(e => ({
-    id: e.id, p: e.p, label: e.name,
-    glyph: e.rumoured ? 'rumour' : glyphName(e.kind, e.tier),
-    tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
-    ring: e.catalog ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
-  }));
+  return entries.filter(e => e.catalog || zoom >= 16).map(e => {
+    const arm = e.catalog ? armoryAt(game.seed, e.id)?.tier : undefined;
+    return {
+      id: e.id, p: e.p, label: e.name,
+      glyph: e.rumoured ? 'rumour' : glyphName(e.kind, e.tier),
+      tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
+      ring: e.catalog && !e.rumoured ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
+      faint: e.rumoured, armory: arm,
+      rank: (arm ? 10 : 0) + (e.tier === 'city' ? 1 : 0) + (RANK[e.kind] ?? 0) + (e.visited ? 0.5 : 0) + (e.catalog ? 2 : 0),
+    };
+  });
 }
+/** t385u: a tapped spot on the globe (not a place), kept while the Map is reopened. */
+let mapSpot: Spot | null = null;
 
 function showMap() {
   showSheet('map', 'World Map');
@@ -926,7 +948,7 @@ function showMap() {
       const dest = game.world?.dest;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000, spot: mapSpot?.asked,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
       // Finer terrain still filling in: keep drawing.
@@ -963,8 +985,17 @@ function showMap() {
     pts.delete(e.pointerId);
     if (moved < 4 && !pinch) {
       const r = canvas.getBoundingClientRect();
-      const hit = hitGlobe(view, markers, (e.clientX - r.left) * scale(), (e.clientY - r.top) * scale());
-      mapSelected = hit?.id;
+      const x = (e.clientX - r.left) * scale(), y = (e.clientY - r.top) * scale();
+      // A place (or a crowd of them: zoom in on it), else any spot of land or sea (t385u).
+      let hit = null as ReturnType<typeof clusterMarkers>[number] | null, bd = 7 * Math.max(1, Math.min(2, view.zoom / 96));
+      for (const o of clusterMarkers(view, markers, mapSelected)) { const d = Math.hypot(o.sp.x - x, o.sp.y - y); if (d < bd) { bd = d; hit = o; } }
+      if (hit && hit.n > 1) { flyTo(hit.m.p, Math.min(ZOOM_MAX, view.zoom * 3)); return; }
+      if (hit) { mapSelected = hit.m.id; mapSpot = null; }
+      else {
+        const q = unprojectGlobe(view, x, y);
+        mapSpot = q ? spotAt(game.seed, q, world.pos) : null;
+        mapSelected = undefined;
+      }
       showMap();
     }
   };
@@ -997,7 +1028,8 @@ function showMap() {
   }
 
   const sel = entries.find(j => j.id === mapSelected);
-  if (sel) content.append(placeRow(sel, true));
+  if (sel) content.append(placeCard(sel));
+  else if (mapSpot) content.append(spotCard(mapSpot));
 
   const chips = node('div', 'map-filters');
   for (const [name] of FILTERS) chips.append(button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); }));
@@ -1040,6 +1072,66 @@ function glyphIcon(e: MapEntry) {
   drawGlyph(x, e.rumoured ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
   return c;
 }
+/** The danger line of a card: level and label here, and a warning when the way there is beyond the party. */
+function threatLines(at: V3, here: number) {
+  const power = partyPower(game), tier = dangerTier(here, power);
+  const el = node('small', 'map-danger', `Threat: Lv ${displayLevel(here)} · ${DANGER_LABEL[tier]}${tier >= 3 ? ' ' + '☠'.repeat(tier - 2) : ''}`);
+  el.style.color = DANGER_COLOR[tier];
+  const warn = dangerWarning(routeDanger(game.seed, world.pos, at), power, displayLevel);
+  return warn ? [el, node('small', 'map-warn', warn)] : [el];
+}
+/** Walk there (anywhere): the destination, the permission ask on the first long walk, and the notification plan. */
+function walkThere(id: string, name: string, p: V3) {
+  quests?.system.setAutopilot(false); // [quests] an explicit Walk there wins over Head toward quest
+  world.walkTo(id, name, p);
+  if (native && etaSeconds(game.seed, world.pos, p) > 3600) void askNotifications(game, 99).then(() => rescheduleNotifications(game));
+  else if (native) void rescheduleNotifications(game);
+  mapSpot = null;
+  save(); sheet.close(); refreshHud();
+}
+/** t384u: the info card for a place tapped on the globe or in the list. */
+function placeCard(j: MapEntry) {
+  const card = node('div', 'map-card px-panel');
+  const reg = world.planet.regions[j.region];
+  const place = j.catalog ? placeById(game.seed, j.id) : undefined;
+  const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
+  const dist = Math.round(angle(world.pos, j.p) * RADIUS), here = dist < 3;
+  const head = node('div', 'map-card-head');
+  head.append(glyphIcon(j), node('strong', '', j.name));
+  card.append(head, node('small', '', `${what} · ${reg?.name ?? ''}${j.rumoured ? ' · Rumoured' : j.visited ? ' · Visited' : ''}`));
+  if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
+  card.append(...threatLines(j.p, j.danger));
+  const services = place ? placeServices(game.seed, place) : [];
+  if (services.length) card.append(node('small', 'map-services', services.join(' · ')));
+  const going = game.world?.dest?.id === j.id;
+  card.append(node('small', '', here ? 'You are here' : `${etaDH(etaTo(j))} on foot${going ? ' · the party is on its way' : ''}`));
+  const row = node('div', 'map-card-actions');
+  const walk = travelButton('walk', () => walkThere(j.id, j.name, j.p));
+  walk.disabled = here || going;
+  row.append(walk);
+  if (j.visited && warpable(j.kind) && !here) row.append(travelButton('warp', () => warpTo(j.id), warpGems(dist)));
+  card.append(row);
+  return card;
+}
+/** t385u: the card for any spot tapped on the globe (lava fields, a tiny island, open sea …). */
+function spotCard(s: Spot) {
+  const card = node('div', 'map-card px-panel');
+  const head = node('div', 'map-card-head');
+  head.append(node('strong', '', s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`));
+  card.append(head, node('small', '', s.regionName || 'Uncharted lands'));
+  if (s.snapped) card.append(node('p', 'map-lore', s.water ? 'Open water: the party will make for the nearest shore.' : 'No way up there: the party will go as close as the ground allows.'));
+  if (s.sails) card.append(node('small', '', 'The way crosses the sea: the party takes a boat at the coast.'));
+  card.append(...threatLines(s.p, s.danger));
+  const t = etaSeconds(game.seed, world.pos, s.p);
+  const here = angle(world.pos, s.p) * RADIUS < 3;
+  card.append(node('small', '', here ? 'You are here' : `${etaDH(t)} on foot`));
+  const row = node('div', 'map-card-actions');
+  const walk = travelButton('walk', () => walkThere(spotId(s.p), spotName(s), s.p));
+  walk.disabled = here;
+  row.append(walk, button('Clear', 'buy', () => { mapSpot = null; showMap(); }));
+  card.append(row);
+  return card;
+}
 function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   const row = node('div', `map-row${selected ? ' here' : ''}`);
   const info = node('div', 'row-info');
@@ -1061,13 +1153,13 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
     node('small', 'travel-hint', here ? 'You are here' : going ? 'The party is on its way' : TRAVEL[kind].hint));
   const b = travelButton(kind, () => {
     if (kind === 'warp') warpTo(j.id);
-    else { quests?.system.setAutopilot(false); /* [quests] an explicit Walk there wins over Head toward quest */ world.walkTo(j.id, j.name, j.p); save(); sheet.close(); }
+    else walkThere(j.id, j.name, j.p);
   }, kind === 'warp' ? warpGems(dist) : undefined);
   b.disabled = here || (going && kind === 'walk');
   row.append(glyphIcon(j), info, b);
   row.addEventListener('click', e => {
     if (e.target === b || b.contains(e.target as Node)) return;
-    mapSelected = j.id;
+    mapSelected = j.id; mapSpot = null;
     if (mapView) { centreGlobe(mapView, j.p); mapFollow = false; }
     showMap();
   });
@@ -1481,6 +1573,7 @@ function boot() {
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
 byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
+byId('dest').addEventListener('click', () => { sfx('select'); const d = game.world?.dest; if (d && mapView) { centreGlobe(mapView, d.p); mapFollow = false; } showMap(); });
 byId('gems').addEventListener('click', () => { sfx('select'); showGems(); void shop.restore(); });
 byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.viewItemList(PRODUCTS, shop.state); void shop.restore(); });
 byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });

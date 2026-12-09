@@ -517,3 +517,26 @@ strong.tappable:hover { color: var(--gold-hi); }
   font: 700 var(--fs-m, 14px)/1 var(--font); pointer-events: auto;
 }
 .rally-btn[hidden] { display: none; }
+
+/* t384u: the Walk there goal under the HUD (tap: the Map). */
+.dest-pin {
+  display: flex; align-items: center; gap: calc(2 * var(--px)); max-width: 100%; margin: var(--px) 0;
+  pointer-events: auto; padding: var(--px) calc(3 * var(--px)); border: 0; background: #10121ecc; color: #ffd08a;
+  font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
+}
+.dest-pin[hidden] { display: none; }
+.dest-pin span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dest-pin i {
+  flex: none; width: calc(4 * var(--px)); height: calc(6 * var(--px));
+  background: linear-gradient(#ffa040 0 50%, transparent 50%) 0 0 / 100% 100% no-repeat,
+    linear-gradient(90deg, #fff 0 25%, transparent 25%) 0 0 / 100% 100% no-repeat;
+}
+/* t384u/t385u: the globe info card. */
+.map-card { display: grid; gap: calc(2 * var(--px)); padding: calc(4 * var(--px)); margin: calc(2 * var(--px)) 0; border-color: var(--gold); }
+.map-card-head { display: flex; align-items: center; gap: calc(3 * var(--px)); }
+.map-card-head strong { font-size: var(--fs-m, 1.1em); color: var(--gold); }
+.map-card .map-lore { margin: 0; font-style: italic; color: var(--text); line-height: 1.35; }
+.map-card .map-danger { font-weight: 700; }
+.map-card .map-warn { color: var(--danger); font-weight: 700; }
+.map-card .map-services { color: #9ff0e0; }
+.map-card-actions { display: flex; gap: calc(3 * var(--px)); flex-wrap: wrap; }

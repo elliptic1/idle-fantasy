@@ -7,13 +7,20 @@
 // first long leg of the main story (quest 4 onward), never at launch. A Settings switch turns
 // them off (cancels everything pending).
 import { Capacitor } from '@capacitor/core';
-import { moduleState, type Game } from '../economy';
+import { moduleState, partyPower, type Game } from '../economy';
 import { forecast } from './forecast';
 import { ALL_NOTIFY_IDS, DEFAULT_NOTIFY, planNotifications, type Planned } from './plan';
 
-export interface NotifyState { on: boolean; asked: boolean; quietFrom: number; quietTo: number }
+export interface NotifyState {
+  on: boolean; asked: boolean; quietFrom: number; quietTo: number;
+  /** t385u: the stall the "stuck" notification was last scheduled for (place + party power), and when. */
+  stuckKey: string; stuckAt: number;
+}
 export const notifyState = (g: Game) =>
-  moduleState<NotifyState>(g, 'notify', 1, { on: DEFAULT_NOTIFY.on, asked: false, quietFrom: DEFAULT_NOTIFY.quietFrom, quietTo: DEFAULT_NOTIFY.quietTo });
+  moduleState<NotifyState>(g, 'notify', 1, { on: DEFAULT_NOTIFY.on, asked: false, quietFrom: DEFAULT_NOTIFY.quietFrom, quietTo: DEFAULT_NOTIFY.quietTo, stuckKey: '', stuckAt: 0 });
+
+/** A stall is the same while the party is stuck at the same place with the same power. */
+export const stallKey = (g: Game, place: string) => `${place}|${Math.round(partyPower(g) * 100)}`;
 
 /** The main quest number from which the permission is asked (the first long leg). */
 export const ASK_FROM_QUEST = 4;
@@ -55,7 +62,14 @@ export async function cancelAll() {
 /** What would be scheduled now (pure; also used by tests and the debug view). */
 export function planFor(g: Game, now: number): Planned[] {
   const st = notifyState(g);
-  return planNotifications(forecast(g, now), st, now);
+  // One "stuck" notification per stall (t385u): once it has gone out, re-plans on later opens and
+  // pauses leave it out until the party gets stronger or is stuck somewhere else.
+  const events = forecast(g, now).filter(e => !(e.kind === 'stuck' && st.stuckKey === stallKey(g, e.place) && st.stuckAt <= now));
+  const plan = planNotifications(events, st, now);
+  const stuck = plan.find(p => p.kind === 'stuck');
+  const ev = stuck && events.find(e => e.kind === 'stuck');
+  if (stuck && ev) { st.stuckKey = stallKey(g, ev.place); st.stuckAt = stuck.at; }
+  return plan;
 }
 
 /** Re-plan: cancel what is pending, then schedule from a fresh forecast. Safe to call often. */

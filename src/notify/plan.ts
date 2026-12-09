@@ -49,7 +49,7 @@ function text(e: ForecastEvent): { title: string; body: string } {
   switch (e.kind) {
     case 'arrive': return { title: `Your party reached ${e.place}`, body: 'Open Idle Fantasy to see what they found on the way.' };
     case 'boss': return { title: `Boss awaits at ${e.place}`, body: 'Your party waits safely at the door. Bosses need you there.' };
-    case 'stuck': return { title: `Your party is stuck near ${e.place}`, body: 'The lands ahead are too strong: upgrade heroes and gear to push on.' };
+    case 'stuck': return { title: `Your party is stuck near ${e.place}`, body: 'Monsters too strong. Level up or upgrade gear.' };
     case 'milestone': return { title: `${Math.round((e.pct ?? 0) * 100)}% of the way to ${e.place}`, body: 'The long road goes on. Check in to spend what they have earned.' };
   }
 }

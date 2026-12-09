@@ -21,10 +21,16 @@ const DETAIL_ZOOM = 180;
 
 export interface GlobeView { c: V3; u: V3; zoom: number }
 /** A place symbol on the globe. */
-export interface GlobeMarker { id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string }
+export interface GlobeMarker {
+  id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string;
+  /** t384u: rumoured places are drawn faint; armory towns carry their tier; `rank` wins a cluster. */
+  faint?: boolean; armory?: number; rank?: number;
+}
 export interface GlobeScene {
   explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
   markers: GlobeMarker[]; selected?: string; trail?: V3[]; dest?: V3;
+  /** t385u: a tapped spot (not a place) shown with a pin. */
+  spot?: V3;
   /** Animation clock (seconds) for waves, lava and the selection pulse. */
   time: number;
 }
@@ -42,6 +48,51 @@ export function projectGlobe(v: GlobeView, p: V3) {
   if (z <= 0) return null;
   const k = HALF * v.zoom;
   return { x: HALF + dot(p, e) * k, y: HALF - dot(p, v.u) * k, z };
+}
+
+/** The surface point under a screen position, or null off the disc (t385u: tap anywhere). */
+export function unprojectGlobe(v: GlobeView, x: number, y: number): V3 | null {
+  const k = HALF * v.zoom, a = (x - HALF) / k, b = (HALF - y) / k, r2 = a * a + b * b;
+  if (r2 > 1) return null;
+  const z = Math.sqrt(1 - r2), e = cross(v.u, v.c);
+  return norm([e[0] * a + v.u[0] * b + v.c[0] * z, e[1] * a + v.u[1] * b + v.c[1] * z, e[2] * a + v.u[2] * b + v.c[2] * z]);
+}
+
+/** Glyph scale by zoom: 1x out to a region, 2x and 3x close up (whole pixels). */
+export const glyphScale = (zoom: number) => zoom >= 1024 ? 3 : zoom >= 96 ? 2 : 1;
+/** Place names are written under the glyphs from this zoom (the selected one always). */
+export const LABEL_ZOOM = 12;
+/** Markers closer than this many map pixels (times the glyph scale) merge into one with a count. */
+export const CLUSTER_PX = 10;
+
+export interface Shown { m: GlobeMarker; sp: { x: number; y: number; z: number }; n: number; ids: string[] }
+/**
+ * Project the markers and merge those that crowd each other (t384u): the best-ranked marker of a
+ * group stands for it (the selected one always wins) with a count; zooming in splits the groups.
+ */
+export function clusterMarkers(v: GlobeView, markers: GlobeMarker[], selected?: string): Shown[] {
+  const px = CLUSTER_PX * glyphScale(v.zoom);
+  const all = markers.map(m => ({ m, sp: projectGlobe(v, m.p) })).filter(o => o.sp) as { m: GlobeMarker; sp: Shown['sp'] }[];
+  all.sort((a, b) => (b.m.id === selected ? 1 : 0) - (a.m.id === selected ? 1 : 0) || (b.m.rank ?? 0) - (a.m.rank ?? 0));
+  const out: Shown[] = [];
+  for (const o of all) {
+    const g = out.find(k => Math.abs(k.sp.x - o.sp.x) < px && Math.abs(k.sp.y - o.sp.y) < px);
+    if (g) { g.n++; g.ids.push(o.m.id); } else out.push({ ...o, n: 1, ids: [o.m.id] });
+  }
+  return out;
+}
+
+// 3x5 digits for cluster counts and armory tiers (crisp at 1x on the 180 px map).
+const DIGITS = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001', '111100111001111', '111100111101111', '111001001001001', '111101111101111', '111101111001111'];
+function digits(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fg: string, bg: string) {
+  const w = text.length * 4 + 1;
+  ctx.fillStyle = bg; ctx.fillRect(x, y, w, 7);
+  ctx.fillStyle = fg;
+  for (let i = 0; i < text.length; i++) {
+    const d = text[i] === '+' ? null : DIGITS[+text[i]];
+    if (!d) { ctx.fillRect(x + 1 + i * 4, y + 3, 3, 1); ctx.fillRect(x + 2 + i * 4, y + 2, 1, 3); continue; }
+    for (let k = 0; k < 15; k++) if (d[k] === '1') ctx.fillRect(x + 1 + i * 4 + (k % 3), y + 1 + Math.floor(k / 3), 1, 1);
+  }
 }
 
 export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
@@ -280,16 +331,54 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       if (sp && i % 2 === 0) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
     }
   }
-  // Places: glyphs with danger rings; the selected one pulses and is named.
-  const shown = s.markers.map(m => ({ m, sp: projectGlobe(v, m.p) })).filter(o => o.sp) as { m: GlobeMarker; sp: { x: number; y: number; z: number } }[];
+  // Places (t384u): glyphs that grow with the zoom, faint '?' for rumours, an armory tier badge,
+  // crowded ones merged with a count, names close up; the selected one pulses and is always named.
+  const sc = glyphScale(v.zoom);
+  const shown = clusterMarkers(v, s.markers, s.selected);
   shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
-  for (const { m, sp } of shown) {
-    if (m.ring) pixelRing(ctx, sp.x, sp.y, 6, m.ring);
-    drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint);
+  for (const { m, sp, n } of shown) {
+    if (m.faint) ctx.globalAlpha = 0.55;
+    if (m.ring) pixelRing(ctx, sp.x, sp.y, 6 * sc, m.ring);
+    drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
+    ctx.globalAlpha = 1;
+    const bx = Math.round(sp.x) + 3 * sc, by = Math.round(sp.y) - 5 * sc - 2;
+    if (n > 1) digits(ctx, n > 9 ? '9+' : String(n), bx, by, '#10121e', '#ffffff');
+    else if (m.armory) digits(ctx, String(m.armory), bx, Math.round(sp.y) + 2 * sc, '#10121e', '#ffd84a');
+  }
+  if (v.zoom >= LABEL_ZOOM) {
+    ctx.font = `8px ${PIXEL_FONT}`;
+    ctx.textAlign = 'center';
+    const taken: number[][] = [];
+    for (const { m, sp, n } of [...shown].sort((a, b) => (b.m.rank ?? 0) - (a.m.rank ?? 0))) {
+      if (n > 1 || !m.label || m.id === s.selected) continue;
+      const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y) + 5 * sc + 7;
+      const r = [x - w / 2, y - 7, x + w / 2, y + 2];
+      if (r[0] < 0 || r[2] > MAP_PX || r[3] > MAP_PX || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
+      taken.push(r);
+      ctx.fillStyle = '#10121eb0'; ctx.fillRect(Math.round(r[0]), r[1], w, 9);
+      ctx.fillStyle = m.faint ? '#9aa0bc' : m.armory ? '#ffe08a' : '#e8ecff';
+      ctx.fillText(m.label, x, y);
+    }
+  }
+  // A tapped spot (t385u): a pin.
+  const pin = s.spot && projectGlobe(v, s.spot);
+  if (pin) {
+    const x = Math.round(pin.x), y = Math.round(pin.y);
+    ctx.fillStyle = '#10121e'; ctx.fillRect(x - 3, y - 9, 7, 6); ctx.fillRect(x - 1, y - 3, 3, 3);
+    ctx.fillStyle = '#ff6ab0'; ctx.fillRect(x - 2, y - 8, 5, 4); ctx.fillRect(x, y - 4, 1, 4);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 1, y - 7, 1, 1);
+  }
+  // The Walk there goal: a flag (t384u).
+  const goal = s.dest && projectGlobe(v, s.dest);
+  if (goal) {
+    const x = Math.round(goal.x), y = Math.round(goal.y);
+    ctx.fillStyle = '#10121e'; ctx.fillRect(x - 1, y - 10, 3, 11); ctx.fillRect(x + 1, y - 11, 6, 6);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y - 10, 1, 10);
+    ctx.fillStyle = '#ffa040'; ctx.fillRect(x + 1, y - 10, 5, 4);
   }
   const sel = shown.find(o => o.m.id === s.selected);
   if (sel) {
-    const r = 8 + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
+    const r = 8 * sc + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
     pixelRing(ctx, sel.sp.x, sel.sp.y, r, '#ffffff');
     pixelRing(ctx, sel.sp.x, sel.sp.y, r + 1, '#10121e');
     const label = sel.m.label;
@@ -298,7 +387,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.textAlign = 'center';
       const w = Math.ceil(ctx.measureText(label).width) + 6;
       const lx = Math.max(w / 2 + 1, Math.min(MAP_PX - w / 2 - 1, Math.round(sel.sp.x)));
-      const ly = sel.sp.y > 24 ? Math.round(sel.sp.y) - 14 : Math.round(sel.sp.y) + 14;
+      const ly = sel.sp.y > 24 + 8 * sc ? Math.round(sel.sp.y) - 8 * sc - 6 : Math.round(sel.sp.y) + 8 * sc + 6;
       ctx.fillStyle = '#10121ed8';
       ctx.fillRect(Math.round(lx - w / 2), ly - 7, w, 10);
       ctx.fillStyle = '#ffffff';

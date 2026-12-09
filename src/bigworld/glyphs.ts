@@ -161,8 +161,19 @@ export function glyphName(kind: string, tier?: PlaceTier) {
 }
 
 /** Draw a glyph centred on (x, y). `tint` replaces the yellow of the minor-sight diamond. */
-export function drawGlyph(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, tint?: string) {
+export function drawGlyph(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, tint?: string, scale = 1) {
   const g = G[name] ?? G.sight;
+  if (scale !== 1) {
+    // Whole-pixel blocks (t384u: close up, places grow with the zoom and stay crisp).
+    const s = Math.max(1, Math.round(scale)), x1 = Math.round(x) - 4 * s - (s >> 1), y1 = Math.round(y) - 4 * s - (s >> 1);
+    for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) {
+      const ch = g[r][c];
+      if (ch === '.') continue;
+      ctx.fillStyle = ch === 'y' && tint && name === 'sight' ? tint : C[ch];
+      ctx.fillRect(x1 + c * s, y1 + r * s, s, s);
+    }
+    return;
+  }
   const x0 = Math.round(x) - 4, y0 = Math.round(y) - 4;
   for (let r = 0; r < 9; r++) {
     const row = g[r];
