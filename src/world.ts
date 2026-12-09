@@ -1990,17 +1990,23 @@ export class World {
     if (pc) {
       const hs = cam.heroScale;
       if (this.boatT > 0.5) {
-        at(proj(pc.x, pc.y), hs, () => {
-          boatBack(ctx, this.clock);
-          for (let i = 0; i < 4; i++) {
-            const seat = boatPose(i);
-            ctx.save();
-            ctx.translate(seat.x, seat.y + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-            avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
-            ctx.restore();
-          }
-          boatFront(ctx, this.clock, this.moving);
-        }, 0, true);
+        // At sea (t373u): while a fight is staged the battle party stands in for the little crew, so
+        // the boat and its riders fade out as the stage comes in and back in as it leaves.
+        const bs = proj(pc.x, pc.y);
+        if (bs) for (let i = 0; i < 4; i++) { const seat = boatPose(i); this.heroAt[i] = { x: bs.x + seat.x * hs, y: bs.y + seat.y * hs, d: bs.d }; }
+        const crew = 1 - sf;
+        if (crew > 0.01) this.drawBoat(at, bs, hs, crew);
+        // Just after a fight: the battle party eases back toward its seats and fades as the boat returns.
+        if (!b && sf > 0.01 && bs) for (let i = 3; i >= 0; i--) {
+          const ls = this.lastStage[i], seat = this.heroAt[i];
+          if (!ls || !seat) continue;
+          const spot = { d: bs.d, x: seat.x + (ls.x - seat.x) * sf, y: seat.y + (ls.y - seat.y) * sf };
+          at(spot, hs + (HERO_SCALE - hs) * sf, () => {
+            ctx.globalAlpha = sf;
+            drawHero(ctx, g, i, null, 0);
+            ctx.globalAlpha = 1;
+          }, 0, true);
+        }
       } else {
         const f = this.heading;
         const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.8, 0.8);
@@ -2218,6 +2224,24 @@ export class World {
    * 1x, foe-group.ts), each with its own HP bar, recoil and knockout; heroes at HERO_SCALE on the
    * arc (a lone foe) or the low line (a group). Everything sorts by feet so nothing hides another.
    */
+  /** The boat with the little crew in it (overworld at sea), at `alpha` (faded out while a fight is staged). */
+  private drawBoat(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number, alpha: number) {
+    const ctx = this.ctx, g = this.game;
+    at(bs, hs, () => {
+      ctx.globalAlpha = alpha;
+      boatBack(ctx, this.clock);
+      for (let i = 0; i < 4; i++) {
+        const seat = boatPose(i);
+        ctx.save();
+        ctx.translate(seat.x, seat.y + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+        avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
+        ctx.restore();
+      }
+      boatFront(ctx, this.clock, this.moving);
+      ctx.globalAlpha = 1;
+    }, 0, true);
+  }
+
   private drawBattleStage(b: Battle, floor: string, edge: string) {
     const ctx = this.ctx, g = this.game;
     // On the overworld the fight plays out right on the map (design §3.3): no dim, no floor; heroes
@@ -3137,7 +3161,9 @@ export class World {
       objs.push({ y: b.y + b.h - 1 + 0.5, draw: () => ctx.drawImage(r.c, ox + r.x, oy + r.y) });
     }
     const lead = { x: s.x, y: s.y };
-    if (s.mates) {
+    // A fight (t373u): the stage draws the battle party; the little map party is hidden until it ends.
+    if (this.battle) { /* nothing: drawBattleStage draws the heroes */ }
+    else if (s.mates) {
       // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
       at(lead.x, lead.y, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
