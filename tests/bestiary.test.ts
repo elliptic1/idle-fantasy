@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HOME, HOME_COUNT, HOMES, SPECIES, speciesOf } from '../src/monsters/species';
-import { bestiary, BOOK_GEMS, bookProgress, hasUndiscoveredMonsters, ISLE_GEMS, PAGE_GEMS, pageProgress, seeMonster, undiscoveredMonsters, winMonster } from '../src/monsters/bestiary';
+import { bestiary, BOOK_GEMS, bookProgress, hasUndiscoveredMonsters, ISLE_GEMS, PAGE_GEMS, pageProgress, placeMonsters, seeMonster, undiscoveredMonsters, winMonster } from '../src/monsters/bestiary';
 import { loadSave, newGame, SAVE_KEY } from '../src/economy';
 import { gemCount } from '../src/gems';
 
@@ -54,4 +54,16 @@ test('bestiary: completing a page pays its gems once; the whole book pays more; 
   // Gem rewards stay small (gems are rare): every page plus the book is well under 30 gems.
   const total = HOMES.reduce((n, _, h) => n + (h === HOME.Isle ? ISLE_GEMS : PAGE_GEMS), 0) + BOOK_GEMS;
   assert.ok(total <= 25, `${total} gems`);
+});
+
+test('Map hook: placeMonsters counts a place\'s page; the isle places use the isle page', () => {
+  const g = newGame(7);
+  const land = placeMonsters(g, { palette: 3, sea: false }, 'town:1');
+  assert.equal(land.home, 3);
+  assert.equal(land.total, speciesOf(3).filter(s => s.rank !== 'boss').length);
+  assert.equal(land.unseen, land.total);
+  seeMonster(g, speciesOf(3).find(s => s.rank === 'local')!.id);
+  assert.equal(placeMonsters(g, { palette: 3, sea: false }).met, 1);
+  assert.equal(placeMonsters(g, { palette: 3, sea: true }).home, HOME.Sea);
+  assert.equal(placeMonsters(g, { palette: 3, sea: true }, 'isle:mistveil').home, HOME.Isle);
 });

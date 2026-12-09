@@ -2,8 +2,7 @@
 // showSheet): one page per home, a card per species: its sprite, name and note once met, a dark
 // ??? silhouette with the place to look until then. The banner slides in over the world the first
 // time a species is met; page and book completions pay Purple Gems (monsters/bestiary.ts) and toast.
-// TODO(t416u): once par/ui-screens' readable font lands, this inherits it through var(--font)
-// (bestiary.css uses only var(--font) and the shared --fs-* sizes); check the card sizes then.
+// t416u: text uses var(--font), the readable face from par/ui-screens (t398u); sheet titles keep the pixel face.
 import { monster, type MonsterLook } from '../art';
 import type { Game } from '../economy';
 import type { EventBus } from '../bigworld/events';

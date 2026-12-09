@@ -113,4 +113,13 @@ export function bossUnseen(g: Game, region: { palette: number; sea: boolean }) {
   return !!boss && !hasSeen(g, boss.id);
 }
 
+/** t391u Map: the monsters around a place (its region's page; the secret isle has its own).
+ *  `unseen` counts locals and rares (not the guardian, which the lair itself shows). */
+export function placeMonsters(g: Game, region: { palette: number; sea: boolean }, placeId?: string) {
+  const home = placeId?.startsWith('isle:') ? HOME.Isle : region.sea ? HOME.Sea : region.palette;
+  const st = bestiary(g), list = speciesOf(home).filter(s => s.rank !== 'boss');
+  const met = list.filter(s => (st.seen[s.id] ?? 0) > 0).length;
+  return { home, met, total: list.length, unseen: list.length - met };
+}
+
 export { HOMES, localsOf };

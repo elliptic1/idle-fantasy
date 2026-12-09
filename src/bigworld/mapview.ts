@@ -27,6 +27,8 @@ export interface GlobeMarker {
   faint?: boolean; armory?: number; rank?: number;
   /** t391u: been there (the icon is drawn dimmer). */
   dim?: boolean;
+  /** t416u: monsters not yet met live around here (a small purple dot). */
+  beasts?: boolean;
 }
 export interface GlobeScene {
   explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
@@ -344,6 +346,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     if (m.ring) pixelRing(ctx, sp.x, sp.y, 6 * sc, m.ring);
     drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
     ctx.globalAlpha = 1;
+    if (m.beasts && n === 1) beastDot(ctx, Math.round(sp.x) - 5 * sc - 1, Math.round(sp.y) - 5 * sc - 1, Math.max(1, Math.round(sc))); // [t416u]
     const bx = Math.round(sp.x) + 3 * sc, by = Math.round(sp.y) - 5 * sc - 2;
     if (n > 1) digits(ctx, n > 9 ? '9+' : String(n), bx, by, '#10121e', '#ffffff');
     else if (m.armory) digits(ctx, String(m.armory), bx, Math.round(sp.y) + 2 * sc, '#10121e', '#ffd84a');
@@ -426,4 +429,11 @@ export function hitGlobe<T extends { p: V3 }>(v: GlobeView, items: T[], x: numbe
     if (d < bd) { bd = d; best = j; }
   }
   return best;
+}
+
+/** t416u: the "monsters not yet met here" mark: a 3x3 purple dot, outlined (top-left of a place icon). */
+export function beastDot(ctx: CanvasRenderingContext2D, x: number, y: number, s = 1) {
+  ctx.fillStyle = '#10121e'; ctx.fillRect(x - s, y - s, 5 * s, 5 * s);
+  ctx.fillStyle = '#c070ff'; ctx.fillRect(x, y, 3 * s, 3 * s);
+  ctx.fillStyle = '#f0d0ff'; ctx.fillRect(x, y, s, s);
 }

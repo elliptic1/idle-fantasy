@@ -15,7 +15,7 @@ import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
-import { centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
 import { placeById, placeDanger, placesOf, type PlaceTier } from './bigworld/places';
@@ -32,6 +32,7 @@ import { MAIN } from './quests/story';
 import { exchangeGold, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests } from './quests'; // [quests]
 import { installBestiary } from './monsters/bestiary-ui'; // [t416u]
+import { placeMonsters } from './monsters/bestiary'; // [t416u]
 import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
 import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
@@ -931,6 +932,8 @@ function mapReasons(): Reasons {
     dest: game.world?.dest,
   };
 }
+/** t416u: monsters around a place the party has not met yet (its region's Bestiary page). */
+const unmet = (e: MapEntry) => { const r = world.planet.regions[e.region]; return r ? placeMonsters(game, r, e.id) : null; };
 function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
   const power = partyPower(game), why = mapReasons();
   return entries.filter(e => e.catalog || zoom >= 16).map(e => {
@@ -942,6 +945,7 @@ function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
       tint: e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR],
       ring: e.catalog && mark === 'visited' ? DANGER_COLOR[dangerTier(e.danger, power)] : undefined,
       dim: mark === 'visited', armory: arm,
+      beasts: mark === 'visited' && (unmet(e)?.unseen ?? 0) > 0, // [t416u] been there, still monsters to find
       rank: (mark === 'goal' ? 20 : 0) + (arm ? 10 : 0) + (e.tier === 'city' ? 1 : 0) + (RANK[e.kind] ?? 0) + (e.catalog ? 2 : 0),
     };
   });
@@ -967,6 +971,7 @@ function mapLegend() {
   item(x => drawGlyph(x, 'rumour', 6, 6), 'Heard of, not yet explored');
   item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); }, 'Been there (the ring: danger against your party)');
   item(x => { x.fillStyle = '#ffffff'; x.fillRect(5, 1, 1, 11); x.fillStyle = '#ffa040'; x.fillRect(6, 1, 5, 4); }, 'Your Walk there goal');
+  item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); x.globalAlpha = 1; beastDot(x, 1, 1); }, 'Monsters you have not met yet live around here (see the Bestiary)'); // [t416u]
   box.append(button('Got it', 'buy', () => { mapUi(game).legend = true; legendOpen = false; save(); showMap(); }));
   return box;
 }
@@ -1154,6 +1159,7 @@ function glyphIcon(e: MapEntry) {
   if (mark === 'visited') x.globalAlpha = 0.72;
   drawGlyph(x, mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
   x.globalAlpha = 1;
+  if (mark === 'visited' && (unmet(e)?.unseen ?? 0) > 0) beastDot(x, 1, 1); // [t416u]
   return c;
 }
 /** The danger line of a card: level and label here, and a warning when the way there is beyond the party. */
@@ -1186,6 +1192,8 @@ function placeCard(j: MapEntry) {
   // t391u: been there or not, and why go.
   card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
   for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
+  const beasts = unmet(j); // [t416u] the region's Bestiary page
+  if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
   if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
   card.append(...threatLines(j.p, j.danger));
   const services = place ? placeServices(game.seed, place) : [];

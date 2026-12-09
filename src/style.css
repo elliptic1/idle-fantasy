@@ -544,6 +544,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .map-card .map-visited { color: var(--text-dim); }
 .map-card .map-new { color: #ffe08a; font-weight: 700; }
 .map-card .map-why { color: #ffd34d; font-weight: 700; }
+.map-card .map-beasts { color: #d8a8ff; } /* t416u */
 .map-legend { display: grid; gap: calc(2 * var(--px)); padding: calc(3 * var(--px)); margin: calc(2 * var(--px)) 0; border-color: var(--gold); }
 .map-legend strong { color: var(--gold); }
 .map-legend-row { display: flex; align-items: center; gap: calc(3 * var(--px)); font-size: var(--fs-s); }
