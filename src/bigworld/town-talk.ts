@@ -9,6 +9,8 @@ export interface TalkContext {
   /** Direction to a Star Shard in view, if any. */
   shard?: string;
   port: boolean;
+  /** [t416u] Port towns: the secret isle's direction and days of sailing, until it is found. */
+  isle?: { dir: string; days: number };
 }
 
 const LORE = [
@@ -52,6 +54,12 @@ const QUEST = [
   'Check the board by the crossroads. Someone always needs a hand.',
   'The quest board is new. Well, the nails are new.',
 ];
+/** [t416u] The secret isle (monsters/isle.ts): a sailors' tale with a heading. */
+const ISLE = [
+  'Sailors whisper of an isle hidden in mist, {far} out to the {dir}. Monsters there you won\'t see anywhere else.',
+  'My old captain swore there\'s an island off the charts, {dir} of here, {far}. Strange beasts, he said. He never went back.',
+  'Head {dir} by boat, {far}, and look for the mist. Fishermen say it hides an island no map shows.',
+];
 const SEA = ['The fish are biting. The fish are also biting back.', 'Sailors say the open sea has guardians of its own.'];
 const BLESSINGS = ['May your road be kind and your boots dry.', 'Walk in the light, travellers.', 'The stars watch over those who wander.'];
 const INN = ['A warm bed and hot stew. Rest well!', 'Rooms are free for heroes. Mostly.', 'Sleep tight. The snoring is complimentary.'];
@@ -67,6 +75,7 @@ export function villagerLine(seed: number, town: number, npc: number, day: numbe
   const roll = h % 100;
   const place = ctx.places.length ? ctx.places[(h >>> 12) % ctx.places.length] : null;
   if (ctx.shard && roll < 15) return fill(pick(SHARD), { dir: ctx.shard });
+  if (ctx.isle && roll >= 15 && roll < 30) return fill(pick(ISLE, 2), { dir: ctx.isle.dir, far: farWords(ctx.isle.days) });
   if (place && roll < 55) {
     const pool = place.kind === 'castle' ? CASTLE : place.kind === 'lair' ? LAIR : place.kind === 'wreck' ? WRECK : place.kind === 'wonder' ? WONDER : RUMOUR;
     return fill(pick(pool), { name: place.name, dir: place.dir });

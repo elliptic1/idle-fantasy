@@ -1,6 +1,7 @@
 // Deterministic procedural planet for Idle Fantasy 1.1 ("Big World", design rev 2).
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
+import { isleLift, islePois } from '../monsters/isle';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
@@ -42,7 +43,8 @@ export function elevation(seed: number, p: V3) {
   const cont = fbm3(seed ^ 0x1234567, x / C, y / C, z / C, 5);
   const mid = fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3);
   const detail = fbm3(seed ^ 0x7654321, x / 170, y / 170, z / 170, 2);
-  return cont * 0.66 + mid * 0.18 + detail * 0.16;
+  // t416u: the secret Mistveil Isle rises out of the open sea here (monsters/isle.ts; a no-op elsewhere).
+  return isleLift(seed, p, cont * 0.66 + mid * 0.18 + detail * 0.16);
 }
 
 /** Elevation without the tile-scale detail (its mean instead): cheap, for world-scale questions (land or sea, coasts). */
@@ -326,6 +328,9 @@ const word = (h: number) => {
   const a = SYL[h % 16], b = SYL[(h % 16 + 1 + (h >>> 4) % 15) % 16];
   return a[0].toUpperCase() + a.slice(1) + b;
 };
+
+/** The planet for `seed` has been built (its sea level is known). */
+export const planetReady = (seed: number) => planets.has(seed);
 
 export function planet(seed: number): Planet {
   const hit = planets.get(seed);
@@ -928,6 +933,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   }
   // Catalog places (towns, castles, dungeons, shrines, ...) whose tile falls in this chunk.
   for (const q of placesInChunk(seed, face, cx, cy)) pois.push({ id: q.id, kind: q.kind, p: q.p, name: q.name, region: q.region });
+  // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
+  pois.push(...islePois(seed, face, cx, cy, CHUNK));
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };
 }
 

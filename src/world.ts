@@ -68,6 +68,7 @@ import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from 
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
 import { HOME, speciesById } from './monsters/species';
+import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
 
 setNumberFormat(format);
@@ -1109,6 +1110,9 @@ export class World {
     const recent = (q: V3) => this.recentWander.some(r => angle(r, q) * RADIUS < 8);
     let best: { p: V3; label: string; feature: boolean; score: number } | null = null;
     const offer = (q: V3, label: string, feature: boolean, score: number) => { if (!best || score > best.score) best = { p: q, label, feature, score }; };
+    // [t416u] In the secret isle's mist the idle boat drifts toward it until it is found.
+    const drift = this.boat ? isleDrift(seed, p, this.explorer.known(ISLE_ID)) : null;
+    if (drift) return { p: drift, label: 'the mist', feature: false, until: this.clock + 40 / SPEED * 2 + 6 };
     for (const q of chart.pois) {
       if (q.kind === 'lair' || q.kind === 'shard' && this.explorer.found[q.id]) continue;
       const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
@@ -1486,11 +1490,12 @@ export class World {
         ex.record(entry);
         if (now - last < 24 * 3600_000 || (this.lairBlock.get(q.id) ?? 0) > this.clock || this.battle) return;
         const reg = this.planet.regions[q.region];
-        // [t416u] The area boss is its home's boss species (monsters/species.ts).
-        const sea = reg.sea;
-        const home = sea ? HOME.Sea : reg.palette;
+        // [t416u] The area boss is its home's boss species (monsters/species.ts); the secret isle's lair holds the Sovereign.
+        const isleBoss = q.id === ISLE_LAIR_ID;
+        const sea = reg.sea && !isleBoss;
+        const home = isleBoss ? HOME.Isle : sea ? HOME.Sea : reg.palette;
         const look = guardianLook(home, q.region, sea)!;
-        const bossName = reg.guardian;
+        const bossName = isleBoss ? 'The Mistveil Sovereign' : reg.guardian;
         this.enemy = null;
         const level = Math.max(reg.level, g.level) + 1;
         // [groups] guardians bring escorts in the far lands (none at sea: sea guardians are one huge beast)
@@ -1553,9 +1558,10 @@ export class World {
       // A Great monster leads groups of up to five (six never leaves room for its size).
       const size = boss ? 3 : n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
-      // sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
-      const fauna: FaunaPick = sea ? { kind: 'biome' } : this.faunaAt(p, roll);
-      const home = spawnHome(pal, sea, false, fauna);
+      // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
+      const isle = inIsle(g.seed, p);
+      const fauna: FaunaPick = sea || isle ? { kind: 'biome' } : this.faunaAt(p, roll);
+      const home = spawnHome(pal, sea, isle, fauna);
       const wild = wildSpecies(home, fauna, (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
@@ -3468,7 +3474,10 @@ export class World {
       if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
       else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
     }
-    return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port' };
+    // [t416u] Port folk hint at the secret isle (until the party has found it).
+    const hint = s.plan.theme === 'port' && !this.explorer.known(ISLE_ID) ? isleHint(this.game.seed, p) : null;
+    const isle = hint ? { dir: compass(hint.bearing), days: daysFor(hint.tiles) } : undefined;
+    return { region: this.planet.regions[s.plan.region]?.name ?? this.placeName, places: places.slice(0, 6), shard, port: s.plan.theme === 'port', isle };
   }
 
   /** t381u: the next armory the party has heard of but not walked into (null when all are visited). */
