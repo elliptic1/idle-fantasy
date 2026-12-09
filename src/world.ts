@@ -26,6 +26,7 @@ import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
+import { camAim, camStep, walkGate } from './bigworld/facing';
 import { camAt, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { lineClear, planRoute } from './bigworld/path';
@@ -575,6 +576,7 @@ export class World {
   jump(p: V3, f: V3) {
     const w = this.game.world!;
     w.p = p; w.f = tangent(p, f);
+    this.camUp = w.f;   // land facing the way on (no turn-in-place after a warp or a doorway)
     this.pole = norm(cross(w.p, w.f));
     w.pole = this.pole;
     this.path = [];
@@ -755,17 +757,26 @@ export class World {
       const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
       // Biomes set the pace too (rev 7, design §11.2): deserts, swamps, snow and highlands are slower going.
       const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade));
-      let next = walk(w.p, w.f, step);
-      this.stallWalk += dt;
+      // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
+      // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
+      this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
+      const gateOf = (f: V3) => walkGate(this.relToView(w.p, f));
+      const gate = gateOf(w.f);
+      let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
+      let went = step * gate;
+      this.stallWalk += dt * gate;   // turning in place is not pressing against something
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
       if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
+        // A deflection far off screen-up turns the party to face it rather than sliding sideways.
         for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3]) {
-          const f2 = turn(w.p, w.f, a);
-          const n2 = walk(w.p, f2, step);
+          const f2 = turn(w.p, w.f, a), g2 = gateOf(f2);
+          const n2 = walk(w.p, f2, step * g2);
           if (!this.chart.blocked(n2.p)) {
-            next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
+            if (g2 > 0) next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
+            else { w.f = turn(w.p, w.f, a * 0.15); next = { p: w.p, f: w.f }; }
+            went = step * g2;
             moved = true;
             break;
           }
@@ -774,7 +785,7 @@ export class World {
       }
       if (next.p !== w.p) {
         w.p = next.p; w.f = next.f;
-        g.distance += step * 4;
+        g.distance += went * 4;
         this.moving = true;
         if (!this.trail.length || angle(this.trail[0], w.p) * RADIUS > 0.45) { this.trail.unshift(w.p); this.trail.length = Math.min(this.trail.length, 8); }
       }
@@ -2757,20 +2768,29 @@ export class World {
     this.treasureReveal.drawOverlay(this.ctx);
   }
 
-  /** Screen "up" on the sphere: parallel-transported from the last frame (north at first). */
+  /** Signed angle (rad, + = right) of heading f at p from the camera's screen-up. */
+  private relToView(p: V3, f: V3) {
+    const u = tangent(p, this.camUp!), r = norm(cross(u, p));
+    return Math.atan2(dot(f, r), dot(f, u));
+  }
+
+  /** Screen "up" on the sphere: parallel-transported from the last frame (the party's heading at first). */
   private cameraUp(): V3 {
     const p = this.pos;
-    let u = this.camUp ? tangent(p, this.camUp) : tangent(p, [0, 0, 1]);
+    let u = this.camUp ? tangent(p, this.camUp) : this.heading;
     if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
     // Ease toward the intended heading (never the meander), so what the party travels toward stands on
-    // the horizon (design §3.2). The chase camera swings round smoothly: up to 50°/s, easing in.
+    // the horizon (design §3.2), but never far off the way the party actually walks: the heroes are
+    // drawn from behind, so the camera is how they turn (facing.ts). A small drift eases at up to
+    // 50°/s; a real turn (a foe or chest close beside or behind) swings round quickly.
     const dt = clamp(this.clock - this.camClock, 0, 0.1);
     this.camClock = this.clock;
-    const fi = tangent(p, cross(this.pole, p));
+    const fi = tangent(p, cross(this.pole, p)), fw = this.heading;
     if (!this.battle && !this.defeat && fi.every(Number.isFinite)) {
       const r = norm(cross(u, p));
-      const a = Math.atan2(dot(fi, r), dot(fi, u));
-      const step = Math.sign(a) * Math.min(Math.abs(a), Math.min(50 * Math.PI / 180, Math.abs(a) * 2.2) * dt);
+      const ai = Math.atan2(dot(fi, r), dot(fi, u));
+      const a = fw.every(Number.isFinite) ? camAim(Math.atan2(dot(fw, r), dot(fw, u)), ai) : ai;
+      const step = camStep(a, dt);
       u = tangent(p, [u[0] * Math.cos(step) + r[0] * Math.sin(step), u[1] * Math.cos(step) + r[1] * Math.sin(step), u[2] * Math.cos(step) + r[2] * Math.sin(step)]);
     }
     this.camUp = u;
