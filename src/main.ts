@@ -39,6 +39,9 @@ const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undef
 import { iconChip, jobsStrip, openJobPicker, raiseJob, type JobsUi } from './jobs/ui';
 import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
+import { slotButton } from './ui/gearDoll';
+import { rarityOf } from './treasure';
+import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
@@ -50,7 +53,7 @@ import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 /** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
-import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
+import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
@@ -671,42 +674,75 @@ function showHeroes() {
 }
 
 // ---- Gear (spend gold) -------------------------------------------------------------
-function gearRow(i: number) {
+// t397u: a paper doll per hero (ui/gearDollView.ts): items where they are worn, a compact level-up
+// button each (tiers are bought at the armories, t381u); tap an item for its detail sheet.
+function upgradeRow(i: number) {
   const row = game.gear[i];
-  const holder = node('div', 'forge-row');
-  holder.id = `row-${i}`;
-  const info = node('div', 'row-info');
-  const effect = i % 3 === 0 ? 'attack' : i % 3 === 1 ? 'speed & HP' : 'XP & gold';
-  info.append(node('strong', '', gearName(i)), node('small', '', `${slots[i % 3]} · Lv ${row.level} · Tier ${row.tier} · +${effect}`));
-  const waiting = game.stash?.[i] ?? 0;
-  if (waiting > row.tier) {
-    const eq = button(`Equip Tier ${waiting}`, 'buy found', () => {
-      if (!equipFound(game, i)) return;
-      sfx('loot');
-      save();
-      holder.replaceWith(gearRow(i));
-      refreshHud();
-    });
-    eq.setAttribute('aria-label', `Equip the found Tier ${waiting} ${slots[i % 3].toLowerCase()}`);
-    info.append(eq);
-  }
-  const capped = row.level >= rowCap(game, i);
-  const b = button(capped ? 'Max' : `${format(upgradeCost(i, row))} G`, 'buy', () => {
-    const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
-    if (!upgrade(game, i)) return;
-    analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost, method: 'single' });
-    sfx('upgrade');
-    if (Math.floor(gearLevel(row) / 5) !== Math.floor(look / 5)) showNotice({ title: 'Reforged!', detail: 'A new look for a stronger item.', gear: i, tone: 'loot' });
-    save();
-    const fresh = gearRow(i);
-    fresh.classList.add('just-forged');
-    holder.replaceWith(fresh);
-    refreshHud();
+  const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
+  if (!upgrade(game, i)) return;
+  analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost, method: 'single' });
+  sfx('upgrade');
+  if (Math.floor(gearLevel(row) / 5) !== Math.floor(look / 5)) showNotice({ title: 'Reforged!', detail: 'A new look for a stronger item.', gear: i, tone: 'loot' });
+  save();
+  refreshHud();
+  redrawDoll(i);
+}
+
+function equipRow(i: number) {
+  if (!equipFound(game, i)) return;
+  sfx('loot');
+  save();
+  refreshHud();
+  redrawDoll(i);
+}
+
+function dollDeps(): GearDollDeps {
+  return {
+    game,
+    heroName: h => heroNames[h],
+    jobName: h => jobs[game.heroes[h].job].name,
+    portrait: h => portrait(game.heroes[h].job, isPromoted(game, h)),
+    gearPicture: i => gearPicture(i),
+    gearName: i => gearName(i),
+    rarityColor: i => rarityOf(game.gear[i].tier).color,
+    upgrade: upgradeRow,
+    equip: equipRow,
+    detail: gearDetail,
+  };
+}
+
+/** Re-render the doll in place (keeps the scroll), flashing the slot that changed. */
+function redrawDoll(changed?: number) {
+  const old = document.querySelector('.doll-wrap');
+  if (!old || panel !== 'gear') return;
+  old.replaceWith(gearDoll(dollDeps(), dollHero()));
+  if (changed !== undefined) document.getElementById(`row-${changed}`)?.classList.add('just-forged');
+  updateGear();
+}
+
+/** Item detail sheet: the full name, slot, tier, level, rarity and stat, with the same button. */
+function gearDetail(i: number) {
+  const row = game.gear[i], hero = Math.floor(i / 3);
+  const card = itemCard(game, i, row.tier, gearName(i), '');
+  const m = PixelModal(card.name, { className: 'gear-detail' });
+  const top = node('div', 'gd-top');
+  const pic = gearPicture(i);
+  pic.style.borderColor = card.color;
+  const words = node('div', 'gd-words');
+  const rar = node('strong', 'gd-rar', card.rarity);
+  rar.style.color = card.color;
+  words.append(rar, node('p', '', `${heroNames[hero]}'s ${slots[i % 3].toLowerCase()} · Tier ${row.tier} · Lv ${row.level} of ${rowCap(game, i)}`), node('p', 'gd-stat', card.stats));
+  top.append(pic, words);
+  m.body.append(top);
+  const effect = i % 3 === 0 ? 'Levels raise attack.' : i % 3 === 1 ? 'Levels raise speed and HP.' : 'Levels raise XP and gold.';
+  m.body.append(node('p', '', `${effect} Better tiers are sold at the armories (your level is kept).`));
+  const st = slotButton(game, i);
+  const b = button(st.kind === 'upgrade' ? `Upgrade · ${st.text} gold` : st.text, st.kind === 'equip' ? 'gold-button' : 'buy', () => {
+    if (st.kind === 'equip') equipRow(i); else upgradeRow(i);
+    m.close();
   });
-  b.id = `buy-${i}`;
-  b.setAttribute('aria-label', `Upgrade ${heroNames[Math.floor(i / 3)]}’s ${slots[i % 3].toLowerCase()}`);
-  holder.append(gearPicture(i), info, b);
-  return holder;
+  b.disabled = st.disabled;
+  m.body.append(b);
 }
 
 // ---- t381u: armories are real town shops (bigworld/armories.ts) ----------------------------------
@@ -778,10 +814,10 @@ function showArmory(shop = armoryOpen) {
 function updateGear() {
   if (!document.getElementById('pool-gold')) return;
   setPool('pool-gold', game.gold);
-  const best = bestUpgrade(game), can = affordable(game);
+  const best = bestUpgrade(game);
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !can.upgrade[i];
+    if (b) b.disabled = slotButton(game, i).disabled;
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
@@ -817,14 +853,8 @@ function showGear() {
   }
   // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
   content.append(top);
+  content.append(gearDoll(dollDeps()));   // t397u: paper doll, one hero at a time
   content.append(armoryHint());   // t381u: tiers are bought at the armories now
-  game.heroes.forEach((h, idx) => {
-    const label = node('h2', 'hero-label', heroNames[idx]);
-    label.append(node('span', '', jobs[h.job].name));
-    content.append(label);
-    for (let s = 0; s < 3; s++) content.append(gearRow(idx * 3 + s));
-  });
-  content.append(node('p', 'panel-meta', `Found loot waits here until you equip it. Upgrade cap Lv ${gearCap(game)}. Better tiers are sold at the armories in towns further out (your level is kept).`));
   updateGear();
   close.focus();
 }
