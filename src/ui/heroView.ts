@@ -34,6 +34,11 @@ export interface HeroViewDeps {
   levelUp: (i: number) => void;
   /** Open the job picker for hero i. */
   changeJob: (i: number) => void;
+  /** t387u: the Heroes card's job-level button, and the spells the old rows listed (optional). */
+  jobLabel?: (i: number) => string;
+  canJob?: (i: number) => boolean;
+  jobUp?: (i: number) => void;
+  spellText?: (i: number) => { known: string; next?: string };
   sound: (s: 'select' | 'hit' | 'victory') => void;
   onClose: () => void;
 }
@@ -316,11 +321,21 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     if (!learned.length) list.append(d.node('small', 'panel-meta', 'None yet'));
     abil.append(list);
     if (nx) abil.append(d.node('small', 'next', `Next: ${nx.name} at JL ${nx.jl}. ${nx.desc}`));
+    if (d.spellText) {
+      const sp = d.spellText(i);
+      abil.append(d.node('h3', 'hv-h', 'Spells'), d.node('small', 'spells', sp.known));
+      if (sp.next) abil.append(d.node('small', 'next', sp.next));
+    }
     const acts = d.node('div', 'hv-actions');
     const job2 = d.button('Change job', 'chip', () => d.changeJob(i));
     const lv = d.button(d.levelLabel(i), 'buy xp-buy', () => { d.levelUp(i); render(); });
     lv.disabled = !d.canLevel(i);
     acts.append(job2, lv);
+    if (d.jobLabel && d.jobUp) {
+      const jb = d.button(d.jobLabel(i), 'buy xp-buy', () => { d.jobUp!(i); render(); });
+      jb.disabled = !(d.canJob?.(i) ?? true);
+      acts.append(jb);
+    }
     info.replaceChildren(gear, statWin, abil, acts);
     measure();
     layout();

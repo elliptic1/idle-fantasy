@@ -4,15 +4,16 @@ import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyS
 import { mainN } from './quests/engine';
 import { avatar, camp, item } from './art';
 import {
-  attack, bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
-  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, interval, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, nextSpell, rates,
-  SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
+  bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
+  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
+  SAVE_KEY, settleAbsence, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
 import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, setWeatherAudio, sfx, suspendAudio, type Track } from './audio';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
+import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
 import { centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
@@ -35,13 +36,15 @@ import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
-import { jobsSection, openJobPicker, type JobsUi } from './jobs/ui';
+import { iconChip, jobsStrip, openJobPicker, raiseJob, type JobsUi } from './jobs/ui';
+import { heroCardModel } from './ui/heroCards';
+import { heroCard } from './ui/heroCardView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
-import { isPromoted, jobLevel, jobsState } from './jobs/state';
+import { isPromoted, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
 import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 /** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
@@ -552,40 +555,20 @@ function setPool(id: string, value: number) {
 }
 
 // ---- Heroes (spend XP) ----------------------------------------------------------
-function heroRow(i: number) {
-  const h = game.heroes[i];
-  const row = node('div', 'party-row');
-  row.id = `hero-${i}`;
-  const info = node('div', 'row-info');
-  const known = spells(h);
-  const next = nextSpell(h);
-  info.append(
-    node('strong', '', `${heroNames[i]} · ${jobs[h.job].name} · Lv ${h.level} · JL ${jobLevel(game, i)}`),
-    node('small', '', `ATK ${format(attack(game, i))} · SPD ${(1 / interval(game, i)).toFixed(2)}/s`),
-    node('small', 'spells', known.length ? `Spells: ${known.map(s => s.name).join(', ')}` : 'No spells yet'),
-  );
-  if (next) info.append(node('small', 'next', `Learns ${next.name} at Lv ${next.level}`));
-  const capped = h.level >= levelCap(game);
-  const b = button(capped ? 'Max' : `${format(levelCost(h.level))} XP`, 'buy xp-buy', () => {
-    if (!heroLevelUp(i)) return;
-    const fresh = heroRow(i);
-    fresh.classList.add('just-forged');
-    row.replaceWith(fresh);
+/** One Heroes-screen card (t387u). */
+function heroCardEl(i: number): HTMLElement {
+  return heroCard(heroCardModel(game, i), {
+    portrait: k => portrait(game.heroes[k].job, isPromoted(game, k)),
+    open: k => openHero(k),
+    levelUp: k => {
+      if (!heroLevelUp(k)) return;
+      const fresh = heroCardEl(k);
+      fresh.classList.add('just-forged');
+      document.getElementById(`hero-${k}`)?.replaceWith(fresh);
+      updateHeroes();
+    },
+    jobUp: k => { raiseJob(jobsUi(), k); },
   });
-  b.id = `level-${i}`;
-  b.setAttribute('aria-label', capped ? `${heroNames[i]} is at the level cap` : `Level up ${heroNames[i]} for ${levelCost(h.level)} XP`);
-  const face = portrait(h.job, isPromoted(game, i));
-  face.classList.add('tappable');
-  face.setAttribute('role', 'button');
-  face.setAttribute('aria-label', `${heroNames[i]}: open hero status`);
-  face.tabIndex = 0;
-  face.addEventListener('click', () => openHero(i));
-  face.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHero(i); } });
-  const nameEl = info.firstElementChild as HTMLElement;
-  nameEl.classList.add('tappable');
-  nameEl.addEventListener('click', () => openHero(i));
-  row.append(face, info, b);
-  return row;
 }
 
 /** One hero level (Heroes list and Hero screen share it). */
@@ -635,6 +618,13 @@ function openHero(i: number) {
     canLevel: k => affordable(game).level[k],
     levelUp: k => { heroLevelUp(k); },
     changeJob: k => openJobPicker(jobsUi(), k),
+    jobLabel: k => { const b = heroCardModel(game, k).jobBtn; return b.capped ? 'Job level max' : `Job level up \u00b7 ${b.text} XP`; },
+    canJob: k => affordable(game).job[k],
+    jobUp: k => { raiseJob(jobsUi(), k); },
+    spellText: k => {
+      const h = game.heroes[k], known = skillList(h.job).filter(s => s.level <= h.level), next = skillList(h.job).find(s => s.level > h.level);
+      return { known: known.length ? known.map(s => s.name).join(', ') : 'None yet', next: next ? `Learns ${next.name} at Lv ${next.level}` : undefined };
+    },
     sound: s => sfx(s),
     onClose: () => { heroView = null; if (panel === 'heroes') { const top = content.scrollTop; showHeroes(); content.scrollTop = top; } },
   }, i);
@@ -648,6 +638,8 @@ function updateHeroes() {
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !can.level[i];
+    const j = document.getElementById(`jl-${i}`) as HTMLButtonElement | null;
+    if (j) j.disabled = !can.job[i];
   });
   byId<HTMLButtonElement>('level-all').disabled = !can.level.some(Boolean);
 }
@@ -668,10 +660,12 @@ function showHeroes() {
   });
   all.id = 'level-all';
   top.append(all);
-  content.append(top, node('p', 'panel-meta', `Experience levels your heroes and teaches spells. Level cap ${levelCap(game)} rises with your Renown: win fights in tougher lands while you watch.`));
-  game.heroes.forEach((_, i) => content.append(heroRow(i)));
-  // [jobs] job levels, abilities, unlocks and job changes (src/jobs/ui.ts)
-  content.append(jobsSection(jobsUi()));
+  // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
+  // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
+  const strip = jobsStrip(jobsUi());
+  strip.prepend(iconChip({ node }, 'up', `max ${levelCap(game)}`, 'Level cap (rises with your Renown)'));
+  content.append(top, strip);
+  game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
   updateHeroes();
   close.focus();
 }
@@ -1605,12 +1599,41 @@ function boot() {
   analytics.screen('title');
   showTitle(root, {
     continuing: game.introSeen,
-    onStart: () => {
+    auto: game.introSeen,   // t420u: a returning player's splash fades into the world by itself
+    onStart: auto => {
       analytics.gameStart(game.introSeen, game);
-      initAudio();
-      sfx('select');
+      startAudio(auto);
+      if (!auto) sfx('select');
       if (!game.introSeen) startPrologue();
       else startGame();
+    },
+  });
+}
+
+/** Sound starts on the splash tap; after an automatic fade it starts on the first touch instead. */
+function startAudio(auto = false) {
+  initAudio();
+  if (!auto) return;
+  const unlock = () => { initAudio(); window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true); };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
+}
+
+/** t420u: back after more than 5 minutes away, the splash shows again, then fades into the world. */
+let hiddenAt: number | null = null;
+let splashUp = false;
+function resumeSplash() {
+  if (splashUp || !game.introSeen) return;
+  splashUp = true;
+  const wasPlaying = playing;
+  playing = false;
+  showTitle(root, {
+    continuing: true,
+    auto: true,
+    onStart: () => {
+      splashUp = false;
+      playing = wasPlaying;
+      if (playing && game.pending) showAway();
     },
   });
 }
@@ -1698,6 +1721,9 @@ function updateActivity() {
   if (open === active) return;
   active = open;
   if (open) {
+    const longAway = splashOnResume(hiddenAt, Date.now());
+    hiddenAt = null;
+    if (longAway && playing) resumeSplash();
     settleAbsence(game, Date.now());
     world.resync();
     quests?.syncOffline(); // [quests] credit time away
@@ -1712,6 +1738,7 @@ function updateActivity() {
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     suspendAudio();
+    hiddenAt = Date.now();
     analytics.flush();
   }
   save();

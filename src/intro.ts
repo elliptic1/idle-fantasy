@@ -1,6 +1,7 @@
 // Title screen and story prologue for Idle Fantasy.
 // All art is procedural 16-bit style pixel work drawn into small canvases
 // that the browser scales up with nearest-neighbour filtering.
+import { splashAutoDone, splashSkippable } from './splash';
 import './intro.css';
 
 type RGB = [number, number, number];
@@ -687,10 +688,15 @@ async function loadAll<K extends string>(srcs: Record<K, string>): Promise<Recor
   return Object.fromEntries(keys.map((k, i) => [k, imgs[i]])) as Record<K, HTMLImageElement>;
 }
 
+const PARTY_HD = './title/party-run-sheet-hd.png';
+
 const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
 
-export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: () => void }): () => void {
+export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: (auto?: boolean) => void; auto?: boolean }): () => void {
   const reduced = prefersReducedMotion();
+  // t420u: at least SPLASH_MIN_MS on screen; a returning player's splash (opts.auto) fades into
+  // the world by itself once the art is ready and the hold time is over (src/splash.ts).
+  const shownAt = performance.now();
   const layer = document.createElement('section');
   layer.className = 'intro-layer intro-title';
   layer.setAttribute('aria-label', 'Title screen');
@@ -787,6 +793,9 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       ),
     );
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
+  // t420u: the party 1.5x bigger with more shading (tools/splash-party.py); the old sheet stays the fallback.
+  let partyHd: HTMLImageElement | null = null;
+  loadImage(PARTY_HD).then((img) => { partyHd = img; if (reduced && mode === 'layers') draw(0); }, () => {});
 
   // visible area of the cover-fitted canvas, in low-res pixels
   let view = { x0: 0, y0: 0, x1: TW, y1: TH };
@@ -882,10 +891,17 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     }
     ctx.drawImage(L.planet, 0, 0);
     // the party's run cycle on the crest
-    [60, 80, 100, 120].forEach((x, i) => {
-      const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
-      ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
-    });
+    if (partyHd) {
+      [48, 76, 104, 132].forEach((x, i) => {
+        const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
+        ctx.drawImage(partyHd!, f * 33, i * 36, 33, 36, x - 16, 252 - 34 - (f ? 1 : 0), 33, 36);
+      });
+    } else {
+      [60, 80, 100, 120].forEach((x, i) => {
+        const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
+        ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
+      });
+    }
     ctx.drawImage(L.logo, Math.round(TW / 2 - L.logo.width / 2), Math.round(66 - L.logo.height / 2));
     // a small shimmer over the logo
     if (!reduced) {
@@ -902,7 +918,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   }
 
   function drawPrompt(t: number, y: number) {
-    const on = reduced || started || t % 1 < 0.62;
+    const on = splashSkippable(performance.now() - shownAt) && (reduced || started || t % 1 < 0.62);
     if (on) ctx.drawImage(prompt.canvas, Math.round((TW - prompt.w) / 2), Math.round(y - prompt.h / 2));
     ctx.drawImage(version.canvas, Math.floor(view.x1 - version.w - 3), Math.floor(view.y1 - version.h - 3));
   }
@@ -1004,12 +1020,20 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
 
   if (reduced) draw(0);
   else raf = requestAnimationFrame(frame);
+  // Reduced motion draws once, so the prompt (hidden for the first second) is redrawn here; this
+  // timer also runs the returning player's auto fade.
+  const tick = window.setInterval(() => {
+    const ms = performance.now() - shownAt;
+    if (reduced && splashSkippable(ms)) draw(0);
+    if (splashAutoDone(ms, mode !== 'wait', !!opts.auto)) begin(true);
+  }, 100);
 
-  const begin = () => {
+  const begin = (auto = false) => {
     if (started || disposed) return;
+    if (!auto && !splashSkippable(performance.now() - shownAt)) return;
     started = true;
     try {
-      opts.onStart();
+      opts.onStart(auto);
     } finally {
       layer.classList.add('intro-out');
       fadeTimer = window.setTimeout(dispose, 420);
@@ -1021,7 +1045,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       begin();
     }
   };
-  hit.addEventListener('click', begin);
+  hit.addEventListener('click', () => begin());
   layer.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') begin();
   });
@@ -1034,6 +1058,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(raf);
+    clearInterval(tick);
     clearTimeout(fadeTimer);
     clearTimeout(waitTimer);
     window.removeEventListener('keydown', onKey);
