@@ -20,7 +20,8 @@ import { Ground3D, FAR_MAX } from './bigworld/ground3d';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
-import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
+import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
+import { camAt, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { lineClear, planRoute } from './bigworld/path';
 import { LongRoute } from './bigworld/route';
@@ -353,6 +354,8 @@ export class World {
   /** Encounter spawns put off because the party was deep in a grove (prefer clearings). */
   private spawnWaits = 0;
   private lane: Box | null = null;
+  /** Forest fight backdrop (backdrop.ts, t415u): the ring of trees laid out for this fight, if any. */
+  private ring: { trees: { v: V3; size: number; look: number }[]; flora: string } | null = null;
   /** Where the heroes last stood in the fight (screen px), so they walk back into formation from there. */
   private readonly lastStage: { x: number; y: number }[] = [];
   /** The map group's screen spots this frame, and the ones a starting fight eases its foes out of. */
@@ -2166,6 +2169,10 @@ export class World {
     setVictory(this.victoryT > 0);
     const cam = this.camera;
     const pc = chart.toChart(p);
+    // A fight in or beside a forest stands in a clearing ringed by trees (backdrop.ts, t415u): laid
+    // out once per fight, faded in and out with the staging camera.
+    if (staged && !this.ring && pc) this.ring = this.makeRing(pc);
+    else if (!staged && this.stageT === 0) this.ring = null;
     const ht = pc ? g3.altAt(chart, pc.x, pc.y) : Math.max(0, this.h0);
     this.h0 = this.h0 < 0 ? ht : this.h0 + (ht - this.h0) * Math.min(1, dt * 5);
     const h0 = this.h0;
@@ -2205,6 +2212,7 @@ export class World {
     };
 
     this.drawProps(objs, cam, h0);
+    if (this.ring?.trees.length && this.stageK > 0.01) this.drawRing(objs, cam, h0);
     this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
     for (const poi of chart.pois) {
@@ -3732,6 +3740,67 @@ export class World {
    * Trees, peaks, rocks, reeds, cacti and palms on the chart cells in view, as billboarded pixel
    * sprites that scale with distance (pre-rendered once per look, then drawn nearest-neighbour).
    */
+  /**
+   * Lay out the forest backdrop for the fight starting here: nothing in open country; in or beside a
+   * forest, rows of tall trees behind the foes and columns down both sides (backdrop.ts). Seeded by
+   * the world seed and the party's tile; water stays open.
+   */
+  private makeRing(pc: { x: number; y: number }) {
+    const chart = this.chart, g3 = this.g3, b = this.battle!;
+    const cx = clamp(Math.floor(pc.x), 0, WIN - 1), cy = clamp(Math.floor(pc.y), 0, WIN - 1), idx = cy * WIN + cx;
+    const pal = chart.biome[idx];
+    const flora = BIOMES[pal]?.flora ?? 'round';
+    if (!isWooded(woodsAt(chart.props, WIN, WIN, pc.x, pc.y), pal === 1)) return { trees: [], flora };
+    const foeY = Math.min(...b.foes.map(m => stageFeet(m.side, m.fwd).y));
+    const heroY = Math.max(...[0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b)).y));
+    const seed = hash(this.game.seed ^ 0x415b, chart.tid[idx] & 0xffff, chart.tid[idx] >>> 16);   // tid: the tile's identity hash
+    const cam = camAt(this.zoom, STAGE_CLOSER), h0 = this.h0;
+    const trees: { v: V3; size: number; look: number }[] = [];
+    for (const t of backdropRing(seed, foeY, heroY)) {
+      // March out along the tree's screen column until the ground reaches its row.
+      let at: { x: number; y: number } | null = null;
+      for (let d = cam.dp + 1; d < cam.dp + 44; d += 0.5) {
+        const lat = (t.x - CX) / cam.f * d;
+        const x = pc.x + g3.fx * (d - cam.dp) + g3.rx * lat, y = pc.y + g3.fy * (d - cam.dp) + g3.ry * lat;
+        if (x < 1 || y < 1 || x >= WIN - 1 || y >= WIN - 1) break;
+        if (rowAt(cam, d, g3.altAt(chart, x, y) - h0) <= t.y) { at = { x, y }; break; }
+      }
+      if (!at) continue;
+      const tile = chart.tiles[(at.y | 0) * WIN + (at.x | 0)];
+      if (WATER[tile] || tile === Tile.River) continue;
+      trees.push({ v: chart.fromChart(at.x, at.y), size: t.size, look: t.look });
+    }
+    return { trees, flora };
+  }
+
+  /** The forest backdrop ring: big trees, faded in with the staging, never cleared by the lane fade. */
+  private drawRing(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
+    const ctx = this.ctx, chart = this.chart, g3 = this.g3, ring = this.ring!, alpha = this.stageK;
+    for (const t of ring.trees) {
+      const c = chart.toChart(t.v);
+      if (!c) continue;
+      const cc = g3.toCam(c.x, c.y);
+      if (cc.d < 2) continue;
+      const k = pxAt(cam, cc.d) / PX_REF * PROP_K;
+      const x = colAt(cam, cc.d, cc.lat), y = rowAt(cam, cc.d, g3.altAt(chart, c.x, c.y) - h0);
+      const spr = bigTree(speciesFor(ring.flora, t.look), t.size, t.look % 12);
+      if (x + spr.w * k < 0 || x - spr.w * k > W || y < 0 || y - spr.h * k > H) continue;
+      const occ = g3.occAt(x, cc.d - 0.6);
+      if (occ < y - spr.h * k) continue;
+      objs.push({ d: cc.d, draw: () => {
+        ctx.globalAlpha = alpha;
+        const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
+        const w = Math.max(1, Math.round(spr.c.width * k)), hh = Math.max(1, Math.round(spr.c.height * k));
+        if (occ < y) {
+          ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
+          ctx.drawImage(spr.c, dx, dy, w, hh);
+          ctx.restore();
+        } else ctx.drawImage(spr.c, dx, dy, w, hh);
+        ctx.globalAlpha = 1;
+      } });
+    }
+  }
+
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
     const dMin = depthOfRow(cam, H + 30), dMax = cam.dp + 46;
