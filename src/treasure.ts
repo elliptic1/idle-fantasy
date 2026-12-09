@@ -49,6 +49,12 @@ export interface TreasureOptions {
   sound?: (s: Sfx) => void;
   target?: () => { x: number; y: number } | null;
   onDone?: () => void;
+  /**
+   * t393u: an item shows on a reveal card (main.ts) instead of the canvas "Obtained X!" ribbon:
+   * `onPrize` fires as the prize rises (with the jingle), and the ribbon is not drawn.
+   */
+  card?: boolean;
+  onPrize?: () => void;
 }
 
 const RARITY = [
@@ -103,6 +109,7 @@ export class TreasureReveal {
   skip() {
     if (!this.opts) return;
     if (!this.opened) this.open();
+    if (!this.announced) this.opts.onPrize?.();
     this.announced = true;
     this.t = Math.max(this.t, this.total - 0.25);
   }
@@ -115,6 +122,7 @@ export class TreasureReveal {
     if (!this.announced && this.t >= RISE) {
       this.announced = true;
       o.sound?.(o.reward.kind === 'gold' ? 'coin' : o.tier >= 5 ? 'victory' : 'loot');
+      o.onPrize?.();
     }
     for (let k = 0; k < SPARKS; k++) {
       if (this.sage[k] >= this.slife[k]) continue;
@@ -229,7 +237,7 @@ export class TreasureReveal {
     const ps = this.prizeAt(Math.min(t, flyAt));
     if (t >= RISE && t < flyAt) this.drawPrize(ctx, this.px, this.py, ps * Math.max(1, this.scale));
     // Banner: "Obtained X!" in a pixel ribbon, rarity coloured, above the hovering prize.
-    if (t >= BANNER) {
+    if (t >= BANNER && !o.card) {
       const fade = clamp((t - BANNER) / (0.1 * SLOW), 0, 1) * (1 - clamp((t - flyAt) / (0.2 * SLOW), 0, 1));
       if (fade > 0) {
         const title = o.reward.kind === 'item' ? `Obtained ${o.reward.name}!` : o.reward.text;

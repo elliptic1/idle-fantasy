@@ -50,6 +50,7 @@ import { installPixelTheme, pixelButtonFor, PixelIcon } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
+import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import './style.css';
 
@@ -61,6 +62,7 @@ const sheet = byId<HTMLDialogElement>('sheet');
 const content = byId('sheet-content');
 const close = byId<HTMLButtonElement>('close-sheet');
 const notice = byId('notice');
+const lootCard = byId('loot-card');
 const encounter = byId('encounter');
 const storage = {
   getItem: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -207,6 +209,49 @@ function tickNotices(now = performance.now(), tapped = false) {
   else if (r) drawNotice(r);
 }
 
+// ---- t393u: item reveal cards (ui/lootCard.ts): a big crisp sprite, name, stats; ~4 s or a tap ----
+const cards = new LootCards();
+/** A 24 px item sprite at an integer number of device pixels per sprite pixel (never blurred). */
+function bigSprite(slot: number, tier: number, cssPx: number) {
+  const dpr = window.devicePixelRatio || 1;
+  const k = Math.max(1, Math.floor(cssPx * dpr / 24));
+  const c = node('canvas', 'loot-sprite');
+  c.width = c.height = 24 * k;
+  c.style.width = c.style.height = `${24 * k / dpr}px`;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(item(game, slot, { ...game.gear[slot], tier }, false), 0, 0, 24 * k, 24 * k);
+  return c;
+}
+function drawCard(c: LootCard) {
+  lootCard.replaceChildren();
+  if (c.kind === 'item') {
+    lootCard.style.setProperty('--rar', c.color);
+    const stats = node('p', 'loot-stats', c.stats);
+    if (c.upgrade) stats.append(node('span', 'loot-up', 'Upgrade!'));
+    lootCard.append(node('div', 'loot-glow'), bigSprite(c.slot, c.tier, 112), node('strong', 'loot-name', c.name),
+      node('small', 'loot-rarity', `${c.rarity} · for ${c.who}`), stats, node('small', 'loot-outcome', c.outcome));
+  } else {
+    lootCard.style.setProperty('--rar', c.items[0]?.color ?? '#e8e0d0');
+    const row = node('div', 'loot-row');
+    for (const it of c.items) row.append(bigSprite(it.slot, it.tier, 56));
+    lootCard.append(node('div', 'loot-glow'), node('strong', 'loot-name', c.title), row,
+      node('p', 'loot-stats', c.items.map(i => i.name).join(' · ') + (c.more ? ` · and ${c.more} more` : '')),
+      node('small', 'loot-outcome', c.upgrades ? `${c.upgrades} upgrade${c.upgrades > 1 ? 's' : ''} waiting in Gear` : `${c.count} item${c.count > 1 ? 's' : ''} found · spares sold for gold`));
+  }
+  lootCard.append(node('small', 'loot-tap', 'Tap to close'));
+  lootCard.className = `loot-card px-panel ${c.kind}`;
+  lootCard.hidden = false;
+}
+function showCard(c: LootCard) { const now = cards.push(c, performance.now()); if (now) drawCard(now); }
+function tickCards(now = performance.now(), tapped = false) {
+  const r = tapped ? cards.dismiss(now) : cards.tick(now);
+  if (r === 'hide') lootCard.hidden = true;
+  else if (r) drawCard(r);
+}
+lootCard.addEventListener('pointerdown', e => { e.stopPropagation(); tickCards(performance.now(), true); });
+setInterval(() => tickCards(), 200);
+
 // t379u: every notice closes on a tap (and times out on its own; see notices.ts).
 notice.addEventListener('pointerdown', e => { e.stopPropagation(); tickNotices(performance.now(), true); });
 // Timed on its own clock too, so a notice never outlives a paused or hidden frame loop.
@@ -221,6 +266,7 @@ const world = new World(canvas, game, {
     if (!c.width || !r.width) return null;
     return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
   },
+  itemCard: c => showCard(c),
   collected: kind => {
     const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
     el.classList.remove('got');
@@ -1361,9 +1407,12 @@ function showAway() {
     save();
     sheet.close();
     music('overworld');
-    const best = found.find(f => f.stashed);
-    if (best) showNotice({ title: 'Gear found while away', detail: `Tier ${best.tier} and more · equip it in Gear`, gear: best.slot, tone: 'loot' });
-    else showNotice({ title: 'Pools refilled', detail: 'Spend XP on Heroes and gold on Gear.' });
+    // t393u: what the party found while away is one summary card, not a chain of popups.
+    if (found.length) {
+      const items: ItemCard[] = found.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
+        f.stashed ? 'Equip it in Gear' : f.equipped ? 'Equipped' : `Sold for ${format(f.gold)} gold`));
+      showCard(found.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
+    } else showNotice({ title: 'Pools refilled', detail: 'Spend XP on Heroes and gold on Gear.' });
     refreshHud();
   });
   body.append(scene, node('p', 'panel-meta', note), lines, node('p', 'panel-meta', 'Added to your pools, ready to spend.'), go);

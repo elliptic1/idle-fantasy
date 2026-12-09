@@ -1,0 +1,98 @@
+// t393u: item reveal cards. A found item shows on a big card for ~4 s or until tapped; several play
+// one after another; a burst or loot found away folds into one summary card.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+
+const noop = () => {};
+const fakeCtx: unknown = new Proxy({}, {
+  get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop,
+  set: () => true,
+});
+const g0 = globalThis as unknown as { document?: unknown };
+g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
+(globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+const { CARD_MS, CARD_QUEUE_MAX, itemCard, LootCards, SUMMARY_MS, summarize } = await import('../src/ui/lootCard');
+const { NOTICE_MS } = await import('../src/notices');
+const { World } = await import('../src/world');
+
+const game = () => { const g = E.newGame(0, 4242); for (const h of g.heroes) h.level = 20; return g; };
+
+test('an item card: name, rarity, one stats line, who wears it, Upgrade! when it beats the worn gear', () => {
+  const g = game();
+  const up = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Gear');
+  assert.equal(up.upgrade, true);
+  assert.match(up.stats, /^ATK \d[\d,]* → \d[\d,]*$/);
+  assert.equal(up.who, `${E.heroNames[0]} · ${E.jobs[g.heroes[0].job].name}`);
+  assert.equal(up.rarity, 'Rare');
+  const same = itemCard(g, 4, 1, 'Old Coat', 'Sold for 4 gold');
+  assert.equal(same.upgrade, false);
+  assert.match(same.stats, /^DEF \d/);
+  assert.match(itemCard(g, 2, 2, 'Lucky Ring', '').stats, /^LUCK \+\d+% → \+\d+%$/);
+});
+
+test('a card stays about 4 s (longer than a toast), or closes on a tap', () => {
+  const q = new LootCards();
+  const c = itemCard(game(), 0, 2, 'A', '');
+  assert.equal(q.push(c, 0), c);
+  assert.ok(CARD_MS >= 3500 && CARD_MS <= 5000 && CARD_MS > NOTICE_MS);
+  assert.equal(q.tick(CARD_MS - 1), null);
+  assert.equal(q.tick(CARD_MS), 'hide');
+  q.push(c, 10_000);
+  assert.equal(q.dismiss(10_500), 'hide', 'a tap closes it at once');
+});
+
+test('several items show one after another, each for its full time', () => {
+  const g = game(), q = new LootCards();
+  const [a, b, c] = ['A', 'B', 'C'].map((n, i) => itemCard(g, i, 2, n, ''));
+  assert.equal(q.push(a, 0), a);
+  assert.equal(q.push(b, 10), null);
+  assert.equal(q.push(c, 20), null);
+  assert.equal(q.tick(CARD_MS), b);
+  assert.equal(q.tick(CARD_MS + 100), null, 'b gets its own 4 s');
+  assert.equal(q.dismiss(CARD_MS + 200), c, 'a tap moves on to the next');
+  assert.equal(q.tick(CARD_MS + 200 + CARD_MS), 'hide');
+});
+
+test('a burst never becomes a long chain: the waiting cards fold into one summary', () => {
+  const g = game(), q = new LootCards();
+  const items = Array.from({ length: 9 }, (_, i) => itemCard(g, i % 12, 1 + (i % 4), `Item ${i}`, ''));
+  for (const it of items) q.push(it, 0);
+  assert.ok(q.queue.length <= CARD_QUEUE_MAX, `queue ${q.queue.length}`);
+  const total = (q.current ? 1 : 0) + q.queue.reduce((n, c) => n + (c.kind === 'item' ? 1 : c.count), 0);
+  assert.equal(total, 9, 'every item is still accounted for');
+  let t = 0, shown = 0;
+  while (q.current && shown < 20) { t += SUMMARY_MS; q.tick(t); shown++; }
+  assert.ok(shown <= CARD_QUEUE_MAX + 1);
+});
+
+test('loot found away is one summary card: best first, a count, upgrades waiting', () => {
+  const g = game();
+  const cards = [itemCard(g, 0, 1, 'Spare', 'Sold'), itemCard(g, 3, 4, 'Big Axe', 'Equip it in Gear'), itemCard(g, 5, 2, 'Charm', 'Equip it in Gear'), itemCard(g, 7, 1, 'Spare 2', 'Sold')];
+  const s = summarize(cards, 'Treasure found while away');
+  assert.equal(s.kind, 'summary');
+  assert.equal(s.count, 4);
+  assert.equal(s.items[0].name, 'Big Axe');
+  assert.equal(s.items.length, 3);
+  assert.equal(s.more, 1);
+  assert.equal(s.upgrades, 2);
+  const q = new LootCards();
+  assert.equal(q.push(s, 0), s);
+  assert.equal(q.tick(SUMMARY_MS), 'hide');
+});
+
+test('a chest that holds an item sends its card as the prize rises (one card per item)', () => {
+  const g = E.newGame(0, 4242);
+  const got: { name: string }[] = [];
+  const signals = new Proxy({}, { get: (_t, k) => k === 'itemCard' ? (c: { name: string }) => got.push(c) : noop }) as never;
+  const w = new World({ getContext: () => fakeCtx } as never, g, signals);
+  const W = w as unknown as Record<string, any>;
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  W.dropLoot(3, 'Test chest');
+  assert.equal(got.length, 0, 'not before the lid opens');
+  for (let f = 0; f < 30 * 2 && !got.length; f++) w.update(1 / 30, 0);
+  assert.equal(got.length, 1);
+  assert.ok(got[0].name.length > 0);
+  for (let f = 0; f < 30 * 6 && W.revealing; f++) w.update(1 / 30, 0);
+  assert.equal(got.length, 1, 'one card per item');
+});

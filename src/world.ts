@@ -1,5 +1,6 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { earnGems, hasteMult } from './gems';
+import { itemCard, type ItemCard } from './ui/lootCard';
 import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
@@ -190,6 +191,8 @@ export interface Signals {
   anchor?: (kind: 'gear' | 'gold') => { x: number; y: number } | null;
   /** The prize landed there (e.g. pulse the tab). */
   collected?: (kind: 'gear' | 'gold') => void;
+  /** t393u: a found item's reveal card (shown as the prize rises out of the chest). */
+  itemCard?: (card: ItemCard) => void;
 }
 
 /** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
@@ -276,7 +279,7 @@ export class World {
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
   private opening: { p: V3 | null; tier: number } | null = null;
   private readonly treasureReveal = new TreasureReveal();
-  private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null }[] = [];
+  private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }[] = [];
   private rewardFloats: Float[] = [];
   private heroFloats: Float[] = [];
   private manualUntil = 0;
@@ -2030,7 +2033,10 @@ export class World {
     // The reveal's banner replaces the old toast. Its note line must fit the 176 px ribbon (about 40
     // characters at 7 px), so the source ("Dropped by ...") shows only when it fits.
     const full = `${note} · ${source}`;
-    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at });
+    // t393u: the big reveal card (stats against what the hero wears now: before.tier).
+    const outcome = r.stashed ? 'New gear! Equip it in Gear' : r.equipped ? `Equipped on ${who}` : `A spare: sold for ${format(r.gold)} gold`;
+    const card = itemCard(g, slot, tier, name, `${outcome} · ${source}`, before.tier);
+    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at, card });
   }
 
   /** t423u: about one chest in a hundred also holds a Purple Gem (a sparkle and a callout). */
@@ -2059,7 +2065,7 @@ export class World {
   }
 
   /** Queue a treasure reveal (presentation only: the reward is already granted and saved). */
-  private reveal(r: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null }) {
+  private reveal(r: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }) {
     this.revealQueue.push(r);
     if (!this.opening) this.nextReveal_();
   }
@@ -2073,6 +2079,7 @@ export class World {
       tier: r.tier, chestTier: r.chestTier, reward: r.reward, sound: this.signals.sound,
       target: () => this.signals.anchor?.(r.to) ?? null,
       onDone: () => this.signals.collected?.(r.to),
+      ...(r.card && this.signals.itemCard ? { card: true, onPrize: () => this.signals.itemCard?.(r.card!) } : {}),
     });
   }
 
