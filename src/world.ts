@@ -22,7 +22,8 @@ import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { camAt, colAt, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
-import { astar, lineClear } from './bigworld/path';
+import { lineClear, planRoute } from './bigworld/path';
+import { LongRoute } from './bigworld/route';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
@@ -63,6 +64,8 @@ const PX_REF = 18, PROP_K = 1.25;
 const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
 const SPEED = 2.25;
+/** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
+const DETOUR_PATIENCE = 240;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
 
@@ -169,7 +172,9 @@ export interface Ambience {
   foeSize: number;
 }
 
-export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss' }
+export interface Notice { title: string; detail: string; gear?: number; tone?: 'loot' | 'level' | 'region' | 'boss'; /** Tap to dismiss. */ tap?: boolean }
+/** Why the autopilot walks toward a point (routing: what to do when there is no way there). */
+type Purpose = 'dest' | 'wander' | 'goal' | 'free' | 'route';
 export interface Signals {
   toast: (n: Notice) => void;
   sound: (s: Sfx) => void;
@@ -280,6 +285,29 @@ export class World {
   private path: V3[] = [];
   private pathTarget: V3 | null = null;
   private pathAt = -99;
+  /** Detours (t388u): which way round an obstacle (+1 / -1, 0 = none), since when, the closest the
+   *  party has come to the goal meanwhile, and the stall watch (walking but getting nowhere). */
+  private detourSide = 0;
+  /** The course's route bends well away from the straight line (round the end of a range). */
+  private bent = false;
+  /** What the current route serves: the course (Walk there / free walking) or a side trip. */
+  private pathFor: 'course' | 'side' = 'side';
+  private detourSince = 0;
+  private detourBest = Infinity;
+  private detourFlips = 0;
+  private stallAt = 0;
+  private stallPos: V3 | null = null;
+  private stallWalk = 0;
+  private stalls = 0;
+  private noWayFor = '';
+  private courseAt = 0;
+  private aim: V3 | null = null;
+  private aimAt = 0;
+  /** Long-range route (t388u): built a little each frame once a detour starts; followed while on. */
+  private longRoute: LongRoute | null = null;
+  private longOn = false;
+  private longBest = Infinity;
+  private longSince = 0;
   private nextDangerCheck = 0;
   private warnedRegion = -1;
   explorer: Explorer;
@@ -646,6 +674,7 @@ export class World {
       turnBy = steer * TURN_RATE * dt;
       if (w.dest && (this.steerHeld += dt) > 1.2) { this.clearDestination(); this.signals.toast({ title: 'Course changed', detail: 'Walk there was cancelled. Pick a place on the Map to set off again.' }); }
       this.path = [];
+      this.endDetour();
     } else if (!this.battle) {
       turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
     }
@@ -660,6 +689,7 @@ export class World {
       // Biomes set the pace too (rev 7, design §11.2): deserts, swamps, snow and highlands are slower going.
       const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade));
       let next = walk(w.p, w.f, step);
+      this.stallWalk += dt;
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
       if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
         // Slide along the obstacle: try small deflections, else turn in place.
@@ -963,21 +993,29 @@ export class World {
       }
     }
     let target: V3 = this.intendedPoint(40);
+    let why: Purpose = this.game.world!.dest ? 'dest' : 'free';
     let meander = 0;
+    const dest = this.game.world!.dest;
+    if (idle) this.updateLong();
     if (idle) {
       const goal = this.enemy ?? this.treasure;
-      if (goal && angle(goal.p, this.pos) * RADIUS < 16) target = goal.p;
+      const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
+      if (goal && angle(goal.p, this.pos) * RADIUS < 16) { target = goal.p; why = 'goal'; }
+      else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
+      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
+      else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) this.wander = null;   // walking round a range: no side trips until the way on is open
+      else if (this.checkCourse(target, why), this.detourSide || this.bent) this.wander = null;
       else {
         const w = this.wander;
         const reached = w && angle(this.pos, w.p) * RADIUS < 1.6;
         if (reached) this.reachWander(w!);
         if (!w || reached || this.clock > w.until) this.wander = this.pickWander();
-        if (this.wander) target = this.wander.p;
+        if (this.wander) { target = this.wander.p; why = 'wander'; }
         // Gentle curves instead of ruler-straight lines.
         meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
       }
     }
-    return this.steerToward(target) + meander;
+    return this.steerToward(target, why) + meander;
   }
 
   /**
@@ -1059,29 +1097,39 @@ export class World {
     }
   }
 
-  private steerToward(target: V3) {
+  /**
+   * Turn toward target, routing round mountains, cliffs and rivers (design §3, t388u). A clear line
+   * walks straight; otherwise a route on the chart (planRoute) is followed, aiming at its farthest
+   * node in plain sight. Obstacles wider than the chart are walked round one way (detourSide) until
+   * the way on opens; a party that walks but gets nowhere re-plans, and after two stalls tries the
+   * other way. With no way through, the party goes as close as it can and says so.
+   */
+  private steerToward(target: V3, why: Purpose = 'free') {
     const chart = this.chart;
     const pc = chart.toChart(this.pos);
+    const tc = pc && chart.toChart(target);
     let aim = target;
-    if (pc) {
-      const tc = chart.toChart(target);
-      // Look at most 14 tiles along the line for obstacles.
-      const lt = this.local(target);
-      const dist = Math.hypot(lt.side, lt.fwd);
-      const k = Math.min(1, 14 / Math.max(dist, 0.001));
-      const probe = tc ? { x: pc.x + (tc.x - pc.x) * k, y: pc.y + (tc.y - pc.y) * k } : null;
-      const clear = probe && lineClear(chart.tiles, WIN, pc.x, pc.y, probe.x, probe.y);
-      if (!clear && tc) {
-        const stale = this.clock - this.pathAt > 3 || !this.path.length || !this.pathTarget || dot(this.pathTarget, target) < Math.cos(4 / RADIUS);
-        if (stale) this.plan(pc, tc, target);
-        // Aim at the farthest path node in clear line of sight.
-        let pick: V3 | null = null;
-        for (let i = this.path.length - 1; i >= 0; i--) {
-          const c = chart.toChart(this.path[i]);
-          if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y)) { pick = this.path[i]; break; }
+    if (pc && tc) {
+      // The whole line to the target (to the chart's edge if it lies beyond) must be clear to walk
+      // straight: a route taken round a range is kept until the way on is plainly open.
+      const clear = this.lineOpen(pc, tc);
+      const stalled = this.stalled();
+      if (!clear || this.detourSide || stalled) {
+        const moved = !this.pathTarget || dot(this.pathTarget, target) < Math.cos(4 / RADIUS);
+        const stale = stalled || moved || !this.path.length || this.clock - this.pathAt > (this.detourSide ? 2 : 3);
+        if (stale) this.plan(pc, tc, target, why);
+        // Aim at the farthest path node in clear line of sight (looked for 5 times a second).
+        if (stale || this.clock >= this.aimAt || !this.aim) {
+          this.aimAt = this.clock + 0.2;
+          this.aim = null;
+          for (let i = this.path.length - 1; i >= 0; i--) {
+            const c = chart.toChart(this.path[i]);
+            if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y)) { this.aim = this.path[i]; break; }
+          }
+          if (!this.aim && this.path.length > 1) this.aim = this.path[1];
         }
-        if (pick) aim = pick;
-      } else if (clear) {
+        if (this.aim) aim = this.aim;
+      } else {
         this.path = [];
       }
     }
@@ -1090,20 +1138,137 @@ export class World {
     return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
   }
 
-  private plan(pc: { x: number; y: number }, tc: { x: number; y: number }, target: V3) {
+  /** No blocked cell on the straight line from pc toward tc, as far as the chart's edge. */
+  private lineOpen(pc: { x: number; y: number }, tc: { x: number; y: number }) {
+    const ex = tc.x - pc.x, ey = tc.y - pc.y, lo = 1, hi = WIN - 1.001;
+    let k = 1;
+    if (pc.x + ex > hi) k = Math.min(k, (hi - pc.x) / ex); else if (pc.x + ex < lo) k = Math.min(k, (lo - pc.x) / ex);
+    if (pc.y + ey > hi) k = Math.min(k, (hi - pc.y) / ey); else if (pc.y + ey < lo) k = Math.min(k, (lo - pc.y) / ey);
+    k = Math.max(0, k);
+    return lineClear(this.chart.tiles, WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k);
+  }
+
+  /**
+   * While on side trips (wandering), look along the course every few seconds: if a range is in the
+   * way and getting past it is a real detour, the detour (and the long route) takes over from the
+   * side trips. A small obstacle is left for the walk to step round when it gets there.
+   */
+  private checkCourse(target: V3, why: Purpose) {
+    if (this.clock < this.courseAt) return;
+    this.courseAt = this.clock + 3;
+    const pc = this.chart.toChart(this.pos), tc = pc && this.chart.toChart(target);
+    if (!pc || !tc || this.lineOpen(pc, tc)) return;
+    const keep = { path: this.path, pathTarget: this.pathTarget, pathAt: this.pathAt, pathFor: this.pathFor };
+    this.plan(pc, tc, target, why);
+    if (!this.detourSide && !this.bent) Object.assign(this, keep);
+  }
+
+  /** Walking (not paused, fighting or resting) for a while, yet barely moved: pressed against something. */
+  private stalled() {
+    if (this.clock < this.stallAt) return false;
+    const was = this.stallPos, walked = this.stallWalk;
+    this.stallPos = this.pos; this.stallAt = this.clock + 1.5; this.stallWalk = 0;
+    if (!was || walked < 1.2 || angle(was, this.pos) * RADIUS > SPEED * walked * 0.25) { this.stalls = 0; return false; }
+    if (++this.stalls >= 2) { this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock; this.stalls = 0; }
+    return true;
+  }
+
+  private plan(pc: { x: number; y: number }, tc: { x: number; y: number }, target: V3, why: Purpose) {
     const chart = this.chart;
     const clampC = (v: number) => Math.max(1, Math.min(WIN - 2, Math.floor(v)));
     const start = { x: clampC(pc.x), y: clampC(pc.y) };
-    // Goal: the target cell, or where the line to it leaves the chart.
-    let gx = tc.x, gy = tc.y;
-    const m = Math.max(Math.abs(gx - pc.x), Math.abs(gy - pc.y));
-    const lim = WIN / 2 - 3;
-    if (m > lim) { gx = pc.x + (gx - pc.x) * lim / m; gy = pc.y + (gy - pc.y) * lim / m; }
-    const goal = { x: clampC(gx), y: clampC(gy) };
-    const cells = astar(chart.tiles, WIN, start, goal, 6000);
-    this.path = cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
+    // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
+    const d = this.game.world!.dest;
+    const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
+    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final);
+    this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;
+    this.pathFor = why === 'dest' || why === 'free' || why === 'route' ? 'course' : 'side';
+    const left = angle(this.pos, target) * RADIUS;
+    if (why === 'wander' || why === 'goal' || why === 'route') {
+      // Side trips leave the detour alone; a wander point with no way to it is dropped.
+      if (r.kind === 'nearest' && why === 'wander') this.wander = null;
+      return;
+    }
+    // Bent: the route takes far more steps than the straight line to its end (it goes round something).
+    const a = r.cells[0], b = r.cells[r.cells.length - 1];
+    const bent = r.kind !== 'nearest' && !!a && r.cells.length - 1 > 1.3 * Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) + 4;
+    const was = this.detourSide || this.bent;
+    this.bent = bent;
+    if (r.kind === 'exit' && Math.abs(r.turn) > 0.3 && !this.detourSide) this.detourSide = Math.sign(r.turn);
+    else if (r.kind === 'goal' || (r.kind === 'exit' && Math.abs(r.turn) <= 0.3 && !bent)) this.detourSide = 0;
+    if (this.detourSide || this.bent) {
+      if (!was) { this.detourSince = this.clock; this.detourBest = left; this.detourFlips = 0; }
+      if (left < this.detourBest - 8) { this.detourBest = left; this.detourSince = this.clock; }
+      else if (this.clock - this.detourSince > DETOUR_PATIENCE) this.detourStuck(why);
+    } else if (r.kind !== 'nearest') {
+      this.detourBest = Infinity;
+    } else {
+      this.detourSide = 0;
+      // No way to it: go as close as possible, then let it go (and say so for a Walk there).
+      const end = this.path[this.path.length - 1];
+      if (final && why === 'dest' && end && angle(end, this.pos) * RADIUS < 3) this.noWay();
+    }
+  }
+
+  /** Drop every detour (a drag took over, the goal changed, or the party got where it was going). */
+  private endDetour() {
+    this.detourSide = 0; this.bent = false; this.detourBest = Infinity; this.detourFlips = 0;
+    this.longRoute?.cancel(); this.longOn = false;
+  }
+
+  /**
+   * The long route (route.ts): asked for when the chart planner starts a detour for the course, built
+   * ~2 ms a frame, then followed waypoint by waypoint until near its end (or until the goal moves, the
+   * party strays from it, or it stops getting closer).
+   */
+  private updateLong() {
+    const w = this.game.world!, d = w.dest, p = this.pos;
+    const goal = d && Array.isArray(d.p) ? d.p : null;
+    const L = this.longRoute ??= new LongRoute(this.game.seed);
+    if (L.state !== 'idle') {
+      const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
+      if (changed) { L.cancel(); this.longOn = false; }
+    }
+    if (L.state === 'building' && L.step(2)) {
+      this.longOn = true; this.longBest = Infinity; this.longSince = this.clock;
+    }
+    if (this.longOn) {
+      const left = L.remaining(p);
+      if (L.offRoute(p) > 40) { L.request(p, L.goal!, this.detourSide); this.longOn = false; return; }
+      if (left < this.longBest - 8) { this.longBest = left; this.longSince = this.clock; }
+      if (left < 24 || this.clock - this.longSince > DETOUR_PATIENCE) {
+        // Near the end: the chart planner takes it from here (a goal with no way to it says so).
+        const enclosed = L.plan?.kind === 'nearest' && !!goal;
+        this.endDetour();
+        if (enclosed) this.noWay();
+      }
+      return;
+    }
+    if (L.state === 'idle' && (this.detourSide || this.bent) && this.pathFor === 'course') L.request(p, goal ?? this.intendedPoint(300), this.detourSide, !!goal);
+  }
+
+  /** A detour that has got no closer for a long while: try the other way once, then give up on it. */
+  private detourStuck(why: Purpose) {
+    this.detourSince = this.clock;
+    if (this.detourFlips++ < 1) { this.detourSide = -(this.detourSide || 1); return; }
+    this.detourSide = 0; this.bent = false; this.detourBest = Infinity; this.detourFlips = 0;
+    if (why === 'dest') this.noWay();
+    else { this.pole = norm(cross(this.pos, this.game.world!.f)); this.game.world!.pole = this.pole; }
+  }
+
+  /** The Walk there goal cannot be reached on foot from here: stop at the nearest point and say so (once). */
+  private noWay() {
+    const w = this.game.world!, d = w.dest;
+    this.path = []; this.detourSide = 0; this.bent = false;
+    this.longRoute?.cancel(); this.longOn = false;
+    if (!d) return;
+    if (this.noWayFor !== d.id) {
+      this.noWayFor = d.id;
+      this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. The party stopped as close as it could get.`, tap: true });
+    }
+    this.clearDestination();
   }
 
   /** Resolve places the party is standing at (design §2.7). */

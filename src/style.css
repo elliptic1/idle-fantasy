@@ -86,6 +86,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   pointer-events: none; font-size: var(--fs-s);
   animation: px-pop .18s steps(3);
 }
+.notice.tap { pointer-events: auto; cursor: pointer; }
 .notice.loot { bottom: 26%; --win: var(--win-gold); border-image-source: var(--frame-gold); }
 .notice.level { --win: var(--win-green); border-image-source: var(--frame-green); }
 .notice.region, .notice.boss { --win: var(--win-purple); }

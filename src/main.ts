@@ -194,10 +194,13 @@ function showNotice(n: Notice) {
   if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
   copy.append(node('small', '', n.detail));
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
-  notice.className = `notice px-panel ${n.tone ?? ''}`;
+  notice.className = `notice px-panel ${n.tone ?? ''}${n.tap ? ' tap' : ''}`;
   notice.hidden = false;
   noticeTime = performance.now() + (n.gear !== undefined || n.tone ? 4200 : 2400);
 }
+
+// A tappable notice ("No way through") goes away on a tap; the rest let drags through to steer.
+notice.addEventListener('pointerdown', () => { if (notice.classList.contains('tap')) noticeTime = 0; });
 
 const world = new World(canvas, game, {
   toast: showNotice,
