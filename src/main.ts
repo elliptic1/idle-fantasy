@@ -9,7 +9,8 @@ import {
   SAVE_KEY, settleAbsence, slots, spells, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, sfx, suspendAudio, type Track } from './audio';
+import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, setWeatherAudio, sfx, suspendAudio, type Track } from './audio';
+import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { World, type Notice } from './world';
@@ -1471,7 +1472,7 @@ function showSettings() {
   privacy.rel = 'noopener noreferrer';
   body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.' + (ANALYTICS_ENABLED ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
-  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); })); });
+  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button)); });
   content.append(body);
   close.focus();
 }
@@ -1771,6 +1772,7 @@ function frame(now: number) {
     world.update(dt, input);
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));
+    setWeatherAudio(playing ? world.weatherAudio : null);   // t390u rain ambience
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
       steerHint();

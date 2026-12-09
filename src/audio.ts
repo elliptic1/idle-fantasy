@@ -12,6 +12,7 @@ import { MusicEngine, type EngineInfo, type TransitionKind } from './music/engin
 import { Director, DEFAULT_CONTEXT, type MusicContext } from './music/director';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
+import { QUIET, RainSound, type RainParams } from './music/rain';
 
 export type { MusicContext } from './music/director';
 export type { ThemeId } from './music/types';
@@ -42,6 +43,11 @@ let musicBus: GainNode | null = null;
 let sfxBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let engine: MusicEngine | null = null;
+/** Rain ambience (t390u) and the gain that lets the area music give way to it. */
+let rain: RainSound | null = null;
+let duck: GainNode | null = null;
+let duckTo = 1;
+let weather: RainParams = { ...QUIET };
 const waves: Partial<Record<Wave, PeriodicWave>> = {};
 
 let muted = false;
@@ -80,7 +86,10 @@ function buildGraph(c: Ctx): void {
   master = out.master;
   musicBus = out.musicBus;
   sfxBus = out.sfxBus;
-  engine = new MusicEngine(c, out.musicBus, { verb: out.musicVerb, echo: out.musicEcho });
+  duck = c.createGain();
+  duck.connect(out.musicBus);
+  engine = new MusicEngine(c, duck, { verb: out.musicVerb, echo: out.musicEcho });
+  rain = new RainSound(c, out.master);
 
   noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
   const nd = noiseBuf.getChannelData(0);
@@ -187,6 +196,7 @@ function tick(): void {
     const c = ctx;
     const e = engine;
     if (!c || !e || c.state !== 'running') return;
+    rain?.schedule(c.currentTime + LOOKAHEAD);
     if (!musicAudible()) {
       if (e.theme) e.stop(0.5);
       e.schedule(c.currentTime + LOOKAHEAD);
@@ -211,8 +221,25 @@ function tick(): void {
     if (Math.abs(presence - lastPresence) > 0.01) { lastPresence = presence; e.setPresence(presence); }
     if (Math.abs(energy - lastEnergy) > 0.01) { lastEnergy = energy; e.setEnergy(energy); }
     if (e.theme !== theme) e.play(theme, e.theme ? kind : 'cut');
+    // Rain outdoors: the area music fades out under the rain (the rain theme and fights stay).
+    const want = rainDucks(theme) ? 0 : 1;
+    if (duck && want !== duckTo) {
+      duckTo = want;
+      duck.gain.cancelScheduledValues(c.currentTime);
+      duck.gain.setTargetAtTime(want, c.currentTime, want ? 2.2 : 1.6);
+    }
     e.schedule(c.currentTime + LOOKAHEAD);
   } catch { /* never let the timer throw */ }
+}
+
+const UNDUCKED = new Set<ThemeId>(['rain', 'battle', 'seaBattle', 'guardian', 'seaGuardian', 'title', 'prologue', 'camp']);
+/** After rain stops, birds and drips get this long before the area music crossfades back. */
+const MUSIC_BACK_AFTER = 9;
+function rainy(): boolean {
+  return weather.precip === 'rain' && (weather.wet > 0.3 || weather.sinceRain < MUSIC_BACK_AFTER);
+}
+function rainDucks(theme: ThemeId): boolean {
+  return rainy() && !UNDUCKED.has(theme) && !audition;
 }
 
 function ensureTimer(): void {
@@ -435,6 +462,17 @@ export function setMusicContext(next: Partial<MusicContext>): void {
       const v = next[k];
       if (v !== undefined) (state as unknown as Record<string, unknown>)[k] = v;
     }
+  } catch { /* ignore */ }
+}
+
+/** Weather at the party, every frame (t390u): drives the rain ambience and lets the music give way
+ *  to it. null = no weather (title, prologue). Respects mute (it plays through the master bus). */
+export function setWeatherAudio(w: (RainParams & { rainTheme?: boolean }) | null): void {
+  try {
+    weather = w ? { precip: w.precip, wet: w.wet, storm: w.storm, inTown: w.inTown, sinceRain: w.sinceRain, bolts: w.bolts } : { ...QUIET, bolts: weather.bolts };
+    state.weather = rainy() ? 'rain' : 'clear';
+    state.rainTheme = !!w?.rainTheme;
+    rain?.set(weather);
   } catch { /* ignore */ }
 }
 
