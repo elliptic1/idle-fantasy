@@ -272,6 +272,50 @@ export const ICONS = {
     'kNNNNNNk',
     'kkkkkkkk',
   ],
+  /** HP (t387u hero cards): a heart. */
+  heart: [
+    '.kk..kk.',
+    'krrkkwrk',
+    'krrrrwrk',
+    'krrrrrrk',
+    '.krrrRk.',
+    '..krRk..',
+    '...kk...',
+    '........',
+  ],
+  /** DEF (t387u hero cards, t397u shield slot): a kite shield. */
+  shield: [
+    'kkkkkkkk',
+    'klwllllk',
+    'klwyylgk',
+    'klyyyygk',
+    'klllllgk',
+    '.klllgk.',
+    '..kggk..',
+    '...kk...',
+  ],
+  /** Upgrade / level up: a pixel up arrow. */
+  up: [
+    '...kk...',
+    '..kwyk..',
+    '.kwyyok.',
+    'kwyyyyok',
+    'kkkyykkk',
+    '..kyok..',
+    '..kyok..',
+    '..kkkk..',
+  ],
+  /** Job level (t387u hero cards): a star. */
+  star: [
+    '...kk...',
+    '...kyk..',
+    'kkkwyokk',
+    'kyyyyyok',
+    '.kyyyok.',
+    '.kyokyk.',
+    'kyok.kok',
+    'kkk...kk',
+  ],
 } satisfies Record<string, string[]>;
 
 export type IconName = keyof typeof ICONS;

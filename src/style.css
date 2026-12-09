@@ -259,7 +259,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
 }
 .forge-row.best { border-color: var(--gold); }
-.forge-row.just-forged { animation: temper .6s steps(4); }
+.forge-row.just-forged, .hero-card.just-forged { animation: temper .6s steps(4); }
 @keyframes temper { from { background: #f8d05866; } to { background: #00000038; } }
 .map-row.here { border-color: var(--gold); }
 .travel-hint { color: var(--text-dim, #b8c0e0); font-style: italic; }
@@ -548,3 +548,36 @@ strong.tappable:hover { color: var(--gold-hi); }
 .map-legend strong { color: var(--gold); }
 .map-legend-row { display: flex; align-items: center; gap: calc(3 * var(--px)); font-size: var(--fs-s); }
 .map-legend .px-btn { justify-self: start; }
+/* ---- Heroes cards (t387u): one card per hero, level + job merged, icons instead of words --- */
+.jobs-strip { display: flex; flex-wrap: wrap; align-items: center; gap: calc(2 * var(--px)); margin: 0 0 calc(3 * var(--px)); }
+.jobs-strip .stat-chip { min-height: 32px; display: inline-flex; align-items: center; }
+.jobs-strip .jobs-help { min-width: 44px; min-height: 32px; }
+.icon-chip { gap: calc(1.5 * var(--px)); font-weight: 700; }
+.icon-chip .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.hero-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(3 * var(--px));
+  padding: calc(3 * var(--px)); margin-bottom: calc(3 * var(--px));
+  border: var(--px) solid var(--ink); background: #00000038; cursor: pointer;
+  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
+  -webkit-tap-highlight-color: transparent;
+}
+.hero-card:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.hero-card .hc-face { width: calc(30 * var(--px)); height: calc(30 * var(--px)); align-self: start; }
+.hc-body { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; }
+.hc-head { display: flex; align-items: baseline; gap: calc(3 * var(--px)); min-width: 0; }
+.hc-name { font: 700 var(--fs-l)/1.1 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-lv { flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--xp); font-variant-numeric: tabular-nums; }
+.hc-job { display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
+.hc-jobname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-jl { flex: none; display: inline-flex; align-items: center; gap: var(--px); color: var(--gold); }
+.hc-jl .px-icon, .hc-hp .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
+.hc-hp { display: flex; align-items: center; gap: calc(2 * var(--px)); }
+.hc-hpbar { flex: 1; min-width: calc(14 * var(--px)); height: calc(4 * var(--px)); }
+.hc-hpnum { flex: none; font: 700 var(--fs-s)/1 var(--font); color: #ffc0b0; font-variant-numeric: tabular-nums; }
+.hc-stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: var(--px) calc(4 * var(--px)); }
+.hc-stat { display: inline-flex; align-items: center; gap: var(--px); font: 700 var(--fs-s)/1.2 var(--font); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hc-stat .px-icon { width: calc(6 * var(--px)); height: calc(6 * var(--px)); }
+.hc-acts { display: grid; gap: calc(2 * var(--px)); align-self: center; }
+.hc-btn { display: inline-flex; align-items: center; justify-content: center; gap: calc(1.5 * var(--px)); min-width: calc(34 * var(--px)); padding-inline: calc(3 * var(--px)); }
+.hc-btn .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+@container (max-width: 360px) { .hc-stats { grid-template-columns: repeat(2, auto); } }

@@ -12,7 +12,8 @@ import {
   attuneJob, canJobLevel, changeJob, jobChangeAllowed, jobLevelCap, jobLevelCost, jobLevelUp, jobUnlockStatus,
   classChangeChip, classChangeStatus, jobTitle, learnedAbilities, nextAbility, shardsAvailable, type Where,
 } from './progression';
-import { PixelModal } from '../ui/pixel';
+import { PixelIcon, PixelModal } from '../ui/pixel';
+import type { IconName } from '../ui/icons';
 
 export { classChangeChip };
 
@@ -84,6 +85,52 @@ export function openJobPicker(ui: JobsUi, i: number) {
     }
     m.body.append(r);
   }
+}
+
+/**
+ * t387u: the compact strip above the Heroes cards (the per-hero job info moved into each card):
+ * where jobs can change, job cap, Star Shards, the class-change chip and a "?" for the long text.
+ */
+export function jobsStrip(ui: JobsUi): HTMLElement {
+  const { game: g, node, button } = ui;
+  const at = jobChangeAllowed(g, ui.where());
+  const strip = node('div', 'jobs-strip');
+  strip.append(
+    iconChip(ui, 'star', `max ${jobLevelCap(g)}`, 'Job level cap (rises with Renown)'),
+    iconChip(ui, 'sparkle', String(shardsAvailable(g)), 'Star Shards'),
+  );
+  if (at.ok) strip.append(node('span', 'stat-chip on', `Jobs · ${at.town[0].toUpperCase()}${at.town.slice(1)}`));
+  const help = button('?', 'chip', () => infoDialog(ui));
+  help.classList.add('jobs-help');
+  help.setAttribute('aria-label', 'About jobs');
+  strip.append(help);
+  const cc = classChangeChip(g);
+  if (cc) {
+    const c = button(cc, 'chip', () => classChangeDialog(ui));
+    c.classList.add('stat-chip', 'cc-chip');
+    if (classChangeStatus(g).eligible) c.classList.add('on');
+    strip.append(c);
+  }
+  return strip;
+}
+
+/** A small chip: pixel icon + number, with the words in its tooltip / label. */
+export function iconChip(ui: Pick<JobsUi, 'node'>, icon: IconName, text: string, label: string) {
+  const c = ui.node('span', 'stat-chip icon-chip');
+  c.append(PixelIcon(icon), ui.node('b', '', text));
+  c.title = label;
+  c.setAttribute('aria-label', `${label}: ${text}`);
+  return c;
+}
+
+/** One job level for hero i, with its sound and notice (the Heroes cards and the Hero sheet). */
+export function raiseJob(ui: JobsUi, i: number) {
+  const g = ui.game;
+  const jl = jobLevel(g, i), title = jobTitle(g, i);
+  const got = jobLevelUp(g, i);
+  if (!got) return false;
+  ui.changed('levelup', got.length ? { title: `${heroNames[i]} learned ${got.map(a => a.name).join(', ')}!`, detail: `${title} JL ${jl + 1}. Used automatically in battle.` } : undefined);
+  return true;
 }
 
 export function jobsSection(ui: JobsUi): HTMLElement {
