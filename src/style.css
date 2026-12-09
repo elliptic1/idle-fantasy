@@ -581,3 +581,52 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-btn { display: inline-flex; align-items: center; justify-content: center; gap: calc(1.5 * var(--px)); min-width: calc(34 * var(--px)); padding-inline: calc(3 * var(--px)); }
 .hc-btn .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
 @container (max-width: 360px) { .hc-stats { grid-template-columns: repeat(2, auto); } }
+/* t397u: Gear paper doll (ui/gearDollView.ts). Hero tabs, then one hero with items where worn. */
+.doll-wrap { margin-bottom: calc(3 * var(--px)); }
+.doll-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(2 * var(--px)); margin-bottom: calc(3 * var(--px)); }
+.doll-tab {
+  display: grid; justify-items: center; gap: var(--px); padding: calc(1.5 * var(--px)) var(--px); min-width: 0;
+  border: var(--px) solid var(--ink); background: #00000038; color: var(--text-dim);
+  font: 700 var(--fs-xs)/1.1 var(--font); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.doll-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doll-tab .portrait { width: calc(16 * var(--px)); height: calc(16 * var(--px)); }
+.doll-tab.on { background: #ffd04a22; border-color: var(--gold); color: var(--gold-hi); }
+.doll-tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.doll {
+  display: grid; gap: calc(3 * var(--px)); touch-action: pan-y;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center;
+  padding: calc(3 * var(--px)); border: var(--px) solid var(--ink); background: #00000030;
+  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
+}
+.doll-hero { display: grid; justify-items: center; align-content: center; gap: var(--px); text-align: center; min-width: 0; }
+.doll-hero .portrait { width: 100%; max-width: calc(40 * var(--px)); height: auto; aspect-ratio: 1; }
+.doll-name { font: 700 var(--fs-m)/1.1 var(--font); color: var(--white); }
+.doll-job { font: 700 var(--fs-xs)/1.1 var(--font); color: var(--gold-hi); }
+.doll-slot { display: grid; align-content: start; gap: calc(1.5 * var(--px)); min-width: 0; }
+.doll-pic {
+  position: relative; display: grid; place-items: center; padding: calc(2 * var(--px)); aspect-ratio: 1;
+  border: var(--px) solid var(--rar, var(--ink)); background: #10121e99; cursor: pointer;
+  box-shadow: inset 0 0 0 var(--px) #00000066; -webkit-tap-highlight-color: transparent;
+}
+.doll-pic:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.doll-pic .gear { width: 100%; height: auto; aspect-ratio: 1; border: 0; }
+.doll-tier, .doll-lv {
+  position: absolute; padding: 0 var(--px); background: #10121ecc; font: 700 var(--fs-xs)/1.1 var(--font);
+  text-shadow: var(--text-shadow); font-variant-numeric: tabular-nums;
+}
+.doll-tier { top: var(--px); left: var(--px); color: var(--rar, var(--white)); }
+.doll-lv { bottom: var(--px); right: var(--px); color: var(--white); }
+.doll-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--px); width: 100%; min-width: 0;
+  padding-inline: var(--px); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.doll-btn .px-icon { flex: none; width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.doll-slot.just-forged .doll-pic { animation: temper .6s steps(4); }
+.gear-detail .gd-top { display: flex; gap: calc(4 * var(--px)); align-items: center; margin-bottom: calc(3 * var(--px)); }
+.gear-detail .gd-top .gear { flex: none; width: calc(32 * var(--px)); height: calc(32 * var(--px)); border: var(--px) solid var(--ink); }
+.gear-detail .gd-words { display: grid; gap: var(--px); min-width: 0; }
+.gear-detail .gd-words p { margin: 0; }
+.gear-detail .gd-rar { font: 700 var(--fs-m)/1.1 var(--font); }
+.gear-detail .gd-stat { color: var(--gold-hi); font-weight: 700; }
+.gear-detail .buy, .gear-detail .gold-button { width: 100%; margin-top: calc(2 * var(--px)); }
