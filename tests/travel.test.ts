@@ -4,12 +4,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { ICONS } from '../src/ui/icons';
-import { TRAVEL, travelLabel, warpable, warpCost } from '../src/ui/travel';
+import { TRAVEL, travelLabel, warpable } from '../src/ui/travel';
 
 test('travel wording: Warp vs Walk there, with icons and one-line hints', () => {
-  assert.equal(travelLabel('warp'), warpCost() ? `Warp · ${warpCost()}` : 'Warp');
+  // t378u: a warp shows its Purple Gem price when it has one.
+  assert.equal(travelLabel('warp'), 'Warp');
+  assert.equal(travelLabel('warp', 6), 'Warp · 6');
   assert.equal(travelLabel('walk'), 'Walk there');
-  assert.match(TRAVEL.warp.hint, /^Warp: instantly return to a town you.ve visited$/);
+  assert.match(TRAVEL.warp.hint, /^Warp: instantly return to a town you.ve visited, for Purple Gems$/);
   assert.equal(TRAVEL.walk.hint, 'Walk there: the party sets off toward it');
   for (const k of ['town', 'port', 'castle']) assert.ok(warpable(k), k);
   for (const k of ['dungeon', 'wreck', 'lair', 'shrine']) assert.ok(!warpable(k), k);
