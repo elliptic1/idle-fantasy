@@ -360,7 +360,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 }
 /* The stage: a framed window, ~45% of the page, the scene canvas filling it edge to edge. */
 .hv-stage {
-  position: relative; flex: 0 0 auto; height: max(200px, 44vh); padding: 0; overflow: hidden;
+  position: relative; flex: 1 0 auto; min-height: clamp(200px, 40vh, 420px); max-height: max(min(460px, 52vh), 200px); padding: 0; overflow: hidden;
   touch-action: pan-y; cursor: pointer; user-select: none;
 }
 .hv-scene { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; }
@@ -375,36 +375,77 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hv-dots { position: absolute; left: 0; right: 0; bottom: calc(2 * var(--px)); display: flex; justify-content: center; gap: calc(2 * var(--px)); pointer-events: none; }
 .hv-dots span { width: calc(2 * var(--px)); height: calc(2 * var(--px)); background: #ffffff40; border: var(--px) solid var(--ink); }
 .hv-dots span.on { background: var(--gold); }
-.hv-info { flex: 1 0 auto; display: flex; flex-direction: column; gap: calc(3 * var(--px)); min-width: 0; }
-/* Equipment: three big icons with name, slot / tier / level and rarity. */
+.hv-info { flex: none; display: flex; flex-direction: column; gap: calc(3 * var(--px)); min-width: 0; }
+/* Equipment (v3, compact): icon, one-line name (ellipsis; the full name is the cell's label), T / Lv. */
 .hv-gear-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(2 * var(--px)); }
-.hv-gear-cell { display: flex; flex-direction: column; align-items: center; gap: var(--px); min-width: 0; text-align: center; }
+.hv-gear-cell { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; }
 .hv-gear-cell .gear {
-  width: calc(26 * var(--px)); height: calc(26 * var(--px)); background: #0a0c28; border: var(--px) solid; box-shadow: inset 0 0 0 var(--px) #000;
+  flex: none; width: calc(18 * var(--px)); height: calc(18 * var(--px)); background: #0a0c28; border: var(--px) solid; box-shadow: inset 0 0 0 var(--px) #000;
 }
-.hv-gear-cell strong { font: 700 var(--fs-s)/1.15 var(--font); overflow-wrap: anywhere; }
-.hv-gear-cell small { font-size: var(--fs-xs); color: #c8cce8; line-height: 1.2; }
-.hv-gear-cell .hv-rarity { font-weight: 700; }
-/* Stats: HP / ATK / DEF / SPD / MAG pixel bars. */
-.hv-statwin { display: flex; flex-direction: column; gap: calc(2 * var(--px)); padding: calc(3 * var(--px)) calc(4 * var(--px)); }
-.hv-role { margin: 0 0 var(--px); color: #c8cce8; font-size: var(--fs-xs); line-height: 1.3; }
-.hv-stat { display: grid; grid-template-columns: calc(16 * var(--px)) minmax(0, 1fr) calc(30 * var(--px)); align-items: center; gap: calc(3 * var(--px)); }
-.hv-stat-k { font: 700 var(--fs-s)/1 var(--font); color: var(--gold-hi); }
-.hv-stat-v { font: 700 var(--fs-s)/1 var(--font); color: var(--white); text-align: right; white-space: nowrap; }
-.hv-stat .hv-bar { height: calc(5 * var(--px)); }
+.hv-gear-words { display: flex; flex-direction: column; min-width: 0; }
+.hv-gear-cell strong { font: 700 var(--fs-xs)/1.15 var(--font); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.hv-gear-cell small { font-size: var(--fs-xs); color: #c8cce8; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Stats: HP / ATK / DEF / SPD / MAG pixel bars, two columns. */
+.hv-statwin { display: flex; flex-direction: column; gap: calc(2 * var(--px)); padding: calc(2 * var(--px)) calc(3 * var(--px)); }
+.hv-role { margin: 0; color: #c8cce8; font-size: var(--fs-xs); line-height: 1.25; }
+.hv-stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(2 * var(--px)) calc(5 * var(--px)); }
+.hv-stat { display: grid; grid-template-columns: calc(14 * var(--px)) minmax(0, 1fr) auto; align-items: center; gap: calc(2 * var(--px)); min-width: 0; }
+.hv-stat-k { font: 700 var(--fs-xs)/1 var(--font); color: var(--gold-hi); }
+.hv-stat-v { font: 700 var(--fs-xs)/1 var(--font); color: var(--white); text-align: right; white-space: nowrap; }
+.hv-stat .hv-bar { height: calc(4 * var(--px)); min-width: calc(10 * var(--px)); }
 .hv-stat--HP  .hv-bar { --fill: #ff7060; --fill-hi: #ffc0b0; --fill-lo: #a03028; }
 .hv-stat--ATK .hv-bar { --fill: #ffb04a; --fill-hi: #ffe0a0; --fill-lo: #a8641c; }
 .hv-stat--DEF .hv-bar { --fill: #6ab8ff; --fill-hi: #c8e6ff; --fill-lo: #2c64a8; }
 .hv-stat--SPD .hv-bar { --fill: #8fe070; --fill-hi: #d4f8c0; --fill-lo: #3c8a30; }
 .hv-stat--MAG .hv-bar { --fill: #c88bff; --fill-hi: #ead0ff; --fill-lo: #6a3aa8; }
-.hv-abilities { padding: calc(3 * var(--px)) calc(4 * var(--px)); }
-.hv-abilities .hv-h { margin: 0 0 calc(2 * var(--px)); }
+/* Abilities / Spells: a one-line summary that opens. */
+.hv-abilities { padding: calc(2 * var(--px)) calc(3 * var(--px)); }
+.hv-abil-sum { display: flex; align-items: center; gap: calc(3 * var(--px)); min-height: 32px; cursor: pointer; list-style: none; }
+.hv-abil-sum::-webkit-details-marker { display: none; }
+.hv-abil-sum::after { content: '▸'; margin-left: auto; color: var(--gold-hi); font: 700 var(--fs-s)/1 var(--font); }
+.hv-abilities[open] .hv-abil-sum::after { content: '▾'; }
+.hv-abil-peek { flex: 1; min-width: 0; color: #c8cce8; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hv-abilities[open] .hv-abil-sum { margin-bottom: calc(2 * var(--px)); }
+.hv-abilities .hv-h { margin: 0; }
+.hv-abilities h3.hv-h { margin: calc(2 * var(--px)) 0; }
 .hv-h { font: 700 var(--fs-m, var(--fs-s))/1.1 var(--font); color: var(--gold-hi); }
 .hv-ability-list { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); }
 .hv-abilities .next { display: block; margin-top: calc(2 * var(--px)); color: #a8acc8; font-size: var(--fs-xs); line-height: 1.3; }
-/* Actions pinned to the bottom of the page: no dead band. */
-.hv-actions { display: flex; flex-wrap: wrap; gap: calc(3 * var(--px)); margin-top: auto; }
-.hv-actions .px-btn { flex: 1 1 40%; }
+.hv-abilities .spells { display: block; font-size: var(--fs-xs); line-height: 1.3; }
+/* Actions: a bar under the scrolling body, always on screen with the hero (v3). */
+.hv-actions {
+  flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(2 * var(--px));
+  padding: calc(2 * var(--px)) calc(3 * var(--px)) calc(3 * var(--px)); border-top: var(--px) solid #ffffff55;
+}
+.hv-actions .px-btn {
+  min-width: 0; min-height: 48px; padding: var(--px) calc(2 * var(--px));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; white-space: normal;
+}
+.hv-act-top { font-size: var(--fs-xs); font-weight: 700; }
+.hv-act-cost { font-size: var(--fs-s); }
+/* The reveal (src/ui/heroReveal.ts): floating words over the hero, the banner pops. */
+.hv-float {
+  position: absolute; left: 50%; top: 22%; z-index: 2; translate: -50% 0; pointer-events: none; white-space: nowrap;
+  font: 700 var(--fs-xl)/1 var(--font); color: var(--gold-hi);
+  text-shadow: var(--px) var(--px) 0 var(--ink), calc(-1 * var(--px)) var(--px) 0 var(--ink), var(--px) calc(-1 * var(--px)) 0 var(--ink), calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--ink), 0 0 12px #ffcf4a;
+  animation: hv-float 1.4s cubic-bezier(.2, .9, .3, 1) both;
+}
+.hv-float--job, .hv-float--adult { color: #fff; }
+@keyframes hv-float {
+  0% { opacity: 0; transform: translateY(14px) scale(.6); }
+  15% { opacity: 1; transform: translateY(0) scale(1.15); }
+  25% { transform: translateY(-4px) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-30px) scale(1); }
+}
+.hv-banner-pop { animation: hv-pop .45s ease-out; }
+@keyframes hv-pop { 0% { transform: scale(1); } 35% { transform: scale(1.06); background: #3a3070e0; border-color: var(--gold-hi); } 100% { transform: scale(1); } }
+.hv-stage.hv-revealing { box-shadow: 0 0 0 var(--px) var(--gold-hi), 0 0 18px #ffd34a80; }
+@media (prefers-reduced-motion: reduce) {
+  .hv-float { animation: hv-calm 1.4s linear both; }
+  .hv-banner-pop { animation: none; border-color: var(--gold-hi); }
+}
+@keyframes hv-calm { 0% { opacity: 0; } 10% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
 
 
 /* Settings, offline report. */

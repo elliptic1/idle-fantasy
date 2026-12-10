@@ -8,7 +8,8 @@
 //    breathing and cloak stir; tap for an attack, then a victory pose; swipe or arrows to switch;
 //  - the job / JL / level banner built into the stage frame;
 //  - big equipment icons, HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the next one,
-//    Change job and Level up pinned to the bottom (no dead band; the body scrolls on short phones).
+//    Change job / Level up / Job level up in a bar under the scrolling body (v3: always on screen
+//    with the hero); after any of them the body scrolls back to the stage and heroReveal.ts plays.
 // Everything on the stage is drawn at one pixel grid: the backdrop at sprite-pixel resolution, then
 // the whole stage scaled by the same integer k with nearest-neighbour sampling.
 import { format, heroNames, slots, type Game } from '../economy';
@@ -21,6 +22,7 @@ import { BASE, setBase } from '../projection';
 import { PixelBar, PixelButton, PixelPanel } from './pixel';
 import { bestTier, heroStats, stageScale } from './heroStats';
 import { pushBack } from './backstack';
+import { REVEAL, revealFor, revealFrame, sparkAt, sparkBurst, type HeroSnap, type Reveal, type Spark } from './heroReveal';
 
 export interface HeroViewDeps {
   game: Game;
@@ -155,7 +157,11 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   for (const b of [prev, next]) b.addEventListener('pointerdown', e => e.stopPropagation());
   const info = d.node('div', 'hv-info');
   body.append(stage, info);
-  root.append(head, body);
+  // The actions sit in a bar under the scrolling body, so they are always on screen with the hero.
+  const acts = d.node('div', 'hv-actions');
+  root.append(head, body, acts);
+  // Abilities start folded (the stage and the buttons fit together); the choice sticks while open.
+  let abilOpen = false;
   // Dims the world edge to edge (behind the system bars too); the window itself clears the insets.
   const backing = d.node('div', 'hero-view-backing');
   host.append(backing, root);
@@ -208,10 +214,15 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     backKey = '';
   };
 
-  const paint = (clock: number) => {
+  const paint = (clock: number, fx?: { flash: number; hop: number; sparkT: number }) => {
     const h = g.heroes[i], jc = jobOf(h.job).color;
     const key = `${i}:${h.job}:${lw}x${lh}`;
-    if (key !== backKey) {
+    if (frozenBack) {
+      // Before the reveal's swap: keep the old job's backdrop.
+      const b = back.getContext('2d')!;
+      b.clearRect(0, 0, lw, lh); b.drawImage(frozenBack, 0, 0);
+      backKey = '';
+    } else if (key !== backKey) {
       const b = back.getContext('2d')!;
       b.clearRect(0, 0, lw, lh);
       paintBackdrop(b, lw, lh, cx, floor, bbox.x1 - bbox.x0, jc);
@@ -230,7 +241,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       c.fillRect(sx, sy, 1, 1);
     }
     // Floor shadow under the feet.
-    const ox = cx - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y;
+    const ox = cx - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y - (fx?.hop ?? 0);
     const sw = Math.round((bbox.x1 - bbox.x0) * 0.36);
     ellipse(c, cx, floor, sw, 2, 'rgba(8,8,24,0.45)');
     // Rarity glow: the silhouette in the best gear's rarity colour, a pixel out all round.
@@ -244,6 +255,29 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     if (tier >= 5) { c.globalAlpha = pulse * 0.4; for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx, oy + dy); }
     c.globalAlpha = 1;
     c.drawImage(art, ox, oy);
+    if (fx && fx.flash > 0) {
+      // Reveal flash: a gold halo and the hero washing to white.
+      sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, AW, AH); sc.drawImage(art, 0, 0);
+      sc.globalCompositeOperation = 'source-in'; sc.fillStyle = '#fff3b0'; sc.fillRect(0, 0, AW, AH);
+      c.globalAlpha = 0.8 * fx.flash;
+      for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx, oy + dy);
+      sc.globalCompositeOperation = 'source-in'; sc.fillStyle = '#ffffff'; sc.fillRect(0, 0, AW, AH);
+      c.globalAlpha = 0.9 * fx.flash; c.drawImage(sil, ox, oy);
+      c.globalAlpha = 0.28 * fx.flash; c.fillStyle = '#fff6d8'; c.fillRect(0, 0, lw, lh);
+      c.globalAlpha = 1;
+    }
+    if (fx && sparks.length && fx.sparkT >= 0) {
+      const mx = ox + Math.round((bbox.x0 + bbox.x1) / 2), my = oy + Math.round((bbox.y0 + FOOT_Y) / 2);
+      for (const p of sparks) {
+        const q = sparkAt(p, fx.sparkT);
+        if (!q) continue;
+        const sx = Math.round(mx + q.x), sy = Math.round(my + q.y);
+        c.globalAlpha = Math.min(1, q.a * 1.4);
+        c.fillStyle = q.a > 0.7 ? '#ffffff' : p.color;
+        if (p.size > 1) { c.fillRect(sx, sy - 1, 1, 3); c.fillRect(sx - 1, sy, 3, 1); } else c.fillRect(sx, sy, 1, 1);
+      }
+      c.globalAlpha = 1;
+    }
     // Epic / Legendary: a shimmer sweeps across the gear now and then, and sparkles blink nearby.
     if (tier >= 5 && !reduceMotion) {
       const ph = (clock / 3.2) % 1;
@@ -274,48 +308,143 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (pose !== 'idle') { poseT += dt / POSE_TIME; if (poseT >= 1) { pose = 'idle'; poseT = 0; } }
-    drawSprite(now / 1000, pose, poseT);
-    paint(now / 1000);
+    const fx = revealStep(now);
+    if (fx && !fx.swapped && old) {
+      // Still the old look: the frame from before the change, at its own bounds.
+      const a = art.getContext('2d')!;
+      a.setTransform(1, 0, 0, 1, 0, 0); a.clearRect(0, 0, AW, AH); a.drawImage(old.art, 0, 0);
+      const keep = bbox; bbox = old.bbox;
+      paint(now / 1000, fx);
+      bbox = keep;
+    } else {
+      drawSprite(now / 1000, pose, poseT);
+      paint(now / 1000, fx ?? undefined);
+    }
+  };
+
+  // ---- the reveal after a level / job level / job change ----------------------------------------
+  const snaps: (HeroSnap | undefined)[] = [];
+  const snapOf = (n: number): HeroSnap => ({ level: g.heroes[n].level, job: g.heroes[n].job, jl: jobLevel(g, n), adult: isPromoted(g, n) });
+  /** The look from before the change (sprite, bounds, backdrop), held until the swap. */
+  let old: { art: HTMLCanvasElement; bbox: typeof bbox } | null = null;
+  let frozenBack: HTMLCanvasElement | null = null;
+  let sparks: Spark[] = [];
+  let rev: (Reveal & { phase: 'scroll' | 'play'; t0: number; swapped: boolean; texted: boolean }) | null = null;
+  let floatEl: HTMLElement | null = null;
+  const reveal = (r: Reveal) => {
+    // Freeze what is on the stage right now (the frame loop drew the old look last).
+    const oa = mk(AW, AH); oa.getContext('2d')!.drawImage(art, 0, 0);
+    old = { art: oa, bbox: { ...bbox } };
+    if (!reduceMotion) { frozenBack = mk(back.width, back.height); frozenBack.getContext('2d')!.drawImage(back, 0, 0); }
+    floatEl?.remove(); floatEl = null;
+    stage.classList.remove('hv-revealing');
+    rev = { ...r, phase: 'scroll', t0: performance.now(), swapped: false, texted: false };
+    // Back up to the hero first.
+    if (body.scrollTop > 0) {
+      if (reduceMotion) body.scrollTop = 0;
+      else body.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+  const endReveal = () => {
+    rev = null; old = null; frozenBack = null; sparks = [];
+    floatEl?.remove(); floatEl = null;
+    stage.classList.remove('hv-revealing');
+  };
+  const swapNow = () => {
+    if (!rev) return;
+    rev.swapped = true; old = null; frozenBack = null; backKey = '';
+    setBanner();
+    banner.classList.remove('hv-banner-pop'); void banner.offsetWidth; banner.classList.add('hv-banner-pop');
+    const jc = jobOf(g.heroes[i].job).color;
+    sparks = reduceMotion ? [] : sparkBurst(26, bbox.x1 - bbox.x0, FOOT_Y - bbox.y0, ['#fff1a0', '#ffd34a', jc, '#a8e8ff'], (rev.t0 | 0) + i);
+    stage.classList.add('hv-revealing');
+  };
+  /** One frame of the reveal: scroll -> flash -> swap / hop -> sparkles -> words. */
+  const revealStep = (now: number) => {
+    if (!rev) return null;
+    if (rev.phase === 'scroll') {
+      // Wait for the stage to be on screen (the smooth scroll back to the top).
+      if (body.scrollTop > 2 && now - rev.t0 < REVEAL.scrollMax) return { flash: 0, hop: 0, swapped: false, sparkT: -1 };
+      if (body.scrollTop > 2) body.scrollTop = 0;
+      rev.phase = 'play'; rev.t0 = now;
+    }
+    const f = revealFrame(now - rev.t0, reduceMotion);
+    if (f.swapped && !rev.swapped) swapNow();
+    if (f.text && !rev.texted) {
+      rev.texted = true;
+      floatEl = d.node('div', `hv-float hv-float--${rev.kind}`, rev.text);
+      floatEl.setAttribute('role', 'status');
+      stage.append(floatEl);
+    }
+    if (f.done) { endReveal(); return null; }
+    return f;
+  };
+
+  function setBanner() {
+    banner.replaceChildren(
+      d.node('strong', 'hv-job', `${jobTitle(g, i)} · JL ${jobLevel(g, i)}`),
+      d.node('span', 'hv-lv', `Lv ${g.heroes[i].level}`),
+    );
+  }
+
+  /** A two-line action label: "Level up" over "620 XP" (the full words stay in the label). */
+  const actionLabel = (b: HTMLButtonElement, text: string) => {
+    const [top, cost] = text.split(' \u00b7 ');
+    b.setAttribute('aria-label', text);
+    if (!cost) { b.textContent = text; return; }
+    b.replaceChildren(d.node('span', 'hv-act-top', top), d.node('b', 'hv-act-cost', cost));
   };
 
   function render() {
-    const h = g.heroes[i], job = jobOf(h.job), jl = jobLevel(g, i);
+    const h = g.heroes[i], job = jobOf(h.job);
+    // Did this hero just level, job-level or change job? Then celebrate it on the stage.
+    const snap = snapOf(i), r = revealFor(snaps[i], snap, jobTitle(g, i));
+    snaps[i] = snap;
+    if (r) reveal(r);
     title.textContent = heroNames[i];
     count.textContent = `${i + 1}/${g.heroes.length}`;
     dots.replaceChildren(...g.heroes.map((_, n) => d.node('span', n === i ? 'on' : '')));
-    banner.replaceChildren(
-      d.node('strong', 'hv-job', `${jobTitle(g, i)} · JL ${jl}`),
-      d.node('span', 'hv-lv', `Lv ${h.level}`),
-    );
-    // Big equipment icons with name, tier and rarity.
+    // The banner keeps the old words until the reveal swaps the look.
+    if (!rev || rev.swapped) setBanner();
+    // Equipment: icon, one-line name (full name on long-press / screen readers), tier and level.
     const gear = d.node('div', 'hv-gear-strip');
     for (let n = 0; n < 3; n++) {
-      const row = g.gear[i * 3 + n], rar = rarityOf(row.tier);
+      const row = g.gear[i * 3 + n], rar = rarityOf(row.tier), full = d.gearName(i * 3 + n);
       const cell = d.node('div', 'hv-gear-cell');
+      cell.title = `${full} · ${slots[n]} · T${row.tier} ${rar.name} · Lv ${row.level}`;
+      cell.setAttribute('aria-label', cell.title);
       const pic = d.gearPicture(i * 3 + n);
       pic.style.borderColor = rar.color;
-      const name = d.node('strong', '', d.gearName(i * 3 + n));
+      const name = d.node('strong', '', full);
       name.style.color = rar.color;
-      const meta = d.node('small', '', `${slots[n]} · T${row.tier} · Lv ${row.level}`);
-      const r = d.node('small', 'hv-rarity', rar.name);
-      r.style.color = rar.color;
-      cell.append(pic, name, meta, r);
+      const meta = d.node('small', '', `T${row.tier} · Lv ${row.level}`);
+      const words = d.node('span', 'hv-gear-words');
+      words.append(name, meta);
+      cell.append(pic, words);
       gear.append(cell);
     }
-    // Stat bars.
+    // Stat bars, two columns.
     const statWin = PixelPanel('hv-statwin');
     statWin.append(d.node('p', 'hv-role', `${job.role}${isPromoted(g, i) ? ' · grown up' : ''} · ${job.perk}`));
+    const grid = d.node('div', 'hv-stat-grid');
+    statWin.append(grid);
     for (const s of heroStats(g, i)) {
       const line = d.node('div', `hv-stat hv-stat--${s.key}`);
       const bar = PixelBar('hv-bar');
       bar.set(s.frac);
       line.append(d.node('span', 'hv-stat-k', s.key), bar.el, d.node('span', 'hv-stat-v', s.text));
-      statWin.append(line);
+      grid.append(line);
     }
-    // Abilities.
-    const abil = PixelPanel('hv-abilities');
+    // Abilities and spells, folded to one line until tapped.
+    const abil = PixelPanel('hv-abilities', undefined, 'details') as HTMLDetailsElement;
+    abil.open = abilOpen;
+    abil.addEventListener('toggle', () => { abilOpen = abil.open; });
     const learned = learnedAbilities(g, i), nx = nextAbility(g, i);
-    abil.append(d.node('h3', 'hv-h', 'Abilities'));
+    const sum = d.node('summary', 'hv-abil-sum');
+    const spellCount = d.spellText ? d.spellText(i).known.split(', ').filter(x => x && x !== 'None yet').length : 0;
+    sum.append(d.node('span', 'hv-h', 'Abilities'), d.node('small', 'hv-abil-peek',
+      [learned.map(a => a.name).join(', ') || 'None yet', spellCount ? `${spellCount} spell${spellCount === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')));
+    abil.append(sum);
     const list = d.node('div', 'hv-ability-list');
     for (const a of learned) list.append(d.node('span', 'stat-chip', a.name));
     if (!learned.length) list.append(d.node('small', 'panel-meta', 'None yet'));
@@ -326,22 +455,25 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       abil.append(d.node('h3', 'hv-h', 'Spells'), d.node('small', 'spells', sp.known));
       if (sp.next) abil.append(d.node('small', 'next', sp.next));
     }
-    const acts = d.node('div', 'hv-actions');
     const job2 = d.button('Change job', 'chip', () => d.changeJob(i));
     const lv = d.button(d.levelLabel(i), 'buy xp-buy', () => { d.levelUp(i); render(); });
+    actionLabel(lv, d.levelLabel(i));
     lv.disabled = !d.canLevel(i);
-    acts.append(job2, lv);
+    const row: HTMLElement[] = [job2, lv];
     if (d.jobLabel && d.jobUp) {
       const jb = d.button(d.jobLabel(i), 'buy xp-buy', () => { d.jobUp!(i); render(); });
+      actionLabel(jb, d.jobLabel(i).replace('Job level up', 'Job level'));
       jb.disabled = !(d.canJob?.(i) ?? true);
-      acts.append(jb);
+      row.push(jb);
     }
-    info.replaceChildren(gear, statWin, abil, acts);
+    acts.replaceChildren(...row);
+    info.replaceChildren(gear, statWin, abil);
     measure();
     layout();
   }
 
   function go(step: number) {
+    endReveal();
     i = (i + step + g.heroes.length) % g.heroes.length;
     pose = 'idle'; poseT = 0;
     d.sound('select');
@@ -354,6 +486,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     release();
     cancelAnimationFrame(raf);
     removeEventListener('resize', layout);
+    ro?.disconnect();
     document.removeEventListener('keydown', key, true);
     root.remove();
     backing.remove();
@@ -379,6 +512,13 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   });
   stage.addEventListener('pointercancel', () => { down = false; });
   addEventListener('resize', layout);
+  // The stage grows into spare height (and gives it back when Abilities opens): re-fit the canvas.
+  let lastStageH = 0;
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    const h = stage.clientHeight;
+    if (h !== lastStageH) { lastStageH = h; layout(); }
+  }) : null;
+  ro?.observe(stage);
   document.addEventListener('keydown', key, true);
   const release = pushBack({ name: 'hero-view', close });
   render();
