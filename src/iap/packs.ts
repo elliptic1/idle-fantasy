@@ -13,7 +13,7 @@
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
   ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
-  rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
+  LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { jobLevelCap, jobLevelCost } from '../jobs/progression';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
@@ -42,7 +42,8 @@ export interface PackState {
 /** A real day of income for a player who checks in once a day: a day away plus a 30-minute session. */
 export function dayIncome(g: Game): Bundle {
   // Same as idleRewards for the away part (which also counts kills, so it is not called here).
-  const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * ACTIVE_BONUS;
+  // 2026-12-10: the session earns live rewards (LIVE_XP_MULT x the idle rate), the day away is tapered.
+  const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * LIVE_XP_MULT;
   // t423u: away time pays XP only; gold is the few chests the walk passes plus the session's chests.
   return { xp: r.xp * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }

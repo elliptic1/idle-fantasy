@@ -80,7 +80,7 @@ test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 
   assert.ok(chest >= 50 && chest <= 400, `a mid-game chest holds ${chest} gold`);
   assert.ok(h1.xp > 0 && h8.xp > h1.xp, `1 h ${h1.xp} XP, 8 h ${h8.xp} XP`);
   assert.equal(h1.effective, 3600);
-  assert.equal(h8.effective, 5 * 3600, 'after 2 h each hour counts half: 8 h away is 5 h of credit');
+  assert.ok(Math.abs(h8.effective - 4.4 * 3600) < 1e-6, 'after 2 h each hour counts 0.4: 8 h away is 4.4 h of credit');
   assert.equal(d3.effective, h8.effective, '3 days away is credited like 8 h');
   // (The walk goes on for 3 days, so the party may be fighting a little further out by then.)
   assert.ok(d3.xp <= h8.xp * 1.5, `3 days (${d3.xp} XP) vs 8 h (${h8.xp} XP)`);

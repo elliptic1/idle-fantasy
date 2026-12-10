@@ -13,7 +13,7 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, type Game } from './economy';
+import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpMinutes, type Game } from './economy';
 import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
@@ -103,6 +103,18 @@ export function groupReward(g: Game, region: number, sizes: readonly number[]) {
   }
   // (Unrounded: t423u kill XP is small; world.ts rounds what it pays, at least 1.)
   return { xp };
+}
+
+/**
+ * XP for a won live fight (2026-12-10): XP_MINUTES.fight minutes of the current idle rate for one
+ * ordinary foe at the party's level, weighted by the group's kill XP (bigger groups and tougher
+ * foes pay more), kept within fightMin..fightMax minutes, then x `boost` (Haste).
+ */
+export function fightXp(g: Game, region: number, sizes: readonly number[], boost = 1) {
+  const one = monsterXp(g, g.level, 1);
+  const w = one > 0 ? groupReward(g, region, sizes).xp / one : 1;
+  const m = Math.min(XP_MINUTES.fightMax, Math.max(XP_MINUTES.fightMin, XP_MINUTES.fight * w));
+  return Math.max(1, Math.round(xpMinutes(g, m) * boost));
 }
 
 /** Damage of one hero action: its old DPS share over one round (spells and crits as before). */

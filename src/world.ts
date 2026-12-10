@@ -44,7 +44,7 @@ import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_J
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  ACTIVE_BONUS, bossGold, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  XP_MINUTES, xpMinutes, bossGold, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -52,7 +52,7 @@ import {
 /** t378u: Haste doubles live gold (chests, bosses) as well as XP, as its card says. */
 const liveGold = (g: Game, gold: number) => Math.round(gold * hasteMult(g, Date.now()));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
-import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
+import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXp, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
@@ -328,6 +328,8 @@ export class World {
   private readonly treasureReveal = new TreasureReveal();
   private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }[] = [];
   private rewardFloats: Float[] = [];
+  /** Clock of the last discovery reward (XP_MINUTES.findGap). */
+  private lastFind = -1e9;
   private heroFloats: Float[] = [];
   private manualUntil = 0;
   /** Seconds of continuous drag steering (a long drag cancels "Walk there"). */
@@ -1391,8 +1393,7 @@ export class World {
       const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
       if (!this.chart.blocked(q) && !this.chart.water(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
     } else if (roll < 14) {
-      const r = rates(g);
-      const xp = Math.ceil(r.xp * 20);
+      const xp = xpMinutes(g, XP_MINUTES.wander);
       earnXp(g, xp);
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
       const lines: Record<string, string> = {
@@ -1622,17 +1623,28 @@ export class World {
     }
   }
 
+  private static readonly KIND_LABEL: Record<string, string> = {
+    wreck: 'Shipwreck', dungeon: 'Dungeon', wonder: 'Wonder', cave: 'Cave', tower: 'Tower', volcano: 'Volcano', ruins: 'Ruins',
+  };
+
   private discover(q: ChartPoi, now: number) {
     const g = this.game, ex = this.explorer;
     const last = ex.found[q.id] ?? 0;
     const isNew = !ex.known(q.id);
     const entry = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now };
     const r = rates(g);
-    const burst = (sec: number, gold: boolean) => {
-      const xp = Math.ceil(r.xp * sec), gd = gold ? Math.ceil(r.gold * sec) : 0;
+    // XP in minutes of the current idle rate (XP_MINUTES); gold in seconds of the live chest rate.
+    // First visits and discoveries go through findMinutes (finds close together pay less).
+    const find = (minutes: number) => {
+      const k = clamp((this.clock - this.lastFind) / (XP_MINUTES.findGap * 60), XP_MINUTES.findFloor, 1);
+      this.lastFind = this.clock;
+      return minutes * k;
+    };
+    const burst = (minutes: number, goldSec = 0) => {
+      const xp = xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
       earnXp(g, xp); if (gd) earnGold(g, gd);
-      this.rewardFloats.push({ text: `+${xp} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
-      if (gd) this.rewardFloats.push({ text: `+${gd} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
       return { xp, gd };
     };
     switch (q.kind) {
@@ -1652,7 +1664,7 @@ export class World {
         if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
-          const b = burst(90, true);
+          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90);
           this.signals.sound('chest');
           this.namedPlace = q.id;
           // A revisit is routine (Todd: no repeat system popups): the +XP / +G floats say it; only a discovery gets words.
@@ -1668,9 +1680,10 @@ export class World {
         this.events.emit('landmark_reached', { id: q.id, kind: q.kind, name: q.name, regionId: q.region });
         // First visit to a landmark: the arrival moment (t400u) shows its name and lore instead of a toast.
         const moment = q.kind === 'landmark' && !this.battle && !this.foeNear && !arrivalSeen(g, q.id);
+        const b = burst(find(XP_MINUTES.first));
         if (moment) {
           markArrival(g, q.id);
-          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q));
+          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q), `First discovery · +${format(b.xp)} XP`);
           this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
         }
         // Now and then a discovery hides a chest.
@@ -1678,9 +1691,8 @@ export class World {
           const c = walk(q.p, rightOf(this.pos, this.heading), 1.5).p;
           if (!this.chart.blocked(c)) this.treasure = { p: c, tier: Math.max(1, lootTier(g.level, hash(g.seed, hashId(q.id), 9))) };
         }
-        const b = burst(30, false);
         this.signals.sound('region');
-        if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · +${format(b.xp)} XP`, tone: 'region' });
+        if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · first discovery · +${format(b.xp)} XP`, tone: 'region' });
         break;
       }
       case 'shard': {
@@ -1717,7 +1729,7 @@ export class World {
         if (!fresh) return;
         ex.mark(q.id, now);
         g.hp = 1;
-        const b = burst(60, false);
+        const b = burst(isNew ? find(XP_MINUTES.discover) : XP_MINUTES.rest);
         const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
         this.signals.sound('region');
         // A routine prayer is told by the healed bars and +XP float; words only for a discovery or news.
@@ -1728,11 +1740,17 @@ export class World {
         // Castles and dungeons are entered (design §2.10); so are caves, towers, volcanoes and ruins (rev 7).
         const castle = q.kind === 'castle' ? castleOf(g.seed, q.region) : null;
         ex.record(entry);
+        // First sight of a dungeon, cave, tower, ruins... is a discovery (castles pay their own visit below).
+        if (isNew && !castle) {
+          const b = burst(find(XP_MINUTES.discover));
+          this.signals.sound('region');
+          this.signals.toast({ title: `Discovered ${q.name}`, detail: `${World.KIND_LABEL[q.kind] ?? 'A place'} · discovery · +${format(b.xp)} XP`, tone: 'region' });
+        }
         if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
         if (this.foeNear || this.battle) return;
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
-          const b = burst(90, true);
+          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90);
           this.namedPlace = q.id;
           if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
@@ -1894,16 +1912,17 @@ export class World {
   /** [fieldtap] A rare's purse on top of its treasure: gold (in chest units) and maybe Purple Gems. */
   private rareBounty(foe: Target) {
     const g = this.game, r = rareBounty(foe.look.species, hash(g.seed, g.totalKills, 419));
-    const gold = liveGold(g, chestGold(g, r.chests));
-    earnGold(g, gold);
+    const jelly = foe.look.species === GOLDEN_JELLY;
+    const gold = liveGold(g, chestGold(g, r.chests)), xp = xpMinutes(g, jelly ? XP_MINUTES.jelly : XP_MINUTES.rare);
+    earnGold(g, gold); earnXp(g, xp);
     if (r.gems) earnGems(g, r.gems);
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: -0.1, x: 0, y: -10 });
     this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: -0.2, x: 0, y: 10 });
     if (r.gems) this.rewardFloats.push({ text: `+${r.gems} Purple Gem`, color: '#d8a8ff', age: -0.45, x: 0, y: 20 });
     this.signals.sound('chest');
-    const jelly = foe.look.species === GOLDEN_JELLY;
     this.signals.toast({
       title: jelly ? 'Golden Jelly popped!' : `Rare: ${foe.name}!`,
-      detail: `${jelly ? 'It burst into a shower of coins' : 'A rare catch'}: +${format(gold)} gold${r.gems ? `, +${r.gems} Purple Gem` : ''}, and its treasure.`,
+      detail: `${jelly ? 'It burst into a shower of coins' : 'A rare catch'}: +${format(xp)} XP, +${format(gold)} gold${r.gems ? `, +${r.gems} Purple Gem` : ''}, and its treasure.`,
       tone: 'loot',
     });
   }
@@ -2409,12 +2428,9 @@ export class World {
       if (this.boat) this.events.emit('sea_monster_killed', { monsterType: type, regionId: this.region, dangerTier: tier });
     }
     // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
-    // Live play pays ACTIVE_BONUS over the idle rate (FF pacing: watching should feel better than idling).
-    const base = groupReward(g, lvl, sizes);
-    // t378u: Haste (gems) doubles it for its hour.
-    const boost = ACTIVE_BONUS * hasteMult(g, Date.now());
+    // 2026-12-10: a fight pays 1-2 minutes of the current idle rate (combat.fightXp); t378u: Haste doubles it.
     // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
-    const xp = Math.max(1, Math.round(base.xp * boost));
+    const xp = fightXp(g, lvl, sizes, hasteMult(g, Date.now()));
     earnXp(g, xp);
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
@@ -2447,7 +2463,7 @@ export class World {
       return;
     }
     const r = rates(g);
-    const xp = Math.ceil(r.xp * 600), gold = Math.ceil(r.gold * 600);
+    const xp = xpMinutes(g, XP_MINUTES.guardian), gold = Math.ceil(r.gold * 600);
     earnXp(g, xp); earnGold(g, gold);
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
@@ -2501,15 +2517,24 @@ export class World {
   private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
     g.chests++;
+    const xp = this.chestXp(XP_MINUTES.chest);
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
       const gold = liveGold(g, chestGold(g));
       earnGold(g, gold);
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold · +${format(xp)} XP` }, to: 'gold', p: at });
       this.gemChest();
     }
     this.signals.save();
+  }
+
+  /** XP_MINUTES worth of experience from a chest (every chest, gold or gear), with a float. */
+  private chestXp(minutes: number) {
+    const xp = xpMinutes(this.game, minutes);
+    earnXp(this.game, xp);
+    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: -0.5, x: 0, y: -10 });
+    return xp;
   }
 
   /** Queue a treasure reveal (presentation only: the reward is already granted and saved). */
@@ -3014,7 +3039,7 @@ export class World {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
-    if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W);
+    if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
     this.drawHp();
     this.drawTalk();
     if (this.ripples.length) this.ripples = drawRipples(ctx, this.ripples, dt);
@@ -4125,13 +4150,14 @@ export class World {
   private interiorChest() {
     const s = this.inside!, g = this.game;
     g.chests++;
+    const xp = this.chestXp(XP_MINUTES.interiorChest);
     const lvl = this.interiorLevel();
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
       const gold = liveGold(g, chestGold(g, 0.8 * (1 + 0.25 * s.floor)));
       earnGold(g, gold);
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold · +${format(xp)} XP` }, to: 'gold', p: null });
       this.gemChest();
     }
     // World rev 7 (design §11.4): about one dungeon chest in four holds an old map of somewhere further out.
@@ -4195,23 +4221,25 @@ export class World {
     const s = this.inside!, g = this.game, prog = this.progress();
     if (b.foe.interior === 'mini') {
       prog.m = 1;
-      const gold = liveGold(g, chestGold(g, 1.2));
-      earnGold(g, gold);
+      const gold = liveGold(g, chestGold(g, 1.2)), xp = xpMinutes(g, XP_MINUTES.miniBoss);
+      earnGold(g, gold); earnXp(g, xp);
+      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
       prog.b = Date.now();
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
-      const gold = liveGold(g, bossGold(g));
-      earnGold(g, gold);
+      const gold = liveGold(g, bossGold(g)), xp = xpMinutes(g, XP_MINUTES.dungeonBoss);
+      earnGold(g, gold); earnXp(g, xp);
       g.chests++;
+      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
       this.events.emit('boss_defeated', { id: s.plan.id, name: b.foe.name, regionId: s.plan.region, sea: false, level: lvl, dungeon: s.plan.id });
       this.events.emit('dungeon_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region, theme: s.plan.theme, floors: s.plan.floors });
       if (s.poi.kind === 'wreck') this.events.emit('wreck_cleared', { id: s.plan.id, name: s.plan.name, regionId: s.plan.region });
       track('dungeon_clear', { theme: s.plan.theme, floors: s.plan.floors });
-      this.signals.toast({ title: `${s.plan.name} cleared!`, detail: `+${format(gold)} gold and the boss's treasure. The portal leads out.`, tone: 'region' });
+      this.signals.toast({ title: `${s.plan.name} cleared!`, detail: `+${format(xp)} XP, +${format(gold)} gold and the boss's treasure. The portal leads out.`, tone: 'region' });
     }
   }
 

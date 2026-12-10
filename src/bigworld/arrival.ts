@@ -34,7 +34,8 @@ export const ARRIVAL_SPOTS: { side: number; fwd: number }[] = [
 
 export class Arrival {
   t = 0;
-  constructor(readonly id: string, readonly spec: LandmarkSpec) {}
+  /** `reward`: an optional line under the lore ("First discovery · +900 XP"). */
+  constructor(readonly id: string, readonly spec: LandmarkSpec, readonly reward = '') {}
   step(dt: number) { this.t = Math.min(ARRIVAL_SECS, this.t + Math.max(0, dt)); }
   /** A tap: jump to the ease-out. */
   skip() { this.t = Math.max(this.t, ARRIVAL_SECS - EASE_OUT); }
@@ -66,9 +67,11 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: numb
 }
 
 const INK = '#1c1830';
+/** Highest the title card may sit (logical px): below the HUD rows and the quest tracker. */
+export const CARD_TOP = 76;
 
 /** The title card centred at x with its bottom at y (screen px, 180-wide canvas), clamped on screen. */
-export function drawTitleCard(ctx: CanvasRenderingContext2D, font: string, s: LandmarkSpec, x: number, y: number, alpha: number, W = 180) {
+export function drawTitleCard(ctx: CanvasRenderingContext2D, font: string, s: LandmarkSpec, x: number, y: number, alpha: number, W = 180, reward = '') {
   if (alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -77,9 +80,13 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, font: string, s: La
   const nw = Math.ceil(ctx.measureText(name).width);
   ctx.font = `7px ${font}`;
   const lore = wrapText(ctx, s.lore, W - 28);
-  const lw = Math.max(nw, ...lore.map(l => Math.ceil(ctx.measureText(l).width)));
-  const bw = Math.min(W - 8, lw + 14), bh = 16 + lore.length * 8 + 4;
-  const bx = Math.round(Math.max(4, Math.min(W - 4 - bw, x - bw / 2))), by = Math.round(Math.max(40, y - bh));
+  ctx.font = `bold 8px ${font}`;
+  const rw = reward ? Math.ceil(ctx.measureText(reward).width) : 0;
+  ctx.font = `7px ${font}`;
+  const lw = Math.max(nw, rw, ...lore.map(l => Math.ceil(ctx.measureText(l).width)));
+  const bw = Math.min(W - 8, lw + 14), bh = 16 + lore.length * 8 + 4 + (reward ? 11 : 0);
+  // Top clamp below the HUD and the quest tracker (~64 logical px on a 412 css-px phone, ~73 at 360).
+  const bx = Math.round(Math.max(4, Math.min(W - 4 - bw, x - bw / 2))), by = Math.round(Math.max(CARD_TOP, y - bh));
   const accent = `rgb(${s.glowK ? s.glow.join(',') : s.accent.join(',')})`;
   ctx.fillStyle = INK; ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
   ctx.fillStyle = 'rgba(20,16,32,0.92)'; ctx.fillRect(bx, by, bw, bh);
@@ -91,6 +98,14 @@ export function drawTitleCard(ctx: CanvasRenderingContext2D, font: string, s: La
   ctx.font = `7px ${font}`;
   ctx.fillStyle = '#e8e4f4';
   lore.forEach((l, i) => ctx.fillText(l, bx + bw / 2, by + 23 + i * 8));
+  if (reward) {
+    // The discovery reward, in the XP float colour, under a thin rule.
+    const ry = by + 23 + lore.length * 8;
+    ctx.fillStyle = accent; ctx.fillRect(bx + 6, ry - 5, bw - 12, 1);
+    ctx.font = `bold 8px ${font}`;
+    ctx.fillStyle = '#9ff0c8';
+    ctx.fillText(reward, bx + bw / 2, ry + 4);
+  }
   ctx.restore();
 }
 

@@ -106,14 +106,14 @@ test('renown: watched wins raise the caps; levels are continuous and stay readab
   assert.ok(Math.abs(E.monsterHp(P, 1) / E.partyDps(g) - 4) < 0.05);
 });
 
-test('offline (t423u): full 2 h, then half rate, credit stops at 8 h away (5 equivalent hours)', () => {
-  const H = 3600;
+test('offline (t423u, tapered 2026-12-10): full 2 h, then 0.4 rate, credit stops at 8 h away (4.4 equivalent hours)', () => {
+  const H = 3600, near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
   assert.equal(E.effectiveSeconds(1 * H), 1 * H);
   assert.equal(E.effectiveSeconds(2 * H), 2 * H);
-  assert.equal(E.effectiveSeconds(4 * H), 3 * H);
-  assert.equal(E.effectiveSeconds(8 * H), 5 * H);
-  assert.equal(E.effectiveSeconds(24 * H), 5 * H);
-  assert.equal(E.MAX_EFFECTIVE_HOURS, 5);
+  near(E.effectiveSeconds(4 * H), 2.8 * H);
+  near(E.effectiveSeconds(8 * H), 4.4 * H);
+  near(E.effectiveSeconds(24 * H), 4.4 * H);
+  near(E.MAX_EFFECTIVE_HOURS, 4.4);
   assert.equal(E.effectiveSeconds(15 * 24 * H), E.effectiveSeconds(48 * H));
 });
 

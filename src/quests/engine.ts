@@ -1,6 +1,6 @@
 // The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
-import { moduleState, partyPower, type Game } from '../economy';
+import { moduleState, partyPower, questXpMinutes, type Game } from '../economy';
 import { danger, planet } from '../bigworld/gen';
 import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
@@ -562,7 +562,8 @@ export class QuestSystem {
     const mult = q.source === 'daily' || q.source === 'weekly' ? 1 + this.streakBonus : 1;
     const pm = this.eco.perMinute(this.game, level);
     return {
-      xp: Math.max(1, Math.floor(pm.xp * q.reward.xpMin * mult)),
+      // 2026-12-10: a quest is worth 30-60 minutes of idle XP (big story chapters up to 90).
+      xp: Math.max(1, Math.floor(pm.xp * questXpMinutes(q.reward.xpMin) * mult)),
       gold: Math.max(1, Math.floor(pm.gold * q.reward.goldMin * mult)),
       gearTier: q.reward.gearTier === undefined ? 0 : Math.max(1, Math.min(8, this.eco.tierCap(level) + q.reward.gearTier)),
       title: q.reward.title,

@@ -35,11 +35,14 @@ export function spendAll(g: E.Game) {
   E.upgradeBest(g);
 }
 
-/** Live play for `sec`: walk on (coarse, real pace), earn with the active bonus, renown where it fights. */
+/** Live XP per minute, in idle minutes (economy.LIVE_XP_MULT; re-exported for the tests). */
+export const LIVE_XP_MULT = E.LIVE_XP_MULT;
+
+/** Live play for `sec`: walk on (coarse, real pace), earn live rewards, renown where it fights. */
 export function live(g: E.Game, sec: number, now: number) {
   const r0 = offlineWalk(g, sec, now, Infinity, { coarse: true });
   const r = E.rates(g);
-  E.earnXp(g, r.xp * sec * E.ACTIVE_BONUS); E.earnGold(g, r.gold * sec * E.ACTIVE_BONUS);
+  E.earnXp(g, r.xp * sec * LIVE_XP_MULT); E.earnGold(g, r.gold * sec * E.ACTIVE_BONUS);
   // Found gear: about one item per 10 minutes live, at the local loot tier.
   for (let k = 0; k < Math.floor(sec / 600); k++) E.loot(g, (k * 5 + Math.floor(now / 1000)) % 12, E.lootTier(g.level, (now >>> 3) + k));
   E.recordKill(g, g.level);

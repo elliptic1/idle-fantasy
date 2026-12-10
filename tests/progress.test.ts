@@ -34,7 +34,10 @@ for (const seed of [7, 1337]) {
     const a = awayThenSpend(saves.get(7)!, 14);
     assert.equal(a.g.renown, a.renownBefore, 'renown is earned live, by fighting further out');
     assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.levelCap(a.g));
-    assert.ok(Math.min(...a.g.heroes.map(h => h.level)) > Math.min(...saves.get(7)!.heroes.map(h => h.level)), 'the bank still buys levels');
+    // (2026-12-10 XP rebalance: offline banking is smaller now, exploring pays the bulk, so the bank
+    // buys a level or two across the party rather than one for every hero.)
+    const lvSum = (g: E.Game) => g.heroes.reduce((t, h) => t + h.level, 0);
+    assert.ok(lvSum(a.g) > lvSum(saves.get(7)!), 'the bank still buys levels');
     assert.ok(E.partyPower(a.g) < dangerAt(1) - 1.5, `P ${E.partyPower(a.g).toFixed(2)} cannot take on the antipode`);
     assert.ok(E.partyPower(a.g) < d14.P, 'two weeks away is worth less than a week of play');
   });

@@ -404,11 +404,66 @@ export function rates(g: Game, region = g.level) {
   const kps = 1 / perKill;
   return {
     kps,
-    xp: kps * monsterXp(g, region, 1) * avgSize,
+    xp: IDLE_XP * kps * monsterXp(g, region, 1) * avgSize,
     // t423u: kills pay no gold; live gold is the chests found while walking (11 in 12 hold gold).
     gold: chestGold(g) * (11 / 12) * (1 + 0.35 * perk(g, 2)) / CHEST_SECONDS,
   };
 }
+
+// ---- XP economy (Todd, 2026-12-10: "a landmark gave 16 XP next to +30 XP/min idle") ----------
+/**
+ * Raw idle XP (the HUD's XP/min, offline time, purchased hours) relative to the old curve. Live
+ * rewards below are now worth many minutes of it, so the idle rate is lowered to keep the FF pacing
+ * table (tools/progress.ts) on target. Idle stays meaningful: about a third of a casual day's XP
+ * (two 30-min sessions), and all of it for days the game is not opened.
+ */
+export const IDLE_XP = 0.5;
+/**
+ * One-off XP rewards, in minutes of the CURRENT idle rate (so they grow with level). Measured live
+ * (headless World, tests/xp-economy.test.ts) the party meets ~3 fights and 1-1.5 chests a minute,
+ * so exploring pays ~15-20x the idle rate.
+ */
+export const XP_MINUTES = {
+  /** A normal fight (one ordinary foe); groups and tougher foes pay more, within fightMin..fightMax. */
+  fight: 1, fightMin: 0.75, fightMax: 2,
+  /** An overworld chest (plus its gold), a dungeon chest. */
+  chest: 5, interiorChest: 3,
+  /** A sight on a wander stop ("Stopped at a hilltop"). */
+  wander: 2,
+  /** Discovering a place (shrine, dungeon, cave, tower, ruins...). */
+  discover: 15,
+  /** First time at a landmark, island, sea marvel, town, port or castle: 2x a discovery. */
+  first: 30,
+  /**
+   * Finds close together pay less: a discovery made `findGap` minutes or more after the last one
+   * pays in full, one sooner pays that share of it (at least `findFloor`), so a field of landmarks
+   * cannot out-earn a day of idling.
+   */
+  findGap: 10, findFloor: 0.25,
+  /** Resting at a known town or castle, praying at a known shrine (each at most every 30 min). */
+  rest: 3,
+  /** Rare creatures; the Golden Jelly. */
+  rare: 30, jelly: 45,
+  /** A dungeon's mini boss and boss, an optional area guardian. */
+  miniBoss: 5, dungeonBoss: 30, guardian: 45,
+} as const;
+/**
+ * Live XP per minute of play, in minutes of the idle rate: fights (~3 a minute at 1-2 min each),
+ * chests (1-1.5 a minute at 5 min), discoveries (15-30 min, fresh ones), rares and bosses. The
+ * headless World measures 17-21x while the party walks (tests/xp-economy.test.ts prints it); the
+ * pacing sim (tools/progress.ts) and the IAP day of income use 16, a little under, for stalls,
+ * menus and the sea.
+ */
+export const LIVE_XP_MULT = 16;
+/** XP per minute of idle play right now (what the HUD shows). */
+export const idleXpPerMin = (g: Game) => rates(g).xp * 60;
+/** `minutes` of the current idle rate as a whole XP reward (at least 1). */
+export const xpMinutes = (g: Game, minutes: number) => Math.max(1, Math.ceil(idleXpPerMin(g) * minutes));
+/**
+ * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
+ * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
+ */
+export const questXpMinutes = (xpMin: number) => Math.min(90, 25 + 2.5 * Math.max(0, xpMin));
 
 /** Gold for beating a dungeon boss: five minutes of the live chest rate (world.ts interiorWon). */
 export const BOSS_GOLD_SECONDS = 300;
@@ -663,16 +718,18 @@ export function recordKill(g: Game, level: number, count = 1) {
 
 // ---- offline ------------------------------------------------------------------
 /**
- * Real seconds away -> equivalent full-rate seconds (t423u): full for 2 h, half rate from 2 h to
- * 8 h, then nothing (Todd: a few days away must not pay a fortune). At most 5 full-rate hours.
+ * Real seconds away -> equivalent full-rate seconds (t423u): full for 2 h, AWAY_TAPER rate from
+ * 2 h to 8 h, then nothing (Todd: a few days away must not pay a fortune). At most 4.4 full-rate
+ * hours (2026-12-10: tapered from 0.5 / 5 h so exploring clearly beats banking idle time).
  */
 export const FULL_AWAY_HOURS = 2;
+export const AWAY_TAPER = 0.4;
 export function effectiveSeconds(seconds: number) {
   const h = Math.max(0, seconds) / 3600;
-  const eq = Math.min(h, FULL_AWAY_HOURS) + 0.5 * Math.max(0, Math.min(h, FULL_HOURS) - FULL_AWAY_HOURS);
+  const eq = Math.min(h, FULL_AWAY_HOURS) + AWAY_TAPER * Math.max(0, Math.min(h, FULL_HOURS) - FULL_AWAY_HOURS);
   return eq * 3600;
 }
-export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 5
+export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 4.4
 /** Early game (renown < 3) an absence pays at most this many full-rate hours, so the opening is played. */
 export const EARLY_RENOWN = 3, EARLY_MAX_HOURS = 4;
 export const awayCap = (g: Game) => g.renown < EARLY_RENOWN ? EARLY_MAX_HOURS * 3600 : Infinity;
