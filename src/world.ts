@@ -39,11 +39,13 @@ import { EventBus } from './bigworld/events';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  ACTIVE_BONUS, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  ACTIVE_BONUS, bossGold, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
+/** t378u: Haste doubles live gold (chests, bosses) as well as XP, as its card says. */
+const liveGold = (g: Game, gold: number) => Math.round(gold * hasteMult(g, Date.now()));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, groupHitScale, groupHp, groupReward, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
@@ -606,6 +608,14 @@ export class World {
     if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') return 'Only towns, ports and castles can be warped to. Walk there instead.';
     if (this.travel) return 'Already warping. Hold on a moment.';
     if (this.inside) return `Leave ${this.inside.plan.name} first: warps start from the overworld.`;
+    if (this.battle) return 'Not during a battle. Finish the fight first.';
+    return null;
+  }
+
+  /** Why Hurry (gems skip travel time) cannot run right now, or null if it can. */
+  hurryBlocker(): string | null {
+    if (this.inside) return `Leave ${this.inside.plan.name} first: Hurry works on the road.`;
+    if (this.travel) return 'Already warping. Hold on a moment.';
     if (this.battle) return 'Not during a battle. Finish the fight first.';
     return null;
   }
@@ -2141,7 +2151,7 @@ export class World {
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
-      const gold = chestGold(g);
+      const gold = liveGold(g, chestGold(g));
       earnGold(g, gold);
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
       this.gemChest();
@@ -3384,7 +3394,7 @@ export class World {
         const lvl = encounterLevel(this.placeLevel, partyPower(g));
         if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
         else {
-          const gold = chestGold(g, 0.5);
+          const gold = liveGold(g, chestGold(g, 0.5));
           earnGold(g, gold);
           this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
           this.signals.toast({ title: 'Something shiny!', detail: `Found ${format(gold)} gold tucked away in ${s.plan.name}.` });
@@ -3436,7 +3446,7 @@ export class World {
     const town = hashId(s.plan.id), day = DAY();
     const r = hash(g.seed, town, day * 31 + e.mate * 7 + Math.floor(s.time));
     if (e.kind === 'gold') {
-      const gold = chestGold(g, 0.15);
+      const gold = liveGold(g, chestGold(g, 0.15));
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.signals.toast({ title: `${who} found ${format(gold)} gold`, detail: `Spotted ${e.label}, glinting in the dust.` });
@@ -3508,7 +3518,7 @@ export class World {
       if (n === spots.length && !prog.xr) {
         prog.xr = 1;
         const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
-        const gold = chestGold(this.game, 1 + spots.length / 16);
+        const gold = liveGold(this.game, chestGold(this.game, 1 + spots.length / 16));
         earnGold(this.game, gold);
         this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
         this.signals.sound('victory');
@@ -3623,7 +3633,7 @@ export class World {
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
-      const gold = chestGold(g, 0.8 * (1 + 0.25 * s.floor));
+      const gold = liveGold(g, chestGold(g, 0.8 * (1 + 0.25 * s.floor)));
       earnGold(g, gold);
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
       this.gemChest();
@@ -3689,15 +3699,14 @@ export class World {
     const s = this.inside!, g = this.game, prog = this.progress();
     if (b.foe.interior === 'mini') {
       prog.m = 1;
-      const gold = chestGold(g, 1.2);
+      const gold = liveGold(g, chestGold(g, 1.2));
       earnGold(g, gold);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
       prog.b = Date.now();
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
-      const r = rates(g);
-      const gold = Math.ceil(r.gold * 300);
+      const gold = liveGold(g, bossGold(g));
       earnGold(g, gold);
       g.chests++;
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);

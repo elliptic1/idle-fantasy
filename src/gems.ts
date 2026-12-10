@@ -1,5 +1,5 @@
 // Purple Gems (t378u): the premium middle currency. Real money buys gems (IAP gem packs); gems buy
-// conveniences: warps, a gem -> gold exchange, Haste, a Rally after a wipe, outfit dyes. Fights and
+// conveniences: warps, gold offers, Hurry, Haste, a Rally after a wipe, outfit dyes. Fights and
 // quests pay gold only, apart from a one-time starter grant when warping unlocks and one gem per
 // main-story chapter boss. Pure: no DOM, no Capacitor, no network.
 import { IDLE_PACE } from './bigworld/pacing';
@@ -34,9 +34,49 @@ export const warpGems = (tiles: number) => WARP_TIERS.find(t => daysFor(Math.max
 export const HASTE = { gems: 30, ms: 3600_000, mult: 2 } as const;
 /** Rally after a wipe: stand up where the party fell (or finish the camp rest) at full HP. */
 export const RALLY_GEMS = 5;
-/** Gem -> gold exchange: pack tiers (iap/packs.ts TIERS) with a gem price. */
-// t423u: gems never turn into gold cheaply: 110 gems (more than a $0.99 Pouch) buy what a $0.99 Gold Sack does.
-export const EXCHANGE = [{ id: 'gems.gold.half', tier: 0 as const, gems: 60, label: 'Half an upgrade of gold' }, { id: 'gems.gold.day', tier: 1 as const, gems: 110, label: 'One upgrade of gold' }];
+/**
+ * Gem -> gold offers (Todd, 2026-12-10: "60 gems for 100 gold is a bad deal, I get that from one boss
+ * fight"). Each sells hours of the party's own live gold income, so it means the same early and late,
+ * and always pays at least `bosses` boss fights at the current level (iap/packs.ts goldOffer). An
+ * hour for 25 gems beats Haste (30 gems: an hour of double gold, only while you play); four hours
+ * cost one Pouch of Gems (80).
+ */
+export const GOLD_OFFERS = [
+  { id: 'gems.gold.hour', hours: 1, bosses: 8, gems: 25, label: 'An hour of gold' },
+  { id: 'gems.gold.4h', hours: 4, bosses: 30, gems: 80, label: 'Four hours of gold' },
+] as const;
+export type GoldOffer = (typeof GOLD_OFFERS)[number];
+/** The least an offer pays per hour it sells (a brand-new party earns ~1.4K gold an hour). */
+export const GOLD_OFFER_MIN_PER_HOUR = 500;
+
+// ---- Hurry: skip travel time on a "Walk there" journey ----------------------------------
+/**
+ * Todd (2026-12-10): "eight days, huh? ... maybe I would use some gems to get there faster." Hurry
+ * moves the party along its journey (the same walk as time away) and pays the skipped time's idle
+ * XP plus a chest per hour. A short hop costs 12 gems an hour (Haste is 30 for an hour), then it is sublinear
+ * (hours^0.6) and capped, so a whole story leg (6-8 days) costs a few Pouches, not thousands of gems:
+ * 1 h 12, 4 h 28, 1 day 81, 3 days 155, 8 days 281, 10+ days 300.
+ */
+export const HURRY = { minSecs: 3600, base: 12, exp: 0.6, min: 5, max: 300, dayFrom: 2 * 86400, fourHFrom: 8 * 3600 } as const;
+/** Gems to skip `secs` of travel. */
+export function hurryGems(secs: number) {
+  const h = Math.max(0, secs) / 3600;
+  return Math.max(HURRY.min, Math.min(HURRY.max, Math.round(HURRY.base * h ** HURRY.exp)));
+}
+export interface HurryOption { kind: 'skip' | 'arrive'; secs: number; gems: number; label: string }
+/**
+ * What the Hurry menu offers for a journey `eta` seconds long: nothing up to an hour; "Arrive now"
+ * beyond that (priced by the time left); plus "Skip 4 hours" from 8 h left, or "Skip 1 day" from
+ * 2 days left (a skip always leaves a good part of the way, so it never costs about as much as arriving).
+ */
+export function hurryOptions(eta: number): HurryOption[] {
+  if (!(eta > HURRY.minSecs) || !Number.isFinite(eta)) return [];
+  const out: HurryOption[] = [];
+  if (eta >= HURRY.dayFrom) out.push({ kind: 'skip', secs: 86400, gems: hurryGems(86400), label: 'Skip 1 day' });
+  else if (eta >= HURRY.fourHFrom) out.push({ kind: 'skip', secs: 4 * 3600, gems: hurryGems(4 * 3600), label: 'Skip 4 hours' });
+  out.push({ kind: 'arrive', secs: eta, gems: hurryGems(eta), label: 'Arrive now' });
+  return out;
+}
 
 /** Outfit dyes: main and accent colours (16-bit ramps are derived from these). */
 export const DYES = [

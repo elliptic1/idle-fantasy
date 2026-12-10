@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { simulate } from '../tools/progress';
-import { exchangeGold, makeQuote } from '../src/iap/packs';
+import { goldOffer, makeQuote } from '../src/iap/packs';
+import { GOLD_OFFERS } from '../src/gems';
 
 const noop = () => {};
 const fakeCtx: unknown = new Proxy({}, {
@@ -88,7 +89,7 @@ test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 
   assert.ok(d3.gold > 0, 'the walk passed a chest or two');
 });
 
-test('gold packs are sized in upgrades: $0.99 is about one mid-game upgrade; gems never buy gold cheaply', () => {
+test('gold packs are sized in upgrades: $0.99 is about one mid-game upgrade; gem gold is never a worse deal than a Gold Sack', () => {
   const g = mid();
   const unit = E.goldUnit(g);
   assert.ok(unit >= 150 && unit <= 600, `one mid-game upgrade costs ${unit}`);
@@ -98,8 +99,12 @@ test('gold packs are sized in upgrades: $0.99 is about one mid-game upgrade; gem
   assert.ok(sack.gold >= 0.9 * unit && sack.gold <= 1.1 * unit, `sack ${sack.gold} vs upgrade ${unit}`);
   assert.ok(chest.gold > 2.5 * sack.gold && vault.gold > 1.5 * chest.gold, `${sack.gold} / ${chest.gold} / ${vault.gold}`);
   assert.ok(vault.gold < 10_000);
-  // 110 gems (more than the 80 of a $0.99 pouch) buy no more than a $0.99 sack.
-  assert.ok(exchangeGold({ game: g }, 1) <= sack.gold);
+  // 2026-12-10: gems buy hours of income. Per real dollar (a $0.99 Pouch is 80 gems) every gem offer
+  // beats a $0.99 Gold Sack.
+  for (const o of GOLD_OFFERS) {
+    const q = goldOffer({ game: g }, o);
+    assert.ok(q.gold / o.gems * 80 >= sack.gold, `${o.label}: ${q.gold} for ${o.gems} gems vs sack ${sack.gold}`);
+  }
 });
 
 test('an old-scale save is rescaled once: same levels and gear, gold and XP on the new curve', () => {

@@ -28,9 +28,9 @@ import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
-import { buyHaste, DYE_GEMS, DYES, dyeOf, EXCHANGE, gemCount, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
+import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
-import { exchangeGold, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
+import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests } from './quests'; // [quests]
 import { installBestiary } from './monsters/bestiary-ui'; // [t416u]
 import { placeMonsters } from './monsters/bestiary'; // [t416u]
@@ -63,8 +63,9 @@ import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryStock } from './bigworld/armories';
-import { dangerWarning, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
+import { dangerWarning, dedupePlaces, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
+import { applyHurry, hurryConfirmText, hurryEta, hurryQuotes, type HurryQuote } from './hurry';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -386,13 +387,16 @@ function setReady(id: string, name: string, text: string | null) {
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** t384u: the Walk there goal and its ETA under the HUD (ETA refreshed every few seconds). */
-let destEta = { id: '', at: 0, text: '' };
+let destEta = { id: '', at: 0, secs: 0, text: '' };
 function hudDest() {
   const el = byId('dest'), d = game.world?.dest;
   el.hidden = !d;
-  if (!d) return;
+  if (!d) { byId('hurry').hidden = true; return; }
   const now = performance.now();
-  if (destEta.id !== d.id || now - destEta.at > 5000) destEta = { id: d.id, at: now, text: etaDH(etaSeconds(game.seed, world.pos, d.p, 12)) };
+  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaSeconds(game.seed, world.pos, d.p, 12); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
+  // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
+  const hb = byId('hurry');
+  hb.hidden = !(destEta.secs > HURRY.minSecs) || !!game.world?.inside;
   const text = `${d.name} · ${destEta.text}`;
   if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
 }
@@ -906,7 +910,7 @@ function mapEntries(): MapEntry[] {
     if (j.id.startsWith('pl:')) continue;
     out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn), at: j.at });
   }
-  return out;
+  return dedupePlaces(out);
 }
 
 /** Cluster rank: the selected place, then armories, cities, towns and ports, castles, the rest. */
@@ -1097,7 +1101,9 @@ function showMap() {
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
     info.append(node('strong', '', `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
-    d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
+    // Hurry beside Stop on a journey over an hour (same menu and confirm step as the travel bar).
+    if (left > HURRY.minSecs) d.append(info, hurryButton('buy hurry-btn'), button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
+    else d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
     content.append(d);
   }
 
@@ -1325,7 +1331,7 @@ function shopIcon(p: Product) {
 // ---- Purple Gems (t378u) -----------------------------------------------------------
 // Real money buys gems (gem packs); gems pay for warps, a gem -> gold exchange, Haste, Rally and
 // outfit dyes. Fights and quests pay gold only (plus a starter grant and one gem per chapter boss).
-let gemGold: number[] = [];
+let gemGold: ReturnType<typeof goldOffer>[] = [];
 let dyePick: { hero: number; dye: number } | null = null;
 /** The one-time starter grant, as soon as there is a town, port or castle to warp to. */
 function checkStarterGems() {
@@ -1364,9 +1370,9 @@ function showGemsShort(cost: number, what: string) {
 }
 function showGems(refreeze = panel !== 'gems') {
   showSheet('gems', 'Purple Gems');
-  if (refreeze || gemGold.length !== EXCHANGE.length) {
+  if (refreeze || gemGold.length !== GOLD_OFFERS.length) {
     const st = packState(), ctx = packContext(st);
-    gemGold = EXCHANGE.map(x => exchangeGold(st, x.tier, ctx));
+    gemGold = GOLD_OFFERS.map(x => goldOffer(st, x, ctx));
     dyePick = null;
   }
   const intro = shop.state === 'web'
@@ -1376,17 +1382,25 @@ function showGems(refreeze = panel !== 'gems') {
   content.append(node('h2', 'hero-label', 'Gem packs'));
   for (const p of GEM_PRODUCTS) content.append(gemPackRow(p));
   content.append(node('h2', 'hero-label', 'Spend gems'));
-  EXCHANGE.forEach((x, i) => {
-    const gold = gemGold[i] ?? 0;
-    content.append(spendRow('coin', x.label, gold > 0 ? `+${format(gold)} gold (a Gold Sack is the better deal)` : 'Your Armory is at its caps: nothing to buy', x.gems, gold > 0, () => {
-      if (spendGems(game, x.gems)) { grantGold(game, gold); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `Exchanged ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
+  GOLD_OFFERS.forEach((x, i) => {
+    const q = gemGold[i], gold = q?.gold ?? 0;
+    content.append(spendRow('coin', x.label, q ? goldOfferText(q, x) : '', x.gems, gold > 0, () => {
+      // The amount on the card is exactly what is paid (frozen when the panel opened).
+      if (spendGems(game, x.gems)) { grantGold(game, gold); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `${x.label} for ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
     }));
   });
+  content.append(hurrySpendRow());
   const left = hasteLeft(game, Date.now());
   content.append(spendRow('hourglass', left ? `Haste · ${Math.ceil(left / 60000)} min left` : 'Haste', `Double XP and gold for an hour, live and while you're away${left ? ' (adds an hour)' : ''}`, HASTE.gems, true, () => {
     if (buyHaste(game, Date.now())) { sfx('upgrade'); showNotice({ title: 'Haste!', detail: 'Double XP and gold for the next hour.', tone: 'level' }); save(); refreshHud(); showGems(); }
   }));
-  content.append(node('small', 'panel-meta', `Rally (${RALLY_GEMS} gems): after a defeat, a button lets the party get up where it fell, or heal fully right after it regroups.`));
+  // Rally is bought from its own button after a defeat: an info row (with its price) rather than a buy button.
+  const rally = node('div', 'shop-row gem-spend gem-info');
+  const ric = node('span', 'shop-icon timeskip'); ric.append(PixelIcon('pgem'));
+  const rinfo = node('div', 'row-info');
+  rinfo.append(node('strong', '', 'Rally'), node('small', '', 'After a defeat, a Rally button gets the party up where it fell, or fully heals it right after it regroups.'));
+  rally.append(ric, rinfo, gemPrice(RALLY_GEMS));
+  content.append(rally);
   content.append(node('h2', 'hero-label', 'Outfit dyes'));
   game.heroes.forEach((_, i) => content.append(dyeRow(i)));
   content.append(node('p', 'panel-meta', 'The amounts shown are exactly what you get. No loot boxes. Warps can always be replaced by walking.'));
@@ -1413,7 +1427,7 @@ function spendRow(icon: 'coin' | 'hourglass', title: string, detail: string, cos
   const info = node('div', 'row-info');
   info.append(node('strong', '', title), node('small', '', detail));
   const b = button('', 'buy shop-buy gem-buy', () => {
-    if (gemCount(game) < cost) { showGemsShort(cost, title.toLowerCase().startsWith('haste') ? 'buy Haste' : 'make this exchange'); return; }
+    if (gemCount(game) < cost) { showGemsShort(cost, title.toLowerCase().startsWith('haste') ? 'buy Haste' : 'buy this gold'); return; }
     act();
   });
   b.append(gemPrice(cost));
@@ -1422,6 +1436,96 @@ function spendRow(icon: 'coin' | 'hourglass', title: string, detail: string, cos
   row.append(ic, info, b);
   return row;
 }
+// ---- Hurry (Todd, 2026-12-10): gems skip travel time on a long "Walk there" journey ----------
+/** Why Hurry cannot run right now (inside a place, in a battle, warping), or null. */
+function hurryBlocked(): string | null {
+  if (game.world?.inside) return 'Head back outside first: Hurry works on the road.';
+  return world.hurryBlocker();
+}
+/** The small gem button on the travel bar, the Map's travel card and the gem panel all open this. */
+function hurryButton(className = 'buy hurry-btn') {
+  const b = button('', className, () => { sfx('select'); showHurry(); });
+  b.append(PixelIcon('pgem'), node('span', '', 'Hurry'));
+  b.setAttribute('aria-label', 'Hurry: skip travel time for Purple Gems');
+  return b;
+}
+function hurrySpendRow() {
+  const d = game.world?.dest, eta = d ? hurryEta(game) : 0, qs = hurryQuotes(game, eta);
+  const row = node('div', 'shop-row gem-spend');
+  const ic = node('span', 'shop-icon timeskip'); ic.append(PixelIcon('hourglass'));
+  const info = node('div', 'row-info');
+  info.append(node('strong', '', d && qs.length ? `Hurry to ${d.name}` : 'Hurry'),
+    node('small', '', qs.length ? `${etaDH(eta)} left · ${qs.map(q => q.label.toLowerCase()).join(' or ')}, and keep what the road pays` : 'Skip the walk on a journey over an hour long: pick a place on the Map and Walk there.'));
+  const b = button('', 'buy shop-buy gem-buy', () => { sfx('select'); showHurry(); });
+  if (qs.length) b.append(document.createTextNode('from '), gemPrice(Math.min(...qs.map(q => q.gems))));
+  else b.append(document.createTextNode('No trip'));
+  b.disabled = !qs.length;
+  row.append(ic, info, b);
+  return row;
+}
+let hurryFrozen: HurryQuote[] = [];
+/** The Hurry menu: the options for the current journey (frozen when it opens), then a confirm step. */
+function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
+  showSheet('hurry', 'Hurry');
+  const d = game.world?.dest;
+  if (refreeze || !hurryFrozen.length || hurryFrozen[0].destId !== d?.id) hurryFrozen = hurryQuotes(game);
+  content.append(gemBar());
+  // Inside a place the road is out of reach (the menu says so); a fight or a warp is checked on confirm.
+  const blocked = game.world?.inside ? hurryBlocked() : null;
+  if (!d || !hurryFrozen.length) {
+    content.append(node('p', 'panel-meta', d ? `${d.name} is less than an hour away: the party is nearly there.` : 'No journey right now. Pick a place on the Map and Walk there; on a trip over an hour long, Hurry skips the walk.'),
+      button('Open the Map', 'buy gem-cta', () => { sfx('select'); showMap(); }));
+    close.focus();
+    return;
+  }
+  const eta = hurryFrozen[0].eta;
+  content.append(node('p', 'panel-meta shop-intro', `Walking to ${d.name} · ${etaDH(eta)} left. Hurry moves the party along the way and pays what the skipped time would have: XP, plus a chest of gold per hour.`));
+  if (blocked) content.append(node('p', 'panel-meta cc-status', blocked));
+  if (pick) {
+    const t = hurryConfirmText(pick, format, etaDH);
+    const card = node('div', 'shop-row hurry-confirm');
+    const ic = node('span', 'shop-icon timeskip'); ic.append(PixelIcon('hourglass'));
+    const info = node('div', 'row-info');
+    info.append(node('strong', '', t.title), node('small', '', t.detail), node('small', 'shop-now', t.gain));
+    card.append(ic, info);
+    const have = gemCount(game);
+    if (have < pick.gems) info.append(node('small', 'cc-status', `You have ${have}. You need ${pick.gems - have} more.`));
+    const go = button('', 'buy gem-cta', () => {
+      if (gemCount(game) < pick.gems) { showGemsShort(pick.gems, 'hurry'); return; }
+      const wait = hurryBlocked();
+      if (wait) { showNotice({ title: 'Hurry', detail: wait }); return; }
+      const r = applyHurry(game, pick, Date.now());
+      if (!r.ok) { showNotice({ title: 'Hurry', detail: r.reason }); showHurry(); return; }
+      sfx('coin');
+      destEta.at = 0;   // the travel bar shows the new ETA at once
+      world.resync();
+      save(); refreshHud();
+      showNotice({ title: r.arrived ? `Arrived at ${pick.dest}!` : `Hurried ${etaDH(pick.secs)}`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold · ${r.gems} Purple Gems spent${r.found.length ? ` · found ${r.found.slice(0, 3).join(', ')}` : ''}`, tone: 'loot' });
+      closeSheet();
+    });
+    go.append(document.createTextNode(`${pick.label} · `), gemPrice(pick.gems));
+    go.disabled = !!blocked;
+    content.append(card, go, button('Back', 'buy gem-cta', () => { sfx('select'); showHurry(null, false); }));
+    close.focus();
+    return;
+  }
+  for (const q of hurryFrozen) {
+    const row = node('div', 'shop-row gem-spend');
+    const ic = node('span', 'shop-icon timeskip'); ic.append(PixelIcon('hourglass'));
+    const info = node('div', 'row-info');
+    info.append(node('strong', '', q.label), node('small', '', q.kind === 'arrive' ? `Be at ${q.dest} now (${etaDH(q.eta)} sooner)` : `${etaDH(q.secs)} closer to ${q.dest}`),
+      node('small', 'shop-now', `+${format(q.xp)} XP · +${format(q.gold)} gold`));
+    const b = button('', 'buy shop-buy gem-buy', () => { sfx('select'); showHurry(q, false); });
+    b.append(gemPrice(q.gems));
+    b.disabled = !!blocked;
+    b.setAttribute('aria-label', `${q.label} for ${q.gems} Purple Gems`);
+    row.append(ic, info, b);
+    content.append(row);
+  }
+  content.append(node('p', 'panel-meta', 'You confirm before any gems are spent. Walking is always free.'));
+  close.focus();
+}
+
 function dyeRow(i: number) {
   const row = node('div', 'shop-row dye-row');
   const info = node('div', 'row-info');
@@ -1685,6 +1789,7 @@ function resumeSplash() {
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
 byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
 byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
+byId('hurry').addEventListener('click', () => { sfx('select'); showHurry(); });
 byId('dest').addEventListener('click', () => { sfx('select'); const d = game.world?.dest; if (d && mapView) { centreGlobe(mapView, d.p); mapFollow = false; } showMap(); });
 byId('gems').addEventListener('click', () => { sfx('select'); showGems(); void shop.restore(); });
 byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.viewItemList(PRODUCTS, shop.state); void shop.restore(); });

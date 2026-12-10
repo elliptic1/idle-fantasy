@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import * as G from '../src/gems';
 import { ALL_PRODUCT_IDS, GEM_PRODUCTS, PRODUCTS, gemProductById } from '../src/iap/catalog';
-import { exchangeGold, makeQuote, packContext } from '../src/iap/packs';
+import { makeQuote } from '../src/iap/packs';
 import { Shop, type NativePurchase } from '../src/iap/billing';
 
 /** A save from before t423u (no gem block yet): new games now start with STARTER_GEMS already paid. */
@@ -99,18 +99,6 @@ test('Haste: an hour of 2x, extends a running one; away time pays 2x for the cov
   assert.ok(plain.pending && hasted.pending);
   const r = hasted.pending!.xp / plain.pending!.xp;
   assert.ok(r > 1.95 && r <= 2.01, `xp ratio ${r}`);
-});
-
-test('gem -> gold exchange is sized in upgrades (t423u): one upgrade is about twice half of one, 0 at the caps', () => {
-  const early = oldSave(0, 7);
-  const late = oldSave(0, 7);
-  late.heroes.forEach(h => { h.level = 40; }); late.renown = 6; late.level = 30; late.gear.forEach(r => { r.level = 60; r.tier = 4; });
-  const e0 = exchangeGold({ game: early }, 0), e1 = exchangeGold({ game: early }, 1);
-  const l0 = exchangeGold({ game: late }, 0);
-  assert.ok(e0 > 0 && e1 > e0 * 1.8 && e1 < e0 * 2.6, `half ${e0} day ${e1}`);
-  assert.ok(l0 > e0 * 5 && l0 < 2000, `late ${l0} vs early ${e0}`);
-  const ctx = packContext({ game: early });
-  assert.equal(exchangeGold({ game: early }, 0, { ...ctx, cap: { xp: ctx.cap.xp, gold: 0 } }), 0);
 });
 
 // ---- the purchase flow (Node: the native plugin is unavailable) --------------------------------

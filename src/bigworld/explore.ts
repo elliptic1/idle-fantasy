@@ -12,6 +12,8 @@ export interface WorldSave {
   rumours?: { text: string; who: string; place: string; at: number }[];
   /** World generation (rev 7 = the big planet and the place catalog); older worlds are re-laid on load. */
   gen?: number;
+  /** 1 once journal landmark names follow gen.ts landmarkName (2026-12-10). */
+  lmNames?: number;
   /** Set when an older world was re-laid as rev 7 (cleared once the player has been told). */
   relaid?: number;
   /** Catalog places heard of but not yet reached (place ids, places.ts), newest last. */

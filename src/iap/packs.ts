@@ -12,10 +12,11 @@
 // job level cap, Armory tier cap, gear upgrade cap). The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
-  ACTIVE_BONUS, awayCap, chestGold, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { jobLevelCap, jobLevelCost } from '../jobs/progression';
+import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
 import { jobLevel } from '../jobs/state';
 
 /** Pack sizes in days of need, smallest to largest, with mild volume bonuses. */
@@ -168,13 +169,39 @@ export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = pa
   return { xp: nice(xp), gold: nice(gold) };
 }
 
+/** What a gem -> gold offer pays (gems.ts GOLD_OFFERS), and which yardstick set the amount. */
+export interface GoldOfferQuote {
+  gold: number;
+  /** income: hours x the live gold rate; boss: N boss fights; min: the early-game floor; cap: all the Armory can still use. */
+  basis: 'income' | 'boss' | 'min' | 'cap';
+  /** Live gold per hour and one boss fight's gold at the current level (for the card and the tests). */
+  perHour: number;
+  boss: number;
+}
+
 /**
- * Gem -> gold exchange (t378u): a tier's worth of need, all as gold (same unit as the packs), capped
- * at what the party can still spend on gear. 0 when the Armory is at its caps.
+ * Gem -> gold (Todd, 2026-12-10): the larger of `hours` of the party's live gold income (chests while
+ * walking, the same rate Haste doubles) and `bosses` boss fights at the current level, at least
+ * GOLD_OFFER_MIN_PER_HOUR an hour, and never more than the Armory can still use beyond the gold on hand.
+ * 0 when there is nothing left to buy.
  */
-export function exchangeGold(s: PackState, tier: Tier, ctx = packContext(s)): number {
-  // t423u: half an upgrade (60 gems) or one upgrade (110 gems): never cheaper than a Gold Sack.
-  return nice(Math.min(ctx.cap.gold, [0.5, 1, 3, 6][tier] * goldUnit(s.game)));
+export function goldOffer(s: PackState, offer: { hours: number; bosses: number }, ctx = packContext(s)): GoldOfferQuote {
+  const g = s.game, perHour = rates(g).gold * 3600, boss = bossGold(g);
+  const income = perHour * offer.hours, fights = boss * offer.bosses, floor = GOLD_OFFER_MIN_PER_HOUR * offer.hours;
+  let gold = Math.max(income, fights, floor);
+  let basis: GoldOfferQuote['basis'] = gold === income ? 'income' : gold === fights ? 'boss' : 'min';
+  const room = Math.max(0, ctx.cap.gold - Math.max(0, g.gold));
+  if (gold > room) { gold = room; basis = 'cap'; }
+  return { gold: nice(gold), basis, perHour, boss };
+}
+
+/** The card line: "+12.4K gold (4 h of income, 48 boss fights)". */
+export function goldOfferText(q: GoldOfferQuote, offer: { hours: number }) {
+  if (q.gold <= 0) return 'Your Armory is at its caps: nothing to buy';
+  const h = `${offer.hours} h of income`;
+  const fights = Math.floor(q.gold / Math.max(1, q.boss));
+  const why = q.basis === 'cap' ? 'all your Armory can still use' : `${h}, ${fights} boss fight${fights === 1 ? '' : 's'}`;
+  return `+${format(q.gold)} gold (${why})`;
 }
 
 /** A frozen offer: shown on the button when the shop opens, applied exactly on purchase. */

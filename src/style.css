@@ -525,6 +525,19 @@ strong.tappable:hover { color: var(--gold-hi); }
   background: linear-gradient(#ffa040 0 50%, transparent 50%) 0 0 / 100% 100% no-repeat,
     linear-gradient(90deg, #fff 0 25%, transparent 25%) 0 0 / 100% 100% no-repeat;
 }
+/* Hurry (gems skip travel time): beside the goal on the travel bar, the Map's travel card and the gem panel. */
+.dest-row { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; max-width: 100%; }
+.dest-row .dest-pin { min-width: 0; }
+.hurry-pin {
+  flex: none; display: inline-flex; align-items: center; gap: var(--px); margin: var(--px) 0; pointer-events: auto;
+  padding: var(--px) calc(3 * var(--px)); border: 0; background: #2a1848e6; color: var(--gem);
+  font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
+}
+.hurry-pin[hidden] { display: none; }
+.hurry-btn { display: inline-flex; align-items: center; gap: var(--px); }
+.hurry-confirm { border-color: var(--gem); }
+.hurry-confirm .cc-status { color: var(--danger); }
+.gem-info > .gem-price { flex: none; padding: 0 calc(2 * var(--px)); }
 /* t384u/t385u: the globe info card. */
 .map-card { display: grid; gap: calc(2 * var(--px)); padding: calc(4 * var(--px)); margin: calc(2 * var(--px)) 0; border-color: var(--gold); }
 .map-card-head { display: flex; align-items: center; gap: calc(3 * var(--px)); }

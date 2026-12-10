@@ -196,3 +196,19 @@ export function visitedText(at: number | undefined, now: number) {
   const d = Math.round(s / 86400);
   return `Visited ${d} day${d > 1 ? 's' : ''} ago`;
 }
+
+/**
+ * The Map list without repeats (2026-12-10): one entry per place id, and one per place where the same
+ * kind and name sit within `tiles` of each other (a catalog place and a journal entry for it, or an
+ * entry recorded twice under an older id). The first entry is kept, so put catalog/visited ones first.
+ */
+export function dedupePlaces<T extends { id: string; kind: string; name: string; p: V3 }>(entries: T[], tiles = 3): T[] {
+  const ids = new Set<string>(), out: T[] = [];
+  for (const e of entries) {
+    if (ids.has(e.id)) continue;
+    if (out.some(o => o.kind === e.kind && o.name === e.name && angle(o.p, e.p) * RADIUS <= tiles)) continue;
+    ids.add(e.id);
+    out.push(e);
+  }
+  return out;
+}

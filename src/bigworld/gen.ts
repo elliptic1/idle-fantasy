@@ -1014,6 +1014,60 @@ const ISLANDS = ['Gull\'s Rest', 'Turtle Isle', 'Lonely Key', 'Palm Atoll', 'Smu
 const MARVELS = ['Drowned Bell', 'Coral Arch', 'Leviathan\'s Rib', 'Old Lighthouse', 'Singing Reef', 'Whale Graveyard', 'Sunken Statue', 'Glass Whirl'];
 const WRECKS = ['Wreck of the Gilded Gull', 'Wreck of the Merry Anchor', 'Wreck of the Sea Lantern', 'Wreck of the Last Promise', 'Wreck of the Brass Dolphin', 'Wreck of the Grey Widow'];
 
+// ---- landmark names (Todd, 2026-12-10: "The Giant's Chair is listed twice") ---------------------
+// With 12 names and a landmark in about one land chunk in five, two landmarks of the same name a
+// couple of minutes apart were common. A landmark keeps its name unless an earlier chunk nearby
+// (same face, within LM_NEAR chunks, earlier in row order) could hold a landmark of that name; then
+// it takes a name none of its neighbours could have. Hash-only (no neighbour terrain), so it is cheap,
+// deterministic, and the same rule renames already-visited landmarks in a save (renameLandmarks).
+const LM_NEAR = 4;
+/** Names only a renamed landmark takes (the 12 originals stay as they were everywhere else). */
+const LANDMARKS_EXTRA = ['Broken Arch', 'Old Oak', 'Stone King', 'Sunken Gate', 'Mossy Shrine', 'Wishing Well', 'Cinder Altar', 'Lantern Rock',
+  'Needle Rock', 'Crystal Column', 'Standing Stones', 'Queen\'s Throne', 'Silver Spring', 'Lone Willow', 'Pilgrim\'s Gate', 'Beacon Hill',
+  'Prism Spire', 'Old Temple', 'Cloud Arch', 'Elder Elm'];
+/** Name index of a landmark placed with hash `ph` (the pre-2026-12-10 name). */
+export const landmarkBase = (ph: number) => (ph >>> 7) % LANDMARKS.length;
+/** The landmark name a chunk could hold (first placement try, ignoring terrain), or -1. */
+function landmarkCandidate(seed: number, face: number, cx: number, cy: number) {
+  if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) return -1;
+  const h = ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy);
+  if ((h >>> 20) % 1000 >= 200) return -1;
+  const k = ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8 ? 1 : 0;
+  return landmarkBase(ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16));
+}
+/**
+ * Final name of the landmark in chunk (face, cx, cy), slot k, whose base name index is `base`: the
+ * base, unless an earlier chunk nearby (row order) could hold a landmark of the same name. Then it
+ * takes one of the extra names, coloured on a lattice (cx + 8 cy mod 20) so two renamed landmarks
+ * never share a name within ~4.5 chunks, and never an original name.
+ */
+export function landmarkName(seed: number, face: number, cx: number, cy: number, _k: number, base: number) {
+  let clash = false;
+  for (let dy = -LM_NEAR; dy <= 0 && !clash; dy++) for (let dx = -LM_NEAR; dx <= LM_NEAR; dx++) {
+    if (dy === 0 && dx >= 0) break;
+    if (landmarkCandidate(seed, face, cx + dx, cy + dy) === base) { clash = true; break; }
+  }
+  if (!clash) return `The ${LANDMARKS[base]}`;
+  const n = LANDMARKS_EXTRA.length, lattice = ((cx + 8 * cy + 3 * face) % n + n) % n;
+  return `The ${LANDMARKS_EXTRA[lattice]}`;
+}
+/**
+ * Bring the names of landmarks already in a journal in line with landmarkName (once per save: the
+ * stored name is the old base name). Returns how many were renamed.
+ */
+export function renameLandmarks(seed: number, journal: { id: string; kind: string; name: string }[]) {
+  let n = 0;
+  for (const e of journal) {
+    const m = e.kind === 'landmark' ? /^(\d+):(\d+):(\d+):(\d+)$/.exec(e.id) : null;
+    if (!m) continue;
+    const base = LANDMARKS.indexOf(e.name.replace(/^The /, ''));
+    if (base < 0) continue;
+    const name = landmarkName(seed, +m[1], +m[2], +m[3], +m[4], base);
+    if (name !== e.name) { e.name = name; n++; }
+  }
+  return n;
+}
+
 export function poiName(kind: PoiKind, h: number, region: Region) {
   switch (kind) {
     case 'town': return TOWN_A[h % 16] + TOWN_B[(h >>> 5) % 12];
@@ -1154,7 +1208,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       }
       const region = regionAt(seed, p);
       placed.push({ i, j });
-      pois.push({ id: `${face}:${cx}:${cy}:${k}`, kind: real, p, name: poiName(real, ph >>> 3, pl.regions[region]), region });
+      const name = real === 'landmark' ? landmarkName(seed, face, cx, cy, k, landmarkBase(ph)) : poiName(real, ph >>> 3, pl.regions[region]);
+      pois.push({ id: `${face}:${cx}:${cy}:${k}`, kind: real, p, name, region });
       break;
     }
   });

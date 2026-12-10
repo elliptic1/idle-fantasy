@@ -1,0 +1,99 @@
+// Hurry (Todd, 2026-12-10): spend Purple Gems to skip travel time on a "Walk there" journey. The
+// party covers the skipped time with the same walk as time away (offline.ts: fights, rests, walls,
+// chained story stops), and the skipped time pays what it would have: the idle XP rate for every
+// second skipped (early game capped like time away) plus a chest per hour on the road (at most HURRY_CHESTS). Prices: gems.ts hurryGems.
+// Pure: no DOM. The caller (main.ts) shows a confirm step with the quote, then calls applyHurry.
+import { offlineWalk } from './bigworld/offline';
+import { etaSeconds } from './bigworld/travel';
+import { awayCap, chestGold, earnGold, earnXp, rates, type Game } from './economy';
+import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
+
+/** Chests paid per hour skipped, and at most this many per Hurry (a day's worth). */
+export const HURRY_CHESTS = 24;
+/** "Arrive now" walks up to this much longer than the ETA (the ETA is a terrain estimate). */
+const ARRIVE_SLACK = 1.5;
+
+export interface HurryQuote extends HurryOption {
+  /** The journey this quote is for (a changed or finished journey voids it). */
+  destId: string;
+  dest: string;
+  /** Seconds left on the journey when quoted. */
+  eta: number;
+  /** Exactly what applyHurry grants. */
+  xp: number;
+  gold: number;
+  chests: number;
+}
+
+/** Seconds left on the current "Walk there" journey (0 without one). Same estimate as the HUD bar. */
+export function hurryEta(g: Game) {
+  const w = g.world, d = w?.dest;
+  if (!w || !d || !Array.isArray(d.p)) return 0;
+  return etaSeconds(g.seed, w.p, d.p, 12);
+}
+
+/**
+ * What skipping `secs` of travel pays: idle XP for every second (early game at most awayCap, like time
+ * away, so the opening is still played), one chest of gold per hour (1..HURRY_CHESTS).
+ */
+export function hurryRewards(g: Game, secs: number) {
+  const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
+  return { xp: Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xp), gold: chests * chestGold(g), chests };
+}
+
+/** The Hurry menu for the current journey, frozen (empty when there is none, or it is an hour or less). */
+export function hurryQuotes(g: Game, eta = hurryEta(g)): HurryQuote[] {
+  const d = g.world?.dest;
+  if (!d) return [];
+  return hurryOptions(eta).map(o => ({ ...o, destId: d.id, dest: d.name, eta, ...hurryRewards(g, o.secs) }));
+}
+
+/** The confirm step's copy: the exact gem cost, the time saved and what the party gets. */
+export function hurryConfirmText(q: HurryQuote, fmt: (n: number) => string, dh: (s: number) => string) {
+  return {
+    title: `${q.label}: ${q.gems} Purple Gems`,
+    detail: q.kind === 'arrive'
+      ? `The party arrives at ${q.dest} now, ${dh(q.eta)} early.`
+      : `The party walks on ${dh(q.secs)} toward ${q.dest} (${dh(Math.max(0, q.eta - q.secs))} left after).`,
+    gain: `On the way: +${fmt(q.xp)} XP and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'}).`,
+  };
+}
+
+export type HurryResult =
+  | { ok: true; arrived: boolean; walked: number; found: string[]; xp: number; gold: number; gems: number }
+  | { ok: false; reason: string; short?: number };
+
+/**
+ * Spend the quote's gems and skip the time: the party walks (on a copy first: nothing is spent if it
+ * cannot get anywhere, or cannot reach the place for "Arrive now"), then the quoted XP and gold are
+ * paid. Does not touch the live World: the caller resyncs it (world.resync()).
+ */
+export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
+  const w = g.world, d = w?.dest;
+  if (!w || !d || d.id !== q.destId) return { ok: false, reason: 'The journey has changed. Open Hurry again.' };
+  if (w.inside) return { ok: false, reason: 'Head back outside first: Hurry works on the road.' };
+  const have = gemCount(g);
+  if (have < q.gems) return { ok: false, reason: `Hurry costs ${q.gems} Purple Gems. You have ${have}.`, short: q.gems - have };
+  const c: Game = structuredClone(g), cw = c.world!;
+  // "Arrive now" stops at the place even on a chained story walk (the next stop is set after).
+  const then = q.kind === 'arrive' ? cw.dest!.then : undefined;
+  if (then) delete cw.dest!.then;
+  const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now);
+  const arrived = r.arrived === q.dest || !!r.passed?.includes(q.dest);
+  if (q.kind === 'arrive' && !arrived) return { ok: false, reason: r.halted ? `Not now: ${r.halted}.` : `The party cannot reach ${q.dest} yet.` };
+  // A skip that runs into a wall (danger ahead) or gets nowhere is refused: no paying to stand still.
+  if (!arrived && (r.halted || r.stuck || r.walked < 1)) return { ok: false, reason: r.halted ? `Not now: ${r.halted}. Grow stronger first.` : 'The party cannot get any further right now.' };
+  if (then?.length && arrived) {
+    const [next, ...rest] = then;
+    cw.dest = { ...next, ...(d.story ? { story: true } : {}), ...(rest.length ? { then: rest } : {}) };
+  }
+  if (!spendGems(g, q.gems)) return { ok: false, reason: 'Not enough Purple Gems.', short: q.gems - gemCount(g) };
+  // Keep the save's world object (the live World and Explorer hold it): copy the walked state in.
+  for (const k of Object.keys(w) as (keyof typeof w)[]) if (!(k in cw)) delete w[k];
+  Object.assign(w, cw);
+  g.hp = c.hp;
+  g.level = c.level;
+  earnXp(g, q.xp);
+  earnGold(g, q.gold);
+  return { ok: true, arrived, walked: r.walked, found: r.found, xp: q.xp, gold: q.gold, gems: q.gems };
+}

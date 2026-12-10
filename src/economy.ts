@@ -409,6 +409,10 @@ export function rates(g: Game, region = g.level) {
   };
 }
 
+/** Gold for beating a dungeon boss: five minutes of the live chest rate (world.ts interiorWon). */
+export const BOSS_GOLD_SECONDS = 300;
+export const bossGold = (g: Game) => Math.ceil(rates(g).gold * BOSS_GOLD_SECONDS);
+
 // ---- earning & spending ------------------------------------------------------
 export function earnXp(g: Game, n: number) { g.xp += n; g.xpTotal += n; }
 export function earnGold(g: Game, n: number) { g.gold += n; g.goldTotal += n; }
@@ -767,7 +771,7 @@ export function settleAbsence(g: Game, now: number) {
     const passed = Math.floor(elapsed / 1800) + (trip?.chests ?? 0);
     const n = Math.max(0, Math.min(OFFLINE_CHESTS - (a.chests ?? 0), passed));
     a.chests = (a.chests ?? 0) + n;
-    a.gold += n * chestGold(g);
+    a.gold += Math.round(n * chestGold(g) * haste);   // Haste doubles the chests of its share too
   };
   const trip = g.world ? offlineWalk(g, elapsed, now) : null;
   const tripNote = (a: Away) => {

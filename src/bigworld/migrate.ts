@@ -4,7 +4,7 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { altitudeAt, BLOCKED, planet, SLOPE_MAX, tileAt, WATER } from './gen';
+import { altitudeAt, BLOCKED, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER } from './gen';
 import { placesOf } from './places';
 import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
@@ -15,7 +15,7 @@ export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tuto
   const pl = planet(seed), [home, ...rest] = placesOf(seed);
   const now = Date.now();
   return {
-    p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]), gen: WORLD_GEN,
+    p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]), gen: WORLD_GEN, lmNames: 1,
     journal: [{ id: home.id, kind: home.kind, name: home.name, region: home.region, p: home.p, at: now }],
     rumored: rest.slice(0, 3).map(q => q.id),
     ...(keep?.shards ? { shards: keep.shards } : {}),
@@ -26,7 +26,7 @@ export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tuto
 /** Bring a save's world to rev 7. Returns true if it changed (the caller saves). Never throws. */
 export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
   const w = g.world;
-  if (w && w.gen === WORLD_GEN) return false;
+  if (w && w.gen === WORLD_GEN) { renameJournal(g.seed, w); return false; }
   try {
     g.world = freshWorld(g.seed, w);
     if (w) g.world.relaid = Date.now();   // main.ts tells the player once
@@ -88,4 +88,11 @@ function openArea(seed: number, face: number, i0: number, j0: number, need = 160
     }
   }
   return seen.size >= need;
+}
+
+/** 2026-12-10: visited landmarks take their de-duplicated names (gen.ts landmarkName), once per save. */
+export function renameJournal(seed: number, w: WorldSave) {
+  if (w.lmNames === 1) return 0;
+  w.lmNames = 1;
+  try { return renameLandmarks(seed, w.journal ?? []); } catch (err) { console.error('landmark rename failed', err); return 0; }
 }
