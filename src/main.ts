@@ -80,6 +80,22 @@ const close = byId<HTMLButtonElement>('close-sheet');
 const notice = byId('notice');
 const lootCard = byId('loot-card');
 const encounter = byId('encounter');
+const spotCue = byId('spot-cue');
+let spotSeq = -1;
+/** A newly spotted chest: a small chip under the HUD that fades by itself (~1.8 s, no tap, no centre banner). */
+function refreshSpotCue() {
+  const c = world.treasureCue;
+  if (spotSeq < 0) { spotSeq = c.seq; return; }   // nothing to announce for a chest already up at launch
+  if (c.seq === spotSeq) return;
+  spotSeq = c.seq;
+  if (!playing) return;
+  spotCue.textContent = c.label;
+  spotCue.hidden = false;
+  spotCue.classList.remove('show');
+  void spotCue.offsetWidth;   // restart the fade
+  spotCue.classList.add('show');
+}
+spotCue.addEventListener('animationend', () => { spotCue.hidden = true; spotCue.classList.remove('show'); });
 const storage = {
   getItem: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   setItem: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* best effort */ } },
@@ -420,6 +436,7 @@ function refreshHud() {
   encounter.hidden = !s.label || !playing;
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
   encounter.classList.toggle('battle', s.battle);
+  refreshSpotCue();
   // t378u: Rally after a wipe (Purple Gems).
   const rk = playing ? world.rallyKind : null;
   const rallyBtn = rallyButton();

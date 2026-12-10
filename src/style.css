@@ -79,6 +79,16 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 }
 .encounter.battle { top: 33%; color: #ffd8c8; }
 .encounter.boss { --win: var(--win-red); border-image-source: var(--frame-red); color: var(--gold-hi); }
+/* A spotted chest: a small chip just under the HUD, never in the middle of the view; fades by itself. */
+.spot-cue {
+  position: absolute; top: calc(100% + 3 * var(--px)); left: 50%; transform: translateX(-50%);
+  padding: calc(1 * var(--px)) calc(4 * var(--px)); border-radius: calc(3 * var(--px));
+  background: rgba(20, 14, 30, .62); color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font);
+  white-space: nowrap; pointer-events: none; opacity: 0;
+}
+.spot-cue::before { content: '\2726\00a0'; color: #fff1a8; }
+.spot-cue.show { animation: spot-cue 1.8s ease-out forwards; }
+@keyframes spot-cue { 0% { opacity: 0; } 12% { opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
 .notice {
   position: absolute; left: var(--pad); right: var(--pad); bottom: 25%;
   width: fit-content; max-width: calc(100% - 2 * var(--pad)); margin-inline: auto;

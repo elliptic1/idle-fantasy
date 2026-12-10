@@ -300,6 +300,11 @@ export class World {
   private nextChest = 14;
   private enemy: Target | null = null;
   private treasure: { p: V3; tier: number } | null = null;
+  /** The unobtrusive "treasure nearby" cue: `seq` goes up once per newly spotted chest. */
+  private cueSeq = 0;
+  private cueLabel = '';
+  private cueOf: object | null = null;
+  get treasureCue() { return { seq: this.cueSeq, label: this.cueLabel }; }
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
   private opening: { p: V3 | null; tier: number } | null = null;
@@ -554,7 +559,9 @@ export class World {
     }
     if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
     if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the reveal banner says it
-    if (this.treasure) return { label: this.boat ? 'Floating crate spotted' : 'Treasure spotted', battle: false, boss: false, timer: 0 };
+    // A spotted chest gets no centre label (Todd: the "Treasure spotted" banner in the middle of the
+    // screen was annoying). The chest glints and a marker bobs over it, and `treasureCue` drives a
+    // small chip under the HUD that fades out on its own.
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
@@ -857,6 +864,9 @@ export class World {
         this.nextChest = this.clock + 20;
       }
     }
+    // A newly spotted chest (any spawn path) bumps the cue, once per chest.
+    if (this.treasure && this.treasure !== this.cueOf) { this.cueSeq++; this.cueLabel = this.boat ? 'Floating crate nearby' : 'Treasure nearby'; }
+    this.cueOf = this.treasure;
   }
 
   /** HP recovery out of battle: walking, resting at a campfire when low, faster in towns. */
@@ -2474,9 +2484,23 @@ export class World {
       const t = this.treasure, s = projQ(t.p);
       if (s) at(s, s.k * 0.9, () => {
         chest(ctx, false, t.tier);
-        const hgt = 24 + Math.floor(Math.sin(this.clock * 6) * 3);
-        box(ctx, '#ffeb9f', -1, -hgt - 3, 2, 7);
-        box(ctx, '#fff6c2', -3, -hgt - 1, 6, 2);
+        // Glints: small four-point twinkles that pop on and off at a few spots on the lid.
+        const GLINTS = [[-8, -15], [7, -19], [10, -9], [-3, -21]] as const;
+        for (let i = 0; i < GLINTS.length; i++) {
+          const ph = (this.clock * 1.3 + i * 0.37) % 1;
+          if (ph > 0.3) continue;
+          const r = ph < 0.1 || ph > 0.2 ? 1 : 2, [gx, gy] = GLINTS[i];
+          box(ctx, '#fffbe0', gx, gy - r, 1, 2 * r + 1);
+          box(ctx, '#fffbe0', gx - r, gy, 2 * r + 1, 1);
+          box(ctx, '#ffffff', gx, gy, 1, 1);
+        }
+        // A gently bobbing marker over the chest: a small gold arrow pointing down at it.
+        const y = -34 + Math.round(Math.sin(this.clock * 3) * 2);
+        box(ctx, '#5a3a10', -4, y - 1, 9, 2);
+        box(ctx, '#ffd75a', -3, y, 7, 1);
+        box(ctx, '#ffd75a', -2, y + 1, 5, 1);
+        box(ctx, '#fff1a8', -1, y + 2, 3, 1);
+        box(ctx, '#fff6c2', 0, y + 3, 1, 1);
       });
     }
 
