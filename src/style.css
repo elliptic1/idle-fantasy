@@ -154,19 +154,28 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:not([data-panel="world"]) .steer { opacity: 0; }
 
 /* PixelTabBar: one window holding the tabs; the open page gets a gold highlight box. */
+/* Todd (1.1.1-dev+b5464fa): tabs with a pip sat lower than World/Map on the phone. Android WebView
+   autosizes text per block (system font scale / text autosizing), so a tab holding the pip's extra
+   text could get a different label size and re-centre. Now: no text autosizing in the bar, and each
+   tab is a fixed grid (icon row, one-line label row) pinned to the top, so every tab has the same
+   height and the same icon top / label baseline whether or not it has a pip. The pip is absolutely
+   positioned, out of the flow, straddling the bar's top border inside the nav's box (not clipped). */
 .tabs {
-  pointer-events: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--px);
+  pointer-events: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: var(--px);
   padding: var(--px);
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
-.tabs.has-quests { grid-template-columns: repeat(5, 1fr); }
+.tabs.has-quests { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .tab {
-  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--px);
-  min-height: 52px; padding: calc(1.5 * var(--px)) 0 var(--px);
+  position: relative; display: grid; grid-template-rows: calc(8 * var(--px)) 1.25em; justify-items: center; align-content: center;
+  row-gap: calc(1.5 * var(--px)); min-width: 0; box-sizing: border-box;
+  min-height: 52px; padding: calc(3.5 * var(--px)) 0 0;
   border: var(--px) solid transparent; border-radius: 0; background: transparent;
   color: var(--text); font: 700 var(--fs-s)/1 var(--font); text-shadow: var(--text-shadow);
   -webkit-tap-highlight-color: transparent;
 }
-.tab .tab-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
+.tab .tab-icon { grid-row: 1; width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
+.tab > span:not(.tab-icon) { grid-row: 2; max-width: 100%; overflow: hidden; white-space: nowrap; line-height: 1.25em; }
 .tab:active { transform: translateY(var(--px)); }
 .tab.selected {
   border-color: var(--ink); color: var(--gold-hi);
@@ -177,7 +186,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
    wider than it (Todd: "Level up! 8" / "Upgrade! 14" overlapped each other on the phone).
    max-width + overflow keep even a 5-tab bar on a 320-360dp phone clean; counts cap at 99+ (afford.ts). */
 .pip {
-  position: absolute; top: calc(-5 * var(--px)); left: 50%; translate: -50% 0; z-index: 1;
+  position: absolute; top: calc(-5 * var(--px)); left: 50%; margin: 0; translate: -50% 0; z-index: 1;
   display: inline-flex; align-items: center; justify-content: center; gap: 1px;
   box-sizing: border-box; max-width: calc(100% - 2 * var(--px)); min-width: 16px; height: 16px; overflow: hidden;
   padding: 0 calc(1.5 * var(--px)) 0 var(--px);
