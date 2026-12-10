@@ -91,3 +91,40 @@ try {
 } catch(Exception e) {
     logger.warn("google-services.json not found, google-services plugin not applied. Firebase Analytics will be a no-op.")
 }
+
+// Dev-build auto push: after every assembleDebug, hand the .debug APK (com.tbse.idlefantasy.debug)
+// to ~/bin/if-push-phone.sh, which installs + launches it on Todd's phone. Never fails the build:
+// if the script is missing or the phone/Mac is unreachable it only logs a warning.
+// Skip with -PskipPhonePush (or env IF_SKIP_PHONE_PUSH=1).
+def phonePushScript = new File(System.getProperty('user.home'), 'bin/if-push-phone.sh')
+tasks.register('pushDebugToPhone') {
+    group = 'install'
+    description = 'Push the debug APK to the dev phone via ~/bin/if-push-phone.sh (non-fatal).'
+    def apkFile = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
+    onlyIf { !project.hasProperty('skipPhonePush') && !System.getenv('IF_SKIP_PHONE_PUSH') }
+    doLast {
+        def apk = apkFile.get().asFile
+        if (!phonePushScript.canExecute()) {
+            logger.warn("pushDebugToPhone: ${phonePushScript} not found/executable; skipping phone push.")
+            return
+        }
+        if (!apk.exists()) {
+            logger.warn("pushDebugToPhone: ${apk} not found; skipping phone push.")
+            return
+        }
+        try {
+            def proc = new ProcessBuilder(phonePushScript.absolutePath, apk.absolutePath)
+                    .redirectErrorStream(true).start()
+            proc.inputStream.eachLine { logger.lifecycle("[if-push-phone] $it") }
+            if (!proc.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)) {
+                proc.destroyForcibly()
+                logger.warn('pushDebugToPhone: timed out; build is fine, phone NOT updated.')
+            } else if (proc.exitValue() != 0) {
+                logger.warn("pushDebugToPhone: if-push-phone.sh exited ${proc.exitValue()}; build is fine, phone NOT updated (see ~/if-push-phone.log).")
+            }
+        } catch (Exception e) {
+            logger.warn("pushDebugToPhone: ${e.message}; build is fine, phone NOT updated.")
+        }
+    }
+}
+tasks.matching { it.name == 'assembleDebug' }.configureEach { finalizedBy 'pushDebugToPhone' }
