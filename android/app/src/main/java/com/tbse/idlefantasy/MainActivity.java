@@ -1,6 +1,7 @@
 package com.tbse.idlefantasy;
 
 import android.os.Bundle;
+import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -12,5 +13,30 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PlayGamesPlugin.class);
         PlayGamesPlugin.initialize(this); // no-op until games_ids.xml has a real project id
         super.onCreate(savedInstanceState);
+    }
+
+    /**
+     * Screen off / home / recents: tell the WebView it is paused so the page is marked hidden and
+     * fires visibilitychange (Capacitor itself never pauses the WebView). The game's audio listens
+     * for that and for the App plugin's pause/appStateChange events and suspends its AudioContext;
+     * this is the native backstop that makes sure the page actually hears about it. JavaScript keeps
+     * running (WebView.onPause does not stop timers), so saves and notifications still happen.
+     */
+    @Override
+    public void onStop() {
+        super.onStop();
+        WebView w = webView();
+        if (w != null) w.onPause();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        WebView w = webView();
+        if (w != null) w.onResume();
+    }
+
+    private WebView webView() {
+        return getBridge() != null ? getBridge().getWebView() : null;
     }
 }

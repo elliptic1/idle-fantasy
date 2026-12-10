@@ -51,6 +51,8 @@ let weather: RainParams = { ...QUIET };
 const waves: Partial<Record<Wave, PeriodicWave>> = {};
 
 let muted = false;
+/** True while the app is in the background or the screen is off: nothing may resume the context. */
+let background = false;
 let musicOn = true;
 /** False after setMusic(null): the game asked for silence. */
 let musicWanted = true;
@@ -195,7 +197,9 @@ function tick(): void {
   try {
     const c = ctx;
     const e = engine;
-    if (!c || !e || c.state !== 'running') return;
+    if (!c || !e) return;
+    if (background) { holdSilent(); return; }
+    if (c.state !== 'running') return;
     rain?.schedule(c.currentTime + LOOKAHEAD);
     if (!musicAudible()) {
       if (e.theme) e.stop(0.5);
@@ -243,7 +247,24 @@ function rainDucks(theme: ThemeId): boolean {
 }
 
 function ensureTimer(): void {
-  if (timer === null && ctx) timer = setInterval(tick, 25);
+  if (timer === null && ctx && !background) timer = setInterval(tick, 25);
+}
+
+function stopTimer(): void {
+  if (timer !== null) { clearInterval(timer); timer = null; }
+}
+
+/** Background: stop the scheduler and suspend the context (safe to call any number of times). */
+function holdSilent(): void {
+  stopTimer();
+  if (ctx && ctx.state !== 'suspended' && ctx.state !== 'closed') void ctx.suspend().catch(() => {});
+}
+
+/** Wake the context if sound is wanted (not muted, not in the background). */
+function wake(): void {
+  if (!ctx || background || muted || ctx.state === 'closed') return;
+  if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+  syncMusic();
 }
 
 function syncMusic(): void {
@@ -402,9 +423,13 @@ export function initAudio(): void {
       if (!Ctor) return;
       ctx = new Ctor();
       buildGraph(ctx);
+      // A context the OS (or our own suspend) stops must stay stopped while the app is away.
+      const c = ctx;
+      try { c.addEventListener('statechange', () => { if (background && c.state === 'running') holdSilent(); }); } catch { /* old engines */ }
     }
-    if (!muted && ctx.state === 'suspended') void ctx.resume().catch(() => {});
-    syncMusic();
+    if (background) { holdSilent(); return; }
+    if (muted) { if (ctx.state === 'running') void ctx.suspend().catch(() => {}); return; }
+    wake();
   } catch {
     /* audio unavailable; stay silent */
   }
@@ -421,8 +446,7 @@ export function setMuted(m: boolean): void {
       syncMusic();
       setTimeout(() => { if (muted && ctx) void ctx.suspend().catch(() => {}); }, 120);
     } else {
-      void ctx.resume().catch(() => {});
-      syncMusic();
+      wake();
     }
   } catch { /* ignore */ }
 }
@@ -487,20 +511,33 @@ export function sfx(name: Sfx): void {
   } catch { /* ignore */ }
 }
 
-export function suspendAudio(): void {
+/**
+ * The app went to the background or the screen turned off (true), or came back (false). Music and
+ * sound effects stop at once; coming back resumes them only if sound is on (setMuted) — music on/off
+ * is honoured by the scheduler. Idempotent, so overlapping lifecycle events (visibilitychange,
+ * pagehide, native pause / appStateChange) can all call it without double suspends or resumes.
+ */
+export function setAppBackground(away: boolean): void {
   try {
-    if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => {});
+    if (away === background) {
+      if (away) holdSilent();
+      return;
+    }
+    background = away;
+    if (away) holdSilent();
+    else wake();
   } catch { /* ignore */ }
 }
 
-export function resumeAudio(): void {
-  try {
-    if (ctx && !muted && ctx.state !== 'closed') {
-      void ctx.resume().catch(() => {});
-      syncMusic();
-    }
-  } catch { /* ignore */ }
-}
+/** True while the app is backgrounded (tests, debug). */
+export function audioInBackground(): boolean { return background; }
+
+/** The context state, or null before the first initAudio (tests, debug). */
+export function audioState(): string | null { return ctx ? ctx.state : null; }
+
+export function suspendAudio(): void { setAppBackground(true); }
+
+export function resumeAudio(): void { setAppBackground(false); }
 
 // ---------------------------------------------------------------------------
 // Music lab hooks (debug audition page only)

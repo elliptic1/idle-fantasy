@@ -10,7 +10,8 @@ import {
   SAVE_KEY, settleAbsence, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { initAudio, musicLabAllowed, openMusicLab, resumeAudio, setMuted, setMusic, setMusicContext, setMusicEnabled, setWeatherAudio, sfx, suspendAudio, type Track } from './audio';
+import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
+import { AudioLifecycle } from './audioLifecycle';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
@@ -1885,7 +1886,6 @@ function updateActivity() {
     quests?.syncOffline(); // [quests] credit time away
     syncNotifications(true);
     previous = performance.now();
-    if (!game.muted) resumeAudio();
     if (playing && game.pending) showAway();
   } else {
     keys.clear();
@@ -1893,7 +1893,6 @@ function updateActivity() {
     dragging = undefined;
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
-    suspendAudio();
     hiddenAt = Date.now();
     analytics.flush();
   }
@@ -1908,10 +1907,27 @@ function syncNotifications(foreground: boolean) {
   if (foreground && q) void askNotifications(game, mainN(q));
   void rescheduleNotifications(game);
 }
-document.addEventListener('visibilitychange', updateActivity);
-window.addEventListener('pagehide', () => { world.suspend(); if (active) save(); analytics.flush(); });
+// Music and sound effects stop whenever the app is away (screen off, home, recents) and come back on
+// return only if sound is on. Audio is silenced FIRST in every handler, before any game logic that
+// could throw, and listens to every away signal (see src/audioLifecycle.ts).
+const audioLife = new AudioLifecycle(setAppBackground, document.hidden);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audioLife.set('hidden', true);
+  else audioLife.foreground(native ? ['inactive', 'paused'] : []);
+  updateActivity();
+});
+window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); world.suspend(); if (active) save(); analytics.flush(); });
+window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
+document.addEventListener('freeze', () => audioLife.set('frozen', true));
+document.addEventListener('resume', () => audioLife.set('frozen', false));
+// A touch proves the game is in front: clear any away signal that went stale.
+document.addEventListener('pointerdown', () => { if (!document.hidden) audioLife.foreground(); }, true);
 if (native) {
+  void App.addListener('pause', () => audioLife.set('paused', true));
+  void App.addListener('resume', () => audioLife.set('paused', false));
   void App.addListener('appStateChange', state => {
+    audioLife.set('inactive', !state.isActive);
+    if (state.isActive) audioLife.set('paused', false);
     androidActive = state.isActive;
     if (state.isActive) void shop.restore();
     updateActivity();
