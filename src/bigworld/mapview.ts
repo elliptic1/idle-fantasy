@@ -355,6 +355,8 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
           if (cov.cover > 0.001) {
             const nz = noiseAt(x, y);
             let a = cloudAlpha(cov.cover, cov.sea, nz, bnd);
+            // A peak above the deck: dark rock flanks and a snow tip, so it stands out from the white.
+            if (bnd >= 9 && cov.cover > 0.4) col = mul(bnd >= 12 ? SNOW : bnd === 11 ? mix(ROCK, SNOW, 0.6) : bnd === 10 ? ROCK : mul(ROCK, 0.8), lit);
             // The far side of the world (the Veil, where the glow is) lies under a thick deck, fading out softly.
             if (gl) {
               const d = p[0] * gl[0] + p[1] * gl[1] + p[2] * gl[2], t = Math.min(1, Math.max(0, (d - 0.94) / 0.038));
@@ -445,8 +447,6 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   ctx.putImageData(img, 0, 0);
 
-  // The names of the regions the party knows, across the land at middle zooms (an atlas look).
-  if (s.regions?.length && v.zoom >= REGION_LABEL_ZOOM[0] && v.zoom <= REGION_LABEL_ZOOM[1]) regionLabels(ctx, v, s.regions);
   // Where the party has been (sampled trail).
   if (s.trail?.length) {
     ctx.fillStyle = '#ffffffaa';
@@ -500,10 +500,13 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     if (n > 1) digits(ctx, n > 9 ? '9+' : String(n), bx, by, '#10121e', '#ffffff');
     else if (m.armory) digits(ctx, String(m.armory), bx, Math.round(sp.y) + 2 * sc, '#10121e', '#ffd84a');
   }
+  // Label space: every marker and the party are kept clear; place names first, then region names.
+  const taken: number[][] = shown.map(({ sp }) => [sp.x - 4.5 * sc, sp.y - 4.5 * sc, sp.x + 4.5 * sc, sp.y + 4.5 * sc]);
+  const pp0 = projectGlobe(v, s.party);
+  if (pp0) taken.push([pp0.x - 6, pp0.y - 6, pp0.x + 6, pp0.y + 6]);
   if (v.zoom >= LABEL_ZOOM) {
     ctx.font = `8px ${PIXEL_FONT}`;
     ctx.textAlign = 'center';
-    const taken: number[][] = [];
     for (const { m, sp, n } of [...shown].sort((a, b) => (b.m.rank ?? 0) - (a.m.rank ?? 0))) {
       if (n > 1 || !m.label || m.shroud || m.id === s.selected) continue;
       const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y) + 5 * sc + 7;
@@ -515,6 +518,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.fillText(m.label, x, y);
     }
   }
+  // The names of the regions the party knows, across the land at middle zooms (an atlas look).
+  if (s.regions?.length && v.zoom >= REGION_LABEL_ZOOM[0] && v.zoom <= REGION_LABEL_ZOOM[1]) regionLabels(ctx, v, s.regions, taken);
   // A tapped spot (t385u): a pin.
   const pin = s.spot && projectGlobe(v, s.spot);
   if (pin) {
@@ -569,18 +574,23 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
 }
 
 /** Region names are written between these zooms (too small to read below, too big to matter above). */
-export const REGION_LABEL_ZOOM = [4, 160] as const;
-function regionLabels(ctx: CanvasRenderingContext2D, v: GlobeView, regions: { p: V3; name: string; sea: boolean }[]) {
+export const REGION_LABEL_ZOOM = [4, 48] as const;
+function regionLabels(ctx: CanvasRenderingContext2D, v: GlobeView, regions: { p: V3; name: string; sea: boolean }[], taken: number[][]) {
   ctx.font = `8px ${PIXEL_FONT}`;
   ctx.textAlign = 'center';
-  const taken: number[][] = [];
   for (const r of regions) {
     const sp = projectGlobe(v, r.p);
     if (!sp || sp.z < 0.25) continue;
     const text = r.name.toUpperCase();
-    const w = Math.ceil(ctx.measureText(text).width), x = Math.round(sp.x), y = Math.round(sp.y);
-    const box = [x - w / 2 - 2, y - 8, x + w / 2 + 2, y + 3];
-    if (box[0] < 1 || box[2] > MAP_PX - 1 || box[1] < 1 || box[3] > MAP_PX - 1 || taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
+    const w = Math.ceil(ctx.measureText(text).width), x = Math.round(sp.x);
+    // At the region's heart, or just above or below it when a place or the party is in the way.
+    let y = 0, box: number[] | null = null;
+    for (const dy of [0, -14, 14]) {
+      const yy = Math.round(sp.y) + dy, b = [x - w / 2 - 2, yy - 8, x + w / 2 + 2, yy + 3];
+      if (b[0] < 1 || b[2] > MAP_PX - 1 || b[1] < 1 || b[3] > MAP_PX - 1 || taken.some(t => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
+      y = yy; box = b; break;
+    }
+    if (!box) continue;
     taken.push(box);
     ctx.globalAlpha = 0.85;
     ctx.fillStyle = '#10121e';

@@ -195,9 +195,8 @@ export function cloudAlpha(cover: number, sea: number, n: number, band: number) 
   const water = t * t * (3 - 2 * t) * 0.94;
   let a = (land + (water - land) * sea) * edge * edge * (3 - 2 * edge);
   // Peaks above the cloud deck.
-  if (band >= 11) a *= 0.03;
-  else if (band === 10) a *= 0.3;
-  else if (band === 9) a *= 0.8;
+  if (band >= 10) a *= 0.03;
+  else if (band === 9) a *= 0.45;
   return a;
 }
 
