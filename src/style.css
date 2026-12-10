@@ -24,7 +24,16 @@ h1, h2, p { margin: 0; }
   --pad: calc(6 * var(--px));
   font: 400 var(--fs-m)/1.3 var(--font);
 }
-#world { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; cursor: grab; }
+/* Edge to edge (SystemBars insetsHandling "css"): #game reaches under the Android navigation bar.
+   The world canvas is a fixed 180x320 bitmap stretched to its box, so it stops at the nav bar's
+   top edge (no stretched world rows behind the system buttons / gesture handle), and the strip
+   below gets a solid band in the tab bar's ink (#game::after). The status bar at the top keeps the
+   sky behind it on purpose: the HUD is already padded by --sa-top. */
+#world { position: absolute; inset: 0 0 var(--sa-bottom); width: 100%; height: calc(100% - var(--sa-bottom)); image-rendering: pixelated; touch-action: none; cursor: grab; }
+#game::after {
+  content: ''; position: absolute; inset: auto 0 0; z-index: 4; height: var(--sa-bottom);
+  background: #0c0e24; pointer-events: none;
+}
 #world:active { cursor: grabbing; }
 /* Short zoom on the party during fights so weapons, shields and armour read clearly. */
 #world { transform-origin: 50% 64%; transition: transform .45s steps(6); }
