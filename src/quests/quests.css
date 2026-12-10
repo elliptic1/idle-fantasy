@@ -55,7 +55,19 @@
 .q-details p.q-full { color: var(--gold-hi); font-weight: 700; }
 .q-details .q-abandon { margin-top: var(--px); }
 .q-abandon, .q-skip { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
-.q-toggle { width: 100%; margin: 0 0 calc(2 * var(--px)); }
+/* Heading status (replaces the old Head to quest toggle): ➜ Heading to: Brookmere   [Stop] */
+.q-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px));
+  margin: 0 0 calc(2 * var(--px)); padding: var(--px) calc(2 * var(--px)) var(--px) calc(3 * var(--px)); min-height: 44px;
+  --win: var(--win-green); border-image-source: var(--frame-green);
+}
+.q-heading-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 400 var(--fs-s)/1.4 var(--font); }
+.q-heading-text b { color: var(--gold-hi); font-weight: 700; }
+.q-heading-arrow { display: inline-block; margin-right: calc(1.5 * var(--px)); color: var(--xp-hi); animation: q-step .8s steps(2) infinite; }
+@keyframes q-step { 50% { transform: translateX(var(--px)); } }
+@media (prefers-reduced-motion: reduce) { .q-heading-arrow { animation: none; } }
+/* Go: the quest card's walk-there button; Stop (heading) is the muted face. */
+.q-go.on, .q-stop { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
 .q-resets { font-size: var(--fs-s) !important; }
 .q-tip { margin: 0 0 calc(2 * var(--px)); }
 .q-board, .q-side { margin-top: var(--px); }

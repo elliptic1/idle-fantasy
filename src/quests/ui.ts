@@ -89,6 +89,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     return JSON.stringify([
       s.quests.map(q => [q.id, q.state, q.step]), s.tracked, s.autopilot, s.side, s.titles, s.title, s.pendingBeats.length,
       sys.streak, b && [b.town.townId, b.offers.map(o => o.id), b.inRange, b.full], s.dayKey, s.weekKey,
+      sys.headingQuest()?.id ?? null, s.quests.filter(q => sys.canGo(q)).map(q => q.id),
     ]);
   }
 
@@ -111,7 +112,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     if (ready && (!t || t.state === 'ready')) text = ready === 1 && t ? `✓ Ready to claim · ${t.title}` : `✓ ${ready} quest${ready > 1 ? 's' : ''} ready to claim`;
     else if (t) {
       const o = current(t);
-      const steer = sys.st.autopilot && sys.target(t) ? '➜ ' : '';
+      const steer = sys.heading(t) ? '➜ ' : '';
       text = o ? `${steer}${SOURCE_ICON[t.source]} ${o.label} · ${count(t)}` : t.title;
     }
     tracker.hidden = !text;
@@ -152,17 +153,19 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       root.append(row);
     }
 
-    const steer = btn(st.autopilot ? '➜ Head to quest: On' : '➜ Head to quest: Off', `chip q-toggle${st.autopilot ? ' on' : ''}`, () => {
-      sys.setAutopilot(!st.autopilot);
-      host.sfx('select');
-      host.toast(st.autopilot
-        ? { title: 'Heading toward your quest', detail: 'The party leans toward the tracked objective. Drag to steer any time.' }
-        : { title: 'Free walking', detail: 'The party walks where it likes again.' });
-      host.save();
-      render();
-    });
-    steer.setAttribute('aria-pressed', String(st.autopilot));
-    root.append(steer);
+    // Heading status (replaces the old Head to quest toggle): where the party is walking, and Stop.
+    // Starting a walk is each quest card's Go button.
+    const hq = sys.headingQuest();
+    if (hq) {
+      const line = el('div', 'q-heading px-panel px-panel--dark');
+      line.setAttribute('role', 'status');
+      const txt = el('span', 'q-heading-text');
+      txt.append(el('span', 'q-heading-arrow', '➜'), el('span', '', 'Heading to: '), el('b', '', placeName(hq)));
+      const stopBtn = btn('Stop', 'buy small q-stop', () => stop());
+      stopBtn.setAttribute('aria-label', `Stop heading to ${placeName(hq)}`);
+      line.append(txt, stopBtn);
+      root.append(line);
+    }
 
     const { ready, active } = questSections(st.quests, st.tracked);
     if (ready.length) {
@@ -263,6 +266,15 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     body.append(prog.row, chips(sys.rewardFor(q)));
     if (q.state === 'ready') {
       actions.append(btn('Claim', 'gold-button small', () => claim(q)));
+    } else if (sys.heading(q)) {
+      const h = btn('Stop', 'buy q-go on', () => stop());
+      h.title = `Heading to ${placeName(q)}`;
+      h.setAttribute('aria-label', `Heading to ${placeName(q)}. Stop`);
+      actions.append(h);
+    } else if (sys.canGo(q)) {
+      const g = btn('➜ Go', 'gold-button small q-go', () => go(q));
+      g.setAttribute('aria-label', `Go: walk to ${placeName(q)}`);
+      actions.append(g);
     } else if (tracked) {
       const t = el('span', 'q-tracked');
       t.append(PixelIcon('quests'));
@@ -280,6 +292,30 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       }));
     }
     return row;
+  }
+
+  /** "Brookmere", or the quest's short title when its step names no place. */
+  function placeName(q: Quest) { return sys.goName(q) ?? shortTitle(q.title); }
+
+  /** Go: track this quest, head to it, close the sheet so the party is seen setting off. */
+  function go(q: Quest) {
+    if (!sys.go(q.id)) return;
+    host.sfx('select');
+    const farm = (sys.game.world as { farm?: boolean } | undefined)?.farm === true;
+    host.toast({
+      title: `Heading to ${placeName(q)}`,
+      detail: farm ? 'The party sets off once it has regrouped. Drag to steer any time.' : 'The party sets off. Drag to steer any time.',
+    });
+    host.save();
+    host.close();
+  }
+
+  function stop() {
+    sys.stopGoing();
+    host.sfx('select');
+    host.toast({ title: 'Free walking', detail: 'The party walks where it likes. Tap Go on a quest to head out again.' });
+    host.save();
+    render();
   }
 
   function boardSection() {

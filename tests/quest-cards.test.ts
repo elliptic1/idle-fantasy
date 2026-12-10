@@ -2,7 +2,7 @@
 // and ordering (ready, then active with the tracked one first, claimed last).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardModel, MAX_TITLE_WORDS, orderQuests, questSections, rewardChips, shortTitle } from '../src/quests/cards';
+import { cardModel, MAX_TITLE_WORDS, orderQuests, placeFromLabel, questSections, rewardChips, shortTitle } from '../src/quests/cards';
 import type { Quest } from '../src/quests/types';
 
 const q = (id: string, source: Quest['source'], state: Quest['state'], have = 0, count = 5, extra: Partial<Quest> = {}): Quest => ({
@@ -66,4 +66,15 @@ test('order: ready first, then the tracked quest, story, side, board, daily, wee
   assert.equal(s.active.length, 6);
   // Stable and non-mutating.
   assert.equal(list[0].id, 'wk');
+});
+
+test('placeFromLabel: the named place in an objective sentence, or null', () => {
+  assert.equal(placeFromLabel('Walk to Brookmere'), 'Brookmere');
+  assert.equal(placeFromLabel('Walk to Hollowmere, where the wardens keep the road'), 'Hollowmere');
+  assert.equal(placeFromLabel('Arrive at Mossgate'), 'Mossgate');
+  assert.equal(placeFromLabel('Reach The Weeping Stone'), 'The Weeping Stone');
+  assert.equal(placeFromLabel('Escort the pilgrim to The Moon Well'), 'The Moon Well');
+  assert.equal(placeFromLabel('Clear the dungeon beneath the roots'), null);
+  assert.equal(placeFromLabel('Defeat 20 foes'), null);
+  assert.equal(placeFromLabel('Travel 300 tiles'), null);
 });

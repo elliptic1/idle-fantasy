@@ -15,7 +15,7 @@ import { LEGS } from '../src/bigworld/pacing';
 import { STARFORGE_ID } from '../src/bigworld/places';
 import { SIDE_CHAINS } from '../src/quests/side';
 import { setQuestAnalyticsSink, type QuestEventName, type QuestEventParams } from '../src/quests/analytics';
-import { ACTIVE_ONLY, KINDS, OFFLINE_KILL_CAP, type BoardTown, type Quest } from '../src/quests/types';
+import { ACTIVE_ONLY, FAMILY_LANDS, KINDS, OFFLINE_KILL_CAP, type BoardTown, type Quest } from '../src/quests/types';
 
 // ---- a small fake world ---------------------------------------------------------------------
 const P = (x: number, y: number, z: number) => norm([x, y, z]);
@@ -695,4 +695,66 @@ test('town interiors: the quest board and townsfolk speak for quests; nothing is
   // Compass words are relative to the planet's north pole.
   assert.equal(compassTo(P(1, 0, 0), P(1, 0, 0.1)), 'north');
   assert.equal(compassTo(P(1, 0, 0), P(1, 0.1, 0)), 'east');
+});
+
+// ---- quest Go button -------------------------------------------------------------------------
+test('Go: tracks the quest, turns head to quest on, wins over Walk there; Stop turns it off', () => {
+  const { world, sys } = setup();
+  let dest: { id: string; name: string; p: V3; story?: boolean } | null = { id: 'elsewhere', name: 'Elsewhere', p: P(0, 0, 1) };
+  world.destination = () => dest;
+  world.setDestination = d => { dest = d; };
+  const q = makeQuest('go', 'board', 'explore', 'Go', '', 1, [{ kind: 'landmark', count: 1, targetId: '0:3:2:0', p: P(0, 1, 0), label: 'Reach The Moon Well' }], { xpMin: 1, goldMin: 1 });
+  sys.st.quests.push(q);
+  const daily = sys.st.quests.find(x => x.source === 'daily')!;
+  assert.equal(sys.canGo(daily), false, 'a daily with no place gets no Go');
+  assert.equal(sys.go(daily.id), false);
+  assert.equal(sys.canGo(q), true);
+  assert.equal(sys.heading(q), false);
+  assert.equal(sys.go('go'), true);
+  assert.equal(sys.st.tracked, 'go');
+  assert.equal(sys.st.autopilot, true);
+  assert.equal(dest, null, 'an explicit Go replaces an earlier Walk there');
+  assert.deepEqual(world.bias, P(0, 1, 0), 'the party leans toward it at once');
+  assert.equal(sys.heading(q), true);
+  assert.equal(sys.headingQuest()?.id, 'go');
+  assert.equal(sys.goName(q), 'The Moon Well');
+  sys.stopGoing();
+  assert.equal(sys.st.autopilot, false);
+  assert.equal(world.bias, null);
+  assert.equal(sys.heading(q), false);
+  // Already there: nothing to walk to, no Go.
+  world.at = P(0, 1, 0);
+  assert.equal(sys.canGo(q), false);
+});
+
+test('Go on another quest: the story walk steps aside; Stop on the story pauses its walk until Go', () => {
+  const { world, sys } = setup();
+  let dest: { id: string; name: string; p: V3; story?: boolean; then?: unknown[] } | null = null;
+  world.destination = () => dest as never;
+  world.setDestination = d => { dest = d; };
+  const story = makeQuest('main:99', 'story', 'story', 'Word', '', 1, [{ kind: 'reach', count: 1, targetId: 'brook', p: P(0, -1, 0), label: 'Walk to Brookmere' }], { xpMin: 1, goldMin: 1 });
+  sys.st.quests = sys.st.quests.filter(x => x.source !== 'story');
+  sys.st.quests.unshift(story);
+  sys.tick();
+  assert.equal(dest?.story, true, 'the story walks on its own');
+  assert.equal(sys.headingQuest()?.id, story.id);
+  assert.equal(sys.goName(story), 'Brookmere', 'falls back to the place in the sentence');
+  const side = makeQuest('side:x', 'side', 'side', 'Picnic', '', 1, [{ kind: 'landmark', count: 1, family: 5, p: P(0, 1, 0), label: 'Return the embers to a landmark' }], { xpMin: 1, goldMin: 1 });
+  sys.st.quests.push(side);
+  assert.equal(sys.go(side.id), true);
+  sys.tick();
+  assert.equal(dest, null, 'the story walk steps aside');
+  assert.deepEqual(world.bias, P(0, 1, 0));
+  assert.equal(sys.goName(side), FAMILY_LANDS[5]);
+  // Back to the story, then Stop: its walk waits.
+  assert.equal(sys.go(story.id), true);
+  sys.tick();
+  assert.equal(dest?.story, true);
+  sys.stopGoing();
+  sys.tick();
+  assert.equal(dest, null, 'Stop holds the story walk');
+  assert.equal(sys.headingQuest(), null);
+  assert.equal(sys.go(story.id), true);
+  sys.tick();
+  assert.equal(dest?.story, true, 'Go resumes it');
 });

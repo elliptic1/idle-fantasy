@@ -12,9 +12,10 @@ import { dayKey, localCalendar, weekKey, type Calendar } from './calendar';
 import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './generate';
 import { beat, beatId, MAIN, mainQuest, type Beat, type MainStep } from './story';
 import { ALL_CHAINS, chainByKey, chainKey } from './side';
+import { placeFromLabel } from './cards';
 import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
-  ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
+  ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_LANDS, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
   OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, REACH_RADIUS, SOURCES, STORY_SPINE,
   STREAK_MAX, STREAK_MILESTONES, STREAK_STEP, TAKEN_CAP,
   type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave, type RewardUnlock,
@@ -125,6 +126,7 @@ function sanitize(st: QuestSave, now: number): QuestSave {
   if (st.title !== null && typeof st.title !== 'string') st.title = null;
   if (st.tracked !== null && typeof st.tracked !== 'string') st.tracked = null;
   st.autopilot = st.autopilot === true;
+  if (st.storyHold !== true) delete st.storyHold;
   const s = st.streak;
   st.streak = s && isNum(s.count) && isNum(s.lastDay) ? { count: Math.max(0, s.count), lastDay: s.lastDay, best: isNum(s.best) ? s.best : s.count } : d.streak;
   const sy = st.story;
@@ -354,6 +356,9 @@ export class QuestSystem {
     const cur = w.destination();
     if (!q || !o?.p || !o.targetId) { if (cur?.story) w.setDestination(null); return; }
     if (cur && !cur.story) return;
+    // Heading to another quest (its Go button): the story's walk steps aside until that is done.
+    const t = this.tracked;
+    if (this.st.storyHold || (this.st.autopilot && t && t !== q && this.target(t))) { if (cur?.story) w.setDestination(null); return; }
     // Standing at a walking step's place: nothing to steer (the step completes). A boss door is
     // held instead: the party parks there and waits for the player.
     if (o.kind !== 'dungeon' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
@@ -645,6 +650,65 @@ export class QuestSystem {
     this.st.autopilot = on;
     if (!on) this.applyBias(null);
     this.version++;
+  }
+
+  /** A quest's Go button: it has a place the party can walk toward (and is not there already). */
+  canGo(q: Quest | null): boolean {
+    return !!q && q.state === 'active' && this.target(q) !== null;
+  }
+
+  /** The quest the party is walking toward: the tracked one with head to quest on, else the story's own walk. */
+  headingQuest(): Quest | null {
+    if (this.st.autopilot) return this.canGo(this.tracked) ? this.tracked : null;
+    const q = this.mainQuest;
+    return q && q.state === 'active' && this.world.destination?.()?.story ? q : null;
+  }
+
+  /** True while the party is walking toward this quest (its card shows Stop instead of Go). */
+  heading(q: Quest | null): boolean {
+    return !!q && this.headingQuest()?.id === q.id;
+  }
+
+  /**
+   * The Go button: track this quest and turn "head to quest" on. An explicit Go wins over an
+   * earlier "Walk there" (as Walk there wins over head to quest); the story's own walk steps
+   * aside for another quest (steerStory). Returns false if there is nowhere to walk.
+   */
+  go(id: string): boolean {
+    const q = this.byId(id);
+    if (!q || !this.canGo(q)) return false;
+    this.track(id);
+    this.st.autopilot = true;
+    delete this.st.storyHold;
+    const w = this.world, cur = w.destination?.();
+    if (cur && (!cur.story || q.source !== 'story')) w.setDestination?.(null);
+    this.steerStory();
+    const farm = (this.game.world as { farm?: boolean } | undefined)?.farm === true;
+    if (!farm) this.applyBias(this.target());
+    this.version++;
+    return true;
+  }
+
+  /** The Stop button: head to quest off; stopping the story quest also pauses its walk until the next Go. */
+  stopGoing() {
+    const q = this.tracked;
+    this.setAutopilot(false);
+    if (q?.source === 'story') {
+      this.st.storyHold = true;
+      if (this.world.destination?.()?.story) this.world.setDestination?.(null);
+    }
+  }
+
+  /** Where the tracked step leads, in words ("Brookmere"), or null when it names no place. */
+  goName(q: Quest | null = this.tracked): string | null {
+    const o = q ? current(q) : undefined;
+    if (!o) return null;
+    if (o.targetId) { const p = placeById(this.world.seed, o.targetId); if (p?.name) return p.name; }
+    if (o.regionId !== undefined) { const r = this.world.regions.find(x => x.id === o.regionId); if (r?.name) return r.name; }
+    const named = placeFromLabel(o.label);
+    if (named) return named;
+    const fam = o.family ?? o.near;
+    return fam !== undefined ? FAMILY_LANDS[fam] ?? null : null;
   }
 
   /** Keep a tracked quest: prefer the current one, else story, else the newest active quest. */

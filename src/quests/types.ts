@@ -108,6 +108,8 @@ export interface QuestSave {
   cosmetics: string[];
   tracked: string | null;
   autopilot: boolean;
+  /** Stop pressed while heading to the story quest: its walk waits until the next Go. */
+  storyHold?: boolean;
   journalMark: number;
   counted: string[];
   off: { kills: number; walked: number };

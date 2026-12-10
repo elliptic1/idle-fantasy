@@ -87,6 +87,18 @@ export function cardModel(q: Quest): CardModel {
   };
 }
 
+/**
+ * The place an objective sentence names, for "Heading to Brookmere": "Walk to Brookmere",
+ * "Reach The Moon Well", "Arrive at Mossgate", "Escort the pilgrim to X" → the place. Only a
+ * capitalised name counts, so "Clear the dungeon beneath the roots" or "Defeat 20 foes" → null.
+ */
+export function placeFromLabel(label: string): string | null {
+  const m = /^(?:walk to|visit|reach|enter|arrive at|travel to|head to|clear|open|escort the pilgrim to)\s+(.+)$/i.exec(label.trim());
+  const place = m?.[1]?.split(/,| \(/)[0].trim();
+  if (!place || !/^(?:the |The )?[A-Z]/.test(place)) return null;
+  return place;
+}
+
 const SOURCE_RANK: Record<Quest['source'], number> = { story: 0, side: 1, board: 2, daily: 3, weekly: 4 };
 
 /**
