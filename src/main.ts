@@ -47,7 +47,7 @@ import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
-import { affordable, tabBadge, type Badge } from './afford';
+import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
@@ -379,20 +379,15 @@ if (ANALYTICS_ENABLED) {
 }
 
 // ---- HUD --------------------------------------------------------------------
-/** Steady badge; one pulse only when its count rises (something newly affordable). */
-const badgeCounts: Record<string, number> = {};
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-function setBadge(id: string, b: Badge | null, n: number) {
+/** A tab with something to do: yellow label (.ready), "Level up! 8" as its title and aria-label. */
+function setReady(id: string, name: string, text: string | null) {
   const el = byId(id);
-  const was = badgeCounts[id] ?? 0;
-  badgeCounts[id] = b ? n : 0;
-  el.hidden = !b;
-  if (!b) return;
-  if (el.textContent !== b.text) el.textContent = b.text;
-  if (el.dataset.icon !== b.icon) el.dataset.icon = b.icon;
-  if (el.title !== b.label) el.title = b.label;
-  if (n > was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
+  el.classList.toggle('ready', !!text);
+  const label = text ? `${name}, ${text}` : name;
+  if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
+  if (el.title !== (text ?? '')) el.title = text ?? '';
 }
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** t384u: the Walk there goal and its ETA under the HUD (ETA refreshed every few seconds). */
 let destEta = { id: '', at: 0, text: '' };
@@ -429,16 +424,13 @@ function refreshHud() {
   rallyBtn.hidden = !rk;
   if (rk) rallyBtn.querySelector('span')!.textContent = rk === 'revive' ? `Rally here · ${RALLY_GEMS}` : `Full heal · ${RALLY_GEMS}`;
   encounter.classList.toggle('boss', s.boss);
-  // Badges: something to spend on, a found item to equip, or (farm mode) the party needs upgrades.
-  // Badges come only from afford.ts (the same checks the buttons use): shown only when an action
-  // is affordable now, with the count. Farm mode outlines the tabs (.needs) but never fakes a badge.
+  // Yellow tab labels: something to spend on or a found item to equip, only from afford.ts (the same
+  // checks the buttons use). Farm mode outlines the tabs (.needs) but never fakes a ready label.
   const need = world.needsUpgrades;
   const can = affordable(game);
   const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
-  setBadge('heroes-ready', tabBadge('heroes', can), can.heroes);
-  setBadge('gear-ready', tabBadge('gear', can), can.gear);
-  byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
-  byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
+  setReady('heroes', 'Heroes', badgeText('heroes', can));
+  setReady('gear', 'Gear', badgeText('gear', can));
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
   else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
   if (hintTimer && performance.now() > hintTimer) hideHint();

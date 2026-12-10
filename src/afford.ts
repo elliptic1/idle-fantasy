@@ -26,29 +26,14 @@ export function affordable(g: Game): Affordable {
   return { level, job, upgrade, equip, heroes: count(level) + count(job), gear: count(upgrade) + count(equip) };
 }
 
-/** Badge count as shown: capped at "99+" so a pip never outgrows its tab. */
-export function badgeCount(n: number): string {
-  return n > 99 ? '99+' : String(Math.max(0, Math.floor(n)));
-}
-
-/** A compact tab pip: a pixel icon (style.css .pip[data-icon]) and the count; `label` is the long form. */
-export interface Badge { icon: 'up' | 'equip' | 'claim'; text: string; label: string }
-
 /**
- * The Heroes / Gear pip, or null for none: shown only when something is affordable now.
- * Compact on every phone (Todd: "Level up! 8" and "Upgrade! 14" were wider than their tabs and
- * overlapped): an up-arrow icon plus the count ("8", "99+"); Gear with only found items to equip
- * gets the equip icon instead. `label` ("Level up! 8") is for tooltips and tests.
+ * What a tab has to do right now ("Level up! 8", "Upgrade! 14", "Equip! 1"), or null for nothing:
+ * the tab's yellow label (style.css .tab.ready), its title and aria-label. No pips (Todd: the yellow
+ * text is enough).
  */
-export function tabBadge(kind: 'heroes' | 'gear', a: Affordable): Badge | null {
+export function badgeText(kind: 'heroes' | 'gear', a: Affordable): string | null {
   const n = kind === 'heroes' ? a.heroes : a.gear;
   if (n <= 0) return null;
-  const up = kind === 'heroes' || a.upgrade.some(Boolean);
-  const word = kind === 'heroes' ? 'Level up!' : up ? 'Upgrade!' : 'Equip!';
-  return { icon: up ? 'up' : 'equip', text: badgeCount(n), label: `${word} ${n}` };
-}
-
-/** Long badge text ("Level up! 8"), or null: kept for callers that want words, not the pip. */
-export function badgeText(kind: 'heroes' | 'gear', a: Affordable): string | null {
-  return tabBadge(kind, a)?.label ?? null;
+  const word = kind === 'heroes' ? 'Level up!' : a.upgrade.some(Boolean) ? 'Upgrade!' : 'Equip!';
+  return `${word} ${n}`;
 }

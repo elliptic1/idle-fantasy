@@ -65,19 +65,3 @@ test('badges: none when everything is capped, however full the pools', () => {
   assert.equal(badgeText('gear', affordable(g)), 'Equip! 1');
 });
 
-// Todd (phone screenshot): "Level up! 8" and "Upgrade! 14" were wider than their tabs and overlapped.
-// The pips are now an icon + a count capped at 99+, so each fits inside its own tab.
-test('tab pips: compact icon + count, capped at 99+', async () => {
-  const { badgeCount, tabBadge } = await import('../src/afford');
-  assert.equal(badgeCount(8), '8');
-  assert.equal(badgeCount(99), '99');
-  assert.equal(badgeCount(100), '99+');
-  assert.equal(badgeCount(12345), '99+');
-  const base = { level: [], job: [], upgrade: [true], equip: [false], heroes: 8, gear: 14 };
-  assert.deepEqual(tabBadge('heroes', base), { icon: 'up', text: '8', label: 'Level up! 8' });
-  assert.deepEqual(tabBadge('gear', base), { icon: 'up', text: '14', label: 'Upgrade! 14' });
-  assert.deepEqual(tabBadge('gear', { ...base, upgrade: [false], equip: [true], gear: 1 }), { icon: 'equip', text: '1', label: 'Equip! 1' });
-  assert.equal(tabBadge('heroes', { ...base, heroes: 250 })?.text, '99+');
-  assert.equal(tabBadge('heroes', { ...base, heroes: 0 }), null);
-  for (const b of [tabBadge('heroes', { ...base, heroes: 1000 }), tabBadge('gear', base)]) assert.ok(b!.text.length <= 3);
-});

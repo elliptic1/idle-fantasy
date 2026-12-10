@@ -154,12 +154,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:not([data-panel="world"]) .steer { opacity: 0; }
 
 /* PixelTabBar: one window holding the tabs; the open page gets a gold highlight box. */
-/* Todd (1.1.1-dev+b5464fa): tabs with a pip sat lower than World/Map on the phone. Android WebView
-   autosizes text per block (system font scale / text autosizing), so a tab holding the pip's extra
-   text could get a different label size and re-centre. Now: no text autosizing in the bar, and each
-   tab is a fixed grid (icon row, one-line label row) pinned to the top, so every tab has the same
-   height and the same icon top / label baseline whether or not it has a pip. The pip is absolutely
-   positioned, out of the flow, straddling the bar's top border at the tab's top-right corner, inside the nav's box (not clipped). */
+/* Every tab is the same fixed grid (icon row, one-line label row) with no text autosizing in the bar
+   (Android WebView autosizes text per block), so all five tabs share one height, icon line and label
+   baseline whatever their state. */
 .tabs {
   pointer-events: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: var(--px);
   padding: var(--px);
@@ -169,7 +166,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .tab {
   position: relative; display: grid; grid-template-rows: calc(8 * var(--px)) 1.25em; justify-items: center; align-content: center;
   row-gap: calc(1.5 * var(--px)); min-width: 0; box-sizing: border-box;
-  min-height: 52px; padding: calc(3.5 * var(--px)) 0 0;
+  min-height: 52px; padding: calc(2 * var(--px)) 0 calc(1.5 * var(--px));
   border: var(--px) solid transparent; border-radius: 0; background: transparent;
   color: var(--text); font: 700 var(--fs-s)/1 var(--font); text-shadow: var(--text-shadow);
   -webkit-tap-highlight-color: transparent;
@@ -182,41 +179,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   background: #5a7ae8; box-shadow: inset 0 0 0 var(--px) var(--gold), inset 0 0 0 calc(2 * var(--px)) #2a3a9a;
 }
 .tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: calc(-3 * var(--px)); }
-/* Tab pips: a compact pixel icon + count ("▲8", "▲99+", "!2") in the top-right corner of their own tab
-   (Todd), anchored by `right` so they grow leftwards, never past their tab or the bar, and never
-   wider than the tab (Todd: "Level up! 8" / "Upgrade! 14" overlapped each other on the phone).
-   max-width + overflow keep even a 5-tab bar on a 320-360dp phone clean; counts cap at 99+ (afford.ts). */
-.pip {
-  position: absolute; top: calc(-5 * var(--px)); right: var(--px); left: auto; margin: 0; z-index: 1;
-  display: inline-flex; align-items: center; justify-content: center; gap: 1px;
-  box-sizing: border-box; max-width: calc(100% - 2 * var(--px)); min-width: 16px; height: 16px; overflow: hidden;
-  padding: 0 calc(1.5 * var(--px)) 0 var(--px);
-  border: var(--px) solid var(--ink); background: var(--gold); color: #2a1808;
-  font: 700 12px/1 var(--font-pixel); font-style: normal; text-shadow: none; white-space: nowrap;
-  -webkit-font-smoothing: none; font-variant-numeric: tabular-nums;
-  box-shadow: inset var(--px) var(--px) 0 var(--gold-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--gold-lo);
-}
-.pip:empty { padding: 0; }
-.pip[hidden] { display: none; }
-/* The icon: a 5x5 pixel glyph at 2px per pixel, drawn in the pip's text colour. */
-.pip[data-icon]::before { content: ''; flex: none; width: 10px; height: 10px; background: currentColor; }
-.pip[data-icon="up"]::before {    /* stepped arrow: ..#.. / .###. / ##### / .###. / .###. */
-  clip-path: polygon(40% 0, 60% 0, 60% 20%, 80% 20%, 80% 40%, 100% 40%, 100% 60%, 80% 60%, 80% 100%, 20% 100%, 20% 60%, 0 60%, 0 40%, 20% 40%, 20% 20%, 40% 20%);
-}
-.pip[data-icon="equip"]::before { /* plus: something new to put on */
-  clip-path: polygon(40% 0, 60% 0, 60% 40%, 100% 40%, 100% 60%, 60% 60%, 60% 100%, 40% 100%, 40% 60%, 0 60%, 0 40%, 40% 40%);
-}
-.pip[data-icon="claim"]::before { /* "!" */
-  width: 4px; background: linear-gradient(currentColor 0 0) 50% 0 / 2px 6px no-repeat, linear-gradient(currentColor 0 0) 50% 100% / 2px 2px no-repeat;
-}
-/* Steady badge; one pulse when something newly becomes affordable (main.ts setBadge). */
-.pip.pulse { animation: pip-bob .3s steps(1) 2; }
-.pip.xp-pip { background: var(--xp); color: #0c2a18; box-shadow: inset var(--px) var(--px) 0 var(--xp-hi), inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 var(--xp-lo); }
-.tab.selected .pip { animation: none; }
-@keyframes pip-bob { 50% { transform: translateY(calc(-1 * var(--px))); } }
 .tab.needs:not(.selected) { box-shadow: inset 0 0 0 var(--px) #ff9a52; }
-.tab:has(.pip:not([hidden])):not(.selected) { color: var(--gold-hi); }
-@media (prefers-reduced-motion: reduce) { .pip { animation: none !important; } }
+/* Something to do on this tab (main.ts setReady, quests ui): the label turns yellow. No pips. */
+.tab.ready:not(.selected) { color: var(--gold-hi); }
 
 /* ---- the sheet: one big window between the HUD and the tab bar ------------------------------ */
 .scrim { position: absolute; inset: 0; z-index: 5; background: #0c0e24e6; }
