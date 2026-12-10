@@ -61,6 +61,7 @@ if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/ga
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { tapCardLayout, tilesAway, type TapCardSide } from './ui/mapTap';
+import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
@@ -194,7 +195,7 @@ function warpTo(id: string) {
 }
 /** Gem price of a warp to a journal place (by great-circle distance from the party). */
 function warpCostTo(id: string) {
-  const e = world.explorer.journal.find(x => x.id === id);
+  const e = isCampId(id) ? campById(game.seed, id) : world.explorer.journal.find(x => x.id === id);
   return warpGems(e ? angle(world.pos, e.p) * RADIUS : 0);
 }
 
@@ -443,6 +444,11 @@ function refreshHud() {
   const rallyBtn = rallyButton();
   rallyBtn.hidden = !rk;
   if (rk) rallyBtn.querySelector('span')!.textContent = rk === 'revive' ? `Rally here · ${RALLY_GEMS}` : `Full heal · ${RALLY_GEMS}`;
+  // Castle camps: at a camp, its free warp back to the next-easier camp.
+  const back = playing && !rk && !s.battle && !sheet.open ? world.campFallback : null;
+  const campBtn = campButton();
+  campBtn.hidden = !back;
+  if (back) campBtn.querySelector('span')!.textContent = `Fall back to ${back.name} · free`;
   encounter.classList.toggle('boss', s.boss);
   // Yellow tab labels: something to spend on or a found item to equip, only from afford.ts (the same
   // checks the buttons use). Farm mode outlines the tabs (.needs) but never fakes a ready label.
@@ -887,11 +893,11 @@ function showGear() {
 const KIND_LABEL: Record<string, string> = {
   town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
   lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle', wonder: 'Wonder',
-  cave: 'Cave', tower: 'Tower', shrine: 'Shrine', ruins: 'Ruins', volcano: 'Volcano',
+  cave: 'Cave', tower: 'Tower', shrine: 'Shrine', ruins: 'Ruins', volcano: 'Volcano', camp: 'Castle camp',
 };
 const TIER_LABEL: Record<string, string> = { hamlet: 'Hamlet', town: 'Town', city: 'Walled city' };
 const FILTERS: [string, string[]][] = [
-  ['All', []], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon', 'cave', 'tower', 'volcano', 'ruins']],
+  ['All', []], ['Camps', ['camp']], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon', 'cave', 'tower', 'volcano', 'ruins']],
   ['Castles', ['castle', 'ruins']], ['Other', ['shrine', 'landmark', 'marvel', 'island', 'wonder', 'wreck', 'shard', 'lair']],
 ];
 /** Distance groups for the list, by idle travel time. */
@@ -930,8 +936,15 @@ function mapEntries(): MapEntry[] {
     if (!visited && !rumoured) continue;
     out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited, rumoured, catalog: true, danger: placeDanger(seed, q), at: visited ? ex.journal.find(x => x.id === q.id)?.at : undefined });
   }
+  // Castle camps: unlocked checkpoints, and camps heard of nearby (camps.ts).
+  const open = new Set(game.world?.camps ?? []);
+  for (const c of campsOf(seed)) {
+    const visited = open.has(c.id), rumoured = !visited && ex.rumored(c.id);
+    if (!visited && !rumoured) continue;
+    out.push({ id: c.id, name: c.name, kind: 'camp', p: c.p, region: c.region, visited, rumoured, catalog: true, danger: c.danger, at: visited ? ex.journal.find(x => x.id === c.id)?.at ?? 0 : undefined });
+  }
   for (const j of ex.journal) {
-    if (j.id.startsWith('pl:')) continue;
+    if (j.id.startsWith('pl:') || isCampId(j.id)) continue;
     out.push({ id: j.id, name: j.name, kind: j.kind, p: j.p, region: j.region, visited: true, rumoured: false, catalog: false, danger: danger(seed, j.p, spawn), at: j.at });
   }
   return dedupePlaces(out);
@@ -969,7 +982,7 @@ function updateFog() {
 const seenRegions = () => world.planet.regions.filter(r => world.explorer.regionSeen(r.id)).map(r => ({ p: r.p, name: r.name, sea: r.sea }));
 
 /** Cluster rank: the selected place, then armories, cities, towns and ports, castles, the rest. */
-const RANK: Record<string, number> = { town: 5, port: 5, castle: 4, dungeon: 3, volcano: 3, tower: 2, cave: 2, ruins: 2, shrine: 1 };
+const RANK: Record<string, number> = { camp: 4, town: 5, port: 5, castle: 4, dungeon: 3, volcano: 3, tower: 2, cave: 2, ruins: 2, shrine: 1 };
 /** t391u: what could send the party somewhere: the next armory, active quests, the Walk there goal. */
 function mapReasons(): Reasons {
   const next = world.nextArmory();
@@ -1306,6 +1319,9 @@ function placeTapCard(j: MapEntry) {
   walk.disabled = here || going;
   row.append(walk);
   if (j.visited && warpable(j.kind) && !here) row.append(travelButton('warp', () => warpTo(j.id), warpGems(dist)));
+  // At a camp: its free warp back to the next-easier camp.
+  const back = j.kind === 'camp' && world.campHere?.id === j.id ? world.campFallback : null;
+  if (back) row.append(freeWarpButton(back.name));
   card.append(row);
   return card;
 }
@@ -1355,9 +1371,35 @@ function placeDetails(j: MapEntry) {
   const beasts = unmet(j); // [t416u] the region's Bestiary page
   if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
   if (place) card.append(node('p', 'map-lore', shrouded ? 'Only a rumour so far. Unexplored, shrouded in cloud: go and see.' : j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
+  if (j.kind === 'camp') card.append(...campLines(j));
   const services = place && !shrouded ? placeServices(game.seed, place) : [];
   if (services.length) card.append(node('small', 'map-services', services.join(' · ')));
   return card;
+}
+/** Castle camp card lines: what the camp is for, and its free warp. */
+function campLines(j: MapEntry) {
+  const c = campById(game.seed, j.id);
+  if (!c) return [];
+  const lines: HTMLElement[] = [node('p', 'map-lore', c.ring === 0
+    ? 'A campfire beside a little watchtower, a few steps from home. Always open: the party wakes here when no nearer camp is safe.'
+    : `A watchtower camp for Lv ${c.level} lands. ${j.visited ? 'A checkpoint: rest to full here, and a wipe nearby carries the party back here.' : 'Reach it to make it a checkpoint.'}`)];
+  const back = j.visited ? fallbackCamp(game.seed, game.world!, c.id) : null;
+  if (back) lines.push(node('small', 'map-services', `Free warp from here: back to ${back.name} (Lv ${back.level})`));
+  return lines;
+}
+/** The camp's free warp button (no gems: it only ever falls back to an easier camp). */
+function freeWarpButton(name: string) {
+  const b = button(`Fall back to ${name} · free`, 'buy travel-btn', () => freeWarp());
+  b.prepend(PixelIcon(TRAVEL.warp.icon));
+  return b;
+}
+/** Take the camp's free warp; a toast says why when it cannot start. */
+function freeWarp() {
+  const to = world.campFallback;
+  const why = to ? world.warpBlocker(to.id) : 'Stand at an unlocked camp to fall back from it.';
+  if (why || !world.freeWarp()) { showNotice({ title: 'Can\u2019t warp right now', detail: why ?? 'Try again in a moment.', tone: 'boss' }); return false; }
+  save(); sheet.close(); refreshHud();
+  return true;
 }
 /** t385u + map-tap: the compact card over the globe for any spot tapped (lava fields, a tiny island, open sea …). */
 function spotTapCard(s: Spot) {
@@ -1717,6 +1759,18 @@ function dyeRow(i: number) {
     row.append(b);
   }
   return row;
+}
+let campEl: HTMLButtonElement | null = null;
+/** The camp's free-warp button over the world (made on first use, like the Rally button). */
+function campButton() {
+  if (campEl) return campEl;
+  const b = button('', 'px-btn camp-btn', () => {});
+  b.addEventListener('pointerdown', e => { if (!e.isPrimary) return; e.preventDefault(); e.stopPropagation(); freeWarp(); });
+  b.addEventListener('click', e => { if (e.detail === 0) freeWarp(); });
+  b.append(PixelIcon(TRAVEL.warp.icon), node('span', '', ''));
+  b.hidden = true;
+  byId('game').append(b);
+  return (campEl = b);
 }
 let rallyEl: HTMLButtonElement | null = null;
 /** The Rally button (made on first use: refreshHud can run before this part of the module). */

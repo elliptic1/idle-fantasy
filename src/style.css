@@ -586,11 +586,19 @@ strong.tappable:hover { color: var(--gold-hi); }
 .dye-swatches .dye.on { outline: 2px solid var(--gold-hi); outline-offset: 1px; }
 .dye-swatches .dye.locked { opacity: 0.75; }
 .rally-btn {
-  position: absolute; top: 62%; left: 50%; transform: translateX(-50%); z-index: 6;
+  /* Up in the sky, clear of the notices (bottom 25%) that a wipe shows at the same moment. */
+  position: absolute; top: 24%; left: 50%; transform: translateX(-50%); z-index: 6;
   display: inline-flex; align-items: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(4 * var(--px));
   font: 700 var(--fs-m, 14px)/1 var(--font); pointer-events: auto;
 }
 .rally-btn[hidden] { display: none; }
+/* Castle camps: the free fall-back warp while the party stands at a camp. */
+.camp-btn {
+  position: absolute; top: 24%; left: 50%; transform: translateX(-50%); z-index: 6; max-width: calc(100% - 32px);
+  display: inline-flex; align-items: center; gap: calc(2 * var(--px)); height: 40px; padding: 0 calc(4 * var(--px));
+  font: 700 var(--fs-s, 12px)/1 var(--font); pointer-events: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.camp-btn[hidden] { display: none; }
 
 /* t384u: the Walk there goal under the HUD (tap: the Map). */
 .dest-pin {

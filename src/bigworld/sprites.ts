@@ -199,6 +199,42 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       box(ctx, '#5a8a3c', -19, -8, 3, 2); box(ctx, '#5a8a3c', 7, -12, 2, 3);
       break;
     }
+    case 'camp': {
+      // Castle camp (camps.ts): a squat watchtower with a pennant, two striped tents and a campfire.
+      // The pennant is red until the camp is a checkpoint, then green (like a castle's banner).
+      const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';
+      box(ctx, '#00000038', -24, -2, 48, 4);
+      // Tower (left of centre).
+      box(ctx, ink, -11, -33, 14, 33);
+      box(ctx, stone, -10, -32, 12, 32);
+      box(ctx, lite, -10, -32, 2, 32);
+      box(ctx, shade, 0, -32, 2, 32);
+      for (let k = 0; k < 12; k += 4) { box(ctx, ink, -11 + k, -37, 3, 4); box(ctx, stone, -10 + k, -36, 2, 3); }
+      box(ctx, '#2a2438', -5, -24, 2, 4);
+      box(ctx, '#2a1c14', -6, -9, 6, 9); box(ctx, '#5a3c26', -5, -8, 4, 8);
+      box(ctx, '#2a2a2a', -4, -50, 1, 13);
+      const wave = Math.floor(clock * 3) % 2, flag = seen ? '#9ff0c8' : '#d84a4a';
+      box(ctx, flag, -3, -50, 7, 4); box(ctx, flag, 4, -49 + wave, 2, 2);
+      // Tents (striped canvas over a dark doorway).
+      const tent = (x: number, w: number, h: number, a: string, b2: string) => {
+        for (let y = 0; y < h; y++) {
+          const half = Math.max(1, Math.round(w / 2 * (y + 1) / h));
+          box(ctx, ink, x - half - 1, -h + y, half * 2 + 2, 1);
+          box(ctx, y % 4 < 2 ? a : b2, x - half, -h + y, half * 2, 1);
+        }
+        box(ctx, '#2a1c14', x - 1, -Math.round(h * 0.55), 3, Math.round(h * 0.55));
+        box(ctx, '#5a3c26', x, -h - 3, 1, 3);
+      };
+      tent(14, 16, 14, '#f2ead2', '#c8463e');
+      tent(-20, 12, 11, '#f2ead2', '#4a78c8');
+      // Campfire in front, with a flicker.
+      const f = Math.floor(clock * 8) % 3;
+      box(ctx, '#5a3c26', 3, -2, 8, 2);
+      box(ctx, '#ff8a2a', 4, -6 - (f === 1 ? 1 : 0), 6, 4);
+      box(ctx, '#ffd040', 6, -7 - f, 2, 4);
+      box(ctx, '#fff6c2', 6, -4, 2, 1);
+      break;
+    }
     case 'castle': {
       // Curtain wall with a gate, two corner towers and a central keep with a banner.
       const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';

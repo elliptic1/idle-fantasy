@@ -5,6 +5,7 @@
 // spending, party power never rises, so idling stalls at the frontier.
 import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, nearestLand, planet, terrain, WATER } from './gen';
 import { pickRumour, placeById, placesOf } from './places';
+import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
 import { interiorProgress } from './explore';
 import { ihash } from './noise';
 import { IDLE_PACE, paceAt } from './travel';
@@ -62,35 +63,15 @@ export function farming(w: WorldSave, power: number, now = Date.now()) {
 export const dangerLimit = (power: number, farm: boolean) => farm ? power - 0.2 : power + 0.6;
 
 /**
- * Where a wiped party regroups (design-research 01: fall back about two zones): the nearest
- * discovered town or port no more dangerous than economy.retreatLevel(power, level), else the
- * first walkable campfire spot back toward the start that is. `level` is the encounter level the
- * party fell at (defaults to its power).
+ * Where a wiped party regroups (castle camps, camps.ts): the nearest unlocked camp no more dangerous
+ * than economy.retreatLevel(power, level) (design-research 01: fall back about two zones), else
+ * Hearth Camp beside home. `level` is the encounter level the party fell at (defaults to its power).
+ * The party faces back the way it was going.
  */
-export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power): { p: V3; f: V3; name: string } {
-  const safe = retreatLevel(power, level);
-  const pl = planet(seed);
-  let best: { p: V3; name: string } | null = null, bd = 6000 / RADIUS;
-  for (const e of w.journal ?? []) {
-    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') continue;
-    const a = angle(from, e.p);
-    if (a < bd && danger(seed, e.p, pl.spawn) <= safe) { bd = a; best = { p: e.p, name: e.name }; }
-  }
-  const face = (p: V3) => angle(p, from) * RADIUS > 1 ? bearingTo(p, from) : tangent(p, w.f);
-  if (best) return { p: best.p, f: face(best.p), name: best.name };
-  const home = angle(from, pl.spawn) * RADIUS > 1 ? bearingTo(from, pl.spawn) : tangent(from, w.f);
-  let q = from, f = home;
-  // Rev 7: zones are wide (the danger ramp spans ~1.6M tiles), so the walk back scales with the distance home.
-  const stride = Math.max(120, angle(from, pl.spawn) * RADIUS / 60);
-  for (let k = 0; k < 80; k++) {
-    const n = walk(q, f, Math.min(stride, Math.max(1, angle(q, pl.spawn) * RADIUS - 60))); q = n.p; f = n.f;
-    if (angle(q, pl.spawn) * RADIUS < 120) break;
-    // Long strides: test the land without rivers (no drainage block to build for every stride).
-    const t = stride > 600 ? baseTerrain(seed, q) : terrain(seed, q);
-    if (!BLOCKED[t] && !WATER[t] && danger(seed, q, pl.spawn) <= safe) return { p: q, f: face(q), name: 'a quiet camp' };
-  }
-  const p = angle(q, pl.spawn) * RADIUS < 120 ? pl.spawn : q;
-  return { p, f: face(p), name: 'the starting meadow' };
+export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power): { p: V3; f: V3; name: string; id: string } {
+  const c = respawnCamp(seed, w, from, retreatLevel(power, level));
+  const f = angle(c.p, from) * RADIUS > 1 ? bearingTo(c.p, from) : tangent(c.p, w.f);
+  return { p: c.p, f, name: c.name, id: c.id };
 }
 
 // ---- the simulation -------------------------------------------------------------------------
@@ -262,6 +243,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         out.walked++;
         if (out.walked % 6 === 0) {
           out.cells += ex.reveal(p, src);
+          // Castle camps within a short detour: the party walks over (as it does live), makes it a checkpoint and rests.
+          for (const c of campsNear(seed, p, CAMP_DETOUR)) {
+            if (!unlockCamp(seed, w, c.id).fresh) continue;
+            ex.record({ id: c.id, kind: 'camp', name: c.name, region: c.region, p: c.p, at: now });
+            out.found.push(c.name);
+            hp = 1;
+          }
           for (const q of chart.globalTile(p).chunk.pois) {
             if (!PASSIVE.has(q.kind) || angle(p, q.p) * RADIUS > 4) continue;
             if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) {
@@ -418,6 +406,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         out.chests = (out.chests ?? 0) + 1;
         note(`Cleared ${q.name} on the way.`);
       }
+    }
+    // Castle camps passed close by (the party walks up to them): checkpoints, with a rest.
+    for (const c of campsOf(seed)) {
+      if (c.ring === 0 || angle(c.p, p) > dist / RADIUS + 0.006 || angle(c.p, from) > dist / RADIUS + 0.006) continue;
+      if (Math.abs(dot(c.p, axis)) * RADIUS >= CAMP_DETOUR || !unlockCamp(seed, w, c.id).fresh) continue;
+      ex.record({ id: c.id, kind: 'camp', name: c.name, region: c.region, p: c.p, at: now });
+      out.found.push(c.name);
+      note(`Made camp at ${c.name}: a new checkpoint.`);
     }
     if (out.walked - lastChest >= CHEST_EVERY) {
       lastChest = out.walked;

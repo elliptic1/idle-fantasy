@@ -55,7 +55,7 @@ function nameFor(kind: PlaceKind, h: number, tier?: PlaceTier): string {
 }
 
 /** A walkable land tile near p (baseTerrain), or null. Ports want water within a few tiles. */
-function snap(seed: number, p: V3, coast: boolean, maxR = 900): V3 | null {
+export function snap(seed: number, p: V3, coast: boolean, maxR = 900): V3 | null {
   for (let r = 0; r <= maxR; r += r < 60 ? 3 : 12) {
     const steps = r ? Math.min(48, Math.max(8, Math.round(r / 6))) : 1;
     for (let a = 0; a < steps; a++) {

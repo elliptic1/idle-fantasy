@@ -7,6 +7,7 @@ import { EventBus } from '../src/bigworld/events';
 import { danger, planet } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { offlineWalk } from '../src/bigworld/offline';
+import { campsOf, unlockCamp } from '../src/bigworld/camps';
 import { LEGS, PLANET_SCALE, IDLE_PACE, STORY_DAYS } from '../src/bigworld/pacing';
 import { STARFORGE_ID, placeById } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
@@ -170,6 +171,9 @@ test('notification forecast: the same walk run ahead predicts leg milestones and
   g.gear.forEach(r => { r.tier = 6; });
   const p = walk(leg.site.p, tangent(leg.site.p, planet(seed).spawn), -60_000).p;
   g.world.p = p; g.world.f = tangent(p, leg.site.p);
+  // Castle camps: a party that walked out this far has made camp on the way (a wipe regroups there, not at home).
+  const here = danger(seed, p, planet(seed).spawn);
+  for (const c of campsOf(seed)) if (c.danger <= here && angle(c.p, p) * RADIUS < 150_000) unlockCamp(seed, g.world, c.id);
   g.world.dest = { id: leg.site.id, name: leg.site.name, p: leg.site.p, story: true, hold: true };
   const before = JSON.stringify(g);
   const now = 1e12;

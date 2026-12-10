@@ -662,8 +662,10 @@ Todd's 1.0 feedback: enemies never hurt the heroes, so a party left running woul
   - Towns and ports heal 5× faster.
   - No potions and no immortality.
 - **Wipe.** At 0 HP the heroes fall and fade (≈1.2 s), the screen dims, and they **reappear at a camp**: "The party regroups at …".
-  - The camp is the nearest discovered town or port whose danger is at most P − 0.3. If there is none, it's the first walkable point back toward the start with danger ≤ P − 0.5, a few regions back.
-  - The party respawns at 60% HP, facing the way it was going.
+  - **Castle camps (2026-12-10, `bigworld/camps.ts`).** The camp is a *castle camp*: little watchtower-and-tents checkpoints on rings around home graded by monster level (Lv 5, 10, 15 … 65; several per ring, one on the main story's road), plus **Hearth Camp** a few steps from home, always unlocked. Reaching a camp unlocks it and rests the party to full; camps within ~1,500 tiles are heard of (Map rumours) and one within 600 tiles not yet reached gets a short autopilot detour (offline too).
+  - A wipe carries the party to the **nearest unlocked camp whose danger is at most `retreatLevel(P, level fallen at)`** (two zones under the weaker of the two), else Hearth Camp. Never the death spot; a "Walk there" into lands beyond the autopilot's limit is dropped so it doesn't lead straight back. Toast: "Carried back to <camp>".
+  - At a camp, a **free warp** goes to the next-easier unlocked camp (the highest ring strictly below, nearest within it), else Hearth Camp: never sideways or up. Unlocked camps are ordinary gem warp targets. Saves keep `world.camps` (ids); older saves get Hearth Camp plus the camps beside their trail/journal.
+  - The party respawns at 60% HP, facing the way it was going, and rests at the camp fire before walking on.
   - There is no gold or item penalty, and purchases are never touched. The penalty is the walk back.
 - **No death loops.**
   - After **2 wipes within 45 minutes** with no real power gain (P not more than 0.1 above P at the last wipe), the party enters **farm mode**.

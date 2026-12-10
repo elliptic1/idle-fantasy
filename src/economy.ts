@@ -5,6 +5,7 @@ import type { WorldSave } from './bigworld/explore';
 import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
 import { STALL_RATE } from './bigworld/pacing';
 import { migrateWorld, rescueParty } from './bigworld/migrate';
+import { ensureCamps } from './bigworld/camps';
 // [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
 import { isPromoted, jobLevel, sanitizeJobsState } from './jobs/state';
@@ -897,6 +898,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (g.econ !== ECON_SCALE) rescaleEconomy(g);
     // World rev 7: re-lay an older world before the time away is walked on it.
     if (g.world) migrateWorld(g);
+    // Castle camps (2026-12-10, additive: still version 4): saves from before camps start with Hearth Camp unlocked.
+    if (g.world) ensureCamps(g.seed, g.world);
     // Mountains pass 3: never left standing on ground that has since become cliff.
     if (g.world) rescueParty(g.seed, g.world);
     settleAbsence(g, now);

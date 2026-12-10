@@ -263,7 +263,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   // home and the three nearby places (design §11.8). Renown, heroes and gear are kept (above).
   assert.equal(g.world!.gen, 7);
   assert.ok(danger(1337, g.world!.p, planet(1337).spawn) < 0.5, 'back at home');
-  assert.equal(g.world!.rumored?.length, 3);
+  assert.equal(g.world!.rumored?.filter(id => !id.startsWith('camp:')).length, 3);   // (+ the nearest castle camps)
   assert.ok(g.world!.journal?.some(j => j.id === 'pl:0'), 'home visited');
   assert.ok(g.world!.relaid, 'the player is told once');
   // A second load (now v3) keeps the backup and round-trips.

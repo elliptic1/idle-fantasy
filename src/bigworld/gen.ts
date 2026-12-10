@@ -2,6 +2,7 @@
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
 import { isleLift, islePois } from '../monsters/isle';
+import { campsInChunk } from './camps';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
@@ -30,7 +31,9 @@ const LATTICE = 4;
 
 export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair' | 'island' | 'wreck' | 'marvel' | 'castle' | 'wonder'
   // World rev 7 (places.ts): the catalog's other landmarks.
-  | 'cave' | 'tower' | 'shrine' | 'ruins' | 'volcano';
+  | 'cave' | 'tower' | 'shrine' | 'ruins' | 'volcano'
+  // Castle camps (camps.ts): checkpoints graded by level.
+  | 'camp';
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
@@ -1223,6 +1226,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   }
   // Catalog places (towns, castles, dungeons, shrines, ...) whose tile falls in this chunk.
   for (const q of placesInChunk(seed, face, cx, cy)) pois.push({ id: q.id, kind: q.kind, p: q.p, name: q.name, region: q.region });
+  // Castle camps (camps.ts): graded checkpoints whose tile falls in this chunk.
+  for (const c of campsInChunk(seed, face, cx, cy)) pois.push({ id: c.id, kind: 'camp', p: c.p, name: c.name, region: c.region });
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
   pois.push(...islePois(seed, face, cx, cy, CHUNK));
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };

@@ -51,7 +51,7 @@ export interface GlobeScene {
 export const KIND_COLOR: Record<PoiKind, string> = {
   town: '#ffe066', port: '#ffd08a', dungeon: '#ff8a5c', landmark: '#c8c4ff', shard: '#ffffff',
   lair: '#ff4a6a', island: '#9ff0a0', wreck: '#c0a080', marvel: '#7ad8ff', castle: '#f0e0ff', wonder: '#ffd27a',
-  cave: '#c89a6a', tower: '#b8c8ff', shrine: '#9ff0e0', ruins: '#b0a090', volcano: '#ff6a3a',
+  cave: '#c89a6a', tower: '#b8c8ff', shrine: '#9ff0e0', ruins: '#b0a090', volcano: '#ff6a3a', camp: '#ffb070',
 };
 
 /** Screen position of a surface point, or null when it is on the far side. */

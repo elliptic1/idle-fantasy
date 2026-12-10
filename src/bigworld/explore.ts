@@ -42,6 +42,8 @@ export interface WorldSave {
    * from the fog, journal and trail.
    */
   regions?: string;
+  /** Castle camps unlocked as checkpoints (camps.ts ids; Hearth Camp always first). */
+  camps?: string[];
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */
   interiors?: Record<string, InteriorProgress>;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */

@@ -6,6 +6,7 @@
 import type { WorldSave } from './explore';
 import { altitudeAt, BLOCKED, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER } from './gen';
 import { placesOf } from './places';
+import { ensureCamps } from './camps';
 import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
@@ -14,13 +15,15 @@ export const WORLD_GEN = 7;
 export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tutorial'>): WorldSave {
   const pl = planet(seed), [home, ...rest] = placesOf(seed);
   const now = Date.now();
-  return {
+  const w: WorldSave = {
     p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]), gen: WORLD_GEN, lmNames: 1,
     journal: [{ id: home.id, kind: home.kind, name: home.name, region: home.region, p: home.p, at: now }],
     rumored: rest.slice(0, 3).map(q => q.id),
     ...(keep?.shards ? { shards: keep.shards } : {}),
     ...(keep?.tutorial != null ? { tutorial: keep.tutorial } : {}),
   };
+  ensureCamps(seed, w);   // castle camps: Hearth Camp unlocked, the nearest camps heard of
+  return w;
 }
 
 /** Bring a save's world to rev 7. Returns true if it changed (the caller saves). Never throws. */

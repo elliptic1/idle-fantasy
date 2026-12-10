@@ -43,7 +43,7 @@ import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
   ACTIVE_BONUS, bossGold, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
-  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
+  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
@@ -54,7 +54,8 @@ import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, foeStyle, gr
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
-import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
+import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe } from './bigworld/offline';
+import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensureCamps, fallbackCamp, isCampId, respawnCamp, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
@@ -91,7 +92,7 @@ const PX_REF = 18, PROP_K = 1.25;
 const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
 /** Places that get floating labels up high (t419u). */
-const SCOUT_LABEL = new Set(['town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
+const SCOUT_LABEL = new Set(['camp', 'town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 const SPEED = 2.25;
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
@@ -522,6 +523,7 @@ export class World {
       rescueParty(game.seed, w);   // ground that became cliff (mountains pass 3) never traps the party
     }
     this.explorer = new Explorer(game.seed, game.world!);
+    ensureCamps(game.seed, game.world!);   // castle camps: Hearth Camp is always a checkpoint
     // t381u: every armory the party knows of is on the Map (rumoured if not reached yet).
     for (let t = 1; t <= armoryState(game).known; t++) { const a = armoryOf(game.seed, t); if (a) this.explorer.addRumour(a.place.id); }
     const pole = game.world!.pole;
@@ -639,13 +641,40 @@ export class World {
 
   /** Why a warp to `id` cannot start right now, or null if it can (the Map / quest board toast it). */
   warpBlocker(id: string): string | null {
-    const e = this.explorer.journal.find(x => x.id === id);
-    if (!e) return 'You can only warp to places you have visited.';
-    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle') return 'Only towns, ports and castles can be warped to. Walk there instead.';
+    const e = this.travelEntry(id);
+    if (!e) return isCampId(id) ? 'Reach a camp first: walk there to make it a checkpoint.' : 'You can only warp to places you have visited.';
+    if (e.kind !== 'town' && e.kind !== 'port' && e.kind !== 'castle' && e.kind !== 'camp') return 'Only towns, ports, castles and camps can be warped to. Walk there instead.';
     if (this.travel) return 'Already warping. Hold on a moment.';
     if (this.inside) return `Leave ${this.inside.plan.name} first: warps start from the overworld.`;
     if (this.battle) return 'Not during a battle. Finish the fight first.';
     return null;
+  }
+
+  /** A warp target: a journal place, or an unlocked castle camp (its journal line may have aged out). */
+  private travelEntry(id: string): { id: string; kind: PoiKind; name: string; region: number; p: V3 } | null {
+    if (isCampId(id)) {
+      const c = campUnlocked(this.game.world!, id) ? campById(this.game.seed, id) : undefined;
+      return c ? { id: c.id, kind: 'camp', name: c.name, region: c.region, p: c.p } : null;
+    }
+    return this.explorer.journal.find(x => x.id === id) ?? null;
+  }
+
+  /** The unlocked castle camp the party is standing at (within CAMP_REACH tiles), or null. */
+  get campHere(): Camp | null {
+    if (this.inside || this.travel) return null;
+    const c = campAt(this.game.seed, this.pos);
+    return c && campUnlocked(this.game.world!, c.id) ? c : null;
+  }
+  /** The free warp from the camp the party is at: the next-easier unlocked camp (camps.ts fallbackCamp), or null. */
+  get campFallback(): Camp | null {
+    const c = this.campHere;
+    return c ? fallbackCamp(this.game.seed, this.game.world!, c.id) : null;
+  }
+  /** Take the camp's free warp (no gems: it only ever goes to an easier camp). False when there is none. */
+  freeWarp() {
+    const to = this.campFallback;
+    if (!to || this.warpBlocker(to.id)) return false;
+    return this.fastTravel(to.id);
   }
 
   /** Why Hurry (gems skip travel time) cannot run right now, or null if it can. */
@@ -658,7 +687,7 @@ export class World {
 
   /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
   fastTravel(id: string) {
-    const e = this.explorer.journal.find(x => x.id === id);
+    const e = this.travelEntry(id);
     if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
@@ -744,6 +773,9 @@ export class World {
     const town = this.chart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
     this.inTown = !!town;
     this.inPort = town?.kind === 'port';
+    // Castle camps within a day or so of walking are heard of (on the Map as rumours) until reached.
+    for (const c of campsNear(this.game.seed, this.pos, CAMP_HEAR)) this.explorer.addRumour(c.id);
+    this.checkCampDetour();
     this.inDread = dread(this.game.seed, this.pos) > 0.3;
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
     this.power = partyPower(this.game);
@@ -917,6 +949,7 @@ export class World {
     this.game.hp = 0;
     this.heroFloats = [];
     this.jobs.end(); // [jobs]
+    this.campDetour = null;
     this.defeat = { t: 0, respawned: false, name: '', level: this.game.level };
     this.signals.music('overworld');
   }
@@ -926,23 +959,33 @@ export class World {
     d.t += dt;
     if (!d.respawned && d.t >= FALL + DIM) {
       const power = partyPower(g), fellAt = d.level ?? g.level;
-      const camp = respawnPoint(g.seed, w, power, this.pos, fellAt);
+      // Castle camps: the nearest unlocked camp the party can handle, else Hearth Camp. Never where it fell.
+      const camp = respawnCamp(g.seed, w, this.pos, retreatLevel(power, fellAt));
       // A wall (the foes outclassed the party): a short retreat banner. Nothing is lost.
       const wall = powerRatio(power, fellAt) < WALL_RATIO;
       recordWipe(w, power, Date.now());
       this.snapshot();
-      this.jump(camp.p, camp.f);
+      // Face the way it was going (toward where it fell), like the old regroup.
+      const face = angle(camp.p, this.pos) * RADIUS > 1 ? bearingTo(camp.p, this.pos) : tangent(camp.p, w.f);
+      this.jump(camp.p, face);
       w.camp = camp.p;
       g.hp = RESPAWN_HP;
+      // Wake at the camp's fire: rest there (no fights while resting) before walking on.
+      this.resting = true;
       this.afterWipe = true;
+      this.explorer.mark(camp.id, Date.now());
+      // A Walk there into lands far beyond the party would only lead it back to the same death: drop it.
+      const dest = w.dest;
+      if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = undefined;
       d.respawned = true; d.name = camp.name;
+      const where = `${camp.name} (Lv ${camp.level} camp)`;
       const farm = farming(w, power);
       this.farmShown = farm;
       this.signals.toast(farm
-        ? { title: 'Your heroes need upgrades', detail: `Beaten again. The party regroups at ${camp.name} and trains nearby until you level heroes or upgrade gear.`, tone: 'boss' }
+        ? { title: `Carried back to ${camp.name}`, detail: `Beaten again. The party wakes at ${where} and trains nearby until you level heroes or upgrade gear.`, tone: 'boss', tap: true }
         : wall
-          ? { title: 'Retreat!', detail: `Too strong here. The party falls back to ${camp.name}. Nothing lost; spend XP and gold, then push again.`, tone: 'boss' }
-          : { title: 'The party was defeated', detail: `They regroup at ${camp.name}. Nothing lost; spend XP and gold to grow stronger.`, tone: 'boss' });
+          ? { title: `Carried back to ${camp.name}`, detail: `Too strong there (Lv ${displayLevel(fellAt)}). The party wakes at ${where} to rest. Nothing lost; spend XP and gold, then push again.`, tone: 'boss', tap: true }
+          : { title: `Carried back to ${camp.name}`, detail: `The party was defeated and wakes at ${where} to rest. Nothing lost; spend XP and gold to grow stronger.`, tone: 'boss', tap: true });
       this.signals.save();
     }
     if (d.t >= FALL + DIM + RISE) this.defeat = null;
@@ -1046,9 +1089,11 @@ export class World {
       this.jump(back, bearingTo(back, tr.p));
       this.manualUntil = this.clock + 4;
       this.namedPlace = tr.id;
-      this.signals.toast({ title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
+      this.signals.toast(isCampId(tr.id)
+        ? { title: `Arrived at ${tr.name}`, detail: 'A safe camp: the party rests here to full strength.', tone: 'region' }
+        : { title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
       this.arrived.set(tr.id, this.clock);
-      if (!tr.id.startsWith('castle:')) this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
+      if (!tr.id.startsWith('castle:') && !isCampId(tr.id)) this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
       tr.phase = 'in'; tr.t = 0;
     } else if (tr.phase === 'in' && tr.t >= TRAVEL_IN) this.travel = null;
   }
@@ -1058,6 +1103,28 @@ export class World {
     const p = this.pos, n = this.pole;
     const pc = norm([p[0] - n[0] * dot(p, n), p[1] - n[1] * dot(p, n), p[2] - n[2] * dot(p, n)]);
     return walk(pc, norm(cross(n, pc)), ahead).p;
+  }
+
+  /** A camp not yet reached that the party is walking over to (a short detour), or null. */
+  private campDetour: Camp | null = null;
+  /**
+   * Castle camps: a camp within CAMP_DETOUR tiles that is not a checkpoint yet (and not too dangerous)
+   * is worth a short detour: the autopilot walks over to it, then carries on (the destination is kept).
+   */
+  private checkCampDetour() {
+    const g = this.game, w = g.world!, d = this.campDetour;
+    if (d && (campUnlocked(w, d.id) || angle(d.p, this.pos) * RADIUS > CAMP_DETOUR * 1.5)) this.campDetour = null;
+    if (this.campDetour || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold) return;
+    const limit = dangerLimit(this.power, farming(w, this.power));
+    let best: Camp | null = null;
+    for (const c of campsNear(g.seed, this.pos, CAMP_DETOUR)) {
+      if (campUnlocked(w, c.id) || c.danger > limit) continue;
+      if (!best || angle(c.p, this.pos) < angle(best.p, this.pos)) best = c;
+    }
+    if (!best) return;
+    this.campDetour = best;
+    this.path = [];
+    this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.level} castle camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
   }
 
   /** Bend the intended circle away from zones well above party power (design §3, §4). */
@@ -1101,7 +1168,7 @@ export class World {
   /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
-    if (!d || !Array.isArray(d.p)) return;
+    if (!d || !Array.isArray(d.p) || this.campDetour) return;
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
     if (left < 5) {
@@ -1126,7 +1193,13 @@ export class World {
       this.power = partyPower(this.game);
       if (idle) this.avoidDanger();
       this.steerToDest(idle);
-      if (idle && this.bias && angle(this.pos, this.bias) * RADIUS > 3) {
+      const cd = this.campDetour;
+      if (idle && cd) {
+        // Detour to a camp: turn the intended circle toward it.
+        const want = norm(cross(this.pos, bearingTo(this.pos, cd.p)));
+        this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.7 + want[i] * 0.3) as V3);
+        this.game.world!.pole = this.pole;
+      } else if (idle && this.bias && angle(this.pos, this.bias) * RADIUS > 3) {
         // A module's heading bias drifts the intended circle a little each second; drag overrides.
         const want = norm(cross(this.pos, bearingTo(this.pos, this.bias)));
         this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.94 + want[i] * 0.06) as V3);
@@ -1153,6 +1226,7 @@ export class World {
         target = walk(near.p, rightOf(near.p, this.game.world!.f).map(x => x * side) as V3, 4).p; why = 'goal';
       }
       else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; }
+      else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
       else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) this.wander = null;   // walking round a range: no side trips until the way on is open
@@ -1530,6 +1604,25 @@ export class World {
         this.events.emit('shard_found', { id: q.id, name: q.name, counted: got, total: ex.shards });
         this.signals.sound('loot');
         this.signals.toast({ title: q.name, detail: got ? `Permanent +1% XP and gold (${ex.shards}/${SHARD_CAP})` : `All ${SHARD_CAP} shards already shine for you.`, tone: 'loot' });
+        break;
+      }
+      case 'camp': {
+        // Castle camps (camps.ts): reaching one makes it a checkpoint; resting there heals the party fully.
+        const st = unlockCamp(g.seed, g.world!, q.id), fresh = now - last >= 30 * 60_000;
+        if (!st.fresh && !fresh) {
+          // Rested here lately (or just carried here after a wipe): sit by the fire until strong again.
+          if ((g.hp ?? 1) < REST_UNTIL && !this.resting && !this.battle) this.resting = true;
+          return;
+        }
+        ex.record(entry); ex.mark(q.id, now);
+        g.hp = 1;
+        this.resting = false; this.afterWipe = false;
+        const c = campById(g.seed, q.id), here = c ? `Lv ${c.level} camp` : 'Camp';
+        const back = fallbackCamp(g.seed, g.world!, q.id);
+        this.signals.sound(st.fresh ? 'region' : 'heal');
+        this.signals.toast(st.fresh
+          ? { title: `Checkpoint: ${q.name}`, detail: `${here} · fully rested. A wipe nearby brings the party back here${back ? `; a free warp falls back to ${back.name}` : ''}.${st.next ? ` Scouts speak of ${st.next.name} further out.` : ''}`, tone: 'region' }
+          : { title: `Rested at ${q.name}`, detail: `${here} · the party is back to full strength.`, tone: 'region' });
         break;
       }
       case 'shrine': {

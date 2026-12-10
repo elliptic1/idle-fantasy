@@ -11,9 +11,9 @@ test('travel wording: Warp vs Walk there, with icons and one-line hints', () => 
   assert.equal(travelLabel('warp'), 'Warp');
   assert.equal(travelLabel('warp', 6), 'Warp · 6');
   assert.equal(travelLabel('walk'), 'Walk there');
-  assert.match(TRAVEL.warp.hint, /^Warp: instantly return to a town you.ve visited, for Purple Gems$/);
+  assert.match(TRAVEL.warp.hint, /^Warp: instantly return to a town or camp you.ve visited, for Purple Gems$/);
   assert.equal(TRAVEL.walk.hint, 'Walk there: the party sets off toward it');
-  for (const k of ['town', 'port', 'castle']) assert.ok(warpable(k), k);
+  for (const k of ['town', 'port', 'castle', 'camp']) assert.ok(warpable(k), k);
   for (const k of ['dungeon', 'wreck', 'lair', 'shrine']) assert.ok(!warpable(k), k);
   for (const n of [TRAVEL.warp.icon, TRAVEL.walk.icon]) { assert.equal(ICONS[n].length, 8); assert.equal(ICONS[n][0].length, 8); }
 });

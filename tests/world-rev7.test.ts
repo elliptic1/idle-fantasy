@@ -153,7 +153,8 @@ test('migration: older worlds are re-laid at home on the big planet; heroes, gol
   assert.equal(w.shards, 3, 'Star Shards kept');
   assert.equal(w.fog, undefined); assert.equal(w.interiors, undefined);
   assert.deepEqual(w.journal!.map(j => j.id), ['pl:0']);
-  assert.equal(w.rumored!.length, 3);
+  assert.equal(w.rumored!.filter(id => !id.startsWith('camp:')).length, 3);   // (+ the nearest castle camps)
+  assert.deepEqual(w.camps, ['camp:0'], 'Hearth Camp is a checkpoint');
   assert.ok(w.relaid);
   assert.equal(JSON.stringify({ gold: g.gold, renown: g.renown, heroes: g.heroes, gear: g.gear, iap: g.iap }), before);
   assert.ok(!migrateWorld(g), 'a rev 7 world is left alone');

@@ -126,10 +126,10 @@ test('the 2x chest reveal plays in full with the party holding still: no walking
   assert.notEqual(JSON.stringify(W.pos), at, 'walking resumes after the reveal');
 });
 
-test('a wipe at a wall shows a short "Retreat!" banner and falls back, with nothing lost', () => {
+test('a wipe at a wall says the party was carried back to camp (too strong there), with nothing lost', () => {
   const g = E.newGame(0, 4242);
   const toasts: string[] = [];
-  const sig = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string }) => toasts.push(n.title) : noop }) as never;
+  const sig = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string; detail: string }) => toasts.push(`${n.title}: ${n.detail}`) : noop }) as never;
   const w = new World({ getContext: () => fakeCtx } as never, g, sig);
   const W = w as unknown as Record<string, any>;
   g.gold = 999; g.xp = 77;
@@ -137,7 +137,7 @@ test('a wipe at a wall shows a short "Retreat!" banner and falls back, with noth
   g.level = E.partyPower(g) + 1;   // far above the party: a wall
   W.wipe();
   for (let k = 0; k < 30 * 8 && W.defeat; k++) w.update(DT, 0);
-  assert.ok(toasts.includes('Retreat!'), toasts.join(', '));
+  assert.ok(toasts.some(t => t.startsWith('Carried back to Hearth Camp') && t.includes('Too strong there')), toasts.join(', '));
   assert.equal(JSON.stringify({ gold: g.gold, xp: g.xp, heroes: g.heroes, gear: g.gear }), keep);
   assert.ok((g.hp ?? 0) > 0, 'the party is back on its feet');
 });

@@ -130,6 +130,18 @@ const G: Record<string, string[]> = {
     'kkkkkkkkk',
     '.........',
   ],
+  // Castle camps (camps.ts): a striped tent under a pennant.
+  camp: [
+    '....kr...',
+    '....krr..',
+    '....k....',
+    '...kok...',
+    '..kowok..',
+    '.kowdwok.',
+    'kowdddwok',
+    'kkkkkkkkk',
+    '.........',
+  ],
   // t391u: a reason to go (the next armory, a quest, the chosen destination).
   goal: [
     '...kkk...',
