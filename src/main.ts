@@ -47,7 +47,7 @@ import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
 import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
-import { affordable, badgeText } from './afford';
+import { affordable, tabBadge, type Badge } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
 import { playClassChange } from './jobs/cutscene';
@@ -381,15 +381,16 @@ if (ANALYTICS_ENABLED) {
 // ---- HUD --------------------------------------------------------------------
 /** Steady badge; one pulse only when its count rises (something newly affordable). */
 const badgeCounts: Record<string, number> = {};
-const narrow = matchMedia('(max-width: 400px)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-function setBadge(id: string, text: string | null, n: number) {
+function setBadge(id: string, b: Badge | null, n: number) {
   const el = byId(id);
   const was = badgeCounts[id] ?? 0;
-  badgeCounts[id] = text ? n : 0;
-  el.hidden = !text;
-  if (!text) return;
-  if (el.textContent !== text) el.textContent = text;
+  badgeCounts[id] = b ? n : 0;
+  el.hidden = !b;
+  if (!b) return;
+  if (el.textContent !== b.text) el.textContent = b.text;
+  if (el.dataset.icon !== b.icon) el.dataset.icon = b.icon;
+  if (el.title !== b.label) el.title = b.label;
   if (n > was) { el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
 }
 
@@ -434,9 +435,8 @@ function refreshHud() {
   const need = world.needsUpgrades;
   const can = affordable(game);
   const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
-  const short = narrow.matches && can.heroes > 0 && can.gear > 0;
-  setBadge('heroes-ready', badgeText('heroes', can, short), can.heroes);
-  setBadge('gear-ready', badgeText('gear', can, short), can.gear);
+  setBadge('heroes-ready', tabBadge('heroes', can), can.heroes);
+  setBadge('gear-ready', tabBadge('gear', can), can.gear);
   byId('heroes').setAttribute('aria-label', levelReady ? 'Heroes, level up available' : 'Heroes');
   byId('gear').setAttribute('aria-label', foundReady ? 'Gear, found item to equip' : gearReady ? 'Gear, upgrade available' : 'Gear');
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');

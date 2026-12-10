@@ -4,6 +4,7 @@
 import { avatar } from '../art';
 import type { Sfx } from '../audio';
 import { format } from '../economy';
+import { badgeCount } from '../afford';
 import { projectGlobe, type GlobeView } from '../bigworld/mapview';
 import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
@@ -59,8 +60,10 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   const tab = el('button', 'tab quests-tab');
   tab.id = 'quests-tab';
   tab.setAttribute('aria-label', 'Quests');
-  // A pip like the Heroes/Gear tabs (style.css .pip) when a quest is ready to claim.
-  const badge = el('i', 'pip', 'Claim!');
+  // A compact pip like the Heroes/Gear tabs (style.css .pip): a "!" icon, plus the count of
+  // quests ready to claim (none for an unread story beat alone).
+  const badge = el('i', 'pip', '');
+  badge.dataset.icon = 'claim';
   badge.id = 'quests-ready';
   badge.setAttribute('aria-hidden', 'true');
   badge.hidden = true;
@@ -91,6 +94,9 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
 
   function refresh() {
     badge.hidden = !sys.badge;
+    const ready = sys.readyCount, text = ready > 0 ? badgeCount(ready) : '';
+    if (badge.textContent !== text) badge.textContent = text;
+    badge.title = ready > 0 ? `Claim! ${ready}` : 'New story';
     tab.setAttribute('aria-label', sys.badge ? 'Quests (ready to claim)' : 'Quests');
     updateTracker();
     if (host.panel() !== PANEL) { reading = null; return; }
