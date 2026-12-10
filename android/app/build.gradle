@@ -92,6 +92,29 @@ try {
     logger.warn("google-services.json not found, google-services plugin not applied. Firebase Analytics will be a no-op.")
 }
 
+// Debug-only versioning: the dev phone may already hold a .debug build with a bumped versionCode
+// (e.g. 1.1.2/vc4 built from older code), and `adb install -r` refuses downgrades. So every debug
+// build gets a monotonically increasing versionCode = minutes since the Unix epoch (~29.6M in 2026,
+// far below the 2.1e9 limit), or -PdevVersionCode=<n>. versionName gets "+<git sha>" after "-dev".
+// Release / Play versionCode and versionName are untouched.
+def devVersionCode = project.hasProperty('devVersionCode') ?
+        (project.property('devVersionCode') as int) : (int) (System.currentTimeMillis() / 60000L)
+def devGitSha = ''
+try {
+    def p = new ProcessBuilder('git', 'rev-parse', '--short', 'HEAD').directory(rootDir).start()
+    if (p.waitFor() == 0) devGitSha = p.inputStream.text.trim()
+} catch (Exception ignored) { }
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(Math.max(devVersionCode, output.versionCode.getOrElse(0)))
+            if (devGitSha) {
+                output.versionName.set(output.versionName.map { it + '+' + devGitSha })
+            }
+        }
+    }
+}
+
 // Dev-build auto push: after every assembleDebug, hand the .debug APK (com.tbse.idlefantasy.debug)
 // to ~/bin/if-push-phone.sh, which installs + launches it on Todd's phone. Never fails the build:
 // if the script is missing or the phone/Mac is unreachable it only logs a warning.
