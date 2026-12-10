@@ -2013,7 +2013,8 @@ function release(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
     // A quick tap during a chest reveal skips it (the reward is already granted).
     if (world.revealing) world.skipReveal();
-    else if (world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320)) { save(); refreshHud(); }
+    // CSS px per logical px, so world taps can keep hit areas finger-sized (fieldtap.ts).
+    else if (world.tap((e.clientX - r.left) / r.width * 180, (e.clientY - r.top) / r.height * 320, r.width / 180)) { save(); refreshHud(); }
     else if (!world.interior && performance.now() - lastTap < 350) { world.toggleZoom(); lastTap = 0; }
     else lastTap = performance.now();
   }

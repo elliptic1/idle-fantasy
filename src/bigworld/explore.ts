@@ -46,6 +46,8 @@ export interface WorldSave {
   interiors?: Record<string, InteriorProgress>;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
+  /** [fieldtap] When a wayside traveller last gave the party a gift (ms). */
+  npcGift?: number;
 }
 export interface InteriorProgress { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;

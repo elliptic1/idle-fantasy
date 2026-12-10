@@ -37,6 +37,7 @@ import { LongRoute } from './bigworld/route';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
+import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type NpcSpec, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
@@ -75,7 +76,7 @@ import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from 
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
 import { seeMonster, winMonster } from './monsters/bestiary';
-import { HOME, speciesById } from './monsters/species';
+import { HOME, localsOf, raresOf, speciesById } from './monsters/species';
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
 
@@ -230,7 +231,9 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
   /** [t399u] Wild groups: temperament and pace, the party's call, and a chase under way (with its outcome). */
   traits?: FoeTraits; pick?: Pick; chase?: { outcome: 'caught' | 'escaped'; t: number; ambush: boolean }; passed?: boolean;
   /** Left behind (bubble shown): it stays on the map until well off screen, and no longer matters. */
-  left?: boolean }
+  left?: boolean;
+  /** [fieldtap] The player tapped it: the party charges it from any distance. When it appeared (clock s). */
+  tapped?: boolean; born?: number }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
 type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot'; at: Cell; index?: number };
@@ -299,12 +302,20 @@ export class World {
   private nextEnemy = 1.5;
   private nextChest = 14;
   private enemy: Target | null = null;
-  private treasure: { p: V3; tier: number } | null = null;
+  private treasure: { p: V3; tier: number; tapped?: boolean } | null = null;
   /** The unobtrusive "treasure nearby" cue: `seq` goes up once per newly spotted chest. */
   private cueSeq = 0;
   private cueLabel = '';
   private cueOf: object | null = null;
   get treasureCue() { return { seq: this.cueSeq, label: this.cueLabel }; }
+  /** [fieldtap] What can be tapped this frame (screen boxes at the feet), tap ripples, hops, a wayside traveller and their words. */
+  private tapBoxes: TapBox[] = [];
+  private ripples: { x: number; y: number; t: number; color: string }[] = [];
+  private hops: Record<string, number> = {};
+  private roadNpc: { p: V3; n: number; spec: NpcSpec; name: string; talked: number } | null = null;
+  private nextNpc = 25;
+  private npcCount = 0;
+  private talk: { name: string; lines: string[]; t: number; gift: boolean } | null = null;
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
   private opening: { p: V3 | null; tier: number } | null = null;
@@ -562,6 +573,7 @@ export class World {
     // A spotted chest gets no centre label (Todd: the "Treasure spotted" banner in the middle of the
     // screen was annoying). The chest glints and a marker bobs over it, and `treasureCue` drives a
     // small chip under the HUD that fades out on its own.
+    if (this.talk) return { label: '', battle: false, boss: false, timer: 0 };   // [fieldtap] keep the speech bubble clear
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
@@ -584,6 +596,7 @@ export class World {
   reset() {
     this.enemy = null;
     this.treasure = null;
+    this.roadNpc = null; this.talk = null;
     this.battle = null;
     this.jobs.end(); // [jobs]
     this.treasureReveal.cancel();
@@ -645,7 +658,7 @@ export class World {
     if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
-    this.enemy = null; this.treasure = null;
+    this.enemy = null; this.treasure = null; this.roadNpc = null; this.talk = null;
     this.travel = { id: e.id, port: e.kind === 'port', region: e.region, name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
     this.signals.sound('region');
     return true;
@@ -844,6 +857,7 @@ export class World {
 
     if (this.battle) this.fight(dt);
     else if (!this.travel && !this.resting && !this.opening) this.explore(dt);
+    if (!this.inside) this.updateRoad(dt);
     this.emitPlace();
 
     if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
@@ -859,7 +873,7 @@ export class World {
         this.treasure = null;
         this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
         this.openChest(t.tier, t.p);
-      } else if (Math.hypot(l.side, l.fwd) > 26) {
+      } else if (Math.hypot(l.side, l.fwd) > (t.tapped ? 40 : 26)) {
         this.treasure = null;
         this.nextChest = this.clock + 20;
       }
@@ -1124,7 +1138,7 @@ export class World {
       // [t399u] Only a group worth fighting (or one that caught the party) pulls it off its way;
       // a chaser it can outrun, or a group too dangerous to face, it turns away from.
       const e = this.enemy;
-      const goal = e && this.worthFighting(e) ? e : this.treasure;
+      const goal = this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure;
       const near = e && !e.left && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
       const shun = near && (near.chase || near.pick?.choice === 'avoid') ? near : null;
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
@@ -1134,7 +1148,7 @@ export class World {
         const side = this.local(near.p).side > 0 ? -1 : 1;
         target = walk(near.p, rightOf(near.p, this.game.world!.f).map(x => x * side) as V3, 4).p; why = 'goal';
       }
-      else if (goal && angle(goal.p, this.pos) * RADIUS < 16) { target = goal.p; why = 'goal'; }
+      else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; }
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
       else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) this.wander = null;   // walking round a range: no side trips until the way on is open
@@ -1632,10 +1646,22 @@ export class World {
         need: nextNeed(g), urgent: !!g.world!.dest, behind: farming(g.world!, this.power),
         quest: questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat),
       });
+      // [fieldtap] A rare is worth the detour even when it is no test (the Golden Jelly at level 17):
+      // the party goes for it on its own; a tap sends it sooner. Too dangerous, it still needs a tap.
+      if (rare && enemy.pick.choice === 'ignore') enemy.pick = { choice: 'fight', why: 'needed' };
+      enemy.born = this.clock;
+      if (rare) this.heroFloats.push({ text: `A ${name}!`, color: '#ffe066', age: 0, x: 0, y: -12 });
       this.enemy = enemy;
     }
     if (this.enemy) {
       const e = this.enemy;
+      // [fieldtap] A rare is shy: if nobody reaches it (or taps it) in time, it hops away.
+      if (e.rare && rareFlees(this.clock - (e.born ?? this.clock), !!e.tapped)) {
+        this.heroFloats.push({ text: `${e.name} hopped away!`, color: '#ffd27a', age: 0, x: 0, y: -12 });
+        this.events.emit('encounter', { name: e.name, choice: e.pick?.choice ?? 'fight', outcome: 'fled', text: `${e.name} slipped away.` });
+        this.enemy = null; this.nextEnemy = this.clock + 2;
+        return;
+      }
       // [t399u] Groups the party passes up: a provoked one gives chase, and the faster side wins.
       if (this.passingUp(e)) {
         const d = angle(e.p, this.pos) * RADIUS;
@@ -1680,6 +1706,130 @@ export class World {
         this.nextEnemy = this.clock + 0.8;
       }
     }
+  }
+
+  /** [fieldtap] A rare's purse on top of its treasure: gold (in chest units) and maybe Purple Gems. */
+  private rareBounty(foe: Target) {
+    const g = this.game, r = rareBounty(foe.look.species, hash(g.seed, g.totalKills, 419));
+    const gold = liveGold(g, chestGold(g, r.chests));
+    earnGold(g, gold);
+    if (r.gems) earnGems(g, r.gems);
+    this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: -0.2, x: 0, y: 10 });
+    if (r.gems) this.rewardFloats.push({ text: `+${r.gems} Purple Gem`, color: '#d8a8ff', age: -0.45, x: 0, y: 20 });
+    this.signals.sound('chest');
+    const jelly = foe.look.species === GOLDEN_JELLY;
+    this.signals.toast({
+      title: jelly ? 'Golden Jelly popped!' : `Rare: ${foe.name}!`,
+      detail: `${jelly ? 'It burst into a shower of coins' : 'A rare catch'}: +${format(gold)} gold${r.gems ? `, +${r.gems} Purple Gem` : ''}, and its treasure.`,
+      tone: 'loot',
+    });
+  }
+
+  /**
+   * [fieldtap] Wayside travellers: now and then (often near towns) someone stands by the way ahead.
+   * The party walks on by; tap them to chat (a hint, a rumour, now and then a small gift).
+   */
+  private updateRoad(dt: number) {
+    if (this.talk && (this.talk.t -= dt) <= 0) this.talk = null;
+    const n = this.roadNpc;
+    if (n) {
+      const l = this.local(n.p);
+      if (Math.hypot(l.side, l.fwd) > 24 || l.fwd < -7) { this.roadNpc = null; this.nextNpc = this.clock + 15; }
+      return;
+    }
+    if (this.clock < this.nextNpc || this.battle || this.travel || this.boat || this.scout.up) return;
+    const g = this.game, k = ++this.npcCount;
+    const town = this.nearTown(40);
+    const side = (hash(g.seed, k, 31) % 2 ? 1 : -1) * 2.4;
+    const p = this.ahead(9 + hash(g.seed, k, 33) % 3, side);
+    if (this.chart.blocked(p) || this.chart.water(p) || (this.enemy && angle(this.enemy.p, p) * RADIUS < 3)) { this.nextNpc = this.clock + 3; return; }
+    const who = npcOf(g.seed, k);
+    this.roadNpc = { p, n: k, spec: who.spec, name: who.name, talked: 0 };
+    // Near towns folk are about every half minute or so; out in the wild, now and then.
+    this.nextNpc = this.clock + (town ? 30 : 80) + hash(g.seed, k, 35) % 30;
+  }
+
+  /** [fieldtap] The nearest town or port within `tiles`, with its compass direction from the party. */
+  private nearTown(tiles: number) {
+    const p = this.pos, north = tangent(p, [0, 0, 1]), east = cross(north, p);
+    let best: { name: string; dir: string } | null = null, bd = tiles;
+    for (const q of this.chart.pois) {
+      if (q.kind !== 'town' && q.kind !== 'port') continue;
+      const d = angle(q.p, p) * RADIUS;
+      if (d >= bd) continue;
+      const t = tangent(p, [q.p[0] - p[0], q.p[1] - p[1], q.p[2] - p[2]]);
+      bd = d; best = { name: q.name, dir: compass(Math.atan2(dot(t, east), dot(t, north))) };
+    }
+    return best;
+  }
+
+  /** [fieldtap] Chat with the wayside traveller: their line, and (off cooldown) a small gift of gold. */
+  private talkToNpc() {
+    const n = this.roadNpc, g = this.game, w = g.world!;
+    if (!n) return;
+    const rare = raresOf(this.palette)[0]?.name;
+    const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
+    const lines = wrap(line, 30, 5);
+    let gift = false;
+    if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {
+      const gold = liveGold(g, chestGold(g, 0.4));
+      earnGold(g, gold);
+      w.npcGift = Date.now();
+      gift = true;
+      lines.push(...wrap(giftLine(n.spec.kind, format(gold)), 30, 3));
+      this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: 0, x: 0, y: 0 });
+      this.signals.sound('chest');
+    } else this.signals.sound('select');
+    this.talk = { name: n.name, lines, t: 4 + lines.length * 1.1, gift };
+    this.events.emit('npc_met', { castleId: 'road', role: 'villager', name: n.name });
+  }
+
+  /**
+   * [fieldtap] A tap on the walking scene, against what is tappable this frame. Returns true when
+   * it hit something (a monster is charged, a traveller talks, a chest is fetched).
+   */
+  private tapField(x: number, y: number, cssPerUnit: number): boolean {
+    const hit = hitTest(this.tapBoxes, x, y, cssPerUnit);
+    if (!hit) {
+      // A tap off the speech bubble closes it (and is used up, so it does not also steer).
+      if (this.talk) { this.talk = null; return true; }
+      return false;
+    }
+    this.ripples.push({ x, y, t: 0, color: RING[hit.kind] });
+    this.hops[hit.id] = this.clock;
+    if ((hit.kind === 'foe' || hit.kind === 'rare') && this.enemy) {
+      const e = this.enemy, was = e.tapped;
+      engageOnTap(e);
+      if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
+      this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
+      this.signals.sound('select');
+      return true;
+    }
+    if (hit.kind === 'npc' && this.roadNpc) { this.talkToNpc(); return true; }
+    if (hit.kind === 'chest' && this.treasure) {
+      if (!this.treasure.tapped) this.heroFloats.push({ text: 'Treasure!', color: '#fff0a0', age: 0, x: 0, y: -12 });
+      this.treasure.tapped = true;
+      this.manualUntil = 0;
+      this.signals.sound('select');
+      return true;
+    }
+    return false;
+  }
+
+  /** [fieldtap] What can be tapped right now (screen boxes), for QA and tests in the browser. */
+  get tapTargets(): readonly TapBox[] { return this.tapBoxes; }
+
+  /** [fieldtap] QA: put a monster (`rare`: the region's rare), a traveller or a chest a few steps ahead. */
+  qaSpawn(kind: 'foe' | 'rare' | 'npc' | 'chest') {
+    const g = this.game;
+    if (kind === 'npc') { const n = ++this.npcCount, who = npcOf(g.seed, n); this.roadNpc = { p: this.ahead(7, -2.4), n, spec: who.spec, name: who.name, talked: 0 }; return true; }
+    if (kind === 'chest') { this.treasure = { p: this.ahead(6, 1.2), tier: 1 }; return true; }
+    const s = kind === 'rare' ? raresOf(this.palette)[0] ?? speciesById(GOLDEN_JELLY) : localsOf(this.palette)[0];
+    if (!s) return false;
+    const look = { archetype: s.family, hue: s.hue, size: 2 as const, seed: 7, special: s.special, species: s.id, trait: s.trait, hue2: s.hue2, shiny: kind === 'rare' };
+    this.enemy = { p: this.ahead(10, kind === 'rare' ? 0.4 : 3), look: kind === 'rare' ? look : { ...look, size: 1, shiny: false }, name: s.name, boss: false, level: g.level, rare: kind === 'rare',
+      traits: { temper: 'passive', aggro: 0, speed: 1 }, pick: { choice: kind === 'rare' ? 'fight' : 'ignore', why: 'trivial' }, born: this.clock };
+    return true;
   }
 
   /** [t399u] A wild group the party chose not to fight (and has not been run down by yet). */
@@ -2096,6 +2246,7 @@ export class World {
     if (b.foe.interior && this.inside) {
       this.interiorWon(b, lvl);
     } else if (b.foe.rare) {
+      this.rareBounty(b.foe);
       this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name);
     } else if (hash(g.seed, g.totalKills, 77) % 1000 < 10 * (0.75 + 0.5 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
       // FF pacing: found gear is rare (0.75% a battle, +0.5% per loot perk); the Armory is the main source.
@@ -2454,8 +2605,26 @@ export class World {
       });
     }
     const sf = this.stageK;
+    // [fieldtap] What can be tapped this frame: rings at the feet, small tags, a hop when tapped.
+    this.tapBoxes = [];
+    const tags: { text: string; x: number; y: number; color: string; a: number }[] = [];
+    const live = !this.battle && sf < 0.5 && !this.scout.up && !this.travel;
+    const hopK = (id: string) => bounce(this.clock - (this.hops[id] ?? -9));
     if (this.enemy && sf < 0.999) {
       const e = this.enemy, s = projQ(e.p);
+      if (s && live && !e.left) {
+        const kind = e.rare ? 'rare' : 'foe', id = kind;
+        const sk = (z: number) => z === 3 ? 2 : z === 2 ? 1.4 : 1;
+        const xs = e.group ? e.group.map((m, j) => ({ x: s.x + m.side * 16 * s.k, k: s.k * (m.look.size === 1 ? 0.8 : 0.95) * sk(m.look.size) })) : [{ x: s.x, k: s.k * (e.look.size === 1 ? 0.85 : 1) * sk(e.look.size) }];
+        const x0 = Math.min(...xs.map(q => q.x - 12 * q.k)), x1 = Math.max(...xs.map(q => q.x + 12 * q.k)), h = Math.max(...xs.map(q => 26 * q.k));
+        this.tapBoxes.push({ kind, id, x: (x0 + x1) / 2, y: s.y, w: x1 - x0, h, d: s.d });
+        const fade = clamp((24 - s.d) / 6, 0, 1);
+        if (fade > 0) {
+          const label = e.rare ? `\u2605 ${e.name}` : e.tapped ? `\u00bb ${e.name}` : e.name;
+          tags.push({ text: label, x: (x0 + x1) / 2, y: s.y - h - 2, color: e.rare ? '#ffe066' : e.pick?.choice === 'fight' || e.tapped ? '#ffb39a' : '#e8dcd0', a: fade });
+          at({ d: s.d + 0.4, x: (x0 + x1) / 2, y: s.y }, 1, () => drawRing(ctx, kind, Math.max(7, (x1 - x0) / 2), this.clock), 0);
+        }
+      }
       if (s) {
         ctx.globalAlpha = 1;
         const fade = (render: () => void) => () => { ctx.globalAlpha = 1 - sf; render(); ctx.globalAlpha = 1; };
@@ -2470,19 +2639,23 @@ export class World {
           }
           for (let j = g0.length - 1; j >= 0; j--) {
             const m = g0[j], fm = this.foeMap[j];
-            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k, fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
           }
         } else {
           const k = s.k * (e.look.size === 1 ? 0.85 : 1);
           this.foeMap = [{ x: s.x, y: s.y, k }];
-          at(s, k, fade(() => foe(ctx, e.look, this.clock, false)));
+          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false)));
         }
       }
     }
     if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
       const t = this.treasure, s = projQ(t.p);
-      if (s) at(s, s.k * 0.9, () => {
+      if (s && live) {
+        this.tapBoxes.push({ kind: 'chest', id: 'chest', x: s.x, y: s.y, w: 16 * s.k, h: 22 * s.k, d: s.d });
+        at({ d: s.d + 0.4, x: s.x, y: s.y }, 1, () => drawRing(ctx, 'chest', Math.max(6, 9 * s.k), this.clock, 1.7));
+      }
+      if (s) at(s, s.k * 0.9 * hopK('chest'), () => {
         chest(ctx, false, t.tier);
         // Glints: small four-point twinkles that pop on and off at a few spots on the lid.
         const GLINTS = [[-8, -15], [7, -19], [10, -9], [-3, -21]] as const;
@@ -2502,6 +2675,28 @@ export class World {
         box(ctx, '#fff1a8', -1, y + 2, 3, 1);
         box(ctx, '#fff6c2', 0, y + 3, 1, 1);
       });
+    }
+
+    // [fieldtap] A wayside traveller: idles by the way (a small bob), faces the party, a speech mark when near.
+    this.npcAt = null;
+    if (this.roadNpc && !this.battle) {
+      const n = this.roadNpc, s = projQ(n.p);
+      if (s) {
+        const k = s.k * 0.85;
+        this.npcAt = { x: s.x, y: s.y - 30 * k };
+        if (live) {
+          this.tapBoxes.push({ kind: 'npc', id: 'npc', x: s.x, y: s.y, w: 16 * k, h: 28 * k, d: s.d });
+          at({ d: s.d + 0.4, x: s.x, y: s.y }, 1, () => drawRing(ctx, 'npc', Math.max(6, 8 * k), this.clock, 3.1));
+          const fade = clamp((22 - s.d) / 6, 0, 1);
+          if (fade > 0) tags.push({ text: n.talked ? n.name : `\u2026 ${n.name}`, x: s.x, y: s.y - 30 * k - 2, color: '#bfe6ff', a: fade });
+        }
+        at(s, k * hopK('npc'), () => {
+          const bob = Math.round(Math.sin(this.clock * 2 + n.n) * 0.6);
+          ctx.translate(0, bob);
+          avatar(ctx, n.spec.job, 0);
+          box(ctx, n.spec.hat, -6, -25, 12, 4); box(ctx, n.spec.hat, -4, -27, 8, 2);
+        });
+      }
     }
 
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.
@@ -2599,6 +2794,7 @@ export class World {
       this.grit = this.grit.filter(q => q.t < q.life);
     }
     for (const l of labels) if (!b) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
+    if (!b) for (const t of tags) drawTag(ctx, PIXEL_FONT, t.text, t.x, t.y, t.color, t.a * (1 - sf));
     if (this.scout.up) this.drawScout(cam, proj, up, h0);
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after).
@@ -2623,8 +2819,36 @@ export class World {
     }
     if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W);
     this.drawHp();
+    this.drawTalk();
+    if (this.ripples.length) this.ripples = drawRipples(ctx, this.ripples, dt);
     this.drawOpening();
     this.drawFloats();
+  }
+
+  /** [fieldtap] Where the traveller's head is on screen this frame (for the speech bubble). */
+  private npcAt: { x: number; y: number } | null = null;
+
+  /** [fieldtap] The traveller's speech bubble: their name, then what they say, kept on screen. */
+  private drawTalk() {
+    const t = this.talk;
+    if (!t || this.battle) return;
+    const ctx = this.ctx, lines = [t.name, ...t.lines];
+    ctx.save();
+    ctx.globalAlpha = clamp(t.t / 0.4, 0, 1);
+    ctx.font = `bold 7px ${PIXEL_FONT}`;
+    const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
+    const ax = Math.round(this.npcAt?.x ?? VIEW_X), ay = Math.round(this.npcAt?.y ?? 150);
+    const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(ay - bh - 4, 46, PARTY_Y - bh - 40);
+    box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
+    box(ctx, '#fbf8ef', bx, by, bw, bh);
+    if (this.npcAt && ay > by + bh) {
+      const tx = clamp(ax, bx + 3, bx + bw - 3);
+      box(ctx, ink, tx - 2, by + bh + 1, 4, 1); box(ctx, ink, tx - 1, by + bh + 2, 2, 2);
+      box(ctx, '#fbf8ef', tx - 1, by + bh, 2, 2);
+    }
+    ctx.textAlign = 'left';
+    lines.forEach((l, k) => { ctx.fillStyle = k === 0 ? '#3c6cb8' : t.gift && k > lines.length - 1 - 3 && /gold/.test(l) ? '#9a6a10' : '#2a2438'; ctx.fillText(l, bx + 4, by + 9 + k * 8); });
+    ctx.restore();
   }
 
   /** Free width around the party (1 open, 0 a one-tile pass), eased; turning squeezes the group in a little. */
@@ -2820,8 +3044,10 @@ export class World {
   }
 
   /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
-  private tapView(x: number, y: number): boolean {
+  private tapView(x: number, y: number, cssPerUnit = 2): boolean {
     if (this.defeat || this.battle || this.travel) return false;
+    // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
+    if (!this.scout.up && this.tapField(x, y, cssPerUnit)) return true;
     const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
@@ -3075,7 +3301,7 @@ export class World {
     void prog;
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
-    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null;
+    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.roadNpc = null; this.talk = null;
     const at = { x: 0, y: 0 };
     this.inside = {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
@@ -3793,10 +4019,10 @@ export class World {
   }
 
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
-  tap(x: number, y: number): boolean {
+  tap(x: number, y: number, cssPerUnit = 2): boolean {
     const s = this.inside;
     if (!s && this.skipArrival()) return true;
-    if (!s) return this.tapView(x, y);
+    if (!s) return this.tapView(x, y, cssPerUnit);
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {
