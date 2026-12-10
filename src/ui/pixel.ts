@@ -7,8 +7,7 @@
 //   PixelTabBar  pixel icons + highlight box on the bottom tabs
 // installPixelTheme() bundles the pixel font (no network), publishes the icons as CSS variables
 // and snaps --px (one UI pixel) to the game canvas's integer scale.
-import '@fontsource/pixelify-sans/latin-400.css';
-import '@fontsource/pixelify-sans/latin-700.css';
+// The pixel title face (Pixelify Sans, patched: tools/pixel-font.py) is declared in theme.css as Idle Pixel.
 import '@fontsource/atkinson-hyperlegible/latin-400.css';   // t398u: body text, numbers, buttons
 import '@fontsource/atkinson-hyperlegible/latin-700.css';
 import './theme.css';

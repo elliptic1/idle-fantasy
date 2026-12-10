@@ -4,12 +4,16 @@
    body text, numbers and buttons so they read at phone size), square pixel frames (9-slice border-image from src/ui/icons.ts), flat
    or banded fills, hard 1-pixel shadows. No rounded corners, blur, soft shadows or smooth web
    gradients. --px is one UI pixel, snapped to the game canvas's whole-number scale. */
-/* Symbols Pixelify Sans lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
+/* Symbols Pixelify Sans (Idle Pixel) lacks (arrows, stars, checks, quest glyphs): tools/pixel-symbols.py. */
 @font-face { font-family: 'Idle Symbols'; src: url(./fonts/idle-symbols.woff2) format('woff2'); font-display: block; }
 /* Digits only (t372u: Pixelify's 9 and 5 read as S, its 0 as O): tools/pixel-digits.py. Listed first,
    limited to 0-9 by unicode-range, so numbers use these and every letter stays Pixelify Sans. */
 @font-face { font-family: 'Idle Digits'; src: url(./fonts/idle-digits.woff2) format('woff2'); font-weight: 400; font-display: block; unicode-range: U+0030-0039; }
 @font-face { font-family: 'Idle Digits'; src: url(./fonts/idle-digits-bold.woff2) format('woff2'); font-weight: 700; font-display: block; unicode-range: U+0030-0039; }
+/* The pixel title face: Pixelify Sans (OFL) without ligatures (its fi / fl read as a capital A:
+   "OutAt dyes") and with a clean lowercase e (Todd, 2026-12-10): tools/pixel-font.py. */
+@font-face { font-family: 'Idle Pixel'; src: url(./fonts/idle-pixel.woff2) format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Idle Pixel'; src: url(./fonts/idle-pixel-bold.woff2) format('woff2'); font-weight: 700; font-display: block; }
 :root {
   /* Android edge to edge (t296u): the system bar / cutout insets. env() works on WebView 140+ with
      viewport-fit=cover; Capacitor's SystemBars also injects --safe-area-inset-* from WindowInsets,
@@ -23,7 +27,7 @@
      bundled via @fontsource; its 0/O, 1/l/I, 5/S and 9 are designed to be told apart). Idle Symbols
      follows it for the arrows, stars and quest glyphs. Titles and headers keep the pixel stack. */
   --font: 'Atkinson Hyperlegible', 'Idle Symbols', system-ui, sans-serif;
-  --font-pixel: 'Idle Digits', 'Pixelify Sans', 'Idle Symbols', monospace;
+  --font-pixel: 'Idle Digits', 'Idle Pixel', 'Idle Symbols', monospace;
   /* A hard 1-pixel shadow keeps the contrast; a full UI pixel (--px) only behind pixel titles,
      where it would double the strokes of the smooth body face. */
   --text-shadow: 1px 1px 0 var(--ink);
@@ -71,12 +75,16 @@
 /* Body text is smooth (readable); the pixel titles below stay un-smoothed where the platform allows
    it; pixel images stay crisp. */
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+/* No ligatures anywhere (2026-12-10: the pixel face's fi read as a capital A). Idle Pixel has them
+   removed too, which also covers canvas text; this keeps any other face from joining letters. */
+:root, :root *, :root ::before, :root ::after { font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "dlig" 0; }
 img, canvas { image-rendering: pixelated; }
 /* t398u: the pixel font is for titles and headers only (sheet titles, section headers, modal and
    dialogue titles). Everything else inherits --font. Use .px-title for any new header. */
 .px-title, .sheet-head h1, .px-modal-head h2, .hero-label, .hv-title, .hv-h, .px-dialog-words strong,
 .intro-chapter, .intro-window .intro-name {
   font-family: var(--font-pixel) !important; -webkit-font-smoothing: none; font-smooth: never;
+  font-variant-ligatures: none; font-feature-settings: "liga" 0, "clig" 0, "dlig" 0;
   text-shadow: var(--px) var(--px) 0 var(--ink) !important;
 }
 .hero-label > span { font-family: var(--font) !important; -webkit-font-smoothing: antialiased; text-shadow: var(--text-shadow) !important; }

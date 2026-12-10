@@ -33,9 +33,10 @@ test('SVGs are crisp and sized to the grid', () => {
 });
 
 test('the pixel font and its symbol companion are bundled locally', () => {
-  // t372u: the digits-only face comes first, then Pixelify, then the symbols.
-  assert.match(PIXEL_FONT, /^'Idle Digits', 'Pixelify Sans', 'Idle Symbols'/);
-  assert.ok(existsSync('node_modules/@fontsource/pixelify-sans/latin-400.css'));
+  // t372u: the digits-only face comes first, then Idle Pixel (patched Pixelify Sans), then the symbols.
+  assert.match(PIXEL_FONT, /^'Idle Digits', 'Idle Pixel', 'Idle Symbols'/);
+  assert.ok(existsSync('node_modules/@fontsource/pixelify-sans/files/pixelify-sans-latin-400-normal.woff2'), 'tools/pixel-font.py source');
+  for (const f of ['src/ui/fonts/idle-pixel.woff2', 'src/ui/fonts/idle-pixel-bold.woff2']) assert.ok(existsSync(f) && statSync(f).size > 2000, f);
   const sym = 'src/ui/fonts/idle-symbols.woff2';
   assert.ok(existsSync(sym) && statSync(sym).size > 200);
 });
