@@ -77,12 +77,12 @@ test('flora: roads stay clear, with a tile of margin', () => {
   assert.ok(forest > W * H * 0.12, 'a forest is still dense');
 });
 
-test('flora: biome variants (reeds in marsh, palms on sand, snow rocks on snow); mountains keep peaks', () => {
+test('flora: biome variants (reeds in marsh, palms on sand, only the odd snow rock on snow); no peak sprites on mountains', () => {
   const kinds = (t: number) => { const s = new Set(layoutProps(grid(5, 900, 900, 0, () => t))); s.delete(0); return s; };
   assert.deepEqual([...kinds(Tile.Marsh)].filter(k => k !== Prop.Rock), [Prop.Reed]);
   assert.ok(kinds(Tile.Sand).has(Prop.Palm));
-  assert.deepEqual([...kinds(Tile.Snow)], [Prop.SnowRock]);
-  assert.deepEqual([...kinds(Tile.Mountain)], [Prop.Peak]);
+  for (const k of kinds(Tile.Snow)) assert.equal(k, Prop.SnowRock);
+  assert.equal(kinds(Tile.Mountain).size, 0, 'a mountain is one massif, not a carpet of peak sprites');
   assert.equal(kinds(Tile.Sea).size, 0);
 });
 

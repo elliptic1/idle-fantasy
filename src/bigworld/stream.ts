@@ -150,9 +150,9 @@ export class Chart {
       const dy = alt[y < WIN - 1 ? k + WIN : k] - alt[y > 0 ? k - WIN : k];
       shade[k] = Math.max(-32, Math.min(32, Math.round(-(dx + dy) * 0.9)));
       // Boulders and outcrops on climbable mountainsides (slopes.ts): a steep walkable cell sometimes
-      // carries a rock (snow-capped up in the snow), so the slope reads as rough ground.
+      // carries a rock, so the slope reads as rough ground (not up in the snow: no scattered cubes).
       const grade = Math.hypot(dx, dy) / 8;
-      if (!props[k] && CLIMB[tiles[k]] && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = tiles[k] === Tile.Snow ? Prop.SnowRock : Prop.Rock;
+      if (!props[k] && CLIMB[tiles[k]] && tiles[k] !== Tile.Snow && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = Prop.Rock;
     }
   }
 

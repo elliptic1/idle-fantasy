@@ -71,8 +71,8 @@ const CLEAR = new Uint8Array(16);
 CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
 
 /**
- * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains and cliffs
- * keep the old per-tile rule (peaks and rocks are part of the terrain there).
+ * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains carry none
+ * and cliffs the odd rock (the rock is part of the terrain there).
  */
 export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h), sizes?: Uint8Array): Uint8Array {
   const { w, h, tiles, tid } = inp;
@@ -83,7 +83,9 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const k = y * w + x, t = tiles[k];
     if (t === Tile.Sea || t === Tile.River || CLEAR[t]) continue;
-    if (t === Tile.Mountain) { if (tid[k] % 3 !== 0) out[k] = Prop.Peak; continue; }
+    // Pass 5 (Todd: "all the tiny mountains at the top of the big one look stupid"): no peak sprite
+    // per mountain tile any more; the massif is the heightfield's own shape, rock and snowcap.
+    if (t === Tile.Mountain) continue;
     if (t === Tile.Cliff) { if (tid[k] % 5 === 0) out[k] = Prop.Rock; continue; }
     if (t === Tile.Shallows) { if (tid[k] % 41 === 0) out[k] = Prop.Rock; continue; }
     // Keep paths clear: no props on or right beside roads, bridges and fords.
@@ -104,9 +106,11 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
     let want: number = Prop.None, strength = 0;
     if (g >= r && g > 0.02) {
       // Dense centres, sparse edges.
-      if (u < 0.25 + 0.75 * g) { want = t === Tile.Marsh ? Prop.Reed : t === Tile.Sand ? Prop.Palm : t === Tile.Snow ? Prop.SnowRock : Prop.Tree; strength = g; }
+      // A snowfield grows nothing (a grove of snow-capped rocks read as scattered cubes).
+      if (t !== Tile.Snow && u < 0.25 + 0.75 * g) { want = t === Tile.Marsh ? Prop.Reed : t === Tile.Sand ? Prop.Palm : Prop.Tree; strength = g; }
     } else if (r > 0.02) {
-      if (u < 0.2 + 0.7 * r) { want = t === Tile.Snow ? Prop.SnowRock : Prop.Rock; strength = r; }
+      // Snow: only the odd boulder where an outcrop zone is strongest.
+      if (u < (t === Tile.Snow ? 0.15 * r : 0.2 + 0.7 * r)) { want = t === Tile.Snow ? Prop.SnowRock : Prop.Rock; strength = r; }
     }
     if (want === Prop.None) {
       // Clearings: mostly empty, the odd straggler between zones.

@@ -63,6 +63,8 @@ export const ALT_MAX = 60;
 /** Altitude in tiles above sea level from the lattice fields: plateaus from elevation, ranges from the ridge field. */
 /** Ridge field value where a range's flank begins, and the height it adds at its crest (tiles). */
 export const RANGE_R0 = 0.8, RANGE_H = 30;
+/** Extra height (tiles) of a range's summit massif over its core (stored altitude caps at 63.75). */
+export const SUMMIT_H = 20;
 export function altitudeOf(e: number, ridge: number, pass: number, sea: number) {
   const lift = e - sea;
   if (lift <= 0) return 0;
@@ -72,6 +74,10 @@ export function altitudeOf(e: number, ridge: number, pass: number, sea: number) 
   // rising RANGE_H (was ~120 tiles in ~8, clamped at 64 when stored): still cliff at 2-4 tiles per
   // tile, but with room for switchback trails (trailHeight) from the foothills to the crest.
   if (lift > 0.02 && pass > 0.42 && ridge > RANGE_R0) h += RANGE_H * band01((ridge - RANGE_R0) / 0.17) * band01((pass - 0.42) / 0.08) * band01((lift - 0.02) / 0.02);
+  // Pass 5: the impassable core of a range (ridge > 0.9, pass > 0.5) rises into a summit massif above
+  // the snow line, tallest where the pass field is high (peaks) and lower between (saddles), so a range
+  // reads as one big mountain with its own snowcap rather than a carpet of peak sprites.
+  if (lift > 0.025 && pass > 0.5 && ridge > 0.9) h += SUMMIT_H * band01((ridge - 0.9) / 0.1) * band01((pass - 0.5) / 0.16);
   return h;
 }
 const band01 = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t); };
@@ -226,8 +232,10 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
     const phi = TRAIL_R * (uc + ua) / (2 * ua);
     const off = (ihash(seed ^ (0x7a11 + fam), k, 7) % 1000) / 1000 * 2 * TRAIL_R;
     // Across the slope the band is TRAIL_HALF tiles each side; on near-flat ground (a rounded crest,
-    // a saddle) at least ~3 tiles of u wide, so the top legs meet over it.
-    const g = Math.max(grade, 1.2);
+    // a saddle) at least ~3 tiles of u wide, so the top legs meet over it. Pass 5: on moderate slopes
+    // the band no longer spreads into a wide blob (it was |dh| < 1.56 whatever the grade): about 2-4
+    // tiles wide, so a trail reads as a path of even width.
+    const g = grade < 0.2 ? 1.2 : Math.max(grade, 0.75);
     let best = Infinity, bh = NaN;
     const n0 = Math.floor((h - off) / TRAIL_R);
     for (let n = n0 - 2; n <= n0 + 1; n++) {

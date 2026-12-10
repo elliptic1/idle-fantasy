@@ -7,7 +7,7 @@
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
-import { BLOCKED, TILE_KINDS, Tile, WATER } from './gen';
+import { BLOCKED, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
@@ -203,7 +203,9 @@ export class Ground3D {
       sum += a[k]; n++;
     }
     this.snowFor = chart.anchor;
-    this.snowAlt = n >= 4 ? sum / n / 4 : Infinity;
+    // No snowfield in the chart: the climate's snow line here (gen.snowLine), so a summit massif
+    // still wears a snowcap on its rock (pass 5).
+    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(chart.anchor[2], 0.5);
     return this.snowAlt;
   }
   private snowFor: unknown = null;
@@ -291,10 +293,31 @@ export class Ground3D {
     };
     /** The textured, hill-shaded, hazed ground colour at a chart point. */
     const texel = (x: number, y: number, d: number, res: number, fk: number) => {
-      const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t = tiles[idx];
+      const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t0 = tiles[idx];
       const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
       const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
       const av = heightAt(x, y) * 4;
+      // Pass 5: what is drawn here comes from the four surrounding tile centres (as the height does),
+      // so a trail's edge and the edge of bare rock are smooth curves with a little world-anchored
+      // wobble, not tile-sized stair steps. roadF / rockF: the trail's and the rock's share here.
+      const q0 = tiles[hk], q1 = tiles[hk + 1], q2 = tiles[hk + WIN], q3 = tiles[hk + WIN + 1];
+      const w0 = (1 - ux) * (1 - uy), w1 = ux * (1 - uy), w2 = (1 - ux) * uy, w3 = ux * uy;
+      const roadF = (q0 === Tile.Road ? w0 : 0) + (q1 === Tile.Road ? w1 : 0) + (q2 === Tile.Road ? w2 : 0) + (q3 === Tile.Road ? w3 : 0);
+      const rockF = BLOCKED[q0] * w0 + BLOCKED[q1] * w1 + BLOCKED[q2] * w2 + BLOCKED[q3] * w3;
+      const wx = cI[idx] + x - cx, wy = cJ[idx] + y - cy;
+      const wob = (roadF > 0 && roadF < 1) || (rockF > 0 && rockF < 1) ? 0.09 * Math.sin(wx * 2.3 + wy * 1.1) + 0.07 * Math.sin(wy * 3.1 - wx * 0.7) : 0;
+      const onPath = !WATER[t0] && t0 !== Tile.River && t0 !== Tile.Bridge && roadF + wob > 0.5;
+      let t = t0;
+      if (onPath) t = Tile.Road;
+      else if (t0 === Tile.Road) {
+        // Off the drawn trail on a trail tile: the look of the heaviest non-trail neighbour.
+        let bw = -1;
+        if (q0 !== Tile.Road && w0 > bw) { bw = w0; t = q0; }
+        if (q1 !== Tile.Road && w1 > bw) { bw = w1; t = q1; }
+        if (q2 !== Tile.Road && w2 > bw) { bw = w2; t = q2; }
+        if (q3 !== Tile.Road && w3 > bw) { bw = w3; t = q3; }
+        if (WATER[t] || t === Tile.River) t = Tile.Ground;
+      }
       const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
       const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
       const c1 = CF[ia + 1] + (((CF[ib + 1] - CF[ia + 1]) * m) >> 8);
@@ -335,28 +358,21 @@ export class Ground3D {
           if (res === 8) { const bl = n % 11; if (bl === 0) v += 16; else if (bl === 1) v -= 12; else if (bl === 2) v += 7; }
           else { const bl = n % 13; if (bl === 0) v -= 11; else if (bl === 1) v += 9; else if (n % 97 === 5) { r += 18; g += 10; b += 14; } }
         } else if (t === Tile.Road) {
-          // A mountain trail (gen.ts trailHeight) is cut into the slope: where the ground beside it
-          // drops away, a low kerb of dressed stone; where it rises, the foot of the cut rock.
-          const a0 = alt[idx];
-          const dL = fx < 0.22 && tiles[idx - 1] !== t ? alt[idx - 1] - a0 : 0, dR = fx > 0.78 && tiles[idx + 1] !== t ? alt[idx + 1] - a0 : 0;
-          const dU = fy < 0.22 && tiles[idx - WIN] !== t ? alt[idx - WIN] - a0 : 0, dD = fy > 0.78 && tiles[idx + WIN] !== t ? alt[idx + WIN] - a0 : 0;
-          const lo = Math.min(dL, dR, dU, dD), hi = Math.max(dL, dR, dU, dD);
-          if (lo < -5) {
-            // Stone kerb: pale blocks with dark joints, world-anchored.
-            const along = (dL || dR) ? cJ[idx] + fy : cI[idx] + fx, edgeD = dL ? fx : dR ? 1 - fx : dU ? fy : 1 - fy;
-            const blk = Math.floor(along * 3), joint = along * 3 - blk < 0.14 || edgeD > 0.17;
-            r = 146; g = 140; b = 128; v = joint ? -38 : ((blk * 7 + tid[idx]) % 3) * 6 - (edgeD < 0.05 ? -10 : 0);
-          } else if (hi > 5) {
-            rockAt(av / 4 + 0.6, tid[idx], palA[idx], 0.5, d, true);
-            r = rR; g = rG; b = rB; v = -10;
-          } else {
-            const edge = (fx < 0.18 && tiles[idx - 1] !== t) || (fx > 0.82 && tiles[idx + 1] !== t)
-              || (fy < 0.18 && tiles[idx - WIN] !== t) || (fy > 0.82 && tiles[idx + WIN] !== t);
-            if (edge) v -= 14;
-            else if (n % 17 === 0) v += 14;   // pebbles
-            else if (n % 23 === 1) v -= 9;    // worn hollows
-          }
-        } else if (t === Tile.Sand) {
+          // A worn trail of even width: packed earth (browner and stonier up on the mountain), a paler
+          // worn line down the middle, small stones; its edge is lined with stones on rock and tufts
+          // of grass on grass. depth: how far inside the trail (0 at the edge).
+          const depth = roadF + wob - 0.5, mtn = rockF > 0 || alt[idx] > 40 ? 0.6 : 0;
+          r += (112 - r) * mtn; g += (96 - g) * mtn; b += (78 - b) * mtn;
+          v = (n % 5) - 2;
+          if (depth > 0.3) v += 6;
+          else if (depth < 0.07 && res >= 4) {
+            const st = hash3(tid[idx] ^ 0x5e1, (wx * 5) | 0, (wy * 5) | 0);
+            if (rockF > 0.15 || mtn) { if (st % 3 === 0) { r = 150; g = 145; b = 136; v = st % 2 ? 8 : -6; } else v -= 12; }
+            else if (st % 2 === 0) { const ig = (palA[idx] * TILE_KINDS + Tile.Ground) * 3; r = CF[ig]; g = CF[ig + 1]; b = CF[ig + 2]; v = st % 4 ? 6 : -8; }
+            else v -= 8;
+          } else if (n % 19 === 0) v += 12;   // a small stone
+          else if (n % 29 === 1) v -= 9;      // a hollow
+                } else if (t === Tile.Sand) {
           // Ripples across the dunes.
           const rip = (y * 3 + Math.sin(x * 1.7) * 0.4) % 1;
           if (rip < 0.18) v += 10; else if (rip < 0.3) v -= 6;
@@ -364,9 +380,29 @@ export class Ground3D {
           v -= 10;
           if (n % 5 === 0) v -= 10; else if (n % 7 === 0) v += 8;
         } else if (t === Tile.Mountain || t === Tile.Cliff) {
-          // Impassable rock (never terraced): the shared strata rule (rockAt), no per-texel speckle.
+          // Impassable rock (never terraced): the shared strata rule (rockAt) plus world-anchored detail
+          // that fades with distance: short dark cracks, pale pebbles, a fine grain; hill shading counts
+          // for more on rock, so its faces read lit and shadowed.
           rockAt(av / 4, tid[idx], palA[idx], 0, d, t === Tile.Cliff);
-          r = rR; g = rG; b = rB; v = 0;
+          r = rR; g = rG; b = rB;
+          const det = d < 10 ? 1 : d > 40 ? 0.25 : 1 - (d - 10) / 40 * 0.75;
+          const cr = hash3(tid[idx] ^ 0xc4a, (wx * 6 + wy * 2) | 0, (wy * 3) | 0);
+          v = ((n % 5) - 2) * 1.5 + (cr % 13 === 0 ? -20 : cr % 23 === 4 ? 9 : 0) + (n % 31 === 3 ? 12 : 0);
+          v = v * det + (hs | 0) * 0.6;
+          // Moss and scree where the rock meets grass: a soft edge, not a cut.
+          if (rockF < 1 && rockF + wob < 0.8) {
+            const mo = Math.min(1, (0.8 - rockF - wob) / 0.35) * 0.3, ig = (palA[idx] * TILE_KINDS + Tile.Ground) * 3;
+            r += (CF[ig] - 10 - r) * mo; g += (CF[ig + 1] - 6 - g) * mo; b += (CF[ig + 2] - 12 - b) * mo;
+          }
+        }
+        if (rockF > 0 && !BLOCKED[t] && t !== Tile.Road && t !== Tile.Snow && !WATER[t]) {
+          // Grass running up to rock: scree and bare earth thicken toward it.
+          const sc = Math.max(0, Math.min(1, (rockF + wob - 0.12) / 0.4));
+          if (sc > 0) {
+            rockAt(av / 4, tid[idx], palA[idx], 0, d, false);
+            const m2 = sc * (n % 4 === 0 ? 0.95 : 0.6);
+            r += (rR - r) * m2; g += (rG - g) * m2; b += (rB - b) * m2;
+          }
         }
         const k = sK;
         if (k > 0 || t === Tile.Snow) {
@@ -392,21 +428,22 @@ export class Ground3D {
           // Snow by altitude, thickening toward the peaks (no jagged tile-edge streaks); risers and
           // sheer rock hold less of it. Dithered per texel so the edge stays pixel art.
           const line = snowAlt < 1e9 ? snowAlt : av / 4 + 2;
-          const jit = ((n >>> 5) % 9 - 4) / 4;
+          const jit = 0.6 * Math.sin(wx * 0.9 + wy * 0.4) + 0.4 * Math.sin(wy * 1.7 - wx * 1.3);
           let cov = snowCover(av / 4, line, jit);
           if (t === Tile.Snow) cov = Math.max(cov, 0.7);
           // Risers and sheer rock only whiten well above the line: bands of rock between snowy ledges
           // lower down, all white near the peaks.
           if (BLOCKED[t] || (k > 0 && stepPhase(sRaw + sWob) >= TREAD)) cov = Math.min(cov, snowCover(av / 4, line + 9, jit));
-          // A crisp edge: solid inside, dithered only in a narrow band (no camouflage checker).
-          cov = cov < 0.35 ? 0 : cov > 0.65 ? 1 : (cov - 0.35) / 0.3;
-          const is = (palA[idx] * TILE_KINDS + Tile.Snow) * 3;
-          if (res < 8) {
-            // Far off, texels are big: blend rather than dither (no white blocks).
-            if (cov > 0.02) { r += (CF[is] - r) * cov; g += (CF[is + 1] - g) * cov; b += (CF[is + 2] - b) * cov; }
-          } else if (cov > 0 && (n >>> 9) % 100 < cov * 100) {
-            r = CF[is]; g = CF[is + 1]; b = CF[is + 2];
-            v = (n % 13 === 0 ? -10 : n % 53 === 0 ? 20 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -16 : 0);
+          // One snowfield with a soft drifted edge (world-anchored wobble, no per-texel dither or
+          // scattered cubes): blended in over a narrow band, thin snow showing a little rock.
+          cov = cov < 0.3 ? 0 : cov > 0.62 ? 1 : (cov - 0.3) / 0.32;
+          if (cov > 0.01) {
+            const is = (palA[idx] * TILE_KINDS + Tile.Snow) * 3;
+            // Drifts: soft blue-grey hollows in bands across the slope, brighter crests.
+            const dr = (wx * 0.45 + wy * 0.8 + 0.6 * Math.sin(wx * 0.7 - wy * 0.3)) % 1, drift = dr < 0.16 ? -9 : dr < 0.24 ? 5 : 0;
+            const sr = CF[is] + drift, sg = CF[is + 1] + drift, sb = CF[is + 2] + drift * 0.4;
+            r += (sr - r) * cov; g += (sg - g) * cov; b += (sb - b) * cov;
+            v = v * (1 - cov) + cov * ((n % 47 === 0 ? 8 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -14 : 0));
           }
         }
         v += hs | 0;
@@ -431,23 +468,22 @@ export class Ground3D {
     const paint = (sx: number, y0: number, y1: number, col: number, rpt = 0) => {
       const span = y1 - y0;
       if (span > 2 && tFace && rpt > 0) {
-        if (tRoad && span <= 3) { tFace = false; return paint(sx, y0, y1, col, 0); }
+        // A trail's step faces are earth banks (plain shaded spans): stone courses on every small step
+        // read as grey speckle across the path (pass 5). Its edge stones are drawn on the trail itself.
+        if (tRoad) { tFace = false; return paint(sx, y0, y1, col, 0); }
         const is = (tPal * TILE_KINDS + Tile.Snow) * 3;
         const sline = snowAlt < 1e9 ? snowAlt + 7 : 1e9;
         for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
           let cc = col;
           if (row > y0) {
-            const dh = (row - y0) / rpt, hr2 = tH - dh, down = (row - y0) / span;
-            let r: number, g: number, b: number;
-            if (tRoad && dh < 0.9) {
-              // Under a trail's outer edge: a low retaining wall of dressed stone, two courses.
-              const course = Math.floor(dh * 2.4), cf = dh * 2.4 - course;
-              const sh = cf < 0.16 ? -36 : (((course * 31 + tTid) >>> 0) % 3) * 6 - 6;
-              r = 140 + sh; g = 134 + sh; b = 124 + sh;
-            } else {
-              const bh = (Math.floor(hr2 * 1.25) * 2654435761) >>> 0;
-              if (sline < 1e9 && snowCover(hr2, sline, ((bh >>> 8) % 9 - 4) / 4) > 0.5 && bh % 5 !== 0) { r = CF[is] - 6; g = CF[is + 1] - 6; b = CF[is + 2] - 6; }
-              else { rockAt(hr2, tTid, tPal, down, tD, tRock || tRoad); r = rR; g = rG; b = rB; }
+            const hr2 = tH - (row - y0) / rpt, down = (row - y0) / span;
+            rockAt(hr2, tTid, tPal, down, tD, tRock);
+            let r = rR, g = rG, b = rB;
+            if (sline < 1e9) {
+              // Snow lies on the face's ledges, thickening with height: blended in, a soft edge, no
+              // blocks or holes. Shadowed a little (a face is steeper than the snowfield above).
+              const sc = snowCover(hr2, sline, 0), cv = sc < 0.25 ? 0 : sc > 0.75 ? 0.85 : (sc - 0.25) / 0.5 * 0.85;
+              if (cv > 0) { r += (CF[is] - 12 - r) * cv; g += (CF[is + 1] - 10 - g) * cv; b += (CF[is + 2] - 4 - b) * cv; }
             }
             if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
             cc = pack(r, g, b);
