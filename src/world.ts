@@ -66,6 +66,7 @@ import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
+import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
@@ -381,6 +382,11 @@ export class World {
   private readonly spots: Spot[] = [];
   /** Each hero's own drift on top of the loose group (overworld). */
   private drift: Drift | null = null;
+  /** Each hero steering round trunks and rocks on its own (sidestep.ts): visual offsets only. */
+  private readonly sidestep = new Sidestep();
+  private readonly feet: Obstacle[] = [];
+  private readonly stepBase: Pt[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0 }));
+  private readonly stepAt: Pt[] = [];
   /** QA screenshots only: per-hero footstep trails in dungeons (null = off). */
   qaTrails: { x: number; y: number }[][] | null = null;
   private readonly heroAt: { x: number; y: number; d: number }[] = [];
@@ -600,6 +606,7 @@ export class World {
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(this.chartFocus());
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
+    this.sidestep.reset();
     this.reset();
     this.checkRegion(true);
     this.ambSnap = true;
@@ -2508,9 +2515,19 @@ export class World {
         // On a mountainside heroes a tile apart, ahead or beside, stand a whole ledge apart in height:
         // climbing, the party closes up into a tight single file along the trail (the way it walks).
         climbFile(spots, Math.min(1, Math.max(this.climb, this.steep) * 1.6));
+        // Each hero walks round the trunks and rocks in its way on its own (sidestep.ts): a small
+        // visual offset from its spot, looking ahead along the way the party walks. The party's
+        // travel point, speed and arrival are untouched.
+        const hd = chart.dir(this.heading), hl = Math.hypot(hd.x, hd.y) || 1, hx = hd.x / hl, hy = hd.y / hl;
+        let hrx = g3.rx - (g3.rx * hx + g3.ry * hy) * hx, hry = g3.ry - (g3.rx * hx + g3.ry * hy) * hy;
+        const hrl = Math.hypot(hrx, hry) || 1; hrx /= hrl; hry /= hrl;
+        for (let i = 0; i < 4; i++) {
+          const sp = spots[i], q = this.stepBase[i];
+          q.x = pc.x + g3.fx * sp.fwd + g3.rx * sp.lat; q.y = pc.y + g3.fy * sp.fwd + g3.ry * sp.lat;
+        }
+        const feetAt = this.sidestep.step(this.stepBase, hx, hy, hrx, hry, this.nearFeet(pc), dt, this.stepAt);
         for (let i = 3; i >= 0; i--) {
-          const sp = spots[i];
-          let s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
+          let s = proj(feetAt[i].x, feetAt[i].y);
           // Arrival (t400u): the party gathers round the landmark as it would round a foe.
           if (s && arr && arrC && arr.k > 0) {
             const o = ARRIVAL_SPOTS[i], t = proj(arrC.x + g3.fx * o.fwd + g3.rx * o.side, arrC.y + g3.fy * o.fwd + g3.ry * o.side);
@@ -4241,6 +4258,30 @@ export class World {
         ctx.globalAlpha = 1;
       } });
     }
+  }
+
+  /**
+   * Solid footprints (trunks, rocks) within a few tiles of the party, where drawProps stands them
+   * (same jitter inside the tile, same props left out), for the heroes to walk round (sidestep.ts).
+   */
+  private nearFeet(pc: { x: number; y: number }): Obstacle[] {
+    const chart = this.chart, g3 = this.g3, out = this.feet, R = 4;
+    out.length = 0;
+    const x0 = Math.max(1, Math.floor(pc.x) - R), x1 = Math.min(WIN - 2, Math.floor(pc.x) + R);
+    const y0 = Math.max(1, Math.floor(pc.y) - R), y1 = Math.min(WIN - 2, Math.floor(pc.y) + R);
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+      const idx = cy * WIN + cx, prop = chart.props[idx];
+      if (!prop || prop === Prop.Reed) continue;
+      const h = chart.tid[idx];
+      const px = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5, py = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5;
+      const pg = g3.gradeAt(chart, px, py);
+      if (pg > 3 && (prop === Prop.Rock || prop === Prop.SnowRock)) continue;
+      if (pg > G1 && BLOCKED[chart.tiles[idx]] && prop !== Prop.Tree && prop !== Prop.Palm) continue;
+      const r = prop === Prop.Tree ? footprint('tree', chart.tsize[idx]) : prop === Prop.Palm ? footprint('palm', chart.tsize[idx])
+        : prop === Prop.Peak ? footprint('peak') : footprint('rock');
+      if (r > 0) out.push({ x: px, y: py, r });
+    }
+    return out;
   }
 
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
