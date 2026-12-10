@@ -17,7 +17,7 @@ import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
-import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
 import { placeById, placeDanger, placesOf, type PlaceTier } from './bigworld/places';
@@ -59,6 +59,7 @@ const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('v
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
+import { tapCardLayout, tilesAway, type TapCardSide } from './ui/mapTap';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
@@ -945,6 +946,10 @@ function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
 }
 /** t385u: a tapped spot on the globe (not a place), kept while the Map is reopened. */
 let mapSpot: Spot | null = null;
+/** Picked from the list below the globe: scroll the globe (and its card) back into view. */
+let mapReveal = false;
+/** Which edge of the globe the tapped-spot card sits on (kept between redraws so it does not jump). */
+let tapSide: TapCardSide = 'bottom';
 
 /** t391u: Map preferences kept in the save (the marker key has been seen). */
 const mapUi = (g: typeof game) => moduleState<{ legend: boolean }>(g, 'mapui', 1, { legend: false });
@@ -999,6 +1004,7 @@ function showMap() {
   // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
+    if (tap && tapAt) placeTap(tap, tapAt);
     const party = marker.step(world.pos, Math.min(0.1, (now - frameAt) / 1000));
     frameAt = now;
     if (fly) {
@@ -1091,7 +1097,33 @@ function showMap() {
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
     `Places known ${known.length} (visited ${visited}) · Shards ${ex.shards}/25`);
-  content.append(canvas, tools);
+  // The globe and, over it, the card for what was just tapped (t-map-tap): no scrolling to see it.
+  const stage = node('div', 'map-stage');
+  stage.append(canvas);
+  const sel = entries.find(j => j.id === mapSelected);
+  const tapAt: V3 | null = sel ? sel.p : mapSpot ? mapSpot.p : null;
+  const tap = sel ? placeTapCard(sel) : mapSpot ? spotTapCard(mapSpot) : null;
+  // Keep the card off the pin: the other edge when it would cover it; on a small phone where it
+  // covers it at either edge, turn the globe once so the pin sits in the strip left above the card.
+  let nudged = false;
+  const placeTap = (card: HTMLElement, p: V3) => {
+    const h = canvas.clientHeight, ch = card.offsetHeight;
+    if (!h || !ch) return;
+    const css = h / MAP_PX;
+    for (let i = 0; i < 3; i++) {
+      const sp = projectGlobe(view, p);
+      const lay = tapCardLayout(sp ? sp.y * css : null, h, ch, tapSide);
+      tapSide = lay.side;
+      if (!lay.nudge || nudged) break;
+      rotateGlobe(view, 0, lay.nudge / css);
+      draw();
+    }
+    nudged = true;
+    card.classList.toggle('top', tapSide === 'top');
+  };
+  if (tap) stage.append(tap);
+  content.append(stage, tools);
+  if (tap && tapAt) placeTap(tap, tapAt);   // place it before the first paint (it is in the page now)
   // t391u: the marker key, shown the first time the Map opens (and from the Key button).
   const ui = mapUi(game);
   if (!ui.legend || legendOpen) content.append(mapLegend());
@@ -1108,9 +1140,9 @@ function showMap() {
     content.append(d);
   }
 
-  const sel = entries.find(j => j.id === mapSelected);
-  if (sel) content.append(placeCard(sel));
-  else if (mapSpot) content.append(spotCard(mapSpot));
+  // The longer story of a selected place (lore, why go, monsters, services) sits below, without
+  // repeating the name line or the travel buttons that are already on the globe card.
+  if (sel) { const more = placeDetails(sel); if (more) content.append(more); }
 
   const chips = node('div', 'map-filters');
   for (const [name] of FILTERS) chips.append(button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); }));
@@ -1141,6 +1173,8 @@ function showMap() {
   }
   requestAnimationFrame(loop);
   close.focus();
+  // After showSheet's own scroll restore (also a microtask): the globe is the first thing in the panel.
+  if (mapReveal) { mapReveal = false; queueMicrotask(() => { content.scrollTop = 0; }); }
 }
 
 const popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
@@ -1174,27 +1208,26 @@ function walkThere(id: string, name: string, p: V3) {
   mapSpot = null;
   save(); sheet.close(); refreshHud();
 }
-/** t384u: the info card for a place tapped on the globe or in the list. */
-function placeCard(j: MapEntry) {
-  const card = node('div', 'map-card px-panel');
+/** The close button on a globe card: clears the selection and the pin. */
+function tapClose() {
+  const x = button('', 'map-tap-x', () => { mapSelected = undefined; mapSpot = null; showMap(); });
+  x.prepend(PixelIcon('close'));
+  x.setAttribute('aria-label', 'Close');
+  return x;
+}
+/** t384u + map-tap: the compact card over the globe for a tapped (or listed) place. */
+function placeTapCard(j: MapEntry) {
+  const card = node('div', 'map-tap px-panel');
   const reg = world.planet.regions[j.region];
-  const place = j.catalog ? placeById(game.seed, j.id) : undefined;
   const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
-  const dist = Math.round(angle(world.pos, j.p) * RADIUS), here = dist < 3;
+  const tiles = angle(world.pos, j.p) * RADIUS, dist = Math.round(tiles), here = dist < 3;
   const head = node('div', 'map-card-head');
-  head.append(glyphIcon(j), node('strong', '', j.name));
-  card.append(head, node('small', '', `${what} · ${reg?.name ?? ''}`));
-  // t391u: been there or not, and why go.
-  card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
-  for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
-  const beasts = unmet(j); // [t416u] the region's Bestiary page
-  if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
-  if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
-  card.append(...threatLines(j.p, j.danger));
-  const services = place ? placeServices(game.seed, place) : [];
-  if (services.length) card.append(node('small', 'map-services', services.join(' · ')));
+  head.append(glyphIcon(j), node('strong', '', j.name), tapClose());
   const going = game.world?.dest?.id === j.id;
-  card.append(node('small', '', here ? 'You are here' : `${etaDH(etaTo(j))} on foot${going ? ' · the party is on its way' : ''}`));
+  card.append(head,
+    node('small', '', `${what} · ${reg?.name ?? ''}${j.visited ? '' : j.rumoured ? ' · heard of' : ' · not yet explored'}`),
+    node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaTo(j))} on foot${going ? ' · on the way' : ''}`),
+    ...threatLines(j.p, j.danger));
   const row = node('div', 'map-card-actions');
   const walk = travelButton('walk', () => walkThere(j.id, j.name, j.p));
   walk.disabled = here || going;
@@ -1203,22 +1236,36 @@ function placeCard(j: MapEntry) {
   card.append(row);
   return card;
 }
-/** t385u: the card for any spot tapped on the globe (lava fields, a tiny island, open sea …). */
-function spotCard(s: Spot) {
-  const card = node('div', 'map-card px-panel');
+/** The rest of a place's card, below the globe: been there, why go, monsters, lore, services. */
+function placeDetails(j: MapEntry) {
+  const place = j.catalog ? placeById(game.seed, j.id) : undefined;
+  const card = node('div', 'map-card map-details px-panel');
+  card.append(node('small', 'map-details-head', `About ${j.name}`));
+  // t391u: been there or not, and why go.
+  card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
+  for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
+  const beasts = unmet(j); // [t416u] the region's Bestiary page
+  if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
+  if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
+  const services = place ? placeServices(game.seed, place) : [];
+  if (services.length) card.append(node('small', 'map-services', services.join(' · ')));
+  return card;
+}
+/** t385u + map-tap: the compact card over the globe for any spot tapped (lava fields, a tiny island, open sea …). */
+function spotTapCard(s: Spot) {
+  const card = node('div', 'map-tap px-panel');
   const head = node('div', 'map-card-head');
-  head.append(node('strong', '', s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`));
-  card.append(head, node('small', '', s.regionName || 'Uncharted lands'));
-  if (s.snapped) card.append(node('p', 'map-lore', s.water ? 'Open water: the party will make for the nearest shore.' : 'No way up there: the party will go as close as the ground allows.'));
-  if (s.sails) card.append(node('small', '', 'The way crosses the sea: the party takes a boat at the coast.'));
+  head.append(node('strong', '', s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`), tapClose());
+  const tiles = angle(world.pos, s.p) * RADIUS, here = tiles < 3;
+  card.append(head, node('small', '', s.regionName || 'Uncharted lands'),
+    node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`));
+  if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
+  if (s.sails) card.append(node('small', 'map-note', 'Crosses the sea: a boat from the coast.'));
   card.append(...threatLines(s.p, s.danger));
-  const t = etaSeconds(game.seed, world.pos, s.p);
-  const here = angle(world.pos, s.p) * RADIUS < 3;
-  card.append(node('small', '', here ? 'You are here' : `${etaDH(t)} on foot`));
   const row = node('div', 'map-card-actions');
   const walk = travelButton('walk', () => walkThere(spotId(s.p), spotName(s), s.p));
   walk.disabled = here;
-  row.append(walk, button('Clear', 'buy', () => { mapSpot = null; showMap(); }));
+  row.append(walk);
   card.append(row);
   return card;
 }
@@ -1249,7 +1296,7 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   row.append(glyphIcon(j), info, b);
   row.addEventListener('click', e => {
     if (e.target === b || b.contains(e.target as Node)) return;
-    mapSelected = j.id; mapSpot = null;
+    mapSelected = j.id; mapSpot = null; mapReveal = true;
     if (mapView) { centreGlobe(mapView, j.p); mapFollow = false; }
     showMap();
   });

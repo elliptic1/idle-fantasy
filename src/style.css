@@ -485,6 +485,26 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* Map. */
 .planet { display: block; margin: 0 auto calc(3 * var(--px)); width: min(58cqw, 280px); height: auto; image-rendering: pixelated; }
 .globe { width: min(72cqw, 340px); touch-action: none; cursor: grab; }
+/* The globe and the card for what was just tapped, overlaid on it so it is never below the fold.
+   The card spans the panel width along the globe's bottom edge, or its top edge (.top) when the
+   pin is low on the globe; it scrolls inside itself if it ever outgrows the globe. */
+.map-stage { position: relative; margin: 0 0 calc(3 * var(--px)); }
+.map-stage .globe { display: block; margin: 0 auto; }
+.map-tap { position: absolute; left: 0; right: 0; bottom: calc(2 * var(--px)); z-index: 2;
+  display: grid; gap: calc(1 * var(--px)); padding: calc(3 * var(--px)) calc(4 * var(--px));
+  max-height: calc(100% - 4 * var(--px)); overflow-y: auto; overscroll-behavior: contain;
+  border-color: var(--gold); box-shadow: 0 calc(2 * var(--px)) 0 rgba(0, 0, 0, 0.45); }
+.map-tap.top { bottom: auto; top: calc(2 * var(--px)); }
+.map-tap .map-card-head { min-height: 0; }
+.map-tap .map-card-head strong { flex: 1 1 auto; font-size: var(--fs-m, 1.1em); color: var(--gold); line-height: 1.15; }
+.map-tap small { line-height: 1.25; }
+.map-tap .map-danger { font-weight: 700; }
+.map-tap .map-warn { color: var(--danger); font-weight: 700; }
+.map-tap .map-note { color: var(--text-dim); }
+.map-tap .map-card-actions { margin-top: calc(1 * var(--px)); }
+.map-tap .travel-btn { min-height: 40px; }
+.map-tap-x { flex: 0 0 auto; min-width: 40px; min-height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.map-details .map-details-head { color: var(--gold); font-weight: 700; }
 .map-tools { display: flex; justify-content: center; gap: calc(3 * var(--px)); margin: 0 0 calc(3 * var(--px)); }
 .map-tools .buy { min-width: 4.2em; }
 .map-filters { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); margin: calc(3 * var(--px)) 0; }
