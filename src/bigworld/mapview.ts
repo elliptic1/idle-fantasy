@@ -7,7 +7,8 @@ import type { Explorer } from './explore';
 import { angle, cross, dot, faceCoords, faceOf, N, norm, RADIUS, type V3 } from './sphere';
 import type { PoiKind } from './gen';
 import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
-import { drawGlyph, pixelRing } from './glyphs';
+import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
+import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
 
 export const MAP_PX = 180;
@@ -29,6 +30,8 @@ export interface GlobeMarker {
   dim?: boolean;
   /** t416u: monsters not yet met live around here (a small purple dot). */
   beasts?: boolean;
+  /** 2026-12-10: a place under the clouds, drawn as a dark outline poking through (no name). */
+  shroud?: boolean;
 }
 export interface GlobeScene {
   explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
@@ -37,6 +40,12 @@ export interface GlobeScene {
   spot?: V3;
   /** Animation clock (seconds) for waves, lava and the selection pulse. */
   time: number;
+  /** 2026-12-10: the cloud layer over the lands not yet visited (updated by the caller). */
+  fog?: CloudFog;
+  /** Centre of the red glow at the far side of the world (the Starforge). */
+  glow?: V3;
+  /** Names of the regions the party has been to, written across them at middle zooms. */
+  regions?: { p: V3; name: string; sea: boolean }[];
 }
 
 export const KIND_COLOR: Record<PoiKind, string> = {
@@ -203,109 +212,241 @@ const hash2 = (i: number, j: number, k: number) => {
 };
 const mix = (a: readonly number[], b: readonly number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const mul = (a: readonly number[], m: number) => [a[0] * m, a[1] * m, a[2] * m];
-const ROCK = [132, 124, 128], SNOW = [236, 240, 248], SAND = [222, 200, 140], LAVA = [255, 120, 40], DEEP = [26, 52, 104];
 
-/** Colour of a terrain cell (biome * 16 + band) with its texture dot (h) and the clock (waves, lava). */
-function terrainColor(v: number, h: number, frame: number): number[] {
-  const biome = v >> 4, bnd = v & 15, b = BIOMES[biome] ?? BIOMES[0];
+/**
+ * The map's own clean palette (2026-12-10, "cleaner, less random"): one flat colour per biome, read
+ * like an atlas, with height shown by a light hillshade instead of random speckle. Sea by depth.
+ */
+export const MAP_BIOME: readonly (readonly [number, number, number])[] = [
+  [122, 178, 96],   // 0 plains
+  [52, 116, 70],    // 1 forest
+  [224, 194, 126],  // 2 desert
+  [92, 118, 90],    // 3 swamp
+  [226, 234, 242],  // 4 tundra
+  [70, 54, 54],     // 5 lava fields
+  [180, 192, 128],  // 6 coast lowlands
+  [156, 158, 104],  // 7 hills
+  [132, 122, 116],  // 8 mountains
+  [84, 66, 108],    // 9 the Veil
+];
+const SEA_DEEP = [20, 46, 98], SEA = [32, 82, 148], SHALLOW = [70, 140, 190], ICE = [206, 222, 236];
+const SNOW = [244, 246, 252], ROCK = [118, 110, 108], LAVA = [255, 112, 40];
+const FOAM = [196, 226, 238];
+
+/** Clean terrain colour of a cell (biome * 16 + band); `h` adds a light texture only close up. */
+export function mapColor(v: number, h: number, textured: boolean): number[] {
+  const biome = v >> 4, bnd = v & 15;
   if (bnd <= 2) {
-    // Sea: deeper is darker; waves glint and move.
-    let c = bnd === 0 ? mix(DEEP, b.water, 0.35) : bnd === 1 ? mix(DEEP, b.water, 0.7) : mix(b.water, [150, 210, 230], 0.25);
-    if (biome === 4) c = mix(c, [200, 220, 235], 0.45);   // polar sea ice
-    if (((h >>> 3) + frame) % 29 === 0) c = mix(c, [235, 245, 255], 0.6);
-    else if (((h >>> 9) + frame * 2) % 47 === 0) c = mix(c, [220, 238, 255], 0.35);
-    return c;
+    const c = bnd === 0 ? SEA_DEEP : bnd === 1 ? SEA : SHALLOW;
+    return biome === 4 ? mix(c, ICE, 0.55) : c;
   }
-  const t = b.turf, r = h % 16;
+  let c: number[] = (MAP_BIOME[biome] ?? MAP_BIOME[0]) as unknown as number[];
+  if (biome === 8 || (biome === 4 && bnd >= 7) || bnd >= 9) {
+    // Rock, then snow on the high peaks.
+    c = bnd >= 11 ? SNOW : bnd === 10 ? mix(ROCK, SNOW, 0.5) : bnd === 9 ? mul(ROCK, 0.85) : biome === 4 ? mix(c, ROCK, 0.3) : mix(c, ROCK, 0.5);
+  } else if (bnd >= 6) c = mix(c, ROCK, 0.08 * (bnd - 5));
+  if (biome === 5 && h % 16 < 2) return LAVA;
+  if (!textured) return c;
+  const r = h % 16;
   switch (biome) {
-    case 1: return r < 6 ? mul(t, 0.62) : r < 8 ? mul(t, 1.15) : t;                       // forest: tree clusters
-    case 2: return r < 3 ? mix(t, SAND, 0.6) : r === 3 ? mul(t, 0.82) : t;                 // desert: dune stipple
-    case 3: return r < 4 ? mix(t, b.water, 0.7) : r < 6 ? mul(t, 0.75) : t;                // swamp: pools
-    case 4: return r < 5 ? SNOW : mix(t, SNOW, 0.35);                                      // tundra: snow
-    case 5: return (r < 2 || ((h >>> 5) + frame) % 13 === 0) ? LAVA : r < 6 ? mul(t, 0.6) : t;   // lava: glowing cracks
-    case 7: return r < 4 ? mul(t, 0.8) : r < 6 ? mul(t, 1.12) : t;                          // hills
-    case 8: {                                                                               // mountains: rock, snowcaps
-      const rock = mix(t, ROCK, 0.6);
-      if (bnd >= 10) return r < 10 ? SNOW : rock;
-      return r < 5 ? mul(rock, 0.7) : r < 8 ? mul(rock, 1.2) : rock;
-    }
-    case 6: return bnd === 3 ? (r < 3 ? mul(SAND, 0.9) : SAND) : (r < 3 ? mul(t, 0.85) : t);   // coast: beaches
-    case 9: return r < 3 ? [170, 120, 220] : r < 5 ? mul(t, 0.7) : t;                        // the Veil
-    default: return r < 2 ? mix(t, [250, 236, 140], 0.5) : r < 4 ? mul(t, 0.88) : t;        // plains: flowers
+    case 1: return r < 4 ? mul(c, 0.8) : c;                     // tree clumps
+    case 2: return r < 2 ? mul(c, 1.07) : c;                    // dunes
+    case 3: return r < 3 ? mix(c, SHALLOW, 0.5) : c;            // pools
+    case 0: return h % 97 === 0 ? mix(c, [246, 230, 140], 0.45) : c;  // a few flowers
+    default: return r < 2 ? mul(c, 0.93) : c;
   }
 }
 
 /**
- * Per-pixel geometry and lookups for one view (rebuilt only when the view, the fog or the terrain
- * detail changes): animation frames then only recolour (waves, lava), which keeps the Map cheap.
- * kind: 0 space, 1 rim, 2 terrain cell (v = biome*16+band), 3 explored fog cell (v = packed cell).
+ * Per-pixel geometry, base colour and animation hints for one view (rebuilt only when the view, the
+ * fog, the clouds or the terrain detail change). Frames then only add the moving bits (wave glints,
+ * lava, the red glow's beat), which keeps spinning and zooming smooth on a phone.
+ * kind: 0 space, 1 rim, 2 terrain cell, 3 explored fog cell.
  */
-interface PixCache { key: string; kind: Uint8Array; v: Uint16Array; h: Uint32Array; shade: Float32Array; seen: Uint8Array; complete: boolean }
+interface PixCache {
+  key: string; complete: boolean;
+  kind: Uint8Array; h: Uint32Array; band: Uint8Array;
+  /** Base colour (cloud included), 3 bytes a pixel. */
+  rgb: Uint8ClampedArray;
+  /** Cloud opacity (0..1) and the red glow's strength (0..1). */
+  cloud: Float32Array; glow: Float32Array;
+  /** 1 open water (glints), 2 lava. */
+  anim: Uint8Array;
+}
 let pix: PixCache | null = null;
 const PIX = MAP_PX * MAP_PX;
+const cov = { cover: 0, sea: 0 };
+const NG = HALF + 1;
+const gridNoise = new Float32Array(NG * NG);
+/** Cloud noise at pixel (x, y), from the half-resolution grid. */
+function noiseAt(x: number, y: number) {
+  const gx = x >> 1, gy = y >> 1, tx = (x & 1) * 0.5, ty = (y & 1) * 0.5;
+  const g = gy * NG + gx, g1 = gx + 1 < NG ? g + 1 : g, g2 = gy + 1 < NG ? g + NG : g, g3 = gy + 1 < NG ? g1 + NG : g1;
+  return (gridNoise[g] * (1 - tx) + gridNoise[g1] * tx) * (1 - ty) + (gridNoise[g2] * (1 - tx) + gridNoise[g3] * tx) * ty;
+}
 
 function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
-  const c = pix && pix.kind.length === PIX ? pix : { key, kind: new Uint8Array(PIX), v: new Uint16Array(PIX), h: new Uint32Array(PIX), shade: new Float32Array(PIX), seen: new Uint8Array(PIX), complete: true };
+  const c: PixCache = pix && pix.kind.length === PIX ? pix : {
+    key, complete: true, kind: new Uint8Array(PIX), h: new Uint32Array(PIX), band: new Uint8Array(PIX),
+    rgb: new Uint8ClampedArray(PIX * 3), cloud: new Float32Array(PIX), glow: new Float32Array(PIX), anim: new Uint8Array(PIX),
+  };
   c.key = key; c.complete = true;
-  const e = cross(v.u, v.c), k = HALF * v.zoom, ex = s.explorer, ter = s.terrain;
+  const e = cross(v.u, v.c), k = HALF * v.zoom, ex = s.explorer, ter = s.terrain, fog = s.fog, gl = s.glow;
   const lvl = levelFor(v.zoom), n = BASE << lvl;
-  const detail = v.zoom >= DETAIL_ZOOM, dim = v.zoom >= 12;
+  const detail = v.zoom >= DETAIL_ZOOM, textured = v.zoom >= 24;
+  const oct = cloudOctaves(v.zoom);
   // Texture dots about a pixel apiece at globe zooms; close up, patches of the finest cells (no static).
   const tn = v.zoom > 96 ? BASE << 9 : n * 2;
+  const sea = new Uint8Array(PIX);
+  // Cloud noise on a half-resolution grid, bilinear between (soft clouds lose nothing; 4x cheaper).
+  // Grid points off the disc use the nearest point on the rim.
+  if (fog) {
+    for (let gy = 0, g = 0; gy < NG; gy++) for (let gx = 0; gx < NG; gx++, g++) {
+      let X = (gx * 2 + 0.5 - HALF) / k, Y = -(gy * 2 + 0.5 - HALF) / k;
+      const r2 = X * X + Y * Y;
+      if (r2 > 0.998) { const r = Math.sqrt(r2 / 0.998); X /= r; Y /= r; }
+      const Z = Math.sqrt(Math.max(0, 1 - X * X - Y * Y));
+      gridNoise[g] = cloudNoise([X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]], oct, s.terrain.seed);
+    }
+  }
   for (let y = 0, o = 0; y < MAP_PX; y++) {
     for (let x = 0; x < MAP_PX; x++, o++) {
       const X = (x + 0.5 - HALF) / k, Y = -(y + 0.5 - HALF) / k;
       const r2 = X * X + Y * Y;
-      if (r2 > 1) { c.kind[o] = r2 < 1.02 * 1.02 ? 1 : 0; continue; }
+      c.cloud[o] = 0; c.glow[o] = 0; c.anim[o] = 0; c.band[o] = 0;
+      if (r2 > 1) {
+        c.kind[o] = r2 < 1.02 * 1.02 ? 1 : 0;
+        // The glow spills past the horizon a little when its source is just round the back.
+        if (gl) {
+          const r = Math.sqrt(r2), hx = X / r, hy = Y / r;
+          const d = (hx * e[0] + hy * v.u[0]) * gl[0] + (hx * e[1] + hy * v.u[1]) * gl[1] + (hx * e[2] + hy * v.u[2]) * gl[2];
+          const out = (r - 1) * k;
+          c.glow[o] = out < 14 ? glowAt(d) * Math.exp(-out / 4) * 0.8 : 0;
+        }
+        continue;
+      }
       const Z = Math.sqrt(1 - r2);
       const p: V3 = [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]];
       const face = faceOf(p), fc = faceCoords(p, face);
       const ti = Math.min(N - 1, Math.max(0, Math.floor(fc.a))), tj = Math.min(N - 1, Math.max(0, Math.floor(fc.b)));
-      c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);
-      c.shade[o] = 0.68 + 0.32 * Z;
+      const h = c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);
+      const lit = 0.7 + 0.3 * Z;
+      if (gl) c.glow[o] = glowAt(p[0] * gl[0] + p[1] * gl[1] + p[2] * gl[2]);
       const cell = detail ? ex.cell(face, ti, tj) : null;
+      let col: number[];
       if (cell) {
         c.kind[o] = 3;
-        c.v[o] = cell.palette | (cell.water ? 16 : 0) | (cell.blocked ? 32 : 0) | (cell.dread ? 64 : 0);
-        continue;
+        const turf = (MAP_BIOME[cell.palette] ?? MAP_BIOME[0]) as unknown as number[];
+        col = cell.water ? (cell.palette === 5 ? BIOMES[5].water : SHALLOW) : cell.blocked ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(turf, 0.86) : turf);
+        if (cell.dread) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
+        if (cell.water) { c.anim[o] = 1; sea[o] = 1; }
+        col = mul(col, lit);
+      } else {
+        const at = ter.at(face, fc.a, fc.b, lvl);
+        if (at.k < lvl) c.complete = false;
+        c.kind[o] = 2;
+        const bnd = at.v & 15, biome = at.v >> 4;
+        c.band[o] = bnd;
+        if (bnd <= 2) { sea[o] = 1; c.anim[o] = 1; } else if (biome === 5 && h % 16 < 2) c.anim[o] = 2;
+        col = mul(mapColor(at.v, h, textured), lit);
+        // Clouds over the lands the party has not been to (the sea only partly; peaks poke through).
+        if (fog) {
+          fog.sample(face, fc.a, fc.b, cov);
+          if (cov.cover > 0.001) {
+            const nz = noiseAt(x, y);
+            let a = cloudAlpha(cov.cover, cov.sea, nz, bnd);
+            // The far side of the world (the Veil, where the glow is) lies under a thick deck, fading out softly.
+            if (gl) {
+              const d = p[0] * gl[0] + p[1] * gl[1] + p[2] * gl[2], t = Math.min(1, Math.max(0, (d - 0.94) / 0.038));
+              if (t > 0) a = Math.max(a, t * t * (3 - 2 * t) * cov.cover * (0.92 + 0.08 * nz));
+            }
+            if (a > 0.002) {
+              c.cloud[o] = a;
+              // Puffs: brighter tops, blue-grey hollows, lit like the globe.
+              const t = Math.min(1, Math.max(0, (nz - 0.3) * 1.6));
+              const cl = lit + 0.08;
+              col = mix(col, [(168 + 82 * t) * cl, (176 + 76 * t) * cl, (198 + 56 * t) * cl], a);
+            }
+          }
+        }
       }
-      const at = ter.at(face, fc.a, fc.b, lvl);
-      if (at.k < lvl) c.complete = false;
-      c.kind[o] = 2; c.v[o] = at.v;
-      // Unexplored is dimmer and cooler once the view is close enough for walked land to show.
-      c.seen[o] = !dim || ex.chunkSeen(face, ti, tj) ? 1 : 0;
+      c.rgb[o * 3] = col[0]; c.rgb[o * 3 + 1] = col[1]; c.rgb[o * 3 + 2] = col[2];
+    }
+  }
+  // Second pass: hillshade from the height step up-left, and surf where the sea meets the land.
+  const foam = v.zoom >= 6;
+  for (let y = 1, o = MAP_PX + 1; y < MAP_PX - 1; y++, o += 2) {
+    for (let x = 1; x < MAP_PX - 1; x++, o++) {
+      if (c.kind[o] !== 2) continue;
+      const cl = c.cloud[o], vis = 1 - cl;
+      // A peak above the cloud deck casts a shadow on it, down and to the right.
+      if (cl > 0.3) {
+        const up = o - MAP_PX - 1;
+        if (c.band[up] >= 9 && c.cloud[up] < 0.2) { c.rgb[o * 3] *= 0.74; c.rgb[o * 3 + 1] *= 0.76; c.rgb[o * 3 + 2] *= 0.82; }
+      }
+      if (vis < 0.05) continue;
+      let f = 1;
+      if (!sea[o]) {
+        const up = o - MAP_PX - 1;
+        if (c.kind[up] === 2 && !sea[up]) f += Math.max(-2, Math.min(2, c.band[up] - c.band[o])) * -0.07 * vis;
+        // A lone speck of land in the sea reads as noise: show it as shallows (islands of 2+ pixels stay).
+        if (sea[o - 1] + sea[o + 1] + sea[o - MAP_PX] + sea[o + MAP_PX] >= 4) {
+          const a = vis;
+          c.rgb[o * 3] += (SHALLOW[0] * 0.9 - c.rgb[o * 3]) * a; c.rgb[o * 3 + 1] += (SHALLOW[1] * 0.9 - c.rgb[o * 3 + 1]) * a; c.rgb[o * 3 + 2] += (SHALLOW[2] * 0.9 - c.rgb[o * 3 + 2]) * a;
+          f = 1;
+        }
+      } else if (foam && (!sea[o - 1] || !sea[o + 1] || !sea[o - MAP_PX] || !sea[o + MAP_PX])) {
+        const a = 0.35 * vis;
+        c.rgb[o * 3] += (FOAM[0] - c.rgb[o * 3]) * a; c.rgb[o * 3 + 1] += (FOAM[1] - c.rgb[o * 3 + 1]) * a; c.rgb[o * 3 + 2] += (FOAM[2] - c.rgb[o * 3 + 2]) * a;
+        c.anim[o] = 0;
+      }
+      if (f !== 1) { c.rgb[o * 3] *= f; c.rgb[o * 3 + 1] *= f; c.rgb[o * 3 + 2] *= f; }
     }
   }
   return c;
 }
+
+const SPACE = [14, 16, 30], RIM = [40, 60, 110];
 
 export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: GlobeView, s: GlobeScene) {
   const data = img.data;
   const k = HALF * v.zoom;
   s.terrain.frame();
   const frame = Math.floor(s.time * 4);
-  const key = `${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}`;
+  const key = `${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}`;
   if (!pix || pix.key !== key || !pix.complete) pix = buildPixels(v, s, key);
-  const c = pix;
+  const c = pix, rgb = c.rgb;
+  const beat = glowPulse(s.time);
   for (let o = 0, a = 0; o < PIX; o++, a += 4) {
     const kd = c.kind[o];
-    let col: number[];
-    if (kd === 0) col = [14, 16, 30];
-    else if (kd === 1) col = [40, 60, 110];
-    else if (kd === 3) {
-      const pv = c.v[o], b = BIOMES[pv & 15] ?? BIOMES[0], h = c.h[o];
-      col = pv & 16 ? mix(b.water, [235, 245, 255], ((h >>> 3) + frame) % 29 === 0 ? 0.5 : 0) : pv & 32 ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(b.turf, 0.8) : b.turf);
-      if (pv & 64) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
-      col = mul(col, c.shade[o]);
-    } else {
-      col = terrainColor(c.v[o], c.h[o], frame);
-      if (!c.seen[o]) col = [col[0] * 0.62 + 8, col[1] * 0.62 + 10, col[2] * 0.62 + 24];
-      col = mul(col, c.shade[o]);
+    let r: number, g: number, b: number;
+    if (kd === 0) { r = SPACE[0]; g = SPACE[1]; b = SPACE[2]; }
+    else if (kd === 1) { r = RIM[0]; g = RIM[1]; b = RIM[2]; }
+    else {
+      r = rgb[o * 3]; g = rgb[o * 3 + 1]; b = rgb[o * 3 + 2];
+      const an = c.anim[o];
+      if (an) {
+        const h = c.h[o], open = 1 - c.cloud[o];
+        if (an === 1) {
+          // Waves glint and move (only where the sea shows).
+          const t = ((h >>> 3) + frame) % 97 === 0 ? 0.5 : ((h >>> 9) + frame * 2) % 151 === 0 ? 0.3 : 0;
+          if (t) { const w = t * open; r += (235 - r) * w; g += (245 - g) * w; b += (255 - b) * w; }
+        } else if (((h >>> 5) + frame) % 13 === 0) { r = r * 0.6; g = g * 0.6; b = b * 0.6; }   // lava cracks flicker
+      }
     }
-    data[a] = col[0]; data[a + 1] = col[1]; data[a + 2] = col[2]; data[a + 3] = 255;
+    const gw = c.glow[o];
+    if (gw > 0.004) {
+      // The red glow at the far side: it beats like a heart, brightest where it lights the cloud.
+      // Light, not paint: added to what is there, reddest on the cloud it shines up through.
+      const w = gw * beat * (kd >= 2 ? 0.5 + 0.5 * c.cloud[o] : 1);
+      r += (255 - r) * w; g = g * (1 - 0.75 * w) + 40 * w; b = b * (1 - 0.8 * w) + 24 * w;
+    }
+    data[a] = r; data[a + 1] = g; data[a + 2] = b; data[a + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
 
+  // The names of the regions the party knows, across the land at middle zooms (an atlas look).
+  if (s.regions?.length && v.zoom >= REGION_LABEL_ZOOM[0] && v.zoom <= REGION_LABEL_ZOOM[1]) regionLabels(ctx, v, s.regions);
   // Where the party has been (sampled trail).
   if (s.trail?.length) {
     ctx.fillStyle = '#ffffffaa';
@@ -341,6 +482,14 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   const shown = clusterMarkers(v, s.markers, s.selected);
   shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
   for (const { m, sp, n } of shown) {
+    if (m.shroud) {
+      // Under the clouds: only an outline, as if something tall breaks the cloud top.
+      ctx.globalAlpha = 0.78;
+      drawSilhouette(ctx, m.glyph, sp.x, sp.y, '#3c3854', sc);
+      ctx.globalAlpha = 1;
+      if (n > 1) digits(ctx, n > 9 ? '9+' : String(n), Math.round(sp.x) + 3 * sc, Math.round(sp.y) - 5 * sc - 2, '#10121e', '#d8d4ec');
+      continue;
+    }
     if (m.faint) ctx.globalAlpha = 0.55;
     else if (m.dim) ctx.globalAlpha = 0.72;
     if (m.ring) pixelRing(ctx, sp.x, sp.y, 6 * sc, m.ring);
@@ -356,7 +505,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.textAlign = 'center';
     const taken: number[][] = [];
     for (const { m, sp, n } of [...shown].sort((a, b) => (b.m.rank ?? 0) - (a.m.rank ?? 0))) {
-      if (n > 1 || !m.label || m.id === s.selected) continue;
+      if (n > 1 || !m.label || m.shroud || m.id === s.selected) continue;
       const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y) + 5 * sc + 7;
       const r = [x - w / 2, y - 7, x + w / 2, y + 2];
       if (r[0] < 0 || r[2] > MAP_PX || r[3] > MAP_PX || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
@@ -416,6 +565,29 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     // Not snapped to whole pixels: close up the marker glides as the party walks (t395u).
     ctx.fillStyle = '#10121e'; ctx.fillRect(pp.x - 3.5, pp.y - 3.5, 7, 7);
     ctx.fillStyle = '#ff5a5a'; ctx.fillRect(pp.x - 2.5, pp.y - 2.5, 5, 5);
+  }
+}
+
+/** Region names are written between these zooms (too small to read below, too big to matter above). */
+export const REGION_LABEL_ZOOM = [4, 160] as const;
+function regionLabels(ctx: CanvasRenderingContext2D, v: GlobeView, regions: { p: V3; name: string; sea: boolean }[]) {
+  ctx.font = `8px ${PIXEL_FONT}`;
+  ctx.textAlign = 'center';
+  const taken: number[][] = [];
+  for (const r of regions) {
+    const sp = projectGlobe(v, r.p);
+    if (!sp || sp.z < 0.25) continue;
+    const text = r.name.toUpperCase();
+    const w = Math.ceil(ctx.measureText(text).width), x = Math.round(sp.x), y = Math.round(sp.y);
+    const box = [x - w / 2 - 2, y - 8, x + w / 2 + 2, y + 3];
+    if (box[0] < 1 || box[2] > MAP_PX - 1 || box[1] < 1 || box[3] > MAP_PX - 1 || taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
+    taken.push(box);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = '#10121e';
+    ctx.fillText(text, x + 1, y + 1);
+    ctx.fillStyle = r.sea ? '#bfe4ff' : '#fff2cc';
+    ctx.fillText(text, x, y);
+    ctx.globalAlpha = 1;
   }
 }
 

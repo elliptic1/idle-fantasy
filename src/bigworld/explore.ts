@@ -1,6 +1,6 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
-import { BLOCKED, CHUNK, chunkKey, dread, offset, WATER, type PoiKind } from './gen';
-import { tileOf, type V3 } from './sphere';
+import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, WATER, type PoiKind } from './gen';
+import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
 
 export interface JournalEntry { id: string; kind: PoiKind; name: string; region: number; p: V3; at: number }
 export interface WorldSave {
@@ -36,6 +36,12 @@ export interface WorldSave {
   farm?: boolean;
   /** Where the party last regrouped after a wipe. */
   camp?: V3;
+  /**
+   * Globe fog of war (2026-12-10): the regions the party has set foot in, as a base64 bitset of
+   * REGION_COUNT bits. The World Map clears the clouds over them. Older saves derive it on load
+   * from the fog, journal and trail.
+   */
+  regions?: string;
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */
   interiors?: Record<string, InteriorProgress>;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
@@ -85,6 +91,11 @@ export class Explorer {
   private recs = new Map<string, Uint8Array>();
   cellsSeen = 0;
 
+  /** Regions the party has been in (bitset, see WorldSave.regions); `regionsVersion` bumps on change. */
+  private regionBits: Uint8Array = new Uint8Array(Math.ceil(REGION_COUNT / 8));
+  regionsVersion = 0;
+  private regionCheckedAt: V3 | null = null;
+
   constructor(readonly seed: number, readonly save: WorldSave) {
     save.fog ??= {};
     save.journal ??= [];
@@ -95,7 +106,48 @@ export class Explorer {
       const r = dec(v);
       if (r) { this.recs.set(k, r); this.cellsSeen += popcount(r, 0); } else delete save.fog[k];
     }
+    this.loadRegions();
   }
+
+  /** Read the visited-region bitset, or derive it for a save from before the globe fog. */
+  private loadRegions() {
+    const bits = this.save.regions ? decBits(this.save.regions, this.regionBits.length) : null;
+    if (bits) { this.regionBits = bits; return; }
+    // Derive: every journal place, every trail sample, every fog chunk, and where the party stands.
+    const seen = new Set<number>();
+    try {
+      for (const j of this.save.journal ?? []) if (j.region >= 0 && j.region < REGION_COUNT) seen.add(j.region);
+      const pts: V3[] = [...(this.save.trail ?? [])];
+      if (Array.isArray(this.save.p)) pts.push(this.save.p);
+      for (const k of this.recs.keys()) {
+        const [f, cx, cy] = k.split(':').map(Number);
+        if (f >= 0 && f < 6) pts.push(fromFace(f, (cx + 0.5) * CHUNK, (cy + 0.5) * CHUNK));
+      }
+      // Fog chunks crowd together: one lookup per ~1,000 tiles is plenty.
+      const done: V3[] = [];
+      for (const p of pts) {
+        if (done.some(q => angle(p, q) * RADIUS < 1000)) continue;
+        done.push(p);
+        seen.add(regionAt(this.seed, p));
+      }
+    } catch { /* a broken save keeps whatever was found */ }
+    for (const id of seen) this.regionBits[id >> 3] |= 1 << (id & 7);
+    this.save.regions = encBits(this.regionBits);
+    this.regionsVersion++;
+  }
+
+  /** Has the party been in region `id`? */
+  regionSeen(id: number) { return id >= 0 && id < REGION_COUNT && !!(this.regionBits[id >> 3] & (1 << (id & 7))); }
+  /** Mark region `id` as visited. Returns true if it is new. */
+  markRegion(id: number) {
+    if (id < 0 || id >= REGION_COUNT || this.regionSeen(id)) return false;
+    this.regionBits[id >> 3] |= 1 << (id & 7);
+    this.save.regions = encBits(this.regionBits);
+    this.regionsVersion++;
+    return true;
+  }
+  /** How many regions the party has been in. */
+  get regionCount() { let n = 0; for (const b of this.regionBits) { let v = b; while (v) { n += v & 1; v >>= 1; } } return n; }
 
   get journal() { return this.save.journal!; }
   get found() { return this.save.found!; }
@@ -103,6 +155,11 @@ export class Explorer {
 
   /** Reveal cells within REVEAL_RADIUS of p. Returns the number of newly seen cells. */
   reveal(p: V3, src: TileSource) {
+    // The globe fog: note the region underfoot every few hundred tiles (regions are ~40,000 across).
+    if (!this.regionCheckedAt || angle(this.regionCheckedAt, p) * RADIUS > 300) {
+      this.regionCheckedAt = p;
+      try { this.markRegion(regionAt(this.seed, p)); } catch { /* planet not ready: next time */ }
+    }
     let fresh = 0;
     const touched = new Set<string>();
     for (let dy = -REVEAL_RADIUS; dy <= REVEAL_RADIUS; dy += 2) {
@@ -188,6 +245,16 @@ export class Explorer {
     this.save.shards!++;
     return true;
   }
+}
+
+const encBits = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+function decBits(s: string, len: number): Uint8Array | null {
+  try {
+    const bin = atob(s);
+    const out = new Uint8Array(len);
+    for (let k = 0; k < Math.min(len, bin.length); k++) out[k] = bin.charCodeAt(k);
+    return out;
+  } catch { return null; }
 }
 
 function popcount(r: Uint8Array, from: number) {

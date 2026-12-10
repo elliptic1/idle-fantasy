@@ -19,10 +19,11 @@ import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
 import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
-import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, glyphName, pixelRing } from './bigworld/glyphs';
-import { placeById, placeDanger, placesOf, type PlaceTier } from './bigworld/places';
+import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
+import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
+import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { etaSeconds, formatEta } from './bigworld/travel';
-import { angle, RADIUS, type V3 } from './bigworld/sphere';
+import { angle, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
 import { danger, displayLevel } from './bigworld/gen';
@@ -900,6 +901,10 @@ interface MapEntry {
   visited: boolean; rumoured: boolean; catalog: boolean; danger: number;
   /** When the party was there (journal), if it was. */
   at?: number;
+  /** 2026-12-10 globe fog: a catalog place not yet known, in a region the party has been to (seen from afar)… */
+  sighted?: boolean;
+  /** …or under the clouds (only its outline shows, and the card keeps its secrets). */
+  shrouded?: boolean;
 }
 let mapView: GlobeView | null = null;
 /** The Map follows the party (set by the Party button, cleared by a drag or Home); kept across reopenings. */
@@ -932,6 +937,37 @@ function mapEntries(): MapEntry[] {
   return dedupePlaces(out);
 }
 
+/** 2026-12-10: tall places (castles, towers, volcanoes, walled cities, ruins) show through the clouds. */
+const TALL = new Set(['castle', 'ruins', 'tower', 'volcano']);
+/**
+ * Places the party has not heard of yet but could find by looking: in a region it has been to, the
+ * place itself (spotted from afar); under the clouds, only the outline of something tall. The final
+ * dungeon never shows through the clouds (the red glow is all there is of it).
+ */
+function mapSights(entries: MapEntry[]): MapEntry[] {
+  const ex = world.explorer, seed = game.seed, have = new Set(entries.map(e => e.id)), out: MapEntry[] = [];
+  for (const q of placesOf(seed)) {
+    if (have.has(q.id)) continue;
+    const seen = ex.regionSeen(q.region);
+    if (!seen && (q.story === 'final' || !(TALL.has(q.kind) || q.tier === 'city'))) continue;
+    out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited: false, rumoured: false, catalog: true, danger: placeDanger(seed, q), sighted: seen, shrouded: !seen });
+  }
+  return out;
+}
+/** Is a spot under the World Map's clouds (not yet explored)? */
+const underCloud = (p: V3, region: number) => !world.explorer.regionSeen(region) && cloudFog(game.seed).coverAt(p) > 0.45;
+/** Where the red glow beats (the Starforge, the final dungeon at the far side of the world). */
+const glowSite = () => placeById(game.seed, STARFORGE_ID)?.p;
+/** Bring the cloud mask up to date with where the party has been. */
+function updateFog() {
+  const fog = cloudFog(game.seed), ex = world.explorer, w = game.world, pos = world.pos;
+  const clear: V3[] = [pos, ...(w?.trail ?? []), ...ex.journal.map(j => j.p)];
+  fog.update(id => ex.regionSeen(id), `${w?.regions ?? ''}|${w?.trail?.length ?? 0}|${ex.journal.length}|${pos.map(v => Math.round(v * 60)).join()}`, clear);
+  return fog;
+}
+/** Names of the regions the party has been to, for the globe. */
+const seenRegions = () => world.planet.regions.filter(r => world.explorer.regionSeen(r.id)).map(r => ({ p: r.p, name: r.name, sea: r.sea }));
+
 /** Cluster rank: the selected place, then armories, cities, towns and ports, castles, the rest. */
 const RANK: Record<string, number> = { town: 5, port: 5, castle: 4, dungeon: 3, volcano: 3, tower: 2, cave: 2, ruins: 2, shrine: 1 };
 /** t391u: what could send the party somewhere: the next armory, active quests, the Walk there goal. */
@@ -945,9 +981,20 @@ function mapReasons(): Reasons {
 }
 /** t416u: monsters around a place the party has not met yet (its region's Bestiary page). */
 const unmet = (e: MapEntry) => { const r = world.planet.regions[e.region]; return r ? placeMonsters(game, r, e.id) : null; };
-function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
+/** Sights are drawn from these zooms: spotted places, then outlines under the clouds. */
+const SIGHT_ZOOM = 10, SHROUD_ZOOM = 14;
+/** Which marker set a zoom wants (the markers are rebuilt when it changes). */
+const markerBucket = (z: number) => (z >= 16 ? 4 : 0) + (z >= SHROUD_ZOOM ? 2 : 0) + (z >= SIGHT_ZOOM ? 1 : 0);
+function globeMarkers(entries: MapEntry[], zoom: number, sights: MapEntry[] = []): GlobeMarker[] {
   const power = partyPower(game), why = mapReasons();
-  return entries.filter(e => e.catalog || zoom >= 16).map(e => {
+  const far: GlobeMarker[] = [];
+  for (const e of sights) {
+    if (e.shrouded ? zoom < SHROUD_ZOOM : zoom < SIGHT_ZOOM) continue;
+    far.push(e.shrouded
+      ? { id: e.id, p: e.p, glyph: glyphName(e.kind, e.tier), shroud: true, rank: -1 }
+      : { id: e.id, p: e.p, label: e.name, glyph: glyphName(e.kind, e.tier), faint: false, armory: armoryAt(game.seed, e.id)?.tier, rank: (RANK[e.kind] ?? 0) + (e.tier === 'city' ? 1 : 0) - 1 });
+  }
+  return far.concat(entries.filter(e => e.catalog || zoom >= 16).map(e => {
     const arm = e.catalog ? armoryAt(game.seed, e.id)?.tier : undefined;
     const mark = placeMark(e, whyGo(e.id, e.p, why));
     return {
@@ -959,7 +1006,7 @@ function globeMarkers(entries: MapEntry[], zoom: number): GlobeMarker[] {
       beasts: mark === 'visited' && (unmet(e)?.unseen ?? 0) > 0, // [t416u] been there, still monsters to find
       rank: (mark === 'goal' ? 20 : 0) + (arm ? 10 : 0) + (e.tier === 'city' ? 1 : 0) + (RANK[e.kind] ?? 0) + (e.catalog ? 2 : 0),
     };
-  });
+  }));
 }
 /** t385u: a tapped spot on the globe (not a place), kept while the Map is reopened. */
 let mapSpot: Spot | null = null;
@@ -987,6 +1034,7 @@ function mapLegend() {
   item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); }, 'Been there (the ring: danger against your party)');
   item(x => { x.fillStyle = '#ffffff'; x.fillRect(5, 1, 1, 11); x.fillStyle = '#ffa040'; x.fillRect(6, 1, 5, 4); }, 'Your Walk there goal');
   item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); x.globalAlpha = 1; beastDot(x, 1, 1); }, 'Monsters you have not met yet live around here (see the Bestiary)'); // [t416u]
+  item(x => { x.fillStyle = '#e8ecf4'; x.fillRect(0, 0, 13, 13); drawSilhouette(x, 'castle', 6, 6, '#3c3854'); }, 'Clouds hide the lands you have not been to. Zoom in: something tall shows through');
   box.append(button('Got it', 'buy', () => { mapUi(game).legend = true; legendOpen = false; save(); showMap(); }));
   return box;
 }
@@ -997,11 +1045,15 @@ function showMap() {
   mapView = view;
   const terrain = globeTerrain(game.seed);
   const entries = mapEntries();
+  // 2026-12-10 globe fog: clouds over the unvisited lands, the red glow at the far side, region names.
+  let fog = updateFog(), fogKey = fog.key;
+  const glow = glowSite();
+  let sights = mapSights(entries), regionNames = seenRegions();
   const canvas = node('canvas', 'planet globe');
   canvas.width = canvas.height = MAP_PX;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(MAP_PX, MAP_PX);
-  let markers = globeMarkers(entries, view.zoom), markerZoom = view.zoom;
+  let markers = globeMarkers(entries, view.zoom, sights), markerZoom = view.zoom;
   let dirty = true, last = 0;
   const draw = () => { dirty = true; };
   // The Party / Home buttons fly the view there (t377u); a drag, pinch or wheel takes over at once.
@@ -1034,11 +1086,14 @@ function showMap() {
     if (dirty || now - last > 125) {
       drawnParty = party;
       dirty = false; last = now;
-      if ((markerZoom >= 16) !== (view.zoom >= 16)) { markers = globeMarkers(entries, view.zoom); markerZoom = view.zoom; }
+      fog = updateFog();
+      if (fog.key !== fogKey) { fogKey = fog.key; sights = mapSights(entries); regionNames = seenRegions(); markerZoom = -1; }
+      if (markerBucket(markerZoom) !== markerBucket(view.zoom)) { markers = globeMarkers(entries, view.zoom, sights); markerZoom = view.zoom; }
       const dest = game.world?.dest;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
         markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000, spot: mapSpot?.asked,
+        fog, glow, regions: regionNames,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
       // Finer terrain still filling in: keep drawing.
@@ -1113,11 +1168,11 @@ function showMap() {
   const fromHome = Math.round(angle(world.pos, world.planet.spawn) * RADIUS);
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
-    `Places known ${known.length} (visited ${visited}) · Shards ${ex.shards}/25`);
+    `Places known ${known.length} (visited ${visited}) · Regions explored ${ex.regionCount} · Shards ${ex.shards}/25`);
   // The globe and, over it, the card for what was just tapped (t-map-tap): no scrolling to see it.
   const stage = node('div', 'map-stage');
   stage.append(canvas);
-  const sel = entries.find(j => j.id === mapSelected);
+  const sel = entries.find(j => j.id === mapSelected) ?? sights.find(j => j.id === mapSelected);
   const tapAt: V3 | null = sel ? sel.p : mapSpot ? mapSpot.p : null;
   const tap = sel ? placeTapCard(sel) : mapSpot ? spotTapCard(mapSpot) : null;
   // Keep the card off the pin: the other edge when it would cover it; on a small phone where it
@@ -1234,6 +1289,7 @@ function tapClose() {
 }
 /** t384u + map-tap: the compact card over the globe for a tapped (or listed) place. */
 function placeTapCard(j: MapEntry) {
+  if (j.shrouded) return shroudTapCard(j);
   const card = node('div', 'map-tap px-panel');
   const reg = world.planet.regions[j.region];
   const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
@@ -1242,7 +1298,7 @@ function placeTapCard(j: MapEntry) {
   head.append(glyphIcon(j), node('strong', '', j.name), tapClose());
   const going = game.world?.dest?.id === j.id;
   card.append(head,
-    node('small', '', `${what} · ${reg?.name ?? ''}${j.visited ? '' : j.rumoured ? ' · heard of' : ' · not yet explored'}`),
+    node('small', '', `${what} · ${reg?.name ?? ''}${j.visited ? '' : j.rumoured ? ' · heard of' : j.sighted ? ' · spotted, not yet visited' : ' · not yet explored'}${!j.visited && underCloud(j.p, j.region) ? ' · shrouded in cloud' : ''}`),
     node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaTo(j))} on foot${going ? ' · on the way' : ''}`),
     ...threatLines(j.p, j.danger));
   const row = node('div', 'map-card-actions');
@@ -1253,8 +1309,43 @@ function placeTapCard(j: MapEntry) {
   card.append(row);
   return card;
 }
+/** 2026-12-10: a place under the clouds: tappable, but it keeps its secrets until the party gets there. */
+function shroudTapCard(j: MapEntry) {
+  const card = node('div', 'map-tap px-panel');
+  const head = node('div', 'map-card-head');
+  const icon = node('canvas', 'map-glyph');
+  icon.width = icon.height = 13;
+  drawSilhouette(icon.getContext('2d')!, glyphName(j.kind, j.tier), 6, 6, '#8a84a8');
+  head.append(icon, node('strong', '', 'Unexplored'), tapClose());
+  const tiles = angle(world.pos, j.p) * RADIUS;
+  card.append(head,
+    node('small', '', 'Shrouded in cloud · something tall rises through the cloud top'),
+    node('small', '', `${tilesAway(tiles)} · ${etaDH(etaTo(j))} on foot`),
+    ...threatLines(j.p, j.danger));
+  const row = node('div', 'map-card-actions');
+  row.append(travelButton('walk', () => walkThere(spotId(j.p), 'Unexplored lands', j.p)));
+  card.append(row);
+  return card;
+}
+/** 2026-12-10: the red glow at the far side of the world: a tease, never a spoiler. */
+function glowTapCard(s: Spot) {
+  const card = node('div', 'map-tap px-panel');
+  const head = node('div', 'map-card-head');
+  head.append(node('strong', '', 'A red glow beneath the clouds'), tapClose());
+  const tiles = angle(world.pos, s.p) * RADIUS;
+  card.append(head,
+    node('small', 'map-note', 'At the far side of the world something burns, slow and steady as a heartbeat. No traveller\'s map shows what lies there.'),
+    node('small', '', `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`),
+    ...threatLines(s.p, s.danger));
+  const row = node('div', 'map-card-actions');
+  row.append(travelButton('walk', () => walkThere(spotId(s.p), 'The red glow', s.p)));
+  card.append(row);
+  return card;
+}
 /** The rest of a place's card, below the globe: been there, why go, monsters, lore, services. */
 function placeDetails(j: MapEntry) {
+  if (j.shrouded) return null;
+  const shrouded = !j.visited && underCloud(j.p, j.region);
   const place = j.catalog ? placeById(game.seed, j.id) : undefined;
   const card = node('div', 'map-card map-details px-panel');
   card.append(node('small', 'map-details-head', `About ${j.name}`));
@@ -1263,24 +1354,28 @@ function placeDetails(j: MapEntry) {
   for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
   const beasts = unmet(j); // [t416u] the region's Bestiary page
   if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
-  if (place) card.append(node('p', 'map-lore', j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
-  const services = place ? placeServices(game.seed, place) : [];
+  if (place) card.append(node('p', 'map-lore', shrouded ? 'Only a rumour so far. Unexplored, shrouded in cloud: go and see.' : j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
+  const services = place && !shrouded ? placeServices(game.seed, place) : [];
   if (services.length) card.append(node('small', 'map-services', services.join(' · ')));
   return card;
 }
 /** t385u + map-tap: the compact card over the globe for any spot tapped (lava fields, a tiny island, open sea …). */
 function spotTapCard(s: Spot) {
+  // 2026-12-10 globe fog: under the clouds the card does not say what is there.
+  const hidden = underCloud(s.asked, s.region);
+  const site = glowSite();
+  if (hidden && site && dot(s.asked, site) > Math.cos(GLOW_RADIUS * 1.6)) return glowTapCard(s);
   const card = node('div', 'map-tap px-panel');
   const head = node('div', 'map-card-head');
-  head.append(node('strong', '', s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`), tapClose());
+  head.append(node('strong', '', hidden ? (s.water ? 'Unexplored waters' : 'Unexplored') : s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`), tapClose());
   const tiles = angle(world.pos, s.p) * RADIUS, here = tiles < 3;
-  card.append(head, node('small', '', s.regionName || 'Uncharted lands'),
+  card.append(head, node('small', '', hidden ? (s.water ? 'Glimpsed through a gap in the clouds' : 'Shrouded in cloud') : s.regionName || 'Uncharted lands'),
     node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`));
   if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
   if (s.sails) card.append(node('small', 'map-note', 'Crosses the sea: a boat from the coast.'));
   card.append(...threatLines(s.p, s.danger));
   const row = node('div', 'map-card-actions');
-  const walk = travelButton('walk', () => walkThere(spotId(s.p), spotName(s), s.p));
+  const walk = travelButton('walk', () => walkThere(spotId(s.p), hidden ? 'Unexplored lands' : spotName(s), s.p));
   walk.disabled = here;
   row.append(walk);
   card.append(row);

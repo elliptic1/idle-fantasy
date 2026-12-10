@@ -198,6 +198,14 @@ export function drawGlyph(ctx: CanvasRenderingContext2D, name: string, x: number
   }
 }
 
+/** A glyph's shape in one colour (2026-12-10: places under the World Map's clouds show only this). */
+export function drawSilhouette(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, color: string, scale = 1) {
+  const g = G[name] ?? G.sight;
+  const s = Math.max(1, Math.round(scale)), x1 = Math.round(x) - 4 * s - (s > 1 ? s >> 1 : 0), y1 = Math.round(y) - 4 * s - (s > 1 ? s >> 1 : 0);
+  ctx.fillStyle = color;
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 9; c++) if (g[r][c] !== '.') ctx.fillRect(x1 + c * s, y1 + r * s, s, s);
+}
+
 /** A 1-pixel ring (midpoint circle), for danger rings and the selection pulse. */
 export function pixelRing(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) {
   cx = Math.round(cx); cy = Math.round(cy);
