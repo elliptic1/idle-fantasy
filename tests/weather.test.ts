@@ -115,12 +115,16 @@ test('music: rainy days with the rain theme play it outdoors; dungeons keep thei
   assert.equal(d.update({ ...c }, 5).theme, 'forest', 'back at once when it clears');
 });
 
-test('rain beds: levels follow the weather (roof patter only in town, snow is only wind)', () => {
+test('rain stems: levels follow the weather (roof patter only in town, snow is only wind)', () => {
   const base = { precip: 'rain' as const, wet: 0.8, storm: false, inTown: false, sinceRain: 0, bolts: 0 };
   const field = RainSound.levels(base), town = RainSound.levels({ ...base, inTown: true }), snow = RainSound.levels({ ...base, precip: 'snow' });
-  assert.ok(field.hiss > 0 && field.body > 0 && field.roof === 0 && field.wind === 0);
-  assert.ok(town.roof > 0);
-  assert.ok(snow.hiss === 0 && snow.body === 0 && snow.wind > 0);
-  const dry = RainSound.levels({ ...base, wet: 0 });
+  assert.ok(field.field > 0 && field.heavy > 0 && field.roof === 0 && field.wind === 0);
+  assert.ok(town.roof > 0 && town.field < field.field);
+  assert.ok(snow.field === 0 && snow.heavy === 0 && snow.wind > 0);
+  const dry = RainSound.levels({ ...base, precip: null, wet: 0, sinceRain: Infinity });
   assert.ok(Object.values(dry).every(v => v === 0));
+  const after = RainSound.levels({ ...base, precip: null, wet: 0, sinceRain: 10 });
+  assert.ok(after.drip > 0 && after.field === 0, 'eaves keep dripping after the rain');
+  const light = RainSound.levels({ ...base, wet: 0.2 }), hard = RainSound.levels({ ...base, wet: 1 });
+  assert.ok(light.heavy === 0 && hard.heavy > light.heavy && hard.field > light.field, 'a downpour layers on as it gets harder');
 });

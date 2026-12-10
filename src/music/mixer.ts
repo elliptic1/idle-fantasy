@@ -1,5 +1,5 @@
 // Output graph shared by the live game and the offline renderer:
-//   music bus (level) ─┬─────────────────────────► master ─► compressor ─► out
+//   music bus (level) ─┬─────────────────────────► master ─► compressor ─► soft limiter ─► out
 //                      ├─ verb send ─► convolver ─┘
 //                      └─ echo send ─► 2 cross-panned delays ─┘
 // SFX use their own bus and sends into the same reverb/echo.
@@ -29,6 +29,24 @@ function impulse(c: BaseAudioContext, seconds: number, decay: number): AudioBuff
   return buf;
 }
 
+/**
+ * The limiter curve: unity up to 0.7, then a smooth knee toward 0.98. The WaveShaper maps inputs
+ * -1..1 across the curve and holds the end values (about 0.92) beyond that, so its output never
+ * leaves [-0.98, 0.98] whatever goes in.
+ */
+export function softClipCurve(n = 2049): Float32Array<ArrayBuffer> {
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) curve[i] = softClip((i / (n - 1)) * 2 - 1);
+  return curve;
+}
+
+/** The limiter's transfer function on its own (the curve input is -1..1 = signal -1..1). */
+export function softClip(x: number): number {
+  const a = Math.abs(x), knee = 0.7, ceil = 0.98;
+  if (a <= knee) return x;
+  return Math.sign(x) * (knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee)));
+}
+
 export function buildOutput(c: BaseAudioContext, musicOn: boolean, muted: boolean): OutputGraph {
   const comp = c.createDynamicsCompressor();
   comp.threshold.value = -12;
@@ -36,7 +54,14 @@ export function buildOutput(c: BaseAudioContext, musicOn: boolean, muted: boolea
   comp.ratio.value = 12;
   comp.attack.value = 0.003;
   comp.release.value = 0.2;
-  comp.connect(c.destination);
+  // The compressor's 3 ms attack lets the first few ms of a sharp transient (a thunder crack, a
+  // stack of hits) overshoot; a soft clipper after it keeps every sample inside [-1, 1] without
+  // the hard edges that sound scratchy.
+  const limit = c.createWaveShaper();
+  limit.curve = softClipCurve();
+  limit.oversample = 'none';
+  comp.connect(limit);
+  limit.connect(c.destination);
 
   const master = c.createGain();
   master.gain.value = muted ? 0 : 1;

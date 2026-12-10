@@ -13,6 +13,7 @@ import { Director, DEFAULT_CONTEXT, type MusicContext } from './music/director';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
 import { QUIET, RainSound, type RainParams } from './music/rain';
+import { workerStems } from './music/rainStems';
 
 export type { MusicContext } from './music/director';
 export type { ThemeId } from './music/types';
@@ -60,7 +61,16 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let sfxVoices = 0;
 const lastSfx: Partial<Record<Sfx, number>> = {};
 
-const LOOKAHEAD = 0.2;
+/**
+ * How far ahead (seconds of AudioContext time) music notes and rain events are placed. The scheduler
+ * runs on the main thread, which a busy frame (chart rebuilds, battles, phone CPU) can hold for
+ * 100-250 ms; with 0.2 s, notes that came due during such a stall were skipped, so the music
+ * stopped and started. A full second rides out any normal hitch; the notes themselves are timed on
+ * the audio clock, so a late tick never moves them.
+ */
+export const LOOKAHEAD = 1.0;
+/** Scheduler tick (ms). With a 1 s lookahead it need not be frequent. */
+const TICK_MS = 50;
 const MAX_SFX_VOICES = 24;
 
 const state: MusicContext = { ...DEFAULT_CONTEXT };
@@ -70,8 +80,9 @@ let lastPresence = 1;
 /** Audition override from the music lab (debug only). */
 let audition: { theme: ThemeId | null; energy: number } | null = null;
 
-function getCtor(): (new () => Ctx) | null {
-  const g = globalThis as unknown as { AudioContext?: new () => Ctx; webkitAudioContext?: new () => Ctx };
+type CtxCtor = new (opts?: AudioContextOptions) => Ctx;
+function getCtor(): CtxCtor | null {
+  const g = globalThis as unknown as { AudioContext?: CtxCtor; webkitAudioContext?: CtxCtor };
   return g.AudioContext ?? g.webkitAudioContext ?? null;
 }
 
@@ -91,7 +102,7 @@ function buildGraph(c: Ctx): void {
   duck = c.createGain();
   duck.connect(out.musicBus);
   engine = new MusicEngine(c, duck, { verb: out.musicVerb, echo: out.musicEcho });
-  rain = new RainSound(c, out.master);
+  rain = new RainSound(c, out.master, Math.random, workerStems());
 
   noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
   const nd = noiseBuf.getChannelData(0);
@@ -247,7 +258,7 @@ function rainDucks(theme: ThemeId): boolean {
 }
 
 function ensureTimer(): void {
-  if (timer === null && ctx && !background) timer = setInterval(tick, 25);
+  if (timer === null && ctx && !background) timer = setInterval(tick, TICK_MS);
 }
 
 function stopTimer(): void {
@@ -421,7 +432,9 @@ export function initAudio(): void {
     if (!ctx) {
       const Ctor = getCtor();
       if (!Ctor) return;
-      ctx = new Ctor();
+      // 'playback': larger output buffers. Phones under load underrun (crackle) with the default
+      // low-latency 'interactive' buffers; a few tens of ms more latency on a tap sound is fine here.
+      try { ctx = new Ctor({ latencyHint: 'playback' }); } catch { ctx = new Ctor(); }
       buildGraph(ctx);
       // A context the OS (or our own suspend) stops must stay stopped while the app is away.
       const c = ctx;
