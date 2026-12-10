@@ -97,3 +97,22 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   earnGold(g, q.gold);
   return { ok: true, arrived, walked: r.walked, found: r.found, xp: q.xp, gold: q.gold, gems: q.gems };
 }
+
+// ---- "+ Get more gems" (Todd, 2026-12-10): the Hurry popup links straight to the gem packs ----------
+/** The Hurry popup's shop button: its label, the sheet it opens (Purple Gems) and the section it scrolls to. */
+export const HURRY_GET_GEMS = { label: '+ Get more gems', panel: 'gems', anchor: 'gem-packs' } as const;
+
+/** Purple Gems still needed for a Hurry option (0 when it is affordable). */
+export const hurryShort = (have: number, q: { gems: number }) => Math.max(0, q.gems - Math.max(0, have));
+
+/** The small hint beside an option the player cannot afford ("Need 13 more"), or null when affordable. */
+export function hurryNeedText(have: number, q: { gems: number }) {
+  const n = hurryShort(have, q);
+  return n ? `Need ${n} more` : null;
+}
+
+/**
+ * What tapping a Hurry option does: an affordable one goes to the confirm step; an unaffordable one
+ * spends nothing and points at "+ Get more gems" instead (the button is highlighted).
+ */
+export const hurryTap = (have: number, q: { gems: number }): 'confirm' | 'get-gems' => hurryShort(have, q) ? 'get-gems' : 'confirm';

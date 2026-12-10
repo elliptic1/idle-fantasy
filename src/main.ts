@@ -69,7 +69,7 @@ import { showDragHint } from './hints';
 import { armoryAt, armoryStock } from './bigworld/armories';
 import { dangerWarning, dedupePlaces, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
-import { applyHurry, hurryConfirmText, hurryEta, hurryQuotes, type HurryQuote } from './hurry';
+import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1582,7 +1582,7 @@ function showGemsShort(cost: number, what: string) {
   row.append(icon, info);
   content.append(gemBar(), row,
     node('p', 'panel-meta', 'Purple Gems come from gem packs, plus a few from the story. Walking anywhere is always free.'),
-    button('Get Purple Gems', 'buy gem-cta', () => { sfx('select'); showGems(); }));
+    button('Get Purple Gems', 'buy gem-cta', () => { sfx('select'); openGemPacks(); }));
   close.focus();
 }
 function showGems(refreeze = panel !== 'gems') {
@@ -1596,7 +1596,9 @@ function showGems(refreeze = panel !== 'gems') {
     ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you start with a few, find one in a rare chest, and get one per chapter boss.'
     : 'Purple Gems pay for warps and a few conveniences. Gold comes from chests and quests; gems come from gem packs, a rare chest and each chapter boss.';
   content.append(gemBar(), node('p', 'panel-meta shop-intro', intro));
-  content.append(node('h2', 'hero-label', 'Gem packs'));
+  const packsHead = node('h2', 'hero-label', 'Gem packs');
+  packsHead.id = HURRY_GET_GEMS.anchor;
+  content.append(packsHead);
   for (const p of GEM_PRODUCTS) content.append(gemPackRow(p));
   content.append(node('h2', 'hero-label', 'Spend gems'));
   GOLD_OFFERS.forEach((x, i) => {
@@ -1680,13 +1682,42 @@ function hurrySpendRow() {
   row.append(ic, info, b);
   return row;
 }
+/** Close whatever sheet is open and show the Purple Gems sheet scrolled to its gem packs. */
+function openGemPacks() {
+  showGems(true);
+  const head = document.getElementById(HURRY_GET_GEMS.anchor);
+  if (!head) return;
+  // Below the sticky balance bar, so the heading and the first pack are in view.
+  requestAnimationFrame(() => {
+    const bar = content.querySelector<HTMLElement>('.pool-bar')?.offsetHeight ?? 0;
+    content.scrollTop += head.getBoundingClientRect().top - content.getBoundingClientRect().top - bar - 8;
+  });
+}
+/** Hurry's balance row with the "+ Get more gems" button beside the count. */
+function hurryGemBar() {
+  const bar = gemBar();
+  const get = button(HURRY_GET_GEMS.label, 'buy hurry-get-gems', () => { sfx('select'); openGemPacks(); });
+  get.setAttribute('aria-label', 'Get more Purple Gems: open the gem packs in the Shop');
+  bar.append(get);
+  return bar;
+}
+/** Tapping an option the player cannot afford: nothing is spent, the shop button is pointed at. */
+function nudgeGetGems() {
+  const b = content.querySelector<HTMLElement>('.hurry-get-gems');
+  if (!b) return;
+  sfx('select');
+  b.classList.remove('nudge');
+  void b.offsetWidth;   // restart the animation
+  b.classList.add('nudge');
+  b.focus();
+}
 let hurryFrozen: HurryQuote[] = [];
 /** The Hurry menu: the options for the current journey (frozen when it opens), then a confirm step. */
 function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
   showSheet('hurry', 'Hurry');
   const d = game.world?.dest;
   if (refreeze || !hurryFrozen.length || hurryFrozen[0].destId !== d?.id) hurryFrozen = hurryQuotes(game);
-  content.append(gemBar());
+  content.append(hurryGemBar());
   // Inside a place the road is out of reach (the menu says so); a fight or a warp is checked on confirm.
   const blocked = game.world?.inside ? hurryBlocked() : null;
   if (!d || !hurryFrozen.length) {
@@ -1732,10 +1763,16 @@ function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
     const info = node('div', 'row-info');
     info.append(node('strong', '', q.label), node('small', '', q.kind === 'arrive' ? `Be at ${q.dest} now (${etaDH(q.eta)} sooner)` : `${etaDH(q.secs)} closer to ${q.dest}`),
       node('small', 'shop-now', `+${format(q.xp)} XP · +${format(q.gold)} gold`));
-    const b = button('', 'buy shop-buy gem-buy', () => { sfx('select'); showHurry(q, false); });
+    // Short of gems: a "Need N more" hint, and the tap points at "+ Get more gems" (nothing is spent).
+    const need = hurryNeedText(gemCount(game), q);
+    if (need) { row.classList.add('hurry-short'); info.append(node('small', 'hurry-need', need)); }
+    const b = button('', 'buy shop-buy gem-buy', () => {
+      if (hurryTap(gemCount(game), q) === 'get-gems') { nudgeGetGems(); return; }
+      sfx('select'); showHurry(q, false);
+    });
     b.append(gemPrice(q.gems));
     b.disabled = !!blocked;
-    b.setAttribute('aria-label', `${q.label} for ${q.gems} Purple Gems`);
+    b.setAttribute('aria-label', need ? `${q.label} for ${q.gems} Purple Gems. ${need}: get more gems` : `${q.label} for ${q.gems} Purple Gems`);
     row.append(ic, info, b);
     content.append(row);
   }

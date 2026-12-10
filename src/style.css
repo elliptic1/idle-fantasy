@@ -737,3 +737,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 .gear-detail .gd-rar { font: 700 var(--fs-m)/1.1 var(--font); }
 .gear-detail .gd-stat { color: var(--gold-hi); font-weight: 700; }
 .gear-detail .buy, .gear-detail .gold-button { width: 100%; margin-top: calc(2 * var(--px)); }
+
+/* ---- Hurry: "+ Get more gems" and "Need N more" (Todd, 2026-12-10) ---- */
+.hurry-get-gems.nudge { animation: get-gems-nudge .45s steps(3) 2; }
+@keyframes get-gems-nudge { 50% { transform: translateY(calc(-1 * var(--px))); box-shadow: 0 0 0 var(--px) var(--gem); } }
+.shop-row .row-info small.hurry-need { color: var(--danger); }
