@@ -37,7 +37,8 @@ import { LongRoute } from './bigworld/route';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
-import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type NpcSpec, type TapBox } from './bigworld/fieldtap';
+import { RoadFolk, type Folk } from './bigworld/roadfolk';
+import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
@@ -312,9 +313,12 @@ export class World {
   private tapBoxes: TapBox[] = [];
   private ripples: { x: number; y: number; t: number; color: string }[] = [];
   private hops: Record<string, number> = {};
-  private roadNpc: { p: V3; n: number; spec: NpcSpec; name: string; talked: number } | null = null;
-  private nextNpc = 25;
-  private npcCount = 0;
+  /** [fieldtap] Wayside folk: each lives at a fixed home by a place and potters about there (roadfolk.ts). */
+  private folkOf: RoadFolk | null = null;
+  private get folk() { if (!this.folkOf || this.folkSeed !== this.game.seed) { this.folkOf = new RoadFolk(this.game.seed); this.folkSeed = this.game.seed; } return this.folkOf; }
+  private folkSeed = 0;
+  /** Who is talking (their id), for the speech bubble. */
+  private talker: string | null = null;
   private talk: { name: string; lines: string[]; t: number; gift: boolean } | null = null;
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
@@ -596,7 +600,7 @@ export class World {
   reset() {
     this.enemy = null;
     this.treasure = null;
-    this.roadNpc = null; this.talk = null;
+    this.folk.clear(); this.talk = null;
     this.battle = null;
     this.jobs.end(); // [jobs]
     this.treasureReveal.cancel();
@@ -658,7 +662,7 @@ export class World {
     if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
-    this.enemy = null; this.treasure = null; this.roadNpc = null; this.talk = null;
+    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null;
     this.travel = { id: e.id, port: e.kind === 'port', region: e.region, name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
     this.signals.sound('region');
     return true;
@@ -1726,27 +1730,14 @@ export class World {
   }
 
   /**
-   * [fieldtap] Wayside travellers: now and then (often near towns) someone stands by the way ahead.
-   * The party walks on by; tap them to chat (a hint, a rumour, now and then a small gift).
+   * [fieldtap] Wayside folk (roadfolk.ts): loaded near their homes, pottering about, still there when
+   * the party turns round or walks off and comes back; unloaded only far away. Tap them to chat.
    */
   private updateRoad(dt: number) {
-    if (this.talk && (this.talk.t -= dt) <= 0) this.talk = null;
-    const n = this.roadNpc;
-    if (n) {
-      const l = this.local(n.p);
-      if (Math.hypot(l.side, l.fwd) > 24 || l.fwd < -7) { this.roadNpc = null; this.nextNpc = this.clock + 15; }
-      return;
-    }
-    if (this.clock < this.nextNpc || this.battle || this.travel || this.boat || this.scout.up) return;
-    const g = this.game, k = ++this.npcCount;
-    const town = this.nearTown(40);
-    const side = (hash(g.seed, k, 31) % 2 ? 1 : -1) * 2.4;
-    const p = this.ahead(9 + hash(g.seed, k, 33) % 3, side);
-    if (this.chart.blocked(p) || this.chart.water(p) || (this.enemy && angle(this.enemy.p, p) * RADIUS < 3)) { this.nextNpc = this.clock + 3; return; }
-    const who = npcOf(g.seed, k);
-    this.roadNpc = { p, n: k, spec: who.spec, name: who.name, talked: 0 };
-    // Near towns folk are about every half minute or so; out in the wild, now and then.
-    this.nextNpc = this.clock + (town ? 30 : 80) + hash(g.seed, k, 35) % 30;
+    if (this.talk && (this.talk.t -= dt) <= 0) { this.talk = null; this.talker = null; }
+    if (this.travel) return;
+    const chart = this.chart;
+    this.folk.update(this.pos, chart.pois, dt, q => chart.blocked(q) || chart.water(q));
   }
 
   /** [fieldtap] The nearest town or port within `tiles`, with its compass direction from the party. */
@@ -1764,12 +1755,13 @@ export class World {
   }
 
   /** [fieldtap] Chat with the wayside traveller: their line, and (off cooldown) a small gift of gold. */
-  private talkToNpc() {
-    const n = this.roadNpc, g = this.game, w = g.world!;
-    if (!n) return;
+  private talkToNpc(n: Folk) {
+    const g = this.game, w = g.world!;
+    this.talker = n.id;
+    n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     const rare = raresOf(this.palette)[0]?.name;
     const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
-    const lines = wrap(line, 30, 5);
+    const lines = wrap(line, 30, 7);
     let gift = false;
     if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {
       const gold = liveGold(g, chestGold(g, 0.4));
@@ -1805,7 +1797,8 @@ export class World {
       this.signals.sound('select');
       return true;
     }
-    if (hit.kind === 'npc' && this.roadNpc) { this.talkToNpc(); return true; }
+    const who = hit.kind === 'npc' ? this.folk.get(hit.id) : undefined;
+    if (who) { this.talkToNpc(who); return true; }
     if (hit.kind === 'chest' && this.treasure) {
       if (!this.treasure.tapped) this.heroFloats.push({ text: 'Treasure!', color: '#fff0a0', age: 0, x: 0, y: -12 });
       this.treasure.tapped = true;
@@ -1822,7 +1815,12 @@ export class World {
   /** [fieldtap] QA: put a monster (`rare`: the region's rare), a traveller or a chest a few steps ahead. */
   qaSpawn(kind: 'foe' | 'rare' | 'npc' | 'chest') {
     const g = this.game;
-    if (kind === 'npc') { const n = ++this.npcCount, who = npcOf(g.seed, n); this.roadNpc = { p: this.ahead(7, -2.4), n, spec: who.spec, name: who.name, talked: 0 }; return true; }
+    if (kind === 'npc') {
+      // A real home is better (they persist); this drops one a few steps ahead for a quick look.
+      const n = 0x5eed, who = npcOf(g.seed, n), p = this.ahead(7, -2.4);
+      this.folk.folk.set('qa#0', { id: 'qa#0', n, spec: who.spec, name: who.name, home: p, p, to: null, pause: 2, face: 1, emote: null, talked: 0, step: 0 });
+      return true;
+    }
     if (kind === 'chest') { this.treasure = { p: this.ahead(6, 1.2), tier: 1 }; return true; }
     const s = kind === 'rare' ? raresOf(this.palette)[0] ?? speciesById(GOLDEN_JELLY) : localsOf(this.palette)[0];
     if (!s) return false;
@@ -2677,26 +2675,36 @@ export class World {
       });
     }
 
-    // [fieldtap] A wayside traveller: idles by the way (a small bob), faces the party, a speech mark when near.
+    // [fieldtap] Wayside folk: ambling about their homes, turning, an emote now and then; a ring and a tag when near.
     this.npcAt = null;
-    if (this.roadNpc && !this.battle) {
-      const n = this.roadNpc, s = projQ(n.p);
-      if (s) {
-        const k = s.k * 0.85;
-        this.npcAt = { x: s.x, y: s.y - 30 * k };
-        if (live) {
-          this.tapBoxes.push({ kind: 'npc', id: 'npc', x: s.x, y: s.y, w: 16 * k, h: 28 * k, d: s.d });
-          at({ d: s.d + 0.4, x: s.x, y: s.y }, 1, () => drawRing(ctx, 'npc', Math.max(6, 8 * k), this.clock, 3.1));
-          const fade = clamp((22 - s.d) / 6, 0, 1);
-          if (fade > 0) tags.push({ text: n.talked ? n.name : `\u2026 ${n.name}`, x: s.x, y: s.y - 30 * k - 2, color: '#bfe6ff', a: fade });
-        }
-        at(s, k * hopK('npc'), () => {
-          const bob = Math.round(Math.sin(this.clock * 2 + n.n) * 0.6);
-          ctx.translate(0, bob);
-          avatar(ctx, n.spec.job, 0);
-          box(ctx, n.spec.hat, -6, -25, 12, 4); box(ctx, n.spec.hat, -4, -27, 8, 2);
-        });
+    if (!this.battle) for (const n of this.folk.folk.values()) {
+      const s = projQ(n.p);
+      if (!s || s.x < -24 || s.x > W + 24) continue;   // off to the side or behind: drawn when back in view
+      if (n.to) { const t = projQ(n.to); if (t && Math.abs(t.x - s.x) > 0.2) n.face = t.x > s.x ? 1 : -1; }
+      const k = s.k * 0.85;
+      if (this.talker === n.id) this.npcAt = { x: s.x, y: s.y - 30 * k };
+      if (live) {
+        this.tapBoxes.push({ kind: 'npc', id: n.id, x: s.x, y: s.y, w: 16 * k, h: 28 * k, d: s.d });
+        at({ d: s.d + 0.4, x: s.x, y: s.y }, 1, () => drawRing(ctx, 'npc', Math.max(6, 8 * k), this.clock, 3.1 + (n.n & 7)));
+        const fade = clamp((22 - s.d) / 6, 0, 1);
+        if (fade > 0) tags.push({ text: n.talked ? n.name : `\u2026 ${n.name}`, x: s.x, y: s.y - 30 * k - 2, color: '#bfe6ff', a: fade });
       }
+      const walking = !!n.to, em = n.emote;
+      at(s, k * hopK(n.id), () => {
+        ctx.save();
+        if (n.face < 0) ctx.scale(-1, 1);
+        if (!walking) ctx.translate(0, Math.round(Math.sin(this.clock * 2 + n.n) * 0.6));
+        avatar(ctx, n.spec.job, walking ? this.clock * 1.6 + (n.n & 3) * 0.25 : 0);
+        box(ctx, n.spec.hat, -6, -25, 12, 4); box(ctx, n.spec.hat, -4, -27, 8, 2);
+        ctx.restore();
+        if (em) {
+          // A little emote bubble over the head.
+          const y = -40 - Math.round(Math.min(1, (1.6 - em.t) * 6) * 2);
+          box(ctx, ink, -6, y - 1, 13, 11); box(ctx, '#fbf8ef', -5, y, 11, 9); box(ctx, '#fbf8ef', -1, y + 9, 3, 2);
+          ctx.font = `bold 8px ${PIXEL_FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = em.e === '\u2665' ? '#d04060' : '#2a2438';
+          ctx.fillText(em.e, 0.5, y + 8);
+        }
+      });
     }
 
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.
@@ -3301,7 +3309,7 @@ export class World {
     void prog;
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
-    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.roadNpc = null; this.talk = null;
+    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null;
     const at = { x: 0, y: 0 };
     this.inside = {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
