@@ -742,3 +742,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hurry-get-gems.nudge { animation: get-gems-nudge .45s steps(3) 2; }
 @keyframes get-gems-nudge { 50% { transform: translateY(calc(-1 * var(--px))); box-shadow: 0 0 0 var(--px) var(--gem); } }
 .shop-row .row-info small.hurry-need { color: var(--danger); }
+
+/* ---- Gem packs: DEV test purchase (debug builds only) and why a pack can't be bought (2026-12-10) ---- */
+.gem-dev-buy { white-space: normal; line-height: 1.1; max-width: calc(64 * var(--px)); }
+.shop-row .row-info small.gem-dev-note { color: var(--warn); }
+.shop-row .row-info small.gem-pack-note { color: var(--text-dim); }

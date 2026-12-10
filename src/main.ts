@@ -30,6 +30,7 @@ import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
+import { DEV_BUY_LABEL, gemPackView, isDevApp } from './iap/gempacks';
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
@@ -349,7 +350,7 @@ const shop = new Shop(game, {
   changed: () => { if (panel === 'shop') showShop(); else if (panel === 'gems') showGems(); },
   gems: (p, n) => {
     sfx('loot');
-    showNotice({ title: `${p.name} received!`, detail: `+${n} Purple Gems`, tone: 'loot' });
+    showNotice({ title: `${p.name} received!`, detail: `+${n} Purple Gems${shop.dev && !shop.prices.has(p.id) ? ' (DEV test purchase, no charge)' : ''}`, tone: 'loot' });
     refreshHud();
     if (panel === 'gems') showGems();
   },
@@ -1630,13 +1631,17 @@ function gemPackRow(p: GemProduct) {
   const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
   const info = node('div', 'row-info');
   info.append(node('strong', '', p.name), node('small', 'shop-now gem-now', `+${p.gems.toLocaleString('en-US')} Purple Gems`));
-  const pending = shop.pendingIds.has(p.id);
-  const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : p.placeholderUsd);
-  const listed = shop.prices.has(p.id);
-  const label = pending ? 'Pending' : shop.available && listed ? price : shop.state === 'web' ? price : 'Not yet';
-  const b = button(label, 'buy shop-buy', () => { sfx('select'); void shop.buyGems(p.id); });
-  b.disabled = pending || !shop.available || !listed;
-  if (!listed && shop.state !== 'web') info.append(node('small', '', 'Not available in the store yet'));
+  // Every pack always shows: bought through Play when Play lists it, a DEV test purchase on debug
+  // builds, otherwise its catalog price with the reason it cannot be bought now (iap/gempacks.ts).
+  const v = gemPackView(p, { state: shop.state, price: shop.prices.get(p.id), pending: shop.pendingIds.has(p.id), dev: shop.dev });
+  if (v.note) info.append(node('small', v.action === 'dev' ? 'gem-dev-note' : 'gem-pack-note', v.note));
+  const b = button(v.label, `buy shop-buy${v.action === 'dev' ? ' gem-dev-buy' : ''}`, () => {
+    sfx('select');
+    if (v.action === 'buy') void shop.buyGems(p.id);
+    else if (v.action === 'dev') shop.devGrantGems(p.id);
+  });
+  b.disabled = v.action === 'none';
+  if (v.action === 'dev') b.setAttribute('aria-label', `${DEV_BUY_LABEL}: ${p.name}, ${p.gems} Purple Gems, no charge`);
   row.append(icon, info, b);
   return row;
 }
@@ -2265,5 +2270,9 @@ checkStarterGems();   // t378u: saves that already have warping unlocked get the
 refreshHud();
 boot();
 void shop.start();
+// Debug builds (com.tbse.idlefantasy.debug, never on Play) and the dev server: gem packs offer a DEV
+// test purchase. The web bundle is shared by both APKs, so the app id decides (never the Play build).
+if (import.meta.env.DEV) shop.dev = true;
+else if (Capacitor.getPlatform() === 'android') void App.getInfo().then(i => { shop.dev = isDevApp(i.id); if (panel === 'gems') showGems(); }).catch(() => { /* release behaviour */ });
 if (PLAY_GAMES_ENABLED) gamesServices.start({ game, save, toast: showNotice });
 requestAnimationFrame(frame);

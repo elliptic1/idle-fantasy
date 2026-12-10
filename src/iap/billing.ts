@@ -55,6 +55,12 @@ export class Shop {
 
   constructor(private readonly game: Game, private readonly events: ShopEvents) {}
 
+  /**
+   * Debug builds only (app id *.debug, or the Vite dev server; set by main.ts): gem packs get a
+   * local test purchase. Never true on the Play build (com.tbse.idlefantasy).
+   */
+  dev = false;
+
   /** True when real purchases are possible (native Android with Play Billing connected). */
   get available() { return this.state === 'ready'; }
 
@@ -114,6 +120,16 @@ export class Shop {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** DEV test purchase (debug builds only): grant a gem pack's gems locally. No Play, no charge. */
+  devGrantGems(id: string) {
+    const p = gemProductById(id);
+    if (!p || !this.dev) return false;
+    earnGems(this.game, p.gems);
+    if (!this.events.save()) { gemsOf(this.game).n -= p.gems; this.events.error('Progress could not be saved; try again.'); return false; }
+    this.events.gems?.(p, p.gems);
+    return true;
   }
 
   async buy(id: string) {
