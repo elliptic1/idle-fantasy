@@ -1401,9 +1401,8 @@ export class World {
         'a meadow': 'The heroes rest among the flowers for a moment.', 'the trail': 'A traveller on the trail shares news from the road.',
       };
       this.signals.toast({ title: `Stopped at ${w.label}`, detail: `${lines[w.label] ?? 'A quiet moment on the road.'} +${format(xp)} XP` });
-    } else {
-      this.heroFloats.push({ text: w.label, color: '#fff6c2', age: 0.1, x: 0, y: -10 });
     }
+    // No bubble for an ordinary waypoint (just walking by "a meadow" is not news).
   }
 
   /**
@@ -2015,9 +2014,12 @@ export class World {
   /** [t399u] Whether the party should walk into this group: it chose to, or the group caught it. */
   private worthFighting(e: Target) { return !this.passingUp(e) || e.chase?.outcome === 'caught'; }
 
-  /** [t399u] Leave a group behind: a bubble over the party, a log line, and a short lull before the next. */
+  /**
+   * [t399u] Leave a group behind: a log line and a short lull before the next. Silent on screen
+   * (Todd: "I didn't need to see 'ignored' every time I walk past an animal"): passing by is not
+   * something the player did, so no bubble over the party.
+   */
   private skipped(e: Target, text: 'ignored' | 'fled!') {
-    this.heroFloats.push({ text, color: text === 'ignored' ? '#c8d2dc' : '#ffd27a', age: 0, x: 0, y: -12 });
     const outcome = text === 'ignored' ? 'ignored' : 'fled';
     this.events.emit('encounter', {
       name: e.name, choice: e.pick?.choice ?? 'ignore', outcome,

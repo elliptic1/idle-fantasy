@@ -104,7 +104,8 @@ test('World: an overpowered party walks past the mushrooms instead of detouring 
   const e = spawnOne(w);
   assert.equal(e.pick.choice, 'ignore');
   e.traits = { temper: 'passive', aggro: 0, speed: 0.6 };
-  const floats: string[] = [];
+  const floats: string[] = [], seen: string[] = [];
+  w.events.on('encounter', (x: { outcome: string }) => seen.push(x.outcome));
   let closest = Infinity;
   for (let f = 0; f < 30 * 40 && w.enemy === e && !e.left; f++) {
     w.update(1 / 30, 0); w.treasure = null;
@@ -113,7 +114,9 @@ test('World: an overpowered party walks past the mushrooms instead of detouring 
   }
   assert.ok(!w.battle, 'no fight');
   assert.ok(e.left, 'left behind');
-  assert.ok(floats.includes('ignored'), `bubbles: ${floats.join(', ')}`);
+  // Walking past is silent on screen (Todd: no "ignored" bubble every time); the log still has it.
+  assert.ok(!floats.includes('ignored'), `bubbles: ${floats.join(', ')}`);
+  assert.deepEqual(seen, ['ignored']);
   assert.ok(closest > 1.5, `kept a berth of ${closest.toFixed(1)} tiles`);
 });
 
@@ -138,14 +141,16 @@ test('World: a fast aggressive monster runs the party down and strikes first; a 
   w = quietWorld(strong());
   e = spawnOne(w);
   e.traits = { temper: 'aggressive', aggro: 30, speed: pace * 0.7 };
-  const floats: string[] = [];
+  const floats: string[] = [], fled: string[] = [];
+  w.events.on('encounter', (x: { outcome: string }) => fled.push(x.outcome));
   for (let f = 0; f < 30 * 20 && !e.left; f++) {
     w.update(1 / 30, 0); w.treasure = null;
     for (const x of w.heroFloats) if (!floats.includes(x.text)) floats.push(x.text);
   }
   assert.ok(!w.battle, 'no fight');
   assert.equal(e.chase?.outcome, 'escaped');
-  assert.ok(floats.includes('fled!'), `bubbles: ${floats.join(', ')}`);
+  assert.ok(!floats.includes('fled!'), `bubbles: ${floats.join(', ')}`);
+  assert.deepEqual(fled, ['fled']);
 });
 
 test('Offline: the same absence plays out the same way, and easy groups cost no fights', () => {
