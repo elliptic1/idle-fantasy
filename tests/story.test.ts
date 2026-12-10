@@ -58,7 +58,9 @@ for (const seed of [7, 1337]) {
       const gap = r.legs[k].day - r.legs[k - 1].day;
       assert.ok(gap >= 2 && gap <= 9, `quest ${r.legs[k].n} took ${gap.toFixed(1)} days`);
     }
-    assert.ok(r.stalls >= 1 && r.stalls <= 12, `stalls ${r.stalls}`);
+    // A few stalls at most; seed 7's single one went away when steep slopes became cliff (mountains
+    // pass 3: the away walk takes other ground), so none is fine too. The quest days are unchanged.
+    assert.ok(r.stalls >= 0 && r.stalls <= 12, `stalls ${r.stalls}`);
     assert.equal(r.offlineBossFights, 0, 'a main boss is never fought while away');
   });
 }

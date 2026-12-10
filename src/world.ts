@@ -27,8 +27,9 @@ import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, walkGate } from './bigworld/facing';
-import { CLIMB, TRAIL_GRADE, trailHeading } from './bigworld/slopes';
-import { camAt, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
+import { CLIMB, G1, TRAIL_GRADE, trailHeading } from './bigworld/slopes';
+import { rescueParty } from './bigworld/migrate';
+import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
 import { lineClear, planRoute } from './bigworld/path';
 import { LongRoute } from './bigworld/route';
@@ -86,8 +87,6 @@ const ZOOM_KEY = 'idle-fantasy.zoom';
 /** Places that get floating labels up high (t419u). */
 const SCOUT_LABEL = new Set(['town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 const SPEED = 2.25;
-/** Climbing single file (drawWorld): each hero's place behind the leader, in tiles along the way. */
-const FILE = [0.15, -0.2, -0.55, -0.9];
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -487,6 +486,7 @@ export class World {
     } else {
       w.p = norm(w.p);
       w.f = tangent(w.p, w.f);
+      rescueParty(game.seed, w);   // ground that became cliff (mountains pass 3) never traps the party
     }
     this.explorer = new Explorer(game.seed, game.world!);
     // t381u: every armory the party knows of is on the Map (rumoured if not reached yet).
@@ -2516,11 +2516,7 @@ export class World {
         // Climbing, the party bunches up: a hero a tile ahead on a steep slope stood a whole ledge higher.
         // On a mountainside heroes a tile apart, ahead or beside, stand a whole ledge apart in height:
         // climbing, the party closes up into a tight single file along the trail (the way it walks).
-        const bunch = Math.min(1, Math.max(this.climb, this.steep) * 1.6);
-        if (bunch > 0) spots.forEach((sp, i) => {
-          sp.lat *= 1 - bunch;
-          sp.fwd += (FILE[i] - sp.fwd) * bunch;
-        });
+        climbFile(spots, Math.min(1, Math.max(this.climb, this.steep) * 1.6));
         for (let i = 3; i >= 0; i--) {
           const sp = spots[i];
           let s = proj(pc.x + g3.fx * sp.fwd + g3.rx * sp.lat, pc.y + g3.fy * sp.fwd + g3.ry * sp.lat);
@@ -4259,7 +4255,11 @@ export class World {
         // prop there would hang in the air over it (the floating rocks on mountainsides).
         if (c.d > g3.nearReach(x) - 0.8) continue;
         // Nothing loose rests on a sheer face: a rock there looked like a sticker on a wall.
-        if ((prop === Prop.Rock || prop === Prop.SnowRock) && g3.gradeAt(chart, px, py) > 3) continue;
+        // Cliff rock (steeper than a walkable slope, pass 3) carries nothing either: tufts and stones
+        // stuck to it read as ledges the party could climb.
+        const pg = g3.gradeAt(chart, px, py);
+        if (pg > 3 && (prop === Prop.Rock || prop === Prop.SnowRock)) continue;
+        if (pg > G1 && BLOCKED[chart.tiles[idx]] && prop !== Prop.Tree && prop !== Prop.Palm) continue;
         const pal = chart.biome[idx];
         const v = (h >>> 16) & 3, look = h % 6;
         // Trees come in sizes (flora.ts, t383u): saplings keep the small flora sprite, young, mature

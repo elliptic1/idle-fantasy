@@ -22,7 +22,9 @@ for (const seed of [7, 1337]) {
     // Day 30: at the antipode, at the level cap, just strong enough for it (not far beyond).
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
     assert.deepEqual(d30.lv, [65, 65, 65, 65], 'hero level 65 is the hard cap');
-    assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 0.8, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
+    // (+1.0: since slopes steeper than ~1 rise per tile became cliff (mountains pass 3) the walk round
+    // ranges is longer and a slower seed levels a little more on the way: 10.42 for seed 1337.)
+    assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 1.0, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
     // Progress never goes backwards (renown and power only rise).
     for (let k = 1; k < milestones.length; k++) assert.ok(milestones[k].renown >= milestones[k - 1].renown && milestones[k].P >= milestones[k - 1].P - 1e-9);
     // 14 days away on the day-7 save, then everything spent: a lot of levels, but renown (live-only)

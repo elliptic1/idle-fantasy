@@ -394,10 +394,10 @@ export class Ground3D {
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
       // riser, snowfields, any terraced slope), and its height, palette and haze.
       tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0);
-      tH = av / 4; tPal = palA[idx]; tFk = fk;
+      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1;
       return pack(r, g, b);
     };
-    let tFace = false, tH = 0, tPal = 0, tFk = 0;
+    let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false;
     /**
      * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
      * toward us: shaded a little darker, with a lit lip on a real cliff. On rock and terraced slopes
@@ -415,7 +415,10 @@ export class Ground3D {
           if (row > y0) {
             const hr2 = tH - (row - y0) / rpt, band = Math.floor(hr2 * 1.6), bh = (band * 2654435761) >>> 0;
             const down = (row - y0) / span;
-            let r: number, g: number, b: number, v = -4 - 18 * down + (band & 1 ? -7 : 3) + (bh % 7 === 0 ? -12 : 0);
+            // Blocks of rock: each stratum band x tile its own shade (as the texels farther up the
+            // same face are speckled), so a close face doesn't read as a smooth lighter band (pass 3).
+            const bk = ((bh ^ Math.imul(tTid, 0x27d4eb2d)) >>> 0) % 23;
+            let r: number, g: number, b: number, v = (tRock ? -10 : -4) - 14 * down + (band & 1 ? -7 : 2) + (bh % 7 === 0 ? -10 : 0) + (bk < 3 ? -10 : bk === 7 ? 7 : 0);
             if (sline < 1e9 && snowCover(hr2, sline, ((bh >>> 8) % 9 - 4) / 4) > 0.5 && bh % 5 !== 0) { r = CF[is]; g = CF[is + 1]; b = CF[is + 2]; v -= 6; }
             else { r = CF[ir] + 6; g = CF[ir + 1] + 6; b = CF[ir + 2] + 6; }
             r += v; g += v; b += v + 2 * down;

@@ -65,8 +65,27 @@ export function altitudeOf(e: number, ridge: number, pass: number, sea: number) 
   const lift = e - sea;
   if (lift <= 0) return 0;
   let h = Math.min(lift, 0.3) * 50;
-  if (lift > 0.02 && pass > 0.42) h += Math.max(0, ridge - 0.86) * 900;
+  // Ranges (pass field) fade in over a band instead of switching on (mountains pass 3): the switch
+  // stood whole ranges up as walkable walls 80 tiles tall at its edge.
+  if (lift > 0.02 && pass > 0.42 && ridge > 0.86) h += (ridge - 0.86) * 900 * band01((pass - 0.42) / 0.08) * band01((lift - 0.02) / 0.02);
   return h;
+}
+const band01 = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t); };
+
+/**
+ * Steepest walkable ground (tiles of rise per tile, mountains pass 3): climbs read as hills and
+ * trails from the chase camera. Anything steeper is a cliff (impassable, drawn as sheer rock).
+ */
+export const SLOPE_MAX = 1.15;
+const fs0 = new Float32Array(NF), fs1 = new Float32Array(NF);
+/** Ground slope (tiles per tile) at fields f with per-tile field derivatives du, dv (central differences). */
+export function slopeOf(f: ArrayLike<number>, du: ArrayLike<number>, dv: ArrayLike<number>, sea: number) {
+  const at = (o: Float32Array, a: number, b: number) => {
+    for (let k = 0; k < 3; k++) o[k] = f[k] + du[k] * a + dv[k] * b;
+    return altitudeOf(o[0], o[1], o[2], sea);
+  };
+  const gx = at(fs1, 0.5, 0) - at(fs0, -0.5, 0), gy = at(fs1, 0, 0.5) - at(fs0, 0, -0.5);
+  return Math.hypot(gx, gy);
 }
 /** Snow line (tiles) at planet latitude z (-1..1 along the axis), nudged by moisture: above the plateaus (≤15), so snow caps the ranges. */
 export const snowLine = (z: number, moist: number) => 40 - 16 * z * z + (moist - 0.5) * 6;
@@ -80,13 +99,14 @@ function latticePoint(seed: number, face: number, li: number, lj: number, out: F
   out[o + 4] = fbm3(seed ^ 0x9e3779, x / 320, y / 320, z / 320, 2);
 }
 
-function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i: number, j: number): Tile {
+function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i: number, j: number, slope = 0): Tile {
   let e = f[0];
   if (ds < 40) e += (40 - ds) / 40 * 0.08;
   if (e < sea) return e > sea - SHALLOW ? Tile.Shallows : Tile.Sea;
   const h = e - sea;
   if (h < BEACH) return Tile.Sand;
   if (ds >= SAFE_RADIUS && h > 0.025 && f[1] > 0.9 && f[2] > 0.5) return f[1] > 0.935 ? Tile.Mountain : Tile.Cliff;
+  if (ds >= SAFE_RADIUS && slope > SLOPE_MAX) return Tile.Cliff;
   if (Math.abs(f[3] - 0.5) < 0.0045) return Tile.Road;
   if (f[4] > 0.575) return Tile.Forest;
   if (f[4] < 0.43 && (ihash(seed ^ 0xf10, i, j) & 15) === 0) return Tile.Flowers;
@@ -99,7 +119,7 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
   const f = tileFields(seed, face, i, j);
   const ds = angle(tileCenter(face, i, j), pl.spawn) * RADIUS;
-  const base = classify(seed, pl.seaLevel, f, ds, i, j);
+  const base = classify(seed, pl.seaLevel, f, ds, i, j, slopeOf(f, fdu, fdv, pl.seaLevel));
   if (base === Tile.Sea || base === Tile.Shallows) return base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   return landform(seed, base, f, ds, face, i, j, waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, i, j));
@@ -108,7 +128,7 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
 /** Terrain before water and altitude biomes (used to place castles, wonders and lairs; design §2.5.2). */
 export function baseTerrain(seed: number, p: V3): Tile {
   const t = tileOf(p), pl = planet(seed);
-  return classify(seed, pl.seaLevel, tileFields(seed, t.face, t.i, t.j), angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS, t.i, t.j);
+  return tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS);
 }
 
 /** Altitude (tiles) of tile (face, i, j). */
@@ -129,8 +149,17 @@ function tileFields(seed: number, face: number, i: number, j: number) {
     const a = one[k] + (one[NF + k] - one[k]) * u;
     const b = one[2 * NF + k] + (one[3 * NF + k] - one[2 * NF + k]) * u;
     f[k] = a + (b - a) * v;
+    fdu[k] = ((one[NF + k] - one[k]) * (1 - v) + (one[3 * NF + k] - one[2 * NF + k]) * v) / LATTICE;
+    fdv[k] = (b - a) / LATTICE;
   }
   return f;
+}
+/** Per-tile derivatives (along i and j) of the fields from the last tileFields call. */
+const fdu = new Float32Array(NF), fdv = new Float32Array(NF);
+/** Fields of a tile and their slope class input: tileFields then slopeOf. */
+function tileClass(seed: number, sea: number, face: number, i: number, j: number, ds: number) {
+  const f = tileFields(seed, face, i, j);
+  return classify(seed, sea, f, ds, i, j, slopeOf(f, fdu, fdv, sea));
 }
 
 /** Terrain under unit vector p. */
@@ -297,7 +326,7 @@ function open(seed: number, sea: number, p: V3) {
 
 /** Tile type ignoring the start clearing (usable while the planet is being built). */
 function rawTile(seed: number, sea: number, face: number, i: number, j: number) {
-  return classify(seed, sea, tileFields(seed, face, i, j), 1e9, i, j);
+  return tileClass(seed, sea, face, i, j, 1e9);
 }
 
 /** Point `dx`, `dy` tiles from p in a local (arbitrary but fixed) tangent frame. */
@@ -814,7 +843,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   const nearSpawn = angle(tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), pl.spawn) * RADIUS < 90;
   const wf = waterOf(seed, face, cx, cy), z = chunkZ(face, cx, cy), keep = keepClear(seed, face, i0, j0);
   const alt = new Uint8Array(CHUNK * CHUNK);
-  const f = new Float32Array(NF);
+  const f = new Float32Array(NF), du = new Float32Array(NF), dv = new Float32Array(NF);
   let water = 0;
   for (let j = 0; j < CHUNK; j++) {
     const lj = Math.floor(j / LATTICE), v = (j + 0.5 - lj * LATTICE) / LATTICE;
@@ -825,9 +854,11 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
         const a = lat[o00 + k] + (lat[o10 + k] - lat[o00 + k]) * u;
         const b = lat[o01 + k] + (lat[o11 + k] - lat[o01 + k]) * u;
         f[k] = a + (b - a) * v;
+        du[k] = ((lat[o10 + k] - lat[o00 + k]) * (1 - v) + (lat[o11 + k] - lat[o01 + k]) * v) / LATTICE;
+        dv[k] = (b - a) / LATTICE;
       }
       const ds = nearSpawn ? angle(tileCenter(face, i0 + i, j0 + j), pl.spawn) * RADIUS : 1e9;
-      const t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j), f, ds, face, i0 + i, j0 + j, wf, z, keep);
+      const t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, slopeOf(f, du, dv, pl.seaLevel)), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       alt[j * CHUNK + i] = Math.min(255, Math.round(altitudeOf(f[0], f[1], f[2], pl.seaLevel) * 4));
       tiles[j * CHUNK + i] = t;
       water += WATER[t];

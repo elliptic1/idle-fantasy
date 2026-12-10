@@ -4,9 +4,9 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { planet } from './gen';
+import { BLOCKED, planet, tileAt, WATER } from './gen';
 import { placesOf } from './places';
-import { tangent } from './sphere';
+import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
 
@@ -35,4 +35,50 @@ export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Mountains pass 3: ground steeper than SLOPE_MAX became cliff, so a save may have the party standing
+ * on a tile that is now impassable (or in a small pocket ringed by new cliffs). Move it to the nearest
+ * walkable tile that opens onto a wide area, facing on. Returns true if it moved. Never throws.
+ */
+export function rescueParty(seed: number, w: WorldSave | undefined): boolean {
+  if (!w || !Array.isArray(w.p) || w.inside) return false;
+  try {
+    const p = norm(w.p as V3), t = tileOf(p);
+    const here = tileAt(seed, t.face, t.i, t.j);
+    if (!BLOCKED[here] && openArea(seed, t.face, t.i, t.j)) return false;
+    if (!BLOCKED[here] && WATER[here]) return false;   // afloat: the boat is fine
+    for (let r = 1; r <= 160; r++) {
+      for (let k = 0; k < 8 * r; k++) {
+        const a = k / (8 * r) * Math.PI * 2, i = Math.round(t.i + Math.cos(a) * r), j = Math.round(t.j + Math.sin(a) * r);
+        if (i < 0 || j < 0 || i >= N || j >= N) continue;
+        const u = tileAt(seed, t.face, i, j);
+        if (BLOCKED[u] || WATER[u] || !openArea(seed, t.face, i, j)) continue;
+        const q = tileCenter(t.face, i, j);
+        w.p = q;
+        w.f = tangent(q, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
+        w.pole = undefined;
+        w.dest = undefined;
+        return true;
+      }
+    }
+  } catch (err) { console.error('could not rescue the party from a cliff', err); }
+  return false;
+}
+
+/** A walkable tile from which at least `need` walkable tiles can be reached (not a pocket in cliffs). */
+function openArea(seed: number, face: number, i0: number, j0: number, need = 160) {
+  const seen = new Set<number>([j0 * N + i0]), q = [[i0, j0]];
+  while (q.length && seen.size < need) {
+    const [i, j] = q.shift()!;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const a = i + di, b = j + dj, key = b * N + a;
+      if (a < 0 || b < 0 || a >= N || b >= N || seen.has(key)) continue;
+      const u = tileAt(seed, face, a, b);
+      if (BLOCKED[u]) continue;
+      seen.add(key); q.push([a, b]);
+    }
+  }
+  return seen.size >= need;
 }

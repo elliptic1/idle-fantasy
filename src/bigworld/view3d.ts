@@ -143,3 +143,23 @@ export function formation(t: number, room: number, turn: number, out: Spot[] = [
   }
   return out;
 }
+
+/** Climbing single file: each hero's place along the way (tiles; the first leads), small gaps. */
+export const FILE = [0.2, -0.22, -0.64, -1.06];
+/** A slight zigzag across the file (tiles), so a hero straight behind another isn't hidden from a camera
+ *  looking up the line; about half a hero's width, so it still reads as one file. */
+export const FILE_LAT = [0, 0.27, -0.27, 0.2];
+/**
+ * On a climb (k 0..1: how steep), pull the formation spots into a tight single file along the way the
+ * party walks: no hero beside the others (a whole ledge lower on a slope) or straggling behind. k = 0
+ * leaves the spots alone (flat ground keeps the loose group). In place; returns `spots`.
+ */
+export function climbFile(spots: Spot[], k: number): Spot[] {
+  const b = Math.max(0, Math.min(1, k));
+  if (b <= 0) return spots;
+  spots.forEach((sp, i) => {
+    sp.lat += (FILE_LAT[i] - sp.lat) * b;
+    sp.fwd += (FILE[i] - sp.fwd) * b;
+  });
+  return spots;
+}
