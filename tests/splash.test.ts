@@ -1,5 +1,5 @@
 // t420u: the splash on every launch and long resume, at least 1 s, tap to skip after that;
-// bigger party art next to the untouched sword.
+// the splash party (tools/splash-heroes.py) next to the untouched sword.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,10 +29,10 @@ test('a returning player fades in by itself once the art is ready; a new game wa
   assert.equal(splashAutoDone(60_000, true, false), false, 'new game: tap to begin');
 });
 
-test('the HD party sheet is 1.5x the old one and the sword layer is unchanged', () => {
+test('the splash party sheet has 4 heroes x 8 frames (idle + blink) and the sword layer is unchanged', () => {
   const size = (f: string) => { const b = readFileSync(f); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
-  assert.deepEqual(size('public/title/party-run-sheet.png'), [44, 96]);
-  assert.deepEqual(size('public/title/party-run-sheet-hd.png'), [66, 144]);
+  assert.deepEqual(size('public/title/party-run-sheet.png'), [44, 96], 'fallback run sheet');
+  assert.deepEqual(size('public/title/splash-heroes.png'), [76 * 8, 104 * 4]);
   const sword = createHash('sha256').update(readFileSync('public/title/title-sword-180x320.png')).digest('hex');
   assert.equal(sword, SWORD_SHA, 'Todd: keep the centre sword exactly as it is');
 });

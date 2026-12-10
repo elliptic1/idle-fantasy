@@ -688,7 +688,21 @@ async function loadAll<K extends string>(srcs: Record<K, string>): Promise<Recor
   return Object.fromEntries(keys.map((k, i) => [k, imgs[i]])) as Record<K, HTMLImageElement>;
 }
 
-const PARTY_HD = './title/party-run-sheet-hd.png';
+// The splash party (tools/splash-heroes.py): four heroes drawn on a grid 1.5x finer than the
+// scene, on an overlay canvas. Rows Warrior, Knight, Rogue, Arcanist; columns 4 idle-breath
+// frames, then the same 4 blinking. Sprite pixels; feet on row HERO_FEET, centred on HERO_CX.
+const PARTY_SHEET = './title/splash-heroes.png';
+const PARTY_FW = 76;
+const PARTY_FH = 104;
+const PARTY_CX = 38;
+const PARTY_FEET = 100;
+/** Overlay pixels per scene pixel. */
+const PARTY_RES = 1.5;
+/** Each hero's spot on the planet crest, in overlay pixels: centre x, feet y (scene x 38, 75, 107, 140). */
+const PARTY_SPOTS: [number, number][] = [[57, 385], [113, 377], [161, 377], [210, 384]];
+/** Where each hero's weapon catches the light (sprite pixels), and the Arcanist's crystal. */
+const PARTY_GLINTS: [number, number][] = [[62, 16], [25, 3], [61, 49], [56, 9]];
+const ORB: [number, number] = [56, 13];
 
 const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
 
@@ -715,7 +729,13 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   hit.className = 'intro-hit';
   hit.setAttribute('aria-label', opts.continuing ? 'Continue your journey' : 'Begin');
 
-  layer.append(canvas, heading, hit);
+  // The party gets its own canvas at 1.5x the scene's resolution, stacked on top (same aspect,
+  // so object-fit lines the two up exactly).
+  const [heroCanvas, hctx] = makeCanvas(TW * PARTY_RES, TH * PARTY_RES);
+  heroCanvas.className = 'intro-canvas';
+  heroCanvas.setAttribute('aria-hidden', 'true');
+
+  layer.append(canvas, heroCanvas, heading, hit);
   root.append(layer);
 
   // ---- static assets -----------------------------------------------------
@@ -793,9 +813,12 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       ),
     );
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
-  // t420u: the party 1.5x bigger with more shading (tools/splash-party.py); the old sheet stays the fallback.
-  let partyHd: HTMLImageElement | null = null;
-  loadImage(PARTY_HD).then((img) => { partyHd = img; if (reduced && mode === 'layers') draw(0); }, () => {});
+  // The detailed party (tools/splash-heroes.py); the old 22x24 run sheet stays the fallback.
+  let partySheet: HTMLImageElement | null = null;
+  loadImage(PARTY_SHEET).then((img) => { partySheet = img; if (reduced && mode === 'layers') draw(0); }, () => {});
+  // Blinks: each hero on their own irregular clock.
+  const blinkAt = [1.6, 2.9, 2.2, 3.6];
+  let heroesDrawn = false;
 
   // visible area of the cover-fitted canvas, in low-res pixels
   let view = { x0: 0, y0: 0, x1: TW, y1: TH };
@@ -890,13 +913,9 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       }
     }
     ctx.drawImage(L.planet, 0, 0);
-    // the party's run cycle on the crest
-    if (partyHd) {
-      [48, 76, 104, 132].forEach((x, i) => {
-        const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
-        ctx.drawImage(partyHd!, f * 33, i * 36, 33, 36, x - 16, 252 - 34 - (f ? 1 : 0), 33, 36);
-      });
-    } else {
+    // the party, standing together on the crest
+    if (partySheet) drawParty(t);
+    else {
       [60, 80, 100, 120].forEach((x, i) => {
         const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
         ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
@@ -914,6 +933,62 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
         ctx.fillRect(sx - r, sy, r * 2 + 1, 1);
         ctx.fillRect(sx, sy - r, 1, r * 2 + 1);
       }
+    }
+  }
+
+  /** The party on the overlay canvas: idle breathing, blinks, weapon glints, the crystal's glow. */
+  function drawParty(t: number) {
+    const sheet = partySheet!;
+    hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
+    heroesDrawn = true;
+    PARTY_SPOTS.forEach(([cx, feet], i) => {
+      const x = cx - PARTY_CX;
+      const y = feet - PARTY_FEET;
+      // a soft contact shadow on the grass
+      hctx.fillStyle = 'rgba(20,10,40,0.32)';
+      hctx.fillRect(cx - 12, feet - 1, 27, 4);
+      hctx.fillRect(cx - 16, feet, 35, 2);
+      let f = 0;
+      let blink = false;
+      if (!reduced) {
+        // ~2.2 s breaths, each hero a little out of step with the others
+        f = Math.floor(((t / 2.2 + i * 0.27) % 1) * 4);
+        if (t >= blinkAt[i] + 0.14) blinkAt[i] = t + 2.4 + rnd() * 3;
+        blink = t >= blinkAt[i];
+      }
+      hctx.drawImage(sheet, (f + (blink ? 4 : 0)) * PARTY_FW, i * PARTY_FH, PARTY_FW, PARTY_FH, x, y, PARTY_FW, PARTY_FH);
+    });
+    if (reduced) return;
+    // the Arcanist's crystal pulses
+    const [ox, oy] = ORB;
+    const [acx, afeet] = PARTY_SPOTS[3];
+    const lift = Math.floor(((t / 2.2 + 3 * 0.27) % 1) * 4) % 3 ? 1 : 0;
+    const px = acx - PARTY_CX + ox;
+    const py = afeet - PARTY_FEET + oy - lift;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+    hctx.save();
+    hctx.globalCompositeOperation = 'lighter';
+    hctx.fillStyle = `rgba(120,200,255,${0.1 + 0.12 * pulse})`;
+    hctx.fillRect(px - 9, py - 4, 19, 9);
+    hctx.fillRect(px - 4, py - 9, 9, 19);
+    hctx.fillStyle = `rgba(160,230,255,${0.12 + 0.18 * pulse})`;
+    hctx.fillRect(px - 5, py - 2, 11, 5);
+    hctx.fillRect(px - 2, py - 5, 5, 11);
+    hctx.restore();
+    // a glint runs along the heroes' weapons in turn
+    const g = t % 5.6;
+    const who = Math.floor(g / 1.4);
+    const k = (g % 1.4) / 0.5;
+    if (k < 1) {
+      const [gx, gy] = PARTY_GLINTS[who];
+      const [hcx, hfeet] = PARTY_SPOTS[who];
+      const sx = hcx - PARTY_CX + gx;
+      const sy = hfeet - PARTY_FEET + gy;
+      const r = k < 0.3 || k > 0.7 ? 1 : 3;
+      hctx.fillStyle = 'rgba(255,255,255,0.95)';
+      hctx.fillRect(sx - r, sy, r * 2 + 1, 1);
+      hctx.fillRect(sx, sy - r, 1, r * 2 + 1);
+      hctx.fillRect(sx - 1, sy - 1, 3, 3);
     }
   }
 
@@ -980,6 +1055,10 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   }
 
   function draw(t: number) {
+    if (heroesDrawn && !(mode === 'layers' && partySheet)) {
+      hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
+      heroesDrawn = false;
+    }
     if (mode === 'wait') {
       ctx.fillStyle = '#0b0a1f';
       ctx.fillRect(0, 0, TW, TH);
