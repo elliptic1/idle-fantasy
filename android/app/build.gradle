@@ -107,9 +107,9 @@ try {
 androidComponents {
     onVariants(selector().withBuildType('debug')) { variant ->
         variant.outputs.each { output ->
-            output.versionCode.set(Math.max(devVersionCode, output.versionCode.getOrElse(0)))
+            output.versionCode.set(Math.max(devVersionCode, android.defaultConfig.versionCode ?: 0))
             if (devGitSha) {
-                output.versionName.set(output.versionName.map { it + '+' + devGitSha })
+                output.versionName.set("${android.defaultConfig.versionName}-dev+${devGitSha}".toString())
             }
         }
     }
