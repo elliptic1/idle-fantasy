@@ -1285,7 +1285,7 @@ export class World {
     // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
     const d = this.game.world!.dest;
     const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
-    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final, WIN * WIN, chart.alt);
+    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final, WIN * WIN, chart.alt, undefined, chart.path);
     this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;

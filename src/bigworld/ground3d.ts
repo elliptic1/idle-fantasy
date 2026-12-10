@@ -205,7 +205,7 @@ export class Ground3D {
     this.snowFor = chart.anchor;
     // No snowfield in the chart: the climate's snow line here (gen.snowLine), so a summit massif
     // still wears a snowcap on its rock (pass 5).
-    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(chart.anchor[2], 0.5);
+    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(chart.anchor[2], 0.5) - 4;
     return this.snowAlt;
   }
   private snowFor: unknown = null;
@@ -252,7 +252,7 @@ export class Ground3D {
     this.tables(c, h0, fogS);
     const kFog = this.kFog;
     const snowAlt = this.snowLine(chart);
-    const cI = chart.cI, cJ = chart.cJ;
+    const cI = chart.cI, cJ = chart.cJ, path = chart.path;
     // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and the
     // slope's gradient (tiles per tile, chart axes). Read by texel right after it samples the height.
     let sK = 0, sRaw = 0, sGx = 0, sGy = 0, sWob = 0;
@@ -265,7 +265,8 @@ export class Ground3D {
       const ir = (pal * TILE_KINDS + Tile.Mountain) * 3;
       const sb = hT * 1.25, band = Math.floor(sb), fr = sb - band, bh = (band * 2654435761) >>> 0;
       const rec = ((bh ^ Math.imul(tidv, 0x27d4eb2d)) >>> 0) % 17;
-      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -6 : 3) + (fr < 0.14 ? -18 : fr > 0.86 ? 6 : 0) + (rec === 0 ? -12 : rec === 5 ? 5 : 0);
+      // Pass 6: calmer walls: broad soft bands, a shadowed crevice under only every third layer.
+      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -3 : 2) + (fr < 0.12 && bh % 3 === 0 ? -10 : 0) + (rec === 0 ? -8 : 0);
       const a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
       v *= 1 - a * 0.55;
       let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
@@ -302,7 +303,9 @@ export class Ground3D {
       // wobble, not tile-sized stair steps. roadF / rockF: the trail's and the rock's share here.
       const q0 = tiles[hk], q1 = tiles[hk + 1], q2 = tiles[hk + WIN], q3 = tiles[hk + WIN + 1];
       const w0 = (1 - ux) * (1 - uy), w1 = ux * (1 - uy), w2 = (1 - ux) * uy, w3 = ux * uy;
-      const roadF = (q0 === Tile.Road ? w0 : 0) + (q1 === Tile.Road ? w1 : 0) + (q2 === Tile.Road ? w2 : 0) + (q3 === Tile.Road ? w3 : 0);
+      // Pass 6: the drawn path (Chart.path), about two tiles wide along the trail's centre line, not
+      // every trail tile (those spread into broad patches at hairpins and crests).
+      const roadF = (path[hk] * w0 + path[hk + 1] * w1 + path[hk + WIN] * w2 + path[hk + WIN + 1] * w3) / 255;
       const rockF = BLOCKED[q0] * w0 + BLOCKED[q1] * w1 + BLOCKED[q2] * w2 + BLOCKED[q3] * w3;
       const wx = cI[idx] + x - cx, wy = cJ[idx] + y - cy;
       const wob = (roadF > 0 && roadF < 1) || (rockF > 0 && rockF < 1) ? 0.09 * Math.sin(wx * 2.3 + wy * 1.1) + 0.07 * Math.sin(wy * 3.1 - wx * 0.7) : 0;
@@ -310,13 +313,15 @@ export class Ground3D {
       let t = t0;
       if (onPath) t = Tile.Road;
       else if (t0 === Tile.Road) {
-        // Off the drawn trail on a trail tile: the look of the heaviest non-trail neighbour.
+        // Off the drawn path on a trail tile: the look of the heaviest non-trail neighbour, or (inside a
+        // broad patch of trail) the mountainside's own ground: grass low down, bare rock up high.
         let bw = -1;
+        t = alt[idx] > 60 ? Tile.Mountain : Tile.Ground;
         if (q0 !== Tile.Road && w0 > bw) { bw = w0; t = q0; }
         if (q1 !== Tile.Road && w1 > bw) { bw = w1; t = q1; }
         if (q2 !== Tile.Road && w2 > bw) { bw = w2; t = q2; }
         if (q3 !== Tile.Road && w3 > bw) { bw = w3; t = q3; }
-        if (WATER[t] || t === Tile.River) t = Tile.Ground;
+        if (WATER[t] || t === Tile.River || t === Tile.Bridge) t = Tile.Ground;
       }
       const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
       const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
@@ -387,7 +392,7 @@ export class Ground3D {
           r = rR; g = rG; b = rB;
           const det = d < 10 ? 1 : d > 40 ? 0.25 : 1 - (d - 10) / 40 * 0.75;
           const cr = hash3(tid[idx] ^ 0xc4a, (wx * 6 + wy * 2) | 0, (wy * 3) | 0);
-          v = ((n % 5) - 2) * 1.5 + (cr % 13 === 0 ? -20 : cr % 23 === 4 ? 9 : 0) + (n % 31 === 3 ? 12 : 0);
+          v = ((n % 5) - 2) + (cr % 29 === 0 ? -14 : 0) + (n % 53 === 3 ? 8 : 0);
           v = v * det + (hs | 0) * 0.6;
           // Moss and scree where the rock meets grass: a soft edge, not a cut.
           if (rockF < 1 && rockF + wob < 0.8) {
@@ -579,7 +584,7 @@ export class Ground3D {
       }
       if (ytop > 0) {
         const far = inp.far, q = this.q, farK = inp.farStep ?? 1;
-        let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d;
+        let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d, litS = 0;
         /** Sample the heightfield at depth dd along this column (into q). */
         const sampleAt = (dd: number) => {
           const u = dd - c.dp, L = lx * dd, dist = Math.hypot(u, L);
@@ -608,13 +613,17 @@ export class Ground3D {
             c0 += (CF[ia] + (CF[ib] - CF[ia]) * m) * w; c1 += (CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m) * w; c2 += (CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m) * w;
           }
           // Light from the slope toward the camera: rising ground is lit, the far side of a ridge never shows.
-          const lit = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (h - lastH) * 1.3));
+          // Smoothed along the column (pass 6): a per-sample slope lit each far sample as a flat facet.
+          const lit0 = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (h - lastH) * 1.3));
+          litS = lastH < 0 ? lit0 : litS * 0.6 + lit0 * 0.4;
+          const fade = dd >= 120 ? 0.35 : 1 - (dd / 120) * 0.65, lit = litS * fade;
           // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
           const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
-          let r = c0 + lit + n * (1 - rock * 0.6), g = c1 + lit + n * (1 - rock * 0.6), b = c2 + lit + n * (1 - rock * 0.6);
+          const nn = n * (1 - rock * 0.75) * fade;
+          let r = c0 + lit + nn, g = c1 + lit + nn, b = c2 + lit + nn;
           // Aerial perspective on distant rock (as rockAt near by): cooler and lighter with distance.
           if (rock > 0) {
-            const a = rock * (dd >= 90 ? 0.62 : dd <= 10 ? 0.2 : 0.2 + (dd - 10) / 80 * 0.42);
+            const a = rock * (dd >= 90 ? 0.68 : dd <= 10 ? 0.25 : 0.25 + (dd - 10) / 80 * 0.43);
             r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
           }
           const k = 1 - Math.exp(-Math.max(0, dd - 16) / fogS);
@@ -628,7 +637,7 @@ export class Ground3D {
             for (let row = yi; row < ytop; row++) {
               const sb = (h - (row - yi) / rpt) * 1.2, band = Math.floor(sb), t2 = (row - yi) / span;
               // Strata with a shadowed crevice under each layer on rock, fading into the haze.
-              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - ((band & 1 ? 0.05 : 0) + (rock > 0.5 && sb - band < 0.16 ? 0.09 : 0)) * (1 - k);
+              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - ((band & 1 ? 0.03 : 0) + (rock > 0.5 && sb - band < 0.12 && band % 3 === 0 ? 0.05 : 0)) * (1 - k) * fade;
               const cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;

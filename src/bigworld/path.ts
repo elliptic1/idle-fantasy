@@ -113,7 +113,7 @@ export function lineClear(tiles: Uint8Array, size: number, x0: number, y0: numbe
  * of them. A blocked start cell is still expanded, so a party standing on a cliff edge walks off it.
  */
 export interface Flood { size: number; dist: Float32Array; from: Int32Array; start: number }
-export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST): Flood {
+export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>): Flood {
   const n = size * size;
   const dist = new Float32Array(n).fill(Infinity);
   const from = new Int32Array(n).fill(-1);
@@ -166,7 +166,9 @@ export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = s
         if (closed[j] || BLOCKED[tiles[j]]) continue;
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
-        const nd = dist[i] + (dx && dy ? SQRT2 : 1) * cost[tiles[j]];
+        // A trail cell off its drawn path (Chart.path, pass 6) costs as open ground: the party keeps to the path.
+        const cj = path && tiles[j] === Tile.Road && !path[j] ? cost[Tile.Ground] : cost[tiles[j]];
+        const nd = dist[i] + (dx && dy ? SQRT2 : 1) * cj;
         if (nd < dist[j]) { dist[j] = nd; from[j] = i; push(nd, j); }
       }
     }
@@ -220,8 +222,8 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
  * the nearest reachable cell instead of a detour off the chart.
  * `alt` (chart altitudes, quarter tiles): steps steeper than SLOPE_MAX are not walked (tooSteep).
  */
-export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { x: number; y: number }, side = 0, final = false, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST): RoutePlan {
-  const fl = flood(tiles, size, start, maxNodes, alt, cost);
+export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { x: number; y: number }, side = 0, final = false, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>): RoutePlan {
+  const fl = flood(tiles, size, start, maxNodes, alt, cost, path);
   const gx = Math.floor(goal.x), gy = Math.floor(goal.y);
   const inside = gx >= 0 && gy >= 0 && gx < size && gy < size;
   if (inside && fl.dist[gy * size + gx] < Infinity) return { cells: traceRoute(fl, { x: gx, y: gy }), kind: 'goal', turn: 0 };

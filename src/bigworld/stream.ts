@@ -30,6 +30,12 @@ export class Chart {
   readonly cJ = new Int32Array(WIN * WIN);
   /** Altitude × 4 per cell (design §2.5.2). */
   readonly alt = new Uint8Array(WIN * WIN);
+  /**
+   * Pass 6: the trail as drawn and preferred, 0..255 per cell. A trail's tiles can spread into broad
+   * patches at hairpins and crests; this keeps a path about two tiles wide along their centre line
+   * (thinned skeleton 255, its four neighbours on the trail PATH_SIDE), so it reads as a winding path.
+   */
+  readonly path = new Uint8Array(WIN * WIN);
   /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
   readonly shade = new Int8Array(WIN * WIN);
   pois: ChartPoi[] = [];
@@ -154,6 +160,7 @@ export class Chart {
       const grade = Math.hypot(dx, dy) / 8;
       if (!props[k] && CLIMB[tiles[k]] && tiles[k] !== Tile.Snow && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = Prop.Rock;
     }
+    trailPath(tiles, this.path);
   }
 
   /** Chart coordinates of a surface point (cell (ci, cj) covers [ci, ci+1) x [cj, cj+1)). */
@@ -245,4 +252,45 @@ export class Chart {
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }
   water(p: V3) { return WATER[this.tileAt(p)] === 1; }
+}
+
+/** Weight of a trail cell beside the path's centre line (path, 0..255). */
+export const PATH_SIDE = 140;
+const thin = new Uint8Array(WIN * WIN), drop: number[] = [];
+/**
+ * The drawn path of the trails in a chart (Chart.path): Zhang-Suen thinning of the Road cells to a
+ * one-cell centre line, then its 4-neighbours on the trail at PATH_SIDE. A few passes over 96x96 cells
+ * on each chart rebuild (not per frame).
+ */
+export function trailPath(tiles: Uint8Array, out: Uint8Array) {
+  const W = WIN;
+  for (let k = 0; k < W * W; k++) thin[k] = tiles[k] === Tile.Road ? 1 : 0;
+  for (let it = 0; it < 24; it++) {
+    let changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+      drop.length = 0;
+      for (let y = 1; y < W - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const k = y * W + x;
+        if (!thin[k]) continue;
+        const p2 = thin[k - W], p3 = thin[k - W + 1], p4 = thin[k + 1], p5 = thin[k + W + 1];
+        const p6 = thin[k + W], p7 = thin[k + W - 1], p8 = thin[k - 1], p9 = thin[k - W - 1];
+        const b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+        if (b < 2 || b > 6) continue;
+        const a = (!p2 && p3 ? 1 : 0) + (!p3 && p4 ? 1 : 0) + (!p4 && p5 ? 1 : 0) + (!p5 && p6 ? 1 : 0)
+          + (!p6 && p7 ? 1 : 0) + (!p7 && p8 ? 1 : 0) + (!p8 && p9 ? 1 : 0) + (!p9 && p2 ? 1 : 0);
+        if (a !== 1) continue;
+        if (pass === 0 ? (p2 && p4 && p6) || (p4 && p6 && p8) : (p2 && p4 && p8) || (p2 && p6 && p8)) continue;
+        drop.push(k);
+      }
+      for (const k of drop) thin[k] = 0;
+      if (drop.length) changed = true;
+    }
+    if (!changed) break;
+  }
+  out.fill(0);
+  for (let k = 0; k < W * W; k++) {
+    if (!thin[k]) continue;
+    out[k] = 255;
+    for (const j of [k - 1, k + 1, k - W, k + W]) if (j >= 0 && j < W * W && tiles[j] === Tile.Road && out[j] < PATH_SIDE) out[j] = PATH_SIDE;
+  }
 }

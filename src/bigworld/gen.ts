@@ -65,7 +65,7 @@ export const ALT_MAX = 60;
 export const RANGE_R0 = 0.8, RANGE_H = 30;
 /** Extra height (tiles) of a range's summit massif over its core (stored altitude caps at 63.75). */
 export const SUMMIT_H = 20;
-export function altitudeOf(e: number, ridge: number, pass: number, sea: number) {
+export function altitudeOf(e: number, ridge: number, pass: number, sea: number, keep = 1) {
   const lift = e - sea;
   if (lift <= 0) return 0;
   let h = Math.min(lift, 0.3) * 50;
@@ -77,7 +77,8 @@ export function altitudeOf(e: number, ridge: number, pass: number, sea: number) 
   // Pass 5: the impassable core of a range (ridge > 0.9, pass > 0.5) rises into a summit massif above
   // the snow line, tallest where the pass field is high (peaks) and lower between (saddles), so a range
   // reads as one big mountain with its own snowcap rather than a carpet of peak sprites.
-  if (lift > 0.025 && pass > 0.5 && ridge > 0.9) h += SUMMIT_H * band01((ridge - 0.9) / 0.1) * band01((pass - 0.5) / 0.16);
+  // keep (summitKeep): 0 where a trail crosses the range, so it crosses at a saddle (pass 6).
+  if (keep > 0 && lift > 0.025 && pass > 0.5 && ridge > 0.9) h += keep * SUMMIT_H * band01((ridge - 0.9) / 0.1) * band01((pass - 0.5) / 0.16);
   return h;
 }
 const band01 = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t); };
@@ -200,9 +201,32 @@ function lineAt(seed: number, sea: number, fam: number, p0: V3) {
   return cos < 0.45 ? 1 : 0;
 }
 /** Whether family `fam` carries the trail in corridor k at along-distance v (either neighbouring whole v crossing a range). */
+const CARRY_REACH = 3;
 function carries(seed: number, sea: number, fam: number, k: number, v: number, hemi: number) {
+  // Pass 6: a few centre-line samples either way (the decision flickered off along a leg and cut it).
   const v0 = Math.floor(v);
-  return lineSample(seed, sea, fam, k, v0, hemi) + lineSample(seed, sea, fam, k, v0 + 1, hemi) > 0;
+  for (let d = -CARRY_REACH; d <= CARRY_REACH + 1; d++) if (lineSample(seed, sea, fam, k, v0 + d, hemi)) return true;
+  return false;
+}
+
+/**
+ * How much of the summit massif (altitudeOf keep) stands at p with fields f: 1 away from the trails;
+ * inside a corridor whose trail crosses the range it falls to 0 within TRAIL_A + 1.5 of the corridor's
+ * centre line (the trail's own width; over SADDLE_FADE tiles), so trails cross at a saddle between summits instead of being
+ * walled into the core (pass 6: the summits of pass 5 cut many trails off from the low ground).
+ */
+const SADDLE_FADE = 5;
+export function summitKeep(seed: number, sea: number, f: ArrayLike<number>, p: V3) {
+  if (!(f[1] > 0.9 && f[2] > 0.5 && f[0] - sea > 0.025)) return 1;
+  const ax = trailAxis(seed), hemi = p[0] * ax[2][0] + p[1] * ax[2][1] + p[2] * ax[2][2] < 0 ? -1 : 1;
+  let keep = 1;
+  for (let fam = 0; fam < TRAIL_FAMILIES; fam++) {
+    const { k, u, v } = trailFrame(seed, p, fam);
+    const au = Math.abs(u) - (TRAIL_A + 1.5);
+    if (au >= SADDLE_FADE || !carries(seed, sea, fam, k, v, hemi)) continue;
+    keep = Math.min(keep, au <= 0 ? 0 : band01(au / SADDLE_FADE));
+  }
+  return keep;
 }
 /**
  * True where p lies in a range inside a corridor that carries a switchback trail over it (the trail
@@ -301,7 +325,8 @@ export function baseTerrain(seed: number, p: V3): Tile {
 
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
-  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel, h = altitudeOf(f[0], f[1], f[2], sea);
+  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j)));
   if (!inRange(f, sea)) return h;
   const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl);
   return th === th ? trailGround(h, th, sl) : h;
@@ -309,7 +334,7 @@ export function altitudeAt(seed: number, face: number, i: number, j: number) {
 /** Trail height for a tile with fields f at p (slope sl), NaN off the trail or outside the ranges. */
 function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: number, i: number, j: number, sl: number) {
   if (!inRange(f, sea)) return NaN;
-  return trailHeight(seed, sea, face, i, j, altitudeOf(f[0], f[1], f[2], sea), sl);
+  return trailHeight(seed, sea, face, i, j, altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))), sl);
 }
 
 function tileFields(seed: number, face: number, i: number, j: number) {
@@ -756,7 +781,7 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   const lift = e - pl.seaLevel;
   const mountain = lift > 0.025 && ridge > 0.9 && pass > 0.5;
   // The same altitude as the tiles (design §2.5.2), plus the forest canopy.
-  let h = altitudeOf(e, ridge, pass, pl.seaLevel);
+  let h = altitudeOf(e, ridge, pass, pl.seaLevel, summitKeep(seed, pl.seaLevel, skyOne, p));
   const snow = h > snowLine(p[2], moist);
   const forest = !mountain && !snow && moist > 0.575;
   if (forest) h += 4;
@@ -1034,7 +1059,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
         dv[k] = (b - a) / LATTICE;
       }
       const ds = nearSpawn ? angle(tileCenter(face, i0 + i, j0 + j), pl.spawn) * RADIUS : 1e9;
-      const sl = slopeOf(f, du, dv, pl.seaLevel), h = altitudeOf(f[0], f[1], f[2], pl.seaLevel);
+      const sl = slopeOf(f, du, dv, pl.seaLevel);
+      const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j)) : 1);
       const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl) : NaN;
       const t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       alt[j * CHUNK + i] = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));

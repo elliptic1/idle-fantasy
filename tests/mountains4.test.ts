@@ -65,8 +65,10 @@ test('trail grade stays under the cap: about 0.8 rise per tile, never a step bey
 });
 
 test('a trail connects low ground to the crest (no dead end in a wall)', () => {
+  // The crest the trail crosses: the highest walkable ground here (since pass 6 the range's summits
+  // rise beside the saddle the trail crosses at, as impassable rock).
   let crest = 0;
-  for (let k = 0; k < S * S; k++) crest = Math.max(crest, A[k]);
+  for (let k = 0; k < S * S; k++) if (!BLOCKED[T[k]] && !WATER[T[k]]) crest = Math.max(crest, A[k]);
   // Flood from low walkable ground on the start side, steps capped as for the planner.
   const seen = new Uint8Array(S * S), st = [at(START)];
   seen[st[0]] = 1;
