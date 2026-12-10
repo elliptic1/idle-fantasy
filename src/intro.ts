@@ -688,21 +688,22 @@ async function loadAll<K extends string>(srcs: Record<K, string>): Promise<Recor
   return Object.fromEntries(keys.map((k, i) => [k, imgs[i]])) as Record<K, HTMLImageElement>;
 }
 
-// The splash party (tools/splash-heroes.py): four heroes drawn on a grid 1.5x finer than the
-// scene, on an overlay canvas. Rows Warrior, Knight, Rogue, Arcanist; columns 4 idle-breath
-// frames, then the same 4 blinking. Sprite pixels; feet on row HERO_FEET, centred on HERO_CX.
+// The splash party (tools/hero-front-sheet.ts, the same front-facing renderer as the Heroes
+// screens; style in docs/art-style.md): four heroes on the scene's own pixel grid, drawn on an
+// overlay canvas. Rows Warrior, Knight, Rogue, Arcanist; columns 4 idle-breath frames, then the
+// same 4 blinking. Sprite pixels; feet on row PARTY_FEET, centred on PARTY_CX.
 const PARTY_SHEET = './title/splash-heroes.png';
-const PARTY_FW = 76;
-const PARTY_FH = 104;
-const PARTY_CX = 38;
-const PARTY_FEET = 100;
+const PARTY_FW = 56;
+const PARTY_FH = 76;
+const PARTY_CX = 28;
+const PARTY_FEET = 75;
 /** Overlay pixels per scene pixel. */
-const PARTY_RES = 1.5;
+const PARTY_RES = 1;
 /** Each hero's spot on the planet crest, in overlay pixels: centre x, feet y (scene x 38, 75, 107, 140). */
-const PARTY_SPOTS: [number, number][] = [[57, 385], [113, 377], [161, 377], [210, 384]];
+const PARTY_SPOTS: [number, number][] = [[38, 257], [75, 251], [107, 251], [140, 256]];
 /** Where each hero's weapon catches the light (sprite pixels), and the Arcanist's crystal. */
-const PARTY_GLINTS: [number, number][] = [[62, 16], [25, 3], [61, 49], [56, 9]];
-const ORB: [number, number] = [56, 13];
+const PARTY_GLINTS: [number, number][] = [[14, 49], [17, 30], [15, 58], [17, 31]];
+const ORB: [number, number] = [17, 31];
 
 const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
 
@@ -813,7 +814,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       ),
     );
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
-  // The detailed party (tools/splash-heroes.py); the old 22x24 run sheet stays the fallback.
+  // The front-facing party (tools/hero-front-sheet.ts); the old 22x24 run sheet stays the fallback.
   let partySheet: HTMLImageElement | null = null;
   loadImage(PARTY_SHEET).then((img) => { partySheet = img; if (reduced && mode === 'layers') draw(0); }, () => {});
   // Blinks: each hero on their own irregular clock.
@@ -946,8 +947,8 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       const y = feet - PARTY_FEET;
       // a soft contact shadow on the grass
       hctx.fillStyle = 'rgba(20,10,40,0.32)';
-      hctx.fillRect(cx - 12, feet - 1, 27, 4);
-      hctx.fillRect(cx - 16, feet, 35, 2);
+      hctx.fillRect(cx - 8, feet - 1, 17, 3);
+      hctx.fillRect(cx - 11, feet, 23, 1);
       let f = 0;
       let blink = false;
       if (!reduced) {
@@ -969,11 +970,11 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     hctx.save();
     hctx.globalCompositeOperation = 'lighter';
     hctx.fillStyle = `rgba(120,200,255,${0.1 + 0.12 * pulse})`;
-    hctx.fillRect(px - 9, py - 4, 19, 9);
-    hctx.fillRect(px - 4, py - 9, 9, 19);
+    hctx.fillRect(px - 6, py - 3, 13, 7);
+    hctx.fillRect(px - 3, py - 6, 7, 13);
     hctx.fillStyle = `rgba(160,230,255,${0.12 + 0.18 * pulse})`;
-    hctx.fillRect(px - 5, py - 2, 11, 5);
-    hctx.fillRect(px - 2, py - 5, 5, 11);
+    hctx.fillRect(px - 3, py - 1, 7, 3);
+    hctx.fillRect(px - 1, py - 3, 3, 7);
     hctx.restore();
     // a glint runs along the heroes' weapons in turn
     const g = t % 5.6;
@@ -984,11 +985,11 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       const [hcx, hfeet] = PARTY_SPOTS[who];
       const sx = hcx - PARTY_CX + gx;
       const sy = hfeet - PARTY_FEET + gy;
-      const r = k < 0.3 || k > 0.7 ? 1 : 3;
+      const r = k < 0.3 || k > 0.7 ? 1 : 2;
       hctx.fillStyle = 'rgba(255,255,255,0.95)';
       hctx.fillRect(sx - r, sy, r * 2 + 1, 1);
       hctx.fillRect(sx, sy - r, 1, r * 2 + 1);
-      hctx.fillRect(sx - 1, sy - 1, 3, 3);
+      if (r > 1) hctx.fillRect(sx - 1, sy - 1, 3, 3);
     }
   }
 

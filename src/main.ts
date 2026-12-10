@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
 import { mainN } from './quests/engine';
@@ -193,14 +194,9 @@ function gearPicture(i: number, row?: Row) {
   return c;
 }
 
+/** A hero (job) portrait facing the camera (hero-front.ts), feet to head in a 48x48 canvas. */
 function portrait(job: number, adult = false) {
-  const c = node('canvas', 'portrait');
-  c.width = c.height = 32;
-  const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.translate(16, adult ? 31 : 29);
-  avatar(ctx, job, 0, undefined, 0, 0, adult);
-  return c;
+  return paintFrontPortrait(node('canvas', 'portrait'), job, { adult });
 }
 
 function showNotice(n: Notice) {

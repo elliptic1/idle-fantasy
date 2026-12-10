@@ -43,6 +43,7 @@ import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
 import { drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
+import { frontCanvas, frontImage, type FrontPose } from './hero-front';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -795,22 +796,51 @@ export type PortraitPose = 'idle' | 'attack' | 'victory';
 /** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
 export const PORTRAIT_BOX = { w: 64, h: 64, footX: 32, footY: 58 } as const;
 /**
- * Hero i for the Hero status screen, through the SAME renderer as the overworld and battles
- * (drawHero: job body, procedural weapon / shield / helmet / armor dress, cape, ring glow), so
- * new sprite detail lands here too. Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
- * PORTRAIT_BOX-sized canvas) and scale the canvas by an integer. `t` is 0..1 through a tapped
- * attack / victory pose; idle breathes (a 1 px rise every couple of seconds).
+ * Hero i for the Hero status screen, facing the camera (hero-front.ts, docs/art-style.md): the
+ * job's look, armour rank, dye and cloak from heroDress, the equipped weapon and shield icons in
+ * hand (bow / harp jobs hold their prop). Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
+ * PORTRAIT_BOX-sized canvas at BASE pixels per unit: one sprite pixel per backing pixel). `t` is
+ * 0..1 through a tapped attack / victory pose; idle breathes and blinks.
  */
 export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, pose: PortraitPose = 'idle', t = 0) {
-  let p = 0, lift = 0;
-  if (pose === 'attack') p = t < 0.35 ? 4 : t < 0.8 ? 5 : 0;
-  else if (pose === 'victory') { p = Math.floor(t * 6) % 2 ? 4 : 0; lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 3); }
-  else p = -2;   // idle: the hi-res breathing frames and the cloak stir (the 1x art lifts a pixel)
-  if (p === -2 && resOf(ctx) < 2) lift = reduceMotion ? 0 : (clock * 0.6 + i * 0.37) % 1 < 0.45 ? 1 : 0;
-  portraitP = p;
+  const job = g.heroes[i].job, adult = isPromoted(g, i), dress = heroDress(g, i);
+  const prop = jobOf(job).look.prop ?? null;
+  const shield = gearType(g, i * 3 + 1) === 'shield';
+  let fp: FrontPose = 'idle', lift = 0, angle = 0;
+  if (pose === 'attack') {
+    if (t < 0.35) { fp = 'raise'; angle = -Math.PI / 4; }
+    else if (t < 0.8) { fp = 'strike'; angle = Math.PI / 2; }
+  } else if (pose === 'victory') {
+    fp = Math.floor(t * 6) % 2 ? 'cheer' : 'raise'; angle = -Math.PI / 4;
+    lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 6);
+  }
+  const still = reduceMotion || pose !== 'idle';
+  const frame = still ? 0 : Math.floor(((clock / 2.2 + i * 0.27) % 1) * 4);
+  const blink = !still && (clock + i * 1.3) % 3.7 < 0.13;
+  const opts = { frame, blink, pose: fp, adult, dress, weapon: prop, shield: false };
+  const img = frontImage(job, opts), body = frontCanvas(job, opts);
+  const r = resOf(ctx);
   ctx.save();
+  ctx.scale(1 / r, 1 / r);   // sprite pixels from here on
   ctx.translate(0, -lift);
-  try { drawHero(ctx, g, i, null, clock); } finally { ctx.restore(); portraitP = -1; }
+  ctx.imageSmoothingEnabled = false;
+  box(ctx, '#00000038', -12, -2, 24, 4);
+  // the weapon icon behind the body so the fist closes over the grip; mirrored, blade outward
+  if (!prop) {
+    const w = itemHD(g, i * 3, 2);
+    ctx.save();
+    ctx.translate(img.hand[0], img.hand[1]);
+    ctx.scale(-1, 1);
+    ctx.rotate(angle);
+    ctx.drawImage(w, -8, -24, 32, 32);
+    ctx.restore();
+  }
+  ctx.drawImage(body, -img.ox, -img.oy);
+  if (shield) {
+    const s = itemHD(g, i * 3 + 1, 2);
+    ctx.drawImage(s, img.off[0] - 14, img.off[1] - 22, 32, 32);
+  }
+  ctx.restore();
 }
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {

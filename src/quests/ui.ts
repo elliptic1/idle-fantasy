@@ -2,6 +2,7 @@
 // the Quests sheet (story, dailies, weekly, board, side questlines, titles), pixel dialogue beats,
 // and quest markers on the globe. Everything is mounted from here so index.html stays untouched.
 import { avatar } from '../art';
+import { paintFrontPortrait } from '../hero-front';
 import type { Sfx } from '../audio';
 import { format } from '../economy';
 import { projectGlobe, type GlobeView } from '../bigworld/mapview';
@@ -471,8 +472,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     ctx.imageSmoothingEnabled = false;
     const slot = HERO_SLOT[who];
     if (slot !== undefined) {
-      ctx.translate(16, 29);
-      avatar(ctx, sys.game.heroes[slot]?.job ?? slot, 0);
+      paintFrontPortrait(c, sys.game.heroes[slot]?.job ?? slot, {}, 'bust');
     } else if (who === 'pell') drawPell(ctx);
     else drawGlim(ctx);
     return c;
