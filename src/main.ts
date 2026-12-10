@@ -416,6 +416,14 @@ function hudDest() {
   if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaSeconds(game.seed, world.pos, d.p, 12); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
   // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
   const hb = byId('hurry');
+  // Explore mode: the chip names the area, not a waypoint (and there is nothing to hurry to).
+  const xp = world.exploring;
+  if (xp && d.id.startsWith('explore')) {
+    hb.hidden = true;
+    const text = xp.done ? `Explored ${xp.name} · resting` : `Exploring ${xp.name}`;
+    if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `${text}. Open the Map.`); }
+    return;
+  }
   hb.hidden = !(destEta.secs > HURRY.minSecs) || !!game.world?.inside;
   const text = `${d.name} · ${destEta.text}`;
   if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
@@ -1102,11 +1110,11 @@ function showMap() {
       fog = updateFog();
       if (fog.key !== fogKey) { fogKey = fog.key; sights = mapSights(entries); regionNames = seenRegions(); markerZoom = -1; }
       if (markerBucket(markerZoom) !== markerBucket(view.zoom)) { markers = globeMarkers(entries, view.zoom, sights); markerZoom = view.zoom; }
-      const dest = game.world?.dest;
+      const dest = game.world?.dest, xp = world.exploring;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.p, time: now / 1000, spot: mapSpot?.asked,
-        fog, glow, regions: regionNames,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked,
+        fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
       // Finer terrain still filling in: keep drawing.
@@ -1213,8 +1221,16 @@ function showMap() {
   const ui = mapUi(game);
   if (!ui.legend || legendOpen) content.append(mapLegend());
   content.append(meta, bestiaryUi.entry());   // [t416u]
-  const dest = game.world?.dest;
-  if (dest) {
+  const dest = game.world?.dest, xp = world.exploring;
+  if (xp && dest?.id.startsWith('explore')) {
+    const d = node('div', 'map-row here');
+    const info = node('div', 'row-info');
+    const pct = xp.done ? (xp.pct ?? 85) : Math.round(world.exploreCoverage() * 100);
+    info.append(node('strong', '', xp.done ? `Explored ${xp.name}` : `Exploring ${xp.name}`),
+      node('small', '', xp.done ? `${pct}% charted · the party rests here` : `${pct}% charted · the party roams until most of it is · it keeps going while you are away`));
+    d.append(info, button('Stop', 'buy', () => { world.stopExplore(); save(); showMap(); }));
+    content.append(d);
+  } else if (dest) {
     const left = etaSeconds(game.seed, world.pos, dest.p);
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
@@ -1293,6 +1309,29 @@ function walkThere(id: string, name: string, p: V3) {
   mapSpot = null;
   save(); sheet.close(); refreshHud();
 }
+/** 2026-12-10 Explore mode: roam the area round a tapped spot until most of it is charted. */
+function exploreThere(p: V3) {
+  quests?.system.setAutopilot(false); // like Walk there, an explicit choice wins over Head toward quest
+  world.exploreArea(p);
+  mapSpot = null; mapSelected = undefined;
+  if (native) void rescheduleNotifications(game);
+  save(); sheet.close(); refreshHud();
+}
+/** The two ways to set off from a spot card: "Go here" (straight there) and "Explore this area". */
+function spotActions(go: () => void, p: V3, here: boolean) {
+  const row = node('div', 'map-card-actions');
+  const walk = travelButton('walk', go);
+  walk.lastChild!.textContent = 'Go here';
+  walk.disabled = here;
+  const xp = world.exploring;
+  const already = !!xp && !xp.done && angle(xp.c, p) * RADIUS < xp.r * 0.5;
+  const explore = button(already ? 'Exploring' : 'Explore this area', 'buy travel-btn explore-btn', () => exploreThere(p));
+  explore.prepend(PixelIcon('map'));
+  explore.setAttribute('aria-label', 'The party roams the area around this spot until most of it is charted, then rests there');
+  explore.disabled = already;
+  row.append(walk, explore);
+  return row;
+}
 /** The close button on a globe card: clears the selection and the pin. */
 function tapClose() {
   const x = button('', 'map-tap-x', () => { mapSelected = undefined; mapSpot = null; showMap(); });
@@ -1338,9 +1377,7 @@ function shroudTapCard(j: MapEntry) {
     node('small', '', 'Shrouded in cloud · something tall rises through the cloud top'),
     node('small', '', `${tilesAway(tiles)} · ${etaDH(etaTo(j))} on foot`),
     ...threatLines(j.p, j.danger));
-  const row = node('div', 'map-card-actions');
-  row.append(travelButton('walk', () => walkThere(spotId(j.p), 'Unexplored lands', j.p)));
-  card.append(row);
+  card.append(spotActions(() => walkThere(spotId(j.p), 'Unexplored lands', j.p), j.p, false));
   return card;
 }
 /** 2026-12-10: the red glow at the far side of the world: a tease, never a spoiler. */
@@ -1353,9 +1390,7 @@ function glowTapCard(s: Spot) {
     node('small', 'map-note', 'At the far side of the world something burns, slow and steady as a heartbeat. No traveller\'s map shows what lies there.'),
     node('small', '', `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`),
     ...threatLines(s.p, s.danger));
-  const row = node('div', 'map-card-actions');
-  row.append(travelButton('walk', () => walkThere(spotId(s.p), 'The red glow', s.p)));
-  card.append(row);
+  card.append(spotActions(() => walkThere(spotId(s.p), 'The red glow', s.p), s.p, false));
   return card;
 }
 /** The rest of a place's card, below the globe: been there, why go, monsters, lore, services. */
@@ -1416,11 +1451,7 @@ function spotTapCard(s: Spot) {
   if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
   if (s.sails) card.append(node('small', 'map-note', 'Crosses the sea: a boat from the coast.'));
   card.append(...threatLines(s.p, s.danger));
-  const row = node('div', 'map-card-actions');
-  const walk = travelButton('walk', () => walkThere(spotId(s.p), hidden ? 'Unexplored lands' : spotName(s), s.p));
-  walk.disabled = here;
-  row.append(walk);
-  card.append(row);
+  card.append(spotActions(() => walkThere(spotId(s.p), hidden ? 'Unexplored lands' : spotName(s), s.p), s.p, here));
   return card;
 }
 function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {

@@ -31,7 +31,8 @@ import { camAim, camStep, walkGate } from './bigworld/facing';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
-import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
 import { LongRoute } from './bigworld/route';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
@@ -703,6 +704,7 @@ export class World {
    * re-aiming as it goes, until it arrives. `id` is a catalog place id or a journal id.
    */
   walkTo(id: string, name: string, target: V3) {
+    this.game.world!.explore = undefined;   // "Go here" ends any exploring
     this.game.world!.dest = { id, name, p: target };
     this.headToward(target, name, true);
   }
@@ -710,8 +712,70 @@ export class World {
   /** The current "Walk there" destination, if any. */
   get destination() { return this.game.world!.dest ?? null; }
 
-  /** Drop the destination (drag steering, a tap elsewhere, or arrival). */
-  clearDestination() { this.game.world!.dest = undefined; }
+  /** Drop the destination (drag steering, a tap elsewhere, or arrival), and any exploring. */
+  clearDestination() { this.game.world!.dest = undefined; this.game.world!.explore = undefined; }
+
+  // ---- Explore mode (2026-12-10): roam an area until most of it is charted, then rest there ----
+
+  /** "Explore this area": the party roams the area round `c` on its own, live and offline. */
+  exploreArea(c: V3) {
+    const w = this.game.world!, reg = regionAt(this.game.seed, c);
+    const name = this.planet.regions[reg]?.name || 'the wilds';
+    w.explore = newExplore(c, name, reg);
+    w.dest = undefined;
+    this.noWayFor = '';
+    this.exploreNext(true);
+    if (w.explore && !w.explore.done) {
+      const far = angle(this.pos, c) * RADIUS > w.explore.r;
+      this.signals.toast({ title: `Exploring ${name}`, detail: `${far ? 'The party heads there, then roams' : 'The party roams'} the area until most of it is charted, and rests there. It keeps going while you are away. Drag to stop.`, tone: 'region' });
+    }
+  }
+  /** The area being explored (or just explored, while the party rests there), if any. */
+  get exploring() { return this.game.world!.explore ?? null; }
+  /** The Stop button. */
+  stopExplore() {
+    const w = this.game.world!;
+    w.explore = undefined;
+    if (w.dest?.id.startsWith('explore')) w.dest = undefined;
+  }
+  /** What the waypoint picker needs to know: the fog, the ground, the places not yet visited. */
+  exploreEnv(): ExploreEnv {
+    const ex = this.explorer, chart = this.chart;
+    return {
+      seen: p => { const t = tileOf(p); return !!ex.cell(t.face, t.i, t.j); },
+      passable: p => { const t = chart.globalTile(p).tile; return !BLOCKED[t] && !WATER[t]; },
+      pois: chart.pois.filter(q => !ex.known(q.id)).map(q => q.p),
+      rnd: Math.random,
+    };
+  }
+  /** Share of the area seen so far (0..1). */
+  exploreCoverage() { const st = this.exploring; return st ? coverage(st, this.exploreEnv()) : 0; }
+  /** At a waypoint (or setting out): the next one, or the area is done: pay, and rest at its heart. */
+  private exploreNext(first = false) {
+    const w = this.game.world!, st = w.explore;
+    if (!st) return;
+    const q = advanceExplore(st, this.pos, first ? null : w.f, this.exploreEnv(), Date.now());
+    if (q) { this.setDestination({ id: `explore:${st.n}`, name: st.name, p: q }); this.path = []; return; }
+    this.restExplore();
+    this.payExplore();
+  }
+  /** Explored: stay in the area (a quiet destination at its heart keeps the story walk aside). */
+  private restExplore() {
+    const w = this.game.world!, st = w.explore;
+    if (st?.done) w.dest = { id: 'explore:rest', name: st.name, p: st.c };
+  }
+  /** The reward for an explored area, once (live; an area finished while away is paid on return). */
+  private payExplore() {
+    const st = this.game.world!.explore;
+    if (!st?.done || st.paid) return;
+    st.paid = 1;
+    const gold = liveGold(this.game, chestGold(this.game, 3));
+    earnGold(this.game, gold);
+    this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+    this.signals.sound('victory');
+    this.signals.toast({ title: 'Area explored', detail: `${st.name}: ${st.pct ?? 85}% charted. A cartographer buys the map for ${format(gold)} gold. The party rests here.`, tone: 'region' });
+    this.signals.save();
+  }
 
   /**
    * Set (or clear) the destination quietly: the main story steers this way (design §12.2), with
@@ -719,7 +783,8 @@ export class World {
    */
   setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; then?: { id: string; name: string; p: V3; hold?: boolean }[] } | null) {
     const w = this.game.world!;
-    if (!d) { w.dest = undefined; return; }
+    if (!d) { w.dest = undefined; w.explore = undefined; return; }
+    if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
     w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
     if (fresh) {
@@ -810,7 +875,13 @@ export class World {
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
     this.scout.step(dt, { battle: !!this.battle || !!this.arrival, steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
-    if (this.clock >= this.nextRegionCheck) { this.nextRegionCheck = this.clock + 0.5; this.checkRegion(); }
+    if (this.clock >= this.nextRegionCheck) {
+      this.nextRegionCheck = this.clock + 0.5; this.checkRegion();
+      // Explore mode: an area finished while away is paid now; a resting party keeps its spot.
+      const st = w.explore;
+      if (st?.done) { if (!st.paid) this.payExplore(); if (!w.dest) this.restExplore(); }
+      else if (st && !w.dest) this.exploreNext();
+    }
     this.updateAmbient(dt);
     this.updateTravel(dt);
 
@@ -825,8 +896,9 @@ export class World {
       // player steers, and the story walk picks up again once they let go. A walk the player chose
       // on the Map ends, with one short note per drag.
       if (w.dest && !w.dest.story && (this.steerHeld += dt) > 1.2) {
+        const exploring = !!w.explore;
         this.clearDestination();
-        if (!this.steerNoted) this.signals.toast({ title: 'Heading changed', detail: 'Walk there stopped. Pick a place on the Map to set off again.' });
+        if (!this.steerNoted) this.signals.toast({ title: 'Heading changed', detail: exploring ? 'Exploring stopped. Pick a spot on the Map to explore again.' : 'Walk there stopped. Pick a place on the Map to set off again.' });
         this.steerNoted = true;
       }
       this.path = [];
@@ -1171,6 +1243,11 @@ export class World {
     if (!d || !Array.isArray(d.p) || this.campDetour) return;
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
+    if (d.id.startsWith('explore')) {
+      // Explore mode: at a waypoint, on to the next (or rest); resting, stay put at the area's heart.
+      if (d.id === 'explore:rest') { if (left < 5) return; }
+      else if (left < 5) { this.exploreNext(); return; }
+    }
     if (left < 5) {
       // A chained walk (the main story) carries straight on to the next place.
       const next = d.then?.[0];
@@ -1516,6 +1593,12 @@ export class World {
     this.path = []; this.detourSide = 0; this.bent = false;
     this.longRoute?.cancel(); this.longOn = false;
     if (!d) return;
+    // Exploring: a waypoint with no way to it is simply skipped (the picker remembers it).
+    if (d.id.startsWith('explore') && w.explore) {
+      if (d.id !== 'explore:rest') this.exploreNext();
+      else w.dest = { id: 'explore:rest', name: d.name, p: this.pos };   // no way to the heart: rest right here
+      return;
+    }
     if (this.noWayFor !== d.id) {
       this.noWayFor = d.id;
       this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. The party stopped as close as it could get.`, tap: true });

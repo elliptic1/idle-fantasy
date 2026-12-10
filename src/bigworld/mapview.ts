@@ -10,6 +10,7 @@ import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
 import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
 import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
+import { areaRing } from './exploremode';
 
 export const MAP_PX = 180;
 const HALF = MAP_PX / 2;
@@ -46,6 +47,32 @@ export interface GlobeScene {
   glow?: V3;
   /** Names of the regions the party has been to, written across them at middle zooms. */
   regions?: { p: V3; name: string; sea: boolean }[];
+  /** Explore mode: the area being roamed (a soft dashed circle), green once it is explored. */
+  explore?: { c: V3; r: number; done?: boolean };
+}
+
+/** Explore mode's area on the globe: a soft dashed circle (dashes drift slowly), never under ~9 px in radius. */
+function exploreCircle(ctx: CanvasRenderingContext2D, v: GlobeView, e: { c: V3; r: number; done?: boolean }, time: number) {
+  const cp = projectGlobe(v, e.c);
+  if (!cp) return;
+  const ring = areaRing(e.c, e.r, 96).map(q => projectGlobe(v, q));
+  if (ring.some(q => !q)) return;   // on the limb: skip rather than draw half a ring
+  const pts = ring as { x: number; y: number }[];
+  const mean = pts.reduce((m, q) => m + Math.hypot(q.x - cp.x, q.y - cp.y), 0) / pts.length;
+  const grow = mean < 9 ? 9 / Math.max(0.01, mean) : 1;
+  const at = (q: { x: number; y: number }) => ({ x: cp.x + (q.x - cp.x) * grow, y: cp.y + (q.y - cp.y) * grow });
+  // Walk the ring a pixel at a time: 4 on, 3 off, shifting with time; a dark halo under each dot.
+  const dots: number[] = [];
+  let run = Math.floor(time * 5);
+  for (let i = 0; i < pts.length; i++) {
+    const a = at(pts[i]), b = at(pts[(i + 1) % pts.length]);
+    const steps = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y)));
+    for (let k = 0; k < steps; k++, run++) if (run % 7 < 4) dots.push(Math.round(a.x + (b.x - a.x) * k / steps), Math.round(a.y + (b.y - a.y) * k / steps));
+  }
+  ctx.fillStyle = '#10121e66';
+  for (let i = 0; i < dots.length; i += 2) ctx.fillRect(dots[i] - 1, dots[i + 1] - 1, 3, 3);
+  ctx.fillStyle = e.done ? '#9ff0a0d0' : '#e8f0ffc8';
+  for (let i = 0; i < dots.length; i += 2) ctx.fillRect(dots[i], dots[i + 1], 1, 1);
 }
 
 export const KIND_COLOR: Record<PoiKind, string> = {
@@ -452,6 +479,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#ffffffaa';
     for (const q of s.trail) { const sp = projectGlobe(v, q); if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1); }
   }
+  if (s.explore) exploreCircle(ctx, v, s.explore, s.time);
   // The way ahead: to the "Walk there" destination (orange), else the intended great circle (yellow).
   if (s.dest) {
     const a0 = Math.acos(Math.max(-1, Math.min(1, dot(s.party, s.dest))));

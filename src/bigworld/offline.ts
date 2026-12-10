@@ -12,9 +12,10 @@ import { IDLE_PACE, paceAt } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
+import { advanceExplore, EXPLORE_FINE_TILES, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
-import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, turn, walk, type V3 } from './sphere';
+import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
 import {
   BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, REGEN, REST_AT, REST_RATE, REST_UNTIL,
   RESPAWN_HP, retreatLevel, TRAVEL, type Game,
@@ -148,10 +149,29 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const CYCLE_TILES = Math.round(TRAVEL * 2.25);
   const limit = () => dangerLimit(power, farm);
   // opts.coarse (tools and long sims): skip the tile-by-tile walk.
-  const fine = opts.coarse ? 0 : Math.min(maxTiles, OFFLINE_MAX_TILES);
+  // Explore mode walks its (small) area tile by tile, so the fog lifts as it goes.
+  const exploring = () => !!w.explore && !w.explore.done && !!w.dest?.id.startsWith('explore:') && w.dest.id !== 'explore:rest';
+  const fine = opts.coarse ? 0 : Math.min(maxTiles, exploring() ? EXPLORE_FINE_TILES : OFFLINE_MAX_TILES);
+  const exploreEnv = (): ExploreEnv => ({
+    seen: q => { const c = tileOf(q); return !!ex.cell(c.face, c.i, c.j); },
+    passable: q => { const tt = chart.globalTile(q).tile; return !BLOCKED[tt] && !WATER[tt]; },
+    rnd: () => (ihash(seed, cycle, out.walked) % 10007) / 10007,
+  });
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
   const arrive = (q: V3) => {
     const d = w.dest!;
+    if (d.id.startsWith('explore:') && w.explore) {
+      // Explore mode: on to the next waypoint; once the area is mostly charted, rest there.
+      const st = w.explore;
+      if (d.id !== 'explore:rest' && !st.done) {
+        const nx = advanceExplore(st, q, f, exploreEnv(), now);
+        if (nx) { w.dest = { id: `explore:${st.n}`, name: st.name, p: nx }; p = q; return; }
+        note(`Explored ${st.name}: ${st.pct ?? 85}% charted. The party rests there.`);
+      }
+      w.dest = { id: 'explore:rest', name: st.name, p: st.c };
+      out.arrived = st.name; parked = true; p = q;
+      return;
+    }
     if (d.hold) {
       // A boss door (main story): the party waits there, safe; the fight is the player's.
       if (!parked) note(`Reached ${d.name}. Its master waits for you.`);
@@ -205,13 +225,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     // Walk (until the tile cap), steering like the live autopilot.
     if (!stuck && !parked && out.walked < fine) {
       for (let s = 0; s < CYCLE_TILES && out.walked < fine && !parked; s++) {
-        if ((out.walked + s) % 10 === 0) {
+        if ((out.walked + s) % 10 === 0 || ((out.walked + s) % 2 === 0 && exploring())) {
           const camp = w.camp;
           if ((out.walked + s) % 200 === 0) farm = farming(w, power, at());
           const to = dest();
           if (farm && camp && angle(p, camp) * RADIUS > FARM_RADIUS) f = bearingTo(p, camp);
           else if (to && !farm) {
-            if (angle(p, to) * RADIUS < 3) { arrive(p); continue; }
+            if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3)) { arrive(p); continue; }
             const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
@@ -299,6 +319,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const bits = [out.skipped && `walked past ${out.skipped} easy group${out.skipped > 1 ? 's' : ''}`, out.fled && `kept clear of ${out.fled}`, out.ambushes && `was ambushed ${out.ambushes} time${out.ambushes > 1 ? 's' : ''}`].filter(Boolean);
     note(`On the road the party ${bits.join(', ')}.`);
   }
+  // Explore mode never takes the coarse walk (it would cross the area without lifting the fog):
+  // whatever is left is explored when you come back.
+  if (w.explore && w.dest?.id.startsWith('explore')) parked = true;
   // ---- the coarse walk: long absences cover real distance (design §11.6) ----
   // Each step is COARSE_DT of sim time at IDLE_PACE x the terrain's speed (fights and rests are in
   // the pace). The party heads for its destination, or keeps on outward, but never into country more

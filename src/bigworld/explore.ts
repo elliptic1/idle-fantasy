@@ -1,6 +1,7 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
 import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, WATER, type PoiKind } from './gen';
 import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
+import type { ExploreState } from './exploremode';
 
 export interface JournalEntry { id: string; kind: PoiKind; name: string; region: number; p: V3; at: number }
 export interface WorldSave {
@@ -44,6 +45,8 @@ export interface WorldSave {
   regions?: string;
   /** Castle camps unlocked as checkpoints (camps.ts ids; Hearth Camp always first). */
   camps?: string[];
+  /** Explore mode (2026-12-10): the area the party is roaming (or resting in, once explored). */
+  explore?: ExploreState;
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */
   interiors?: Record<string, InteriorProgress>;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
