@@ -9,6 +9,7 @@
 //   drawFlash      lightning, last.
 
 import { STARS, type DayLight } from './sky';
+import type { BowView } from './rainbow';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -104,10 +105,12 @@ export class Precip {
 }
 
 /**
- * Stars, moon and rainbow in the open sky. `skyTop(x)` is the first non-sky screen row in column x
+ * Stars, moon and rainbow in the open sky. The rainbow (`bow`, rainbow.ts) is placed by the caller
+ * from the sun's world bearing, never from the screen; `bowA` is its 0..1 strength.
+ * `skyTop(x)` is the first non-sky screen row in column x
  * (the skyline); nothing here is drawn at or below it.
  */
-export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, rainbow: number, clock: number, skyTop: (x: number) => number, turned: number) {
+export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, clock: number, skyTop: (x: number) => number, turned: number) {
   const starA = L.stars * (1 - cloud * 0.9);
   const tops: number[] = [];
   for (let x = 0; x < W; x += 4) tops.push(skyTop(x));
@@ -134,23 +137,48 @@ export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, ra
       ctx.restore();
     }
   }
-  if (rainbow > 0.02 && L.day > 0.3) {
-    // A wide arc whose foot sits on the skyline: seven soft bands, clipped to the sky.
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    for (let x = 0; x <= W; x += 4) ctx.lineTo(x, topAt(x));
-    ctx.lineTo(W, 0);
-    ctx.closePath();
-    ctx.clip();
-    const cx = W * 0.62, cy = 150, r0 = 104;
-    const bands = ['#ff5a5a', '#ff9a40', '#ffe060', '#70e070', '#5aa8ff', '#6a6aff', '#a868e8'];
-    ctx.lineWidth = 3;
-    bands.forEach((c, i) => {
-      ctx.strokeStyle = c;
-      ctx.globalAlpha = rainbow * L.day * 0.32;
-      ctx.beginPath(); ctx.arc(cx, cy, r0 - i * 3, Math.PI * 1.02, Math.PI * 1.98); ctx.stroke();
-    });
-  }
+  if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, topAt);
+  ctx.restore();
+}
+
+// Primary bow colours, inside (violet) to outside (red); the secondary reverses them.
+const BOW = ['#8a5cf0', '#4a7cff', '#3ec8e0', '#62dc6a', '#ffe45a', '#ffa040', '#ff4e4e'];
+
+/** One soft ring of colour, `w` px wide, its outer edge at radius r. */
+function ring(ctx: Ctx, cx: number, cy: number, r: number, w: number, cols: string[], a: number) {
+  const g = ctx.createRadialGradient(cx, cy, r - w, cx, cy, r);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  cols.forEach((c, i) => g.addColorStop(0.1 + 0.8 * i / (cols.length - 1), c));
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = a;
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r - w, 0, Math.PI * 2, true);
+  ctx.fill();
+}
+
+/**
+ * The rainbow: primary (red outside), a faint secondary outside it with the colours reversed, and
+ * the sky a touch brighter inside the primary (darker between the two, Alexander's band). Clipped
+ * to the open sky above the skyline.
+ */
+function drawBow(ctx: Ctx, W: number, b: BowView, a: number, topAt: (x: number) => number) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let x = 0; x <= W; x += 4) ctx.lineTo(x, topAt(x));
+  ctx.lineTo(W, 0);
+  ctx.closePath();
+  ctx.clip();
+  const glow = ctx.createRadialGradient(b.cx, b.cy, b.r1 * 0.55, b.cx, b.cy, b.r1 - 9);
+  glow.addColorStop(0, 'rgba(255,255,255,0)');
+  glow.addColorStop(1, 'rgba(255,255,255,0.10)');
+  ctx.globalAlpha = a;
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(b.cx, b.cy, b.r1 - 9, 0, Math.PI * 2); ctx.fill();
+  ring(ctx, b.cx, b.cy, b.r1 + 1, 11, BOW, a * 0.5);
+  ring(ctx, b.cx, b.cy, b.r2 + 2, 13, [...BOW].reverse(), a * 0.17);
   ctx.restore();
 }
 

@@ -19,9 +19,10 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, FAR_MAX } from './bigworld/ground3d';
-import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
+import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
+import { bowSunFactor, bowView, compassBearing, sunPosition, type SunPos } from './bigworld/rainbow';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
@@ -442,6 +443,10 @@ export class World {
   readonly weather = new WeatherState();
   private precip = new Precip(W, H);
   private light: DayLight = dayLightNow();
+  /** The sun's elevation and compass bearing (rainbow.ts): the rainbow stands opposite it. */
+  private sun: SunPos = sunPosition(this.light.hour, dayOfYear(new Date()));
+  /** ?skydebug: print the sun, antisolar and view bearings over the sky. */
+  private skyDebug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skydebug');
   private skyTint = [255, 255, 255];
   private lamps: { x: number; y: number; k: number }[] = [];
   private skyAt = -1;
@@ -2212,6 +2217,7 @@ export class World {
       const forced = this.forced = readForced();
       const d = new Date(now);
       this.light = forced.hour !== undefined ? dayLight(forced.hour, dayOfYear(d)) : dayLightNow(d);
+      this.sun = sunPosition(this.light.hour, dayOfYear(d));
     }
     this.weather.update(dt, { seed: this.game.seed, region: Math.max(0, this.region), palette: this.palette, alt, ms: now, forced: this.forced });
     const indoors = !!this.inside && this.inside.plan.kind !== 'town';
@@ -2366,7 +2372,13 @@ export class World {
     this.tunePerf(performance.now() - t0);
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
-    drawSkyLayer(ctx, W, this.light, this.weather.cloud, this.weather.rainbow, this.clock, x => g3.occAt(x, 1e6), this.turned);
+    // The rainbow hangs opposite the sun in the world (rainbow.ts), so it is placed from the camera's
+    // compass bearing: turn and it slides across and out of the view like the hills beneath it.
+    const viewAz = compassBearing(p, up);
+    const bowA = this.weather.rainbow * bowSunFactor(this.sun.elev) * this.light.day * (1 - smooth(0.45, 0.8, this.weather.cloud));
+    const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
+    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, this.clock, x => g3.occAt(x, 1e6), this.turned);
+    if (this.skyDebug) this.drawSkyDebug(viewAz, bowA, cam.f);
     this.lamps.length = 0;
 
     const objs: { d: number; draw: () => void }[] = [];
@@ -2810,6 +2822,26 @@ export class World {
       ctx.restore();
     }
     this.treasureReveal.drawOverlay(this.ctx);
+  }
+
+  /** ?skydebug: the sun, the antisolar point (where a rainbow centres) and the view, as compass bearings. */
+  private drawSkyDebug(viewAz: number, bowA: number, f: number) {
+    const ctx = this.ctx, s = this.sun, anti = (s.az + 180) % 360;
+    const rel = ((anti - viewAz + 540) % 360) - 180, sunRel = ((s.az - viewAz + 540) % 360) - 180;
+    const lines = [`view ${viewAz.toFixed(0)}  sun ${s.az.toFixed(0)} el ${s.elev.toFixed(1)}`,
+      `anti ${anti.toFixed(0)} rel ${rel.toFixed(0)}  sun rel ${sunRel.toFixed(0)}`, `bow ${bowA.toFixed(2)}`];
+    ctx.save();
+    ctx.font = '6px monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    lines.forEach((t, i) => {
+      ctx.globalAlpha = 0.6; ctx.fillStyle = '#000'; ctx.fillRect(22, 70 + i * 8, ctx.measureText(t).width + 4, 8);
+      ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.fillText(t, 24, 71 + i * 8);
+    });
+    // A compass tick along the top: where the antisolar point (A) and the sun (S) lie, if in view.
+    const tick = (relDeg: number, c: string) => { if (Math.abs(relDeg) < 80) { const x = CX + f * Math.tan(relDeg * Math.PI / 180); if (x > -2 && x < W + 2) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), 98, 1, 8); } } };
+    tick(rel, '#ff60ff'); tick(sunRel, '#ffff00');
+    ctx.restore();
   }
 
   /** Signed angle (rad, + = right) of heading f at p from the camera's screen-up. */
