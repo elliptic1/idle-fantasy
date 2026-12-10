@@ -12,7 +12,7 @@ import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
-import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TRAIL_GRADE, TRAIL_HALF, trailOffset, TREAD } from './slopes';
+import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TREAD } from './slopes';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -254,6 +254,22 @@ export class Ground3D {
     // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and the
     // slope's gradient (tiles per tile, chart axes). Read by texel right after it samples the height.
     let sK = 0, sRaw = 0, sGx = 0, sGy = 0, sWob = 0;
+    // Bare rock (mountain and cliff tops, faces, a trail's cut): one colour rule for the top texels and
+    // the tall faces, so a close face and the rock just above it never part into a lighter tan band.
+    // Horizontal strata by height with a shadowed crevice under each layer and the odd deep recess;
+    // farther rock turns cooler and lighter (aerial perspective) and loses contrast.
+    let rR = 0, rG = 0, rB = 0;
+    const rockAt = (hT: number, tidv: number, pal: number, down: number, dist: number, sheer: boolean) => {
+      const ir = (pal * TILE_KINDS + Tile.Mountain) * 3;
+      const sb = hT * 1.25, band = Math.floor(sb), fr = sb - band, bh = (band * 2654435761) >>> 0;
+      const rec = ((bh ^ Math.imul(tidv, 0x27d4eb2d)) >>> 0) % 17;
+      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -6 : 3) + (fr < 0.14 ? -18 : fr > 0.86 ? 6 : 0) + (rec === 0 ? -12 : rec === 5 ? 5 : 0);
+      const a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
+      v *= 1 - a * 0.55;
+      let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
+      r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
+      rR = r; rG = g; rB = b;
+    };
     /** Ground height (tiles) at a chart point: bilinear, water flat at its own level, slopes terraced. */
     const heightAt = (x: number, y: number) => {
       const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
@@ -319,10 +335,27 @@ export class Ground3D {
           if (res === 8) { const bl = n % 11; if (bl === 0) v += 16; else if (bl === 1) v -= 12; else if (bl === 2) v += 7; }
           else { const bl = n % 13; if (bl === 0) v -= 11; else if (bl === 1) v += 9; else if (n % 97 === 5) { r += 18; g += 10; b += 14; } }
         } else if (t === Tile.Road) {
-          const edge = (fx < 0.18 && tiles[idx - 1] !== t) || (fx > 0.82 && tiles[idx + 1] !== t)
-            || (fy < 0.18 && tiles[idx - WIN] !== t) || (fy > 0.82 && tiles[idx + WIN] !== t);
-          if (edge) v -= 14;
-          else if (n % 17 === 0) v += 14;   // pebbles
+          // A mountain trail (gen.ts trailHeight) is cut into the slope: where the ground beside it
+          // drops away, a low kerb of dressed stone; where it rises, the foot of the cut rock.
+          const a0 = alt[idx];
+          const dL = fx < 0.22 && tiles[idx - 1] !== t ? alt[idx - 1] - a0 : 0, dR = fx > 0.78 && tiles[idx + 1] !== t ? alt[idx + 1] - a0 : 0;
+          const dU = fy < 0.22 && tiles[idx - WIN] !== t ? alt[idx - WIN] - a0 : 0, dD = fy > 0.78 && tiles[idx + WIN] !== t ? alt[idx + WIN] - a0 : 0;
+          const lo = Math.min(dL, dR, dU, dD), hi = Math.max(dL, dR, dU, dD);
+          if (lo < -5) {
+            // Stone kerb: pale blocks with dark joints, world-anchored.
+            const along = (dL || dR) ? cJ[idx] + fy : cI[idx] + fx, edgeD = dL ? fx : dR ? 1 - fx : dU ? fy : 1 - fy;
+            const blk = Math.floor(along * 3), joint = along * 3 - blk < 0.14 || edgeD > 0.17;
+            r = 146; g = 140; b = 128; v = joint ? -38 : ((blk * 7 + tid[idx]) % 3) * 6 - (edgeD < 0.05 ? -10 : 0);
+          } else if (hi > 5) {
+            rockAt(av / 4 + 0.6, tid[idx], palA[idx], 0.5, d, true);
+            r = rR; g = rG; b = rB; v = -10;
+          } else {
+            const edge = (fx < 0.18 && tiles[idx - 1] !== t) || (fx > 0.82 && tiles[idx + 1] !== t)
+              || (fy < 0.18 && tiles[idx - WIN] !== t) || (fy > 0.82 && tiles[idx + WIN] !== t);
+            if (edge) v -= 14;
+            else if (n % 17 === 0) v += 14;   // pebbles
+            else if (n % 23 === 1) v -= 9;    // worn hollows
+          }
         } else if (t === Tile.Sand) {
           // Ripples across the dunes.
           const rip = (y * 3 + Math.sin(x * 1.7) * 0.4) % 1;
@@ -331,38 +364,28 @@ export class Ground3D {
           v -= 10;
           if (n % 5 === 0) v -= 10; else if (n % 7 === 0) v += 8;
         } else if (t === Tile.Mountain || t === Tile.Cliff) {
-          // Impassable rock (never terraced): sheer, darker faces with strata by height and cracks.
-          v -= 6;
-          if (Math.floor(av / 6) & 1) v -= 8;
-          if (n % 11 === 0) v -= 18;
-          else if (n % 37 === 3) v += 10;
+          // Impassable rock (never terraced): the shared strata rule (rockAt), no per-texel speckle.
+          rockAt(av / 4, tid[idx], palA[idx], 0, d, t === Tile.Cliff);
+          r = rR; g = rG; b = rB; v = 0;
         }
         const k = sK;
         if (k > 0 || t === Tile.Snow) {
           // A climbable slope (slopes.ts): lit grass treads with a bright front lip, shadowed rock
           // risers with strata; tufts and the odd shrub on the treads. Snow tiles lie over rock.
           const ir = (palA[idx] * TILE_KINDS + Tile.Mountain) * 3;
-          const rr = CF[ir] + 6, rg = CF[ir + 1] + 6, rb = CF[ir + 2] + 6;
+          // Rock between the ledges takes the same aerial perspective as bare rock (rockAt).
+          const aa = d <= 6 ? 0 : d >= 60 ? 0.62 : (d - 6) / 54 * 0.62;
+          const rr = CF[ir] + 6 + (144 - CF[ir]) * aa, rg = CF[ir + 1] + 6 + (156 - CF[ir + 1]) * aa, rb = CF[ir + 2] + 8 + (180 - CF[ir + 2]) * aa;
           const ph = k > 0 ? stepPhase(sRaw + sWob) : 0;
           if (t === Tile.Snow) { r = rr; g = rg; b = rb; }
           if (k > 0 && ph >= TREAD) {
             const m = 0.8 * k;
             r += (rr - r) * m; g += (rg - g) * m; b += (rb - b) * m;
             // Riser: strata by height only (no per-texel speckle, which striped tall risers column by column).
-            v = ((tid[idx] % 5) - 2) - 14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0);
+            v = (((tid[idx] % 5) - 2) - 14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0)) * (1 - aa * 0.55);
           } else if (k > 0) {
             v += 7 * k + (ph < 0.09 ? 14 * k : 0);
             if (t !== Tile.Snow && res >= 4 && n % 19 === 0) { r -= 14; g += 4; b -= 12; }   // a tuft
-          }
-          // Switchback trail (slopes.ts): worn earth across the slope, world-anchored.
-          if (k > 0 && t !== Tile.Road && Math.hypot(sGx, sGy) >= TRAIL_GRADE) {
-            const ay = Math.abs(sGy) >= Math.abs(sGx);
-            const off = Math.abs(trailOffset(cI[idx] + fx, cJ[idx] + fy, sRaw, ay));
-            if (off < TRAIL_HALF) {
-              const ip = (palA[idx] * TILE_KINDS + Tile.Road) * 3;
-              r = CF[ip]; g = CF[ip + 1]; b = CF[ip + 2];
-              v = (off > TRAIL_HALF * 0.7 ? -10 : 0) + (n % 13 === 0 ? 10 : 0) + (k > 0 && ph >= TREAD ? -8 : 4);
-            }
           }
         }
         if (snowAlt < 1e9 || t === Tile.Snow) {
@@ -393,11 +416,11 @@ export class Ground3D {
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
       // riser, snowfields, any terraced slope), and its height, palette and haze.
-      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0);
-      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1;
+      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0 || t === Tile.Road);
+      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1; tRoad = t === Tile.Road; tD = d;
       return pack(r, g, b);
     };
-    let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false;
+    let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0;
     /**
      * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
      * toward us: shaded a little darker, with a lit lip on a real cliff. On rock and terraced slopes
@@ -408,20 +431,24 @@ export class Ground3D {
     const paint = (sx: number, y0: number, y1: number, col: number, rpt = 0) => {
       const span = y1 - y0;
       if (span > 2 && tFace && rpt > 0) {
-        const ir = (tPal * TILE_KINDS + Tile.Mountain) * 3, is = (tPal * TILE_KINDS + Tile.Snow) * 3;
+        if (tRoad && span <= 3) { tFace = false; return paint(sx, y0, y1, col, 0); }
+        const is = (tPal * TILE_KINDS + Tile.Snow) * 3;
         const sline = snowAlt < 1e9 ? snowAlt + 7 : 1e9;
         for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
           let cc = col;
           if (row > y0) {
-            const hr2 = tH - (row - y0) / rpt, band = Math.floor(hr2 * 1.6), bh = (band * 2654435761) >>> 0;
-            const down = (row - y0) / span;
-            // Blocks of rock: each stratum band x tile its own shade (as the texels farther up the
-            // same face are speckled), so a close face doesn't read as a smooth lighter band (pass 3).
-            const bk = ((bh ^ Math.imul(tTid, 0x27d4eb2d)) >>> 0) % 23;
-            let r: number, g: number, b: number, v = (tRock ? -10 : -4) - 14 * down + (band & 1 ? -7 : 2) + (bh % 7 === 0 ? -10 : 0) + (bk < 3 ? -10 : bk === 7 ? 7 : 0);
-            if (sline < 1e9 && snowCover(hr2, sline, ((bh >>> 8) % 9 - 4) / 4) > 0.5 && bh % 5 !== 0) { r = CF[is]; g = CF[is + 1]; b = CF[is + 2]; v -= 6; }
-            else { r = CF[ir] + 6; g = CF[ir + 1] + 6; b = CF[ir + 2] + 6; }
-            r += v; g += v; b += v + 2 * down;
+            const dh = (row - y0) / rpt, hr2 = tH - dh, down = (row - y0) / span;
+            let r: number, g: number, b: number;
+            if (tRoad && dh < 0.9) {
+              // Under a trail's outer edge: a low retaining wall of dressed stone, two courses.
+              const course = Math.floor(dh * 2.4), cf = dh * 2.4 - course;
+              const sh = cf < 0.16 ? -36 : (((course * 31 + tTid) >>> 0) % 3) * 6 - 6;
+              r = 140 + sh; g = 134 + sh; b = 124 + sh;
+            } else {
+              const bh = (Math.floor(hr2 * 1.25) * 2654435761) >>> 0;
+              if (sline < 1e9 && snowCover(hr2, sline, ((bh >>> 8) % 9 - 4) / 4) > 0.5 && bh % 5 !== 0) { r = CF[is] - 6; g = CF[is + 1] - 6; b = CF[is + 2] - 6; }
+              else { rockAt(hr2, tTid, tPal, down, tD, tRock || tRoad); r = rR; g = rG; b = rB; }
+            }
             if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
             cc = pack(r, g, b);
           }
@@ -535,11 +562,12 @@ export class Ground3D {
           // as layers fading into the haze instead of one flat cut-out (t382u).
           if (dd > dDrawn * 1.3 + 4) rim(sx, ytop, 1.22);
           // Ground colour blended over the four surrounding cells (smoothstep weights, as the height).
-          let c0 = 0, c1 = 0, c2 = 0;
+          let c0 = 0, c1 = 0, c2 = 0, rock = 0;
           for (let i = 0; i < 4; i++) {
             const w = sm.wt[i], cell = sm.cells[i];
             if (w < 0.004) continue;
             const t = cell.water ? Tile.Sea : cell.snow ? Tile.Snow : cell.mountain ? Tile.Mountain : cell.forest ? Tile.Forest : Tile.Ground;
+            if (t === Tile.Mountain) rock += w;
             const ia = (cell.palA * TILE_KINDS + t) * 3, ib = (cell.palB * TILE_KINDS + t) * 3, m = cell.mix;
             c0 += (CF[ia] + (CF[ib] - CF[ia]) * m) * w; c1 += (CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m) * w; c2 += (CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m) * w;
           }
@@ -547,7 +575,12 @@ export class Ground3D {
           const lit = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (h - lastH) * 1.3));
           // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
           const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
-          let r = c0 + lit + n, g = c1 + lit + n, b = c2 + lit + n;
+          let r = c0 + lit + n * (1 - rock * 0.6), g = c1 + lit + n * (1 - rock * 0.6), b = c2 + lit + n * (1 - rock * 0.6);
+          // Aerial perspective on distant rock (as rockAt near by): cooler and lighter with distance.
+          if (rock > 0) {
+            const a = rock * (dd >= 90 ? 0.62 : dd <= 10 ? 0.2 : 0.2 + (dd - 10) / 80 * 0.42);
+            r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
+          }
           const k = 1 - Math.exp(-Math.max(0, dd - 16) / fogS);
           r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
           const col = pack(r, g, b), span = ytop - yi;
@@ -557,8 +590,9 @@ export class Ground3D {
             // Strata by height (world-anchored, so neighbouring columns line up: no vertical stripes).
             const rpt = f * vz / dd;
             for (let row = yi; row < ytop; row++) {
-              const t2 = (row - yi) / span, band = Math.floor((h - (row - yi) / rpt) * 1.2);
-              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - (band & 1 ? 0.05 : 0) * (1 - k);
+              const sb = (h - (row - yi) / rpt) * 1.2, band = Math.floor(sb), t2 = (row - yi) / span;
+              // Strata with a shadowed crevice under each layer on rock, fading into the haze.
+              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - ((band & 1 ? 0.05 : 0) + (rock > 0.5 && sb - band < 0.16 ? 0.09 : 0)) * (1 - k);
               const cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;

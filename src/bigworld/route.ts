@@ -2,7 +2,7 @@
 // frame, for ranges far bigger than the 96-tile chart (a horseshoe of mountains with the goal in
 // its bend). The coarse route gives waypoints ~30 tiles ahead; the chart's own planner
 // (path.ts planRoute) walks to each one tile by tile.
-import { baseTerrain, BLOCKED, Tile } from './gen';
+import { baseTerrain, BLOCKED, Tile, TILE_KINDS, trailCorridor } from './gen';
 import { planRoute, type RoutePlan } from './path';
 import { angle, cross, dot, norm, RADIUS, type V3 } from './sphere';
 
@@ -12,6 +12,10 @@ export const CELL = 6;
 /** Waypoints are picked this many tiles along the route (well inside the 96-tile chart). */
 const LEAD = 30;
 const QUAD = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+/** Coarse cell costs: a range crossed by a switchback trail (Road) is passable at about the trail's
+ *  extra length (its legs zig-zag across the corridor), so it is taken when going round is longer. */
+const LONG_COST = new Float32Array(TILE_KINDS).fill(1);
+LONG_COST[Tile.Road] = 3;
 
 export type LongState = 'idle' | 'building' | 'ready';
 
@@ -32,7 +36,11 @@ export class LongRoute {
   private final = false;
 
   /** sample(p): terrain under p. baseTerrain (~0.06 ms) by default: mountains, no rivers. */
-  constructor(readonly seed: number, private readonly sample: (p: V3) => number = p => baseTerrain(seed, p)) {}
+  /** `corridor(p)`: p is in a range a trail crosses (gen.trailCorridor; with a custom sampler, never unless given). */
+  private readonly corridor: (p: V3) => boolean;
+  constructor(readonly seed: number, private readonly sample?: (p: V3) => number, corridor?: (p: V3) => boolean) {
+    this.corridor = corridor ?? (sample ? () => false : p => trailCorridor(seed, p));
+  }
 
   /** Start a coarse plan from `from` toward `to`, keeping to `side`; `final`: `to` is a real destination (see planRoute). */
   request(from: V3, to: V3, side = 0, final = false) {
@@ -74,14 +82,14 @@ export class LongRoute {
       const x = this.next % LONG, y = (this.next - x) / LONG;
       // Four samples 3 tiles apart: a ridge 3+ tiles thick always hits two of them; a lone rock does not.
       let hits = 0;
-      for (const [u, v] of QUAD) hits += BLOCKED[this.sample(this.point(x, y, u, v))];
-      this.tiles[this.next] = hits >= 2 ? Tile.Mountain : Tile.Ground;
+      for (const [u, v] of QUAD) hits += BLOCKED[this.sample ? this.sample(this.point(x, y, u, v)) : baseTerrain(this.seed, this.point(x, y, u, v))];
+      this.tiles[this.next] = hits < 2 ? Tile.Ground : this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
       this.next++;
       if (++done >= cells || ((done & 7) === 0 && performance.now() - t0 > budgetMs)) return false;
     }
     const s = this.cell(this.from), g = this.cell(this.goal!);
     const start = { x: Math.max(0, Math.min(LONG - 1, Math.floor(s.x))), y: Math.max(0, Math.min(LONG - 1, Math.floor(s.y))) };
-    this.plan = planRoute(this.tiles, LONG, start, g, this.side, this.final);
+    this.plan = planRoute(this.tiles, LONG, start, g, this.side, this.final, LONG * LONG, undefined, LONG_COST);
     this.path = this.plan.cells.map(c => this.point(c.x, c.y));
     this.path[0] = this.from;
     if (this.plan.kind === 'goal') this.path[this.path.length - 1] = this.goal!;

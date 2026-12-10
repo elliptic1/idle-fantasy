@@ -27,7 +27,7 @@ import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, walkGate } from './bigworld/facing';
-import { CLIMB, G1, TRAIL_GRADE, trailHeading } from './bigworld/slopes';
+import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, turn, walk, type V3 } from './bigworld/sphere';
@@ -1117,38 +1117,7 @@ export class World {
         meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
       }
     }
-    // Up (or down) a steep mountainside the party takes the switchback trail drawn on it (slopes.ts).
-    if (idle && why !== 'goal') { const sw = this.switchback(target); if (sw) { target = sw; meander = 0; } }
     return this.steerToward(target, why) + meander;
-  }
-
-  /**
-   * On a steep walkable slope, a point a few tiles on along the switchback trail, in whichever
-   * direction (up or down) heads most nearly toward `target`; null off the slopes or when the trail
-   * would lead well away from it.
-   */
-  private switchback(target: V3): V3 | null {
-    const chart = this.chart, pc = chart.toChart(this.pos), tc = chart.toChart(target);
-    if (!pc || !tc) return null;
-    const x = Math.floor(pc.x), y = Math.floor(pc.y);
-    if (x < 1 || y < 1 || x >= WIN - 1 || y >= WIN - 1) return null;
-    const k = y * WIN + x, a = chart.alt;
-    if (!CLIMB[chart.tiles[k]]) return null;
-    const gx = (a[k + 1] - a[k - 1]) / 8, gy = (a[k + WIN] - a[k - WIN]) / 8;
-    if (Math.hypot(gx, gy) < TRAIL_GRADE) return null;
-    const alongY = Math.abs(gy) >= Math.abs(gx), upSign = Math.sign(alongY ? gy : gx) || 1;
-    const wx = chart.cI[k] + pc.x - x, wy = chart.cJ[k] + pc.y - y;
-    // Smooth (unterraced) height here, as the renderer lays the trail out by it.
-    const h = a[k] / 4 + gx * (pc.x - x - 0.5) + gy * (pc.y - y - 0.5), grade = Math.hypot(gx, gy);
-    const tx = tc.x - pc.x, ty = tc.y - pc.y, tl = Math.hypot(tx, ty) || 1;
-    let best: [number, number] | null = null, bestDot = Math.cos(80 * Math.PI / 180);
-    for (const go of [upSign, -upSign]) {
-      const d = trailHeading(wx, wy, h, grade, alongY, go, upSign);
-      const c = (d[0] * tx + d[1] * ty) / tl;
-      if (c > bestDot) { bestDot = c; best = d; }
-    }
-    if (!best) return null;
-    return chart.fromChart(pc.x + best[0] * 3, pc.y + best[1] * 3);
   }
 
   /**
@@ -1260,7 +1229,7 @@ export class World {
           this.aim = null;
           for (let i = this.path.length - 1; i >= 0; i--) {
             const c = chart.toChart(this.path[i]);
-            if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y)) { this.aim = this.path[i]; break; }
+            if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
           }
           if (!this.aim && this.path.length > 1) this.aim = this.path[1];
         }
@@ -1281,7 +1250,7 @@ export class World {
     if (pc.x + ex > hi) k = Math.min(k, (hi - pc.x) / ex); else if (pc.x + ex < lo) k = Math.min(k, (lo - pc.x) / ex);
     if (pc.y + ey > hi) k = Math.min(k, (hi - pc.y) / ey); else if (pc.y + ey < lo) k = Math.min(k, (lo - pc.y) / ey);
     k = Math.max(0, k);
-    return lineClear(this.chart.tiles, WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k);
+    return lineClear(this.chart.tiles, WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.chart.alt);
   }
 
   /**
@@ -1316,7 +1285,7 @@ export class World {
     // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
     const d = this.game.world!.dest;
     const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
-    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final);
+    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final, WIN * WIN, chart.alt);
     this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;

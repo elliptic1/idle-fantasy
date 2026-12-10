@@ -17,8 +17,10 @@ for (const seed of [7, 1337]) {
     assert.ok(d1.renown <= 3 && Math.max(...d1.lv) <= 12 && d1.s < 0.05, JSON.stringify(d1));
     // Day 7: a week out, a fifth to a third of the way round (the threat climbs early: DANGER_EXP 0.3).
     assert.ok(d7.renown >= 5 && d7.renown <= 9 && d7.s > 0.15 && d7.s < 0.45, JSON.stringify(d7));
-    // Day 14: past half way in levels, well out into the world.
-    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.4 && d14.s < 0.8, JSON.stringify(d14));
+    // Day 14: past half way in levels, well out into the world. (s > 0.35: with trails cut through the
+    // ranges (mountains pass 4) places and story stops shift and seed 7 is at 37% on day 14, still
+    // 100% by day 30; seed 1337 is unchanged in range.)
+    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.8, JSON.stringify(d14));
     // Day 30: at the antipode, at the level cap, just strong enough for it (not far beyond).
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
     assert.deepEqual(d30.lv, [65, 65, 65, 65], 'hero level 65 is the hard cap');

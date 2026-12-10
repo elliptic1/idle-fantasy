@@ -49,8 +49,11 @@ test('a pack is its stated days of XP (its share of them) plus gold counted in g
   }
   // A stall (the story threat well above the party) makes the unit bigger, up to 2.5 days.
   const g = at(7);
-  const calm = value(packGrant({ game: g }, 1), g), stuck = value(packGrant({ game: g, threat: E.partyPower(g) + 1 }, 1), g);
-  assert.ok(stuck > calm && stuck <= 2.5 * TIERS[1].bonus * 1.01, `stalled hero pack ${stuck.toFixed(2)} days vs ${calm.toFixed(2)}`);
+  // (Compared before the caps: a capped stalled pack can come out below an uncapped calm one.)
+  const stall = { game: g, threat: E.partyPower(g) + 1 };
+  const calmNeed = value(need({ game: g }), g), stuckNeed = value(need(stall), g), stuck = value(packGrant(stall, 1), g);
+  assert.ok(stuckNeed > calmNeed, `stalled need ${stuckNeed.toFixed(2)} days vs ${calmNeed.toFixed(2)}`);
+  assert.ok(stuck > 0 && stuck <= 2.5 * TIERS[1].bonus * 1.01, `stalled hero pack ${stuck.toFixed(2)} days`);
   // Leaning: gold-named packs lean gold, XP-named lean XP, at the same total.
   const gold = packGrant({ game: g }, 1, 'gold'), xp = packGrant({ game: g }, 1, 'xp');
   assert.ok(gold.gold > xp.gold && xp.xp > gold.xp);

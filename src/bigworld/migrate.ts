@@ -4,7 +4,7 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { BLOCKED, planet, tileAt, WATER } from './gen';
+import { altitudeAt, BLOCKED, planet, SLOPE_MAX, tileAt, WATER } from './gen';
 import { placesOf } from './places';
 import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
@@ -38,7 +38,7 @@ export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
 }
 
 /**
- * Mountains pass 3: ground steeper than SLOPE_MAX became cliff, so a save may have the party standing
+ * Mountains pass 3 (and 4: trails regraded into the slopes): ground steeper than SLOPE_MAX became cliff, so a save may have the party standing
  * on a tile that is now impassable (or in a small pocket ringed by new cliffs). Move it to the nearest
  * walkable tile that opens onto a wide area, facing on. Returns true if it moved. Never throws.
  */
@@ -67,17 +67,24 @@ export function rescueParty(seed: number, w: WorldSave | undefined): boolean {
   return false;
 }
 
-/** A walkable tile from which at least `need` walkable tiles can be reached (not a pocket in cliffs). */
+/**
+ * A walkable tile from which at least `need` walkable tiles can be reached (not a pocket in cliffs).
+ * Pass 4: a step higher than SLOPE_MAX (the wall between two tiers of a switchback trail) is no way
+ * through either, as for the route planner (path.ts tooSteep).
+ */
 function openArea(seed: number, face: number, i0: number, j0: number, need = 160) {
-  const seen = new Set<number>([j0 * N + i0]), q = [[i0, j0]];
+  const seen = new Map<number, number>([[j0 * N + i0, altitudeAt(seed, face, i0, j0)]]), q = [[i0, j0]];
+  const wall = SLOPE_MAX + 0.25;
   while (q.length && seen.size < need) {
-    const [i, j] = q.shift()!;
+    const [i, j] = q.shift()!, h = seen.get(j * N + i)!;
     for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const a = i + di, b = j + dj, key = b * N + a;
       if (a < 0 || b < 0 || a >= N || b >= N || seen.has(key)) continue;
       const u = tileAt(seed, face, a, b);
       if (BLOCKED[u]) continue;
-      seen.add(key); q.push([a, b]);
+      const ha = altitudeAt(seed, face, a, b);
+      if (Math.abs(ha - h) > wall) continue;
+      seen.set(key, ha); q.push([a, b]);
     }
   }
   return seen.size >= need;
