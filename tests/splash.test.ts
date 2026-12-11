@@ -1,10 +1,11 @@
-// t420u: the splash on every launch and long resume, at least 1 s, tap to skip after that;
+// t420u: the splash on every launch and long resume, at least 1 s, and it waits for a tap
+// (tests/splash-tap.test.ts pins the tap gate);
 // the splash party (tools/hero-front-sheet.ts) next to the untouched sword.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { RESUME_SPLASH_AFTER_MS, SPLASH_HOLD_MS, SPLASH_MIN_MS, splashAutoDone, splashOnResume, splashSkippable } from '../src/splash';
+import { RESUME_SPLASH_AFTER_MS, SPLASH_MIN_MS, splashOnResume, splashSkippable } from '../src/splash';
 
 test('resume shows the splash only after more than 5 minutes away', () => {
   assert.equal(RESUME_SPLASH_AFTER_MS, 300_000);
@@ -14,19 +15,11 @@ test('resume shows the splash only after more than 5 minutes away', () => {
   assert.equal(splashOnResume(0, 300_001), true);
 });
 
-test('at least 1 s on screen; a tap skips it after that', () => {
+test('at least 1 s on screen before it can be tapped', () => {
   assert.equal(SPLASH_MIN_MS, 1000);
   assert.equal(splashSkippable(0), false);
   assert.equal(splashSkippable(999), false);
   assert.equal(splashSkippable(1000), true);
-});
-
-test('a returning player fades in by itself once the art is ready; a new game waits for a tap', () => {
-  assert.ok(SPLASH_HOLD_MS >= SPLASH_MIN_MS);
-  assert.equal(splashAutoDone(SPLASH_HOLD_MS, true, true), true);
-  assert.equal(splashAutoDone(SPLASH_HOLD_MS - 1, true, true), false);
-  assert.equal(splashAutoDone(60_000, false, true), false, 'stays up while loading');
-  assert.equal(splashAutoDone(60_000, true, false), false, 'new game: tap to begin');
 });
 
 test('the splash party sheet has 4 heroes x 8 frames (idle + blink) and the sword layer is unchanged', () => {

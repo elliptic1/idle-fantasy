@@ -1,7 +1,7 @@
 // Title screen and story prologue for Idle Fantasy.
 // All art is procedural 16-bit style pixel work drawn into small canvases
 // that the browser scales up with nearest-neighbour filtering.
-import { splashAutoDone, splashSkippable } from './splash';
+import { SplashGate } from './splash';
 import './intro.css';
 
 type RGB = [number, number, number];
@@ -707,11 +707,11 @@ const ORB: [number, number] = [17, 31];
 
 const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
 
-export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: (auto?: boolean) => void; auto?: boolean }): () => void {
+export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: () => void }): () => void {
   const reduced = prefersReducedMotion();
-  // t420u: at least SPLASH_MIN_MS on screen; a returning player's splash (opts.auto) fades into
-  // the world by itself once the art is ready and the hold time is over (src/splash.ts).
-  const shownAt = performance.now();
+  // The splash waits for a genuine tap, always (src/splash.ts): nothing time-based leaves it, and
+  // a touch that began before it was armed (e.g. the one that reopened the app) never counts.
+  const gate = new SplashGate(performance.now(), !document.hidden);
   const layer = document.createElement('section');
   layer.className = 'intro-layer intro-title';
   layer.setAttribute('aria-label', 'Title screen');
@@ -994,7 +994,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   }
 
   function drawPrompt(t: number, y: number) {
-    const on = splashSkippable(performance.now() - shownAt) && (reduced || started || t % 1 < 0.62);
+    const on = gate.armed(performance.now()) && (reduced || started || t % 1 < 0.62);
     if (on) ctx.drawImage(prompt.canvas, Math.round((TW - prompt.w) / 2), Math.round(y - prompt.h / 2));
     ctx.drawImage(version.canvas, Math.floor(view.x1 - version.w - 3), Math.floor(view.y1 - version.h - 3));
   }
@@ -1100,20 +1100,21 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
 
   if (reduced) draw(0);
   else raf = requestAnimationFrame(frame);
-  // Reduced motion draws once, so the prompt (hidden for the first second) is redrawn here; this
-  // timer also runs the returning player's auto fade.
+  // Reduced motion draws once, so the prompt (hidden until the gate arms) is redrawn here. This
+  // timer only redraws: it never leaves the splash.
+  let promptShown = false;
   const tick = window.setInterval(() => {
-    const ms = performance.now() - shownAt;
-    if (reduced && splashSkippable(ms)) draw(0);
-    if (splashAutoDone(ms, mode !== 'wait', !!opts.auto)) begin(true);
+    const on = gate.armed(performance.now());
+    if (reduced && on !== promptShown) draw(0);
+    promptShown = on;
   }, 100);
 
-  const begin = (auto = false) => {
+  // Only a tap the gate passes starts the game (or the prologue).
+  const begin = () => {
     if (started || disposed) return;
-    if (!auto && !splashSkippable(performance.now() - shownAt)) return;
     started = true;
     try {
-      opts.onStart(auto);
+      opts.onStart();
     } finally {
       layer.classList.add('intro-out');
       fadeTimer = window.setTimeout(dispose, 420);
@@ -1122,13 +1123,32 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault();
-      begin();
+      if (gate.key(performance.now(), e.repeat)) begin();
     }
   };
-  hit.addEventListener('click', () => begin());
+  // A tap = pointerdown then pointerup of the same pointer on the splash, both after arming.
   layer.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse') begin();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    gate.pointerDown(e.pointerId, performance.now());
   });
+  layer.addEventListener('pointerup', (e) => {
+    if (gate.pointerUp(e.pointerId, performance.now())) begin();
+  });
+  const cancel = (e: PointerEvent) => gate.pointerCancel(e.pointerId);
+  layer.addEventListener('pointercancel', cancel);
+  layer.addEventListener('pointerleave', cancel);
+  // Pointer taps are handled above; a click with no pointer behind it (detail 0: a screen reader
+  // or switch activating the button) counts like a key press.
+  hit.addEventListener('click', (e) => {
+    if (e.detail === 0 && gate.key(performance.now())) begin();
+  });
+  // Going to the background disarms it; coming back re-arms SPLASH_ARM_MS later, so the touch
+  // that brings the app back never counts.
+  const onVisibility = () => {
+    if (document.hidden) gate.hide();
+    else gate.show(performance.now());
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('keydown', onKey);
   requestAnimationFrame(() => {
     if (!disposed) hit.focus({ preventScroll: true });
@@ -1142,6 +1162,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     clearTimeout(fadeTimer);
     clearTimeout(waitTimer);
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVisibility);
     ro?.disconnect();
     layer.remove();
   }

@@ -2317,14 +2317,15 @@ function boot() {
   startTitleMusic({ setMuted, setMusicEnabled, setMusic: music, initAudio }, game);
   analytics.screen('title');
   analytics.appOpen('cold');   // [analytics] app session 1 of this launch (resumes: updateActivity)
-  analytics.log('splash_view', { ui_surface: 'cold_start', outcome: game.introSeen ? 'auto' : 'tap', app_session_n: analytics.sessionNumber });
+  analytics.log('splash_view', { ui_surface: 'cold_start', outcome: 'tap', app_session_n: analytics.sessionNumber });
+  // The splash waits for a genuine tap (src/splash.ts); only then does the game, and with it the
+  // "While you were away" summary (startGame -> showAway), appear.
   showTitle(root, {
     continuing: game.introSeen,
-    auto: game.introSeen,   // t420u: a returning player's splash fades into the world by itself
-    onStart: auto => {
+    onStart: () => {
       document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
-      startAudio(auto);
-      if (!auto) sfx('select');
+      startAudio();
+      sfx('select');
       if (!game.introSeen) startPrologue();
       else if (hometownPending(game)) startHometown();   // closed mid-opening: play it again
       else startGame();
@@ -2332,17 +2333,14 @@ function boot() {
   });
 }
 
-/** Sound already started on the splash (boot); a tap or the first touch only re-wakes it if the
- *  platform still held it back. */
-function startAudio(auto = false) {
+/** Sound already started on the splash (boot); the start tap re-wakes it if the platform still
+ *  held it back. */
+function startAudio() {
   initAudio();
-  if (!auto) return;
-  const unlock = () => { initAudio(); window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true); };
-  window.addEventListener('pointerdown', unlock, true);
-  window.addEventListener('keydown', unlock, true);
 }
 
-/** t420u: back after more than 5 minutes away, the splash shows again, then fades into the world. */
+/** t420u: back after more than 5 minutes away, the splash shows again and waits for a tap; the
+ *  "While you were away" summary comes only after that tap. */
 let hiddenAt: number | null = null;
 let splashUp = false;
 function resumeSplash() {
@@ -2350,10 +2348,9 @@ function resumeSplash() {
   splashUp = true;
   const wasPlaying = playing;
   playing = false;
-  analytics.log('splash_view', { ui_surface: 'resume', outcome: 'auto', app_session_n: analytics.sessionNumber });   // [analytics]
+  analytics.log('splash_view', { ui_surface: 'resume', outcome: 'tap', app_session_n: analytics.sessionNumber });   // [analytics]
   showTitle(root, {
     continuing: true,
-    auto: true,
     onStart: () => {
       splashUp = false;
       playing = wasPlaying;
@@ -2472,7 +2469,9 @@ function updateActivity() {
     quests?.syncOffline(); // [quests] credit time away
     syncNotifications(true);
     previous = performance.now();
-    if (playing && game.pending) showAway();
+    // Behind a splash (resumeSplash cleared `playing`; or the cold-start title is still up) the
+    // summary waits for the start tap; with no splash it shows right away.
+    if (playing && !splashUp && game.pending) showAway();
   } else {
     keys.clear();
     steer = 0;
