@@ -29,8 +29,11 @@ test("Todd's targets: one-off rewards in minutes of the current idle rate", () =
   const M = E.XP_MINUTES;
   assert.ok(M.discover >= 10 && M.discover <= 20, 'a landmark-type discovery: 10-20 min');
   assert.equal(M.first, 2 * M.discover, 'first-time landmark or city: 2x');
-  assert.equal(M.chest, 5, 'a chest: 5 min (plus its gold)');
-  assert.ok(M.fight >= 1 && M.fightMin >= 0.5 && M.fightMax <= 2, 'a normal fight: 1-2 min');
+  // Todd 2026-12-10: "This shouldn't be finding experience points in treasure chests": no chest XP at
+  // all; fights carry the live XP chests used to (a normal fight 3 min, 2.25-6 by group and threat).
+  assert.equal('chest' in M, false, 'chests pay no XP');
+  assert.equal('interiorChest' in M, false, 'dungeon chests pay no XP');
+  assert.ok(M.fight === 3 && M.fightMin >= 2 && M.fightMax <= 6, 'a normal fight: 3 min (2.25-6)');
   assert.ok(M.rare >= 30 && M.jelly >= 30 && M.guardian >= 30 && M.dungeonBoss >= 30, 'rares and bosses: 30+ min');
   // Rests are repeatable every 30 min, so they stay small.
   assert.ok(M.rest <= 5);
@@ -47,15 +50,15 @@ test('rewards scale with the idle rate, which grows with level', () => {
   assert.ok(E.xpMinutes(hi, E.XP_MINUTES.first) > E.xpMinutes(lo, E.XP_MINUTES.first));
 });
 
-test('fights pay 1-2 idle minutes (groups and tougher foes more), Haste doubles', () => {
+test('fights pay 3 idle minutes (2.25-6: groups and tougher foes more), Haste doubles', () => {
   const g = save(7), per = E.idleXpPerMin(g);
   const one = fightXp(g, g.level, [1]);
-  assert.equal(one, E.xpMinutes(g, 1), 'one ordinary foe at the party level: 1 min');
+  assert.equal(one, E.xpMinutes(g, 3), 'one ordinary foe at the party level: 3 min');
   const group = fightXp(g, g.level, [2, 1, 1]);
-  assert.ok(group > one && group <= Math.ceil(per * 2) + 1, `a group pays more, at most 2 min (${(group / per).toFixed(2)})`);
-  assert.ok(fightXp(g, g.level - 3, [1]) >= Math.floor(per * 0.75), 'weak foes still pay 0.75 min');
-  assert.ok(fightXp(g, g.level + 3, [3, 1]) <= Math.ceil(per * 2) + 1, 'capped at 2 min');
-  assert.equal(fightXp(g, g.level, [1], 2), Math.round(E.xpMinutes(g, 1) * 2));
+  assert.ok(group > one && group <= Math.ceil(per * 6) + 1, `a group pays more, at most 6 min (${(group / per).toFixed(2)})`);
+  assert.ok(fightXp(g, g.level - 3, [1]) >= Math.floor(per * 2.25), 'weak foes still pay 2.25 min');
+  assert.ok(fightXp(g, g.level + 3, [3, 1]) <= Math.ceil(per * 6) + 1, 'capped at 6 min');
+  assert.equal(fightXp(g, g.level, [1], 2), Math.round(E.xpMinutes(g, 3) * 2));
 });
 
 test('quests pay 30-60 idle minutes (the big story chapters up to 90)', () => {
@@ -94,17 +97,34 @@ test('discovering a landmark pays ~30 idle minutes (first time), shown in its po
   assert.equal(g.xpTotal, xp1);
 });
 
-test('a chest pays 5 idle minutes of XP on top of its gold', () => {
+test('Todd 2026-12-10: a chest never pays XP, only gold (x CHEST_GOLD_BONUS) or gear', () => {
   const g = save(7);
   const { W } = world(g);
-  const want = E.xpMinutes(g, E.XP_MINUTES.chest);
-  for (let k = 0; k < 3; k++) {
-    const xp0 = g.xpTotal;
+  // Watch every treasure reveal (what the chest screen shows).
+  const shown: { reward: { kind: string; text?: string; note?: string } }[] = [];
+  const reveal = W.reveal.bind(W);
+  W.reveal = (r: (typeof shown)[number]) => { shown.push(r); reveal(r); };
+  for (let k = 0; k < 30; k++) {
+    const xp0 = g.xp, xt0 = g.xpTotal, floats0 = W.rewardFloats.length;
     W.openChest(1, null);
-    assert.equal(g.xpTotal - xp0, want);
+    assert.equal(g.xp, xp0, 'no XP into the pool');
+    assert.equal(g.xpTotal, xt0, 'no XP earned');
+    for (const f of W.rewardFloats.slice(floats0)) assert.doesNotMatch(f.text, /XP/, 'no XP float');
+  }
+  assert.equal(shown.length, 30);
+  for (const r of shown) assert.doesNotMatch(JSON.stringify(r.reward), /XP/, 'the reveal never says XP');
+  const kinds = shown.map(r => r.reward.kind);
+  assert.ok(kinds.filter(x => x === 'gold').length >= 20 && kinds.includes('item'), kinds.join());
+  // A gold chest pays CHEST_GOLD_BONUS x the old amount (no Haste in tests).
+  for (let k = 0; k < 50; k++) {
+    const before = g.goldTotal, n = shown.length;
+    W.openChest(1, null);
+    if (shown[n]?.reward.kind !== 'gold') continue;
+    assert.equal(g.goldTotal - before, E.chestGold(g, E.CHEST_GOLD_BONUS));
+    assert.equal(shown[n].reward.text, `+${E.format(E.chestGold(g, E.CHEST_GOLD_BONUS))} gold`);
+    break;
   }
 });
-
 test('simulation: XP per hour, idle-only vs active exploring (headless World)', () => {
   const rows: string[] = [];
   for (const day of [1, 7]) {
@@ -126,4 +146,18 @@ test('simulation: XP per hour, idle-only vs active exploring (headless World)', 
     assert.ok(mult >= LIVE_XP_MULT * 0.6, `the pacing sim's LIVE_XP_MULT ${LIVE_XP_MULT} is not far above the real World (${mult.toFixed(1)}x)`);
   }
   console.log(['XP PER HOUR (seed 7): idle only vs active exploring', ...rows].join('\n'));
+});
+
+test('Todd 2026-12-10: no chest path in world.ts grants or shows XP (road, dungeon, gear, gem chests)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/world.ts', import.meta.url), 'utf8');
+  const body = (name: string) => {
+    const at = src.indexOf(`  private ${name}(`);
+    assert.ok(at >= 0, name);
+    return src.slice(at, src.indexOf('\n  }\n', at)).replace(/\/\/.*$/gm, '');
+  };
+  for (const fn of ['openChest', 'interiorChest', 'gemChest']) {
+    assert.doesNotMatch(body(fn), /earnXp|xpMinutes|XP_MINUTES|chestXp|XP/, `${fn} pays or shows no XP`);
+  }
+  assert.doesNotMatch(src, /chestXp/, 'the chest-XP helper is gone');
 });

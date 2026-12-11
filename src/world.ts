@@ -44,7 +44,7 @@ import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_J
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  XP_MINUTES, xpMinutes, bossGold, chestGold, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  XP_MINUTES, xpMinutes, bossGold, chestGold, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -2606,24 +2606,16 @@ export class World {
   private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
     g.chests++;
-    const xp = this.chestXp(XP_MINUTES.chest);
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
-      const gold = liveGold(g, chestGold(g));
+      // No XP in chests (Todd, 2026-12-10): more gold instead (CHEST_GOLD_BONUS).
+      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS));
       earnGold(g, gold);
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold · +${format(xp)} XP` }, to: 'gold', p: at });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
       this.gemChest();
     }
     this.signals.save();
-  }
-
-  /** XP_MINUTES worth of experience from a chest (every chest, gold or gear), with a float. */
-  private chestXp(minutes: number) {
-    const xp = xpMinutes(this.game, minutes);
-    earnXp(this.game, xp);
-    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: -0.5, x: 0, y: -10 });
-    return xp;
   }
 
   /** Queue a treasure reveal (presentation only: the reward is already granted and saved). */
@@ -4248,14 +4240,13 @@ export class World {
   private interiorChest() {
     const s = this.inside!, g = this.game;
     g.chests++;
-    const xp = this.chestXp(XP_MINUTES.interiorChest);
     const lvl = this.interiorLevel();
     const tier = Math.max(1, lootTier(lvl, hash(g.seed, g.chests, 3)));
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
-      const gold = liveGold(g, chestGold(g, 0.8 * (1 + 0.25 * s.floor)));
+      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * s.floor)));
       earnGold(g, gold);
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold · +${format(xp)} XP` }, to: 'gold', p: null });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
       this.gemChest();
     }
     // World rev 7 (design §11.4): about one dungeon chest in four holds an old map of somewhere further out.

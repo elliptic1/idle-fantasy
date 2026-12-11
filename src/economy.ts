@@ -383,6 +383,13 @@ export function goldUnit(g: Game) {
 export const CHEST_SHARE = 0.35;
 /** Seconds of live walking per overworld chest (world.ts spawns one ~55 s after the last). */
 export const CHEST_SECONDS = 60;
+/**
+ * Chests hold no experience (Todd, 2026-12-10: "This shouldn't be finding experience points in
+ * treasure chests"). A gold chest opened in the world pays this much more gold instead (the 5 / 3
+ * idle minutes of XP it used to hold went to fights: XP_MINUTES.fight). Applied where a chest is
+ * opened (world.ts), not in chestGold, so the calibrated live/offline gold rates stay as they were.
+ */
+export const CHEST_GOLD_BONUS = 1.25;
 /** At most this many chests pay out per absence (Todd: offline gold is the chests the walk passes). */
 export const OFFLINE_CHESTS = 2;
 /** Gold in a chest (`mult` x an overworld chest; Gold-perk heroes and reward bonuses count). */
@@ -425,14 +432,16 @@ export function rates(g: Game, region = g.level) {
 export const IDLE_XP = 0.5;
 /**
  * One-off XP rewards, in minutes of the CURRENT idle rate (so they grow with level). Measured live
- * (headless World, tests/xp-economy.test.ts) the party meets ~3 fights and 1-1.5 chests a minute,
- * so exploring pays ~15-20x the idle rate.
+ * (headless World, tests/xp-economy.test.ts) the party meets ~3-5 fights and ~1 chest a minute;
+ * exploring pays ~10-15x the idle rate. Chests pay gold or gear only, never XP.
  */
 export const XP_MINUTES = {
-  /** A normal fight (one ordinary foe); groups and tougher foes pay more, within fightMin..fightMax. */
-  fight: 1, fightMin: 0.75, fightMax: 2,
-  /** An overworld chest (plus its gold), a dungeon chest. */
-  chest: 5, interiorChest: 3,
+  /**
+   * A normal fight (one ordinary foe); groups and tougher foes pay more, within fightMin..fightMax.
+   * 3 min since chests stopped paying XP (2026-12-10): fights carry the live XP chests used to, so
+   * exploring still pays ~10-15x idling (tests/xp-economy).
+   */
+  fight: 3, fightMin: 2.25, fightMax: 6,
   /** A sight on a wander stop ("Stopped at a hilltop"). */
   wander: 2,
   /** Discovering a place (shrine, dungeon, cave, tower, ruins...). */
