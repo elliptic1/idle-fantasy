@@ -167,3 +167,55 @@ test('a tap skips the scene (the rest goes on); an offline / skipped rest never 
   sc.update(5, false, true, 1);
   assert.equal(sc.shown, false);
 });
+
+// Todd 2026-12-11: no campfire aloft (the airship) or afloat (the canoe, the ship). A rest that falls due
+// there waits for land; one under way when the party boards stops, and the party rests ashore if still worn.
+test('no campfire in the airship: the rest waits for the landing', async () => {
+  const { tangent, walk } = await import('../src/bigworld/sphere');
+  const { g, w } = world();
+  const W = w as unknown as Record<string, any>;
+  const far = walk(g.world!.p, g.world!.f, 5000).p;
+  g.world!.vehicles = { m: 1, canoe: 1, ship: 1, airship: 1 };
+  W.flight = { to: far, name: 'Far', phase: 1, alt: 1, land: far, route: [far], checked: true };
+  W.enemy = null; W.nextEnemy = 1e9; W.opening = null; W.revealQueue = []; W.treasure = null;
+  g.hp = 0.2;
+  for (let k = 0; k < 200; k++) {
+    w.update(DT, 0);
+    assert.equal(w.resting_, false, 'never resting while airborne');
+    assert.equal(w.camp_.shown, false, 'no campfire scene while airborne');
+  }
+  // Set down: the rest it was owed starts on the ground (and the scene with it).
+  W.flight = null; g.world!.flight = undefined; g.world!.airship = { p: g.world!.p };
+  g.hp = 0.2;
+  let n = 0;
+  while (!w.resting_ && n < 40) { w.update(DT, 0); n++; }
+  assert.equal(w.resting_, true, 'rests once landed');
+  w.update(DT, 0);
+  assert.equal(w.camp_.on, true);
+  void tangent;
+});
+
+test('no campfire aboard the canoe or ship: a rest under way stops, and is made ashore', async () => {
+  const { WaterKind } = await import('../src/bigworld/water');
+  const { g, w } = world();
+  const W = w as unknown as Record<string, any>;
+  startRest(g, w);
+  assert.equal(w.resting_, true, 'resting on land');
+  g.world!.vehicles = { m: 1, canoe: 1, ship: 1 };
+  W.kindAt = () => WaterKind.Ocean;   // out on the open sea
+  g.hp = 0.2;
+  for (let k = 0; k < 200; k++) {
+    w.update(DT, 0);
+    assert.equal(W.boat, true, 'aboard the ship');
+    assert.equal(w.resting_, false, 'never resting aboard');
+  }
+  for (let k = 0; k < 40; k++) w.update(DT, 0);
+  assert.equal(w.camp_.shown, false, 'the campfire scene is gone at sea');
+  // Ashore again, still worn: the rest is made on land.
+  delete W.kindAt;
+  g.hp = 0.2;
+  let n = 0;
+  while (!w.resting_ && n < 60) { w.update(DT, 0); n++; }
+  assert.equal(W.boat, false, 'ashore');
+  assert.equal(w.resting_, true, 'rests once ashore');
+});

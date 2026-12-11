@@ -1182,7 +1182,10 @@ export class World {
   private recover(dt: number) {
     const g = this.game;
     if (this.battle) return;
-    if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
+    // No campfire aloft or afloat (Todd 2026-12-11): a rest due in the airship or on the canoe / ship
+    // waits for land (needsRest still holds there), and one under way when the party boards stops.
+    if (this.flight || this.boat) this.resting = false;
+    else if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
     if (this.resting) { if (campRest(g, dt)) this.resting = false; }   // at the fire nobody casts or drinks
     else for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
     this.jobs.load(g);   // the bars under the heroes (and the next fight) follow each hero's own HP
