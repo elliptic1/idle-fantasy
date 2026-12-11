@@ -6,17 +6,22 @@ Same web game as Android; `ios/` is the Capacitor 8 iOS shell (SPM, no CocoaPods
     npm ci && npm run build && npx cap sync ios
     open ios/App/App.xcodeproj   # scheme "App", iPhone simulator
 
-- Bundle ID com.tbse.idlefantasy, team CTKW36F3GP, version 1.1.0 (2). iPhone only (portrait), runs on iPad in iPhone mode.
+- Bundle ID com.tbse.idlefantasy, team CTKW36F3GP, version 1.0.0 (3) (first App Store release). iPhone only (portrait), runs on iPad in iPhone mode.
 - Safe areas: index.html uses viewport-fit=cover and src/ui/theme.css pads with env(safe-area-inset-*).
 - Audio: WebAudio in WKWebView; AppDelegate sets AVAudioSession .ambient (mixes with music, follows the silent switch).
-- Icon: Assets.xcassets/AppIcon (Crystal Moon, 1024², opaque). Launch screen: Splash image on #20232e.
+- Icon: Assets.xcassets/AppIcon (concept B sword, the current Android/Play icon, regenerated at 1024² from docs/brand/app-icon-sword/make_icons.py with k=6; opaque RGB, no alpha). Launch screen: Splash image on #20232e.
 
 ## Purchases
 - One JS bridge, two native backends, chosen by platform:
   - Android: android/.../BillingPlugin.java (Google Play Billing), unchanged.
   - iOS: ios/App/App/IdleBillingPlugin.swift (StoreKit 2), registered as "IdleBilling" in MainViewController.
 - src/iap/billing.ts is shared. Token = Play purchase token on Android, StoreKit transaction id on iOS.
-- Product IDs are identical on both stores (src/iap/catalog.ts).
+- Product IDs are identical on both stores (src/iap/catalog.ts): 8 packs/bundle + 4 gem packs.
+  IdleFantasy.storekit and IdleStore.productIDs mirror it; tests/ios-port.test.ts fails if they drift.
+- Restore Purchases (App Review): a button in the Shop, shown only when Capacitor.getPlatform() === 'ios'.
+  It calls IdleBilling.restorePurchases (AppStore.sync, then unfinished + currentEntitlements) and grants/owns
+  through the same token ledger, so nothing is granted twice. Android never shows it.
+- Shop/gem pack wording says "the App Store" on iOS (src/iap/gempacks.ts setPackStore); Android text unchanged.
 - Local StoreKit config: ios/App/App/IdleFantasy.storekit (set as the Run action's StoreKit configuration in the App scheme).
 
 ## Tests
