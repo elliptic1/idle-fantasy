@@ -257,10 +257,13 @@ test('hometown intro: heroes face the way they walk; every walker is drawn by th
     if (Math.round(t * 4) % 8 !== 0) continue;
     const r = recorder();
     drawTown(r.ctx, {} as never, { x: 120, y: 120, z: 1 }, t, t, opts);
-    const drawn = new Set(r.draws.map(d => d.img));
+    // Only what is drawn where the hero stands (the town is full of folk of the same jobs, some walking away).
+    const Z = Math.min(400 / 200, 800 / 130), ox = Math.round(400 / 2 - 120 * Z), oy = Math.round(800 * 0.42 - 120 * Z);
     for (let i = 0; i < 4; i++) {
       const h = heroAt(i, t);
       if (!h.shown) continue;
+      const sx = ox + h.p.x * Z, sy = oy + h.p.y * Z;
+      const drawn = new Set(r.draws.filter(d => Math.abs(d.x + d.w / 2 - sx) < 14 * Z && d.y < sy + 4 * Z && d.y + d.h > sy - 30 * Z).map(d => d.img));
       const f = heroFacing(i, t), job = heroes[i].job;
       const sp = walkerSprites(job, f, 2);
       assert.ok([...sp.walk, ...sp.idle].some(s => drawn.has(s.c)), `hero ${i} at ${t}s is drawn from its ${f} side`);

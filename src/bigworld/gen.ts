@@ -5,6 +5,7 @@ import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
+import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
 
@@ -710,15 +711,21 @@ export function lairOf(seed: number, id: number): V3 {
   const hit = pl.lairs.get(id);
   if (hit) return hit;
   const g = pl.regions[id];
-  let found = g.p;
+  // Never on or beside the world start (lookout.ts LAIR_SAFE): the starting region's seed IS the
+  // spawn, so its lair used to be where every new party set off (the Thornhide Boar fight at once).
+  const clear = (q: V3) => angle(q, pl.spawn) * RADIUS >= LAIR_SAFE;
+  let found = g.p, loose: V3 | null = null;
   search: for (let r = 1; r < 400; r += 3) {
     for (let a = 0; a < 12; a++) {
       const q = offset(g.p, Math.cos(a * Math.PI / 6) * r, Math.sin(a * Math.PI / 6) * r);
       const t = baseTerrain(seed, q);
-      if (BLOCKED[t]) continue;
+      if (BLOCKED[t] || !clear(q)) continue;
       if (g.sea ? t === Tile.Sea : !WATER[t] && regionAt(seed, q) === id) { found = q; break search; }
+      if (!loose && !g.sea && !WATER[t]) loose = q;
     }
   }
+  // A region lying wholly inside the safe ring: its lair stands just outside it.
+  if (!clear(found) && loose) found = loose;
   const t = tileOf(found);
   found = tileCenter(t.face, t.i, t.j);
   pl.lairs.set(id, found);

@@ -135,3 +135,41 @@ test('first story: an existing game is not frozen by the prologue replay', () =>
   assert.equal(worldRuns(g, { playing: false, townScene: true }), false, 'replaying the hometown scene holds it');
   assert.equal(worldRuns(g, { playing: true, townScene: false }), true);
 });
+
+// ---- the big hometown (Todd, 2026-12-11: "The town is too small") ------------------------------
+test('big hometown: many buildings and townsfolk, the heroes in different neighbourhoods', async () => {
+  const L = await import('../src/hometown/layout');
+  const { FOLK } = await import('../src/hometown/plan');
+  assert.ok(L.TOWN_W * L.TOWN_H >= 4 * 240 * 232, 'several times the old town');
+  assert.ok(L.BUILDINGS.length >= 24, `${L.BUILDINGS.length} buildings`);
+  for (const k of ['inn', 'chapel', 'hall', 'school', 'bakery', 'armory', 'mill', 'barn', 'stall'] as const) assert.ok(L.BUILDINGS.some(b => b.kind === k), `has a ${k}`);
+  const npcs = FOLK.length + L.STANDERS.length + L.WALKERS.length + 2;   // + the smith and the elder
+  assert.ok(npcs >= 30, `${npcs} townsfolk`);
+  assert.ok(L.WALKERS.length >= 8, 'people walking about town');
+  // The four homes are far apart (no two next to each other).
+  const h = L.HERO_HOUSES;
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const gap = Math.max(h[j].x - (h[i].x + h[i].w), h[i].x - (h[j].x + h[j].w), h[j].y - (h[i].y + h[i].h), h[i].y - (h[j].y + h[j].h));
+    assert.ok(gap >= 100, `houses ${i} and ${j} are ${gap} units apart`);
+  }
+  // No two buildings overlap; every building is inside the walls.
+  const B = L.BUILDINGS;
+  for (let i = 0; i < B.length; i++) {
+    assert.ok(B[i].x > L.WALL.x0 && B[i].x + B[i].w < L.WALL.x1 && B[i].y > L.WALL.y0 && B[i].y + B[i].h < L.WALL.y1, `${B[i].name} inside the walls`);
+    for (let j = i + 1; j < B.length; j++) {
+      const a = B[i], b = B[j];
+      assert.ok(a.x + a.w + 2 <= b.x || b.x + b.w + 2 <= a.x || a.y + a.h + 2 <= b.y || b.y + b.h + 2 <= a.y, `${a.name} @${a.x},${a.y} overlaps ${b.name} @${b.x},${b.y}`);
+    }
+  }
+  // Each hero's walk keeps to open ground (never through a building), and starts at their own door.
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(L.doorWalk(i)[0], L.doorOf(h[i]));
+    for (const path of [L.toTalk(i), L.toArmory(i), L.toMuster(i)]) {
+      const len = L.pathLength(path);
+      for (let d = 0; d <= len; d += 2) {
+        const { p } = (await import('../src/hometown/plan')).along(path, d / len);
+        assert.ok(!L.inBuilding(p.x, p.y, 1), `hero ${i} walks through a building at ${p.x.toFixed(0)},${p.y.toFixed(0)}`);
+      }
+    }
+  }
+});

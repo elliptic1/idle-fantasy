@@ -2291,6 +2291,9 @@ function startHometown(replay = false, held = false): HometownScene | null {
         if (skipped) showNotice({ title: 'Starter weapons equipped', detail: heroes.map(h => `${h.name}: ${h.weapon}`).join(' · '), tone: 'loot' });
       }
       startGame();
+      // Todd: outside the gate they stop and take in the open land and the horizon before walking on
+      // (bigworld/lookout.ts; no fights during it, the first one a little after).
+      world.lookAround();
     },
   });
 }

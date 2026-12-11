@@ -47,7 +47,10 @@ test('a party at the intended level and gear wins comfortably but takes real dam
 });
 
 test('a wipe is not the end: the party wakes at a camp, rests and carries on winning fights', () => {
-  const r = wipeThenPlay(4);
+  // Seed 5: three Lv 2 foes that do beat the party on their own. (Seed 3's party scrapes through on
+  // 16% HP; until 2026-12-11 the start-area guardian's boss fight, now kept away from the start,
+  // finished it off and stood in for the wipe.)
+  const r = wipeThenPlay(4, 5);
   assert.ok(r.wiped, 'three Lv 2 foes beat a fresh party');
   assert.ok(r.respawned && r.camp, 'it wakes at a camp with HP');
   assert.ok(r.kills >= 3 && r.xp > 0, `then walks on and wins fights (${r.kills} kills, +${r.xp} XP in 4 min)`);

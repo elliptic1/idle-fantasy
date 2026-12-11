@@ -21,8 +21,12 @@ const signals = new Proxy({}, { get: () => noop }) as never;
 test('Map marker: glides after the walking party, holds still in a fight', () => {
   const g = E.newGame(0, 4242);
   g.heroes.forEach(h => { h.level = 30; });
+  // Stay outdoors: no armory step calls the party into a town mid-test. (Until 2026-12-11 the
+  // start-area guardian's boss fight held it at the start; that lair is now far from the start.)
+  E.armoryState(g).visited = E.MAX_TIER;
   const w = new World({ getContext: () => fakeCtx } as never, g, signals) as unknown as Record<string, any>;
   w.nextEnemy = 1e12; w.nextChest = 1e12; w.enemy = null; w.battle = null;
+  w.lastTownVisit = 1e12;   // and no town visit on the way (as in facing.test.ts)
   w.update(1 / 30, 0);
   // Zoomed right in on the party, the way Todd looked.
   const view: GlobeView = { c: w.pos, u: [0, 0, 1], zoom: ZOOM_MAX };

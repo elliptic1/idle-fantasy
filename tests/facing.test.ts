@@ -108,15 +108,23 @@ test('overworld: a chest right behind the party: it turns round first, then walk
   W.nextEnemy = 1e9; W.nextChest = 1e9;
   for (let f = 0; f < 60; f++) w.update(DT, 0);   // settle: camera behind the party, walking
   const wd = g.world!;
-  const behind = walk(wd.p, turn(wd.p, wd.f, Math.PI), 2.5).p;
+  // Past seek.ts ARRIVE (3.5 tiles): nearer, the chest opens where it lies after STUCK seconds, no turn needed.
+  // (Until 2026-12-11 the home guardian's lair sat on the world start, and its boss fight, which stops
+  // the party, is what this test counted as "stopped to turn". The party turns in a tight arc instead:
+  // never stepping more than WALK_STOP off screen-up, checked below.)
+  const behind = walk(wd.p, turn(wd.p, wd.f, Math.PI), 6).p;
   W.treasure = { p: behind, tier: 1 };
-  let opened = false, turnFrames = 0;
+  let opened = false, faced = false, walked = 0, prev = wd.p;
   const r = watch(W, w, 30 * 12, () => 0, () => {
     if (!W.treasure && !opened) opened = true;
-    if (!opened && !W.moving && W.camUp) turnFrames++;
+    if (opened || faced) return;
+    const l = W.local(W.treasure.p);
+    if (l.fwd > 0 && Math.abs(l.side) < l.fwd * 0.5) faced = true;
+    walked += angle(prev, W.game.world.p) * RADIUS; prev = W.game.world.p;
   });
   assert.ok(opened || !W.treasure, 'reached the chest');
-  assert.ok(turnFrames > 0, 'stopped to turn round before walking back');
+  assert.ok(faced, 'turned to face the chest before reaching it');
+  assert.ok(walked < 3.5, `turned round in a tight arc (${walked.toFixed(2)} tiles walked before facing it)`);
   assert.ok(r.worst <= WALK_STOP + 1 * DEG, `worst step ${(r.worst / DEG).toFixed(1)}° off screen-up`);
 });
 

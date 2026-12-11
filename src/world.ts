@@ -95,6 +95,7 @@ import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmar
 import { landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
+import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
 import { pickRumour, placeById, placesOf, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
@@ -394,6 +395,8 @@ export class World {
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
   private opening: { p: V3 | null; tier: number } | null = null;
+  /** The look-around outside the hometown (bigworld/lookout.ts): the party stands still, the camera pans. */
+  private lookout: Lookout | null = null;
   private readonly treasureReveal = new TreasureReveal();
   private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }[] = [];
   private rewardFloats: Float[] = [];
@@ -1006,6 +1009,7 @@ export class World {
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
     this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat, steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
+    if (this.lookout) { this.updateLookout(dt); return; }
     if (this.clock >= this.nextRegionCheck) {
       this.nextRegionCheck = this.clock + 0.5; this.checkRegion();
       // Explore mode: an area finished while away is paid now; a resting party keeps its spot.
@@ -1984,6 +1988,8 @@ export class World {
       }
       case 'lair': {
         ex.record(entry);
+        // lookout.ts: no guardian near the world start, nor as a new party's first fights.
+        if (!guardianAllowed(angle(q.p, this.planet.spawn) * RADIUS, g.totalKills)) return;
         if (now - last < 24 * 3600_000 || (this.lairBlock.get(q.id) ?? 0) > this.clock || this.battle) return;
         const reg = this.planet.regions[q.region];
         // [t416u] The area boss is its home's boss species (monsters/species.ts); the secret isle's lair holds the Sovereign.
@@ -2268,6 +2274,8 @@ export class World {
 
   private explore(dt = 1 / 30) {
     const g = this.game;
+    // lookout.ts: a fresh party walks a little way from the start before anything appears.
+    if (!this.enemy && this.clock >= this.nextEnemy && startCalm(g.totalKills, angle(this.pos, this.planet.spawn) * RADIUS)) { this.nextEnemy = this.clock + 1; return; }
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, this.region);
       // Fights read best in the open (t299u): of a few spots ahead, take the clearest; in the thick of
@@ -2293,13 +2301,14 @@ export class World {
       const lvl = g.level;
       const n = Math.min(MAX_GROUP, groupSize(Math.min(9, Math.floor(lvl)), lvl - Math.floor(lvl), hash(g.seed, this.spawnCount, 913), g.totalKills < 6));
       // A Great monster leads groups of up to five (six never leaves room for its size).
-      const size = boss ? 3 : n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
+      const gentle = gentleFight(g.totalKills);   // lookout.ts: a new party's first fights are plain ones
+      const size = boss ? 3 : !gentle && n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
       // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
       const isle = inIsle(g.seed, p);
-      const fauna: FaunaPick = sea || isle ? { kind: 'biome' } : this.faunaAt(p, roll);
+      const fauna: FaunaPick = sea || isle || gentle ? { kind: 'biome' } : this.faunaAt(p, roll);
       const home = spawnHome(pal, sea, isle, fauna);
-      const wild = wildSpecies(home, fauna, (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2);
+      const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
       // A rare always comes alone; so do sea monsters with their own art (kraken, ghost ship).
@@ -2965,7 +2974,8 @@ export class World {
     // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
     // Town life: well rested at an inn (town-life.ts restMult): a little more for a while.
     // Todd 2026-12-11 (no level cap): the share is paid exactly (earnXpFrac), so a trickle in nearly outgrown lands adds up.
-    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now())) * restMult(g.world?.rested, Date.now()), 'battle');
+    // lookout.ts: a new party's first fights pay extra (they replace the start-area guardian's XP).
+    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now()) * firstFightXp(g.totalKills)) * restMult(g.world?.rested, Date.now()), 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
     } else if (weakFoesHint(g, this.clock, this.weakHintAt)) {
@@ -3839,6 +3849,9 @@ export class World {
       box(ctx, ink, CX - 2, by + 5, 5, 2); box(ctx, '#ffe066', CX - 1, by + 4, 3, 2);
       ctx.globalAlpha = 1;
     }
+    // The look-around (lookout.ts): one hero at a time reacts to the view.
+    const em = this.lookout ? lookoutEmote(this.lookout.t) : null;
+    if (em) drawEmote(ctx, CX + (em.hero - 1.5) * 9 * cam.heroScale, PARTY_Y - 30 * cam.heroScale - 4, em.text);
     // Past bird's-eye: fade toward the map's night-blue as it takes over.
     if (sc.fade > 0) { ctx.globalAlpha = sc.fade; box(ctx, '#0b1022', 0, 0, W, H); ctx.globalAlpha = 1; }
   }
@@ -3937,7 +3950,45 @@ export class World {
       u = tangent(p, [u[0] * Math.cos(step) + r[0] * Math.sin(step), u[1] * Math.cos(step) + r[1] * Math.sin(step), u[2] * Math.cos(step) + r[2] * Math.sin(step)]);
     }
     this.camUp = u;
+    // The look-around (lookout.ts): the view pans off the road and back; the heading itself is kept.
+    if (this.lookout) {
+      const yaw = lookoutYaw(this.lookout.t, this.lookout.dur), r = norm(cross(u, p));
+      return tangent(p, [u[0] * Math.cos(yaw) + r[0] * Math.sin(yaw), u[1] * Math.cos(yaw) + r[1] * Math.sin(yaw), u[2] * Math.cos(yaw) + r[2] * Math.sin(yaw)]);
+    }
     return u;
+  }
+
+  /**
+   * The heroes have just left the hometown (main.ts): stand still outside town for a few seconds
+   * while the camera rises and looks round the horizon; no monster, chest or place until it ends,
+   * and the first wild monster a little after that (lookout.ts).
+   */
+  lookAround(dur = LOOKOUT_SECONDS) {
+    if (this.inside || this.battle) return;
+    this.lookout = { t: 0, dur };
+    this.enemy = null;
+    this.treasure = null;
+    this.nextEnemy = Math.max(this.nextEnemy, this.clock + dur + FIRST_FIGHT_DELAY);
+    this.nextChest = Math.max(this.nextChest, this.clock + dur + 4);
+  }
+  /** True during the look-around beat. */
+  get lookingAround() { return !!this.lookout; }
+
+  private updateLookout(dt: number) {
+    const l = this.lookout!;
+    l.t += dt;
+    this.moving = false;
+    this.enemy = null;
+    if (l.t >= l.dur) {
+      this.lookout = null;
+      this.scout.set('walk');
+      this.nextEnemy = Math.max(this.nextEnemy, this.clock + FIRST_FIGHT_DELAY);
+      return;
+    }
+    const high = lookoutHigh(l.t, l.dur);
+    if (high && this.scout.goal < 1) this.scout.set('hill');
+    else if (!high && this.scout.goal > 0) this.scout.set('walk');
+    if (high) this.scout.touch();
   }
 
   /**
