@@ -6,6 +6,7 @@
 // levels (2026-12-10: "Just keep level up and the job happens at certain levels").
 // Spells, abilities and the long texts live in the Hero detail sheet (ui/heroView.ts), opened by
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
+import { levelCapInfo } from '../levelcap';
 import { canLevel, format, heroNames, levelCap, levelCost, type Game } from '../economy';
 import { jobTitle, nextAbility } from '../jobs/progression';
 import { heroStats, type StatKey } from './heroStats';
@@ -64,7 +65,7 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
     levelBtn: {
       what: 'Level up',
       text: lvCapped ? 'Max' : `${format(lvCost)} XP`,
-      label: lvCapped ? `${name} is at the level cap` : `Level up ${name} to ${h.level + 1} for ${format(lvCost)} XP`,
+      label: lvCapped ? `${name} is at ${levelCapInfo(g).short}. ${levelCapInfo(g).hint}` : `Level up ${name} to ${h.level + 1} for ${format(lvCost)} XP`,
       disabled: !canLevel(g, i), capped: lvCapped,
     },
   };

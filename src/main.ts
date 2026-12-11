@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { levelCapInfo } from './levelcap';
 import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
@@ -663,7 +664,7 @@ function openHero(i: number) {
     game, node, button,
     gearName: k => gearName(k),
     gearPicture: k => gearPicture(k),
-    levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
+    levelLabel: k => game.heroes[k].level >= levelCap(game) ? levelCapInfo(game).short : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
     canLevel: k => affordable(game).level[k],
     levelUp: k => { heroLevelUp(k); },
     changeJob: k => openJobPicker(jobsUi(), k),
@@ -712,7 +713,9 @@ function showHeroes() {
   // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
   // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
   const strip = jobsStrip(jobsUi());
-  strip.prepend(iconChip({ node }, 'up', `Level cap ${levelCap(game)}`, 'Highest hero level for now (rises with your Renown)'));
+  // Todd 2026-12-10 ("Is level 18 the maximum level?"): the chip says what raises the cap, no Renown.
+  const capInfo = levelCapInfo(game);
+  strip.prepend(iconChip({ node }, 'up', capInfo.lands ? `${capInfo.short} · Lv ${capInfo.lands}+ lands raise it` : capInfo.short, capInfo.hint));
   content.append(top, strip);
   game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
   updateHeroes();

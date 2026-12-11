@@ -56,7 +56,7 @@ test('Todd 2026-12-10: card buttons sit in their own row (never over the HP or s
   assert.doesNotMatch(ui, /Job level cap|JL \$\{|Job level up/, 'no job-level chips or buttons (job milestones)');
   assert.match(ui, /PixelModal\('Levels and jobs'\)/);
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  assert.match(main, /`Level cap \$\{levelCap\(game\)\}`/);
+  assert.match(main, /levelCapInfo\(game\)/, 'the Heroes strip explains the level cap (levelcap.ts)');
 });
 
 test('job milestones: the card shows the next job ability and its level ("Lv 5: Sunder")', () => {

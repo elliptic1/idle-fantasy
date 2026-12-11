@@ -2527,7 +2527,7 @@ export class World {
     const xp = fightXp(g, lvl, sizes, hasteMult(g, Date.now()));
     earnXp(g, xp);
     if (recordKill(g, lvl, n)) {
-      this.signals.toast({ title: `Renown ${g.renown}!`, detail: `Hero and gear level caps rise to ${levelCap(g)} / ${gearCap(g)}.`, tone: 'level' });
+      this.signals.toast({ title: `Max level ${levelCap(g)}!`, detail: `Tougher lands beaten: heroes can now reach Lv ${levelCap(g)}, gear Lv ${gearCap(g)}.`, tone: 'level' });
     }
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
     this.signals.sound('xp');
