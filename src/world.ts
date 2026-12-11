@@ -15,7 +15,6 @@ import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
 import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
-import { HEART, hpBarLayout } from './bigworld/hpbar';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
@@ -1036,6 +1035,10 @@ export class World {
     if (!this.resting && hp < REST_AT) this.resting = true;
     const rate = this.resting ? REST_RATE : this.inTown ? TOWN_RATE : REGEN;
     g.hp = Math.min(1, hp + rate * dt);
+    // Each hero's own bar is the only HP shown now (no party pool bar): it recovers with the pool,
+    // and is full when the pool is (towns, shrines, camps set the pool straight to full).
+    const jh = this.jobs.hp;
+    for (let i = 0; i < 4; i++) jh[i] = g.hp >= 0.995 ? 1 : Math.min(1, jh[i] + rate * dt);
     if (this.resting && g.hp >= REST_UNTIL) this.resting = false;
     if (this.afterWipe && g.hp >= REST_UNTIL) this.afterWipe = false;
   }
@@ -4714,22 +4717,13 @@ export class World {
     ctx.globalAlpha = 1;
   }
 
-  /** Party HP bar under the heroes while walking hurt (never in a fight or wipe), and the defeat dimming. */
+  /**
+   * The defeat dimming. No combined party HP bar any more (Todd, 2026-12-10: "I don't need the
+   * overall party health meter at the bottom"): each hero's own HP bar (party.ts) says it all.
+   */
   private drawHp() {
-    const ctx = this.ctx, g = this.game;
-    const hp = clamp(g.hp ?? 1, 0, 1);
+    const ctx = this.ctx;
     const d = this.defeat;
-    // Fights show each hero's own bar; a wipe shows the heroes down (hpbar.ts).
-    const bar = hpBarLayout(hp, !!this.battle, !!d && !d.respawned, CX, PARTY_Y);
-    if (bar) {
-      const { x, y, w } = bar;
-      HEART.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') box(ctx, '#ff6a7a', bar.heart.x + i, bar.heart.y + j, 1, 1); });
-      box(ctx, ink, x - 1, y - 1, w + 2, 5);
-      box(ctx, '#3a2030', x, y, w, 3);
-      const fill = Math.round(w * hp);
-      if (fill) box(ctx, hp > 0.6 ? '#7ee07a' : hp > REST_AT ? '#f0d060' : '#ff6a5a', x, y, fill, 3);
-      box(ctx, '#ffffff55', x, y, fill, 1);
-    }
     if (d) {
       // Dims to at most 45%, never black; the respawn dissolves in (design §2.8 rule 7).
       const k = d.t < FALL ? d.t / FALL * 0.3 : d.t < FALL + DIM ? 0.3 + (d.t - FALL) / DIM * 0.15 : 0.45 * (1 - (d.t - FALL - DIM) / RISE);
