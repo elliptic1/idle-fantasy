@@ -30,7 +30,7 @@ import { danger, displayLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
-import { DEV_BUY_LABEL, gemPackView, isDevApp } from './iap/gempacks';
+import { DEV_BUY_LABEL, devConfirmView, gemPackView, isDevApp, packUnavailableMessage } from './iap/gempacks';
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
@@ -1660,15 +1660,34 @@ function gemPackRow(p: GemProduct) {
   // builds, otherwise its catalog price with the reason it cannot be bought now (iap/gempacks.ts).
   const v = gemPackView(p, { state: shop.state, price: shop.prices.get(p.id), pending: shop.pendingIds.has(p.id), dev: shop.dev });
   if (v.note) info.append(node('small', v.action === 'dev' ? 'gem-dev-note' : 'gem-pack-note', v.note));
-  const b = button(v.label, `buy shop-buy${v.action === 'dev' ? ' gem-dev-buy' : ''}`, () => {
+  const b = button(v.label, `buy shop-buy${v.action === 'dev' ? ' gem-dev-buy' : ''}${v.action === 'none' ? ' gem-pack-off' : ''}`, () => {
     sfx('select');
     if (v.action === 'buy') void shop.buyGems(p.id);
-    else if (v.action === 'dev') shop.devGrantGems(p.id);
+    else if (v.action === 'dev') showDevGemConfirm(p);
+    // Not buyable now (release): say why instead of a dead button.
+    else showNotice({ title: 'Gem packs', detail: shop.pendingIds.has(p.id) ? 'Waiting for Google Play to confirm this purchase.' : packUnavailableMessage(p, { state: shop.state, price: shop.prices.get(p.id) }) });
   });
-  b.disabled = v.action === 'none';
+  if (v.action === 'none') b.setAttribute('aria-disabled', 'true');
   if (v.action === 'dev') b.setAttribute('aria-label', `${DEV_BUY_LABEL}: ${p.name}, ${p.gems} Purple Gems, no charge`);
   row.append(icon, info, b);
   return row;
+}
+/** Debug builds: confirm a DEV test purchase (no Play, no charge), then grant + save and go back to the packs. */
+function showDevGemConfirm(p: GemProduct) {
+  if (!shop.dev) return;
+  const v = devConfirmView(p);
+  showSheet('gems-dev-confirm', v.title);
+  const row = node('div', 'shop-row gem-dev-confirm');
+  const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
+  const info = node('div', 'row-info');
+  info.append(node('strong', 'gem-dev-line', v.line), node('small', '', v.detail));
+  row.append(icon, info);
+  const ok = button(v.confirm, 'buy gem-cta gem-dev-ok', () => {
+    if (shop.devGrantGems(p.id)) openGemPacks();
+  });
+  const cancel = button(v.cancel, 'gem-cta gem-dev-cancel', () => { sfx('select'); openGemPacks(); });
+  content.append(gemBar(), row, ok, cancel);
+  ok.focus();
 }
 function spendRow(icon: 'coin' | 'hourglass', title: string, detail: string, cost: number, enabled: boolean, act: () => void) {
   const row = node('div', 'shop-row gem-spend');

@@ -751,3 +751,6 @@ strong.tappable:hover { color: var(--gold-hi); }
 .gem-dev-buy { white-space: normal; line-height: 1.1; max-width: calc(64 * var(--px)); }
 .shop-row .row-info small.gem-dev-note { color: var(--warn); }
 .shop-row .row-info small.gem-pack-note { color: var(--text-dim); }
+/* DEV test purchase confirm sheet + release packs that explain themselves when tapped (2026-12-10 20:13) */
+.shop-row .row-info strong.gem-dev-line { color: var(--warn); }
+.shop-buy.gem-pack-off { opacity: .55; }

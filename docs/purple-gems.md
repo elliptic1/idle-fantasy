@@ -22,7 +22,7 @@ Purple Gems are Idle Fantasy's premium middle currency. Real money buys gems, an
 
 ## Product IDs
 
-All four are INAPP consumables. **They are not created in Play Console yet.** Until they are, the app shows them as "Not yet" or unavailable. The 8 existing pack products and how they are handled are unchanged.
+All four are INAPP consumables. **They are not created in Play Console yet.** Until they are, the release app shows each pack at its reference price, greyed, and tapping it says why ("not on Google Play yet", "Google Play Billing is not available right now", ...). Debug builds (`com.tbse.idlefantasy.debug`) never use Play for gem packs unless Play lists them: tapping a pack opens a "Dev build - test purchase, no charge" confirm sheet that grants the gems and saves. The 8 existing pack products and how they are handled are unchanged.
 
 | Product id | Gems | Reference price |
 | --- | --- | --- |

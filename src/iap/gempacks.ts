@@ -43,3 +43,27 @@ export function gemPackView(p: GemProduct, c: PackRowInput): PackRowView {
     : 'Coming soon to Google Play';
   return { label: p.placeholderUsd, action: 'none', note };
 }
+
+// 2026-12-10 20:13 (Todd: "I still can't buy gems."): a DEV test purchase now asks first, on its own
+// sheet, so it can never be mistaken for a real charge; confirming grants the gems and saves.
+export const DEV_CONFIRM_TITLE = 'Dev test purchase';
+export const DEV_CONFIRM_LINE = 'Dev build - test purchase, no charge';
+export interface DevConfirmView { title: string; line: string; detail: string; confirm: string; cancel: string }
+export function devConfirmView(p: GemProduct): DevConfirmView {
+  return {
+    title: DEV_CONFIRM_TITLE,
+    line: DEV_CONFIRM_LINE,
+    detail: `${p.name}: +${p.gems.toLocaleString('en-US')} Purple Gems right away. Google Play is not used and nothing is charged (the Play price would be ${p.placeholderUsd}).`,
+    confirm: `Get ${p.gems.toLocaleString('en-US')} gems (no charge)`,
+    cancel: 'Cancel',
+  };
+}
+
+/** Release: why a pack cannot be bought now (shown when its unavailable button is tapped, never a dead button). */
+export function packUnavailableMessage(p: GemProduct, c: Pick<PackRowInput, 'state' | 'price'>): string {
+  if (c.state === 'web') return 'Gem packs can be bought in the Android app.';
+  if (c.state === 'connecting') return 'Still connecting to Google Play. Try again in a moment.';
+  if (c.state === 'unavailable') return 'Google Play Billing is not available right now. Check that you are signed in to the Play Store, then try again.';
+  if (!c.price) return `${p.name} is not on Google Play yet. It is coming soon.`;
+  return '';
+}

@@ -3,6 +3,7 @@ import { markGranted, type Game, type PurchaseGrant } from '../economy';
 import { applyQuote, emptyQuote, type PackQuote } from './packs';
 import { ALL_PRODUCT_IDS, gemProductById, productById, type GemProduct, type Product } from './catalog';
 import { earnGems, gemsOf } from '../gems';
+import { packUnavailableMessage } from './gempacks';
 import { analytics } from '../analytics';
 
 // Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
@@ -110,7 +111,12 @@ export class Shop {
   /** Buy a Purple Gem pack (t378u): a fixed amount, nothing to freeze. */
   async buyGems(id: string) {
     const p = gemProductById(id);
-    if (!p || !this.available || this.busy) return;
+    if (!p || this.busy) return;
+    // Never silent (Todd, 2026-12-10: "I still can't buy gems."): say why the store can't sell it.
+    if (!this.available || !this.prices.has(id)) {
+      this.events.error(packUnavailableMessage(p, { state: this.state, price: this.prices.get(id) }));
+      return;
+    }
     this.busy = true;
     try {
       const r = await IdleBilling.purchase({ id });
