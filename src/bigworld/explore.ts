@@ -48,6 +48,10 @@ export interface WorldSave {
   regions?: string;
   /** Castle camps unlocked as checkpoints (camps.ts ids; Hearth Camp always first). */
   camps?: string[];
+  /** The castle camp the party last rested at (vitals.ts: a wipe wakes the party there). */
+  lastCamp?: string;
+  /** Fairy springs / oases (springs.ts): id -> when last used (ms), for their refill time. */
+  springs?: Record<string, number>;
   /** Explore mode (2026-12-10): the area the party is roaming (or resting in, once explored). */
   explore?: ExploreState;
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */

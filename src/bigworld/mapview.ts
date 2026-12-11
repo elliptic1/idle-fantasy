@@ -57,6 +57,8 @@ export interface GlobeScene {
   regions?: { p: V3; name: string; sea: boolean }[];
   /** Explore mode: the area being roamed (a soft dashed circle), green once it is explored. */
   explore?: { c: V3; r: number; done?: boolean };
+  /** KO'd heroes on the sled (vitals.ts, sled.ts): the party marker trails a little sled. */
+  sled?: number;
 }
 
 /** Explore mode's area on the globe: a soft dashed circle (dashes drift slowly), never under ~9 px in radius. */
@@ -86,7 +88,7 @@ function exploreCircle(ctx: CanvasRenderingContext2D, v: GlobeView, e: { c: V3; 
 export const KIND_COLOR: Record<PoiKind, string> = {
   town: '#ffe066', port: '#ffd08a', dungeon: '#ff8a5c', landmark: '#c8c4ff', shard: '#ffffff',
   lair: '#ff4a6a', island: '#9ff0a0', wreck: '#c0a080', marvel: '#7ad8ff', castle: '#f0e0ff', wonder: '#ffd27a',
-  cave: '#c89a6a', tower: '#b8c8ff', shrine: '#9ff0e0', ruins: '#b0a090', volcano: '#ff6a3a', camp: '#ffb070',
+  cave: '#c89a6a', tower: '#b8c8ff', shrine: '#9ff0e0', ruins: '#b0a090', volcano: '#ff6a3a', camp: '#ffb070', spring: '#8fe8ff',
 };
 
 /** Screen position of a surface point, or null when it is on the far side. */
@@ -615,6 +617,20 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(pp.x, pp.y); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    }
+    // KO'd heroes (2026-12-11): a little sled on a rope behind the marker, longer for more riders.
+    if (s.sled && s.sled > 0) {
+      const back = projectGlobe(v, norm([s.party[0] - s.heading[0] * ah, s.party[1] - s.heading[1] * ah, s.party[2] - s.heading[2] * ah]));
+      if (back) {
+        const dx = back.x - pp.x, dy = back.y - pp.y, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+        ctx.fillStyle = '#6a4a2a';
+        for (let t = 4; t < 7; t++) ctx.fillRect(pp.x + ux * t - 0.5, pp.y + uy * t - 0.5, 1, 1);
+        for (let n = 0; n < Math.min(3, s.sled); n++) {
+          const cx = pp.x + ux * (8.5 + n * 3.5), cy = pp.y + uy * (8.5 + n * 3.5);
+          ctx.fillStyle = '#10121e'; ctx.fillRect(cx - 2.5, cy - 2.5, 5, 5);
+          ctx.fillStyle = '#b07a44'; ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+        }
+      }
     }
     // Not snapped to whole pixels: close up the marker glides as the party walks (t395u).
     ctx.fillStyle = '#10121e'; ctx.fillRect(pp.x - 3.5, pp.y - 3.5, 7, 7);

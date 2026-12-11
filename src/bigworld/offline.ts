@@ -19,9 +19,13 @@ import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
 import {
-  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, REGEN, REST_AT, REST_RATE, REST_UNTIL,
-  RESPAWN_HP, retreatLevel, TRAVEL, type Game,
+  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, retreatLevel, TRAVEL, type Game,
 } from '../economy';
+// KO and healing (2026-12-11, FF rules): the same rules as live play (vitals.ts).
+import { badlyHurt, campRest, church, fieldCare, isHealer, needsRest, koCount, livingHp, livingOf, needsCare, newCareClock, restoreParty, SPRING_COOLDOWN, syncPool, takeHits, vitalsOf, wipePenalty, type CareEvent } from '../vitals';
+import { campById, campUnlocked } from './camps';
+import { castleOf } from './gen';
+import { springDry, useSpring } from './springs';
 
 /** Tiles walked tile by tile (fights, mountains, the autopilot's steering) before the coarse walk takes over. */
 export const OFFLINE_MAX_TILES = 600;
@@ -35,7 +39,7 @@ const FIGHT_LIMIT = 30;
 /** A destination walk goes on only where a fight costs less than this share of the party's HP. */
 const WIN_MARGIN = 0.85;
 
-const PASSIVE = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
+const PASSIVE = new Set(['town', 'port', 'landmark', 'island', 'marvel', 'spring']);
 export const FARM_WINDOW = 45 * 60_000;
 export const FARM_RADIUS = 300;
 
@@ -72,7 +76,9 @@ export const dangerLimit = (power: number, farm: boolean) => farm ? power - 0.2 
  * The party faces back the way it was going.
  */
 export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power): { p: V3; f: V3; name: string; id: string } {
-  const c = respawnCamp(seed, w, from, retreatLevel(power, level));
+  // 2026-12-11: the last camp the party rested at (its save point) first, if it can handle it there.
+  const limit = retreatLevel(power, level), last = w.lastCamp && campUnlocked(w, w.lastCamp) ? campById(seed, w.lastCamp) : undefined;
+  const c = last && (last.ring === 0 || last.danger <= limit) ? last : respawnCamp(seed, w, from, limit);
   const f = angle(c.p, from) * RADIUS > 1 ? bearingTo(c.p, from) : tangent(c.p, w.f);
   return { p: c.p, f, name: c.name, id: c.id };
 }
@@ -104,7 +110,13 @@ export interface WalkResult {
   journal?: TravelNote[];
   /** The airship (airship.ts): tiles flown (also counted in `walked`), and flights taken. */
   flown?: number; flights?: number;
+  /** KO and healing (vitals.ts): heroes knocked out, revivals by source, potions drunk, gold paid and lost. */
+  care?: CareStats;
+  /** Share of the run's hero-time spent KO'd (KO'd heroes earn no XP). */
+  koShare?: number;
 }
+export interface CareStats { kos: number; raise: number; feather: number; church: number; spring: number; camp: number; potions: number; cures: number; churchGold: number; wipeGold: number; detours: number }
+export const newCareStats = (): CareStats => ({ kos: 0, raise: 0, feather: 0, church: 0, spring: 0, camp: 0, potions: 0, cures: 0, churchGold: 0, wipeGold: 0, detours: 0 });
 
 export interface TravelNote { at: number; text: string }
 /** Travel journal cap per absence. */
@@ -136,7 +148,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const out: WalkResult = { walked: 0, found: [], cells: 0, wipes: 0, level: g.level, farm: false };
   if (!w || seconds <= 0) return out;
   // Inside a castle or dungeon the party camps there: no walking offline (design §2.10).
-  if (w.inside) { g.hp = 1; return out; }
+  if (w.inside) return out;
   const seed = g.seed;
   const pl = planet(seed);
   const chart = new Chart(seed);
@@ -144,7 +156,47 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const src = { tileAt: (q: V3) => chart.globalTile(q).tile, paletteAt: (q: V3) => chart.globalTile(q).palette };
   const power = partyPower(g);
   let p = norm(w.p), f = tangent(p, w.f);
-  let hp = Math.max(0, Math.min(1, g.hp ?? 1));
+  // Each hero's own HP and KO (vitals.ts); `hp()` is the old pool mirror (KO'd count 0).
+  vitalsOf(g);
+  const hp = () => syncPool(g);
+  const care = out.care = newCareStats(), clock = newCareClock();
+  let koTime = 0;
+  const tally = (ev: CareEvent[]) => { for (const e of ev) { if (e.kind === 'raise') care.raise++; else if (e.kind === 'feather') care.feather++; else if (e.kind === 'potion') care.potions++; else care.cures++; } };
+  /** Out of battle for `secs`: MP trickles back, healers Cure and Raise, potions and feathers (no HP regen). */
+  const between = (secs: number) => { for (let s = 0; s < secs; s += 3) tally(fieldCare(g, Math.min(3, secs - s), clock)); };
+  /**
+   * The party cannot heal itself (vitals.ts needsCare): it walks to the nearest healing spot it knows
+   * (a town's church or inn, a castle camp, a spring that is not refilling) and carries on from there.
+   */
+  const seekCare = () => {
+    let need = needsCare(g);
+    if (!need) return;
+    // Hurt, not KO'd, with a healer standing: wait a few minutes for the MP to cast Cure (MP_WALK).
+    if (need === 'hurt' && livingOf(g).some(h => isHealer(g, h))) {
+      for (let k = 0; k < 10 && needsCare(g) === 'hurt'; k++) { between(30); t += 30; }
+      need = needsCare(g);
+      if (!need) return;
+    }
+    const now2 = at();
+    let best: { p: V3; name: string; kind: string; id: string } | null = null, bd = Infinity;
+    const offer = (id: string, name: string, q: V3, kind: string) => { const d = angle(p, q); if (d < bd) { bd = d; best = { id, name, p: q, kind }; } };
+    for (const e of w.journal ?? []) {
+      if (!Array.isArray(e.p)) continue;
+      if (e.kind === 'town' || e.kind === 'port' || (e.kind === 'castle' && !castleOf(seed, e.region)?.ruined)) offer(e.id, e.name, e.p, 'town');
+      else if (e.kind === 'spring' && !springDry(w, e.id, now2, SPRING_COOLDOWN)) offer(e.id, e.name, e.p, 'spring');
+    }
+    for (const id of w.camps ?? []) { const c = campById(seed, id); if (c) offer(c.id, c.name, c.p, 'camp'); }
+    if (!best) return;
+    const b = best as { p: V3; name: string; kind: string; id: string };
+    // There and back (the sled slows the way there): the walk carries on where it left off, so an
+    // explore area or a destination is not given up for a trip to the church.
+    const tiles = angle(p, b.p) * RADIUS, secs = Math.min(3 * 3600, tiles / (CYCLE_TILES / TRAVEL) * 1.8);
+    t += secs;
+    koTime += secs / 2 * koCount(g) / 4;
+    care.detours++;
+    if (b.kind === 'town') { const kos = koCount(g), r = church(g); care.church += r.revived.length; care.churchGold += r.paid; if (kos) note(`Hauled the fallen to ${b.name}'s church (${r.paid} gold).`); }
+    else { const r = restoreParty(g, { revive: true }); if (b.kind === 'spring') { care.spring += r.length; useSpring(w, b.id, at()); note(`Rested at the ${b.name}.`); } else { care.camp += r.length; w.lastCamp = b.id; } }
+  };
   // Water traversal (water.ts): deep water without its vessel (the canoe for lakes, the ship for the
   // ocean) is a wall to the walk, as it is live; the airship flies far walks.
   // A save not yet looked at by the vehicle migration (vehicle-quests.ts, on the next open) keeps the
@@ -294,7 +346,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
-          } else if (opts.seek && !farm && hp > 0.6 && (out.walked + s) % 60 === 0) {
+          } else if (opts.seek && !farm && hp() > 0.6 && (out.walked + s) % 60 === 0) {
             // A player steering for the frontier (opt-in `seek`; no caller since tools/progress.ts replaced tools/balance.ts): the hardest way still under P + 0.2.
             const want = power + 0.2;
             const cand = [0, 0.5, -0.5, 1, -1, 1.6, -1.6].map(a => ({ a, d: danger(seed, walk(p, turn(p, f, a), 60).p, pl.spawn) }))
@@ -328,10 +380,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             if (!unlockCamp(seed, w, c.id).fresh) continue;
             ex.record({ id: c.id, kind: 'camp', name: c.name, region: c.region, p: c.p, at: now });
             out.found.push(c.name);
-            hp = 1;
+            care.camp += restoreParty(g, { revive: true }).length;
+            w.lastCamp = c.id;
           }
           for (const q of chart.globalTile(p).chunk.pois) {
             if (!PASSIVE.has(q.kind) || angle(p, q.p) * RADIUS > 4) continue;
+            // A spring on the way (springs.ts): revive and heal when needed.
+            if (q.kind === 'spring' && (koCount(g) || livingHp(g) < 0.9) && !springDry(w, q.id, at(), SPRING_COOLDOWN)) { useSpring(w, q.id, at()); care.spring += restoreParty(g, { revive: true }).length; }
             if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) {
               out.found.push(q.name);
               // t400u: a first landmark visit plays its arrival moment (marked seen, so it won't replay live).
@@ -342,13 +397,18 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       }
     }
     t += TRAVEL;
-    hp = Math.min(1, hp + REGEN * TRAVEL);
+    koTime += TRAVEL * koCount(g) / 4;
+    // No HP comes back by walking (2026-12-11): healers, potions, and a walk to a healer when needed.
+    between(TRAVEL);
+    // Worn out: make camp until the standing heroes are well again (campRest; the KO'd stay down).
+    if (needsRest(g)) { let s = 0; while (s < 3600 && !campRest(g, 10)) s += 10; t += s + 10; }
+    seekCare();
     // Fight at the local encounter level.
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
     const size = cycle % bigEvery === 0 ? 2 : 1;
     // [t399u] The party picks its battles offline too: groups it passes up (and outruns) cost nothing.
-    const meet = offlineEncounter(g, { seed, cycle, hp, power, level: L, size, urgent: !!dest() && !farm, behind: farm });
+    const meet = offlineEncounter(g, { seed, cycle, hp: badlyHurt(g) ? 0 : hp(), power, level: L, size, urgent: !!dest() && !farm, behind: farm });
     if (!meet.fight) {
       if (meet.outcome === 'fled') out.fled = (out.fled ?? 0) + 1; else out.skipped = (out.skipped ?? 0) + 1;
       if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
@@ -356,20 +416,22 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     if (meet.outcome === 'ambushed') out.ambushes = (out.ambushes ?? 0) + 1;
     const secs = Math.min(FIGHT_LIMIT, fightSeconds(g, L, size));
-    hp -= fightDamage(g, L, size) * secs / Math.max(1e-9, fightSeconds(g, L, size));
+    const before = koCount(g);
+    let n = 0;
+    const wipedOut = takeHits(g, fightDamage(g, L, size) * secs / Math.max(1e-9, fightSeconds(g, L, size)), () => (ihash(seed, cycle * 31 + n++, 0x6b0) % 10007) / 10007);
+    care.kos += Math.max(0, koCount(g) - before);
     t += secs + 0.6;
-    if (hp <= 0) {
-      // Wipe: regroup at a camp; repeated wipes switch on farm mode.
+    if (wipedOut) {
+      // Wipe: wake at the last castle camp, everyone up, a tenth of the gold lost; repeated wipes switch on farm mode.
       const camp = respawnPoint(seed, w, power, p, L);
-      p = camp.p; f = camp.f; w.camp = camp.p;
-      hp = RESPAWN_HP;
+      p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
+      care.wipeGold += wipePenalty(g);
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++; sinceWipe = 0; stuck = false;
       wiped(p, camp.name);
       continue;
     }
-    if (hp < REST_AT) { t += (REST_UNTIL - hp) / REST_RATE; hp = REST_UNTIL; }
     // Settled: no more walking, and no wipe for a long while -> the rest of the time looks the same.
     if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
   }
@@ -409,15 +471,16 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       // A fight it cannot win: beaten back to a camp (no pay for the loss), and stalled.
       const camp = respawnPoint(seed, w, power, p, L);
       wiped(p, camp.name);
-      p = camp.p; f = camp.f; w.camp = camp.p;
-      hp = RESPAWN_HP;
+      p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
+      care.wipeGold += wipePenalty(g);
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++;
       stall(dt);
       continue;
     }
-    hp = Math.max(REST_UNTIL, Math.min(1, 1 - hit));
+    // The long road passes towns: the fallen are raised at their churches (for the fee) on the way.
+    if (koCount(g)) { const r = church(g); care.church += r.revived.length; care.churchGold += r.paid; }
     farm = farming(w, power, at());
     // Walking to the parked airship (airship.ts) when the trip flies from there.
     const tr = airTrip(), camp = w.camp, to = tr ? tr.ship! : dest();
@@ -521,7 +584,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   if (out.walked) addTrail(w, p);
   w.p = p; w.f = f;
   w.pole = norm(cross(p, f));
-  g.hp = hp;
+  syncPool(g);
+  out.koShare = seconds > 0 ? Math.min(1, koTime / seconds) : 0;
   g.level = out.level;
   if (out.land !== undefined) g.land = out.land;
   out.farm = farming(w, power, now);

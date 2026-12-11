@@ -957,12 +957,12 @@ function showGear() {
 const KIND_LABEL: Record<string, string> = {
   town: 'Town', port: 'Port', dungeon: 'Dungeon', landmark: 'Landmark', shard: 'Star Shard',
   lair: 'Guardian', island: 'Island', wreck: 'Wreck', marvel: 'Sea marvel', castle: 'Castle', wonder: 'Wonder',
-  cave: 'Cave', tower: 'Tower', shrine: 'Shrine', ruins: 'Ruins', volcano: 'Volcano', camp: 'Castle camp',
+  cave: 'Cave', tower: 'Tower', shrine: 'Shrine', ruins: 'Ruins', volcano: 'Volcano', camp: 'Castle camp', spring: 'Spring',
 };
 const TIER_LABEL: Record<string, string> = { hamlet: 'Hamlet', town: 'Town', city: 'Walled city' };
 const FILTERS: [string, string[]][] = [
   ['All', []], ['Camps', ['camp']], ['Towns', ['town', 'port', 'castle']], ['Dungeons', ['dungeon', 'cave', 'tower', 'volcano', 'ruins']],
-  ['Castles', ['castle', 'ruins']], ['Other', ['shrine', 'landmark', 'marvel', 'island', 'wonder', 'wreck', 'shard', 'lair']],
+  ['Castles', ['castle', 'ruins']], ['Other', ['spring', 'shrine', 'landmark', 'marvel', 'island', 'wonder', 'wreck', 'shard', 'lair']],
 ];
 /** Distance groups for the list, by idle travel time. */
 const ETA_GROUPS: [number, string][] = [[86400, 'Within a day'], [5 * 86400, 'A few days away'], [14 * 86400, 'Up to two weeks'], [Infinity, 'Far lands']];
@@ -1225,6 +1225,7 @@ function showMap() {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
         markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
+        sled: game.vitals?.ko.filter(Boolean).length ?? 0,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
       // Finer terrain still filling in: keep drawing.

@@ -43,7 +43,8 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   card.id = `hero-${m.i}`;
   card.setAttribute('role', 'button');
   card.tabIndex = 0;
-  card.setAttribute('aria-label', `${m.name}, ${m.job}, level ${m.level}. Open hero details`);
+  card.setAttribute('aria-label', `${m.name}, ${m.job}, level ${m.level}${m.ko ? ', knocked out' : ''}. Open hero details`);
+  if (m.ko) card.classList.add('ko');
   const open = (e: Event) => { if ((e.target as HTMLElement).closest('button')) return; d.open(m.i); };
   card.addEventListener('click', open);
   card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); d.open(m.i); } });
@@ -54,6 +55,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   const body = el('div', 'hc-body');
   const head = el('div', 'hc-head');
   head.append(el('strong', 'hc-name', m.name), el('span', 'hc-lv', `Lv ${m.level}`));
+  if (m.ko) head.append(el('span', 'hc-ko', 'KO'));
   const job = el('div', 'hc-job');
   job.append(el('span', 'hc-jobname', m.job));
 

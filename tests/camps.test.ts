@@ -135,8 +135,9 @@ test('wipe after warping into a Lv 60 zone: carried to a safe unlocked camp, nev
     assert.ok(at!.ring > 0, 'a checkpoint out on the way, not all the way home');
     assert.ok(at!.danger <= E.retreatLevel(power, fellAt) + 1e-9, `a camp the party can handle (Lv ${at!.level})`);
     assert.ok(danger(seed, w.pos, pl.spawn) < power, 'lands easier than the party');
-    assert.ok(g.hp! < 1 && W.resting, 'wakes hurt (60%) and rests at the fire: the old mild penalty, nothing else');
-    assert.ok(toasts.at(-1)!.title.startsWith(`Carried back to ${at!.name}`), toasts.at(-1)!.title);
+    // 2026-12-11 (FF rules, vitals.ts): the castle's people raise and heal everyone; a tenth of the gold is the cost.
+    assert.ok(g.hp === 1 && !W.resting, 'wakes healed at the camp');
+    assert.equal(toasts.at(-1)!.title, `The party wakes up at ${at!.name}`);
     assert.equal(g.world!.dest, undefined, 'the deadly Walk there is dropped');
   }
 });

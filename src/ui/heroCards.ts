@@ -8,6 +8,7 @@
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
 import { canLevel, format, heroNames, levelCap, levelCost, type Game } from '../economy';
 import { jobTitle, nextAbility } from '../jobs/progression';
+import { vitalsOf } from '../vitals';
 import { heroStats, type StatKey } from './heroStats';
 import type { IconName } from './icons';
 
@@ -38,6 +39,8 @@ export interface HeroCardModel {
   /** The next job ability ("Lv 10" / "Brace"), or null when the job has taught everything. */
   next: { lv: string; name: string; label: string } | null;
   hp: { now: number; max: number; frac: number };
+  /** Knocked out (vitals.ts): the card is greyed with a KO badge until the hero is revived. */
+  ko: boolean;
   stats: { icon: IconName; text: string; label: string }[];
   levelBtn: CardButton;
 }
@@ -48,7 +51,9 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
   const job = jobTitle(g, i);
   const all = heroStats(g, i);
   const hpMax = Math.round(all.find(s => s.key === 'HP')!.value);
-  const frac = Math.max(0, Math.min(1, g.hp ?? 1));
+  // Each hero's own HP (vitals.ts, 2026-12-11); the KO'd show 0.
+  const v = vitalsOf(g), ko = v.ko[i];
+  const frac = ko ? 0 : Math.max(0, Math.min(1, v.hp[i]));
   const stats = CARD_STATS.map(c => {
     const s = all.find(x => x.key === c.key)!;
     return { icon: c.icon, text: c.key === 'SPD' ? s.value.toFixed(2) : s.text, label: `${c.name} ${s.text}` };
@@ -59,7 +64,7 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
   return {
     i, name, job, level: h.level,
     next: nx ? { lv: `Lv ${nx.lv}`, name: nx.name, label: `Next ability: ${nx.name} at level ${nx.lv}` } : null,
-    hp: { now: Math.round(hpMax * frac), max: hpMax, frac },
+    hp: { now: Math.round(hpMax * frac), max: hpMax, frac }, ko,
     stats,
     levelBtn: {
       what: 'Level up',

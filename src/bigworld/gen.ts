@@ -3,6 +3,7 @@
 import { ADJECTIVES, REGIONS } from '../content';
 import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
+import { springsInChunk } from './springs';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
 import { LAIR_SAFE } from './lookout';
@@ -34,7 +35,9 @@ export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair
   // World rev 7 (places.ts): the catalog's other landmarks.
   | 'cave' | 'tower' | 'shrine' | 'ruins' | 'volcano'
   // Castle camps (camps.ts): checkpoints graded by level.
-  | 'camp';
+  | 'camp'
+  // Fairy springs and oases (springs.ts): revive and heal (2026-12-11).
+  | 'spring';
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
@@ -1259,6 +1262,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   for (const q of placesInChunk(seed, face, cx, cy)) pois.push({ id: q.id, kind: q.kind, p: q.p, name: q.name, region: q.region });
   // Castle camps (camps.ts): graded checkpoints whose tile falls in this chunk.
   for (const c of campsInChunk(seed, face, cx, cy)) pois.push({ id: c.id, kind: 'camp', p: c.p, name: c.name, region: c.region });
+  // Fairy springs and oases (springs.ts): revive and heal the party.
+  for (const s of springsInChunk(seed, face, cx, cy)) pois.push({ id: s.id, kind: 'spring', p: s.p, name: s.name, region: s.region });
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
   pois.push(...islePois(seed, face, cx, cy, CHUNK));
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };

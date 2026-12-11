@@ -13,6 +13,7 @@ import { levelAt } from './bigworld/gen';
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
 import { isPromoted, jobRank, sanitizeJobsState } from './jobs/state';
 import { migrateV3toV4 } from './jobs/migrate';
+import { sanitizeBag, sanitizeVitals, STARTER_FEATHERS, STARTER_POTIONS, type Bag, type Vitals } from './vitals';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
@@ -94,8 +95,12 @@ export interface Game {
   legacy?: Legacy;
   /** Saved state of optional modules (quests…), keyed by module name; see moduleState(). */
   modules?: Record<string, unknown>;
-  /** Party HP as a fraction of max (design §4.5). Missing = full. */
+  /** Party HP as a fraction of max (design §4.5). Missing = full. A mirror of `vitals` (vitals.ts syncPool). */
   hp?: number;
+  /** Each hero's HP / MP / KO between fights (vitals.ts, 2026-12-11 FF rules). Missing = everyone full. */
+  vitals?: Vitals;
+  /** Potions and Phoenix Feathers (vitals.ts). */
+  bag?: Bag;
   /** Found gear waiting to be equipped: best pending tier per gear row (0 = none). */
   stash?: number[];
   /** Purple Gems (gems.ts, t378u): the premium currency and what it bought (Haste, dyes). */
@@ -128,6 +133,8 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     iap: { granted: [], owned: [] },
     // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
     gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false, keepAwake: true, hometown: false,
+    vitals: { hp: [1, 1, 1, 1], mp: [1, 1, 1, 1], ko: [false, false, false, false] },
+    bag: { potions: STARTER_POTIONS, feathers: STARTER_FEATHERS },
     modules: { armories: { ...ARMORY_DEFAULTS, version: 1 } },
   };
 }
@@ -295,7 +302,10 @@ export function partyPower(g: Game) {
 
 // ---- party HP and damage (design §4.5) ------------------------------------------
 export const HP_REF = 48;
-/** HP regenerated per second (fraction of max) while walking; resting and towns are faster. */
+/**
+ * Old pool regeneration per second while walking. 2026-12-11 (Todd: "Final Fantasy rules"): no HP
+ * comes back by walking any more (vitals.ts); kept only for old tools that model the pre-KO game.
+ */
 export const REGEN = 0.03;
 export const REST_RATE = 0.08;
 export const TOWN_RATE = 0.15;
@@ -1036,7 +1046,9 @@ export function settleAbsence(g: Game, now: number) {
   // Stalled time (beaten back, farming the last safe zone, held at a wall) pays at STALL_RATE;
   // lost fights pay nothing at all (design §12.3), so idling cannot brute-force a wall.
   const stallShare = trip && elapsed > 0 ? Math.min(1, (trip.stalled ?? 0) / elapsed) : 0;
-  const { xp: idleXp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)));
+  // 2026-12-11: KO'd heroes earn no XP: the share of the absence the party spent with heroes down pays less.
+  const koShare = trip?.koShare ?? 0;
+  const { xp: idleXp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)) * (1 - koShare));
   const xp = Math.floor(idleXp * haste);
   void idleGold;   // t423u: idle time pays no gold; the chests the walk passes do (below)
   // (An absence in an area the party has outgrown pays 0 XP but still gets its summary: the walk and the chests.)
@@ -1134,6 +1146,11 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     g.dragged = g.dragged === true;
     // Keep screen on (additive: still version 4): on unless the player turned it off.
     g.keepAwake = g.keepAwake !== false;
+    // KO and healing (2026-12-11, additive): per-hero vitals and the potion bag; older saves start full.
+    const vit = sanitizeVitals(g.vitals);
+    if (vit) g.vitals = vit; else delete g.vitals;
+    const bag = sanitizeBag(g.bag);
+    g.bag = bag ?? { potions: STARTER_POTIONS, feathers: STARTER_FEATHERS };
     // Hometown opening (additive: still version 4): a save from before it has already left home.
     if (typeof g.hometown !== 'boolean') g.hometown = true;
     // t381u: a save from before real armories knows and has visited every tier it could already buy.

@@ -131,6 +131,18 @@ const G: Record<string, string[]> = {
     'kkkkkkkkk',
     '.........',
   ],
+  // Fairy springs / oases (springs.ts): a pool with a fairy's sparkle over it.
+  spring: [
+    '....y....',
+    '...yly...',
+    '....y....',
+    '.........',
+    '..kkkkk..',
+    '.kbbcbbk.',
+    'kbcbbbcbk',
+    '.kkkkkkk.',
+    '.........',
+  ],
   // Castle camps (camps.ts): a striped tent under a pennant.
   camp: [
     '....kr...',

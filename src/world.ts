@@ -108,6 +108,10 @@ import { seeMonster, winMonster } from './monsters/bestiary';
 import { HOME, localsOf, raresOf, speciesById } from './monsters/species';
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
+// KO and healing between fights (2026-12-11, Todd: FF rules): vitals.ts rules, the KO sled, springs.
+import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, xpShare, type CareEvent } from './vitals';
+import { drawRope, drawSled, sledPlan, SLED_GAP } from './sled';
+import { springDry, useSpring } from './bigworld/springs';
 
 setNumberFormat(format);
 
@@ -751,7 +755,7 @@ export class World {
     this.treasure = null;
     this.folk.clear(); this.talk = null;
     this.battle = null;
-    this.jobs.end(); // [jobs]
+    this.jobs.end(this.game); // [jobs]
     this.treasureReveal.cancel();
     this.opening = null;
     this.revealQueue = [];
@@ -1088,7 +1092,8 @@ export class World {
       this.steep += (clamp((steep - 0.5) / 2.5, 0, 1) - this.steep) * Math.min(1, dt * 2);
       // Water (water.ts): wading is slow going (WADE_SPEED); the canoe paddles and the ship sails.
       const wet = WATER[this.chart.tileAt(w.p)] === 1;
-      const step = SPEED * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
+      // 2026-12-11: hauling the KO'd on the sled is slower going (vitals.ts dragSpeed).
+      const step = SPEED * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
       // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
       // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
       this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
@@ -1166,20 +1171,117 @@ export class World {
     this.cueOf = this.treasure;
   }
 
-  /** HP recovery out of battle: walking, resting at a campfire when low, faster in towns. */
+  /**
+   * Out of battle (2026-12-11, Todd: "Final Fantasy rules"): no HP comes back by walking. Healers Cure
+   * the wounded and Raise the fallen with MP (which trickles back), potions and feathers are used when
+   * nothing better is coming (vitals.ts fieldCare); the KO'd ride the sled until revived. A party worn
+   * below REST_AT still stops to make camp (campRest: the standing heroes heal, the KO'd do not; GB-137
+   * draws it up close); a party that cannot heal itself walks to a church, inn, castle camp or spring
+   * (checkHealGoal).
+   */
   private recover(dt: number) {
     const g = this.game;
     if (this.battle) return;
-    const hp = g.hp ?? 1;
-    if (!this.resting && hp < REST_AT) this.resting = true;
-    const rate = this.resting ? REST_RATE : this.inTown ? TOWN_RATE : REGEN;
-    g.hp = Math.min(1, hp + rate * dt);
-    // Each hero's own bar is the only HP shown now (no party pool bar): it recovers with the pool,
-    // and is full when the pool is (towns, shrines, camps set the pool straight to full).
-    const jh = this.jobs.hp;
-    for (let i = 0; i < 4; i++) jh[i] = g.hp >= 0.995 ? 1 : Math.min(1, jh[i] + rate * dt);
-    if (this.resting && g.hp >= REST_UNTIL) this.resting = false;
-    if (this.afterWipe && g.hp >= REST_UNTIL) this.afterWipe = false;
+    if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
+    if (this.resting && campRest(g, dt)) this.resting = false;
+    for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
+    this.jobs.load(g);   // the bars under the heroes (and the next fight) follow each hero's own HP
+    if (this.afterWipe && !koCount(g)) this.afterWipe = false;
+    if (this.clock >= this.nextHealCheck) { this.nextHealCheck = this.clock + 1; this.checkHealGoal(); }
+  }
+  private readonly careClock = newCareClock();
+  private nextHealCheck = 0;
+  private healNear = 0;
+  /** Healing spots that did not help when reached (id -> clock), skipped for 10 minutes. */
+  private readonly healTried = new Map<string, number>();
+  /** Where the party is walking to heal (a church town, inn, castle camp or spring), or null. */
+  private healGoal: { id: string; name: string; p: V3; kind: string } | null = null;
+  get healingAt() { return this.healGoal?.name ?? null; }
+
+  /** A Cure, Raise, potion or feather between fights: a float over the party; words only for a revival. */
+  private careEvent(e: CareEvent) {
+    const name = heroNames[e.target] ?? 'A hero', by = heroNames[e.by] ?? 'A hero';
+    switch (e.kind) {
+      case 'cure': case 'cureAll':
+        if (e.kind === 'cure' || e.target === 0) this.heroFloats.push({ text: e.kind === 'cure' ? `Cure ${name}` : 'Cura', color: '#9ff0c8', age: 0, x: 0, y: -6 });
+        this.signals.sound('heal');
+        break;
+      case 'potion':
+        this.heroFloats.push({ text: `${name}: Potion`, color: '#9ff0c8', age: 0, x: 0, y: -6 });
+        this.signals.sound('heal');
+        break;
+      case 'raise':
+        this.signals.sound('heal');
+        this.signals.toast({ title: `${by} raised ${name}!`, detail: 'Back on their feet, a little shaky.', tone: 'level' });
+        break;
+      case 'feather':
+        this.signals.sound('heal');
+        this.signals.toast({ title: `${name} is revived!`, detail: `A Phoenix Feather (${bagOf(this.game).feathers} left).`, tone: 'level' });
+        break;
+    }
+  }
+
+  /**
+   * The party cannot heal itself (a hero KO'd and nobody can Raise, or the living low with no MP or
+   * potions): head for the nearest healing spot it knows (vitals.ts needsCare), and stop picking
+   * fights on the way. Clears itself once healed.
+   */
+  private checkHealGoal() {
+    const g = this.game, w = g.world!;
+    const need = needsCare(g);
+    if (!need) { this.healGoal = null; return; }
+    const hg = this.healGoal;
+    if (hg && !this.inside && !this.battle) {
+      // Arrived but it did not help (a shrine still refilling, a door that would not open): try the next one.
+      if (angle(hg.p, this.pos) * RADIUS < 4 && ++this.healNear > 6) { this.healTried.set(hg.id, this.clock); this.healGoal = null; this.healNear = 0; }
+      else if (angle(hg.p, this.pos) * RADIUS >= 4) this.healNear = 0;
+    }
+    if (this.healGoal || this.inside || this.battle || this.travel || this.defeat || this.flight) return;
+    const spot = this.nearestHealing(need === 'ko');
+    if (!spot) return;
+    this.healGoal = spot;
+    this.campDetour = null;
+    this.path = [];
+    const who = livingOf(g).length === 1 ? `${heroNames[livingOf(g)[0]]} hauls the others` : 'The party heads';
+    this.signals.toast({ title: need === 'ko' ? `${who} to ${spot.name}` : `Off to ${spot.name} to heal`, detail: spot.kind === 'spring' ? 'A spring that revives and heals.' : spot.kind === 'camp' ? 'A castle camp: rest and recover.' : 'Its church raises the fallen.', tone: 'region' });
+    void w;
+  }
+
+  /** The nearest known place that heals (revives, for `revive`): towns and castles, camps, springs. */
+  private nearestHealing(revive: boolean) {
+    const g = this.game, w = g.world!, p = this.pos, now = Date.now();
+    let best: { id: string; name: string; p: V3; kind: string } | null = null, bd = Infinity;
+    const offer = (id: string, name: string, q: V3, kind: string) => {
+      if (this.clock - (this.healTried.get(id) ?? -1e9) < 600) return;
+      const d = angle(p, q); if (d < bd) { bd = d; best = { id, name, p: q, kind }; }
+    };
+    for (const e of w.journal ?? []) {
+      if (!Array.isArray(e.p)) continue;
+      if (e.kind === 'town' || e.kind === 'port' || (e.kind === 'castle' && !castleOf(g.seed, e.region)?.ruined)) offer(e.id, e.name, e.p, e.kind);
+      else if (e.kind === 'spring' && !springDry(w, e.id, now, SPRING_COOLDOWN)) offer(e.id, e.name, e.p, 'spring');
+      else if (e.kind === 'shrine' && !revive) offer(e.id, e.name, e.p, 'shrine');
+    }
+    for (const id of w.camps ?? []) { const c = campById(g.seed, id); if (c) offer(c.id, c.name, c.p, 'camp'); }
+    return best as { id: string; name: string; p: V3; kind: string } | null;
+  }
+
+  /** Healing at a town (2026-12-11): the church raises the fallen for a fee, the inn heals the living; the shop restocks potions. */
+  private townCare(name: string): boolean {
+    const g = this.game, kos = koCount(g);
+    if (kos) {
+      const r = church(g);
+      this.signals.sound('heal');
+      const who = r.revived.map(i => heroNames[i]).join(', ');
+      this.signals.toast({ title: r.revived.length === 1 ? `${who} was revived at ${name}!` : `Revived at ${name}'s church`, detail: `${r.revived.length > 1 ? `${who}. ` : ''}The priest took ${format(r.paid)} gold${r.paid < r.fee ? ' (all you had)' : ''}.`, tone: 'level' });
+    } else if (livingOf(g).some(i => vitalsOf(g).hp[i] < 1)) {
+      restoreParty(g, { revive: false });
+      this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+    } else restoreParty(g, { revive: false });
+    const b = restock(g);
+    if (b.potions || b.feathers) this.rewardFloats.push({ text: `+${b.potions ? `${b.potions} Potion${b.potions > 1 ? 's' : ''}` : ''}${b.potions && b.feathers ? ', ' : ''}${b.feathers ? 'Phoenix Feather' : ''}`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+    this.healGoal = null;
+    this.jobs.load(g);
+    return kos > 0;
   }
 
   /** HP reached 0: the heroes fall, then regroup at a camp (design §4.5). */
@@ -1198,9 +1300,10 @@ export class World {
     // respawn, under the dissolve, so nothing vanishes on screen.
     this.battle = null;
     this.resting = false; this.path = [];
+    this.jobs.end(this.game); // [jobs] everyone is down (vitals.ts)
     this.game.hp = 0;
     this.heroFloats = [];
-    this.jobs.end(); // [jobs]
+    this.healGoal = null;
     this.campDetour = null;
     this.defeat = { t: 0, respawned: false, name: '', level: this.game.level };
     this.signals.music('overworld');
@@ -1211,8 +1314,10 @@ export class World {
     d.t += dt;
     if (!d.respawned && d.t >= FALL + DIM) {
       const power = partyPower(g), fellAt = d.level ?? g.level;
-      // Castle camps: the nearest unlocked camp the party can handle, else Hearth Camp. Never where it fell.
-      const camp = respawnCamp(g.seed, w, this.pos, retreatLevel(power, fellAt));
+      // Castle camps: the last camp the party rested at (its save point), if it can handle that camp's
+      // lands; else the nearest unlocked camp it can, else Hearth Camp. Never where it fell.
+      const limit = retreatLevel(power, fellAt), last = w.lastCamp && campUnlocked(w, w.lastCamp) ? campById(g.seed, w.lastCamp) : undefined;
+      const camp = last && (last.ring === 0 || last.danger <= limit) ? last : respawnCamp(g.seed, w, this.pos, limit);
       // A wall (the foes outclassed the party): a short retreat banner. Nothing is lost.
       const wall = powerRatio(power, fellAt) < WALL_RATIO;
       recordWipe(w, power, Date.now());
@@ -1220,11 +1325,12 @@ export class World {
       // Face the way it was going (toward where it fell), like the old regroup.
       const face = angle(camp.p, this.pos) * RADIUS > 1 ? bearingTo(camp.p, this.pos) : tangent(camp.p, w.f);
       this.jump(camp.p, face);
-      w.camp = camp.p;
-      g.hp = RESPAWN_HP;
-      // Wake at the camp's fire: rest there (no fights while resting) before walking on.
-      this.resting = true;
-      this.afterWipe = true;
+      w.camp = camp.p; w.lastCamp = camp.id;
+      // 2026-12-11 (FF rules): the castle's people raise and heal everyone; a tenth of the carried gold is lost.
+      const lost = wipePenalty(g);
+      this.jobs.load(g);
+      this.resting = false;
+      this.afterWipe = false;
       this.explorer.mark(camp.id, Date.now());
       // A Walk there into lands far beyond the party would only lead it back to the same death: drop it.
       const dest = w.dest;
@@ -1234,25 +1340,66 @@ export class World {
       const where = `${camp.name} (Lv ${camp.shown} camp)`;
       const farm = farming(w, power);
       this.farmShown = farm;
+      const cost = lost ? `Lost ${format(lost)} gold.` : 'Nothing lost.';
       this.signals.toast(farm
-        ? { title: `Carried back to ${camp.name}`, detail: `Beaten again. The party wakes at ${where} and trains nearby until you level heroes or upgrade gear.`, tone: 'boss', tap: true }
+        ? { title: `The party wakes up at ${camp.name}`, detail: `Beaten again (${where}). ${cost} It trains nearby until you level heroes or upgrade gear.`, tone: 'boss', tap: true }
         : wall
-          ? { title: `Carried back to ${camp.name}`, detail: `Too strong there (Lv ${displayLevel(fellAt)}). The party wakes at ${where} to rest. Nothing lost; spend XP and gold, then push again.`, tone: 'boss', tap: true }
-          : { title: `Carried back to ${camp.name}`, detail: `The party was defeated and wakes at ${where} to rest. Nothing lost; spend XP and gold to grow stronger.`, tone: 'boss', tap: true });
+          ? { title: `The party wakes up at ${camp.name}`, detail: `Too strong there (Lv ${displayLevel(fellAt)}). ${cost} Grind a little, then push again.`, tone: 'boss', tap: true }
+          : { title: `The party wakes up at ${camp.name}`, detail: `${where}. ${cost} Grind a little to grow stronger.`, tone: 'boss', tap: true });
       this.signals.save();
     }
     if (d.t >= FALL + DIM + RISE) this.defeat = null;
+  }
+
+  /**
+   * The KO sled on the overworld (sled.ts): behind the rearmost one or two haulers (the party walks up
+   * the screen, so behind is nearer the camera), roped to their hands.
+   */
+  private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
+    haul: { x: number; y: number; d: number; k: number }[], riders: number[]) {
+    const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2);
+    const k = rear[0].k, x = rear.reduce((t, h) => t + h.x, 0) / rear.length, y = rear[0].y + SLED_GAP * k;
+    at({ d: rear[0].d - 0.35, x, y }, k, () => {
+      for (const h of rear) drawRope(ctx, (h.x - x) / k + 3, (h.y - y) / k - 12, 0, 1, this.clock);
+      drawSled(ctx, g, riders, this.clock, this.moving, { x: 0, y: 1 });
+    }, 0, true);
+  }
+
+  /** Inside (towns, dungeons): the sled trails the last hauler along the way it walks (tile coords, top-down). */
+  private sledTrail: { x: number; y: number; dx: number; dy: number } | null = null;
+  private drawSquadSled(sq: Squad, riders: number[], haulers: number[], objs: { y: number; draw: () => void }[], Z: number) {
+    const ctx = this.ctx, g = this.game, v = this.inside!.view;
+    const h = sq.w[haulers[haulers.length - 1]];
+    if (!h) return;
+    const t = this.sledTrail ??= { x: h.x, y: h.y, dx: 0, dy: 1 };
+    const mx = h.x - t.x, my = h.y - t.y, ml = Math.hypot(mx, my);
+    if (ml > 0.02) { t.dx += (mx / ml - t.dx) * 0.2; t.dy += (my / ml - t.dy) * 0.2; }
+    if (ml > 3) { t.dx = 0; t.dy = 1; }   // a jump (stairs, a new floor): start straight behind
+    t.x = h.x; t.y = h.y;
+    const dl = Math.hypot(t.dx, t.dy) || 1, bx = -t.dx / dl, by = -t.dy / dl;   // back along the way it walks
+    const sx = h.x + bx * 0.55, sy = h.y + by * 0.55;
+    const toZ = (x: number, y: number) => { const m = this.inScreen(x, y); return { x: ((m.x - v.px) / v.zk + v.px) / Z, y: ((m.y - v.py) / v.zk + v.py) / Z }; };
+    const at = toZ(sx, sy), hand = toZ(h.x, h.y), scale = 1 / (Z * v.zk);
+    objs.push({ y: sy - 0.001, draw: () => {
+      ctx.save();
+      ctx.translate(Math.round(at.x * Z) / Z, Math.round(at.y * Z) / Z);
+      ctx.scale(scale, scale);
+      drawRope(ctx, (hand.x - at.x) / scale, (hand.y - at.y) / scale - 12, 0, 0, this.clock);
+      drawSled(ctx, g, riders, this.clock, h.moving, { x: bx, y: by });
+      ctx.restore();
+    } });
   }
 
   /** The party is still weak after a wipe (a Rally heals it at once). */
   private afterWipe = false;
   /**
    * Rally (Purple Gems, t378u): 'revive' while the heroes are falling (they get up where they are,
-   * at full HP, and are not sent back to camp); 'heal' while they are still weak after a wipe.
+   * at full HP, and are not sent back to camp); 'heal' while a hero lies KO'd on the sled between fights.
    */
   get rallyKind(): 'revive' | 'heal' | null {
     if (this.defeat && !this.defeat.respawned) return 'revive';
-    if (this.afterWipe && !this.battle && (this.game.hp ?? 1) < REST_UNTIL) return 'heal';
+    // 2026-12-11: a wiped party wakes healed at its camp; on the road, Rally raises the KO'd at once.
+    if (!this.battle && !this.defeat && koCount(this.game) > 0) return 'heal';
     return null;
   }
   /** Do the Rally (the caller has charged the gems). False when there is nothing to rally from. */
@@ -1261,7 +1408,9 @@ export class World {
     if (!k) return false;
     if (k === 'revive') this.defeat = null;
     tele.revive('rally_gems', k === 'revive' ? 'wiped' : 'weak_after_wipe');   // [analytics]
-    this.game.hp = 1;
+    restoreParty(this.game, { revive: true });
+    this.jobs.load(this.game);
+    this.healGoal = null;
     this.resting = false;
     this.afterWipe = false;
     this.signals.sound('heal');
@@ -1373,7 +1522,7 @@ export class World {
   private checkCampDetour() {
     const g = this.game, w = g.world!, d = this.campDetour;
     if (d && (campUnlocked(w, d.id) || angle(d.p, this.pos) * RADIUS > CAMP_DETOUR * 1.5)) this.campDetour = null;
-    if (this.campDetour || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold) return;
+    if (this.campDetour || this.healGoal || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold) return;
     const limit = dangerLimit(this.power, farming(w, this.power));
     let best: Camp | null = null;
     for (const c of campsNear(g.seed, this.pos, CAMP_DETOUR)) {
@@ -1427,7 +1576,7 @@ export class World {
   /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
-    if (!d || !Array.isArray(d.p) || this.campDetour) return;
+    if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) return;
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     // An armory stop (main story, quests/engine.ts armorySteps): at the town, walk in; the armory is
     // visited first (town-gen plan.armory) and that completes the quest step.
@@ -1492,8 +1641,12 @@ export class World {
       this.questDoor();
       if (this.inside) return 0;
       this.steerToDest(idle);
-      const cd = this.campDetour;
-      if (idle && cd) {
+      const cd = this.campDetour, hg = this.healGoal;
+      if (idle && hg) {
+        // Off to heal (vitals.ts needsCare): straight for the church, camp or spring.
+        this.pole = norm(cross(this.pos, bearingTo(this.pos, hg.p)));
+        this.game.world!.pole = this.pole;
+      } else if (idle && cd) {
         // Detour to a camp: turn the intended circle toward it.
         const want = norm(cross(this.pos, bearingTo(this.pos, cd.p)));
         this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.7 + want[i] * 0.3) as V3);
@@ -1520,6 +1673,7 @@ export class World {
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
       const folk = this.chat ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
+      else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; }   // the last stretch to the healer
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; }   // [npc-talk] go and say hello
       else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
@@ -1929,7 +2083,9 @@ export class World {
         // holds something better the party can afford now (with a note as it walks up).
         const arm = armoryAt(g.seed, q.id), ast = armoryState(g);
         const calls = !!arm && (arm.tier > ast.visited || armoryStock(g, arm.tier).some(x => x.price <= g.gold));
-        const visit = (calls || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000) && !this.battle && !this.foeNear;
+        // 2026-12-11: a party that needs the church or the inn always goes in.
+        const care = !!needsCare(g) || this.healGoal?.id === q.id;
+        const visit = (calls || care || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000) && !this.battle && !this.foeNear;
         if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
@@ -1980,12 +2136,21 @@ export class World {
           // Known from now on: an unrecorded place under the party pauses it every check (checkPlaces), and a
           // party carried here after a wipe (marked, never recorded) stood frozen at the fire for good.
           ex.record(entry);
-          // Rested here lately (or just carried here after a wipe): sit by the fire until strong again.
-          if ((g.hp ?? 1) < REST_UNTIL && !this.resting && !this.battle) this.resting = true;
+          // Rested here lately: a castle camp still raises and heals a party that needs it (its save point).
+          g.world!.lastCamp = q.id;
+          if (!this.battle && (needsCare(g) || koCount(g))) {
+            const back = restoreParty(g, { revive: true });
+            this.jobs.load(g); this.healGoal = null;
+            this.signals.sound('heal');
+            if (back.length) this.signals.toast({ title: `Revived at ${q.name}`, detail: back.map(i => heroNames[i]).join(', ') + ' back on their feet.', tone: 'level' });
+          }
           return;
         }
         ex.record(entry); ex.mark(q.id, now);
-        g.hp = 1;
+        g.world!.lastCamp = q.id;
+        const raised = restoreParty(g, { revive: true });
+        this.jobs.load(g); this.healGoal = null;
+        if (raised.length && !st.fresh) this.signals.toast({ title: `Revived at ${q.name}`, detail: raised.map(i => heroNames[i]).join(', ') + ' back on their feet.', tone: 'level' });
         this.resting = false; this.afterWipe = false;
         const c = campById(g.seed, q.id), here = c ? `Lv ${c.shown} camp` : 'Camp';
         const back = fallbackCamp(g.seed, g.world!, q.id);
@@ -1994,13 +2159,31 @@ export class World {
         if (st.fresh) this.signals.toast({ title: `Checkpoint: ${q.name}`, detail: `${here} · fully rested. A wipe nearby brings the party back here${back ? `; a free warp falls back to ${back.name}` : ''}.${st.next ? ` Scouts speak of ${st.next.name} further out.` : ''}`, tone: 'region' });
         break;
       }
+      case 'spring': {
+        // Fairy springs and oases (springs.ts, 2026-12-11): found like a landmark (then on the Map);
+        // a party that needs it is revived and healed, and the spring takes a while to refill.
+        const w = g.world!, v = vitalsOf(g);
+        if (isNew) { ex.record(entry); ex.mark(q.id, now); burst(find(XP_MINUTES.discover)); this.signals.sound('region'); }
+        const needs = koCount(g) > 0 || livingOf(g).some(i => v.hp[i] < 0.9 || v.mp[i] < 0.5);
+        if (needs && !springDry(w, q.id, now, SPRING_COOLDOWN)) {
+          useSpring(w, q.id, now);
+          const raised = restoreParty(g, { revive: true });
+          this.jobs.load(g); this.healGoal = null;
+          this.signals.sound('heal');
+          this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+          if (raised.length) this.signals.toast({ title: raised.length === 1 ? `${heroNames[raised[0]]} was revived at the ${q.name}!` : `Revived at the ${q.name}!`, detail: raised.length > 1 ? `${raised.map(i => heroNames[i]).join(', ')} are back on their feet.` : 'The fairies tend the wounded too.', tone: 'level' });
+          else if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: 'A spring that revives and heals. On the Map now.', tone: 'region' });
+        } else if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: 'A spring that revives and heals. On the Map now.', tone: 'region' });
+        break;
+      }
       case 'shrine': {
         // Shrines (world rev 7): a rest, a blessing and word of places further out.
         const fresh = now - last >= 30 * 60_000;
         ex.record(entry);
         if (!fresh) return;
         ex.mark(q.id, now);
-        g.hp = 1;
+        restoreParty(g, { revive: false });   // a shrine heals the living; the fallen need a church, spring or Raise
+        this.jobs.load(g);
         const b = burst(isNew ? find(XP_MINUTES.discover) : XP_MINUTES.rest, 0, !isNew);
         const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
         this.signals.sound('region');
@@ -2427,7 +2610,7 @@ export class World {
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
       enemy.traits = foeTraits(g.seed, roll, archetype);
       enemy.pick = pickBattle(g, {
-        hp: g.hp ?? 1, power: this.power, level: enemy.level ?? g.level, size: look.size, count: enemy.group?.length ?? 1,
+        hp: this.healGoal || badlyHurt(g) ? 0 : g.hp ?? 1, power: this.power, level: enemy.level ?? g.level, size: look.size, count: enemy.group?.length ?? 1,
         need: nextNeed(g), urgent: !!g.world!.dest, behind: farming(g.world!, this.power),
         quest: questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat),
       });
@@ -2839,7 +3022,7 @@ export class World {
     // The pool mirrors the heroes (downed heroes count 0), so the HUD bar and after-fight HP match
     // what happened. Defeat is every hero down, nothing else: the pool used to drain by the full
     // hit (overkill included) and hit 0 with heroes still standing (Todd: Cinder Drake, 2 of 4 down).
-    g.hp = jb.wiped() ? 0 : Math.max(0.01, jb.partyHp());
+    jb.store(g);   // 2026-12-11: each hero's HP and KO (vitals.ts), the pool mirrored from them
     if (b.hp <= 0) this.won(b);
     else if (jb.wiped()) b.wipe = 1.2;
   }
@@ -3041,9 +3224,9 @@ export class World {
   private finish(won: boolean, why?: 'fled' | 'wiped') {
     const g = this.game;
     const b = this.battle!;
-    tele.battleEnd(this, b, won, why);   // [analytics] before jobs.end() revives the downed
+    tele.battleEnd(this, b, won, why);   // [analytics]
     this.battle = null;
-    this.jobs.end(); // [jobs] downed heroes regroup at camp
+    this.jobs.end(g); // [jobs] each hero's HP and KO carry on past the fight (vitals.ts: the KO'd stay down)
     const size = b.foe.look.size, sizes = b.foes.map(m => m.look.size), n = b.foes.length;
     const lvl = b.foe.level ?? g.level;
     if (b.foe.guardian) { this.finishGuardian(b, won); return; }
@@ -3085,7 +3268,8 @@ export class World {
     // Town life: well rested at an inn (town-life.ts restMult): a little more for a while.
     // Todd 2026-12-11 (no level cap): the share is paid exactly (earnXpFrac), so a trickle in nearly outgrown lands adds up.
     // lookout.ts: a new party's first fights pay extra (they replace the start-area guardian's XP).
-    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now()) * firstFightXp(g.totalKills)) * restMult(g.world?.rested, Date.now()), 'battle');
+    // 2026-12-11 (FF rules): KO'd heroes earn no XP: the fight pays the standing heroes' share (xpShare).
+    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now()) * firstFightXp(g.totalKills)) * restMult(g.world?.rested, Date.now()) * xpShare(g), 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
     } else if (weakFoesHint(g, this.clock, this.weakHintAt)) {
@@ -3122,7 +3306,7 @@ export class World {
       return;
     }
     const r = rates(g);
-    const xp = Math.round(xpMinutes(g, XP_MINUTES.guardian) * xpGap(g, b.foe.level ?? g.level)), gold = Math.ceil(r.gold * 600);
+    const xp = Math.round(xpMinutes(g, XP_MINUTES.guardian) * xpGap(g, b.foe.level ?? g.level) * xpShare(g)), gold = Math.ceil(r.gold * 600);
     earnXp(g, xp, 'guardian'); earnGold(g, gold, 'guardian');
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
@@ -3674,6 +3858,9 @@ export class World {
         if (e && !e.left && this.passingUp(e) && e.chase?.outcome !== 'caught') for (const q of this.foeBodiesNow()) obsNear.push(q);
         const feetAt = this.sidestep.step(this.stepBase, hx, hy, hrx, hry, obsNear, dt, this.stepAt);
         this.stepAtT = this.clock;
+        // 2026-12-11: the KO'd ride the sled (sled.ts) behind the rearmost haulers, not in the line.
+        const sled = !d && !b ? sledPlan(vitalsOf(g).ko) : null;
+        const haul: { x: number; y: number; d: number; k: number }[] = [];
         for (let i = 3; i >= 0; i--) {
           let s = proj(feetAt[i].x, feetAt[i].y);
           // Arrival (t400u): the party gathers round the landmark as it would round a foe.
@@ -3699,6 +3886,8 @@ export class World {
           const spot = k > 0 ? { d: s.d, x: s.x + (ls.x - s.x) * k, y: s.y + (ls.y - s.y) * k } : s;
           const hop = this.victoryT > 0 ? 1 : 0;   // GB-136: party.ts's victory dance does the hopping
           if (this.campScene.shown) { this.heroAt[i] = { x: spot.x, y: spot.y, d: spot.d }; continue; }   // GB-137: drawCampStage() draws them
+          if (sled?.riders.includes(i)) continue;
+          if (sled?.riders.length) haul.push({ x: spot.x, y: spot.y, d: spot.d, k: hs + (HERO_SCALE - hs) * k });
           at(spot, hs + (HERO_SCALE - hs) * k, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
@@ -3712,6 +3901,7 @@ export class World {
             ctx.globalAlpha = 1;
           }, 0, true);
         }
+        if (sled && sled.riders.length && haul.length) this.drawSledBehind(at, haul, sled.riders);
       }
       if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
@@ -4388,7 +4578,7 @@ export class World {
     } else if (i === qv.local) say(this.localLine(npc), 3.6);
     else if (qv.extraRole === 'healer') {
       if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
-      g.hp = 1; this.resting = false;
+      restoreParty(g, { revive: true }); this.jobs.load(g); this.resting = false;
       this.signals.sound('heal');
       say(HEALER_LINES[h % HEALER_LINES.length], 2.4);
     } else say(MERCHANT_LINES[h % MERCHANT_LINES.length], 2.6);
@@ -4449,6 +4639,8 @@ export class World {
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
     this.loadFloor(only ? 0 : Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
+    // 2026-12-11 (FF rules): walking into a town or castle, the church raises the fallen and the inn heals; the shop restocks potions.
+    const cared = !resume && (plan.kind === 'town' || plan.kind === 'castle') && this.townCare(q.name);
     // Town life: the first visit of the day here is worth a point of reputation.
     if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.gainRep(REP_GAIN.visit, 'visit');
     if (!resume) {
@@ -4457,11 +4649,11 @@ export class World {
       } else if (plan.kind === 'town') {
         if (arm) this.visitArmory(arm.tier);
         this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
-        if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
+        if (this.namedPlace !== q.id && !cared) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
         track('town_visit', { port: plan.theme === 'port', first, region: q.region });
       } else if (plan.kind === 'castle') {
         this.events.emit('castle_visited', { id: q.id, name: q.name, regionId: q.region, ruler: `${castle!.title} ${castle!.ruler}`, first });
-        if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${castle!.title} ${castle!.ruler}'s court`, tone: 'region' });
+        if (this.namedPlace !== q.id && !cared) this.signals.toast({ title: q.name, detail: `${castle!.title} ${castle!.ruler}'s court`, tone: 'region' });
         for (const n of this.inside.map.npcs.filter(n => n.role === 'guard').slice(0, 2)) this.events.emit('npc_met', { castleId: q.id, role: 'guard', name: n.name });
         track('castle_visit', { first, region: q.region });
       } else {
@@ -4816,7 +5008,7 @@ export class World {
         const guests = s.map.npcs.filter(x => x.act === 'feast');
         const who = guests[hash(g.seed, town, day + Math.floor(s.time)) % Math.max(1, guests.length)];
         if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
-        g.hp = 1; this.resting = false;
+        restoreParty(g, { revive: false }); this.jobs.load(g); this.resting = false;
         this.signals.sound('heal');
         const line = chatterLine({ ...(s.life?.ctx ?? this.chatCtx(s)), castle: true }, hash(g.seed, town, day * 13 + Math.floor(s.time)));
         say(who?.at ?? stop.at, `${who ? `${who.name[0].toUpperCase()}${who.name.slice(1)}: ` : ''}${line}`, 3.2);
@@ -4844,8 +5036,12 @@ export class World {
         break;
       }
       case 'chapel': {
-        if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
-        g.hp = 1;
+        // The church (2026-12-11): raises the fallen for a fee (vitals.ts churchFee), heals everyone.
+        if (koCount(g)) this.townCare(s.plan.name);
+        else {
+          if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+          restoreParty(g, { revive: false }); this.jobs.load(g);
+        }
         this.resting = false;
         this.signals.sound('xp');
         s.wait = 1.5;
@@ -4872,7 +5068,7 @@ export class World {
       case 'inn': {
         const { n, line } = talk('innkeeper', placeLine('inn', g.seed, town, day));
         if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
-        g.hp = 1; this.resting = false;
+        restoreParty(g, { revive: false }); this.jobs.load(g); this.resting = false;   // the inn heals the living (and MP)
         // Town life: a short rest leaves the party well rested (fights pay a little more XP for a while)...
         const w = g.world!, now = Date.now(), fresh = !(w.rested && w.rested > now);
         w.rested = now + REST_MINUTES * 60_000;
@@ -5788,10 +5984,14 @@ export class World {
         for (const p of tr) box(ctx, cols[i], v.ox + (p.x + 0.5) * TILE - 1, v.oy + (p.y + 0.5) * TILE + 2, 2, 2);
       });
     }
+    // 2026-12-11: the KO'd ride the sled (sled.ts) behind the last hauler, roped to it.
+    const sled = !b ? sledPlan(vitalsOf(g).ko) : null;
+    if (sled && sled.riders.length && sled.haulers.length) this.drawSquadSled(sq, sled.riders, sled.haulers, objs, Z);
     sq.w.forEach((h, i) => {
       const map = this.inScreen(h.x, h.y);
       if (b) return;
       if (k === 0) this.heroAt[i] = { x: map.x, y: map.y, d: 0 };
+      if (sled?.riders.includes(i)) return;
       const ls = this.lastStage[i], e = ls ? k : 0;
       const sx = map.x + ((ls?.x ?? 0) - map.x) * e, sy = map.y + ((ls?.y ?? 0) - map.y) * e;
       const zx = ((sx - v.px) / v.zk + v.px) / Z, zy = ((sy - v.py) / v.zk + v.py) / Z;

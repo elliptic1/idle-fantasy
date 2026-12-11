@@ -185,6 +185,26 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       box(ctx, '#ffffff', -1, -9, 1, 2);
       break;
     }
+    case 'spring': {
+      // Fairy spring / oasis (springs.ts): a stone-rimmed pool; fairies bob over it (a palm in the desert).
+      const oasis = b.flora === 'cactus';
+      box(ctx, '#00000030', -20, -2, 40, 4);
+      box(ctx, ink, -18, -7, 36, 7); box(ctx, '#a8a4b8', -17, -6, 34, 5);
+      box(ctx, ink, -14, -6, 28, 4); box(ctx, '#3a8ad8', -13, -5, 26, 3);
+      const ripple = Math.floor(clock * 2) % 3;
+      box(ctx, '#9fe0ff', -9 + ripple * 4, -5, 5, 1); box(ctx, '#d8f4ff', 3 - ripple * 2, -4, 3, 1);
+      if (oasis) {
+        box(ctx, '#7a5432', 12, -24, 3, 18); box(ctx, '#5a3c26', 14, -24, 1, 18);
+        for (const [x, y, w] of [[4, -27, 10], [13, -28, 9], [8, -30, 10], [10, -25, 12]] as const) box(ctx, '#4a9a3c', x, y, w, 2);
+      }
+      for (let k = 0; k < (seen ? 3 : 2); k++) {
+        const t = clock * 1.3 + k * 2.1;
+        const x = Math.round(Math.sin(t) * 10) - 1, y = -14 - Math.round(Math.abs(Math.sin(t * 1.7)) * 8) - k * 3;
+        box(ctx, '#fff6c2', x, y, 2, 2);
+        if (Math.floor(clock * 6 + k) % 2) { box(ctx, '#ffe06688', x - 1, y, 1, 1); box(ctx, '#ffe06688', x + 2, y + 1, 1, 1); }
+      }
+      break;
+    }
     case 'ruins': {
       // Broken walls and a toppled tower.
       const stone = '#a8a094', shade = '#7a7468';

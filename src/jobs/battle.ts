@@ -12,6 +12,7 @@ import { hash32, vfxForAbility, vfxForSkill, type SpellPlan } from './vfx/gen';
 import { vfxReduced } from './vfx/settings';
 import { ownElementOf, terrainElement, weaknessOf } from './weakness';
 import { STEAL_RATE, STEAL_SKIP_HP, stealable, stealChance } from './steal';
+import { syncPool, vitalsOf } from '../vitals';
 
 export interface FoeInfo { boss: boolean; guardian: boolean; size: number; family: string; level: number; seed: number; biome: number; atSea: boolean }
 export interface ActInput {
@@ -63,9 +64,6 @@ export interface FoeHit { target: number; frac: number; covered: boolean; ko: bo
 
 export const FOE_EVERY = 2.6;
 const SIZE_THREAT = [1, 1, 1.6, 1.3];
-const WALK_REGEN = 0.04;
-const TOWN_REGEN = 0.12;
-const CAMP_REVIVE = 0.25;
 
 const hash = (a: number, b: number, c: number) => {
   let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(c + 0x27d4eb2f, 0x165667b1);
@@ -118,10 +116,8 @@ export class JobBattle {
     this.foe = foe;
     this.acc = 0;
     this.uses = {};
-    // Start from the shared party HP pool (big-world §4.5): everybody up, at the pool's level.
-    const pool = Math.max(0.01, Math.min(1, g.hp ?? 1));
-    this.hp.fill(pool);
-    this.down.fill(false);
+    // Start from each hero's own HP (vitals.ts, FF rules): the KO'd stay down until raised.
+    this.load(g);
     this.threat = foeThreat(foe.level, partyPower(g), foe.size, foe.guardian);
     this.protectTurns = this.hasteT = this.slowT = this.songT = this.coverTurns = 0;
     this.coverBy = -1;
@@ -138,17 +134,27 @@ export class JobBattle {
     for (const c of this.cds) for (const k of Object.keys(c)) delete c[k];
   }
 
-  /** After the fight: downed heroes regroup at camp. */
-  end() {
-    this.foe = null;
-    this.airborne.fill(false);
-    for (let i = 0; i < 4; i++) if (this.down[i]) { this.down[i] = false; this.hp[i] = Math.max(this.hp[i], CAMP_REVIVE); }
+  /** Copy each hero's HP and KO from the save (vitals.ts): before a fight, and for the bars outside one. */
+  load(g: Game) {
+    const v = vitalsOf(g);
+    for (let i = 0; i < 4; i++) { this.down[i] = v.ko[i]; this.hp[i] = v.ko[i] ? 0 : Math.max(0.01, v.hp[i]); }
   }
 
-  /** Out of battle: regenerate (faster in towns). */
-  regen(dt: number, inTown: boolean) {
-    const k = (inTown ? TOWN_REGEN : WALK_REGEN) * dt;
-    for (let i = 0; i < 4; i++) if (!this.down[i]) this.hp[i] = Math.min(1, this.hp[i] + k);
+  /**
+   * After the fight (2026-12-11, FF rules): nobody gets up by themselves. With the game given, each
+   * hero's HP and KO go back to the save (vitals.ts); the KO'd stay down until raised or revived.
+   */
+  end(g?: Game) {
+    const was = this.foe;
+    this.foe = null;
+    this.airborne.fill(false);
+    if (g && was) this.store(g);
+  }
+  /** Write each hero's HP and KO to the save (vitals.ts) and mirror the pool g.hp. */
+  store(g: Game) {
+    const v = vitalsOf(g);
+    for (let i = 0; i < 4; i++) { v.ko[i] = this.down[i]; v.hp[i] = this.down[i] ? 0 : Math.max(0.01, Math.min(1, this.hp[i])); }
+    syncPool(g);
   }
 
   wiped() { return this.down.every(Boolean); }

@@ -698,6 +698,9 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-head { display: flex; align-items: baseline; gap: calc(3 * var(--px)); min-width: 0; }
 .hc-name { font: 700 var(--fs-l)/1.1 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hc-lv { flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--xp); font-variant-numeric: tabular-nums; }
+/* KO (vitals.ts, 2026-12-11): greyed until revived, a small KO badge beside the level. */
+.hero-card.ko .hc-face, .hero-card.ko .hc-hp { filter: grayscale(1); opacity: 0.55; }
+.hc-ko { flex: none; margin-left: 6px; padding: 1px 4px; font: 700 var(--fs-s)/1 var(--font); color: #f4eee2; background: #6a5a6a; border-radius: 2px; }
 .hc-job { display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
 .hc-jobname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hc-hp .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }

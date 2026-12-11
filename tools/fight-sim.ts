@@ -48,6 +48,9 @@ export function fight(party: E.Game, level: number, n: number, seed: number, siz
  */
 export function wipeThenPlay(minutes = 4, seed = 3) {
   const g = freshParty(); g.seed = 2000 + seed; g.hp = 1; g.totalKills = 50;
+  // 2026-12-11 (FF rules, vitals.ts): a fresh party now Cures and drinks potions between fights, so
+  // the beaten party here is one with no MP, an empty bag and its thief (Slip Away) already down.
+  g.bag = { potions: 0, feathers: 0 }; g.vitals = { hp: [1, 0, 1, 1], mp: [0, 0, 0, 0], ko: [false, true, false, false] };
   const w = new World({ getContext: () => fakeCtx } as never, g, signals) as unknown as Record<string, any>;
   w.nextEnemy = 1e9; w.nextChest = 1e9;
   const look = (k: number) => ({ archetype: (seed + k * 3) % 12, hue: 40, size: 1, seed: seed * 13 + k });

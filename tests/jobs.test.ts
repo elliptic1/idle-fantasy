@@ -292,7 +292,7 @@ test('AI: thieves steal once and flee only when losing; paladins cover; dragoons
 });
 
 // ---- battle runtime ---------------------------------------------------------------------------
-test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected, camp revives', () => {
+test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected, the KO\'d stay down after', () => {
   const g = fresh();
   E.earnXp(g, 1e9);
   g.renown = 9;
@@ -315,10 +315,10 @@ test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected
   for (let t = 0; t < 400 && !b.wiped(); t++) b.foeStep(g, 1);
   assert.ok(b.wiped());
   assert.equal(b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 1 }, 1).skip, true, 'downed heroes skip');
-  b.end();
-  assert.ok(b.down.every(d => !d) && b.hp.every(h => h >= 0.25), 'camp revives');
-  b.regen(100, false);
-  assert.ok(b.hp.every(h => h === 1));
+  // 2026-12-11 (FF rules, vitals.ts): nobody gets up by themselves after a fight, and walking heals nothing.
+  b.end(g);
+  assert.ok(b.down.every(Boolean) && g.vitals!.ko.every(Boolean), 'the KO\'d stay down');
+  assert.equal((b as unknown as { regen?: unknown }).regen, undefined, 'no walking regen');
 });
 
 test('battle: steal pays gold at most once, weakness boosts damage, jump lands next turn', () => {

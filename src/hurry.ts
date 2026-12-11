@@ -95,6 +95,8 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   for (const k of Object.keys(w) as (keyof typeof w)[]) if (!(k in cw)) delete w[k];
   Object.assign(w, cw);
   g.hp = c.hp;
+  if (c.vitals) g.vitals = c.vitals;   // KO and healing on the walk (vitals.ts)
+  if (c.bag) g.bag = c.bag;
   g.level = c.level;
   earnXp(g, q.xp, 'hurry_route');
   earnGold(g, q.gold, 'hurry_route');

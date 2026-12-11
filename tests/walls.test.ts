@@ -25,7 +25,7 @@ test('walls: one zone is threat x1.22 (HP and hits), drops about x1.18, a retrea
   assert.ok(E.retreatLevel(0.1, 0.2) === 0, 'never below the start');
 });
 
-test('retreat: the camp is about two zones back, and a wipe costs no levels, gear, gold or XP', async () => {
+test('retreat: the camp is about two zones back, and a wipe costs no levels, gear or XP (only 10% of the gold)', async () => {
   const { respawnPoint, offlineWalk } = await import('../src/bigworld/offline');
   const { planet, danger } = await import('../src/bigworld/gen');
   const { tangent, walk } = await import('../src/bigworld/sphere');
@@ -46,5 +46,8 @@ test('retreat: the camp is about two zones back, and a wipe costs no levels, gea
   const before = JSON.stringify({ gold: g.gold, xp: g.xp, heroes: g.heroes, gear: g.gear, renown: g.renown });
   const r = offlineWalk(g, 4 * 3600, 1e12);
   assert.ok(r.wipes >= 1);
-  assert.equal(JSON.stringify({ gold: g.gold, xp: g.xp, heroes: g.heroes, gear: g.gear, renown: g.renown }), before, 'nothing lost to a wipe');
+  // 2026-12-11 (FF rules): a wipe costs WIPE_GOLD (10%) of the carried gold, never levels, gear or XP.
+  // (Churches on the way may take a fee too.)
+  assert.ok(g.gold < 1234 && g.gold > 0, `gold ${g.gold} after ${r.wipes} wipes`);
+  assert.equal(JSON.stringify({ gold: 1234, xp: g.xp, heroes: g.heroes, gear: g.gear, renown: g.renown }), before, 'nothing but gold lost to a wipe');
 });

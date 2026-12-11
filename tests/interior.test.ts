@@ -79,7 +79,7 @@ test('interior saves: progress capped, offline time never walks out of an interi
   const r = offlineWalk(g, 8 * 3600, 1e12);
   assert.equal(r.walked, 0);
   assert.deepEqual(g.world.p, pl.spawn);
-  assert.equal(g.hp, 1);
+  assert.equal(g.hp, 0.4, '2026-12-11 (FF rules): waiting inside heals nothing');
   const base = { region: 1, neighbor: 1, biome: 2, neighborBiome: 2, mix: 0, danger: 1, power: 1, atSea: false, inTown: false, port: false, inDungeon: true, dread: false, inBattle: true, battleKind: 'dungeon' as const, boss: true, foeSize: 3, inCastle: false, interior: { theme: 'volcano', floor: 2, depth: 3, boss: true } };
   const m = musicContextOf(base);
   assert.equal(m.scene, 'dungeon'); assert.equal(m.theme, 'volcano'); assert.equal(m.battleKind, 'guardian');

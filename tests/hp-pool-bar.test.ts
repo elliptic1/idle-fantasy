@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as E from '../src/economy';
+import * as V from '../src/vitals';
 
 type Rect = { color: string; x: number; y: number; w: number; h: number };
 const rects: Rect[] = [];
@@ -46,9 +47,10 @@ const heroBars = (rs: Rect[]) => rs.filter(r => r.color === HERO_TRACK && r.w ==
 
 test('walking hurt: no combined party bar, each hero shows its own HP bar', () => {
   const { g, w, W } = scene();
-  g.hp = 0.45;
-  // After a fight: the heroes' own HP as it ended (jobs/battle.ts), handed to the renderer.
-  W.jobs.hp.splice(0, 4, 0.5, 0.3, 0.6, 0.4);
+  // After a fight: the heroes' own HP as it ended (saved per hero, vitals.ts), handed to the renderer.
+  const v = V.vitalsOf(g);
+  v.hp.splice(0, 4, 0.5, 0.3, 0.6, 0.4); v.mp.fill(0); V.bagOf(g).potions = 0; V.syncPool(g);
+  W.jobs.load(g);
   setHeroStates([false, false, false, false], [false, false, false, false], W.jobs.hp);
   for (let i = 0; i < 3; i++) frame(w);
   const rs = frame(w);
@@ -56,14 +58,14 @@ test('walking hurt: no combined party bar, each hero shows its own HP bar', () =
   assert.equal(heroBars(rs).length, 4, 'four hero bars');
 });
 
-test("walking: each hero's bar recovers with the party, and is full when the party is", () => {
+test("walking: each hero's bar shows its own HP, does not recover by walking (2026-12-11 FF rules), full once healed", () => {
   const { g, w, W } = scene();
-  g.hp = 0.45; W.jobs.hp.splice(0, 4, 0.5, 0.3, 0.6, 0.4);
-  const before = [...W.jobs.hp as number[]];
+  const v = V.vitalsOf(g);
+  v.hp.splice(0, 4, 0.5, 0.3, 0.6, 0.4); v.mp.fill(0); V.bagOf(g).potions = 0; V.syncPool(g);
   for (let i = 0; i < 30; i++) w.update(1 / 10, 0);
-  assert.ok([...W.jobs.hp as number[]].every((h, i) => h > before[i]), 'they rise while walking');
-  g.hp = 1; w.update(1 / 30, 0);
-  assert.ok([...W.jobs.hp as number[]].every(h => h === 1), 'full with the pool');
+  assert.deepEqual([...W.jobs.hp as number[]].map(h => +h.toFixed(3)), [0.5, 0.3, 0.6, 0.4], 'the bars are the heroes\' own HP, unchanged');
+  V.restoreParty(g, { revive: true }); w.update(1 / 30, 0);
+  assert.ok([...W.jobs.hp as number[]].every(h => h === 1), 'full once healed');
 });
 
 test('full HP while walking: no bars at all', () => {
