@@ -2651,6 +2651,8 @@ export class World {
   scoutRelease() { this.scout.release(); }
   /** Back from the map zoomed all the way in: the world seen from bird's-eye (t419u). */
   scoutFromMap() { if (!this.inside) this.scout.fromMap(); }
+  /** The World Map opened: the world behind it goes back to the walking camera (no overlays on return). */
+  scoutLeaveMap() { this.scout.leaveMap(); }
   /** The camera's forward heading (the map aligns its "up" with it on the handoff). */
   get viewUp(): V3 { return this.camUp ?? this.heading; }
   get zoomLevel() { return this.zoomGoal; }

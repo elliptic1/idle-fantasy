@@ -81,14 +81,16 @@ export class ScoutCam {
   /** The map handoff was asked for: returns true once (the caller opens the map). */
   takeMap() {
     if (!this.mapAsk || this.level < LEVEL.bird + 0.6) return false;
-    this.mapAsk = false;
-    // The map is open now; when it closes the world is seen from bird's-eye.
-    this.goal = this.level = LEVEL.bird;
-    this.idle = 0;
+    // The map is open now, over the world: the camera is put back on the walking stop at once,
+    // so leaving the map any other way (Back, a tab, the close button, an app resume) shows the
+    // normal view with no bird's-eye frame or dotted route. Pinching back in calls fromMap().
+    this.leaveMap();
     return true;
   }
   /** Back from the map (zoomed in past its closest view): bird's-eye. */
   fromMap() { this.set('bird', true); this.mapAsk = false; this.lock = 0.8; }
+  /** The map opened (or is leaving by any path but the pinch back in): straight to walking, no easing. */
+  leaveMap() { this.set('walk', true); this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; }
 
   /** Activity up high (a tap on the ground, a label) keeps the camera up. */
   touch() { this.idle = 0; }

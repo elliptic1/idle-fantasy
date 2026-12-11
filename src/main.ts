@@ -1060,6 +1060,9 @@ function mapLegend() {
   return box;
 }
 function showMap() {
+  // Opening the map (not a re-render): the world camera behind it drops back to walking now, so
+  // however the map is left, the world comes back as it was, never mid-climb (2026-12-10).
+  if (panel !== 'map') world.scoutLeaveMap();
   showSheet('map', 'World Map');
   const ex = world.explorer;
   const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6 };

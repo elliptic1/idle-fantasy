@@ -16,12 +16,13 @@ test('camera states: walking <-> hilltop <-> bird\'s-eye <-> map', () => {
   // Again: bird's-eye.
   s.nudge(1.1); s.release(); run(s, 2);
   assert.equal(s.stop, 'bird'); assert.equal(s.level, 2);
-  // Past bird's-eye: the map is asked for once, and the world waits at bird's-eye behind it.
+  // Past bird's-eye: the map is asked for once, and the world behind it is back on the walking
+  // stop at once (leaving the map by Back or a tab shows the normal view, 2026-12-10 bug fix).
   s.nudge(0.8); s.release();
   let opened = 0;
   for (let t = 0; t < 2; t += 1 / 30) { s.step(1 / 30); if (s.takeMap()) opened++; }
   assert.equal(opened, 1);
-  assert.equal(s.stop, 'bird');
+  assert.equal(s.stop, 'walk'); assert.equal(s.level, 0); assert.equal(s.up, false); assert.equal(s.overlay, 0); assert.equal(s.fade, 0);
   // Zooming the map back in: bird's-eye.
   s.set('walk', true); s.fromMap();
   assert.equal(s.stop, 'bird');
@@ -99,4 +100,28 @@ test('floating labels: the destination first, no overlaps, at most max', () => {
   assert.ok(out.length <= 6 && out.length > 1);
   assert.equal(out[0].text, 'Place 7');
   for (const a of out) for (const b of out) if (a !== b) assert.ok(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= 10);
+});
+
+// 2026-12-10 (Todd's report): back from the World Map by Back / a tab, the world showed a frame of
+// the bird's-eye view with the dotted route and labels until the idle timer brought it down.
+test('leaving the map any way but the pinch back in: the walking view at once, no intermediate frame', () => {
+  for (const from of ['hill', 'bird'] as const) {
+    const s = new ScoutCam();
+    s.set(from, true);
+    s.leaveMap();                           // the map opened over a raised camera (the Map tab)
+    assert.equal(s.level, 0); assert.equal(s.up, false); assert.equal(s.overlay, 0);
+    s.step(1 / 60);                         // the very next frame after the map closes
+    assert.equal(s.level, 0); assert.equal(s.stop, 'walk');
+    s.nudge(1); s.release(); s.step(1 / 60);   // the tail of an accidental pinch is ignored
+    assert.equal(s.level, 0);
+    run(s, 1);
+    s.nudge(1); s.release(); run(s, 2);     // later, the camera climbs normally again
+    assert.equal(s.stop, 'hill');
+  }
+  // Mid-climb into the map (the handoff), then closed with Back: still the walking view.
+  const s = new ScoutCam();
+  s.set('bird', true); s.nudge(0.9); s.release();
+  for (let t = 0; t < 2 && !s.takeMap(); t += 1 / 60) s.step(1 / 60);
+  s.step(1 / 60);
+  assert.equal(s.level, 0); assert.equal(s.up, false);
 });
