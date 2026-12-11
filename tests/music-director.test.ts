@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, presenceFor, BATTLE_THEME_AFTER, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
+import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, presenceFor, BATTLE_HOLD, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
 
 const ctx = (o: Partial<MusicContext>): MusicContext => ({ ...DEFAULT_CONTEXT, scene: 'world', ...o });
 
@@ -26,17 +26,17 @@ test('place and danger precedence', () => {
   assert.equal(battleTheme(ctx({ atSea: true, battleKind: 'seaGuardian' })), 'seaGuardian');
 });
 
-test('short fights keep the area theme with a combat layer; long fights switch with a stinger and resume after', () => {
+test('every fight switches to battle music at once with a stinger, and resumes the area theme after the hold', () => {
   const d = new Director();
   let r = d.update(ctx({ area: 1 }), 0);
   assert.equal(r.theme, 'forest');
   r = d.update(ctx({ area: 1, inBattle: true }), 1);
-  assert.equal(r.theme, 'forest');
-  assert.ok(r.energy >= 0.55);
-  r = d.update(ctx({ area: 1, inBattle: true }), 1 + BATTLE_THEME_AFTER + 0.1);
   assert.equal(r.theme, 'battle');
   assert.equal(r.transition, 'stinger');
+  assert.ok(r.energy >= 0.55);
   r = d.update(ctx({ area: 1 }), 20);
+  assert.equal(r.theme, 'battle', 'held just after the fight');
+  r = d.update(ctx({ area: 1 }), 20 + BATTLE_HOLD + 0.01);
   assert.equal(r.theme, 'forest');
   assert.equal(r.transition, 'resume');
   assert.equal(r.energy, 0);

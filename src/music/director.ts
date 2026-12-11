@@ -1,6 +1,6 @@
 // Music director: turns game state (MusicContext) into a theme choice, an
 // energy level and a transition style, with hysteresis so the music never
-// flip-flops at region borders or during the game's frequent short fights.
+// flip-flops at region borders or between back-to-back fights (battle music starts at once).
 // Pure (time is passed in), so it is unit-tested.
 
 import type { ThemeId } from './types';
@@ -116,8 +116,14 @@ export function presenceFor(mix: number): number {
   return 0.4 + 0.6 * Math.max(0, Math.min(1, (Math.abs(mix - 0.5) - 0.1) / 0.3));
 }
 
-/** Fights shorter than this keep the area theme (with a combat layer). */
-export const BATTLE_THEME_AFTER = 9;
+/** Todd 2026-12-11 ("the fight music is always really late to start"): every fight switches to the
+ *  battle theme the moment it begins. This used to be 9 s (short fights kept the area theme), so most
+ *  fights never got battle music and the rest got it late. Kept as an exported 0 so tests pin it. */
+export const BATTLE_THEME_AFTER = 0;
+/** After a fight ENDS the battle theme holds this long before the area theme resumes, so fights
+ *  chained back to back (the next foe a few steps on) stay on the battle music instead of flapping.
+ *  The START is never delayed. */
+export const BATTLE_HOLD = 4;
 /** A new area must persist this long before the theme changes. */
 export const AREA_SETTLE = 2.5;
 
@@ -126,18 +132,30 @@ export class Director {
   private battleSince: number | null = null;
   private pending: { theme: ThemeId; since: number } | null = null;
   private inBattleTheme = false;
+  /** When the last fight ended (for BATTLE_HOLD), or null while fighting / long after. */
+  private battleEnded: number | null = null;
+  /** The battle theme the last fight chose, kept through the hold. */
+  private heldBattle: ThemeId | null = null;
+  /** The exploration theme where the last fight happened: the hold only applies there. */
+  private fightPlace: ThemeId | null = null;
 
   update(raw: MusicContext, now: number): Decision {
     const c = normalizeContext(raw);
     const battling = c.scene === 'world' && c.inBattle;
     if (battling && this.battleSince === null) this.battleSince = now;
-    if (!battling) this.battleSince = null;
+    if (!battling && this.battleSince !== null) { this.battleSince = null; this.battleEnded = now; }
+    if (battling) this.battleEnded = null;
+    if (battling) this.fightPlace = exploreTheme(c);
+    // A fight that just ended keeps the battle theme for BATTLE_HOLD, as long as the party is still
+    // where it fought (a scene or place change, e.g. leaving a dungeon after its boss, is not held).
+    const holding = !battling && c.scene === 'world' && this.inBattleTheme && this.battleEnded !== null
+      && now >= this.battleEnded && now - this.battleEnded < BATTLE_HOLD && exploreTheme(c) === this.fightPlace;
     const guardian = battling && (c.boss || c.battleKind === 'guardian' || c.battleKind === 'seaGuardian');
-    const longFight = battling && this.battleSince !== null && (now - this.battleSince >= BATTLE_THEME_AFTER || c.battleKind === 'elite');
+    const fight = battling && this.battleSince !== null && now - this.battleSince >= BATTLE_THEME_AFTER;
     let energy = Math.max(0, Math.min(1, c.danger || 0));
     // Each floor down adds a little weight (up to +0.4).
     if (c.inDungeon) energy = Math.max(energy, Math.min(0.4, 0.08 * Math.max(c.floor ?? 0, c.depth ?? 0)));
-    if (battling) energy = Math.max(energy, 0.55);
+    if (battling || holding) energy = Math.max(energy, 0.55);
 
     let want: ThemeId;
     let kind: TransitionKind = 'bar';
@@ -145,8 +163,12 @@ export class Director {
     let blended = false;
     if (c.scene !== 'world') {
       want = c.scene as ThemeId; // normalized: title | prologue | camp
-    } else if (guardian || longFight) {
+    } else if (guardian || fight) {
       want = battleTheme(c);
+      kind = 'stinger';
+      this.heldBattle = want;
+    } else if (holding && this.heldBattle) {
+      want = this.heldBattle;
       kind = 'stinger';
     } else {
       want = exploreTheme(c);

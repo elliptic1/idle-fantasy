@@ -63,6 +63,18 @@ export function getScore(id: ThemeId): Score {
   return s;
 }
 
+/** True once a theme's score is compiled (preloaded or played). */
+export function scoreReady(id: ThemeId): boolean { return scoreCache.has(id); }
+
+/** Themes compiled during the title splash so a fight's first note is never held up by
+ *  composition (10-20 ms each on a desktop, several times that on a phone's main thread). */
+export const PRELOAD_THEMES: readonly ThemeId[] = ['battle', 'seaBattle', 'guardian', 'seaGuardian'];
+
+/** Compile the given themes now (idempotent; never throws). */
+export function preloadScores(ids: readonly ThemeId[] = PRELOAD_THEMES): void {
+  for (const id of ids) { try { getScore(id); } catch { /* compiled lazily on first play instead */ } }
+}
+
 const MAX_VOICES = 30;
 const SOFT_VOICES = 22;
 const LOW_PRIORITY: Role[] = ['arp', 'counter', 'perc'];

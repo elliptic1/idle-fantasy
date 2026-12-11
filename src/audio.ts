@@ -8,7 +8,7 @@
 // is unavailable (Node tests, very old browsers) and none of them throw.
 
 import { buildOutput, MUSIC_LEVEL } from './music/mixer';
-import { MusicEngine, type EngineInfo, type TransitionKind } from './music/engine';
+import { MusicEngine, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
 import { Director, DEFAULT_CONTEXT, type MusicContext } from './music/director';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
@@ -465,12 +465,24 @@ export function initAudio(): void {
       try { c.addEventListener('statechange', () => { if (background && c.state === 'running') holdSilent(); }); } catch { /* old engines */ }
     }
     if (background) { holdSilent(); return; }
-    if (muted) { if (ctx.state === 'running') void ctx.suspend().catch(() => {}); return; }
+    if (muted) { if (ctx.state === 'running') void ctx.suspend().catch(() => {}); preloadMusic(); return; }
     wake();
     if (ctx.state !== 'running') retryStart();
+    // After the title's first notes are placed (wake -> tick, 1 s lookahead): compile the battle
+    // themes now, under the splash, so the first fight's music starts at once.
+    preloadMusic();
   } catch {
     /* audio unavailable; stay silent */
   }
+}
+
+let preloaded = false;
+/** Compile the battle themes ahead of the first fight (boot calls initAudio under the title
+ *  splash). Idempotent; a theme that fails here still compiles on first play. */
+export function preloadMusic(): void {
+  if (preloaded) return;
+  preloaded = true;
+  preloadScores();
 }
 
 export function setMuted(m: boolean): void {

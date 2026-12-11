@@ -455,13 +455,13 @@ Partial updates merge, and it's cheap to call every frame.
 
 **Selection order:**
 1. The scene: title, prologue or camp.
-2. A guardian/boss fight, or any fight longer than 9 s (or `elite`): the battle themes. At sea these are `seaGuardian` / `seaBattle`.
+2. Any fight, from its first frame: the battle themes (`guardian` for guardians/bosses). At sea these are `seaGuardian` / `seaBattle`. After a fight ends the battle theme holds for `BATTLE_HOLD` (4 s) while the party is still in the same place, so chained fights don't flap.
 3. A dungeon, then a town or port.
 4. Dread: the `dread` theme on land, `maelstrom` at sea.
 5. At sea: `ocean`.
 6. Otherwise the biome theme.
 
-**Why short fights don't switch themes.** Fights in this game last about 4 s, so switching on every fight would be exhausting. Instead, a fight raises the area theme's energy to ≥0.55, which brings in its combat layer. Only long, elite and guardian fights cut to battle music.
+**Why every fight switches at once.** Todd (2026-12-11): "The fight music is always really late to start." Until then, fights shorter than 9 s kept the area theme (with only its combat layer) and longer ones cut over at 9 s, so most fights had no battle music and the rest got it late. Now the director asks for the battle theme on the fight's first update (stinger transition: the old theme fades over 0.35 s while the dim7 run plays), and the battle themes are compiled during the title splash (`preloadMusic`). Flapping between quick fights is handled by the end-of-fight hold, never by delaying the start.
 
 ## Transitions and danger layers
 
