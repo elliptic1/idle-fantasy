@@ -16,6 +16,8 @@ export interface WorldEvents {
   wreck_cleared: { id: string; name: string; regionId: number };
   boss_defeated: { id: string; name: string; regionId: number; sea: boolean; level: number; dungeon?: string };
   ocean_crossed: { distance: number };
+  /** A maker gave the party a vehicle (bigworld/vehicle-quests.ts): the canoe, ship or airship. */
+  vehicle_unlocked: { id: 'canoe' | 'ship' | 'airship'; town: string };
   shard_found: { id: string; name: string; counted: boolean; total: number };
   /** A place was heard of (world rev 7): it now shows on the Map as rumoured. */
   place_rumoured: { id: string; name: string; kind: string };

@@ -87,6 +87,7 @@ function nudge(f: Fake, q: Quest, k: number) {
     case 'town': f.bus.emit(o.port ? 'port_arrived' : 'town_arrived', { id: o.targetId ?? id, name: 'T', regionId: f.reg, first: true, fastTravel: false }); break;
     case 'clear': case 'dungeon': f.bus.emit('dungeon_cleared', { id: o.targetId ?? id, name: 'D', regionId: f.reg }); break;
     case 'wreck': f.bus.emit('wreck_cleared', { id: o.targetId ?? id, name: 'W', regionId: f.reg }); break;
+    case 'vehicle': f.bus.emit('vehicle_unlocked', { id: o.vehicle!, town: 'T' }); break;
     case 'boss': f.bus.emit('boss_defeated', { id: 'lair', name: 'B', regionId: f.reg, sea: false, level: 1 }); break;
     case 'ocean': f.bus.emit('ocean_crossed', { distance: o.minDistance ?? 999 }); break;
     case 'shard': f.bus.emit('shard_found', { id, name: 'S', counted: true, total: 1 }); break;

@@ -1646,7 +1646,7 @@ function spotTapCard(s: Spot) {
   card.append(head, node('small', '', hidden ? (s.water ? 'Glimpsed through a gap in the clouds' : 'Shrouded in cloud') : s.regionName || 'Uncharted lands'),
     node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`));
   if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
-  if (s.sails) card.append(node('small', 'map-note', 'Crosses the sea: a boat from the coast.'));
+  if (s.sails) card.append(node('small', 'map-note', game.world?.vehicles?.ship || game.world?.vehicles?.airship ? 'Crosses the sea: the ship (or the airship) from the coast.' : 'Across the sea: the party needs a ship first (main quest).'));
   card.append(...threatLines(s.p, s.danger));
   card.append(spotActions(() => walkThere(spotId(s.p), hidden ? 'Unexplored lands' : spotName(s), s.p), s.p, here));
   return card;

@@ -2,6 +2,7 @@
 import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, WATER, type PoiKind } from './gen';
 import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
 import type { ExploreState } from './exploremode';
+import type { VehicleId, Vehicles } from './water';
 
 export interface JournalEntry { id: string; kind: PoiKind; name: string; region: number; p: V3; at: number }
 export interface WorldSave {
@@ -21,7 +22,8 @@ export interface WorldSave {
   rumored?: string[];
   /** "Walk there": the place the party is travelling to (place id or journal id) and where it is. */
   /** `hold`: a boss door (main story): arriving parks the party there, safe, until the player comes. */
-  dest?: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] };
+  /** `vehicle`: a maker's town (main story, vehicle-quests.ts): arriving there plays the talk and reveal. */
+  dest?: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] };
   /** Stops of a chained walk reached while away (place ids), credited by the quest engine on the next open. */
   reached?: string[];
   /** Sampled path of the party (every ~2,000 tiles, newest last), drawn on the Map. */
@@ -53,6 +55,10 @@ export interface WorldSave {
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
   /** [fieldtap] When a wayside traveller last gave the party a gift (ms). */
   npcGift?: number;
+  /** Water traversal (2026-12-11, water.ts): the canoe, ship and airship the party has been given. */
+  vehicles?: Vehicles;
+  /** In the air (the airship): where it is flying to, so a reload flies on. */
+  flight?: { to: V3; name: string };
 }
 export interface InteriorProgress { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;

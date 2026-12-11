@@ -6,9 +6,9 @@ export const SOURCES: readonly QuestSource[] = ['board', 'daily', 'weekly', 'sto
 
 export type ObjectiveKind =
   | 'kill' | 'sea_kill' | 'region' | 'landmark' | 'town' | 'dungeon' | 'wreck'
-  | 'clear' | 'boss' | 'ocean' | 'shard' | 'travel' | 'discover' | 'reach' | 'armory';
+  | 'clear' | 'boss' | 'ocean' | 'shard' | 'travel' | 'discover' | 'reach' | 'armory' | 'vehicle';
 export const KINDS: readonly ObjectiveKind[] = [
-  'kill', 'sea_kill', 'region', 'landmark', 'town', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard', 'travel', 'discover', 'reach', 'armory',
+  'kill', 'sea_kill', 'region', 'landmark', 'town', 'dungeon', 'wreck', 'clear', 'boss', 'ocean', 'shard', 'travel', 'discover', 'reach', 'armory', 'vehicle',
 ];
 /** A 'reach' step is done when the party stands within this many tiles of its place (live or after time away). */
 export const REACH_RADIUS = 30;
@@ -38,6 +38,11 @@ export interface Objective {
    * that armory (economy armoryState.visited >= tier), live or already before.
    */
   tier?: number;
+  /**
+   * 'vehicle' steps (main story, bigworld/vehicle-quests.ts): the canoe, ship or airship the maker
+   * in the step's town gives. Done once the party has it (WorldSave.vehicles), live or already before.
+   */
+  vehicle?: 'canoe' | 'ship' | 'airship';
 }
 
 /**

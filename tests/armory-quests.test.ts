@@ -78,6 +78,14 @@ function playStory(seed: number) {
       assert.notEqual(current(q), o, `walking into armory ${o.tier} completes the step`);
       continue;
     }
+    if (o.kind === 'vehicle') {
+      // Water traversal (vehicle-quests.ts): the maker's talk gives the canoe, ship or airship.
+      world.at = o.p!;
+      sys.tick();
+      ((g.world!.vehicles ??= { m: 1 }) as Record<string, number>)[o.vehicle!] = 1;
+      world.events.emit('vehicle_unlocked', { id: o.vehicle!, town: 'T' });
+      continue;
+    }
     world.at = o.p!;
     sys.tick();
     if (current(q) === o && o.kind === 'dungeon') world.events.emit('dungeon_cleared', { id: o.targetId!, name: 'D', regionId: 0 });

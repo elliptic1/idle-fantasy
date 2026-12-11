@@ -6,6 +6,7 @@ import type { JournalEntry } from '../bigworld/explore';
 import type { EventBus } from '../bigworld/events';
 import { tileOf, type V3 } from '../bigworld/sphere';
 import { grantGear, grantGold, grantXp, rates, tierCap, type Game } from '../economy';
+import type { VehicleId } from '../bigworld/water';
 /** Share of a minute of chest gold a quest pays per reward minute (t423u: gold is mostly chests). */
 const QUEST_GOLD = 0.25;
 
@@ -32,8 +33,8 @@ export interface QuestWorld {
   setDestination?(d: StoryDest | null): void;
 }
 
-/** `armory`: a held stop at armory N's town (main story): the party walks in to shop (world.ts steerToDest). */
-export interface StoryDest { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] }
+/** `armory`: a held stop at armory N's town (main story): the party walks in to shop (world.ts steerToDest). `vehicle`: a maker's town. */
+export interface StoryDest { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] }
 
 export interface QuestEconomy {
   grantXp(g: Game, n: number): void;

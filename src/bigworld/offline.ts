@@ -3,7 +3,8 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, nearestLand, planet, terrain, WATER } from './gen';
+import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, elevation, nearestLand, planet, terrain, WATER } from './gen';
+import { AIR_SPEED, allowed, crossesOcean, FLY_MIN, has, waterKindAt } from './water';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
 import { interiorProgress } from './explore';
@@ -139,6 +140,16 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const power = partyPower(g);
   let p = norm(w.p), f = tangent(p, w.f);
   let hp = Math.max(0, Math.min(1, g.hp ?? 1));
+  // Water traversal (water.ts): deep water without its vessel (the canoe for lakes, the ship for the
+  // ocean) is a wall to the walk, as it is live; the airship flies far walks.
+  // A save not yet looked at by the vehicle migration (vehicle-quests.ts, on the next open) keeps the
+  // free boat of old for this walk, so an old voyage is never cut short at sea.
+  const veh = w.vehicles, gating = !!veh?.m;
+  const gatedAt = (q: V3) => {
+    const t = chart.globalTile(q).tile;
+    if (!gating || !WATER[t] || veh?.ship) return false;
+    return !allowed(waterKindAt(seed, q, x => chart.globalTile(x).tile, x => elevation(seed, x)), veh);
+  };
   // Simulated wall-clock time of the current cycle (the run ends at `now`).
   const at = () => now - Math.max(0, seconds - t) * 1000;
   let farm = farming(w, power, now - seconds * 1000);
@@ -160,6 +171,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
   const arrive = (q: V3) => {
     const d = w.dest!;
+    w.flight = undefined;   // the airship sets down at the destination
     if (d.id.startsWith('explore:') && w.explore) {
       // Explore mode: on to the next waypoint; once the area is mostly charted, rest there.
       const st = w.explore;
@@ -174,7 +186,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     if (d.hold) {
       // A boss door (main story): the party waits there, safe; the fight is the player's.
-      if (!parked) note(d.armory ? `Reached ${d.name}. Tier ${d.armory} gear waits for you to step inside and shop.` : `Reached ${d.name}. Its master waits for you.`);
+      if (!parked) note(d.armory ? `Reached ${d.name}. Tier ${d.armory} gear waits for you to step inside and shop.` : d.vehicle ? `Reached ${d.name}. Someone there wants a word with you.` : `Reached ${d.name}. Its master waits for you.`);
       out.arrived = d.name; parked = true; p = q;
       return;
     }
@@ -249,11 +261,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
           }
         }
         let next = walk(p, f, 1);
-        if (BLOCKED[chart.globalTile(next.p).tile]) {
+        // Deep water the party has no vessel for is a wall, unless it is already out on it (an old save).
+        if (BLOCKED[chart.globalTile(next.p).tile] || (gatedAt(next.p) && !gatedAt(p))) {
           let ok = false;
           for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
             const n2 = walk(p, turn(p, f, a), 1);
-            if (!BLOCKED[chart.globalTile(n2.p).tile]) { next = n2; ok = true; break; }
+            if (!BLOCKED[chart.globalTile(n2.p).tile] && !gatedAt(n2.p)) { next = n2; ok = true; break; }
           }
           // Boxed in by mountains: turn around (live play has A* for this) and try again.
           if (!ok) { f = turn(p, f, Math.PI * 0.75 + (out.walked % 3) * 0.3); stuck = ++boxed > 40; if (stuck) break; continue; }
@@ -364,7 +377,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       stall(dt);
       continue;
     }
-    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p) * dt);
+    // The airship flies a far walk (water.ts): faster, and over the sea and the mountains alike.
+    const flying = !!to && has(veh, 'airship') && angle(p, to) * RADIUS > FLY_MIN;
+    if (flying && !w.flight) { w.flight = { to, name: w.dest!.name }; note(`Took the airship toward ${w.dest!.name}.`); }
+    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * (flying ? AIR_SPEED : paceAt(seed, p)) * dt);
+    // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
+    const dry = (dir: V3) => flying || !gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400);
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
     // top (Dread pockets) are walked through where every fight is still winnable. Free walking
@@ -372,6 +390,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const winnable = (d: number) => fightDamage(g, encounterLevel(d, power), 1) < WIN_MARGIN;
     const safe = (dir: V3) => {
       const q = walk(p, dir, Math.min(LOOK, dist)).p, d = danger(seed, q, pl.spawn);
+      if (!dry(dir)) return false;
       return to ? dangerAt(angle(q, pl.spawn) / Math.PI) <= power + RING_SLACK && (d <= limit() || winnable(d)) : d <= limit();
     };
     let dir: V3 | null = null;
@@ -384,8 +403,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         // last time, so a small Dread pocket on the road is walked round), else wait for more power.
         for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
         // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
-        if (!dir && crossable(ahead)) dir = ahead;
-        if (!dir) { out.halted = `the way to ${w.dest!.name} is too dangerous for now`; stall(dt); continue; }
+        if (!dir && crossable(ahead) && dry(ahead)) dir = ahead;
+        if (!dir) { out.halted = dry(ahead) ? `the way to ${w.dest!.name} is too dangerous for now` : `the sea lies between the party and ${w.dest!.name}: it needs a ship`; stall(dt); continue; }
       }
       const left = angle(p, to) * RADIUS;
       if (left <= dist && dir === ahead) {

@@ -2,9 +2,11 @@
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
 import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
-import { danger, planet } from '../bigworld/gen';
+import { baseTerrain, danger, elevation, planet } from '../bigworld/gen';
+import { waterKindAt } from '../bigworld/water';
 import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
+import { migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { WorldEvents } from '../bigworld/events';
 import { economyAdapter, type QuestEconomy, type QuestWorld } from './adapter';
@@ -82,6 +84,7 @@ function cleanObjective(o: unknown): Objective | null {
   for (const k of ['family', 'regionId', 'minDistance', 'near', 'tier'] as const) if (x[k] !== undefined && !isNum(x[k])) return null;
   if (x.kind === 'armory' && (!isNum(x.tier) || x.tier < 1)) return null;
   for (const k of ['port', 'distinct'] as const) if (x[k] !== undefined && typeof x[k] !== 'boolean') delete x[k];
+  if (x.kind === 'vehicle' && x.vehicle !== 'canoe' && x.vehicle !== 'ship' && x.vehicle !== 'airship') return null;
   x.label = typeof x.label === 'string' ? x.label : x.kind;
   return x;
 }
@@ -190,13 +193,16 @@ export class QuestSystem {
     on('boss_defeated', e => this.signal({ kind: 'boss', id: `lair:${e.regionId}`, regionId: e.regionId }));
     on('ocean_crossed', e => this.signal({ kind: 'ocean', distance: e.distance }));
     on('shard_found', e => this.signal({ kind: 'shard', id: e.id }));
+    on('vehicle_unlocked', e => this.syncVehicles(e.id));
     this.offs.push(onQuestJobsBridge(() => this.flushJobGrants()));
     this.flushJobGrants();
     this.rollover();
     this.placeOnStory();
+    this.migrateVehicles();
     this.ensureStory();
-    if (this.mainQuest) this.armorySteps(this.mainQuest);
+    if (this.mainQuest) { this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
     this.syncArmory();
+    this.syncVehicles();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
     this.offerSide(this.world.region());
     this.syncOffline();
@@ -308,6 +314,7 @@ export class QuestSystem {
     const tier = Math.max(0, Math.floor(this.world.levelAt(leg.site.p)));
     const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, m.steps.map(st => this.mainStep(st, leg)), { ...m.reward });
     this.armorySteps(q);
+    this.vehicleSteps(q);
     s.from = this.world.pos();
     this.queueBeat(beatId(m.n, 'intro'));
     this.issue(q, !this.tracked || this.tracked.source !== 'board');
@@ -378,6 +385,48 @@ export class QuestSystem {
     this.version++;
   }
 
+  /**
+   * Vehicles on the main quest (bigworld/vehicle-quests.ts): the quest that brings the canoe, ship or
+   * airship starts with a walk to its maker's town and a talk there. Idempotent: an active quest from
+   * an older save gets its missing step on load; a vehicle the party already has adds none.
+   */
+  private vehicleSteps(q: Quest) {
+    if (q.source !== 'story' || q.state !== 'active') return;
+    const have = this.game.world?.vehicles ?? {};
+    const n = mainN(q);
+    let at = q.step;
+    for (const v of vehicleQuests(this.world.seed)) {
+      if (v.leg !== n || have[v.id] || q.steps.some(o => o.kind === 'vehicle' && o.vehicle === v.id)) continue;
+      q.steps.splice(at, 0, { kind: 'vehicle', count: 1, vehicle: v.id, targetId: v.town.id, p: v.town.p, label: vehicleStepLabel(v.id, v.town.name) });
+      if (at === q.step) { q.have = 0; q.milestone = 0; }
+      at++;
+    }
+  }
+
+  /**
+   * Saves from before vehicles (vehicle-quests.ts migrateVehicles), once, after the story is placed:
+   * grant what the save is already past, so no step is issued for it. The ground under the party is
+   * read from the base terrain (sea and coast; cheap: no hydrology at load).
+   */
+  private migrateVehicles() {
+    const w = this.game.world;
+    if (!w || w.vehicles?.m || !Array.isArray(w.p)) return;
+    const seed = this.world.seed, pos = this.world.pos();
+    const under = waterKindAt(seed, pos, q => baseTerrain(seed, q), q => elevation(seed, q));
+    w.vehicles = migrateVehicles(seed, w.vehicles, { chapter: this.st.story.chapter, done: this.st.story.done, pos, under });
+  }
+
+  /** A vehicle step is done once the party has that vehicle (given live, or granted to an older save). */
+  syncVehicles(got?: 'canoe' | 'ship' | 'airship') {
+    const have: Record<string, unknown> = { ...(this.game.world?.vehicles ?? {}) };
+    if (got) have[got] = 1;
+    for (let guard = 0; guard < 8; guard++) {
+      const q = this.st.quests.find(x => x.state === 'active' && current(x)?.kind === 'vehicle' && !!have[current(x)!.vehicle!]);
+      if (!q) return;
+      this.bump(q, 1, false);
+    }
+  }
+
   /** Main quests are never gated on Renown any more (the distance rings gate them); kept for the UI. */
   storyGate(): { n: number; title: string; renown: number } | null {
     return null;
@@ -403,24 +452,26 @@ export class QuestSystem {
     if (this.st.storyHold || (this.st.autopilot && t && t !== q && this.target(t))) { if (cur?.story) w.setDestination(null); return; }
     // Standing at a walking step's place: nothing to steer (the step completes). A boss door is
     // held instead: the party parks there and waits for the player.
-    if (o.kind !== 'dungeon' && o.kind !== 'armory' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
-    const chain: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] = [];
+    if (o.kind !== 'dungeon' && o.kind !== 'armory' && o.kind !== 'vehicle' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
+    const chain: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: 'canoe' | 'ship' | 'airship' }[] = [];
     for (let k = q.step; k < q.steps.length; k++) {
       const x = q.steps[k];
       if (!x.p || !x.targetId) break;
       // An armory stop is held too: the party walks into the town and its armory (world.ts), live;
-      // away, it waits there for you to shop (offline.ts).
+      // away, it waits there for you to shop (offline.ts). So is a maker's town (vehicle step): the
+      // party walks in and the talk plays (world.ts).
       const arm = x.kind === 'armory' ? x.tier : undefined;
+      const veh = x.kind === 'vehicle' ? x.vehicle : undefined;
       const town = placeById(w.seed, x.targetId)?.name;
       const name = arm ? `${town ?? 'The'} armory` : town ?? x.label;
-      const hold = x.kind === 'dungeon' || !!arm;
+      const hold = x.kind === 'dungeon' || !!arm || !!veh;
       const last = chain[chain.length - 1];
-      if (last?.id === x.targetId) { if (hold) last.hold = true; if (arm) { last.armory = arm; last.name = name; } }
-      else chain.push({ id: x.targetId, name, p: x.p, ...(hold ? { hold } : {}), ...(arm ? { armory: arm } : {}) });
+      if (last?.id === x.targetId) { if (hold) last.hold = true; if (arm) { last.armory = arm; last.name = name; } if (veh) last.vehicle = veh; }
+      else chain.push({ id: x.targetId, name, p: x.p, ...(hold ? { hold } : {}), ...(arm ? { armory: arm } : {}), ...(veh ? { vehicle: veh } : {}) });
       if (hold) break;
     }
     if (!chain.length) return;
-    if (cur?.id === chain[0].id && !!cur.hold === !!chain[0].hold && cur.armory === chain[0].armory && (cur.then?.length ?? 0) === chain.length - 1) return;
+    if (cur?.id === chain[0].id && !!cur.hold === !!chain[0].hold && cur.armory === chain[0].armory && cur.vehicle === chain[0].vehicle && (cur.then?.length ?? 0) === chain.length - 1) return;
     const [first, ...then] = chain;
     w.setDestination({ ...first, story: true, ...(then.length ? { then } : {}) });
   }
@@ -809,6 +860,7 @@ export class QuestSystem {
     this.presence();
     this.proximity(pos);
     this.syncArmory();
+    this.syncVehicles();
     if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story')) this.ensureStory();
     this.steerStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
@@ -874,6 +926,7 @@ export class QuestSystem {
     if (w) w.reached = [];
     this.proximity(this.world.pos(), true);
     this.syncArmory();
+    this.syncVehicles();
     this.lastPos = this.world.pos(); // the offline walk is not live travel
     this.version++;
   }

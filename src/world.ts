@@ -9,7 +9,7 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { BLOCKED, castleOf, wonderOf, danger, dread, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
@@ -38,6 +38,9 @@ import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, t
 import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
+import { allowed, AIR_SPEED, classifyWater, flyToward, has, landableTile, landingCell, modeFor, shouldFly, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
+import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
+import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
@@ -356,6 +359,22 @@ export class World {
   private boat = false;
   private boatT = 0;
   private nextWave = 0;
+  /**
+   * Water traversal (2026-12-11, water.ts): the walking chart read as water kinds (land, shallow, lake,
+   * ocean) and as walking tiles (deep water the party may not enter yet is blocked), rebuilt with the
+   * chart or when a vehicle is unlocked; the vessel afloat; the eased wading depth (0 dry .. 1 waist).
+   */
+  private waterMap: WaterMap | null = null;
+  private walkBuf: Uint8Array | null = null;
+  private waterKey = '';
+  private vessel: Vessel = 'ship';
+  private wade = 0;
+  private gateNoted = '';
+  /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1 and the landing spot. */
+  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3 } | null = null;
+  private nextFlyCheck = 0;
+  /** A maker's talk and the vehicle reveal (vehicle-quests.ts), played in their town. */
+  private vscene: { id: VehicleId; town: string; lines: string[]; line: number; t: number; phase: 'talk' | 'build' | 'reveal'; reveal: string; detail: string } | null = null;
   /** Pole of the intended great circle (pole x p = intended heading). */
   private pole: V3 = [0, 0, 1];
   private path: V3[] = [];
@@ -566,8 +585,11 @@ export class World {
     game.world!.pole = this.pole;
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    this.boat = this.chart.water(this.pos);
+    this.boat = this.deepUnder();
     this.boatT = this.boat ? 1 : 0;
+    const fl = game.world!.flight;
+    if (fl && valid(fl.to)) this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1 };
+    else game.world!.flight = undefined;
     this.checkRegion(true);
     // Closed the app inside an interior: resume at the start of that floor.
     const inside = game.world!.inside;
@@ -679,7 +701,8 @@ export class World {
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
+    this.boat = this.deepUnder(p); this.boatT = this.boat ? 1 : 0;
+    this.flight = null; this.game.world!.flight = undefined;
     this.sidestep.reset();
     this.reset();
     this.checkRegion(true);
@@ -828,12 +851,12 @@ export class World {
    * Set (or clear) the destination quietly: the main story steers this way (design §12.2), with
    * `then` naming the places to walk on to after this one (live and offline).
    */
-  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] } | null) {
+  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] } | null) {
     const w = this.game.world!;
     if (!d) { w.dest = undefined; w.explore = undefined; return; }
     if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
-    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
+    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.vehicle ? { vehicle: d.vehicle } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
     if (fresh) {
       const p = this.pos;
       this.pole = norm(cross(p, tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]])));
@@ -922,6 +945,8 @@ export class World {
     if (this.inside) { this.updateInside(dt); return; }
     this.updateArrival(dt);
     this.updateChat(dt);
+    if (!w.vehicles?.m) this.migrateVehicles();
+    if (this.vscene) this.updateVehicleScene(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
     this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat, steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
@@ -965,7 +990,8 @@ export class World {
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
-    if (!this.battle && !this.resting && !this.opening && this.clock >= this.pauseUntil) {
+    if (this.flight) this.updateFlight(dt);
+    else if (!this.battle && !this.resting && !this.opening && !this.vscene && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
       const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
@@ -974,7 +1000,9 @@ export class World {
       this.climb += (clamp((grade - 0.35) / 1.4, 0, 1) - this.climb) * Math.min(1, dt * 3);
       const pcs = this.chart.toChart(w.p), steep = pcs ? this.g3.gradeAt(this.chart, pcs.x, pcs.y) : 0;
       this.steep += (clamp((steep - 0.5) / 2.5, 0, 1) - this.steep) * Math.min(1, dt * 2);
-      const step = SPEED * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
+      // Water (water.ts): wading is slow going (WADE_SPEED); the canoe paddles and the ship sails.
+      const wet = WATER[this.chart.tileAt(w.p)] === 1;
+      const step = SPEED * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
       // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
       // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
       this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
@@ -984,14 +1012,17 @@ export class World {
       let went = step * gate;
       this.stallWalk += dt * gate * this.seekPace;   // turning in place (camera or seek.ts) is not pressing against something
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
-      if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
+      // Deep water without its vessel (water.ts) is a wall too, except for a party already out on it.
+      const stop = (q: V3) => this.chart.blocked(q) || this.gated(q);
+      if (stop(next.p) && !stop(w.p)) {
+        if (this.gated(next.p)) this.noteGate(next.p);
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
         // A deflection far off screen-up turns the party to face it rather than sliding sideways.
         for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3]) {
           const f2 = turn(w.p, w.f, a), g2 = gateOf(f2);
           const n2 = walk(w.p, f2, step * g2);
-          if (!this.chart.blocked(n2.p)) {
+          if (!stop(n2.p)) {
             if (g2 > 0) next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
             else { w.f = turn(w.p, w.f, a * 0.15); next = { p: w.p, f: w.f }; }
             went = step * g2;
@@ -1008,7 +1039,7 @@ export class World {
         if (!this.trail.length || angle(this.trail[0], w.p) * RADIUS > 0.45) { this.trail.unshift(w.p); this.trail.length = Math.min(this.trail.length, 8); }
       }
     }
-    this.updateBoat(dt);
+    if (!this.flight) this.updateBoat(dt);
     this.recover(dt);
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
@@ -1019,7 +1050,7 @@ export class World {
     this.ageFloats(dt);
 
     if (this.battle) this.fight(dt);
-    else if (!this.travel && !this.resting && !this.opening) this.explore(dt);
+    else if (!this.travel && !this.resting && !this.opening && !this.flight && !this.vscene) this.explore(dt);   // no random fights in the air (FF classic)
     if (!this.inside) this.updateRoad(dt);
     this.emitPlace();
 
@@ -1316,6 +1347,13 @@ export class World {
       }
       return;
     }
+    // A maker's town (main story): the talk and the reveal play here (vehicle-quests.ts).
+    if (d.vehicle && left < 5) { this.startVehicleScene(d.vehicle); return; }
+    // The airship: a far walk flies (water.ts FLY_MIN), taking off from open ground.
+    if (!this.flight && this.clock >= this.nextFlyCheck) {
+      this.nextFlyCheck = this.clock + 2;
+      if (this.canFly(left)) { this.takeOff(d.p, d.name); return; }
+    }
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
     if (d.id.startsWith('explore')) {
       // Explore mode: at a waypoint, on to the next (or rest); resting, stay put at the area's heart.
@@ -1495,7 +1533,7 @@ export class World {
           this.aim = null;
           for (let i = this.path.length - 1; i >= 0; i--) {
             const c = chart.toChart(this.path[i]);
-            if (c && lineClear(chart.tiles, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
+            if (c && lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
           }
           if (!this.aim && this.path.length > 1) this.aim = this.path[1];
         }
@@ -1525,7 +1563,7 @@ export class World {
     if (pc.x + ex > hi) k = Math.min(k, (hi - pc.x) / ex); else if (pc.x + ex < lo) k = Math.min(k, (lo - pc.x) / ex);
     if (pc.y + ey > hi) k = Math.min(k, (hi - pc.y) / ey); else if (pc.y + ey < lo) k = Math.min(k, (lo - pc.y) / ey);
     k = Math.max(0, k);
-    return lineClear(this.walkChart.tiles, PLAN_WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.walkChart.alt);
+    return lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.walkChart.alt);
   }
 
   /**
@@ -1560,7 +1598,7 @@ export class World {
     // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
     const d = this.game.world!.dest;
     const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
-    const r = planRoute(chart.tiles, PLAN_WIN, start, tc, this.detourSide, final, PLAN_WIN * PLAN_WIN, chart.alt, undefined, chart.path);
+    const r = planRoute(this.waterNow().walk, PLAN_WIN, start, tc, this.detourSide, final, PLAN_WIN * PLAN_WIN, chart.alt, WALK_COST, chart.path);
     this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;
@@ -1904,24 +1942,265 @@ export class World {
     this.signals.save();
   }
 
+  /**
+   * Afloat or not (water.ts): the party boards the vessel for the deep water under it (the canoe on a
+   * lake, the ship on the ocean), wading in from the shore until deep water lies just ahead, and steps
+   * off into the shallows on the far side. The wading depth eases with the ground under the party.
+   */
   private updateBoat(dt: number) {
-    const under = this.chart.water(this.pos);
-    const a1 = this.chart.water(this.ahead(1.5)), a2 = this.chart.water(this.ahead(2.5));
-    if (!this.boat && (under || (a1 && a2))) {
+    const deep = (k: WaterKind) => k === WaterKind.Lake || k === WaterKind.Ocean;
+    const under = this.kindAt(this.pos), a1 = this.kindAt(this.ahead(1.5)), a2 = this.kindAt(this.ahead(2.5));
+    const v = this.game.world!.vehicles;
+    if (!this.boat && (deep(under) || (this.moving && deep(a1) && deep(a2) && allowed(a1, v) && allowed(a2, v)))) {
       this.boat = true;
+      this.vessel = vesselFor(deep(under) ? under : a1) ?? 'ship';
       this.signals.sound('embark');
-    } else if (this.boat && !under && !a1 && !a2) {
+    } else if (this.boat && !deep(under) && !deep(a1) && !deep(a2)) {
       this.boat = false;
       this.signals.sound('land');
       if (this.seaTiles >= 1) this.events.emit('ocean_crossed', { distance: Math.round(this.seaTiles) });
       this.seaTiles = 0;
+    } else if (this.boat && deep(under) && vesselFor(under) !== this.vessel && this.boatT >= 1) {
+      // A lake running out into the sea (or back): the other vessel takes over.
+      this.vessel = vesselFor(under)!;
+      this.boatT = 0.5;
     }
     if (this.boat && this.clock >= this.nextWave) {
       this.nextWave = this.clock + 3.2 + (hash(this.game.seed, Math.floor(this.clock), 5) % 100) / 40;
       this.signals.sound('wave');
     }
     this.boatT = clamp(this.boatT + (this.boat ? dt : -dt) / 0.6, 0, 1);
-    if (this.boat && this.moving) this.seaTiles += SPEED * dt;
+    if (this.boat && this.moving && this.vessel === 'ship') this.seaTiles += SPEED * dt;
+    const wet = WATER[this.chart.tileAt(this.pos)] === 1 || under === WaterKind.Shallow;
+    const want = !this.boat && wet && modeFor(under, true) === 'wade' ? this.depthAt(this.pos) : 0;
+    this.wade += (want - this.wade) * Math.min(1, dt * 4);
+  }
+
+  // ---- water traversal (2026-12-11): water kinds, gating, the airship and the makers -------------
+
+  /** Water kinds and walking tiles of the walking chart (rebuilt with it, or when a vehicle is unlocked). */
+  private waterNow(): { map: WaterMap; walk: Uint8Array } {
+    const wc = this.walkChart, v = this.game.world!.vehicles;
+    const key = `${wc.face}:${wc.ai}:${wc.aj}:${v?.canoe ?? 0}${v?.ship ?? 0}`;
+    if (key !== this.waterKey || !this.waterMap || !this.walkBuf) {
+      const seed = this.game.seed, sea = this.planet.seaLevel, n = PLAN_WIN;
+      this.waterMap = classifyWater(wc.tiles, n, i => elevation(seed, wc.fromChart(i % n + 0.5, Math.floor(i / n) + 0.5)) < sea, this.waterMap ?? undefined);
+      this.walkBuf = walkTiles(wc.tiles, this.waterMap, v, this.walkBuf ?? undefined);
+      this.waterKey = key;
+    }
+    return { map: this.waterMap, walk: this.walkBuf };
+  }
+  private cellOf(p: V3) {
+    const c = this.walkChart.toChart(p);
+    if (!c) return -1;
+    const x = Math.floor(c.x), y = Math.floor(c.y);
+    return x < 0 || y < 0 || x >= PLAN_WIN || y >= PLAN_WIN ? -1 : y * PLAN_WIN + x;
+  }
+  /** Kind of water at p (WaterKind.Land off the walking chart). */
+  kindAt(p: V3): WaterKind {
+    const i = this.cellOf(p);
+    return i < 0 ? WaterKind.Land : this.waterNow().map.kind[i] as WaterKind;
+  }
+  private depthAt(p: V3) { const i = this.cellOf(p); return i < 0 ? 0 : this.waterNow().map.depth[i]; }
+  /** Deep water at p that the party has no vessel for yet. */
+  private gated(p: V3) {
+    const k = this.kindAt(p);
+    return (k === WaterKind.Lake || k === WaterKind.Ocean) && !allowed(k, this.game.world!.vehicles);
+  }
+  private deepUnder(p = this.pos) { const k = this.kindAt(p); return k === WaterKind.Lake || k === WaterKind.Ocean; }
+  /** How the party travels right now. */
+  get travelMode(): Mode { return this.flight ? 'air' : this.boat ? this.vessel : this.wade > 0.05 ? 'wade' : 'foot'; }
+  get vehicles() { return this.game.world!.vehicles ?? {}; }
+  /** Once per stretch of shore: why the party will not go on (it needs the canoe or the ship). */
+  private noteGate(q: V3) {
+    const k = this.kindAt(q), id = k === WaterKind.Lake ? 'canoe' : 'ship';
+    if (this.gateNoted === id) return;
+    this.gateNoted = id;
+    const vq = vehicleQuest(this.game.seed, id);
+    this.signals.toast({ title: k === WaterKind.Lake ? 'Too deep to wade' : 'The open sea', detail: `The party needs ${id === 'canoe' ? 'a canoe' : 'a ship'} for this water. ${MAKERS[id].npc} in ${vq.town.name} can help (main quest ${vq.leg}).`, tone: 'region' });
+  }
+
+  /** Saves from before vehicles: grant only what the save is already past (vehicle-quests.ts). */
+  private migrateVehicles() {
+    const w = this.game.world!, q = this.game.modules?.quests as { story?: { chapter?: number; done?: boolean } } | undefined;
+    const chapter = Number(q?.story?.chapter) || 0, done = q?.story?.done === true;
+    w.vehicles = migrateVehicles(this.game.seed, w.vehicles, { chapter, done, pos: this.pos, under: this.kindAt(this.pos) });
+    this.waterKey = '';
+  }
+
+  /** A far walk flies: the airship is the party's, the way is long, and it stands on open ground. */
+  private canFly(left: number) {
+    return !this.battle && !this.inside && !this.travel && !this.opening && !this.vscene && !this.defeat && !this.boat && !this.resting
+      && shouldFly(this.game.world!.vehicles, left, landableTile(this.chart.tileAt(this.pos)));
+  }
+  /** The nearest open ground to `to` on the walking chart (null while it is off the chart). */
+  private landingSpot(to: V3): V3 | null {
+    const c = this.walkChart.toChart(to);
+    if (!c) return null;
+    const cell = landingCell(this.walkChart.tiles, PLAN_WIN, c.x, c.y);
+    return cell ? this.walkChart.fromChart(cell.x + 0.5, cell.y + 0.5) : null;
+  }
+  private takeOff(to: V3, name: string) {
+    this.flight = { to, name, phase: 0, alt: 0 };
+    this.game.world!.flight = { to, name };
+    this.enemy = null; this.treasure = null; this.path = []; this.endDetour();
+    this.signals.sound('embark');
+    this.signals.toast({ title: 'All aboard the airship', detail: `Flying to ${name}. Nothing reaches you up here.`, tone: 'region' });
+  }
+  /** The airship: lift off, cruise straight over everything toward the destination, set down on open ground. */
+  private updateFlight(dt: number) {
+    const fl = this.flight!, w = this.game.world!, d = w.dest;
+    if (fl.phase < 2) {
+      if (!d) { if (!fl.land) { fl.to = this.pos; fl.land = this.landingSpot(this.pos) ?? nearestLand(this.game.seed, this.pos, 200, true); } }
+      else if (Array.isArray(d.p) && angle(d.p, fl.to) > 1e-7) { fl.to = d.p; fl.name = d.name; fl.land = undefined; w.flight = { to: d.p, name: d.name }; }
+    }
+    if (fl.phase === 0 && (fl.alt = Math.min(1, fl.alt + dt / 2.2)) >= 1) fl.phase = 1;
+    const target = fl.land ?? fl.to, left = angle(this.pos, target) * RADIUS;
+    if (fl.alt > 0.3 && left > 0.05) {
+      w.f = tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]);
+      const step = Math.min(left, SPEED * AIR_SPEED * dt * (fl.phase === 2 ? 0.4 : Math.min(1, fl.alt)));
+      w.p = flyToward(w.p, target, step);
+      w.f = tangent(w.p, w.f);
+      this.game.distance += step * 4;
+      this.moving = true;
+      this.pole = norm(cross(w.p, w.f)); w.pole = this.pole;
+    }
+    if (fl.phase === 1 && !fl.land && angle(this.pos, fl.to) * RADIUS < 24) fl.land = this.landingSpot(fl.to) ?? undefined;
+    if (fl.phase === 1 && fl.land && angle(this.pos, fl.land) * RADIUS < 1.5) fl.phase = 2;
+    if (fl.phase === 2 && (fl.alt = Math.max(0, fl.alt - dt / 2.2)) <= 0) {
+      this.flight = null; w.flight = undefined;
+      this.boat = false; this.boatT = 0; this.wade = 0;
+      this.scout.set('walk');
+      this.sidestep.reset();
+      this.signals.sound('land');
+      this.signals.toast({ title: 'Landed', detail: `The airship sets down${d ? ` near ${d.name}` : ''}. It waits here for the next long trip.`, tone: 'region' });
+      return;
+    }
+    // Up high the camera rises with the ship (the hilltop stop), and comes back down to land.
+    if (fl.alt > 0.25 && this.scout.goal < 1) this.scout.set('hill');
+    this.scout.touch();
+  }
+
+  private startVehicleScene(id: VehicleId) {
+    if (this.vscene || has(this.game.world!.vehicles, id) || this.battle || this.inside || this.travel || this.defeat || this.opening || this.flight) return;
+    const vq = vehicleQuest(this.game.seed, id), m = makerLines(id, vq.town.name);
+    this.vscene = { id, town: vq.town.name, lines: m.lines, line: 0, t: 0, phase: 'talk', reveal: m.reveal, detail: m.detail };
+    this.enemy = null; this.path = [];
+    this.scout.set('walk');
+    this.signals.sound('select');
+  }
+  private updateVehicleScene(dt: number) {
+    const s = this.vscene!;
+    s.t += dt;
+    if (s.phase === 'talk' && s.t > 2.6 + s.lines[s.line].length * 0.05) this.nextVehicleLine();
+    else if (s.phase === 'build' && s.t > 4.5) { s.phase = 'talk'; this.nextVehicleLine(); }
+    else if (s.phase === 'reveal' && s.t > 6.5) this.endVehicleScene();
+  }
+  private nextVehicleLine() {
+    const s = this.vscene!;
+    s.t = 0;
+    if (s.line < s.lines.length - 1) {
+      s.line++;
+      if (s.lines[s.line] === '...') { s.phase = 'build'; this.signals.sound('select'); }
+      return;
+    }
+    s.phase = 'reveal';
+    const w = this.game.world!;
+    unlock(w.vehicles ??= { m: 1 }, s.id);
+    this.waterKey = '';
+    this.gateNoted = '';
+    this.signals.sound('victory');
+    this.events.emit('vehicle_unlocked', { id: s.id, town: s.town });
+    this.signals.save();
+  }
+  private endVehicleScene() {
+    const s = this.vscene!;
+    this.vscene = null;
+    this.signals.toast({ title: s.reveal, detail: s.detail, tone: 'level' });
+  }
+  /** A tap during the maker's scene: on to the next line (the build beat and the reveal's first second hold). */
+  private tapVehicleScene() {
+    const s = this.vscene!;
+    if (s.phase === 'talk') this.nextVehicleLine();
+    else if (s.phase === 'reveal' && s.t > 1.2) this.endVehicleScene();
+    return true;
+  }
+
+  /** The maker's scene, over the world: a dialogue box with their portrait, the build beat, then the reveal. */
+  private drawVehicleScene() {
+    const s = this.vscene;
+    if (!s) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.textAlign = 'left';
+    if (s.phase === 'reveal') {
+      // The reveal: dim the world, a burst of light, the vehicle large in the middle.
+      const k = clamp(s.t / 0.6, 0, 1);
+      ctx.globalAlpha = 0.6 * k; box(ctx, '#0b1022', 0, 0, W, H);
+      ctx.globalAlpha = k;
+      const cx = W / 2, cy = 150;
+      for (let r = 0; r < 12; r++) {
+        const a = r / 12 * Math.PI * 2 + this.clock * 0.4;
+        ctx.strokeStyle = r % 2 ? '#ffe9a655' : '#ffffff33'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * 140, cy + Math.sin(a) * 140); ctx.stroke();
+      }
+      ctx.save();
+      ctx.translate(cx, cy + (s.id === 'airship' ? 40 : 10) - Math.round((1 - k) * 20));
+      const sc = s.id === 'canoe' ? 1.6 : s.id === 'ship' ? 1.05 : 1.0;
+      ctx.scale(sc, sc);
+      if (s.id !== 'airship') { box(ctx, '#3c78b0', -80, -1, 160, 8); box(ctx, '#bfe6ff', -80, -1, 160, 1); }
+      this.drawVehicleSprite(s.id, true, 0);
+      ctx.restore();
+      ctx.font = `bold 10px ${PIXEL_FONT}`; ctx.textAlign = 'center';
+      ctx.fillStyle = ink; ctx.fillText(s.reveal, cx + 1, 61);
+      ctx.fillStyle = '#ffd34d'; ctx.fillText(s.reveal, cx, 60);
+      ctx.font = `bold 7px ${PIXEL_FONT}`; ctx.fillStyle = '#fff6e0';
+      wrap(s.detail, 34, 4).forEach((l, i) => ctx.fillText(l, cx, 236 + i * 9));
+      if (s.t > 1.2) { ctx.fillStyle = '#bfe6ff'; ctx.fillText('Tap to continue', cx, 280); }
+      ctx.restore();
+      return;
+    }
+    const m = MAKERS[s.id];
+    const bx = 6, bh = 74, by = H - bh - 52, bw = W - 12;
+    box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
+    box(ctx, '#1c2440', bx, by, bw, bh);
+    box(ctx, '#3a4a7a', bx, by, bw, 2);
+    ctx.save(); ctx.translate(bx + 4, by + 6); makerPortrait(ctx, s.id); ctx.restore();
+    ctx.font = `bold 7px ${PIXEL_FONT}`;
+    ctx.fillStyle = '#ffd34d'; ctx.fillText(m.npc, bx + 40, by + 11);
+    ctx.fillStyle = '#9ab0d8'; ctx.fillText(`${m.trade} · ${s.town}`, bx + 40, by + 20);
+    if (s.phase === 'build') {
+      ctx.fillStyle = '#fff6e0';
+      ctx.fillText('The yard works through the night...', bx + 6, by + 46);
+      const k = clamp(s.t / 4.5, 0, 1);
+      box(ctx, ink, bx + 6, by + 54, bw - 12, 8); box(ctx, '#ffd34d', bx + 7, by + 55, Math.round((bw - 14) * k), 6);
+      if ((Math.floor(this.clock * 6) & 1) === 0) box(ctx, '#fff6c0', bx + 8 + Math.round((bw - 18) * k), by + 50, 2, 2);
+    } else {
+      const text = s.lines[s.line], shown = text.slice(0, Math.floor(s.t * 45));
+      ctx.fillStyle = '#fff6e0';
+      wrap(shown, 33, 5).forEach((l, i) => ctx.fillText(l, bx + 6, by + 34 + i * 8));
+      ctx.fillStyle = '#9ab0d8'; ctx.textAlign = 'right';
+      ctx.fillText(`${s.line + 1}/${s.lines.length} ▸`, bx + bw - 4, by + bh - 3);
+    }
+    ctx.restore();
+  }
+
+  /** One vehicle with the crew aboard, round the current origin (waterline / deck at y = 0). */
+  private drawVehicleSprite(id: VehicleId, moving: boolean, alpha = 1) {
+    const ctx = this.ctx, g = this.game;
+    const crew = (dy: number, seated: boolean) => {
+      for (let i = 0; i < 4; i++) {
+        const seat = boatPose(i);
+        ctx.save();
+        ctx.translate(seat.x, seat.y + dy + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
+        avatar(ctx, g.heroes[i].job, seated ? 0 : this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
+        ctx.restore();
+      }
+    };
+    void alpha;
+    if (id === 'canoe') { canoeBack(ctx, this.clock); crew(3, true); canoeFront(ctx, this.clock, moving, [0, 1, 2, 3].map(i => boatPose(i).x)); }
+    else if (id === 'ship') { shipBack(ctx, this.clock, moving); crew(-10, false); shipFront(ctx, this.clock, moving); }
+    else { airshipBack(ctx, this.clock); crew(-10, false); airshipFront(ctx, this.clock); }
   }
 
   private explore(dt = 1 / 30) {
@@ -3138,7 +3417,11 @@ export class World {
     if (this.moving) this.walkT += dt * (1 - 0.3 * this.climb);   // shorter, slower steps uphill
     if (pc) {
       const hs = cam.heroScale;
-      if (this.boatT > 0.5) {
+      if (this.flight) {
+        const bs = proj(pc.x, pc.y);
+        if (bs) for (let i = 0; i < 4; i++) { const seat = boatPose(i); this.heroAt[i] = { x: bs.x + seat.x * hs, y: bs.y + (seat.y - 10 - 10 - this.flight.alt * 60) * hs, d: bs.d }; }
+        this.drawAirship(at, bs, hs);
+      } else if (this.boatT > 0.5) {
         // At sea (t373u): while a fight is staged the battle party stands in for the little crew, so
         // the boat and its riders fade out as the stage comes in and back in as it leaves.
         const bs = proj(pc.x, pc.y);
@@ -3213,7 +3496,11 @@ export class World {
             ctx.translate(0, -hop);
             // Climbing: hunched into the slope a little (seen from behind, the shoulders drop).
             if (this.climb > 0.05 && !still) ctx.scale(1, 1 - 0.07 * this.climb);
+            // Wading (water.ts): the water line cuts the heroes off at the knees or the waist.
+            const wl = this.wade > 0.03 && !fall && !hop ? waterLine(this.wade) : 0;
+            if (wl) { ctx.save(); ctx.beginPath(); ctx.rect(-40, -90, 80, 90 - wl); ctx.clip(); }
             drawHero(ctx, g, i, null, still || hop ? 0 : this.walkT + i * 0.031);
+            if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
           }, 0, true);
         }
@@ -3258,6 +3545,7 @@ export class World {
     if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
     this.drawHp();
     this.drawTalk();
+    this.drawVehicleScene();
     if (this.ripples.length) this.ripples = drawRipples(ctx, this.ripples, dt);
     this.drawOpening();
     this.drawFloats();
@@ -3588,19 +3876,24 @@ export class World {
    */
   /** The boat with the little crew in it (overworld at sea), at `alpha` (faded out while a fight is staged). */
   private drawBoat(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number, alpha: number) {
-    const ctx = this.ctx, g = this.game;
+    const ctx = this.ctx;
     at(bs, hs, () => {
-      ctx.globalAlpha = alpha;
-      boatBack(ctx, this.clock);
-      for (let i = 0; i < 4; i++) {
-        const seat = boatPose(i);
-        ctx.save();
-        ctx.translate(seat.x, seat.y + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-        avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
-        ctx.restore();
-      }
-      boatFront(ctx, this.clock, this.moving);
+      // Boarding and stepping off ease the vessel in and out (boatT 0.5..1), sliding up from the water.
+      const k = clamp((this.boatT - 0.5) * 2, 0, 1);
+      ctx.globalAlpha = alpha * (0.35 + 0.65 * k);
+      ctx.translate(0, Math.round((1 - k) * 4));
+      this.drawVehicleSprite(this.vessel, this.moving, alpha);
       ctx.globalAlpha = 1;
+    }, 0, true);
+  }
+
+  /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
+  private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number) {
+    const fl = this.flight!, ctx = this.ctx;
+    at(bs ? { ...bs, d: bs.d + 0.2 } : null, hs, () => airshipShadow(ctx, fl.alt), 0, true);
+    at(bs, hs, () => {
+      ctx.translate(0, -Math.round(10 + fl.alt * 60));
+      this.drawVehicleSprite('airship', this.moving);
     }, 0, true);
   }
 
@@ -4473,6 +4766,7 @@ export class World {
 
   /** A tap on the world canvas (logical 180x320 coordinates). Returns true when it was used. */
   tap(x: number, y: number, cssPerUnit = 2): boolean {
+    if (this.vscene) return this.tapVehicleScene();
     const s = this.inside;
     if (!s && this.skipArrival()) return true;
     if (!s && this.skipChat()) return true;
