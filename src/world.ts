@@ -31,7 +31,7 @@ import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, walkGate } from './bigworld/facing';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
-import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, type Cam, type Spot } from './bigworld/view3d';
+import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
@@ -537,7 +537,7 @@ export class World {
     this.walkChart = this.chart.companion({ size: PLAN_WIN, props: false });
     this.g3 = new Ground3D(this.ground);
     this.hf = new Heightfield(game.seed);
-    try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, 0, 1); } catch { /* private mode */ }
+    try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, ZOOM_CHASE, 1); } catch { /* private mode */ }
     const w = game.world;
     const valid = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
     if (!w || !valid(w.p) || !valid(w.f)) {
@@ -2752,17 +2752,25 @@ export class World {
     else if (q.ema < 2 && q.step === 2) { q.step = 1; q.at = this.clock; }
   }
 
-  /** Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera. */
+  /**
+   * Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera (0); pulling in
+   * past it drops to the low camera behind the party's backs (down to ZOOM_CHASE, 2026-12-11).
+   */
   zoomBy(f: number, held = false) {
     // t419u: past the widest chase view a pull-out climbs into the scout camera, and back down first.
     if (!this.inside && f > 0 && ((f < 1 && this.zoomGoal >= 0.999) || (f > 1 && this.scout.goal > 0))) {
       this.scout.nudge(-Math.log2(f), held);
       return;
     }
-    this.zoomGoal = clamp(this.zoomGoal - Math.log2(f) * 0.8, 0, 1);
+    this.zoomGoal = clamp(this.zoomGoal - Math.log2(f) * 0.8, ZOOM_CHASE, 1);
     try { localStorage.setItem(ZOOM_KEY, String(Math.round(this.zoomGoal * 100) / 100)); } catch { /* private mode */ }
   }
-  toggleZoom() { if (this.scout.up) { this.scout.set('walk'); return; } this.zoomBy(this.zoomGoal > 0.5 ? 4 : 0.25); }
+  /** Double tap: close <-> wide (from the low chase camera, back to close). */
+  toggleZoom() {
+    if (this.scout.up) { this.scout.set('walk'); return; }
+    const to = this.zoomGoal > 0.5 || this.zoomGoal < -0.05 ? 0 : 1;
+    this.zoomBy(Math.pow(2, (this.zoomGoal - to) / 0.8));
+  }
   /** Two-finger drag (logical px, up negative) climbs or descends the scout camera (t419u). */
   scoutDrag(dy: number) { if (!this.inside) this.scout.nudge(-dy / 110); }
   /** Fingers lifted after a pinch or drag: the scout camera settles on a stop. */
@@ -2793,7 +2801,9 @@ export class World {
     const right = norm(cross(up, p));
     const dt = clamp(this.clock - this.drawClock, 0, 0.1);
     this.drawClock = this.clock;
-    this.zoom += (this.zoomGoal - this.zoom) * Math.min(1, dt * 6);
+    // The low chase camera (zoom < 0) is for walking: fights, arrivals and interiors ease back to the close view.
+    const zoomTo = this.battle || this.arrival || this.inside ? Math.max(0, this.zoomGoal) : this.zoomGoal;
+    this.zoom += (zoomTo - this.zoom) * Math.min(1, dt * 6);
     // A fight on the map (design §3.3): no cut; the camera eases in while the party and foes take
     // their battle spots, then eases back out as the party walks on.
     const staged = !!this.battle && !this.inside;

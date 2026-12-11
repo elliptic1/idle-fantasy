@@ -41,11 +41,13 @@ function make(pxPerTile: number, heroScale: number): Cam { return camOf(pxPerTil
  * flat-ground vanishing line at row `hy`, altitude drawn at `vz`. The chase views use the defaults;
  * the scout camera (scoutcam.ts, t419u) climbs and tilts with the same model.
  */
-export function camOf(pxPerTile: number, heroScale: number, pitch = PITCH, hy = 74, vz = 0.42): Cam {
+export function camOf(pxPerTile: number, heroScale: number, pitch = PITCH, hy = 74, vz = 0.42, flat = 1): Cam {
   const h = (PARTY_Y - hy) / pxPerTile;
   const dp = h / Math.tan(pitch * Math.PI / 180);
   const f = (PARTY_Y - hy) * dp / h;
-  const rv = 520 * (h / 10.1);
+  // `flat` > 1 softens the exaggerated near curve (the low chase camera would otherwise see the
+  // horizon sink to the heroes' knees).
+  const rv = 520 * (h / 10.1) * flat;
   return { f, h, dp, hy, rv, d1: dp + Math.sqrt(2 * rv * h), vz, heroScale };
 }
 
@@ -54,12 +56,45 @@ export const CLOSE = make(PX_CLOSE, 1);
 export const WIDE = make(PX_CLOSE / 2, 0.5);
 
 /**
- * Camera for a zoom between close (0) and wide (1). `closer` > 1 eases in past the close view (a
- * fight on the map: about 1.35x); map hero sprites keep their scale, the battle staging scales them.
+ * 2026-12-11 (Todd: "get closer and more down on their level"): pinching in past the close view
+ * (zoom below 0, down to ZOOM_CHASE) lowers the camera behind the party's backs and tilts it up
+ * toward the horizon, all four heroes still in frame. The far end of that pull: pixels per tile at
+ * the party, hero scale (1.5: the hi-res hero sprites' own scale), pitch (degrees), the flat-ground
+ * vanishing row and the curvature softening (see camOf).
+ */
+export const ZOOM_CHASE = -1;
+export const CHASE = { px: 27, hero: 1.5, pitch: 22, hy: 124, flat: 3 } as const;
+const CLOSE_SPEC = { px: PX_CLOSE, hero: 1, pitch: PITCH, hy: 74, flat: 1 };
+
+/**
+ * The chase pull's parameters at `t` (0 the close view .. 1 the low chase camera): one eased curve
+ * (smoothstep) drives everything, scale geometrically so the pinch feels even. Pure; continuous and
+ * monotonic in `t` (closer, lower, flatter as t grows).
+ */
+export function chaseSpec(t: number) {
+  const u = Math.max(0, Math.min(1, t)), s = u * u * (3 - 2 * u);
+  const lerp = (a: number, b: number) => a + (b - a) * s;
+  return {
+    px: CLOSE_SPEC.px * Math.pow(CHASE.px / CLOSE_SPEC.px, s),
+    hero: lerp(CLOSE_SPEC.hero, CHASE.hero),
+    pitch: lerp(CLOSE_SPEC.pitch, CHASE.pitch),
+    hy: lerp(CLOSE_SPEC.hy, CHASE.hy),
+    flat: lerp(CLOSE_SPEC.flat, CHASE.flat),
+  };
+}
+
+/**
+ * Camera for a zoom between the low chase view (ZOOM_CHASE, -1), close (0) and wide (1). `closer` > 1
+ * eases in past the view (a fight on the map: about 1.35x); map hero sprites keep their scale, the
+ * battle staging scales them.
  */
 export function camAt(zoom: number, closer = 1): Cam {
-  const z = Math.max(0, Math.min(1, zoom));
+  const z = Math.max(ZOOM_CHASE, Math.min(1, zoom));
   if (z === 0 && closer === 1) return CLOSE;
+  if (z < 0) {
+    const c = chaseSpec(z / ZOOM_CHASE);
+    return camOf(c.px * closer, c.hero, c.pitch, c.hy, 0.42, c.flat);
+  }
   // Interpolate pixels-per-tile geometrically so the zoom feels even.
   const px = PX_CLOSE * Math.pow(0.5, z) * closer;
   return make(px, 1 - 0.5 * z);
