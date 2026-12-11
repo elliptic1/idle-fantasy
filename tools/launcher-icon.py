@@ -1,14 +1,14 @@
-#!/usr/bin/env python3
-"""Launcher + web icons from app-icon concept B2: concept B (the splash's vertical sword with three
-small Purple Gems and sparkles, on a dark indigo background) with a shorter blade and a longer,
-brighter grip and bigger pommel so the hilt reads at launcher size.
+"""Launcher + web icons from app-icon concept S1: the new-game splash/title screen as an icon. The splash
+sky (public/title/title-sky-180x320.png, top square at 3x) behind the splash sword with its dithered cyan
+glow and sparkles, using the B2 bigger hilt (longer grip recoloured to the splash's maroon/red wrap,
+bigger gold pommel) so the hilt reads at launcher size.
 
-Source: docs/brand/app-icon-sword/concept-B2-adaptive-{foreground,background}-432.png and
-concept-B2-play-512.png (made by docs/brand/app-icon-sword/b2/make_icons_b2.py). Writes:
+Source: docs/brand/app-icon-sword/concept-S1-adaptive-{foreground,background}-432.png and
+concept-S1-play-512.png (made by docs/brand/app-icon-sword/s1/make_s1.py). Writes:
   android/app/src/main/res/mipmap-<dpi>/ic_launcher_{foreground,background,monochrome}.png  (108dp)
   android/app/src/main/res/mipmap-<dpi>/ic_launcher{,_round}.png                          (48dp legacy)
   public/icon-512.png, public/icon-192.png, public/apple-touch-icon.png
-  docs/brand/app-icon-sword/concept-B2-applied-preview.png (circle + squircle masks, 512 icon)
+  docs/brand/app-icon-sword/concept-S1-applied-preview.png (circle + squircle masks, 512 icon)
 Then run tools/dev-badge.py so the debug build keeps its DEV badge on the new icon.
 """
 from pathlib import Path
@@ -19,9 +19,9 @@ SRC = ROOT / 'docs/brand/app-icon-sword'
 RES = ROOT / 'android/app/src/main/res'
 DPI = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
 
-fg = Image.open(SRC / 'concept-B2-adaptive-foreground-432.png').convert('RGBA')
-bg = Image.open(SRC / 'concept-B2-adaptive-background-432.png').convert('RGBA')
-play = Image.open(SRC / 'concept-B2-play-512.png').convert('RGBA')
+fg = Image.open(SRC / 'concept-S1-adaptive-foreground-432.png').convert('RGBA')
+bg = Image.open(SRC / 'concept-S1-adaptive-background-432.png').convert('RGBA')
+play = Image.open(SRC / 'concept-S1-play-512.png').convert('RGBA')
 assert fg.size == bg.size == (432, 432) and play.size == (512, 512)
 
 # Safe zone: everything drawn in the foreground must sit inside the 66dp circle (r = 132px at 432).
@@ -95,5 +95,5 @@ for size in (192, 96, 48):
     sheet.alpha_composite(circle(v), (x, 20))
     sheet.alpha_composite(squircle(v), (x, 260))
     x += 220
-sheet.save(SRC / 'concept-B2-applied-preview.png')
+sheet.save(SRC / 'concept-S1-applied-preview.png')
 print(f'safe zone ok ({far:.1f}px <= 132); wrote mipmaps for {", ".join(DPI)}, web icons and the preview')

@@ -20,7 +20,7 @@ make_icons.py regenerates the concept PNGs.
 (When these concepts were made the launcher icon was unchanged; concept B was later applied, and is now
 replaced by B2 below.)
 
-## Concept B2: more hilt (current launcher icon)
+## Concept B2: more hilt
 
 Todd liked the concept B sword but found it all blade with no visible handle. B2 keeps concept B's
 composition and changes only the sword:
@@ -39,3 +39,22 @@ Files:
 
 To regenerate: python3 docs/brand/app-icon-sword/b2/make_sword_b2.py; python3 docs/brand/app-icon-sword/b2/make_icons_b2.py;
 python3 tools/launcher-icon.py; python3 tools/dev-badge.py.
+
+## Concept S1: the splash screen as the icon (current launcher icon)
+
+Todd: "I think the splash screen already figured out the icon." S1 is the new-game title/splash art, still
+with the bigger B2 hilt (the earlier ask: the hilt must be clearly visible). A sunrise variant (B3c) was tried
+and dropped.
+- Background: the splash sky. The top 180x180 of public/title/title-sky-180x320.png (deep indigo to purple,
+  pixel stars and sparkles), 3x nearest-neighbour to 540, centre-cropped to 432/512.
+- Foreground: the splash sword (icy blade, gold curved crossguard with red gem) with the B2 longer grip and
+  bigger gold pommel; the grip is recoloured to the splash's maroon/red wrap, slightly brightened to read at
+  48 px. Around it the splash's dithered cyan glow (#7ff6ee), regenerated for the new hilt shape, and the
+  splash's cyan sparkles, the outer ones moved inward. No title text, no outline.
+  The furthest foreground pixel is 119.9 px from the centre (alpha > 8; safe zone 132).
+
+Files: s1/make_s1.py (run: python3 docs/brand/app-icon-sword/s1/make_s1.py . docs/brand/app-icon-sword/b2/sword-b2.png
+docs/brand/app-icon-sword); concept-S1-play-512.png, concept-S1-adaptive-foreground-432.png,
+concept-S1-adaptive-background-432.png (sha256 e1cb57dd..., b72ad6f0..., 7362d8b5...);
+concept-S1-applied-preview.png from tools/launcher-icon.py. Then python3 tools/launcher-icon.py;
+python3 tools/dev-badge.py.
