@@ -2320,9 +2320,11 @@ function boot() {
   analytics.log('splash_view', { ui_surface: 'cold_start', outcome: 'tap', app_session_n: analytics.sessionNumber });
   // The splash waits for a genuine tap (src/splash.ts); only then does the game, and with it the
   // "While you were away" summary (startGame -> showAway), appear.
+  splashUp = true;   // the world is frozen until the tap (worldRuns)
   showTitle(root, {
     continuing: game.introSeen,
     onStart: () => {
+      splashUp = false;
       document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
       startAudio();
       sfx('select');
@@ -2342,6 +2344,7 @@ function startAudio() {
 /** t420u: back after more than 5 minutes away, the splash shows again and waits for a tap; the
  *  "While you were away" summary comes only after that tap. */
 let hiddenAt: number | null = null;
+/** The title splash is up (cold start or resume): no gameplay at all until it is tapped. */
 let splashUp = false;
 function resumeSplash() {
   if (splashUp || !game.introSeen || townScene) return;
@@ -2557,8 +2560,9 @@ function frame(now: number) {
   previous = now;
   if (!active) return;
   // A new game's party waits at the world start (no walking, no fights, no XP, no world clock) until
-  // the first story and the hometown opening are over; a replay of the opening holds it too.
-  if (panel !== 'away' && worldRuns(game, { playing, townScene })) {
+  // the first story and the hometown opening are over; a replay of the opening holds it too. Every
+  // game is held while the title splash is up (Todd: no gameplay until the splash is tapped).
+  if (panel !== 'away' && worldRuns(game, { playing, townScene, splash: splashUp })) {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     const inside = !!world.interior;

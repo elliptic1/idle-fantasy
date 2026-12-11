@@ -157,11 +157,13 @@ export const hometownPending = (g: Pick<Game, 'hometown'>) => g.hometown === fal
 /**
  * Does the world run this frame? (main.ts frame loop.) Todd: on a brand-new game nothing moves
  * (no walking, no fights, no world clock) while the first story is open, nor during the hometown
- * scene; the world starts once the heroes have left town. An existing game runs under its
- * overlays as before, except while the hometown scene is being replayed.
+ * scene; the world starts once the heroes have left town. Nothing runs while the title splash is
+ * up either, cold start or resume (Todd: "no gameplay until they tap on that splash screen"): the
+ * world starts only after the tap. An existing game runs under its other overlays as before,
+ * except while the hometown scene is being replayed.
  */
-export function worldRuns(g: Pick<Game, 'hometown'>, s: { playing: boolean; townScene: boolean }) {
-  return !s.townScene && (s.playing || !hometownPending(g));
+export function worldRuns(g: Pick<Game, 'hometown'>, s: { playing: boolean; townScene: boolean; splash?: boolean }) {
+  return !s.splash && !s.townScene && (s.playing || !hometownPending(g));
 }
 
 /**
