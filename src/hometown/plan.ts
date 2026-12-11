@@ -5,7 +5,7 @@
 //
 // This module is pure (no DOM): the save flag, the finishing step that hands out the starter
 // weapons, and the timeline the scene (scene.ts) plays. Tests drive it directly.
-import type { Game } from '../economy';
+import { settleAbsence, type Game } from '../economy';
 
 /** Units: the town is laid out on a 240 x 232 grid (one unit = one sprite pixel at scale 1). */
 export const TOWN_W = 240, TOWN_H = 232;
@@ -140,6 +140,16 @@ export function focusPoint(list: readonly Beat[], t: number): Pt {
 }
 
 // ---- save --------------------------------------------------------------------------
+
+
+/**
+ * Time away (app resumed): settled as usual, except for a new game still at home (the first story
+ * or the hometown opening), where the clock just moves on: nothing is earned or walked.
+ */
+export function settleAway(g: Game, now: number) {
+  if (hometownPending(g)) g.stamp = Math.max(g.stamp, now);
+  else settleAbsence(g, now);
+}
 
 /** A new game that has not played the hometown opening yet. */
 export const hometownPending = (g: Pick<Game, 'hometown'>) => g.hometown === false;

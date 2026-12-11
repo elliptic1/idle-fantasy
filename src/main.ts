@@ -8,7 +8,7 @@ import { avatar, camp, item } from './art';
 import {
   bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
   ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
-  SAVE_KEY, settleAbsence, slots, upgrade, upgradeBest, upgradeCost, type Row,
+  SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
 import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
@@ -18,7 +18,7 @@ import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
-import { finishHometown, hometownPending, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
+import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
@@ -2434,7 +2434,7 @@ function updateActivity() {
     const longAway = splashOnResume(hiddenAt, Date.now());
     hiddenAt = null;
     if (longAway && playing) resumeSplash();
-    settleAbsence(game, Date.now());
+    settleAway(game, Date.now());   // nothing accrues while a new game is still at home
     world.resync();
     quests?.syncOffline(); // [quests] credit time away
     syncNotifications(true);

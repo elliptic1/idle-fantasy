@@ -854,8 +854,6 @@ export function markGranted(g: Game, token: string) {
 }
 
 export function settleAbsence(g: Game, now: number) {
-  // A new game still at home (the first story / hometown opening): time away earns and walks nothing.
-  if (g.hometown === false) { g.stamp = Math.max(g.stamp, now); return; }
   const elapsed = (now - g.stamp) / 1000;
   // t378u: the part of this absence covered by Haste pays HASTE.mult x.
   const haste = 1 + (HASTE.mult - 1) * hasteShare(g, g.stamp, now);
@@ -1007,7 +1005,9 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (g.world) ensureCamps(g.seed, g.world);
     // Mountains pass 3: never left standing on ground that has since become cliff.
     if (g.world) rescueParty(g.seed, g.world);
-    settleAbsence(g, now);
+    // A new game still at home (first story / hometown opening): time away earns and walks nothing.
+    if (g.hometown === false) g.stamp = Math.max(g.stamp, now);
+    else settleAbsence(g, now);
     return g as Game;
   } catch {
     return newGame(now);

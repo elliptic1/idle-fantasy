@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import {
-  armedAt, beatAt, beats, finishHometown, GATE, worldRuns, heroAt, hometownPending, MARCH_T0, REVEAL_T0, TOTAL, type TownHero,
+  armedAt, beatAt, beats, finishHometown, GATE, settleAway, worldRuns, heroAt, hometownPending, MARCH_T0, REVEAL_T0, TOTAL, type TownHero,
 } from '../src/hometown/plan';
 
 const HEROES: TownHero[] = E.heroNames.map((name, i) => ({ name, job: i, weapon: `Weapon ${i}` }));
@@ -110,7 +110,8 @@ for (const how of ['finished', 'skipped'] as const) {
     assert.equal(W.clock, c0, 'world clock stopped');
     // The app is closed for three hours mid-story: nothing accrues.
     const xp = g.xp, gold = g.gold;
-    E.settleAbsence(g, g.stamp + 3 * 3600_000);
+    settleAway(g, g.stamp + 3 * 3600_000);
+    assert.equal(hometownPending(E.readSave(JSON.stringify(g), g.stamp + 3 * 3600_000)), true);
     assert.equal(g.pending, null, 'no time away credited');
     assert.equal(g.xp, xp); assert.equal(g.gold, gold);
     assert.deepEqual(g.world!.p, p0);
