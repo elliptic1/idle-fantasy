@@ -1,10 +1,10 @@
 // t387u: the Heroes screen shows each hero once, on one card: name, job, level, HP bar, four
-// icon stats, and the hero-level and job-level buttons (cost, Max, greyed when unaffordable).
+// icon stats, the Level up button (cost, Max, greyed when unaffordable) and, since the job
+// milestones (2026-12-10), the next job ability by level instead of a job-level button.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { CARD_STATS, heroCardModel, heroCards } from '../src/ui/heroCards';
-import { jobLevelCost } from '../src/jobs/progression';
 
 test('one card per hero, each with name, job, level, HP and four icon stats', () => {
   const g = E.newGame(0, 7);
@@ -25,21 +25,19 @@ test('one card per hero, each with name, job, level, HP and four icon stats', ()
   assert.equal(half.hp.now, Math.round(half.hp.max / 2));
 });
 
-test('level and job-level buttons: cost text, greyed when unaffordable, Max at the cap', () => {
+test('Level up button: cost text, greyed when unaffordable, Max at the cap; no job-level button', () => {
   const g = E.newGame(0, 7);
   g.xp = 0;
   const poor = heroCardModel(g, 0);
   assert.equal(poor.levelBtn.text, `${E.format(E.levelCost(1))} XP`);
   assert.equal(poor.levelBtn.what, 'Level up');
-  assert.equal(poor.jobBtn.what, 'Job level up');
   assert.equal(poor.levelBtn.disabled, true);
-  assert.equal(poor.jobBtn.text, `${E.format(jobLevelCost(1, poor.jl))} XP`);
-  assert.equal(poor.jobBtn.disabled, true);
+  assert.equal('jobBtn' in poor, false, 'no Job level up button');
+  assert.equal('jl' in poor, false, 'no job level on the card');
   assert.match(poor.levelBtn.label, /^Level up Mira to 2 for .* XP$/);
   g.xp = 1_000_000;
   const rich = heroCardModel(g, 0);
   assert.equal(rich.levelBtn.disabled, false);
-  assert.equal(rich.jobBtn.disabled, false);
   g.heroes[0].level = E.levelCap(g);
   const capped = heroCardModel(g, 0);
   assert.equal(capped.levelBtn.text, 'Max');
@@ -55,8 +53,18 @@ test('Todd 2026-12-10: card buttons sit in their own row (never over the HP or s
   assert.match(rule('.hc-acts'), /grid-column: 1 \/ -1/, 'the buttons span the card under the text');
   assert.match(rule('.hc-btn'), /min-height: 44px/, 'big tap targets');
   const ui = readFileSync(new URL('../src/jobs/ui.ts', import.meta.url), 'utf8');
-  assert.match(ui, /Job level cap \$\{/);
-  assert.match(ui, /PixelModal\('Levels and job levels'\)/);
+  assert.doesNotMatch(ui, /Job level cap|JL \$\{|Job level up/, 'no job-level chips or buttons (job milestones)');
+  assert.match(ui, /PixelModal\('Levels and jobs'\)/);
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.match(main, /`Level cap \$\{levelCap\(game\)\}`/);
+});
+
+test('job milestones: the card shows the next job ability and its level ("Lv 5: Sunder")', () => {
+  const g = E.newGame(0, 7);
+  const m = heroCardModel(g, 0); // Mira, Warrior, Lv 1
+  assert.deepEqual(m.next && { lv: m.next.lv, name: m.next.name }, { lv: 'Lv 5', name: 'Sunder' });
+  g.heroes[0].level = 12;
+  assert.deepEqual(heroCardModel(g, 0).next && heroCardModel(g, 0).next!.lv, 'Lv 20', 'Brace (Lv 10) is learned at 12');
+  g.renown = 10; g.heroes[0].level = 60;
+  assert.equal(heroCardModel(g, 0).next, null, 'every base ability by Lv 30 (class-change ones need the class change)');
 });

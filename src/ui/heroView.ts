@@ -6,17 +6,18 @@
 //    so the equipped procedural weapon, shield, helmet, armor, cape and ring all show), a rarity glow
 //    from the best equipped tier and, for Epic and Legendary gear, a shimmer and sparkles. Idle
 //    breathing and cloak stir; tap for an attack, then a victory pose; swipe or arrows to switch;
-//  - the job / JL / level banner built into the stage frame;
-//  - big equipment icons, HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the next one,
-//    Change job / Level up / Job level up in a bar under the scrolling body (v3: always on screen
+//  - the job / level banner built into the stage frame;
+//  - big equipment icons, HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the ones still
+//    to come by hero level ("Lv 20: Twin Cleave"; job milestones, 2026-12-10),
+//    Change job / Level up in a bar under the scrolling body (v3: always on screen
 //    with the hero); after any of them the body scrolls back to the stage and heroReveal.ts plays.
 // Everything on the stage is drawn at one pixel grid: the backdrop at sprite-pixel resolution, then
 // the whole stage scaled by the same integer k with nearest-neighbour sampling.
 import { format, heroNames, slots, type Game } from '../economy';
 import { drawHeroPortrait, PORTRAIT_BOX, type PortraitPose } from '../party';
 import { jobOf } from '../jobs/data';
-import { jobLevel, isPromoted } from '../jobs/state';
-import { jobTitle, learnedAbilities, nextAbility } from '../jobs/progression';
+import { isPromoted } from '../jobs/state';
+import { jobTitle, learnedAbilities, milestoneText, upcomingAbilities } from '../jobs/progression';
 import { rarityOf } from '../treasure';
 import { BASE, setBase } from '../projection';
 import { PixelBar, PixelButton, PixelPanel } from './pixel';
@@ -36,10 +37,7 @@ export interface HeroViewDeps {
   levelUp: (i: number) => void;
   /** Open the job picker for hero i. */
   changeJob: (i: number) => void;
-  /** t387u: the Heroes card's job-level button, and the spells the old rows listed (optional). */
-  jobLabel?: (i: number) => string;
-  canJob?: (i: number) => boolean;
-  jobUp?: (i: number) => void;
+  /** t387u: the spells the old rows listed (optional). */
   spellText?: (i: number) => { known: string; next?: string };
   sound: (s: 'select' | 'hit' | 'victory') => void;
   onClose: () => void;
@@ -322,9 +320,9 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     }
   };
 
-  // ---- the reveal after a level / job level / job change ----------------------------------------
+  // ---- the reveal after a level / job change / class change ----------------------------------------
   const snaps: (HeroSnap | undefined)[] = [];
-  const snapOf = (n: number): HeroSnap => ({ level: g.heroes[n].level, job: g.heroes[n].job, jl: jobLevel(g, n), adult: isPromoted(g, n) });
+  const snapOf = (n: number): HeroSnap => ({ level: g.heroes[n].level, job: g.heroes[n].job, adult: isPromoted(g, n) });
   /** The look from before the change (sprite, bounds, backdrop), held until the swap. */
   let old: { art: HTMLCanvasElement; bbox: typeof bbox } | null = null;
   let frozenBack: HTMLCanvasElement | null = null;
@@ -382,7 +380,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
 
   function setBanner() {
     banner.replaceChildren(
-      d.node('strong', 'hv-job', `${jobTitle(g, i)} · JL ${jobLevel(g, i)}`),
+      d.node('strong', 'hv-job', jobTitle(g, i)),
       d.node('span', 'hv-lv', `Lv ${g.heroes[i].level}`),
     );
   }
@@ -397,7 +395,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
 
   function render() {
     const h = g.heroes[i], job = jobOf(h.job);
-    // Did this hero just level, job-level or change job? Then celebrate it on the stage.
+    // Did this hero just level up, change job or grow up? Then celebrate it on the stage.
     const snap = snapOf(i), r = revealFor(snaps[i], snap, jobTitle(g, i));
     snaps[i] = snap;
     if (r) reveal(r);
@@ -439,7 +437,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const abil = PixelPanel('hv-abilities', undefined, 'details') as HTMLDetailsElement;
     abil.open = abilOpen;
     abil.addEventListener('toggle', () => { abilOpen = abil.open; });
-    const learned = learnedAbilities(g, i), nx = nextAbility(g, i);
+    const learned = learnedAbilities(g, i), soon = upcomingAbilities(g, i);
     const sum = d.node('summary', 'hv-abil-sum');
     const spellCount = d.spellText ? d.spellText(i).known.split(', ').filter(x => x && x !== 'None yet').length : 0;
     sum.append(d.node('span', 'hv-h', 'Abilities'), d.node('small', 'hv-abil-peek',
@@ -449,7 +447,17 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     for (const a of learned) list.append(d.node('span', 'stat-chip', a.name));
     if (!learned.length) list.append(d.node('small', 'panel-meta', 'None yet'));
     abil.append(list);
-    if (nx) abil.append(d.node('small', 'next', `Next: ${nx.name} at JL ${nx.jl}. ${nx.desc}`));
+    if (soon.length) {
+      // Job milestones: what this job teaches next, by hero level.
+      abil.append(d.node('h3', 'hv-h', 'Coming up'));
+      const up = d.node('ul', 'hv-upcoming');
+      for (const a of soon) {
+        const li = d.node('li', '', milestoneText(a));
+        li.title = a.desc;
+        up.append(li);
+      }
+      abil.append(up);
+    }
     if (d.spellText) {
       const sp = d.spellText(i);
       abil.append(d.node('h3', 'hv-h', 'Spells'), d.node('small', 'spells', sp.known));
@@ -459,14 +467,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const lv = d.button(d.levelLabel(i), 'buy xp-buy', () => { d.levelUp(i); render(); });
     actionLabel(lv, d.levelLabel(i));
     lv.disabled = !d.canLevel(i);
-    const row: HTMLElement[] = [job2, lv];
-    if (d.jobLabel && d.jobUp) {
-      const jb = d.button(d.jobLabel(i), 'buy xp-buy', () => { d.jobUp!(i); render(); });
-      actionLabel(jb, d.jobLabel(i).replace('Job level up', 'Job level'));
-      jb.disabled = !(d.canJob?.(i) ?? true);
-      row.push(jb);
-    }
-    acts.replaceChildren(...row);
+    acts.replaceChildren(job2, lv);
     info.replaceChildren(gear, statWin, abil);
     measure();
     layout();

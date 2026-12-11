@@ -106,7 +106,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   animation: px-pop .18s steps(3);
 }
 .notice.loot { bottom: 26%; --win: var(--win-gold); border-image-source: var(--frame-gold); }
-.notice.level { --win: var(--win-green); border-image-source: var(--frame-green); }
+.notice.level { --win: var(--win-green); border-image-source: var(--frame-green); z-index: 21; }   /* job milestones: "Level up!" shows over the Heroes and Hero sheets that caused it */
 .notice.region, .notice.boss { --win: var(--win-purple); }
 .notice > div { min-width: 0; }
 .notice strong, .notice small { display: block; overflow-wrap: anywhere; }
@@ -336,7 +336,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 }
 button.stat-chip.cc-chip { min-height: 32px; color: var(--gold-hi); }
 button.stat-chip.cc-chip.on { color: #2a1808; }
-/* Job card: [portrait over a small Job button] [info] [JL button]. */
+/* Job card: [portrait over a small Job button] [info] (the job picker rows reuse parts of it). */
 .job-card { align-items: flex-start; }
 .job-side { display: flex; flex-direction: column; align-items: center; gap: var(--px); flex: none; }
 .job-btn { min-height: 28px; width: 100%; padding-inline: calc(2 * var(--px)); font-size: var(--fs-xs); }
@@ -432,6 +432,10 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hv-ability-list { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); }
 .hv-abilities .next { display: block; margin-top: calc(2 * var(--px)); color: #a8acc8; font-size: var(--fs-xs); line-height: 1.3; }
 .hv-abilities .spells { display: block; font-size: var(--fs-xs); line-height: 1.3; }
+/* Job milestones (2026-12-10): abilities still to come, "Lv 20: Twin Cleave". */
+.hv-upcoming, .jp-ladder { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--px); font-size: var(--fs-xs); line-height: 1.3; color: #a8acc8; }
+.hv-upcoming li, .jp-ladder li { overflow-wrap: anywhere; }
+.jp-ladder li.have { color: var(--gold-hi); }
 /* Actions: a bar under the scrolling body, always on screen with the hero (v3). */
 .hv-actions {
   flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(2 * var(--px));
@@ -681,8 +685,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-lv { flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--xp); font-variant-numeric: tabular-nums; }
 .hc-job { display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
 .hc-jobname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hc-jl { flex: none; display: inline-flex; align-items: center; gap: var(--px); color: var(--gold); }
-.hc-jl .px-icon, .hc-hp .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
+.hc-hp .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
 .hc-hp { display: flex; align-items: center; gap: calc(2 * var(--px)); }
 .hc-hpbar { flex: 1; min-width: calc(14 * var(--px)); height: calc(4 * var(--px)); }
 .hc-hpnum { flex: none; font: 700 var(--fs-s)/1 var(--font); color: #ffc0b0; font-variant-numeric: tabular-nums; }
@@ -696,6 +699,12 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-btn-words { display: grid; min-width: 0; line-height: 1.15; }
 .hc-btn-what, .hc-btn-cost { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hc-btn-cost { font-size: var(--fs-s); opacity: .9; font-variant-numeric: tabular-nums; }
+/* Job milestones (2026-12-10): beside Level up, the next job ability and its level. */
+.hc-next { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; padding-inline: calc(2 * var(--px)); }
+.hc-next .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
+.hc-next-words { display: grid; min-width: 0; line-height: 1.15; }
+.hc-next-k { font: 700 var(--fs-s)/1.15 var(--font); color: #a8acc8; }
+.hc-next-v { font: 700 var(--fs-s)/1.2 var(--font); color: var(--gold-hi); overflow-wrap: anywhere; }
 @container (max-width: 360px) { .hc-stats { grid-template-columns: repeat(2, auto); } }
 /* t397u: Gear paper doll (ui/gearDollView.ts). Hero tabs, then one hero with items where worn. */
 .doll-wrap { margin-bottom: calc(3 * var(--px)); }

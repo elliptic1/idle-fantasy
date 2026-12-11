@@ -9,15 +9,13 @@
 //   a real day's income = a day away (tapered, capped like real time away) plus a 30-minute session.
 // A tier grants tier.days x tier.bonus units, split between gold and XP toward the current
 // bottleneck, and never more of either than the party could spend before its caps (hero level cap,
-// job level cap, Armory tier cap, gear upgrade cap). The amounts are frozen into a quote when the
+// Armory tier cap, gear upgrade cap). The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
   ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
-import { jobLevelCap, jobLevelCost } from '../jobs/progression';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
-import { jobLevel } from '../jobs/state';
 
 /** Pack sizes in days of need, smallest to largest, with mild volume bonuses. */
 export const TIERS = [
@@ -48,14 +46,12 @@ export function dayIncome(g: Game): Bundle {
   return { xp: r.xp * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }
 
-/** Everything the party could still spend before its caps: hero and job levels, Armory tiers, upgrades. */
+/** Everything the party could still spend before its caps: hero levels, Armory tiers, upgrades. */
 export function toCap(g: Game): Bundle {
   let xp = 0, gold = 0;
-  const cap = levelCap(g), jcap = jobLevelCap(g);
-  g.heroes.forEach((h, i) => {
+  const cap = levelCap(g);
+  g.heroes.forEach(h => {
     for (let l = h.level; l < cap; l++) xp += levelCost(l);
-    // Job levels cost more at higher hero levels: price them at the cap (an upper bound of what XP can buy).
-    for (let j = jobLevel(g, i); j < jcap; j++) xp += jobLevelCost(cap, j);
   });
   const tcap = Math.min(MAX_TIER, tierCap(g.level));
   g.gear.forEach((row, i) => {

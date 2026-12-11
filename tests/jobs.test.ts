@@ -6,11 +6,11 @@ import { TYPES } from '../src/sprite-forge.js';
 // Monster families from art.ts ARCHETYPES (art.ts needs a DOM, so the names are listed here).
 const ARCHETYPES_FOR_TESTS = ['Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab', 'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake'];
 import {
-  JOB_IDS, JOB_INDEX, JOB_LEVEL_MAX, JOB_QUEST_FLAGS, JOBS, NEW_PARTY, STARTING_JOBS, jobOf, type JobId,
+  JOB_IDS, JOB_INDEX, JOB_TIER_MAX, JOB_QUEST_FLAGS, JOBS, NEW_PARTY, STARTING_JOBS, jobOf, type JobId,
 } from '../src/jobs/data';
-import { bestJobLevel, jobLevel, jobsState, sanitizeJobsState } from '../src/jobs/state';
+import { bestJobLevel, jobsState, sanitizeJobsState } from '../src/jobs/state';
 import {
-  attuneJob, canJobLevel, changeJob, grantJobUnlock, jobChangeAllowed, jobLevelCap, jobLevelCost, jobLevelUp,
+  afterLevelUp, attuneJob, changeJob, grantJobUnlock, jobChangeAllowed, learnedAbilities,
   jobUnlockStatus, noteTown, refreshUnlocks, setJobFlag, shardsAvailable,
 } from '../src/jobs/progression';
 import { migrateV3toV4 } from '../src/jobs/migrate';
@@ -40,12 +40,12 @@ test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers', () => {
   const colors = new Set<string>();
   for (const j of JOBS) {
     assert.ok(j.abilities.length >= 3 && j.abilities.length <= 5, `${j.id} has 3-5 abilities`);
-    assert.ok(j.abilities.some(a => a.jl === 1), `${j.id} learns something at JL 1`);
-    for (let k = 1; k < j.abilities.length; k++) assert.ok(j.abilities[k].jl >= j.abilities[k - 1].jl, `${j.id} abilities sorted`);
+    assert.ok(j.abilities.some(a => a.tier === 1 && a.lv === 1), `${j.id} learns something at Lv 1`);
+    for (let k = 1; k < j.abilities.length; k++) assert.ok(j.abilities[k].lv >= j.abilities[k - 1].lv, `${j.id} abilities sorted by level`);
     for (const a of j.abilities) {
       assert.ok(!abilityIds.has(a.id), `unique ability id ${a.id}`);
       abilityIds.add(a.id);
-      assert.ok(a.jl >= 1 && a.jl <= JOB_LEVEL_MAX && a.power > 0 && a.cd >= 1, a.id);
+      assert.ok(a.tier >= 1 && a.tier <= JOB_TIER_MAX && a.lv >= 1 && a.lv <= E.MAX_HERO_LEVEL && a.power > 0 && a.cd >= 1, a.id);
       if (a.element) assert.ok(ELEMENTS.includes(a.element), a.id);
       assert.ok(j.ai.includes(a.kind), `${j.id}: the AI uses ${a.kind} (${a.id})`);
     }
@@ -68,7 +68,7 @@ test('job data: unlock prerequisites are acyclic and every job is reachable', ()
     for (const j of JOBS) if (!order.includes(j.id) && (j.unlock?.jobs ?? []).every(([r]) => order.includes(r))) order.push(j.id);
   }
   assert.equal(order.length, JOBS.length, `unreachable: ${JOB_IDS.filter(x => !order.includes(x))}`);
-  for (const j of JOBS) for (const [, lv] of j.unlock?.jobs ?? []) assert.ok(lv >= 1 && lv <= JOB_LEVEL_MAX);
+  for (const j of JOBS) for (const [, lv] of j.unlock?.jobs ?? []) assert.ok(lv >= 1 && lv <= E.MAX_HERO_LEVEL, `${j.id} prerequisite is a hero level`);
   for (const q of JOB_QUEST_FLAGS) {
     assert.ok(q.flag.startsWith('quest:'));
     assert.ok(JOBS[id(q.job)].unlock?.questOrRenown !== undefined, `${q.job} has a renown alternative`);
@@ -80,16 +80,16 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   const g = fresh();
   const st = jobsState(g);
   assert.deepEqual(st.unlocked, ['warrior', 'thief', 'blackmage', 'whitemage', 'monk']);
-  assert.deepEqual(jobUnlockStatus(g, 'paladin').missing, ['Warrior Lv 4', 'White Mage Lv 4', 'Renown 4']);
+  assert.deepEqual(jobUnlockStatus(g, 'paladin').missing, ['a Warrior at Lv 10', 'a White Mage at Lv 10', 'Renown 4']);
 
-  // Knight: Warrior Lv 2 + Renown 2 (free) unlocks on refresh.
-  st.levels[0].warrior = 2;
+  // Knight: a Warrior at Lv 5 + Renown 2 (free) unlocks on refresh.
+  g.heroes[0].level = 5;
   assert.deepEqual(refreshUnlocks(g), []);
   g.renown = 2;
   assert.deepEqual(refreshUnlocks(g), ['knight']);
 
   // Red Mage: needs both mage levels, then 1 shard to attune.
-  st.levels[2].whitemage = 3; st.levels[3].blackmage = 3;
+  g.heroes[2].level = 8; g.heroes[3].level = 8;
   const red = jobUnlockStatus(g, 'redmage');
   assert.equal(red.ready, true); assert.equal(red.shards, 1); assert.equal(red.canAttune, false);
   assert.equal(attuneJob(g, 'redmage'), false, 'no shards yet');
@@ -103,8 +103,8 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   // Bard: quest flag OR renown 5.
   assert.equal(jobUnlockStatus(g, 'bard').unlocked, false);
   assert.deepEqual(setJobFlag(g, 'quest:lost_verse'), ['bard']);
-  // Geomancer: Monk Lv 2 + (quest or Renown 5).
-  st.levels[1].monk = 2;
+  // Geomancer: a Monk at Lv 5 + (quest or Renown 5). Thief Alden was a Lv 5 Monk once (kept in `best`).
+  st.best[1].monk = 5;
   assert.equal(jobUnlockStatus(g, 'geomancer').ready, false);
   g.renown = 5;
   assert.ok(refreshUnlocks(g).includes('geomancer'));
@@ -113,30 +113,6 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   assert.equal(grantJobUnlock(g, 'sage'), true);
   assert.equal(grantJobUnlock(g, 'sage'), false);
   assert.ok(jobUnlockStatus(g, 'sage').unlocked);
-});
-
-// ---- job levels -------------------------------------------------------------------------------
-test('job levels: cost grows, capped by renown, XP spent exactly, refused without XP', () => {
-  for (let jl = 1; jl < JOB_LEVEL_MAX; jl++) {
-    assert.ok(jobLevelCost(1, jl + 1) > jobLevelCost(1, jl));
-    assert.ok(jobLevelCost(40, jl) >= jobLevelCost(1, jl), 'follows hero level');
-  }
-  const g = fresh();
-  assert.equal(jobLevelCap(g), 2);
-  g.renown = 99;
-  assert.equal(jobLevelCap(g), JOB_LEVEL_MAX);
-  g.renown = 0;
-  assert.equal(canJobLevel(g, 0), false);
-  assert.equal(jobLevelUp(g, 0), null);
-  const cost = jobLevelCost(g.heroes[0].level, 1);
-  E.earnXp(g, cost + 5);
-  const learned = jobLevelUp(g, 0)!;
-  assert.deepEqual(learned.map(a => a.id), ['sunder']);
-  assert.equal(g.xp, 5);
-  assert.equal(jobLevel(g, 0), 2);
-  E.earnXp(g, 1e9);
-  assert.equal(jobLevelUp(g, 0), null, 'renown cap 2');
-  assert.ok(E.attack(g, 0) > (6 + 0) * E.weaponMult(g.gear[0]), '+3% attack per job level');
 });
 
 // ---- migration --------------------------------------------------------------------------------
@@ -158,8 +134,9 @@ test('migration: v3 saves become v4 with jobs kept, unlocked and levelled; IAP u
   const st = jobsState(g);
   assert.ok(st.unlocked.includes('knight'), 'a 1.0 Knight stays a Knight');
   for (const s of STARTING_JOBS) assert.ok(st.unlocked.includes(s));
-  // min(cap = 2 + renown 3 = 5, 1 + floor(level / 15))
-  assert.deepEqual([0, 1, 2, 3].map(i => jobLevel(g, i)), [3, 3, 1, 5]);
+  // Job milestones: each hero knows its job's abilities up to its level (Warrior 31: all 5, Knight 30:
+  // all 4, Thief 5: Pilfer, Slip Away, Backstab, Black Mage 60: all 5).
+  assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [5, 4, 3, 5]);
   // Re-reading a v4 save is stable.
   const again = E.readSave(JSON.stringify(g), 5);
   assert.deepEqual(again.modules!.jobs, g.modules!.jobs);
@@ -171,7 +148,8 @@ test('migration: corrupt jobs block is repaired; bad job index falls back safely
   g.modules = { jobs: { version: 1, unlocked: ['nope', 'sage', 7], levels: 'x', flags: [1, 'quest:a'], attuned: -3 } };
   const st = sanitizeJobsState(g.modules.jobs, g);
   assert.ok(st.unlocked.includes('sage') && !st.unlocked.includes('nope' as JobId));
-  assert.deepEqual(st.levels, [{}, {}, {}, {}]);
+  assert.deepEqual(st.best, [{ warrior: 1 }, { thief: 1 }, { whitemage: 1 }, { blackmage: 1 }]);
+  assert.deepEqual(st.earned, [['power_slash'], ['pilfer', 'slip_away'], ['mend'], ['ember']]);
   assert.deepEqual(st.flags, ['quest:a']);
   assert.equal(st.attuned, 0);
   const broken = { ...fresh(), heroes: [{ job: 99, level: 1 }, { job: 0, level: 1 }, { job: 0, level: 1 }, { job: 0, level: 1 }] };
@@ -187,7 +165,8 @@ test('migration: a v4 save with a damaged jobs block loads and stays playable', 
     assert.equal(loaded.version, 4);
     assert.doesNotThrow(() => refreshUnlocks(loaded));
     E.earnXp(loaded, 1e9);
-    assert.ok(jobLevelUp(loaded, 0));
+    assert.ok(E.levelUp(loaded, 0));
+    assert.ok(learnedAbilities(loaded, 0).length >= 1);
     assert.equal(changeJob(loaded, 0, 'monk', { inTown: true }).ok, true);
   }
 });
@@ -198,7 +177,7 @@ test('new game: party of Warrior, Thief, White Mage, Black Mage', () => {
 });
 
 // ---- job change -------------------------------------------------------------------------------
-test('job change: party of 4 kept, town gate, locked refused, levels kept per job, analytics fired', () => {
+test('job change: party of 4 kept, town gate, locked refused, abilities follow the hero level, analytics fired', () => {
   const events: [string, any][] = [];
   setJobsAnalytics((name, params) => events.push([name, params]));
   try {
@@ -210,13 +189,13 @@ test('job change: party of 4 kept, town gate, locked refused, levels kept per jo
     noteTown(g, { id: 't1', name: 'Mossgate' }, [0, 0, 1]);
     assert.equal(jobChangeAllowed(g).ok, true);
     assert.equal(changeJob(g, 0, 'paladin').ok, false, 'locked');
-    jobsState(g).levels[0].warrior = 2;
+    g.heroes[0].level = 6;
     assert.equal(changeJob(g, 0, 'monk').ok, true);
     assert.equal(g.heroes.length, 4);
     assert.equal(JOBS[g.heroes[0].job].id, 'monk');
-    assert.equal(jobLevel(g, 0), 1);
+    assert.deepEqual(learnedAbilities(g, 0).map(a => a.id), ['twin_fist', 'inner_calm'], 'a Lv 6 Monk at once');
     assert.equal(changeJob(g, 0, 'warrior', { inTown: true }).ok, true);
-    assert.equal(jobLevel(g, 0), 2, 'job level restored');
+    assert.deepEqual(learnedAbilities(g, 0).map(a => a.id), ['power_slash', 'sunder'], 'Warrior abilities back');
     assert.equal(changeJob(g, 9, 'warrior').ok, false);
     // Far from the town: refused again.
     g.world!.p = [1, 0, 0];
@@ -227,11 +206,13 @@ test('job change: party of 4 kept, town gate, locked refused, levels kept per jo
     assert.ok(g.heroes.every(h => JOBS[h.job].id === 'blackmage'));
     assert.equal(E.count(g, 3), 4, 'perk counts by category');
     const change = events.find(e => e[0] === 'job_change')!;
-    assert.deepEqual(Object.keys(change[1]).sort(), ['from_job', 'hero', 'hero_level', 'job_level', 'to_job', 'town']);
+    assert.deepEqual(Object.keys(change[1]).sort(), ['from_job', 'hero', 'hero_level', 'to_job', 'town']);
     assert.equal(change[1].town, 'Mossgate');
+    // Lv 6 -> 10 as a Black Mage: Bolt (Lv 10) is a milestone.
     E.earnXp(g, 1e9);
-    jobLevelUp(g, 0);
-    assert.ok(events.some(e => e[0] === 'job_level_up' && e[1].job === 'blackmage' && e[1].job_level === 2));
+    while (g.heroes[0].level < 10) E.levelUp(g, 0);
+    assert.deepEqual(afterLevelUp(g, 0).map(a => a.id), ['bolt']);
+    assert.ok(events.some(e => e[0] === 'job_ability' && e[1].job === 'blackmage' && e[1].ability === 'bolt' && e[1].hero_level === 10));
   } finally {
     setJobsAnalytics(null);
   }
@@ -250,11 +231,11 @@ test('gear family: the job decides weapon and armor row types, tiers are kept', 
 });
 
 // ---- AI ---------------------------------------------------------------------------------------
-function snap(job: JobId, over: Partial<BattleSnapshot> = {}, jl = JOB_LEVEL_MAX): BattleSnapshot {
+function snap(job: JobId, over: Partial<BattleSnapshot> = {}, tier = JOB_TIER_MAX): BattleSnapshot {
   return {
     self: 0,
     allies: [0, 1, 2, 3].map(() => ({ hp: 1, down: false, airborne: false })),
-    learned: JOBS[id(job)].abilities.filter(a => a.jl <= jl),
+    learned: JOBS[id(job)].abilities.filter(a => a.tier <= tier),
     cooldowns: {},
     foe: { hpFrac: 1, boss: false, weak: [], own: 'earth', terrain: 'storm' },
     status: { protect: false, haste: false, slow: false, song: false, cover: false, stolen: false },
@@ -270,7 +251,7 @@ test('AI: healers heal under the threshold, raise the fallen, ward against stron
   assert.equal(heal.rule, 'heal'); assert.equal(heal.target, 1);
   const two = snap('whitemage', { allies: [{ hp: 0.4, down: false, airborne: false }, { hp: 0.3, down: false, airborne: false }, { hp: 0.9, down: false, airborne: false }, { hp: 1, down: false, airborne: false }] });
   assert.equal(ai('whitemage', two).rule, 'healAll');
-  assert.equal(ai('whitemage', snap('whitemage', {}, 1)).rule, 'attack', 'nothing to do at JL 1 -> attack');
+  assert.equal(ai('whitemage', snap('whitemage', {}, 1)).rule, 'attack', 'nothing to do at Lv 1 -> attack');
   const fallen = snap('whitemage', { allies: [{ hp: 1, down: false, airborne: false }, { hp: 0.2, down: false, airborne: false }, { hp: 0, down: true, airborne: false }, { hp: 1, down: false, airborne: false }] });
   const r = ai('whitemage', fallen);
   assert.equal(r.rule, 'raise'); assert.equal(r.target, 2);
@@ -315,7 +296,7 @@ test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected
   const g = fresh();
   E.earnXp(g, 1e9);
   g.renown = 9;
-  for (let k = 0; k < 8; k++) jobLevelUp(g, 2); // White Mage to JL 8
+  g.heroes[2].level = 30; // every White Mage milestone
   const b = new JobBattle();
   b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: E.partyPower(g) + 2, seed: 3, biome: 0, atSea: false });
   assert.ok(b.threat > 0.12 && b.threat <= 1.5);
@@ -376,12 +357,18 @@ test('quest API: snake_case ids and the unlockJob reward shape are accepted', as
   assert.equal(jobUnlockStatus(g, 'time_mage').unlocked, false);
 });
 
-test('bestJobLevel counts unlocked jobs as Lv 1 and the best hero', () => {
+test('bestJobLevel: the highest hero level any hero has held in a job (kept after a job change)', () => {
   const g = fresh();
-  assert.equal(bestJobLevel(g, 'monk'), 1);
-  assert.equal(bestJobLevel(g, 'paladin'), 0);
-  jobsState(g).levels[3].monk = 4;
+  assert.equal(bestJobLevel(g, 'warrior'), 1);
+  assert.equal(bestJobLevel(g, 'monk'), 0, 'nobody has been a Monk yet');
+  g.heroes[0].level = 12;
+  assert.equal(bestJobLevel(g, 'warrior'), 12);
+  jobsState(g).best[3].monk = 4;
   assert.equal(bestJobLevel(g, 'monk'), 4);
+  g.totalKills = 0;
+  assert.ok(changeJob(g, 0, 'monk').ok);
+  assert.equal(bestJobLevel(g, 'warrior'), 12, 'Mira stays a Lv 12 Warrior on the record');
+  assert.equal(bestJobLevel(g, 'monk'), 12);
 });
 
 // ---- class change (docs §12) -------------------------------------------------------------------
@@ -397,7 +384,7 @@ test('class change data: every job has a grown-up form with new abilities its AI
       assert.ok(!ids.has(a.id), `unique ability id ${a.id}`);
       ids.add(a.id);
       assert.ok(j.ai.includes(a.kind), `${j.id}: AI uses ${a.kind} (${a.id})`);
-      assert.ok(a.jl >= 1 && a.jl <= JOB_LEVEL_MAX && a.power > 0 && a.cd >= 1, a.id);
+      assert.ok(a.tier >= 1 && a.tier <= 5 && a.lv >= 25 && a.lv <= E.MAX_HERO_LEVEL && a.power > 0 && a.cd >= 1, a.id);
     }
   }
   // FF1-spirit mapping for the classic six
@@ -429,7 +416,7 @@ test('class change: needs renown, hero levels and the trial (or high renown); pe
     for (let i = 0; i < 4; i++) assert.ok(isPromoted(g, i));
     assert.equal(jobsState(g).cutscene, true);
     assert.equal(events.filter(e => e[0] === 'class_change').length, 4);
-    assert.deepEqual(Object.keys(events.find(e => e[0] === 'class_change')![1]).sort(), ['hero', 'hero_level', 'job', 'job_level', 'to_class', 'trigger']);
+    assert.deepEqual(Object.keys(events.find(e => e[0] === 'class_change')![1]).sort(), ['hero', 'hero_level', 'job', 'to_class', 'trigger']);
     assert.equal(events.find(e => e[0] === 'class_change')![1].trigger, 'quest');
     // stat bump + gear access
     assert.ok(E.attack(g, 0) > atk0 * 1.2);
@@ -439,7 +426,7 @@ test('class change: needs renown, hero levels and the trial (or high renown); pe
     const job = jobOf(g.heroes[0].job);
     assert.equal(jobTitle(g, 0), job.adv.name);
     assert.equal(jobAbilities(g, 0).length, job.abilities.length + job.adv.abilities.length);
-    assert.ok(learnedAbilities(g, 0).some(a => a.id === job.adv.abilities[0].id), 'JL1 advanced ability learned at once');
+    assert.ok(learnedAbilities(g, 0).some(a => a.id === job.adv.abilities[0].id), 'the Lv 25 class-change ability is learned at once');
     // permanent: second call is a no-op, job changes keep it, save round trip keeps it
     assert.deepEqual(classChange(g, true), []);
     g.totalKills = 0;

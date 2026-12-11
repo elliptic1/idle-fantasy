@@ -7,7 +7,7 @@ import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, type Ability } from './data';
 import { isMagic } from '../content';
 import { chooseAction, PRIMARY_HEALERS, type BattleSnapshot, type Choice } from './ai';
 import { learnedAbilities, skillIndex } from './progression';
-import { isPromoted, jobLevel } from './state';
+import { isPromoted, jobRank } from './state';
 import { hash32, vfxForAbility, vfxForSkill, type SpellPlan } from './vfx/gen';
 import { vfxReduced } from './vfx/settings';
 import { ownElementOf, terrainElement, weaknessOf } from './weakness';
@@ -219,7 +219,7 @@ export class JobBattle {
         out.name = input.special.name;
         out.spell = job.magic.base.length > 0 && isMagic(input.special.element);   // only mages cast their hero-level skill
         hit(input.special.power, input.special.element);
-        if (out.spell) out.vfx = vfxForSkill(input.special, skillIndex(g, i, input.special), { jl: jobLevel(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), reduced: vfxReduced() });
+        if (out.spell) out.vfx = vfxForSkill(input.special, skillIndex(g, i, input.special), { rank: jobRank(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), reduced: vfxReduced() });
       }
       else hit(1, null);
       return out;
@@ -296,7 +296,7 @@ export class JobBattle {
       case 'flee': out.support = true; out.flee = true; break;
       case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; out.coverTarget = choice.target; break;
     }
-    if (out.spell) out.vfx = vfxForAbility(ab, { jl: jobLevel(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
+    if (out.spell) out.vfx = vfxForAbility(ab, { rank: jobRank(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
     return out;
   }
 

@@ -42,7 +42,8 @@ import { setTrackSink } from './bigworld/track';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
-import { iconChip, jobsStrip, openJobPicker, raiseJob, type JobsUi } from './jobs/ui';
+import { iconChip, jobsStrip, openJobPicker, type JobsUi } from './jobs/ui';
+import { levelUpDetail } from './ui/levelToast';
 import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
@@ -50,7 +51,7 @@ import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
-import { classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { afterLevelUp, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
@@ -229,7 +230,8 @@ function drawNotice(n: Notice) {
   const copy = node('div');
   copy.append(node('strong', '', n.title));
   if (n.gear !== undefined) copy.append(node('small', '', `${heroNames[Math.floor(n.gear / 3)]} · ${gearName(n.gear)}`));
-  copy.append(node('small', '', n.detail));
+  // Multi-line details (the "Level up!" toast's "New ability: X" lines): one line each.
+  for (const line of n.detail.split('\n')) copy.append(node('small', '', line));
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
   notice.className = `notice px-panel ${n.tone ?? ''}${n.tap ? ' tap' : ''}`;
   notice.hidden = false;
@@ -474,7 +476,7 @@ function refreshHud() {
   byId('heroes').classList.toggle('needs', need);
   byId('gear').classList.toggle('needs', need);
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
-  // [jobs] free unlocks (renown / job levels) as soon as they are met
+  // [jobs] free unlocks (renown / heroes' levels in a job) as soon as they are met
   const fresh = refreshUnlocks(game);
   if (fresh.length) {
     showNotice({ title: `New job${fresh.length > 1 ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`, detail: 'Change jobs on the Heroes screen while at a town.', tone: 'level' });
@@ -610,7 +612,6 @@ function heroCardEl(i: number): HTMLElement {
       document.getElementById(`hero-${k}`)?.replaceWith(fresh);
       updateHeroes();
     },
-    jobUp: k => { raiseJob(jobsUi(), k); },
   });
 }
 
@@ -621,8 +622,10 @@ function heroLevelUp(i: number) {
   if (!levelUp(game, i)) return false;
   if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
   const learned = skillList(h.job).find(s => s.level === h.level);
+  // Job milestones (2026-12-10): one "Level up!" toast; a milestone adds "New ability: X".
+  const got = afterLevelUp(game, i);
   sfx('levelup');
-  if (learned) showNotice({ title: `${heroNames[i]} learned ${learned.name}!`, detail: 'Cast automatically in battle.', tone: 'level' });
+  showNotice({ title: 'Level up!', detail: levelUpDetail([{ who: heroNames[i], level: h.level, abilities: got.map(a => a.name), spell: learned?.name }]), tone: 'level' });
   save();
   refreshHud();
   return true;
@@ -661,9 +664,6 @@ function openHero(i: number) {
     canLevel: k => affordable(game).level[k],
     levelUp: k => { heroLevelUp(k); },
     changeJob: k => openJobPicker(jobsUi(), k),
-    jobLabel: k => { const b = heroCardModel(game, k).jobBtn; return b.capped ? 'Job level max' : `Job level up \u00b7 ${b.text} XP`; },
-    canJob: k => affordable(game).job[k],
-    jobUp: k => { raiseJob(jobsUi(), k); },
     spellText: k => {
       const h = game.heroes[k], known = skillList(h.job).filter(s => s.level <= h.level), next = skillList(h.job).find(s => s.level > h.level);
       return { known: known.length ? known.map(s => s.name).join(', ') : 'None yet', next: next ? `Learns ${next.name} at Lv ${next.level}` : undefined };
@@ -681,8 +681,6 @@ function updateHeroes() {
   game.heroes.forEach((_, i) => {
     const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = !can.level[i];
-    const j = document.getElementById(`jl-${i}`) as HTMLButtonElement | null;
-    if (j) j.disabled = !can.job[i];
   });
   byId<HTMLButtonElement>('level-all').disabled = !can.level.some(Boolean);
 }
@@ -696,13 +694,17 @@ function showHeroes() {
     if (!n) return;
     analytics.levelUps(before, game, xp0 - game.xp, 'all', j => jobs[j].name);
     sfx('levelup');
-    const learned = game.heroes.flatMap((h, i) => skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => `${heroNames[i]}: ${s.name}`));
-    showNotice({ title: `${n} level${n > 1 ? 's' : ''} gained!`, detail: learned.length ? `New: ${learned.join(', ')}` : 'Your party grows stronger.', tone: 'level' });
+    const ups = game.heroes.map((h, i) => ({
+      who: heroNames[i], level: h.level, from: before[i],
+      abilities: afterLevelUp(game, i).map(a => a.name),
+      spells: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name),
+    })).filter(u => u.level > u.from);
+    showNotice({ title: 'Level up!', detail: levelUpDetail(ups.map(u => ({ who: u.who, level: u.level, abilities: u.abilities, spell: u.spells.join(', ') || undefined }))), tone: 'level' });
     save();
     showHeroes();
   });
   all.id = 'level-all';
-  all.title = 'Spend XP on hero levels, cheapest first (job levels are bought on each card)';
+  all.title = 'Spend XP on hero levels, cheapest first (job abilities come at set levels)';
   top.append(all);
   // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
   // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.

@@ -54,7 +54,13 @@ function makeWorld(seed = 4242) {
   g.level = 3;
   for (const h of g.heroes) h.level = 80;
   g.gear.forEach(r => { r.level = 160; r.tier = 6; });
+  // The walk stays outdoors (what this test watches): every armory already visited and a town visit
+  // just made, so no town calls the party in during the run. (Job milestones, 2026-12-10: Lv 80 heroes
+  // now fight with every job ability and its attack bonus; on seed 4242 that changed the fights and the
+  // party happened to drop into Windford for most of the run.)
+  E.armoryState(g).visited = E.MAX_TIER;
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
+  (w as unknown as { lastTownVisit: number }).lastTownVisit = 0;
   return { w, g, W: w as unknown as Record<string, any> };
 }
 const DT = 1 / 30;

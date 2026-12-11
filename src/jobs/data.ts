@@ -24,8 +24,10 @@ export interface Ability {
   name: string;
   kind: AbilityKind;
   school: School;
-  /** Job level that teaches it. */
-  jl: number;
+  /** Milestone tier inside its job (1-8 for base abilities, 1/3/5 for class-change ones). */
+  tier: number;
+  /** Hero level that teaches it (from the tier: JOB_TIER_LEVEL / ADV_TIER_LEVEL). */
+  lv: number;
   /** Damage multiplier, heal fraction or buff strength (kind-specific; see battle.ts). */
   power: number;
   element?: Element;
@@ -51,7 +53,7 @@ export interface JobLook {
 }
 
 export interface Unlock {
-  /** Best job level any hero has reached in each listed job. */
+  /** A hero has reached this hero level while holding each listed job. */
   jobs?: [JobId, number][];
   renown?: number;
   /** Quest flag ('quest:<name>'); satisfied by the flag OR by renown >= questOrRenown. */
@@ -113,8 +115,17 @@ const DEFAULT_SCHOOL: Partial<Record<AbilityKind, School>> = {
   heal: 'white', healAll: 'white', raise: 'white', haste: 'time', slow: 'time', summon: 'summon', lore: 'blue',
   terrain: 'geo', song: 'song', dance: 'dance', chakra: 'ki', sacrifice: 'dark',
 };
-const a = (id: string, name: string, kind: AbilityKind, jl: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}): Ability =>
-  ({ id, name, kind, jl, power, cd, desc, school: kind === 'magic' ? (extra.element === 'holy' ? 'white' : 'black') : DEFAULT_SCHOOL[kind] ?? 'weapon', ...extra });
+/**
+ * Job milestones (Todd, 2026-12-10: "Just keep level up and the job happens at certain levels"):
+ * there are no job levels any more. A job's abilities come at fixed HERO levels, about every 5-10
+ * levels up to the cap. Base tiers 1/2/4/6/8 -> Lv 1/5/10/20/30; class-change abilities (the class
+ * change itself needs every hero at Lv 25) at Lv 25/35/45 for a form with three, 25/35 for two.
+ */
+export const JOB_TIER_LEVEL: Readonly<Record<number, number>> = { 1: 1, 2: 5, 3: 8, 4: 10, 5: 15, 6: 20, 7: 25, 8: 30 };
+/** Class-change ability levels by how many the grown-up form has. */
+export const ADV_LEVELS: Readonly<Record<number, readonly number[]>> = { 1: [25], 2: [25, 35], 3: [25, 35, 45] };
+const a = (id: string, name: string, kind: AbilityKind, tier: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}): Ability =>
+  ({ id, name, kind, tier, lv: JOB_TIER_LEVEL[tier], power, cd, desc, school: kind === 'magic' ? (extra.element === 'holy' ? 'white' : 'black') : DEFAULT_SCHOOL[kind] ?? 'weapon', ...extra });
 
 type Def = Omit<Job, 'id' | 'perk' | 'adv' | 'magic'>;
 const DEFS: Record<JobId, Def> = {
@@ -142,7 +153,7 @@ const DEFS: Record<JobId, Def> = {
       a('valor_thrust', 'Valor Thrust', 'strike', 6, 2.6, 5, 'A thrust that never misses its mark.', { element: 'slash' }),
     ],
     ai: ['cover', 'protect', 'strike'],
-    unlock: { jobs: [['warrior', 2]], renown: 2 },
+    unlock: { jobs: [['warrior', 5]], renown: 2 },
   },
   thief: {
     name: 'Thief', role: 'Steal, flee, speed', color: '#7cc65a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
@@ -210,7 +221,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['heal', 'magic', 'strike'],
     strikes: strikes([['Fencer Cut', 'slash'], ['Spellblade', 'fire'], ['Crimson Lunge', 'slash'], ['Rapier Storm', 'storm'], ['Scarlet Verse', 'fire']]),
-    unlock: { jobs: [['whitemage', 3], ['blackmage', 3]], shards: 1 },
+    unlock: { jobs: [['whitemage', 8], ['blackmage', 8]], shards: 1 },
   },
   paladin: {
     name: 'Paladin', role: 'Cover, holy blade, heal', color: '#ffe08a', weapon: 'sword', armor: 'shield', armorClass: 'heavy',
@@ -225,7 +236,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['cover', 'heal', 'protect', 'magic', 'strike'],
     strikes: strikes([['Oath Strike', 'slash'], ['Valiant Edge', 'slash'], ['Aegis Slam', 'earth'], ['Crusade Lance', 'slash'], ['Heavensfall', 'earth']]),
-    unlock: { jobs: [['warrior', 4], ['whitemage', 4]], renown: 4 },
+    unlock: { jobs: [['warrior', 10], ['whitemage', 10]], renown: 4 },
   },
   ranger: {
     name: 'Ranger', role: 'Bow volleys', color: '#4f8a3c', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
@@ -239,7 +250,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['strike'],
     strikes: strikes([['Pinning Shot', 'slash'], ['Hawk Eye', 'slash'], ['Barbed Quarrel', 'slash'], ['Volley', 'slash'], ['Heartseeker', 'slash']]),
-    unlock: { jobs: [['thief', 2]], shards: 1 },
+    unlock: { jobs: [['thief', 5]], shards: 1 },
   },
   dragoon: {
     name: 'Dragoon', role: 'Jump', color: '#4a5fc8', weapon: 'spear', armor: 'armor', armorClass: 'heavy',
@@ -253,7 +264,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['jump', 'drain', 'strike'],
     strikes: strikes([['Skyward Thrust', 'slash'], ['Talon Dive', 'slash'], ['Scale Rend', 'slash'], ['Wyvern Fall', 'earth'], ['Falling Lance', 'earth']]),
-    unlock: { jobs: [['knight', 3]], quest: 'quest:trial_of_the_spire', questTitle: 'Trial of the Spire', questOrRenown: 6 },
+    unlock: { jobs: [['knight', 8]], quest: 'quest:trial_of_the_spire', questTitle: 'Trial of the Spire', questOrRenown: 6 },
   },
   summoner: {
     name: 'Summoner', role: 'Summons', color: '#2fb3a0', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
@@ -268,7 +279,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['summon'],
     strikes: strikes([['Spirit Flick', 'holy'], ['Wisp Lash', 'storm'], ['Ember Familiar', 'fire'], ['Moonfox Bite', 'ice'], ['Elder Call', 'earth']]),
-    unlock: { jobs: [['blackmage', 4]], shards: 3 },
+    unlock: { jobs: [['blackmage', 10]], shards: 3 },
   },
   bard: {
     name: 'Bard', role: 'Songs: buffs and regen', color: '#e48fc0', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
@@ -296,7 +307,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['flee', 'strike'],
     strikes: strikes([['Kunai Toss', 'slash'], ['Caltrops', 'earth'], ['Mist Cut', 'slash'], ['Moonless Step', 'slash'], ['Crescent Cut', 'slash']]),
-    unlock: { jobs: [['thief', 4], ['monk', 4]], shards: 2 },
+    unlock: { jobs: [['thief', 10], ['monk', 10]], shards: 2 },
   },
   samurai: {
     name: 'Samurai', role: 'Quick-draw', color: '#c04a6a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
@@ -310,7 +321,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['strike'],
     strikes: strikes([['Sheath Strike', 'slash'], ['Wind Cut', 'slash'], ['Crossing Draw', 'slash'], ['Still Water', 'slash'], ['Sky Splitter', 'earth']]),
-    unlock: { jobs: [['warrior', 5], ['monk', 3]], shards: 3 },
+    unlock: { jobs: [['warrior', 15], ['monk', 8]], shards: 3 },
   },
   darkknight: {
     name: 'Dark Knight', role: 'Power for HP', color: '#6a3a6a', weapon: 'sword', armor: 'armor', armorClass: 'heavy',
@@ -324,7 +335,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['drain', 'sacrifice'],
     strikes: strikes([['Grim Cut', 'shadow'], ['Hollow Edge', 'shadow'], ['Dread Slam', 'earth'], ['Eclipse', 'shadow'], ['Black Sun', 'shadow']]),
-    unlock: { jobs: [['knight', 4], ['blackmage', 3]], quest: 'quest:oath_of_shadow', questTitle: 'Oath of Shadow', questOrRenown: 7 },
+    unlock: { jobs: [['knight', 10], ['blackmage', 8]], quest: 'quest:oath_of_shadow', questTitle: 'Oath of Shadow', questOrRenown: 7 },
   },
   timemage: {
     name: 'Time Mage', role: 'Haste and slow', color: '#c8b040', weapon: 'staff', armor: 'helmet', armorClass: 'robe',
@@ -338,7 +349,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['haste', 'slow', 'magic'],
     strikes: strikes([['Tick', 'storm'], ['Hourglass', 'earth'], ['Rewind', 'ice'], ['Still Moment', 'holy'], ['Age of Stars', 'fire']]),
-    unlock: { jobs: [['redmage', 3]], shards: 2 },
+    unlock: { jobs: [['redmage', 8]], shards: 2 },
   },
   bluemage: {
     name: 'Blue Mage', role: 'Monster lore', color: '#2ab4e0', weapon: 'sword', armor: 'helmet', armorClass: 'light',
@@ -366,7 +377,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['heal', 'terrain', 'magic'],
     strikes: strikes([['Pebble Sling', 'earth'], ['Rootsnare', 'earth'], ['Sandgale', 'storm'], ['Lava Vent', 'fire'], ['World Pulse', 'earth']]),
-    unlock: { jobs: [['monk', 2]], quest: 'quest:pact_of_stone', questTitle: 'Pact of Stone', questOrRenown: 5 },
+    unlock: { jobs: [['monk', 5]], quest: 'quest:pact_of_stone', questTitle: 'Pact of Stone', questOrRenown: 5 },
   },
   dancer: {
     name: 'Dancer', role: 'Random dances', color: '#f06a8a', weapon: 'dagger', armor: 'helmet', armorClass: 'light',
@@ -380,7 +391,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['healAll', 'song', 'dance', 'strike'],
     strikes: strikes([['Twirl', 'slash'], ['Ribbon Lash', 'slash'], ['Heel Stomp', 'earth'], ['Moon Waltz', 'slash'], ['Fiesta', 'slash']]),
-    unlock: { jobs: [['thief', 3], ['bard', 2]], shards: 1 },
+    unlock: { jobs: [['thief', 8], ['bard', 5]], shards: 1 },
   },
   berserker: {
     name: 'Berserker', role: 'Always attacks, hits hard', color: '#a03a20', weapon: 'axe', armor: 'armor', armorClass: 'heavy',
@@ -394,7 +405,7 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['drain', 'strike'],
     strikes: strikes([['Maul', 'earth'], ['Howl', 'earth'], ['Bone Splitter', 'slash'], ['Red Fury', 'slash'], ['Worldbreaker', 'earth']]),
-    unlock: { jobs: [['warrior', 6]], renown: 6 },
+    unlock: { jobs: [['warrior', 20]], renown: 6 },
   },
   sage: {
     name: 'Sage', role: 'Healing and magic', color: '#5ad08a', weapon: 'staff', armor: 'armor', armorClass: 'robe',
@@ -409,16 +420,16 @@ const DEFS: Record<JobId, Def> = {
     ],
     ai: ['raise', 'healAll', 'heal', 'magic'],
     strikes: strikes([['Insight', 'holy'], ['Frost Rune', 'ice'], ['Ember Rune', 'fire'], ['Storm Rune', 'storm'], ['Starlit Word', 'holy']]),
-    unlock: { jobs: [['whitemage', 6], ['blackmage', 6]], renown: 8, shards: 5 },
+    unlock: { jobs: [['whitemage', 20], ['blackmage', 20]], renown: 8, shards: 5 },
   },
 };
 
 // ---- class change (FF1-style "growing up"; docs/jobs-design.md §12) ------------------------
-// Advanced abilities are learned at job levels 1/3/5 once the hero is promoted. Their kinds are
+// Advanced abilities are learned at hero levels 25/35/45 (or 25/35; ADV_LEVELS) once the hero is promoted. Their kinds are
 // always ones the base job's AI already uses. Warrior's FF1 "Knight" and Thief's "Ninja" are base
 // jobs here, so their grown-up forms are the Champion and the Nightblade.
-const v = (id: string, name: string, kind: AbilityKind, jl: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}) =>
-  a(id, name, kind, jl, power, cd, desc, extra);
+const v = (id: string, name: string, kind: AbilityKind, tier: number, power: number, cd: number, desc: string, extra: Partial<Ability> = {}) =>
+  a(id, name, kind, tier, power, cd, desc, extra);
 const ADVANCED: Record<JobId, { name: string; abilities: Ability[] }> = {
   warrior: { name: 'Champion', abilities: [v('valor_rend', 'Valor Rend', 'strike', 1, 2.6, 4, 'A champion’s cleaving blow.'), v('rally_cry', 'Rally Cry', 'protect', 5, 0.5, 8, 'A war cry that steels the party.')] },
   knight: { name: 'Templar', abilities: [v('bulwark', 'Bulwark', 'cover', 1, 0.5, 3, 'An unbreakable guard over an ally.'), v('grand_lance', 'Grand Lance', 'strike', 5, 3.0, 5, 'A charge that splits shields.')] },
@@ -478,9 +489,14 @@ export function spellTier(ab: Ability): 0 | 1 | 2 | 3 {
   }
 }
 
+/** Class-change abilities in tier order get their hero levels from ADV_LEVELS. */
+function withAdvLevels(adv: { name: string; abilities: Ability[] }) {
+  const lv = ADV_LEVELS[adv.abilities.length] ?? ADV_LEVELS[3];
+  return { ...adv, abilities: [...adv.abilities].sort((x, y) => x.tier - y.tier).map((ab, k) => ({ ...ab, lv: lv[Math.min(k, lv.length - 1)] })) };
+}
 export const JOBS: Job[] = JOB_IDS.map(id => {
   const d = DEFS[id];
-  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive', adv: ADVANCED[id], magic: MAGIC[id] ?? NO_MAGIC };
+  return { id, ...d, perk: d.perkKind >= 0 ? (PERKS as readonly string[])[d.perkKind] as string : 'Keeps the party alive', adv: withAdvLevels(ADVANCED[id]), magic: MAGIC[id] ?? NO_MAGIC };
 });
 
 /** Class change requirements (docs §12): renown and hero levels, plus the trial quest or a later renown. */
@@ -496,7 +512,8 @@ export const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? 'an' : 
 
 export const JOB_INDEX: Record<JobId, number> = Object.fromEntries(JOB_IDS.map((id, i) => [id, i])) as Record<JobId, number>;
 export const STARTING_JOBS: JobId[] = JOBS.filter(j => j.starting).map(j => j.id);
-export const JOB_LEVEL_MAX = 8;
+/** Highest milestone tier (base abilities); used for the job-mastery attack bonus. */
+export const JOB_TIER_MAX = 8;
 /** New-game party (hero order Mira, Alden, Tavi, Iona). */
 export const NEW_PARTY: JobId[] = ['warrior', 'thief', 'whitemage', 'blackmage'];
 export const ARMOR_CLASS_DAMAGE = { heavy: 0.8, light: 1, robe: 1.15 } as const;

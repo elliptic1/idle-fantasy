@@ -3,14 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { REVEAL, revealFor, revealFrame, sparkAt, sparkBurst, type HeroSnap } from '../src/ui/heroReveal';
 
-const base: HeroSnap = { level: 18, job: 0, jl: 3, adult: false };
+const base: HeroSnap = { level: 18, job: 0, adult: false };
 
-test('reveal: names what changed (job beats job level beats level), nothing on first sight', () => {
+test('reveal: names what changed (job beats level; no job levels since 2026-12-10), nothing on first sight', () => {
   assert.equal(revealFor(undefined, base, 'Warrior'), null);
   assert.equal(revealFor(base, { ...base }, 'Warrior'), null);
   assert.deepEqual(revealFor(base, { ...base, level: 19 }, 'Warrior'), { kind: 'level', text: 'Lv 19!' });
-  assert.deepEqual(revealFor(base, { ...base, jl: 4 }, 'Warrior'), { kind: 'jl', text: 'Job Lv 4!' });
-  assert.deepEqual(revealFor(base, { ...base, job: 5, jl: 1 }, 'Thief'), { kind: 'job', text: 'Thief!' });
+  assert.deepEqual(revealFor(base, { ...base, job: 5, level: 19 }, 'Thief'), { kind: 'job', text: 'Thief!' });
   assert.equal(revealFor(base, { ...base, adult: true }, 'Knight')!.kind, 'adult');
 });
 

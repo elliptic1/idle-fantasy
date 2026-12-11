@@ -376,20 +376,20 @@ export function familyOf(ab: Ability, element?: Element | null): { family: VfxFa
   return { family: el ? ELEMENT_FAMILY[el] : ab.school === 'white' ? 'holy' : 'dark' };
 }
 
-/** Visual level 1-8 for a spell: its tier, the caster's job level and the class change. */
-export function abilityLevel(ab: Ability, jl: number, promoted: boolean): number {
+/** Visual level 1-8 for a spell: its tier, the caster's job mastery rank and the class change. */
+export function abilityLevel(ab: Ability, rank: number, promoted: boolean): number {
   const t = Math.max(1, spellTier(ab));
-  return clamp(t * 2 - 1 + (jl >= 5 ? 1 : 0) + (promoted ? 1 : 0), 1, VFX_LEVEL_MAX);
+  return clamp(t * 2 - 1 + (rank >= 5 ? 1 : 0) + (promoted ? 1 : 0), 1, VFX_LEVEL_MAX);
 }
 
-export interface CastCtx { jl: number; promoted: boolean; seed: number; element?: Element | null; reduced?: boolean }
+export interface CastCtx { /** Job mastery rank 1-8 (state.jobRank). */ rank: number; promoted: boolean; seed: number; element?: Element | null; reduced?: boolean }
 
 /** Plan for a job ability, or null when it is not a spell (weapon skills never get a cast). */
 export function vfxForAbility(ab: Ability, c: CastCtx): SpellPlan | null {
   if (!isSpell(ab)) return null;
   const f = familyOf(ab, c.element);
   const target = ab.kind === 'heal' || ab.kind === 'raise' ? 'ally' : ab.kind === 'healAll' || ab.kind === 'protect' || ab.kind === 'haste' ? 'party' : 'foe';
-  return vfxPlan({ id: ab.id, family: f.family, sub: f.sub, hue: f.hue, level: abilityLevel(ab, c.jl, c.promoted), seed: c.seed, target, reduced: c.reduced });
+  return vfxPlan({ id: ab.id, family: f.family, sub: f.sub, hue: f.hue, level: abilityLevel(ab, c.rank, c.promoted), seed: c.seed, target, reduced: c.reduced });
 }
 
 /** Plan for a mage's hero-level skill (the 1.0 spell list, index 0-4). */

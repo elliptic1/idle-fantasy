@@ -1,12 +1,13 @@
 // Heroes screen cards (t387u, Todd: "only show this information for each character once").
 // One card per hero merges the old level rows and the old Jobs rows: portrait, name, job + level,
-// an HP bar and four key stats as icon + number, and a row of two buttons in plain words (Todd,
-// 2026-12-10: "I don't know what the arrow or star options are"): Level up / Job level up + cost.
+// an HP bar and four key stats as icon + number, and a button row in plain words (Todd,
+// 2026-12-10: "I don't know what the arrow or star options are"): Level up + cost, and beside it
+// the next job ability and the hero level that teaches it ("Lv 10: Brace"). There are no job
+// levels (2026-12-10: "Just keep level up and the job happens at certain levels").
 // Spells, abilities and the long texts live in the Hero detail sheet (ui/heroView.ts), opened by
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
 import { canLevel, format, heroNames, levelCap, levelCost, type Game } from '../economy';
-import { canJobLevel, jobLevelCap, jobLevelCost, jobTitle } from '../jobs/progression';
-import { jobLevel } from '../jobs/state';
+import { jobTitle, nextAbility } from '../jobs/progression';
 import { heroStats, type StatKey } from './heroStats';
 import type { IconName } from './icons';
 
@@ -19,7 +20,7 @@ export const CARD_STATS: readonly { key: Exclude<StatKey, 'HP'>; icon: IconName;
 ];
 
 export interface CardButton {
-  /** What the button does, in plain words ("Level up", "Job level up"). */
+  /** What the button does, in plain words ("Level up"). */
   what: string;
   /** The XP cost ("1,360 XP"), or "Max" at the cap. */
   text: string;
@@ -34,16 +35,15 @@ export interface HeroCardModel {
   name: string;
   job: string;
   level: number;
-  jl: number;
+  /** The next job ability ("Lv 10" / "Brace"), or null when the job has taught everything. */
+  next: { lv: string; name: string; label: string } | null;
   hp: { now: number; max: number; frac: number };
   stats: { icon: IconName; text: string; label: string }[];
   levelBtn: CardButton;
-  jobBtn: CardButton;
 }
 
 export function heroCardModel(g: Game, i: number): HeroCardModel {
   const h = g.heroes[i];
-  const jl = jobLevel(g, i);
   const name = heroNames[i] ?? `Hero ${i + 1}`;
   const job = jobTitle(g, i);
   const all = heroStats(g, i);
@@ -55,10 +55,10 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
   });
   const lvCapped = h.level >= levelCap(g);
   const lvCost = levelCost(h.level);
-  const jlCapped = jl >= jobLevelCap(g);
-  const jlCost = jobLevelCost(h.level, jl);
+  const nx = nextAbility(g, i);
   return {
-    i, name, job, level: h.level, jl,
+    i, name, job, level: h.level,
+    next: nx ? { lv: `Lv ${nx.lv}`, name: nx.name, label: `Next ability: ${nx.name} at level ${nx.lv}` } : null,
     hp: { now: Math.round(hpMax * frac), max: hpMax, frac },
     stats,
     levelBtn: {
@@ -66,12 +66,6 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
       text: lvCapped ? 'Max' : `${format(lvCost)} XP`,
       label: lvCapped ? `${name} is at the level cap` : `Level up ${name} to ${h.level + 1} for ${format(lvCost)} XP`,
       disabled: !canLevel(g, i), capped: lvCapped,
-    },
-    jobBtn: {
-      what: 'Job level up',
-      text: jlCapped ? 'Max' : `${format(jlCost)} XP`,
-      label: jlCapped ? `${name}'s ${job} job level is at the cap` : `Raise ${name}'s ${job} job level to ${jl + 1} for ${format(jlCost)} XP`,
-      disabled: !canJobLevel(g, i), capped: jlCapped,
     },
   };
 }

@@ -39,15 +39,18 @@ const PARTY = 'mid game (renown 3, Lv 12)', N = 6;
 const runs = (r: number) => Array.from({ length: N }, (_, k) => bossFight(PARTY, r, k));
 const avg = (xs: number[]) => xs.reduce((a, v) => a + v, 0) / xs.length;
 
-test('boss: an even match lasts ~6-10 rounds and costs ~0-1 heroes; +30% is an easy win, -30% loses', () => {
-  const even = runs(1), up = runs(1.3), down = runs(0.7);
+// Job milestones (2026-12-10): a Lv 12 party now has its Lv 5 and Lv 10 job abilities (wards,
+// heals, Revive) the way a party that had bought job levels 4-5 did before; measured on the old
+// build, that party also won at -30% (6 of 6). Without them it lost there. The losing check is -40%.
+test('boss: an even match lasts ~6-10 rounds and costs ~0-1 heroes; +30% is an easy win, -40% loses', () => {
+  const even = runs(1), up = runs(1.3), down = runs(0.6);
   assert.ok(even.every(x => x.won), 'even: the party wins');
   const er = avg(even.map(x => x.rounds));
   assert.ok(er >= 6 && er <= 10, `even: ${er.toFixed(1)} rounds`);
   assert.ok(avg(even.map(x => x.down)) <= 1, `even: ${avg(even.map(x => x.down)).toFixed(2)} heroes lost`);
   assert.ok(up.every(x => x.won && x.down === 0), '+30%: easy win, nobody falls');
   assert.ok(avg(up.map(x => x.rounds)) < er, '+30%: faster');
-  assert.ok(down.filter(x => x.won).length <= 1, '-30%: the party loses');
+  assert.ok(down.filter(x => x.won).length <= 1, '-40%: the party loses');
   // Variety: every move shows up, and phase 2 starts at half HP.
   for (const m of ['hit', 'aoe', 'windup', 'big'] as const) assert.ok(even.some(x => x.moves.has(m)), `boss uses ${m}`);
   assert.ok(even.every(x => x.enraged), 'phase 2 at 50%');
@@ -97,7 +100,9 @@ function downedFight(downed: number, r: number) {
   w.nextEnemy = 1e9; w.nextChest = 1e9; g.hp = 1;
   w.startBattle({ p: w.ahead(1.2, 0), look: { archetype: 3, hue: 200, size: 3, seed: 9 }, name: 'Cinder Drake', boss: true, level: levelAtRatio(E.partyPower(g), r), interior: 'boss' });
   const b = w.battle, jb = w.jobs;
-  for (let i = 0; i < downed; i++) { jb.down[i] = true; jb.hp[i] = 0; }
+  // The mages fall first (from the back of the party): since the job milestones (2026-12-10) a Lv 12
+  // White Mage knows Revive (Lv 5) and would simply bring the others back.
+  for (let i = 0; i < downed; i++) { const k = 3 - i; jb.down[k] = true; jb.hp[k] = 0; }
   g.hp = 0;   // a drained pool (overkill on the two KOs) used to end the fight on its own
   let fallen = false, rounds = 0;
   for (let f = 0; f < 30 * 400 && w.battle; f++) {
@@ -115,7 +120,8 @@ test('defeat: 2 of 4 heroes down, the fight goes on until the boss or the last h
   const win = downedFight(2, 2.5);
   assert.ok(win.won && !win.fallen && !win.defeat, 'two heroes beat the boss');
   assert.ok(win.rounds >= 2, `fight continued (${win.rounds} rounds)`);
-  const lose = downedFight(2, 0.75);
+  // (0.6: two Lv 12 heroes with their Brace / Backstab milestones outlast the 10 rounds at 0.75.)
+  const lose = downedFight(2, 0.6);
   assert.ok(lose.rounds >= 2, `fight continued (${lose.rounds} rounds)`);
   // Either every hero fell (a real wipe) or the rounds ran out: then it says so honestly.
   if (lose.defeat) assert.ok(lose.fallen);

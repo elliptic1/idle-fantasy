@@ -4,8 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { affordable, badgeText } from '../src/afford';
-import { canJobLevel, jobLevelCap, jobLevelCost, jobLevelUp } from '../src/jobs/progression';
-import { jobLevel } from '../src/jobs/state';
 
 /** A mid-game party with costs that format with a suffix ("382K"): rounding must not matter. */
 function party() {
@@ -16,10 +14,8 @@ function party() {
   g.xp = 0; g.gold = 0;
   return g;
 }
-const cheapestXp = (g: E.Game) => Math.min(...g.heroes.flatMap((h, i) => [
-  h.level < E.levelCap(g) ? E.levelCost(h.level) : Infinity,
-  jobLevel(g, i) < jobLevelCap(g) ? jobLevelCost(h.level, jobLevel(g, i)) : Infinity,
-]));
+// (No job levels since 2026-12-10: hero levels are the only XP purchase.)
+const cheapestXp = (g: E.Game) => Math.min(...g.heroes.map(h => h.level < E.levelCap(g) ? E.levelCost(h.level) : Infinity));
 const cheapestGold = (g: E.Game) => Math.min(...g.gear.map((r, i) => r.level < E.rowCap(g, i) ? E.upgradeCost(i, r) : Infinity));
 
 test('badges: none while both pools are below the cheapest cost', () => {
@@ -38,23 +34,22 @@ test('badges: shown with the count when exactly affordable, and the buttons agre
   const g = party();
   g.xp = cheapestXp(g); g.gold = cheapestGold(g);
   const a = affordable(g);
-  assert.equal(a.heroes, a.level.filter(Boolean).length + a.job.filter(Boolean).length);
+  assert.equal(a.heroes, a.level.filter(Boolean).length);
   assert.ok(a.heroes >= 1 && a.gear >= 1);
   assert.equal(badgeText('heroes', a), `Level up! ${a.heroes}`);
   assert.equal(badgeText('gear', a), `Upgrade! ${a.gear}`);
   // Each flag is exactly the action's own guard.
-  g.heroes.forEach((_, i) => { assert.equal(a.level[i], E.canLevel(g, i)); assert.equal(a.job[i], canJobLevel(g, i)); });
+  g.heroes.forEach((_, i) => { assert.equal(a.level[i], E.canLevel(g, i)); });
   g.gear.forEach((_, i) => assert.equal(a.upgrade[i], E.canUpgrade(g, i)));
   const gold = structuredClone(g);
   assert.ok(E.upgradeBest(gold) >= 1, 'Upgrade best can buy what the badge promised');
-  if (a.level.some(Boolean)) assert.ok(E.levelAll(g) >= 1, 'Level all can buy what the badge promised');
-  else { const i = a.job.indexOf(true); assert.ok(jobLevelUp(g, i), 'the job level button can buy it'); }
+  assert.ok(E.levelAll(g) >= 1, 'Level all can buy what the badge promised');
 });
 
 test('badges: none when everything is capped, however full the pools', () => {
   const g = party();
   g.xp = 1e15; g.gold = 1e15;
-  g.heroes.forEach((h, i) => { h.level = E.levelCap(g); while (canJobLevel(g, i)) jobLevelUp(g, i); });
+  g.heroes.forEach(h => { h.level = E.levelCap(g); });
   g.gear.forEach((r, i) => { r.level = E.rowCap(g, i); });
   g.xp = 1e15;
   const a = affordable(g);

@@ -70,28 +70,28 @@ test('vfx: reduced effects: small particle cap, no zoom, half dim, at most one s
 
 test('vfx: every spell of every magic job has a plan; weapon skills never cast', () => {
   for (const ab of allSpells()) {
-    const p = vfxForAbility(ab, { jl: 8, promoted: true, seed: 1 });
+    const p = vfxForAbility(ab, { rank: 8, promoted: true, seed: 1 });
     assert.ok(p && VFX_FAMILIES.includes(p.family), ab.id);
   }
-  for (const j of JOBS) for (const ab of [...j.abilities, ...j.adv.abilities]) if (!isSpell(ab)) assert.equal(vfxForAbility(ab, { jl: 8, promoted: true, seed: 1 }), null, `${j.id}: ${ab.name} is not a spell`);
+  for (const j of JOBS) for (const ab of [...j.abilities, ...j.adv.abilities]) if (!isSpell(ab)) assert.equal(vfxForAbility(ab, { rank: 8, promoted: true, seed: 1 }), null, `${j.id}: ${ab.name} is not a spell`);
   // families follow the spell: heals rise on allies, haste/protect shield the party, summons call a creature
   const ab = (id: string) => allSpells().find(a => a.id === id)!;
   assert.equal(familyOf(ab('mend')).family, 'heal');
-  assert.equal(vfxForAbility(ab('mend_all'), { jl: 1, promoted: false, seed: 1 })!.target, 'party');
+  assert.equal(vfxForAbility(ab('mend_all'), { rank: 1, promoted: false, seed: 1 })!.target, 'party');
   assert.equal(familyOf(ab('ward')).family, 'support');
   assert.equal(familyOf(ab('quicken')).family, 'support');
   assert.equal(familyOf(ab('drag')).family, 'time');
   assert.equal(familyOf(ab('call_cinderwyrm')).family, 'summon');
-  assert.equal(vfxForAbility(ab('call_cinderwyrm'), { jl: 1, promoted: false, seed: 1 })!.emitters[0].form, 'serpent');
+  assert.equal(vfxForAbility(ab('call_cinderwyrm'), { rank: 1, promoted: false, seed: 1 })!.emitters[0].form, 'serpent');
   assert.equal(familyOf(ab('bolt')).family, 'lightning');
   assert.equal(familyOf(ab('tempest')).family, 'wind');
   assert.equal(familyOf(ab('learned_lore')).family, 'poison');
-  // the promoted, high-JL version of a spell is a higher visual level
-  const lo = vfxForAbility(ab('ember'), { jl: 1, promoted: false, seed: 1 })!, hi = vfxForAbility(ab('ember'), { jl: 6, promoted: true, seed: 1 })!;
+  // the promoted, high-rank version of a spell is a higher visual level
+  const lo = vfxForAbility(ab('ember'), { rank: 1, promoted: false, seed: 1 })!, hi = vfxForAbility(ab('ember'), { rank: 6, promoted: true, seed: 1 })!;
   assert.ok(hi.level > lo.level);
   // mage hero-level skills grow with their index
   const s = E.skillList(JOB_INDEX.blackmage);
-  assert.ok(vfxForSkill(s[4], 4, { jl: 1, promoted: false, seed: 1 }).level > vfxForSkill(s[0], 0, { jl: 1, promoted: false, seed: 1 }).level);
+  assert.ok(vfxForSkill(s[4], 4, { rank: 1, promoted: false, seed: 1 }).level > vfxForSkill(s[0], 0, { rank: 1, promoted: false, seed: 1 }).level);
 });
 
 test('vfx: battle casts carry a plan only for magic jobs, seeded per cast', () => {

@@ -19,7 +19,7 @@ export interface AllyView { hp: number; down: boolean; airborne: boolean }
 export interface BattleSnapshot {
   self: number;
   allies: AllyView[];
-  /** Abilities this hero has learned (job level). */
+  /** Abilities this hero has learned (job milestones reached). */
   learned: Ability[];
   /** Turns left on each ability id (missing = ready). */
   cooldowns: Record<string, number>;

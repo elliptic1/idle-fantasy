@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { chooseAction, scoreActions, type BattleSnapshot } from '../src/jobs/ai';
 import { JobBattle } from '../src/jobs/battle';
-import { JOBS, JOB_INDEX, JOB_LEVEL_MAX, type JobId } from '../src/jobs/data';
-import { jobLevelUp } from '../src/jobs/progression';
+import { JOBS, JOB_INDEX, type JobId } from '../src/jobs/data';
 import { levelAtRatio } from '../tools/combat-parties';
 
 const job = (j: JobId) => JOBS[JOB_INDEX[j]];
@@ -15,7 +14,7 @@ const ally = (hp: number, down = false) => ({ hp, down, airborne: false });
 function snap(j: JobId, over: Partial<BattleSnapshot> = {}): BattleSnapshot {
   return {
     self: 0, allies: [ally(1), ally(1), ally(1), ally(1)],
-    learned: job(j).abilities.filter(a => a.jl <= JOB_LEVEL_MAX), cooldowns: {},
+    learned: job(j).abilities, cooldowns: {},
     foe: { hpFrac: 1, boss: false, weak: [], own: 'earth', terrain: 'storm' },
     status: { protect: false, haste: false, slow: false, song: false, cover: false, stolen: false },
     threat: 0.1, mag: job(j).mag, ...over,
@@ -50,7 +49,7 @@ test('AI: Protect is never recast while active; a telegraphed blow makes it wort
   const g = E.newGame(0, 9);
   g.renown = 9; E.earnXp(g, 1e12);
   g.heroes[0].job = JOB_INDEX.whitemage;
-  for (let k = 0; k < 8; k++) jobLevelUp(g, 0);
+  g.heroes[0].level = 30; // every White Mage milestone (job milestones, 2026-12-10)
   const b = new JobBattle();
   b.begin(g, { boss: true, guardian: true, size: 3, family: 'Dragon', level: E.partyPower(g), seed: 5, biome: 0, atSea: false });
   const act = () => b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 1 }, 1).choice;
@@ -93,7 +92,7 @@ function supportParty(seed: number) {
   const jobs: JobId[] = ['paladin', 'whitemage', 'redmage', 'blackmage'];
   g.heroes.forEach((h, i) => { h.level = 22; h.job = JOB_INDEX[jobs[i]]; });
   E.earnXp(g, 1e13);
-  for (let i = 0; i < 4; i++) for (let k = 0; k < 8; k++) jobLevelUp(g, i);
+  // (Lv 22: every job ability up to the Lv 20 milestone; job levels are gone since 2026-12-10.)
   g.xp = 0;
   g.gear.forEach((r, k) => { r.level = 30 - Math.floor(k / 3) * 2; r.tier = 4; });
   return g;

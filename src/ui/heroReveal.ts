@@ -1,13 +1,13 @@
-// Hero screen "reveal" (Todd: "I had to scroll down to see [Job level up], so the character was off
-// screen. So when I tapped it and the character changed, I didn't get to see it."). After Level up,
-// Job level up or Change job the Hero screen scrolls back up to the stage, then plays, in order:
+// Hero screen "reveal" (Todd: "I had to scroll down to see [the button], so the character was off
+// screen. So when I tapped it and the character changed, I didn't get to see it."). After Level up
+// or Change job the Hero screen scrolls back up to the stage, then plays, in order:
 //   flash (the old look whitens) -> swap to the new look with a small hop -> sparkles -> floating text.
 // Pure pieces live here (what changed, the timeline, the sparkle burst) so they can be tested.
 
 /** What the reveal compares: one hero's look-affecting progress. */
-export interface HeroSnap { level: number; job: number; jl: number; adult: boolean }
+export interface HeroSnap { level: number; job: number; adult: boolean }
 
-export type RevealKind = 'job' | 'jl' | 'level' | 'adult';
+export type RevealKind = 'job' | 'level' | 'adult';
 export interface Reveal { kind: RevealKind; text: string }
 
 /** What changed between two snapshots of the same hero (null: nothing to celebrate). */
@@ -15,7 +15,6 @@ export function revealFor(a: HeroSnap | undefined, b: HeroSnap, jobName: string)
   if (!a) return null;
   if (a.job !== b.job) return { kind: 'job', text: `${jobName}!` };
   if (a.adult !== b.adult && b.adult) return { kind: 'adult', text: `${jobName}!` };
-  if (b.jl > a.jl) return { kind: 'jl', text: `Job Lv ${b.jl}!` };
   if (b.level > a.level) return { kind: 'level', text: `Lv ${b.level}!` };
   return null;
 }

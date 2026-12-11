@@ -1,7 +1,7 @@
 // Hero status numbers for the Hero view's stat bars (Todd, t295u: "HP, ATK, DEF, SPD, MAG as pixel
 // stat bars"). Pure: every number comes from economy.ts, the same formulas battles use.
 //   HP   heroHp
-//   ATK  attack (weapon, level, job level, class change)
+//   ATK  attack (weapon, level, job milestones reached, class change)
 //   DEF  armor rating: armor level and tier (x1.6 a tier) times the armor/weapon balance (armorEdge)
 //   SPD  swings per second (1 / interval: armor, speed perk, job speed)
 //   MAG  spell power: ATK times the job's magic multiplier

@@ -6,9 +6,9 @@ import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
 import { STALL_RATE } from './bigworld/pacing';
 import { migrateWorld, rescueParty } from './bigworld/migrate';
 import { ensureCamps } from './bigworld/camps';
-// [jobs] job table, per-hero job levels and the v3 -> v4 save migration (docs/jobs-design.md)
+// [jobs] job table, per-hero job milestones and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
-import { isPromoted, jobLevel, sanitizeJobsState } from './jobs/state';
+import { isPromoted, jobRank, sanitizeJobsState } from './jobs/state';
 import { migrateV3toV4 } from './jobs/migrate';
 
 // ---------------------------------------------------------------------------
@@ -113,7 +113,12 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
 
 // ---- caps ---------------------------------------------------------------------
 // FF pacing (Todd): about 1 classic-FF play hour per idle day; renown 10 (end of the main story) ~ day 27.
-/** Hard ceiling on hero level (world rev 7, design §11.7): the antipode's monsters are about Lv 65. */
+/**
+ * Hard ceiling on hero level (world rev 7, design §11.7): the antipode's monsters are about Lv 65.
+ * Kept at 65 with the job milestones (2026-12-10): the map shows levels in bands of 5 up to "Lv 60"
+ * (that band is 60-65), the last job ability comes at Lv 45 and the last hero spell at Lv 55. At 60 a
+ * casual player would be capped by day 14 with nothing left to spend XP on (tests/progress).
+ */
 export const MAX_HERO_LEVEL = 65;
 export const levelCap = (g: Game) => Math.min(MAX_HERO_LEVEL, 12 + 6 * g.renown);
 export const gearCap = (g: Game) => 10 + 12 * g.renown;
@@ -214,8 +219,8 @@ export function weaponMult(row: Row) {
 export function attack(g: Game, i: number) {
   const h = g.heroes[i];
   const [b0, grow] = jobOf(h.job).atk;
-  // [jobs] each job level above 1 adds +3% attack in that job
-  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobLevel(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
+  // [jobs] each job milestone tier reached above the first adds +3% attack in that job
+  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobRank(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
 }
 
 /** Seconds between a hero's actions. Armor speeds the hero up; Knights speed up the party. */

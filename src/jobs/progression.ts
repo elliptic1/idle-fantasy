@@ -1,9 +1,10 @@
-// Job unlocks, job levels and job changes (docs/jobs-design.md §1, §3, §4). All spending is explicit:
-// job levels cost XP from the shared pool, attuning costs Star Shards.
-import { levelCost, skillList, type Game } from '../economy';
+// Job unlocks, job milestones and job changes (docs/jobs-design.md §1, §3, §4). There are no job
+// levels (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"): a job's
+// abilities come at fixed hero levels (data.ts JOB_TIER_LEVEL). Attuning costs Star Shards.
+import { skillList, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
-import { CLASS_CHANGE, JOB_INDEX, JOB_LEVEL_MAX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
-import { bestJobLevel, isPromoted, jobLevel, jobsState } from './state';
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
+import { bestJobLevel, isPromoted, jobsState, syncMilestones } from './state';
 import { trackJob } from './analytics';
 
 // ---- unlocks -------------------------------------------------------------------------------
@@ -27,7 +28,7 @@ export function jobUnlockStatus(g: Game, jobId: JobId | string): UnlockStatus {
   const shards = u.shards ?? 0;
   if (st.unlocked.includes(id)) return { unlocked: true, ready: true, missing: [], shards, canAttune: false };
   const missing: string[] = [];
-  for (const [req, lv] of u.jobs ?? []) if (bestJobLevel(g, req) < lv) missing.push(`${JOBS[JOB_INDEX[req]].name} Lv ${lv}`);
+  for (const [req, lv] of u.jobs ?? []) if (bestJobLevel(g, req) < lv) missing.push(`a ${JOBS[JOB_INDEX[req]].name} at Lv ${lv}`);
   if (u.renown !== undefined && g.renown < u.renown) missing.push(`Renown ${u.renown}`);
   if (u.quest && !st.flags.includes(u.quest) && !(u.questOrRenown !== undefined && g.renown >= u.questOrRenown)) {
     missing.push(u.questOrRenown !== undefined ? `Quest “${u.questTitle ?? u.quest}” or Renown ${u.questOrRenown}` : `Quest “${u.questTitle ?? u.quest}”`);
@@ -48,6 +49,7 @@ function unlock(g: Game, id: JobId, source: 'attune' | 'quest' | 'rule' | 'migra
 /** Unlock every free job whose conditions are now met. Returns the newly unlocked ids. */
 export function refreshUnlocks(g: Game): JobId[] {
   const out: JobId[] = [];
+  syncMilestones(g);
   // Loop: one unlock can satisfy another job's prerequisites.
   for (let changed = true; changed;) {
     changed = false;
@@ -90,21 +92,38 @@ export function setJobFlag(g: Game, flag: string) {
   return refreshUnlocks(g);
 }
 
-// ---- job levels ------------------------------------------------------------------------------
-export const jobLevelCap = (g: Game) => Math.min(JOB_LEVEL_MAX, 2 + Math.max(0, g.renown));
-
-/** XP to raise a job from `jl` to `jl + 1` for a hero at `heroLevel`. */
-export function jobLevelCost(heroLevel: number, jl: number) {
-  return Math.ceil(levelCost(Math.max(heroLevel, 3 * jl)) * (0.5 + 0.25 * jl));
-}
-
-/** Abilities of a job for hero i: the base list plus, once promoted, the grown-up form's list. */
+// ---- job milestones --------------------------------------------------------------------------
+/** Every ability of a job for hero i, in unlock order: the base list plus, once promoted, the grown-up form's. */
 export const jobAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] =>
-  isPromoted(g, i) ? [...jobOf(job).abilities, ...jobOf(job).adv.abilities] : jobOf(job).abilities;
-export const learnedAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] =>
-  jobAbilities(g, i, job).filter(a => a.jl <= jobLevel(g, i, job));
-export const nextAbility = (g: Game, i: number, job = g.heroes[i].job): Ability | undefined =>
-  jobAbilities(g, i, job).filter(a => a.jl > jobLevel(g, i, job)).sort((x, y) => x.jl - y.jl)[0];
+  (isPromoted(g, i) ? [...jobOf(job).abilities, ...jobOf(job).adv.abilities] : jobOf(job).abilities);
+/**
+ * Abilities hero i uses in a job: those whose milestone level it has reached, plus any it earned
+ * before (a v1 save's bought job levels; never lost). Switching jobs gives the new job's abilities
+ * up to the hero's level at once.
+ */
+export const learnedAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] => {
+  const lv = g.heroes[i].level, earned = jobsState(g).earned[i] ?? [];
+  return jobAbilities(g, i, job).filter(a => a.lv <= lv || earned.includes(a.id));
+};
+/** Abilities still to come in a job, in level order (the "Lv 15: Inferno" lists). */
+export const upcomingAbilities = (g: Game, i: number, job = g.heroes[i].job): Ability[] => {
+  const known = new Set(learnedAbilities(g, i, job).map(a => a.id));
+  return jobAbilities(g, i, job).filter(a => !known.has(a.id)).sort((x, y) => x.lv - y.lv);
+};
+export const nextAbility = (g: Game, i: number, job = g.heroes[i].job): Ability | undefined => upcomingAbilities(g, i, job)[0];
+/**
+ * A job's whole milestone ladder for hero i: base abilities, then (marked) the class-change ones,
+ * each with its level and whether the hero has it. For the Hero sheet and the job picker.
+ */
+export function abilityLadder(g: Game, i: number, job = g.heroes[i].job): { ability: Ability; adv: boolean; have: boolean }[] {
+  const known = new Set(learnedAbilities(g, i, job).map(a => a.id));
+  const j = jobOf(job);
+  return [...j.abilities.map(a => ({ ability: a, adv: false })), ...j.adv.abilities.map(a => ({ ability: a, adv: true }))]
+    .map(x => ({ ...x, have: known.has(x.ability.id) }))
+    .sort((x, y) => x.ability.lv - y.ability.lv || Number(x.adv) - Number(y.adv));
+}
+/** "Lv 15: Inferno" */
+export const milestoneText = (a: Ability) => `Lv ${a.lv}: ${a.name}`;
 /** Index (0-4) of a hero-level skill in hero i's list (visual level of a mage's 1.0 spell). */
 export function skillIndex(g: Game, i: number, s: { name: string }): number {
   const list = skillList(g.heroes[i].job);
@@ -113,25 +132,15 @@ export function skillIndex(g: Game, i: number, s: { name: string }): number {
 /** Display title of hero i's job: the grown-up form's name once promoted. */
 export const jobTitle = (g: Game, i: number, job = g.heroes[i].job) => isPromoted(g, i) ? jobOf(job).adv.name : jobOf(job).name;
 
-export function canJobLevel(g: Game, i: number) {
-  const h = g.heroes[i];
-  if (!h) return false;
-  const jl = jobLevel(g, i);
-  return jl < jobLevelCap(g) && g.xp >= jobLevelCost(h.level, jl);
-}
-
-/** Spend XP to raise hero i's current job level. Returns abilities learned, or null if not possible. */
-export function jobLevelUp(g: Game, i: number): Ability[] | null {
-  if (!canJobLevel(g, i)) return null;
-  const h = g.heroes[i];
-  const job = jobOf(h.job);
-  const jl = jobLevel(g, i);
-  const cost = jobLevelCost(h.level, jl);
-  g.xp -= cost;
-  jobsState(g).levels[i][job.id] = jl + 1;
-  trackJob('job_level_up', { hero: i, job: job.id, job_level: jl + 1, cost_xp: cost });
+/**
+ * Call after hero i gained levels: records them and returns the job abilities that are new to the
+ * hero (for the "Level up!" toast's "New ability: X" line).
+ */
+export function afterLevelUp(g: Game, i: number): Ability[] {
+  const got = syncMilestones(g, i);
+  for (const a of got) trackJob('job_ability', { hero: i, job: jobOf(g.heroes[i].job).id, ability: a.id, hero_level: g.heroes[i].level });
   refreshUnlocks(g);
-  return jobAbilities(g, i).filter(a => a.jl === jl + 1);
+  return got;
 }
 
 // ---- class change (FF1-style growing up; docs §12) ----------------------------------------------
@@ -165,9 +174,9 @@ export function classChange(g: Game, force = false): number[] {
     st.promoted[i] = true;
     out.push(i);
     const h = g.heroes[i];
-    trackJob('class_change', { hero: i, job: jobOf(h.job).id, to_class: jobOf(h.job).adv.name, hero_level: h.level, job_level: jobLevel(g, i), trigger: force ? 'api' : s.trigger ?? 'api' });
+    trackJob('class_change', { hero: i, job: jobOf(h.job).id, to_class: jobOf(h.job).adv.name, hero_level: h.level, trigger: force ? 'api' : s.trigger ?? 'api' });
   }
-  if (out.length) st.cutscene = true;
+  if (out.length) { st.cutscene = true; syncMilestones(g); }
   return out;
 }
 
@@ -202,8 +211,9 @@ export function jobChangeAllowed(g: Game, where: Where = {}): { ok: boolean; rea
 }
 
 /**
- * Change hero i to job `id`. Keeps the party at exactly four heroes, the hero's level and the
- * job levels of every job. Fails (returns a reason) when locked, away from towns, or unchanged.
+ * Change hero i to job `id`. Keeps the party at exactly four heroes and the hero's level; the new
+ * job's abilities up to that level come at once, and nothing learned in other jobs is lost.
+ * Fails (returns a reason) when locked, away from towns, or unchanged.
  */
 export function changeJob(g: Game, i: number, id: JobId, where: Where = {}): { ok: boolean; reason: string } {
   if (!Number.isInteger(i) || i < 0 || i >= g.heroes.length) return { ok: false, reason: 'No such hero.' };
@@ -214,11 +224,11 @@ export function changeJob(g: Game, i: number, id: JobId, where: Where = {}): { o
   if (from.id === id) return { ok: false, reason: 'Already that job.' };
   const at = jobChangeAllowed(g, where);
   if (!at.ok) return { ok: false, reason: at.reason };
+  syncMilestones(g, i);
   h.job = JOB_INDEX[id];
-  st.levels[i][id] ??= 1;
-  st.levels[i][from.id] ??= 1;
+  syncMilestones(g, i);
   if (g.heroes.length !== 4) throw new Error('party must stay at four heroes');
-  trackJob('job_change', { hero: i, from_job: from.id, to_job: id, job_level: jobLevel(g, i), hero_level: h.level, town: at.town });
+  trackJob('job_change', { hero: i, from_job: from.id, to_job: id, hero_level: h.level, town: at.town });
   return { ok: true, reason: '' };
 }
 

@@ -2,10 +2,11 @@
 // passes the portrait painter and the actions. Layout (2026-12-10: the buttons have their own row,
 // so they never cover the HP number or the stats, down to 360 px):
 //   [portrait]  Name                 Lv 3
-//               Warrior  ★ JL 1
+//               Warrior
 //               ♥ ▬▬▬▬▬▬▬▬▬ 52
 //               ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6
-//   [▲ Level up      120 XP] [★ Job level up  120 XP]
+//   [▲ Level up      120 XP]  ★ Next ability
+//                              Lv 5: Sunder
 // Tapping the card (not a button) opens the Hero detail sheet with every stat and text.
 import { PixelBar, PixelButton, PixelIcon } from './pixel';
 import type { CardButton, HeroCardModel } from './heroCards';
@@ -15,7 +16,6 @@ export interface HeroCardDeps {
   portrait: (i: number) => HTMLCanvasElement;
   open: (i: number) => void;
   levelUp: (i: number) => void;
-  jobUp: (i: number) => void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
@@ -43,7 +43,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   card.id = `hero-${m.i}`;
   card.setAttribute('role', 'button');
   card.tabIndex = 0;
-  card.setAttribute('aria-label', `${m.name}, ${m.job}, level ${m.level}, job level ${m.jl}. Open hero details`);
+  card.setAttribute('aria-label', `${m.name}, ${m.job}, level ${m.level}. Open hero details`);
   const open = (e: Event) => { if ((e.target as HTMLElement).closest('button')) return; d.open(m.i); };
   card.addEventListener('click', open);
   card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); d.open(m.i); } });
@@ -55,10 +55,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   const head = el('div', 'hc-head');
   head.append(el('strong', 'hc-name', m.name), el('span', 'hc-lv', `Lv ${m.level}`));
   const job = el('div', 'hc-job');
-  const jl = el('span', 'hc-jl');
-  jl.append(PixelIcon('star'), document.createTextNode(`JL ${m.jl}`));
-  jl.title = `Job level ${m.jl}`;
-  job.append(el('span', 'hc-jobname', m.job), jl);
+  job.append(el('span', 'hc-jobname', m.job));
 
   const hp = el('div', 'hc-hp');
   const bar = PixelBar('hc-hpbar', 'hp');
@@ -77,10 +74,19 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   body.append(head, job, hp, stats);
 
   const acts = el('div', 'hc-acts');
-  acts.append(
-    actionButton(m.levelBtn, 'up', `level-${m.i}`, () => d.levelUp(m.i)),
-    actionButton(m.jobBtn, 'star', `jl-${m.i}`, () => d.jobUp(m.i)),
-  );
+  // Beside the button: the next job ability and the level that teaches it.
+  const next = el('div', 'hc-next');
+  next.id = `next-${m.i}`;
+  if (m.next) {
+    next.title = m.next.label;
+    next.setAttribute('aria-label', m.next.label);
+    const words = el('span', 'hc-next-words');
+    words.append(el('span', 'hc-next-k', 'Next ability'), el('span', 'hc-next-v', `${m.next.lv}: ${m.next.name}`));
+    next.append(PixelIcon('star'), words);
+  } else {
+    next.append(el('span', 'hc-next-k', 'All job abilities learned'));
+  }
+  acts.append(actionButton(m.levelBtn, 'up', `level-${m.i}`, () => d.levelUp(m.i)), next);
   card.append(face, body, acts);
   return card;
 }

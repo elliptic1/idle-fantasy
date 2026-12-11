@@ -9,21 +9,16 @@ import { offlineWalk } from '../src/bigworld/offline';
 import { danger, dangerAt, displayLevel, planet } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { angle, RADIUS } from '../src/bigworld/sphere';
-import { canJobLevel, jobLevelCost, jobLevelUp } from '../src/jobs/progression';
-import { jobLevel } from '../src/jobs/state';
 
 export interface Milestone { day: number; renown: number; cap: number; lv: number[]; P: number; s: number; danger: number; tiers: string; wipes: number }
 
-const JOB_WORTH = 2;
-/** Spend everything like an engaged player: XP on the cheapest hero or job level, gold on Armory tiers and upgrades. */
+/** Spend everything like an engaged player: XP on the cheapest hero level (job abilities come with levels), gold on Armory tiers and upgrades. */
 export function spendAll(g: E.Game) {
   for (const s of E.stashed(g)) E.equipFound(g, s);
   for (let k = 0; k < 20000; k++) {
     let best: { cost: number; buy: () => unknown } | null = null;
     g.heroes.forEach((h, i) => {
       if (E.canLevel(g, i) && (!best || E.levelCost(h.level) < best.cost)) best = { cost: E.levelCost(h.level), buy: () => E.levelUp(g, i) };
-      const jc = jobLevelCost(h.level, jobLevel(g, i)) / JOB_WORTH;
-      if (canJobLevel(g, i) && (!best || jc < best.cost)) best = { cost: jc, buy: () => jobLevelUp(g, i) };
     });
     if (!best) break;
     (best as { buy: () => unknown }).buy();

@@ -305,7 +305,7 @@ export const ICONS = {
     '..kyok..',
     '..kkkk..',
   ],
-  /** Job level (t387u hero cards): a star. */
+  /** Job abilities (hero cards: the next job ability): a star. */
   star: [
     '...kk...',
     '...kyk..',
