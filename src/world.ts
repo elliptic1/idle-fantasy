@@ -15,6 +15,7 @@ import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
 import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
+import { HEART, hpBarLayout } from './bigworld/hpbar';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
@@ -4713,14 +4714,16 @@ export class World {
     ctx.globalAlpha = 1;
   }
 
-  /** Party HP bar under the heroes (shown when hurt or fighting), and the defeat dimming. */
+  /** Party HP bar under the heroes while walking hurt (never in a fight or wipe), and the defeat dimming. */
   private drawHp() {
     const ctx = this.ctx, g = this.game;
     const hp = clamp(g.hp ?? 1, 0, 1);
     const d = this.defeat;
-    if (hp < 0.995 || this.battle || d) {
-      // On the battle stage the heroes stand lower (HERO_SCALE, the group line): the pool bar sits under them.
-      const x = 68, y = this.battle ? STAGE_BOTTOM + 5 : PARTY_Y + 5, w = 44;
+    // Fights show each hero's own bar; a wipe shows the heroes down (hpbar.ts).
+    const bar = hpBarLayout(hp, !!this.battle, !!d && !d.respawned, CX, PARTY_Y);
+    if (bar) {
+      const { x, y, w } = bar;
+      HEART.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === '#') box(ctx, '#ff6a7a', bar.heart.x + i, bar.heart.y + j, 1, 1); });
       box(ctx, ink, x - 1, y - 1, w + 2, 5);
       box(ctx, '#3a2030', x, y, w, 3);
       const fill = Math.round(w * hp);
