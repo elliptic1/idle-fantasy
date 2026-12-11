@@ -5144,6 +5144,9 @@ export class World {
     life.ctx.rare = !!life.rare;
     // A quest visit keeps to the quest's people (it has its own route); the town is still alive around it.
     if (s.quest && !s.quest.done) return;
+    // A brand-new party's first stroll (the opening hometown walk) keeps its tuned pace: the shows start
+    // once everyone has a level under their belt.
+    if (partyLevel(g) < 2) { life.rare = null; life.ctx.rare = false; return; }
     // Activities not played today join the walk (if all were, one plays again just for fun), each after
     // the stop nearest it; the rare merchant right after the first stop.
     const fresh = life.acts.map((a, k) => ({ a, k })).filter(o => rec.a?.[o.a.kind] !== day);
