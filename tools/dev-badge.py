@@ -41,9 +41,10 @@ for folder in sorted(MAIN.glob('mipmap-*dpi')):
     out = DEBUG / folder.name
     out.mkdir(parents=True, exist_ok=True)
     for name, (cx, cy, k) in {
-        'ic_launcher.png': (0.5, 0.87, 48),             # legacy square: badge along the bottom
-        'ic_launcher_round.png': (0.5, 0.84, 48),
-        'ic_launcher_foreground.png': (0.5, 0.71, 108),  # adaptive: inside the 66/108 safe zone
+        # On the middle of the blade, so the hilt (crossguard, grip, pommel: icon concept B2) stays visible.
+        'ic_launcher.png': (0.5, 0.44, 48),             # legacy square
+        'ic_launcher_round.png': (0.5, 0.44, 48),
+        'ic_launcher_foreground.png': (0.5, 0.47, 108),  # adaptive: inside the 66/108 safe zone
     }.items():
         src = folder / name
         if not src.exists():

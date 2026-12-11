@@ -17,4 +17,25 @@ preview-sheet.png compares the concepts with current-icon.png at 48, 96 and 192 
 (adaptive layers composited and cropped to the visible 72dp area).
 make_icons.py regenerates the concept PNGs.
 
-The app's launcher icon (android/app/src/main/res/mipmap-*) is unchanged.
+(When these concepts were made the launcher icon was unchanged; concept B was later applied, and is now
+replaced by B2 below.)
+
+## Concept B2: more hilt (current launcher icon)
+
+Todd liked the concept B sword but found it all blade with no visible handle. B2 keeps concept B's
+composition and changes only the sword:
+- the blade's straight middle is 22 native rows shorter (rows 44-65 of the original grid dropped);
+- the dark plum grip is replaced by a longer, wider (11 px), brighter gold-brown grip with wrap bands;
+- the pommel is bigger (15 px wide), gold, with the red gem. The crossguard is unchanged.
+The sword is now 32x97 native pixels. The Play icon scales it 4x (was 3x), the adaptive foreground 2x.
+All foreground content stays inside the adaptive safe zone (furthest pixel 122.8 px of 132).
+
+Files:
+- b2/sword_grid.py (palette + original sword grid), b2/make_sword_b2.py (writes b2/sword-b2.png),
+  b2/make_icons_b2.py (make_icons.py with only the sword image and the Play scale changed).
+- concept-B2-play-512.png, concept-B2-adaptive-foreground-432.png, concept-B2-adaptive-background-432.png
+  (sha256 4c693aa3..., feab02ae..., 75a54ee2...; the background is byte-identical to concept B's).
+- concept-B2-applied-preview.png, written by tools/launcher-icon.py.
+
+To regenerate: python3 docs/brand/app-icon-sword/b2/make_sword_b2.py; python3 docs/brand/app-icon-sword/b2/make_icons_b2.py;
+python3 tools/launcher-icon.py; python3 tools/dev-badge.py.
