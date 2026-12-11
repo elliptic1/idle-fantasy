@@ -2,6 +2,7 @@
 // a '?' for places only heard of, and a danger ring coloured against the party's power. Drawn with
 // fillRect only, so they stay crisp at any canvas scale.
 import type { PlaceTier } from './places';
+import { displayLevel, levelOf } from './gen';
 
 const C: Record<string, string> = {
   k: '#10121e', w: '#f2e6c8', r: '#d0483c', n: '#7a4a2a', g: '#a8a8b8', d: '#2a2436', y: '#ffe066',
@@ -231,10 +232,16 @@ export function pixelRing(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   }
 }
 
-/** Danger tier of a place against the party's power: 0 easy … 4 deadly. */
-export function dangerTier(placeDanger: number, power: number) {
-  const d = placeDanger - power;
-  return d <= -1 ? 0 : d <= 0.3 ? 1 : d <= 1 ? 2 : d <= 2 ? 3 : 4;
+/**
+ * Threat tier (Todd, 2026-12-10): a shown level against the party's own level (levelOf(power)).
+ * Easy: at or below the party; Fair: up to +4; Hard: +5 to +10; Deadly: more than +10.
+ */
+export function threatTier(level: number, partyLv: number) {
+  const d = level - partyLv;
+  return d <= 0 ? 0 : d <= 4 ? 1 : d <= 10 ? 2 : 3;
 }
-export const DANGER_COLOR = ['#6ad46a', '#e8e060', '#ff9a3a', '#ff4a4a', '#c040ff'];
-export const DANGER_LABEL = ['Easy', 'Fair', 'Tough', 'Dangerous', 'Deadly'];
+/** Tier of a danger value against the party's power (shown level vs the party's level). */
+export const dangerTier = (placeDanger: number, power: number) => threatTier(displayLevel(placeDanger), levelOf(power));
+/** One colour per tier, everywhere (list, card, globe rings, warnings). */
+export const DANGER_COLOR = ['#6ad46a', '#e8e060', '#ff9a3a', '#ff4a4a'];
+export const DANGER_LABEL = ['Easy', 'Fair', 'Hard', 'Deadly'];

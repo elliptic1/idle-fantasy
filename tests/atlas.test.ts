@@ -90,7 +90,7 @@ test('info card facts: seeded lore, services with the armory tier, ETA in days a
   assert.ok(top > routeDanger(seed, home, near) + 2, 'threat rises with distance from home');
   const g = E.newGame(0, seed), power = E.partyPower(g);
   assert.equal(dangerWarning(routeDanger(seed, home, near), power, displayLevel), null);
-  assert.match(dangerWarning(top, power, displayLevel)!, /^(Dangerous|Deadly): Lv \d+ monsters/);
+  assert.match(dangerWarning(top, power, displayLevel)!, /^(Hard|Deadly): Lv \d+ monsters/);
 });
 
 test('the wall by distance: a new party sent across the world is beaten back and stalls, even after days away', () => {

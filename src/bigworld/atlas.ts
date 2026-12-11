@@ -2,7 +2,8 @@
 // taps: the lands there, a line of lore, the services in town, the threat on the way, and where the
 // party will actually walk to (water and mountains snap to the nearest walkable shore or slope).
 // Pure and seeded; the Map (main.ts) and the tests use it.
-import { baseTerrain, biomeAt, BLOCKED, danger, nearestLand, planet, regionAt, terrain, WATER } from './gen';
+import { baseTerrain, biomeAt, BLOCKED, danger, displayLevel, levelOf, nearestLand, planet, regionAt, terrain, WATER } from './gen';
+import { DANGER_COLOR, DANGER_LABEL, threatTier } from './glyphs';
 import type { Place } from './places';
 import { armoryAt } from './armories';
 import { ihash } from './noise';
@@ -144,13 +145,24 @@ export function etaDH(sec: number) {
 }
 
 /**
- * Warn when a walk leads beyond the party's power (the wall by distance: the party would be beaten
- * back there). `top` is routeDanger; `display` turns a danger into the level the UI shows.
+ * Warn when a walk leads beyond the party (the wall by distance: the party would be beaten back
+ * there). `top` is routeDanger; `display` turns a danger into the level the UI shows. Uses the same
+ * tiers as the place labels (glyphs.threatTier): only Hard and Deadly ways warn.
  */
 export function dangerWarning(top: number, power: number, display: (d: number) => number): string | null {
-  const over = top - power;
-  if (over <= 1) return null;
-  return `${over > 2 ? 'Deadly' : 'Dangerous'}: Lv ${display(top)} monsters on the way. The party will be beaten back until it grows stronger.`;
+  const lv = display(top), tier = threatTier(lv, levelOf(power));
+  if (tier < 2) return null;
+  return `${DANGER_LABEL[tier]}: Lv ${lv} monsters on the way. The party will be beaten back until it grows stronger.`;
+}
+
+/**
+ * The threat of going to a place: its own level and the highest on the way (banded), the worse of
+ * the two against the party. The card header, the list row and the warning all use this.
+ */
+export function placeThreat(placeDanger: number, wayDanger: number, power: number) {
+  const level = displayLevel(placeDanger), way = displayLevel(Math.max(placeDanger, wayDanger)), party = levelOf(power);
+  const tier = threatTier(Math.max(level, way), party);
+  return { level, way, party, tier, label: DANGER_LABEL[tier], color: DANGER_COLOR[tier] };
 }
 
 // ---- t391u: place states on the Map ----------------------------------------------------------

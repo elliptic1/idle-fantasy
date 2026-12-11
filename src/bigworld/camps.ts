@@ -18,7 +18,7 @@
 //  - Standing at a camp, a free warp goes to the next-easier unlocked camp: the highest ring strictly
 //    below this camp's ring (nearest within it), or Hearth Camp. Never sideways or up.
 //  - Unlocked camps are ordinary warp targets (Purple Gems by distance, ui/travel.ts).
-import { baseTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, DANGER_EXP, DANGER_MAX, danger, displayLevel, dread, offset, planet, regionAt } from './gen';
+import { baseTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, DANGER_EXP, DANGER_MAX, danger, displayLevel, dread, levelOf, offset, planet, regionAt } from './gen';
 import { homeOf, snap, storyBearing } from './places';
 import { storyRoute } from './story-route';
 import type { WorldSave } from './explore';
@@ -29,8 +29,8 @@ export interface Camp {
   id: string; name: string; p: V3; region: number;
   /** Ring index (0 = Hearth Camp at home); higher rings are harder. */
   ring: number;
-  /** Local danger at the camp (gen.danger) and the monster level shown for it. */
-  danger: number; level: number;
+  /** Local danger at the camp (gen.danger), its level on the fine curve (rings) and the banded level shown. */
+  danger: number; level: number; shown: number;
 }
 
 /** Monster level (display) of each ring; ring 0 is home. */
@@ -76,7 +76,7 @@ function build(seed: number): Layout {
   const push = (p: V3, ring: number, n: number) => {
     const h = ihash(seed ^ 0xca4b, ring, n), d = danger(seed, p, home);
     const name = ring === 0 ? 'Hearth Camp' : `${CASTLE_A[h % 16]}${CASTLE_B[(h >>> 4) % 8]} ${NAME_B[(h >>> 8) % NAME_B.length]}`;
-    list.push({ id: `camp:${list.length}`, name, p, region: regionAt(seed, p), ring, danger: d, level: displayLevel(d) });
+    list.push({ id: `camp:${list.length}`, name, p, region: regionAt(seed, p), ring, danger: d, level: levelOf(d), shown: displayLevel(d) });
   };
   // The main story's road (home, then each leg's quest town and site): every ring gets one camp on it,
   // where the road first reaches the ring's level, so a party following the story passes them all.

@@ -399,10 +399,11 @@ export function dread(seed: number, p: V3) {
   return Math.min(1, Math.max(0, (r - 0.945) / 0.03));
 }
 
-/** Monster level shown to the player for a danger value (design §11.5): ~1-5 at home, ~65 at the antipode. */
-export function displayLevel(d: number) {
-  // Hero levels a party typically has at that power (tools/progress.ts, FF pacing), so "Lv 40" foes
-  // feel right for a Lv 40 party.
+/**
+ * The hero level a party typically has at a power / danger value (tools/progress.ts, FF pacing),
+ * fine-grained: ~1-5 at home, ~65 at the antipode. The party's own level for threat labels.
+ */
+export function levelOf(d: number) {
   const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
   const x = Math.max(0, d);
   for (let k = 1; k < pts.length; k++) {
@@ -411,6 +412,17 @@ export function displayLevel(d: number) {
   }
   return 70;
 }
+
+/**
+ * Level bands (Todd, 2026-12-10: "Do we have to have so many levels?"): places, regions and the
+ * monsters on a route show their level in steps of LEVEL_BAND (the home lands keep Lv 1-4), capped
+ * at LEVEL_SHOWN_MAX, so nearby places share one number and a route warning lines up with them.
+ */
+export const LEVEL_BAND = 5, LEVEL_SHOWN_MAX = 60;
+export const bandLevel = (lv: number) => lv < 5 ? Math.max(1, lv) : Math.min(LEVEL_SHOWN_MAX, LEVEL_BAND * Math.round(lv / LEVEL_BAND));
+
+/** Monster level shown to the player for a danger value (design §11.5): banded, Lv 1-4 at home, 60 at most. */
+export const displayLevel = (d: number) => bandLevel(levelOf(d));
 
 // ---- climate biomes (design §11.2) ----------------------------------------------------------
 /** Palette ids by terrain biome (palettes.ts / content.ts REGIONS order). */

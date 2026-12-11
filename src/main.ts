@@ -19,7 +19,7 @@ import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
 import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
-import { DANGER_COLOR, DANGER_LABEL, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
+import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { etaSeconds, formatEta } from './bigworld/travel';
@@ -68,7 +68,7 @@ import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryStock } from './bigworld/armories';
-import { dangerWarning, dedupePlaces, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
+import { dangerWarning, dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
 import './style.css';
@@ -1272,7 +1272,7 @@ function glyphIcon(e: MapEntry) {
   const c = node('canvas', 'map-glyph');
   c.width = c.height = 13;
   const x = c.getContext('2d')!;
-  if (e.catalog) pixelRing(x, 6, 6, 6, DANGER_COLOR[dangerTier(e.danger, partyPower(game))]);
+  if (e.catalog) pixelRing(x, 6, 6, 6, tripThreat(e.p, e.danger).color);   // the same tier as the row's label
   const mark = placeMark(e, whyGo(e.id, e.p, mapReasons()));
   if (mark === 'visited') x.globalAlpha = 0.72;
   drawGlyph(x, mark === 'goal' ? 'goal' : mark === 'rumour' ? 'rumour' : glyphName(e.kind, e.tier), 6, 6, e.catalog ? undefined : KIND_COLOR[e.kind as keyof typeof KIND_COLOR]);
@@ -1280,13 +1280,35 @@ function glyphIcon(e: MapEntry) {
   if (mark === 'visited' && (unmet(e)?.unseen ?? 0) > 0) beastDot(x, 1, 1); // [t416u]
   return c;
 }
-/** The danger line of a card: level and label here, and a warning when the way there is beyond the party. */
+/**
+ * Threat of a trip (Todd, 2026-12-10): the place's banded level and the highest level on the way,
+ * the worse of the two against the party's level. Route samples are cached per spot and party
+ * position, so the list can show them for every row.
+ */
+const routeMemo = new Map<string, number>();
+let routeMemoAt = '';
+function tripThreat(at: V3, here: number) {
+  const from = world.pos.map(x => x.toFixed(5)).join(',');
+  if (from !== routeMemoAt) { routeMemo.clear(); routeMemoAt = from; }
+  const key = at.map(x => x.toFixed(5)).join(',');
+  let way = routeMemo.get(key);
+  if (way === undefined) { way = routeDanger(game.seed, world.pos, at); routeMemo.set(key, way); }
+  return placeThreat(here, way, partyPower(game));
+}
+/** "Lv 35 · Hard" plus "· Lv 50 on the way" when the way is worse than the place and above the party. */
+function threatText(t: ReturnType<typeof tripThreat>) {
+  return `Lv ${t.level} · ${t.label}${t.way > t.level && t.way > t.party ? ` · Lv ${t.way} on the way` : ''}`;
+}
+/** The danger lines of a card: the threat (agreeing with the warning), and the warning when the way is Hard or Deadly. */
 function threatLines(at: V3, here: number) {
-  const power = partyPower(game), tier = dangerTier(here, power);
-  const el = node('small', 'map-danger', `Threat: Lv ${displayLevel(here)} · ${DANGER_LABEL[tier]}${tier >= 3 ? ' ' + '☠'.repeat(tier - 2) : ''}`);
-  el.style.color = DANGER_COLOR[tier];
-  const warn = dangerWarning(routeDanger(game.seed, world.pos, at), power, displayLevel);
-  return warn ? [el, node('small', 'map-warn', warn)] : [el];
+  const t = tripThreat(at, here);
+  const el = node('small', 'map-danger', `Threat: ${threatText(t)} (party Lv ${t.party})`);
+  el.style.color = t.color;
+  const warn = dangerWarning(Math.max(here, routeMemo.get(at.map(x => x.toFixed(5)).join(',')) ?? here), partyPower(game), displayLevel);
+  if (!warn) return [el];
+  const w = node('small', 'map-warn', warn);
+  w.style.color = t.color;
+  return [el, w];
 }
 /** Walk there (anywhere): the destination, the permission ask on the first long walk, and the notification plan. */
 function walkThere(id: string, name: string, p: V3) {
@@ -1405,7 +1427,7 @@ function campLines(j: MapEntry) {
   if (!c) return [];
   const lines: HTMLElement[] = [node('p', 'map-lore', c.ring === 0
     ? 'A campfire beside a little watchtower, a few steps from home. Always open: the party wakes here when no nearer camp is safe.'
-    : `A watchtower camp for Lv ${c.level} lands. ${j.visited ? 'A checkpoint: rest to full here, and a wipe nearby carries the party back here.' : 'Reach it to make it a checkpoint.'}`)];
+    : `A watchtower camp for Lv ${c.shown} lands. ${j.visited ? 'A checkpoint: rest to full here, and a wipe nearby carries the party back here.' : 'Reach it to make it a checkpoint.'}`)];
   const back = j.visited ? fallbackCamp(game.seed, game.world!, c.id) : null;
   if (back) lines.push(node('small', 'map-services', `Free warp from here: back to ${back.name} (Lv ${back.level})`));
   return lines;
@@ -1453,11 +1475,11 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   // Towns: how much of the place the party has explored (spots found / spots).
   const ip = game.world?.interiors?.[j.id];
   const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, popcount(ip.x ?? 0))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
-  const tier = dangerTier(j.danger, partyPower(game));
+  const threat = tripThreat(j.p, j.danger);
   const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
   const status = j.rumoured ? 'Rumoured' : j.catalog ? 'Visited' : reg?.name ?? '';
-  const dangerEl = node('small', 'map-danger', `Lv ${displayLevel(j.danger)} · ${DANGER_LABEL[tier]}${tier >= 3 ? ' ' + '☠'.repeat(tier - 2) : ''}`);
-  dangerEl.style.color = DANGER_COLOR[tier];
+  const dangerEl = node('small', 'map-danger', threatText(threat));
+  dangerEl.style.color = threat.color;
   const going = game.world?.dest?.id === j.id;
   info.append(node('strong', '', j.name), node('small', '', `${what} · ${status} · ${here ? 'here' : formatEta(eta)}${explored}`), dangerEl,
     node('small', 'travel-hint', here ? 'You are here' : going ? 'The party is on its way' : TRAVEL[kind].hint));

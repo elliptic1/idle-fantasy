@@ -1055,7 +1055,7 @@ export class World {
       const dest = w.dest;
       if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = undefined;
       d.respawned = true; d.name = camp.name;
-      const where = `${camp.name} (Lv ${camp.level} camp)`;
+      const where = `${camp.name} (Lv ${camp.shown} camp)`;
       const farm = farming(w, power);
       this.farmShown = farm;
       this.signals.toast(farm
@@ -1201,7 +1201,7 @@ export class World {
     if (!best) return;
     this.campDetour = best;
     this.path = [];
-    this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.level} castle camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
+    this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.shown} castle camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
   }
 
   /** Bend the intended circle away from zones well above party power (design §3, §4). */
@@ -1715,7 +1715,7 @@ export class World {
         ex.record(entry); ex.mark(q.id, now);
         g.hp = 1;
         this.resting = false; this.afterWipe = false;
-        const c = campById(g.seed, q.id), here = c ? `Lv ${c.level} camp` : 'Camp';
+        const c = campById(g.seed, q.id), here = c ? `Lv ${c.shown} camp` : 'Camp';
         const back = fallbackCamp(g.seed, g.world!, q.id);
         this.signals.sound(st.fresh ? 'region' : 'heal');
         // A known camp's rest is routine: the full HP bars show it, no popup. A new checkpoint is news.
