@@ -4310,6 +4310,9 @@ export class World {
     st.seen = Math.max(st.seen, tier);
     const line = keeperLine(tier, first);
     s.bubble = { at: keeper.at, lines: wrap(line, 27, 5), t: 3.5 };
+    // Nothing here beats what the party carries (e.g. the home armory on a new game, Tier 1 = the
+    // starting gear): the keeper's line, then on (no 90 s wait at an empty counter on the quest walk).
+    if (!armoryStock(g, tier).length) { s.wait = 3; return; }
     if (st.auto) {
       const bought = autoBuy(g, tier);
       if (bought.length) {
