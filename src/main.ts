@@ -29,7 +29,7 @@ import { etaSeconds, formatEta } from './bigworld/travel';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
-import { danger, displayLevel } from './bigworld/gen';
+import { danger, displayLevel, milestoneFoeLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
@@ -456,9 +456,10 @@ function refreshHud() {
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
   const over = world.placeLevel - world.power;
   const gate = byId('gate');
-  gate.textContent = over > 1 ? 'Dangerous' : over > 0 ? 'Challenging' : `Renown ${game.renown}`;
+  // Only a warning here (Todd: no Renown counter; caps are told by the Heroes tab and a toast).
+  gate.textContent = over > 1 ? 'Dangerous' : over > 0 ? 'Challenging' : '';
+  gate.hidden = over <= 0;
   gate.dataset.danger = over > 1 ? 'high' : over > 0 ? 'mid' : 'low';
-  byId<HTMLProgressElement>('journey').value = Math.max(0, Math.min(1, world.power - Math.floor(world.power)));
   const s = world.status;
   encounter.hidden = !s.label || !playing;
   encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
@@ -1673,7 +1674,7 @@ function showShop(refreeze = panel !== 'shop') {
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never raises Renown or skips a boss.';
+    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never raises level caps or skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
     const st = packState(), ctx = packContext(st);
@@ -2075,7 +2076,7 @@ function showSettings() {
     button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
-    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until Renown ${EARLY_RENOWN}), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
+    node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until the party beats a Lv ${milestoneFoeLevel(EARLY_RENOWN)} foe), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
     ...(native ? [node('p', 'panel-meta', 'Travel notifications are scheduled on this device only (none between 10pm and 8am): when the party reaches a place, waits at a boss door, or needs upgrades.')] : []),
   );
   const privacy = node('a', '', 'Privacy policy ↗');

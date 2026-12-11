@@ -6,6 +6,7 @@
 // there are no job levels. Each job teaches its abilities at set hero levels; the picker lists
 // what a job gives this hero at once and what comes next ("Lv 20: Twin Cleave").
 import { levelCapInfo } from '../levelcap';
+import { milestoneFoeLevel } from '../bigworld/gen';
 import { heroNames, levelCap, type Game } from '../economy';
 import { CLASS_CHANGE, JOBS, withArticle } from './data';
 import { isPromoted } from './state';
@@ -51,7 +52,7 @@ function classChangeDialog(ui: JobsUi) {
   const m = PixelModal('Class change');
   m.body.append(node('p', '', 'Grown-up heroes gain new abilities, +25% attack, +30% HP and 12 more gear levels. The whole party grows up together.'));
   const list = node('ul');
-  const need = [`Renown ${CLASS_CHANGE.renown}`, `every hero Lv ${CLASS_CHANGE.heroLevel}`, `the trial “${CLASS_CHANGE.questTitle}”, or Renown ${CLASS_CHANGE.questOrRenown}`];
+  const need = [`beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.renown)} foe`, `every hero Lv ${CLASS_CHANGE.heroLevel}`, `the trial “${CLASS_CHANGE.questTitle}”, or beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.questOrRenown)} foe`];
   for (const n of need) list.append(node('li', '', n));
   m.body.append(node('p', '', 'Needs:'), list,
     node('p', '', cc.eligible ? 'Ready! The party grows up as soon as you close this.' : `Still missing: ${cc.missing.join('; ')}.`));

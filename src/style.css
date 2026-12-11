@@ -77,7 +77,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #gate { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 #gate[data-danger="mid"] { color: var(--warn); }
 #gate[data-danger="high"] { color: var(--danger); }
-#journey { margin-top: var(--px); height: calc(3 * var(--px)); }
 
 /* ---- encounter label, toasts, one-time hints ----------------------------------------------- */
 .encounter {

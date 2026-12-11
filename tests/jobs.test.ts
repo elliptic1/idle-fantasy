@@ -80,7 +80,7 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   const g = fresh();
   const st = jobsState(g);
   assert.deepEqual(st.unlocked, ['warrior', 'thief', 'blackmage', 'whitemage', 'monk']);
-  assert.deepEqual(jobUnlockStatus(g, 'paladin').missing, ['a Warrior at Lv 10', 'a White Mage at Lv 10', 'Renown 4']);
+  assert.deepEqual(jobUnlockStatus(g, 'paladin').missing, ['a Warrior at Lv 10', 'a White Mage at Lv 10', 'beat a Lv 15 foe']);
 
   // Knight: a Warrior at Lv 5 + Renown 2 (free) unlocks on refresh.
   g.heroes[0].level = 5;

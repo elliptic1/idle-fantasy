@@ -1,6 +1,7 @@
 // Job unlocks, job milestones and job changes (docs/jobs-design.md §1, §3, §4). There are no job
 // levels (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"): a job's
 // abilities come at fixed hero levels (data.ts JOB_TIER_LEVEL). Attuning costs Star Shards.
+import { milestoneFoeLevel } from '../bigworld/gen';
 import { skillList, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
@@ -29,9 +30,9 @@ export function jobUnlockStatus(g: Game, jobId: JobId | string): UnlockStatus {
   if (st.unlocked.includes(id)) return { unlocked: true, ready: true, missing: [], shards, canAttune: false };
   const missing: string[] = [];
   for (const [req, lv] of u.jobs ?? []) if (bestJobLevel(g, req) < lv) missing.push(`a ${JOBS[JOB_INDEX[req]].name} at Lv ${lv}`);
-  if (u.renown !== undefined && g.renown < u.renown) missing.push(`Renown ${u.renown}`);
+  if (u.renown !== undefined && g.renown < u.renown) missing.push(`beat a Lv ${milestoneFoeLevel(u.renown)} foe`);
   if (u.quest && !st.flags.includes(u.quest) && !(u.questOrRenown !== undefined && g.renown >= u.questOrRenown)) {
-    missing.push(u.questOrRenown !== undefined ? `Quest “${u.questTitle ?? u.quest}” or Renown ${u.questOrRenown}` : `Quest “${u.questTitle ?? u.quest}”`);
+    missing.push(u.questOrRenown !== undefined ? `Quest “${u.questTitle ?? u.quest}” or beat a Lv ${milestoneFoeLevel(u.questOrRenown)} foe` : `Quest “${u.questTitle ?? u.quest}”`);
   }
   const ready = missing.length === 0;
   return { unlocked: false, ready, missing, shards, canAttune: ready && shards > 0 && shardsAvailable(g) >= shards };
@@ -150,12 +151,12 @@ export function classChangeStatus(g: Game): ClassChangeStatus {
   const st = jobsState(g);
   const done = st.promoted.every(Boolean);
   const missing: string[] = [];
-  if (g.renown < CLASS_CHANGE.renown) missing.push(`Renown ${CLASS_CHANGE.renown}`);
+  if (g.renown < CLASS_CHANGE.renown) missing.push(`beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.renown)} foe`);
   const low = g.heroes.filter(h => h.level < CLASS_CHANGE.heroLevel).length;
   if (low) missing.push(`every hero Lv ${CLASS_CHANGE.heroLevel}`);
   const quest = st.flags.includes(CLASS_CHANGE.quest);
   const trigger = quest ? 'quest' : g.renown >= CLASS_CHANGE.questOrRenown ? 'renown' : null;
-  if (!trigger) missing.push(`the trial “${CLASS_CHANGE.questTitle}” (or Renown ${CLASS_CHANGE.questOrRenown})`);
+  if (!trigger) missing.push(`the trial “${CLASS_CHANGE.questTitle}” (or beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.questOrRenown)} foe)`);
   return { done, eligible: !done && missing.length === 0, missing, trigger };
 }
 
@@ -237,6 +238,6 @@ export function classChangeChip(g: Game): string | null {
   const cc = classChangeStatus(g);
   if (cc.done) return null;
   if (cc.eligible) return 'Class change: ready!';
-  if (!cc.trigger) return `Class change: ${CLASS_CHANGE.questTitle} or Renown ${CLASS_CHANGE.questOrRenown}`;
+  if (!cc.trigger) return `Class change: ${CLASS_CHANGE.questTitle} or a Lv ${milestoneFoeLevel(CLASS_CHANGE.questOrRenown)} win`;
   return `Class change: needs ${cc.missing[0]}`;
 }

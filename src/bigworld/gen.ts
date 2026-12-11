@@ -423,6 +423,12 @@ export const bandLevel = (lv: number) => lv < 5 ? Math.max(1, lv) : Math.min(LEV
 
 /** Monster level shown to the player for a danger value (design §11.5): banded, Lv 1-4 at home, 60 at most. */
 export const displayLevel = (d: number) => bandLevel(levelOf(d));
+/**
+ * The shown monster level of a milestone (the save's `renown`: the toughest fight won, rounded;
+ * economy.recordKill). Players never see the word (Todd, 2026-12-10: "I don't think I care about
+ * it"): caps and unlocks say "beat a Lv N foe" with N on the same scale as monster levels.
+ */
+export const milestoneFoeLevel = (renown: number) => displayLevel(Math.max(0, renown - 0.5));
 
 // ---- climate biomes (design §11.2) ----------------------------------------------------------
 /** Palette ids by terrain biome (palettes.ts / content.ts REGIONS order). */
