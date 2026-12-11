@@ -5,6 +5,8 @@ import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld
 import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
 import { ledger } from './analytics/ledger';
 import { itemCard, type ItemCard } from './ui/lootCard';
+import { CampScene, CAMP_CLOSER, SEATS, TENTS, tentCount } from './camp-scene';
+import { campLayers } from './camp-draw';
 import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { FacingTracker, facingFrom, facingToward, type Facing } from './walk-facing';
 import { drawTownsperson, FOLK_LOOK, NPC_LOOK } from './townsfolk';
@@ -136,6 +138,12 @@ const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
+/** GB-137: where the campfire stands on the stage (canvas px), a little ahead of the party's feet. */
+const CAMP_AT = stageFeet(0, 0.9);
+/** Campfire scene points (fire sprite units at the stage hero scale) in canvas px / stage ground units. */
+const campPx = (x: number, y: number) => ({ x: CAMP_AT.x + x * HERO_SCALE, y: CAMP_AT.y + y * HERO_SCALE });
+const campGround = (x: number, y: number) => { const q = campPx(x, y); return groundAt(q.x, q.y); };
+const campTents = () => TENTS.slice(0, tentCount(4));
 /** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
 /** Quest interiors: the party walks in once this close (tiles) to a place a live quest step points at. */
@@ -566,6 +574,8 @@ export class World {
   private seaTiles = 0;
   /** Resting at a campfire to recover HP, and the defeat/respawn sequence. */
   private resting = false;
+  /** GB-137: the campfire rest up close (presentation only; recover() still runs the rest). */
+  private readonly campScene = new CampScene();
   private defeat: { t: number; respawned: boolean; name: string; level?: number } | null = null;
   private farmShown = false;
   private arrived = new Map<string, number>();
@@ -740,6 +750,7 @@ export class World {
 
   /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
   resync() {
+    this.campScene.abort();   // GB-137: a rest done offline or skipped over has no cutscene
     const w = this.game.world!;
     if (this.chart.toChart(w.p) && angle(w.p, this.chart.anchor) * RADIUS < 8 && this.pole === w.pole) return;
     // The offline walk wrote fog/journal into the save: reload them before revealing more.
@@ -994,6 +1005,8 @@ export class World {
     const g = this.game;
     const w = g.world!;
     this.clock += dt;
+    // GB-137: a live rest on the open map zooms in on the campfire (never inside, in a fight, a fall, afloat or aloft).
+    this.campScene.update(dt, this.resting, !this.inside && !this.battle && !this.defeat && !this.boat && !this.flight && !this.vscene && !this.travel && !this.opening, this.game.seed);
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
     // Treasure reveal (presentation only; the reward is already granted): the party waits for it.
     if (this.opening && !this.treasureReveal.update(dt)) this.nextReveal_();
@@ -1246,6 +1259,8 @@ export class World {
   get needsUpgrades() { return farming(this.game.world!, this.power); }
 
   get resting_() { return this.resting; }
+  /** GB-137: the campfire scene (tests, the HUD). */
+  get camp_() { return this.campScene; }
 
   /** Smooth the palette weights toward what is under, around and ahead of the party (≈2 s time constant). */
   private updateAmbient(dt: number) {
@@ -3251,7 +3266,7 @@ export class World {
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
   get camera(): Cam {
-    const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
+    const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.inside ? 1 : 1 + (CAMP_CLOSER - 1) * this.campScene.k) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
     return this.inside ? walk : this.scout.camera(walk);
   }
 
@@ -3275,14 +3290,18 @@ export class World {
     const staged = !!this.battle && !this.inside;
     this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
-    this.laneT = laneStep(this.laneT, dt, staged);
-    if (staged) {
+    // GB-137: the campfire rest clears its ground like a fight does (props round it fade, ones in front thin out)
+    const camped = !staged && !this.inside && this.campScene.on;
+    this.laneT = laneStep(this.laneT, dt, staged || camped);
+    if (camped) this.lane = laneBox(campTents().map(t => campPx(t.x, t.y)), SEATS.map(t => campPx(t.x, t.y)), false);
+    else if (staged) {
       const b = this.battle!;
       this.lane = laneBox(b.foes.map(m => stageFeet(m.side, m.fwd)), [0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b))),
         !!b.foe.boss || b.foes.some(m => m.look.size === 3));
     } else if (this.laneT === 0) this.lane = null;   // keep the last lane while props fade back in
-    this.arenaT = arenaStep(this.arenaT, dt, staged, this.moving);
-    if (staged) {
+    this.arenaT = arenaStep(this.arenaT, dt, staged || camped, this.moving);
+    if (camped) this.arena = arenaMask(SEATS.map(t => campGround(t.x, t.y)), campTents().map(t => campGround(t.x, t.y)));
+    else if (staged) {
       const b = this.battle!;
       this.arena = arenaMask([0, 1, 2, 3].map(i => ({ side: partySide(i), fwd: partyFwd(i, b) })), b.foes.map(m => ({ side: m.side, fwd: m.fwd })));
     } else if (this.arenaT === 0) this.arena = null;   // keep the last arena while props regrow
@@ -3573,6 +3592,7 @@ export class World {
           const ls = this.lastStage[i], k = ls ? sf : 0;
           const spot = k > 0 ? { d: s.d, x: s.x + (ls.x - s.x) * k, y: s.y + (ls.y - s.y) * k } : s;
           const hop = this.victoryT > 0 ? 1 : 0;   // GB-136: party.ts's victory dance does the hopping
+          if (this.campScene.shown) { this.heroAt[i] = { x: spot.x, y: spot.y, d: spot.d }; continue; }   // GB-137: drawCampStage() draws them
           at(spot, hs + (HERO_SCALE - hs) * k, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
@@ -3587,7 +3607,7 @@ export class World {
           }, 0, true);
         }
       }
-      if (this.resting) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
+      if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
     // Dust puffs and pebbles from the heroes' feet while they climb.
@@ -3620,6 +3640,7 @@ export class World {
     this.drawLight();
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
     drawFlash(ctx, W, H, this.weather.flash);
+    if (!b && this.campScene.shown && !this.inside) this.drawCampStage();
     if (b) {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
@@ -4018,6 +4039,28 @@ export class World {
       ctx.translate(0, -Math.round(10 + fl.alt * 60));
       this.drawVehicleSprite('airship', this.moving);
     }, 0, true);
+  }
+
+  /**
+   * GB-137: the campfire rest, drawn on the battle stage's screen space (like a fight on the map):
+   * the heroes walk from their spots on the map to the ring round the fire, growing to the stage's
+   * hero scale as the camera comes in, and back again when the rest ends.
+   */
+  private drawCampStage() {
+    const ctx = this.ctx, sc = this.campScene, k = sc.k;
+    const hs0 = this.camera.heroScale, z = hs0 + (HERO_SCALE - hs0) * k;
+    const from = (i: number) => {
+      const a = this.heroAt[i];
+      return a ? { x: (a.x - CAMP_AT.x) / z, y: (a.y - CAMP_AT.y) / z } : { x: (i - 1.5) * 14, y: 20 };
+    };
+    const layers = campLayers(ctx, this.game, sc, this.clock, from).sort((a, c) => a.y - c.y);
+    for (const l of layers) {
+      ctx.save();
+      ctx.translate(CAMP_AT.x, CAMP_AT.y);
+      ctx.scale(z, z);
+      l.draw();
+      ctx.restore();
+    }
   }
 
   private drawBattleStage(b: Battle, floor: string, edge: string) {
@@ -5119,6 +5162,7 @@ export class World {
     if (this.vscene) return this.tapVehicleScene();
     const s = this.inside;
     if (!s && this.skipArrival()) return true;
+    if (!s && this.campScene.skip()) return true;   // GB-137: tap to get up from the fire (the rest goes on)
     if (!s && this.skipChat()) return true;
     if (!s) return this.tapView(x, y, cssPerUnit);
     if (s.fade || this.defeat) return false;

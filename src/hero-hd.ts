@@ -46,6 +46,8 @@ const ADULT = 3;
 export const POSE = {
   CAST: 4, SWING: 5, WIND: 6, STRIKE: 7, FOLLOW: 8, FLINCH: 9, BLOCK: 10, KO: 11,
   VICTORY: 12, CHEER: 13, THRUST: 14, KNEEL: 15, IDLE: 16, WALK: 24,
+  /** GB-137 campfire: sitting low by the fire, hands on the knees; hands out to the warmth; a stretch-and-yawn; a sleepy nod. */
+  SIT: 32, WARM: 33, STRETCH: 34, NOD: 35,
 } as const;
 
 /** The 1.0 pose (0-5) closest to any pose id, for the classic 1x sprites. */
@@ -54,7 +56,7 @@ export function legacyPose(p: number): number {
   if (p >= POSE.WALK && p < POSE.WALK + 8) return (p - POSE.WALK) >> 1;
   if (p >= POSE.IDLE && p < POSE.IDLE + 4) return 0;
   if (p === POSE.WIND || p === POSE.VICTORY || p === POSE.CHEER) return 4;
-  if (p === POSE.KO) return 0;
+  if (p === POSE.KO || (p >= POSE.SIT && p <= POSE.NOD)) return 0;
   return 5;
 }
 
@@ -153,6 +155,15 @@ function makePose(p: number): HdPose {
       P.bob = 4; P.kneel = true; P.hdy = 0.5; P.fl = { x: -2.4, fwd: -1, lift: 0 }; P.fr = { x: 2.6, fwd: 1, lift: 0 };
       P.hr = [5.6, -5]; P.hl = [-5.6, -5.5]; P.sway = 0; P.hair = 0.5;
       break;
+    case POSE.SIT: case POSE.WARM: case POSE.STRETCH: case POSE.NOD:
+      // GB-137: sat low on the heels by the campfire (the kneel's lowered body, both knees forward)
+      P.bob = 4; P.kneel = true; P.hdy = 0.5; P.sway = 0.5; P.hair = 0.3;
+      P.fl = { x: -2.4, fwd: 1.2, lift: 0 }; P.fr = { x: 2.6, fwd: 1.4, lift: 0 };
+      P.hl = [-4.4, -5.6]; P.hr = [4.4, -5.6];
+      if (p === POSE.WARM) { P.hl = [-3, -9.5]; P.hr = [3, -9.8]; P.lean = 0.5; }
+      if (p === POSE.STRETCH) { P.hl = [-5.4, -21]; P.hr = [5.4, -21.5]; P.hdy = -0.5; P.hairUp = 1; P.flare = 0.5; }
+      if (p === POSE.NOD) { P.hdy = 1.5; P.hdx = 0.3; }
+      break;
     case POSE.KO:
       P.ko = true;
       P.hr = [6.5, -7]; P.hl = [-7, -6];
@@ -207,8 +218,8 @@ export function viewPose(p: number, view: View): HdPose {
     v = { ...B, lean: B.bob < 0 ? 0.5 : 0.3, hdx: 0, sway: r2(-1 - Math.abs(B.sway) * 0.5), hair: -1 - Math.abs(B.hair) * 0.6,
       fl: { ...B.fl }, fr: { ...B.fr },
       // a hand raised overhead (victory, cheer) stays up in profile, just forward of the head
-      hl: B.hl[1] < -15 ? [1.2, B.hl[1]] : [swing(B.fl) + 0.2, B.hl[1] + 0.3],
-      hr: B.hr[1] < -15 ? [1.6, B.hr[1]] : [swing(B.fr) + 0.4, B.hr[1]], farL: false, farR: false };
+      hl: B.hl[1] < -15 ? [1.2, B.hl[1]] : B.kneel && B.bob >= 4 ? [B.hl[1] < -8 ? 4.4 : 3, B.hl[1]] : [swing(B.fl) + 0.2, B.hl[1] + 0.3],
+      hr: B.hr[1] < -15 ? [1.6, B.hr[1]] : B.kneel && B.bob >= 4 ? [B.hr[1] < -8 ? 5 : 3.4, B.hr[1]] : [swing(B.fr) + 0.4, B.hr[1]], farL: false, farR: false };
   }
   viewCache.set(key, v);
   return v;

@@ -715,8 +715,10 @@ export function walkerSprites(job: number, face: Facing, res = 2, dress: Dress =
     flip,
     walk: Array.from({ length: 8 }, (_, i) => heroSprite(j, POSE.WALK + i, dress, adult, res, view)),
     idle: Array.from({ length: 4 }, (_, i) => heroSprite(j, POSE.IDLE + i, dress, adult, res, view)),
-    /** GB-136: the victory dance's arm-up poses (victory, cheer). */
-    cheer: [POSE.VICTORY, POSE.CHEER].map(p => heroSprite(j, p, dress, adult, res, view)),
+    /** GB-136: the victory dance's arm-up poses (victory, cheer); built when asked for (the cache is capped). */
+    get cheer() { return [POSE.VICTORY, POSE.CHEER].map(p => heroSprite(j, p, dress, adult, res, view)); },
+    /** GB-137: sitting round the campfire (sit, warm hands, stretch, nod); built when asked for. */
+    get camp() { return [POSE.SIT, POSE.WARM, POSE.STRETCH, POSE.NOD].map(p => heroSprite(j, p, dress, adult, res, view)); },
   };
 }
 
