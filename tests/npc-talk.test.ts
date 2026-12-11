@@ -16,7 +16,7 @@ test('detour: the nearest untalked person within NPC_DETOUR; talked-to, far and 
   assert.equal(npcDetour(g, folk, party)?.id, 'town1#0');
   markTalked(g, 'town1#0');
   assert.equal(npcDetour(g, folk, party)?.id, 'town1#1', 'a talked-to person is no longer a target');
-  assert.equal(npcDetour(g, folk, party, id => id === 'town1#1'), null, 'skipped (unreachable) folk are passed over');
+  assert.equal(npcDetour(g, folk, party, f => f.id === 'town1#1'), null, 'skipped (unreachable) folk are passed over');
   markTalked(g, 'town1#1');
   assert.equal(npcDetour(g, folk, party), null, 'everyone near talked to: no detour');
 });

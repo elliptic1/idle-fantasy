@@ -40,7 +40,7 @@ import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, 
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import { RoadFolk, type Folk } from './bigworld/roadfolk';
-import { markTalked, npcDetour, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
+import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
@@ -1630,9 +1630,13 @@ export class World {
   /**
    * [npc-talk] Someone not yet talked to within NPC_DETOUR tiles, for the autopilot to walk over to.
    * One it has chased for 40 s without getting there (across a river, up a cliff) is left be this session.
+   * Not while a monster is near (the party deals with, or walks round, that first), and never turning
+   * back for someone already walked past (only folk within NPC_CONE of ahead, or the one it is going to).
    */
   private npcGoal() {
-    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, id => this.npcUnreachable.has(id));
+    if (this.foeNear) { this.npcChase = null; return null; }   // never off to chat with monsters about
+    const ahead = (f: Folk) => { const l = this.local(f.p); return Math.abs(Math.atan2(l.side, l.fwd)) <= NPC_CONE; };
+    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, f => this.npcUnreachable.has(f.id) || (f.id !== this.npcChase?.id && !ahead(f)));
     if (!n) { this.npcChase = null; return null; }
     if (this.npcChase?.id !== n.id) this.npcChase = { id: n.id, since: this.clock };
     else if (this.clock - this.npcChase.since > 40) { this.npcUnreachable.add(n.id); this.npcChase = null; return null; }
@@ -1651,7 +1655,7 @@ export class World {
       if (c.done) { this.chat = null; if (this.talker === c.id) { this.talk = null; this.talker = null; } }
       return;
     }
-    if (this.battle || this.travel || this.opening || this.arrival || this.clock < this.manualUntil) return;
+    if (this.battle || this.travel || this.opening || this.arrival || this.foeNear || this.clock < this.manualUntil) return;
     for (const n of this.folk.folk.values()) {
       if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
       this.talkToNpc(n);

@@ -30,7 +30,7 @@ test('Map marker: glides after the walking party, holds still in a fight', () =>
   const marker = new PartyMarker();
   const tick = () => { w.update(1 / 30, 0); return projectGlobe(view, marker.step(w.pos as V3, 1 / 30))!; };
   const walk: { x: number; y: number }[] = [];
-  for (let f = 0; f < 300; f++) { w.nextEnemy = 1e12; w.enemy = null; w.battle = null; w.treasure = null; walk.push(tick()); }
+  for (let f = 0; f < 300; f++) { w.nextEnemy = 1e12; w.enemy = null; w.battle = null; w.treasure = null; w.folk.folk.clear(); walk.push(tick()); }   // plain walking: no chest or chat stops
   // Ten seconds of walking moves the marker many map pixels, a little every frame (no jumps).
   const moved = Math.hypot(walk[299].x - walk[0].x, walk[299].y - walk[0].y);
   assert.ok(moved > 10, `marker moved ${moved.toFixed(1)} px in 10 s`);

@@ -4,7 +4,7 @@
 // say whatever, and then zoom back out and keep walking. And make sure you only do that once for
 // each person").
 //
-// - Detour: an NPC not yet talked to within NPC_DETOUR tiles (the same pull range as an untapped
+// - Detour: an NPC not yet talked to within NPC_DETOUR tiles and roughly ahead (NPC_CONE) (the same pull range as an untapped
 //   chest or foe, fieldtap.pullsParty) becomes the autopilot's goal. Priority: below chests and
 //   foes worth fighting (they come first), above camps, long routes, destinations and wandering.
 // - Talk scene: in TALK_REACH of them the party stops, the camera eases in (like a fight on the
@@ -40,12 +40,18 @@ export function markTalked(g: Game, id: string) {
   if (s.met.length > MET_CAP) s.met.splice(0, s.met.length - MET_CAP);
 }
 
+/**
+ * Folk this far off the heading (radians, ~109°, as wandering picks places) are not turned back for:
+ * the party never about-faces for someone it has already walked past.
+ */
+export const NPC_CONE = 1.9;
+
 /** The nearest person within NPC_DETOUR tiles the party has not talked to yet (and `skip` allows), or null. */
-export function npcDetour<T extends { id: string; p: V3 }>(g: Game, folk: Iterable<T>, party: V3, skip?: (id: string) => boolean): T | null {
+export function npcDetour<T extends { id: string; p: V3 }>(g: Game, folk: Iterable<T>, party: V3, skip?: (f: T) => boolean): T | null {
   let best: T | null = null, bd = NPC_DETOUR;
   for (const f of folk) {
     const d = angle(f.p, party) * RADIUS;
-    if (d < bd && !talkedTo(g, f.id) && !skip?.(f.id)) { best = f; bd = d; }
+    if (d < bd && !talkedTo(g, f.id) && !skip?.(f)) { best = f; bd = d; }
   }
   return best;
 }
