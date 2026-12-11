@@ -1,5 +1,21 @@
 # Agent notes for Idle Fantasy
 
+## Finishing a task: ship it with `~/bin/if-integrate.sh` (mandatory)
+
+Work that is committed in a worktree but never reaches `big-world` and the phone is lost work
+(audit 2026-12-10: finished branches sat unmerged for hours; threads raced each other's 20-minute
+test runs). When your task is done, commit on your branch in your own worktree and run:
+
+```
+~/bin/if-integrate.sh <your-worktree>        # add --no-phone only if Todd asked for no install
+```
+
+It takes a machine-wide lock (one integration at a time), rebases onto `big-world`, runs
+`npx tsc --noEmit` + the full suite, fast-forwards `big-world`, builds the debug APK from that commit
+and pushes it to the phone (retrying). Exit 0 means merged AND installed; anything else is not
+done: read the message, fix, re-run. Never fast-forward `big-world` by hand outside this script.
+Log: `~/if-integrate-log.txt` (one line per run), details in `~/if-integrate-logs/`.
+
 ## Dev builds go to Todd's phone
 
 After **every** dev (debug) build, agents must run:
