@@ -41,7 +41,7 @@ import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
 import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
-import { drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
+import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
 
@@ -283,6 +283,14 @@ export interface TurnExtra {
   /** [ai] Protect: a shield shimmer over the party; Cover: a shield over the guarded ally. */
   aura?: 'shield' | 'cover';
   auraOn?: number;
+}
+/**
+ * Does this hero turn aim anything (thrown weapon, arrow, staff bolt, cast orb) at the foe?
+ * Support turns (heal, buff, song, steal, leap) do not, unless their spell plan targets the foe (Slow).
+ */
+export function aimsAtFoe(x: TurnExtra | null | undefined): boolean {
+  if (!x?.support) return true;
+  return x.vfx?.target === 'foe';
 }
 // [jobs] spell casts: the plan of the cast on screen, tap-to-rush, and the lingering scorch decal.
 let cast: SpellPlan | null = null;
@@ -1161,6 +1169,8 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   bodyX[i] = t.c * -11 + t.e;
   bodyY[i] = t.d * -11 + t.f;
   footX[i] = t.e; footY[i] = t.f;
+  // A heal / buff / song turn never throws anything at the foe (Todd: Mend also shot at the enemy).
+  if (shotKind[i] && mine && !aimsAtFoe(cur.extra)) shotKind[i] = 0;
   if (shotKind[i]) {
     const lx = hx + offX + (wType === 'dagger' ? 6 : 0), ly = hy + offY + (wType === 'dagger' ? -10 : -17);
     shotX[i] = t.a * lx + t.c * ly + t.e;
@@ -1502,7 +1512,8 @@ function castScene(W: number, H: number): CastScene | null {
     for (const x of cur.extra?.heals ?? []) if (x.amount > 0 || cur.extra?.heals?.length === 1) allies.push({ x: footX[x.target], y: footY[x.target] });
     if (!allies.length) allies.push({ x: footX[h], y: footY[h] });
   } else for (let i = 0; i < 4; i++) allies.push({ x: footX[i], y: footY[i] });
-  return { plan: cast, t: cur.t, caster: { x: footX[h], y: footY[h] }, target: { x: foeX[cur.tgt], y: foeY[cur.tgt] }, ground: { x: foeFootX[cur.tgt], y: foeFootY[cur.tgt] }, allies, W, H };
+  const at = castFocus(cast.target, { x: foeX[cur.tgt], y: foeY[cur.tgt] }, { x: foeFootX[cur.tgt], y: foeFootY[cur.tgt] }, allies);
+  return { plan: cast, t: cur.t, caster: { x: footX[h], y: footY[h] }, target: at.target, ground: at.ground, allies, W, H };
 }
 
 /** Under the sprites: screen dim + vignette, the rune circle and aura under the caster, scorch. */

@@ -23,6 +23,18 @@ export interface CastScene {
   W: number; H: number;
 }
 
+/**
+ * Where a cast's light shafts, emitters, bolts and scorch land: the foe for an attack spell, the
+ * healed ally (or the middle of the party) for heals and buffs, never the foe.
+ */
+export function castFocus(target: SpellPlan['target'], foe: P, foeGround: P, allies: P[]): { target: P; ground: P } {
+  if (target === 'foe' || !allies.length) return { target: foe, ground: foeGround };
+  let x = 0, y = 0;
+  for (const a of allies) { x += a.x; y += a.y; }
+  x /= allies.length; y /= allies.length;
+  return { target: { x, y: y - 14 }, ground: { x, y } };
+}
+
 /** Cast timeline (fractions of the turn). The blow / heal lands at `impact`. */
 export const PHASE = { runeIn: 0.08, castEnd: 0.6, fxIn: 0.36, fxOut: 0.96, impact: 0.7 } as const;
 export const OP_BUDGET = 2600;
