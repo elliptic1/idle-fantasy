@@ -1414,12 +1414,7 @@ export class World {
       const xp = xpMinutes(g, XP_MINUTES.wander);
       earnXp(g, xp);
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
-      const lines: Record<string, string> = {
-        'a lakeshore': 'The party skims stones and watches the light on the water.', 'a quiet beach': 'Footprints in the sand, and a gull that will not share.',
-        'a hilltop': 'From the top, the land rolls away in every direction.', 'a grove': 'An old shrine stands among the trees, still tended by someone.',
-        'a meadow': 'The heroes rest among the flowers for a moment.', 'the trail': 'A traveller on the trail shares news from the road.',
-      };
-      this.signals.toast({ title: `Stopped at ${w.label}`, detail: `${lines[w.label] ?? 'A quiet moment on the road.'} +${format(xp)} XP` });
+      // The +XP float is the whole story: no "Stopped at a hilltop" toast (routine, GB-116 audit).
     }
     // No bubble for an ordinary waypoint (just walking by "a meadow" is not news).
   }

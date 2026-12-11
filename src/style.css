@@ -423,7 +423,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hv-abil-sum::-webkit-details-marker { display: none; }
 .hv-abil-sum::after { content: '▸'; margin-left: auto; color: var(--gold-hi); font: 700 var(--fs-s)/1 var(--font); }
 .hv-abilities[open] .hv-abil-sum::after { content: '▾'; }
-.hv-abil-peek { flex: 1; min-width: 0; color: #c8cce8; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Wraps instead of an ellipsis: a cut "Revi…" read as a clipped label (GB-116); names stay whole. */
+.hv-abil-peek { flex: 1; min-width: 0; color: #c8cce8; font-size: var(--fs-xs); line-height: 1.25; white-space: normal; overflow-wrap: normal; }
 .hv-abilities[open] .hv-abil-sum { margin-bottom: calc(2 * var(--px)); }
 .hv-abilities .hv-h { margin: 0; }
 .hv-abilities h3.hv-h { margin: calc(2 * var(--px)) 0; }
@@ -599,9 +600,13 @@ strong.tappable:hover { color: var(--gold-hi); }
 .rally-btn {
   /* Up in the sky, clear of the notices (bottom 25%) that a wipe shows at the same moment. */
   position: absolute; top: 24%; left: 50%; transform: translateX(-50%); z-index: 6;
-  display: inline-flex; align-items: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(4 * var(--px));
+  /* GB-116: one line, as wide as its words (not the half-width an absolute left: 50% box shrinks to),
+     never wider than the screen; it grows taller rather than cut text under a large system font. */
+  display: inline-flex; align-items: center; gap: calc(2 * var(--px)); min-height: 44px; padding: 0 calc(4 * var(--px));
+  width: max-content; max-width: calc(100% - 16px);
   font: 700 var(--fs-m, 14px)/1 var(--font); pointer-events: auto;
 }
+.rally-btn span { min-width: 0; white-space: normal; text-align: center; }
 .rally-btn[hidden] { display: none; }
 /* Castle camps: the free fall-back warp while the party stands at a camp. */
 .camp-btn {
