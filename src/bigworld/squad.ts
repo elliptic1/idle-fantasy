@@ -7,6 +7,9 @@
 import { distances, passable, T, type Cell, type Floor } from './interior';
 import { ihash } from './noise';
 
+/** Seconds a dungeon hero keeps its facing before a diagonal step may flip it. */
+export const FACE_HOLD = 0.5;
+
 export interface Walker {
   x: number; y: number;
   /** Speed factor (0.9-1.1), lane offset across the direction of travel (tiles), facing (-1 left / 1 right). */
@@ -18,6 +21,8 @@ export interface Walker {
   moving: boolean;
   /** Walk-cycle clock (advances only while this hero walks). */
   walk: number;
+  /** Seconds since the facing last flipped (a zig-zag of diagonal steps doesn't flip it every cell). */
+  faceT?: number;
 }
 
 export type Decor = 'torch' | 'bones' | 'statue';
@@ -220,7 +225,11 @@ export class Squad {
       if (this.spreading[i]) sp = Math.max(sp, speed * 0.5);   // a gentle step aside, even when waiting up
       const n = this.next[i]!, len = Math.hypot(n.x - c.x, n.y - c.y);
       this.prog[i] += sp * dt / len;
-      if (n.x !== c.x) h.dir = n.x < c.x ? -1 : 1;
+      // Face the way of the step, but a diagonal zig-zag (up-left, up-right, ...) keeps the facing:
+      // flip only on a plain sideways step or after FACE_HOLD seconds the same way.
+      h.faceT = (h.faceT ?? FACE_HOLD) + dt;
+      const want = n.x < c.x ? -1 : n.x > c.x ? 1 : h.dir;
+      if (want !== h.dir && (n.y === c.y || h.faceT >= FACE_HOLD)) { h.dir = want; h.faceT = 0; }
       h.moving = sp > 0;
       if (h.moving) h.walk += dt;
       if (this.prog[i] >= 1) { this.cell[i] = n; this.next[i] = null; this.prog[i] = 0; this.spreading[i] = false; }

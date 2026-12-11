@@ -236,6 +236,64 @@ const rgb = (c: number[], k = 0) => `rgb(${cl(c[0] + k)},${cl(c[1] + k)},${cl(c[
 const rgba = (c: number[], a: number) => `rgba(${cl(c[0])},${cl(c[1])},${cl(c[2])},${a.toFixed(3)})`;
 
 /** Draw landmark `s` with its base centre at the origin. `clock` animates glow, smoke and beams. */
+/**
+ * The solid base of a landmark as drawn (Todd: the party walked straight through a broken pillar in
+ * Soltir Meadows): circles [x, r] in sprite pixels across the picture (x mirrored with the art), read
+ * off the painters below. Wide bases are one circle; twin towers and obelisks, and an arch's two
+ * pillars, are one each (so the party may walk under an arch). Low steps count as solid too.
+ */
+export function landmarkFeet(s: LandmarkSpec): [number, number][] {
+  let out: [number, number][];
+  switch (s.archetype) {
+    case 'ruined-tower': { const r = (12 + (s.variant % 2) * 2) / 2 + 1; out = s.twin ? [[-8, r], [8, r]] : [[0, r]]; break; }
+    case 'stone-arch': { const span = 22 + s.parts * 2; out = [[-span / 2 + 3, 4], [span / 2 - 3, 4]]; break; }
+    case 'ancient-tree': { const tw = 6 + (s.variant % 2) * 2; out = [[0, tw * 0.65 + 2]]; break; }
+    case 'forest-shrine': out = [[0, 14]]; break;
+    case 'crystal-spire': out = [[0, 14]]; break;
+    case 'dwarven-gate': out = [[0, 22]]; break;
+    case 'lighthouse': out = [[0, 14]]; break;
+    case 'sunken-shrine': out = [[-2, 13]]; break;
+    case 'obelisk': out = s.twin ? [[-6, 8], [6, 8]] : [[0, 9]]; break;
+    case 'statue': out = /fallen/i.test(s.name) ? [[-4, 13]] : [[0, 11]]; break;
+    case 'ice-monolith': out = s.parts - 1 > 1 ? [[0, 12]] : [[0, 8]]; break;
+    case 'smoking-altar': out = [[0, 16]]; break;
+    default: out = [[0, 8]];
+  }
+  return s.flip && s.archetype !== 'lighthouse' ? out.map(([x, r]) => [-x, r]) : out;
+}
+
+/** Tiles per sprite pixel of a place as drawn on the map (world.ts: 1.24 x PROP_K / PX_REF; wonders 2x). */
+export const PLACE_PX = 1.24 * 1.25 / 18;
+/** Largest solid circle under a place (tiles): heroes still fit at the arrival spots round it (arrival.ts). */
+export const PLACE_MAX_R = 1.25;
+
+/**
+ * Solid base circles [x, r] (sprite pixels) of a place the party walks past, or null for places it
+ * walks into (towns, ports, castles, dungeons, lairs) or over (shards, islands).
+ */
+export function placeFeet(kind: string, spec: LandmarkSpec | undefined): [number, number][] | null {
+  switch (kind) {
+    case 'landmark': return spec ? landmarkFeet(spec) : [[0, 8]];
+    case 'wonder': return [[0, 16]];
+    case 'wreck': return [[-2, 17]];
+    case 'marvel': return [[0, 14]];
+    default: return null;
+  }
+}
+
+/**
+ * Push the footprints of a place standing at chart (cx, cy) onto `out` (chart tiles), for the heroes
+ * to walk round (sidestep.ts). The sprite faces the camera, so its width runs along the camera's
+ * right (rx, ry).
+ */
+export function placeObstacles(kind: string, spec: LandmarkSpec | undefined, cx: number, cy: number, rx: number, ry: number, out: { x: number; y: number; r: number }[]) {
+  const feet = placeFeet(kind, spec);
+  if (!feet) return out;
+  const k = PLACE_PX * (kind === 'wonder' ? 2 / 1.24 : 1);
+  for (const [x, r] of feet) out.push({ x: cx + rx * x * k, y: cy + ry * x * k, r: Math.min(PLACE_MAX_R, r * k) });
+  return out;
+}
+
 export function drawProcLandmark(ctx: Ctx, s: LandmarkSpec, clock: number) {
   const P = new Painter(ctx, s);
   ctx.save();

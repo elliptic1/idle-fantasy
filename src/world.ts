@@ -72,7 +72,8 @@ import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
 import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
-import { specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
+import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
@@ -95,7 +96,6 @@ const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
 /** Places that get floating labels up high (t419u). */
 const SCOUT_LABEL = new Set(['camp', 'town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
-const SPEED = 2.25;
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -110,7 +110,6 @@ export function hash(seed: number, x: number, z: number) {
 
 // The ray-sphere intersection is invariant at this resolution: bake the inverse map once,
 // then sample the endless seeded plane in unwrapped arc coordinates (curved little planet).
-const TURN_RATE = 2.4;
 /** Fast travel: a short walk-out before the dissolve, and a grace period after arriving. */
 const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
@@ -408,6 +407,13 @@ export class World {
   private drift: Drift | null = null;
   /** Each hero steering round trunks and rocks on its own (sidestep.ts): visual offsets only. */
   private readonly sidestep = new Sidestep();
+  /** Walking up to a chest or foe close by (seek.ts): the target, pace factor, and the sharp turn. */
+  private seekTarget: V3 | null = null;
+  private seekPace = 1;
+  private seekSharp = false;
+  /** Seconds the current chest has been within ARRIVE (seek.ts STUCK: reached anyway, never circled). */
+  private treasureNear = 0;
+  private treasureNearOf: unknown = null;
   private readonly feet: Obstacle[] = [];
   private readonly stepBase: Pt[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0 }));
   private readonly stepAt: Pt[] = [];
@@ -909,8 +915,13 @@ export class World {
       this.path = [];
       this.endDetour();
     } else if (!this.battle) {
-      turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
+      this.seekPace = 1; this.seekSharp = false; this.seekTarget = null;
+      const s = this.autopilot(this.clock >= this.manualUntil);
+      // Close to a chest or foe the turn may be sharper (seek.ts), so the party never circles it.
+      const lim = this.seekSharp ? TURN_BOOST : 1;
+      turnBy = clamp(s, -lim, lim) * TURN_RATE * dt;
     }
+    if (steer || this.battle) { this.seekPace = 1; this.seekSharp = false; }
     if (turnBy) w.f = turn(w.p, w.f, turnBy);
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
@@ -924,7 +935,7 @@ export class World {
       this.climb += (clamp((grade - 0.35) / 1.4, 0, 1) - this.climb) * Math.min(1, dt * 3);
       const pcs = this.chart.toChart(w.p), steep = pcs ? this.g3.gradeAt(this.chart, pcs.x, pcs.y) : 0;
       this.steep += (clamp((steep - 0.5) / 2.5, 0, 1) - this.steep) * Math.min(1, dt * 2);
-      const step = SPEED * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
+      const step = SPEED * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
       // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
       // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
       this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
@@ -932,7 +943,7 @@ export class World {
       const gate = gateOf(w.f);
       let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
       let went = step * gate;
-      this.stallWalk += dt * gate;   // turning in place is not pressing against something
+      this.stallWalk += dt * gate * this.seekPace;   // turning in place (camera or seek.ts) is not pressing against something
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
       if (this.chart.blocked(next.p) && !this.chart.blocked(w.p)) {
         // Slide along the obstacle: try small deflections, else turn in place.
@@ -981,12 +992,15 @@ export class World {
     }
     if (this.treasure) {
       const t = this.treasure;
-      const l = this.local(t.p);
-      if (Math.hypot(l.side, l.fwd) <= 1.0 && !this.battle && !this.opening) {
+      const l = this.local(t.p), d = Math.hypot(l.side, l.fwd);
+      // seek.ts: within reach (or a stride off, roughly ahead), or close by for STUCK seconds.
+      if (this.treasureNearOf !== t) { this.treasureNearOf = t; this.treasureNear = 0; }
+      if (d < ARRIVE && !this.battle && !this.opening && !this.resting) this.treasureNear += dt;
+      if ((reached(l.side, l.fwd) || this.treasureNear >= STUCK) && !this.battle && !this.opening) {
         this.treasure = null;
         this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
         this.openChest(t.tier, t.p);
-      } else if (Math.hypot(l.side, l.fwd) > (t.tapped ? 40 : 26)) {
+      } else if (d > (t.tapped ? 40 : 26)) {
         this.treasure = null;
         this.nextChest = this.clock + 20;
       }
@@ -1307,7 +1321,7 @@ export class World {
         const side = this.local(near.p).side > 0 ? -1 : 1;
         target = walk(near.p, rightOf(near.p, this.game.world!.f).map(x => x * side) as V3, 4).p; why = 'goal';
       }
-      else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; }
+      else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
       else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
@@ -1443,6 +1457,15 @@ export class World {
       }
     }
     const l = this.local(aim);
+    // Walking up to a chest or foe close by: arrive (slow, turn sharp or on the spot; seek.ts). Round
+    // an obstacle it seeks each path node; the last stretch (the node next to it) seeks the target
+    // itself, so the party never circles a cell centre just out of reach.
+    if (target === this.seekTarget && angle(target, this.pos) * RADIUS < ARRIVE) {
+      const last = aim === target || angle(aim, target) * RADIUS < 1.2;
+      const s = last ? seek(this.local(target).side, this.local(target).fwd) : seek(l.side, l.fwd);
+      this.seekPace = s.pace; this.seekSharp = true;
+      return s.turn;
+    }
     if (Math.hypot(l.side, l.fwd) < 0.3) return 0;
     return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
   }
@@ -4755,6 +4778,12 @@ export class World {
       const r = prop === Prop.Tree ? footprint('tree', chart.tsize[idx]) : prop === Prop.Palm ? footprint('palm', chart.tsize[idx])
         : prop === Prop.Peak ? footprint('peak') : footprint('rock');
       if (r > 0) out.push({ x: px, y: py, r });
+    }
+    // Landmarks and other standing places (ruins, pillars, towers, statues, shrines, wrecks): their
+    // solid base as drawn (landmarkFeet / placeFeet), across the picture, i.e. along the camera's right.
+    for (const q of chart.pois) {
+      if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
+      placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
     }
     return out;
   }
