@@ -236,6 +236,8 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
   traits?: FoeTraits; pick?: Pick; chase?: { outcome: 'caught' | 'escaped'; t: number; ambush: boolean }; passed?: boolean;
   /** Left behind (bubble shown): it stays on the map until well off screen, and no longer matters. */
   left?: boolean;
+  /** Which side of the way the party passes it on (+1 right, -1 left), chosen once (berth()). */
+  berthSide?: 1 | -1;
   /** [fieldtap] The player tapped it: the party charges it from any distance. When it appeared (clock s). */
   tapped?: boolean; born?: number }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
@@ -1327,16 +1329,10 @@ export class World {
       // a chaser it can outrun, or a group too dangerous to face, it turns away from.
       const e = this.enemy;
       const goal = this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure;
-      const near = e && !e.left && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
-      const shun = near && (near.chase || near.pick?.choice === 'avoid') ? near : null;
+      // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
+      const shy = e && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
-      if (shun) { target = walk(this.pos, bearingTo(this.pos, shun.p).map(x => -x) as V3, 10).p; why = 'goal'; }
-      else if (near && this.local(near.p).fwd > 0) {
-        // Walking on past a group it will not fight: give it a few tiles' berth, on the side it is already on.
-        const side = this.local(near.p).side > 0 ? -1 : 1;
-        target = walk(near.p, rightOf(near.p, this.game.world!.f).map(x => x * side) as V3, 4).p; why = 'goal';
-      }
-      else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
+      if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
       else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
@@ -1351,6 +1347,8 @@ export class World {
         // Gentle curves instead of ruler-straight lines.
         meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
       }
+      const b = shy && this.berth(shy, target);
+      if (b) { target = b; why = 'goal'; meander = 0; }
     }
     return this.steerToward(target, why) + meander;
   }
@@ -2096,6 +2094,30 @@ export class World {
     if (this.stepAtT >= 0 && this.clock - this.stepAtT < 0.25 && this.stepAt.length === 4 && !this.boat) return touching(this.stepAt, bodies);
     const pc = this.chart.toChart(this.pos);
     return !!pc && touching([pc], bodies);
+  }
+
+  /**
+   * Todd (2026-12-10): "The party keeps spinning around." Walking on past a group it will not fight
+   * (or one that fled, or a chaser it outruns), the party keeps to its way and steps round the group
+   * at a berth, on one side chosen once. It used to run straight away from an 'avoid' group ahead (an
+   * about-face, then another back once the group counted as fled), and it laid the berth point off
+   * its own current heading, so the point turned as the party turned (round and round, or back and
+   * forth). Everything here is measured along and across the way on (`way`), never off the heading.
+   * Null once the group is behind on the way or already clear of it: walk the way on.
+   */
+  private berth(e: Target, way: V3): V3 | null {
+    const p = this.pos;
+    if (angle(p, way) * RADIUS < 0.5) return null;
+    const dir = bearingTo(p, way), r = rightOf(p, dir);
+    const d: V3 = [e.p[0] - p[0], e.p[1] - p[1], e.p[2] - p[2]];
+    const along = dot(d, dir) * RADIUS, lat = dot(d, r) * RADIUS;
+    const room = (e.pick?.choice === 'avoid' && !e.left ? 4 : 2.6) + (e.group ? 0.8 : 0) + (e.look.size > 1 ? 0.6 : 0);
+    if (along < -0.6 || along > 9) return null;          // behind on the way, or still far off
+    e.berthSide ??= lat > 0.15 ? -1 : lat < -0.15 ? 1 : (this.game.seed & 1 ? 1 : -1);
+    if (e.berthSide * -lat > room + 0.4) return null;   // already well clear on its side
+    // A point beside the group, `room` tiles across the way on the chosen side and a step past it.
+    const side = rightOf(e.p, dir).map(x => x * e.berthSide!) as V3;
+    return walk(walk(e.p, side, room).p, tangent(e.p, dir), 1.5).p;
   }
 
   /** [t399u] Whether the party should walk into this group: it chose to, or the group caught it. */
