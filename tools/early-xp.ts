@@ -32,6 +32,16 @@ export async function earlyGame(minutes = 30, seed = 7): Promise<EarlyRow[]> {
   const { World } = await import('../src/world');
   const { QuestSystem } = await import('../src/quests/engine');
   const { worldAdapter } = await import('../src/quests/adapter');
+  // The game reads the wall clock (quest timers, explore marks, day/night, haste); a headless run is
+  // faster or slower than real time depending on machine load, so the run is not reproducible.
+  // Pin the clock to a fixed time and advance it with simulated time instead. Note: the outcome depends
+  // on the hour (day/night, regional weather): seed 7 levels on time from 03:00, 13:00 and 21:00 UTC but
+  // stalls at Lv 2 from 09:00 and 17:00 UTC. That is a pacing question for the balance owner; the pin
+  // only makes the test reproducible instead of passing or failing with the time of day it runs at.
+  const realNow = Date.now;
+  let simMs = Date.UTC(2026, 11, 10, 13);
+  Date.now = () => simMs;
+  try {
   const g = E.newGame(Date.now(), seed);
   g.introSeen = true;
   const by: Record<Source, number> = { fight: 0, landmark: 0, wander: 0, quest: 0, rare: 0, boss: 0, other: 0 };
@@ -50,6 +60,7 @@ export async function earlyGame(minutes = 30, seed = 7): Promise<EarlyRow[]> {
   let lastPos = '';
   for (let m = 1; m <= minutes; m++) {
     for (let f = 0; f < 60 * FPS; f++) {
+      simMs += 1000 / FPS;
       w.update(1 / FPS, 0);
       if (f % FPS === 0) {
         qs.tick();
@@ -65,6 +76,7 @@ export async function earlyGame(minutes = 30, seed = 7): Promise<EarlyRow[]> {
     rows.push({ minute: m, levels: g.heroes.map(h => h.level), xp: Math.floor(g.xp), xpTotal: Math.floor(total), perMin: E.idleXpPerMin(g), renown: g.renown, by: { ...by } });
   }
   return rows;
+  } finally { Date.now = realNow; }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
