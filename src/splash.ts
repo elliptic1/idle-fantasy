@@ -3,8 +3,8 @@
 //  - the title splash shows on every cold launch, and on a resume after more than 5 minutes away;
 //  - it stays up at least 1.0 s; taps before that are ignored, after it a tap skips it;
 //  - a returning player's splash fades into the world on its own once the art is ready and the
-//    hold time is over; a brand-new game still waits for "Tap to begin" (the prologue starts
-//    with sound, which needs a tap).
+//    hold time is over; a brand-new game still waits for "Tap to begin" before the prologue.
+//  - the title music plays from the first frame, before any tap (src/titleMusic.ts).
 
 /** Minimum time on screen; taps before it are ignored. */
 export const SPLASH_MIN_MS = 1000;

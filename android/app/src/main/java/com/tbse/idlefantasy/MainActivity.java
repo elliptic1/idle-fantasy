@@ -11,8 +11,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BillingPlugin.class);
         registerPlugin(AnalyticsPlugin.class);
         registerPlugin(PlayGamesPlugin.class);
+        registerPlugin(AudioFocusPlugin.class);
         PlayGamesPlugin.initialize(this); // no-op until games_ids.xml has a real project id
         super.onCreate(savedInstanceState);
+        // The title music starts on the splash screen, before any tap. A WebView by default refuses
+        // to start media and WebAudio until a user gesture, which kept the splash silent until the
+        // player tapped it. Sound still obeys the game's Sound/Music settings and audio focus.
+        WebView w = webView();
+        if (w != null) w.getSettings().setMediaPlaybackRequiresUserGesture(false);
     }
 
     /**

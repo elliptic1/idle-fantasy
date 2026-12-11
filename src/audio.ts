@@ -282,6 +282,30 @@ function syncMusic(): void {
   if (ctx) { ensureTimer(); tick(); }
 }
 
+/**
+ * The title music starts on the splash with no tap (MainActivity lets the WebView start audio
+ * without a user gesture). If the context still comes up suspended (the WebView setting reached the
+ * page a moment late, or a browser's autoplay policy), keep asking it to resume for a few seconds;
+ * the first touch, focus or return to the app also resumes it (initAudio / setAppBackground).
+ */
+export const AUTOPLAY_RETRY_MS = 250;
+export const AUTOPLAY_RETRIES = 24;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retriesLeft = 0;
+function retryStart(): void {
+  if (retryTimer !== null) return;
+  retriesLeft = AUTOPLAY_RETRIES;
+  const again = () => {
+    retryTimer = null;
+    const c = ctx;
+    if (!c || background || muted || c.state === 'running' || c.state === 'closed') return;
+    if (retriesLeft-- <= 0) return;
+    wake();
+    retryTimer = setTimeout(again, AUTOPLAY_RETRY_MS);
+  };
+  retryTimer = setTimeout(again, AUTOPLAY_RETRY_MS);
+}
+
 // ---------------------------------------------------------------------------
 // SFX
 // ---------------------------------------------------------------------------
@@ -443,6 +467,7 @@ export function initAudio(): void {
     if (background) { holdSilent(); return; }
     if (muted) { if (ctx.state === 'running') void ctx.suspend().catch(() => {}); return; }
     wake();
+    if (ctx.state !== 'running') retryStart();
   } catch {
     /* audio unavailable; stay silent */
   }

@@ -13,6 +13,8 @@ import {
 import { generate } from './sprite-forge.js';
 import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
 import { AudioLifecycle } from './audioLifecycle';
+import { initAudioFocus } from './audioFocus';
+import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
@@ -2020,8 +2022,8 @@ function showSettings() {
     return b;
   };
   body.append(
-    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); initAudio(); sfx('select'); analytics.settingChange('sfx', !game.muted); }),
-    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); analytics.settingChange('music', game.music); }),
+    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sfx', !game.muted); }),
+    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
@@ -2173,9 +2175,8 @@ function startPrologue() {
 }
 
 function boot() {
-  setMuted(game.muted);
-  setMusicEnabled(game.music);
-  music('title');
+  // The title theme starts now, under the splash, with no tap (settings first; see titleMusic.ts).
+  startTitleMusic({ setMuted, setMusicEnabled, setMusic: music, initAudio }, game);
   analytics.screen('title');
   showTitle(root, {
     continuing: game.introSeen,
@@ -2190,7 +2191,8 @@ function boot() {
   });
 }
 
-/** Sound starts on the splash tap; after an automatic fade it starts on the first touch instead. */
+/** Sound already started on the splash (boot); a tap or the first touch only re-wakes it if the
+ *  platform still held it back. */
 function startAudio(auto = false) {
   initAudio();
   if (!auto) return;
@@ -2359,8 +2361,19 @@ window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); wor
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
-// A touch proves the game is in front: clear any away signal that went stale.
-document.addEventListener('pointerdown', () => { if (!document.hidden) audioLife.foreground(); }, true);
+// Android audio focus: music only while the game holds it (a call or another app's music silences it).
+const audioFocus = initAudioFocus(has => audioLife.set('nofocus', !has));
+function syncAudioFocus() { audioFocus(!game.muted && game.music); }
+syncAudioFocus();
+// A touch proves the game is in front: clear any away signal that went stale, and ask for audio
+// focus again if another app took it while the game stayed open.
+document.addEventListener('pointerdown', () => {
+  if (document.hidden) return;
+  audioLife.foreground();
+  if (audioLife.has('nofocus')) syncAudioFocus();
+}, true);
+// Back in front (window focus, e.g. after a system dialog): resume the context if sound is on.
+window.addEventListener('focus', () => { if (!document.hidden) initAudio(); });
 if (native) {
   void App.addListener('pause', () => audioLife.set('paused', true));
   void App.addListener('resume', () => audioLife.set('paused', false));

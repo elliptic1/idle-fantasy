@@ -10,7 +10,11 @@ export type AwaySignal =
   | 'inactive'    // Capacitor appStateChange isActive=false (Activity.onStop)
   | 'paused'      // Capacitor App 'pause' (Activity.onPause): screen off, dialogs, recents
   | 'pagehide'    // pagehide (unload / bfcache)
-  | 'frozen';     // Page Lifecycle 'freeze'
+  | 'frozen'      // Page Lifecycle 'freeze'
+  | 'nofocus';    // Android audio focus lost (phone call, another app's music); see audioFocus.ts
+
+/** Signals a touch or a visible page does not prove stale: only the source that set them clears them. */
+const STICKY: readonly AwaySignal[] = ['nofocus'];
 
 export class AudioLifecycle {
   private readonly on = new Set<AwaySignal>();
@@ -24,6 +28,8 @@ export class AudioLifecycle {
 
   get away(): boolean { return this.on.size > 0; }
 
+  has(signal: AwaySignal): boolean { return this.on.has(signal); }
+
   set(signal: AwaySignal, isAway: boolean): void {
     if (isAway) this.on.add(signal); else this.on.delete(signal);
     this.flush();
@@ -34,7 +40,7 @@ export class AudioLifecycle {
    * visible again, or the player touched it, so only `keep` signals still count.
    */
   foreground(keep: AwaySignal[] = []): void {
-    for (const s of [...this.on]) if (!keep.includes(s)) this.on.delete(s);
+    for (const s of [...this.on]) if (!keep.includes(s) && !STICKY.includes(s)) this.on.delete(s);
     this.flush();
   }
 
