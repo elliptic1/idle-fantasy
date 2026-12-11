@@ -74,6 +74,7 @@ import {
   spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
 import { JobBattle } from './jobs/battle';
+import { stealGold } from './jobs/steal';
 import { clampHit, dealtCap, painScaleClamped, topUp } from './jobs/balance';
 import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
@@ -2689,7 +2690,9 @@ export class World {
     // One round of this hero's attacks (combat.heroActionDamage): attack x roundSim / interval.
     const atk = attack(g, i) * b.roundSim * jb.speed() / interval(g, i);
     const lead = this.firstStanding();
-    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size), foeHp: b.foes[lead]?.hp }, b.hp / b.max);
+    const m = b.foes[lead];   // [steal] the thief robs the foe in front: its own level, size and HP
+    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: stealGold(g, lvl, m?.look.size ?? b.foe.look.size), foeHp: m?.hp,
+      foeIndex: lead, foeLevel: lvl, foeMemberHpFrac: m ? m.hp / Math.max(1, m.max) : b.hp / b.max }, b.hp / b.max);
     if (r.skip) return false;
     if (r.gold) earnGold(g, r.gold, 'steal');
     // [jobs] heals and life costs land on the heroes; fight() syncs the pool g.hp from them.
@@ -2724,7 +2727,7 @@ export class World {
     if (r.spell) b.cast[i] = 0;
     else b.swing[i] = 0;
     queueTurn(b, i, dmg, crit && !r.support, r.name, r.element, Math.max(0, t), splash, applied,
-      { support: r.support, weak: r.weak, gold: r.gold, physical, vfx: r.vfx, heals,
+      { support: r.support, weak: r.weak, gold: r.gold, steal: r.steal, physical, vfx: r.vfx, heals,
         aura: r.choice === 'protect' ? 'shield' : r.choice === 'cover' ? 'cover' : undefined, auraOn: r.coverTarget });
     return r.flee;
   }

@@ -273,6 +273,8 @@ export interface TurnExtra {
   support?: boolean;
   heals?: { target: number; amount: number }[];
   gold?: number;
+  /** [steal] A steal attempt: 'hit' floats "Stole 24g!" (with `gold`), 'miss' floats "Missed!". */
+  steal?: 'hit' | 'miss';
   weak?: boolean;
   /** Not a spell: a weapon skill, stance, song or steal (swing / strum, never a cast). */
   physical?: boolean;
@@ -534,7 +536,8 @@ export function stepTurns(b: BattleView, dt: number, sound: (s: Sfx) => void) {
     for (const h of x.heals ?? []) if (h.amount > 0) floatAt(2, h.target, `+${fmt(h.amount)}`, '#8ff0a8', 0, 0, 9, 1.0);
     if (x.aura === 'shield') for (let k = 0; k < 4; k++) { if (!heroDown[k]) auraAt(k, 'shield'); }
     else if (x.aura === 'cover') { auraAt(cur.hero, 'cover'); if (x.auraOn !== undefined) auraAt(x.auraOn, 'cover'); }
-    if (x.gold) floatAt(2, cur.hero, `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
+    if (x.steal === 'miss') floatAt(2, cur.hero, 'Missed!', '#c8c8d8', 0, 0, 8, 1.0);
+    else if (x.gold) floatAt(2, cur.hero, x.steal === 'hit' ? `Stole ${fmt(x.gold)}g!` : `+${fmt(x.gold)} G`, '#ffd76a', 0, 0, 8, 1.0);
     if (cur.el && !cast) { fxEl = cur.el; fxAge = 0; fxFoes = 1 << cur.tgt; }
     sound(x.physical ? 'select' : 'spell');
   }

@@ -321,15 +321,20 @@ test('battle: foe hits hurt heroes, heals restore, KO skips turns, wipe detected
   assert.ok(b.hp.every(h => h === 1));
 });
 
-test('battle: steal pays gold once, weakness boosts damage, jump lands next turn', () => {
+test('battle: steal pays gold at most once, weakness boosts damage, jump lands next turn', () => {
   const g = fresh();
   g.heroes[0].job = id('thief');
   const b = new JobBattle();
   b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: 0, seed: 1, biome: 0, atSea: false });
-  const steal = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
-  assert.equal(steal.choice, 'steal'); assert.equal(steal.gold, 60);
-  const next = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
-  assert.equal(next.gold, 0);
+  // [steal] Steal comes up on ~30% of turns and can miss (tests/steal.test.ts); a hit pays foeGold x power.
+  const tries = [];
+  for (let k = 0; k < 40 && !b.robbed[0]; k++) {
+    const r = b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);
+    if (r.choice === 'steal') tries.push(r);
+  }
+  assert.ok(tries.length >= 1 && tries.length <= 2, 'one or two attempts on the foe');
+  for (const t of tries) assert.equal(t.gold, t.steal === 'hit' ? 60 : 0);
+  for (let k = 0; k < 20; k++) assert.notEqual(b.act(g, 0, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1).choice, 'steal', 'no more steals off this foe');
   // Black Mage vs a fire-weak Slime: Ember (fire) is chosen and boosted.
   g.heroes[3].job = id('blackmage');
   const ember = b.act(g, 3, { atk: 10, crit: false, roll: 1, special: null, foeGold: 40 }, 1);

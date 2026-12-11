@@ -11,6 +11,7 @@ import { isPromoted, jobRank } from './state';
 import { hash32, vfxForAbility, vfxForSkill, type SpellPlan } from './vfx/gen';
 import { vfxReduced } from './vfx/settings';
 import { ownElementOf, terrainElement, weaknessOf } from './weakness';
+import { STEAL_RATE, STEAL_SKIP_HP, stealable, stealChance } from './steal';
 
 export interface FoeInfo { boss: boolean; guardian: boolean; size: number; family: string; level: number; seed: number; biome: number; atSea: boolean }
 export interface ActInput {
@@ -21,8 +22,12 @@ export interface ActInput {
   roll: number;
   /** Hero-level skill due this action (every 4th), or null. */
   special: Spell | null;
-  /** Gold a kill of this foe would pay (for steal). */
+  /** Base gold of one steal from the target foe (steal.ts stealGold); x the ability's power. */
   foeGold: number;
+  /** [steal] Which group member the hero faces (default 0), its level and its own HP fraction. */
+  foeIndex?: number;
+  foeLevel?: number;
+  foeMemberHpFrac?: number;
   /** HP left on the foe this hero would hit (finishing-blow scoring); omit if unknown. */
   foeHp?: number;
 }
@@ -51,6 +56,8 @@ export interface ActOut {
   vfx?: SpellPlan;
   /** [ai] Cover: the ally this hero now guards (for the shield effect). */
   coverTarget?: number;
+  /** [steal] A steal attempt: 'hit' (out.gold paid) or 'miss'. */
+  steal?: 'hit' | 'miss';
 }
 export interface FoeHit { target: number; frac: number; covered: boolean; ko: boolean; blocked: boolean }
 
@@ -86,7 +93,11 @@ export class JobBattle {
   slowT = 0; slowK = 1.35;
   songT = 0; songK = 1.2;
   coverBy = -1; coverTurns = 0; coverK = 0.7;
+  /** Some foe was robbed this fight. */
   stolen = false;
+  /** [steal] Per group member: robbed already, attempts so far (a miss leaves it stealable). */
+  readonly robbed = [false, false, false, false, false, false, false, false];
+  readonly stealTries = [0, 0, 0, 0, 0, 0, 0, 0];
   private foeTimer = 0;
   /** Pool damage (fraction of party HP) since the last foe turn, when world.ts drives g.hp. */
   private acc = 0;
@@ -115,6 +126,8 @@ export class JobBattle {
     this.protectTurns = this.hasteT = this.slowT = this.songT = this.coverTurns = 0;
     this.coverBy = -1;
     this.stolen = false;
+    this.robbed.fill(false);
+    this.stealTries.fill(0);
     this.foeTimer = 0;
     this.foeTurns = 0;
     this.turns = 0;
@@ -212,6 +225,12 @@ export class JobBattle {
 
     const snap = this.snapshot(g, i);
     snap.foe.hpFrac = foeHpFrac;
+    // [steal] Something to steal from the foe in front, it is not nearly dead, and this is one of
+    // the ~30% of turns a steal is considered (so the thief still fights most turns).
+    const fi = Math.max(0, Math.min(this.robbed.length - 1, input.foeIndex ?? 0));
+    const memberHp = input.foeMemberHpFrac ?? foeHpFrac;
+    const gate = hash(this.foe.seed, this.turns, i + 97) % 1000 < STEAL_RATE * 1000;
+    snap.status.stolen = !(stealable(this.robbed[fi], this.stealTries[fi]) && gate && memberHp > STEAL_SKIP_HP);
     if (input.foeHp && input.foeHp > 0) snap.hitFrac = base / input.foeHp;
     const choice = chooseAction(job, snap);
     out.choice = choice.rule;
@@ -292,11 +311,19 @@ export class JobBattle {
       case 'haste': out.support = true; this.hasteT = 6; this.hasteK = ab.power; break;
       case 'slow': out.support = true; this.slowT = 6; this.slowK = ab.power; break;
       case 'song': out.support = true; this.songT = 8; this.songK = ab.power; break;
-      case 'steal':
+      case 'steal': {
         out.support = true;
-        this.stolen = true;
-        out.gold = Math.max(1, Math.round(input.foeGold * ab.power));
+        this.stealTries[fi]++;
+        const h = g.heroes[i];
+        const p = stealChance(h.level, input.foeLevel ?? this.foe.level, job.spd);
+        if (hash(this.foe.seed, this.turns, i + 211) % 1000 < p * 1000) {
+          this.robbed[fi] = true;
+          this.stolen = true;
+          out.steal = 'hit';
+          out.gold = Math.max(1, Math.round(input.foeGold * ab.power));
+        } else out.steal = 'miss';
         break;
+      }
       case 'flee': out.support = true; out.flee = true; break;
       case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; out.coverTarget = choice.target; break;
     }

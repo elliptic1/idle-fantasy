@@ -160,11 +160,11 @@ const DEFS: Record<JobId, Def> = {
     perkKind: 2, atk: [4.5, 2.0], spd: 1, hp: 0.95, mag: 0.7, anim: 'stab', starting: true,
     look: { main: '#7cc65a', accent: '#38b4a0', hair: '#3a2838', trim: '#8c5838', body: 'light', head: 'hood', scarf: true },
     abilities: [
-      a('pilfer', 'Pilfer', 'steal', 1, 1.5, 1, 'Lifts gold from the foe (once per fight).'),
+      a('pilfer', 'Pilfer', 'steal', 1, 1.5, 1, 'Tries to lift gold from the foe (once per foe).'),
       a('slip_away', 'Slip Away', 'flee', 1, 1, 1, 'Leads the party out of a losing fight.'),
       a('backstab', 'Backstab', 'strike', 2, 2.0, 3, 'Strikes from behind.'),
       a('shadowstep', 'Shadowstep', 'strike', 4, 1.4, 4, 'Two cuts from the shadows.', { hits: 2 }),
-      a('gilded_fingers', 'Gilded Fingers', 'steal', 6, 2.5, 1, 'Steals far more gold (once per fight).'),
+      a('gilded_fingers', 'Gilded Fingers', 'steal', 6, 2.5, 1, 'Steals far more gold (once per foe).'),
     ],
     ai: ['flee', 'steal', 'strike'],
   },
@@ -433,7 +433,7 @@ const v = (id: string, name: string, kind: AbilityKind, tier: number, power: num
 const ADVANCED: Record<JobId, { name: string; abilities: Ability[] }> = {
   warrior: { name: 'Champion', abilities: [v('valor_rend', 'Valor Rend', 'strike', 1, 2.6, 4, 'A champion’s cleaving blow.'), v('rally_cry', 'Rally Cry', 'protect', 5, 0.5, 8, 'A war cry that steels the party.')] },
   knight: { name: 'Templar', abilities: [v('bulwark', 'Bulwark', 'cover', 1, 0.5, 3, 'An unbreakable guard over an ally.'), v('grand_lance', 'Grand Lance', 'strike', 5, 3.0, 5, 'A charge that splits shields.')] },
-  thief: { name: 'Nightblade', abilities: [v('mug', 'Mug', 'steal', 1, 3.0, 1, 'Robs the foe blind (once per fight).'), v('blade_storm', 'Blade Storm', 'strike', 5, 0.8, 5, 'Four cuts in a heartbeat.', { hits: 4 })] },
+  thief: { name: 'Nightblade', abilities: [v('mug', 'Mug', 'steal', 1, 3.0, 1, 'Robs the foe blind (once per foe).'), v('blade_storm', 'Blade Storm', 'strike', 5, 0.8, 5, 'Four cuts in a heartbeat.', { hits: 4 })] },
   blackmage: { name: 'Black Wizard', abilities: [v('firestorm', 'Firestorm', 'magic', 1, 3.4, 4, 'A storm of fire.', { element: 'fire' }), v('glacier', 'Glacier', 'magic', 3, 3.4, 4, 'A falling glacier.', { element: 'ice' }), v('thunderhead', 'Thunderhead', 'magic', 5, 3.6, 4, 'A cloud of lightning.', { element: 'storm' })] },
   whitemage: { name: 'White Wizard', abilities: [v('full_mend', 'Full Mend', 'heal', 1, 0.7, 2, 'A deep, complete heal.'), v('rebirth', 'Rebirth', 'raise', 3, 0.8, 3, 'Raises a fallen ally almost whole.'), v('holy_lance', 'Holy Lance', 'magic', 5, 3.4, 4, 'A spear of pure light.', { element: 'holy' })] },
   monk: { name: 'Master', abilities: [v('iron_body', 'Iron Body', 'chakra', 1, 0.5, 4, 'Breath of iron: a big self-heal.'), v('dragon_palm', 'Dragon Palm', 'strike', 5, 3.4, 5, 'A palm strike like a dragon’s tail.', { element: 'earth' })] },

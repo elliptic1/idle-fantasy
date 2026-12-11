@@ -14,6 +14,7 @@
 //   attack    damage in plain hits (power x hits x magic x weakness), +1.5 for a finishing blow.
 import type { Element } from '../content';
 import type { Ability, AiRule, Job } from './data';
+import { STEAL_SKIP_HP } from './steal';
 
 export interface AllyView { hp: number; down: boolean; airborne: boolean }
 export interface BattleSnapshot {
@@ -151,7 +152,9 @@ export function scoreActions(job: Job, s: BattleSnapshot): Choice[] {
         if (!s.status.slow && dangerous) push(3.5 * phase);
         break;
       case 'steal':
-        if (!s.status.stolen && s.foe.hpFrac > 0.3) push(2 + ab.power);   // once per fight, early: gold beats a hit
+        // [steal] battle.ts sets `stolen` when there is nothing to steal (or this is not a steal
+        // turn, steal.ts STEAL_RATE); never off a foe that is nearly dead.
+        if (!s.status.stolen && s.foe.hpFrac > STEAL_SKIP_HP) push(2 + ab.power);
         break;
       case 'flee': {
         const avg = s.allies.reduce((t, a) => t + (a.down ? 0 : a.hp), 0) / s.allies.length;
