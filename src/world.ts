@@ -74,6 +74,7 @@ import { Drift, Squad } from './bigworld/squad';
 import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
@@ -3213,7 +3214,8 @@ export class World {
       if (x < -20 || x > W + 20) continue;
       const gh = this.hf.sample(q.p)?.h ?? h0;
       const yb = rowAt(cam, cd, gh - h0);
-      const k = pxAt(cam, cd) / PX_REF * 1.24 * PROP_K;
+      // Bigger toward the horizon (horizon.ts): a gentle fish-eye so far places still read.
+      const k = pxAt(cam, cd) / PX_REF * 1.24 * PROP_K * landmarkBoost(cd, cam.dp + 48);
       const occ = g3.occAt(x, cd - 3);
       if (occ < yb - 30 * k) continue;
       const pal = this.planet.regions[q.region]?.palette ?? this.palette;
@@ -3242,11 +3244,12 @@ export class World {
       if (x < -40 || x > W + 40) continue;
       const gh = this.hf.sample(s.lm.p)?.h ?? h0;
       const yb = rowAt(cam, cd, gh - h0);
-      const hpx = Math.max(4, s.lm.height * pxAt(cam, cd) * 0.62);
+      const hpx = Math.max(4, s.lm.height * pxAt(cam, cd) * 0.62 * landmarkBoost(cd, cam.dp + 48));
       const w = hpx * (s.lm.kind === 'volcano' ? 1.4 : s.lm.kind === 'castle' ? 1.1 : s.lm.kind === 'peak' ? 1.0 : 0.6);
       const occ = g3.occAt(x, cd - 3);
       if (occ < yb - hpx) continue;
-      const k = 1 - Math.exp(-Math.max(0, cd - 16) / 260);
+      // Haze, held back a little so the boosted silhouette still reads against the sky.
+      const k = 0.8 * (1 - Math.exp(-Math.max(0, cd - 16) / 260));
       this.marks.push({ lm: s.lm, d: cd, box: { x: x - w / 2, y: yb - hpx, w, h: hpx } });
       if (this.scout.overlay > 0) this.scoutCands.push({ text: s.lm.name, x, y: yb - hpx - 2, d: cd, prio: 1 });
       objs.push({ d: cd, draw: () => {
@@ -4854,7 +4857,10 @@ export class World {
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
     // Up high (t419u) the trees between the camera and the party would hide it: only the ground beyond stands.
-    const dMin = Math.max(depthOfRow(cam, H + 30), this.scout.level > 0.3 ? cam.dp - 0.5 : 0), dMax = cam.dp + 46;
+    // Past PROP_END tiles from the party (or too small to read) a tree is a canopy impostor in the
+    // ground (horizon.ts): sprites fade out over the hand-over by party distance, so nothing pops.
+    const dMin = Math.max(depthOfRow(cam, H + 30), this.scout.level > 0.3 ? cam.dp - 0.5 : 0), dMax = cam.dp + PROP_END + 1;
+    const pc = chart.toChart(this.pos) ?? { x: WIN / 2, y: WIN / 2 };
     for (let cy = 1; cy < WIN - 1; cy++) {
       for (let cx = 1; cx < WIN - 1; cx++) {
         const idx = cy * WIN + cx;
@@ -4866,7 +4872,8 @@ export class World {
         const c = g3.toCam(px, py);
         if (c.d < dMin || c.d > dMax || Math.abs(c.lat) > c.d * 0.46 + 2) continue;
         const k0 = pxAt(cam, c.d) / PX_REF * PROP_K;
-        if (k0 < 0.12) continue;
+        const fade = propFade(Math.hypot(px - pc.x, py - pc.y), pxAt(cam, c.d));
+        if (fade <= 0.02) continue;
         const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
         if (x < -70 || x > W + 70 || y < 0 || y > H + 60) continue;
         // Past the detailed ground in this column the low-res far field stands at other heights: a
@@ -4906,7 +4913,7 @@ export class World {
         // Props standing in the arena (between and around the fighters, by their feet on the stage)
         // shrink and fade out as the fight locks in (arena.ts, t401u).
         const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(x, y)) ? arenaLook(this.arenaT) : null;
-        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
+        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT) * (ar ? ar.alpha : 1) * fade;
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
         objs.push({ d: c.d, draw: () => {

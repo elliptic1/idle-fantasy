@@ -300,10 +300,16 @@ function landmarkSpans(kind: WonderKind | 'castle', k: number): [number, number,
     }
     case 'crystal': { const w = 0.02 + 0.22 * (k < 0.55 ? k / 0.55 : (1 - k) / 0.45); return [[-w, w, 'crystal']]; }
     case 'castle': {
+      // Curtain wall, two corner towers with pointed roofs and a tall keep, crenellated, so the
+      // destination reads as a castle on the horizon (horizon.ts makes far landmarks bigger).
       const out: [number, number, Mat][] = [];
-      if (k < 0.45) out.push([-0.5, 0.5, 'stone']);
-      else if (k < 0.72) out.push([-0.5, -0.32, 'stone'], [0.32, 0.5, 'stone']);
-      if (k < 1 && k >= 0.45) out.push([-0.15, 0.15, 'stone']);
+      const teeth = (l: number, r: number, n: number) => { const w = (r - l) / (2 * n - 1); for (let i = 0; i < n; i++) out.push([l + 2 * i * w, l + (2 * i + 1) * w, 'stone']); };
+      if (k < 0.4) out.push([-0.5, 0.5, 'stone']);
+      else if (k < 0.45) { teeth(-0.32, -0.15, 2); teeth(0.15, 0.32, 2); }
+      if (k >= 0.4 && k < 0.66) out.push([-0.5, -0.32, 'stone'], [0.32, 0.5, 'stone']);
+      else if (k >= 0.66 && k < 0.84) { const w = 0.11 * (0.84 - k) / 0.18; out.push([-0.41 - w, -0.41 + w, 'roof'], [0.41 - w, 0.41 + w, 'roof']); }
+      if (k >= 0.4 && k < 0.93) out.push([-0.15, 0.15, 'stone']);
+      else if (k >= 0.93) teeth(-0.15, 0.15, 3);
       return out;
     }
   }

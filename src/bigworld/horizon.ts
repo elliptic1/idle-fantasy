@@ -1,0 +1,85 @@
+// Scenery all the way to the horizon (Todd, 2026-12-11: "the trees don't draw far enough away so that
+// I can see the clear horizon, and then I see the trees pop in as I'm walking ... make those
+// farther-away things bigger ... so far things are bigger, and we can still have the trees").
+//
+// Three levels of detail, cross-faded by the distance from the party (not by the chart's edge, which
+// jumps when the chart recentres, so nothing pops as the party walks):
+//   near:    tree sprites (world.ts drawProps), full strength out to PROP_FULL tiles;
+//   middle:  from PROP_FULL to PROP_END the sprites fade out while canopy impostors rise in the ground
+//            ray-march in their place (ground3d.ts: a crown dome per laid-out tree, same spot, height
+//            and palette), so distant groves are cheap ground pixels, not hundreds of drawImage calls;
+//   far:     past the tile chart, the low-res heightfield carries a canopy roof wherever groves grow
+//            (skyline.ts SkyCell.grove), out to the horizon.
+// Far landmarks (castles, towers, towns on the horizon) get a gentle size boost with distance, a
+// fish-eye feel that keeps the destination readable while still shrinking as it gets farther.
+// Pure functions shared by the renderer and tests.
+
+const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/** Party distance (tiles) where tree sprites start to fade into canopy impostors, and where they are gone. */
+export const PROP_FULL = 42, PROP_END = 56;
+/** Sprite scale (screen px per tile) below which sprites hand over to impostors (too small to read). */
+export const PX_FADE_HI = 2.4, PX_FADE_LO = 1.6;
+
+/**
+ * How much of a prop sprite is drawn (1 full .. 0 impostor only) at `dist` tiles from the party, where
+ * the ground shows `pxPerTile` screen pixels per tile.
+ */
+export function propFade(dist: number, pxPerTile: number) {
+  return Math.min(1 - sstep(PROP_FULL, PROP_END, dist), sstep(PX_FADE_LO, PX_FADE_HI, pxPerTile));
+}
+
+/** How tall a canopy impostor stands (0 none .. 1 full): the other side of the cross-fade. */
+export const canopyWeight = (dist: number, pxPerTile: number) => 1 - propFade(dist, pxPerTile);
+
+/**
+ * Impostor strength at a ground point `dist` tiles from the party, `dRel` tiles of camera depth past
+ * the party. None right round the party or between it and the camera (a high scout camera looks down
+ * over them: they would bury the party), so up close only sprites stand.
+ */
+export const canopyAt = (dist: number, pxPerTile: number, dRel: number) =>
+  canopyWeight(dist, pxPerTile) * sstep(4, 12, dist) * sstep(0, 10, dRel);
+
+/** Tree heights per size class (trees.ts TREE_H, art px) in tiles: a hero is ~19 art px, 18 px per tile x1.25. */
+const ART_PER_TILE = 18 / 1.25;
+const TREE_ART = [30, 36, 66, 100];
+/** Crown top height (tiles) of a laid-out tree of size class `size` (0 shrub .. 3 old growth). */
+export const crownTop = (size: number) => TREE_ART[Math.max(0, Math.min(3, size))] / ART_PER_TILE;
+/**
+ * Crown radius (tiles) of a tree of size class `size`: crowns overlap into one roof in a grove. At most
+ * CROWN_REACH, so a crown never spills past the 3x3 cells the impostor reads round a point (a crown
+ * cut off there would show a straight wall).
+ */
+export const CROWN_REACH = 1.25;
+export const crownRadius = (size: number) => Math.min(CROWN_REACH, 0.55 + 0.32 * crownTop(size));
+
+/**
+ * Height (tiles) of a crown dome of top `top` and radius `r` at squared distance `r2` from its trunk:
+ * a rounded crown, so a grove reads as a lumpy roof of treetops, not boxes; 0 outside.
+ */
+export function domeAt(top: number, r: number, r2: number) {
+  const u = 1 - r2 / (r * r);
+  return u <= 0 ? 0 : top * Math.pow(u, 0.6);
+}
+
+/** Average canopy height (tiles) of a full grove far away, and how much single crowns stand out of it. */
+export const FAR_CANOPY = 3.6, FAR_BUMP = 1.6;
+/**
+ * Far-field canopy height (tiles) for grove cover `cov` (0..1) and a world-anchored crown value
+ * `bump` (0..1): nothing in a clearing, a lumpy treeline in a forest.
+ */
+export function farCanopy(cov: number, bump: number) {
+  const c = sstep(0.08, 0.6, cov);
+  return c <= 0 ? 0 : c * (FAR_CANOPY + FAR_BUMP * (bump - 0.5));
+}
+
+/** Landmark boost: off up to d0 (where the near-field sprite takes over), up to MAX_BOOST far out. */
+export const BOOST_EXP = 0.6, MAX_BOOST = 2.6;
+/**
+ * Size multiplier for a far landmark at camera depth `d` when its map sprite takes over at depth `d0`.
+ * Grows slower than distance (d^0.6), so a landmark still grows on every step toward it.
+ */
+export function landmarkBoost(d: number, d0: number) {
+  if (d <= d0 || d0 <= 0) return 1;
+  return Math.min(MAX_BOOST, Math.pow(d / d0, BOOST_EXP));
+}

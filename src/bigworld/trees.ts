@@ -45,6 +45,8 @@ const LEAF: Record<string, RGB[]> = {
   shard: rampHex('#28183c', '#48305c', '#6c4c80', '#9c7ca8'),
   saguaro: rampHex('#1c4c34', '#34784a', '#5ca85c', '#a0d888'),
 };
+/** Leaf colour ramp (dark .. highlight) of a species, for canopy impostors seen far off (horizon.ts). */
+export const leafRamp = (sp: Species): RGB[] => LEAF[sp] ?? LEAF.oak;
 const CHAR = rampHex('#140c10', '#2c1c1e', '#48302c', '#6c4c40');
 const EMBER = rampHex('#7c1c08', '#e04c10', '#ffa030', '#fff0a0');
 const GLOW = rampHex('#0c6c5c', '#1cb498', '#5cf0c8', '#e4fff4');

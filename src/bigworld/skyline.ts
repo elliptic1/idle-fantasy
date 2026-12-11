@@ -2,6 +2,7 @@
 // tap picking and tests: everything on the skyline comes from world data in that direction.
 import { allLandmarks, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
 import { angle, cross, dot, FACES, faceOf, N, norm, RADIUS, tangent, type V3 } from './sphere';
+import { FLORA_DENSITY, zonesAt } from './flora';
 
 const Q4 = 4 / Math.PI;
 
@@ -61,6 +62,7 @@ export class Heightfield {
     if (this.budget <= 0) return null;
     this.budget--;
     const c = skyCell(this.seed, face, ci, cj);
+    c.grove = groveOf(this.seed, face, ci, cj, c);
     this.cells.set(key, c);
     if (this.cells.size > this.cap) this.cells.delete(this.cells.keys().next().value!);
     return c;
@@ -91,6 +93,18 @@ export class Heightfield {
   private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4) };
 
   get size() { return this.cells.size; }
+}
+
+/**
+ * Grove cover of a heightfield cell (0 clearing .. 1 deep forest): the same grove zones and biome
+ * richness that lay out the trees near by (flora.ts), so the far canopy stands where groves grow.
+ */
+export function groveOf(seed: number, face: number, ci: number, cj: number, c: SkyCell) {
+  if (c.water || c.mountain || c.snow) return 0;
+  const z = zonesAt(seed, face, ci * SKY_CELL, cj * SKY_CELL);
+  const dens = FLORA_DENSITY[c.palA] + (FLORA_DENSITY[c.palB] - FLORA_DENSITY[c.palA]) * c.mix;
+  const g = z.grove * Math.min(1.2, dens);
+  return Math.min(1, c.forest ? Math.max(g, 0.8) : g);
 }
 
 export interface SkyLandmark { lm: Landmark; bearing: number; d: number; x: number; scale: number }
