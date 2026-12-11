@@ -1,6 +1,6 @@
 // Day and night (t389u): the light follows the device's real local clock. Pure functions, so tests
 // and screenshots can pin any hour; world.ts feeds the results to the ground renderer (sky gradient)
-// and to its light pass (a multiply tint), and draws stars, the moon and lit windows from them.
+// and to its light pass (a multiply tint), and draws lit windows from them (stars, sun and moon: celestial.ts).
 //
 // The sun: sunrise and sunset move with the season (a ~9.5 h December day to a ~15 h June one, about
 // 40° N), around a fixed 12:30 local solar noon. `sun` is a cheap elevation stand-in: 0 at the
@@ -92,13 +92,6 @@ export function sceneTint(L: DayLight, cloud: number): number[] {
 
 /** Multiply two tints (both 0..255). */
 export const tintMul = (a: number[], b: number[]) => a.map((v, i) => Math.round((v * b[i]) / 255));
-
-/** Fixed star field (screen-space, the top of the view): seeded once, twinkles with the clock. */
-export const STARS: { x: number; y: number; b: number; ph: number }[] = (() => {
-  let s = 0x9e3779b9;
-  const r = () => { s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0; return s / 4294967296; };
-  return Array.from({ length: 70 }, () => ({ x: Math.floor(r() * 180), y: Math.floor(r() * 150), b: 0.35 + r() * 0.65, ph: r() * 6.28 }));
-})();
 
 /** Window spots (sprite-local) on the town/port POI sprite in sprites.ts, lit at night. */
 export const TOWN_WINDOWS: [number, number][] = [[-12, -7], [4, -10], [-2, -5]];

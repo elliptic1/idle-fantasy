@@ -23,6 +23,7 @@ import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintM
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
 import { bowSunFactor, bowView, compassBearing, sunPosition, type SunPos } from './bigworld/rainbow';
+import { bearingStep } from './bigworld/celestial';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
@@ -301,7 +302,6 @@ export class World {
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
   private clock = 0;
-  private turned = 0;
   private nextEnemy = 1.5;
   private nextChest = 14;
   private enemy: Target | null = null;
@@ -480,6 +480,9 @@ export class World {
   private skyAt = -1;
   private forced: Forced = {};
   private precipTurn = 0;
+  /** The camera's total turn (radians, + = right) and last compass bearing: the sky and air follow it. */
+  private skyYaw = 0;
+  private lastViewAz: number | null = null;
   /** Held biome for the music blend: hands over at mix 0.6, back below 0.4 (design §2.8). */
   private musicBiome = -1;
   private musicOther = 0;
@@ -906,7 +909,7 @@ export class World {
     } else if (!this.battle) {
       turnBy = clamp(this.autopilot(this.clock >= this.manualUntil), -1, 1) * TURN_RATE * dt;
     }
-    if (turnBy) { w.f = turn(w.p, w.f, turnBy); this.turned += turnBy; }
+    if (turnBy) w.f = turn(w.p, w.f, turnBy);
     if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
@@ -944,7 +947,7 @@ export class World {
             break;
           }
         }
-        if (!moved) { w.f = turn(w.p, w.f, TURN_RATE * dt); this.turned += TURN_RATE * dt; next = { p: w.p, f: w.f }; }
+        if (!moved) { w.f = turn(w.p, w.f, TURN_RATE * dt); next = { p: w.p, f: w.f }; }
       }
       if (next.p !== w.p) {
         w.p = next.p; w.f = next.f;
@@ -2576,8 +2579,9 @@ export class World {
   /** Rain or snow over the view, then lightning (screen space; call before the light pass). */
   private drawPrecip(dt: number) {
     const w = this.weather;
-    const turn = (this.turned - this.precipTurn) * 60;
-    this.precipTurn = this.turned;
+    // Turn right and the rain slides left, like the land and the sky behind it.
+    const turn = -(this.skyYaw - this.precipTurn) * 60;
+    this.precipTurn = this.skyYaw;
     this.precip.draw(this.ctx, dt, w.precip, w.wet, w.storm ? 70 : 18, Math.abs(turn) < 40 ? turn : 0);
   }
 
@@ -2721,7 +2725,11 @@ export class World {
     const viewAz = compassBearing(p, up);
     const bowA = this.weather.rainbow * bowSunFactor(this.sun.elev) * this.light.day * (1 - smooth(0.45, 0.8, this.weather.cloud));
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
-    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, this.clock, x => g3.occAt(x, 1e6), this.turned);
+    // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
+    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, this.clock, x => g3.occAt(x, 1e6), { az: viewAz, f: cam.f, hy: cam.hy, cx: CX }, this.sun);
+    // How far the view has turned (radians, unwrapped, + = right), for the near-air particles.
+    if (this.lastViewAz !== null) this.skyYaw += bearingStep(this.lastViewAz, viewAz) * Math.PI / 180;
+    this.lastViewAz = viewAz;
     if (this.skyDebug) this.drawSkyDebug(viewAz, bowA, cam.f);
     this.lamps.length = 0;
 
@@ -4620,7 +4628,7 @@ export class World {
       for (let i = 0; i < n; i++) {
         const h = hash(pal * 131, i, 9);
         const speed = 0.6 + (h % 50) / 100;
-        const x = (((h % W) + this.clock * wx.drift * speed + this.turned * 60) % W + W) % W;
+        const x = (((h % W) + this.clock * wx.drift * speed - this.skyYaw * 60) % W + W) % W;
         const y = ((((h >>> 8) % 260) + this.clock * wx.fall * speed * 2) % 260 + 260) % 260 + 20;
         let a = 0.55 + 0.45 * Math.min(1, w * 1.6);
         if (wx.twinkle) a *= 0.4 + 0.6 * Math.abs(Math.sin(this.clock * 2 + i));

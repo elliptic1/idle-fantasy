@@ -8,8 +8,9 @@
 //   drawNightLamps after the light tint: warm lit windows that the night darkening doesn't dull.
 //   drawFlash      lightning, last.
 
-import { STARS, type DayLight } from './sky';
-import type { BowView } from './rainbow';
+import { smooth, type DayLight } from './sky';
+import { moonPosition, SKY_STARS, skyPoint, type SkyView } from './celestial';
+import type { BowView, SunPos } from './rainbow';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -105,40 +106,70 @@ export class Precip {
 }
 
 /**
- * Stars, moon and rainbow in the open sky. The rainbow (`bow`, rainbow.ts) is placed by the caller
- * from the sun's world bearing, never from the screen; `bowA` is its 0..1 strength.
- * `skyTop(x)` is the first non-sky screen row in column x
- * (the skyline); nothing here is drawn at or below it.
+ * Stars, the sun, the moon and the rainbow in the open sky. Each is fixed to a world direction and put
+ * on screen through the camera (celestial.ts skyPoint, `view`), so they all turn together with the
+ * land; the sun and moon follow the day (`sun`, rainbow.ts sunPosition). The rainbow (`bow`) is placed
+ * by the caller the same way; `bowA` is its 0..1 strength. `skyTop(x)` is the skyline row.
  */
-export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, clock: number, skyTop: (x: number) => number, turned: number) {
+export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, clock: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos) {
   const starA = L.stars * (1 - cloud * 0.9);
   const tops: number[] = [];
   for (let x = 0; x < W; x += 4) tops.push(skyTop(x));
   const topAt = (x: number) => tops[Math.max(0, Math.min(tops.length - 1, Math.floor(x / 4)))];
   ctx.save();
+  // The sun: a low sun sits on the hills at dawn and dusk; at midday it is above the view.
+  const sunA = smooth(-4, 1, sun.elev) * (1 - cloud * 0.85);
+  const sp = sunA > 0.02 ? skyPoint(sun.az, sun.elev, view) : null;
+  if (sp && sp.x > -16 && sp.x < W + 16 && sp.y > -16) {
+    clipSky(ctx, W, topAt);
+    const warm = Math.max(L.warm, 1 - smooth(4, 14, sun.elev));
+    const glow = ctx.createRadialGradient(sp.x, sp.y, 3, sp.x, sp.y, 16);
+    glow.addColorStop(0, warm > 0.5 ? 'rgba(255,190,120,0.55)' : 'rgba(255,244,200,0.5)');
+    glow.addColorStop(1, 'rgba(255,220,160,0)');
+    ctx.globalAlpha = sunA;
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = warm > 0.5 ? '#ffc070' : '#fff4c8';
+    ctx.beginPath(); ctx.arc(Math.round(sp.x), Math.round(sp.y), 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore(); ctx.save();
+  }
   if (starA > 0.03) {
     ctx.fillStyle = '#fff8e8';
-    for (const s of STARS) {
-      // Stars wheel slowly with the heading so the sky feels fixed in the world.
-      const x = (((s.x + turned * 40) % W) + W) % W;
-      if (s.y >= topAt(x) - 1) continue;
+    for (const s of SKY_STARS) {
+      const q = skyPoint(s.az, s.elev, view, 40);
+      if (!q || q.x < 0 || q.x >= W || q.y < 0) continue;
+      const x = Math.floor(q.x), y = Math.floor(q.y);
+      if (y >= topAt(x) - 1) continue;
       ctx.globalAlpha = starA * s.b * (0.65 + 0.35 * Math.sin(clock * 1.3 + s.ph));
-      ctx.fillRect(Math.floor(x), s.y, 1, 1);
-      if (s.b > 0.93) { ctx.globalAlpha *= 0.4; ctx.fillRect(Math.floor(x) - 1, s.y, 3, 1); ctx.fillRect(Math.floor(x), s.y - 1, 1, 3); }
+      ctx.fillRect(x, y, 1, 1);
+      if (s.b > 0.93) { ctx.globalAlpha *= 0.4; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); }
     }
-    // A crescent moon.
-    const mx = (((138 + turned * 40) % W) + W) % W, my = 34;
-    if (my + 6 < topAt(mx)) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, starA * 1.2);
-      ctx.fillStyle = '#fff2c8';
-      ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.clip();
-      ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.moveTo(mx + 8.4, my - 2); ctx.arc(mx + 3, my - 2, 5.4, 0, Math.PI * 2); ctx.fill('evenodd');
-      ctx.restore();
-    }
+  }
+  // A crescent moon, opposite the sun's arc (celestial.ts moonPosition); it sets behind the hills.
+  const moon = moonPosition(sun);
+  const moonA = Math.min(1, starA * 1.2) * smooth(-6, -1, moon.elev);
+  const mp = moonA > 0.02 ? skyPoint(moon.az, moon.elev, view) : null;
+  if (mp && mp.x > -8 && mp.x < W + 8 && mp.y > -8) {
+    const mx = Math.round(mp.x), my = Math.round(mp.y);
+    clipSky(ctx, W, topAt);
+    ctx.globalAlpha = moonA;
+    ctx.fillStyle = '#fff2c8';
+    ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.clip();
+    ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.moveTo(mx + 8.4, my - 2); ctx.arc(mx + 3, my - 2, 5.4, 0, Math.PI * 2); ctx.fill('evenodd');
+    ctx.restore(); ctx.save();
   }
   if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, topAt);
   ctx.restore();
+}
+
+/** Clip to the open sky above the skyline. */
+function clipSky(ctx: Ctx, W: number, topAt: (x: number) => number) {
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let x = 0; x <= W; x += 4) ctx.lineTo(x, topAt(x));
+  ctx.lineTo(W, 0);
+  ctx.closePath();
+  ctx.clip();
 }
 
 // Primary bow colours, inside (violet) to outside (red); the secondary reverses them.
