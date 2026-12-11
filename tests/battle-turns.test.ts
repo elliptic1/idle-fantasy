@@ -1,0 +1,196 @@
+// GB-136: in battle the heroes turn round. They run 2x+ further to the foe, strike, run home facing
+// the camera (or side-on), and every won fight ends in a dance generated afresh per hero.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+
+const noop = () => {};
+const drawn = new Set<unknown>();
+let m = [1, 0, 0, 1, 0, 0];
+const stack: number[][] = [];
+const mul = (a: number[], b: number[]) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+const api: Record<string, unknown> = {
+  canvas: { width: 360, height: 640 }, __base: 1,
+  save: () => stack.push(m.slice()), restore: () => { m = stack.pop() ?? m; },
+  translate: (x: number, y: number) => { m = mul(m, [1, 0, 0, 1, x, y]); },
+  scale: (x: number, y: number) => { m = mul(m, [x, 0, 0, y, 0, 0]); },
+  rotate: noop,
+  setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) => { m = typeof a === 'number' ? [a, b, c, d, e, f] : [1, 0, 0, 1, 0, 0]; },
+  getTransform: () => ({ a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }),
+  drawImage: (img: unknown) => { drawn.add(img); },
+  measureText: () => ({ width: 10 }),
+};
+const ctx: any = new Proxy(api, { get: (t, k: string) => k in t ? t[k] : noop, set: () => true });
+const g0 = globalThis as unknown as { document?: unknown; ImageData?: unknown };
+g0.document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => new Proxy({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: unknown) => { c.img = img; } }, { get: (t: any, k: string) => k in t ? t[k] : k === 'getTransform' ? () => ({ a: 1, b: 0, c: 0, d: 1 }) : k === 'measureText' ? () => ({ width: 10 }) : noop }) }; return c; } };
+g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+const P = await import('../src/party');
+const M = await import('../src/battle-moves');
+const { walkerSprites, heroDress } = await import('../src/art');
+const { FACINGS } = await import('../src/walk-facing');
+
+/** Before GB-136 a melee hero stepped 0.62 world units toward a lone foe, a ranged one 0.25. */
+const OLD_MELEE = 0.62, OLD_RANGED = 0.25;
+const DT = 1 / 120;
+
+const lone = (): any => ({ elapsed: 0, hp: 100, max: 100, done: 0, foe: { boss: false, look: { size: 1, seed: 1 } },
+  foes: [{ look: { size: 1, seed: 1, hue: 0 }, hp: 90, max: 100, side: 0, fwd: 1.95 }] });
+const group = (): any => ({ elapsed: 0, hp: 300, max: 300, done: 0, foe: { boss: false, look: { size: 1, seed: 1 } },
+  foes: [{ look: { size: 1, seed: 1, hue: 0 }, hp: 100, max: 100, side: -0.6, fwd: 1.9 }, { look: { size: 1, seed: 2, hue: 0 }, hp: 100, max: 100, side: 0.7, fwd: 1.9 },
+    { look: { size: 1, seed: 3, hue: 0 }, hp: 100, max: 100, side: 0, fwd: 2.7 }] });
+
+/** The sprite canvases hero i can be drawn with, by facing (res 3: the battle stage). */
+function spritesOf(g: E.Game, i: number) {
+  const job = g.heroes[i].job, dress = heroDress(g, i);
+  return Object.fromEntries(FACINGS.map(f => {
+    const s = walkerSprites(job, f, 3, dress);
+    return [f, new Set<unknown>([...s.walk, ...s.idle, ...s.cheer].map(x => x.c))];
+  })) as Record<string, Set<unknown>>;
+}
+function facingDrawn(sets: Record<string, Set<unknown>>) {
+  return FACINGS.filter(f => [...drawn].some(c => sets[f].has(c)));
+}
+/** Draw hero i at the battle stage raster (hero scale 1.5 over the 2x base: res 3). */
+function draw(g: E.Game, i: number, b: any, clock: number) {
+  drawn.clear();
+  m = [3, 0, 0, 3, 90, 240];
+  P.drawHero(ctx, g, i, b, clock);
+}
+
+/** Run one hero turn through party.ts, recording the hero's offsets and what it is drawn as. */
+function runTurn(g: E.Game, hero: number, b: any, opts: { draw?: boolean } = {}) {
+  let clock = 0;
+  for (let k = 0; k < 240; k++) { clock += DT; P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop); }
+  const bs = P.partySide(hero), bf = P.partyFwd(hero, b);
+  P.queueTurn(b, hero, 10, false, null, null, 0);
+  const hp0 = P.shownFoeHp(b, 0);
+  let t = 0, hit = -1, turn = -1, far = 0;
+  const frames: { t: number; out: boolean; k: number; back: number; faces: string[] }[] = [];
+  const sets = opts.draw ? spritesOf(g, hero) : null;
+  while (t < 2.5) {
+    clock += DT; t += DT;
+    P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop);
+    if (hit < 0 && P.shownFoeHp(b, 0) !== hp0) hit = t;
+    if (turn < 0 && !P.turnsBusy(b)) turn = t;
+    far = Math.max(far, Math.hypot(P.partySide(hero) - bs, P.partyFwd(hero, b) - bf));
+    const s = P.stepInfo(hero);
+    let faces: string[] = [];
+    if (sets) { draw(g, hero, b, clock); faces = facingDrawn(sets); }
+    frames.push({ t, out: s.out, k: s.k, back: s.back, faces });
+    if (turn >= 0 && s.back < 0 && !s.out && s.k === 0) break;
+  }
+  return { hit, turn, far, frames, home: Math.hypot(P.partySide(hero) - bs, P.partyFwd(hero, b) - bf) };
+}
+
+test('the attack run is at least twice the old step, out and all the way home again', () => {
+  const g = E.newGame(0, 4242);   // jobs 0, 2, 4, 3
+  for (const hero of [0, 1, 2, 3]) {
+    const r = runTurn(g, hero, lone());
+    const ranged = r.far < 1;   // ranged / casting heroes step the short way
+    const old = ranged ? OLD_RANGED : OLD_MELEE;
+    assert.ok(r.far >= 2 * old - 1e-6, `hero ${hero} runs ${r.far.toFixed(3)} (old ${old})`);
+    assert.ok(r.home < 1e-6, `hero ${hero} gets back to its spot (${r.home})`);
+  }
+  assert.ok(P.FORMATION.stepMelee >= 2 * OLD_MELEE && P.FORMATION.stepMelee <= 3 * OLD_MELEE);
+  assert.ok(P.FORMATION.stepRanged >= 2 * OLD_RANGED && P.FORMATION.stepRanged <= 3 * OLD_RANGED);
+});
+
+test('group fights: the melee run is longer than before and ends short of the foe', () => {
+  const g = E.newGame(0, 4242);
+  const b = group();
+  const r = runTurn(g, 0, b);
+  // old: 0.85 of the way to a spot 0.9 short of the front row (0.873 for hero 0 here); now all the way to 0.35 short of its target
+  assert.ok(r.far >= 1.6 * 0.873, `ran ${r.far.toFixed(3)} (old 0.873)`);   // the foe line caps it: 1.7x
+  assert.ok(r.home < 1e-6);
+});
+
+test('turn timing and damage are unchanged (measured on big-world before GB-136)', () => {
+  const g = E.newGame(0, 4242);
+  const before = [[0.8583, 0.4], [0.8667, 0.4], [0.8667, 0.4], [0.875, 0.4]];
+  for (const hero of [0, 1, 2, 3]) {
+    const b = lone();
+    const r = runTurn(g, hero, b);
+    assert.ok(Math.abs(r.turn - before[hero][0]) < 1e-3, `hero ${hero} turn ${r.turn}`);
+    assert.ok(Math.abs(r.hit - before[hero][1]) < 1e-3, `hero ${hero} blow lands at ${r.hit}`);
+    assert.equal(P.shownFoeHp(b, 0), 90, 'the foe bar shows exactly the queued damage');
+  }
+});
+
+test('running out faces the foe; running home turns to the camera or side-on; then back to the foe', () => {
+  const g = E.newGame(0, 4242);
+  for (const hero of [0, 1, 2, 3]) {
+    const r = runTurn(g, hero, lone(), { draw: true });
+    const outRun = r.frames.filter(f => f.out && f.t < 0.15 && f.k > 0.1);
+    const home = r.frames.filter(f => !f.out && f.back >= 0 && f.back < M.RUN_BACK * 0.9);
+    assert.ok(outRun.length && home.length, 'both runs happen');
+    for (const f of outRun) assert.ok(f.faces.length && f.faces.every(x => x !== 'down'), `hero ${hero} runs out facing ${f.faces}`);
+    for (const f of home) assert.ok(f.faces.length && f.faces.every(x => x !== 'up'), `hero ${hero} runs home facing ${f.faces} (not its back)`);
+    assert.ok(home.some(f => f.faces.includes('down')) || home.every(f => f.faces.some(x => x === 'left' || x === 'right')), 'front or profile on the way home');
+    const last = r.frames.at(-1)!;
+    assert.equal(last.k, 0);
+  }
+  // the inner heroes run straight at the foe: back view out, face to the camera home
+  assert.equal(M.runFacing(0.3, 1.2, false), 'up');
+  assert.equal(M.runFacing(0.3, 1.2, true), 'down');
+  // the outer ones cut across: side-on both ways
+  assert.equal(M.runFacing(1.2, 0.5, false), 'right');
+  assert.equal(M.runFacing(1.2, 0.5, true), 'left');
+});
+
+test('dances differ fight to fight and hero to hero, turn the heroes round, and stay bounded', () => {
+  const seqs = new Set<string>();
+  for (let fight = 0; fight < 40; fight++) {
+    const inFight = new Set<string>();
+    for (let hero = 0; hero < 4; hero++) {
+      const d = M.makeDance(M.danceSeed(fight, hero), hero);
+      const key = d.map(s => `${s.move}${s.side}`).join(',');
+      seqs.add(key); inFight.add(key);
+      const len = M.danceLength(d);
+      assert.ok(len >= M.DANCE_MIN && len <= M.DANCE_MAX, `length ${len}`);
+      for (let k = 1; k < d.length; k++) assert.notEqual(d[k].move, d[k - 1].move, 'no move twice in a row');
+      const faces = new Set<string>();
+      for (let t = 0; t < len; t += 0.02) faces.add(M.danceAt(d, t).face);
+      assert.ok([...faces].some(f => f !== 'up'), 'faces away from the foe');
+      assert.ok(faces.has('down') || faces.has('left') || faces.has('right'));
+      // a normal win shows ~1.15 s of it: that part turns round too
+      const early = new Set<string>();
+      for (let t = 0; t < 1.15; t += 0.02) early.add(M.danceAt(d, t).face);
+      assert.ok([...early].filter(f => f !== 'up').length >= 1);
+    }
+    assert.ok(inFight.size >= 3, `fight ${fight}: the four heroes dance differently`);
+  }
+  assert.ok(seqs.size >= 120, `${seqs.size} different dances in 160`);
+  const all = new Set<string>();
+  for (const s of seqs) for (const x of s.split(',')) all.add(x.replace(/-?1$/, ''));
+  assert.deepEqual([...all].sort(), [...M.DANCE_MOVES].sort(), 'every move gets used');
+  // same seed, same dance (repeatable)
+  assert.deepEqual(M.makeDance(77, 2), M.makeDance(77, 2));
+});
+
+test('a won fight: party.ts draws each hero dancing with directional sprites, a new dance next fight', () => {
+  const g = E.newGame(0, 4242);
+  P.setDanceFight(1000);
+  const b = lone();
+  let clock = 0;
+  for (let k = 0; k < 240; k++) { clock += DT; P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop); }
+  b.hp = 0; b.foes[0].hp = 0; b.done = 0.45;
+  const seen: Set<string>[] = [0, 1, 2, 3].map(() => new Set());
+  const sets = [0, 1, 2, 3].map(i => spritesOf(g, i));
+  for (let k = 0; k < 140; k++) {
+    clock += DT; b.done = Math.max(0.001, b.done - DT);
+    P.partyFrame(clock, g, b);
+    for (let i = 0; i < 4; i++) { draw(g, i, b, clock); for (const f of facingDrawn(sets[i])) seen[i].add(f); }
+  }
+  for (let i = 0; i < 4; i++) assert.ok([...seen[i]].some(f => f !== 'up'), `hero ${i} turns round to dance (${[...seen[i]]})`);
+  const first = [0, 1, 2, 3].map(i => JSON.stringify(P.heroDance(i).steps));
+  assert.ok(P.heroDance(0).t > 1, 'dance clock runs');
+  // the cheer ends; the next win dances something else
+  b.done = 0; b.hp = 100;
+  for (let k = 0; k < 60; k++) { clock += DT; P.partyFrame(clock, g, null); }
+  assert.equal(P.heroDance(0).t, -1);
+  P.setVictory(true);
+  clock += DT; P.partyFrame(clock, g, null);
+  P.setVictory(false);
+  const second = [0, 1, 2, 3].map(i => JSON.stringify(P.heroDance(i).steps));
+  assert.ok(second.some((s, i) => s !== first[i]), 'a different dance next fight');
+});

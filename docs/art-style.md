@@ -108,3 +108,11 @@ The hometown intro (src/hometown/scene.ts) draws its heroes, townsfolk, smith an
 way (`heroFacing` / `folkFacing` from the scripted paths), with the starter weapon once handed over.
 Contact sheets: `CHROME=/usr/bin/google-chrome PLAYWRIGHT=<playwright dir> node tools/walk-shot.mjs [outdir]`
 (real browser canvas): heroes at the town raster and the chase-camera raster, and every townsfolk look.
+
+## Battle turns (GB-136)
+
+- **Attack run.** The acting hero runs about 2.1x the old step toward a lone foe: melee 1.3 world units (was 0.62), ranged 0.52 (was 0.25). In group fights a melee hero runs to 0.35 short of its target, about 1.7x the old run; the foe line caps it. While running in, the hero faces away or to the side (`battle-moves.ts` `runFacing`) and runs the walk cycle. It strikes in the back view, facing the foe.
+- **Run home.** The turn still ends at 0.8 of `HERO_TURN`, so turn timing, impact moment and damage are unchanged; `tests/battle-turns.test.ts` checks them against big-world numbers. After that, the hero runs home on its own clock (`RUN_BACK` 0.42 s at 1x), facing the camera or side-on. It stands side-on for `TURN_IN` 0.14 s, then returns to the back view facing the foe.
+- **Victory dance.** For each hero in each fight, `makeDance(danceSeed(fight, hero), hero)` builds a seeded string of moves: look at a friend, face the camera, spin through all four facings, hop, raise the weapon, high-five the nearest friend, side-step. A dance lasts 2.3-2.76 s; a normal win shows about the first 1.15 s, a guardian win about 2.2 s. The win's length is unchanged. The dance does the hopping; world.ts no longer adds its own victory hop.
+- **Drawing.** Runs and dances go through `walker()`, so they use the gear-aware, four-direction sprites with weapon, shield and bow. A raised arm stays raised in profile. Facing left with a weapon up, the hero holds it in the near hand. A bow or harp stays low.
+- Contact sheet: `node tools/battle-shot.mjs` writes `~/if-screenshots/battle-turns-sheet.png`.

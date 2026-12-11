@@ -206,7 +206,9 @@ export function viewPose(p: number, view: View): HdPose {
     const swing = (f: Foot) => r2(-f.fwd * 1.7);
     v = { ...B, lean: B.bob < 0 ? 0.5 : 0.3, hdx: 0, sway: r2(-1 - Math.abs(B.sway) * 0.5), hair: -1 - Math.abs(B.hair) * 0.6,
       fl: { ...B.fl }, fr: { ...B.fr },
-      hl: [swing(B.fl) + 0.2, B.hl[1] + 0.3], hr: [swing(B.fr) + 0.4, B.hr[1]], farL: false, farR: false };
+      // a hand raised overhead (victory, cheer) stays up in profile, just forward of the head
+      hl: B.hl[1] < -15 ? [1.2, B.hl[1]] : [swing(B.fl) + 0.2, B.hl[1] + 0.3],
+      hr: B.hr[1] < -15 ? [1.6, B.hr[1]] : [swing(B.fr) + 0.4, B.hr[1]], farL: false, farR: false };
   }
   viewCache.set(key, v);
   return v;

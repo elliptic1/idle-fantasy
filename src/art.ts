@@ -642,11 +642,11 @@ export const walkerPose = (phase: number | null, clock = 0) => phase === null ? 
  * The weapon stays in the hero's right hand: in front from the front and the right, behind the
  * body (on the far side) when walking left.
  */
-export function walker(ctx: Context, job: number, face: Facing, phase: number | null, o: WalkerKit & { dress?: Dress; adult?: boolean; clock?: number } = {}) {
+export function walker(ctx: Context, job: number, face: Facing, phase: number | null, o: WalkerKit & { dress?: Dress; adult?: boolean; clock?: number; pose?: number } = {}) {
   const j = jobKey(job), adult = !!o.adult, dress = o.dress ?? JOB_OUTFIT;
   const res = Math.max(2, resOf(ctx));
   const { view, flip } = viewOf(face);
-  const p = walkerPose(phase, o.clock ?? 0);
+  const p = o.pose ?? walkerPose(phase, o.clock ?? 0);   // pose: any body pose (battle runs, the victory dance)
   const s = heroSprite(j, p, dress, adult, res, view);
   const bob = view === 'back' ? 0 : hdPose(p).bob;
   // the weapon (or the job's bow / harp) in the right hand; mirror: blade pointing outward
@@ -676,9 +676,15 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   if (view === 'side') {
     // profile facing +x (mirrored for left): the near hand is the right one facing right, the left one facing left
     const near = hdGrip(p, adult, 'side'), far = hdFarGrip(p, adult);
-    if (flip) weapon(far, false); else shield([far[0] + 1.5, far[1] + 1.5], 0.6);
+    // GB-136: an arm raised overhead (the victory dance) is the near one in profile: facing left,
+    // the weapon goes up in it and the shield stays low behind, not held over the face
+    // (a bow or harp stays down in the far hand either way: raised, it would cross the face)
+    const raised = hdPose(p).hr[1] < -15, lowProp = raised && !!o.prop;
+    const swap = flip && raised && !o.prop;
+    if ((flip && !swap) || lowProp) weapon(far, false); else shield([far[0] + 1.5, far[1] + 1.5], 0.6);
+    if (lowProp && !flip) shield([far[0] + 1.5, far[1] + 1.5], 0.6);
     blitAt(ctx, s, res);
-    if (flip) shield([near[0] + 0.5, near[1] + 1.5], 0.6); else weapon(near, false);
+    if (flip && !swap) shield([near[0] + 0.5, near[1] + 1.5], 0.6); else if (!lowProp) weapon(near, false);
   } else if (view === 'front') {
     blitAt(ctx, s, res);
     const off = hdOffGrip(p, adult);
@@ -702,13 +708,15 @@ export function heroKit(g: Game, i: number): WalkerKit {
     prop,
   };
 }
-/** The body sprites a walker uses for a facing (tests, proof sheets): 8 walk frames and the 4 idle breaths. */
+/** The body sprites a walker uses for a facing (tests, proof sheets): 8 walk frames, the 4 idle breaths and the 2 cheers. */
 export function walkerSprites(job: number, face: Facing, res = 2, dress: Dress = JOB_OUTFIT, adult = false) {
   const j = jobKey(job), { view, flip } = viewOf(face);
   return {
     flip,
     walk: Array.from({ length: 8 }, (_, i) => heroSprite(j, POSE.WALK + i, dress, adult, res, view)),
     idle: Array.from({ length: 4 }, (_, i) => heroSprite(j, POSE.IDLE + i, dress, adult, res, view)),
+    /** GB-136: the victory dance's arm-up poses (victory, cheer). */
+    cheer: [POSE.VICTORY, POSE.CHEER].map(p => heroSprite(j, p, dress, adult, res, view)),
   };
 }
 

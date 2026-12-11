@@ -3562,11 +3562,10 @@ export class World {
           // Just after a fight: walk back from the battle spots into formation, scale easing down.
           const ls = this.lastStage[i], k = ls ? sf : 0;
           const spot = k > 0 ? { d: s.d, x: s.x + (ls.x - s.x) * k, y: s.y + (ls.y - s.y) * k } : s;
-          const hop = this.victoryT > 0 ? Math.round(Math.abs(Math.sin(this.victoryT * 9 - i * 0.6)) * 5 * Math.min(1, this.victoryT * 3)) : 0;
+          const hop = this.victoryT > 0 ? 1 : 0;   // GB-136: party.ts's victory dance does the hopping
           at(spot, hs + (HERO_SCALE - hs) * k, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
-            ctx.translate(0, -hop);
             // Climbing: hunched into the slope a little (seen from behind, the shoulders drop).
             if (this.climb > 0.05 && !still) ctx.scale(1, 1 - 0.07 * this.climb);
             // Wading (water.ts): the water line cuts the heroes off at the knees or the waist.
@@ -4023,8 +4022,7 @@ export class World {
       } });
     });
     // Heroes: party.ts formation units mapped onto the stage (the arc, or the low line for groups).
-    // Victory: every won fight ends with a hop (longer for bosses), carried on as the camera eases out.
-    const cheer = b.done > 0 && b.hp <= 0 ? (b.foe.boss ? VICTORY_BEAT : 0.45) - b.done : -1;
+    // Victory: every won fight ends with each hero's own dance (party.ts, GB-136), carried on as the camera eases out.
     for (let i = 0; i < 4; i++) {
       const to = stageFeet(partySide(i), partyFwd(i, b));
       const from = this.heroAt[i];
@@ -4033,10 +4031,9 @@ export class World {
       const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       objs.push({ y: at.y + 0.01 * i, draw: () => {
-        const hop = cheer >= 0 ? Math.round(Math.abs(Math.sin(cheer * 7 - i * 0.6)) * 7) : 0;
         ctx.save();
-        ctx.translate(at.x, at.y - hop);
-        box(ctx, '#00000038', -9, hop - 1, 18, 3);
+        ctx.translate(at.x, at.y);
+        box(ctx, '#00000038', -9, -1, 18, 3);
         ctx.scale(hk, hk);
         drawHero(ctx, g, i, b, this.clock);
         ctx.restore();
@@ -5598,7 +5595,7 @@ export class World {
       const sx = map.x + ((ls?.x ?? 0) - map.x) * e, sy = map.y + ((ls?.y ?? 0) - map.y) * e;
       const zx = ((sx - v.px) / v.zk + v.px) / Z, zy = ((sy - v.py) / v.zk + v.py) / Z;
       const scale = (1 + (HERO_SCALE - 1) * e) / (Z * v.zk);
-      const hop = this.victoryT > 0 ? Math.round(Math.abs(Math.sin(this.victoryT * 9 - i * 0.6)) * 5 * Math.min(1, this.victoryT * 3)) : 0;
+      const hop = 0;   // GB-136: the victory dance (party.ts) hops by itself
       const still = !h.moving || e > 0;
       setIdle(i, still);
       objs.push({ y: h.y + i * 0.001, draw: () => {

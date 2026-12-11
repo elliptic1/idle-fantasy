@@ -31,7 +31,7 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp, walker, heroKit } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -44,6 +44,7 @@ import type { SpellPlan } from './jobs/vfx/gen';
 import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
+import { RUN_BACK, RUN_RATE, TURN_IN, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -83,9 +84,12 @@ export const FORMATION = {
   walkStagger: 0.32,
   arcRadius: 1.95,
   arcRadiusBoss: 2.45,
-  /** How far (world units) the acting hero steps toward the foe: melee / ranged. */
-  stepMelee: 0.62,
-  stepRanged: 0.25,
+  /**
+   * How far (world units) the acting hero runs toward the foe: melee / ranged. GB-136: 2.1x the
+   * old 0.62 / 0.25 (Todd: "two or three times the distance up towards the monster").
+   */
+  stepMelee: 1.3,
+  stepRanged: 0.52,
 } as const;
 const ARC_ANGLE = [-1.12, -0.46, 0.46, 1.12];  // radians from straight behind the foe (the camera sits behind the party, so a shallow arc reads as a half-circle)
 const ARC_SIN = ARC_ANGLE.map(Math.sin);
@@ -111,7 +115,7 @@ const boatOut = { x: 0, y: 0 };
 /** Deck position (sprite px, relative to the boat origin) for hero i; reused object. */
 export function boatPose(i: number) {
   boatOut.x = boatSeat(i);
-  boatOut.y = -5 - Math.abs(i - 1.5) * 2.5 * blend - stepOf(i) * 5;
+  boatOut.y = -5 - Math.abs(i - 1.5) * 2.5 * blend - stepOf(i) * 10;
   return boatOut;
 }
 
@@ -162,6 +166,8 @@ export function partyFrame(clock: number, g: Game, b: BattleView | null) {
     lastArcR = b.foe.boss ? FORMATION.arcRadiusBoss : FORMATION.arcRadius;
   }
   scene = b;
+  trackRuns(dt);
+  trackDance(b, dt);
   shotKind.fill(0);
   for (let k = 0; k < FLOATS; k++) if (fLive[k]) { fAge[k] += dt; if (fAge[k] > fLife[k]) fLive[k] = 0; }
   fxAge += dt;
@@ -191,33 +197,37 @@ export function nearestHero(side: number, fwd: number) {
   return best;
 }
 
-/** Sideways offset (world units) of hero i from the party centre. */
-export function partySide(i: number) {
+/** Formation spot of hero i before any step out: the walking zig-zag blended into the battle arc. */
+function baseSide(i: number) {
   const walk = (i - 1.5) * FORMATION.walkSpacing;
   const arc = groupMode ? HERO_LINE[i].side : ARC_SIN[i] * lastArcR + 0.04;
-  const base = walk + (arc - walk) * blend;
-  // Step out toward the turn's target: the lone foe's centre line, or the targeted group member.
-  const side = groupMode ? base + (stepSide(i) - base) * stepOf(i) * stepFrac(i) : base * (1 - stepOf(i) * stepLen(i) / lastArcR);
+  return walk + (arc - walk) * blend;
+}
+function baseFwd(i: number) {
+  const walk = -(i % 2) * FORMATION.walkStagger;
+  const arc = groupMode ? HERO_LINE[i].fwd : lastFoeZ - ARC_COS[i] * lastArcR;
+  return walk + (arc - walk) * blend;
+}
+/** Sideways offset (world units) of hero i from the party centre. */
+export function partySide(i: number) {
+  const side = baseSide(i) + stepNow(i)[0];
   return i === reachHero ? side + (reachSide - side) * ease(reachK) : side;
 }
 
 /** Forward offset (world units) of hero i from the party centre. */
 export function partyFwd(i: number, _b?: unknown) {
-  const walk = -(i % 2) * FORMATION.walkStagger;
-  const arc = groupMode ? HERO_LINE[i].fwd : lastFoeZ - ARC_COS[i] * lastArcR;
-  const z = walk + (arc - walk) * blend;
-  const fwd = (groupMode ? z + (stepFwd() - z) * stepOf(i) * stepFrac(i) : z + (lastFoeZ - z) * stepOf(i) * stepLen(i) / lastArcR) - recoil(i) * 0.1;
+  const fwd = baseFwd(i) + stepNow(i)[1] - recoil(i) * 0.1;
   return i === reachHero ? fwd + (reachFwd - fwd) * ease(reachK) : fwd;
 }
 
 function stepLen(i: number) {
   return ranged(i, casting()) ? FORMATION.stepRanged : FORMATION.stepMelee;
 }
-/** Group fights: how far along the way to its target spot a hero steps (melee most of the way). */
-function stepFrac(i: number) { return ranged(i, isMagic(cur.el)) ? 0.22 : 0.85; }
+/** Group fights: how far along the way to its target spot a hero runs (melee all the way). */
+function stepFrac(i: number) { return ranged(i, isMagic(cur.el)) ? 0.45 : 1; }
 /**
- * Group fights: the spot a hero steps toward: just short of the front row and half a step to
- * the hero's side of its target, so the struck foe stays in view beside the attacker.
+ * Group fights: the spot a hero runs to: just short of its target (melee) or of the front row
+ * (ranged), half a step to the hero's side of the target, so the struck foe stays in view.
  */
 function stepSide(i: number) {
   const f = scene?.foes[cur.tgt];
@@ -225,13 +235,94 @@ function stepSide(i: number) {
   const toward = Math.max(-1.9, Math.min(1.9, f.side));
   return toward + (HERO_LINE[i].side <= toward ? -0.6 : 0.6);
 }
-function stepFwd() { const f = scene?.foes[cur.tgt]; return (f ? Math.min(f.fwd, lastFoeZ) : lastFoeZ) - 0.9; }
+function stepFwd(i: number) {
+  const f = scene?.foes[cur.tgt];
+  return ranged(i, isMagic(cur.el)) ? (f ? Math.min(f.fwd, lastFoeZ) : lastFoeZ) - 0.9 : (f ? f.fwd : lastFoeZ) - 0.35;
+}
+/** Full step-out offset (side, fwd world units) of hero i toward the current turn's target. */
+function stepVec(i: number): [number, number] {
+  const bs = baseSide(i), bf = baseFwd(i);
+  if (groupMode) { const f = stepFrac(i); return [(stepSide(i) - bs) * f, (stepFwd(i) - bf) * f]; }
+  const L = stepLen(i) / lastArcR;
+  return [-bs * L, (lastFoeZ - bf) * L];
+}
 
-/** 0..1 how far hero i has stepped out of the arc for its turn. */
+// GB-136: the run back is the hero's own, after its turn: the turn ends at 0.8 of HERO_TURN as
+// before (timing and damage untouched) and the next action starts while it jogs home facing the
+// camera, then stands side-on a moment, turning back to the foe.
+const retAge = new Float32Array(4).fill(-1);   // seconds into the run back, -1 = not running back
+const retVec: [number, number][] = [[0, 0], [0, 0], [0, 0], [0, 0]];
+const wasOut = [false, false, false, false];
+const runBack = () => RUN_BACK * COMBAT_PACES[pace].k;
+const turnIn = () => TURN_IN * COMBAT_PACES[pace].k;
+/** Hero i is out of the arc for its turn (running out or striking). */
+function outNow(i: number) { return cur.active && cur.kind === 0 && cur.hero === i && cur.t < 0.8; }
+function trackRuns(dt: number) {
+  for (let i = 0; i < 4; i++) {
+    const out = outNow(i);
+    if (out) { retVec[i] = stepVec(i); retAge[i] = -1; }
+    else if (wasOut[i]) retAge[i] = 0;
+    else if (retAge[i] >= 0) { retAge[i] += dt; if (retAge[i] > runBack() + turnIn()) retAge[i] = -1; }
+    wasOut[i] = out;
+  }
+}
+/** 0..1 how far hero i is out of the arc: running out, at the foe, or running back. */
 function stepOf(i: number) {
-  if (!cur.active || cur.kind !== 0 || cur.hero !== i) return 0;
-  const t = cur.t;
-  return t < 0.25 ? ease(t / 0.25) : t < 0.8 ? 1 : 1 - ease((t - 0.8) / 0.2);
+  if (outNow(i)) return cur.t < 0.25 ? ease(cur.t / 0.25) : 1;
+  if (retAge[i] >= 0) return 1 - ease(clamp(retAge[i] / runBack(), 0, 1));
+  return wasOut[i] ? 1 : 0;
+}
+const stepOut: [number, number] = [0, 0];
+function stepNow(i: number): [number, number] {
+  const k = stepOf(i);
+  if (k <= 0) { stepOut[0] = stepOut[1] = 0; return stepOut; }
+  const v = outNow(i) ? stepVec(i) : retVec[i];
+  stepOut[0] = v[0] * k; stepOut[1] = v[1] * k;
+  return stepOut;
+}
+/** Tests: the full step-out offset of the acting hero, and the run state. */
+export function stepInfo(i: number) { return { out: outNow(i), k: stepOf(i), vec: outNow(i) ? stepVec(i) : retVec[i], back: retAge[i] }; }
+
+/**
+ * What hero i shows while running (GB-136): toward the foe (until its wind-up at 0.25 of the
+ * turn) facing away or to the side, home again facing the camera or to the side, then a moment
+ * side-on as it turns back to the foe. Null: standing in the arc or striking (back view).
+ */
+function runAct(i: number, wType: string): DanceFrame | null {
+  const run = POSE.WALK + walkFrame(lastClock * RUN_RATE + i * 0.13);
+  if (outNow(i)) {
+    if (cur.t >= 0.25 || wType === 'jump') return null;
+    const v = stepVec(i);
+    return { face: runFacing(v[0], v[1], false), pose: run, lift: 0, dx: 0 };
+  }
+  if (retAge[i] < 0 && !wasOut[i]) return null;
+  const v = retVec[i];
+  if (retAge[i] < runBack()) return { face: runFacing(v[0], v[1], true), pose: run, lift: 0, dx: 0 };
+  return { face: v[0] >= 0 ? 'right' : 'left', pose: POSE.IDLE + 1, lift: 0, dx: 0 };
+}
+
+// GB-136: the victory dance, generated afresh for every hero every fight (battle-moves.ts).
+let danceFight = Math.floor(Math.random() * 1e9);
+let danceT = -1, danceGap = 0;
+const dances: DanceStep[][] = [[], [], [], []];
+/** Tests: start the next dance from this fight number (seeded, repeatable). */
+export function setDanceFight(n: number) { danceFight = n; danceT = -1; }
+/** The current dance of hero i (tests, sheets), and how far into it the party is (s, -1 none). */
+export function heroDance(i: number) { return { steps: dances[i], t: danceT }; }
+const cheerNow = (b: BattleView | null) => victoryOn || (!!b && b.done > 0 && !turnsBusy(b));
+function trackDance(b: BattleView | null, dt: number) {
+  if (cheerNow(b)) {
+    if (danceT < 0) {
+      danceFight = (danceFight + 1) >>> 0;
+      for (let i = 0; i < 4; i++) dances[i] = makeDance(danceSeed(danceFight, i), i);
+      danceT = 0;
+    } else danceT += dt;
+    danceGap = 0;
+  } else if (danceT >= 0 && (danceGap += dt) > 0.25) danceT = -1;
+}
+/** Hero i's dance frame now (null: no dance on). */
+function danceAct(i: number): DanceFrame | null {
+  return danceT >= 0 && dances[i].length ? danceAt(dances[i], danceT + i * 0.05) : null;
 }
 
 // ---- presentation speed (Settings) ------------------------------------------------------
@@ -418,6 +509,7 @@ function resetFor(b: BattleView) {
   phaseMark = 0.5;
   turnsTaken.fill(0);
   fLive.fill(0);
+  retAge.fill(-1); wasOut.fill(false);
   fxEl = null;
   cast = null; linger = null; rush = 1;
 }
@@ -879,6 +971,15 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   box(ctx, '#00000038', -6, -1, 12, 3);
   if (b && (hpShown <= 0 || (heroDown[i] && heroPending[i] <= 0))) { drawKo(ctx, job, dress, i, adult, weaponImg); return; }
+  // GB-136: running to the foe and home again, and the victory dance, turn the hero round.
+  if (hd && portraitP === -1 && i !== reachHero) {
+    const act = (b || retAge[i] >= 0 ? runAct(i, wType) : null) ?? ((victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine ? danceAct(i) : null);
+    if (act) {
+      drawTurned(ctx, g, i, act, adult, dress, headH);
+      if (b || hpShown < 0.995) hpBar(ctx, hpShown);
+      return;
+    }
+  }
   ctx.save();
   // Hit reactions (no flash): brace behind the shield, or stagger back a step.
   if (blocking) ctx.translate(0, Math.round(r));
@@ -1165,6 +1266,18 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
   ctx.restore();
   if (b || hpShown < 0.995) hpBar(ctx, hpShown);
+}
+
+/** GB-136: hero i facing any way (walker: gear-aware, four directions), with the anchors drawHero sets. */
+function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean, dress: Dress, headH: number) {
+  ctx.save();
+  ctx.translate(a.dx, -a.lift);
+  walker(ctx, g.heroes[i].job, a.face, null, { ...heroKit(g, i), dress, adult, pose: a.pose });
+  const t = logical(ctx);
+  headX[i] = t.c * headH + t.e; headY[i] = t.d * headH + t.f;
+  bodyX[i] = t.c * -11 + t.e; bodyY[i] = t.d * -11 + t.f;
+  footX[i] = t.e; footY[i] = t.f;
+  ctx.restore();
 }
 
 /** Small HP bar under a hero's feet (shown in battle, and while walking until healed). */
