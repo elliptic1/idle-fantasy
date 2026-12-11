@@ -186,7 +186,20 @@ export function xpRefLevel(g: Game) {
 export function xpScale(g: Game) {
   const ref = xpRefLevel(g);
   // The pace boost ramps in with level: early on a session is mostly live play (no offline cap to make up for).
-  return (1 + (XP_PACE - 1) * Math.min(1, Math.max(0, ref - 8) / 20)) * levelCost(ref) / legacyLevelCost(ref);
+  return (1 + (XP_PACE - 1) * Math.min(1, Math.max(0, ref - 8) / 20)) * levelCost(ref) / legacyLevelCost(ref) * earlyXp(ref);
+}
+/**
+ * Early-level XP damp (Todd 2026-12-10: "a brand new game, two or three minutes in I could level
+ * everybody to five and six"). The old curve's first levels were nearly free (legacyLevelCost ramps in
+ * by (level + 2) / 14), which was fine at one kill's XP a fight but not once fights and finds pay
+ * minutes of the idle rate: at Lv 1 one fight was worth more than a level. Below EARLY_XP_LEVEL the
+ * idle rate (and every reward sized by it) is scaled down so a fresh party reaches Lv 2 in ~2-3 min,
+ * Lv 3 in ~5-8, Lv 5 in ~30 and Lv 10 in ~2-3 h of active play (tools/early-xp.ts, tests/early-xp).
+ */
+export const EARLY_XP_LEVEL = 12, EARLY_XP_FLOOR = 0.07, EARLY_XP_EXP = 1.5;
+export function earlyXp(ref: number) {
+  const t = Math.min(1, Math.max(0, (ref - 1) / (EARLY_XP_LEVEL - 1)));
+  return EARLY_XP_FLOOR + (1 - EARLY_XP_FLOOR) * t ** EARLY_XP_EXP;
 }
 
 /** Heroes whose job has economy perk `kind` (0 gold, 1 speed, 2 loot, 3 XP; jobs 0-3 are those perks). */
@@ -471,8 +484,20 @@ export const XP_MINUTES = {
 export const LIVE_XP_MULT = 16;
 /** XP per minute of idle play right now (what the HUD shows). */
 export const idleXpPerMin = (g: Game) => rates(g).xp * 60;
-/** `minutes` of the current idle rate as a whole XP reward (at least 1). */
-export const xpMinutes = (g: Game, minutes: number) => Math.max(1, Math.ceil(idleXpPerMin(g) * minutes));
+/** XP for one level of every hero still under the cap (what "Level all" needs for one round). */
+export function partyLevelCost(g: Game) {
+  const cap = levelCap(g), open = g.heroes.filter(h => h.level < cap);
+  return (open.length ? open : g.heroes).reduce((t, h) => t + levelCost(h.level), 0);
+}
+/**
+ * No single reward (a fight, find, landmark, boss or quest) is worth more than this share of a party
+ * level (Todd 2026-12-10: a new party's first landmark was worth several levels). Binds only on the
+ * first few levels; later one-offs are a small slice of a level anyway.
+ */
+export const ONE_OFF_CAP = 0.5;
+export const capOneOff = (g: Game, xp: number) => Math.max(1, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
+/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level). */
+export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(idleXpPerMin(g) * minutes)));
 /**
  * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
  * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
