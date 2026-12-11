@@ -1,9 +1,11 @@
 // DOM for one Heroes-screen card (t387u). The content comes from heroCards.ts (pure); main.ts
-// passes the portrait painter and the actions. Layout:
-//   [portrait]  Name                 Lv 3      [▲ 120]   hero level (XP)
-//               Warrior  ★ 1                  [★ 120]   job level (XP)
+// passes the portrait painter and the actions. Layout (2026-12-10: the buttons have their own row,
+// so they never cover the HP number or the stats, down to 360 px):
+//   [portrait]  Name                 Lv 3
+//               Warrior  ★ JL 1
 //               ♥ ▬▬▬▬▬▬▬▬▬ 52
 //               ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6
+//   [▲ Level up      120 XP] [★ Job level up  120 XP]
 // Tapping the card (not a button) opens the Hero detail sheet with every stat and text.
 import { PixelBar, PixelButton, PixelIcon } from './pixel';
 import type { CardButton, HeroCardModel } from './heroCards';
@@ -24,9 +26,12 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
 };
 
 function actionButton(b: CardButton, icon: IconName, id: string, onClick: () => void) {
-  const btn = PixelButton(b.text, 'xp', onClick, 'hc-btn');
+  const btn = PixelButton('', 'xp', onClick, 'hc-btn');
   btn.id = id;
-  btn.prepend(PixelIcon(icon));
+  btn.textContent = '';
+  const words = el('span', 'hc-btn-words');
+  words.append(el('span', 'hc-btn-what', b.what), el('span', 'hc-btn-cost', b.text));
+  btn.append(PixelIcon(icon), words);
   btn.disabled = b.disabled;
   btn.setAttribute('aria-label', b.label);
   btn.title = b.label;
@@ -51,7 +56,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   head.append(el('strong', 'hc-name', m.name), el('span', 'hc-lv', `Lv ${m.level}`));
   const job = el('div', 'hc-job');
   const jl = el('span', 'hc-jl');
-  jl.append(PixelIcon('star'), document.createTextNode(String(m.jl)));
+  jl.append(PixelIcon('star'), document.createTextNode(`JL ${m.jl}`));
   jl.title = `Job level ${m.jl}`;
   job.append(el('span', 'hc-jobname', m.job), jl);
 

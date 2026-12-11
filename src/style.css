@@ -662,7 +662,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .icon-chip { gap: calc(1.5 * var(--px)); font-weight: 700; }
 .icon-chip .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
 .hero-card {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: calc(3 * var(--px));
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: calc(3 * var(--px));
   padding: calc(3 * var(--px)); margin-bottom: calc(3 * var(--px));
   border: var(--px) solid var(--ink); background: #00000038; cursor: pointer;
   box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
@@ -684,9 +684,13 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: var(--px) calc(4 * var(--px)); }
 .hc-stat { display: inline-flex; align-items: center; gap: var(--px); font: 700 var(--fs-s)/1.2 var(--font); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hc-stat .px-icon { width: calc(6 * var(--px)); height: calc(6 * var(--px)); }
-.hc-acts { display: grid; gap: calc(2 * var(--px)); align-self: center; }
-.hc-btn { display: inline-flex; align-items: center; justify-content: center; gap: calc(1.5 * var(--px)); min-width: calc(34 * var(--px)); padding-inline: calc(3 * var(--px)); }
-.hc-btn .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+/* 2026-12-10: the two buttons get their own full-width row under the stats (never over the text). */
+.hc-acts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: calc(2 * var(--px)); }
+.hc-btn { display: flex; align-items: center; justify-content: flex-start; gap: calc(2 * var(--px)); min-width: 0; min-height: 44px; padding-inline: calc(3 * var(--px)); text-align: left; }
+.hc-btn .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
+.hc-btn-words { display: grid; min-width: 0; line-height: 1.15; }
+.hc-btn-what, .hc-btn-cost { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-btn-cost { font-size: var(--fs-s); opacity: .9; font-variant-numeric: tabular-nums; }
 @container (max-width: 360px) { .hc-stats { grid-template-columns: repeat(2, auto); } }
 /* t397u: Gear paper doll (ui/gearDollView.ts). Hero tabs, then one hero with items where worn. */
 .doll-wrap { margin-bottom: calc(3 * var(--px)); }

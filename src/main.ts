@@ -702,11 +702,12 @@ function showHeroes() {
     showHeroes();
   });
   all.id = 'level-all';
+  all.title = 'Spend XP on hero levels, cheapest first (job levels are bought on each card)';
   top.append(all);
   // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
   // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
   const strip = jobsStrip(jobsUi());
-  strip.prepend(iconChip({ node }, 'up', `max ${levelCap(game)}`, 'Level cap (rises with your Renown)'));
+  strip.prepend(iconChip({ node }, 'up', `Level cap ${levelCap(game)}`, 'Highest hero level for now (rises with your Renown)'));
   content.append(top, strip);
   game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
   updateHeroes();

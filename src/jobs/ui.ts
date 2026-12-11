@@ -5,7 +5,7 @@
 // opens the long explanations), then one card per hero with the portrait, a "Job" button right
 // under it (opens the job picker), the job info, and the JL-up button on the right. Tapping the
 // portrait or the name opens the Hero status screen.
-import { format, heroNames, type Game } from '../economy';
+import { format, heroNames, levelCap, type Game } from '../economy';
 import { CLASS_CHANGE, JOBS, jobOf, withArticle } from './data';
 import { isPromoted, jobLevel } from './state';
 import {
@@ -29,14 +29,19 @@ export interface JobsUi {
   openHero?: (i: number) => void;
 }
 
+/**
+ * The Heroes "?" (Todd, 2026-12-10: "I don't know what the arrow or star options are"): levels vs
+ * job levels in a few short lines, then the job rules.
+ */
 function infoDialog(ui: JobsUi) {
   const { game: g, node } = ui;
-  const m = PixelModal('About jobs');
+  const m = PixelModal('Levels and job levels');
+  const shards = shardsAvailable(g);
   m.body.append(
-    node('p', '', 'Every hero has a job. Job levels (JL) cost XP and teach abilities your heroes use on their own in battle.'),
-    node('p', '', `The job level cap is JL ${jobLevelCap(g)} now and rises with your Renown (up to JL 8).`),
-    node('p', '', 'Change jobs at any town (or at camp before your first fight). Each job keeps its own JL, so switching back loses nothing.'),
-    node('p', '', `Some jobs unlock from other jobs’ levels and Renown; the rarest are attuned with Star Shards found around the world (you have ${shardsAvailable(g)}).`),
+    node('p', '', `↑ Level up: the hero's own level. More HP, attack and defense, and new spells at set levels. Cap Lv ${levelCap(g)} now; it rises with Renown.`),
+    node('p', '', `★ Job level up: mastery of the hero's current job (JL 1-8). Teaches job abilities the hero uses on its own in battle. Cap JL ${jobLevelCap(g)} now.`),
+    node('p', '', 'Both cost XP from the same pool. “Level all” buys hero levels only, cheapest first.'),
+    node('p', 'panel-meta', `Change jobs in any town; each job keeps its own JL. Rare jobs are attuned with Star Shards found around the world (you have ${shards}).`),
   );
 }
 
@@ -96,13 +101,14 @@ export function jobsStrip(ui: JobsUi): HTMLElement {
   const at = jobChangeAllowed(g, ui.where());
   const strip = node('div', 'jobs-strip');
   strip.append(
-    iconChip(ui, 'star', `max ${jobLevelCap(g)}`, 'Job level cap (rises with Renown)'),
-    iconChip(ui, 'sparkle', String(shardsAvailable(g)), 'Star Shards'),
+    iconChip(ui, 'star', `Job level cap ${jobLevelCap(g)}`, 'Highest job level for now (rises with Renown)'),
+    // (No icon: the sparkle read as a "+" next to the number.)
+    node('span', 'stat-chip icon-chip', `${shardsAvailable(g)} Star Shard${shardsAvailable(g) === 1 ? '' : 's'}`),
   );
   if (at.ok) strip.append(node('span', 'stat-chip on', `Jobs · ${at.town[0].toUpperCase()}${at.town.slice(1)}`));
   const help = button('?', 'chip', () => infoDialog(ui));
   help.classList.add('jobs-help');
-  help.setAttribute('aria-label', 'About jobs');
+  help.setAttribute('aria-label', 'What are levels and job levels?');
   strip.append(help);
   const cc = classChangeChip(g);
   if (cc) {

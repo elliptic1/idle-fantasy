@@ -1,6 +1,7 @@
 // Heroes screen cards (t387u, Todd: "only show this information for each character once").
 // One card per hero merges the old level rows and the old Jobs rows: portrait, name, job + level,
-// an HP bar and four key stats as icon + number, and two compact buttons (hero level, job level).
+// an HP bar and four key stats as icon + number, and a row of two buttons in plain words (Todd,
+// 2026-12-10: "I don't know what the arrow or star options are"): Level up / Job level up + cost.
 // Spells, abilities and the long texts live in the Hero detail sheet (ui/heroView.ts), opened by
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
 import { canLevel, format, heroNames, levelCap, levelCost, type Game } from '../economy';
@@ -18,7 +19,9 @@ export const CARD_STATS: readonly { key: Exclude<StatKey, 'HP'>; icon: IconName;
 ];
 
 export interface CardButton {
-  /** Short visible text: the XP cost, or "Max". */
+  /** What the button does, in plain words ("Level up", "Job level up"). */
+  what: string;
+  /** The XP cost ("1,360 XP"), or "Max" at the cap. */
   text: string;
   /** What a screen reader hears. */
   label: string;
@@ -59,12 +62,14 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
     hp: { now: Math.round(hpMax * frac), max: hpMax, frac },
     stats,
     levelBtn: {
-      text: lvCapped ? 'Max' : format(lvCost),
+      what: 'Level up',
+      text: lvCapped ? 'Max' : `${format(lvCost)} XP`,
       label: lvCapped ? `${name} is at the level cap` : `Level up ${name} to ${h.level + 1} for ${format(lvCost)} XP`,
       disabled: !canLevel(g, i), capped: lvCapped,
     },
     jobBtn: {
-      text: jlCapped ? 'Max' : format(jlCost),
+      what: 'Job level up',
+      text: jlCapped ? 'Max' : `${format(jlCost)} XP`,
       label: jlCapped ? `${name}'s ${job} job level is at the cap` : `Raise ${name}'s ${job} job level to ${jl + 1} for ${format(jlCost)} XP`,
       disabled: !canJobLevel(g, i), capped: jlCapped,
     },
