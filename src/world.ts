@@ -40,6 +40,7 @@ import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, 
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
 import { RoadFolk, type Folk } from './bigworld/roadfolk';
+import { markTalked, npcDetour, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
@@ -374,6 +375,11 @@ export class World {
   private noWayFor = '';
   /** Landmark arrival moment (t400u) and where its card sits on screen this frame. */
   private arrival: Arrival | null = null;
+  /** [npc-talk] The party stopped to talk to someone: camera in on them, their line, camera out. */
+  private chat: TalkScene | null = null;
+  /** [npc-talk] Who the party is walking over to, since when (s); folk it could not reach this session. */
+  private npcChase: { id: string; since: number } | null = null;
+  private npcUnreachable = new Set<string>();
   private arrivalAt: { x: number; y: number } | null = null;
   /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
   readonly scout = new ScoutCam();
@@ -901,8 +907,9 @@ export class World {
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
     this.updateArrival(dt);
+    this.updateChat(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
-    this.scout.step(dt, { battle: !!this.battle || !!this.arrival, steering: !!steer });
+    this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat, steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
     if (this.clock >= this.nextRegionCheck) {
       this.nextRegionCheck = this.clock + 0.5; this.checkRegion();
@@ -1337,7 +1344,9 @@ export class World {
       // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
       const shy = e && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
+      const folk = this.chat ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
+      else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; }   // [npc-talk] go and say hello
       else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
@@ -1616,6 +1625,51 @@ export class World {
     if (this.battle) a.skip();
     a.step(dt);
     if (a.done) this.arrival = null;
+  }
+
+  /**
+   * [npc-talk] Someone not yet talked to within NPC_DETOUR tiles, for the autopilot to walk over to.
+   * One it has chased for 40 s without getting there (across a river, up a cliff) is left be this session.
+   */
+  private npcGoal() {
+    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, id => this.npcUnreachable.has(id));
+    if (!n) { this.npcChase = null; return null; }
+    if (this.npcChase?.id !== n.id) this.npcChase = { id: n.id, since: this.clock };
+    else if (this.clock - this.npcChase.since > 40) { this.npcUnreachable.add(n.id); this.npcChase = null; return null; }
+    return n;
+  }
+
+  /** [npc-talk] Start the talk scene on reaching someone new; step it; end it (the walk goes on). */
+  private updateChat(dt: number) {
+    const c = this.chat;
+    if (c) {
+      if (this.battle || this.travel || !this.folk.get(c.id)) c.skip();
+      c.step(dt);
+      const n = this.folk.get(c.id);
+      if (n) { n.to = null; n.pause = Math.max(n.pause, 1); }   // they stand and talk
+      if (this.talk && this.talker === c.id) this.talk.t = Math.max(this.talk.t, Math.min(0.4, c.left));
+      if (c.done) { this.chat = null; if (this.talker === c.id) { this.talk = null; this.talker = null; } }
+      return;
+    }
+    if (this.battle || this.travel || this.opening || this.arrival || this.clock < this.manualUntil) return;
+    for (const n of this.folk.folk.values()) {
+      if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
+      this.talkToNpc(n);
+      const s = this.chat = new TalkScene(n.id);
+      if (this.talk) this.talk.t = s.left;
+      this.pauseUntil = Math.max(this.pauseUntil, this.clock + s.left);
+      this.npcChase = null;
+      return;
+    }
+  }
+
+  /** [npc-talk] A tap during the talk scene skips to its ease-out. */
+  private skipChat() {
+    const c = this.chat;
+    if (!c || c.left <= TALK_OUT) return false;
+    c.skip();
+    this.pauseUntil = Math.min(this.pauseUntil, this.clock + c.left);
+    return true;
   }
 
   /** A tap during the arrival moment skips to its end. */
@@ -2002,6 +2056,7 @@ export class World {
   private talkToNpc(n: Folk) {
     const g = this.game, w = g.world!;
     this.talker = n.id;
+    markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     const rare = raresOf(this.palette)[0]?.name;
     const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
@@ -2785,7 +2840,7 @@ export class World {
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
   get camera(): Cam {
-    const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1));
+    const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
     return this.inside ? walk : this.scout.camera(walk);
   }
 
@@ -4353,6 +4408,7 @@ export class World {
   tap(x: number, y: number, cssPerUnit = 2): boolean {
     const s = this.inside;
     if (!s && this.skipArrival()) return true;
+    if (!s && this.skipChat()) return true;
     if (!s) return this.tapView(x, y, cssPerUnit);
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
