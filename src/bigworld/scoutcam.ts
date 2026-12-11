@@ -4,6 +4,7 @@
 // bird's-eye hands over to the world map; zooming the map back in returns here. Idle for ~8 s, or a
 // fight starting, eases back down to walking. Pure state and camera math; world.ts draws it.
 import { camOf, type Cam } from './view3d';
+import { MapHandoff } from './maphandoff';
 
 export type ScoutStop = 'walk' | 'hill' | 'bird' | 'map';
 /** Levels of the stops (continuous in between): walk 0, hill 1, bird 2, the map handoff 3. */
@@ -30,6 +31,8 @@ export class ScoutCam {
   private mapAsk = false;
   /** Seconds input is ignored after coming back from the map (the rest of that pinch or wheel). */
   private lock = 0;
+  /** The world <-> full-screen map switch: thresholds, hysteresis and cooldown (maphandoff.ts). */
+  readonly handoff = new MapHandoff();
 
   get stop(): ScoutStop { return this.level < 0.5 ? 'walk' : this.level < 1.5 ? 'hill' : this.level < 2.5 ? 'bird' : 'map'; }
   /** True while the view is off the walking stop (labels, path, beacon fade in from here). */
@@ -56,7 +59,7 @@ export class ScoutCam {
   }
 
   private settle() {
-    if (this.goal > LEVEL.bird + 0.4) { this.goal = LEVEL.map; this.mapAsk = true; }
+    if (this.handoff.wantsMap(this.goal)) { this.goal = LEVEL.map; this.mapAsk = true; }
     else this.goal = Math.round(Math.min(LEVEL.bird, this.goal));
   }
 
@@ -88,9 +91,9 @@ export class ScoutCam {
     return true;
   }
   /** Back from the map (zoomed in past its closest view): bird's-eye. */
-  fromMap() { this.set('bird', true); this.mapAsk = false; this.lock = 0.8; }
+  fromMap() { this.set('bird', true); this.mapAsk = false; this.lock = 0.8; this.handoff.closed(); }
   /** The map opened (or is leaving by any path but the pinch back in): straight to walking, no easing. */
-  leaveMap() { this.set('walk', true); this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; }
+  leaveMap() { this.set('walk', true); this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; this.handoff.opened(); }
 
   /** Activity up high (a tap on the ground, a label) keeps the camera up. */
   touch() { this.idle = 0; }

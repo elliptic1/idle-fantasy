@@ -308,7 +308,13 @@ const world = new World(canvas, game, {
   itemCard: c => showCard(c),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
   // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
-  scoutMap: () => { if (!playing || sheet.open) return; mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true; showMap(); },
+  // 2026-12-11 (Todd): it opens straight into the full-screen map (the panel first, so Back shrinks
+  // full screen to the panel before closing it), zooming out of the view; pinching in comes back.
+  scoutMap: () => {
+    if (!playing || sheet.open) return;
+    mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true;
+    showMap(); setMapFull(true); mapEnter = 'pinch'; showMap();
+  },
   collected: kind => pulseStat(kind === 'gear' ? 'gear' : 'gold'),
   sound: sfx,
   music,
@@ -532,6 +538,7 @@ function showSheet(name: string, title: string) {
   // this returns, so the restore runs once the new rows are in.
   const keep = sheet.open && panel === name ? content.scrollTop : 0;
   if (panel === 'armory' && name !== 'armory') { armoryOpen = null; world.shopHold = 0; }   // t381u: the party walks on
+  if (panel === 'map' && name !== 'map') world.scout.handoff.closed();
   panel = name;
   if (ANALYTICS_ENABLED) analytics.screen(name);
   byId('sheet-title').textContent = title;
@@ -1062,6 +1069,27 @@ let pendingFly: V3 | null = null;
 let releaseFull: (() => void) | null = null;
 /** CSS pixels per map pixel in full screen (the same chunky pixels as the panel, and cheap to draw). */
 const FULL_PX = 3;
+/** 2026-12-11: the full-screen map was just pulled out of the world (zoom-in entrance, return hint). */
+let mapEnter: 'pinch' | null = null;
+/** The map is fading out into the world (a pinch in past its closest view). */
+let leavingMap = false;
+/** Milliseconds of the map's fade back into the world. */
+const MAP_LEAVE_MS = 280;
+/**
+ * Pinched in past the map's closest view: the world comes back at bird's-eye under the map while the
+ * globe swells and fades out over it, then the sheet closes (no cut).
+ */
+function leaveMapToWorld() {
+  world.scoutFromMap();
+  if (reducedMotion.matches) { closeSheet(); return; }
+  leavingMap = true;
+  document.body.classList.add('map-leaving');
+  window.setTimeout(() => {
+    leavingMap = false;
+    closeSheet();
+    document.body.classList.remove('map-leaving');
+  }, MAP_LEAVE_MS);
+}
 function setMapFull(on: boolean) {
   mapFull = on;
   document.body.classList.toggle('map-full', on);
@@ -1169,13 +1197,14 @@ function showMap() {
     }
     requestAnimationFrame(loop);
   };
-  // t419u: pinching in past the closest map view goes back down to the world, seen from bird's-eye.
-  let overZoom = 1;
+  // t419u: pinching in past the closest map view goes back down to the world, seen from bird's-eye
+  // (thresholds, hysteresis and cooldown: bigworld/maphandoff.ts).
   const zoomTo = (z: number) => {
     fly = null;
-    overZoom = view.zoom >= ZOOM_MAX && z > ZOOM_MAX ? overZoom * z / view.zoom : 1;
-    if (overZoom > 1.6) { overZoom = 1; closeSheet(); world.scoutFromMap(); return; }
-    view.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)); draw();
+    if (leavingMap) return;
+    const r = world.scout.handoff.mapZoom(view.zoom, z, ZOOM_MAX, ZOOM_MIN);
+    if (r.exit) { leaveMapToWorld(); return; }
+    view.zoom = r.zoom; draw();
   };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
@@ -1257,6 +1286,12 @@ function showMap() {
   if (tap) stage.append(tap);
   if (pendingFly) { flyTo(pendingFly); pendingFly = null; }   // the camera glides to what was picked
   if (mapFull) {
+    // Pulled out of the world (2026-12-11): the globe zooms out into place, with a hint for the way back.
+    if (mapEnter === 'pinch') {
+      mapEnter = null;
+      if (!reducedMotion.matches) stage.classList.add('map-zoom-in');
+      stage.append(node('div', 'map-pinch-hint px-panel', 'Pinch in to return'));
+    }
     // Full screen: the globe edge to edge, floating controls, the card at the bottom (CSS).
     stage.append(fullControls(view, {
       zoom: f => zoomTo(view.zoom * f), party: toParty, home: () => flyTo(world.planet.spawn),
@@ -1396,8 +1431,9 @@ function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: 
     b.setAttribute('aria-label', aria); b.title = aria;
     return b;
   };
-  const exit = fab('', 'Leave full screen', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
-  exit.prepend(PixelIcon('close'));
+  // Shrink back to the World Map panel (2026-12-11, Todd: "shrink it down to the normal world map screen").
+  const exit = fab('World Map', 'Shrink to the World Map screen', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
+  exit.prepend(PixelIcon('map'));
   // The compass needle points north on screen (where +z is, seen from the view's centre).
   const north = fab('N', 'North up', act.north, 'map-fab-north');
   const e = cross(view.u, view.c), nz: V3 = [0, 0, 1];
@@ -2244,6 +2280,7 @@ window.addEventListener('resize', () => {
 });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  world.scout.handoff.closed();   // the world is showing again (a no-op after the pinch back in)
   if (mapFull) setMapFull(false);
   if (panel === 'armory') { armoryOpen = null; world.shopHold = 0; }   // the party walks on
   releaseSheet?.(); releaseSheet = null;
