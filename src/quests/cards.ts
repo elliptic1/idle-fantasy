@@ -9,6 +9,17 @@ import { current, percent, type ObjectiveKind, type Quest } from './types';
 
 export const MAX_TITLE_WORDS = 4;
 
+/**
+ * The HUD quest line would only repeat the travel line ("→ Brookmere · 4 min") when the tracked
+ * step just means getting to the place the party is already walking to: a single-count step whose
+ * place is the destination (not a quest ready to claim; a kill count or other progress stays).
+ */
+export function trackerRepeatsDest(q: Quest | null | undefined, place: string | null, dest: string | null | undefined): boolean {
+  if (!q || q.state !== 'active' || !place || !dest) return false;
+  const o = current(q);
+  return !!o && o.count <= 1 && place.trim().toLowerCase() === dest.trim().toLowerCase();
+}
+
 /** Short words a trimmed title should not end on ("Escort the" → "Escort"). */
 const TAIL = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'at', 'for', 'from', 'with', 'by', 'or', '·', '-', '–']);
 

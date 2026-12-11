@@ -10,7 +10,7 @@ import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
-import { cardModel, questSections, rewardChips, shortTitle, SOURCE_GLYPH } from './cards';
+import { cardModel, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import { TRAVEL, travelLabel } from '../ui/travel';
@@ -109,6 +109,9 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       const steer = sys.heading(t) ? '➜ ' : '';
       text = o ? `${steer}${SOURCE_ICON[t.source]} ${o.label} · ${count(t)}` : t.title;
     }
+    // The travel line above already says "→ Brookmere · 4 min": a step that only means going there is not repeated.
+    const pin = document.getElementById('dest');
+    if (!(ready && (!t || t.state === 'ready')) && pin && !pin.hidden && trackerRepeatsDest(t, sys.goName(t), pin.dataset.name)) text = '';
     tracker.hidden = !text;
     if (tracker.textContent !== text) tracker.textContent = text;
     tracker.classList.toggle('ready', ready > 0 && (!t || t.state === 'ready'));

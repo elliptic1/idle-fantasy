@@ -438,12 +438,21 @@ function hudDest() {
   if (xp && d.id.startsWith('explore')) {
     hb.hidden = true;
     const text = xp.done ? `Explored ${xp.name} · resting` : `Exploring ${xp.name}`;
-    if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `${text}. Open the Map.`); }
+    el.dataset.name = ''; el.querySelector('i')!.hidden = false;
+    if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.querySelector('.dest-eta')!.textContent = ''; el.setAttribute('aria-label', `${text}. Open the Map.`); }
     return;
   }
   hb.hidden = !(destEta.secs > HURRY.minSecs) || !!game.world?.inside;
-  const text = `${d.name} · ${destEta.text}`;
-  if (el.dataset.text !== text) { el.dataset.text = text; el.querySelector('span')!.textContent = text; el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
+  // One line for where the party is walking (Todd: "Walk to Brookmere" and "Brookmere 4 min" said the
+  // same thing twice): "→ Brookmere · 4 min". The quest tracker hides a step that only says go there
+  // (quests/cards.ts trackerRepeatsDest); data-name is what it compares.
+  const text = `\u2192 ${d.name} · ${destEta.text}`;
+  el.dataset.name = d.name; el.querySelector('i')!.hidden = true;
+  if (el.dataset.text !== text) {
+    el.dataset.text = text;
+    el.querySelector('span')!.textContent = `\u2192 ${d.name}`;
+    el.querySelector('.dest-eta')!.textContent = ` · ${destEta.text}`;
+    el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
 }
 function refreshHud() {
   if (ANALYTICS_ENABLED) analytics.observe(game);

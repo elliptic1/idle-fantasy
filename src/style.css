@@ -640,6 +640,9 @@ strong.tappable:hover { color: var(--gold-hi); }
 }
 .dest-pin[hidden] { display: none; }
 .dest-pin span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* "→ Long place name… · 4 min": only the name gives way, the travel time always shows. */
+.dest-pin .dest-eta { flex: none; font-style: normal; white-space: pre; margin-left: calc(-2 * var(--px)); }
+.dest-pin .dest-eta:empty { display: none; }
 .dest-pin i {
   flex: none; width: calc(4 * var(--px)); height: calc(6 * var(--px));
   background: linear-gradient(#ffa040 0 50%, transparent 50%) 0 0 / 100% 100% no-repeat,
