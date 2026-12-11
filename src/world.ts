@@ -2021,8 +2021,8 @@ export class World {
    * [fieldtap] A tap on the walking scene, against what is tappable this frame. Returns true when
    * it hit something (a monster is charged, a traveller talks, a chest is fetched).
    */
-  private tapField(x: number, y: number, cssPerUnit: number): boolean {
-    const hit = hitTest(this.tapBoxes, x, y, cssPerUnit);
+  private tapField(x: number, y: number, cssPerUnit: number, foesOnly = false): boolean {
+    const hit = hitTest(foesOnly ? this.tapBoxes.filter(b => b.kind === 'foe' || b.kind === 'rare') : this.tapBoxes, x, y, cssPerUnit);
     if (!hit) {
       // A tap off the speech bubble closes it (and is used up, so it does not also steer).
       if (this.talk) { this.talk = null; return true; }
@@ -2035,6 +2035,7 @@ export class World {
       engageOnTap(e);
       if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
       this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
+      if (this.scout.up) this.scout.set('walk');   // tapped from up high: come down and watch the charge
       this.signals.sound('select');
       return true;
     }
@@ -2887,16 +2888,20 @@ export class World {
     this.tapBoxes = [];
     const tags: { text: string; x: number; y: number; color: string; a: number }[] = [];
     const live = !this.battle && sf < 0.5 && !this.scout.up && !this.travel;
+    // Monsters stay tappable up high too (hilltop / bird's-eye): small there, but still a fight on a tap.
+    const liveFoe = !this.battle && sf < 0.5 && !this.travel && this.scout.fade < 0.5;
     const hopK = (id: string) => bounce(this.clock - (this.hops[id] ?? -9));
     if (this.enemy && sf < 0.999) {
       const e = this.enemy, s = projQ(e.p);
-      if (s && live && !e.left) {
+      // A group the party has walked past stays tappable while it is still in view (tap: turn back and fight).
+      if (s && liveFoe) {
         const kind = e.rare ? 'rare' : 'foe', id = kind;
         const sk = (z: number) => z === 3 ? 2 : z === 2 ? 1.4 : 1;
         const xs = e.group ? e.group.map((m, j) => ({ x: s.x + m.side * 16 * s.k, k: s.k * (m.look.size === 1 ? 0.8 : 0.95) * sk(m.look.size) })) : [{ x: s.x, k: s.k * (e.look.size === 1 ? 0.85 : 1) * sk(e.look.size) }];
         const x0 = Math.min(...xs.map(q => q.x - 12 * q.k)), x1 = Math.max(...xs.map(q => q.x + 12 * q.k)), h = Math.max(...xs.map(q => 26 * q.k));
-        this.tapBoxes.push({ kind, id, x: (x0 + x1) / 2, y: s.y, w: x1 - x0, h, d: s.d });
-        const fade = clamp((24 - s.d) / 6, 0, 1);
+        // The box reaches up over the name tag (a tag over the trees is often all that shows of it).
+        this.tapBoxes.push({ kind, id, x: (x0 + x1) / 2, y: s.y, w: x1 - x0, h: h + 10, d: s.d });
+        const fade = live && !e.left ? clamp((24 - s.d) / 6, 0, 1) : 0;
         if (fade > 0) {
           const label = e.rare ? `\u2605 ${e.name}` : e.tapped ? `\u00bb ${e.name}` : e.name;
           tags.push({ text: label, x: (x0 + x1) / 2, y: s.y - h - 2, color: e.rare ? '#ffe066' : e.pick?.choice === 'fight' || e.tapped ? '#ffb39a' : '#e8dcd0', a: fade });
@@ -3340,7 +3345,7 @@ export class World {
   private tapView(x: number, y: number, cssPerUnit = 2): boolean {
     if (this.defeat || this.battle || this.travel) return false;
     // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
-    if (!this.scout.up && this.tapField(x, y, cssPerUnit)) return true;
+    if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
     const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];

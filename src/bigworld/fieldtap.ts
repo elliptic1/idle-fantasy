@@ -20,10 +20,25 @@ export interface TapBox { kind: TapKind; id: string; x: number; y: number; w: nu
 
 /** Smallest hit area in CSS pixels (Android's 48dp / Apple's 44pt guidance). */
 export const MIN_TAP_CSS = 48;
+/**
+ * Monsters answer a much wider tap (Todd, 2026-12-10: "I can't tap on monsters to fight them"): they
+ * walk, sit half behind trees and shrink in the wide and hilltop views, so a sprite-sized target is
+ * easy to miss. A monster's area reaches FOE_PAD_CSS past its sprite (and its name tag) on every
+ * side and is never under FOE_MIN_CSS across: at least 48 CSS px every way from where it stands.
+ */
+export const FOE_PAD_CSS = 24;
+export const FOE_MIN_CSS = 96;
 
 /** The rectangle a box answers taps in: at least `minCss` CSS px each way, a little below the feet too. */
 export function hitRect(b: TapBox, cssPerUnit: number, minCss = MIN_TAP_CSS) {
-  const min = minCss / Math.max(0.25, cssPerUnit);
+  const u = Math.max(0.25, cssPerUnit);
+  if (b.kind === 'foe' || b.kind === 'rare') {
+    const pad = FOE_PAD_CSS / u, min = Math.max(minCss, FOE_MIN_CSS) / u;
+    const w = Math.max(b.w + 2 * pad, min), h = Math.max(b.h + 2 * pad, min);
+    const mid = b.y - b.h / 2;
+    return { x: b.x - w / 2, y: mid - h / 2, w, h };
+  }
+  const min = minCss / u;
   const w = Math.max(b.w, min), h = Math.max(b.h, min);
   const below = Math.max(2, min * 0.2);
   return { x: b.x - w / 2, y: b.y - h + below, w, h };

@@ -21,9 +21,10 @@ test('hit areas are at least ~48 CSS px, whatever the canvas scale', () => {
     assert.ok(Math.abs(r.x + r.w / 2 - chest.x) < 1e-9);
     assert.ok(r.y + r.h > chest.y);
   }
-  // A big sprite keeps its own (bigger) box.
-  const big: TapBox = { ...foe, w: 60, h: 70 };
+  // A big sprite keeps its own (bigger) box; a monster's is padded a finger past it (tap-foe.test.ts).
+  const big: TapBox = { ...chest, w: 60, h: 70 };
   assert.equal(hitRect(big, 2).w, 60);
+  assert.equal(hitRect({ ...foe, w: 60, h: 70 }, 2).w, 60 + 24);
 });
 
 test('hitTest picks the thing under the finger and nothing on open ground', () => {
