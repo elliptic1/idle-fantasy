@@ -108,6 +108,7 @@ function flatWorld(wall: (di: number, dj: number) => boolean) {
     return c;
   };
   w.chart.rebuild(w.pos);
+  w.walkChart.rebuild(w.pos);   // the party's walking chart (stream.ts PLAN_WIN) reads the same chunks
   // The long-range planner samples the same made-up land.
   w.longRoute = new LongRoute(g.seed, (p: V3) => { const t = tileOf(p); return t.face === home.face && wall(t.i - home.i, t.j - home.j) ? M : Tile.Ground; });
   w.nextEnemy = 1e12; w.nextChest = 1e12;

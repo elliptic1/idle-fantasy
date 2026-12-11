@@ -13,7 +13,7 @@ import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/
 import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
-import { Chart, WIN } from './bigworld/stream';
+import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
@@ -298,7 +298,13 @@ interface Battle {
 export class World {
   readonly ctx: Context;
   readonly planet: Planet;
+  /** The view's chart (stream.ts WIN across, rebuilt in the background): the ground, trees, what is drawn. */
   readonly chart: Chart;
+  /**
+   * The party's walking chart (PLAN_WIN across, rebuilt at once as the old single chart was): routes,
+   * line of sight, wander spots and the places the party heads for. Same cells, its own coordinates.
+   */
+  readonly walkChart: Chart;
   private readonly ground: ImageData;
   private readonly buffer: HTMLCanvasElement;
   private clock = 0;
@@ -524,7 +530,8 @@ export class World {
     this.buffer.width = W;
     this.buffer.height = H;
     this.planet = planet(game.seed);
-    this.chart = new Chart(game.seed);
+    this.chart = new Chart(game.seed, { background: true });
+    this.walkChart = this.chart.companion({ size: PLAN_WIN, props: false });
     this.g3 = new Ground3D(this.ground);
     this.hf = new Heightfield(game.seed);
     try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, 0, 1); } catch { /* private mode */ }
@@ -546,6 +553,7 @@ export class World {
     this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
     game.world!.pole = this.pole;
     this.chart.rebuild(this.chartFocus());
+    this.walkChart.rebuild(this.chartFocus());
     this.boat = this.chart.water(this.pos);
     this.boatT = this.boat ? 1 : 0;
     this.checkRegion(true);
@@ -647,6 +655,7 @@ export class World {
     this.trail = []; this.wander = null;
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(this.chartFocus());
+    this.walkChart.rebuild(this.chartFocus());
     this.boat = this.chart.water(p); this.boatT = this.boat ? 1 : 0;
     this.sidestep.reset();
     this.reset();
@@ -755,7 +764,7 @@ export class World {
   }
   /** What the waypoint picker needs to know: the fog, the ground, the places not yet visited. */
   exploreEnv(): ExploreEnv {
-    const ex = this.explorer, chart = this.chart;
+    const ex = this.explorer, chart = this.walkChart;
     return {
       seen: p => { const t = tileOf(p); return !!ex.cell(t.face, t.i, t.j); },
       passable: p => { const t = chart.globalTile(p).tile; return !BLOCKED[t] && !WATER[t]; },
@@ -850,7 +859,7 @@ export class World {
     this.blend = bl;
     // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
     const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
-    const town = this.chart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
+    const town = this.walkChart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
     this.inTown = !!town;
     this.inPort = town?.kind === 'port';
     // Castle camps within a day or so of walking are heard of (on the Map as rumours) until reached.
@@ -883,7 +892,9 @@ export class World {
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
     // Treasure reveal (presentation only; the reward is already granted): the party waits for it.
     if (this.opening && !this.treasureReveal.update(dt)) this.nextReveal_();
-    this.chart.update(this.chartFocus());
+    const focus = this.chartFocus();
+    this.walkChart.update(focus);
+    this.chart.update(focus);
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { this.updateInside(dt); return; }
     this.updateArrival(dt);
@@ -1350,7 +1361,7 @@ export class World {
    * mostly within 80 degrees of the intended heading so travel still trends the chosen way.
    */
   private pickWander() {
-    const p = this.pos, seed = this.game.seed, chart = this.chart;
+    const p = this.pos, seed = this.game.seed, chart = this.walkChart;
     const fi = norm(cross(this.pole, p)), ri = rightOf(p, fi);
     const limit = dangerLimit(this.power, farming(this.game.world!, this.power));
     const n = ++this.wanderCount;
@@ -1377,12 +1388,12 @@ export class World {
       const dist = 10 + (h >>> 13) % 27;
       const q = walk(p, turn(p, fi, a), dist).p;
       const c = chart.toChart(q);
-      if (!c || c.x < 2 || c.y < 2 || c.x >= WIN - 2 || c.y >= WIN - 2) continue;
-      const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * WIN + cx];
+      if (!c || c.x < 2 || c.y < 2 || c.x >= PLAN_WIN - 2 || c.y >= PLAN_WIN - 2) continue;
+      const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * PLAN_WIN + cx];
       if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q)) continue;
       let water = 0, mount = 0, forest = 0, road = 0;
       for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
-        const u = chart.tiles[(cy + j) * WIN + cx + i];
+        const u = chart.tiles[(cy + j) * PLAN_WIN + cx + i];
         if (WATER[u]) water++; else if (u === Tile.Mountain || u === Tile.Cliff) mount++; else if (u === Tile.Forest) forest++; else if (u === Tile.Road) road++;
       }
       let label = 'open country', score = 1;
@@ -1427,7 +1438,7 @@ export class World {
    * other way. With no way through, the party goes as close as it can and says so.
    */
   private steerToward(target: V3, why: Purpose = 'free') {
-    const chart = this.chart;
+    const chart = this.walkChart;
     const pc = chart.toChart(this.pos);
     const tc = pc && chart.toChart(target);
     let aim = target;
@@ -1446,7 +1457,7 @@ export class World {
           this.aim = null;
           for (let i = this.path.length - 1; i >= 0; i--) {
             const c = chart.toChart(this.path[i]);
-            if (c && lineClear(chart.tiles, WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
+            if (c && lineClear(chart.tiles, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
           }
           if (!this.aim && this.path.length > 1) this.aim = this.path[1];
         }
@@ -1471,12 +1482,12 @@ export class World {
 
   /** No blocked cell on the straight line from pc toward tc, as far as the chart's edge. */
   private lineOpen(pc: { x: number; y: number }, tc: { x: number; y: number }) {
-    const ex = tc.x - pc.x, ey = tc.y - pc.y, lo = 1, hi = WIN - 1.001;
+    const ex = tc.x - pc.x, ey = tc.y - pc.y, lo = 1, hi = PLAN_WIN - 1.001;
     let k = 1;
     if (pc.x + ex > hi) k = Math.min(k, (hi - pc.x) / ex); else if (pc.x + ex < lo) k = Math.min(k, (lo - pc.x) / ex);
     if (pc.y + ey > hi) k = Math.min(k, (hi - pc.y) / ey); else if (pc.y + ey < lo) k = Math.min(k, (lo - pc.y) / ey);
     k = Math.max(0, k);
-    return lineClear(this.chart.tiles, WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.chart.alt);
+    return lineClear(this.walkChart.tiles, PLAN_WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.walkChart.alt);
   }
 
   /**
@@ -1487,7 +1498,7 @@ export class World {
   private checkCourse(target: V3, why: Purpose) {
     if (this.clock < this.courseAt) return;
     this.courseAt = this.clock + 3;
-    const pc = this.chart.toChart(this.pos), tc = pc && this.chart.toChart(target);
+    const pc = this.walkChart.toChart(this.pos), tc = pc && this.walkChart.toChart(target);
     if (!pc || !tc || this.lineOpen(pc, tc)) return;
     const keep = { path: this.path, pathTarget: this.pathTarget, pathAt: this.pathAt, pathFor: this.pathFor };
     this.plan(pc, tc, target, why);
@@ -1505,13 +1516,13 @@ export class World {
   }
 
   private plan(pc: { x: number; y: number }, tc: { x: number; y: number }, target: V3, why: Purpose) {
-    const chart = this.chart;
-    const clampC = (v: number) => Math.max(1, Math.min(WIN - 2, Math.floor(v)));
+    const chart = this.walkChart;
+    const clampC = (v: number) => Math.max(1, Math.min(PLAN_WIN - 2, Math.floor(v)));
     const start = { x: clampC(pc.x), y: clampC(pc.y) };
     // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
     const d = this.game.world!.dest;
     const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
-    const r = planRoute(chart.tiles, WIN, start, tc, this.detourSide, final, WIN * WIN, chart.alt, undefined, chart.path);
+    const r = planRoute(chart.tiles, PLAN_WIN, start, tc, this.detourSide, final, PLAN_WIN * PLAN_WIN, chart.alt, undefined, chart.path);
     this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;
@@ -1637,7 +1648,7 @@ export class World {
 
   private checkPlaces() {
     const now = Date.now();
-    for (const q of this.chart.pois) {
+    for (const q of this.walkChart.pois) {
       const l = this.local(q.p);
       if (Math.hypot(l.side, l.fwd) > 1.6) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
@@ -1966,7 +1977,7 @@ export class World {
   private updateRoad(dt: number) {
     if (this.talk && (this.talk.t -= dt) <= 0) { this.talk = null; this.talker = null; }
     if (this.travel) return;
-    const chart = this.chart;
+    const chart = this.walkChart;
     this.folk.update(this.pos, chart.pois, dt, q => chart.blocked(q) || chart.water(q));
   }
 
@@ -1974,7 +1985,7 @@ export class World {
   private nearTown(tiles: number) {
     const p = this.pos, north = tangent(p, [0, 0, 1]), east = cross(north, p);
     let best: { name: string; dir: string } | null = null, bd = tiles;
-    for (const q of this.chart.pois) {
+    for (const q of this.walkChart.pois) {
       if (q.kind !== 'town' && q.kind !== 'port') continue;
       const d = angle(q.p, p) * RADIUS;
       if (d >= bd) continue;
@@ -2526,7 +2537,7 @@ export class World {
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
     recordKill(g, b.foe.level ?? g.level, b.foes.length);
     for (const m of b.foes) if (m.look.species) winMonster(g, m.look.species);   // [t416u]
-    const lair = this.chart.pois.find(q => q.id === id);
+    const lair = this.walkChart.pois.find(q => q.id === id);
     const regionId = lair?.region ?? this.region;
     this.events.emit('boss_defeated', { id, name: b.foe.name, regionId, sea: !!this.planet.regions[regionId]?.sea, level: b.foe.level ?? g.level });
     this.signals.save();
@@ -4126,7 +4137,7 @@ export class World {
     const dirTo = (q: V3) => { const t = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); return compass(Math.atan2(dot(t, east), dot(t, north))); };
     const places: { name: string; kind: TalkContext['places'][number]['kind']; dir: string }[] = [];
     let shard: string | undefined;
-    for (const q of this.chart.pois) {
+    for (const q of this.walkChart.pois) {
       if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
       if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
       else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });

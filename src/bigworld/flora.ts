@@ -75,12 +75,24 @@ CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
  * and cliffs the odd rock (the rock is part of the terrain there).
  */
 export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h), sizes?: Uint8Array): Uint8Array {
+  const steps = layoutPropsSteps(inp, out, sizes);
+  while (!steps.next().done) { /* run to the end */ }
+  return out;
+}
+
+/**
+ * layoutProps in slices: yields every few rows, so a chart can be laid out across several frames
+ * (stream.ts builds the next chart in the background). Same result as layoutProps.
+ */
+export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint8Array): Generator<void, void, void> {
   const { w, h, tiles, tid } = inp;
   const n = w * h;
   const kind = new Uint8Array(n), prio = new Uint32Array(n), rad = new Uint8Array(n), str = new Float32Array(n);
   const cache: ZoneCache = new Map();
   out.fill(0);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  for (let y = 0; y < h; y++) {
+    if ((y & 7) === 7) yield;
+    for (let x = 0; x < w; x++) {
     const k = y * w + x, t = tiles[k];
     if (t === Tile.Sea || t === Tile.River || CLEAR[t]) continue;
     // Pass 5 (Todd: "all the tiny mountains at the top of the big one look stupid"): no peak sprite
@@ -124,9 +136,12 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
     str[k] = Math.min(1, strength);
     // Spacing: tight in a grove's heart or a boulder field, looser at the edges and between stragglers.
     rad[k] = strength > 0.35 ? 1 : 2;
+    }
   }
   // Poisson-disc-like thinning: keep a candidate only if it outranks every candidate within its radius.
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  for (let y = 0; y < h; y++) {
+    if ((y & 15) === 15) yield;
+    for (let x = 0; x < w; x++) {
     const k = y * w + x;
     if (!kind[k]) continue;
     const R = rad[k], p = prio[k];
@@ -141,9 +156,9 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
       if (kind[q] && prio[q] > p) { keep = false; break; }
     }
     if (keep) out[k] = kind[k];
+    }
   }
-  if (sizes) treeSizes(inp, out, prio, str, sizes);
-  return out;
+  if (sizes) yield* treeSizes(inp, out, prio, str, sizes);
 }
 
 /**
@@ -153,7 +168,7 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
  * it, an old giant to another giant within two cells, so a canopy has a few towering crowns with smaller trees
  * between. Deterministic per tile like the layout (desired classes depend only on the tile).
  */
-function treeSizes(inp: FloraInput, props: Uint8Array, prio: Uint32Array, str: Float32Array, sizes: Uint8Array) {
+function* treeSizes(inp: FloraInput, props: Uint8Array, prio: Uint32Array, str: Float32Array, sizes: Uint8Array): Generator<void, void, void> {
   const { w, h } = inp, n = w * h;
   const want = new Uint8Array(n);
   sizes.fill(0);
@@ -176,12 +191,15 @@ function treeSizes(inp: FloraInput, props: Uint8Array, prio: Uint32Array, str: F
     }
     return false;
   };
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  for (let y = 0; y < h; y++) {
+    if ((y & 15) === 15) yield;
+    for (let x = 0; x < w; x++) {
     const k = y * w + x;
     let c = want[k];
     if (c === 3 && outranked(x, y, 2, 3, 3, prio[k])) c = 2;
     if (c === 2 && outranked(x, y, 1, 2, want[k], prio[k])) c = 1;
     sizes[k] = c;
+    }
   }
 }
 

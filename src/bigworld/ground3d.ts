@@ -1,7 +1,7 @@
 // Overworld ground renderer for the chase camera (design §3.3): a per-column heightfield ray-march
 // ("voxel space", Mode-7 on steroids) into a 180x320 pixel buffer that is blitted 1:1 and scaled up
 // with nearest-neighbour, so everything stays pixel art.
-//   near field: the 96x96 tile chart, with textured pixel tiles per biome, hillshade, water shimmer,
+//   near field: the tile chart (stream.ts WIN, 160 across), with textured pixel tiles per biome, hillshade, water shimmer,
 //               shorelines, rivers, fords, bridges and roads;
 //   far field:  the low-res heightfield (skyline cells, design §3.2) out to the horizon, in haze.
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so

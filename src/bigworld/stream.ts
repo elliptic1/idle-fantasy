@@ -1,43 +1,73 @@
-// Chunk cache + a 96x96 local tangent chart around the party (design §2.4).
+// Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
 import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { ihash } from './noise';
-import { crowdAt, layoutProps, Prop } from './flora';
+import { crowdAt, layoutPropsSteps, Prop } from './flora';
 import { CLIMB, G1 } from './slopes';
 import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
 
-export const WIN = 96;
-const HALF = WIN / 2 + 0.5;
+/**
+ * Cells across the view's chart. The near field (ground3d.ts) is drawn from it and the low-res
+ * heightfield takes over past its edge, so it has to cover what the camera sees round the party. 96
+ * did for the chase view, but the raised scout camera (scoutcam.ts: about 90 tiles across at the party
+ * in the bird's-eye view) saw past its side edges right beside the party, and the chart's square
+ * edge, turned with the view, showed as a hard stair-stepped diagonal with coarse ground beyond it
+ * (Todd, 2026-12-10: "The camera cuts it off on the bottom left."). 160 keeps that edge well ahead of
+ * the party at every stop and heading. The party's own walking keeps a 96-cell chart (PLAN_WIN).
+ */
+export const WIN = 160;
+/** Cells across the party's walking chart (routes, line of sight, the places it heads for). */
+export const PLAN_WIN = 96;
+/** Focus drift (cells, per axis) that rebuilds a chart at once (the walking chart, as ever). */
 const RECENTER = 16;
-const CACHE_MAX = 64;
+/**
+ * A background chart (the view's) starts building its successor at this drift, a slice per update,
+ * and swaps it in whole; past BG_NOW a build still running is finished at once, and a jump past it
+ * (a warp, the World Map) rebuilds at once.
+ */
+const BG_START = 12, BG_NOW = 32;
+/** Milliseconds of background building per update, so a recentre never stalls a frame. */
+const BUILD_MS = 3;
+const CACHE_MAX = 72;
+
+export interface ChartOptions {
+  /** Cells across (default WIN). */
+  size?: number;
+  /** Lay out trees, rocks and reeds (default true). */
+  props?: boolean;
+  /** Build recentred charts across frames (default false: at once). */
+  background?: boolean;
+  /** The chart this one belongs to: chunks come from it (its cache, and its chunk() if replaced). */
+  owner?: Chart;
+}
 
 export interface ChartPoi extends Poi { cx: number; cy: number }
 
 export class Chart {
-  readonly tiles = new Uint8Array(WIN * WIN);
-  readonly biome = new Uint8Array(WIN * WIN);
-  readonly palA = new Uint8Array(WIN * WIN);
-  readonly palB = new Uint8Array(WIN * WIN);
-  readonly mix = new Uint8Array(WIN * WIN);
-  readonly tid = new Uint32Array(WIN * WIN);
+  tiles!: Uint8Array;
+  biome!: Uint8Array;
+  palA!: Uint8Array;
+  palB!: Uint8Array;
+  mix!: Uint8Array;
+  tid!: Uint32Array;
   /** Clustered props per cell (flora.ts Prop), laid out once per rebuild. */
-  readonly props = new Uint8Array(WIN * WIN);
+  props!: Uint8Array;
   /** Tree size class per cell (trees.ts TreeSize), laid out with the props. */
-  readonly tsize = new Uint8Array(WIN * WIN);
-  private readonly cFace = new Uint8Array(WIN * WIN);
-  readonly cI = new Int32Array(WIN * WIN);
-  readonly cJ = new Int32Array(WIN * WIN);
+  tsize!: Uint8Array;
+  private cFace!: Uint8Array;
+  cI!: Int32Array;
+  cJ!: Int32Array;
   /** Altitude × 4 per cell (design §2.5.2). */
-  readonly alt = new Uint8Array(WIN * WIN);
+  alt!: Uint8Array;
   /**
    * Pass 6: the trail as drawn and preferred, 0..255 per cell. A trail's tiles can spread into broad
    * patches at hairpins and crests; this keeps a path about two tiles wide along their centre line
    * (thinned skeleton 255, its four neighbours on the trail PATH_SIDE), so it reads as a winding path.
    */
-  readonly path = new Uint8Array(WIN * WIN);
+  path!: Uint8Array;
   /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
-  readonly shade = new Int8Array(WIN * WIN);
+  shade!: Int8Array;
   pois: ChartPoi[] = [];
   anchor: V3 = [0, 0, 1];
   face = 4; ai = 0; aj = 0;
@@ -46,10 +76,35 @@ export class Chart {
   private g00 = 1; private g01 = 0; private g11 = 1; private det = 1;
   private cache = new Map<string, Chunk>();
   private built = false;
+  /** The next chart, being built a slice per update (it shares the chunk cache), then swapped in. */
+  private back: Chart | null = null;
+  private next: Generator<void, void, void> | null = null;
 
-  constructor(readonly seed: number) {}
+  /** Cells across; the centre cell's middle (chart coordinates). */
+  readonly n: number;
+  private readonly half: number;
+  private readonly withProps: boolean;
+  private readonly background: boolean;
+  private readonly owner: Chart | null;
 
-  chunk(face: number, cx: number, cy: number) {
+  constructor(readonly seed: number, o: ChartOptions = {}) {
+    const n = this.n = o.size ?? WIN, nn = n * n;
+    this.half = n / 2 + 0.5;
+    this.withProps = o.props ?? true;
+    this.background = o.background ?? false;
+    this.owner = o.owner ?? null;
+    if (this.owner) this.cache = this.owner.cache;
+    this.tiles = new Uint8Array(nn); this.biome = new Uint8Array(nn); this.palA = new Uint8Array(nn); this.palB = new Uint8Array(nn);
+    this.mix = new Uint8Array(nn); this.tid = new Uint32Array(nn); this.props = new Uint8Array(nn); this.tsize = new Uint8Array(nn);
+    this.cFace = new Uint8Array(nn); this.cI = new Int32Array(nn); this.cJ = new Int32Array(nn);
+    this.alt = new Uint8Array(nn); this.path = new Uint8Array(nn); this.shade = new Int8Array(nn);
+  }
+
+  /** Another chart over the same chunks (a different size or role). */
+  companion(o: Omit<ChartOptions, 'owner'>) { return new Chart(this.seed, { ...o, owner: this }); }
+
+  chunk(face: number, cx: number, cy: number): Chunk {
+    if (this.owner) return this.owner.chunk(face, cx, cy);
     const key = chunkKey(face, cx, cy);
     let c = this.cache.get(key);
     if (c) {
@@ -80,13 +135,27 @@ export class Chart {
     return { tile: c.tiles[k], palette: c.biome[k], chunk: c };
   }
 
-  /** Recentre when needed and warm the cache (at most one new chunk per call). */
-  update(p: V3) {
-    const c = this.built ? this.toChart(p) : null;
-    if (!c || Math.abs(c.x - HALF) > RECENTER || Math.abs(c.y - HALF) > RECENTER) { this.rebuild(p); return; }
+  /**
+   * Keep the chart round `p` and warm the chunk cache (at most one new chunk per call). A chart is
+   * rebuilt at once past RECENTER; a background chart builds its successor a slice (BUILD_MS) per
+   * call from BG_START and swaps it in whole, finishing it at once past BG_NOW.
+   */
+  update(p: V3, budgetMs = BUILD_MS) {
+    let off = this.offset(p);
+    if (!this.background) {
+      if (off > RECENTER) { this.rebuild(p); return; }
+    } else {
+      if (off > BG_NOW && this.next) { this.buildSome(Infinity); off = this.offset(p); }
+      if (off > BG_NOW) { this.rebuild(p); return; }
+      if (!this.next && off > BG_START) {
+        this.back ??= new Chart(this.seed, { size: this.n, props: this.withProps, owner: this.owner ?? this });
+        this.next = this.back.steps(p);
+      }
+      if (this.next) { this.buildSome(budgetMs); return; }
+    }
     const t = tileOf(p);
     const cx = Math.floor(t.i / CHUNK), cy = Math.floor(t.j / CHUNK);
-    for (let r = 1; r <= 2; r++) {
+    for (let r = 1, rMax = Math.min(3, Math.ceil(this.half / CHUNK)); r <= rMax; r++) {
       for (let j = -r; j <= r; j++) {
         for (let i = -r; i <= r; i++) {
           if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
@@ -98,7 +167,39 @@ export class Chart {
     }
   }
 
+  /** How far p is from the chart's centre (cells, the larger axis); Infinity before the first build. */
+  private offset(p: V3) {
+    const c = this.built ? this.toChart(p) : null;
+    return c ? Math.max(Math.abs(c.x - this.half), Math.abs(c.y - this.half)) : Infinity;
+  }
+
+  /** True while the next chart is being built in the background. */
+  get building() { return !!this.next; }
+
+  /** Run the background build for up to `ms`; swap the new chart in when it is done. */
+  private buildSome(ms: number) {
+    const t0 = performance.now();
+    while (this.next) {
+      if (this.next.next().done) { this.next = null; this.adopt(this.back!); return; }
+      if (performance.now() - t0 >= ms) return;
+    }
+  }
+
+  /** Swap every per-chart field with `o` (its arrays are reused by the next background build). */
+  private adopt(o: Chart) {
+    const a = this as unknown as Record<string, unknown>, b = o as unknown as Record<string, unknown>;
+    for (const k of SWAP) { const v = a[k]; a[k] = b[k]; b[k] = v; }
+  }
+
+  /** Build the chart round p now (and drop any background build). */
   rebuild(p: V3) {
+    this.next = null;
+    const steps = this.steps(p);
+    while (!steps.next().done) { /* run to the end */ }
+  }
+
+  /** The chart build in slices (yields every few rows): rebuild runs it at once, update across frames. */
+  private *steps(p: V3): Generator<void, void, void> {
     const t = tileOf(p);
     this.face = t.face; this.ai = t.i; this.aj = t.j;
     this.anchor = fromFace(t.face, t.i + 0.5, t.j + 0.5);
@@ -118,16 +219,17 @@ export class Chart {
         local.set(key, c);
         for (const q of c.pois) {
           const cc = this.toChart(q.p);
-          if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < WIN && cc.y < WIN) pois.push({ ...q, cx: cc.x, cy: cc.y });
+          if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < this.n && cc.y < this.n) pois.push({ ...q, cx: cc.x, cy: cc.y });
         }
       }
       return c;
     };
     const seedFace = this.seed ^ Math.imul(this.face + 1, 0x9e3779b1);
-    for (let cj = 0; cj < WIN; cj++) {
-      for (let ci = 0; ci < WIN; ci++) {
+    for (let cj = 0; cj < this.n; cj++) {
+      if ((cj & 7) === 7) yield;
+      for (let ci = 0; ci < this.n; ci++) {
         let face = this.face;
-        let i = this.ai + ci - WIN / 2, j = this.aj + cj - WIN / 2;
+        let i = this.ai + ci - this.n / 2, j = this.aj + cj - this.n / 2;
         let fs = seedFace;
         if (i < 0 || j < 0 || i >= N || j >= N) {
           const q = tileOf(this.fromChart(ci + 0.5, cj + 0.5));
@@ -136,7 +238,7 @@ export class Chart {
         }
         const c = get(face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
         const s = (j - c.cy * CHUNK) * CHUNK + (i - c.cx * CHUNK);
-        const d = cj * WIN + ci;
+        const d = cj * this.n + ci;
         this.tiles[d] = c.tiles[s];
         this.biome[d] = c.biome[s];
         this.palA[d] = c.palA[s];
@@ -148,19 +250,20 @@ export class Chart {
       }
     }
     this.pois = pois;
-    layoutProps({ seed: this.seed, w: WIN, h: WIN, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props, this.tsize);
+    if (this.withProps) yield* layoutPropsSteps({ seed: this.seed, w: this.n, h: this.n, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props, this.tsize);
     const alt = this.alt, shade = this.shade, props = this.props, tiles = this.tiles, tid = this.tid;
-    for (let y = 0; y < WIN; y++) for (let x = 0; x < WIN; x++) {
-      const k = y * WIN + x;
-      const dx = alt[x < WIN - 1 ? k + 1 : k] - alt[x > 0 ? k - 1 : k];
-      const dy = alt[y < WIN - 1 ? k + WIN : k] - alt[y > 0 ? k - WIN : k];
+    for (let y = 0; y < this.n; y++) for (let x = 0; x < this.n; x++) {
+      if (x === 0 && (y & 31) === 31) yield;
+      const k = y * this.n + x;
+      const dx = alt[x < this.n - 1 ? k + 1 : k] - alt[x > 0 ? k - 1 : k];
+      const dy = alt[y < this.n - 1 ? k + this.n : k] - alt[y > 0 ? k - this.n : k];
       shade[k] = Math.max(-32, Math.min(32, Math.round(-(dx + dy) * 0.9)));
       // Boulders and outcrops on climbable mountainsides (slopes.ts): a steep walkable cell sometimes
       // carries a rock, so the slope reads as rough ground (not up in the snow: no scattered cubes).
       const grade = Math.hypot(dx, dy) / 8;
       if (!props[k] && CLIMB[tiles[k]] && tiles[k] !== Tile.Snow && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = Prop.Rock;
     }
-    trailPath(tiles, this.path);
+    yield* trailPathSteps(tiles, this.path, this.n);
   }
 
   /** Chart coordinates of a surface point (cell (ci, cj) covers [ci, ci+1) x [cj, cj+1)). */
@@ -169,7 +272,7 @@ export class Chart {
     if (k <= 0.5) return null;
     const d: V3 = [(p[0] / k - this.anchor[0]) * RADIUS, (p[1] / k - this.anchor[1]) * RADIUS, (p[2] / k - this.anchor[2]) * RADIUS];
     const v = this.dir(d);
-    return { x: HALF + v.x, y: HALF + v.y };
+    return { x: this.half + v.x, y: this.half + v.y };
   }
 
   /** Chart-space components of a tangent vector given in tiles. */
@@ -179,7 +282,7 @@ export class Chart {
   }
 
   fromChart(x: number, y: number): V3 {
-    const u = x - HALF, v = y - HALF;
+    const u = x - this.half, v = y - this.half;
     const q: V3 = [
       this.anchor[0] + (this.ex[0] * u + this.ey[0] * v) / RADIUS,
       this.anchor[1] + (this.ex[1] * u + this.ey[1] * v) / RADIUS,
@@ -194,7 +297,7 @@ export class Chart {
     const c = this.toChart(p);
     if (c) {
       const x = Math.floor(c.x), y = Math.floor(c.y);
-      if (x >= 0 && y >= 0 && x < WIN && y < WIN) return this.tiles[y * WIN + x];
+      if (x >= 0 && y >= 0 && x < this.n && y < this.n) return this.tiles[y * this.n + x];
     }
     return terrain(this.seed, p);
   }
@@ -204,7 +307,7 @@ export class Chart {
     const c = this.toChart(p);
     if (c) {
       const x = Math.floor(c.x), y = Math.floor(c.y);
-      if (x >= 0 && y >= 0 && x < WIN && y < WIN) return this.biome[y * WIN + x];
+      if (x >= 0 && y >= 0 && x < this.n && y < this.n) return this.biome[y * this.n + x];
     }
     return 0;
   }
@@ -214,8 +317,8 @@ export class Chart {
     const c = this.toChart(p);
     if (!c) return null;
     const x = Math.floor(c.x), y = Math.floor(c.y);
-    if (x < 0 || y < 0 || x >= WIN || y >= WIN) return null;
-    const k = y * WIN + x;
+    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return null;
+    const k = y * this.n + x;
     return { a: this.palA[k], b: this.palB[k], t: this.mix[k] / 255 };
   }
 
@@ -224,8 +327,8 @@ export class Chart {
     const c = this.toChart(p);
     if (!c) return -1;
     const x = Math.floor(c.x), y = Math.floor(c.y);
-    if (x < 0 || y < 0 || x >= WIN || y >= WIN) return -1;
-    return this.alt[y * WIN + x] / 4;
+    if (x < 0 || y < 0 || x >= this.n || y >= this.n) return -1;
+    return this.alt[y * this.n + x] / 4;
   }
 
   /** Share of water/river/marsh cells, of marsh alone and of snow, in a (2r+1)² box around p. */
@@ -235,8 +338,8 @@ export class Chart {
     const x0 = Math.floor(c.x), y0 = Math.floor(c.y);
     let n = 0, wet = 0, marsh = 0, snow = 0;
     for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
-      if (x < 0 || y < 0 || x >= WIN || y >= WIN) continue;
-      const t = this.tiles[y * WIN + x];
+      if (x < 0 || y < 0 || x >= this.n || y >= this.n) continue;
+      const t = this.tiles[y * this.n + x];
       n++;
       if (t === Tile.Snow) snow++;
       else if (t === Tile.Marsh) { marsh++; wet++; } else if (WATER[t] || t === Tile.River || t === Tile.Ford) wet++;
@@ -247,23 +350,33 @@ export class Chart {
   /** Props (trees, rocks, reeds...) within r tiles of p: 0 in a clearing (encounters prefer those). */
   crowd(p: V3, r = 3) {
     const c = this.toChart(p);
-    return c ? crowdAt(this.props, WIN, WIN, c.x, c.y, r) : 0;
+    return c ? crowdAt(this.props, this.n, this.n, c.x, c.y, r) : 0;
   }
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }
   water(p: V3) { return WATER[this.tileAt(p)] === 1; }
 }
 
+/** Chart fields swapped in whole when a background build finishes (Chart.adopt). */
+const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
+  'pois', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
+
 /** Weight of a trail cell beside the path's centre line (path, 0..255). */
 export const PATH_SIDE = 140;
-const thin = new Uint8Array(WIN * WIN), drop: number[] = [];
 /**
  * The drawn path of the trails in a chart (Chart.path): Zhang-Suen thinning of the Road cells to a
- * one-cell centre line, then its 4-neighbours on the trail at PATH_SIDE. A few passes over 96x96 cells
+ * one-cell centre line, then its 4-neighbours on the trail at PATH_SIDE. A few passes over the chart's cells
  * on each chart rebuild (not per frame).
  */
-export function trailPath(tiles: Uint8Array, out: Uint8Array) {
-  const W = WIN;
+export function trailPath(tiles: Uint8Array, out: Uint8Array, size = WIN) {
+  const steps = trailPathSteps(tiles, out, size);
+  while (!steps.next().done) { /* run to the end */ }
+}
+
+/** trailPath in slices (yields after each thinning pass), for the background chart build. */
+function* trailPathSteps(tiles: Uint8Array, out: Uint8Array, W: number): Generator<void, void, void> {
+  // Own buffers: a background build's thinning can be paused while another chart builds.
+  const thin = new Uint8Array(W * W), drop: number[] = [];
   for (let k = 0; k < W * W; k++) thin[k] = tiles[k] === Tile.Road ? 1 : 0;
   for (let it = 0; it < 24; it++) {
     let changed = false;
@@ -284,6 +397,7 @@ export function trailPath(tiles: Uint8Array, out: Uint8Array) {
       }
       for (const k of drop) thin[k] = 0;
       if (drop.length) changed = true;
+      yield;
     }
     if (!changed) break;
   }
