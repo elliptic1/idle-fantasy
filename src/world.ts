@@ -109,7 +109,7 @@ import { HOME, localsOf, raresOf, speciesById } from './monsters/species';
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
 // KO and healing between fights (2026-12-11, Todd: FF rules): vitals.ts rules, the KO sled, springs.
-import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, xpShare, type CareEvent } from './vitals';
+import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingHp, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, WIPE_HP, xpShare, type CareEvent } from './vitals';
 import { drawRope, drawSled, sledPlan, SLED_GAP } from './sled';
 import { springDry, useSpring } from './bigworld/springs';
 
@@ -1183,10 +1183,10 @@ export class World {
     const g = this.game;
     if (this.battle) return;
     if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
-    if (this.resting && campRest(g, dt)) this.resting = false;
-    for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
+    if (this.resting) { if (campRest(g, dt)) this.resting = false; }   // at the fire nobody casts or drinks
+    else for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
     this.jobs.load(g);   // the bars under the heroes (and the next fight) follow each hero's own HP
-    if (this.afterWipe && !koCount(g)) this.afterWipe = false;
+    if (this.afterWipe && !this.resting && !koCount(g)) this.afterWipe = false;
     if (this.clock >= this.nextHealCheck) { this.nextHealCheck = this.clock + 1; this.checkHealGoal(); }
   }
   private readonly careClock = newCareClock();
@@ -1301,7 +1301,7 @@ export class World {
     this.battle = null;
     this.resting = false; this.path = [];
     this.jobs.end(this.game); // [jobs] everyone is down (vitals.ts)
-    this.game.hp = 0;
+    { const v = vitalsOf(this.game); v.ko.fill(true); v.hp.fill(0); syncPool(this.game); }   // hp 0
     this.heroFloats = [];
     this.healGoal = null;
     this.campDetour = null;
@@ -1326,11 +1326,12 @@ export class World {
       const face = angle(camp.p, this.pos) * RADIUS > 1 ? bearingTo(camp.p, this.pos) : tangent(camp.p, w.f);
       this.jump(camp.p, face);
       w.camp = camp.p; w.lastCamp = camp.id;
-      // 2026-12-11 (FF rules): the castle's people raise and heal everyone; a tenth of the carried gold is lost.
+      // 2026-12-11 (FF rules): the castle's people raise everyone, weak (WIPE_HP); a tenth of the carried gold
+      // is lost. Wake at the camp's fire and rest there (GB-137's campfire scene) before walking on.
       const lost = wipePenalty(g);
       this.jobs.load(g);
-      this.resting = false;
-      this.afterWipe = false;
+      this.resting = true;
+      this.afterWipe = true;
       this.explorer.mark(camp.id, Date.now());
       // A Walk there into lands far beyond the party would only lead it back to the same death: drop it.
       const dest = w.dest;
@@ -1394,12 +1395,14 @@ export class World {
   private afterWipe = false;
   /**
    * Rally (Purple Gems, t378u): 'revive' while the heroes are falling (they get up where they are,
-   * at full HP, and are not sent back to camp); 'heal' while a hero lies KO'd on the sled between fights.
+   * at full HP, and are not sent back to camp); 'heal' while they are still weak after a wipe, or a
+   * hero lies KO'd on the sled between fights.
    */
   get rallyKind(): 'revive' | 'heal' | null {
     if (this.defeat && !this.defeat.respawned) return 'revive';
-    // 2026-12-11: a wiped party wakes healed at its camp; on the road, Rally raises the KO'd at once.
-    if (!this.battle && !this.defeat && koCount(this.game) > 0) return 'heal';
+    // 2026-12-11: a wiped party wakes weak at its camp's fire; Rally gets it up at once, and on the
+    // road it raises the KO'd off the sled.
+    if (!this.battle && !this.defeat && (koCount(this.game) > 0 || this.afterWipe)) return 'heal';
     return null;
   }
   /** Do the Rally (the caller has charged the gems). False when there is nothing to rally from. */
@@ -2139,11 +2142,13 @@ export class World {
           // Rested here lately: a castle camp still raises and heals a party that needs it (its save point).
           g.world!.lastCamp = q.id;
           if (!this.battle && (needsCare(g) || koCount(g))) {
-            const back = restoreParty(g, { revive: true });
+            const back = restoreParty(g, { revive: true, hp: WIPE_HP });
             this.jobs.load(g); this.healGoal = null;
             this.signals.sound('heal');
             if (back.length) this.signals.toast({ title: `Revived at ${q.name}`, detail: back.map(i => heroNames[i]).join(', ') + ' back on their feet.', tone: 'level' });
           }
+          // A rest at the camp's fire (GB-137) until the party is well again.
+          if (!this.battle && livingHp(g) < REST_UNTIL && !this.resting) this.resting = true;
           return;
         }
         ex.record(entry); ex.mark(q.id, now);

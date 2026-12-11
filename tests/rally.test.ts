@@ -17,7 +17,7 @@ const { World } = await import('../src/world');
 const signals = new Proxy({}, { get: () => noop }) as never;
 
 // t378u: Rally (5 Purple Gems) after a wipe: get up where the party fell, or end the rest at camp.
-test('Rally: revive in place while falling, raise the KO\'d on the road, nothing otherwise', () => {
+test('Rally: revive in place while falling, full heal while resting at camp after a wipe, raise the KO\'d on the road, nothing otherwise', () => {
   const g = E.newGame(0, 4242);
   g.heroes.forEach(h => { h.level = 20; });
   const w = new World({ getContext: () => fakeCtx } as never, g, signals) as unknown as Record<string, any>;
@@ -35,11 +35,15 @@ test('Rally: revive in place while falling, raise the KO\'d on the road, nothing
   assert.equal(w.rallyKind, null);
   for (let f = 0; f < 90; f++) w.update(1 / 30, 0);
   assert.ok(Math.hypot(w.pos[0] - at[0], w.pos[1] - at[1], w.pos[2] - at[2]) < 0.001, 'not sent back to camp');
-  // Fall all the way: 2026-12-11 (FF rules) the party wakes healed at its camp: nothing to rally from.
+  // Fall all the way: respawn at camp, everyone up but weak (FF rules), resting at the fire. Rally there is a full heal.
   w.wipe();
-  for (let f = 0; f < 30 * 6 && w.defeat; f++) w.update(1 / 30, 0);
-  assert.equal(w.rallyKind, null);
+  for (let f = 0; f < 100 && w.rallyKind !== 'heal'; f++) w.update(1 / 30, 0);
+  assert.equal(w.rallyKind, 'heal');
+  assert.equal(w.resting_, true, 'resting at the camp fire');
+  assert.ok(g.hp! < 1);
+  assert.equal(w.rally(), true);
   assert.equal(g.hp, 1);
+  assert.equal(w.rallyKind, null);
   // On the road with a hero KO'd (vitals.ts): Rally raises the fallen at once.
   const v = V.vitalsOf(g);
   v.ko[1] = true; v.hp[1] = 0; V.syncPool(g);

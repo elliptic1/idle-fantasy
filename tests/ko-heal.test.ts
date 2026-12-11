@@ -157,11 +157,16 @@ test('Phoenix Feather: used when the healer herself is down and nobody can Raise
   assert.ok(ev.some(e => e.kind === 'feather' && e.target === wm));
   assert.equal(v.ko[wm], false);
   assert.equal(V.bagOf(g).feathers, V.STARTER_FEATHERS - 1);
-  // A lone KO'd fighter is not worth a feather: walk to a church.
+  // A lone KO'd fighter gets a spare feather, never the last one: then it is a walk to a church.
   const g2 = E.newGame(0, 7);
   V.vitalsOf(g2).ko[0] = true; V.vitalsOf(g2).hp[0] = 0;
+  V.bagOf(g2).feathers = 2;
   V.fieldCare(g2, 1, V.newCareClock());
-  assert.equal(V.vitalsOf(g2).ko[0], true);
+  assert.equal(V.vitalsOf(g2).ko[0], false, 'a spare feather');
+  V.vitalsOf(g2).ko[0] = true; V.vitalsOf(g2).hp[0] = 0;
+  V.fieldCare(g2, 1, V.newCareClock());
+  assert.equal(V.vitalsOf(g2).ko[0], true, 'the last feather is kept');
+  assert.equal(V.bagOf(g2).feathers, 1);
 });
 
 test('church: raises the fallen for a fee by level (pay what you can), heals everyone', () => {
@@ -241,10 +246,19 @@ test('full wipe: wake at the last castle camp visited, everyone up, 10% of the g
   assert.ok(tiles(w.pos as V3, camp.p) < 2, 'woke at the last camp visited');
   assert.equal(g.gold, 900, 'a tenth of the gold lost');
   const v = V.vitalsOf(g);
-  assert.ok(v.ko.every(k => !k) && v.hp.every(h => h === 1), 'everyone up and healed by the castle');
+  assert.ok(v.ko.every(k => !k) && v.hp.every(h => h < E.REST_UNTIL), 'everyone up, weak');
   const last = toasts.at(-1)!;
   assert.equal(last.title, `The party wakes up at ${camp.name}`);
   assert.ok(last.detail.includes('Lost 100 gold'), last.detail);
+  // GB-137: the wake-up rest at the camp's fire plays the campfire scene, then the party walks on well.
+  assert.equal(W.resting, true, 'resting at the camp fire');
+  peaceful(W);
+  for (let f = 0; f < 10; f++) w.update(1 / 30, 0);
+  assert.equal(W.camp_.on, true, 'the campfire scene plays for the wake-up rest');
+  let n = 0;
+  while (W.resting && n++ < 30 * 60) w.update(1 / 30, 0);
+  assert.equal(W.resting, false, 'the rest ends');
+  assert.ok(v.hp.every(h => h >= E.REST_UNTIL - 1e-9), 'and the party is well');
 });
 
 test('party AI: KO\'d and unable to Raise, it heads for the nearest healer and picks no fights on the way', () => {

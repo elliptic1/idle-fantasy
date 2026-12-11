@@ -26,7 +26,7 @@ export interface Vitals {
 export interface Bag { potions: number; feathers: number }
 
 export const STARTER_POTIONS = 5;
-export const STARTER_FEATHERS = 1;
+export const STARTER_FEATHERS = 2;
 /** Potions the party keeps stocked when it can afford them (bought in towns). */
 export const POTION_STOCK = 5;
 /** MP regenerated per second (fraction of max) while out of battle: five minutes from empty to full. */
@@ -126,11 +126,12 @@ export function livingHp(g: Game) {
 /**
  * The campfire rest (FF's Tent; GB-137 draws it up close): a party worn below REST_AT stops and makes
  * camp until its standing heroes are back over REST_UNTIL. A rest is a stop, not walking regen, and
- * it raises nobody: the KO'd stay on the sled. Heals the living by REST_RATE x dt each; true when done.
+ * it raises nobody: the KO'd stay on the sled. Heals the living (HP and MP) by REST_RATE x dt each;
+ * nobody casts or drinks at the fire. True when done.
  */
 export function campRest(g: Game, dt: number): boolean {
   const v = vitalsOf(g);
-  for (const i of livingOf(g)) v.hp[i] = Math.min(1, v.hp[i] + REST_RATE * dt);
+  for (const i of livingOf(g)) { v.hp[i] = Math.min(1, v.hp[i] + REST_RATE * dt); v.mp[i] = Math.min(1, v.mp[i] + REST_RATE * dt); }
   syncPool(g);
   return livingHp(g) >= REST_UNTIL;
 }
@@ -218,11 +219,13 @@ export function restock(g: Game) {
   return { potions, feathers, cost };
 }
 
-/** A full wipe: WIPE_GOLD of the carried gold is lost; the castle camp brings everyone back. */
+/** HP the castle camp brings the fallen back with (below REST_AT: they rest at its fire, GB-137). */
+export const WIPE_HP = 0.25;
+/** A full wipe: WIPE_GOLD of the carried gold is lost; the castle camp brings everyone back, weak (WIPE_HP), MP full. */
 export function wipePenalty(g: Game) {
   const lost = Math.floor(Math.max(0, g.gold) * WIPE_GOLD);
   if (lost) spend(g, lost, 'wipe');
-  restoreParty(g, { revive: true });
+  restoreParty(g, { revive: true, hp: WIPE_HP });
   return lost;
 }
 
@@ -295,12 +298,12 @@ export function fieldCare(g: Game, dt: number, clock: CareClock): CareEvent[] {
     v.hp[i] += a; bag.potions--;
     out.push({ kind: 'potion', by: i, target: i, amount: a });
   }
-  // Phoenix Feather: only for a real need (the healer is the one down, or two or more are down) and
-  // no living hero can Raise.
+  // Phoenix Feather, when no living hero can Raise: for a real need (the healer is the one down, or two
+  // or more are down), or for anyone while a spare is left (the last one is kept for a real need).
   const down = [0, 1, 2, 3].filter(i => v.ko[i]);
   if (bag.feathers > 0 && down.length && !raiserComing(g)) {
     const healerDown = down.find(i => isHealer(g, i));
-    const t = healerDown ?? (down.length >= BAD_KO ? down[0] : -1);
+    const t = healerDown ?? (down.length >= BAD_KO || bag.feathers >= 2 ? down[0] : -1);
     if (t >= 0) {
       bag.feathers--;
       v.ko[t] = false; v.hp[t] = FEATHER_HP;

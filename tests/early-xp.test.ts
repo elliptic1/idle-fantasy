@@ -20,8 +20,10 @@ test('a fresh save, 20 minutes of active play: no runaway levels, the target tim
     assert.ok(max(5) <= 3, `seed ${seed}: at most Lv 3 after 5 minutes (${trace})`);
     assert.ok(max(20) <= 6, `seed ${seed}: at most Lv 6 after 20 minutes (${trace})`);
     // Targets, loosely: Lv 2 at ~2-3 min, Lv 3 at ~5-8, Lv 5 at ~25-35 (so not yet by 15 minutes).
-    assert.ok(when(2) <= 6, `seed ${seed}: everyone Lv 2 within 6 minutes (${trace})`);
-    assert.ok(when(3) >= 3 && when(3) <= 12, `seed ${seed}: everyone Lv 3 at 3-12 minutes (${trace})`);
+    // 2026-12-11 (FF rules, vitals.ts): KO'd heroes earn no XP and ride the sled until revived, so an
+    // unlucky start runs a minute or two later (was: Lv 2 within 6, Lv 3 by 12).
+    assert.ok(when(2) <= 7, `seed ${seed}: everyone Lv 2 within 7 minutes (${trace})`);
+    assert.ok(when(3) >= 3 && when(3) <= 14, `seed ${seed}: everyone Lv 3 at 3-14 minutes (${trace})`);
     assert.ok(min(15) < 5, `seed ${seed}: not everyone Lv 5 by 15 minutes (${trace})`);
     assert.ok(min(20) >= 3, `seed ${seed}: but still moving: everyone Lv 3+ by 20 minutes (${trace})`);
   }

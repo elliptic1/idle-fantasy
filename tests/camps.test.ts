@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
+import * as V from '../src/vitals';
 import { campById, campsOf, ensureCamps, fallbackCamp, HEARTH_ID, hearthOf, respawnCamp, RING_LEVELS, unlockCamp } from '../src/bigworld/camps';
 import { BLOCKED, danger, displayLevel, planet, terrain, WATER } from '../src/bigworld/gen';
 import { homeOf, placeDanger, placesOf } from '../src/bigworld/places';
@@ -135,8 +136,10 @@ test('wipe after warping into a Lv 60 zone: carried to a safe unlocked camp, nev
     assert.ok(at!.ring > 0, 'a checkpoint out on the way, not all the way home');
     assert.ok(at!.danger <= E.retreatLevel(power, fellAt) + 1e-9, `a camp the party can handle (Lv ${at!.level})`);
     assert.ok(danger(seed, w.pos, pl.spawn) < power, 'lands easier than the party');
-    // 2026-12-11 (FF rules, vitals.ts): the castle's people raise and heal everyone; a tenth of the gold is the cost.
-    assert.ok(g.hp === 1 && !W.resting, 'wakes healed at the camp');
+    // 2026-12-11 (FF rules, vitals.ts): the castle's people raise everyone, weak, and the party rests at the
+    // fire (GB-137's campfire scene); a tenth of the gold is the cost.
+    assert.ok(g.hp! < E.REST_UNTIL && W.resting, `wakes weak (${g.hp}) and rests at the camp`);
+    assert.ok(V.vitalsOf(g).ko.every(k => !k), 'everyone back up');
     assert.equal(toasts.at(-1)!.title, `The party wakes up at ${at!.name}`);
     assert.equal(g.world!.dest, undefined, 'the deadly Walk there is dropped');
   }
