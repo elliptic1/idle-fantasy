@@ -676,10 +676,11 @@ export function tierCost(i: number, row: Row, tier: number) {
   return price;
 }
 /** Buy Tier `tier` for row i at its armory (the level is kept). False if not affordable or not better. */
-export function buyAt(g: Game, i: number, tier: number) {
+export function buyAt(g: Game, i: number, tier: number, discount = 0) {
   const row = g.gear[i];
   if (!row || tier <= row.tier || tier > MAX_TIER) return false;
-  const price = tierCost(i, row, tier);
+  // Town reputation (bigworld/town-life.ts): up to 12 % off at a friendly armory.
+  const price = Math.max(1, Math.ceil(tierCost(i, row, tier) * (1 - Math.max(0, Math.min(0.12, discount)))));
   if (g.gold < price) return false;
   g.gold -= price;
   ledger('gold', -price, 'armory', g.gold);

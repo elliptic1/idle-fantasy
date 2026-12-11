@@ -73,16 +73,18 @@ export function keeperLine(tier: number, first: boolean) {
 }
 
 /** What armory N sells this party: every row below Tier N, priced for every tier step (the level is kept). */
-export function armoryStock(g: Game, tier: number) {
-  return g.gear.map((row, slot) => ({ slot, tier, price: tierCost(slot, row, tier) })).filter(x => g.gear[x.slot].tier < tier);
+export function armoryStock(g: Game, tier: number, discount = 0) {
+  return g.gear.map((row, slot) => ({ slot, tier, price: discounted(tierCost(slot, row, tier), discount) })).filter(x => g.gear[x.slot].tier < tier);
 }
+/** A price less a town's reputation discount (town-life.ts repDiscount, at most 12 %). */
+export const discounted = (price: number, discount = 0) => Math.max(1, Math.ceil(price * (1 - Math.max(0, Math.min(0.12, discount)))));
 
 /** Auto-buy (optional idle setting): the affordable stock, cheapest first. Returns the rows bought. */
-export function autoBuy(g: Game, tier: number) {
+export function autoBuy(g: Game, tier: number, discount = 0) {
   const bought: number[] = [];
   for (;;) {
-    const best = armoryStock(g, tier).filter(x => x.price <= g.gold).sort((a, b) => a.price - b.price)[0];
-    if (!best || !buyAt(g, best.slot, tier)) return bought;
+    const best = armoryStock(g, tier, discount).filter(x => x.price <= g.gold).sort((a, b) => a.price - b.price)[0];
+    if (!best || !buyAt(g, best.slot, tier, discount)) return bought;
     bought.push(best.slot);
   }
 }

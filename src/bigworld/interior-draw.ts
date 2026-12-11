@@ -3,6 +3,7 @@ import { box, ink } from '../art';
 import { ihash } from './noise';
 import { T, THEMES, type Building, type Floor, type Theme } from './interior';
 import { decorAt } from './squad';
+import { castleDecor } from './town-life';
 
 export const TILE = 12;
 type Ctx = CanvasRenderingContext2D;
@@ -101,6 +102,7 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
     }
   }
   if (f.tier) { castleGate(ctx, f); return c; }
+  if (f.rooms) castleArt(ctx, f, seed);
   // Dungeons: torches on the wall faces and old bones on the floor (heroes stop to look at them; squad.ts).
   if (decor) for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) {
     const d = decorAt(f, seed, x, y), px = x * TILE, py = y * TILE;
@@ -339,4 +341,85 @@ export function renderRoofs(f: Floor, seed: number): Roof[] {
     else if (b.kind === 'house') { box(ctx, ink, w - 10, -6, 5, 8); box(ctx, '#8a5a44', w - 9, -5, 3, 7); }
     return { c, x: b.x * TILE - 1, y: b.y * TILE - ROOF_UP, b };
   });
+}
+
+/**
+ * The grand castle's furnishings (town-life.ts castleDecor): banners and torch brackets on the walls,
+ * the banquet spread, weapon racks, bookshelves, the treasury's gold, the sparring ring, straw dummies,
+ * the royal chest and chapel flowers. Torch flames flicker live (world.ts, drawTorchGlow).
+ */
+function castleArt(ctx: Ctx, f: Floor, seed: number) {
+  const BAN = [['#b8343c', '#ffe066'], ['#2c4cb0', '#f4f0e8']];
+  // A red runner along the great hall's walls and a rug before the throne.
+  const throne = f.rooms!.find(r => r.kind === 'throne');
+  if (throne) { const cx = (throne.x + (throne.w >> 1)) * TILE; box(ctx, '#6a1a2a', cx - TILE - 2, 1 * TILE + 8, 3 * TILE + 4, 2); }
+  for (const d of castleDecor(f)) {
+    const px = d.at.x * TILE, py = d.at.y * TILE, h = ihash(seed, d.at.x, d.at.y);
+    switch (d.kind) {
+      case 'banner': {
+        const [a, b] = BAN[(d.hue ?? 0) % 2];
+        box(ctx, ink, px + 2, py + 1, 8, 13); box(ctx, a, px + 3, py + 2, 6, 10);
+        box(ctx, b, px + 5, py + 4, 2, 4); box(ctx, b, px + 4, py + 5, 4, 1);
+        box(ctx, ink, px + 3, py + 12, 2, 2); box(ctx, ink, px + 7, py + 12, 2, 2); box(ctx, a, px + 3, py + 12, 1, 1); box(ctx, a, px + 8, py + 12, 1, 1);
+        box(ctx, '#c8a050', px + 1, py + 1, 10, 1);
+        break;
+      }
+      case 'torch':
+        box(ctx, ink, px + 4, py + 4, 4, 7); box(ctx, '#6e4a2e', px + 5, py + 6, 2, 5);
+        break;
+      case 'rack':
+        box(ctx, '#5a3c26', px + 1, py + 2, TILE - 2, 2); box(ctx, '#5a3c26', px + 1, py + 9, TILE - 2, 2);
+        box(ctx, '#c8d0dc', px + 3, py - 2, 1, 11); box(ctx, '#c8a050', px + 2, py + 6, 3, 1);
+        box(ctx, '#a8a4b4', px + 7, py - 1, 3, 9); box(ctx, '#8a6040', px + 8, py + 8, 1, 3);
+        break;
+      case 'shelf':
+        box(ctx, '#4a3020', px, py - 4, TILE, TILE + 3);
+        for (let k = 0; k < 2; k++) for (let j = 0; j < 5; j++) box(ctx, ['#b8483c', '#3c6cb8', '#c8a03c', '#4a8a4c', '#8a4aa8'][(h >>> (j + k * 5)) % 5], px + 1 + j * 2, py - 3 + k * 6, 2, 5);
+        break;
+      case 'gold':
+        box(ctx, '#00000030', px + 1, py + 8, 10, 3);
+        box(ctx, ink, px + 1, py + 5, 10, 6); box(ctx, '#ffd040', px + 2, py + 6, 8, 4); box(ctx, '#fff6a8', px + 3, py + 4, 5, 3); box(ctx, '#c88a20', px + 2, py + 9, 8, 1);
+        if (h % 3 === 0) { box(ctx, '#9ff0ff', px + 6, py + 5, 2, 2); }
+        break;
+      case 'food': {
+        // Plates, a roast, goblets and candles along the banquet table.
+        box(ctx, '#f4f0e8', px + 1, py + 2, TILE - 2, 1);
+        const v = d.hue ?? 0;
+        if (v === 0) { box(ctx, '#a8603c', px + 3, py + 1, 6, 4); box(ctx, '#f4f0e8', px + 8, py, 2, 2); }
+        else if (v === 1) { box(ctx, '#c8d0dc', px + 2, py + 1, 3, 3); box(ctx, '#d84a3c', px + 7, py + 1, 3, 3); }
+        else if (v === 2) { box(ctx, '#f4f0e8', px + 5, py - 3, 2, 5); box(ctx, '#ffe066', px + 5, py - 5, 2, 2); }
+        else { box(ctx, '#7cc65a', px + 2, py + 1, 3, 3); box(ctx, '#e8a040', px + 6, py + 1, 4, 3); }
+        break;
+      }
+      case 'ring':
+        ctx.globalAlpha = 0.55;
+        box(ctx, '#c8b08a', px - 2 * TILE + 4, py - TILE + 4, 5 * TILE - 8, 3 * TILE - 6);
+        box(ctx, '#c8b08a', px - 2 * TILE, py - TILE + 8, 5 * TILE, 3 * TILE - 14);
+        ctx.globalAlpha = 1;
+        for (const [x, y] of [[px - 2 * TILE, py - TILE + 2], [px + 3 * TILE - 2, py - TILE + 2], [px - 2 * TILE, py + 2 * TILE - 4], [px + 3 * TILE - 2, py + 2 * TILE - 4]]) { box(ctx, ink, x - 1, y - 6, 4, 9); box(ctx, '#8a6040', x, y - 5, 2, 7); }
+        box(ctx, '#d8c49c', px - 2 * TILE + 2, py - TILE + 1, 5 * TILE - 4, 1);
+        break;
+      case 'dummy':
+        box(ctx, '#00000030', px + 1, py + 9, TILE - 2, 3);
+        box(ctx, '#5a3c26', px + 5, py + 1, 2, 10);
+        box(ctx, ink, px + 1, py - 4, 10, 9); box(ctx, '#d8c070', px + 2, py - 3, 8, 7);
+        box(ctx, ink, px + 3, py - 9, 6, 6); box(ctx, '#e8d890', px + 4, py - 8, 4, 4);
+        box(ctx, '#d84a3c', px + 5, py - 1, 2, 2);
+        break;
+      case 'chest':
+        box(ctx, '#00000030', px, py + 9, TILE, 3);
+        box(ctx, ink, px, py + 1, TILE, 10); box(ctx, '#8a2a3a', px + 1, py + 2, TILE - 2, 8);
+        box(ctx, '#ffd040', px + 1, py + 4, TILE - 2, 1); box(ctx, '#ffd040', px + 5, py + 2, 2, 8); box(ctx, '#fff6a8', px + 5, py + 5, 2, 2);
+        break;
+      case 'bed':
+        // A flower bed in the courtyard (decor only: the party may stroll through it).
+        box(ctx, '#4a3424', px - 4, py + 2, TILE * 2, TILE - 3); box(ctx, '#5c9a48', px - 3, py + 3, TILE * 2 - 2, TILE - 5);
+        for (let k = 0; k < 6; k++) box(ctx, ['#f4ecd8', '#ffd040', '#e86a8a', '#b48aff'][(h >>> (k * 2)) % 4], px - 2 + k * 4, py + 4 + (k % 2) * 3, 2, 2);
+        break;
+      case 'flowers':
+        box(ctx, '#2c6a34', px + 3, py + 6, 1, 4); box(ctx, '#2c6a34', px + 7, py + 5, 1, 5);
+        box(ctx, '#f4ecd8', px + 2, py + 4, 3, 2); box(ctx, '#e86a8a', px + 6, py + 3, 3, 2); box(ctx, ink, px + 2, py + 9, 7, 3); box(ctx, '#8a6040', px + 3, py + 9, 5, 2);
+        break;
+    }
+  }
 }

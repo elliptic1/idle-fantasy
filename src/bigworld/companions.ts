@@ -68,6 +68,11 @@ const near = (f: Floor, c: Cell, taken: Set<number>, from: Cell): Cell => {
 
 interface Site { at: Cell; label: string; npc?: number; spot?: number }
 
+type RoomRect = { x: number; y: number; w: number; h: number };
+const roomHas = (r: RoomRect, c: Cell) => c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h;
+/** The named castle room a cell is in (castles built with rooms; town-life.ts). */
+function roomAt(f: Floor, x: number, y: number) { return f.rooms?.find(r => roomHas(r, { x, y })); }
+
 /** Interesting places on this floor, by kind. */
 function sites(f: Floor, kind: 'town' | 'castle') {
   const s: Record<string, Site[]> = { shop: [], bench: [], water: [], books: [], elder: [], tavern: [], church: [], villager: [], market: [], hall: [] };
@@ -118,6 +123,15 @@ function sites(f: Floor, kind: 'town' | 'castle') {
       if (t === T.Pillar) s.bench.push({ at: { x, y }, label: 'by the great hall pillars' });
       if (t === T.Hazard) s.water.push({ at: { x, y }, label: 'by the courtyard fountain' });
       if (t === T.Altar) s.church.push({ at: { x, y }, label: 'in the chapel' });
+      const room = roomAt(f, x, y);
+      if (room) {
+        // The grand castle (town-life.ts rooms): the yard, the banquet hall, the library and armory.
+        if (t === T.Floor && room.kind === 'courtyard' && (x + y * 3) % 7 === 0) s.market.push({ at: { x, y }, label: 'in the courtyard' });
+        if (t === T.Floor && room.kind === 'hall' && (x + y) % 5 === 0) s.hall.push({ at: { x, y }, label: 'at the banquet' });
+        if (t === T.Floor && room.kind === 'library' && (x + y) % 3 === 0) s.books.push({ at: { x, y }, label: 'among the castle books' });
+        if (t === T.Floor && room.kind === 'treasury' && (x + y) % 4 === 0) s.hall.push({ at: { x, y }, label: 'peeking at the treasury' });
+        continue;
+      }
       if (t === T.Floor && y > 18 && y < 25 && (x === 6 || x === 16)) s.market.push({ at: { x, y }, label: 'in the courtyard' });
       if (t === T.Floor && y >= 9 && y <= 16 && x >= 6 && x <= 16 && (x + y) % 5 === 0) s.hall.push({ at: { x, y }, label: 'in the great hall' });
     }
@@ -147,7 +161,8 @@ export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arche
   /** Spots someone is already going to (so the companions spread over the districts). */
   const claimed = new Set<number>();
   // In a castle the throne room is the leader's (the audience); companions keep to the other halls.
-  const throne = (c: Cell) => kind === 'castle' && c.x >= 7 && c.x <= 15 && c.y <= 8;
+  const throneRoom = f.rooms?.find(r => r.kind === 'throne');
+  const throne = (c: Cell) => kind === 'castle' && (throneRoom ? roomHas(throneRoom, c) : c.x >= 7 && c.x <= 15 && c.y <= 8);
   for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) if (passable(f, x, y) && f.tiles[y * f.w + x] !== T.Up && !throne({ x, y })) freeCells.push({ x, y });
   arches.forEach((a, i) => {
     if (i === leader) return;

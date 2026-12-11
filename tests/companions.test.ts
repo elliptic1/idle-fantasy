@@ -67,7 +67,7 @@ test('job-flavoured first stops: the fighter goes to the armory or shop, the hea
 
 test('leaving: everyone walks back to the gate and waits there together', () => {
   for (const f of [town(1), town(2), town(3), castle()!]) {
-    const mates = planVisit(f, f.w === 23 ? 'castle' : 'town', 5, [...ARCHES], 0);
+    const mates = planVisit(f, f.tier ? 'town' : 'castle', 5, [...ARCHES], 0);
     for (let t = 0; t < 20; t += 0.1) stepMates(f, mates, 0.1);
     regroup(f, mates);
     let t = 0;
@@ -87,6 +87,7 @@ test('castle: companions explore the halls while the leader has the audience', (
   assert.ok(f, 'found a castle');
   const mates = planVisit(f!, 'castle', 9, [...ARCHES], 0);
   assert.equal(mates.length, 3);
-  for (const m of mates) assert.ok(m.acts.every(a => !(a.at.x >= 7 && a.at.x <= 15 && a.at.y <= 8)), 'nobody crowds the throne room');
+  const t = f!.rooms!.find(r => r.kind === 'throne')!;
+  for (const m of mates) assert.ok(m.acts.every(a => !(a.at.x >= t.x && a.at.x < t.x + t.w && a.at.y >= t.y && a.at.y < t.y + t.h)), 'nobody crowds the throne room');
   void planet;
 });

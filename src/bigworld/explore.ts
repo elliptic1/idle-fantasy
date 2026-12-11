@@ -1,4 +1,5 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
+import type { TownDay, TownRec } from './town-life';
 import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, WATER, type PoiKind } from './gen';
 import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
 import type { ExploreState } from './exploremode';
@@ -51,6 +52,10 @@ export interface WorldSave {
   explore?: ExploreState;
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */
   interiors?: Record<string, InteriorProgress>;
+  /** Town life (town-life.ts): today's rewarded town activities and finds (all towns), and the inn's rest buff (epoch ms). */
+  townDay?: TownDay; rested?: number;
+  /** The title of the last quest step finished inside a place (town chatter and the crier mention it). */
+  lastQuest?: string;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
   /** [fieldtap] When a wayside traveller last gave the party a gift (ms). */
@@ -60,7 +65,8 @@ export interface WorldSave {
   /** In the air (the airship): where it is flying to, so a reload flies on. */
   flight?: { to: V3; name: string };
 }
-export interface InteriorProgress { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
+/** Town life (town-life.ts TownRec): reputation, activities, secrets, the tavern, castle titles and errands. */
+export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;
   /** World rev 7: day a villager here last told of a new place. */ r?: number }
 export const INTERIOR_CAP = 300;

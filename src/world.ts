@@ -44,6 +44,12 @@ import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './big
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
+import {
+  addRep, castleDecor, castleTitle, chatterLine, cleanRec, crierNews, playActivity, RARE_MERCHANT_NAMES, rareMerchantToday, rareStall, REP_GAIN, REP_NAMES, repDiscount,
+  repTier, REST_BONUS, REST_MINUTES, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep,
+  type Activity, type ActivityResult, type ChatCtx, type Decor, type Folk as TownFolk,
+} from './bigworld/town-life';
+import { drawActivity, drawEmote, drawFolk, drawGlint, drawRareStall, drawSmoke, drawSpark, drawTorchGlow, sparLunge } from './bigworld/town-life-draw';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
@@ -53,7 +59,7 @@ import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_J
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  XP_MINUTES, xpGap, xpMinutes, bossGold, chestGold, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  XP_MINUTES, xpGap, xpMinutes, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -149,6 +155,8 @@ const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
 const DAY = () => Math.floor(Date.now() / 86_400_000);
 /** Small keepsakes companions pick up in town (flavour only). */
 const MATE_TRINKETS = ['a lucky pebble', 'a faded ribbon', 'a sprig of mint', 'a bent old coin', 'a bright feather', 'a carved wooden bird', 'a smooth sea-glass', 'a pressed flower'];
+/** What an activity's item prize is called (town-life.ts). */
+const ACTIVITY_PRIZE: Record<Activity['kind'], string> = { wish: 'A wishing-well gift', wrestle: 'An arm-wrestling prize', fortune: 'A lucky charm', fish: 'Something off the hook', dummy: 'A training reward' };
 const RULER_LINES = [
   'Welcome, travellers. The roads grow dark beyond our borders.',
   'Our scouts speak of shards falling from the sky. Keep your eyes open.',
@@ -237,7 +245,7 @@ export interface Signals {
   /** t419u: the scout camera rose past bird's-eye: open the world map aligned with the view (main.ts). */
   scoutMap?: () => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
-  armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean }) => void;
+  armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean; /** Town reputation discount (0..0.12). */ discount?: number }) => void;
 }
 
 /** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
@@ -258,7 +266,7 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
 type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot'; at: Cell; index?: number };
-interface Offer { slot: number; tier: number; price: number; label: string; bit: number }
+interface Offer { slot: number; tier: number; price: number; label: string; bit: number; /** The rare travelling merchant's ware (town-life.ts). */ rare?: true }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
 interface Inside {
   plan: InteriorPlan; floor: number; map: Floor; art: HTMLCanvasElement;
@@ -284,6 +292,19 @@ interface Inside {
   view: { ox: number; oy: number; z: number; px: number; py: number; zk: number };
   /** A quest visit (quest-visit.ts): the steps that brought the party here and the people it walks to. */
   quest: QuestVisit | null;
+  /** Town and castle life (town-life.ts): activities, secrets, folk, the crier, the rare merchant, castle decor. */
+  life: Life | null;
+}
+/** What makes a town or castle visit lively (town-life.ts); rebuilt with each floor, nothing here is saved. */
+interface Life {
+  acts: Activity[]; secrets: Cell[]; folk: TownFolk[]; decor: Decor[];
+  /** The rare merchant's stall today (null when not in town or already sold out here today). */
+  rare: { at: Cell; prop: Cell; name: string } | null;
+  /** The activity playing out: which, seconds in, the result, whether it has paid out, the last sound beat. */
+  play: { k: number; t: number; res: ActivityResult; paid: boolean; beat: number } | null;
+  /** Crier: seconds to the next shout, and which line is next. NPC emote: who, what, how long. */
+  crierT: number; crierK: number; emote: { i: number; e: string; t: number } | null; emoteT: number;
+  ctx: ChatCtx;
 }
 /**
  * A quest visit: the calls (quest steps) this place answers, who stands where (NPC indices on the
@@ -2931,7 +2952,8 @@ export class World {
     // [groups] the whole group pays out (combat.groupReward): every member's XP at its group share (no gold: t423u).
     // 2026-12-10: a fight pays 1-2 minutes of the current idle rate (combat.fightXp); t378u: Haste doubles it.
     // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
-    const xp = fightXp(g, lvl, sizes, hasteMult(g, Date.now()));
+    // Town life: well rested at an inn (town-life.ts restMult): a little more for a while.
+    const xp = Math.round(fightXp(g, lvl, sizes, hasteMult(g, Date.now())) * restMult(g.world?.rested, Date.now()));
     earnXp(g, xp, 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Max level ${levelCap(g)}!`, detail: `Tougher lands beaten: heroes can now reach Lv ${levelCap(g)}, gear Lv ${gearCap(g)}.`, tone: 'level' });
@@ -4126,6 +4148,10 @@ export class World {
     let done: QuestCall[] = [];
     try { done = this.interiorHooks.questArrive?.(s.plan.id) ?? []; } catch (err) { console.error('quest arrive failed', err); }
     const call = done[0] ?? qv.calls[0];
+    // Town life: a quest done here raises the place's reputation; the town talks about it.
+    this.game.world!.lastQuest = call.title;
+    this.gainRep(REP_GAIN.quest, 'quest');
+    if (s.life) s.life.ctx.lastQuest = call.title;
     this.signals.sound('victory');
     this.rewardFloats.push({ text: 'Quest!', color: '#ffe066', age: 0, x: 0, y: 0 });
     s.note = { text: `${call.label}: done!`, t: 4 };
@@ -4205,9 +4231,12 @@ export class World {
       roofs: null, camX: 0, camY: 0, follow: followAt(0, 0), note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
       quest: calls.length ? { calls, floor: -1, contact: -1, local: -1, extra: -1, extraRole: null, order: [], talked: [], done: false, only } : null,
+      life: null,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
     this.loadFloor(only ? 0 : Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
+    // Town life: the first visit of the day here is worth a point of reputation.
+    if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.gainRep(REP_GAIN.visit, 'visit');
     if (!resume) {
       if (plan.kind === 'site') {
         this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${calls[0]?.label ?? ''}`, tone: 'region' });
@@ -4255,11 +4284,15 @@ export class World {
     s.atBoss = false; s.bossWait = 0; s.stop = 0; s.wait = 0; s.offer = null; s.bubble = null;
     // Towns and castles: the party splits up (design §2.11), seeded per visit (the minute it started).
     s.regroup = null;
-    // Visits end on their own: about 40 s plus 9 s for every spot still to find (at most two and a half minutes).
-    s.visitMax = clamp(40 + 9 * this.unexplored().length, 45, 150);
+    // Todd 2026-12-11 (town fun): a visit is 30-90 s of idle play, a little longer while corners are left to find.
+    s.visitMax = clamp(40 + 4 * this.unexplored().length, 45, 62);
     if (qv && !qv.done) s.visitMax = Math.min(s.visitMax, QUEST_VISIT_MAX + 15);
     s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
       g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
+    s.life = null; this.pokedSecret = false;
+    if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && !(qv && !qv.done && s.plan.kind === 'castle')) this.setupLife(s);
+    else if (s.plan.kind === 'castle') s.life = this.emptyLife(s, castleDecor(s.map));
+    if (s.plan.kind === 'castle') s.visitMax = qv && !qv.done ? QUEST_VISIT_MAX + 15 : 75;
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
@@ -4349,6 +4382,9 @@ export class World {
     }
     if (s.note && (s.note.t -= dt) <= 0) s.note = null;
     if (s.map.spots?.length) this.exploreTick();
+    if (s.life && !this.battle) this.lifeTick(s, dt);
+    // Failsafe (town fun): no town or castle visit outlasts its budget by more than 45 s, whatever happens inside.
+    if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax + 45 && !this.battle && this.shopHold <= 0) { this.leaveInterior(undefined, true); return; }
     if (this.battle) { this.fight(dt); return; }
     this.recover(dt);
     this.moving = false;
@@ -4450,7 +4486,9 @@ export class World {
     if (s.plan.kind !== 'dungeon') {
       let st: Stop | undefined = m.stops[s.stop];
       // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
-      if (s.plan.kind === 'town' && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
+      if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
+      // No new show (5-15 s) when the visit's time is nearly up.
+      while (st?.kind === 'activity' && s.time + 16 > s.visitMax) st = m.stops[++s.stop];
       // Before heading out, the leader looks into corners nobody has found yet (while the visit lasts).
       if (st?.kind === 'exit' && s.time < s.visitMax) {
         const claimed = new Set((s.mates ?? []).flatMap(mt => mt.acts.slice(mt.k).map(a => a.spot)));
@@ -4461,6 +4499,10 @@ export class World {
           if (d < bd) { bd = d; best = { kind: 'spot', at, index: i }; }
         }
         if (best) return best;
+        // Then a secret stash nobody has turned up yet (town-life.ts): the leader pokes about near it.
+        const rec = this.townRec();
+        const sec = s.life?.secrets.findIndex((_, k) => !((rec.s ?? 0) & (1 << k))) ?? -1;
+        if (sec >= 0 && s.time < s.visitMax - 10 && !this.pokedSecret) { this.pokedSecret = true; return { kind: 'spot', at: s.life!.secrets[sec] }; }
       }
       return st ? { kind: st.kind === 'exit' ? 'exit' : 'stop', at: st.at, index: s.stop } : { kind: 'exit', at: m.up };
     }
@@ -4478,6 +4520,9 @@ export class World {
     if (m.portal) return { kind: 'portal', at: m.portal };
     return null;
   }
+
+  /** One detour toward a secret stash per visit. */
+  private pokedSecret = false;
 
   private routeTo(goal: Goal): Cell[] {
     const s = this.inside!, m = s.map;
@@ -4540,9 +4585,38 @@ export class World {
     const day = DAY(), town = hashId(s.plan.id);
     switch (stop.kind) {
       case 'ruler': {
-        const { n, line } = talk('ruler', RULER_LINES[hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000)) % RULER_LINES.length]);
-        this.signals.toast({ title: n.name, detail: line, tone: 'region' });
-        s.wait = 2.5;
+        const fb = RULER_LINES[hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000)) % RULER_LINES.length];
+        const { n, line } = talk('ruler', fb);
+        // A quest module may have its own word for the ruler (a quest hook line): it wins.
+        if (line !== fb) {
+          this.signals.toast({ title: n.name, detail: line, tone: 'region' });
+          s.wait = 2.5;
+        } else this.audience(n, line);
+        break;
+      }
+      case 'activity': this.activityStart(stop.act ?? 0); break;
+      case 'rare': this.rareOffer(); break;
+      case 'treasury': this.royalChest(); break;
+      case 'banquet': {
+        // A seat at the banquet: everyone eats (HP full), and a guest has something to say.
+        const guests = s.map.npcs.filter(x => x.act === 'feast');
+        const who = guests[hash(g.seed, town, day + Math.floor(s.time)) % Math.max(1, guests.length)];
+        if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+        g.hp = 1; this.resting = false;
+        this.signals.sound('heal');
+        const line = chatterLine({ ...(s.life?.ctx ?? this.chatCtx(s)), castle: true }, hash(g.seed, town, day * 13 + Math.floor(s.time)));
+        say(who?.at ?? stop.at, `${who ? `${who.name[0].toUpperCase()}${who.name.slice(1)}: ` : ''}${line}`, 3.2);
+        s.wait = 3.2;
+        break;
+      }
+      case 'spar': {
+        // Watching the knights in the ring; the fighter is invited in for a bout now and then.
+        const knights = s.map.npcs.filter(x => x.act === 'spar');
+        const k0 = knights[0], k1 = knights[1];
+        const lines = k0 && k1 ? [`${k0.name} and ${k1.name} trade blows. Clang! Clang! The squires cheer.`, `“Again!” bellows ${k0.name}. ${k1.name} sighs and raises a shield.`, `${heroNames[0] ?? 'Our hero'} steps in for a bout. ${k1.name} yields with a grin!`] : ['The yard rings with practice blows.'];
+        say(k0?.at ?? stop.at, lines[hash(g.seed, town, day + Math.floor(s.time / 7)) % lines.length], 4);
+        this.signals.sound('clang');
+        s.wait = 4.5;
         break;
       }
       case 'smith': case 'merchant': {
@@ -4573,18 +4647,37 @@ export class World {
         const npc = s.map.npcs[stop.npc!];
         if (!npc) { s.wait = 0.1; break; }
         if (s.quest && this.questTalk(stop.npc!)) break;
-        const { line } = talk(npc.role, villagerLine(g.seed, town, stop.npc!, day, this.talkContext()), npc);
+        // Town life: about half the time the villager talks to (and about) the party itself.
+        const hc = hash(g.seed, town + stop.npc! * 131, day * 977 + Math.floor(s.time / 20));
+        const base = hc % 100 < 50 ? chatterLine(s.life?.ctx ?? this.chatCtx(s), hc) : villagerLine(g.seed, town, stop.npc!, day, this.talkContext());
+        const { line } = talk(npc.role, base, npc);
         say(npc.at, line);
         s.wait = 3.2;
         break;
       }
       case 'inn': {
         const { n, line } = talk('innkeeper', placeLine('inn', g.seed, town, day));
-        say(n.at, line, 2.6);
         if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
         g.hp = 1; this.resting = false;
-        this.signals.sound('xp');
-        s.wait = 2.6;
+        // Town life: a short rest leaves the party well rested (fights pay a little more XP for a while)...
+        const w = g.world!, now = Date.now(), fresh = !(w.rested && w.rested > now);
+        w.rested = now + REST_MINUTES * 60_000;
+        if (fresh) this.signals.toast({ title: 'Well rested', detail: `A short rest at ${s.map.buildings?.find(b => b.kind === 'inn')?.name ?? 'the inn'}: fights pay ${Math.round(REST_BONUS * 100)}% more XP for ${REST_MINUTES} min.`, tone: 'level' });
+        // ...and the tavern has word of somewhere new, once a day.
+        const rec = this.townRec();
+        const [q] = rec.tv === day ? [] : this.revealRumours(s.poi.p, 1, n.name);
+        if (q) {
+          rec.tv = day;
+          say(n.at, `Psst. A traveller left this in the common room: ${this.rumourText(q, s.poi.p)}`, 3.6);
+          s.note = { text: `${q.name} added to the Map`, t: 4 };
+          this.signals.sound('region');
+          s.wait = 3.6;
+        } else {
+          say(n.at, repTier(rec.rep) >= 2 ? `Your usual table's free! ${line}` : line, 2.6);
+          this.signals.sound('xp');
+          s.wait = 2.6;
+        }
+        this.signals.save();
         break;
       }
       case 'shop': {
@@ -4635,7 +4728,9 @@ export class World {
     const g = this.game, ex = this.explorer, w = g.world!;
     const out: Place[] = [];
     for (let k = 0; k < n; k++) {
-      const q = pickRumour(g.seed, from, id => ex.knows(id), hash(g.seed, (w.rumored?.length ?? 0) * 131 + ex.journal.length, k + 17));
+      // Never the place the party is standing in (a town is not news to itself).
+      const here = this.inside?.plan.id;
+      const q = pickRumour(g.seed, from, id => id === here || ex.knows(id), hash(g.seed, (w.rumored?.length ?? 0) * 131 + ex.journal.length, k + 17));
       if (!q || !ex.addRumour(q.id)) break;
       out.push(q);
       const log = w.rumours ?? (w.rumours = []);
@@ -4816,10 +4911,11 @@ export class World {
     s.bubble = { at: keeper.at, lines: wrap(line, 27, 5), t: 3.5 };
     // Nothing here beats what the party carries (e.g. the home armory on a new game, Tier 1 = the
     // starting gear): the keeper's line, then on (no 90 s wait at an empty counter on the quest walk).
+    const disc = repDiscount(repTier(this.townRec().rep));
     if (!armoryStock(g, tier).length) { s.wait = 3; return; }
     if (st.auto) {
       const gs0 = tele.gearScore(g), gold0 = g.gold;
-      const bought = autoBuy(g, tier);
+      const bought = autoBuy(g, tier, disc);
       tele.armoryVisit(g, tier, bought.length ? 'auto_bought' : 'auto_none');   // [analytics]
       if (bought.length) tele.armoryBuy(g, bought[0], tier, gold0 - g.gold, 'auto', gs0);
       if (bought.length) {
@@ -4831,7 +4927,7 @@ export class World {
       return;
     }
     tele.armoryVisit(g, tier, first ? 'shop_first' : 'shop');   // [analytics]
-    this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first });
+    this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first, discount: disc });
     s.wait = ARMORY_HOLD;
     this.shopHold = this.signals.armoryShop ? ARMORY_HOLD : 0;
   }
@@ -4849,6 +4945,7 @@ export class World {
     tele.armoryBuy(g, o.slot, o.tier, o.price, 'offer', gs0);   // [analytics]
     const prog = this.progress();
     prog.bought = (prog.bought ?? 0) | o.bit;
+    if (o.rare) { this.townRec().rm = DAY(); if (s.life) s.life.rare = null; }
     s.offer = null;
     s.wait = Math.min(s.wait, 0.8);
     this.signals.sound('loot');
@@ -4992,6 +5089,243 @@ export class World {
     return false;
   }
 
+  // ---- town and castle life (town-life.ts) ----------------------------------------------------
+
+  /** This place's town-life record (reputation, activities, secrets...), repaired if a save damaged it. */
+  private townRec() { return cleanRec(this.progress()); }
+
+  /** Reputation here: gain it, and say so when a new tier is reached. */
+  private gainRep(n: number, why: 'visit' | 'quest' | 'activity' | 'errand') {
+    const s = this.inside;
+    if (!s || (s.plan.kind !== 'town' && s.plan.kind !== 'castle')) return;
+    const rec = this.townRec();
+    if (why === 'visit' && !visitRep(rec, DAY())) return;
+    const { from, to } = why === 'visit' ? { from: repTier((rec.rep ?? 0) - n), to: repTier(rec.rep) } : addRep(rec, n);
+    if (to > from) {
+      this.signals.sound('upgrade');
+      const perks = to >= 2 && s.plan.kind === 'town' ? ` Armory prices ${Math.round(repDiscount(to) * 100)}% off here.` : '';
+      this.signals.toast({ title: `${s.plan.name}: ${REP_NAMES[to]}`, detail: `Your name is getting about.${perks}`, tone: 'region' });
+    }
+  }
+
+  private emptyLife(s: Inside, decor: Decor[] = []): Life {
+    return { acts: [], secrets: [], folk: [], decor, rare: null, play: null, crierT: 6, crierK: 0, emote: null, emoteT: 2, ctx: this.chatCtx(s) };
+  }
+
+  /** What villagers know about the party here (level, quests, region, hour, reputation). */
+  private chatCtx(s: Inside): ChatCtx {
+    const g = this.game, w = g.world!;
+    let quests = 0;
+    try { quests = this.interiorHooks.questsDone?.() ?? 0; } catch { /* optional module */ }
+    const rec = cleanRec(interiorProgress(w, s.plan.id));
+    return {
+      town: s.plan.name, region: this.planet.regions[s.plan.region]?.name ?? this.placeName, level: partyLevel(g), quests, lastQuest: w.lastQuest,
+      tier: repTier(rec.rep), hour: new Date().getHours(), port: s.plan.theme === 'port', castle: s.plan.kind === 'castle',
+      inn: s.map.buildings?.find(b => b.kind === 'inn')?.name,
+    };
+  }
+
+  /**
+   * A town or castle comes alive: today's activities (each a stop on the route, played once a day for
+   * a reward), secret stashes, the townsfolk for this hour, the crier, and now and then the rare
+   * merchant. Castles get their decor (torches flicker live).
+   */
+  private setupLife(s: Inside) {
+    const g = this.game, m = s.map, day = DAY(), rec = this.townRec();
+    const life = this.emptyLife(s, m.rooms ? castleDecor(m) : []);
+    s.life = life;
+    if (s.plan.kind !== 'town') return;
+    life.acts = townActivities(m, s.plan);
+    life.secrets = townSecrets(m, s.plan);
+    life.folk = spawnFolk(m, s.plan, life.ctx.hour);
+    const stall = rec.rm === day || !rareMerchantToday(g.seed, s.plan.id, day, repTier(rec.rep)) ? null : rareStall(m, life.acts);
+    if (stall) life.rare = { ...stall, name: RARE_MERCHANT_NAMES[hash(g.seed, hashId(s.plan.id), day) % RARE_MERCHANT_NAMES.length] };
+    life.ctx.activities = life.acts.map(a => a.kind);
+    life.ctx.rare = !!life.rare;
+    // A quest visit keeps to the quest's people (it has its own route); the town is still alive around it.
+    if (s.quest && !s.quest.done) return;
+    // Activities not played today join the walk (if all were, one plays again just for fun), each after
+    // the stop nearest it; the rare merchant right after the first stop.
+    const fresh = life.acts.map((a, k) => ({ a, k })).filter(o => rec.a?.[o.a.kind] !== day);
+    const join = fresh.length ? fresh : life.acts.length ? [{ a: life.acts[0], k: 0 }] : [];
+    const stops = m.stops.slice();
+    // Early in the walk (the first activity within the first two stops, the next two stops later...),
+    // so a visit cut short by its time budget still has its shows.
+    let placed = 0;
+    const insertNear = (st: Stop) => {
+      const exit = stops.findIndex(x => x.kind === 'exit' || x.kind === 'hidden');
+      let bi = 0, bd = Infinity;
+      const upto = Math.min(2 + 2 * placed++, exit < 0 ? stops.length : exit);
+      for (let i = 0; i < upto; i++) { const d = Math.abs(stops[i].at.x - st.at.x) + Math.abs(stops[i].at.y - st.at.y); if (d < bd) { bd = d; bi = i + 1; } }
+      stops.splice(bi, 0, st);
+    };
+    for (const o of join) insertNear({ at: o.a.at, kind: 'activity', act: o.k });
+    if (life.rare) stops.splice(Math.min(1, stops.length - 1), 0, { at: life.rare.at, kind: 'rare' });
+    m.stops = stops;
+  }
+
+  /** Per frame: townsfolk walk, the crier shouts, NPCs emote, stashes turn up, the activity show runs. */
+  private lifeTick(s: Inside, dt: number) {
+    const life = s.life!, g = this.game;
+    stepFolk(s.map, life.folk, dt);
+    // NPC emotes: someone hums, someone gasps, every couple of seconds.
+    if (life.emote && (life.emote.t -= dt) <= 0) life.emote = null;
+    if ((life.emoteT -= dt) <= 0 && s.map.npcs.length) {
+      life.emoteT = 1.8 + (hash(g.seed, this.spawnCount, Math.floor(s.time * 10)) % 25) / 10;
+      const i = hash(g.seed, Math.floor(s.time * 7), 5) % s.map.npcs.length;
+      if (!s.bubble || s.bubble.at.x !== s.map.npcs[i].at.x || s.bubble.at.y !== s.map.npcs[i].at.y) life.emote = { i, e: ['♪', '!', '…', '♥', '?'][hash(g.seed, i, Math.floor(s.time)) % 5], t: 1.6 };
+    }
+    // The crier: news every quarter minute, when nobody else is talking.
+    const crier = life.folk.find(f => f.kind === 'crier');
+    if (crier && (life.crierT -= dt) <= 0 && !s.bubble && !life.play && !this.battle && !s.regroup) {
+      life.crierT = 18;
+      const news = crierNews(life.ctx);
+      const line = news[life.crierK++ % news.length];
+      s.bubble = { at: crier.cell, lines: wrap(line, 27, 5), t: 3.2 };
+      crier.emote = '!'; crier.emoteT = 0.8;
+      this.signals.sound('blip');
+    }
+    if (life.secrets.length) this.secretTick(s);
+    const pl = life.play;
+    if (pl) {
+      const a = life.acts[pl.k];
+      // Walked away mid-show (a tap, Leave): no prize.
+      if (s.wait <= 0 && pl.t < a.dur) { life.play = null; return; }
+      pl.t += dt;
+      const beat = Math.floor(pl.t / (a.kind === 'dummy' ? 0.8 : a.kind === 'wrestle' ? 1.2 : 99));
+      if (beat > pl.beat && pl.t < a.dur) { pl.beat = beat; this.signals.sound(a.kind === 'dummy' ? 'thunk' : 'block'); }
+      if (pl.t >= a.dur && !pl.paid) this.activityDone(s, pl.k, pl.res);
+      if (pl.t >= a.dur + 2.4) life.play = null;
+    }
+  }
+
+  /** A stash someone walks past (within a tile): found once, ever; a small find out of today's town budget. */
+  private secretTick(s: Inside) {
+    const life = s.life!, g = this.game, rec = this.townRec();
+    const heroes = [{ i: 0, x: s.x, y: s.y }, ...(s.mates ?? []).map(mt => ({ i: mt.i, x: mt.x, y: mt.y }))];
+    life.secrets.forEach((c, k) => {
+      if ((rec.s ?? 0) & (1 << k)) return;
+      const who = heroes.find(h => Math.abs(h.x - c.x) < 1.05 && Math.abs(h.y - c.y) < 1.05);
+      if (!who || !takeDaily(g.world!, DAY())) return;
+      rec.s = (rec.s ?? 0) | (1 << k);
+      const name = heroNames[who.i] ?? 'The party';
+      this.signals.sound('chest');
+      if (hash(g.seed, hashId(s.plan.id), 77 + k) % 4 === 0) {
+        this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), 91 + k))), `${name} found a secret stash`);
+      } else {
+        const gold = liveGold(g, chestGold(g, 0.6));
+        earnGold(g, gold, 'explore');
+        this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      }
+      s.note = { text: `${name} found a secret stash!`, t: 3.5 };
+      this.signals.save();
+    });
+  }
+
+  /** Arrived at an activity: the show starts (the party waits until it ends). */
+  private activityStart(k: number) {
+    const s = this.inside!, life = s.life, g = this.game;
+    const a = life?.acts[k];
+    if (!life || !a) { s.wait = 0.1; return; }
+    const rec = this.townRec(), day = DAY();
+    const tries = rec.a?.[a.kind] === day ? 1 + hash(g.seed, Math.floor(s.time), 3) % 9 : 0;
+    life.play = { k, t: 0, res: playActivity(a.kind, g.seed, s.plan.id, day, partyLevel(g), tries), paid: false, beat: 0 };
+    s.wait = a.dur + 2.4;
+    s.note = { text: a.name, t: a.dur };
+    if (a.kind === 'wish') this.signals.sound('coin');
+    if (a.kind === 'fish') this.signals.sound('wave');
+  }
+
+  /** The show is over: the line, and the prize (once a day per activity here, out of today's town budget). */
+  private activityDone(s: Inside, k: number, res: ActivityResult) {
+    const life = s.life!, g = this.game, w = g.world!, a = life.acts[k], rec = this.townRec(), day = DAY();
+    life.play!.paid = true;
+    s.bubble = { at: a.kind === 'wrestle' || a.kind === 'fortune' ? a.prop : a.at, lines: wrap(res.line, 27, 5), t: 2.4 };
+    const fresh = rec.a?.[a.kind] !== day;
+    if (!fresh || !takeDaily(w, day)) { s.note = { text: fresh ? 'Just for fun (enough prizes today)' : 'Just for fun', t: 2.4 }; this.signals.sound(res.win ? 'xp' : 'select'); return; }
+    (rec.a ??= {})[a.kind] = day;
+    const parts: string[] = [];
+    if (res.gold > 0) {
+      const gold = liveGold(g, chestGold(g, res.gold));
+      earnGold(g, gold, 'activity');
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      parts.push(`+${format(gold)} G`);
+    }
+    if (res.xpMin > 0) {
+      const xp = xpMinutes(g, res.xpMin);
+      if (xp > 0) { earnXp(g, xp, 'activity'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); parts.push(`+${format(xp)} XP`); }
+    }
+    if (res.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + k))), `${ACTIVITY_PRIZE[a.kind]} in ${s.plan.name}`);
+    if (res.win) this.gainRep(REP_GAIN.activity, 'activity');
+    this.signals.sound(res.win ? 'victory' : 'coin');
+    s.note = { text: `${res.win ? 'Won!' : 'Nice try!'} ${parts.join(' ')}`.trim(), t: 3 };
+    this.signals.save();
+  }
+
+  /** The rare merchant: one ware, the weakest row a tier up (two at Honored), at a traveller's premium less the town's discount. */
+  private rareOffer() {
+    const s = this.inside!, g = this.game, life = s.life, rec = this.townRec();
+    if (!life?.rare) { s.wait = 0.1; return; }
+    let slot = 0;
+    g.gear.forEach((r, i) => { if (r.tier < g.gear[slot].tier) slot = i; });
+    const row = g.gear[slot], tier = Math.min(MAX_TIER, row.tier + 1 + (repTier(rec.rep) >= 3 ? 1 : 0));
+    s.bubble = { at: life.rare.prop, lines: wrap(`${life.rare.name}: “Wares from beyond the map! Today only!”`, 27, 5), t: 3 };
+    this.signals.sound('upgrade');
+    if (tier <= row.tier) { s.wait = 3; return; }
+    const price = Math.max(1, Math.ceil(tierCost(slot, row, tier) * 1.3 * (1 - repDiscount(repTier(rec.rep)))));
+    s.offer = { slot, tier, price, label: `Buy ${heroNames[Math.floor(slot / 3)] ?? 'Hero'}'s T${tier} ${slots[slot % 3]} · ${format(price)} G`, bit: 0, rare: true };
+    s.wait = 6;
+  }
+
+  /** The audience: a title when reputation earns one, the royal errand (given, or rewarded), else the court's word. */
+  private audience(n: { name: string; at: Cell }, fallback: string) {
+    const s = this.inside!, g = this.game, rec = this.townRec(), day = DAY(), tier = repTier(rec.rep);
+    const title = castleTitle(tier, s.plan.name);
+    const say = (line: string, t = 3.4) => { s.bubble = { at: n.at, lines: wrap(line, 27, 5), t }; s.wait = t; };
+    if (title && tier > (rec.tt ?? 0)) {
+      rec.tt = tier;
+      this.signals.sound('levelup');
+      this.signals.toast({ title: `${n.name} names you ${title}!`, detail: `Reputation at ${s.plan.name}: ${REP_NAMES[tier]}. ${tier >= 2 ? 'The royal chest in the treasury is open to you.' : 'Finish quests here to rise further.'}`, tone: 'level' });
+      say(`Kneel... and rise, ${title}!`);
+    } else if (rec.er && this.explorer.known(rec.er)) {
+      const q = placeById(g.seed, rec.er);
+      rec.er = undefined;
+      const gold = liveGold(g, chestGold(g, 1.5)), xp = xpMinutes(g, XP_MINUTES.wander * 5);
+      earnGold(g, gold, 'quest'); if (xp > 0) earnXp(g, xp, 'quest');
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      this.gainRep(REP_GAIN.errand, 'errand');
+      this.signals.sound('victory');
+      this.signals.toast({ title: 'Royal errand done!', detail: `You looked into ${q?.name ?? 'the place'} for the crown: +${format(gold)} gold${xp > 0 ? `, +${format(xp)} XP` : ''}.`, tone: 'region' });
+      say(`So ${q?.name ?? 'it'} is real! The crown is in your debt.`);
+    } else if (!rec.er && rec.ed !== day) {
+      const [q] = this.revealRumours(s.poi.p, 1, n.name);
+      if (!q) { say(fallback); return; }
+      rec.er = q.id; rec.ed = day;
+      this.signals.sound('region');
+      this.signals.toast({ title: `Royal errand: ${q.name}`, detail: `${n.name}: “${this.rumourText(q, s.poi.p)}” Go and see, then report back. On your Map now.`, tone: 'region' });
+      say(`Go to ${q.name} for me, and come back with word of it.`);
+    } else {
+      const friendly = tier >= 3 ? `My ${castleTitle(tier, s.plan.name)}! ` : tier >= 1 ? 'Welcome back. ' : '';
+      say(friendly + (rec.er ? `Have you seen ${placeById(g.seed, rec.er)?.name ?? 'it'} yet? ` : '') + fallback);
+    }
+  }
+
+  /** The treasury: the royal chest opens for Friends of the Crown (reputation tier 2), once every three days. */
+  private royalChest() {
+    const s = this.inside!, g = this.game, rec = this.townRec(), day = DAY(), tier = repTier(rec.rep), at = s.map.royal ?? s.cell;
+    const say = (line: string) => { s.bubble = { at, lines: wrap(line, 27, 5), t: 2.8 }; s.wait = 2.8; };
+    if (tier < 2) { say(`The royal chest is locked. It opens for Friends of the Crown (you are: ${REP_NAMES[tier]}).`); return; }
+    if (rec.rc !== undefined && day - rec.rc < 3) { say('The royal chest is empty for now. The treasurer refills it every few days.'); return; }
+    rec.rc = day;
+    this.signals.sound('chest');
+    const gold = liveGold(g, chestGold(g, 1 + 0.25 * tier));
+    earnGold(g, gold, 'castle');
+    this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+    if (hash(g.seed, hashId(s.plan.id), day) % 5 < 2) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + 1))), `The royal chest of ${s.plan.name}`);
+    say('The royal chest swings open. "For the crown’s friends," says the treasurer.');
+    this.signals.save();
+  }
+
   private drawInside() {
     const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
@@ -5034,6 +5368,9 @@ export class World {
     ctx.drawImage(s.art, ox, oy);
     const x0 = Math.floor(-ox / TILE) - 2, y0 = Math.floor(-oy / TILE) - 2;
     drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
+    const life = s.life;
+    // Castle torches flicker on the walls (town-life.ts decor).
+    if (life) for (const d of life.decor) if (d.kind === 'torch' && d.at.x >= x0 && d.at.y >= y0 && d.at.x <= x0 + W / Z / TILE + 4 && d.at.y <= y0 + H / Z / TILE + 4) drawTorchGlow(ctx, ox + d.at.x * TILE, oy + d.at.y * TILE, this.clock, d.at.x * 7 + d.at.y);
     const prog = this.progress(), bits = prog.c[s.floor] ?? 0;
     const objs: { y: number; draw: () => void }[] = [];
     const at = (cx: number, cy: number, k: number, fn: () => void) => objs.push({ y: cy, draw: () => {
@@ -5046,8 +5383,19 @@ export class World {
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
     m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)));
     const qv = s.quest;
+    const ring = m.sparring?.[0];
     m.npcs.forEach((n, ni) => {
       at(n.at.x, n.at.y, npcK, () => {
+        if (n.act === 'spar' && !this.battle) {
+          // Knights sparring: lunge and parry, facing each other, blades out.
+          const side = ring && n.at.x <= ring.x ? 1 : -1, lunge = sparLunge(this.clock, side);
+          ctx.save(); ctx.translate(lunge, 0); if (side < 0) ctx.scale(-1, 1);
+          avatar(ctx, NPC_JOB[n.role], 0);
+          box(ctx, ink, 6, -16, 9, 3); box(ctx, '#c8d0dc', 7, -15, 8, 1); box(ctx, '#c8a050', 5, -17, 2, 5);
+          ctx.restore();
+          return;
+        }
+        if (n.act === 'feast') ctx.translate(0, -Math.max(0, Math.round(Math.sin(this.clock * 5 + ni * 1.7) * 1.2)));
         avatar(ctx, NPC_JOB[n.role], 0);
         if (n.role === 'quest') { box(ctx, '#2a4a8a', -6, -25, 12, 4); box(ctx, '#c8a050', -6, -22, 12, 1); }
         if (n.role === 'local') { box(ctx, '#d8b860', -7, -24, 14, 2); box(ctx, '#d8b860', -4, -27, 8, 3); }
@@ -5075,6 +5423,18 @@ export class World {
         box(ctx, '#fff6c2', px - (tw === 0 ? 3 : 1), py, tw === 0 ? 6 : 2, 1);
         box(ctx, '#fff6c2', px, py - (tw === 2 ? 3 : 1), 1, tw === 2 ? 6 : 2);
       } });
+    }
+    if (life) {
+      // Activity props (and the show), the rare merchant's stall, townsfolk, and glints of stashes a hero is near.
+      life.acts.forEach((a, k) => objs.push({ y: a.prop.y + 0.45, draw: () => drawActivity(ctx, a, ox, oy, TILE, this.clock, life.play?.k === k ? { t: life.play.t, dur: a.dur, res: life.play.res } : null) }));
+      if (life.rare) { const r = life.rare; objs.push({ y: r.prop.y + 0.45, draw: () => drawRareStall(ctx, ox + r.prop.x * TILE, oy + r.prop.y * TILE, TILE, this.clock) }); }
+      for (const p of life.folk) if (!this.underRoof(p.x, p.y)) at(p.x, p.y, npcK, () => drawFolk(ctx, p, this.clock, p.path.length > 0));
+      const rec = cleanRec(prog);
+      life.secrets.forEach((c, k) => {
+        if ((rec.s ?? 0) & (1 << k)) return;
+        const near = Math.min(Math.hypot(s.x - c.x, s.y - c.y), ...(s.mates ?? []).map(mt => Math.hypot(mt.x - c.x, mt.y - c.y)));
+        if (near < 4.5) objs.push({ y: c.y - 0.5, draw: () => drawGlint(ctx, ox + c.x * TILE + 6, oy + c.y * TILE + 5, this.clock, near) });
+      });
     }
     // Roofs: drawn in depth order with everyone else; the one the leader is under lifts away.
     for (const r of s.roofs ?? []) {
@@ -5104,6 +5464,14 @@ export class World {
     }
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+    if (life && !this.battle) {
+      // Chimney smoke over the houses, sparks in the sparring ring, and the little emotes over NPCs and folk.
+      for (const r of s.roofs ?? []) if (r.b.kind === 'house') drawSmoke(ctx, ox + r.x + r.c.width - 7, oy + r.y + 13, this.clock, (r.b.x * 0.37 + r.b.y * 0.11) % 1);
+      if (ring) drawSpark(ctx, ox + (ring.x + 1) * TILE, oy + ring.y * TILE - 2, this.clock);
+      const em = life.emote, en = em ? m.npcs[em.i] : null;
+      if (em && en && !this.underRoof(en.at.x, en.at.y)) drawEmote(ctx, ox + (en.at.x + 0.5) * TILE, oy + (en.at.y + 1) * TILE - 26, em.e);
+      for (const p of life.folk) if (p.emote && !this.underRoof(p.x, p.y)) drawEmote(ctx, ox + (p.x + 0.5) * TILE, oy + (p.y + 1) * TILE - (p.kind === 'kid' ? 18 : p.kind === 'stroller' || p.kind === 'crier' ? 28 : 12), p.emote);
+    }
     if (s.mates && !this.battle) for (const mt of s.mates) if (mt.emote) {
       // Emote bubble over the companion's head (hidden while they are indoors under a roof).
       if (this.underRoof(mt.x, mt.y)) continue;
@@ -5291,9 +5659,13 @@ export class World {
     else if (qv && !qv.done) { sub = `Quest: ${qv.calls[0].label}`; subColor = '#ffe066'; }
     else if (s.plan.kind === 'site') sub = `${tierName} · a quiet visit`;
     else if (spots) {
-      const found = m.spots!.filter((_, i) => this.isExplored(i)).length;
-      sub = found >= spots ? `${tierName} · all ${spots} spots found` : `${tierName} · exploring ${found}/${spots}`;
-    } else if (s.plan.kind === 'castle') sub = `Castle · the ${s.plan.castle?.title ?? 'royal'}'s court`;
+      const found = m.spots!.filter((_, i) => this.isExplored(i)).length, rt = repTier(this.townRec().rep);
+      const who = rt > 0 ? `${REP_NAMES[rt]} · ` : '';
+      sub = found >= spots ? `${tierName} · ${who}all ${spots} found` : `${tierName} · ${who}exploring ${found}/${spots}`;
+    } else if (s.plan.kind === 'castle') {
+      const tt = this.townRec().tt ?? 0;
+      sub = tt > 0 ? `Castle · ${castleTitle(tt, s.plan.name)}` : `Castle · the ${s.plan.castle?.title ?? 'royal'}'s court`;
+    }
     else sub = `${this.floorLabel()} · floor ${s.floor + 1}/${s.plan.floors}`;
     say(fit(sub, L.x - B.x - 10, 7), B.x + 6, B.y + 21, subColor, 7);
     // The pointer: a little white hand nudging toward Leave.

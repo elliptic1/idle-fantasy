@@ -5,6 +5,7 @@ import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { siteFloor } from './quest-visit';
+import type { CastleRoom } from './town-life';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
 export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port' | 'shrine' | 'grove';
@@ -20,9 +21,14 @@ export interface Cell { x: number; y: number }
 export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board'
   // Quest visits (quest-visit.ts): the one the quest is about, a local with word of a real place, a healer.
   | 'quest' | 'local' | 'healer';
-export interface Npc { role: NpcRole; name: string; at: Cell }
+export interface Npc { role: NpcRole; name: string; at: Cell;
+  /** Castles (town-life.ts): an idle animation: knights sparring in the yard, guests at the banquet. */
+  act?: 'spar' | 'feast' }
 /** A castle visit is a sequence of stops: where to stand, and what happens there. */
-export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'; npc?: number }
+export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'
+  // Town life (town-life.ts): a mini-activity (index into the town's activities), the rare merchant, the crier;
+  // castles: the banquet, the treasury's royal chest, watching the knights spar.
+  | 'activity' | 'rare' | 'banquet' | 'treasury' | 'spar'; npc?: number; act?: number }
 export interface Floor {
   w: number; h: number; tiles: Uint8Array;
   /** Where the party appears (next to the stairs up / the gate). */
@@ -38,6 +44,8 @@ export interface Floor {
   tier?: TownTier;
   districts?: District[];
   spots?: Spot[];
+  /** Castles (town-life.ts): named rooms, the royal chest in the treasury, the sparring ring, training dummies. */
+  rooms?: CastleRoom[]; royal?: Cell; sparring?: Cell[]; dummies?: Cell[]; beds?: Cell[];
 }
 export type TownTier = 'hamlet' | 'town' | 'city';
 export type BuildingKind = 'inn' | 'shop' | 'church' | 'house' | 'armory' | 'library' | 'barn';
@@ -270,56 +278,87 @@ export function reachable(f: Floor) {
   return goals.every(c => d[c.y * f.w + c.x] >= 0 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => d[(c.y + dy) * f.w + c.x + dx] >= 0));
 }
 
-/** A fixed castle plan with seeded names: courtyard, great hall, throne room, side rooms. */
+/**
+ * A castle (town-life.ts gives it its life): seeded names on a fixed grand plan, three tiers of rooms.
+ *   top:    chapel | throne room (carpet, pillars, banners) | treasury (the royal chest, gold)
+ *   middle: armory (racks, the smith) | great hall (banquet tables, guests) | library (the sage)
+ *   bottom: the courtyard: a fountain, knights sparring in a ring, training dummies, a merchant's stall,
+ *           the gate guards.
+ * The carpet runs from the gate's courtyard door up through the hall to the throne.
+ */
 function castleFloor(plan: InteriorPlan): Floor {
-  const W = 23, H = 29;
+  const W = 31, H = 37;
   const tiles = new Uint8Array(W * H);
   const rect = (x0: number, y0: number, x1: number, y1: number, t: number = T.Floor) => {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tiles[y * W + x] = t;
   };
-  rect(8, 1, 14, 7);          // throne room
-  rect(1, 1, 6, 6);           // chapel
-  rect(16, 1, 21, 6);         // trial hall
-  rect(6, 9, 16, 16);         // great hall
-  rect(1, 10, 4, 15);         // armory
-  rect(18, 10, 21, 15);       // shop
-  rect(3, 18, 19, 26);        // courtyard
-  for (const [x, y] of [[7, 4], [15, 4], [11, 8], [5, 12], [17, 12], [11, 17]]) tiles[y * W + x] = T.Floor; // doors
-  rect(11, 3, 11, 16, T.Carpet);
-  tiles[2 * W + 11] = T.Throne;
-  for (const [x, y] of [[8, 11], [14, 11], [8, 14], [14, 14]]) tiles[y * W + x] = T.Pillar;
-  tiles[2 * W + 3] = T.Altar;
-  tiles[12 * W + 2] = T.Counter;
-  tiles[12 * W + 20] = T.Counter;
-  tiles[22 * W + 11] = T.Hazard; // fountain
-  tiles[22 * W + 10] = T.Hazard;
-  tiles[27 * W + 11] = T.Up;     // the gate
   const c = plan.castle!;
+  const short = plan.name.replace(/^The /, '');
+  const rooms: CastleRoom[] = [
+    { kind: 'throne', name: 'the throne room', x: 9, y: 1, w: 13, h: 7 },
+    { kind: 'chapel', name: 'the chapel', x: 1, y: 1, w: 7, h: 6 },
+    { kind: 'treasury', name: 'the treasury', x: 23, y: 1, w: 7, h: 6 },
+    { kind: 'hall', name: `the great hall of ${short}`, x: 7, y: 9, w: 17, h: 9 },
+    { kind: 'armory', name: 'the armory', x: 1, y: 10, w: 5, h: 7 },
+    { kind: 'library', name: 'the library', x: 25, y: 10, w: 5, h: 7 },
+    { kind: 'courtyard', name: 'the courtyard', x: 2, y: 19, w: 27, h: 16 },
+  ];
+  for (const r of rooms) rect(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1);
+  for (const [x, y] of [[8, 4], [22, 4], [15, 8], [6, 13], [24, 13], [15, 18]]) tiles[y * W + x] = T.Floor; // doors
+  rect(15, 3, 15, 18, T.Carpet);
+  tiles[2 * W + 15] = T.Throne;
+  for (const [x, y] of [[11, 3], [19, 3], [11, 6], [19, 6], [8, 10], [22, 10], [8, 16], [22, 16]]) tiles[y * W + x] = T.Pillar;
+  // Banquet tables: two long boards each side of the carpet.
+  for (const y of [11, 15]) { rect(9, y, 13, y, T.Counter); rect(17, y, 21, y, T.Counter); }
+  tiles[2 * W + 4] = T.Altar;
+  tiles[13 * W + 2] = T.Counter;           // the smith's counter
+  rect(25, 10, 29, 10, T.Counter);         // the library's shelves
+  tiles[30 * W + 24] = T.Counter;          // the merchant's stall
+  // The courtyard: gravel walks (gate to hall, and across), trees along the walls, the fountain.
+  rect(15, 19, 15, 34, T.Road); rect(3, 26, 27, 26, T.Road); rect(13, 23, 17, 25, T.Road);
+  for (const [x, y] of [[3, 20], [6, 20], [24, 20], [27, 20], [3, 33], [27, 33], [27, 23], [3, 23], [11, 33], [19, 33]]) tiles[y * W + x] = T.Tree;
+  rect(14, 24, 16, 24, T.Hazard);          // the courtyard fountain
+  const dummies = [{ x: 21, y: 28 }, { x: 24, y: 28 }];
+  for (const d of dummies) tiles[d.y * W + d.x] = T.Hedge;   // solid; drawn as dummies
+  tiles[2 * W + 26] = T.Hedge;             // the royal chest (solid; drawn by town-life decor)
+  tiles[35 * W + 15] = T.Up;               // the gate
   const h = ihash(plan.seed ^ 0xc0de, hashId(plan.id), 1);
   const GUARDS = ['Sir Bram', 'Dame Ilsa', 'Sir Oswin', 'Dame Petra', 'Sir Tobin', 'Dame Wren'];
   const SMITHS = ['Hagen', 'Marta', 'Orrin', 'Bess'];
   const MERCHANTS = ['Pim', 'Sella', 'Quill', 'Rudd'];
   const SAGES = ['Elder Maelis', 'Elder Thorne', 'Elder Sabine', 'Elder Corvo'];
+  const GUESTS = ['Lady Fenna', 'Lord Ambry', 'the Court Jester', 'Baroness Quell', 'the Royal Cook', 'Squire Tam', 'the Bard Lio'];
+  const g = (k: number) => GUARDS[(h >>> k) % 6];
   const npcs: Npc[] = [
-    { role: 'ruler', name: `${c.title} ${c.ruler}`, at: { x: 11, y: 2 } },
-    { role: 'guard', name: GUARDS[h % 6], at: { x: 10, y: 26 } },
-    { role: 'guard', name: GUARDS[(h >>> 3) % 6 === h % 6 ? (h % 6 + 1) % 6 : (h >>> 3) % 6], at: { x: 12, y: 26 } },
-    { role: 'guard', name: GUARDS[(h >>> 6) % 6], at: { x: 9, y: 2 } },
-    { role: 'guard', name: GUARDS[(h >>> 9) % 6], at: { x: 13, y: 2 } },
-    { role: 'smith', name: SMITHS[(h >>> 12) % 4], at: { x: 1, y: 12 } },
-    { role: 'merchant', name: MERCHANTS[(h >>> 14) % 4], at: { x: 21, y: 12 } },
-    { role: 'sage', name: SAGES[(h >>> 16) % 4], at: { x: 19, y: 2 } },
+    { role: 'ruler', name: `${c.title} ${c.ruler}`, at: { x: 15, y: 2 } },
+    { role: 'guard', name: g(0), at: { x: 14, y: 34 } },
+    { role: 'guard', name: g(3) === g(0) ? GUARDS[(h % 6 + 1) % 6] : g(3), at: { x: 16, y: 34 } },
+    { role: 'guard', name: g(6), at: { x: 13, y: 2 } },
+    { role: 'guard', name: g(9), at: { x: 17, y: 2 } },
+    { role: 'smith', name: SMITHS[(h >>> 12) % 4], at: { x: 1, y: 13 } },
+    { role: 'merchant', name: MERCHANTS[(h >>> 14) % 4], at: { x: 25, y: 30 } },
+    { role: 'sage', name: SAGES[(h >>> 16) % 4], at: { x: 27, y: 12 } },
+    { role: 'priest', name: 'the chaplain', at: { x: 6, y: 2 } },
+    // Knights sparring in the ring, and guests at the banquet.
+    { role: 'guard', name: GUARDS[(h >>> 18) % 6], at: { x: 6, y: 28 }, act: 'spar' },
+    { role: 'guard', name: GUARDS[(h >>> 21) % 6 === (h >>> 18) % 6 ? ((h >>> 18) % 6 + 3) % 6 : (h >>> 21) % 6], at: { x: 9, y: 28 }, act: 'spar' },
+    ...[[10, 10], [12, 12], [20, 10], [18, 12], [10, 14], [20, 16]].map(([x, y], k) => ({ role: 'villager' as const, name: GUESTS[(h + k * 3) % GUESTS.length], at: { x, y }, act: 'feast' as const })),
   ];
-  // The gate guards stand aside of the gate path (x 10 and 12 at the bottom row of the courtyard).
   const stops: Stop[] = [
-    { at: { x: 3, y: 12 }, kind: 'smith' },
-    { at: { x: 19, y: 12 }, kind: 'merchant' },
-    { at: { x: 11, y: 3 }, kind: 'ruler' },
-    { at: { x: 3, y: 4 }, kind: 'chapel' },
-    { at: { x: 19, y: 4 }, kind: 'sage' },
-    { at: { x: 11, y: 26 }, kind: 'exit' },
+    { at: { x: 7, y: 30 }, kind: 'spar' },
+    { at: { x: 23, y: 30 }, kind: 'merchant' },
+    { at: { x: 15, y: 13 }, kind: 'banquet' },
+    { at: { x: 3, y: 13 }, kind: 'smith' },
+    { at: { x: 27, y: 13 }, kind: 'sage' },
+    { at: { x: 15, y: 3 }, kind: 'ruler' },
+    { at: { x: 4, y: 4 }, kind: 'chapel' },
+    { at: { x: 26, y: 3 }, kind: 'treasury' },
+    { at: { x: 15, y: 34 }, kind: 'exit' },
   ];
-  return { w: W, h: H, tiles, start: { x: 11, y: 26 }, up: { x: 11, y: 27 }, down: null, chests: [], miniBoss: null, boss: null, portal: null, npcs, stops };
+  return {
+    w: W, h: H, tiles, start: { x: 15, y: 34 }, up: { x: 15, y: 35 }, down: null, chests: [], miniBoss: null, boss: null, portal: null, npcs, stops,
+    rooms, royal: { x: 26, y: 2 }, sparring: [{ x: 7, y: 28 }], dummies, beds: [{ x: 10, y: 21 }, { x: 20, y: 21 }, { x: 11, y: 30 }, { x: 19, y: 30 }],
+  };
 }
 
 export const VILLAGERS = ['Old Tam', 'Mira', 'Little Pip', 'Goodwife Ada', 'Bertram', 'Nell', 'Farmer Joss', 'Wenna', 'Ulric', 'Dot', 'Captain Rook', 'Sefa', 'Old Hessa', 'Brin', 'Goodman Alder', 'Lark', 'Fenwick', 'Tilly'];

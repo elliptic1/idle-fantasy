@@ -853,15 +853,15 @@ function armoryHint() {
 }
 
 /** Armory shop sheet (FF-style): the keeper's line, NEW on a first visit, Tier N stock for every hero. */
-let armoryOpen: { tier: number; town: string; keeper: string; line: string; first: boolean } | null = null;
+let armoryOpen: { tier: number; town: string; keeper: string; line: string; first: boolean; discount?: number } | null = null;
 function showArmory(shop = armoryOpen) {
   if (!shop) return;
   armoryOpen = shop;
   showSheet('armory', `${shop.town} Armory`);
   const head = node('div', `armory-banner${shop.first ? ' fresh' : ''}`);
-  head.append(node('strong', '', `${shop.first ? 'NEW! ' : ''}Tier ${shop.tier} gear`), node('small', '', `${shop.keeper}: \u201c${shop.line}\u201d`));
+  head.append(node('strong', '', `${shop.first ? 'NEW! ' : ''}Tier ${shop.tier} gear${shop.discount ? ` · ${Math.round(shop.discount * 100)}% off for friends` : ''}`), node('small', '', `${shop.keeper}: \u201c${shop.line}\u201d`));
   content.append(poolBar('pool-gold', 'gold', 'gold to spend'), head);
-  const stock = armoryStock(game, shop.tier);
+  const stock = armoryStock(game, shop.tier, shop.discount ?? 0);
   game.heroes.forEach((h, hero) => {
     const label = node('h2', 'hero-label', heroNames[hero]);
     label.append(node('span', '', jobs[h.job].name));
@@ -882,7 +882,7 @@ function showArmory(shop = armoryOpen) {
         text.append(node('strong', '', card.name), node('small', '', `${slots[slot % 3]} · ${card.stats} · Lv ${cur.level} kept`));
         const buy = button(`${format(item.price)}\u00a0G`, 'buy', () => {
           const gs0 = tele.gearScore(game);
-          if (!buyAt(game, slot, shop.tier)) return;
+          if (!buyAt(game, slot, shop.tier, shop.discount ?? 0)) return;
           tele.armoryBuy(game, slot, shop.tier, item.price, 'manual', gs0);
           sfx('loot');
           showNotice({ title: `${card.name}!`, detail: `Tier ${shop.tier} for ${heroNames[hero]} · level ${cur.level} kept.`, gear: slot, tone: 'loot' });
