@@ -95,6 +95,8 @@ export interface Game {
   openChests?: OpenChest[];
   /** The player has dragged to steer at least once: the drag hint is gone for good (t392u). */
   dragged?: boolean;
+  /** Settings "Keep screen on" (Todd, 2026-12-11: an idle game left running): default on. */
+  keepAwake?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
   econ?: number;
   /**
@@ -116,7 +118,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
     iap: { granted: [], owned: [] },
     // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
-    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false, hometown: false,
+    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false, keepAwake: true, hometown: false,
     modules: { armories: { ...ARMORY_DEFAULTS, version: 1 } },
   };
 }
@@ -1059,6 +1061,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     g.openChests = sanitizeOpenChests(g.openChests);
     // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
     g.dragged = g.dragged === true;
+    // Keep screen on (additive: still version 4): on unless the player turned it off.
+    g.keepAwake = g.keepAwake !== false;
     // Hometown opening (additive: still version 4): a save from before it has already left home.
     if (typeof g.hometown !== 'boolean') g.hometown = true;
     // t381u: a save from before real armories knows and has visited every tier it could already buy.

@@ -14,6 +14,7 @@ import { generate } from './sprite-forge.js';
 import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
+import { createKeepAwake, keepAwakeBridge } from './keepAwake';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
@@ -125,6 +126,9 @@ const keys = new Set<string>();
 let panel = '';
 let active = !document.hidden;
 let androidActive = true;
+// Keep screen on (Todd: an idle game is left running): from launch, the splash included, while the
+// app is in front and the setting is on (default). updateActivity() releases it in the background.
+const keepAwake = createKeepAwake(keepAwakeBridge(), game.keepAwake !== false, active);
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
 let townScene = false;         // the hometown opening is on screen: the world waits (no walking, no XP)
@@ -2097,6 +2101,7 @@ function showSettings() {
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); analytics.settingChange('spell_effects', vfxReduced() ? 'reduced' : 'full'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
+    toggle(() => game.keepAwake !== false ? 'Keep screen on: on' : 'Keep screen on: off', () => { game.keepAwake = game.keepAwake === false; keepAwake.setEnabled(game.keepAwake); save(); sfx('select'); analytics.settingChange('keep_screen_on', game.keepAwake); }),
     toggle(() => armoryState(game).auto ? 'Armory auto-buy: on' : 'Armory auto-buy: off', () => { const st = armoryState(game); st.auto = !st.auto; sfx('select'); save(); analytics.settingChange('armory_auto', st.auto); }),
     ...(native ? [toggle(() => notifyState(game).on ? 'Travel notifications: on' : 'Travel notifications: off', () => {
       const st = notifyState(game);
@@ -2463,6 +2468,7 @@ function updateActivity() {
   const open = androidActive && !document.hidden;
   if (open === active) return;
   active = open;
+  keepAwake.setForeground(open);   // released in the background, back on return
   if (open) {
     analytics.appOpen('resume', hiddenAt === null ? undefined : Date.now() - hiddenAt);   // [analytics] a new app session
     const longAway = splashOnResume(hiddenAt, Date.now());
