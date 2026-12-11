@@ -27,23 +27,35 @@ export const ASK_FROM_QUEST = 4;
 const CHANNEL = 'travel';
 
 type LN = typeof import('@capacitor/local-notifications').LocalNotifications;
-let plugin: Promise<LN | null> | null = null;
-function ln(): Promise<LN | null> {
-  if (!Capacitor.isNativePlatform()) return Promise.resolve(null);
-  plugin ??= import('@capacitor/local-notifications')
-    .then(async m => {
-      try { await m.LocalNotifications.createChannel({ id: CHANNEL, name: 'Travel', description: 'Your party\'s journey: arrivals, boss doors, and when they need upgrades', importance: 3 }); } catch { /* old Android / web */ }
-      return m.LocalNotifications;
+/**
+ * The plugin is a Capacitor proxy: any property read becomes a native call, `then` included. It
+ * must never be resolved from a promise or awaited (the thenable check calls `proxy.then()`, which
+ * Android rejects: "LocalNotifications.then() is not implemented", and the promise never settles).
+ * So it travels boxed: `{ ln }`.
+ */
+export type LNBox = { ln: LN };
+/** Load the plugin once (createChannel first); null when it is missing. Exported for the tests. */
+export function loadPlugin(load: () => Promise<{ LocalNotifications: LN }>): Promise<LNBox | null> {
+  return load()
+    .then(async (m): Promise<LNBox> => {
+      const ln = m.LocalNotifications;
+      try { await ln.createChannel({ id: CHANNEL, name: 'Travel', description: 'Your party\'s journey: arrivals, boss doors, and when they need upgrades', importance: 3 }); } catch { /* old Android / web */ }
+      return { ln };
     })
     .catch(() => null);
-  return plugin;
+}
+let plugin: Promise<LNBox | null> | null = null;
+/** The boxed plugin (null on the web). Unbox it after the await: `const p = (await ln())?.ln`. */
+function ln(): Promise<LNBox | null> {
+  if (!Capacitor.isNativePlatform()) return Promise.resolve(null);
+  return plugin ??= loadPlugin(() => import('@capacitor/local-notifications'));
 }
 
 /** Ask for the notification permission once, at the first long leg (call while in the foreground). */
 export async function maybeAsk(g: Game, mainQuestN: number) {
   const st = notifyState(g);
   if (st.asked || !st.on || mainQuestN < ASK_FROM_QUEST) return;
-  const p = await ln();
+  const p = (await ln())?.ln;
   if (!p) return;
   st.asked = true;
   try {
@@ -54,7 +66,7 @@ export async function maybeAsk(g: Game, mainQuestN: number) {
 
 /** Cancel everything this game scheduled. */
 export async function cancelAll() {
-  const p = await ln();
+  const p = (await ln())?.ln;
   if (!p) return;
   try { await p.cancel({ notifications: ALL_NOTIFY_IDS.map(id => ({ id })) }); } catch { /* none pending */ }
 }
@@ -74,7 +86,7 @@ export function planFor(g: Game, now: number): Planned[] {
 
 /** Re-plan: cancel what is pending, then schedule from a fresh forecast. Safe to call often. */
 export async function reschedule(g: Game, now = Date.now()) {
-  const p = await ln();
+  const p = (await ln())?.ln;
   if (!p) return;
   await cancelAll();
   const st = notifyState(g);
