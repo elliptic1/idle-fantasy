@@ -194,3 +194,140 @@ test('a won fight: party.ts draws each hero dancing with directional sprites, a 
   const second = [0, 1, 2, 3].map(i => JSON.stringify(P.heroDance(i).steps));
   assert.ok(second.some((s, i) => s !== first[i]), 'a different dance next fight');
 });
+
+// ---- GB-136b: turning the short way ---------------------------------------------------------
+// Todd: "when the guy on the right runs back and spins clockwise, it's like he's going around way
+// too far ... have each person, depending on where they're standing, make a better decision about
+// how to turn to face the monster again."
+
+const CW = ['up', 'right', 'down', 'left'];
+/** Quarter turns between two facings (0, 1 or 2). */
+const qdist = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 4) % 4; return d === 3 ? 1 : d; };
+/** +1 clockwise / -1 counterclockwise for a quarter turn a -> b (seen from above). */
+const sense = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 4) % 4; return d === 1 ? 1 : d === 3 ? -1 : 0; };
+
+test('shortestTurnSteps: always the fewest quarter turns, a half turn by the hero\'s own side', () => {
+  for (const from of FACINGS) for (const to of FACINGS) for (const side of [-1, 1]) {
+    const st = M.shortestTurnSteps(from, to, side);
+    assert.equal(st.length, qdist(from, to), `${from}->${to} side ${side}: ${st}`);
+    let at: string = from;
+    for (const f of st) { assert.equal(qdist(at, f), 1, `${from}->${to}: ${at}->${f} is a quarter turn`); at = f; }
+    assert.equal(at, to);
+  }
+  // home from the camera: the right-hand heroes counterclockwise (via their right), the left clockwise
+  assert.deepEqual(M.shortestTurnSteps('down', 'up', 1), ['right', 'up']);
+  assert.deepEqual(M.shortestTurnSteps('down', 'up', -1), ['left', 'up']);
+  assert.equal(M.turnSense('down', M.shortestTurnSteps('down', 'up', 1)), -1);
+  assert.equal(M.turnSense('down', M.shortestTurnSteps('down', 'up', -1)), 1);
+  // already side-on: one step, whichever side it stands
+  for (const side of [-1, 1]) {
+    assert.deepEqual(M.shortestTurnSteps('right', 'up', side), ['up']);
+    assert.deepEqual(M.shortestTurnSteps('left', 'up', side), ['up']);
+  }
+  // profile to profile goes through the front, not the back
+  assert.deepEqual(M.shortestTurnSteps('left', 'right', 1), ['down', 'right']);
+  // turnFacingAt: holds `from` through a one-step turn, splits a half turn's time
+  assert.equal(M.turnFacingAt('right', 'up', 1, 0.5), 'right');
+  assert.equal(M.turnFacingAt('down', 'up', 1, 0.5), 'right');
+  assert.equal(M.turnFacingAt('down', 'up', -1, 0.5), 'left');
+  assert.equal(M.turnFacingAt('down', 'up', -1, 1), 'up');
+});
+
+/** Whether the side-view body sprites drawn this frame were mirrored (facing left). */
+const mirrored = new Set<boolean>();
+const sideBodies = new Set<unknown>();
+const plainDraw = api.drawImage as (img: unknown) => void;
+api.drawImage = (img: unknown) => { plainDraw(img); if (sideBodies.has(img)) mirrored.add(m[0] < 0); };
+
+/**
+ * Run one turn through party.ts and return the facings hero i is drawn with, frame by frame,
+ * collapsed (no repeats). The back view (the arc pose, not a walker sprite) reads 'up'.
+ */
+function turnFaces(g: E.Game, hero: number, b: any, target: number) {
+  let clock = 0;
+  for (let k = 0; k < 240; k++) { clock += DT; P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop); }
+  P.queueTurn(b, hero, 10, false, null, null, target);
+  const sets = spritesOf(g, hero);
+  sideBodies.clear(); for (const c of sets.right) sideBodies.add(c);
+  const seq: string[] = ['up'];
+  let t = 0, turnEnd = false, side = 0;
+  while (t < 2.5) {
+    clock += DT; t += DT;
+    P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop);
+    mirrored.clear();
+    draw(g, hero, b, clock);
+    // left and right share the side sprites, mirrored: tell them apart by the mirror
+    const f = facingDrawn(sets).filter(x => x === 'left' ? mirrored.has(true) : x === 'right' ? mirrored.has(false) : true);
+    assert.ok(f.length <= 1, `one facing at a time (${f})`);
+    const face = f[0] ?? 'up';
+    if (face !== seq.at(-1)) seq.push(face);
+    const s = P.stepInfo(hero);
+    if (s.back >= 0) side = P.turnSideOf(hero);
+    if (!P.turnsBusy(b)) turnEnd = true;
+    if (turnEnd && s.back < 0 && !s.out && s.k === 0) break;
+  }
+  return { seq, side };
+}
+
+test('every hero turns the short way through the real battle code: lone and group fights, melee and ranged', () => {
+  const g = E.newGame(0, 4242);
+  const jobs0 = g.heroes.map(h => h.job);
+  let checked = 0;
+  for (let rot = 0; rot < 4; rot++) {   // every job in every place in the line (melee and ranged)
+    g.heroes.forEach((h, i) => { h.job = jobs0[(i + rot) % 4]; });
+    for (const fight of ['lone', 'group'] as const) for (const target of fight === 'lone' ? [0] : [0, 1, 2]) for (const hero of [0, 1, 2, 3]) {
+      const b = fight === 'lone' ? lone() : group();
+      const { seq, side } = turnFaces(g, hero, b, target);
+      const where = `${fight} tgt ${target} hero ${hero} jobs ${g.heroes.map(h => h.job)}: ${seq.join('>')}`;
+      // never a 180° flip in one frame: every change of facing is a quarter turn
+      for (let k = 1; k < seq.length; k++) assert.equal(qdist(seq[k - 1], seq[k]), 1, where);
+      assert.equal(seq.at(-1), 'up', `${where}: ends back to the foe`);
+      // the return turn: from the last facing that is not the back view to the back view, minimal
+      const homeAt = seq.lastIndexOf('down') >= 0 ? seq.lastIndexOf('down') : seq.length - 2;
+      const ret = seq.slice(homeAt);
+      assert.equal(ret.length - 1, qdist(ret[0], 'up'), `${where}: return turn is minimal`);
+      // a half turn home goes the hero's way: right of the foe counterclockwise, left clockwise
+      if (ret.length === 3) assert.equal(sense(ret[0], ret[1]), side > 0 ? -1 : 1, where);
+      checked++;
+    }
+  }
+  assert.equal(checked, 4 * 4 * 4);
+  g.heroes.forEach((h, i) => { h.job = jobs0[i]; });
+});
+
+test('left and right heroes turn back to the foe opposite ways (lone fight)', () => {
+  const g = E.newGame(0, 4242);
+  const turnOf = (hero: number) => {
+    const { seq } = turnFaces(g, hero, lone(), 0);
+    const k = seq.length - 2;   // the facing just before the back view returns
+    return sense(seq[k], 'up');
+  };
+  const senses = [0, 1, 2, 3].map(turnOf);
+  assert.deepEqual(senses, [1, 1, -1, -1], `clockwise on the left, counterclockwise on the right (${senses})`);
+  // the far-right hero runs home side-on: one quarter turn back, not round through its left
+  const { seq } = turnFaces(g, 3, lone(), 0);
+  assert.deepEqual(seq.slice(seq.indexOf('up', 1)), ['up', 'right', 'up'], `hero 3 strikes, runs home side-on, one quarter turn back (${seq.join('>')})`);
+  const s0 = turnFaces(g, 0, lone(), 0).seq;
+  assert.deepEqual(s0.slice(s0.indexOf('up', 1)), ['up', 'left', 'up'], `hero 0 mirrors it (${s0.join('>')})`);
+});
+
+test('the victory dance never flips 180° in one frame (spins still go all the way round)', () => {
+  let spins = 0;
+  for (let fight = 0; fight < 60; fight++) for (let hero = 0; hero < 4; hero++) {
+    const d = M.makeDance(M.danceSeed(fight, hero), hero);
+    const side = hero < 2 ? -1 : 1;
+    let prev = 'up';
+    const seen: string[] = [];
+    for (let t = 0; t < M.danceLength(d) + 0.1; t += 0.004) {
+      const f = M.danceAt(d, t, side).face;
+      if (f !== prev) { assert.equal(qdist(prev, f), 1, `fight ${fight} hero ${hero} t ${t.toFixed(3)}: ${prev}->${f}`); seen.push(f); prev = f; }
+    }
+    if (d.some(s => s.move === 'spin')) spins++;
+  }
+  assert.ok(spins > 20, 'spins were in the mix');
+  // a spin on its own still turns through all four facings
+  const spin = [{ move: 'spin' as const, dur: 0.4, side: 1 as const }];
+  const faces = new Set<string>();
+  for (let t = 0; t < 0.4; t += 0.004) faces.add(M.danceAt(spin, t, 1, 'down').face);
+  assert.equal(faces.size, 4);
+});

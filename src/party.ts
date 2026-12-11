@@ -44,7 +44,7 @@ import type { SpellPlan } from './jobs/vfx/gen';
 import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
-import { RUN_BACK, RUN_RATE, TURN_IN, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
+import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -296,10 +296,27 @@ function runAct(i: number, wType: string): DanceFrame | null {
     return { face: runFacing(v[0], v[1], false), pose: run, lift: 0, dx: 0 };
   }
   if (retAge[i] < 0 && !wasOut[i]) return null;
-  const v = retVec[i];
-  if (retAge[i] < runBack()) return { face: runFacing(v[0], v[1], true), pose: run, lift: 0, dx: 0 };
-  return { face: v[0] >= 0 ? 'right' : 'left', pose: POSE.IDLE + 1, lift: 0, dx: 0 };
+  const v = retVec[i], home = runFacing(v[0], v[1], true), side = runSide(i);
+  if (retAge[i] < runBack()) {
+    // GB-136b: a half turn from the foe to the camera goes through the hero's own side's profile
+    const st = shortestTurnSteps('up', home, side);
+    const face = st.length > 1 && retAge[i] < runBack() * TURN_OUT ? st[0] : home;
+    return { face, pose: run, lift: 0, dx: 0 };
+  }
+  // home: turn back to the foe the short way (right of it counterclockwise, left clockwise)
+  const face = turnFacingAt(home, 'up', side, clamp((retAge[i] - runBack()) / turnIn(), 0, 1));
+  return face === 'up' ? null : { face, pose: POSE.IDLE + 1, lift: 0, dx: 0 };
 }
+/**
+ * Which side of the foe hero i stands on (+1 right, -1 left), for the way it turns: the side it
+ * ran in from, else its place in the line (heroes 0-1 left of centre, 2-3 right).
+ */
+function runSide(i: number) {
+  const v = retVec[i][0];
+  return Math.abs(v) > 0.05 ? (v < 0 ? 1 : -1) : Math.sign(baseSide(i)) || (i < 2 ? -1 : 1);
+}
+/** Tests: which side of the foe hero i turns by (+1 right: counterclockwise home, -1 left: clockwise). */
+export function turnSideOf(i: number) { return runSide(i); }
 
 // GB-136: the victory dance, generated afresh for every hero every fight (battle-moves.ts).
 let danceFight = Math.floor(Math.random() * 1e9);
@@ -322,7 +339,7 @@ function trackDance(b: BattleView | null, dt: number) {
 }
 /** Hero i's dance frame now (null: no dance on). */
 function danceAct(i: number): DanceFrame | null {
-  return danceT >= 0 && dances[i].length ? danceAt(dances[i], danceT + i * 0.05) : null;
+  return danceT >= 0 && dances[i].length ? danceAt(dances[i], danceT + i * 0.05, Math.sign(baseSide(i)) || (i < 2 ? -1 : 1)) : null;
 }
 
 // ---- presentation speed (Settings) ------------------------------------------------------

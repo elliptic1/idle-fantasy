@@ -1,6 +1,7 @@
 // GB-136: render the battle-turns contact sheet in headless Chrome (real canvas, the game's
 // own walker()) and save them as PNGs.
 //   node tools/battle-shot.mjs [outdir]       # default ~/if-screenshots
+//   SHEET=turn node tools/battle-shot.mjs     # GB-136b: the short turn home, left and right heroes
 // Needs playwright (an npx cache copy is fine: PLAYWRIGHT=/path/to/node_modules/playwright).
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
@@ -17,7 +18,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 try {
   const page = await browser.newPage();
   page.on('pageerror', e => console.error('page error:', e.message));
-  for (const [name, qs] of [['battle-turns-sheet', '']]) {
+  for (const [name, qs] of (process.env.SHEET === 'turn' ? [['battle-turn-short', 'sheet=turn']] : [['battle-turns-sheet', '']])) {
     await page.goto(`${url}tools/battle-shot/index.html?${qs}`);
     await page.waitForFunction(() => window.done === true, null, { timeout: 60000 });
     await page.locator('#c').screenshot({ path: `${out}/${name}.png` });

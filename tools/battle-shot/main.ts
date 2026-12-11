@@ -66,6 +66,12 @@ const turnUntil = (hero: number, when: (s: ReturnType<typeof P.stepInfo>, t: num
   snap({ label, b, mark: hero });
 };
 const name = (i: number) => JOBS[g.heroes[i].job].name;
+// GB-136b (?sheet=turn): the turn home, short way round: left heroes clockwise, right counterclockwise
+if (new URLSearchParams(location.search).get('sheet') === 'turn') {
+  for (const hero of [1, 2, 3]) for (const [at, what] of [[0.02, 'turning out'], [0.2, 'running home'], [0.42 + 0.03, 'turning in'], [0.42 + 0.12, 'turning in, late']] as const) {
+    turnUntil(hero, s => s.back >= at, `${hero} ${name(hero)}: ${what} ${at.toFixed(2)}`);
+  }
+} else {
 turnUntil(1, (_s, t) => t >= 0.13, `${name(1)}: running in (2x the old step)`);
 turnUntil(0, (_s, t) => t >= 0.13, `${name(0)}: running in, side-on`);
 turnUntil(1, (_s, t) => t >= 0.42, `${name(1)}: the strike, at the foe`);
@@ -81,6 +87,7 @@ for (const [fight, label] of [[500, 'fight A'], [9001, 'fight B']] as const) {
     while (t < at) { clock += DT; t += DT; b.done = Math.max(0.001, b.done - DT); P.partyFrame(clock, g, b); }
     snap({ label: `victory dance, ${label}, ${at.toFixed(2)} s`, b });
   }
+}
 }
 
 (window as unknown as { done: boolean }).done = true;
