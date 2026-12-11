@@ -5,6 +5,7 @@ import { ALL_PRODUCT_IDS, gemProductById, productById, type GemProduct, type Pro
 import { earnGems, gemCount, gemsOf } from '../gems';
 import { packUnavailableMessage } from './gempacks';
 import { analytics } from '../analytics';
+import type { RestoreOutcome } from './restore';
 
 // Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
 // Rewards are granted only for purchases Play reports as PURCHASED. Tokens are recorded in the
@@ -22,6 +23,8 @@ interface IdleBillingPlugin {
   purchase(o: { id: string }): Promise<{ launched: boolean; responseCode: number }>;
   getPurchases(): Promise<{ purchases: NativePurchase[] }>;
   finish(o: { token: string; consume: boolean }): Promise<{ ok: boolean; responseCode: number }>;
+  /** iOS only (IdleBillingPlugin.swift): AppStore.sync(), then unfinished + current entitlements. Not on Android. */
+  restorePurchases(): Promise<{ purchases: NativePurchase[]; synced: boolean }>;
   addListener(event: 'purchasesUpdated', fn: (e: { purchases: NativePurchase[]; snapshot?: boolean; canceled?: boolean; error?: number }) => void): Promise<PluginListenerHandle>;
 }
 
@@ -54,6 +57,8 @@ export class Shop {
   private loggedPending = new Set<string>();
   private connecting = false;
   private listening = false;
+  /** An iOS "Restore Purchases" is running. */
+  restoring = false;
 
   constructor(private readonly game: Game, private readonly events: ShopEvents) {}
 
@@ -102,6 +107,33 @@ export class Shop {
     if (this.state === 'unavailable') return this.start();
     if (this.state !== 'ready') return;
     try { await this.process((await IdleBilling.getPurchases()).purchases, true); } catch { /* retried on next connect */ }
+  }
+
+  /**
+   * iOS "Restore Purchases" (shown only on iOS, see restore.ts): AppStore.sync() then grant/own
+   * whatever StoreKit reports, through the same ledger as every other purchase (never twice).
+   */
+  async restorePurchases(): Promise<RestoreOutcome> {
+    if (this.state === 'web') return { kind: 'unsupported' };
+    if (this.restoring) return { kind: 'busy' };
+    if (this.state !== 'ready') {
+      await this.start();
+      if ((this.state as ShopState) !== 'ready') return { kind: 'unavailable' };
+    }
+    this.restoring = true;
+    this.events.changed();
+    const before = new Set(this.game.iap.owned);
+    try {
+      const r = await IdleBilling.restorePurchases();
+      await this.process(r.purchases ?? [], true);
+      const owned = [...this.game.iap.owned];
+      return { kind: 'done', synced: r.synced !== false, owned, restored: owned.filter(id => !before.has(id)) };
+    } catch {
+      return { kind: 'failed' };
+    } finally {
+      this.restoring = false;
+      this.events.changed();
+    }
   }
 
   /** Freeze the offers for this shop visit (the numbers on the buttons). */

@@ -121,6 +121,66 @@
       "productID": "com.tbse.idlefantasy.bundle.starter",
       "referenceName": "Starter Bundle",
       "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "6760000009",
+      "localizations": [
+        {
+          "description": "80 Purple Gems",
+          "displayName": "Pouch of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.80",
+      "referenceName": "Pouch of Gems",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6760000010",
+      "localizations": [
+        {
+          "description": "450 Purple Gems",
+          "displayName": "Bag of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.450",
+      "referenceName": "Bag of Gems",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "9.99",
+      "familyShareable": false,
+      "internalID": "6760000011",
+      "localizations": [
+        {
+          "description": "1,000 Purple Gems",
+          "displayName": "Chest of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.1000",
+      "referenceName": "Chest of Gems",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "19.99",
+      "familyShareable": false,
+      "internalID": "6760000012",
+      "localizations": [
+        {
+          "description": "2,200 Purple Gems",
+          "displayName": "Hoard of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.2200",
+      "referenceName": "Hoard of Gems",
+      "type": "Consumable"
     }
   ],
   "settings": {

@@ -5,10 +5,30 @@ import Capacitor
 /// StoreKit 2 backend for the IdleBilling bridge. Mirrors the JS contract of the Android
 /// BillingPlugin.java (src/iap/billing.ts is shared): connect, queryProducts, purchase,
 /// getPurchases, finish, and a "purchasesUpdated" event. A purchase "token" is the StoreKit
-/// transaction id, so the save's granted-token ledger works unchanged.
+/// transaction id, so the save's granted-token ledger works unchanged. iOS adds restorePurchases
+/// (AppStore.sync) for the "Restore Purchases" button App Review requires.
 @available(iOS 15.0, *)
 public final class IdleStore {
     public static let shared = IdleStore()
+
+    /// Every product the game sells, mirroring src/iap/catalog.ts (PRODUCTS + GEM_PRODUCTS) and
+    /// IdleFantasy.storekit. All consumable except the Starter Bundle (non-consumable).
+    /// tests/ios-port.test.ts keeps the three lists identical.
+    public static let productIDs: [String] = [
+        "com.tbse.idlefantasy.gold.sack",
+        "com.tbse.idlefantasy.gold.chest",
+        "com.tbse.idlefantasy.gold.vault",
+        "com.tbse.idlefantasy.xp.scroll",
+        "com.tbse.idlefantasy.xp.tome",
+        "com.tbse.idlefantasy.xp.grimoire",
+        "com.tbse.idlefantasy.timeskip.4h",
+        "com.tbse.idlefantasy.bundle.starter",
+        "com.tbse.idlefantasy.gems.80",
+        "com.tbse.idlefantasy.gems.450",
+        "com.tbse.idlefantasy.gems.1000",
+        "com.tbse.idlefantasy.gems.2200",
+    ]
+    public static let nonConsumableIDs: Set<String> = ["com.tbse.idlefantasy.bundle.starter"]
     private var products: [String: Product] = [:]
     private var open: [String: Transaction] = [:]
     private var updates: Task<Void, Never>?
@@ -83,6 +103,15 @@ public final class IdleStore {
         return out
     }
 
+    /// Restore Purchases: ask the App Store to resync this Apple ID's transactions (may show a
+    /// sign-in sheet), then report them like getPurchases. If the sync fails or is cancelled, still
+    /// report what StoreKit already has on this device (synced = false).
+    public func restore() async -> (purchases: [[String: Any]], synced: Bool) {
+        var synced = true
+        do { try await AppStore.sync() } catch { synced = false }
+        return (await purchases(), synced)
+    }
+
     public func finish(token: String) async -> Bool {
         if let t = await MainActor.run(body: { open.removeValue(forKey: token) }) { await t.finish(); return true }
         for await r in Transaction.unfinished {
@@ -102,6 +131,7 @@ public class IdleBillingPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPurchases", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "restorePurchases", returnType: CAPPluginReturnPromise),
     ]
     private let store = IdleStore.shared
 
@@ -119,7 +149,8 @@ public class IdleBillingPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func queryProducts(_ call: CAPPluginCall) {
-        let ids = call.getArray("ids", String.self) ?? []
+        var ids = call.getArray("ids", String.self) ?? []
+        if ids.isEmpty { ids = IdleStore.productIDs }
         Task {
             do { call.resolve(["products": try await store.load(ids: ids).map(IdleStore.describe)]) }
             catch { call.reject("queryProducts failed: \(error.localizedDescription)") }
@@ -142,6 +173,13 @@ public class IdleBillingPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getPurchases(_ call: CAPPluginCall) {
         Task { call.resolve(["purchases": await store.purchases()]) }
+    }
+
+    @objc func restorePurchases(_ call: CAPPluginCall) {
+        Task {
+            let r = await store.restore()
+            call.resolve(["purchases": r.purchases, "synced": r.synced])
+        }
     }
 
     @objc func finish(_ call: CAPPluginCall) {

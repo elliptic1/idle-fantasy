@@ -43,7 +43,8 @@ import { danger, displayLevel, milestoneFoeLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
-import { DEV_BUY_LABEL, devConfirmView, gemPackView, isDevApp, packUnavailableMessage } from './iap/gempacks';
+import { DEV_BUY_LABEL, devConfirmView, gemPackView, isDevApp, packUnavailableMessage, setPackStore } from './iap/gempacks';
+import { RESTORE_LABEL, RESTORING_LABEL, restoreAvailable, restoreMessage } from './iap/restore';
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
@@ -2001,6 +2002,7 @@ function packState(): PackState {
 
 /** Store name shown in shop messages: Google Play on Android, the App Store on iOS. */
 const storeName = Capacitor.getPlatform() === 'ios' ? 'the App Store' : 'Google Play';
+if (Capacitor.getPlatform() === 'ios') setPackStore('appstore');
 
 /** Offers are frozen for a shop visit: recomputed only when the sheet opens (or after a purchase lands). */
 function showShop(refreeze = panel !== 'shop') {
@@ -2047,6 +2049,15 @@ function showShop(refreeze = panel !== 'shop') {
     if (q && !b.disabled) b.setAttribute('aria-label', `${p.name}, ${price}: ${now}`);
     row.append(shopIcon(p), info, b);
     content.append(row);
+  }
+  // iOS only (App Review): restore the non-consumable Starter Bundle via AppStore.sync(). Never on Android/web.
+  if (restoreAvailable(Capacitor.getPlatform()) && shop.state !== 'web') {
+    const rb = button(shop.restoring ? RESTORING_LABEL : RESTORE_LABEL, 'gem-cta shop-restore', () => {
+      sfx('select');
+      void shop.restorePurchases().then(r => { const m = restoreMessage(r); if (m) showNotice(m); if (panel === 'shop') showShop(); });
+    });
+    rb.disabled = shop.restoring;
+    content.append(rb);
   }
   if (shop.pendingIds.size) content.append(node('p', 'panel-meta', `Pending purchases are granted automatically once ${storeName} confirms them, with the amounts shown when you bought them.`));
   content.append(node('p', 'panel-meta', 'The amounts shown are exactly what you get. No loot boxes or random paid rewards. Everything in Idle Fantasy can be earned by playing.'));
@@ -2158,7 +2169,7 @@ function gemPackRow(p: GemProduct) {
     if (v.action === 'buy') void shop.buyGems(p.id);
     else if (v.action === 'dev') showDevGemConfirm(p);
     // Not buyable now (release): say why instead of a dead button.
-    else showNotice({ title: 'Gem packs', detail: shop.pendingIds.has(p.id) ? 'Waiting for Google Play to confirm this purchase.' : packUnavailableMessage(p, { state: shop.state, price: shop.prices.get(p.id) }) });
+    else showNotice({ title: 'Gem packs', detail: shop.pendingIds.has(p.id) ? `Waiting for ${storeName} to confirm this purchase.` : packUnavailableMessage(p, { state: shop.state, price: shop.prices.get(p.id) }) });
   });
   if (v.action === 'none') b.setAttribute('aria-disabled', 'true');
   if (v.action === 'dev') b.setAttribute('aria-label', `${DEV_BUY_LABEL}: ${p.name}, ${p.gems} Purple Gems, no charge`);

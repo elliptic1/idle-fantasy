@@ -34,10 +34,23 @@ final class StoreKitFlowTests: XCTestCase {
         session.disableDialogs = true
         session.clearTransactions()
         // StoreKit products directly through the plugin's store layer.
-        let ids = ["com.tbse.idlefantasy.gold.sack","com.tbse.idlefantasy.gold.chest","com.tbse.idlefantasy.gold.vault","com.tbse.idlefantasy.xp.scroll","com.tbse.idlefantasy.xp.tome","com.tbse.idlefantasy.xp.grimoire","com.tbse.idlefantasy.timeskip.4h","com.tbse.idlefantasy.bundle.starter"]
-        let prods = try await Product.products(for: ids)
+        // Mirrors src/iap/catalog.ts: id -> (USD price, non-consumable?).
+        let expected: [String: (String, Bool)] = [
+            "com.tbse.idlefantasy.gold.sack": ("0.99", false), "com.tbse.idlefantasy.gold.chest": ("2.99", false),
+            "com.tbse.idlefantasy.gold.vault": ("4.99", false), "com.tbse.idlefantasy.xp.scroll": ("0.99", false),
+            "com.tbse.idlefantasy.xp.tome": ("2.99", false), "com.tbse.idlefantasy.xp.grimoire": ("4.99", false),
+            "com.tbse.idlefantasy.timeskip.4h": ("2.99", false), "com.tbse.idlefantasy.bundle.starter": ("4.99", true),
+            "com.tbse.idlefantasy.gems.80": ("0.99", false), "com.tbse.idlefantasy.gems.450": ("4.99", false),
+            "com.tbse.idlefantasy.gems.1000": ("9.99", false), "com.tbse.idlefantasy.gems.2200": ("19.99", false),
+        ]
+        let prods = try await Product.products(for: Array(expected.keys))
         note("products=\(prods.count) " + prods.sorted { $0.id < $1.id }.map { "\($0.id)=\($0.displayPrice)" }.joined(separator: " "))
-        XCTAssertEqual(prods.count, 8)
+        XCTAssertEqual(prods.count, 12)
+        for p in prods {
+            guard let e = expected[p.id] else { XCTFail("unexpected \(p.id)"); continue }
+            XCTAssertEqual(p.price, Decimal(string: e.0), p.id)
+            XCTAssertEqual(p.type, e.1 ? .nonConsumable : .consumable, p.id)
+        }
 
         // Reload the game so its shop connects under the test session.
         for _ in 0..<20 { if webView() != nil { break }; await wait(1) }
@@ -76,6 +89,14 @@ final class StoreKitFlowTests: XCTestCase {
         note("shop buttons after: " + after)
         XCTAssertTrue(after.contains("Owned"), "starter bundle should be Owned")
         await mark("s10-starter-owned")
+
+        // iOS-only "Restore Purchases" (AppStore.sync + currentEntitlements): the bundle is reported as owned.
+        note("restore: " + (await js(clickBy + " const b = f(b => b.textContent.trim()==='Restore Purchases'); if (b) b.click(); return !!b")))
+        await wait(8)
+        let restored = await js("return [...document.querySelectorAll('.notice, [class*=notice]')].map(n => n.textContent.trim()).join(' / ').slice(0,300)")
+        note("after restore: " + restored)
+        XCTAssertTrue(restored.contains("Starter Bundle"), "restore should report the Starter Bundle")
+        await mark("s11-restore")
 
         // StoreKit side: both transactions exist and nothing is left unfinished.
         note("session transactions: \(session.allTransactions().map { "\($0.productIdentifier)" }.joined(separator: ","))")

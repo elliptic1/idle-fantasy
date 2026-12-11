@@ -33,14 +33,40 @@ export interface PackRowView {
 
 export const DEV_BUY_LABEL = 'DEV: test purchase';
 
+/**
+ * Which store sells the packs: Google Play (Android, the default) or the App Store (iOS port,
+ * set once by main.ts). Only the wording changes; Android text is exactly as before.
+ */
+export type PackStore = 'play' | 'appstore';
+let store: PackStore = 'play';
+export const setPackStore = (s: PackStore) => { store = s; };
+export const packStore = () => store;
+const TEXT = {
+  play: {
+    waiting: 'Waiting for Google Play to confirm', connecting: 'Connecting to Google Play…',
+    down: 'Google Play is not available right now. Try again later.', soon: 'Coming soon to Google Play',
+    stillConnecting: 'Still connecting to Google Play. Try again in a moment.',
+    billingDown: 'Google Play Billing is not available right now. Check that you are signed in to the Play Store, then try again.',
+    notListed: (name: string) => `${name} is not on Google Play yet. It is coming soon.`,
+  },
+  appstore: {
+    waiting: 'Waiting for the App Store to confirm', connecting: 'Connecting to the App Store…',
+    down: 'The App Store is not available right now. Try again later.', soon: 'Coming soon to the App Store',
+    stillConnecting: 'Still connecting to the App Store. Try again in a moment.',
+    billingDown: 'In-app purchases are not available right now. Check that purchases are allowed on this iPhone (Screen Time), then try again.',
+    notListed: (name: string) => `${name} is not on the App Store yet. It is coming soon.`,
+  },
+};
+
 export function gemPackView(p: GemProduct, c: PackRowInput): PackRowView {
-  if (c.pending) return { label: 'Pending', action: 'none', note: 'Waiting for Google Play to confirm' };
+  const t = TEXT[store];
+  if (c.pending) return { label: 'Pending', action: 'none', note: t.waiting };
   if (c.state === 'ready' && c.price) return { label: c.price, action: 'buy', note: null };
   if (c.dev) return { label: `${DEV_BUY_LABEL} · ${p.placeholderUsd}`, action: 'dev', note: 'Dev build: adds the gems here, no charge' };
   const note = c.state === 'web' ? 'Buy gem packs in the Android app'
-    : c.state === 'connecting' ? 'Connecting to Google Play…'
-    : c.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Coming soon to Google Play';
+    : c.state === 'connecting' ? t.connecting
+    : c.state === 'unavailable' ? t.down
+    : t.soon;
   return { label: p.placeholderUsd, action: 'none', note };
 }
 
@@ -61,9 +87,10 @@ export function devConfirmView(p: GemProduct): DevConfirmView {
 
 /** Release: why a pack cannot be bought now (shown when its unavailable button is tapped, never a dead button). */
 export function packUnavailableMessage(p: GemProduct, c: Pick<PackRowInput, 'state' | 'price'>): string {
+  const t = TEXT[store];
   if (c.state === 'web') return 'Gem packs can be bought in the Android app.';
-  if (c.state === 'connecting') return 'Still connecting to Google Play. Try again in a moment.';
-  if (c.state === 'unavailable') return 'Google Play Billing is not available right now. Check that you are signed in to the Play Store, then try again.';
-  if (!c.price) return `${p.name} is not on Google Play yet. It is coming soon.`;
+  if (c.state === 'connecting') return t.stillConnecting;
+  if (c.state === 'unavailable') return t.billingDown;
+  if (!c.price) return t.notListed(p.name);
   return '';
 }
