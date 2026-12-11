@@ -1,21 +1,13 @@
-// Game-level analytics API: typed helpers for every event in docs/analytics.md, an earnings
-// accumulator (kills happen every few seconds, so earn_virtual_currency is batched), user-property
-// sync, and a data-driven bridge for the Big World event bus. Pure: storage and clock are injected.
+// Game-level analytics (GA4 via Firebase): a typed API over the event catalog (catalog.ts), app
+// sessions, low-frequency state snapshots, economy rollups, battle results, user properties and a
+// volume guard. Pure: storage, clock and the live-state probe are injected, so tests drive it with a
+// MemoryBackend. Design and the questions each event answers: docs/analytics-plan.md.
 import type { AnalyticsCore } from './core';
-import { currencyCode, daysBetween, durationBucket, EVENTS, microsToValue, slug, type Item, type Params } from './taxonomy';
-
-export type Currency = 'xp' | 'gold' | 'shards';
-export type QuestSource = 'board' | 'daily' | 'weekly' | 'story' | 'side';
-export type BossResult = 'win' | 'loss' | 'retreat';
-
-/** The slice of the save the analytics layer reads (structural, so it survives save-format changes). */
-export interface GameLike {
-  heroes: { level: number; job?: number }[];
-  unlocked?: number;
-  xpTotal: number;
-  goldTotal: number;
-  iap?: { granted: string[] };
-}
+import { allParams, eventSpec, type CatalogItem, type EventName, type EventParams } from './catalog';
+import { RateLimiter } from './throttle';
+import * as M from './metrics';
+import type { LedgerCurrency } from './ledger';
+import { currencyCode, microsToValue, type Params } from './taxonomy';
 
 export interface KeyValueStore { get(key: string): string | null; set(key: string, value: string): void }
 export const memoryStore = (): KeyValueStore => {
@@ -23,31 +15,105 @@ export const memoryStore = (): KeyValueStore => {
   return { get: k => m.get(k) ?? null, set: (k, v) => void m.set(k, v) };
 };
 
+/** Live game state, read lazily (main.ts installs a probe over the save and the world). Must be cheap. */
+export interface Probe {
+  heroLevels: number[];
+  jobNames: string[];
+  gearRowLevels: number[];
+  gold: number;
+  gems: number;
+  zone: string;
+  /** Banded level of where the party stands (max_zone_reached). */
+  zoneBand: number;
+  threat: string;
+  partyAlive: number;
+  /** What the player is doing: walking | battle | town | dungeon | castle | map | sheet:<name> | away … */
+  state: string;
+  payer: boolean;
+}
+const EMPTY_PROBE: Probe = { heroLevels: [], jobNames: [], gearRowLevels: [], gold: 0, gems: 0, zone: 'unknown', zoneBand: 1, threat: 'easy', partyAlive: 4, state: 'boot', payer: false };
+
 const STORE_KEY = 'idle-fantasy.analytics';
-/** How often batched earnings are flushed while the game is open. */
-export const EARN_FLUSH_MS = 5 * 60_000;
+/** Economy / XP rollups go out at most this often while playing (and on level-up and pause). */
+export const ROLLUP_MS = 5 * 60_000;
+/** User properties are re-checked at most this often (they are only sent when a value changed). */
+export const PROPS_MS = 60_000;
+/** level_up snapshots at most this often. */
+export const LEVEL_SNAPSHOT_MS = 10 * 60_000;
+/** state_snapshot hourly_playtime every this much foreground play. */
+export const HOURLY_MS = 60 * 60_000;
+/** Camera mode must hold this long before camera_mode_change is sent (pinches pass through modes). */
+export const CAMERA_SETTLE_MS = 1500;
+/** Wild fights whose battle_start is logged per app session (notable fights always are). */
+export const WILD_STARTS_PER_SESSION = 5;
+export const MAX_ERRORS_PER_SESSION = 5;
+/** Ledger tags whose income belongs to the battle that just ended (attached to battle_win). */
+const BATTLE_SOURCES = new Set(['battle', 'guardian', 'dungeon', 'rare_bounty', 'steal']);
 
-interface Persisted { installedAt: number; maxDanger: number; regions: string[]; towns: string[]; optOut?: boolean }
-
-export interface QuestInfo {
-  quest_id: string;
-  quest_type?: string;
-  danger?: number;
-  source?: QuestSource;
-  region_id?: number | string;
-  reward_xp?: number;
-  reward_gold?: number;
+interface Persisted {
+  installedAt: number;
+  sessions: number;
+  playtimeMs: number;
+  maxZoneBand: number;
+  gemSpent: number;
+  optOut?: boolean;
+  /** Playtime at the last hourly snapshot. */
+  hourlyAt: number;
+  /** Tutorials: started / finished per tutorial source, and the current step with its start time. */
+  tut: Record<string, { begun: number; step?: string; stepAt?: number; done?: boolean }>;
+  /** Purchase tokens already reported (gem_purchase_complete must fire once per transaction). */
+  txns: string[];
 }
 
-export interface ShopProduct { id: string; name: string; consumable: boolean; kind: 'pack' | 'time_skip' | 'bundle'; pack: { tier: number } }
+export interface FightFacts {
+  zone: string; threat_band: string; enemy_id: string; enemy_level: number; party_level: number; gear_score: number; level: number;
+  /** wild | rare | guardian | dungeon | dungeon_mini | dungeon_boss | boss */
+  source: string;
+  /** ambush | tapped | normal */
+  outcome: string;
+  /** Party HP pool 0..1 when the fight started / ended. */
+  hp: number;
+  party_alive: number;
+  job: string;
+}
+export interface FightEnd {
+  hp: number; party_alive: number; duration_s: number; ttk_s?: number; damage_dealt: number;
+  abilities?: Record<string, number>;
+}
+type BattleResult = 'win' | 'lose' | 'flee';
+
+export interface ShopProduct { id: string; name?: string; kind?: string }
 
 export class GameAnalytics {
   private readonly data: Persisted;
-  private earned = new Map<string, number>();       // `${currency}|${source}` -> amount
-  private tagged = { xp: 0, gold: 0 };               // earnings already attributed to a source
-  private last: { xp: number; gold: number } | null = null;
-  private lastFlush: number;
+  readonly limiter: RateLimiter;
+  private probe: () => Probe = () => EMPTY_PROBE;
+  private debugBuild = false;
   private lastScreen = '';
+  private lastEvent = '';
+  // session
+  private active = false;
+  private sessionAt = 0;
+  private playAt = 0;
+  private counters = { won: 0, lost: 0, fled: 0, levels: 0, items: 0, xp: 0, gold: 0 };
+  private abilities = new Map<string, number>();
+  private wildStarts = 0;
+  private errors = 0;
+  // rollups
+  private windowAt: number;
+  private xpBuf = new Map<string, number>();
+  private earnBuf = new Map<string, { v: number; bal: number }>();
+  private spendBuf = new Map<string, { v: number; bal: number }>();
+  // battle
+  private fight: (FightFacts & { at: number }) | null = null;
+  private pending: { name: 'battle_win'; params: EventParams<'battle_win'>; xp: number; gold: number } | null = null;
+  // throttles
+  private propsAt = -Infinity;
+  private levelSnapAt = -Infinity;
+  private camera = { mode: '', since: 0, cand: '', candAt: 0 };
+  private popups = new Map<string, number>();
+  private mapAt = 0;
+  private mapSurface = '';
 
   constructor(
     readonly core: AnalyticsCore,
@@ -55,341 +121,544 @@ export class GameAnalytics {
     private readonly now: () => number = Date.now,
   ) {
     this.data = this.load();
-    this.lastFlush = this.now();
+    this.limiter = new RateLimiter(undefined, now);
+    this.windowAt = now();
     if (this.data.optOut) this.core.setEnabled(false);
   }
 
-  /** Player-controlled switch (Settings → Usage stats). Persisted; off stops all collection. */
+  // ---- setup ------------------------------------------------------------------------------
+  setProbe(fn: () => Probe) { this.probe = fn; }
+  setDebugBuild(on: boolean) { if (on !== this.debugBuild) { this.debugBuild = on; this.syncUserProperties(true); } }
+
+  /** Player-controlled switch (Settings → Anonymous usage stats). Persisted; off stops all collection. */
   get collectionEnabled() { return !this.data.optOut; }
   setCollectionEnabled(on: boolean) {
     if (on === this.collectionEnabled) return;
-    if (!on) { this.flush(); this.settingChange('usage_stats', false); }
+    if (!on) { this.flush(); this.settingChange('usage_stats', 'off'); }
     this.data.optOut = !on;
     this.save();
     this.core.setEnabled(on);
-    if (on) this.settingChange('usage_stats', true);
+    if (on) this.settingChange('usage_stats', 'on');
   }
 
-  // ---- generic API (stable; other modules may call these directly) ---------------------
-  track(name: string, params?: Params) { return this.core.track(name, params); }
-  setUserProperties(p: Record<string, string | number | boolean | null>) { this.core.setUserProperties(p); }
+  // ---- the typed event API ------------------------------------------------------------------
+  /**
+   * Log one catalog event. Params are type-checked against the catalog; at runtime anything not in
+   * the event's catalog entry is dropped, and the rate limiter may drop non-critical events.
+   * Never throws.
+   */
+  log<K extends EventName>(name: K, params: EventParams<K>): boolean {
+    try {
+      const spec = eventSpec(name);
+      const keep = new Set<string>(allParams(name));
+      const clean: Params = {};
+      for (const [k, v] of Object.entries(params as Record<string, unknown>)) if (keep.has(k)) clean[k] = v as Params[string];
+      if (!this.limiter.allow(name, { critical: spec.critical, perMinute: spec.perMinute })) return false;
+      this.lastEvent = name;
+      return this.core.track(name, clean);
+    } catch { return false; }
+  }
 
   /** screen_view, de-duplicated so re-rendering the same sheet does not log twice. */
-  screen(name: string, screenClass = name) {
+  screen(name: string) {
     if (name === this.lastScreen) return false;
     this.lastScreen = name;
-    return this.core.screen(name, screenClass);
+    return this.log('screen_view', { screen_name: name, screen_class: name });
   }
 
-  // ---- tutorial / session ---------------------------------------------------------------
-  tutorialBegin(name = 'prologue') { return this.track(EVENTS.tutorial_begin, { tutorial_name: name }); }
-  tutorialComplete(name = 'prologue', skipped = false) { return this.track(EVENTS.tutorial_complete, { tutorial_name: name, skipped }); }
-  prologueReplay() { return this.track(EVENTS.prologue_replay); }
+  /** Untyped escape hatch for tests and debugging only; game code uses log(). */
+  track(name: string, params?: Params) { return this.core.track(name, params); }
 
-  /** Pressing Start/Continue on the title screen (session_start itself is automatic in GA4). */
-  gameStart(returning: boolean, g: GameLike) {
-    this.syncUserProperties(g);
-    return this.track(EVENTS.game_start, { returning, hero_total_level: heroTotal(g), days_since_install: this.daysSinceInstall() });
+  private p() { try { return this.probe(); } catch { return EMPTY_PROBE; } }
+  /** level / party_level / zone of the moment (merged into most events). */
+  where() {
+    const p = this.p();
+    return { level: M.playerLevel(p.heroLevels), party_level: M.partyLevel(p.heroLevels), zone: p.zone };
+  }
+  private clock() {
+    return { minutes_since_install: this.minutesSinceInstall(), playtime_min: this.playtimeMin(), app_session_n: this.data.sessions };
+  }
+  minutesSinceInstall() { return M.minutesSince(this.data.installedAt, this.now()); }
+  playtimeMin() { return Math.floor((this.data.playtimeMs + (this.active ? this.now() - this.playAt : 0)) / 60_000); }
+  get sessionNumber() { return this.data.sessions; }
+
+  // ---- sessions -------------------------------------------------------------------------------
+  /**
+   * The game came to the foreground: a new app session (app_session_n + 1). Every foreground is one
+   * session, so each one ends with exactly one session_end (no duplicates); `minutes_away` lets
+   * reports treat short switches separately.
+   */
+  appOpen(kind: 'cold' | 'resume', awayMs?: number) {
+    if (this.active) return;
+    const t = this.now();
+    this.data.sessions++;
+    this.active = true;
+    this.sessionAt = this.playAt = t;
+    this.counters = { won: 0, lost: 0, fled: 0, levels: 0, items: 0, xp: 0, gold: 0 };
+    this.abilities.clear();
+    this.wildStarts = 0;
+    this.errors = 0;
+    this.windowAt = t;
+    this.save();
+    const p = this.p();
+    this.log('app_open', {
+      ...this.clock(), ...this.where(),
+      minutes_away: awayMs === undefined ? undefined : Math.floor(awayMs / 60_000),
+      outcome: this.data.sessions === 1 ? 'new_install' : kind,
+      gold_balance: Math.floor(p.gold), gem_balance: p.gems,
+    });
+    this.snapshot('session_start');
+    this.syncUserProperties(true);
   }
 
-  /** Collecting offline progress. Seconds away is exact; the bucket keeps reports readable. */
-  sessionReturn(p: { seconds: number; effective?: number; xp: number; gold: number; kills?: number; loot?: number; capped?: boolean; region_id?: number | string }) {
-    this.earn('xp', p.xp, 'offline');
-    this.earn('gold', p.gold, 'offline');
-    return this.track(EVENTS.session_return, {
-      offline_return_duration: Math.round(p.seconds),
-      offline_effective_duration: p.effective === undefined ? undefined : Math.round(p.effective),
-      duration_bucket: durationBucket(p.seconds),
-      capped: p.capped,
-      kills: p.kills,
-      loot_count: p.loot,
-      region_id: p.region_id,
+  /** The game went to the background (pause, home, screen off): close the session. Idempotent. */
+  appBackground() {
+    if (!this.active) return;
+    this.flushBattle();
+    this.flush();
+    this.accruePlaytime();
+    const p = this.p();
+    const c = this.counters;
+    this.log('session_end', {
+      duration_s: Math.round((this.now() - this.sessionAt) / 1000),
+      ...this.clock(), ...this.where(),
+      last_state: `${p.state}|${this.lastEvent}`.slice(0, 100),
+      gold_balance: Math.floor(p.gold), gem_balance: p.gems,
+      xp_gained: Math.round(c.xp), amount: Math.round(c.gold),
+      battles_won: c.won, battles_lost: c.lost, battles_fled: c.fled, levels_gained: c.levels, items_found: c.items,
+      events_dropped: this.limiter.takeDropped(),
+    });
+    const top = [...this.abilities].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    for (const [ability_id, amount] of top) this.log('ability_use', { ability_id, amount, app_session_n: this.data.sessions });
+    this.abilities.clear();
+    this.snapshot('session_end');
+    this.syncUserProperties(true);
+    this.active = false;
+    this.save();
+  }
+
+  private accruePlaytime() {
+    if (!this.active) return;
+    const t = this.now();
+    // Frame gaps over a minute are not play (the device slept without a pause event).
+    this.data.playtimeMs += Math.min(60_000, Math.max(0, t - this.playAt));
+    this.playAt = t;
+  }
+
+  /**
+   * Call from the HUD tick (~every 150 ms; cheap): accrues playtime, sends due rollups, the hourly
+   * snapshot, user properties, a pending battle_win and a settled camera mode.
+   */
+  tick(camera?: string) {
+    if (!this.active) return;
+    const t = this.now();
+    this.accruePlaytime();
+    this.flushBattle();
+    if (t - this.windowAt >= ROLLUP_MS) this.flush();
+    if (this.data.playtimeMs - this.data.hourlyAt >= HOURLY_MS) {
+      this.data.hourlyAt = this.data.playtimeMs;
+      this.save();
+      this.snapshot('hourly_playtime');
+    }
+    if (t - this.propsAt >= PROPS_MS) this.syncUserProperties();
+    if (camera) this.observeCamera(camera, t);
+  }
+
+  /** state_snapshot: the whole player state in one low-frequency event. */
+  snapshot(reason: 'session_start' | 'session_end' | 'level_up' | 'hourly_playtime') {
+    const p = this.p();
+    return this.log('state_snapshot', {
+      snapshot_reason: reason, ...this.where(), ...this.clock(),
+      gold_balance: Math.floor(p.gold), gem_balance: p.gems,
+      gear_score: M.gearScore(p.gearRowLevels), threat_band: p.threat,
+      party_alive: p.partyAlive, job: M.jobMix(p.jobNames),
     });
   }
 
-  timeSkipUse(seconds: number, source: 'iap' | 'reward' | 'quest' | 'other') {
-    return this.track(EVENTS.time_skip_use, { duration: Math.round(seconds), duration_bucket: durationBucket(seconds), source });
+  // ---- user properties ------------------------------------------------------------------------
+  syncUserProperties(force = false) {
+    const t = this.now();
+    if (!force && t - this.propsAt < PROPS_MS) return;
+    this.propsAt = t;
+    const p = this.p();
+    if (!p.heroLevels.length) return;
+    this.noteZone(p.zoneBand);
+    this.core.setUserProperties(M.userProperties({
+      heroLevels: p.heroLevels, jobNames: p.jobNames, gearRowLevels: p.gearRowLevels,
+      installedAt: this.data.installedAt, now: t, gemSpent: this.data.gemSpent, maxZoneBand: this.data.maxZoneBand,
+      debugBuild: this.debugBuild, sessions: this.data.sessions, playtimeMin: this.playtimeMin(), payer: p.payer,
+    }));
   }
 
-  settingChange(setting: string, enabled: boolean | string) {
-    return this.track(EVENTS.setting_change, typeof enabled === 'boolean' ? { setting, enabled } : { setting, value: enabled });
+  private noteZone(band: number) {
+    if (Number.isFinite(band) && band > this.data.maxZoneBand) { this.data.maxZoneBand = Math.round(band); this.save(); }
   }
 
-  // ---- heroes / gear ----------------------------------------------------------------------
-  /** One level_up per hero that gained levels (GA4 `level` = new level, `character` = hero slot). */
-  levelUps(beforeLevels: number[], g: GameLike, xpSpent: number, method: 'single' | 'all', jobName?: (job: number) => string) {
+  // ---- economy (fed by the ledger tap in economy.ts / gems.ts) ---------------------------------
+  /** Ledger sink: buffers per (currency, source|sink); never logs per tick. */
+  onLedger(currency: LedgerCurrency, delta: number, tag: string, balanceAfter: number) {
+    const src = M.slugify(tag, 40) || 'other';
+    if (delta > 0) {
+      if (this.pending && BATTLE_SOURCES.has(src)) { if (currency === 'xp') this.pending.xp += delta; else if (currency === 'gold') this.pending.gold += delta; }
+      if (currency === 'xp') { this.xpBuf.set(src, (this.xpBuf.get(src) ?? 0) + delta); this.counters.xp += delta; return; }
+      if (currency === 'gold') this.counters.gold += delta;
+      const k = `${currency}|${src}`, e = this.earnBuf.get(k);
+      this.earnBuf.set(k, { v: (e?.v ?? 0) + delta, bal: balanceAfter });
+    } else {
+      const k = `${currency}|${src}`, e = this.spendBuf.get(k);
+      this.spendBuf.set(k, { v: (e?.v ?? 0) - delta, bal: balanceAfter });
+      if (currency === 'gems') {
+        const first = this.data.gemSpent === 0;
+        this.data.gemSpent += -delta;
+        this.save();
+        if (first) this.syncUserProperties(true);
+      }
+    }
+  }
+
+  /** Send the economy / XP rollups now (5-min window, level-up, pause). */
+  flush() {
+    const t = this.now();
+    const duration_s = Math.max(1, Math.round((t - this.windowAt) / 1000));
+    this.windowAt = t;
+    const w = this.where();
+    for (const [source, v] of this.xpBuf) if (v >= 1) this.log('xp_gain', { source, xp_gained: Math.round(v), duration_s, ...w });
+    for (const [k, e] of this.earnBuf) {
+      const [cur, source] = k.split('|');
+      if (e.v >= 1) this.log('earn_virtual_currency', { virtual_currency_name: cur, value: Math.round(e.v), source, balance_after: Math.floor(e.bal), duration_s, level: w.level, zone: w.zone });
+    }
+    for (const [k, e] of this.spendBuf) {
+      const [cur, sink] = k.split('|');
+      if (e.v >= 1) this.log('spend_virtual_currency', { virtual_currency_name: cur, value: Math.round(e.v), sink, item_name: sink, balance_after: Math.floor(e.bal), level: w.level, zone: w.zone });
+    }
+    this.xpBuf.clear(); this.earnBuf.clear(); this.spendBuf.clear();
+  }
+
+  // ---- progression ----------------------------------------------------------------------------
+  /** One level_up per hero that gained levels; flushes the XP window (XP per level window). */
+  levelUps(before: readonly number[], after: readonly number[], jobNames: readonly string[], method: 'single' | 'all', xpSpent: number) {
     let n = 0;
-    g.heroes.forEach((h, i) => {
-      if (h.level <= (beforeLevels[i] ?? h.level)) return;
-      n += h.level - beforeLevels[i];
-      this.track(EVENTS.level_up, {
-        character: `hero_${i}`, level: h.level, level_from: beforeLevels[i], levels_gained: h.level - beforeLevels[i],
-        job: h.job === undefined || !jobName ? undefined : slug(jobName(h.job)), method,
-      });
+    const party_level = M.partyLevel(after);
+    after.forEach((lv, i) => {
+      const from = before[i] ?? lv;
+      if (lv <= from) return;
+      n += lv - from;
+      this.log('level_up', { level: lv, party_level, job: M.jobKey(jobNames[i] ?? ''), amount: Math.round(xpSpent), source: method, zone: this.p().zone, ...this.clock() });
     });
-    if (n) this.spend('xp', xpSpent, method === 'all' ? 'hero_level_all' : 'hero_level', n);
-    this.syncUserProperties(g);
+    if (!n) return 0;
+    this.counters.levels += n;
+    this.flush();
+    if (this.now() - this.levelSnapAt >= LEVEL_SNAPSHOT_MS) { this.levelSnapAt = this.now(); this.snapshot('level_up'); }
+    this.syncUserProperties(true);
     return n;
   }
 
-  jobChange(hero: number, jobName: string) { return this.track(EVENTS.job_change, { character: `hero_${hero}`, job: slug(jobName) }); }
-
-  /** gear_upgrade: `method` says whether Upgrade best / Upgrade all was used. */
-  gearUpgrade(p: { slot: number | string; item?: string; level_from?: number; level_to?: number; tier_from?: number; tier_to?: number; cost: number; upgrades?: number; method: 'single' | 'best' | 'all' | 'armory' }) {
-    this.spend('gold', p.cost, `gear_${p.method}`, p.upgrades ?? 1);
-    return this.track(EVENTS.gear_upgrade, {
-      slot: String(p.slot), item: p.item, level_from: p.level_from, level_to: p.level_to,
-      tier_from: p.tier_from, tier_to: p.tier_to, cost: p.cost, virtual_currency_name: 'gold',
-      upgrades: p.upgrades ?? 1, method: p.method, upgrade_best: p.method === 'best', upgrade_all: p.method === 'all',
-    });
-  }
-
-  lootFound(p: { tier: number; slot: number | string; equipped: boolean; source: 'battle' | 'chest' | 'offline' | 'iap' | 'other' }) {
-    return this.track(EVENTS.loot_found, { tier: p.tier, slot: String(p.slot), equipped: p.equipped, source: p.source });
-  }
-
-  chestOpen(regionId: number | string, reward: 'gold' | 'loot') { return this.track(EVENTS.chest_open, { region_id: String(regionId), reward }); }
-
-  // ---- virtual currency -------------------------------------------------------------------
-  spend(currency: Currency, value: number, itemName: string, quantity = 1) {
-    if (!(value > 0)) return false;
-    return this.track(EVENTS.spend_virtual_currency, { virtual_currency_name: currency, value: Math.round(value), item_name: itemName, quantity });
-  }
-
-  /** Buffer earnings; flushed as one earn_virtual_currency per (currency, source) every 5 min / on pause. */
-  earn(currency: Currency, value: number, source: string) {
-    if (!(value > 0)) return;
-    const key = `${currency}|${source}`;
-    this.earned.set(key, (this.earned.get(key) ?? 0) + value);
-    if (currency === 'xp' || currency === 'gold') this.tagged[currency] += value;
+  // ---- battles --------------------------------------------------------------------------------
+  battleStart(f: FightFacts) {
+    this.flushBattle();
+    this.fight = { ...f, at: this.now() };
+    const notable = f.source !== 'wild' || f.outcome !== 'normal';
+    if (!notable && this.wildStarts >= WILD_STARTS_PER_SESSION) return;
+    if (!notable) this.wildStarts++;
+    this.log('battle_start', { ...this.fightParams(f), party_alive: f.party_alive, hp_pct_end: Math.round(f.hp * 100), outcome: f.outcome });
   }
 
   /**
-   * Call every HUD tick. Attributes untagged growth of lifetime xp/gold totals to "adventure"
-   * (battles, chests, loot salvage), refreshes user properties, and flushes on schedule.
+   * A fight ended. win: sent on the next tick, so the rewards granted right after (ledger: battle,
+   * guardian, dungeon, rare_bounty) ride along as xp_gained / amount. lose / flee: sent now.
    */
-  observe(g: GameLike) {
-    if (!this.last) this.last = { xp: g.xpTotal, gold: g.goldTotal };
-    for (const c of ['xp', 'gold'] as const) {
-      const total = c === 'xp' ? g.xpTotal : g.goldTotal;
-      const untagged = total - this.last[c] - this.tagged[c];
-      if (untagged > 0) {
-        const key = `${c}|adventure`;
-        this.earned.set(key, (this.earned.get(key) ?? 0) + untagged);
-      }
-      this.last[c] = total;
-      this.tagged[c] = 0;
+  battleEnd(result: BattleResult, reason: string | undefined, e: FightEnd) {
+    const f = this.fight;
+    this.fight = null;
+    if (!f) return;
+    this.flushBattle();
+    let topAbility: string | undefined, used = 0;
+    if (e.abilities) for (const [id, n] of Object.entries(e.abilities)) {
+      used += n;
+      this.abilities.set(id, (this.abilities.get(id) ?? 0) + n);
+      if (!topAbility || n > (e.abilities[topAbility] ?? 0)) topAbility = id;
     }
-    if (this.now() - this.lastFlush >= EARN_FLUSH_MS) {
-      this.flush();
-      this.syncUserProperties(g);
-    }
+    const params = {
+      ...this.fightParams(f),
+      duration_s: Math.round(e.duration_s * 10) / 10,
+      ttk_s: e.ttk_s === undefined ? undefined : Math.round(e.ttk_s * 10) / 10,
+      damage_taken: Math.max(0, Math.round((f.hp - e.hp) * 100)),
+      damage_dealt: Math.round(e.damage_dealt),
+      party_alive: e.party_alive,
+      hp_pct_end: Math.round(e.hp * 100),
+      ability_id: topAbility, abilities_used: used, job: f.job, outcome: f.outcome,
+    };
+    if (result === 'win') { this.counters.won++; this.pending = { name: 'battle_win', params, xp: 0, gold: 0 }; return; }
+    if (result === 'lose') { this.counters.lost++; this.log('battle_lose', { ...params, cause: reason ?? 'out_of_rounds' }); return; }
+    this.counters.fled++;
+    this.log('battle_flee', { ...params, flee_reason: reason ?? 'retreat' });
   }
 
-  /** Send buffered earnings now (call when the app goes to the background). */
-  flush() {
-    this.lastFlush = this.now();
-    for (const [key, value] of this.earned) {
-      const [currency, source] = key.split('|');
-      if (value >= 1) this.track(EVENTS.earn_virtual_currency, { virtual_currency_name: currency, value: Math.round(value), source });
-    }
-    this.earned.clear();
+  private fightParams(f: FightFacts) {
+    return { zone: f.zone, threat_band: f.threat_band, enemy_id: f.enemy_id, enemy_level: f.enemy_level, party_level: f.party_level, gear_score: f.gear_score, level: f.level, source: f.source };
   }
 
-  // ---- shop / Play Billing ------------------------------------------------------------------
-  private item(p: ShopProduct, index?: number, price?: number): Item {
-    return { item_id: p.id, item_name: p.name, item_category: p.kind, index, price, quantity: 1, item_list_name: 'shop' };
+  private flushBattle() {
+    const b = this.pending;
+    if (!b) return;
+    this.pending = null;
+    this.log('battle_win', { ...b.params, xp_gained: Math.round(b.xp), amount: Math.round(b.gold) });
   }
 
-  viewItemList(products: ShopProduct[], storeState: string) {
-    return this.track(EVENTS.view_item_list, { item_list_id: 'shop', item_list_name: 'Shop', store_state: storeState, items: products.map((p, i) => this.item(p, i)) });
+  /** Every hero is down (the battle_lose with cause wiped is logged by battleEnd). */
+  partyWipe(cause: string) {
+    const f = this.fight;
+    const w = this.where();
+    this.log('party_wipe', { zone: f?.zone ?? w.zone, cause, threat_band: f?.threat_band, enemy_id: f?.enemy_id, enemy_level: f?.enemy_level, party_level: w.party_level, gear_score: f?.gear_score, level: w.level });
+    this.downAt = this.now();
+  }
+  private downAt = 0;
+  /** The party is back up: source camp (respawn) | rally_gems. */
+  partyRevive(source: 'camp' | 'rally_gems', cause = 'wiped') {
+    const w = this.where();
+    this.log('party_revive', { source, cause, duration_s: this.downAt ? Math.round((this.now() - this.downAt) / 1000) : undefined, zone: w.zone, party_level: w.party_level });
+    this.downAt = 0;
   }
 
-  selectItem(p: ShopProduct, index: number) {
-    return this.track(EVENTS.select_item, { item_list_id: 'shop', item_list_name: 'Shop', items: [this.item(p, index)] });
-  }
-
-  /** The Play purchase sheet was launched for a product. */
-  beginCheckout(p: ShopProduct, priceMicros?: number, currency?: string) {
-    const value = priceMicros === undefined ? undefined : microsToValue(priceMicros);
-    const cur = currencyCode(currency);
-    return this.track(EVENTS.begin_checkout, { currency: cur, value: cur ? value : undefined, items: [this.item(p, undefined, cur ? value : undefined)] });
-  }
-
-  /**
-   * A real Play purchase was granted. Call once per newly granted token (never for restores).
-   * `transactionId` is the Play order id (GPA.…), which is not personal data.
-   */
-  purchase(p: ShopProduct, opts: { transactionId?: string | null; priceMicros?: number; currency?: string; xp?: number; gold?: number }) {
-    const cur = currencyCode(opts.currency);
-    const value = opts.priceMicros === undefined ? undefined : microsToValue(opts.priceMicros);
-    if (opts.xp) this.earn('xp', opts.xp, 'iap');
-    if (opts.gold) this.earn('gold', opts.gold, 'iap');
-    if (p.kind === 'time_skip') this.timeSkipUse([0.5, 1, 3, 7][p.pack.tier] * 86400, 'iap');
-    this.core.setUserProperties({ payer: true });
-    return this.track(EVENTS.purchase, {
-      transaction_id: opts.transactionId ?? undefined,
-      currency: cur, value: cur ? value : undefined,
-      items: [this.item(p, undefined, cur ? value : undefined)],
+  // ---- loot -----------------------------------------------------------------------------------
+  itemFound(p: { row: number; tier: number; rarity: string; source: string; outcome: 'stashed' | 'equipped' | 'salvaged'; gold?: number; job?: string; gearScore?: number }) {
+    this.counters.items++;
+    const w = this.where();
+    return this.log('item_found', {
+      item_rarity: M.slugify(p.rarity), item_slot: M.itemSlot(p.row), source: p.source, gear_id: M.gearId(p.row, p.tier),
+      outcome: p.outcome, amount: p.gold ? Math.round(p.gold) : undefined, job: p.job ? M.jobKey(p.job) : undefined,
+      zone: w.zone, level: w.level, gear_score: p.gearScore,
     });
   }
 
-  purchasePending(p: ShopProduct) { return this.track(EVENTS.purchase_pending, { item_id: p.id }); }
-  purchaseCancel() { return this.track(EVENTS.purchase_cancel); }
-  purchaseError(code?: number | string) { return this.track(EVENTS.purchase_error, { error_code: code === undefined ? undefined : String(code) }); }
+  equip(p: { row: number; tier: number; rarity: string; job: string; before: number; after: number; outcome: 'manual' | 'auto' }) {
+    return this.log('equip', { gear_id: M.gearId(p.row, p.tier), item_rarity: M.slugify(p.rarity), item_slot: M.itemSlot(p.row), job: M.jobKey(p.job), gear_score: p.after, gear_score_before: p.before, outcome: p.outcome, level: this.where().level });
+  }
 
-  // ---- world ----------------------------------------------------------------------------------
-  /** First time a region is seen on this install (persisted, so it fires once per region). */
-  regionDiscovered(regionId: number | string, p: { danger?: number; biome?: string | number; name?: string; sea?: boolean } = {}) {
-    const id = String(regionId);
-    if (p.danger !== undefined) this.setFurthestDanger(p.danger);
-    if (this.data.regions.includes(id)) return false;
-    this.data.regions.push(id);
+  // ---- tutorials (generic: prologue, hometown intro, steering, …) --------------------------------
+  /** Start tutorial `source` (once per install; later calls are ignored). */
+  tutorialBegin(source: string) {
+    const s = M.slugify(source, 40);
+    if (this.data.tut[s]) return false;
+    this.data.tut[s] = { begun: this.now() };
     this.save();
-    return this.track(EVENTS.region_discovered, { region_id: id, region_name: p.name ? slug(p.name) : undefined, danger: p.danger, biome: p.biome === undefined ? undefined : String(p.biome), sea: p.sea });
+    return this.log('tutorial_begin', { source: s, app_session_n: this.data.sessions });
+  }
+  /** Step `step` of tutorial `source` reached (index = optional step number). Repeats of the current step are ignored. */
+  tutorialStep(source: string, step: string, index?: number) {
+    const s = M.slugify(source, 40), st = M.slugify(step, 60);
+    if (!this.data.tut[s]) this.tutorialBegin(s);
+    const t = this.data.tut[s];
+    if (t.done || t.step === st) return false;
+    const duration_s = t.stepAt ? Math.round((this.now() - t.stepAt) / 1000) : undefined;
+    t.step = st; t.stepAt = this.now();
+    this.save();
+    return this.log('tutorial_step', { source: s, step_name: st, amount: index, duration_s });
+  }
+  tutorialComplete(source: string) {
+    const s = M.slugify(source, 40), t = this.data.tut[s];
+    if (!t || t.done) return false;
+    t.done = true;
+    this.save();
+    return this.log('tutorial_complete', { source: s, duration_s: Math.round((this.now() - t.begun) / 1000) });
+  }
+  tutorialSkip(source: string) {
+    const s = M.slugify(source, 40), t = this.data.tut[s];
+    if (!t || t.done) return false;
+    t.done = true;
+    this.save();
+    return this.log('tutorial_skip', { source: s, step_name: t.step, duration_s: Math.round((this.now() - t.begun) / 1000) });
   }
 
-  regionEnter(regionId: number | string, p: { danger?: number; biome?: string | number; sea?: boolean; method?: string } = {}) {
-    if (p.danger !== undefined) this.setFurthestDanger(p.danger);
-    return this.track(EVENTS.region_enter, { region_id: String(regionId), danger: p.danger, biome: p.biome === undefined ? undefined : String(p.biome), sea: p.sea, method: p.method });
+  // ---- UI / feel --------------------------------------------------------------------------------
+  popupShown(surface: string, extra: { item_rarity?: string; reward_type?: string } = {}) {
+    this.popups.set(surface, this.now());
+    return this.log('popup_shown', { ui_surface: surface, ...extra });
+  }
+  popupDismiss(surface: string, outcome: 'tap' | 'auto' | 'replaced', extra: { item_rarity?: string } = {}) {
+    const at = this.popups.get(surface);
+    this.popups.delete(surface);
+    return this.log('popup_dismiss', { ui_surface: surface, outcome, duration_s: at === undefined ? undefined : Math.round((this.now() - at) / 100) / 10, ...extra });
   }
 
-  bossEncounter(bossId: string, regionId: number | string, danger?: number) {
-    return this.track(EVENTS.boss_encounter, { boss_id: slug(bossId), region_id: String(regionId), danger });
+  private observeCamera(mode: string, t: number) {
+    const c = this.camera;
+    if (mode !== c.cand) { c.cand = mode; c.candAt = t; return; }
+    if (mode === c.mode || t - c.candAt < CAMERA_SETTLE_MS) return;
+    const first = !c.mode;
+    const duration_s = first ? undefined : Math.round((c.candAt - c.since) / 1000);
+    c.mode = mode; c.since = c.candAt;
+    if (!first) this.log('camera_mode_change', { camera_mode: mode, duration_s, zone: this.p().zone });
   }
 
-  bossResult(bossId: string, regionId: number | string, result: BossResult, p: { danger?: number; duration?: number; hero_total_level?: number } = {}) {
-    return this.track(EVENTS.boss_result, { boss_id: slug(bossId), region_id: String(regionId), result, danger: p.danger, duration: p.duration === undefined ? undefined : Math.round(p.duration), hero_total_level: p.hero_total_level });
+  mapOpen(surface: string) {
+    if (this.mapAt) return;
+    this.mapAt = this.now();
+    this.mapSurface = surface;
+    const w = this.where();
+    this.log('map_open', { ui_surface: surface, zone: w.zone, level: w.level });
+  }
+  /** What the player did on the open map (walk_set | warp | explore | hurry): reported by map_close. */
+  mapAction(outcome: string) { if (this.mapAt) this.mapOutcome = outcome; }
+  private mapOutcome = 'none';
+  mapClose() {
+    if (!this.mapAt) return;
+    this.log('map_close', { duration_s: Math.round((this.now() - this.mapAt) / 1000), outcome: this.mapOutcome, ui_surface: this.mapSurface });
+    this.mapAt = 0;
+    this.mapOutcome = 'none';
   }
 
-  partyWipe(regionId: number | string, p: { danger?: number; cause?: string; foe_id?: string } = {}) {
-    return this.track(EVENTS.party_wipe, { region_id: String(regionId), danger: p.danger, cause: p.cause, foe_id: p.foe_id ? slug(p.foe_id) : undefined });
+  settingChange(name: string, value: string | boolean) {
+    return this.log('settings_change', { setting_name: name, setting_value: typeof value === 'boolean' ? (value ? 'on' : 'off') : String(value) });
   }
 
-  /** `respawnPoint`: town | port | camp | waystone | spawn … */
-  partyRespawn(regionId: number | string, respawnPoint: string, p: { danger?: number } = {}) {
-    return this.track(EVENTS.party_respawn, { region_id: String(regionId), respawn_point: respawnPoint, danger: p.danger });
+  /** A caught error (max MAX_ERRORS_PER_SESSION per session). `cause` must be a short code, never a message with user data. */
+  error(cause: string, surface?: string) {
+    if (this.errors >= MAX_ERRORS_PER_SESSION) return false;
+    this.errors++;
+    return this.log('app_error', { cause: M.slugify(cause, 100) || 'unknown', ui_surface: surface });
   }
 
-  fastTravel(from: number | string, to: number | string, kind: 'region' | 'town' | 'port' = 'region') {
-    return this.track(EVENTS.fast_travel, { from: String(from), to: String(to), destination_type: kind });
-  }
-
-  oceanEmbark(regionId: number | string, p: { biome?: string | number; port_id?: string } = {}) {
-    return this.track(EVENTS.ocean_embark, { region_id: String(regionId), biome: p.biome === undefined ? undefined : String(p.biome), port_id: p.port_id });
-  }
-
-  oceanDisembark(regionId: number | string | undefined, p: { distance?: number; biome?: string | number } = {}) {
-    return this.track(EVENTS.ocean_disembark, { region_id: regionId === undefined ? undefined : String(regionId), distance: p.distance, biome: p.biome === undefined ? undefined : String(p.biome) });
-  }
-
-  // ---- quests (API for the quests module) ----------------------------------------------------
-  private quest(q: QuestInfo) {
-    return { quest_id: slug(q.quest_id), quest_type: q.quest_type, danger: q.danger, source: q.source, region_id: q.region_id === undefined ? undefined : String(q.region_id) };
-  }
-  questAccept(q: QuestInfo) { return this.track(EVENTS.quest_accept, this.quest(q)); }
-  questComplete(q: QuestInfo) { return this.track(EVENTS.quest_complete, this.quest(q)); }
-  questClaim(q: QuestInfo) {
-    if (q.reward_xp) this.earn('xp', q.reward_xp, 'quest');
-    if (q.reward_gold) this.earn('gold', q.reward_gold, 'quest');
-    return this.track(EVENTS.quest_claim, { ...this.quest(q), reward_xp: q.reward_xp, reward_gold: q.reward_gold });
-  }
-  questAbandon(q: QuestInfo) { return this.track(EVENTS.quest_abandon, this.quest(q)); }
-
-  // ---- user properties -----------------------------------------------------------------------
-  setFurthestDanger(tier: number) {
-    if (!Number.isFinite(tier)) return;
-    const t = Math.floor(tier);
-    if (t > this.data.maxDanger) { this.data.maxDanger = t; this.save(); }
-    this.core.setUserProperties({ furthest_danger_tier: this.data.maxDanger });
-  }
-
-  daysSinceInstall() { return daysBetween(this.data.installedAt, this.now()); }
-
-  syncUserProperties(g: GameLike) {
-    // Classic world: danger tier = highest unlocked region (1-based). Big World calls setFurthestDanger.
-    if (typeof g.unlocked === 'number') this.setFurthestDanger(g.unlocked + 1);
-    this.core.setUserProperties({
-      hero_total_level: heroTotal(g),
-      furthest_danger_tier: this.data.maxDanger,
-      payer: (g.iap?.granted.length ?? 0) > 0 || this.core.userProperty('payer') === 'true',
-      days_since_install: this.daysSinceInstall(),
+  // ---- idle / offline ---------------------------------------------------------------------------
+  idleReturn(p: { seconds: number; effective?: number; xp: number; gold: number; loot?: number; capped?: boolean }) {
+    return this.log('idle_return', {
+      minutes_away: Math.floor(p.seconds / 60), reward_type: 'offline', amount: Math.round(p.gold), xp_gained: Math.round(p.xp),
+      outcome: p.capped ? 'capped' : 'full', items_found: p.loot, level: this.where().level, app_session_n: this.data.sessions,
     });
   }
 
-  // ---- persistence -----------------------------------------------------------------------------
+  // ---- store / Play Billing ---------------------------------------------------------------------
+  storeView(surface: string, storeState?: string, cause?: string) {
+    const p = this.p();
+    return this.log('store_view', { ui_surface: surface, outcome: storeState, gem_balance: p.gems, gold_balance: Math.floor(p.gold), level: this.where().level, cause });
+  }
+  selectItem(product: ShopProduct, surface = 'gems') {
+    return this.log('select_item', { product_key: product.id, ui_surface: surface, item_list_id: surface, items: [this.item(product)] });
+  }
+  beginCheckout(product: ShopProduct, priceMicros?: number, currency?: string) {
+    const cur = currencyCode(currency);
+    const value = cur && priceMicros !== undefined ? microsToValue(priceMicros) : undefined;
+    return this.log('begin_checkout', { product_key: product.id, currency: cur, value, items: [this.item(product, value)], gem_balance: this.p().gems });
+  }
+  /**
+   * A NEW Play purchase was granted (never a restore). Logged as gem_purchase_complete, NOT the GA4
+   * `purchase` event: revenue comes once, from Firebase's automatic in_app_purchase (plan §Revenue).
+   */
+  gemPurchase(product: ShopProduct, o: { transactionId?: string | null; priceMicros?: number; currency?: string; gems?: number; balanceAfter?: number }) {
+    const tx = o.transactionId ?? undefined;
+    if (tx) {
+      if (this.data.txns.includes(tx)) return false;
+      this.data.txns = [...this.data.txns, tx].slice(-50);
+      this.save();
+    }
+    const cur = currencyCode(o.currency);
+    return this.log('gem_purchase_complete', {
+      product_key: product.id, currency: cur, value: cur && o.priceMicros !== undefined ? microsToValue(o.priceMicros) : undefined,
+      transaction_id: tx, amount: o.gems, balance_after: o.balanceAfter, level: this.where().level, ...this.clock(),
+    });
+  }
+  purchasePending(product: ShopProduct) { return this.log('purchase_pending', { product_key: product.id }); }
+  purchaseCancel(productKey?: string) { return this.log('purchase_cancel', { product_key: productKey }); }
+  purchaseError(code?: number | string, productKey?: string) { return this.log('purchase_error', { cause: `billing_${code ?? 'unknown'}`, product_key: productKey }); }
+  private item(p: ShopProduct, price?: number): CatalogItem { return { item_id: p.id, item_name: p.name, item_category: p.kind, price, quantity: 1 }; }
+
+  // ---- persistence ------------------------------------------------------------------------------
   private load(): Persisted {
-    const fresh: Persisted = { installedAt: this.now(), maxDanger: 0, regions: [], towns: [] };
+    const fresh: Persisted = { installedAt: this.now(), sessions: 0, playtimeMs: 0, maxZoneBand: 1, gemSpent: 0, hourlyAt: 0, tut: {}, txns: [] };
     try {
       const raw = this.store.get(STORE_KEY);
       if (raw) {
         const d = JSON.parse(raw) as Partial<Persisted>;
+        const n = (v: unknown, dflt: number) => (typeof v === 'number' && Number.isFinite(v) ? v : dflt);
         return {
-          installedAt: Number.isFinite(d.installedAt) ? d.installedAt! : fresh.installedAt,
-          maxDanger: Number.isFinite(d.maxDanger) ? d.maxDanger! : 0,
-          regions: Array.isArray(d.regions) ? d.regions.map(String).slice(0, 500) : [],
-          towns: Array.isArray(d.towns) ? d.towns.map(String).slice(0, 2000) : [],
+          installedAt: n(d.installedAt, fresh.installedAt),
+          sessions: n(d.sessions, 0),
+          playtimeMs: n(d.playtimeMs, 0),
+          maxZoneBand: n(d.maxZoneBand, 1),
+          gemSpent: n(d.gemSpent, 0),
+          hourlyAt: n(d.hourlyAt, 0),
           optOut: d.optOut === true,
+          tut: d.tut && typeof d.tut === 'object' ? d.tut : {},
+          txns: Array.isArray(d.txns) ? d.txns.map(String).slice(-50) : [],
         };
       }
     } catch { /* corrupt or blocked storage: start fresh */ }
     this.write(fresh);
     return fresh;
   }
-
   private save() { this.write(this.data); }
   private write(d: Persisted) { try { this.store.set(STORE_KEY, JSON.stringify(d)); } catch { /* storage blocked */ } }
-
-  /** Remember a town/port id; returns true the first time. */
-  firstTown(id: string) {
-    if (this.data.towns.includes(id)) return false;
-    this.data.towns.push(id);
-    this.save();
-    return true;
-  }
 }
 
-export function heroTotal(g: GameLike) { return g.heroes.reduce((s, h) => s + (h.level || 0), 0); }
-
-// ---- Big World event-bus bridge (data-driven) ---------------------------------------------------
-/** Anything with an `on(type, handler)` like src/bigworld/events.ts EventBus on the big-world branch. */
+// ---- Big World event-bus bridge -----------------------------------------------------------------
+/** Anything with an `on(type, handler)` like src/bigworld/events.ts EventBus. */
 export interface BusLike { on(type: string, fn: (e: Record<string, unknown>) => void): () => void }
-
 type Mapper = (a: GameAnalytics, e: Record<string, unknown>) => void;
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
-/** World-bus event -> analytics mapping. Add rows here when new world events appear. */
+/** World-bus event -> analytics. Region names / place ids are per-save, so ids sent are kinds, not names. */
 export const WORLD_EVENT_MAP: Record<string, Mapper> = {
-  region_entered: (a, e) => {
-    const p = { danger: num(e.level), biome: e.biome as number | undefined, sea: e.sea === true };
-    a.regionDiscovered(str(e.regionId), { ...p, name: str(e.name) });
-    a.regionEnter(str(e.regionId), p);
-  },
-  boss_defeated: (a, e) => a.bossResult(str(e.id || e.name), str(e.regionId), 'win', { danger: num(e.level) }),
-  town_arrived: (a, e) => {
-    if (e.fastTravel === true) a.fastTravel('unknown', str(e.id), 'town');
-    else if (a.firstTown(str(e.id))) a.track(EVENTS.town_discovered, { town_id: slug(str(e.id)), region_id: str(e.regionId), port: false });
-  },
-  port_arrived: (a, e) => {
-    if (e.fastTravel === true) a.fastTravel('unknown', str(e.id), 'port');
-    else if (a.firstTown(str(e.id))) a.track(EVENTS.town_discovered, { town_id: slug(str(e.id)), region_id: str(e.regionId), port: true });
-  },
-  landmark_reached: (a, e) => { a.track(EVENTS.landmark_discovered, { landmark_id: slug(str(e.id)), kind: str(e.kind), region_id: str(e.regionId) }); },
-  dungeon_cleared: (a, e) => { a.track(EVENTS.dungeon_cleared, { dungeon_id: slug(str(e.id)), region_id: str(e.regionId) }); },
-  wreck_cleared: (a, e) => { a.track(EVENTS.wreck_cleared, { wreck_id: slug(str(e.id)), region_id: str(e.regionId) }); },
-  shard_found: (a, e) => {
-    if (e.counted === true) a.earn('shards', 1, 'exploration');
-    a.track(EVENTS.shard_found, { shard_id: slug(str(e.id)), counted: e.counted === true, total: num(e.total) });
-  },
-  ocean_crossed: (a, e) => { a.oceanDisembark(undefined, { distance: num(e.distance) }); },
-  party_wiped: (a, e) => { a.partyWipe(str(e.regionId), { danger: num(e.level ?? e.dangerTier) }); },
-  party_respawned: (a, e) => { a.partyRespawn(str(e.regionId), str(e.at ?? e.kind ?? 'unknown')); },
-  ocean_embarked: (a, e) => { a.oceanEmbark(str(e.regionId), { port_id: e.portId === undefined ? undefined : str(e.portId) }); },
+  region_entered: (a, e) => { const w = a.where(); a.log('zone_enter', { zone: w.zone, level: w.level, party_level: w.party_level, outcome: e.sea === true ? 'sea' : 'land' }); },
+  landmark_reached: (a, e) => { const w = a.where(); a.log('landmark_discovered', { landmark_id: M.slugify(str(e.kind)) || 'landmark', source: str(e.kind), zone: w.zone, level: w.level }); },
+  town_arrived: (a, e) => place(a, e, 'town'),
+  port_arrived: (a, e) => place(a, e, 'port'),
+  castle_visited: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'castle', outcome: e.first === true ? 'first' : 'repeat', zone: w.zone, level: w.level }); },
+  dungeon_entered: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'dungeon', landmark_id: M.slugify(str(e.theme)), outcome: 'enter', amount: typeof e.floors === 'number' ? e.floors : undefined, zone: w.zone, level: w.level }); },
+  dungeon_cleared: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'dungeon', landmark_id: M.slugify(str(e.theme)), outcome: 'cleared', zone: w.zone, level: w.level }); },
+  wreck_cleared: a => { const w = a.where(); a.log('place_visit', { source: 'wreck', outcome: 'cleared', zone: w.zone, level: w.level }); },
+  npc_met: (a, e) => { const w = a.where(); a.log('npc_talk', { npc_id: M.slugify(str(e.role)) || 'npc', source: e.castleId === 'road' ? 'field' : 'interior', zone: w.zone, level: w.level }); },
+  monster_seen: (a, e) => { if (e.first === true) a.log('bestiary_new', { enemy_id: M.slugify(str(e.id)), zone: a.where().zone, outcome: str(e.rank) }); },
 };
+function place(a: GameAnalytics, e: Record<string, unknown>, kind: string) {
+  const w = a.where();
+  if (e.fastTravel === true) a.log('fast_travel', { source: kind, zone: w.zone, level: w.level });
+  else if (e.first === true) a.log('place_visit', { source: kind, outcome: 'first', zone: w.zone, level: w.level });
+}
 
 /** Subscribe analytics to a world event bus. Returns an unsubscribe function. */
 export function bridgeWorldEvents(a: GameAnalytics, bus: BusLike, map: Record<string, Mapper> = WORLD_EVENT_MAP) {
-  const offs = Object.entries(map).map(([type, fn]) => bus.on(type, e => fn(a, e ?? {})));
+  const offs = Object.entries(map).map(([type, fn]) => bus.on(type, e => { try { fn(a, e ?? {}); } catch { a.error(`bus_${type}`, 'analytics'); } }));
   return () => offs.forEach(off => off());
+}
+
+// ---- quests / jobs adapters (their modules expose a sink; main.ts wires these) ---------------------
+/** Quest module events (quests/analytics.ts) -> catalog events. */
+export function questSink(a: GameAnalytics) {
+  const started = new Map<string, number>();
+  return (name: string, q: Record<string, string | number | boolean>) => {
+    const raw = str(q.quest_id);
+    // Story / side quests have stable ids (main:3); generated board quests are keyed by source:type.
+    const quest_id = (q.source === 'story' || q.source === 'side' ? M.slugify(raw.replace(':', '_')) : `${q.source}_${M.slugify(str(q.quest_type))}`).slice(0, 100);
+    const w = a.where();
+    const base = { quest_id, source: str(q.source), level: w.level, party_level: w.party_level, zone: w.zone };
+    const objective = (s: unknown) => `${quest_id}_o${Number(s) || 0}${q.objective ? `_${M.slugify(str(q.objective), 30)}` : ''}`.slice(0, 100);
+    const since = () => { const t = started.get(raw); return t === undefined ? undefined : Math.round((Date.now() - t) / 1000); };
+    switch (name) {
+      case 'quest_accept':
+        started.set(raw, Date.now());
+        a.log('quest_start', base);
+        a.log('quest_objective_start', { ...base, objective_id: objective(0) });
+        return;
+      case 'quest_progress':
+        if (Number(q.percent) < 100) return;
+        a.log('quest_objective_complete', { ...base, objective_id: objective(q.step), duration_s: since() });
+        if (typeof q.steps === 'number' && Number(q.step) + 1 < q.steps) a.log('quest_objective_start', { ...base, objective_id: `${quest_id}_o${Number(q.step) + 1}${q.next ? `_${M.slugify(str(q.next), 30)}` : ''}`.slice(0, 100) });
+        return;
+      case 'quest_complete': a.log('quest_complete', { ...base, duration_s: since(), outcome: q.offline === true ? 'offline' : 'live' }); return;
+      case 'quest_claim': started.delete(raw); a.log('quest_claim', { ...base, xp_gained: Number(q.xp) || 0, amount: Number(q.gold) || 0, reward_type: Number(q.gear_tier) > 0 ? 'gear' : 'xp_gold' }); return;
+      case 'quest_abandon': a.log('quest_abandon', { ...base, objective_id: objective(q.step), duration_s: since() }); started.delete(raw); return;
+      default: return; // daily_streak: not tracked
+    }
+  };
+}
+
+/** Jobs module events (jobs/analytics.ts) -> catalog events. */
+export function jobsSink(a: GameAnalytics) {
+  return (name: string, p: Record<string, unknown>) => {
+    const w = a.where();
+    if (name === 'job_change') a.log('job_change', { job: M.jobKey(str(p.to_job)), source: M.jobKey(str(p.from_job)), level: Number(p.hero_level) || undefined, party_level: w.party_level, zone: w.zone });
+    else if (name === 'job_ability') a.log('ability_learned', { ability_id: M.slugify(str(p.ability)), job: M.jobKey(str(p.job)), level: Number(p.hero_level) || undefined });
+    else if (name === 'job_unlock') a.log('job_unlock', { job: M.jobKey(str(p.job)), source: str(p.source), level: w.level });
+    else if (name === 'class_change') a.log('class_change', { job: M.jobKey(str(p.job)), outcome: M.slugify(str(p.to_class)), cause: str(p.trigger), level: Number(p.hero_level) || undefined });
+  };
 }

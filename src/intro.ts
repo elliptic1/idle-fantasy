@@ -1763,7 +1763,7 @@ function buildScenes(kit: SceneKit): Card[] {
   ];
 }
 
-export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void; overTown?: boolean }): () => void {
+export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void; overTown?: boolean; /** [analytics] card i of n shown */ onCard?: (i: number, n: number) => void }): () => void {
   const reduced = prefersReducedMotion();
   const cards = buildScenes({ reduced });
 
@@ -1850,6 +1850,7 @@ export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolea
 
   const show = (i: number) => {
     index = i;
+    try { opts.onCard?.(i, cards.length); } catch { /* analytics only */ }
     cardStart = performance.now();
     typedDoneAt = 0;
     dotEls.forEach((d, j) => {

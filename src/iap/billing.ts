@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { markGranted, type Game, type PurchaseGrant } from '../economy';
 import { applyQuote, emptyQuote, type PackQuote } from './packs';
 import { ALL_PRODUCT_IDS, gemProductById, productById, type GemProduct, type Product } from './catalog';
-import { earnGems, gemsOf } from '../gems';
+import { earnGems, gemCount, gemsOf } from '../gems';
 import { packUnavailableMessage } from './gempacks';
 import { analytics } from '../analytics';
 
@@ -119,8 +119,10 @@ export class Shop {
     }
     this.busy = true;
     try {
+      analytics.selectItem(p, 'gems');
       const r = await IdleBilling.purchase({ id });
-      if (!r.launched) this.events.error('The store could not start this purchase.');
+      if (!r.launched) { analytics.purchaseError(r.responseCode, id); this.events.error('The store could not start this purchase.'); }
+      else analytics.beginCheckout(p, this.priceInfo.get(id)?.micros, this.priceInfo.get(id)?.currency);
     } catch {
       this.events.error('The store is not available right now.');
     } finally {
@@ -132,7 +134,7 @@ export class Shop {
   devGrantGems(id: string) {
     const p = gemProductById(id);
     if (!p || !this.dev) return false;
-    earnGems(this.game, p.gems);
+    earnGems(this.game, p.gems, 'iap_dev');
     if (!this.events.save()) { gemsOf(this.game).n -= p.gems; this.events.error('Progress could not be saved; try again.'); return false; }
     this.events.gems?.(p, p.gems);
     return true;
@@ -151,7 +153,7 @@ export class Shop {
     this.busy = true;
     try {
       const r = await IdleBilling.purchase({ id });
-      if (!r.launched) { analytics.purchaseError(r.responseCode); this.events.error('The store could not start this purchase.'); }
+      if (!r.launched) { analytics.purchaseError(r.responseCode, id); this.events.error('The store could not start this purchase.'); }
       else analytics.beginCheckout(p, this.priceInfo.get(id)?.micros, this.priceInfo.get(id)?.currency);
     } catch {
       this.events.error('The store is not available right now.');
@@ -197,7 +199,7 @@ export class Shop {
         }
         if (result) {
           const price = this.priceInfo.get(id);
-          analytics.purchase(product, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency, xp: result.xp, gold: result.gold });
+          analytics.gemPurchase(product, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency });
           this.events.granted(product, result);
         }
         try {
@@ -211,19 +213,23 @@ export class Shop {
   /** A gem pack purchase: grant its gems once per token (recorded before finish), then consume it. */
   private async processGems(pu: NativePurchase, p: GemProduct) {
     const g = this.game;
-    if (pu.state === 'pending') { this.pendingIds.add(p.id); return; }
+    if (pu.state === 'pending') { if (!this.loggedPending.has(pu.token)) { this.loggedPending.add(pu.token); analytics.purchasePending(p); } this.pendingIds.add(p.id); return; }
     if (pu.state !== 'purchased') return;
     this.pendingIds.delete(p.id);
     gemsOf(g);   // so a failed save can roll the gem count back too
     const before = structuredClone(g);
     const fresh = markGranted(g, pu.token);
-    if (fresh) earnGems(g, p.gems * Math.max(1, Math.floor(pu.quantity || 1)));
+    if (fresh) earnGems(g, p.gems * Math.max(1, Math.floor(pu.quantity || 1)), 'iap');
     if (!this.events.save()) {
       Object.assign(g, before);
       this.events.error('Purchase will be retried when progress can be saved.');
       return;
     }
-    if (fresh) this.events.gems?.(p, p.gems * Math.max(1, Math.floor(pu.quantity || 1)));
+    if (fresh) {
+      const n = p.gems * Math.max(1, Math.floor(pu.quantity || 1)), price = this.priceInfo.get(p.id);
+      analytics.gemPurchase(p, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency, gems: n, balanceAfter: gemCount(g) });
+      this.events.gems?.(p, n);
+    }
     try {
       await IdleBilling.finish({ token: pu.token, consume: true });
     } catch { /* retried via restore() on the next connect */ }

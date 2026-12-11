@@ -3,6 +3,7 @@
 // quests pay gold only, apart from a one-time starter grant when warping unlocks and one gem per
 // main-story chapter boss. Pure: no DOM, no Capacitor, no network.
 import { IDLE_PACE } from './bigworld/pacing';
+import { ledger } from './analytics/ledger';
 /** Days of walking at idle pace (same as bigworld/travel.ts daysFor, without its terrain imports). */
 const daysFor = (tiles: number) => tiles / IDLE_PACE / 86400;
 
@@ -110,15 +111,17 @@ interface HasGems { gems?: GemState }
 export const gemsOf = (g: HasGems) => (g.gems ??= { n: 0 });
 export const gemCount = (g: HasGems) => g.gems?.n ?? 0;
 
-export function earnGems(g: HasGems, n: number) {
-  const s = gemsOf(g);
+export function earnGems(g: HasGems, n: number, source = 'other') {
+  const s = gemsOf(g), before = s.n;
   s.n = Math.min(GEM_MAX, s.n + Math.max(0, Math.floor(n)));
+  ledger('gems', s.n - before, source, s.n);   // [analytics]
 }
 /** Spend gems if there are enough; false (and nothing changes) otherwise. */
-export function spendGems(g: HasGems, n: number) {
+export function spendGems(g: HasGems, n: number, sink = 'other') {
   const s = gemsOf(g), c = Math.max(0, Math.floor(n));
   if (s.n < c) return false;
   s.n -= c;
+  ledger('gems', -c, sink, s.n);   // [analytics]
   return true;
 }
 
@@ -127,7 +130,7 @@ export function grantStarter(g: HasGems, warpUnlocked: boolean) {
   const s = gemsOf(g);
   if (s.starter || !warpUnlocked) return false;
   s.starter = true;
-  earnGems(g, STARTER_GEMS);
+  earnGems(g, STARTER_GEMS, 'starter');
   return true;
 }
 /** One gem for a main-story chapter boss (main quest n), once. True when paid now. */
@@ -135,7 +138,7 @@ export function grantBossGem(g: HasGems, quest: number) {
   const s = gemsOf(g);
   if (!Number.isInteger(quest) || quest <= 0 || s.bosses?.includes(quest)) return false;
   (s.bosses ??= []).push(quest);
-  earnGems(g, BOSS_GEMS);
+  earnGems(g, BOSS_GEMS, 'chapter_boss');
   return true;
 }
 
@@ -150,7 +153,7 @@ export function hasteShare(g: HasGems, from: number, to: number) {
 }
 /** Buy an hour of Haste (extends a running one). */
 export function buyHaste(g: HasGems, now: number) {
-  if (!spendGems(g, HASTE.gems)) return false;
+  if (!spendGems(g, HASTE.gems, 'haste')) return false;
   const s = gemsOf(g);
   s.boost = Math.max(now, s.boost ?? 0) + HASTE.ms;
   return true;
@@ -166,7 +169,7 @@ export function setDye(g: HasGems, hero: number, dye: number | null) {
   if (dye !== null) {
     if (!Number.isInteger(dye) || dye < 0 || dye >= DYES.length) return false;
     if (!ownsDye(g, hero, dye)) {
-      if (!spendGems(g, DYE_GEMS)) return false;
+      if (!spendGems(g, DYE_GEMS, 'dye')) return false;
       const o = s.owned ?? [0, 0, 0, 0];
       o[hero] |= 1 << dye;
       s.owned = o;

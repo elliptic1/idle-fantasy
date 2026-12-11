@@ -1,6 +1,8 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { earnGems, hasteMult } from './gems';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
+import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
+import { ledger } from './analytics/ledger';
 import { itemCard, type ItemCard } from './ui/lootCard';
 import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
@@ -618,6 +620,17 @@ export class World {
   }
 
   get fighting() { return !!this.battle; }
+  /** [analytics] Where the party is (cross-player zone key: analytics/metrics.zoneKey). */
+  get analyticsWhere() {
+    const r = this.planet.regions[this.region];
+    return { palette: this.palette, danger: this.placeLevel, home: r?.level === 0, sea: this.boat || !!r?.sea, inside: this.inside ? this.inside.poi.kind : null };
+  }
+  /** [analytics] Camera mode: chase | wide | hill | bird | map | interior. */
+  get cameraMode() {
+    if (this.inside) return 'interior';
+    const s = this.scout.stop;
+    return s !== 'walk' ? s : this.zoomGoal > 0.5 ? 'wide' : 'chase';
+  }
 
   /** [groups] The encounter pill: the group's label, with how many are still standing once some fall. */
   private battleLabel(b: Battle) {
@@ -804,7 +817,7 @@ export class World {
     if (!st?.done || st.paid) return;
     st.paid = 1;
     const gold = liveGold(this.game, chestGold(this.game, 3));
-    earnGold(this.game, gold);
+    earnGold(this.game, gold, 'explore_map');
     this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
     this.signals.sound('victory');
     this.signals.toast({ title: 'Area explored', detail: `${st.name}: ${st.pct ?? 85}% charted. A cartographer buys the map for ${format(gold)} gold. The party rests here.`, tone: 'region' });
@@ -1054,6 +1067,7 @@ export class World {
 
   /** HP reached 0: the heroes fall, then regroup at a camp (design §4.5). */
   private wipe() {
+    tele.wipe(this, this.battle);   // [analytics]
     const s = this.inside;
     if (s) {
       // Beaten inside: regroup outside like anywhere else; floor progress and chests are kept.
@@ -1099,6 +1113,7 @@ export class World {
       const dest = w.dest;
       if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = undefined;
       d.respawned = true; d.name = camp.name;
+      tele.revive('camp');   // [analytics]
       const where = `${camp.name} (Lv ${camp.shown} camp)`;
       const farm = farming(w, power);
       this.farmShown = farm;
@@ -1128,6 +1143,7 @@ export class World {
     const k = this.rallyKind;
     if (!k) return false;
     if (k === 'revive') this.defeat = null;
+    tele.revive('rally_gems', k === 'revive' ? 'wiped' : 'weak_after_wipe');   // [analytics]
     this.game.hp = 1;
     this.resting = false;
     this.afterWipe = false;
@@ -1445,7 +1461,7 @@ export class World {
       if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
     } else if (roll < 14) {
       const xp = xpMinutes(g, XP_MINUTES.wander);
-      earnXp(g, xp);
+      earnXp(g, xp, 'wander');
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
       // The +XP float is the whole story: no "Stopped at a hilltop" toast (routine, GB-116 audit).
     }
@@ -1746,7 +1762,7 @@ export class World {
     };
     const burst = (minutes: number, goldSec = 0) => {
       const xp = xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
-      earnXp(g, xp); if (gd) earnGold(g, gd);
+      earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
       if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
       return { xp, gd };
@@ -2031,8 +2047,8 @@ export class World {
     const g = this.game, r = rareBounty(foe.look.species, hash(g.seed, g.totalKills, 419));
     const jelly = foe.look.species === GOLDEN_JELLY;
     const gold = liveGold(g, chestGold(g, r.chests)), xp = xpMinutes(g, jelly ? XP_MINUTES.jelly : XP_MINUTES.rare);
-    earnGold(g, gold); earnXp(g, xp);
-    if (r.gems) earnGems(g, r.gems);
+    earnGold(g, gold, 'rare_bounty'); earnXp(g, xp, 'rare_bounty');
+    if (r.gems) earnGems(g, r.gems, 'rare_bounty');
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: -0.1, x: 0, y: -10 });
     this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: -0.2, x: 0, y: 10 });
     if (r.gems) this.rewardFloats.push({ text: `+${r.gems} Purple Gem`, color: '#d8a8ff', age: -0.45, x: 0, y: 20 });
@@ -2081,7 +2097,7 @@ export class World {
     let gift = false;
     if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {
       const gold = liveGold(g, chestGold(g, 0.4));
-      earnGold(g, gold);
+      earnGold(g, gold, 'npc_gift');
       w.npcGift = Date.now();
       gift = true;
       lines.push(...wrap(giftLine(n.spec.kind, format(gold)), 30, 3));
@@ -2108,6 +2124,7 @@ export class World {
     if ((hit.kind === 'foe' || hit.kind === 'rare') && this.enemy) {
       const e = this.enemy, was = e.tapped;
       engageOnTap(e);
+      if (!was) tele.tapToFight(this.game, this, e, e.level ?? this.game.level, hit.kind === 'rare');   // [analytics]
       if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
       this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
       if (this.scout.up) this.scout.set('walk');   // tapped from up high: come down and watch the charge
@@ -2290,6 +2307,7 @@ export class World {
     setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
     if (foe.boss) this.signals.music('battle');
     this.metMonsters(foes);
+    tele.battleStart(g, this, foe, lvl, !!foe.chase?.ambush);   // [analytics]
   }
 
   /** [t416u] Bestiary: every species in this fight is met (first time: the "New monster!" banner; a page or the book may complete). */
@@ -2393,7 +2411,7 @@ export class World {
     const lead = this.firstStanding();
     const r = jb.act(g, i, { atk, crit, roll, special, foeGold: monsterGold(g, lvl, b.foes[lead]?.look.size ?? b.foe.look.size), foeHp: b.foes[lead]?.hp }, b.hp / b.max);
     if (r.skip) return false;
-    if (r.gold) earnGold(g, r.gold);
+    if (r.gold) earnGold(g, r.gold, 'steal');
     // [jobs] heals and life costs land on the heroes; fight() syncs the pool g.hp from them.
     const physical = !r.spell;   // [jobs] only spells are cast; weapon skills, songs and stances swing
     const heals = r.heals.map(x => ({ target: x.target, amount: Math.round(x.amount * heroHp(g, x.target)) }));
@@ -2560,6 +2578,7 @@ export class World {
   private finish(won: boolean, why?: 'fled' | 'wiped') {
     const g = this.game;
     const b = this.battle!;
+    tele.battleEnd(this, b, won, why);   // [analytics] before jobs.end() revives the downed
     this.battle = null;
     this.jobs.end(); // [jobs] downed heroes regroup at camp
     const size = b.foe.look.size, sizes = b.foes.map(m => m.look.size), n = b.foes.length;
@@ -2601,7 +2620,7 @@ export class World {
     // 2026-12-10: a fight pays 1-2 minutes of the current idle rate (combat.fightXp); t378u: Haste doubles it.
     // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
     const xp = fightXp(g, lvl, sizes, hasteMult(g, Date.now()));
-    earnXp(g, xp);
+    earnXp(g, xp, 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Max level ${levelCap(g)}!`, detail: `Tougher lands beaten: heroes can now reach Lv ${levelCap(g)}, gear Lv ${gearCap(g)}.`, tone: 'level' });
     }
@@ -2634,7 +2653,7 @@ export class World {
     }
     const r = rates(g);
     const xp = xpMinutes(g, XP_MINUTES.guardian), gold = Math.ceil(r.gold * 600);
-    earnXp(g, xp); earnGold(g, gold);
+    earnXp(g, xp, 'guardian'); earnGold(g, gold, 'guardian');
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
@@ -2657,6 +2676,7 @@ export class World {
     const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
     const before = { ...g.gear[slot] };
     const r = loot(g, slot, tier);
+    tele.itemFound(g, slot, tier, r, source);   // [analytics]
     // Todd (2026-12-11): an item no better than what that hero has (worn or waiting in Gear) is sold
     // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A chest
     // still opens and shows its gold like any gold chest; a battle drop just ticks the gold counter.
@@ -2683,7 +2703,7 @@ export class World {
   private gemChest() {
     const g = this.game;
     if (hash(g.seed, g.chests, 71) % 10_000 >= GEM_CHEST_CHANCE * 10_000) return;
-    earnGems(g, 1);
+    earnGems(g, 1, 'chest');
     this.rewardFloats.push({ text: '+1 Purple Gem', color: '#d8a8ff', age: -0.35, x: 0, y: 18 });
     this.signals.sound('chest');
     this.signals.toast({ title: 'A Purple Gem!', detail: 'Tucked in the bottom of the chest, sparkling. Gems open warps on the Map.', tone: 'loot' });
@@ -2696,12 +2716,15 @@ export class World {
     if (at) recordOpenChest(g, at, tier);   // Todd: an opened chest stays where it was, open and empty
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier, true);
+      tele.chest(g, 'item', 0, 'overworld', tier);   // [analytics]
     } else {
       // No XP in chests (Todd, 2026-12-10): more gold instead (CHEST_GOLD_BONUS).
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS));
-      earnGold(g, gold);
+      earnGold(g, gold, 'chest');
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
+      const gems0 = g.gems?.n ?? 0;
       this.gemChest();
+      tele.chest(g, (g.gems?.n ?? 0) > gems0 ? 'gold_gem' : 'gold', gold, 'overworld');   // [analytics]
     }
     this.signals.save();
   }
@@ -4111,7 +4134,7 @@ export class World {
         if (hash(g.seed, town, day) % 4 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, town, day + 1))), `Hidden in ${s.plan.name}`);
         else {
           const gold = liveGold(g, chestGold(g, 0.5));
-          earnGold(g, gold);
+          earnGold(g, gold, 'castle');
           this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
           this.signals.toast({ title: 'Something shiny!', detail: `Found ${format(gold)} gold tucked away in ${s.plan.name}.` });
         }
@@ -4163,7 +4186,7 @@ export class World {
     const r = hash(g.seed, town, day * 31 + e.mate * 7 + Math.floor(s.time));
     if (e.kind === 'gold') {
       const gold = liveGold(g, chestGold(g, 0.15));
-      earnGold(g, gold);
+      earnGold(g, gold, 'companion');
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.signals.toast({ title: `${who} found ${format(gold)} gold`, detail: `Spotted ${e.label}, glinting in the dust.` });
       this.signals.sound('coin');
@@ -4235,7 +4258,7 @@ export class World {
         prog.xr = 1;
         const lvl = encounterLevel(this.placeLevel, partyPower(this.game));
         const gold = liveGold(this.game, chestGold(this.game, 1 + spots.length / 16));
-        earnGold(this.game, gold);
+        earnGold(this.game, gold, 'explore');
         this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
         this.signals.sound('victory');
         this.signals.toast({ title: `${s.plan.name} fully explored!`, detail: `Every corner found (${spots.length}/${spots.length}). The townsfolk chip in ${format(gold)} gold.`, tone: 'region' });
@@ -4314,7 +4337,10 @@ export class World {
     // starting gear): the keeper's line, then on (no 90 s wait at an empty counter on the quest walk).
     if (!armoryStock(g, tier).length) { s.wait = 3; return; }
     if (st.auto) {
+      const gs0 = tele.gearScore(g), gold0 = g.gold;
       const bought = autoBuy(g, tier);
+      tele.armoryVisit(g, tier, bought.length ? 'auto_bought' : 'auto_none');   // [analytics]
+      if (bought.length) tele.armoryBuy(g, bought[0], tier, gold0 - g.gold, 'auto', gs0);
       if (bought.length) {
         this.signals.sound('loot');
         this.signals.toast({ title: `Bought ${bought.length} Tier ${tier} item${bought.length > 1 ? 's' : ''}`, detail: `At ${s.plan.name} (auto-buy is on in Settings)`, gear: bought[0], tone: 'loot' });
@@ -4323,6 +4349,7 @@ export class World {
       s.wait = 3;
       return;
     }
+    tele.armoryVisit(g, tier, first ? 'shop_first' : 'shop');   // [analytics]
     this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first });
     s.wait = ARMORY_HOLD;
     this.shopHold = this.signals.armoryShop ? ARMORY_HOLD : 0;
@@ -4334,8 +4361,11 @@ export class World {
       this.signals.toast({ title: 'Not enough gold', detail: `${o.label.replace(/^Buy /, '').replace(/ · .*/, '')} costs ${format(o.price)} gold.` });
       return;
     }
+    const gs0 = tele.gearScore(g);
     g.gold -= o.price;
+    ledger('gold', -o.price, 'armory', g.gold);   // [analytics]
     loot(g, o.slot, o.tier, true);
+    tele.armoryBuy(g, o.slot, o.tier, o.price, 'offer', gs0);   // [analytics]
     const prog = this.progress();
     prog.bought = (prog.bought ?? 0) | o.bit;
     s.offer = null;
@@ -4353,9 +4383,10 @@ export class World {
     if (hash(g.seed, g.chests, 19) % 4 === 0) this.dropLoot(tier, `Chest on ${this.floorLabel()} of ${s.plan.name}`);
     else {
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * s.floor)));
-      earnGold(g, gold);
+      earnGold(g, gold, 'dungeon_chest');
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
       this.gemChest();
+      tele.chest(g, 'gold', gold, 'dungeon');   // [analytics]
     }
     // World rev 7 (design §11.4): about one dungeon chest in four holds an old map of somewhere further out.
     if (hash(g.seed, g.chests, 23) % 4 === 0) {
@@ -4419,7 +4450,7 @@ export class World {
     if (b.foe.interior === 'mini') {
       prog.m = 1;
       const gold = liveGold(g, chestGold(g, 1.2)), xp = xpMinutes(g, XP_MINUTES.miniBoss);
-      earnGold(g, gold); earnXp(g, xp);
+      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
@@ -4427,7 +4458,7 @@ export class World {
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
       const gold = liveGold(g, bossGold(g)), xp = xpMinutes(g, XP_MINUTES.dungeonBoss);
-      earnGold(g, gold); earnXp(g, xp);
+      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
       g.chests++;
       this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);

@@ -100,10 +100,13 @@ export class JobBattle {
 
   /** [ai] A new round starts: everyone may act again, heal reservations clear. */
   newRound() { this.acted.fill(false); this.reserved = []; }
+  /** [analytics] Ability uses this fight, by ability id (battle_win / ability_use rollups). */
+  uses: Record<string, number> = {};
 
   begin(g: Game, foe: FoeInfo) {
     this.foe = foe;
     this.acc = 0;
+    this.uses = {};
     // Start from the shared party HP pool (big-world §4.5): everybody up, at the pool's level.
     const pool = Math.max(0.01, Math.min(1, g.hp ?? 1));
     this.hp.fill(pool);
@@ -213,6 +216,7 @@ export class JobBattle {
     const choice = chooseAction(job, snap);
     out.choice = choice.rule;
     const ab: Ability | undefined = choice.ability;
+    if (ab) this.uses[ab.id] = (this.uses[ab.id] ?? 0) + 1;   // [analytics]
     if (!ab) {
       // Plain attack, or the hero-level skill every 4th action (as in 1.0).
       if (input.special) {

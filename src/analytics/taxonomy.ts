@@ -1,64 +1,7 @@
-// Event / parameter taxonomy and GA4 limit helpers. Pure: no DOM, no Capacitor, safe in tests.
-// Documented in docs/analytics.md — keep both in sync.
+// GA4 limits, reserved names and param sanitizers. Pure: no DOM, no Capacitor, safe in tests.
+// Events: catalog.ts. Plan: docs/analytics-plan.md.
 
-/** Every event name the game sends. GA4 recommended names first, then custom snake_case. */
-export const EVENTS = {
-  // GA4 recommended (games / ecommerce)
-  tutorial_begin: 'tutorial_begin',
-  tutorial_complete: 'tutorial_complete',
-  level_up: 'level_up',
-  spend_virtual_currency: 'spend_virtual_currency',
-  earn_virtual_currency: 'earn_virtual_currency',
-  view_item_list: 'view_item_list',
-  view_item: 'view_item',
-  select_item: 'select_item',
-  begin_checkout: 'begin_checkout',
-  purchase: 'purchase',
-  screen_view: 'screen_view',
-  // Custom: progression / world
-  gear_upgrade: 'gear_upgrade',
-  job_change: 'job_change',
-  region_discovered: 'region_discovered',
-  region_enter: 'region_enter',
-  boss_encounter: 'boss_encounter',
-  boss_result: 'boss_result',
-  party_wipe: 'party_wipe',
-  party_respawn: 'party_respawn',
-  fast_travel: 'fast_travel',
-  ocean_embark: 'ocean_embark',
-  ocean_disembark: 'ocean_disembark',
-  town_discovered: 'town_discovered',
-  landmark_discovered: 'landmark_discovered',
-  dungeon_cleared: 'dungeon_cleared',
-  dungeon_enter: 'dungeon_enter',
-  dungeon_clear: 'dungeon_clear',
-  castle_visit: 'castle_visit',
-  town_visit: 'town_visit',
-  npc_talk: 'npc_talk',
-  wreck_cleared: 'wreck_cleared',
-  shard_found: 'shard_found',
-  chest_open: 'chest_open',
-  loot_found: 'loot_found',
-  // Custom: quests (API for the quests module)
-  quest_accept: 'quest_accept',
-  quest_complete: 'quest_complete',
-  quest_claim: 'quest_claim',
-  quest_abandon: 'quest_abandon',
-  // Custom: session / meta
-  game_start: 'game_start',
-  session_return: 'session_return',
-  time_skip_use: 'time_skip_use',
-  setting_change: 'setting_change',
-  prologue_replay: 'prologue_replay',
-  purchase_pending: 'purchase_pending',
-  purchase_cancel: 'purchase_cancel',
-  purchase_error: 'purchase_error',
-} as const;
-export type EventName = (typeof EVENTS)[keyof typeof EVENTS];
-
-/** User properties kept up to date (GA4: ≤25 custom, name ≤24 chars, value ≤36 chars). */
-export const USER_PROPERTIES = ['hero_total_level', 'furthest_danger_tier', 'payer', 'days_since_install'] as const;
-export type UserPropertyName = (typeof USER_PROPERTIES)[number];
+// Event names and their params live in catalog.ts (the typed source of truth).
 
 /** GA4 / Firebase Analytics collection limits. */
 export const LIMITS = {
@@ -176,21 +119,4 @@ export function microsToValue(micros: number) {
 export function currencyCode(code: string | null | undefined) {
   const c = String(code ?? '').trim().toUpperCase();
   return /^[A-Z]{3}$/.test(c) ? c : undefined;
-}
-
-/** Bucket a duration in seconds for readable reports (keeps exact seconds in a separate param). */
-export function durationBucket(seconds: number) {
-  const h = seconds / 3600;
-  if (h < 0.25) return 'lt_15m';
-  if (h < 1) return '15m_1h';
-  if (h < 4) return '1h_4h';
-  if (h < 8) return '4h_8h';
-  if (h < 24) return '8h_24h';
-  if (h < 48) return '24h_48h';
-  return 'gt_48h';
-}
-
-/** Whole days between two epoch-ms timestamps (never negative). */
-export function daysBetween(fromMs: number, toMs: number) {
-  return Math.max(0, Math.floor((toMs - fromMs) / 86_400_000));
 }

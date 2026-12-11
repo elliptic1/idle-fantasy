@@ -10,12 +10,12 @@ export { ANALYTICS_ENABLED } from './config';
 import { GameAnalytics, type KeyValueStore } from './game';
 import type { CleanParams } from './taxonomy';
 
-export { EVENTS, USER_PROPERTIES } from './taxonomy';
-export { bridgeWorldEvents, WORLD_EVENT_MAP, GameAnalytics } from './game';
-export type { QuestInfo, QuestSource, Currency, BusLike } from './game';
+export { EVENT_CATALOG } from './catalog';
+export { bridgeWorldEvents, WORLD_EVENT_MAP, GameAnalytics, questSink, jobsSink } from './game';
+export type { BusLike, Probe, FightFacts, FightEnd } from './game';
 
 interface IdleAnalyticsPlugin {
-  info(): Promise<{ available: boolean; debug: boolean }>;
+  info(): Promise<{ available: boolean; debug: boolean; deactivated?: boolean }>;
   logEvent(o: { name: string; params: CleanParams }): Promise<void>;
   setUserProperty(o: { name: string; value: string | null }): Promise<void>;
   setEnabled(o: { enabled: boolean }): Promise<void>;
@@ -78,19 +78,37 @@ const dev = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV; // undefine
 const debugFlag = dev || urlFlag('analytics_debug');
 const core = new AnalyticsCore(noopBackend, { debug: debugFlag });
 
-if (!ANALYTICS_ENABLED) {
-  if (debugFlag) console.debug('[analytics] disabled at build time (set VITE_ANALYTICS=1 to enable)');
-} else if (platform === 'android') {
+/**
+ * True once a backend that really sends is installed: Android when Firebase is configured and not
+ * deactivated for this build (debug builds send to their own GA stream; release builds stay
+ * deactivated until built with -Panalytics=on, see docs/analytics-plan.md §Shipping), or the web
+ * build with VITE_ANALYTICS=1. Settings shows the opt-out toggle only then.
+ */
+export let analyticsLive = false;
+let onLive: (() => void) | null = null;
+/** Run `fn` when (if) analytics goes live (the Android plugin answers asynchronously). */
+export function whenAnalyticsLive(fn: () => void) { if (analyticsLive) fn(); else onLive = fn; }
+
+if (platform === 'android') {
+  // Android: the native side decides (manifest firebase_analytics_collection_deactivated per variant).
   core.setBackend(nativeBackend());
-  // Turn on console logging for the debug variant (BuildConfig.DEBUG on the native side).
   registerPlugin<IdleAnalyticsPlugin>('IdleAnalytics').info()
-    .then(i => { if (i.debug && !debugFlag) core.setDebug(true); })
-    .catch(() => { /* plugin not registered */ });
+    .then(i => {
+      if (i.debug && !debugFlag) core.setDebug(true);
+      analytics.setDebugBuild(i.debug);
+      analyticsLive = i.available && !i.deactivated;
+      if (analyticsLive) onLive?.();
+    })
+    .catch(() => { /* plugin not registered: calls no-op */ });
+} else if (!ANALYTICS_ENABLED) {
+  if (debugFlag) console.debug('[analytics] web: disabled at build time (set VITE_ANALYTICS=1 to enable)');
 } else if (platform === 'web' && WEB_MEASUREMENT_ID && (!dev || WEB_SEND_IN_DEV) && typeof document !== 'undefined') {
   core.setBackend(gtagBackend(WEB_MEASUREMENT_ID, urlFlag('analytics_debug') || dev));
+  analyticsLive = true;
 } else if (debugFlag) {
   console.debug(`[analytics] no backend for platform "${platform}"${WEB_MEASUREMENT_ID ? ' (dev: console only)' : ' (no WEB_MEASUREMENT_ID)'}`);
 }
 
 /** The game's analytics API. Safe to call from anywhere; never throws. */
 export const analytics = new GameAnalytics(core, localStore);
+if (dev) analytics.setDebugBuild(true);

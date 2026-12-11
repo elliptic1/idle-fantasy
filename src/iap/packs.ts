@@ -223,8 +223,8 @@ export const emptyQuote = (q: PackQuote) => q.xp <= 0 && q.gold <= 0 && !q.gear;
 /** Apply a frozen quote exactly (into the pools: nothing is spent). Idempotency is the caller's (purchase token). */
 export function applyQuote(g: Game, q: PackQuote): PurchaseGrant {
   const out: PurchaseGrant = { xp: Math.max(0, Math.floor(q.xp)), gold: Math.max(0, Math.floor(q.gold)), kills: 0, loot: [] };
-  earnXp(g, out.xp);
-  earnGold(g, out.gold);
+  earnXp(g, out.xp, 'iap');
+  earnGold(g, out.gold, 'iap');
   if (q.gear && g.gear[q.gear.slot]) out.loot.push({ ...q.gear, ...loot(g, q.gear.slot, q.gear.tier, true) });
   return out;
 }

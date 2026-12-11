@@ -1,5 +1,6 @@
 import type { GearType } from './sprite-forge.js';
 import { sanitizeOpenChests, type OpenChest } from './bigworld/openChests';
+import { ledger } from './analytics/ledger';
 import { HASTE, hasteShare, sanitizeGems, STARTER_GEMS, type GemState } from './gems';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
@@ -539,12 +540,13 @@ export const BOSS_GOLD_SECONDS = 300;
 export const bossGold = (g: Game) => Math.ceil(rates(g).gold * BOSS_GOLD_SECONDS);
 
 // ---- earning & spending ------------------------------------------------------
-export function earnXp(g: Game, n: number) { g.xp += n; g.xpTotal += n; }
-export function earnGold(g: Game, n: number) { g.gold += n; g.goldTotal += n; }
+// [analytics] `source` tags the income for the economy rollups (src/analytics/ledger.ts).
+export function earnXp(g: Game, n: number, source = 'other') { g.xp += n; g.xpTotal += n; ledger('xp', n, source, g.xp); }
+export function earnGold(g: Game, n: number, source = 'other') { g.gold += n; g.goldTotal += n; ledger('gold', n, source, g.gold); }
 
 // ---- reward API for optional modules (quests) --------------------------------------------
-export const grantXp = (g: Game, n: number) => earnXp(g, Math.max(0, Math.floor(n)));
-export const grantGold = (g: Game, n: number) => earnGold(g, Math.max(0, Math.floor(n)));
+export const grantXp = (g: Game, n: number, source = 'quest') => earnXp(g, Math.max(0, Math.floor(n)), source);
+export const grantGold = (g: Game, n: number, source = 'quest') => earnGold(g, Math.max(0, Math.floor(n)), source);
 /** Grant one item of `tier` (clamped to 1..8) into `slot` (0..11, default: weakest row); equips if better. */
 export function grantGear(g: Game, tier: number, slot?: number) {
   const s = slot ?? g.gear.reduce((m, r, i) => gearLevel(r) < gearLevel(g.gear[m]) ? i : m, 0);
@@ -578,7 +580,9 @@ export function canLevel(g: Game, i: number) {
 export function levelUp(g: Game, i: number) {
   if (!canLevel(g, i)) return false;
   const h = g.heroes[i];
-  g.xp -= levelCost(h.level);
+  const cost = levelCost(h.level);
+  g.xp -= cost;
+  ledger('xp', -cost, 'hero_level', g.xp);
   h.level++;
   return true;
 }
@@ -647,6 +651,7 @@ export function buyAt(g: Game, i: number, tier: number) {
   const price = tierCost(i, row, tier);
   if (g.gold < price) return false;
   g.gold -= price;
+  ledger('gold', -price, 'armory', g.gold);
   row.tier = tier;
   if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
   return true;
@@ -657,7 +662,9 @@ export const canBuyTier = (g: Game, i: number) => armoryHas(g, i) && g.gold >= t
 export function buyTier(g: Game, i: number) {
   if (!canBuyTier(g, i)) return false;
   const row = g.gear[i];
-  g.gold -= tierPrice(i, row);
+  const price = tierPrice(i, row);
+  g.gold -= price;
+  ledger('gold', -price, 'armory', g.gold);
   row.tier++;
   if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
   return true;
@@ -683,7 +690,9 @@ export function canUpgrade(g: Game, i: number) {
 
 export function upgrade(g: Game, i: number) {
   if (!canUpgrade(g, i)) return false;
-  g.gold -= upgradeCost(i, g.gear[i]);
+  const cost = upgradeCost(i, g.gear[i]);
+  g.gold -= cost;
+  ledger('gold', -cost, 'gear_upgrade', g.gold);
   g.gear[i].level++;
   return true;
 }
@@ -747,7 +756,7 @@ export function loot(g: Game, slot: number, tier: number, equip = false) {
     if (tier > g.stash[slot]) { g.stash[slot] = tier; return { equipped: false, stashed: true, gold: 0 }; }
   }
   const gold = Math.ceil(monsterGold(g, g.level, 1) * 4 * tier);
-  earnGold(g, gold);
+  earnGold(g, gold, 'salvage');
   return { equipped: false, stashed: false, gold };
 }
 
@@ -865,8 +874,8 @@ export function applyGrant(g: Game, grant: { xpHours?: number; goldHours?: numbe
     const slot = g.gear.findIndex(row => row.tier < tier);
     if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier, true) });
   }
-  earnXp(g, out.xp);
-  earnGold(g, out.gold);
+  earnXp(g, out.xp, 'time_skip');
+  earnGold(g, out.gold, 'time_skip');
   return out;
 }
 
@@ -941,8 +950,8 @@ export function settleAbsence(g: Game, now: number) {
 export function collect(g: Game) {
   const p = g.pending;
   if (!p) return null;
-  earnXp(g, p.xp);
-  earnGold(g, p.gold);
+  earnXp(g, p.xp, 'offline');
+  earnGold(g, p.gold, 'offline');
   const results = p.loot.map(l => ({ ...l, ...loot(g, l.slot, l.tier) }));
   g.pending = null;
   return results;

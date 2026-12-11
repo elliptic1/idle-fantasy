@@ -79,13 +79,13 @@ export function seeMonster(g: Game, id: string): SeenResult | null {
   if (p.seen >= p.total && !st.paid.includes(home)) {
     st.paid.push(home);
     out.page = { home, gems: pageGems(home) };
-    earnGems(g, out.page.gems);
+    earnGems(g, out.page.gems, 'bestiary');
   }
   const b = bookProgress(g);
   if (b.seen >= b.total && !st.all) {
     st.all = true;
     out.book = { gems: BOOK_GEMS };
-    earnGems(g, BOOK_GEMS);
+    earnGems(g, BOOK_GEMS, 'bestiary');
   }
   return out;
 }

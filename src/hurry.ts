@@ -87,14 +87,14 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
     const [next, ...rest] = then;
     cw.dest = { ...next, ...(d.story ? { story: true } : {}), ...(rest.length ? { then: rest } : {}) };
   }
-  if (!spendGems(g, q.gems)) return { ok: false, reason: 'Not enough Purple Gems.', short: q.gems - gemCount(g) };
+  if (!spendGems(g, q.gems, 'hurry')) return { ok: false, reason: 'Not enough Purple Gems.', short: q.gems - gemCount(g) };
   // Keep the save's world object (the live World and Explorer hold it): copy the walked state in.
   for (const k of Object.keys(w) as (keyof typeof w)[]) if (!(k in cw)) delete w[k];
   Object.assign(w, cw);
   g.hp = c.hp;
   g.level = c.level;
-  earnXp(g, q.xp);
-  earnGold(g, q.gold);
+  earnXp(g, q.xp, 'hurry_route');
+  earnGold(g, q.gold, 'hurry_route');
   return { ok: true, arrived, walked: r.walked, found: r.found, xp: q.xp, gold: q.gold, gems: q.gems };
 }
 

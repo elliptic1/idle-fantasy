@@ -1,6 +1,7 @@
 package com.tbse.idlefantasy;
 
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -30,11 +31,19 @@ public class AnalyticsPlugin extends Plugin {
     private static final String TAG = "IdleAnalytics";
     private FirebaseAnalytics analytics;
     private boolean debug;
+    /** Manifest firebase_analytics_collection_deactivated (true for release builds without -Panalytics=on). */
+    private boolean deactivated;
 
     @Override
     public void load() {
         // Debug variant = debuggable APK (BuildConfig is not generated in this project).
         debug = (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        try {
+            ApplicationInfo ai = getContext().getPackageManager().getApplicationInfo(getContext().getPackageName(), PackageManager.GET_META_DATA);
+            deactivated = ai.metaData != null && ai.metaData.getBoolean("firebase_analytics_collection_deactivated", false);
+        } catch (Exception e) {
+            deactivated = false;
+        }
         try {
             if (!FirebaseApp.getApps(getContext()).isEmpty()) {
                 analytics = FirebaseAnalytics.getInstance(getContext());
@@ -51,6 +60,7 @@ public class AnalyticsPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("available", analytics != null);
         ret.put("debug", debug);
+        ret.put("deactivated", deactivated);
         call.resolve(ret);
     }
 

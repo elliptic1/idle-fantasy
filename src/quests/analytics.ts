@@ -26,6 +26,8 @@ export const questAnalytics = {
     try { sink(name, params); } catch (err) { console.error('quest analytics sink failed', err); }
   },
   quest(name: QuestEventName, q: Quest, extra: Record<string, string | number | boolean> = {}) {
-    this.track(name, { quest_id: q.id, quest_type: q.type, danger_tier: q.tier, source: q.source, ...extra });
+    // [analytics] steps / objective kinds name the objectives (objective_id) in quest funnels.
+    const at = typeof extra.step === 'number' ? extra.step : q.step;
+    this.track(name, { quest_id: q.id, quest_type: q.type, danger_tier: q.tier, source: q.source, steps: q.steps.length, objective: q.steps[at]?.kind ?? '', next: q.steps[at + 1]?.kind ?? '', ...extra });
   },
 };

@@ -21,8 +21,9 @@ android {
         // (debug builds use minutes-since-epoch, see below), never lower it when the name changes.
         versionName "0.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        // Firebase Analytics stays deactivated (no collection, no network) unless built with -Panalytics=on
-        // together with VITE_ANALYTICS=1 for the web layer (docs/analytics.md).
+        // RELEASE: Firebase Analytics stays deactivated (no collection, no network) unless built with
+        // -Panalytics=on (do that only once the Play Data safety form and privacy policy cover it:
+        // docs/analytics-plan.md §Shipping). DEBUG (.debug): always on, into its own GA stream.
         manifestPlaceholders = [analyticsDeactivated: (project.findProperty("analytics") == "on") ? "false" : "true"]
         // Play Games Services stays off (SDK never initialised) unless built with -PplayGames=on, together with
         // VITE_PLAY_GAMES=1 for the web layer (docs/play-games.md).
@@ -50,6 +51,8 @@ android {
         debug {
             applicationIdSuffix ".debug"
             versionNameSuffix "-dev"
+            // Analytics on for the side-by-side dev app (stream 1:599790673078:android:5ff5e88e256ff5b9e4da17).
+            manifestPlaceholders = [analyticsDeactivated: "false"]
         }
         release {
             minifyEnabled true

@@ -39,11 +39,14 @@ import { DEV_BUY_LABEL, devConfirmView, gemPackView, isDevApp, packUnavailableMe
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
-import { installQuests } from './quests'; // [quests]
+import { installQuests, setQuestAnalyticsSink } from './quests'; // [quests]
 import { installBestiary } from './monsters/bestiary-ui'; // [t416u]
 import { placeMonsters } from './monsters/bestiary'; // [t416u]
-import { analytics, ANALYTICS_ENABLED, bridgeWorldEvents } from './analytics'; // [analytics] off unless VITE_ANALYTICS=1
-import { setTrackSink } from './bigworld/track';
+import { analytics, analyticsLive, bridgeWorldEvents, jobsSink, questSink } from './analytics'; // [analytics] docs/analytics-plan.md
+import { makeProbe } from './analytics/probe';
+import { tele } from './analytics/hooks';
+import { setLedgerSink } from './analytics/ledger';
+import { setJobsAnalytics } from './jobs/analytics';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
@@ -157,6 +160,7 @@ function save() {
   } catch {
     if (!storageError) {
       storageError = true;
+      analytics.error('save_failed', panel || 'world');   // [analytics]
       showNotice({ title: 'Progress could not be saved', detail: 'Allow site storage to keep this journey.' });
     }
     return false;
@@ -197,7 +201,8 @@ function warpTo(id: string) {
     showNotice({ title: 'Can\u2019t warp right now', detail: 'Try again in a moment.', tone: 'boss' });
     return false;
   }
-  spendGems(game, cost);
+  spendGems(game, cost, 'warp');
+  analytics.mapAction('warp');
   save(); sheet.close(); refreshHud();
   return true;
 }
@@ -290,11 +295,16 @@ function drawCard(c: LootCard) {
   lootCard.className = `loot-card px-panel ${c.kind}`;
   lootCard.hidden = false;
 }
-function showCard(c: LootCard) { const now = cards.push(c, performance.now()); if (now) drawCard(now); }
+// [analytics] popup_shown / popup_dismiss (tap vs auto timeout) for the item cards.
+const cardSurface = (c: LootCard) => c.kind === 'item' ? 'item_card' : 'item_summary';
+let cardShown: LootCard | null = null;
+function cardOn(c: LootCard) { if (cardShown) analytics.popupDismiss(cardSurface(cardShown), 'replaced'); cardShown = c; analytics.popupShown(cardSurface(c), c.kind === 'item' ? { item_rarity: c.rarity.toLowerCase() } : {}); drawCard(c); }
+function showCard(c: LootCard) { const now = cards.push(c, performance.now()); if (now) cardOn(now); }
 function tickCards(now = performance.now(), tapped = false) {
   const r = tapped ? cards.dismiss(now) : cards.tick(now);
-  if (r === 'hide') lootCard.hidden = true;
-  else if (r) drawCard(r);
+  if (r && cardShown) analytics.popupDismiss(cardSurface(cardShown), tapped ? 'tap' : 'auto');
+  if (r === 'hide') { lootCard.hidden = true; cardShown = null; }
+  else if (r) { cardShown = null; cardOn(r); }
 }
 lootCard.addEventListener('pointerdown', e => { e.stopPropagation(); tickCards(performance.now(), true); });
 setInterval(() => tickCards(), 200);
@@ -320,6 +330,7 @@ const world = new World(canvas, game, {
   // full screen to the panel before closing it), zooming out of the view; pinching in comes back.
   scoutMap: () => {
     if (!playing || sheet.open) return;
+    analytics.log('zoom_to_map', { camera_mode: world.cameraMode, zone: analytics.where().zone }); analytics.mapOpen('zoom_out');   // [analytics]
     mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true;
     showMap(); setMapFull(true); mapEnter = 'pinch'; showMap();
   },
@@ -406,11 +417,13 @@ quests.system.onClaimed = q => {
   if (p) showNotice({ title: `Word of ${p.name}`, detail: `Your quest giver told you of it · added to the Map`, tone: 'region' });
 };
 
-// [analytics] Big World events and interior track() calls feed the analytics module (a no-op backend unless enabled).
-if (ANALYTICS_ENABLED) {
-  bridgeWorldEvents(analytics, world.events);
-  setTrackSink((name, props) => analytics.track(name, props));
-}
+// [analytics] (docs/analytics-plan.md): live-state probe, world bus, quests, jobs and the economy ledger.
+// A no-op backend unless this build sends (debug APK, or a release built with -Panalytics=on).
+analytics.setProbe(makeProbe(() => game, () => world, () => panel));
+bridgeWorldEvents(analytics, world.events);
+setQuestAnalyticsSink(questSink(analytics));
+setJobsAnalytics(jobsSink(analytics));
+setLedgerSink((c, d, t, b) => analytics.onLedger(c, d, t, b));
 
 // ---- HUD --------------------------------------------------------------------
 /** A quiet "this went up": the counter (or tab) gives one short pulse instead of a text popup. */
@@ -463,7 +476,7 @@ function hudDest() {
     el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
 }
 function refreshHud() {
-  if (ANALYTICS_ENABLED) analytics.observe(game);
+  analytics.tick(world.cameraMode);   // [analytics] playtime, rollups, snapshots (cheap; throttled inside)
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('gem-count').textContent = format(gemCount(game));
@@ -556,9 +569,10 @@ function showSheet(name: string, title: string) {
   // this returns, so the restore runs once the new rows are in.
   const keep = sheet.open && panel === name ? content.scrollTop : 0;
   if (panel === 'armory' && name !== 'armory') { armoryOpen = null; world.shopHold = 0; }   // t381u: the party walks on
-  if (panel === 'map' && name !== 'map') world.scout.handoff.closed();
+  if (panel === 'map' && name !== 'map') { world.scout.handoff.closed(); analytics.mapClose(); }   // [analytics] map_close
   panel = name;
-  if (ANALYTICS_ENABLED) analytics.screen(name);
+  analytics.screen(name);
+  if (name === 'map') analytics.mapOpen('other');   // [analytics] ignored when an entry point already opened it
   byId('sheet-title').textContent = title;
   byId('sheet-sub').textContent = SUBTITLES[name] ?? '';
   close.hidden = name === 'away';
@@ -651,7 +665,7 @@ function heroLevelUp(i: number) {
   const h = game.heroes[i];
   const before = game.heroes.map(x => x.level), xp0 = game.xp;
   if (!levelUp(game, i)) return false;
-  if (ANALYTICS_ENABLED) analytics.levelUps(before, game, xp0 - game.xp, 'single', j => jobs[j].name);
+  analytics.levelUps(before, game.heroes.map(x => x.level), game.heroes.map(x => jobs[x.job].name), 'single', xp0 - game.xp);
   const learned = skillList(h.job).find(s => s.level === h.level);
   // Job milestones (2026-12-10): one "Level up!" toast; a milestone adds "New ability: X".
   const got = afterLevelUp(game, i);
@@ -723,7 +737,7 @@ function showHeroes() {
     const before = game.heroes.map(h => h.level), xp0 = game.xp;
     const n = levelAll(game);
     if (!n) return;
-    analytics.levelUps(before, game, xp0 - game.xp, 'all', j => jobs[j].name);
+    analytics.levelUps(before, game.heroes.map(h => h.level), game.heroes.map(h => jobs[h.job].name), 'all', xp0 - game.xp);
     sfx('levelup');
     const ups = game.heroes.map((h, i) => ({
       who: heroNames[i], level: h.level, from: before[i],
@@ -756,7 +770,7 @@ function upgradeRow(i: number) {
   const row = game.gear[i];
   const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
   if (!upgrade(game, i)) return;
-  analytics.gearUpgrade({ slot: i, item: slots[i % 3].toLowerCase(), level_from: from.level, level_to: row.level, tier_from: from.tier, tier_to: row.tier, cost, method: 'single' });
+  tele.gearUpgrade(game, i, cost, 1, 'single');
   sfx('upgrade');
   if (Math.floor(gearLevel(row) / 5) !== Math.floor(look / 5)) showNotice({ title: 'Reforged!', detail: 'A new look for a stronger item.', gear: i, tone: 'loot' });
   save();
@@ -765,7 +779,9 @@ function upgradeRow(i: number) {
 }
 
 function equipRow(i: number) {
+  const gs0 = tele.gearScore(game);
   if (!equipFound(game, i)) return;
+  tele.equip(game, i, gs0, 'manual');
   sfx('loot');
   save();
   refreshHud();
@@ -864,9 +880,9 @@ function showArmory(shop = armoryOpen) {
         const text = node('div', '');
         text.append(node('strong', '', card.name), node('small', '', `${slots[slot % 3]} · ${card.stats} · Lv ${cur.level} kept`));
         const buy = button(`${format(item.price)}\u00a0G`, 'buy', () => {
-          const from = { ...cur };
+          const gs0 = tele.gearScore(game);
           if (!buyAt(game, slot, shop.tier)) return;
-          analytics.gearUpgrade({ slot, item: slots[slot % 3].toLowerCase(), level_from: from.level, level_to: from.level, tier_from: from.tier, tier_to: shop.tier, cost: item.price, method: 'armory' });
+          tele.armoryBuy(game, slot, shop.tier, item.price, 'manual', gs0);
           sfx('loot');
           showNotice({ title: `${card.name}!`, detail: `Tier ${shop.tier} for ${heroNames[hero]} · level ${cur.level} kept.`, gear: slot, tone: 'loot' });
           save(); refreshHud(); showArmory();
@@ -902,7 +918,7 @@ function showGear() {
     const gold0 = game.gold;
     const n = upgradeBest(game);
     if (!n) return;
-    analytics.gearUpgrade({ slot: 'multiple', cost: gold0 - game.gold, upgrades: n, method: 'best' });
+    tele.gearUpgrade(game, null, gold0 - game.gold, n, 'best');
     sfx('upgrade');
     showNotice({ title: `${n} upgrade${n > 1 ? 's' : ''} forged`, detail: 'Gold spent on the best-value gear.' });
     save();
@@ -913,7 +929,7 @@ function showGear() {
   const found = stashed(game);
   if (found.length) {
     const all = button(`Equip ${found.length} found item${found.length > 1 ? 's' : ''}`, 'gold-button small', () => {
-      for (const i of stashed(game)) equipFound(game, i);
+      for (const i of stashed(game)) { const gs0 = tele.gearScore(game); if (equipFound(game, i)) tele.equip(game, i, gs0, 'manual'); }
       sfx('loot');
       showNotice({ title: 'Found gear equipped', detail: 'Higher tiers: more attack, speed and HP.', gear: found[0], tone: 'loot' });
       save();
@@ -1425,6 +1441,7 @@ function threatLines(at: V3, here: number) {
 function walkThere(id: string, name: string, p: V3) {
   quests?.system.setAutopilot(false); // [quests] an explicit Walk there wins over Head toward quest
   world.walkTo(id, name, p);
+  analytics.mapAction('walk_set');   // [analytics]
   if (native && etaSeconds(game.seed, world.pos, p) > 3600) void askNotifications(game, 99).then(() => rescheduleNotifications(game));
   else if (native) void rescheduleNotifications(game);
   mapSpot = null;
@@ -1720,7 +1737,7 @@ function showShop(refreeze = panel !== 'shop') {
     const pending = shop.pendingIds.has(p.id);
     const price = shop.prices.get(p.id) ?? (import.meta.env.DEV ? `${p.placeholderUsd}*` : '—');
     const label = owned ? 'Owned' : pending ? 'Pending' : shop.available ? price : 'Unavailable';
-    const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, PRODUCTS.indexOf(p)); void shop.buy(p.id); });
+    const b = button(label, 'buy shop-buy', () => { sfx('select'); analytics.selectItem(p, 'shop'); void shop.buy(p.id); });
     b.disabled = owned || pending || !shop.available || !shop.prices.has(p.id) || !q || emptyQuote(q);
     if (q && !b.disabled) b.setAttribute('aria-label', `${p.name}, ${price}: ${now}`);
     row.append(shopIcon(p), info, b);
@@ -1771,6 +1788,7 @@ function gemPrice(n: number) {
 function showGemsShort(cost: number, what: string) {
   showSheet('gems-short', 'Not enough gems');
   const have = gemCount(game);
+  analytics.storeView('gems_short', shop.state, what.replace(/\s+/g, '_'));   // [analytics] which sink sent the player to the store
   const row = node('div', 'shop-row gem-short');
   const icon = node('span', 'shop-icon gems'); icon.append(PixelIcon('pgem'));
   const info = node('div', 'row-info');
@@ -1801,7 +1819,7 @@ function showGems(refreeze = panel !== 'gems') {
     const q = gemGold[i], gold = q?.gold ?? 0;
     content.append(spendRow('coin', x.label, q ? goldOfferText(q, x) : '', x.gems, gold > 0, () => {
       // The amount on the card is exactly what is paid (frozen when the panel opened).
-      if (spendGems(game, x.gems)) { grantGold(game, gold); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `${x.label} for ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
+      if (spendGems(game, x.gems, 'gold_offer')) { grantGold(game, gold, 'gem_exchange'); sfx('coin'); showNotice({ title: `+${format(gold)} gold`, detail: `${x.label} for ${x.gems} Purple Gems.`, tone: 'loot' }); save(); refreshHud(); showGems(true); }
     }));
   });
   content.append(hurrySpendRow());
@@ -1963,6 +1981,7 @@ function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
       if (wait) { showNotice({ title: 'Hurry', detail: wait }); return; }
       const r = applyHurry(game, pick, Date.now());
       if (!r.ok) { showNotice({ title: 'Hurry', detail: r.reason }); showHurry(); return; }
+      analytics.log('hurry_use', { amount: r.gems, duration_s: Math.round(pick.secs), zone: analytics.where().zone, level: analytics.where().level, balance_after: gemCount(game) });   // [analytics]
       sfx('coin');
       destEta.at = 0;   // the travel bar shows the new ETA at once
       world.resync();
@@ -2050,7 +2069,7 @@ function rallyButton() {
   const act = () => {
     if (!world.rallyKind) return;
     if (gemCount(game) < RALLY_GEMS) { showGemsShort(RALLY_GEMS, 'rally the party'); return; }
-    if (spendGems(game, RALLY_GEMS) && world.rally()) { showNotice({ title: 'Rally!', detail: 'The heroes are back on their feet at full strength.', tone: 'level' }); save(); refreshHud(); }
+    if (spendGems(game, RALLY_GEMS, 'rally') && world.rally()) { showNotice({ title: 'Rally!', detail: 'The heroes are back on their feet at full strength.', tone: 'level' }); save(); refreshHud(); }
   };
   const b = button('', 'px-btn px-btn--gold rally-btn', () => {});
   // It floats over the world canvas, which can hold pointer capture from a drag (the pointerup and
@@ -2072,10 +2091,10 @@ function showSettings() {
     return b;
   };
   body.append(
-    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sfx', !game.muted); }),
+    toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
-    toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); }),
+    toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); analytics.settingChange('spell_effects', vfxReduced() ? 'reduced' : 'full'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
     toggle(() => armoryState(game).auto ? 'Armory auto-buy: on' : 'Armory auto-buy: off', () => { const st = armoryState(game); st.auto = !st.auto; sfx('select'); save(); analytics.settingChange('armory_auto', st.auto); }),
     ...(native ? [toggle(() => notifyState(game).on ? 'Travel notifications: on' : 'Travel notifications: off', () => {
@@ -2085,8 +2104,8 @@ function showSettings() {
       if (st.on) { st.asked = false; void askNotifications(game, 99).then(() => rescheduleNotifications(game)); } else void cancelNotifications();
     })] : []),
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
-    ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
-    button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
+    ...(analyticsLive ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
+    button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.settingChange('replay_prologue', 'tap'); startPrologue(); }),
     // Hometown opening: debug builds (com.tbse.idlefantasy.debug) and the dev server only. Plays it
     // again without changing the save.
     ...(DEV_TOOLS || shop.dev ? [button('Replay hometown (dev)', 'nav-action', () => { sheet.close(); startHometown(true); })] : []),
@@ -2099,7 +2118,7 @@ function showSettings() {
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
-  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.' + (ANALYTICS_ENABLED ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
+  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
   void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button)); });
   content.append(body);
@@ -2186,7 +2205,7 @@ function showAway() {
     : `Away ${duration(p.seconds)}.`;
   const go = button('Collect', 'gold-button collect', () => {
     const found = collect(game) ?? [];
-    analytics.sessionReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, kills: p.kills, loot: p.loot.length, capped: p.capped });
+    analytics.idleReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, loot: p.loot.length, capped: p.capped });
     sfx('coin');
     save();
     sheet.close();
@@ -2220,14 +2239,16 @@ function startPrologue() {
   playing = false;
   music('prologue');
   analytics.screen('prologue');
-  if (!game.introSeen) analytics.tutorialBegin();
+  if (!game.introSeen) analytics.tutorialBegin('prologue');
+  const first = !game.introSeen;
   // A brand-new game (Todd): the story is told over the hometown, everyone still indoors and the
   // world frozen; finishing it or Skip starts the hometown scene (heroes come out of their houses).
   const town = hometownPending(game) ? startHometown(false, true) : null;
   playPrologue(root, {
     overTown: !!town,
-    onDone: () => {
-      if (!game.introSeen) analytics.tutorialComplete();
+    onCard: i => { if (first) analytics.tutorialStep('prologue', `card_${i + 1}`, i + 1); },
+    onDone: skipped => {
+      if (first) { if (skipped) analytics.tutorialSkip('prologue'); else analytics.tutorialComplete('prologue'); }
       game.introSeen = true;
       save();
       if (town) { music('camp'); analytics.screen('hometown'); town.begin(); }
@@ -2251,11 +2272,13 @@ function startHometown(replay = false, held = false): HometownScene | null {
   const heroes: TownHero[] = game.heroes.map((h, i) => ({ name: heroNames[i], job: h.job, weapon: gearName(i * 3) }));
   const icons = game.heroes.map((_, i) => item(game, i * 3, game.gear[i * 3], false));
   const town = placesOf(game.seed)[0]?.name ?? 'Home';
+  if (!replay) analytics.tutorialBegin('hometown');   // [analytics] skip duration_s = where in the scene (plan.ts beats)
   return playHometown(root, {
     heroes, icons, town, held, reveal: hometownReveal(),
     onDone: skipped => {
       townScene = false;
       if (!replay) {
+        if (skipped) analytics.tutorialSkip('hometown'); else analytics.tutorialComplete('hometown');
         finishHometown(game);
         save();
         if (skipped) showNotice({ title: 'Starter weapons equipped', detail: heroes.map(h => `${h.name}: ${h.weapon}`).join(' · '), tone: 'loot' });
@@ -2292,12 +2315,13 @@ function boot() {
   // The title theme starts now, under the splash, with no tap (settings first; see titleMusic.ts).
   startTitleMusic({ setMuted, setMusicEnabled, setMusic: music, initAudio }, game);
   analytics.screen('title');
+  analytics.appOpen('cold');   // [analytics] app session 1 of this launch (resumes: updateActivity)
+  analytics.log('splash_view', { ui_surface: 'cold_start', outcome: game.introSeen ? 'auto' : 'tap', app_session_n: analytics.sessionNumber });
   showTitle(root, {
     continuing: game.introSeen,
     auto: game.introSeen,   // t420u: a returning player's splash fades into the world by itself
     onStart: auto => {
       document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
-      analytics.gameStart(game.introSeen, game);
       startAudio(auto);
       if (!auto) sfx('select');
       if (!game.introSeen) startPrologue();
@@ -2325,6 +2349,7 @@ function resumeSplash() {
   splashUp = true;
   const wasPlaying = playing;
   playing = false;
+  analytics.log('splash_view', { ui_surface: 'resume', outcome: 'auto', app_session_n: analytics.sessionNumber });   // [analytics]
   showTitle(root, {
     continuing: true,
     auto: true,
@@ -2339,11 +2364,11 @@ function resumeSplash() {
 // ---- input --------------------------------------------------------------------------
 byId('heroes').addEventListener('click', () => { sfx('select'); showHeroes(); });
 byId('gear').addEventListener('click', () => { sfx('select'); showGear(); });
-byId('map').addEventListener('click', () => { sfx('select'); showMap(); });
+byId('map').addEventListener('click', () => { sfx('select'); analytics.mapOpen('tab'); showMap(); });
 byId('hurry').addEventListener('click', () => { sfx('select'); showHurry(); });
-byId('dest').addEventListener('click', () => { sfx('select'); const d = game.world?.dest; if (d && mapView) { centreGlobe(mapView, d.p); mapFollow = false; } showMap(); });
-byId('gems').addEventListener('click', () => { sfx('select'); showGems(); void shop.restore(); });
-byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.viewItemList(PRODUCTS, shop.state); void shop.restore(); });
+byId('dest').addEventListener('click', () => { sfx('select'); analytics.mapOpen('dest_chip'); const d = game.world?.dest; if (d && mapView) { centreGlobe(mapView, d.p); mapFollow = false; } showMap(); });
+byId('gems').addEventListener('click', () => { sfx('select'); showGems(); analytics.storeView('gems', shop.state); void shop.restore(); });
+byId('shop').addEventListener('click', () => { sfx('select'); showShop(); analytics.storeView('shop', shop.state); void shop.restore(); });
 byId('settings').addEventListener('click', () => { sfx('select'); showSettings(); });
 byId('world-tab').addEventListener('click', () => { if (sheet.open) { sfx('select'); closeSheet(); } });
 close.addEventListener('click', () => sheet.close());
@@ -2363,6 +2388,7 @@ sheet.addEventListener('close', () => {
   if (mapFull) setMapFull(false);
   if (panel === 'armory') { armoryOpen = null; world.shopHold = 0; }   // the party walks on
   releaseSheet?.(); releaseSheet = null;
+  if (panel === 'map') analytics.mapClose();   // [analytics]
   panel = '';
   scrim.hidden = true;
   footer.inert = false;
@@ -2436,6 +2462,7 @@ function updateActivity() {
   if (open === active) return;
   active = open;
   if (open) {
+    analytics.appOpen('resume', hiddenAt === null ? undefined : Date.now() - hiddenAt);   // [analytics] a new app session
     const longAway = splashOnResume(hiddenAt, Date.now());
     hiddenAt = null;
     if (longAway && playing) resumeSplash();
@@ -2452,7 +2479,7 @@ function updateActivity() {
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     hiddenAt = Date.now();
-    analytics.flush();
+    analytics.appBackground();   // [analytics] session_end + rollups, before the app may be killed
   }
   save();
   if (!open) syncNotifications(false);
@@ -2474,7 +2501,7 @@ document.addEventListener('visibilitychange', () => {
   else audioLife.foreground(native ? ['inactive', 'paused'] : []);
   updateActivity();
 });
-window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); world.suspend(); if (active) save(); analytics.flush(); });
+window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); world.suspend(); if (active) save(); analytics.appBackground(); });
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
@@ -2517,6 +2544,7 @@ const steerBar = document.querySelector<HTMLElement>('.steer')!;
 let taught = 0;
 function steerHint() {
   const learning = (world.explorer.save.tutorial ?? 0) < 1;
+  if (learning) analytics.tutorialBegin('steering');   // [analytics] once per install
   steerBar.classList.toggle('teach', learning);
   controlLabel.textContent = learning
     ? (touch ? 'Drag left or right to turn' : 'Drag or press ← → to turn')
@@ -2545,6 +2573,7 @@ function frame(now: number) {
     setWeatherAudio(playing ? world.weatherAudio : null);   // t390u rain ambience
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
+      analytics.tutorialComplete('steering');   // [analytics]
       steerHint();
       showNotice({ title: 'Nice steering!', detail: 'Let go and the party keeps walking on its own, around the whole world.' });
     }
