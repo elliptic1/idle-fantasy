@@ -301,13 +301,7 @@ const world = new World(canvas, game, {
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
   // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
   scoutMap: () => { if (!playing || sheet.open) return; mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true; showMap(); },
-  collected: kind => {
-    const el = byId(kind === 'gear' ? 'gear' : 'gold').closest('.stat, .tab') ?? byId(kind);
-    el.classList.remove('got');
-    void (el as HTMLElement).offsetWidth;  // restart the pulse
-    el.classList.add('got');
-    setTimeout(() => el.classList.remove('got'), 700);
-  },
+  collected: kind => pulseStat(kind === 'gear' ? 'gear' : 'gold'),
   sound: sfx,
   music,
   save,
@@ -397,6 +391,14 @@ if (ANALYTICS_ENABLED) {
 }
 
 // ---- HUD --------------------------------------------------------------------
+/** A quiet "this went up": the counter (or tab) gives one short pulse instead of a text popup. */
+function pulseStat(id: string) {
+  const el = byId(id).closest('.stat, .tab') ?? byId(id);
+  el.classList.remove('got');
+  void (el as HTMLElement).offsetWidth;  // restart the pulse
+  el.classList.add('got');
+  setTimeout(() => el.classList.remove('got'), 700);
+}
 /** A tab with something to do: yellow label (.ready), "Level up! 8" as its title and aria-label. */
 function setReady(id: string, name: string, text: string | null) {
   const el = byId(id);
@@ -1978,7 +1980,7 @@ function showAway() {
       const items: ItemCard[] = found.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
         f.stashed ? 'Equip it in Gear' : f.equipped ? 'Equipped' : `Sold for ${format(f.gold)} gold`));
       showCard(found.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
-    } else showNotice({ title: 'Pools refilled', detail: 'Spend XP on Heroes and gold on Gear.' });
+    } else { pulseStat('xp'); if (p.gold > 0) pulseStat('gold'); }   // Todd: no "Pools refilled" text, just the counters
     refreshHud();
   });
   body.append(scene, node('p', 'panel-meta', note), lines, node('p', 'panel-meta', 'Added to your pools, ready to spend.'), go);

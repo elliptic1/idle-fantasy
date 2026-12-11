@@ -1655,7 +1655,8 @@ export class World {
           const b = burst(90, true);
           this.signals.sound('chest');
           this.namedPlace = q.id;
-          this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+          // A revisit is routine (Todd: no repeat system popups): the +XP / +G floats say it; only a discovery gets words.
+          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         } else if (isNew) ex.record(entry);
         if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
         this.namedPlace = '';
@@ -1705,9 +1706,8 @@ export class World {
         const c = campById(g.seed, q.id), here = c ? `Lv ${c.level} camp` : 'Camp';
         const back = fallbackCamp(g.seed, g.world!, q.id);
         this.signals.sound(st.fresh ? 'region' : 'heal');
-        this.signals.toast(st.fresh
-          ? { title: `Checkpoint: ${q.name}`, detail: `${here} · fully rested. A wipe nearby brings the party back here${back ? `; a free warp falls back to ${back.name}` : ''}.${st.next ? ` Scouts speak of ${st.next.name} further out.` : ''}`, tone: 'region' }
-          : { title: `Rested at ${q.name}`, detail: `${here} · the party is back to full strength.`, tone: 'region' });
+        // A known camp's rest is routine: the full HP bars show it, no popup. A new checkpoint is news.
+        if (st.fresh) this.signals.toast({ title: `Checkpoint: ${q.name}`, detail: `${here} · fully rested. A wipe nearby brings the party back here${back ? `; a free warp falls back to ${back.name}` : ''}.${st.next ? ` Scouts speak of ${st.next.name} further out.` : ''}`, tone: 'region' });
         break;
       }
       case 'shrine': {
@@ -1720,7 +1720,8 @@ export class World {
         const b = burst(60, false);
         const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
         this.signals.sound('region');
-        this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Prayed at ${q.name}`, detail: `Shrine · healed · +${format(b.xp)} XP${heard.length ? ` · heard of ${heard.map(h => h.name).join(', ')}` : ''}`, tone: 'region' });
+        // A routine prayer is told by the healed bars and +XP float; words only for a discovery or news.
+        if (isNew || heard.length) this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Prayed at ${q.name}`, detail: `Shrine · healed · +${format(b.xp)} XP${heard.length ? ` · heard of ${heard.map(h => h.name).join(', ')}` : ''}`, tone: 'region' });
         break;
       }
       case 'wreck': case 'dungeon': case 'castle': case 'wonder': case 'cave': case 'tower': case 'volcano': case 'ruins': {
@@ -1733,7 +1734,7 @@ export class World {
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
           const b = burst(90, true);
           this.namedPlace = q.id;
-          this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Rested at ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
         ex.mark(q.id, now);
         this.enterInterior(q);
