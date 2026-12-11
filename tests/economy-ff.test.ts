@@ -4,11 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 
-test('caps: hero level 12 + 6/renown (hard max 65), gear level 10 + 12/renown', () => {
+test('caps: no hero level cap (Todd 2026-12-11; was 12 + 6/renown, max 65), gear level 10 + 12/renown', () => {
   const g = E.newGame(0, 1);
   for (const r of [0, 3, 7, 10, 20]) {
     g.renown = r;
-    assert.equal(E.levelCap(g), Math.min(65, 12 + 6 * r));
+    assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
     assert.equal(E.gearCap(g), 10 + 12 * r);
   }
 });

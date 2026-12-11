@@ -5,7 +5,7 @@
 // Pure: no DOM. The caller (main.ts) shows a confirm step with the quote, then calls applyHurry.
 import { offlineWalk } from './bigworld/offline';
 import { etaSeconds } from './bigworld/travel';
-import { awayCap, chestGold, earnGold, earnXp, rates, type Game } from './economy';
+import { awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, type Game } from './economy';
 import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
 
 /** Chests paid per hour skipped, and at most this many per Hurry (a day's worth). */
@@ -38,7 +38,10 @@ export function hurryEta(g: Game) {
  */
 export function hurryRewards(g: Game, secs: number) {
   const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
-  return { xp: Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw), gold: chests * chestGold(g), chests };
+  // No hero level cap (Todd 2026-12-11): the XP is bounded by the lands' plateau (economy.plateauLevel)
+  // less what is already banked, so gems never level a party far past what its lands still teach.
+  const xp = Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw);
+  return { xp: Math.min(xp, Math.max(0, Math.floor(xpToPlateau(g) - g.xp))), gold: chests * chestGold(g), chests };
 }
 
 /** The Hurry menu for the current journey, frozen (empty when there is none, or it is an hour or less). */

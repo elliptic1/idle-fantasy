@@ -43,8 +43,9 @@ test('a pack is its stated days of XP (its share of them) plus gold counted in g
       const want = TIERS[t].days * TIERS[t].bonus * unit;
       const gold = packGrant(s, t, 'gold'), xp = packGrant(s, t, 'xp');
       assert.ok(Math.abs(gold.gold / unitG - GOLD_UPGRADES[t]) < 0.1 * GOLD_UPGRADES[t] + 0.05, `day ${d} tier ${t}: ${gold.gold} gold is ${GOLD_UPGRADES[t]} upgrades of ${unitG}`);
-      const xd = xp.xp / day.xp;
-      assert.ok(xd > 0.6 * want && xd <= want * 1.01, `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+      const xd = xp.xp / day.xp, room = toCap(g).xp;
+      // (No level cap: paid XP stops at the plateau of the lands the party is in (economy.plateauLevel).)
+      assert.ok(xd <= want * 1.01 && (xd > 0.6 * want || xp.xp >= 0.95 * room), `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days (room ${room})`);
     }
   }
   // A stall (the story threat well above the party) makes the unit bigger, up to 2.5 days.
@@ -60,14 +61,14 @@ test('a pack is its stated days of XP (its share of them) plus gold counted in g
 });
 
 test('grants respect the caps: never more than the party can still use', () => {
-  // Near the hero level cap: XP is capped, the rest goes to gold.
+  // Near the plateau of the lands here (no hero level cap): XP is capped, the rest goes to gold.
   const g = at(7);
-  g.heroes.forEach(h => { h.level = E.levelCap(g) - 1; });
+  g.heroes.forEach(h => { h.level = E.plateauLevel(g) - 1; });
   const cap = toCap(g), b = packGrant({ game: g }, 3);
   assert.ok(b.xp <= cap.xp && b.gold <= cap.gold, JSON.stringify({ b, cap }));
   // Fully capped party (levels, jobs, tiers, upgrades): nothing.
   const full = at(7);
-  full.heroes.forEach(h => { h.level = E.levelCap(full); });
+  full.heroes.forEach(h => { h.level = E.plateauLevel(full); });
   const c0 = toCap(full);
   assert.ok(packGrant({ game: full }, 3).xp <= c0.xp);
   full.gear.forEach((r, i) => { r.tier = Math.max(r.tier, Math.min(E.MAX_TIER, E.tierCap(full.level))); r.level = E.rowCap(full, i); });

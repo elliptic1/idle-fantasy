@@ -1,5 +1,6 @@
 // World rev 7 pacing (design §11.7): a casual player (2 x 30 min a day) on the big planet. Renown is
-// earned where the party fights, so it follows the distance from home; hero level caps at 65; a
+// earned where the party fights, so it follows the distance from home; hero level has no cap (Todd
+// 2026-12-11) but plateaus at the antipode's foes (~Lv 65-70) through the XP level-gap falloff; a
 // 30-day player is just strong enough for the antipode, and a long absence with a huge bank cannot
 // skip the walk. tools/progress.ts prints the full table.
 import test from 'node:test';
@@ -21,19 +22,19 @@ for (const seed of [7, 1337]) {
     // ranges (mountains pass 4) places and story stops shift and seed 7 is at 37% on day 14, still
     // 100% by day 30; seed 1337 is unchanged in range.)
     assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.8, JSON.stringify(d14));
-    // Day 30: at the antipode, at the level cap, just strong enough for it (not far beyond).
+    // Day 30: at the antipode, around its foes' level (no cap: the falloff holds it), just strong enough for it.
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
-    assert.deepEqual(d30.lv, [65, 65, 65, 65], 'hero level 65 is the hard cap');
+    assert.ok(Math.min(...d30.lv) >= 62 && Math.max(...d30.lv) <= 76, `day 30 heroes Lv ${d30.lv.join('/')} (was capped at 65)`);
     // (+1.0: since slopes steeper than ~1 rise per tile became cliff (mountains pass 3) the walk round
     // ranges is longer and a slower seed levels a little more on the way: 10.42 for seed 1337.)
     assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 1.0, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
     // Progress never goes backwards (renown and power only rise).
     for (let k = 1; k < milestones.length; k++) assert.ok(milestones[k].renown >= milestones[k - 1].renown && milestones[k].P >= milestones[k - 1].P - 1e-9);
     // 14 days away on the day-7 save, then everything spent: a lot of levels, but renown (live-only)
-    // and the level cap hold, and the party is nowhere near the far side.
+    // holds, no hero passes the falloff's zero for its lands, and the party is nowhere near the far side.
     const a = awayThenSpend(saves.get(7)!, 14);
     assert.equal(a.g.renown, a.renownBefore, 'renown is earned live, by fighting further out');
-    assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.levelCap(a.g));
+    assert.ok(Math.max(...a.g.heroes.map(h => h.level)) <= E.foeLevel(E.xpFoeLevel(a.g, a.g.level)) + E.XP_GAP_ZERO);
     // (2026-12-10 XP rebalance: offline banking is smaller now, exploring pays the bulk, so the bank
     // buys a level or two across the party rather than one for every hero.)
     const lvSum = (g: E.Game) => g.heroes.reduce((t, h) => t + h.level, 0);

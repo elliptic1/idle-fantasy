@@ -5,7 +5,7 @@
 // Job milestones (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"):
 // there are no job levels. Each job teaches its abilities at set hero levels; the picker lists
 // what a job gives this hero at once and what comes next ("Lv 20: Twin Cleave").
-import { levelCapInfo } from '../levelcap';
+import { NO_CAP_HINT } from '../xphint';
 import { milestoneFoeLevel } from '../bigworld/gen';
 import { heroNames, levelCap, type Game } from '../economy';
 import { CLASS_CHANGE, JOBS, withArticle } from './data';
@@ -40,7 +40,7 @@ function infoDialog(ui: JobsUi) {
   const m = PixelModal('Levels and jobs');
   const shards = shardsAvailable(g);
   m.body.append(
-    node('p', '', `↑ Level up: spends XP on the hero's level. More HP, attack and defense. ${levelCapInfo(g).hint}`),
+    node('p', '', `↑ Level up: spends XP on the hero's level. More HP, attack and defense. ${NO_CAP_HINT}`),
     node('p', '', '★ Each job teaches its abilities at set levels (Lv 1, 5, 10, 20, 30; grown-up forms at 25, 35, 45). Heroes use them on their own in battle.'),
     node('p', 'panel-meta', `Change jobs in any town: the new job's abilities up to the hero's level come at once, and nothing learned is lost. Rare jobs are attuned with Star Shards found around the world (you have ${shards}).`),
   );

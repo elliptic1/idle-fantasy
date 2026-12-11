@@ -88,13 +88,14 @@ test('spells unlock with hero level and every name is original to this game', ()
   assert.equal(REGIONS.length, 10);
 });
 
-test('renown: watched wins raise the caps; levels are continuous and stay readable', () => {
+test('renown: watched wins raise the gear cap (hero level has none); levels are continuous and stay readable', () => {
   const g = E.newGame(0, 3);
-  assert.equal(E.levelCap(g), 12);
+  assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL, 'no hero level cap (Todd 2026-12-11), only the engine bound');
   assert.ok(!E.recordKill(g, 0.4));
   assert.ok(E.recordKill(g, 2.4));
   assert.equal(g.renown, 2);
-  assert.equal(E.levelCap(g), 24);
+  assert.equal(E.gearCap(g), 10 + 12 * 2);
+  assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
   assert.ok(!E.recordKill(g, 1.9), 'renown never drops');
   assert.equal(E.encounterLevel(3, 2), 3);
   assert.equal(E.encounterLevel(1, 6), 4.5, 'party floor keeps old lands worth fighting');
@@ -255,7 +256,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.deepEqual(g.gear, v2.gear);
   assert.deepEqual(g.iap, v2.iap, 'IAP ledger untouched');
   assert.equal(g.renown, 4, 'renown = unlocked');
-  assert.equal(E.levelCap(g), 12 + 6 * 4);
+  assert.equal(E.gearCap(g), 10 + 12 * 4);
   assert.deepEqual(g.legacy, { region: 4, unlocked: 4, kills: v2.kills, x: 0.4, z: 2280, distance: 9120 });
   const t = terrain(1337, g.world!.p);
   assert.ok(!BLOCKED[t] && !WATER[t], 'placed on walkable land');

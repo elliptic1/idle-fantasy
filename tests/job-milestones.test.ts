@@ -18,11 +18,11 @@ const fresh = () => { const g = E.newGame(0, 42); g.totalKills = 0; return g; };
 const ids = (xs: { id: string }[]) => xs.map(a => a.id);
 const levelTo = (g: E.Game, i: number, lv: number) => { g.renown = Math.max(g.renown, 10); E.earnXp(g, 1e12); while (g.heroes[i].level < lv) assert.ok(E.levelUp(g, i)); };
 
-test('cap: one hero level, capped at 65 (the map\'s top band "Lv 60" is 60-65); every milestone is below it', () => {
-  assert.equal(E.MAX_HERO_LEVEL, 65);
+test('one hero level, no cap (Todd 2026-12-11; was 65); every milestone is well below the antipode\'s Lv ~65 foes', () => {
+  assert.ok(E.MAX_HERO_LEVEL >= 999, 'only an engine bound');
   const g = fresh();
-  g.renown = 99;
-  assert.equal(E.levelCap(g), 65);
+  g.renown = 0;
+  assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
   const top = Math.max(...JOBS.flatMap(j => [...j.abilities, ...j.adv.abilities].map(a => a.lv)));
   assert.equal(top, 45, 'the last job ability comes at Lv 45');
 });

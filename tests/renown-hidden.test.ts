@@ -37,13 +37,13 @@ test('the renown progress bar and its HUD chip text are gone', () => {
   assert.ok(!/`Renown/.test(main));
 });
 
-test('renown still works under the hood: caps rise with the toughest win', () => {
+test('renown still works under the hood: the gear cap rises with the toughest win (hero level has no cap)', () => {
   const g = E.newGame(0, 3);
-  const cap0 = E.levelCap(g), gear0 = E.gearCap(g);
+  const gear0 = E.gearCap(g);
   g.renown = 4;
-  assert.equal(E.levelCap(g), Math.min(65, 12 + 6 * 4));
+  assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
   assert.equal(E.gearCap(g), 10 + 12 * 4);
-  assert.ok(E.levelCap(g) > cap0 && E.gearCap(g) > gear0);
+  assert.ok(E.gearCap(g) > gear0);
 });
 
 test('milestones are told as the monster level the player sees', () => {

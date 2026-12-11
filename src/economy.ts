@@ -68,7 +68,16 @@ export interface Game {
   gear: Row[];
   /** Current encounter level L (continuous; design §4.2). */
   level: number;
-  /** Highest floor(L) defeated while watched. Sets the level and gear caps. */
+  /**
+   * Danger of the lands the party stands in, before encounters are lifted to its power
+   * (encounterLevel: max(danger, power - 1.5)). XP is measured against it (xpFoeLevel), so lands the
+   * party has outgrown stop paying even though their foes grow a little with it. Unset on old saves
+   * until the party moves (then the encounter level is used as is).
+   */
+  land?: number;
+  /** Fractional XP carried between fights (earnXpFrac), 0..1. */
+  xpFrac?: number;
+  /** Highest floor(L) defeated while watched. Sets the gear cap (hero level has no cap: Todd 2026-12-11). */
   renown: number;
   totalKills: number;
   chests: number;
@@ -126,13 +135,15 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
 // ---- caps ---------------------------------------------------------------------
 // FF pacing (Todd): about 1 classic-FF play hour per idle day; renown 10 (end of the main story) ~ day 27.
 /**
- * Hard ceiling on hero level (world rev 7, design §11.7): the antipode's monsters are about Lv 65.
- * Kept at 65 with the job milestones (2026-12-10): the map shows levels in bands of 5 up to "Lv 60"
- * (that band is 60-65), the last job ability comes at Lv 45 and the last hero spell at Lv 55. At 60 a
- * casual player would be capped by day 14 with nothing left to spend XP on (tests/progress).
+ * No hero level cap (Todd 2026-12-11: "I don't like the level caps ... I want to remove the actual
+ * level cap"). Before, it was 12 + 6 x renown, at most 65 (18 in the first lands). Now the XP
+ * level-gap falloff (gapShare) is the only brake: lands the party has outgrown stop teaching it, so
+ * a party that stays put plateaus on its own (~Lv 18 in the home lands, tools/plateau.ts) and
+ * moving on always pays. MAX_HERO_LEVEL is only an engine bound for number safety, never reached.
  */
-export const MAX_HERO_LEVEL = 65;
-export const levelCap = (g: Game) => Math.min(MAX_HERO_LEVEL, 12 + 6 * g.renown);
+export const MAX_HERO_LEVEL = 999;
+/** The engine bound on hero level (kept as a function for its callers): no progression cap. */
+export const levelCap = (_g?: Game) => MAX_HERO_LEVEL;
 export const gearCap = (g: Game) => 10 + 12 * g.renown;
 /** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
 export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
@@ -464,7 +475,7 @@ export function rates(g: Game, region = g.level) {
   const xpRaw = IDLE_XP * kps * monsterXp(g, region, 1) * avgSize;
   return {
     kps,
-    /** Idle XP per second here: the area's foes against the party's level (xpGap), 0 at the level cap. */
+    /** Idle XP per second here: the area's foes against the party's level (xpGap, measured against the lands). */
     xp: xpRaw * xpGap(g, region),
     /** The same before the level gap: the yardstick one-off rewards and purchases are sized by. */
     xpRaw,
@@ -529,24 +540,64 @@ export const baseXpPerMin = (g: Game) => rates(g).xpRaw * 60;
 // ---- level gap (Todd 2026-12-11: "if I'm so good now, then if I fight an easy monster, that wouldn't
 // really give me any more experience ... if I'm much more advanced, then I'm not going to get any
 // experience at all") ---------------------------------------------------------------------------
-/** Share of fight / idle XP by how many levels the party is above the foe: full at or below it, none 6+ above. */
-export const XP_GAP: readonly (readonly [number, number])[] = [[0, 1], [1, 0.75], [2, 0.55], [3, 0.35], [4, 0.2], [5, 0.1], [6, 0]];
+/**
+ * Share of fight / idle XP by `gap` = party level - foe level (Todd 2026-12-11, with the level cap
+ * gone this is what makes outgrown lands stop paying):
+ *
+ *   gapShare(gap) = 1                                  gap <= 0 (foe at or above the party)
+ *                 = (1 - gap / XP_GAP_ZERO) ^ XP_GAP_EXP  0 < gap < XP_GAP_ZERO
+ *                 = 0                                  gap >= XP_GAP_ZERO
+ *
+ * Smooth and steep: ~50% 3 levels up, ~10% 7 up, ~2% 10 up, a trickle to 12 and nothing from 14.
+ * Tuned with tools/plateau.ts so a party parked in the home lands plateaus near Lv 18 (the old cap
+ * there) while the next lands still pay in full.
+ */
+export const XP_GAP_ZERO = 14, XP_GAP_EXP = 3.5;
 export function gapShare(gap: number) {
-  if (gap <= 0) return 1;
-  for (let k = 1; k < XP_GAP.length; k++) {
-    const [x0, y0] = XP_GAP[k - 1], [x1, y1] = XP_GAP[k];
-    if (gap <= x1) return y0 + (y1 - y0) * (gap - x0) / (x1 - x0);
-  }
-  return 0;
+  if (!(gap > 0)) return 1;
+  if (gap >= XP_GAP_ZERO) return 0;
+  return (1 - gap / XP_GAP_ZERO) ** XP_GAP_EXP;
 }
+/** The gap at which gapShare falls to `share` (its inverse on 0 < share <= 1). */
+export const gapAt = (share: number) => XP_GAP_ZERO * (1 - Math.max(0, Math.min(1, share)) ** (1 / XP_GAP_EXP));
 /** The party's level for XP: its heroes' average level. */
 export const partyLevel = (g: Game) => g.heroes.reduce((t, h) => t + h.level, 0) / Math.max(1, g.heroes.length);
 /** A foe's level on the hero scale: the level it fights at (combatLevel) as the hero level of a party that strong (gen.levelAt). */
 export const foeLevel = (level: number) => levelAt(combatLevel(level));
-/** Every hero is at the level cap: nothing to spend XP on, so none is earned (no hidden bank). */
+/** Every hero is at the engine bound (MAX_HERO_LEVEL, never reached in play): no XP is earned. */
 export const atLevelCap = (g: Game) => g.heroes.every(h => h.level >= levelCap(g));
-/** Share of XP a foe (or an area) at encounter `level` pays this party: by the level gap; 0 at the cap. */
-export const xpGap = (g: Game, level: number) => atLevelCap(g) ? 0 : gapShare(partyLevel(g) - foeLevel(level));
+/**
+ * The encounter level XP is measured against. Where the party has outgrown its lands, foes are
+ * lifted to its power (encounterLevel: power - 1.5) so fights stay lively, but they are still the
+ * lands' monsters: the lift is taken off again, so outgrown lands pay by their own level (g.land) and
+ * a party cannot out-level its foes there by growing. Tougher foes (guardians, deep floors) keep what
+ * they have above the lift. Without g.land (old saves, bare test games) the level is used as is.
+ */
+export function xpFoeLevel(g: Game, level: number) {
+  const land = g.land;
+  if (land === undefined || !Number.isFinite(land)) return level;
+  const base = Math.max(0, land), lift = Math.max(0, encounterLevel(base, partyPower(g)) - base);
+  return lift > 0 ? Math.max(Math.min(level, base), level - lift) : level;
+}
+/** Share of XP a foe (or an area) at encounter `level` pays this party: by the level gap (0 at the engine bound). */
+export const xpGap = (g: Game, level: number) => atLevelCap(g) ? 0 : gapShare(partyLevel(g) - foeLevel(xpFoeLevel(g, level)));
+/** Share of XP the lands here pay (xpGap at the current encounter level): repeatable non-fight XP (wander, rest, town games, errands) follows it too. */
+export const landShare = (g: Game) => xpGap(g, g.level);
+/** Below this share the lands are outgrown: the hint to head onward may show, and paid XP stops there (plateauLevel). */
+export const PLATEAU_SHARE = 0.05;
+/**
+ * The level at which the lands here have nothing much left to teach (their XP share falls under
+ * PLATEAU_SHARE): where a party that stays put levels to. Paid XP (packs, Hurry) is bounded by it,
+ * so money and gems skip waiting, never the walk.
+ */
+export const plateauLevel = (g: Game) => Math.max(1, Math.ceil(foeLevel(xpFoeLevel(g, g.level)) + gapAt(PLATEAU_SHARE)));
+/** XP to bring every hero up to the plateau here (0 when the party is there already). */
+export function xpToPlateau(g: Game) {
+  const top = Math.min(MAX_HERO_LEVEL, plateauLevel(g));
+  let xp = 0;
+  for (const h of g.heroes) for (let l = h.level; l < top; l++) xp += levelCost(l);
+  return xp;
+}
 /** XP for one level of every hero still under the cap (what "Level all" needs for one round). */
 export function partyLevelCost(g: Game) {
   const cap = levelCap(g), open = g.heroes.filter(h => h.level < cap);
@@ -559,9 +610,18 @@ export function partyLevelCost(g: Game) {
  */
 export const ONE_OFF_CAP = 0.5;
 export const capOneOff = (g: Game, xp: number) => atLevelCap(g) ? 0 : Math.max(0, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
-/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level; 0 at the level cap). */
-// (Minutes of the rate before the level gap: finds and quests are not foes; fights apply xpGap in combat.fightXp. 0 at the cap.)
+/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level). */
+// (Minutes of the rate before the level gap: first finds and story quests are not foes; fights apply xpGap in combat.fightXp.)
 export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(baseXpPerMin(g) * minutes)));
+/**
+ * A repeatable reward (a wander find, resting at a known town or shrine, town games, errands) in
+ * minutes of the idle rate, times the lands' level gap (landShare): unlike first visits these never
+ * run out, so in lands the party has outgrown they fade like fights do (0 when the lands pay nothing).
+ */
+export const xpMinutesHere = (g: Game, minutes: number) => {
+  const share = landShare(g);
+  return share > 0 ? Math.max(0, Math.round(xpMinutes(g, minutes) * share)) : 0;
+};
 /**
  * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
  * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
@@ -575,6 +635,17 @@ export const bossGold = (g: Game) => Math.ceil(rates(g).gold * BOSS_GOLD_SECONDS
 // ---- earning & spending ------------------------------------------------------
 // [analytics] `source` tags the income for the economy rollups (src/analytics/ledger.ts).
 export function earnXp(g: Game, n: number, source = 'other') { g.xp += n; g.xpTotal += n; ledger('xp', n, source, g.xp); }
+/**
+ * Earn a possibly fractional amount (a fight's share in nearly outgrown lands, e.g. 0.4 XP): the
+ * whole part now, the rest kept in g.xpFrac for the next one, so a trickle is not rounded to 0.
+ * Returns the whole XP earned.
+ */
+export function earnXpFrac(g: Game, n: number, source = 'other') {
+  const t = Math.max(0, n) + (Number.isFinite(g.xpFrac) ? g.xpFrac! : 0), whole = Math.floor(t + 1e-9);
+  g.xpFrac = Math.max(0, t - whole);
+  if (whole > 0) earnXp(g, whole, source);
+  return whole;
+}
 export function earnGold(g: Game, n: number, source = 'other') { g.gold += n; g.goldTotal += n; ledger('gold', n, source, g.gold); }
 
 // ---- reward API for optional modules (quests) --------------------------------------------
@@ -848,7 +919,7 @@ export const awayCap = (g: Game) => g.renown < EARLY_RENOWN ? EARLY_MAX_HOURS * 
 
 /**
  * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
- * the level caps) never moves, and loot tiers are capped by level, so no amount of idle time
+ * the gear cap) never moves, XP follows the level gap (xpGap) like live play, and loot tiers are capped by level, so no amount of idle time
  * (offline or purchased) skips content.
  */
 export function idleRewards(g: Game, eff: number, level = g.level) {

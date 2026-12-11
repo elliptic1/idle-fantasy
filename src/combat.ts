@@ -111,12 +111,16 @@ export function groupReward(g: Game, region: number, sizes: readonly number[]) {
  * foes pay more), at most fightMax minutes, then x `boost` (Haste) and x the level gap (economy.xpGap).
  */
 export function fightXp(g: Game, region: number, sizes: readonly number[], boost = 1) {
+  return Math.max(0, Math.round(fightXpExact(g, region, sizes, boost)));
+}
+/** fightXp unrounded (world.ts pays it through economy.earnXpFrac, so a trickle adds up instead of rounding to 0). */
+export function fightXpExact(g: Game, region: number, sizes: readonly number[], boost = 1) {
   const one = monsterXp(g, g.level, 1);
   // Bigger groups and tougher foes pay more (up to fightMax); weaker foes pay less only through the
   // level gap below (Todd 2026-12-11), so there is no minimum: a far weaker foe pays nothing.
   const w = one > 0 ? groupReward(g, Math.max(region, g.level), sizes).xp / one : 1;
   const m = Math.min(XP_MINUTES.fightMax, XP_MINUTES.fight * w);
-  return Math.max(0, Math.round(xpMinutes(g, m) * boost * xpGap(g, region)));
+  return Math.max(0, xpMinutes(g, m) * boost * xpGap(g, region));
 }
 
 /** Damage of one hero action: its old DPS share over one round (spells and crits as before). */

@@ -82,6 +82,8 @@ export interface WalkResult {
   walked: number; found: string[]; cells: number;
   /** Party wipes during the run, and the encounter level the party ended up fighting at. */
   wipes: number; level: number; farm: boolean;
+  /** Danger of the lands where the walk ended (before the power lift): economy Game.land. */
+  land?: number;
   /** "Walk there": the destination reached during the run, or why the party stopped short of it. */
   arrived?: string; halted?: string;
   /** Chained stops reached on the way (main story "walk on to …"). */
@@ -297,8 +299,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     t += TRAVEL;
     hp = Math.min(1, hp + REGEN * TRAVEL);
     // Fight at the local encounter level.
-    const L = encounterLevel(danger(seed, p, pl.spawn), power);
-    out.level = L;
+    const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
+    out.level = L; out.land = D;
     const size = cycle % bigEvery === 0 ? 2 : 1;
     // [t399u] The party picks its battles offline too: groups it passes up (and outruns) cost nothing.
     const meet = offlineEncounter(g, { seed, cycle, hp, power, level: L, size, urgent: !!dest() && !farm, behind: farm });
@@ -353,8 +355,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   while (t < seconds && out.walked < maxTiles && !stuck && !parked) {
     const dt = Math.min(COARSE_DT, seconds - t);
     t += dt;
-    const L = encounterLevel(danger(seed, p, pl.spawn), power);
-    out.level = L;
+    const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
+    out.level = L; out.land = D;
     const hit = fightDamage(g, L, 1);
     if (hit >= 1) {
       // A fight it cannot win: beaten back to a camp (no pay for the loss), and stalled.
@@ -475,6 +477,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   w.pole = norm(cross(p, f));
   g.hp = hp;
   g.level = out.level;
+  if (out.land !== undefined) g.land = out.land;
   out.farm = farming(w, power, now);
   return out;
 }

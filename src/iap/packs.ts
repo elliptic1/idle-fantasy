@@ -8,11 +8,13 @@
 //   (b) one level for every hero plus one upgrade for every gear row;
 //   a real day's income = a day away (tapered, capped like real time away) plus a 30-minute session.
 // A tier grants tier.days x tier.bonus units, split between gold and XP toward the current
-// bottleneck, and never more of either than the party could spend before its caps (hero level cap,
-// Armory tier cap, gear upgrade cap). The amounts are frozen into a quote when the
+// bottleneck, and never more of either than the party could spend before its caps (XP: the level
+// plateau of the lands it is in, economy.plateauLevel, as there is no hero level cap; Armory tier cap,
+// gear upgrade cap). So money skips waiting, never the walk: a party parked in easy lands cannot buy
+// its way far past where those lands stop teaching it. The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
-  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, plateauLevel, levelCost, loot, MAX_TIER, partyPower, rates,
   LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
@@ -50,7 +52,7 @@ export function dayIncome(g: Game): Bundle {
 /** Everything the party could still spend before its caps: hero levels, Armory tiers, upgrades. */
 export function toCap(g: Game): Bundle {
   let xp = 0, gold = 0;
-  const cap = levelCap(g);
+  const cap = plateauLevel(g);
   g.heroes.forEach(h => {
     for (let l = h.level; l < cap; l++) xp += levelCost(l);
   });
@@ -65,7 +67,7 @@ export function toCap(g: Game): Bundle {
 
 /** The next round: one level for every hero below the cap and one upgrade for every row below its cap. */
 export function nextRound(g: Game): Bundle {
-  const cap = levelCap(g);
+  const cap = plateauLevel(g);
   let xp = 0, gold = 0;
   for (const h of g.heroes) if (h.level < cap) xp += levelCost(h.level);
   g.gear.forEach((r, i) => { if (r.level < rowCap(g, i)) gold += upgradeCost(i, r); });
@@ -79,7 +81,7 @@ export function nextRound(g: Game): Bundle {
 export function toPower(g: Game, target: number, day = dayIncome(g)): Bundle {
   const c: Game = structuredClone(g);
   const out = { xp: 0, gold: 0 };
-  const cap = levelCap(c), tcap = Math.min(MAX_TIER, tierCap(c.level));
+  const cap = plateauLevel(c), tcap = Math.min(MAX_TIER, tierCap(c.level));
   const dx = Math.max(1, day.xp), dg = Math.max(1, day.gold);
   for (let step = 0; step < 4000 && partyPower(c) < target; step++) {
     const p0 = partyPower(c);

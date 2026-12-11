@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { levelCapInfo, xpFloatText } from './levelcap';
+import { xpHereInfo, xpFloatText } from './xphint';
 import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
@@ -484,7 +484,7 @@ function refreshHud() {
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('gem-count').textContent = format(gemCount(game));
-  // Todd 2026-12-11: no idle XP where every foe is far below the party, or at the level cap.
+  // Todd 2026-12-11: no idle XP where the lands are far below the party (no level cap: the falloff).
   { const perMin = rates(game).xp * 60; byId('xp-rate').textContent = perMin > 0 ? `+${format(perMin)} XP/min` : 'No XP here'; }
   byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
   hudDest();
@@ -710,7 +710,7 @@ function openHero(i: number) {
     game, node, button,
     gearName: k => gearName(k),
     gearPicture: k => gearPicture(k),
-    levelLabel: k => game.heroes[k].level >= levelCap(game) ? levelCapInfo(game).short : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
+    levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
     canLevel: k => affordable(game).level[k],
     levelUp: k => { heroLevelUp(k); },
     changeJob: k => openJobPicker(jobsUi(), k),
@@ -759,9 +759,9 @@ function showHeroes() {
   // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
   // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
   const strip = jobsStrip(jobsUi());
-  // Todd 2026-12-10 ("Is level 18 the maximum level?"): the chip says what raises the cap, no Renown.
-  const capInfo = levelCapInfo(game);
-  strip.prepend(iconChip({ node }, 'up', capInfo.lands ? `${capInfo.short} · Lv ${capInfo.lands}+ lands raise it` : capInfo.short, capInfo.hint));
+  // Todd 2026-12-11: no level cap. The chip says how much the lands here still teach (the level-gap falloff).
+  const here = xpHereInfo(game);
+  strip.prepend(iconChip({ node }, 'up', here.short, here.hint));
   content.append(top, strip);
   game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
   updateHeroes();
@@ -1709,7 +1709,7 @@ function showShop(refreeze = panel !== 'shop') {
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never raises level caps or skips a boss.';
+    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, never levels the party past what its lands can teach, and never skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
     const st = packState(), ctx = packContext(st);

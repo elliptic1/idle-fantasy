@@ -72,7 +72,7 @@ export function slotButton(g: Game, i: number): SlotButton {
   const name = slots[i % 3].toLowerCase();
   const found = g.stash?.[i] ?? 0;
   if (found > row.tier) return { kind: 'equip', text: `Equip T${found}`, label: `Equip the found Tier ${found} ${name}`, disabled: false };
-  if (row.level >= rowCap(g, i)) return { kind: 'max', text: 'Max', label: `${slots[i % 3]} is at the level cap`, disabled: true };
+  if (row.level >= rowCap(g, i)) return { kind: 'max', text: 'Max', label: `${slots[i % 3]} is at its upgrade cap for now`, disabled: true };
   const cost = upgradeCost(i, row);
   return { kind: 'upgrade', text: format(cost), label: `Upgrade ${name} to level ${row.level + 1} for ${format(cost)} gold`, disabled: !canUpgrade(g, i) };
 }

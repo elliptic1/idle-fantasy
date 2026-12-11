@@ -61,8 +61,10 @@ test('the gear curve is gentle: upgrades in the tens and hundreds, the top in th
     assert.ok(top >= 2000 && top <= 3300, `row ${i} top upgrade ${top}`);
     assert.ok(E.tierPrice(i, { level: 1, tier: E.MAX_TIER - 1 }) <= 3000);
   }
-  assert.ok(E.levelCost(E.MAX_HERO_LEVEL) < 10_000, 'the last hero level is still a plain number');
-  assert.doesNotMatch(E.format(E.levelCost(E.MAX_HERO_LEVEL)), /[A-Za-z]/);
+  // No level cap (Todd 2026-12-11): Lv 100 is past any lands' plateau (the antipode's Lv ~70 foes + 14).
+  assert.ok(E.levelCost(100) < 10_000, 'a hero level past any plateau is still a plain number');
+  assert.doesNotMatch(E.format(E.levelCost(100)), /[A-Za-z]/);
+  assert.ok(Number.isFinite(E.levelCost(E.MAX_HERO_LEVEL)) && E.levelCost(E.MAX_HERO_LEVEL) < 1e6, 'the engine bound is safe');
 });
 
 test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 h; gold is at most two chests', () => {

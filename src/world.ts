@@ -1,5 +1,5 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
-import { xpFloatText } from './levelcap';
+import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { earnGems, hasteMult } from './gems';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
 import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
@@ -61,7 +61,7 @@ import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_J
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  XP_MINUTES, xpGap, xpMinutes, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  XP_MINUTES, xpGap, xpMinutes, xpMinutesHere, earnXpFrac, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -69,7 +69,7 @@ import {
 /** t378u: Haste doubles live gold (chests, bosses) as well as XP, as its card says. */
 const liveGold = (g: Game, gold: number) => Math.round(gold * hasteMult(g, Date.now()));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
-import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXp, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
+import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
@@ -399,6 +399,8 @@ export class World {
   private rewardFloats: Float[] = [];
   /** Clock of the last discovery reward (XP_MINUTES.findGap). */
   private lastFind = -1e9;
+  /** When the "too easy here" hint last showed (clock seconds; xphint.weakFoesHint), null = not yet this session. */
+  private weakHintAt: number | null = null;
   private heroFloats: Float[] = [];
   private manualUntil = 0;
   /** Seconds of continuous drag steering (a long drag cancels "Walk there"). */
@@ -968,6 +970,7 @@ export class World {
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
     this.power = partyPower(this.game);
     this.game.level = encounterLevel(this.placeLevel, this.power);
+    this.game.land = this.placeLevel;   // XP is measured against the lands' own level (economy.xpFoeLevel)
     if (this.farmShown && !farming(this.game.world!, this.power)) {
       this.farmShown = false;
       this.signals.toast({ title: 'Stronger!', detail: 'The party heads for the frontier again.', tone: 'level' });
@@ -1557,7 +1560,7 @@ export class World {
       const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
       if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
     } else if (roll < 14) {
-      const xp = xpMinutes(g, XP_MINUTES.wander);
+      const xp = xpMinutesHere(g, XP_MINUTES.wander);   // repeatable: fades in outgrown lands
       earnXp(g, xp, 'wander');
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       // The +XP float is the whole story: no "Stopped at a hilltop" toast (routine, GB-116 audit).
@@ -1857,8 +1860,9 @@ export class World {
       this.lastFind = this.clock;
       return minutes * k;
     };
-    const burst = (minutes: number, goldSec = 0) => {
-      const xp = xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
+    // `again`: a repeat visit (resting, praying) never runs out, so it fades in outgrown lands (xpMinutesHere).
+    const burst = (minutes: number, goldSec = 0, again = false) => {
+      const xp = again ? xpMinutesHere(g, minutes) : xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
       earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
@@ -1881,7 +1885,7 @@ export class World {
         if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
-          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90);
+          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90, !isNew);
           this.signals.sound('chest');
           this.namedPlace = q.id;
           // A revisit is routine (Todd: no repeat system popups): the +XP / +G floats say it; only a discovery gets words.
@@ -1949,7 +1953,7 @@ export class World {
         if (!fresh) return;
         ex.mark(q.id, now);
         g.hp = 1;
-        const b = burst(isNew ? find(XP_MINUTES.discover) : XP_MINUTES.rest);
+        const b = burst(isNew ? find(XP_MINUTES.discover) : XP_MINUTES.rest, 0, !isNew);
         const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
         this.signals.sound('region');
         // A routine prayer is told by the healed bars and +XP float; words only for a discovery or news.
@@ -1970,7 +1974,7 @@ export class World {
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
         if (this.foeNear || this.battle) return;
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
-          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90);
+          const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90, !isNew);
           this.namedPlace = q.id;
           if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · ${xpFloatText(g, b.xp, format)}, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
@@ -2960,12 +2964,16 @@ export class World {
     // 2026-12-10: a fight pays 1-2 minutes of the current idle rate (combat.fightXp); t378u: Haste doubles it.
     // t423u (Todd): kills give experience only; gold comes from chests, quests and bosses.
     // Town life: well rested at an inn (town-life.ts restMult): a little more for a while.
-    const xp = Math.round(fightXp(g, lvl, sizes, hasteMult(g, Date.now())) * restMult(g.world?.rested, Date.now()));
-    earnXp(g, xp, 'battle');
+    // Todd 2026-12-11 (no level cap): the share is paid exactly (earnXpFrac), so a trickle in nearly outgrown lands adds up.
+    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now())) * restMult(g.world?.rested, Date.now()), 'battle');
     if (recordKill(g, lvl, n)) {
-      this.signals.toast({ title: `Max level ${levelCap(g)}!`, detail: `Tougher lands beaten: heroes can now reach Lv ${levelCap(g)}, gear Lv ${gearCap(g)}.`, tone: 'level' });
+      this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
+    } else if (weakFoesHint(g, this.clock, this.weakHintAt)) {
+      // Outgrown lands: now and then (not every fight) a gentle nudge onward, never a cap.
+      this.weakHintAt = this.clock;
+      this.signals.toast({ ...WEAK_FOES_HINT, tone: 'region' });
     }
-    // Todd 2026-12-11: no XP from foes far below the party (or at the level cap): a short grey hint instead.
+    // Foes far below the party pay nothing: a short grey line instead of "+0 XP".
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
     if (xp > 0) this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
@@ -5264,7 +5272,7 @@ export class World {
       parts.push(`+${format(gold)} G`);
     }
     if (res.xpMin > 0) {
-      const xp = xpMinutes(g, res.xpMin);
+      const xp = xpMinutesHere(g, res.xpMin);   // daily town games: fade in outgrown lands
       if (xp > 0) { earnXp(g, xp, 'activity'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); parts.push(`+${format(xp)} XP`); }
     }
     if (res.item) this.dropLoot(Math.max(1, lootTier(encounterLevel(this.placeLevel, partyPower(g)), hash(g.seed, hashId(s.plan.id), day + k))), `${ACTIVITY_PRIZE[a.kind]} in ${s.plan.name}`);
@@ -5302,7 +5310,7 @@ export class World {
     } else if (rec.er && this.explorer.known(rec.er)) {
       const q = placeById(g.seed, rec.er);
       rec.er = undefined;
-      const gold = liveGold(g, chestGold(g, 1.5)), xp = xpMinutes(g, XP_MINUTES.wander * 5);
+      const gold = liveGold(g, chestGold(g, 1.5)), xp = xpMinutesHere(g, XP_MINUTES.wander * 5);
       earnGold(g, gold, 'quest'); if (xp > 0) earnXp(g, xp, 'quest');
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
       this.gainRep(REP_GAIN.errand, 'errand');
