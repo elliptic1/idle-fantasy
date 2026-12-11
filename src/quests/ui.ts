@@ -1,7 +1,7 @@
 // Quests UI (docs/quests-design.md §6): the Quests tab button + badge, the one-line HUD tracker,
 // the Quests sheet (story, dailies, weekly, board, side questlines, titles), pixel dialogue beats,
 // and quest markers on the globe. Everything is mounted from here so index.html stays untouched.
-import { avatar } from '../art';
+import { avatar, heroDress } from '../art';
 import { paintFrontPortrait } from '../hero-front';
 import type { Sfx } from '../audio';
 import { format } from '../economy';
@@ -475,7 +475,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     ctx.imageSmoothingEnabled = false;
     const slot = HERO_SLOT[who];
     if (slot !== undefined) {
-      paintFrontPortrait(c, sys.game.heroes[slot]?.job ?? slot, {}, 'bust');
+      paintFrontPortrait(c, sys.game.heroes[slot]?.job ?? slot, { dress: sys.game.heroes[slot] ? heroDress(sys.game, slot) : undefined }, 'bust');   // GB-134: what they wear
     } else if (who === 'pell') drawPell(ctx);
     else drawGlim(ctx);
     return c;

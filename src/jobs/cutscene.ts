@@ -1,7 +1,7 @@
 // Class change celebration (docs/jobs-design.md §12): the four heroes stand in a row as kids; one by
 // one a pillar of light comes down, the hero grows up inside it and a banner names the new class.
 // DOM + canvas only; the rules live in progression.ts. Tap to skip ahead / continue.
-import { avatar } from '../art';
+import { avatar, heroDress } from '../art';
 import { heroNames, type Game } from '../economy';
 import { jobOf, withArticle } from './data';
 import { PixelPanel } from '../ui/pixel';
@@ -119,7 +119,7 @@ export function playClassChange(g: Game, who: number[], sound: (name: 'levelup' 
         ctx.translate(x, y);
         if (growing) { const s = 1 + (local - PER * 0.4) / (PER * 0.15) * 0.12; ctx.scale(1, s); }
         if (growing && Math.floor(time * 24) % 2) ctx.globalAlpha = 0.5;
-        avatar(ctx, g.heroes[i].job, adult ? time * 0.5 : 0, undefined, 0, local >= 0 && local < PER * 0.55 ? 1 : 0, adult);
+        avatar(ctx, g.heroes[i].job, adult ? time * 0.5 : 0, undefined, 0, local >= 0 && local < PER * 0.55 ? 1 : 0, adult, heroDress(g, i));
         ctx.restore();
       }
     };

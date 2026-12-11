@@ -8,6 +8,7 @@ import { JOBS, jobOf } from './jobs/data';
 import { BIOMES } from './palettes';
 import type { Context, RGB } from './pix';
 import { buildGearHD, type GearKey } from './gear-hd';
+import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdHand, hdOffHand, hdPose, legacyPose, type Dress } from './hero-hd';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import type { Trait } from './monsters/species';
@@ -154,15 +155,15 @@ function gearDress(g: Game, h: number): Dress {
       ck = [...c.palette.cloth, ...c.palette.fit, style, cloak.hem, cloak.stripe].join('');
     }
     const style = (a.parts as { style?: string; shape?: string } | undefined)?.style ?? '';
-    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style].join('');
-    return { key, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, style: aType === 'armor' ? style : '' };
+    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier].join('');
+    return { key, tier: arow.tier, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, style: aType === 'armor' ? style : '' };
   });
 }
 
 /** The generated cloak's hem (half-width, bottom y in hero-local px) for pose 0, or null. */
 const hemCache = new WeakMap<Dress, { w: number; bot: number; color: string; lining: string }>();
 export function cloakHem(dress: Dress, job: number): null | { w: number; bot: number; color: string; lining: string } {
-  const cl = dress.cloak;
+  const cl = heroLook(job, dress).cloak;   // GB-134: no cloak until the outfit earns it
   if (!cl || (job !== 0 && job !== 2)) return null;
   const hit = hemCache.get(dress);
   if (hit) return hit;
@@ -327,7 +328,7 @@ function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
 export const ADULT_LIFT = 3;
 
 function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = false): Sprite {
-  const L = jobOf(job).look;
+  const O = heroLook(job, dress), L = O.look;   // GB-134: the outfit the equipped gear earns
   const look = Math.min(dress.rank, 6);
   const A = adult ? ADULT_LIFT : 0;
   const b = new Pix(24, 32 + A + 2, 12, 30 + A + 2);
@@ -346,7 +347,7 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
   const heavy = L.body === 'heavy';
   const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
 
-  if (L.cape && !P.up) b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -3, -5 + sway, -3], acc, (px, py) => 0.6 - px * 0.07 - (py + 14) * 0.02);
+  if (L.cape && !P.up) b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -3, -5 + sway, -3], O.robeCape ? deep : acc, (px, py) => 0.6 - px * 0.07 - (py + 14) * 0.02);
   // legs
   if (!robe) {
     const legMat = heavy ? metal : L.body === 'gi' ? main : leather;
@@ -482,9 +483,16 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
   return sprite(b);
 }
 
-/** [jobs] Build the body sprite for any job: 1.0 art for 0-3, look specs for 4+. */
-const buildAny = (job: number, p: number, dress: Dress = PLAIN, adult = false) =>
-  adult ? buildJobHero(job, p, dress, true) : job >= 4 && job < JOBS.length ? buildJobHero(job, p, dress) : buildHero(job, p, dress);
+/**
+ * [jobs] Build the body sprite for any job: 1.0 art for 0-3 once they dress as their job (GB-134:
+ * outfit.ts; the caster's top-tier cloak only exists in the look specs), look specs otherwise.
+ */
+function buildAny(job: number, p: number, dress: Dress = PLAIN, adult = false) {
+  if (adult || job >= 4) return buildJobHero(job, p, dress, adult);
+  const O = heroLook(job, dress);
+  if (O.idJob < 0 || (O.look.cape && !jobOf(job).look.cape)) return buildJobHero(job, p, dress);
+  return buildHero(job, p, O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak });
+}
 const jobKey = (job: number) => job >= 4 && job < JOBS.length ? job : ((job % 4) + 4) % 4;
 
 /** A white silhouette of a sprite, for the hit flash. */
@@ -546,7 +554,10 @@ const heroFlashCache = new Map<string, Sprite>();
 /** Walk frame (0-7 of the 8-frame cycle) at a walk phase: the 1.0 speed, 16 frames per unit. */
 export const walkFrame = (phase: number) => Math.floor(Math.max(0, phase) * 16) % 8;
 
-export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false) {
+/** A job's finished outfit whatever the gear (NPCs, which have no gear rows): outfit.ts heroLook. */
+const JOB_OUTFIT: Dress = { ...PLAIN, key: 'job', full: true };
+/** dress: the hero's heroDress (GB-134: the party wears what their gear earns); left out, the job's full outfit (NPCs). */
+export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false, dress: Dress = JOB_OUTFIT) {
   const j = jobKey(job);   // [jobs]
   const res = resOf(ctx);
   const hd = res >= 2;
@@ -554,7 +565,7 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
   if (attack > 0.04) p = hd ? (attack > 0.7 ? POSE.WIND : attack > 0.35 ? POSE.STRIKE : POSE.FOLLOW) : 5;
   else if (cast > 0.04) p = 4;
   else p = hd ? POSE.WALK + walkFrame(phase) : Math.floor(Math.max(0, phase) * 8) % 4;
-  const s = heroSprite(j, p, PLAIN, adult, res);
+  const s = heroSprite(j, p, dress, adult, res);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));
   blitAt(ctx, s, res);

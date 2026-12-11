@@ -4,7 +4,7 @@ import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
 import { mainN } from './quests/engine';
-import { avatar, camp, item } from './art';
+import { avatar, camp, heroDress, item, type Dress } from './art';
 import {
   bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
   ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
@@ -223,10 +223,15 @@ function gearPicture(i: number, row?: Row) {
   return c;
 }
 
-/** A hero (job) portrait facing the camera (hero-front.ts), feet to head in a 48x48 canvas. */
-function portrait(job: number, adult = false) {
-  return paintFrontPortrait(node('canvas', 'portrait'), job, { adult });
+/**
+ * A hero (job) portrait facing the camera (hero-front.ts), feet to head in a 48x48 canvas. dress:
+ * the hero's heroDress, so the picture wears what their gear earns (GB-134); left out (the job
+ * picker), the job's finished outfit.
+ */
+function portrait(job: number, adult = false, dress?: Dress) {
+  return paintFrontPortrait(node('canvas', 'portrait'), job, { adult, dress });
 }
+const heroPortrait = (h: number) => portrait(game.heroes[h].job, isPromoted(game, h), heroDress(game, h));
 
 function showNotice(n: Notice) {
   const shown = notices.push(n, performance.now());
@@ -629,7 +634,7 @@ function setPool(id: string, value: number) {
 /** One Heroes-screen card (t387u). */
 function heroCardEl(i: number): HTMLElement {
   return heroCard(heroCardModel(game, i), {
-    portrait: k => portrait(game.heroes[k].job, isPromoted(game, k)),
+    portrait: heroPortrait,
     open: k => openHero(k),
     levelUp: k => {
       if (!heroLevelUp(k)) return;
@@ -772,7 +777,7 @@ function dollDeps(): GearDollDeps {
     game,
     heroName: h => heroNames[h],
     jobName: h => jobs[game.heroes[h].job].name,
-    portrait: h => portrait(game.heroes[h].job, isPromoted(game, h)),
+    portrait: heroPortrait,
     gearPicture: i => gearPicture(i),
     gearName: i => gearName(i),
     rarityColor: i => rarityOf(game.gear[i].tier).color,
@@ -849,7 +854,7 @@ function showArmory(shop = armoryOpen) {
     label.append(node('span', '', jobs[h.job].name));
     content.append(label);
     const row = node('div', 'armory-hero');
-    row.append(portrait(h.job, isPromoted(game, hero)));
+    row.append(heroPortrait(hero));
     const list = node('div', 'armory-items');
     for (let k = 0; k < 3; k++) {
       const slot = hero * 3 + k, item = stock.find(x => x.slot === slot);
@@ -2124,7 +2129,7 @@ function showAway() {
     ctx.save();
     ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 36 : 33);
     ctx.scale(0.8, 0.8);
-    avatar(ctx, game.heroes[i].job, 0, undefined, 0, 0, isPromoted(game, i));
+    avatar(ctx, game.heroes[i].job, 0, undefined, 0, 0, isPromoted(game, i), heroDress(game, i));
     ctx.restore();
   }
   const lines = node('div', 'away-lines');

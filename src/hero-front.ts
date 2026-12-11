@@ -11,7 +11,8 @@
 // One renderer drives every job, head kind, body kind, grown-up (class-changed) height, armour
 // rank, dye and cloak, so any hero the game can show has a face. It is DOM-free (an RGBA buffer)
 // so tools/hero-front-sheet.ts can render the splash sheet and the proof sheet in Node.
-import { jobOf, type JobLook } from './jobs/data';
+import type { JobLook } from './jobs/data';
+import { heroLook } from './outfit';
 import type { Dress } from './hero-hd';
 import { CRIMSON, GOLD, LEATHER, METAL, SKIN, WHITE, lineOf, rampFrom, rampHex, type RGB } from './pix';
 
@@ -209,9 +210,12 @@ const HAIR: HairStyle[] = [
 // ---------------------------------------------------------------- builder
 
 /** Build hero `job` facing the camera. Deterministic: same inputs, same pixels. */
-export function buildFront(job: number, o: FrontOpts = {}): FrontImage {
-  const L: JobLook = jobOf(job).look;
-  const dress = o.dress;
+export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
+  // GB-134: the outfit comes from the equipped gear (outfit.ts), the same as the world sprite's.
+  // `job` drives the job-specific touches and is -1 until the hero dresses as the job.
+  const O = heroLook(realJob, o.dress);
+  const L: JobLook = O.look, job = O.idJob;
+  const dress = o.dress && O.cloak !== o.dress.cloak ? { ...o.dress, cloak: O.cloak } : o.dress;
   const rank = Math.min(dress?.rank ?? 0, 6);
   const frame = (o.frame ?? 0) & 3;
   const pose = o.pose ?? 'idle';
@@ -242,9 +246,9 @@ export function buildFront(job: number, o: FrontOpts = {}): FrontImage {
   const warrior = job === 0;
   const armored = heavy && !warrior;
   const cloak = dress?.cloak && (job === 0 || job === 2) ? dress.cloak : null;
-  const capeMat = cloak ? R.addMat(cloak.body) : warrior ? R.addMat(rampFrom(mainHex, -0.12)) : acc;
+  const capeMat = cloak ? R.addMat(cloak.body) : warrior || O.robeCape ? R.addMat(rampFrom(mainHex, -0.12)) : acc;
   const hasCape = !!cloak || !!L.cape;
-  const style = HAIR[job] ?? 'short';
+  const style = HAIR[realJob] ?? 'short';
 
   // ---- frame: rows are hero-local, y < 0 above the feet
   const A = o.adult ? 1 : 0;

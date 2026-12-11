@@ -10,7 +10,8 @@
 // cheek line and hair framing) with each job's headgear. Each pose (8 walk frames, 4 idle
 // breaths, wind-up / strike / follow-through / thrust, cast, flinch, block, kneel, KO, victory)
 // sets the body, feet, hands and the secondary motion of capes, hair, plumes and tails.
-import { jobOf, type JobLook } from './jobs/data';
+import type { JobLook } from './jobs/data';
+import { heroLook } from './outfit';
 import { CRIMSON, GOLD, LEATHER, LX, LZ, Pix, SKIN, WHITE, clamp, rampFrom, rampHex, sprite, type RGB, type Sprite } from './pix';
 
 /**
@@ -27,6 +28,10 @@ export interface Dress {
   style?: string;
   /** Outfit dye (Purple Gems cosmetic, gems.ts DYES): replaces the job's main and accent colours. */
   dye?: { main: string; accent: string };
+  /** The Armor row's tier (art.ts heroDress): picks the outfit stage (outfit.ts). Left out: rank does. */
+  tier?: number;
+  /** Draw the job's finished outfit whatever the rank (NPCs, the title splash): outfit.ts heroLook. */
+  full?: boolean;
 }
 
 /** Extra height (units) of a grown-up (class-changed) hero. Same as art.ts ADULT_LIFT. */
@@ -210,14 +215,18 @@ const WRAP = rampHex('#7c7468', '#c8bca4', '#ece2cc', '#fffaf0');
  * heroDress). Jobs 0-3 keep their 1.0 identities (Warrior's cape and swept hair, Knight's plumed
  * helm and gold stripe, Thief's hood and scarf, the mage's hat and robe) through their look specs.
  */
-export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean, k: number): Sprite {
-  const L: JobLook = jobOf(job).look;
+export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boolean, k: number): Sprite {
+  // GB-134: the outfit comes from the equipped gear (outfit.ts), the same as the portraits'. `job`
+  // drives the job-specific touches and is -1 until the hero dresses as the job.
+  const O = heroLook(realJob, dress);
+  const L: JobLook = O.look, job = O.idJob;
+  dress = O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak };
   const P = hdPose(p);
   const look = Math.min(dress.rank, 6);
   const A = adult ? ADULT : 0;
   const b = new Pix(26 * k, (38 + A) * k, 13 * k, (35 + A) * k, k);
   const px = 1 / k;
-  const old = job <= 3;
+  const old = job >= 0 && job <= 3;
 
   // materials
   const main = b.mat(rampFrom(dress.dye?.main ?? L.main));
@@ -235,7 +244,7 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
   const white = b.mat(WHITE);
   const wrap = b.mat(WRAP);
   const crimson = b.mat(CRIMSON);
-  const capeMat = job === 0 ? main : acc;
+  const capeMat = job === 0 || O.robeCape ? (O.robeCape ? deep : main) : acc;
 
   const robe = L.body === 'robe', heavy = L.body === 'heavy', gi = L.body === 'gi';
   const style = dress.style ?? (look >= 2 ? 'plate' : '');
@@ -581,7 +590,7 @@ export function buildHeroHD(job: number, p: number, dress: Dress, adult: boolean
   }
 
   function head(hx: number, hy: number) {
-    const hk: Hair = HAIR[job] ?? 'short';
+    const hk: Hair = HAIR[realJob] ?? 'short';
     const sw = P.hair, up = P.hairUp;
     switch (L.head) {
       case 'hair': {

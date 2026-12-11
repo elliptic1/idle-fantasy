@@ -2,7 +2,7 @@ import { followAt, followSnap, followStep, type Follow } from './bigworld/camfol
 import { earnGems, hasteMult } from './gems';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
 import { itemCard, type ItemCard } from './ui/lootCard';
-import { avatar, box, camp, chest, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
+import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
@@ -3557,7 +3557,7 @@ export class World {
         const seat = boatPose(i);
         ctx.save();
         ctx.translate(seat.x, seat.y + Math.round(Math.sin(this.clock * 3 + i) * 0.6));
-        avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false));
+        avatar(ctx, g.heroes[i].job, this.clock + i / 11, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
         ctx.restore();
       }
       boatFront(ctx, this.clock, this.moving);
@@ -4543,7 +4543,7 @@ export class World {
       // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
       at(lead.x, lead.y, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false));
+        avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false), 0, 0, false, heroDress(g, 0));
       });
       for (const mt of s.mates) this.drawMate(at, mt, heroK);
     } else if (sq) this.drawSquad(sq, objs, Z);
@@ -4551,7 +4551,7 @@ export class World {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
       at(c.x, c.y + i * 0.001, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[i].job, this.moving ? this.clock + i / 11 : 0, item(g, i * 3, g.gear[i * 3], false));
+        avatar(ctx, g.heroes[i].job, this.moving ? this.clock + i / 11 : 0, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
       });
     }
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
@@ -4773,7 +4773,7 @@ export class World {
       const bob = walking || mt.state === 'home' ? 0 : mt.pose === 'nod' ? -Math.round(Math.abs(Math.sin(t * 5 + i))) * 1.5
         : mt.pose === 'sit' ? 5 : mt.pose === 'pet' ? 3 + Math.round(Math.sin(t * 4)) : -Math.round(Math.sin(t * 1.6 + i) * 0.6);
       ctx.translate(0, bob);
-      avatar(ctx, g.heroes[i].job, walking ? t * (mt.pace / 3.2) + i / 7 : 0, item(g, i * 3, g.gear[i * 3], false));
+      avatar(ctx, g.heroes[i].job, walking ? t * (mt.pace / 3.2) + i / 7 : 0, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
       ctx.restore();
     });
   }
