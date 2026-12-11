@@ -175,6 +175,64 @@ export function hdPose(p: number): HdPose {
   return v;
 }
 
+/**
+ * GB-135: which side of the hero the camera sees. 'back' is the party walking away (the overworld,
+ * battles, walking up the screen in town); 'front' faces the camera (walking down); 'side' is the
+ * profile facing screen-right (walking right; walking left is the same sprite mirrored, with the
+ * weapon carried on the far side: art.ts walker).
+ */
+export type View = 'back' | 'front' | 'side';
+export const VIEWS: readonly View[] = ['back', 'front', 'side'];
+
+const viewCache = new Map<string, HdPose>();
+/**
+ * A pose as seen from `view`. Front: the back-view pose mirrored (the hero's right hand is on
+ * screen-left), the leading foot steps toward the camera. Side (facing +x): fl / fr are the far
+ * (left) and near (right) feet with `fwd` along +x; hl / hr the far and near hands, swinging
+ * against the legs.
+ */
+export function viewPose(p: number, view: View): HdPose {
+  if (view === 'back') return hdPose(p);
+  const key = `${view}|${p}`;
+  let v = viewCache.get(key);
+  if (v) return v;
+  const B = hdPose(p);
+  if (view === 'front') {
+    v = { ...B, lean: -B.lean, hdx: -B.hdx, sway: -B.sway, hair: -B.hair,
+      fl: { ...B.fr, x: -B.fr.x }, fr: { ...B.fl, x: -B.fl.x },
+      hl: [-B.hr[0], B.hr[1]], hr: [-B.hl[0], B.hl[1]], farL: false, farR: false };
+  } else {
+    // profile: the near arm swings against the near (right) leg; hands hang at the hip when still
+    const swing = (f: Foot) => r2(-f.fwd * 1.7);
+    v = { ...B, lean: B.bob < 0 ? 0.5 : 0.3, hdx: 0, sway: r2(-1 - Math.abs(B.sway) * 0.5), hair: -1 - Math.abs(B.hair) * 0.6,
+      fl: { ...B.fl }, fr: { ...B.fr },
+      hl: [swing(B.fl) + 0.2, B.hl[1] + 0.3], hr: [swing(B.fr) + 0.4, B.hr[1]], farL: false, farR: false };
+  }
+  viewCache.set(key, v);
+  return v;
+}
+
+/**
+ * The weapon hand (the hero's right) in sprite units for a view, before any mirroring: back view
+ * screen-right, front view screen-left, side view the near hand.
+ */
+export function hdGrip(p: number, adult = false, view: View = 'back'): [number, number] {
+  if (view === 'back') return hdHand(p, adult);
+  const P = viewPose(p, view), h = view === 'front' ? P.hl : P.hr;
+  return [h[0], h[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
+}
+/** The left (shield) hand for a view: back view screen-left, front view screen-right, side view the far hand. */
+export function hdOffGrip(p: number, adult = false, view: View = 'front'): [number, number] {
+  if (view === 'side') return hdFarGrip(p, adult);
+  const P = viewPose(p, view), h = view === 'front' ? P.hr : P.hl;
+  return [h[0], h[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
+}
+/** Side view only: the far (left) hand, where a left-facing hero carries the weapon (mirrored). */
+export function hdFarGrip(p: number, adult = false): [number, number] {
+  const P = viewPose(p, 'side');
+  return [P.hl[0], P.hl[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
+}
+
 /** Weapon grip (hero-local units) for a hi-res pose; grown-ups hold it ADULT higher. */
 export function hdHand(p: number, adult = false): [number, number] {
   const h = hdPose(p).hr;
@@ -207,6 +265,9 @@ const roundLum = (cx: number, hw: number, y0: number, h: number) => (x: number, 
 const BOOT = rampHex('#24161e', '#43282a', '#65402e', '#8c6040');
 const DARK = rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68');
 const WRAP = rampHex('#7c7468', '#c8bca4', '#ece2cc', '#fffaf0');
+/** Eyes (docs/art-style.md): solid dark ovals, one colour, no whites. */
+export const EYE_HEX = '#221830';
+const EYE = rampHex(EYE_HEX, EYE_HEX, EYE_HEX, EYE_HEX);
 
 // ---------------------------------------------------------------- builder
 
@@ -215,13 +276,14 @@ const WRAP = rampHex('#7c7468', '#c8bca4', '#ece2cc', '#fffaf0');
  * heroDress). Jobs 0-3 keep their 1.0 identities (Warrior's cape and swept hair, Knight's plumed
  * helm and gold stripe, Thief's hood and scarf, the mage's hat and robe) through their look specs.
  */
-export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boolean, k: number): Sprite {
+export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boolean, k: number, view: View = 'back'): Sprite {
   // GB-134: the outfit comes from the equipped gear (outfit.ts), the same as the portraits'. `job`
   // drives the job-specific touches and is -1 until the hero dresses as the job.
   const O = heroLook(realJob, dress);
   const L: JobLook = O.look, job = O.idJob;
   dress = O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak };
-  const P = hdPose(p);
+  const P = viewPose(p, view);
+  const front = view === 'front';
   const look = Math.min(dress.rank, 6);
   const A = adult ? ADULT : 0;
   const b = new Pix(26 * k, (38 + A) * k, 13 * k, (35 + A) * k, k);
@@ -244,6 +306,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const white = b.mat(WHITE);
   const wrap = b.mat(WRAP);
   const crimson = b.mat(CRIMSON);
+  const eye = b.mat(EYE);
   const capeMat = job === 0 || O.robeCape ? (O.robeCape ? deep : main) : acc;
 
   const robe = L.body === 'robe', heavy = L.body === 'heavy', gi = L.body === 'gi';
@@ -303,12 +366,16 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   // ---- cape back layer when it billows outward (lining shows behind the body)
   const cl = dress.cloak && (job === 0 || job === 2) ? dress.cloak : null;
   const hasCape = !!cl || !!L.cape;
+  // GB-135: the side view is its own layering (cape and far limbs behind, near limbs in front)
+  if (view === 'side') { drawSide(); return sprite(b); }
+  // front view: what hangs at the back shows round the body, so it goes down first
+  if (front) behindFront();
 
   // ---- legs and boots
   const legTop = hipY;
   const drawLeg = (f: Foot, side: -1 | 1) => {
     const fx = f.x + P.hip * 0.5;
-    const fy = P.kneel && side < 0 ? 0 : -f.fwd * 0.6 - f.lift;
+    const fy = P.kneel && side < 0 ? 0 : (front ? f.fwd * 0.5 : -f.fwd * 0.6) - f.lift;
     if (robe) {
       // just the boot toes under the hem
       b.ell(fx, fy - 0.9, 1.5, 1.0, boot);
@@ -380,10 +447,16 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.poly([-4 + lx * 0.6, Wt, 4 + lx * 0.6, Wt, 4.4 + P.sway * 0.2, Wt + 1.8, -4.4 + P.sway * 0.2, Wt + 1.8], gi ? main : torsoMat === leather ? deep : main, roundLum(0, 4.4, Wt, 3));
       for (const fx0 of [-2, 0.5, 3]) b.line(fx0 + lx * 0.6, Wt + 0.4, fx0 + P.sway * 0.3, Wt + 1.6, deep, 1, px);
     }
-    // seams: spine and shoulder blades
-    b.line(lx, T + 1.4, lx * 0.6, Wt - 0.6, torsoMat, 1, px);
-    b.line(-2.6 + lx, T + 1.6, -1.1 + lx, T + 3.4, torsoMat, 1, px);
-    b.line(2.6 + lx, T + 1.6, 1.1 + lx, T + 3.4, torsoMat, 1, px);
+    if (front) {
+      // collar opening and a placket down the chest
+      b.poly([-1.5 + lx, T - 0.1, 1.5 + lx, T - 0.1, lx, T + 2], skin, 0.5);
+      if (!heavy || job === 0) b.line(lx, T + 2, lx * 0.6, Wt - 0.6, torsoMat, 1, px);
+    } else {
+      // seams: spine and shoulder blades
+      b.line(lx, T + 1.4, lx * 0.6, Wt - 0.6, torsoMat, 1, px);
+      b.line(-2.6 + lx, T + 1.6, -1.1 + lx, T + 3.4, torsoMat, 1, px);
+      b.line(2.6 + lx, T + 1.6, 1.1 + lx, T + 3.4, torsoMat, 1, px);
+    }
     // armour texture from the armour row's forge style
     if (heavy || style === 'chain' || style === 'scale') {
       if (plated) {
@@ -406,9 +479,11 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       const bm = L.sash ? acc : leather;
       b.rect(-4 + lx * 0.6, Wt - 0.7, 8, 1.1, bm, 2);
       b.rect(-4 + lx * 0.6, Wt - 0.7, 8, 0.5 * px * k, bm, 3);
-      b.rect(2.3 + lx * 0.6, Wt - 0.8, 1.3, 1.3, look >= 3 || adult ? gold : trim, 3);
-      b.dot(2.8 + lx * 0.6, Wt - 0.3, dark, 1, 1);
-      if (!L.sash) { b.ell(-3.3 + lx * 0.6, Wt + 0.7, 1, 0.9, leather); b.line(-4.1 + lx * 0.6, Wt + 0.3, -2.5 + lx * 0.6, Wt + 0.3, leather, 1, px); }
+      const bk = front ? -0.65 : 2.3;   // buckle: centred on the front, at the side seen from behind
+      b.rect(bk + lx * 0.6, Wt - 0.8, 1.3, 1.3, look >= 3 || adult ? gold : trim, 3);
+      b.dot(bk + 0.5 + lx * 0.6, Wt - 0.3, dark, 1, 1);
+      if (front) { if (L.sash) { b.ell(3 + lx * 0.6, Wt - 0.2, 0.9, 0.8, acc); b.limb(3 + lx * 0.6, Wt + 0.3, 3.6 - P.sway * 0.6, Wt + 3, 0.5, acc); } }
+      else if (!L.sash) { b.ell(-3.3 + lx * 0.6, Wt + 0.7, 1, 0.9, leather); b.line(-4.1 + lx * 0.6, Wt + 0.3, -2.5 + lx * 0.6, Wt + 0.3, leather, 1, px); }
       else {
         // sash knot with a tail
         b.ell(-3 + lx * 0.6, Wt - 0.2, 0.9, 0.8, acc);
@@ -446,7 +521,13 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   }
 
   // ---- cape / generated cloak
-  if (hasCape) {
+  if (hasCape && front) {
+    // seen from the front: the cape is behind (behindFront); the collar and clasps sit on the shoulders
+    const body = cl ? b.mat(cl.body) : capeMat, lining = cl ? b.mat(cl.lining) : job === 0 ? acc : trim;
+    for (const s of [-1, 1]) b.poly([s * 4.6 + lx, T - 0.6, s * 2.2 + lx, T - 0.4, s * 3.4 + lx, T + 1.4, s * 5.2 + lx, T + 1.8], cl ? lining : body, 0.5);
+    for (const s of [-1, 1]) b.dot(s * 2.4 + lx - (s > 0 ? px : 0), T + 0.2, gold, 4, Math.max(1, Math.round(k * 0.6)));
+    if (look >= 1 && job !== 2 && !robe) emblem(lx, T + 3, torsoMat);
+  } else if (hasCape) {
     const body = cl ? b.mat(cl.body) : capeMat, lining = cl ? b.mat(cl.lining) : job === 0 ? acc : trim;
     const w = cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2;
     const bot = Math.min(P.kneel ? -0.4 : -2, cl ? T + cl.len + (job === 2 ? 0 : 1) + (P.kneel ? 2 : 0) : T + 10.5 + (adult ? 1 : 0) + (P.kneel ? 2.5 : 0));
@@ -483,7 +564,13 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   }
 
   // ---- scarf
-  if (L.scarf) {
+  if (L.scarf && front) {
+    // wound round the neck, the ends hanging down the chest on the hero's right (screen-left)
+    b.ell(lx, T - 0.3, 4, 1.6, acc);
+    b.line(-3 + lx, T - 0.6, 3 + lx, T - 0.6, acc, 3, px);
+    b.limb(-1.6 + lx, T + 0.6, -2 + lx + P.sway * 0.3, T + 4.6, 0.65, acc);
+    b.limb(-0.6 + lx, T + 0.6, -0.4 + lx + P.sway * 0.4, T + 3.8, 0.55, acc);
+  } else if (L.scarf) {
     const sx = 2.6 + lx, sy = T + 0.3;
     b.limb(sx, sy, sx + 2.4 + P.hair * 0.8, sy + 1.6 - P.hairUp * 0.6, 0.75, acc);
     b.limb(sx + 2.4 + P.hair * 0.8, sy + 1.6 - P.hairUp * 0.6, sx + 4.6 + P.hair * 1.4, sy + 1.2 + Math.sin(ph * 2) * 0.6 - P.hairUp, 0.6, acc);
@@ -496,7 +583,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   // ---- neck and head
   const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
   b.cyl(lx - 1, T - 1.6, 2, 2, skin);
-  head(hx, hy);
+  if (front) headFront(hx, hy); else head(hx, hy);
   if (adult) {
     // a crest gem on the headgear marks the grown-up form
     b.dot(hx, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
@@ -732,6 +819,463 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     if ((L.head === 'hair' || L.head === 'bandana') && (hk === 'pony' || hk === 'long')) hairMass(hx, hy, hk);
   }
 
+
+  // ================================================================ GB-135 front and side views
+
+  /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals, a 2 px mouth 3 px below. */
+  function face(cx: number, ey: number, gap: number, mouth = true, one = false) {
+    const ew = (k >= 3 ? 3 : 2) / k, eh = (k >= 3 ? 4 : 3) / k;
+    if (one) b.rect(cx - ew / 2, ey - eh / 2, ew, eh, eye, 2);
+    else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, ew, eh, eye, 2);
+    if (mouth) b.rect(cx - (one ? 0.5 / k : 1 / k), ey + eh / 2 + 2 / k, (one ? 1 : 2) / k, 1 / k, skin, 1);
+  }
+
+  /** Front view, drawn first: the cape and long hair behind the body, and anything streaming back from the head. */
+  function behindFront() {
+    const hk: Hair = HAIR[realJob] ?? 'short';
+    if (hasCape) {
+      const body = cl ? b.mat(cl.body) : capeMat;
+      const w = (cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2) + 0.4;
+      const bot = Math.min(-1.6, cl ? T + cl.len + (job === 2 ? 0 : 1) : T + 10.5 + (adult ? 1 : 0));
+      const pts = [-4.4 + lx, T - 0.4, 4.4 + lx, T - 0.4];
+      for (let i = 0; i <= 6; i++) { const u = i / 6; pts.push(w - u * w * 2 - P.sway * 0.6, bot + Math.sin(u * Math.PI * 3 + ph) * 0.4 - Math.abs(u - 0.5) * 0.6); }
+      b.poly(pts, body, (x, y) => 0.32 - x * 0.04 - (y - T) * 0.01);
+    }
+    const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
+    const open = L.head !== 'hood' && L.head !== 'mask' && L.head !== 'plume' && L.head !== 'turban';
+    if (open && (hk === 'long' || (hk === 'none' && (L.head === 'circlet' || L.head === 'crown')))) {
+      // long hair falls behind the shoulders
+      b.poly([hx - 4.3, hy - 0.5, hx + 4.3, hy - 0.5, hx + 4.6 + P.hair * 0.3, hy + 6.8, hx - 4.6 + P.hair * 0.3, hy + 6.8], hair, (x) => 0.4 - (x - hx) * 0.05);
+    } else if (open && hk === 'pony') {
+      b.limb(hx + 2.6, hy - 1.6, hx + 4.4 - P.hair * 0.4, hy + 3.6, 1.1, hair);
+    }
+    if (L.head === 'plume') {
+      const pm = look >= 4 ? trim : acc;
+      b.limb(hx + 0.3, hy - 4.6, hx + 0.8 - P.hair * 0.4, hy + 1.6, 1.2, pm);
+    }
+    if (L.head === 'hair' || L.head === 'bandana' || L.head === 'mask') {
+      // knot tails peek out behind the head on the right (screen-left from the front)
+      const y = L.head === 'mask' ? 0.6 : -0.9;
+      b.limb(hx - 3.8, hy + y, hx - 5.6 - P.hair * 0.6, hy + y + 2.6 - P.hairUp, 0.5, acc);
+    }
+    if (L.head === 'turban') b.limb(hx - 2.6, hy + 2.6, hx - 3.4, hy + 6.2, 0.75, acc);
+  }
+
+  /** Front cap of hair over the skull, a fringe across the brow and side locks. */
+  function hairFront(hx: number, hy: number, kind: Hair) {
+    if (kind === 'spiky') spikes(hx, hy, 1);
+    // the cap: the top of the skull down to the hairline (the face stays clear below it)
+    const cap: number[] = [];
+    for (let i = 0; i <= 12; i++) { const a = Math.PI + i * Math.PI / 12; cap.push(hx + Math.cos(a) * 4.15, hy - 1.1 + Math.sin(a) * 3.1); }
+    b.poly(cap, hair, (x, y) => 0.75 - (x - hx) * 0.07 - (y - hy + 4) * 0.06);
+    // fringe: uneven clumps over the forehead (never an even row of points)
+    const fr = [-3.9, -2.2, -0.7, 0.8, 2.3, 3.9];
+    for (let i = 0; i < fr.length - 1; i++) {
+      const x0 = fr[i], x1 = fr[i + 1], d = [0.7, 1.1, 0.5, 0.9, 0.6][i];
+      b.poly([hx + x0, hy - 1.3, hx + x1, hy - 1.3, hx + (x0 + x1) / 2 + 0.3, hy - 1.1 + d], hair, 0.45);
+    }
+    // side locks framing the cheeks
+    const lock = kind === 'long' ? 4.2 : kind === 'pony' ? 2.6 : 1.8;
+    for (const s of [-1, 1]) b.poly([hx + s * 3.4, hy - 1.6, hx + s * 4.2, hy - 1.2, hx + s * 4.1 + P.hair * 0.2, hy - 0.8 + lock, hx + s * 3.5, hy - 1 + lock * 0.7], hair, s < 0 ? 0.5 : 0.25);
+    b.line(hx - 1.2, hy - 3.8, hx - 2.2, hy - 1.8, hair, 1, px);
+    b.line(hx + 1.4, hy - 3.6, hx + 1.7, hy - 1.8, hair, 1, px);
+    for (let a = 3.7; a < 4.7; a += 0.12) b.dot(hx - 0.4 + Math.cos(a) * 2.6, hy - 1.9 + Math.sin(a) * 1.8, hair, 4, 1);
+  }
+
+  function spikes(hx: number, hy: number, dir: number) {
+    const sw = P.hair * 0.4 * dir, up = P.hairUp * 0.5;
+    const spike = (x0: number, y0: number, x1: number, y1: number, tx: number, ty: number, l: number) => {
+      b.poly([hx + x0 * dir, hy + y0, hx + tx * dir + sw, hy + ty - up, hx + x1 * dir, hy + y1], hair, (x, y) => l + 0.12 - (x - hx - x0) * 0.05 - (y - hy - y0) * 0.03);
+    };
+    spike(-3.6, -1.2, -1.6, -3.4, -3.4, -5.6, 0.6);
+    spike(-2, -3.2, 0.6, -3.9, -0.6, -7, 0.6);
+    spike(0.2, -3.8, 2.8, -3, 2.6, -6.6, 0.45);
+    spike(2.4, -3.1, 4, -0.8, 5.2, -4, 0.3);
+  }
+
+  /** Open-faced helm from the front: bowl, face opening, brow band and cheek guards. */
+  function helmFront(hx: number, hy: number, m: number) {
+    b.ell(hx, hy - 0.5, 4.5, 4.2, m);
+    b.ell(hx, hy + 1.2, 3.1, 2.9, skin, { bias: 0.1 });
+    for (const s of [-1, 1]) b.poly([hx + s * 2.9, hy - 0.4, hx + s * 4.4, hy - 0.2, hx + s * 4.1, hy + 3.2, hx + s * 2.6, hy + 3.6], metal2, 0.45 - s * 0.1);
+    b.rect(hx - 4.3, hy - 1.1, 8.6, 1, look >= 1 ? trim : m, 2);
+    for (let x = -3; x <= 3; x += 2) b.dot(hx + x, hy - 0.9, look >= 1 ? trim : m, 4, 1);
+    b.line(hx, hy - 4.6, hx, hy - 1.2, m, 4, px);
+    if (look >= 5) b.dot(hx, hy - 2.8, gold, 4, Math.max(1, Math.round(k * 0.8)));
+    face(hx, hy + 1.3, 2.7);
+  }
+
+  /** The head from the front: the face shows (eyes and mouth), hair or headgear over it. */
+  function headFront(hx: number, hy: number) {
+    const hk: Hair = HAIR[realJob] ?? 'short';
+    const sw = P.hair, up = P.hairUp;
+    const skull = () => b.ell(hx, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
+    const eyes = () => face(hx, hy + 1.2, 2.8);
+    switch (L.head) {
+      case 'hair':
+        skull(); hairFront(hx, hy, hk === 'none' ? 'spiky' : hk); eyes();
+        b.rect(hx - 4, hy - 1.9, 8, 0.9, acc, 2);
+        if (look >= 3) { b.line(hx - 3.4, hy - 3, hx + 3.4, hy - 3, metal, 3, px * 2); b.dot(hx, hy - 3.2, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.6))); }
+        break;
+      case 'hood':
+        b.poly([hx - 4.6, hy + 2.2, hx + 4.6, hy + 2.2, hx + 5.4 + P.sway * 0.3, hy + 5.4, hx - 5.4 + P.sway * 0.3, hy + 5.4], main, (x, y) => roundLum(hx, 5.4, hy + 2, 4)(x, y));
+        b.line(hx - 5.3 + P.sway * 0.3, hy + 5.1, hx + 5.3 + P.sway * 0.3, hy + 5.1, job === 2 ? deep : acc, 2, px * 2);
+        b.ell(hx, hy - 0.2, 4.7, 4.6, main);
+        b.poly([hx - 1.6, hy - 3.6, hx + 1.6, hy - 3.6, hx - 0.4 + sw * 0.3, hy - 6.2 - up * 0.3], main, 0.5);
+        b.ell(hx, hy + 1, 3.1, 2.9, skin, { bias: 0.05 });
+        b.line(hx - 2.6, hy - 1.1, hx + 2.6, hy - 1.1, deep, 2, px);   // the hood's shadow over the brow
+        eyes();
+        if (look >= 3) b.dot(hx, hy - 4.6, trim, 4, Math.max(1, Math.round(k * 0.6)));
+        break;
+      case 'hat':
+        skull(); hairFront(hx, hy, 'short'); eyes();
+        b.ell(hx, hy - 1.7, 6.6, 1.6, deep);
+        b.poly([hx - 3.6, hy - 2.2, hx + 3.6, hy - 2.2, hx + 2.2, hy - 7, hx + 4 + sw * 0.6, hy - 10.3 - up * 0.3, hx - 0.2, hy - 7.6], main, (x, y) => 0.6 - (x - hx) * 0.1 + (y - hy) * 0.005);
+        b.line(hx - 1.2, hy - 2.7, hx + 0.4, hy - 7.2, deep, 1, px);
+        b.rect(hx - 3.5, hy - 3.3, 7, 1, old ? gold : trim, 2);
+        b.rect(hx - 0.6, hy - 3.4, 1.2, 1.2, gold, 4);
+        break;
+      case 'plume': {
+        helmFront(hx, hy, metal);
+        const pm = look >= 4 ? trim : acc;
+        b.poly([hx - 1.1, hy - 4.2, hx - 0.6, hy - 6.4, hx + 0.8, hy - 6.6, hx + 1.2, hy - 4.2], pm, 0.75);
+        break;
+      }
+      case 'horned': {
+        helmFront(hx, hy, heavy || gi ? metal : main);
+        for (const s of [-1, 1]) {
+          b.poly([hx + s * 3.2, hy - 1.4, hx + s * 4.6, hy - 2.4, hx + s * 6.2, hy - 5.2, hx + s * 6.4, hy - 7.6, hx + s * 5.2, hy - 5.4, hx + s * 3.8, hy - 3.6], trim, (x) => 0.75 - (x - hx) * 0.08);
+          b.line(hx + s * 4.2, hy - 2.6, hx + s * 5.8, hy - 6, trim, 4, px);
+        }
+        break;
+      }
+      case 'dragon': {
+        helmFront(hx, hy, main);
+        b.poly([hx - 0.8, hy - 3.8, hx + 0.8, hy - 3.8, hx, hy - 6.6], trim, 0.6);
+        for (const s of [-1, 1]) b.poly([hx + s * 3.8, hy - 2.2, hx + s * 7 + sw * 0.4, hy - 4.4 - up * 0.3, hx + s * 6.4, hy - 2.4, hx + s * 7, hy - 1.4, hx + s * 4, hy - 0.6], acc, (x) => 0.65 - (x - hx) * 0.07);
+        break;
+      }
+      case 'bandana':
+        skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();
+        b.rect(hx - 4.1, hy - 2.3, 8.2, 1.3, acc, 2);
+        b.line(hx - 4, hy - 2.3, hx + 4, hy - 2.3, acc, 3, px);
+        break;
+      case 'feather': {
+        skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();
+        b.ell(hx, hy - 2.8, 5.4, 1.6, main);
+        b.ell(hx, hy - 4, 3.5, 2.1, main, { bias: 0.05 });
+        b.line(hx - 3.4, hy - 3.2, hx + 3.4, hy - 3.2, deep, 2, px * 2);
+        const fx = hx + 2.2, fy = hy - 4;
+        b.limb(fx, fy, fx + 2.4 + sw * 0.5, fy - 3.4 - up * 0.4, 0.75, acc);
+        b.limb(fx + 2.4 + sw * 0.5, fy - 3.4 - up * 0.4, fx + 4.6 + sw, fy - 5.6 - up * 0.6, 0.45, acc);
+        break;
+      }
+      case 'straw':
+      case 'wide': {
+        skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();
+        const hm = L.head === 'wide' ? acc : main;
+        b.ell(hx, hy - 3.8, 3.3, 2.1, hm, { bias: 0.08 });
+        b.ell(hx, hy - 2.1, 7.2, 1.6, hm);
+        b.ell(hx, hy - 1.6, 6.6, 0.9, hm, { rim: false, bias: -0.3 });
+        b.rect(hx - 3.2, hy - 3.2, 6.4, 0.8, L.head === 'wide' ? trim : acc, 2);
+        if (L.head === 'straw') b.tex(hx - 7.5, hy - 6, 15, 6, hm, (gx, gy, s2) => (gx * 3 + gy) % (4 * k) === 0 ? Math.max(1, s2 - 1) : s2);
+        break;
+      }
+      case 'turban':
+        skull();
+        b.ell(hx, hy - 2.3, 4.8, 2.9, acc);
+        for (let i = 0; i < 3; i++) b.line(hx - 4.4, hy - 4 + i * 1.1, hx + 4.4, hy - 2.8 + i * 1.1 - 1.2, acc, 1, px);
+        b.dot(hx, hy - 3, trim, 4, Math.max(1, Math.round(k * 0.8)));
+        eyes();
+        break;
+      case 'mask':
+        // head wrap with an eye slit; the mask hides the mouth
+        b.ell(hx, hy, 4.35, 4.25, main);
+        b.ell(hx, hy + 0.5, 3.1, 1.25, skin, { rim: false });
+        face(hx, hy + 0.5, 2.8, false);
+        b.rect(hx - 3.8, hy + 1.6, 7.6, 1.2, acc, 2);
+        b.line(hx, hy - 4, hx, hy - 1, deep, 1, px);
+        break;
+      case 'circlet':
+        skull(); hairFront(hx, hy, hk === 'none' ? 'long' : hk); eyes();
+        b.line(hx - 3.9, hy - 1.7, hx + 3.9, hy - 1.7, trim, 3, px * 2);
+        b.dot(hx, hy - 1.9, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.7)));
+        break;
+      case 'crown':
+        skull(); hairFront(hx, hy, hk === 'none' ? 'long' : hk); eyes();
+        b.rect(hx - 3.8, hy - 3, 7.6, 1.1, trim, 3);
+        for (const x of [-3, -1, 1, 3]) b.poly([hx + x - 0.6, hy - 2.9, hx + x + 0.6, hy - 2.9, hx + x, hy - 4.8], trim, 0.7);
+        b.dot(hx, hy - 2.6, crimson, 4, Math.max(1, Math.round(k * 0.6)));
+        break;
+      default:
+        skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();
+    }
+  }
+
+  /** Profile hair (facing +x): over the crown and the back of the head, a fringe at the brow. */
+  function hairSide(hx: number, hy: number, kind: Hair) {
+    const sw = P.hair * 0.6, up = P.hairUp * 0.5;
+    if (kind === 'long') b.poly([hx - 3.9, hy - 1, hx - 0.6, hy - 1, hx - 1.2 + sw * 0.4, hy + 6.8 - up, hx - 4.4 + sw, hy + 6.4 - up], hair, (x) => 0.45 + (x - hx) * 0.05);
+    if (kind === 'pony') { b.limb(hx - 3.4, hy - 1.4, hx - 5.2 + sw, hy + 2.6 - up, 1.05, hair); b.limb(hx - 5.2 + sw, hy + 2.6 - up, hx - 5.6 + sw * 1.4, hy + 5.4 - up, 0.7, hair); }
+    if (kind === 'spiky') {
+      for (const [x0, x1, tx, ty] of [[-3.8, -1.4, -6, -3.6], [-1.8, 0.8, -3, -6.6], [0.2, 2.6, 0.8, -6.4], [2, 3.8, 4.4, -4.2]] as const)
+        b.poly([hx + x0, hy - 2, hx + tx + sw, hy + ty - up, hx + x1, hy - 2.8], hair, 0.55 - x0 * 0.03);
+    }
+    b.ell(hx - 0.6, hy - 0.8, 3.9, 3.6, hair);
+    b.poly([hx - 4.3, hy - 0.6, hx - 1.2, hy - 0.6, hx - 1.6, hy + 3.2, hx - 3.9, hy + 2.6], hair, 0.3);     // back of the head
+    b.ell(hx + 1.9, hy + 1.3, 2.2, 2.6, skin, { rim: false, bias: 0.08 });                                   // the face stays clear
+    b.poly([hx + 0.2, hy - 2.9, hx + 3.6, hy - 2.4, hx + 3.9, hy - 1, hx + 2.8, hy - 1.4, hx + 1.8, hy - 0.4, hx + 0.6, hy - 0.8], hair, 0.55);   // fringe
+    b.line(hx - 2.6, hy - 2.6, hx - 3.4, hy + 1.6, hair, 1, px);
+    for (let a = 3.9; a < 4.9; a += 0.12) b.dot(hx - 0.6 + Math.cos(a) * 2.6, hy - 1 + Math.sin(a) * 2.2, hair, 4, 1);
+  }
+
+  /** The head in profile, facing +x: face to the front, ear mid-head, hair or headgear behind. */
+  function headSide(hx: number, hy: number) {
+    const hk: Hair = HAIR[realJob] ?? 'short';
+    const sw = P.hair, up = P.hairUp;
+    const skull = () => { b.ell(hx + 0.2, hy + 0.2, 3.8, 3.9, skin, { bias: 0.08 }); b.ell(hx + 3.7, hy + 1.2, 0.5, 0.6, skin, { rim: false }); };
+    const ear = () => { b.ell(hx - 0.9, hy + 0.9, 0.8, 1.1, skin, { bias: 0.1 }); b.dot(hx - 0.9, hy + 0.9, skin, 1, 1); };
+    const eyes = (y = hy + 1.1) => face(hx + 2.4, y, 0, true, true);
+    const helmSide = (m: number) => {
+      b.ell(hx - 0.2, hy - 0.4, 4.4, 4.2, m);
+      b.poly([hx - 4.3, hy + 0.2, hx - 1.4, hy + 0.6, hx - 1.8, hy + 3.4, hx - 4.6, hy + 3], m, 0.4);   // neck guard
+      b.line(hx - 4.4, hy + 1.8, hx - 1.6, hy + 2, metal2, 1, px);
+      b.ell(hx + 2, hy + 1.3, 2.1, 2.3, skin, { bias: 0.1 });
+      b.rect(hx - 4.2, hy - 1.1, 8.3, 0.9, look >= 1 ? trim : m, 2);
+      b.poly([hx - 0.3, hy - 0.4, hx + 0.8, hy - 0.4, hx + 0.6, hy + 3.2, hx - 0.4, hy + 3.2], m, 0.55);  // cheek guard
+      if (look >= 5) b.dot(hx - 0.4, hy - 2.8, gold, 4, Math.max(1, Math.round(k * 0.8)));
+      eyes(hy + 1.2);
+    };
+    switch (L.head) {
+      case 'hair':
+        skull(); hairSide(hx, hy, hk === 'none' ? 'spiky' : hk); ear(); eyes();
+        b.poly([hx - 4, hy - 2.1, hx + 3.9, hy - 1.7, hx + 3.9, hy - 0.8, hx - 4, hy - 1.2], acc, 0.55);
+        b.limb(hx - 3.9, hy - 1.4, hx - 6 + sw, hy + 0.6 - up, 0.5, acc);
+        b.limb(hx - 3.9, hy - 1.2, hx - 5.2 + sw * 0.7, hy + 2.2 - up, 0.45, acc);
+        if (look >= 3) b.line(hx - 3.4, hy - 3, hx + 3.2, hy - 2.6, metal, 3, px * 2);
+        break;
+      case 'hood':
+        b.poly([hx - 4.8, hy + 2.2, hx + 3.6, hy + 2.2, hx + 4.2, hy + 5.2, hx - 5.8 + P.sway * 0.5, hy + 5.6], main, 0.45);
+        b.ell(hx - 0.2, hy - 0.1, 4.6, 4.5, main);
+        b.poly([hx - 2.4, hy - 3.6, hx + 0.6, hy - 4.2, hx - 4.6 + sw * 0.3, hy - 4.8 - up * 0.3], main, 0.5);
+        b.ell(hx + 2.2, hy + 1, 2, 2.6, skin, { bias: 0.05 });
+        b.line(hx + 0.6, hy - 1.6, hx + 0.4, hy + 3.4, deep, 1, px);
+        eyes(hy + 1);
+        break;
+      case 'hat': {
+        skull(); hairSide(hx, hy, 'short'); ear(); eyes();
+        b.ell(hx + 0.4, hy - 1.7, 6.6, 1.2, deep);
+        const tip = hx - 4.4 - sw * 0.6, ty = hy - 9.6 - up * 0.3;
+        b.poly([hx - 3.4, hy - 2.2, hx + 3.8, hy - 2.2, hx + 1.6, hy - 7, tip, ty, hx - 2.4, hy - 6.6], main, (x, y) => 0.6 - (x - hx) * 0.06 + (y - hy) * 0.005);
+        b.rect(hx - 3.3, hy - 3.3, 7, 1, old ? gold : trim, 2);
+        break;
+      }
+      case 'plume': {
+        helmSide(metal);
+        const pm = look >= 4 ? trim : acc;
+        // a horsehair crest along the top of the helm, falling down the back and swaying
+        const top: number[] = [], under: number[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const u = i / 6, x = hx + 1.2 - u * 6 + sw * u * 0.8, y = hy - 5.6 + u * u * 8.2 - up * u;
+          top.push(x, y);
+          under.unshift(x + 1.1 + u * 0.4, y + 1.5 - u * 0.2);
+        }
+        b.poly([...top, ...under], pm, (x, y) => 0.72 + (x - hx) * 0.04 - (y - hy + 5) * 0.03);
+        b.line(hx + 0.6, hy - 5.2, hx - 3.6 + sw * 0.6, hy - 1, pm, 4, px);
+        break;
+      }
+      case 'horned':
+        if (hk === 'long' || hk === 'pony') hairSide(hx, hy, hk);
+        helmSide(heavy || gi ? metal : main);
+        b.poly([hx - 1.6, hy - 2.4, hx - 3, hy - 3.6, hx - 4.6, hy - 6.6, hx - 3.2, hy - 4.6, hx - 1.6, hy - 3.6], trim, 0.4);   // far horn
+        b.poly([hx + 0.2, hy - 2, hx + 1.8, hy - 3.2, hx + 3.2, hy - 6, hx + 3, hy - 8.2, hx + 2, hy - 5.6, hx + 0.4, hy - 3.6], trim, 0.75);
+        break;
+      case 'dragon':
+        helmSide(main);
+        for (let i = 0; i < 3; i++) b.poly([hx + 1 - i * 2, hy - 4.2 + i * 0.6, hx - 0.6 - i * 2, hy - 4 + i * 0.6, hx - 1.2 - i * 2 + sw * 0.2, hy - 6.2 + i * 0.8], trim, 0.6);
+        b.poly([hx - 3.4, hy - 1.4, hx - 7.2 + sw * 0.4, hy - 3.6 - up * 0.3, hx - 6.4, hy - 1.6, hx - 7, hy - 0.6, hx - 4, hy + 0.4], acc, 0.55);
+        break;
+      case 'bandana':
+        skull(); hairSide(hx, hy, hk === 'none' ? 'short' : hk); ear(); eyes();
+        b.poly([hx - 4, hy - 2.6, hx + 3.9, hy - 2.2, hx + 3.9, hy - 1, hx - 4, hy - 1.2], acc, 0.55);
+        b.limb(hx - 4, hy - 1.6, hx - 6.2 + sw, hy + 0.6 - up, 0.55, acc);
+        b.limb(hx - 4, hy - 1.4, hx - 5.4 + sw * 0.7, hy + 2.4 - up, 0.45, acc);
+        break;
+      case 'feather': {
+        skull(); hairSide(hx, hy, hk === 'none' ? 'short' : hk); ear(); eyes();
+        b.ell(hx + 0.6, hy - 2.7, 5.2, 1.4, main);
+        b.ell(hx - 0.2, hy - 3.9, 3.4, 2.1, main, { bias: 0.05 });
+        b.line(hx - 3.4, hy - 3.1, hx + 3, hy - 3.1, deep, 2, px * 2);
+        b.limb(hx - 2, hy - 4, hx - 5 - sw * 0.5, hy - 6.4 - up * 0.4, 0.7, acc);
+        b.limb(hx - 5 - sw * 0.5, hy - 6.4 - up * 0.4, hx - 7.2 - sw, hy - 6.8 - up * 0.6, 0.45, acc);
+        break;
+      }
+      case 'straw':
+      case 'wide': {
+        skull(); hairSide(hx, hy, hk === 'none' ? 'short' : hk); ear(); eyes();
+        const hm = L.head === 'wide' ? acc : main;
+        b.ell(hx, hy - 3.7, 3.3, 2, hm, { bias: 0.08 });
+        b.ell(hx + 0.3, hy - 2.1, 7.2, 1.1, hm);
+        b.rect(hx - 3.2, hy - 3.1, 6.4, 0.8, L.head === 'wide' ? trim : acc, 2);
+        if (L.head === 'straw') b.tex(hx - 7.5, hy - 6, 15, 6, hm, (gx, gy, s2) => (gx * 3 + gy) % (4 * k) === 0 ? Math.max(1, s2 - 1) : s2);
+        else b.limb(hx - 3, hy - 2.2, hx - 4.6 - sw, hy + 1.4 - up, 0.4, trim);
+        break;
+      }
+      case 'turban':
+        skull(); ear();
+        b.ell(hx - 0.6, hy - 2, 4.5, 3, acc);
+        for (let i = 0; i < 3; i++) b.line(hx - 4.4, hy - 3.2 + i * 1.1, hx + 3.4, hy - 3.8 + i * 1.1, acc, 1, px);
+        b.limb(hx - 3, hy + 0.6, hx - 4.2 - sw * 0.4, hy + 5 - up, 0.75, acc);
+        b.dot(hx + 2.4, hy - 2.6, trim, 4, Math.max(1, Math.round(k * 0.8)));
+        eyes();
+        break;
+      case 'mask':
+        b.ell(hx, hy, 4.35, 4.25, main);
+        b.ell(hx + 2.2, hy + 0.5, 1.9, 1.15, skin, { rim: false });
+        face(hx + 2.4, hy + 0.5, 0, false, true);
+        b.poly([hx - 4.2, hy + 1.4, hx + 4.3, hy + 1.4, hx + 4.3, hy + 2.6, hx - 4.2, hy + 2.6], acc, 0.55);
+        b.limb(hx - 3.8, hy + 1.8, hx - 6.2 - sw * 1.2, hy + 3 - up, 0.5, acc);
+        b.limb(hx - 3.8, hy + 2, hx - 5.4 - sw, hy + 4.4 - up, 0.45, acc);
+        break;
+      case 'circlet':
+        skull(); hairSide(hx, hy, hk === 'none' ? 'long' : hk); ear(); eyes();
+        b.line(hx - 3.9, hy - 1.6, hx + 3.9, hy - 1.9, trim, 3, px * 2);
+        b.dot(hx + 3.2, hy - 2.1, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.7)));
+        break;
+      case 'crown':
+        skull(); hairSide(hx, hy, hk === 'none' ? 'long' : hk); ear(); eyes();
+        b.rect(hx - 3.4, hy - 3, 6.8, 1.1, trim, 3);
+        for (const x of [-2.6, -0.4, 1.8]) b.poly([hx + x - 0.6, hy - 2.9, hx + x + 0.6, hy - 2.9, hx + x, hy - 4.8], trim, 0.7);
+        b.dot(hx + 2, hy - 2.6, crimson, 4, Math.max(1, Math.round(k * 0.6)));
+        break;
+      default:
+        skull(); hairSide(hx, hy, hk === 'none' ? 'short' : hk); ear(); eyes();
+    }
+  }
+
+  /**
+   * The whole hero in profile, facing +x (walking right; walking left mirrors it). Back to front:
+   * cape, far arm, far leg, near leg, torso and belt, near arm, near pauldron, scarf, head.
+   */
+  function drawSide() {
+    const D = 3;                                       // half the body's depth (front to back)
+    const hx = lx + 0.4 + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
+    const walkSway = P.sway;                           // negative: hems trail behind
+    // ---- cape hanging down the back, trailing when walking
+    if (hasCape) {
+      const body = cl ? b.mat(cl.body) : capeMat, lining = cl ? b.mat(cl.lining) : job === 0 ? acc : trim;
+      const bot = Math.min(-2, cl ? T + cl.len + (job === 2 ? 0 : 1) : T + 10.5 + (adult ? 1 : 0));
+      const trail = -walkSway * 0.9 + P.flare;
+      const pts = [lx - D + 0.2, T - 0.4, lx + 1.2, T - 0.4, lx - 0.6, bot + 0.2];
+      for (let i = 0; i <= 4; i++) { const u = i / 4; pts.push(lx - 0.6 - u * (2.6 + trail), bot - u * trail * 0.5 + Math.sin(u * Math.PI * 2 + ph) * 0.35); }
+      b.poly(pts, body, (x, y) => 0.42 + (x - lx) * 0.06 - (y - T) * 0.01);
+      b.line(lx - 0.6, bot - 0.4, lx - 3.2 - trail, bot - trail * 0.5 - 0.4, cl && !cl.hem ? body : lining, 2, px * 2);
+      for (const f0 of [-1.2, -2.2]) b.line(lx + f0 + 0.6, T + 1.5, lx + f0 - trail * 0.6, bot - 0.8, body, 1, px);
+    }
+    // ---- far arm (the hero's left) behind the body
+    const armSide = (h: [number, number], near: boolean) => {
+      const sx = lx + (near ? 0.3 : -0.2), sy = T + 1.2;
+      const hxx = h[0] + lx, hyy = h[1] + Y + br;
+      const ex = (sx + hxx) / 2 - 0.3, ey = (sy + hyy) / 2;
+      if (robe) {
+        b.limb(sx, sy, ex, ey, 1.3, near ? main : deep);
+        b.poly([ex - 1, ey, ex + 1, ey, hxx + 1.5, hyy - 0.8, hxx - 1.5, hyy - 0.8], near ? main : deep, 0.45);
+        if (near) b.line(hxx - 1.4, hyy - 0.8, hxx + 1.4, hyy - 0.8, trim, 3, px);
+        b.ell(hxx, hyy, 0.9, 0.9, skin);
+        return;
+      }
+      b.limb(sx, sy, ex, ey, 1.15, armMat);
+      b.limb(ex, ey, hxx, hyy, 1.0, gi ? skin : heavy && job !== 0 ? metal : job === 0 ? skin : armMat);
+      if (!gi) b.limb(ex + (hxx - ex) * 0.45, ey + (hyy - ey) * 0.45, hxx - (hxx - ex) * 0.15, hyy - (hyy - ey) * 0.15, 1.08, heavy || look >= 1 ? metal : leather);
+      b.ell(hxx, hyy + 0.2, 1.05, 1.0, gloveMat);
+    };
+    armSide(P.hl, false);
+    // ---- legs: far (left) first, then near (right)
+    const legSide = (f: Foot, near: boolean) => {
+      const fx = f.fwd * 2.3, fy = -f.lift;
+      if (robe) { b.ell(fx + 0.6, fy - 0.9, 1.7, 1.0, boot); return; }
+      const top = hipY + 0.6, kx = (fx + lx * 0.5) / 2 + Math.max(0, f.lift) * 0.5, ky = (top + fy - 2) / 2;
+      const m = near ? legMat : legMat;
+      b.limb(lx * 0.5 + f.fwd * 0.4, top, kx, ky, 1.4, m);
+      b.limb(kx, ky, fx, fy - 2, 1.3, m);
+      if (heavy && job !== 0) b.ell(kx + 0.3, ky, 1.1, 1, metal2);
+      else if (gi) b.cyl(fx - 1.3, fy - 3.8, 2.6, 2, wrap);
+      // boot: toe forward, sole and heel
+      b.poly([fx - 1.4, fy - 2.8, fx + 1.2, fy - 2.8, fx + 1.6, fy - 1.4, fx + 2.7, fy - 1, fx + 2.6, fy, fx - 1.5, fy], heavy && job !== 0 ? metal2 : boot, (x) => 0.5 - (x - fx) * 0.05);
+      b.rect(fx - 1.5, fy - 3, 3, 0.75, look >= 1 || adult ? trim : leather, 3);
+      b.rect(fx - 1.5, fy - 0.5, 4.1, 0.5, dark, near ? 2 : 1);
+    };
+    const nearFirst = false;
+    void nearFirst;
+    legSide(P.fl, false);
+    legSide(P.fr, true);
+    // ---- torso
+    if (robe) {
+      const hem = -1.2, trail = -walkSway * 0.8;
+      const pts = [lx - D + 0.2, T + 0.3, lx + D - 0.4, T, lx + D, T + 2.4, lx * 0.6 + D - 0.2, Wt];
+      for (let i = 0; i <= 4; i++) { const u = i / 4; pts.push(D + 1.4 - u * (2 * D + 2.6 + trail), hem - P.flare * 0.4 + Math.sin(u * Math.PI * 2 + ph) * 0.3 - u * trail * 0.2); }
+      pts.push(lx * 0.6 - D, Wt);
+      b.poly(pts, main, (x, y) => roundLum(lx, D + 1.4, T, 14)(x, y) + 0.08 * Math.sin(x * 1.6));
+      for (const f0 of [-1.2, 0.6]) b.line(f0 + lx * 0.6, Wt + 0.5, f0 * 1.4 - trail * 0.5, hem - 0.4, deep, 1, px);
+      b.line(D + 1.2, hem - 0.6, -D - 1.2 - trail, hem - 0.6 - trail * 0.2, old ? gold : trim, 2, px * 2);
+      b.line(lx + D - 0.6, T + 1, lx * 0.6 + D - 0.4, Wt + 3, old ? deep : acc, 2, px * 2);
+      b.rect(lx * 0.6 - D, Wt - 0.6, 2 * D, 0.9, old ? gold : trim, 2);
+      b.line(lx * 0.6 - D + 0.4, Wt + 0.3, lx * 0.6 - D + 0.2 + walkSway * 0.4, Wt + 3, old ? gold : trim, 2, px);
+    } else {
+      b.poly([lx - D, T + 0.4, lx + D - 0.6, T, lx + D + 0.2, T + 2.6, lx * 0.6 + D - 0.2, Wt + 0.4, lx * 0.6 - D + 0.2, Wt + 0.4, lx - D - 0.2, T + 3], torsoMat, roundLum(lx + 0.4, D + 0.4, T, 8));
+      if (!heavy || job === 0) {
+        b.poly([lx * 0.6 - D + 0.1, Wt, lx * 0.6 + D - 0.1, Wt, D + 0.4, Wt + 1.8, -D - 0.4 + walkSway * 0.3, Wt + 1.8], gi ? main : torsoMat === leather ? deep : main, roundLum(0, D + 0.4, Wt, 3));
+        b.line(0.2 + lx * 0.6, Wt + 0.4, 0.4 + walkSway * 0.2, Wt + 1.6, deep, 1, px);
+      }
+      if (plated) {
+        b.poly([lx - 0.2, T + 0.6, lx + D - 0.2, T + 0.4, lx + D + 0.4, T + 2.8, lx * 0.6 + D - 0.4, Wt - 1, lx * 0.6 - 0.4, Wt - 1], metal, roundLum(lx + 1, D, T, 7));
+        for (const yy of [Wt - 2.8, Wt - 1.9]) b.line(lx * 0.6 - D + 0.4, yy, lx * 0.6 + D - 0.4, yy, metal2, 1, px);
+      } else if (style === 'chain' || style === 'scale') {
+        const chain = style === 'chain';
+        b.tex(-5, T, 10, Wt - T + 2, torsoMat, (gx, gy, s2) => chain ? ((gx + gy) & 1 ? Math.max(1, s2 - 1) : s2) : (gy % 3 === 0 ? Math.max(1, s2 - 1) : (gx + (gy / 3 | 0)) % 4 === 0 ? Math.min(4, s2 + 1) : s2));
+      } else if (heavy && (style === 'padded' || job === 0)) {
+        b.tex(-5, T + 1, 10, Wt - T, torsoMat, (gx, gy, s2) => ((gx + gy) % (3 * k) === 0 || (gx - gy) % (3 * k) === 0) ? Math.max(1, s2 - 1) : s2);
+      }
+      if (job === 2) b.line(lx - D + 0.4, T + 0.6, lx * 0.6 + D - 0.4, Wt - 0.5, leather, 3, px * 2);
+      // belt with the buckle at the front and a pouch at the back
+      const bm = L.sash ? acc : leather;
+      b.rect(lx * 0.6 - D, Wt - 0.7, 2 * D, 1.1, bm, 2);
+      b.rect(lx * 0.6 + D - 1.3, Wt - 0.8, 1.2, 1.3, look >= 3 || adult ? gold : trim, 3);
+      if (!L.sash) b.ell(lx * 0.6 - D + 0.2, Wt + 0.6, 0.9, 1, leather);
+      else b.limb(lx * 0.6 - D + 0.2, Wt, lx * 0.6 - D - 0.8 + walkSway * 0.6, Wt + 2.8, 0.5, acc);
+      if (heavy && job !== 0) b.poly([lx * 0.6 - D + 0.2, Wt + 0.3, lx * 0.6 + D - 0.2, Wt + 0.3, D + 0.2, Wt + 2.3, -D - 0.2, Wt + 2.1], metal, (x) => 0.5 - x * 0.04);
+    }
+    if (look >= 4 && !hasCape && !robe && !adult) {
+      b.poly([lx + D - 1.2, T + 0.6, lx + D - 0.1, T + 0.8, D + 0.2, Wt + 2.6, D - 1.4, Wt + 2.6], trim, 0.5, { rim: true });
+    }
+    // ---- near arm, pauldron, mantle
+    armSide(P.hr, true);
+    if (L.pauldrons || look >= 2 || old && job < 2) {
+      const r = robe ? 1.9 : look >= 2 ? 2.6 : 2.3, cx = lx + 0.2, cy = T + 0.7;
+      b.ell(cx, cy + 1.2, r * 0.75, r * 0.55, metal2);
+      b.ell(cx, cy, r * 0.9, r * 0.78, metal);
+      b.dot(cx + 0.4, cy - 0.4, trim, 4, 1);
+      if (look >= 3) b.line(cx - r * 0.7, cy + r * 0.5, cx + r * 0.7, cy + r * 0.5, trim, 3, px);
+    }
+    if (adult && !hasCape) {
+      b.poly([lx - D - 0.4, T - 0.4, lx + D, T - 0.4, lx + D + 0.4, T + 3.6, lx - D - 1.4 + walkSway * 0.4, T + 4.4], acc, 0.5);
+      b.line(lx - D - 1.4 + walkSway * 0.4, T + 4.2, lx + D + 0.4, T + 3.6, trim, 3, px);
+    }
+    if (hasCape) {
+      // collar over the shoulder and the clasp at the throat
+      b.rect(lx - D, T - 0.6, 2 * D - 0.4, 0.9, cl ? b.mat(cl.lining) : look >= 1 ? trim : capeMat, 3);
+      b.dot(lx + D - 1, T, gold, 4, Math.max(1, Math.round(k * 0.6)));
+    }
+    if (L.scarf) {
+      b.ell(lx + 0.2, T - 0.4, 2.8, 1.5, acc);
+      b.limb(lx - 1.6, T + 0.2, lx - 3.4 + walkSway * 0.6, T + 2.2 - P.hairUp * 0.6, 0.7, acc);
+      b.limb(lx - 3.4 + walkSway * 0.6, T + 2.2 - P.hairUp * 0.6, lx - 4.4 + walkSway * 1.1, T + 4.4 + Math.sin(ph * 2) * 0.4 - P.hairUp, 0.55, acc);
+    }
+    // ---- neck and head
+    b.cyl(lx - 0.6, T - 1.6, 2, 2, skin);
+    headSide(hx, hy);
+    if (adult) b.dot(hx + 0.4, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
+  }
 
   // ---- knocked out: face down and sprawled, seen from behind and above (foreshortened)
   function drawKo() {

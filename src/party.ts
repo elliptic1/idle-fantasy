@@ -31,7 +31,7 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -687,22 +687,6 @@ function impactOf(w: string) {
   return w === 'spear' || w === 'shoot' || w === 'jump' ? 1 : w === 'axe' || w === 'flurry' ? 2 : w === 'staff' || w === 'strum' ? 3 : 0;
 }
 
-// [jobs] Hand-held props drawn instead of the weapon icon (the gear row stays a dagger).
-function drawProp(ctx: Ctx, kind: 'bow' | 'harp', x: number, y: number, glow: string, pull: number) {
-  if (kind === 'bow') {
-    for (let k = -7; k <= 7; k++) box(ctx, '#7c5038', x + 3 - Math.round(Math.abs(k) * Math.abs(k) / 16), y - 8 + k, 2, 1);
-    box(ctx, glow, x + 3, y - 15, 1, 1); box(ctx, glow, x + 3, y - 1, 1, 1);
-    const sx = x - Math.round(pull * 4);
-    box(ctx, '#e8e0d0', sx, y - 14, 1, 13);
-    if (pull > 0.1) box(ctx, '#d8c8a0', sx, y - 8, 7, 1);
-  } else {
-    box(ctx, ink, x - 1, y - 15, 9, 14);
-    box(ctx, '#c08a3c', x, y - 14, 2, 12);
-    box(ctx, '#e8b848', x, y - 14, 7, 2);
-    for (let k = 0; k < 3; k++) box(ctx, '#f4eee2', x + 2 + k * 2, y - 12, 1, 10 - k * 2);
-    box(ctx, glow, x + 6, y - 15, 1, 1);
-  }
-}
 let arrowImg: HTMLCanvasElement | null = null;
 function arrow() {
   if (arrowImg) return arrowImg;

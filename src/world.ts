@@ -5,7 +5,9 @@ import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld
 import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
 import { ledger } from './analytics/ledger';
 import { itemCard, type ItemCard } from './ui/lootCard';
-import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
+import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
+import { FacingTracker, facingFrom, facingToward, type Facing } from './walk-facing';
+import { drawTownsperson, FOLK_LOOK, NPC_LOOK } from './townsfolk';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
@@ -149,7 +151,8 @@ const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 116, y: 257, w: 60
 const IN_ZOOM = 1.5;
 /** Where the camera keeps the leader (zoomed units), and the band between the HUD and the action bar. */
 const IN_VIEW_TOP = 30, IN_VIEW_BOTTOM = BAR.y / IN_ZOOM;
-const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0, quest: 1, local: 0, healer: 2 };
+/** GB-135: town NPCs turn to face the party when it comes within this many tiles. */
+const NPC_TURN = 2.6;
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
 const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
 const DAY = () => Math.floor(Date.now() / 86_400_000);
@@ -383,6 +386,10 @@ export class World {
   private folkSeed = 0;
   /** Who is talking (their id), for the speech bubble. */
   private talker: string | null = null;
+  /** GB-135: which way each town walker faces (party heroes, companions), from how it moves. */
+  private readonly townFace = new FacingTracker();
+  /** GB-135: wayside folk facings (screen space), and the left/right look each had last frame. */
+  private readonly folkFace = new Map<string, { f: Facing; look: number }>();
   private talk: { name: string; lines: string[]; t: number; gift: boolean } | null = null;
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
@@ -3450,13 +3457,15 @@ export class World {
         if (fade > 0) tags.push({ text: n.talked ? n.name : `\u2026 ${n.name}`, x: s.x, y: s.y - 30 * k - 2, color: '#bfe6ff', a: fade });
       }
       const walking = !!n.to, em = n.emote;
+      // GB-135: four-way facing on screen: down the screen shows the face, up the screen the back.
+      const ff = this.folkFace.get(n.id) ?? { f: 'down' as Facing, look: n.face };
+      if (walking) { const t = projQ(n.to!); if (t) ff.f = facingFrom(t.x - s.x, t.y - s.y, ff.f, 0.2); }
+      else if (this.talker === n.id && this.heroAt[0]) ff.f = facingToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);
+      else if (n.face !== ff.look) ff.f = n.face < 0 ? 'left' : 'right';   // looking about while standing
+      ff.look = n.face;
+      this.folkFace.set(n.id, ff);
       at(s, k * hopK(n.id), () => {
-        ctx.save();
-        if (n.face < 0) ctx.scale(-1, 1);
-        if (!walking) ctx.translate(0, Math.round(Math.sin(this.clock * 2 + n.n) * 0.6));
-        avatar(ctx, n.spec.job, walking ? this.clock * 1.6 + (n.n & 3) * 0.25 : 0);
-        box(ctx, n.spec.hat, -6, -25, 12, 4); box(ctx, n.spec.hat, -4, -27, 8, 2);
-        ctx.restore();
+        drawTownsperson(ctx, FOLK_LOOK[n.spec.kind] ?? { job: n.spec.job, hat: n.spec.hat }, ff.f, walking ? this.clock * 1.6 + (n.n & 3) * 0.25 : null, this.clock, n.n);
         if (em) {
           // A little emote bubble over the head.
           const y = -40 - Math.round(Math.min(1, (1.6 - em.t) * 6) * 2);
@@ -5387,34 +5396,29 @@ export class World {
     m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)));
     const qv = s.quest;
     const ring = m.sparring?.[0];
+    // GB-135: townsfolk face the camera, and turn to the party when it comes over (or is talking to them).
     m.npcs.forEach((n, ni) => {
+      const talking = s.bubble && s.bubble.at.x === n.at.x && s.bubble.at.y === n.at.y;
+      const face: Facing = talking || Math.hypot(s.x - n.at.x, s.y - n.at.y) < NPC_TURN ? facingToward(n.at.x, n.at.y, s.x, s.y, 'down') : 'down';
       at(n.at.x, n.at.y, npcK, () => {
         if (n.act === 'spar' && !this.battle) {
           // Knights sparring: lunge and parry, facing each other, blades out.
           const side = ring && n.at.x <= ring.x ? 1 : -1, lunge = sparLunge(this.clock, side);
-          ctx.save(); ctx.translate(lunge, 0); if (side < 0) ctx.scale(-1, 1);
-          avatar(ctx, NPC_JOB[n.role], 0);
+          ctx.save(); ctx.translate(lunge, 0);
+          drawTownsperson(ctx, NPC_LOOK[n.role], side < 0 ? 'left' : 'right', null, this.clock, ni);
+          if (side < 0) ctx.scale(-1, 1);
           box(ctx, ink, 6, -16, 9, 3); box(ctx, '#c8d0dc', 7, -15, 8, 1); box(ctx, '#c8a050', 5, -17, 2, 5);
           ctx.restore();
           return;
         }
         if (n.act === 'feast') ctx.translate(0, -Math.max(0, Math.round(Math.sin(this.clock * 5 + ni * 1.7) * 1.2)));
-        avatar(ctx, NPC_JOB[n.role], 0);
-        if (n.role === 'quest') { box(ctx, '#2a4a8a', -6, -25, 12, 4); box(ctx, '#c8a050', -6, -22, 12, 1); }
-        if (n.role === 'local') { box(ctx, '#d8b860', -7, -24, 14, 2); box(ctx, '#d8b860', -4, -27, 8, 3); }
-        if (n.role === 'healer') { box(ctx, '#f4f0e8', -6, -26, 12, 5); box(ctx, '#c83c3c', -1, -25, 2, 4); box(ctx, '#c83c3c', -2, -24, 4, 2); }
+        drawTownsperson(ctx, NPC_LOOK[n.role], face, null, this.clock, n.name.length + n.at.x);
         // Quest visit: a bobbing gold "!" over the contact; a small speech mark over the others not yet met.
         if (qv && !this.battle && qv.order.includes(ni) && !qv.talked.includes(ni) && !(qv.done && ni === qv.contact)) {
           const bob = Math.round(Math.sin(this.clock * 4 + ni) * 1.5), y0 = -40 + bob;
           if (ni === qv.contact && !qv.done) { box(ctx, ink, -3, y0, 7, 13); box(ctx, '#ffe066', -2, y0 + 1, 5, 7); box(ctx, '#ffe066', -2, y0 + 9, 5, 3); }
           else { box(ctx, ink, -5, y0 + 4, 11, 8); box(ctx, '#fbf8ef', -4, y0 + 5, 9, 6); box(ctx, '#2a2438', -2, y0 + 8, 1, 1); box(ctx, '#2a2438', 0, y0 + 8, 1, 1); box(ctx, '#2a2438', 2, y0 + 8, 1, 1); }
         }
-        if (n.role === 'ruler') { box(ctx, ink, -5, -27, 10, 5); box(ctx, '#ffe066', -4, -26, 8, 3); box(ctx, '#ffe066', -4, -28, 2, 2); box(ctx, '#ffe066', 2, -28, 2, 2); }
-        if (n.role === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#c8b8ff', -1, -29, 2, 4); }
-        if (n.role === 'innkeeper') { box(ctx, '#f4f0e8', -5, -12, 10, 8); }
-        if (n.role === 'shopkeeper') { box(ctx, '#3c8a4c', -6, -25, 12, 4); }
-        if (n.role === 'priest') { box(ctx, '#f4f0ff', -6, -26, 12, 5); box(ctx, '#ffe066', -1, -12, 2, 5); }
-        if (n.role === 'villager') { const c = ['#b8483c', '#3c6cb8', '#c8a03c', '#6a4aa8'][n.name.length % 4]; box(ctx, c, -6, -25, 12, 4); box(ctx, c, -4, -27, 8, 2); }
       });
     });
     if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
@@ -5431,7 +5435,7 @@ export class World {
       // Activity props (and the show), the rare merchant's stall, townsfolk, and glints of stashes a hero is near.
       life.acts.forEach((a, k) => objs.push({ y: a.prop.y + 0.45, draw: () => drawActivity(ctx, a, ox, oy, TILE, this.clock, life.play?.k === k ? { t: life.play.t, dur: a.dur, res: life.play.res } : null) }));
       if (life.rare) { const r = life.rare; objs.push({ y: r.prop.y + 0.45, draw: () => drawRareStall(ctx, ox + r.prop.x * TILE, oy + r.prop.y * TILE, TILE, this.clock) }); }
-      for (const p of life.folk) if (!this.underRoof(p.x, p.y)) at(p.x, p.y, npcK, () => drawFolk(ctx, p, this.clock, p.path.length > 0));
+      life.folk.forEach((p, li) => { const f = this.townFace.update(`life${li}`, p.x, p.y); if (!this.underRoof(p.x, p.y)) at(p.x, p.y, npcK, () => drawFolk(ctx, p, this.clock, p.path.length > 0, f)); });
       const rec = cleanRec(prog);
       life.secrets.forEach((c, k) => {
         if ((rec.s ?? 0) & (1 << k)) return;
@@ -5452,17 +5456,19 @@ export class World {
     if (this.battle) { /* nothing: drawBattleStage draws the heroes */ }
     else if (s.mates) {
       // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
+      const lf = this.townFace.update('lead', lead.x, lead.y);
       at(lead.x, lead.y, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[0].job, this.moving ? this.clock : 0, item(g, 0, g.gear[0], false), 0, 0, false, heroDress(g, 0));
+        walker(ctx, g.heroes[0].job, lf, this.moving ? this.clock : null, { ...heroKit(g, 0), dress: heroDress(g, 0), clock: this.clock });
       });
       for (const mt of s.mates) this.drawMate(at, mt, heroK);
     } else if (sq) this.drawSquad(sq, objs, Z);
     else for (let i = 3; i >= 0; i--) {
       const c = i === 0 ? lead : s.trail[i] ?? lead;
+      const f = this.townFace.update(`trail${i}`, c.x, c.y);
       at(c.x, c.y + i * 0.001, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
-        avatar(ctx, g.heroes[i].job, this.moving ? this.clock + i / 11 : 0, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
+        walker(ctx, g.heroes[i].job, f, this.moving ? this.clock + i / 11 : null, { ...heroKit(g, i), dress: heroDress(g, i), clock: this.clock + i * 0.4 });
       });
     }
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
@@ -5685,6 +5691,9 @@ export class World {
   private drawMate(at: (cx: number, cy: number, k: number, fn: () => void) => void, mt: Mate, k = 0.55) {
     const ctx = this.ctx, g = this.game, i = mt.i, t = this.clock;
     const walking = mt.state === 'walk';
+    // GB-135: facing from the companion's own movement; at an act it keeps the way it walked in.
+    let face = this.townFace.update(`mate${i}`, mt.x, mt.y);
+    if (!walking && (mt.pose === 'pet' || mt.pose === 'sit')) face = mt.dir < 0 ? 'left' : 'right';
     at(mt.x, mt.y + i * 0.001, k, () => {
       box(ctx, '#00000038', -6, -1, 12, 3);
       if (mt.pose === 'pet' && !walking) {
@@ -5698,11 +5707,10 @@ export class World {
       }
       if (mt.pose === 'sit' && !walking) { box(ctx, ink, -9, -6, 18, 5); box(ctx, '#8a5a34', -8, -5, 16, 3); }
       ctx.save();
-      if (mt.dir < 0) ctx.scale(-1, 1);
       const bob = walking || mt.state === 'home' ? 0 : mt.pose === 'nod' ? -Math.round(Math.abs(Math.sin(t * 5 + i))) * 1.5
         : mt.pose === 'sit' ? 5 : mt.pose === 'pet' ? 3 + Math.round(Math.sin(t * 4)) : -Math.round(Math.sin(t * 1.6 + i) * 0.6);
       ctx.translate(0, bob);
-      avatar(ctx, g.heroes[i].job, walking ? t * (mt.pace / 3.2) + i / 7 : 0, item(g, i * 3, g.gear[i * 3], false), 0, 0, false, heroDress(g, i));
+      walker(ctx, g.heroes[i].job, face, walking ? t * (mt.pace / 3.2) + i / 7 : null, { ...heroKit(g, i), dress: heroDress(g, i), clock: t + i * 0.4 });
       ctx.restore();
     });
   }

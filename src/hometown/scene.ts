@@ -5,7 +5,9 @@
 //
 // Townsfolk talk uses this scene's own zoom-in (the in-world NPC talk scene was still integrating
 // when this was written); the look matches: camera closes in on the pair, a name tag and one line.
-import { avatar, box, ink } from '../art';
+import { box, ink, walker, type WalkerKit } from '../art';
+import type { Dress } from '../hero-hd';
+import { facingFrom, facingToward, type Facing } from '../walk-facing';
 import { jobs } from '../economy';
 import { pushBack } from '../ui/backstack';
 import {
@@ -22,6 +24,9 @@ export interface HometownOpts {
   heroes: TownHero[];
   /** Each hero's weapon icon (24x24 art.ts item canvas), drawn in hand once it is handed over. */
   icons: (HTMLCanvasElement | undefined)[];
+  /** GB-135: each hero's outfit (art.ts heroDress) and kit once armed (art.ts heroKit: shield, bow / harp). */
+  dress?: (Dress | undefined)[];
+  kit?: (WalkerKit | undefined)[];
   town: string;
   /**
    * The world reveal: draw the planet pulling back from the party (k 0 -> 1) into a buffer of about
@@ -272,14 +277,51 @@ function paintTown(): HTMLCanvasElement {
 }
 
 const FOLK_JOB = { villager: 0, guard: 1, innkeeper: 0, sage: 2 } as const;
-function folkHat(ctx: Ctx, look: typeof FOLK[number]['look'], i: number) {
+function folkHat(ctx: Ctx, look: typeof FOLK[number]['look'], i: number, face: Facing = 'down') {
+  ctx.save();
+  if (face === 'left') ctx.scale(-1, 1);
+  const front = face === 'down', side = face === 'left' || face === 'right';
   if (look === 'villager') { const c = ['#e86a8a', '#3c6cb8'][i % 2]; box(ctx, c, -6, -25, 12, 4); box(ctx, c, -4, -27, 8, 2); }
   if (look === 'guard') { box(ctx, '#a8b0c8', -6, -26, 12, 5); box(ctx, '#e0e4f0', -1, -30, 2, 4); }
-  if (look === 'innkeeper') box(ctx, '#f4f0e8', -5, -12, 10, 8);
-  if (look === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#f0f0f4', -4, -14, 8, 4); }
+  if (look === 'innkeeper') { if (front) box(ctx, '#f4f0e8', -5, -12, 10, 8); else if (side) box(ctx, '#f4f0e8', 1, -12, 3, 8); }
+  if (look === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); if (front) box(ctx, '#f0f0f4', -4, -14, 8, 4); else if (side) box(ctx, '#f0f0f4', 1, -14, 3, 4); }
+  ctx.restore();
 }
 
-function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y: number; z: number }, t: number, amb: number, opts: HometownOpts) {
+// ---- GB-135: who faces which way (left, right, down = the face, up = the back) ---------------
+
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+/** Hero i's heading at t from its path (plan.ts heroAt), as a screen facing. */
+function heading(i: number, t: number): Facing | null {
+  const a = heroAt(i, t - 0.05).p, b = heroAt(i, t + 0.05).p;
+  return Math.hypot(b.x - a.x, b.y - a.y) > 0.01 ? facingFrom(b.x - a.x, b.y - a.y) : null;
+}
+/**
+ * A hometown hero's facing at t: walking, the way it moves; standing, turned to whoever it is with
+ * (its townsperson, the smith), otherwise the way it last walked.
+ */
+export function heroFacing(i: number, t: number): Facing {
+  const h = heroAt(i, t);
+  if (h.walking) return heading(i, t) ?? 'down';
+  const folk = FOLK_AT[i];
+  if (folk && dist(h.p, folk) < 30) return facingToward(h.p.x, h.p.y, folk.x, folk.y);
+  if (dist(h.p, SMITH_AT) < 40) return facingToward(h.p.x, h.p.y, SMITH_AT.x, SMITH_AT.y);
+  for (let back = 0.1; back < 6; back += 0.1) { const f = heroAt(i, t - back).walking ? heading(i, t - back) : null; if (f) return f; }
+  return 'down';
+}
+/** A townsperson faces the camera, and turns to their hero once it has come over. */
+export function folkFacing(i: number, t: number): Facing {
+  const p = FOLK_AT[i], h = heroAt(i, t);
+  return h.shown && dist(h.p, p) < 40 ? facingToward(p.x, p.y, h.p.x, h.p.y) : 'down';
+}
+/** The smith turns to the nearest hero at the shop door. */
+function smithFacing(heroes: { p: { x: number; y: number }; shown: boolean }[]): Facing {
+  let best: { x: number; y: number } | null = null;
+  for (const h of heroes) if (h.shown && dist(h.p, SMITH_AT) < 50 && (!best || dist(h.p, SMITH_AT) < dist(best, SMITH_AT))) best = h.p;
+  return best ? facingToward(SMITH_AT.x, SMITH_AT.y, best.x, best.y) : 'down';
+}
+
+export function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y: number; z: number }, t: number, amb: number, opts: HometownOpts) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
   // Base scale: ~200 units across a phone's width, ~130 down a landscape screen.
   const Z = Math.min(W / 200, H / 130) * cam.z;
@@ -323,22 +365,31 @@ function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y: number
   const K = 0.72;
   const heroes = opts.heroes.map((_, i) => heroAt(i, t));
   // Smith at the shop door, facing whoever is being served.
-  at(SMITH_AT.x, SMITH_AT.y + 2, K, false, () => { avatar(ctx, 0, 0); box(ctx, '#4a3a2a', -4, -13, 8, 9); box(ctx, '#3a2a1a', -6, -25, 12, 3); });
-  FOLK.forEach((f, i) => {
-    const p = FOLK_AT[i], h = heroes[i], faceLeft = h.shown && h.p.x < p.x && Math.abs(h.p.y - p.y) < 30;
-    const bob = !h.shown && Math.sin(t * 1.3 + i) > 0.6 ? t * 1.2 : 0;   // a fidget while they wait
-    at(p.x, p.y, K, faceLeft, () => { avatar(ctx, FOLK_JOB[f.look], bob); folkHat(ctx, f.look, i); });
+  // GB-135: everyone is drawn from the side they show (walk-facing.ts): front walking down, back walking up.
+  const sf = smithFacing(heroes);
+  at(SMITH_AT.x, SMITH_AT.y + 2, K, false, () => {
+    walker(ctx, 0, sf, null, { clock: t });
+    ctx.save(); if (sf === 'left') ctx.scale(-1, 1);
+    if (sf === 'down') box(ctx, '#4a3a2a', -4, -13, 8, 9); else if (sf !== 'up') box(ctx, '#4a3a2a', 1, -13, 3, 9);   // apron
+    box(ctx, '#3a2a1a', -6, -25, 12, 3);
+    ctx.restore();
   });
-  at(ELDER_AT.x, ELDER_AT.y, K, true, () => {
-    avatar(ctx, 2, 0);
+  FOLK.forEach((f, i) => {
+    const p = FOLK_AT[i], face = folkFacing(i, t);
+    at(p.x, p.y, K, false, () => { walker(ctx, FOLK_JOB[f.look], face, null, { clock: t + i * 0.7 }); folkHat(ctx, f.look, i, face); });
+  });
+  at(ELDER_AT.x, ELDER_AT.y, K, false, () => {
+    walker(ctx, 2, 'down', null, { clock: t });
     box(ctx, '#e8e4f0', -6, -26, 12, 4); box(ctx, '#f0f0f4', -4, -14, 8, 6);   // white hair and beard
-    box(ctx, '#7a5236', 7, -26, 2, 26); box(ctx, '#e8c068', 6, -28, 4, 3);      // staff
+    box(ctx, '#7a5236', -9, -26, 2, 26); box(ctx, '#e8c068', -10, -28, 4, 3);   // staff, in the right hand
   });
   heroes.forEach((h, i) => {
     if (!h.shown) return;
     const hero = opts.heroes[i];
-    const icon = armedAt(i, t) ? opts.icons[i] : undefined;
-    at(h.p.x, h.p.y, K, h.left, () => avatar(ctx, hero.job, h.walking ? t * 1.3 + i / 11 : 0, icon));
+    const armed = armedAt(i, t);
+    const kit: WalkerKit = armed ? { ...(opts.kit?.[i] ?? {}), gear: opts.kit?.[i]?.prop ? undefined : opts.icons[i] } : {};
+    const face = heroFacing(i, t);
+    at(h.p.x, h.p.y, K, false, () => walker(ctx, hero.job, face, h.walking ? t * 1.3 + i / 11 : null, { ...kit, dress: opts.dress?.[i], clock: t + i * 0.4 }));
   });
   people.sort((a, b) => a.y - b.y).forEach(p => p.draw());
   // The handing over: the weapon rises over the hero's head with a glint, then is in hand.

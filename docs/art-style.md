@@ -68,3 +68,43 @@ the splash sheet `public/title/splash-heroes.png`.
 - Blink: a random 0.13 s blink every few seconds.
 - Hero screen taps: raise / strike for attack, raise / cheer with a hop for victory. The weapon
   and shield there are the equipped items' own icons (mirrored so the blade points outward).
+
+# Walking in town: four directions (GB-135)
+
+Everyone who walks about a town or castle (the party heroes, their companions, every townsperson,
+and the wayside folk round towns) faces the way they move: the front view walking down the screen,
+the back view walking up, profiles walking left and right. One renderer draws all of it,
+`src/hero-hd.ts` `buildHeroHD(..., view)` with view `'back' | 'front' | 'side'`, so the outfit
+(`src/outfit.ts`, GB-134) shows from every side. Callers draw through `art.ts` `walker()`;
+townspeople through `src/townsfolk.ts` `drawTownsperson()` (the role marks: crown, caps, apron, veil).
+
+- Facing: `src/walk-facing.ts` `facingFrom(dx, dy, last)` on the screen-space movement: the
+  dominant axis wins, a near-diagonal keeps the last facing if it fits, standing still keeps it.
+  Town NPCs face the camera and turn to the party within 2.6 tiles or while talking; wayside folk
+  turn to the party while it talks to them.
+- Walk: the same 8-frame cycle as the back view in every direction; idle is the 4 breath frames,
+  keeping the facing.
+- Front: the face per the rules above (2 x 3 eyes, 2 px mouth), hair as a cap with an uneven
+  fringe and side locks; helms are open-faced; the cape, long hair and plume hang behind the body.
+- Back: back of the head (hair, no face), back of the clothes, cape over it.
+- Side (facing right): one eye at the front of the head, ear mid-head, hair and tails trailing
+  back, the cape hanging down the back and trailing while walking, the near arm and leg in front.
+  Left is the right profile mirrored, except the weapon: it stays in the right hand, so walking
+  left it is carried on the far side, behind the body.
+
+Proof sheets: `npx tsx tools/walk-sheet.ts [outdir]` writes `walk-4dir-town.png` (town zoom, 2 px
+per unit), `walk-4dir-chase.png` (low chase camera, 3 px per unit) and `walk-4dir-folk.png` (every
+townsfolk look). Tests: `tests/town-walk.test.ts`.
+
+## Kit while walking (GB-135b)
+
+`art.ts` `heroKit(g, i)` reads the gear rows: the weapon icon (row 0), a shield when the armour row
+is a shield, the Ranger's bow / Bard's harp instead of the weapon. `walker()` places them per facing:
+front: weapon in the right hand (screen-left, blade outward), shield on the left arm in front;
+right: weapon on the near arm in front, shield on the far arm behind (rim showing); left: mirrored,
+shield on the near arm in front, weapon carried behind; up: weapon in the hand, shield slung across
+the back below the head. Bows and harps are carried low, string outward, clear of the face.
+The hometown intro (src/hometown/scene.ts) draws its heroes, townsfolk, smith and elder the same
+way (`heroFacing` / `folkFacing` from the scripted paths), with the starter weapon once handed over.
+Contact sheets: `CHROME=/usr/bin/google-chrome PLAYWRIGHT=<playwright dir> node tools/walk-shot.mjs [outdir]`
+(real browser canvas): heroes at the town raster and the chase-camera raster, and every townsfolk look.

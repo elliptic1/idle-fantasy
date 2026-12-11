@@ -2,6 +2,8 @@
 // rare merchant's stall, chimney smoke, torch glow and emote bubbles. Pixel boxes in the game's style;
 // every function is cheap and draws only what is on screen.
 import { avatar, box, ink } from '../art';
+import { drawTownsperson, LIFE_LOOK } from '../townsfolk';
+import type { Facing } from '../walk-facing';
 import { PIXEL_FONT } from '../ui/font';
 import type { Activity, ActivityResult, Folk } from './town-life';
 import { wrestleLean } from './town-life';
@@ -9,30 +11,36 @@ import { wrestleLean } from './town-life';
 type Ctx = CanvasRenderingContext2D;
 const HUES = ['#c84a3c', '#3c6cb8', '#d8a03c', '#6a4aa8', '#3c8a5a', '#c86a9a'];
 
-/** One of the townsfolk, at the origin (feet), already scaled by the caller. */
-export function drawFolk(ctx: Ctx, p: Folk, clock: number, walking: boolean) {
+/**
+ * One of the townsfolk, at the origin (feet), already scaled by the caller. GB-135: people walk
+ * four ways (townsfolk.ts / art.ts walker), `face` from their movement (walk-facing.ts facingFrom);
+ * animals keep their left/right flip.
+ */
+export function drawFolk(ctx: Ctx, p: Folk, clock: number, walking: boolean, face: Facing = p.dir < 0 ? 'left' : 'right') {
   const t = clock, hue = HUES[p.hue % HUES.length];
   box(ctx, '#00000030', -5, -1, 10, 2);
   ctx.save();
-  if (p.dir < 0) ctx.scale(-1, 1);
+  const human = p.kind === 'kid' || p.kind === 'stroller' || p.kind === 'crier';
+  if (!human && (face === 'left' || (face !== 'right' && p.dir < 0))) ctx.scale(-1, 1);
   switch (p.kind) {
     case 'kid': {
       ctx.scale(0.62, 0.62);
       const hop = walking ? -Math.abs(Math.round(Math.sin(t * 12 + p.hue) * 2)) : 0;
       ctx.translate(0, hop);
-      avatar(ctx, 0, walking ? t * 1.4 + p.hue : 0);
-      box(ctx, hue, -6, -25, 12, 4);
+      drawTownsperson(ctx, { ...LIFE_LOOK.kid, hat: hue }, face, walking ? t * 1.4 + p.hue : null, t, p.hue);
       break;
     }
     case 'stroller': case 'crier': {
       ctx.scale(0.9, 0.9);
-      avatar(ctx, p.kind === 'crier' ? 3 : p.hue % 4, walking ? t * 0.8 + p.hue : 0);
-      if (p.kind === 'crier') {
-        // Tricorn hat and a hand bell that swings while he shouts.
-        box(ctx, ink, -8, -28, 16, 5); box(ctx, '#b8483c', -7, -27, 14, 3); box(ctx, '#ffe066', -1, -28, 2, 2);
-        const sw = Math.round(Math.sin(t * 14) * 2);
-        box(ctx, ink, 6 + sw, -16, 5, 6); box(ctx, '#ffd040', 7 + sw, -15, 3, 4);
-      } else box(ctx, hue, -6, -25, 12, 3);
+      const crier = p.kind === 'crier';
+      drawTownsperson(ctx, crier ? LIFE_LOOK.crier : { job: p.hue % 4, hat: hue }, face, walking ? t * 0.8 + p.hue : null, t, p.hue);
+      if (crier) {
+        // Tricorn hat and a hand bell that swings while he shouts (in the right hand: screen-left from the front).
+        if (face === 'left') ctx.scale(-1, 1);
+        box(ctx, ink, -8, -28, 16, 5); box(ctx, '#b8483c', -7, -27, 14, 3); if (face !== 'up') box(ctx, '#ffe066', -1, -28, 2, 2);
+        const sw = Math.round(Math.sin(t * 14) * 2), bx = face === 'down' ? -11 : 6;
+        if (face !== 'up' && face !== 'left') { box(ctx, ink, bx + sw, -16, 5, 6); box(ctx, '#ffd040', bx + 1 + sw, -15, 3, 4); }
+      }
       break;
     }
     case 'dog': {

@@ -4,7 +4,7 @@ import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
 import { mainN } from './quests/engine';
-import { avatar, camp, heroDress, item, type Dress } from './art';
+import { avatar, camp, heroDress, heroKit, item, type Dress } from './art';
 import {
   bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
   ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
@@ -2276,6 +2276,7 @@ function startHometown(replay = false, held = false): HometownScene | null {
   if (!replay) analytics.tutorialBegin('hometown');   // [analytics] skip duration_s = where in the scene (plan.ts beats)
   return playHometown(root, {
     heroes, icons, town, held, reveal: hometownReveal(),
+    dress: game.heroes.map((_, i) => heroDress(game, i)), kit: game.heroes.map((_, i) => heroKit(game, i)),   // GB-135
     onDone: skipped => {
       townScene = false;
       if (!replay) {
