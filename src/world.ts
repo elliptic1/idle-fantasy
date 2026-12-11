@@ -33,6 +33,7 @@ import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
 import { LongRoute } from './bigworld/route';
@@ -1012,7 +1013,7 @@ export class World {
     if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
       const p = this.ahead(11, dir * 1.7);
-      if (!this.chart.blocked(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+      if (!this.chart.blocked(p) && !openChestNear(g, p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
       else this.nextChest = this.clock + 2;
     }
     if (this.treasure) {
@@ -1432,7 +1433,7 @@ export class World {
     const roll = hash(g.seed, this.wanderCount, 47) % 100;
     if (roll < 8 && !this.treasure) {
       const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
-      if (!this.chart.blocked(q) && !this.chart.water(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+      if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
     } else if (roll < 14) {
       const xp = xpMinutes(g, XP_MINUTES.wander);
       earnXp(g, xp);
@@ -2670,6 +2671,7 @@ export class World {
   private openChest(tier: number, at: V3 | null = null) {
     const g = this.game;
     g.chests++;
+    if (at) recordOpenChest(g, at, tier);   // Todd: an opened chest stays where it was, open and empty
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
     } else {
@@ -3018,6 +3020,11 @@ export class World {
           at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false)));
         }
       }
+    }
+    // Opened chests stay where they were, open and empty: scenery (no glint, marker, ring or tap).
+    for (const c of openChestsShown(g, this.opening?.p)) {   // the reveal draws the one opening now
+      const s = projQ(c.p);
+      if (s && s.x > -24 && s.x < W + 24) at(s, s.k * 0.9, () => chest(ctx, true, c.tier, true));
     }
     if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
@@ -4493,7 +4500,7 @@ export class World {
       ctx.restore();
     } });
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
-    m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor)));
+    m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)));
     for (const n of m.npcs) {
       at(n.at.x, n.at.y, npcK, () => {
         avatar(ctx, NPC_JOB[n.role], 0);

@@ -1402,9 +1402,11 @@ const CHEST_TIERS: [RGB[], RGB[]][] = [
 ];
 const chestCache = new Map<string, Sprite>();
 
-export function chest(ctx: Context, open = false, tier = 1) {
+/** `empty`: an opened chest already looted (no gold inside); it stays where it was (world.ts). */
+export function chest(ctx: Context, open = false, tier = 1, empty = false) {
   const t = clamp(Math.floor(tier) || 1, 1, 8) - 1;
-  const s = remember(chestCache, `${t}|${open}`, 32, () => {
+  empty &&= open;
+  const s = remember(chestCache, `${t}|${open}|${empty}`, 32, () => {
     const b = new Pix(28, 28, 14, 25);
     const body = b.mat(CHEST_TIERS[t][0]);
     const band = b.mat(CHEST_TIERS[t][1]);
@@ -1415,7 +1417,7 @@ export function chest(ctx: Context, open = false, tier = 1) {
       b.cyl(-8, -20, 2, 6, band);
       b.cyl(6, -20, 2, 6, band);
       b.rect(-9, -14, 18, 3, dark, 1);
-      for (let i = 0; i < 5; i++) b.dot(-7 + i * 3.2, -13 - (i % 2), gold, 3 + (i % 2), 2);
+      if (!empty) for (let i = 0; i < 5; i++) b.dot(-7 + i * 3.2, -13 - (i % 2), gold, 3 + (i % 2), 2);
     }
     b.cyl(-10, -10, 20, 10, body);
     b.line(-9, -6, 8, -6, body, 1);

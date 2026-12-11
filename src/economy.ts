@@ -1,4 +1,5 @@
 import type { GearType } from './sprite-forge.js';
+import { sanitizeOpenChests, type OpenChest } from './bigworld/openChests';
 import { HASTE, hasteShare, sanitizeGems, STARTER_GEMS, type GemState } from './gems';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
@@ -88,6 +89,8 @@ export interface Game {
   stash?: number[];
   /** Purple Gems (gems.ts, t378u): the premium currency and what it bought (Haste, dyes). */
   gems?: GemState;
+  /** Overworld chests already opened: they stay there, open and empty (bigworld/openChests.ts). */
+  openChests?: OpenChest[];
   /** The player has dragged to steer at least once: the drag hint is gone for good (t392u). */
   dragged?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
@@ -988,6 +991,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (quotes) g.iap.quotes = quotes; else delete g.iap.quotes;
     // t378u: gems are additive (still version 4); repair or create the block.
     g.gems = sanitizeGems(g.gems);
+    // Opened chests stay (2026-12-10, additive): older saves never tracked overworld chests, so none.
+    g.openChests = sanitizeOpenChests(g.openChests);
     // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
     g.dragged = g.dragged === true;
     // Hometown opening (additive: still version 4): a save from before it has already left home.
