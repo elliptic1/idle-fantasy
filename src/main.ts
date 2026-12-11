@@ -60,7 +60,7 @@ const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('v
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
-import { tapCardLayout, tilesAway, type TapCardSide } from './ui/mapTap';
+import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
@@ -1034,7 +1034,6 @@ let mapSpot: Spot | null = null;
 /** Picked from the list below the globe: scroll the globe (and its card) back into view. */
 let mapReveal = false;
 /** Which edge of the globe the tapped-spot card sits on (kept between redraws so it does not jump). */
-let tapSide: TapCardSide = 'bottom';
 
 /** t391u: Map preferences kept in the save (the marker key has been seen). */
 const mapUi = (g: typeof game) => moduleState<{ legend: boolean }>(g, 'mapui', 1, { legend: false });
@@ -1097,7 +1096,6 @@ function showMap() {
   // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
-    if (tap && tapAt) placeTap(tap, tapAt);
     const party = marker.step(world.pos, Math.min(0.1, (now - frameAt) / 1000));
     frameAt = now;
     if (fly) {
@@ -1193,33 +1191,16 @@ function showMap() {
   const meta = node('p', 'panel-meta',
     `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
     `Places known ${known.length} (visited ${visited}) · Regions explored ${ex.regionCount} · Shards ${ex.shards}/25`);
-  // The globe and, over it, the card for what was just tapped (t-map-tap): no scrolling to see it.
+  // The globe and the card for what was tapped or picked from the list (2026-12-10, Todd: the card
+  // used to lie over the globe and hide the place). The card sits beside the globe where the panel
+  // is wide (landscape) and right under it in portrait, never over it: the selected place stays in
+  // view, centred and ringed, together with its details and Walk there / Warp / Close.
   const stage = node('div', 'map-stage');
   stage.append(canvas);
   const sel = entries.find(j => j.id === mapSelected) ?? sights.find(j => j.id === mapSelected);
-  const tapAt: V3 | null = sel ? sel.p : mapSpot ? mapSpot.p : null;
   const tap = sel ? placeTapCard(sel) : mapSpot ? spotTapCard(mapSpot) : null;
-  // Keep the card off the pin: the other edge when it would cover it; on a small phone where it
-  // covers it at either edge, turn the globe once so the pin sits in the strip left above the card.
-  let nudged = false;
-  const placeTap = (card: HTMLElement, p: V3) => {
-    const h = canvas.clientHeight, ch = card.offsetHeight;
-    if (!h || !ch) return;
-    const css = h / MAP_PX;
-    for (let i = 0; i < 3; i++) {
-      const sp = projectGlobe(view, p);
-      const lay = tapCardLayout(sp ? sp.y * css : null, h, ch, tapSide);
-      tapSide = lay.side;
-      if (!lay.nudge || nudged) break;
-      rotateGlobe(view, 0, lay.nudge / css);
-      draw();
-    }
-    nudged = true;
-    card.classList.toggle('top', tapSide === 'top');
-  };
   if (tap) stage.append(tap);
   content.append(stage, tools);
-  if (tap && tapAt) placeTap(tap, tapAt);   // place it before the first paint (it is in the page now)
   // t391u: the marker key, shown the first time the Map opens (and from the Key button).
   const ui = mapUi(game);
   if (!ui.legend || legendOpen) content.append(mapLegend());

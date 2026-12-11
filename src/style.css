@@ -504,16 +504,27 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* Map. */
 .planet { display: block; margin: 0 auto calc(3 * var(--px)); width: min(58cqw, 280px); height: auto; image-rendering: pixelated; }
 .globe { width: min(72cqw, 340px); touch-action: none; cursor: grab; }
-/* The globe and the card for what was just tapped, overlaid on it so it is never below the fold.
-   The card spans the panel width along the globe's bottom edge, or its top edge (.top) when the
-   pin is low on the globe; it scrolls inside itself if it ever outgrows the globe. */
-.map-stage { position: relative; margin: 0 0 calc(3 * var(--px)); }
-.map-stage .globe { display: block; margin: 0 auto; }
-.map-tap { position: absolute; left: 0; right: 0; bottom: calc(2 * var(--px)); z-index: 2;
-  display: grid; gap: calc(1 * var(--px)); padding: calc(3 * var(--px)) calc(4 * var(--px));
-  max-height: calc(100% - 4 * var(--px)); overflow-y: auto; overscroll-behavior: contain;
+/* The globe and the card for what was tapped or picked from the list. The card never covers the
+   globe (the selected place must stay in view): it sits beside it when the panel is wide enough
+   (landscape) and wraps to a compact card right under it in portrait. */
+.map-stage { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+  gap: calc(3 * var(--px)); margin: 0 0 calc(3 * var(--px)); }
+.map-stage .globe { display: block; flex: 0 0 auto; margin: 0; }
+.map-tap { position: relative; flex: 1 1 15em; min-width: min(100%, 15em);
+  display: grid; align-content: start; gap: calc(1 * var(--px)); padding: calc(3 * var(--px)) calc(4 * var(--px));
   border-color: var(--gold); box-shadow: 0 calc(2 * var(--px)) 0 rgba(0, 0, 0, 0.45); }
-.map-tap.top { bottom: auto; top: calc(2 * var(--px)); }
+/* Landscape phone: a smaller globe with the card beside it, both above the fold. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .map-stage { flex-wrap: nowrap; }
+  .map-stage .globe { width: min(42cqw, 62vh, 340px); }
+  .map-tap .map-card-head strong { font-size: var(--fs-s, 0.95em); }
+  .map-tap { flex: 1 1 0; min-width: 0; max-height: min(62vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
+  .map-tap .map-glyph { width: 28px; height: 28px; }
+}
+/* The card's lines wrap inside it (a long name never pushes the close button out of view). */
+.map-tap { grid-template-columns: minmax(0, 1fr); }
+.map-tap > * { min-width: 0; overflow-wrap: break-word; }
+.map-tap .map-card-head strong { min-width: 0; }
 .map-tap .map-card-head { min-height: 0; }
 .map-tap .map-card-head strong { flex: 1 1 auto; font-size: var(--fs-m, 1.1em); color: var(--gold); line-height: 1.15; }
 .map-tap small { line-height: 1.25; }
