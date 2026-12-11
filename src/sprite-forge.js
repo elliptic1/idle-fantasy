@@ -550,6 +550,14 @@ function buildCloak(g, c) {
 const BUILDERS = { sword: (g, c) => buildSword(g, c, false), dagger: (g, c) => buildSword(g, c, true), axe: buildAxe, spear: buildSpear, staff: buildStaff, shield: buildShield, helmet: buildHelmet, armor: buildArmor, ring: buildRing, cloak: buildCloak };
 
 // ---------- names ----------
+/** Every base item nounFor can name, by type (the item catalog; ui/itemBlurbs.ts describes each). */
+const ITEM_NOUNS = {
+  sword: ['Sword', 'Blade', 'Longsword', 'Saber', 'Broadsword', 'Flamberge'], dagger: ['Dagger', 'Knife', 'Dirk'],
+  axe: ['Axe', 'Hatchet', 'Cleaver', 'Battleaxe'], spear: ['Spear', 'Pike', 'Lance'], staff: ['Staff', 'Rod', 'Scepter', 'Walking Staff'],
+  shield: ['Shield', 'Buckler', 'Tower Shield', 'Kite Shield'], helmet: ['Helm', 'Cap', 'Horned Helm', 'Winged Helm', 'Barbute'],
+  armor: ['Jerkin', 'Chainmail', 'Scale Mail', 'Breastplate', 'Cuirass', 'Mail', 'Hauberk'], ring: ['Ring', 'Band', 'Signet'],
+  cloak: ['Cloak', 'Cape', 'Mantle', 'Capelet'],
+};
 // The noun follows the look (a saber is called a Saber); the rest comes from tiered pools.
 // Name form by level band:
 //   1-9      "Rough Bronze Saber"                 quality (by tier) + material + noun
@@ -635,6 +643,7 @@ function makeName(c) {
   if (type === 'cloak') matKey = null;
   const word = matKey ? (MAT_WORD[matKey] || 'Iron') : '';
   const noun = nounFor(c);
+  c.noun = noun;
   const line = hashStr(`${c.seed}|${type}|${c.rarity}|names`);
   const SUF = SUFFIX[type];
   const lead = (s) => (word ? `${word} ` : '') + s;
@@ -804,7 +813,7 @@ function build(seed, type, level, rarity, salt) {
   const mat = (k) => (k && c.dyed && k === c.dyed[0] ? c.dyed[1] : k);
   const hd = c.hd ? { ...c.hd, tier, level, mats: { metal: mat(c.metal), fit: mat(c.fit), wrap: mat(c.wrap), cloth: mat(cloth), gem: mat(c.gem), el: mat(c.elMat) }, dye: mat, shift: c.shift || [0, 0],
     glow: el ? ELEMENTS[el].glow : level >= 1000 ? PAL[c.gem][2] : null } : null;
-  return { size: N, pixels: out.px, kind: out.kind, name, level, tier, look: level, element: el, material: c.metal, parts: c.parts, hd,
+  return { size: N, pixels: out.px, kind: out.kind, name, noun: c.noun, level, tier, look: level, element: el, material: c.metal, parts: c.parts, hd,
     palette: { metal: PAL[c.metal], fit: PAL[c.fit], cloth: PAL[c.wrap === 'leather' ? cloth : c.wrap], gem: PAL[c.gem] } };
 }
 function pixHash(px) { let h = 2166136261; for (let i = 0; i < px.length; i += 1) { h ^= px[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -823,7 +832,7 @@ function generate(seed, type, level, rarity = 0) {
   if (level > 1) {
     // Safety net: never draw exactly like the previous level (reroll with a salt if so).
     const prev = pixHash(build(seed, type, level - 1, rarity, 0).pixels);
-    for (let salt = 1; salt < 8 && pixHash(out.pixels) === prev; salt++) out = { ...build(seed, type, level, rarity, salt), name: out.name };
+    for (let salt = 1; salt < 8 && pixHash(out.pixels) === prev; salt++) out = { ...build(seed, type, level, rarity, salt), name: out.name, noun: out.noun };
   }
   if (memo.size > 400) memo.delete(memo.keys().next().value);
   memo.set(key, out);
@@ -831,4 +840,4 @@ function generate(seed, type, level, rarity = 0) {
 }
 /** A forge material's 4-shade ramp [dark, mid, light, shine] by key (fixed or generated). */
 function forgePalette(key) { return PAL[key] || null; }
-export { generate, forgePalette, TYPES, LEVEL_TIERS };
+export { generate, forgePalette, TYPES, LEVEL_TIERS, ITEM_NOUNS };

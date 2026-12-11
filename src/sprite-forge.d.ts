@@ -1,12 +1,16 @@
 export type GearType = 'sword' | 'dagger' | 'axe' | 'spear' | 'staff' | 'shield' | 'helmet' | 'armor' | 'ring' | 'cloak';
 export const TYPES: GearType[];
 export const LEVEL_TIERS: number[];
+/** Every base item noun the forge can name, by type (the item catalog). */
+export const ITEM_NOUNS: Record<GearType, string[]>;
 /** Icon, name and palette for one item at one level (deterministic; level has no cap). */
 export function generate(seed: string, type: GearType, level: number, rarity?: number): {
   size: number;
   pixels: Uint8ClampedArray<ArrayBuffer>;
   kind: Uint8Array;
   name: string;
+  /** The base item ("Capelet", "Saber"): one of ITEM_NOUNS[type]. */
+  noun: string;
   level: number;
   tier: number;
   look: number;

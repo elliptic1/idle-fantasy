@@ -2592,7 +2592,7 @@ export class World {
     const full = `${note} · ${source}`;
     // t393u: the big reveal card (stats against what the hero wears now: before.tier).
     const outcome = r.stashed ? 'New gear! Equip it in Gear' : r.equipped ? `Equipped on ${who}` : `A spare: sold for ${format(r.gold)} gold`;
-    const card = itemCard(g, slot, tier, name, `${outcome} · ${source}`, before.tier);
+    const card = itemCard(g, slot, tier, name, outcome, before.tier);
     this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at, card });
   }
 

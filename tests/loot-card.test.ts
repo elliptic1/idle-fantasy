@@ -31,14 +31,31 @@ test('an item card: name, rarity, one stats line, who wears it, Upgrade! when it
   assert.match(itemCard(g, 2, 2, 'Lucky Ring', '').stats, /^LUCK \+\d+% → \+\d+%$/);
 });
 
-test('a card stays about 4 s (longer than a toast), or closes on a tap', () => {
+test('the reveal card line is plain and positive: "Luck +10%", never "+0% →"; spares say what became of them', () => {
+  const g = game();
+  const ring = itemCard(g, 2, 2, 'Sturdy Capelet', 'New gear!', 0);
+  assert.match(ring.line, /^Luck \+\d+%$/);
+  assert.doesNotMatch(ring.line, /→|\+0%/);
+  const sword = itemCard(g, 0, 3, 'Ember Blade', 'Equip it in Gear');
+  assert.match(sword.line, /^Attack \+\d[\d,]*$/);
+  assert.match(itemCard(g, 1, 4, 'Coat', '').line, /^Defense \+\d/);
+  const spare = itemCard(g, 4, 1, 'Old Coat', 'A spare: sold for 4 gold');
+  assert.equal(spare.line, 'A spare: sold for 4 gold');
+  for (const c of [ring, sword, spare]) {
+    assert.ok(c.blurb.length > 0 && c.blurb.split(/\s+/).length <= 6, c.blurb);
+    assert.ok(c.line.length <= 28, `one short line: ${c.line}`);
+  }
+});
+
+test('a card stays long enough to read (5-6 s, longer than a toast), or closes on a tap', () => {
   const q = new LootCards();
   const c = itemCard(game(), 0, 2, 'A', '');
   assert.equal(q.push(c, 0), c);
-  assert.ok(CARD_MS >= 3500 && CARD_MS <= 5000 && CARD_MS > NOTICE_MS);
+  assert.ok(CARD_MS >= 5000 && CARD_MS <= 6000 && CARD_MS > NOTICE_MS);
   assert.equal(q.tick(CARD_MS - 1), null);
   assert.equal(q.tick(CARD_MS), 'hide');
   q.push(c, 10_000);
+  assert.equal(q.dismiss(10_100), null, 'a stray tap the instant it appears does not close it');
   assert.equal(q.dismiss(10_500), 'hide', 'a tap closes it at once');
 });
 
@@ -49,9 +66,9 @@ test('several items show one after another, each for its full time', () => {
   assert.equal(q.push(b, 10), null);
   assert.equal(q.push(c, 20), null);
   assert.equal(q.tick(CARD_MS), b);
-  assert.equal(q.tick(CARD_MS + 100), null, 'b gets its own 4 s');
-  assert.equal(q.dismiss(CARD_MS + 200), c, 'a tap moves on to the next');
-  assert.equal(q.tick(CARD_MS + 200 + CARD_MS), 'hide');
+  assert.equal(q.tick(CARD_MS + 100), null, 'b gets its own full time');
+  assert.equal(q.dismiss(CARD_MS + 500), c, 'a tap moves on to the next');
+  assert.equal(q.tick(CARD_MS + 500 + CARD_MS), 'hide');
 });
 
 test('a burst never becomes a long chain: the waiting cards fold into one summary', () => {
@@ -94,5 +111,6 @@ test('a chest that holds an item sends its card as the prize rises (one card per
   assert.equal(got.length, 1);
   assert.ok(got[0].name.length > 0);
   for (let f = 0; f < 30 * 6 && W.revealing; f++) w.update(1 / 30, 0);
+  assert.doesNotMatch(JSON.stringify(got[0]), /treasure chest|Test chest/, 'the card no longer carries the source');
   assert.equal(got.length, 1, 'one card per item');
 });

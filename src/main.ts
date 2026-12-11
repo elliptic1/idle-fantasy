@@ -242,7 +242,7 @@ function tickNotices(now = performance.now(), tapped = false) {
   else if (r) drawNotice(r);
 }
 
-// ---- t393u: item reveal cards (ui/lootCard.ts): a big crisp sprite, name, stats; ~4 s or a tap ----
+// ---- t393u: item reveal cards (ui/lootCard.ts): a big crisp sprite, name, stats; ~5.5 s or a tap ----
 const cards = new LootCards();
 /** A 24 px item sprite at an integer number of device pixels per sprite pixel (never blurred). */
 function bigSprite(slot: number, tier: number, cssPx: number) {
@@ -260,10 +260,13 @@ function drawCard(c: LootCard) {
   lootCard.replaceChildren();
   if (c.kind === 'item') {
     lootCard.style.setProperty('--rar', c.color);
-    const stats = node('p', 'loot-stats', c.stats);
-    if (c.upgrade) stats.append(node('span', 'loot-up', 'Upgrade!'));
-    lootCard.append(node('div', 'loot-glow'), bigSprite(c.slot, c.tier, 112), node('strong', 'loot-name', c.name),
-      node('small', 'loot-rarity', `${c.rarity} · for ${c.who}`), stats, node('small', 'loot-outcome', c.outcome));
+    // Todd (2026-12-10): just a fun picture, the name (rarity is its colour), one stat line and a
+    // few words of flavor. No hero/job line, no "equip it in Gear · from a chest" text.
+    const stats = node('p', 'loot-stats', c.line);
+    if (c.upgrade) stats.append(node('span', 'loot-up', '▲ Upgrade'));
+    const pic = node('div', 'loot-pic');
+    pic.append(node('div', 'loot-shine'), bigSprite(c.slot, c.tier, 160));
+    lootCard.append(node('div', 'loot-glow'), pic, node('strong', 'loot-name', c.name), stats, node('small', 'loot-blurb', c.blurb));
   } else {
     lootCard.style.setProperty('--rar', c.items[0]?.color ?? '#e8e0d0');
     const row = node('div', 'loot-row');

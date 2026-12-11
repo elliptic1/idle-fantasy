@@ -4,7 +4,9 @@
 // wears it, an Upgrade! tag) that stays about 4 s or until tapped; several play one after another;
 // loot found away or while idle is one summary card instead of a chain. Separate from the toast
 // queue (notices.ts): its own timing, its own element. Pure: no DOM (main.ts draws the card).
-import { format, heroNames, luck, type Game, type Row } from '../economy';
+import { format, gearLevel, gearType, heroNames, luck, type Game, type Row } from '../economy';
+import { generate } from '../sprite-forge.js';
+import { itemBlurb } from './itemBlurbs';
 import { jobOf } from '../jobs/data';
 import { statValue } from './heroStats';
 import { rarityOf } from '../treasure';
@@ -24,6 +26,13 @@ export interface ItemCard {
   upgrade: boolean;
   /** What happened to it: "Equip it in Gear", "Sold for 40 gold"... */
   outcome: string;
+  /**
+   * The reveal card's one stat line, plain and positive (Todd, 2026-12-10): the gain for an
+   * upgrade ("Luck +10%", "Attack +60"), otherwise what became of it ("A spare: sold for 40 gold").
+   */
+  line: string;
+  /** About five words of flavor ("Light, warm, and lucky."). */
+  blurb: string;
 }
 export interface SummaryCard {
   kind: 'summary';
@@ -36,13 +45,17 @@ export interface SummaryCard {
 }
 export type LootCard = ItemCard | SummaryCard;
 
-export const CARD_MS = 4000;
-export const SUMMARY_MS = 5000;
+/** Todd (2026-12-10): long enough to read the card; a tap still closes it at once. */
+export const CARD_MS = 5500;
+export const SUMMARY_MS = 6000;
+/** A tap this soon after a card appears is the tap that was already landing (on the chest): ignored. */
+export const CARD_TAP_GRACE_MS = 400;
 /** More than this many cards waiting: the waiting ones fold into one summary card. */
 export const CARD_QUEUE_MAX = 3;
 export const SUMMARY_SHOWN = 3;
 
 const SLOT_STAT = ['ATK', 'DEF', 'LUCK'] as const;
+const STAT_WORD = { ATK: 'Attack', DEF: 'Defense', LUCK: 'Luck' } as const;
 
 /** Card for item `slot` at `tier` (the hero currently wears `wornTier` in that row). */
 export function itemCard(g: Game, slot: number, tier: number, name: string, outcome: string, wornTier = g.gear[slot].tier): ItemCard {
@@ -55,10 +68,17 @@ export function itemCard(g: Game, slot: number, tier: number, name: string, outc
   };
   const show = (v: number) => kind === 'LUCK' ? `+${Math.round(v)}%` : format(Math.round(v));
   const upgrade = tier > wornTier;
-  const stats = upgrade ? `${kind} ${show(at(wornTier))} → ${show(at(tier))}` : `${kind} ${show(at(tier))}`;
+  const now = at(tier), was = upgrade ? at(wornTier) : now;
+  const stats = upgrade ? `${kind} ${show(was)} → ${show(now)}` : `${kind} ${show(now)}`;
+  const gain = Math.round(now) - Math.round(was);
+  const plain = kind === 'LUCK' ? `${STAT_WORD[kind]} +${Math.round(now)}%` : `${STAT_WORD[kind]} ${format(Math.round(now))}`;
+  const line = !upgrade ? outcome || plain
+    : gain > 0 ? `${STAT_WORD[kind]} +${kind === 'LUCK' ? `${gain}%` : format(gain)}` : plain;
+  const type = gearType(g, slot);
+  const noun = generate(`${g.seed}:${slot}`, type, gearLevel({ ...g.gear[slot], tier }), tier).noun;
   return {
     kind: 'item', slot, tier, name, rarity: rar.name, color: rar.color, stats,
-    who: `${heroNames[hero]} · ${jobOf(g.heroes[hero].job).name}`, upgrade, outcome,
+    who: `${heroNames[hero]} · ${jobOf(g.heroes[hero].job).name}`, upgrade, outcome, line, blurb: itemBlurb(noun, type, slot),
   };
 }
 
@@ -76,6 +96,7 @@ const cardMs = (c: LootCard) => c.kind === 'summary' ? SUMMARY_MS : CARD_MS;
 export class LootCards {
   current: LootCard | null = null;
   until = 0;
+  shownAt = 0;
   readonly queue: LootCard[] = [];
 
   /** Offer a card: returned when it should be drawn now, null when it waits its turn. */
@@ -96,6 +117,7 @@ export class LootCards {
 
   private show(c: LootCard, now: number) {
     this.current = c;
+    this.shownAt = now;
     this.until = now + cardMs(c);
     return c;
   }
@@ -112,6 +134,7 @@ export class LootCards {
 
   /** A tap: this card closes now and the next one (if any) shows. */
   dismiss(now: number) {
+    if (this.current && now - this.shownAt < CARD_TAP_GRACE_MS) return null;
     if (this.current) this.until = now;
     return this.tick(now);
   }
