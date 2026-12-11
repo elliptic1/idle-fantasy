@@ -35,7 +35,8 @@ test('kills give XP and no gold', () => {
   const g = E.newGame(0, 4242);
   g.level = 4;
   // No Thief in the party: Steal is a skill that lifts a few coins, not a kill reward.
-  for (const h of g.heroes) { h.level = 80; h.job = 0; }
+  // Lv 10 heroes (under the Lv 12 cap) against Lv 4 foes (hero scale ~18): no level gap, full XP; the gear wins it.
+  for (const h of g.heroes) { h.level = 10; h.job = 0; }
   g.gear.forEach(r => { r.level = 160; r.tier = 6; });
   const signals = new Proxy({}, { get: () => noop }) as never;
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
@@ -67,6 +68,9 @@ test('the gear curve is gentle: upgrades in the tens and hundreds, the top in th
 test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 h; gold is at most two chests', () => {
   const away = (hours: number) => {
     const g = mid();
+    // The day-7 party (Lv 35) walks into Lv ~27 lands while away, which the level gap pays nothing for;
+    // this is about the taper and the caps, so it is held at Lv 25 (no gap wherever the walk goes).
+    for (const h of g.heroes) h.level = 25;
     const gold0 = g.gold, xp0 = g.xp;
     g.stamp = 1e12; g.pending = null;
     E.settleAbsence(g, 1e12 + hours * 3600_000);

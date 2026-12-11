@@ -43,7 +43,8 @@ export function dayIncome(g: Game): Bundle {
   // 2026-12-10: the session earns live rewards (LIVE_XP_MULT x the idle rate), the day away is tapered.
   const r = rates(g), away = Math.min(effectiveSeconds(23.5 * 3600), awayCap(g)) + 1800 * LIVE_XP_MULT;
   // t423u: away time pays XP only; gold is the few chests the walk passes plus the session's chests.
-  return { xp: r.xp * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
+  // Paid XP is sized by the rate before the level gap (economy.xpGap): a purchase never shrinks to 0.
+  return { xp: r.xpRaw * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }
 
 /** Everything the party could still spend before its caps: hero levels, Armory tiers, upgrades. */

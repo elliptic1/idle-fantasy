@@ -403,12 +403,14 @@ export function dread(seed: number, p: V3) {
  * The hero level a party typically has at a power / danger value (tools/progress.ts, FF pacing),
  * fine-grained: ~1-5 at home, ~65 at the antipode. The party's own level for threat labels.
  */
-export function levelOf(d: number) {
+export const levelOf = (d: number) => Math.round(levelAt(d));
+/** levelOf unrounded (economy.xpGap compares it with the party's average hero level). */
+export function levelAt(d: number) {
   const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
   const x = Math.max(0, d);
   for (let k = 1; k < pts.length; k++) {
     const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
-    if (x <= x1) return Math.round(y0 + (y1 - y0) * (x - x0) / (x1 - x0));
+    if (x <= x1) return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
   }
   return 70;
 }

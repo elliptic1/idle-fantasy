@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { levelCapInfo } from './levelcap';
+import { levelCapInfo, xpFloatText } from './levelcap';
 import { paintFrontPortrait } from './hero-front';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
@@ -480,7 +480,8 @@ function refreshHud() {
   byId('xp').textContent = format(game.xp);
   byId('gold').textContent = format(game.gold);
   byId('gem-count').textContent = format(gemCount(game));
-  byId('xp-rate').textContent = `+${format(rates(game).xp * 60)} XP/min`;
+  // Todd 2026-12-11: no idle XP where every foe is far below the party, or at the level cap.
+  { const perMin = rates(game).xp * 60; byId('xp-rate').textContent = perMin > 0 ? `+${format(perMin)} XP/min` : 'No XP here'; }
   byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
   hudDest();
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
@@ -2155,7 +2156,7 @@ function showAway() {
     lines.append(d);
     return v;
   };
-  line('Experience', `+${format(p.xp)} XP`, 'xp');
+  line('Experience', xpFloatText(game, p.xp, format), 'xp');
   line('Gold', `+${format(p.gold)} G`, 'gold');
   line('Foes defeated', format(p.kills));
   line('Explored', `${world.placeName} · Lv ${displayLevel(p.level)}`);

@@ -1,4 +1,5 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
+import { xpFloatText } from './levelcap';
 import { earnGems, hasteMult } from './gems';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
 import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
@@ -51,7 +52,7 @@ import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_J
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
-  XP_MINUTES, xpMinutes, bossGold, chestGold, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  XP_MINUTES, xpGap, xpMinutes, bossGold, chestGold, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -1500,7 +1501,7 @@ export class World {
     } else if (roll < 14) {
       const xp = xpMinutes(g, XP_MINUTES.wander);
       earnXp(g, xp, 'wander');
-      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       // The +XP float is the whole story: no "Stopped at a hilltop" toast (routine, GB-116 audit).
     }
     // No bubble for an ordinary waypoint (just walking by "a meadow" is not news).
@@ -1801,7 +1802,7 @@ export class World {
     const burst = (minutes: number, goldSec = 0) => {
       const xp = xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
       earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
-      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
       return { xp, gd };
     };
@@ -1826,7 +1827,7 @@ export class World {
           this.signals.sound('chest');
           this.namedPlace = q.id;
           // A revisit is routine (Todd: no repeat system popups): the +XP / +G floats say it; only a discovery gets words.
-          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'port' ? 'Port' : 'Town'} · ${xpFloatText(g, b.xp, format)}, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         } else if (isNew) ex.record(entry);
         if (visit) { this.lastTownVisit = this.clock; this.enterInterior(q); }
         this.namedPlace = '';
@@ -1841,7 +1842,7 @@ export class World {
         const b = burst(find(XP_MINUTES.first));
         if (moment) {
           markArrival(g, q.id);
-          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q), `First discovery · +${format(b.xp)} XP`);
+          this.arrival = new Arrival(q.id, specOfPoi(g.seed, q), `First discovery · ${xpFloatText(g, b.xp, format)}`);
           this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
         }
         // Now and then a discovery hides a chest.
@@ -1850,7 +1851,7 @@ export class World {
           if (!this.chart.blocked(c)) this.treasure = { p: c, tier: Math.max(1, lootTier(g.level, hash(g.seed, hashId(q.id), 9))) };
         }
         this.signals.sound('region');
-        if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · first discovery · +${format(b.xp)} XP`, tone: 'region' });
+        if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · first discovery · ${xpFloatText(g, b.xp, format)}`, tone: 'region' });
         break;
       }
       case 'shard': {
@@ -1894,7 +1895,7 @@ export class World {
         const heard = this.revealRumours(q.p, 2, `the keeper of ${q.name}`);
         this.signals.sound('region');
         // A routine prayer is told by the healed bars and +XP float; words only for a discovery or news.
-        if (isNew || heard.length) this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Prayed at ${q.name}`, detail: `Shrine · healed · +${format(b.xp)} XP${heard.length ? ` · heard of ${heard.map(h => h.name).join(', ')}` : ''}`, tone: 'region' });
+        if (isNew || heard.length) this.signals.toast({ title: isNew ? `Discovered ${q.name}` : `Prayed at ${q.name}`, detail: `Shrine · healed · ${xpFloatText(g, b.xp, format)}${heard.length ? ` · heard of ${heard.map(h => h.name).join(', ')}` : ''}`, tone: 'region' });
         break;
       }
       case 'wreck': case 'dungeon': case 'castle': case 'wonder': case 'cave': case 'tower': case 'volcano': case 'ruins': {
@@ -1905,7 +1906,7 @@ export class World {
         if (isNew && !castle) {
           const b = burst(find(XP_MINUTES.discover));
           this.signals.sound('region');
-          this.signals.toast({ title: `Discovered ${q.name}`, detail: `${World.KIND_LABEL[q.kind] ?? 'A place'} · discovery · +${format(b.xp)} XP`, tone: 'region' });
+          this.signals.toast({ title: `Discovered ${q.name}`, detail: `${World.KIND_LABEL[q.kind] ?? 'A place'} · discovery · ${xpFloatText(g, b.xp, format)}`, tone: 'region' });
         }
         if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
@@ -1913,7 +1914,7 @@ export class World {
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
           const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90);
           this.namedPlace = q.id;
-          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · +${format(b.xp)} XP, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
+          if (isNew) this.signals.toast({ title: `Discovered ${q.name}`, detail: `Castle · ${xpFloatText(g, b.xp, format)}, +${format(b.gd)} gold${isNew ? ' · fast travel unlocked' : ''}`, tone: 'region' });
         }
         ex.mark(q.id, now);
         this.enterInterior(q);
@@ -2325,10 +2326,10 @@ export class World {
   private rareBounty(foe: Target) {
     const g = this.game, r = rareBounty(foe.look.species, hash(g.seed, g.totalKills, 419));
     const jelly = foe.look.species === GOLDEN_JELLY;
-    const gold = liveGold(g, chestGold(g, r.chests)), xp = xpMinutes(g, jelly ? XP_MINUTES.jelly : XP_MINUTES.rare);
+    const gold = liveGold(g, chestGold(g, r.chests)), xp = Math.round(xpMinutes(g, jelly ? XP_MINUTES.jelly : XP_MINUTES.rare) * xpGap(g, foe.level ?? g.level));
     earnGold(g, gold, 'rare_bounty'); earnXp(g, xp, 'rare_bounty');
     if (r.gems) earnGems(g, r.gems, 'rare_bounty');
-    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: -0.1, x: 0, y: -10 });
+    this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: -0.1, x: 0, y: -10 });
     this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: -0.2, x: 0, y: 10 });
     if (r.gems) this.rewardFloats.push({ text: `+${r.gems} Purple Gem`, color: '#d8a8ff', age: -0.45, x: 0, y: 20 });
     this.signals.sound('chest');
@@ -2903,8 +2904,9 @@ export class World {
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: `Max level ${levelCap(g)}!`, detail: `Tougher lands beaten: heroes can now reach Lv ${levelCap(g)}, gear Lv ${gearCap(g)}.`, tone: 'level' });
     }
-    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 });
-    this.signals.sound('xp');
+    // Todd 2026-12-11: no XP from foes far below the party (or at the level cap): a short grey hint instead.
+    this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
+    if (xp > 0) this.signals.sound('xp');
     this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
     const by = n > 1 ? `the ${b.foes[0].name}'s group` : `the ${b.foe.name}`;
     if (b.foe.interior && this.inside) {
@@ -2931,10 +2933,10 @@ export class World {
       return;
     }
     const r = rates(g);
-    const xp = xpMinutes(g, XP_MINUTES.guardian), gold = Math.ceil(r.gold * 600);
+    const xp = Math.round(xpMinutes(g, XP_MINUTES.guardian) * xpGap(g, b.foe.level ?? g.level)), gold = Math.ceil(r.gold * 600);
     earnXp(g, xp, 'guardian'); earnGold(g, gold, 'guardian');
     this.explorer.mark(id, Date.now());
-    this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
     this.dropLoot(Math.max(1, tierCap((b.foe.level ?? g.level))), `Guarded by the ${b.foe.name}`);
     recordKill(g, b.foe.level ?? g.level, b.foes.length);
@@ -4742,18 +4744,18 @@ export class World {
     const s = this.inside!, g = this.game, prog = this.progress();
     if (b.foe.interior === 'mini') {
       prog.m = 1;
-      const gold = liveGold(g, chestGold(g, 1.2)), xp = xpMinutes(g, XP_MINUTES.miniBoss);
+      const gold = liveGold(g, chestGold(g, 1.2)), xp = Math.round(xpMinutes(g, XP_MINUTES.miniBoss) * xpGap(g, lvl));
       earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
-      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
+      this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
       prog.b = Date.now();
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
-      const gold = liveGold(g, bossGold(g)), xp = xpMinutes(g, XP_MINUTES.dungeonBoss);
+      const gold = liveGold(g, bossGold(g)), xp = Math.round(xpMinutes(g, XP_MINUTES.dungeonBoss) * xpGap(g, lvl));
       earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
       g.chests++;
-      this.rewardFloats.push({ text: `+${format(xp)} XP`, color: '#9ff0c8', age: 0.15, x: 0, y: 9 });
+      this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
       this.events.emit('boss_defeated', { id: s.plan.id, name: b.foe.name, regionId: s.plan.region, sea: false, level: lvl, dungeon: s.plan.id });

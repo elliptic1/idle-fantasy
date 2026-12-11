@@ -38,7 +38,7 @@ export function hurryEta(g: Game) {
  */
 export function hurryRewards(g: Game, secs: number) {
   const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
-  return { xp: Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xp), gold: chests * chestGold(g), chests };
+  return { xp: Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw), gold: chests * chestGold(g), chests };
 }
 
 /** The Hurry menu for the current journey, frozen (empty when there is none, or it is an hour or less). */

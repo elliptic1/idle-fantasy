@@ -91,7 +91,7 @@ test('Haste: an hour of 2x, extends a running one; away time pays 2x for the cov
   assert.equal(G.hasteShare(g, now, now + 4 * 3600_000), 0.5, 'two stacked hours cover half of four');
   // Away rewards: the same absence with and without Haste.
   const base = E.newGame(now, 7);
-  base.heroes.forEach(h => { h.level = 10; });
+  base.heroes.forEach(h => { h.level = 3; });   // at the start area's level: no level gap
   const plain = structuredClone(base), hasted = structuredClone(base);
   G.earnGems(hasted, 30); G.buyHaste(hasted, now);
   E.settleAbsence(plain, now + 3600_000);

@@ -86,7 +86,7 @@ test('offline (t423u): 10 days away pays the same as one (8 h of credit); early 
   const pay = (renown: number, ms: number) => {
     const g = E.newGame(0, 9);
     g.renown = renown;
-    g.heroes.forEach(h => { h.level = 20; });
+    g.heroes.forEach(h => { h.level = 3; });   // at the start area's level: no level gap
     E.settleAbsence(g, ms);
     return g.pending!;
   };

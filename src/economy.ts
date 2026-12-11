@@ -8,6 +8,7 @@ import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
 import { STALL_RATE } from './bigworld/pacing';
 import { migrateWorld, rescueParty } from './bigworld/migrate';
 import { ensureCamps } from './bigworld/camps';
+import { levelAt } from './bigworld/gen';
 // [jobs] job table, per-hero job milestones and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
 import { isPromoted, jobRank, sanitizeJobsState } from './jobs/state';
@@ -458,9 +459,13 @@ export function rates(g: Game, region = g.level) {
   const fight = monsterHp(region, 1) * avgSize / dps;
   const perKill = TRAVEL + fight + 0.6;
   const kps = 1 / perKill;
+  const xpRaw = IDLE_XP * kps * monsterXp(g, region, 1) * avgSize;
   return {
     kps,
-    xp: IDLE_XP * kps * monsterXp(g, region, 1) * avgSize,
+    /** Idle XP per second here: the area's foes against the party's level (xpGap), 0 at the level cap. */
+    xp: xpRaw * xpGap(g, region),
+    /** The same before the level gap: the yardstick one-off rewards and purchases are sized by. */
+    xpRaw,
     // t423u: kills pay no gold; live gold is the chests found while walking (11 in 12 hold gold).
     gold: chestGold(g) * (11 / 12) * (1 + 0.35 * perk(g, 2)) / CHEST_SECONDS,
   };
@@ -481,11 +486,12 @@ export const IDLE_XP = 0.5;
  */
 export const XP_MINUTES = {
   /**
-   * A normal fight (one ordinary foe); groups and tougher foes pay more, within fightMin..fightMax.
+   * A normal fight (one ordinary foe); groups and tougher foes pay more, at most fightMax. Weaker foes
+   * pay less only by the level gap (xpGap; Todd 2026-12-11), down to nothing: no minimum.
    * 3 min since chests stopped paying XP (2026-12-10): fights carry the live XP chests used to, so
    * exploring still pays ~10-15x idling (tests/xp-economy).
    */
-  fight: 3, fightMin: 2.25, fightMax: 6,
+  fight: 3, fightMax: 6,
   /** A sight on a wander stop ("Stopped at a hilltop"). */
   wander: 2,
   /** Discovering a place (shrine, dungeon, cave, tower, ruins...). */
@@ -515,6 +521,30 @@ export const XP_MINUTES = {
 export const LIVE_XP_MULT = 16;
 /** XP per minute of idle play right now (what the HUD shows). */
 export const idleXpPerMin = (g: Game) => rates(g).xp * 60;
+/** The idle rate before the level gap (one-off rewards are minutes of it). */
+export const baseXpPerMin = (g: Game) => rates(g).xpRaw * 60;
+
+// ---- level gap (Todd 2026-12-11: "if I'm so good now, then if I fight an easy monster, that wouldn't
+// really give me any more experience ... if I'm much more advanced, then I'm not going to get any
+// experience at all") ---------------------------------------------------------------------------
+/** Share of fight / idle XP by how many levels the party is above the foe: full at or below it, none 6+ above. */
+export const XP_GAP: readonly (readonly [number, number])[] = [[0, 1], [1, 0.75], [2, 0.55], [3, 0.35], [4, 0.2], [5, 0.1], [6, 0]];
+export function gapShare(gap: number) {
+  if (gap <= 0) return 1;
+  for (let k = 1; k < XP_GAP.length; k++) {
+    const [x0, y0] = XP_GAP[k - 1], [x1, y1] = XP_GAP[k];
+    if (gap <= x1) return y0 + (y1 - y0) * (gap - x0) / (x1 - x0);
+  }
+  return 0;
+}
+/** The party's level for XP: its heroes' average level. */
+export const partyLevel = (g: Game) => g.heroes.reduce((t, h) => t + h.level, 0) / Math.max(1, g.heroes.length);
+/** A foe's level on the hero scale: the level it fights at (combatLevel) as the hero level of a party that strong (gen.levelAt). */
+export const foeLevel = (level: number) => levelAt(combatLevel(level));
+/** Every hero is at the level cap: nothing to spend XP on, so none is earned (no hidden bank). */
+export const atLevelCap = (g: Game) => g.heroes.every(h => h.level >= levelCap(g));
+/** Share of XP a foe (or an area) at encounter `level` pays this party: by the level gap; 0 at the cap. */
+export const xpGap = (g: Game, level: number) => atLevelCap(g) ? 0 : gapShare(partyLevel(g) - foeLevel(level));
 /** XP for one level of every hero still under the cap (what "Level all" needs for one round). */
 export function partyLevelCost(g: Game) {
   const cap = levelCap(g), open = g.heroes.filter(h => h.level < cap);
@@ -526,9 +556,10 @@ export function partyLevelCost(g: Game) {
  * first few levels; later one-offs are a small slice of a level anyway.
  */
 export const ONE_OFF_CAP = 0.5;
-export const capOneOff = (g: Game, xp: number) => Math.max(1, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
-/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level). */
-export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(idleXpPerMin(g) * minutes)));
+export const capOneOff = (g: Game, xp: number) => atLevelCap(g) ? 0 : Math.max(0, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
+/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level; 0 at the level cap). */
+// (Minutes of the rate before the level gap: finds and quests are not foes; fights apply xpGap in combat.fightXp. 0 at the cap.)
+export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(baseXpPerMin(g) * minutes)));
 /**
  * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
  * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
@@ -934,7 +965,8 @@ export function settleAbsence(g: Game, now: number) {
   const { xp: idleXp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)));
   const xp = Math.floor(idleXp * haste);
   void idleGold;   // t423u: idle time pays no gold; the chests the walk passes do (below)
-  if (xp < 1 && !prior) return;
+  // (An absence in an area the party has outgrown pays 0 XP but still gets its summary: the walk and the chests.)
+  if (xp < 1 && !prior && !trip) return;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,

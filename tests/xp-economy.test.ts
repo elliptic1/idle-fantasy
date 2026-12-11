@@ -33,7 +33,7 @@ test("Todd's targets: one-off rewards in minutes of the current idle rate", () =
   // all; fights carry the live XP chests used to (a normal fight 3 min, 2.25-6 by group and threat).
   assert.equal('chest' in M, false, 'chests pay no XP');
   assert.equal('interiorChest' in M, false, 'dungeon chests pay no XP');
-  assert.ok(M.fight === 3 && M.fightMin >= 2 && M.fightMax <= 6, 'a normal fight: 3 min (2.25-6)');
+  assert.ok(M.fight === 3 && M.fightMax <= 6 && !('fightMin' in M), 'a normal fight: 3 min, at most 6, no minimum (weak foes: level gap)');
   assert.ok(M.rare >= 30 && M.jelly >= 30 && M.guardian >= 30 && M.dungeonBoss >= 30, 'rares and bosses: 30+ min');
   // Rests are repeatable every 30 min, so they stay small.
   assert.ok(M.rest <= 5);
@@ -41,22 +41,28 @@ test("Todd's targets: one-off rewards in minutes of the current idle rate", () =
 
 test('rewards scale with the idle rate, which grows with level', () => {
   const lo = save(1), hi = save(7);
-  assert.ok(E.idleXpPerMin(hi) > 1.3 * E.idleXpPerMin(lo), 'a week in, the idle rate is higher');
+  // (One-off rewards are minutes of the rate before the level gap, economy.baseXpPerMin.)
+  assert.ok(E.baseXpPerMin(hi) > 1.3 * E.baseXpPerMin(lo), 'a week in, the idle rate is higher');
   for (const g of [lo, hi]) {
-    const per = E.idleXpPerMin(g);
+    const per = E.baseXpPerMin(g);
     assert.equal(E.xpMinutes(g, 15), Math.ceil(per * 15));
     assert.ok(E.xpMinutes(g, E.XP_MINUTES.first) >= 30 * per - 1);
   }
   assert.ok(E.xpMinutes(hi, E.XP_MINUTES.first) > E.xpMinutes(lo, E.XP_MINUTES.first));
 });
 
-test('fights pay 3 idle minutes (2.25-6: groups and tougher foes more), Haste doubles', () => {
-  const g = save(7), per = E.idleXpPerMin(g);
+/** The encounter level whose foes match the party's level (no level gap: full XP). */
+const evenLevel = (g: E.Game) => { let lo = 0, hi = 12; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (E.foeLevel(m) < E.partyLevel(g)) lo = m; else hi = m; } return hi; };
+
+test('fights pay 3 idle minutes (up to 6: groups and tougher foes more; weaker foes by the level gap), Haste doubles', () => {
+  const g = save(7); g.level = evenLevel(g);
+  const per = E.baseXpPerMin(g);
   const one = fightXp(g, g.level, [1]);
   assert.equal(one, E.xpMinutes(g, 3), 'one ordinary foe at the party level: 3 min');
   const group = fightXp(g, g.level, [2, 1, 1]);
   assert.ok(group > one && group <= Math.ceil(per * 6) + 1, `a group pays more, at most 6 min (${(group / per).toFixed(2)})`);
-  assert.ok(fightXp(g, g.level - 3, [1]) >= Math.floor(per * 2.25), 'weak foes still pay 2.25 min');
+  assert.ok(fightXp(g, g.level - 0.5, [1]) < one, 'weaker foes pay less (level gap)');
+  assert.equal(fightXp(g, g.level - 3, [1]), 0, 'far weaker foes pay nothing (no minimum)');
   assert.ok(fightXp(g, g.level + 3, [3, 1]) <= Math.ceil(per * 6) + 1, 'capped at 6 min');
   assert.equal(fightXp(g, g.level, [1], 2), Math.round(E.xpMinutes(g, 3) * 2));
 });
@@ -133,6 +139,10 @@ test('simulation: XP per hour, idle-only vs active exploring (headless World)', 
   const rows: string[] = [];
   for (const day of [1, 7]) {
     const g = save(day);
+    // The level gap (Todd 2026-12-11) pays nothing for areas the party has outgrown, and the pacing saves
+    // run ahead of the land they walk (day 7: Lv 35 heroes in Lv ~30-34 lands, heading back to Lv ~27 ones).
+    // This compares idle with active play, not the gap, so the day-7 party is held at Lv 30 (gap ~0).
+    for (const h of g.heroes) h.level = Math.min(h.level, 30);
     const perMin = E.idleXpPerMin(g);
     // Idle only: the app open but nothing on screen counts, i.e. the offline rate (HUD XP/min);
     // and an overnight absence (11.5 h, tapered) averaged per real hour.
@@ -144,7 +154,7 @@ test('simulation: XP per hour, idle-only vs active exploring (headless World)', 
     for (let f = 0; f < mins * 60 * 30; f++) { g.hp = Math.max(g.hp, 0.5); w.update(1 / 30, 0); }
     const activeHour = (g.xpTotal - x0) * 60 / mins;
     const mult = activeHour / idleHour;
-    rows.push(`  day ${String(day).padStart(2)} | idle ${E.format(Math.round(idleHour)).padStart(6)}/h (HUD ${E.format(Math.round(perMin))}/min) | overnight ${E.format(Math.round(overnight)).padStart(6)}/h | exploring ${E.format(Math.round(activeHour)).padStart(7)}/h = ${mult.toFixed(1)}x idle | ${g.totalKills - k0} kills, ${g.chests - c0} chests in ${mins} min`);
+    rows.push(`  day ${String(day).padStart(2)} | Lv ${E.partyLevel(g)} → region ${g.level.toFixed(2)} gap ${E.xpGap(g, g.level).toFixed(2)} | idle ${E.format(Math.round(idleHour)).padStart(6)}/h (HUD ${E.format(Math.round(perMin))}/min) | overnight ${E.format(Math.round(overnight)).padStart(6)}/h | exploring ${E.format(Math.round(activeHour)).padStart(7)}/h = ${mult.toFixed(1)}x idle | ${g.totalKills - k0} kills, ${g.chests - c0} chests in ${mins} min`);
     assert.ok(mult >= 6, `day ${day}: exploring must clearly beat idling (${mult.toFixed(1)}x)`);
     assert.ok(mult <= 30, `day ${day}: but not absurdly (${mult.toFixed(1)}x)`);
     assert.ok(mult >= LIVE_XP_MULT * 0.6, `the pacing sim's LIVE_XP_MULT ${LIVE_XP_MULT} is not far above the real World (${mult.toFixed(1)}x)`);
