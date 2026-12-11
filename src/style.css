@@ -759,3 +759,38 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* DEV test purchase confirm sheet + release packs that explain themselves when tapped (2026-12-10 20:13) */
 .shop-row .row-info strong.gem-dev-line { color: var(--warn); }
 .shop-buy.gem-pack-off { opacity: .55; }
+/* 2026-12-10: the full-screen World Map. The globe fills the screen edge to edge (the panel's
+   head, the HUD and the nav bar are covered); controls float inside the safe area; the place card
+   sits at the bottom (portrait) or bottom-left (landscape), clear of the centre where a picked
+   place is flown to. */
+.map-full-btn { min-width: 2.4em; }
+body.map-full #sheet[data-panel="map"] {
+  position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border: 0; border-image: none; box-shadow: none; background: #0e101e;
+}
+body.map-full #sheet[data-panel="map"] .sheet-head { display: none; }
+body.map-full #sheet[data-panel="map"] #sheet-content { padding: 0; overflow: hidden; height: 100%; }
+body.map-full .map-stage { position: absolute; inset: 0; display: block; margin: 0; }
+body.map-full .map-stage .globe { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; margin: 0; }
+.map-full-ctl { position: absolute; inset: 0; pointer-events: none; z-index: 3;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+.map-full-ctl > * { pointer-events: auto; }
+.map-full-col { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+  display: flex; flex-direction: column; gap: calc(2 * var(--px)); }
+.map-fab { min-width: 52px; min-height: 44px; padding: 0 calc(2 * var(--px)); opacity: 0.94; }
+.map-fab-exit { position: absolute; top: max(10px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left));
+  min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.map-fab-north { position: relative; }
+.map-fab-north::after { content: ''; position: absolute; left: 50%; top: 3px; width: 0; height: 0;
+  border: 4px solid transparent; border-bottom: 7px solid #ff5a5a; transform-origin: 50% 19px;
+  transform: translateX(-50%) rotate(var(--north, 0deg)); }
+.map-search { position: absolute; top: max(10px, env(safe-area-inset-top)); left: calc(max(10px, env(safe-area-inset-left)) + 54px);
+  right: calc(max(10px, env(safe-area-inset-right)) + 64px); max-width: 360px; display: grid; gap: calc(2 * var(--px)); padding: calc(3 * var(--px)); }
+.map-search-in { width: 100%; min-height: 40px; font: inherit; padding: 0 8px; background: #10121e; color: var(--white); border: 2px solid var(--steel); }
+.map-search-list { display: grid; gap: calc(1 * var(--px)); max-height: 40vh; overflow-y: auto; }
+.map-search-hit { text-align: left; min-height: 40px; padding: 0 8px; }
+body.map-full .map-stage .map-tap { position: absolute; z-index: 4; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom)); max-height: 40vh; overflow-y: auto; min-width: 0; }
+@media (orientation: landscape) {
+  body.map-full .map-stage .map-tap { right: auto; width: min(44vw, 380px); max-height: 70vh; }
+}

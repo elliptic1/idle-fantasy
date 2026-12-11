@@ -17,13 +17,13 @@ import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
-import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, MAP_PX, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { etaSeconds, formatEta } from './bigworld/travel';
-import { angle, dot, RADIUS, type V3 } from './bigworld/sphere';
+import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
 import { danger, displayLevel } from './bigworld/gen';
@@ -1042,6 +1042,25 @@ let mapReveal = false;
 /** t391u: Map preferences kept in the save (the marker key has been seen). */
 const mapUi = (g: typeof game) => moduleState<{ legend: boolean }>(g, 'mapui', 1, { legend: false });
 let legendOpen = false;
+// ---- 2026-12-10: the full-screen World Map (Todd: "almost like Google Earth") ----
+/** Full screen: the globe edge to edge, floating controls, the place card at the bottom. */
+let mapFull = false;
+/** The place search in full screen (null: closed). */
+let mapSearch: string | null = null;
+/** A place picked by a tap or a search, to fly to once the map has re-rendered. */
+let pendingFly: V3 | null = null;
+let releaseFull: (() => void) | null = null;
+/** CSS pixels per map pixel in full screen (the same chunky pixels as the panel, and cheap to draw). */
+const FULL_PX = 3;
+function setMapFull(on: boolean) {
+  mapFull = on;
+  document.body.classList.toggle('map-full', on);
+  releaseFull?.(); releaseFull = null;
+  // Back leaves full screen first (the panel stays open), then closes the panel.
+  if (on) releaseFull = pushBack({ name: 'map-full', close: () => { setMapFull(false); if (panel === 'map') showMap(); } });
+  if (!on && mapView) mapView.w = mapView.h = undefined;
+  mapSearch = null;
+}
 function mapLegend() {
   const box = node('div', 'map-legend px-panel');
   box.append(node('strong', '', 'Map key'));
@@ -1076,10 +1095,13 @@ function showMap() {
   let fog = updateFog(), fogKey = fog.key;
   const glow = glowSite();
   let sights = mapSights(entries), regionNames = seenRegions();
+  // Full screen: a buffer the shape of the screen (the globe spans the shorter side at zoom 1).
+  if (mapFull) { view.w = Math.max(60, Math.round(innerWidth / FULL_PX)); view.h = Math.max(60, Math.round(innerHeight / FULL_PX)); }
+  else view.w = view.h = undefined;
   const canvas = node('canvas', 'planet globe');
-  canvas.width = canvas.height = MAP_PX;
+  canvas.width = viewW(view); canvas.height = viewH(view);
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(MAP_PX, MAP_PX);
+  const img = ctx.createImageData(canvas.width, canvas.height);
   let markers = globeMarkers(entries, view.zoom, sights), markerZoom = view.zoom;
   let dirty = true, last = 0;
   const draw = () => { dirty = true; };
@@ -1108,7 +1130,17 @@ function showMap() {
     } else if (follow) { followGlobe(view, party); }
     // Redraw once the party has moved a fifth of a map pixel (only the marker moves), or in follow a
     // whole pixel (the ground moves, which rebuilds the terrain pixels).
-    if (!drawnParty || angle(drawnParty, party) * MAP_PX / 2 * view.zoom >= (follow ? 1 : 0.2)) dirty = true;
+    if (!drawnParty || angle(drawnParty, party) * Math.min(canvas.width, canvas.height) / 2 * view.zoom >= (follow ? 1 : 0.2)) dirty = true;
+    // A flick keeps the globe spinning, slowing to a stop (full screen and panel alike).
+    if (spin && !pts.size && !fly) {
+      const dt = Math.min(0.05, (now - spinAt) / 1000);
+      spinAt = now;
+      rotateGlobe(view, spin.x * dt, spin.y * dt);
+      const f = Math.exp(-dt * 3.5);
+      spin = { x: spin.x * f, y: spin.y * f };
+      if (Math.hypot(spin.x, spin.y) < 2) spin = null;
+      dirty = true;
+    }
     if (dirty || now - last > 125) {
       drawnParty = party;
       dirty = false; last = now;
@@ -1138,8 +1170,10 @@ function showMap() {
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
-  const scale = () => MAP_PX / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; follow = mapFollow = false; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  // Fling: the drag's speed (map px a second) when the finger lifts; spun down in the loop.
+  let spin: { x: number; y: number } | null = null, spinAt = 0, vel = { x: 0, y: 0 }, velAt = 0;
+  const scale = () => canvas.width / canvas.getBoundingClientRect().width;
+  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; spin = null; vel = { x: 0, y: 0 }; velAt = performance.now(); follow = mapFollow = false; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const lastPt = pts.get(e.pointerId);
     if (!lastPt) return;
@@ -1156,11 +1190,16 @@ function showMap() {
     moved += Math.abs(dx) + Math.abs(dy);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     rotateGlobe(view, dx, dy);
+    const t = performance.now(), dts = Math.max(0.008, (t - velAt) / 1000);
+    velAt = t;
+    vel = { x: vel.x * 0.5 + dx / dts * 0.5, y: vel.y * 0.5 + dy / dts * 0.5 };
     draw();
   });
   const up = (e: PointerEvent) => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
+    // A flick (still moving when the finger lifts) spins on.
+    if (moved >= 4 && !pinch && !pts.size && performance.now() - velAt < 80 && Math.hypot(vel.x, vel.y) > 30 && !reducedMotion.matches) { spin = vel; spinAt = performance.now(); }
     if (moved < 4 && !pinch) {
       const r = canvas.getBoundingClientRect();
       const x = (e.clientX - r.left) * scale(), y = (e.clientY - r.top) * scale();
@@ -1168,11 +1207,12 @@ function showMap() {
       let hit = null as ReturnType<typeof clusterMarkers>[number] | null, bd = 7 * Math.max(1, Math.min(2, view.zoom / 96));
       for (const o of clusterMarkers(view, markers, mapSelected)) { const d = Math.hypot(o.sp.x - x, o.sp.y - y); if (d < bd) { bd = d; hit = o; } }
       if (hit && hit.n > 1) { flyTo(hit.m.p, Math.min(ZOOM_MAX, view.zoom * 3)); return; }
-      if (hit) { mapSelected = hit.m.id; mapSpot = null; }
+      if (hit) { mapSelected = hit.m.id; mapSpot = null; if (mapFull) pendingFly = hit.m.p; }
       else {
         const q = unprojectGlobe(view, x, y);
         mapSpot = q ? spotAt(game.seed, q, world.pos) : null;
         mapSelected = undefined;
+        if (mapFull && q) pendingFly = q;
       }
       showMap();
     }
@@ -1189,6 +1229,7 @@ function showMap() {
     button('Home', 'buy', () => flyTo(world.planet.spawn)),
     button('+', 'buy', () => zoomTo(view.zoom * 2)),
     button('Key', 'buy', () => { legendOpen = !legendOpen; showMap(); }),
+    fullButton(),
   );
   const known = entries.filter(e => e.catalog), visited = known.filter(e => e.visited).length;
   const fromHome = Math.round(angle(world.pos, world.planet.spawn) * RADIUS);
@@ -1204,6 +1245,17 @@ function showMap() {
   const sel = entries.find(j => j.id === mapSelected) ?? sights.find(j => j.id === mapSelected);
   const tap = sel ? placeTapCard(sel) : mapSpot ? spotTapCard(mapSpot) : null;
   if (tap) stage.append(tap);
+  if (pendingFly) { flyTo(pendingFly); pendingFly = null; }   // the camera glides to what was picked
+  if (mapFull) {
+    // Full screen: the globe edge to edge, floating controls, the card at the bottom (CSS).
+    stage.append(fullControls(view, {
+      zoom: f => zoomTo(view.zoom * f), party: toParty, home: () => flyTo(world.planet.spawn),
+      north: () => { fly = null; spin = null; centreGlobe(view, view.c); draw(); },
+    }, [...entries, ...sights.filter(s => !s.shrouded)]));
+    content.append(stage);
+    requestAnimationFrame(loop);
+    return;
+  }
   content.append(stage, tools);
   // t391u: the marker key, shown the first time the Map opens (and from the Key button).
   const ui = mapUi(game);
@@ -1318,6 +1370,64 @@ function walkThere(id: string, name: string, p: V3) {
   else if (native) void rescheduleNotifications(game);
   mapSpot = null;
   save(); sheet.close(); refreshHud();
+}
+/** The World Map's "Full screen" button (2026-12-10). */
+function fullButton() {
+  const b = button('⛶', 'buy map-full-btn', () => { setMapFull(true); mapReveal = true; showMap(); });
+  b.setAttribute('aria-label', 'Full screen map');
+  b.title = 'Full screen';
+  return b;
+}
+/** Full screen's floating controls: collapse (top left); search, north, party, home, zoom (right). */
+function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: () => void; home: () => void; north: () => void }, places: MapEntry[]) {
+  const box = node('div', 'map-full-ctl');
+  const fab = (label: string, aria: string, on: () => void, cls = '') => {
+    const b = button(label, `buy map-fab ${cls}`, () => { sfx('select'); on(); });
+    b.setAttribute('aria-label', aria); b.title = aria;
+    return b;
+  };
+  const exit = fab('', 'Leave full screen', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
+  exit.prepend(PixelIcon('close'));
+  // The compass needle points north on screen (where +z is, seen from the view's centre).
+  const north = fab('N', 'North up', act.north, 'map-fab-north');
+  const e = cross(view.u, view.c), nz: V3 = [0, 0, 1];
+  north.style.setProperty('--north', `${Math.atan2(dot(nz, e), dot(nz, view.u)) * 180 / Math.PI}deg`);
+  const col = node('div', 'map-full-col');
+  col.append(
+    fab('Find', 'Search places', () => { mapSearch = mapSearch === null ? '' : null; showMap(); }),
+    north,
+    fab('Party', 'Fly to the party', act.party),
+    fab('Home', 'Fly home', act.home),
+    fab('+', 'Zoom in', () => act.zoom(2)),
+    fab('−', 'Zoom out', () => act.zoom(0.5)),
+  );
+  box.append(exit, col);
+  if (mapSearch !== null) {
+    const panelEl = node('div', 'map-search px-panel');
+    const input = node('input', 'map-search-in') as HTMLInputElement;
+    input.type = 'search'; input.placeholder = 'Search places'; input.value = mapSearch;
+    input.setAttribute('aria-label', 'Search places');
+    const list = node('div', 'map-search-list');
+    const fill = () => {
+      const q = input.value.trim().toLowerCase();
+      mapSearch = input.value;
+      const hits = places.filter(j => !q || j.name.toLowerCase().includes(q))
+        .sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) || angle(world.pos, a.p) - angle(world.pos, b.p))
+        .slice(0, 6);
+      list.replaceChildren(...hits.map(j => {
+        const r = button(j.name, 'map-search-hit', () => { mapSelected = j.id; mapSpot = null; pendingFly = j.p; mapSearch = null; showMap(); });
+        r.append(node('small', '', ` · ${tilesAway(angle(world.pos, j.p) * RADIUS)}`));
+        return r;
+      }));
+      if (!hits.length) list.append(node('small', 'map-note', 'No place by that name yet: places you hear of in town appear here.'));
+    };
+    input.addEventListener('input', fill);
+    fill();
+    panelEl.append(input, list);
+    box.append(panelEl);
+    queueMicrotask(() => input.focus());
+  }
+  return box;
 }
 /** 2026-12-10 Explore mode: roam the area round a tapped spot until most of it is charted. */
 function exploreThere(p: V3) {
@@ -2115,9 +2225,15 @@ scrim.addEventListener('click', closeSheet);
 hint.addEventListener('click', hideHint);
 // Escape and the Android Back gesture / button close the topmost overlay (src/ui/backstack.ts).
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && handleBack()) { e.preventDefault(); e.stopPropagation(); } }, true);
-window.addEventListener('resize', () => { if (sheet.open) measureChrome(); });
+let fullResize = 0;
+window.addEventListener('resize', () => {
+  if (sheet.open) measureChrome();
+  // Full-screen map: a new buffer for the new shape (rotation, split screen).
+  if (mapFull && panel === 'map') { clearTimeout(fullResize); fullResize = window.setTimeout(() => { if (mapFull && panel === 'map') showMap(); }, 150); }
+});
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  if (mapFull) setMapFull(false);
   if (panel === 'armory') { armoryOpen = null; world.shopHold = 0; }   // the party walks on
   releaseSheet?.(); releaseSheet = null;
   panel = '';

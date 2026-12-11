@@ -13,7 +13,6 @@ import { PIXEL_FONT } from '../ui/font';
 import { areaRing } from './exploremode';
 
 export const MAP_PX = 180;
-const HALF = MAP_PX / 2;
 /** Zoom range: the whole globe at 1; at the top a map pixel is under a tile, so a walking party
  *  visibly moves (t395u; at 1024 it crept a pixel every few seconds). Close up, explored ground is
  *  the 4-tile fog cells, drawn as blocks. */
@@ -21,7 +20,14 @@ export const ZOOM_MIN = 1, ZOOM_MAX = 8192;
 /** Above this zoom, explored ground is drawn from the fog cells (the real tiles). */
 const DETAIL_ZOOM = 180;
 
-export interface GlobeView { c: V3; u: V3; zoom: number }
+/** The view: centre, up, zoom, and the buffer size in map pixels (default MAP_PX square; the
+ *  full-screen map, 2026-12-10, draws a buffer the shape of the screen). The globe's diameter is
+ *  the shorter side at zoom 1. */
+export interface GlobeView { c: V3; u: V3; zoom: number; w?: number; h?: number }
+/** Buffer width / height of a view, and its pixels per unit (globe radius 1). */
+export const viewW = (v: GlobeView) => v.w ?? MAP_PX;
+export const viewH = (v: GlobeView) => v.h ?? MAP_PX;
+export const viewK = (v: GlobeView) => Math.min(viewW(v), viewH(v)) / 2 * v.zoom;
 /** A place symbol on the globe. */
 export interface GlobeMarker {
   id: string; p: V3; glyph: string; ring?: string; tint?: string; label?: string;
@@ -86,13 +92,13 @@ export function projectGlobe(v: GlobeView, p: V3) {
   const e = cross(v.u, v.c);
   const z = dot(p, v.c);
   if (z <= 0) return null;
-  const k = HALF * v.zoom;
-  return { x: HALF + dot(p, e) * k, y: HALF - dot(p, v.u) * k, z };
+  const k = viewK(v);
+  return { x: viewW(v) / 2 + dot(p, e) * k, y: viewH(v) / 2 - dot(p, v.u) * k, z };
 }
 
 /** The surface point under a screen position, or null off the disc (t385u: tap anywhere). */
 export function unprojectGlobe(v: GlobeView, x: number, y: number): V3 | null {
-  const k = HALF * v.zoom, a = (x - HALF) / k, b = (HALF - y) / k, r2 = a * a + b * b;
+  const k = viewK(v), a = (x - viewW(v) / 2) / k, b = (viewH(v) / 2 - y) / k, r2 = a * a + b * b;
   if (r2 > 1) return null;
   const z = Math.sqrt(1 - r2), e = cross(v.u, v.c);
   return norm([e[0] * a + v.u[0] * b + v.c[0] * z, e[1] * a + v.u[1] * b + v.c[1] * z, e[2] * a + v.u[2] * b + v.c[2] * z]);
@@ -136,7 +142,7 @@ function digits(ctx: CanvasRenderingContext2D, text: string, x: number, y: numbe
 }
 
 export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
-  const k = HALF * v.zoom;
+  const k = viewK(v);
   const e = cross(v.u, v.c);
   let c = v.c, u = v.u;
   const a = -dx / k, b = dy / k;
@@ -301,10 +307,10 @@ interface PixCache {
   anim: Uint8Array;
 }
 let pix: PixCache | null = null;
-const PIX = MAP_PX * MAP_PX;
 const cov = { cover: 0, sea: 0 };
-const NG = HALF + 1;
-const gridNoise = new Float32Array(NG * NG);
+/** Half-resolution cloud-noise grid: NGX x NGY points (resized with the buffer). */
+let NGX = (MAP_PX >> 1) + 1, NG = NGX;
+let gridNoise = new Float32Array(NGX * ((MAP_PX >> 1) + 1));
 /** Cloud noise at pixel (x, y), from the half-resolution grid. */
 function noiseAt(x: number, y: number) {
   const gx = x >> 1, gy = y >> 1, tx = (x & 1) * 0.5, ty = (y & 1) * 0.5;
@@ -313,12 +319,16 @@ function noiseAt(x: number, y: number) {
 }
 
 function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
+  const W = viewW(v), H = viewH(v), PIX = W * H, CX = W / 2, CY = H / 2;
+  NGX = NG = (W >> 1) + 1;
+  const NGY = (H >> 1) + 1;
+  if (gridNoise.length !== NGX * NGY) gridNoise = new Float32Array(NGX * NGY);
   const c: PixCache = pix && pix.kind.length === PIX ? pix : {
     key, complete: true, kind: new Uint8Array(PIX), h: new Uint32Array(PIX), band: new Uint8Array(PIX),
     rgb: new Uint8ClampedArray(PIX * 3), cloud: new Float32Array(PIX), glow: new Float32Array(PIX), anim: new Uint8Array(PIX),
   };
   c.key = key; c.complete = true;
-  const e = cross(v.u, v.c), k = HALF * v.zoom, ex = s.explorer, ter = s.terrain, fog = s.fog, gl = s.glow;
+  const e = cross(v.u, v.c), k = viewK(v), ex = s.explorer, ter = s.terrain, fog = s.fog, gl = s.glow;
   const lvl = levelFor(v.zoom), n = BASE << lvl;
   const detail = v.zoom >= DETAIL_ZOOM, textured = v.zoom >= 24;
   const oct = cloudOctaves(v.zoom);
@@ -328,17 +338,17 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   // Cloud noise on a half-resolution grid, bilinear between (soft clouds lose nothing; 4x cheaper).
   // Grid points off the disc use the nearest point on the rim.
   if (fog) {
-    for (let gy = 0, g = 0; gy < NG; gy++) for (let gx = 0; gx < NG; gx++, g++) {
-      let X = (gx * 2 + 0.5 - HALF) / k, Y = -(gy * 2 + 0.5 - HALF) / k;
+    for (let gy = 0, g = 0; gy < NGY; gy++) for (let gx = 0; gx < NGX; gx++, g++) {
+      let X = (gx * 2 + 0.5 - CX) / k, Y = -(gy * 2 + 0.5 - CY) / k;
       const r2 = X * X + Y * Y;
       if (r2 > 0.998) { const r = Math.sqrt(r2 / 0.998); X /= r; Y /= r; }
       const Z = Math.sqrt(Math.max(0, 1 - X * X - Y * Y));
       gridNoise[g] = cloudNoise([X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]], oct, s.terrain.seed);
     }
   }
-  for (let y = 0, o = 0; y < MAP_PX; y++) {
-    for (let x = 0; x < MAP_PX; x++, o++) {
-      const X = (x + 0.5 - HALF) / k, Y = -(y + 0.5 - HALF) / k;
+  for (let y = 0, o = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, o++) {
+      const X = (x + 0.5 - CX) / k, Y = -(y + 0.5 - CY) / k;
       const r2 = X * X + Y * Y;
       c.cloud[o] = 0; c.glow[o] = 0; c.anim[o] = 0; c.band[o] = 0;
       if (r2 > 1) {
@@ -404,27 +414,27 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   }
   // Second pass: hillshade from the height step up-left, and surf where the sea meets the land.
   const foam = v.zoom >= 6;
-  for (let y = 1, o = MAP_PX + 1; y < MAP_PX - 1; y++, o += 2) {
-    for (let x = 1; x < MAP_PX - 1; x++, o++) {
+  for (let y = 1, o = W + 1; y < H - 1; y++, o += 2) {
+    for (let x = 1; x < W - 1; x++, o++) {
       if (c.kind[o] !== 2) continue;
       const cl = c.cloud[o], vis = 1 - cl;
       // A peak above the cloud deck casts a shadow on it, down and to the right.
       if (cl > 0.3) {
-        const up = o - MAP_PX - 1;
+        const up = o - W - 1;
         if (c.band[up] >= 9 && c.cloud[up] < 0.2) { c.rgb[o * 3] *= 0.74; c.rgb[o * 3 + 1] *= 0.76; c.rgb[o * 3 + 2] *= 0.82; }
       }
       if (vis < 0.05) continue;
       let f = 1;
       if (!sea[o]) {
-        const up = o - MAP_PX - 1;
+        const up = o - W - 1;
         if (c.kind[up] === 2 && !sea[up]) f += Math.max(-2, Math.min(2, c.band[up] - c.band[o])) * -0.07 * vis;
         // A lone speck of land in the sea reads as noise: show it as shallows (islands of 2+ pixels stay).
-        if (sea[o - 1] + sea[o + 1] + sea[o - MAP_PX] + sea[o + MAP_PX] >= 4) {
+        if (sea[o - 1] + sea[o + 1] + sea[o - W] + sea[o + W] >= 4) {
           const a = vis;
           c.rgb[o * 3] += (SHALLOW[0] * 0.9 - c.rgb[o * 3]) * a; c.rgb[o * 3 + 1] += (SHALLOW[1] * 0.9 - c.rgb[o * 3 + 1]) * a; c.rgb[o * 3 + 2] += (SHALLOW[2] * 0.9 - c.rgb[o * 3 + 2]) * a;
           f = 1;
         }
-      } else if (foam && (!sea[o - 1] || !sea[o + 1] || !sea[o - MAP_PX] || !sea[o + MAP_PX])) {
+      } else if (foam && (!sea[o - 1] || !sea[o + 1] || !sea[o - W] || !sea[o + W])) {
         const a = 0.35 * vis;
         c.rgb[o * 3] += (FOAM[0] - c.rgb[o * 3]) * a; c.rgb[o * 3 + 1] += (FOAM[1] - c.rgb[o * 3 + 1]) * a; c.rgb[o * 3 + 2] += (FOAM[2] - c.rgb[o * 3 + 2]) * a;
         c.anim[o] = 0;
@@ -439,10 +449,10 @@ const SPACE = [14, 16, 30], RIM = [40, 60, 110];
 
 export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: GlobeView, s: GlobeScene) {
   const data = img.data;
-  const k = HALF * v.zoom;
+  const k = viewK(v), W = viewW(v), H = viewH(v), PIX = W * H;
   s.terrain.frame();
   const frame = Math.floor(s.time * 4);
-  const key = `${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}`;
+  const key = `${W}x${H}|${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}`;
   if (!pix || pix.key !== key || !pix.complete) pix = buildPixels(v, s, key);
   const c = pix, rgb = c.rgb;
   const beat = glowPulse(s.time);
@@ -539,7 +549,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       if (n > 1 || !m.label || m.shroud || m.id === s.selected) continue;
       const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y) + 5 * sc + 7;
       const r = [x - w / 2, y - 7, x + w / 2, y + 2];
-      if (r[0] < 0 || r[2] > MAP_PX || r[3] > MAP_PX || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
+      if (r[0] < 0 || r[2] > W || r[3] > H || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
       taken.push(r);
       ctx.fillStyle = '#10121eb0'; ctx.fillRect(Math.round(r[0]), r[1], w, 9);
       ctx.fillStyle = m.faint || m.dim ? '#b4b8cc' : m.glyph === 'goal' || m.glyph === 'rumour' ? '#ffe08a' : '#e8ecff';
@@ -574,7 +584,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.font = `bold 8px ${PIXEL_FONT}`;
       ctx.textAlign = 'center';
       const w = Math.ceil(ctx.measureText(label).width) + 6;
-      const lx = Math.max(w / 2 + 1, Math.min(MAP_PX - w / 2 - 1, Math.round(sel.sp.x)));
+      const lx = Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, Math.round(sel.sp.x)));
       const ly = sel.sp.y > 24 + 8 * sc ? Math.round(sel.sp.y) - 8 * sc - 6 : Math.round(sel.sp.y) + 8 * sc + 6;
       ctx.fillStyle = '#10121ed8';
       ctx.fillRect(Math.round(lx - w / 2), ly - 7, w, 10);
@@ -615,7 +625,7 @@ function regionLabels(ctx: CanvasRenderingContext2D, v: GlobeView, regions: { p:
     let y = 0, box: number[] | null = null;
     for (const dy of [0, -14, 14]) {
       const yy = Math.round(sp.y) + dy, b = [x - w / 2 - 2, yy - 8, x + w / 2 + 2, yy + 3];
-      if (b[0] < 1 || b[2] > MAP_PX - 1 || b[1] < 1 || b[3] > MAP_PX - 1 || taken.some(t => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
+      if (b[0] < 1 || b[2] > viewW(v) - 1 || b[1] < 1 || b[3] > viewH(v) - 1 || taken.some(t => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
       y = yy; box = b; break;
     }
     if (!box) continue;
