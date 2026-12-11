@@ -204,6 +204,11 @@
   animation: intro-caret 0.9s steps(2, jump-none) infinite;
 }
 
+/* A new game: the story plays over the hometown (hometown/scene.ts), which shows through. */
+.intro-prologue.intro-over-town {
+  background: linear-gradient(#1d1a4a99 0 16%, #17163e80 0 34%, #11113270 0 56%, #0c0c2480 0 80%, #090a1a99 0);
+}
+
 @keyframes intro-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes intro-card-in {
   from { opacity: 0; filter: brightness(2.2); }

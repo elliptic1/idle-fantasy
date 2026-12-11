@@ -18,6 +18,8 @@ import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { playPrologue, showTitle } from './intro';
+import { finishHometown, hometownPending, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
+import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
 import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
@@ -122,6 +124,7 @@ let active = !document.hidden;
 let androidActive = true;
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
+let townScene = false;         // the hometown opening is on screen: the world waits (no walking, no XP)
 let hudTime = 0;
 let lastSave = 0;
 let dragging: { id: number; x: number; y: number; t: number; moved: number } | undefined;
@@ -2083,6 +2086,9 @@ function showSettings() {
     ...(DEV_TOOLS ? [button('Spell gallery (dev)', 'nav-action', () => { sheet.close(); void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()); })] : []),
     ...(ANALYTICS_ENABLED ? [toggle(() => analytics.collectionEnabled ? 'Anonymous usage stats: on' : 'Anonymous usage stats: off', () => analytics.setCollectionEnabled(!analytics.collectionEnabled))] : []),
     button('Replay the prologue', 'nav-action', () => { sheet.close(); analytics.prologueReplay(); startPrologue(); }),
+    // Hometown opening: debug builds (com.tbse.idlefantasy.debug) and the dev server only. Plays it
+    // again without changing the save.
+    ...(DEV_TOOLS || shop.dev ? [button('Replay hometown (dev)', 'nav-action', () => { sheet.close(); startHometown(true); })] : []),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until the party beats a Lv ${milestoneFoeLevel(EARLY_RENOWN)} foe), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
@@ -2210,14 +2216,71 @@ function startPrologue() {
   music('prologue');
   analytics.screen('prologue');
   if (!game.introSeen) analytics.tutorialBegin();
+  // A brand-new game (Todd): the story is told over the hometown, everyone still indoors and the
+  // world frozen; finishing it or Skip starts the hometown scene (heroes come out of their houses).
+  const town = hometownPending(game) ? startHometown(false, true) : null;
   playPrologue(root, {
+    overTown: !!town,
     onDone: () => {
       if (!game.introSeen) analytics.tutorialComplete();
       game.introSeen = true;
       save();
+      if (town) { music('camp'); analytics.screen('hometown'); town.begin(); }
+      else startGame();
+    },
+  });
+}
+
+/**
+ * Hometown opening (Todd, 2026-12-11): a new game starts in town. The heroes come out of their
+ * houses, talk to the townsfolk, get their first weapons, gather and leave through the gate; then
+ * the camera pulls back from the party to the whole planet. Played or skipped, it ends the same:
+ * starter weapons in hand (finishHometown, no XP), the party at the world start. `replay` (dev
+ * button) plays it again without touching the save.
+ */
+function startHometown(replay = false, held = false): HometownScene | null {
+  if (townScene) return null;
+  playing = false;
+  townScene = true;
+  if (!held) { music('camp'); analytics.screen('hometown'); }
+  const heroes: TownHero[] = game.heroes.map((h, i) => ({ name: heroNames[i], job: h.job, weapon: gearName(i * 3) }));
+  const icons = game.heroes.map((_, i) => item(game, i * 3, game.gear[i * 3], false));
+  const town = placesOf(game.seed)[0]?.name ?? 'Home';
+  return playHometown(root, {
+    heroes, icons, town, held, reveal: hometownReveal(),
+    onDone: skipped => {
+      townScene = false;
+      if (!replay) {
+        finishHometown(game);
+        save();
+        if (skipped) showNotice({ title: 'Starter weapons equipped', detail: heroes.map(h => `${h.name}: ${h.weapon}`).join(' · '), tone: 'loot' });
+      }
       startGame();
     },
   });
+}
+
+/** The hometown reveal: the real globe, pulling back from the party to the whole world. */
+function hometownReveal(): HometownOpts['reveal'] {
+  // No cloud cover here: for these few seconds the whole world shows (the clouds are back on the map).
+  const terrain = globeTerrain(game.seed), glow = glowSite();
+  const view: GlobeView = { c: world.pos, u: world.heading, zoom: 400 };
+  let buf: HTMLCanvasElement | null = null, bctx: CanvasRenderingContext2D | null = null, img: ImageData | null = null;
+  return (k, time, aspect) => {
+    const w = aspect >= 1 ? Math.round(150 * aspect) : 150, h = aspect >= 1 ? 150 : Math.round(150 / aspect);
+    if (!buf || buf.width !== w || buf.height !== h) {
+      buf = document.createElement('canvas'); buf.width = w; buf.height = h;
+      bctx = buf.getContext('2d')!; img = bctx.createImageData(w, h);
+    }
+    view.w = w; view.h = h;
+    view.zoom = Math.exp(Math.log(400) + (Math.log(1.1) - Math.log(400)) * k);
+    renderGlobe(bctx!, img!, view, {
+      explorer: world.explorer, terrain, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
+      markers: [], time, glow,
+    });
+    terrain.frame();
+    return buf;
+  };
 }
 
 function boot() {
@@ -2233,6 +2296,7 @@ function boot() {
       startAudio(auto);
       if (!auto) sfx('select');
       if (!game.introSeen) startPrologue();
+      else if (hometownPending(game)) startHometown();   // closed mid-opening: play it again
       else startGame();
     },
   });
@@ -2252,7 +2316,7 @@ function startAudio(auto = false) {
 let hiddenAt: number | null = null;
 let splashUp = false;
 function resumeSplash() {
-  if (splashUp || !game.introSeen) return;
+  if (splashUp || !game.introSeen || townScene) return;
   splashUp = true;
   const wasPlaying = playing;
   playing = false;
@@ -2459,7 +2523,9 @@ function frame(now: number) {
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
   previous = now;
   if (!active) return;
-  if (panel !== 'away') {
+  // A new game's party waits at the world start (no walking, no fights, no XP, no world clock) until
+  // the first story and the hometown opening are over; a replay of the opening holds it too.
+  if (panel !== 'away' && worldRuns(game, { playing, townScene })) {
     const left = keys.has('ArrowLeft') || keys.has('KeyA');
     const right = keys.has('ArrowRight') || keys.has('KeyD');
     const inside = !!world.interior;

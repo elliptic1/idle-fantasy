@@ -92,6 +92,11 @@ export interface Game {
   dragged?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
   econ?: number;
+  /**
+   * Hometown opening (2026-12-11, hometown/plan.ts): false on a new game until the heroes have left
+   * town with their first weapons; saves from before it load as true (already done, never shown).
+   */
+  hometown?: boolean;
 }
 
 /** t423u: saves from before the small-numbers economy are rescaled once on load (rescaleEconomy). */
@@ -106,7 +111,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32))
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
     iap: { granted: [], owned: [] },
     // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
-    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false,
+    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false, hometown: false,
     modules: { armories: { ...ARMORY_DEFAULTS, version: 1 } },
   };
 }
@@ -849,6 +854,8 @@ export function markGranted(g: Game, token: string) {
 }
 
 export function settleAbsence(g: Game, now: number) {
+  // A new game still at home (the first story / hometown opening): time away earns and walks nothing.
+  if (g.hometown === false) { g.stamp = Math.max(g.stamp, now); return; }
   const elapsed = (now - g.stamp) / 1000;
   // t378u: the part of this absence covered by Haste pays HASTE.mult x.
   const haste = 1 + (HASTE.mult - 1) * hasteShare(g, g.stamp, now);
@@ -985,6 +992,8 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     g.gems = sanitizeGems(g.gems);
     // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
     g.dragged = g.dragged === true;
+    // Hometown opening (additive: still version 4): a save from before it has already left home.
+    if (typeof g.hometown !== 'boolean') g.hometown = true;
     // t381u: a save from before real armories knows and has visited every tier it could already buy.
     if (!g.modules.armories) {
       const top = Math.min(MAX_TIER, Math.max(1, tierCap(g.level), ...g.gear.map((r: Row) => r.tier)));

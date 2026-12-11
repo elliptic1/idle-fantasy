@@ -1763,12 +1763,13 @@ function buildScenes(kit: SceneKit): Card[] {
   ];
 }
 
-export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void }): () => void {
+export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void; overTown?: boolean }): () => void {
   const reduced = prefersReducedMotion();
   const cards = buildScenes({ reduced });
 
   const layer = document.createElement('section');
-  layer.className = 'intro-layer intro-prologue';
+  // overTown (a new game): the hometown is the backdrop behind the story (hometown/scene.ts).
+  layer.className = 'intro-layer intro-prologue' + (opts.overTown ? ' intro-over-town' : '');
   layer.setAttribute('role', 'dialog');
   layer.setAttribute('aria-label', 'Prologue');
 
