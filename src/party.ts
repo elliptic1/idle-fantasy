@@ -754,6 +754,12 @@ function drawAuras(ctx: Ctx) {
   ctx.globalAlpha = 1;
 }
 
+/** Where a centred callout `w` px wide may sit so none of it leaves the 180 px view (2 px margin; 3 px outline). */
+export function floatX(x: number, w: number, view = 180, margin = 3) {
+  const half = w / 2 + margin;
+  return half * 2 >= view ? view / 2 : Math.min(view - half, Math.max(half, x));
+}
+
 function floatAt(anchor: number, hero: number, text: string, color: string, dx: number, dy: number, size: number, life: number, stroke = ink, foe = 0) {
   let slot = -1, oldest = 0, oldAge = -1, stack = 0;
   for (let k = 0; k < FLOATS; k++) {
@@ -1445,10 +1451,12 @@ export function drawShots(ctx: Ctx) {
       x = headX[h];
       y = headY[h] - (fAnchor[k] === 2 ? 4 : 0) - a * 8;
     }
-    x = Math.round(clamp(x + fDx[k], 14, 166));
+    // The whole callout stays on screen: clamp its middle by its own width, not a fixed margin
+    // (a long callout over an edge hero could lose a pixel or two off the canvas, e.g. "Power Slash").
+    ctx.font = FONTS[fSize[k]] || FONTS[9];
+    x = Math.round(floatX(x + fDx[k], ctx.measureText(fText[k]).width));
     y = Math.round(y + fDy[k]);
     ctx.globalAlpha = clamp((life - a) / 0.3, 0, 1);
-    ctx.font = FONTS[fSize[k]] || FONTS[9];
     ctx.strokeStyle = fStroke[k] || ink;
     ctx.strokeText(fText[k], x, y);
     ctx.fillStyle = fColor[k];
