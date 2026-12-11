@@ -8,7 +8,11 @@
 // Cheap: four heroes x the dozen-or-so footprints near the party, a few vector ops each, no allocation.
 
 /** A solid footprint on the ground: centre and radius (chart tiles). */
-export interface Obstacle { x: number; y: number; r: number }
+export interface Obstacle {
+  x: number; y: number; r: number;
+  /** A foe's body (contact.ts): steered round like the rest, but never pushed out of: touching it is a fight. */
+  soft?: boolean;
+}
 export interface Pt { x: number; y: number }
 
 /** A hero's feet (radius, tiles): how close the feet centre may come to a footprint's edge. */
@@ -234,6 +238,7 @@ export function free(p: Pt, obs: readonly Obstacle[], rx: number, ry: number, si
   if (!far && !inside(p, obs)) return;
   let bx = p.x, by = p.y, bd = Infinity;
   for (const q of obs) {
+    if (q.soft) continue;
     const rr = q.r + HERO_R + 2e-3;
     if (Math.hypot(p.x - q.x, p.y - q.y) > rr + HARD_MAX) continue;
     for (let a = 0; a < 16; a++) {
@@ -261,6 +266,7 @@ export function pushOut(p: Pt, obs: readonly Obstacle[], rx: number, ry: number,
   for (let it = 0; it < 8; it++) {
     let moved = false;
     for (const q of obs) {
+      if (q.soft) continue;
       const need = q.r + HERO_R, dx = p.x - q.x, dy = p.y - q.y;
       if (dx * dx + dy * dy >= need * need) continue;
       const c = dx * rx + dy * ry, a2 = dx * dx + dy * dy - c * c;
@@ -275,5 +281,5 @@ export function pushOut(p: Pt, obs: readonly Obstacle[], rx: number, ry: number,
 
 /** Whether a point stands inside any footprint (feet radius included). */
 export function inside(p: Pt, obs: readonly Obstacle[], slack = 0) {
-  return obs.some(q => Math.hypot(p.x - q.x, p.y - q.y) < q.r + HERO_R - slack);
+  return obs.some(q => !q.soft && Math.hypot(p.x - q.x, p.y - q.y) < q.r + HERO_R - slack);
 }

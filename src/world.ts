@@ -74,6 +74,7 @@ import { Drift, Squad } from './bigworld/squad';
 import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
@@ -417,6 +418,9 @@ export class World {
   private readonly feet: Obstacle[] = [];
   private readonly stepBase: Pt[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0 }));
   private readonly stepAt: Pt[] = [];
+  /** When the heroes' feet (stepAt) were last placed (clock), for the contact rule (contact.ts). */
+  private stepAtT = -1;
+  private readonly bodies: Obstacle[] = [];
   /** QA screenshots only: per-hero footstep trails in dungeons (null = off). */
   qaTrails: { x: number; y: number }[][] | null = null;
   private readonly heroAt: { x: number; y: number; d: number }[] = [];
@@ -1886,6 +1890,16 @@ export class World {
         this.enemy = null; this.nextEnemy = this.clock + 2;
         return;
       }
+      // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
+      if (this.touchingFoe()) {
+        if (this.passingUp(e)) {
+          this.events.emit('encounter', { name: e.name, choice: e.pick!.choice, outcome: 'touched', text: `Walked into ${e.name}!` });
+          this.heroFloats.push({ text: 'bumped!', color: '#ff8a7a', age: 0, x: 0, y: -12 });
+        }
+        this.startBattle(e);
+        this.enemy = null;
+        return;
+      }
       // [t399u] Groups the party passes up: a provoked one gives chase, and the faster side wins.
       if (this.passingUp(e)) {
         const d = angle(e.p, this.pos) * RADIUS;
@@ -2053,6 +2067,29 @@ export class World {
 
   /** [t399u] A wild group the party chose not to fight (and has not been run down by yet). */
   private passingUp(e: Target) { return !!e.pick && e.pick.choice !== 'fight'; }
+
+  /** The current foe's bodies on the chart (contact.ts), laid out as the map draws the group. */
+  private foeBodiesNow(): Obstacle[] {
+    const e = this.enemy, out = this.bodies;
+    out.length = 0;
+    const c = e && this.chart.toChart(e.p);
+    if (!e || !c || e.left) return out;
+    const g3 = this.g3;
+    const members = e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size })) : [{ side: 0, fwd: 0, size: e.look.size }];
+    return foeBodies(c.x, c.y, g3.fx, g3.fy, g3.rx, g3.ry, members, out);
+  }
+
+  /**
+   * Todd: "If they touch, they fight." Whether any hero's feet overlap the current foe's bodies: the
+   * feet as last drawn (sidestep.ts), or the party's own point when no frame placed them lately.
+   */
+  private touchingFoe(): boolean {
+    const bodies = this.foeBodiesNow();
+    if (!bodies.length) return false;
+    if (this.stepAtT >= 0 && this.clock - this.stepAtT < 0.25 && this.stepAt.length === 4 && !this.boat) return touching(this.stepAt, bodies);
+    const pc = this.chart.toChart(this.pos);
+    return !!pc && touching([pc], bodies);
+  }
 
   /** [t399u] Whether the party should walk into this group: it chose to, or the group caught it. */
   private worthFighting(e: Target) { return !this.passingUp(e) || e.chase?.outcome === 'caught'; }
@@ -2989,7 +3026,12 @@ export class World {
           const sp = spots[i], q = this.stepBase[i];
           q.x = pc.x + g3.fx * sp.fwd + g3.rx * sp.lat; q.y = pc.y + g3.fy * sp.fwd + g3.ry * sp.lat;
         }
-        const feetAt = this.sidestep.step(this.stepBase, hx, hy, hrx, hry, this.nearFeet(pc), dt, this.stepAt);
+        const obsNear = this.nearFeet(pc);
+        // A group the party passes up: the heroes dodge round it (soft, contact.ts); touching it is a fight.
+        const e = this.enemy;
+        if (e && !e.left && this.passingUp(e) && e.chase?.outcome !== 'caught') for (const q of this.foeBodiesNow()) obsNear.push(q);
+        const feetAt = this.sidestep.step(this.stepBase, hx, hy, hrx, hry, obsNear, dt, this.stepAt);
+        this.stepAtT = this.clock;
         for (let i = 3; i >= 0; i--) {
           let s = proj(feetAt[i].x, feetAt[i].y);
           // Arrival (t400u): the party gathers round the landmark as it would round a foe.
