@@ -43,9 +43,9 @@ test('a pack is its stated days of XP (its share of them) plus gold counted in g
       const want = TIERS[t].days * TIERS[t].bonus * unit;
       const gold = packGrant(s, t, 'gold'), xp = packGrant(s, t, 'xp');
       assert.ok(Math.abs(gold.gold / unitG - GOLD_UPGRADES[t]) < 0.1 * GOLD_UPGRADES[t] + 0.05, `day ${d} tier ${t}: ${gold.gold} gold is ${GOLD_UPGRADES[t]} upgrades of ${unitG}`);
-      const xd = xp.xp / day.xp, room = toCap(g).xp;
-      // (No level cap: paid XP stops at the plateau of the lands the party is in (economy.plateauLevel).)
-      assert.ok(xd <= want * 1.01 && (xd > 0.6 * want || xp.xp >= 0.95 * room), `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days (room ${room})`);
+      const xd = xp.xp / day.xp;
+      // A sold product: always its full stated XP (no level cap, no plateau limit; Todd 2026-12-11).
+      assert.ok(xd > 0.6 * want && xd <= want * 1.01, `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
     }
   }
   // A stall (the story threat well above the party) makes the unit bigger, up to 2.5 days.
@@ -60,17 +60,15 @@ test('a pack is its stated days of XP (its share of them) plus gold counted in g
   assert.ok(gold.gold > xp.gold && xp.xp > gold.xp);
 });
 
-test('grants respect the caps: never more than the party can still use', () => {
-  // Near the plateau of the lands here (no hero level cap): XP is capped, the rest goes to gold.
+test('gold respects the caps; XP is never cut (packs always grant their full stated XP)', () => {
+  // Past the plateau of the lands here (no hero level cap): XP is still paid in full.
   const g = at(7);
-  g.heroes.forEach(h => { h.level = E.plateauLevel(g) - 1; });
+  g.heroes.forEach(h => { h.level = E.plateauLevel(g) + 3; });
   const cap = toCap(g), b = packGrant({ game: g }, 3);
-  assert.ok(b.xp <= cap.xp && b.gold <= cap.gold, JSON.stringify({ b, cap }));
-  // Fully capped party (levels, jobs, tiers, upgrades): nothing.
+  assert.ok(b.xp > 0 && b.gold <= cap.gold, JSON.stringify({ b, cap }));
   const full = at(7);
   full.heroes.forEach(h => { h.level = E.plateauLevel(full); });
-  const c0 = toCap(full);
-  assert.ok(packGrant({ game: full }, 3).xp <= c0.xp);
+  assert.ok(packGrant({ game: full }, 3).xp > 0, 'at the plateau the XP is still there');
   full.gear.forEach((r, i) => { r.tier = Math.max(r.tier, Math.min(E.MAX_TIER, E.tierCap(full.level))); r.level = E.rowCap(full, i); });
   const c1 = toCap(full);
   assert.equal(c1.gold, 0);

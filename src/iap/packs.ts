@@ -8,13 +8,14 @@
 //   (b) one level for every hero plus one upgrade for every gear row;
 //   a real day's income = a day away (tapered, capped like real time away) plus a 30-minute session.
 // A tier grants tier.days x tier.bonus units, split between gold and XP toward the current
-// bottleneck, and never more of either than the party could spend before its caps (XP: the level
-// plateau of the lands it is in, economy.plateauLevel, as there is no hero level cap; Armory tier cap,
-// gear upgrade cap). So money skips waiting, never the walk: a party parked in easy lands cannot buy
-// its way far past where those lands stop teaching it. The amounts are frozen into a quote when the
+// bottleneck. Gold is never more than the party could spend before its caps (Armory tier cap, gear
+// upgrade cap). XP has no such limit (Todd 2026-12-11): a pack is a sold product and always grants
+// its full stated XP, wherever the party is and however far past its lands' plateau (there is no
+// hero level cap; only the engine bound MAX_HERO_LEVEL, never reached). Gem-paid Hurry, a time skip,
+// does stop at economy.plateauLevel (hurry.ts). The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
 import {
-  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, plateauLevel, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
@@ -49,10 +50,10 @@ export function dayIncome(g: Game): Bundle {
   return { xp: r.xpRaw * away, gold: OFFLINE_CHESTS * chestGold(g) + r.gold * 1800 * ACTIVE_BONUS };
 }
 
-/** Everything the party could still spend before its caps: hero levels, Armory tiers, upgrades. */
+/** Everything the party could still spend before its caps: Armory tiers, upgrades, and hero levels up to the engine bound (no level cap). */
 export function toCap(g: Game): Bundle {
   let xp = 0, gold = 0;
-  const cap = plateauLevel(g);
+  const cap = levelCap(g);
   g.heroes.forEach(h => {
     for (let l = h.level; l < cap; l++) xp += levelCost(l);
   });
@@ -67,7 +68,7 @@ export function toCap(g: Game): Bundle {
 
 /** The next round: one level for every hero below the cap and one upgrade for every row below its cap. */
 export function nextRound(g: Game): Bundle {
-  const cap = plateauLevel(g);
+  const cap = levelCap(g);
   let xp = 0, gold = 0;
   for (const h of g.heroes) if (h.level < cap) xp += levelCost(h.level);
   g.gear.forEach((r, i) => { if (r.level < rowCap(g, i)) gold += upgradeCost(i, r); });
@@ -81,7 +82,7 @@ export function nextRound(g: Game): Bundle {
 export function toPower(g: Game, target: number, day = dayIncome(g)): Bundle {
   const c: Game = structuredClone(g);
   const out = { xp: 0, gold: 0 };
-  const cap = plateauLevel(c), tcap = Math.min(MAX_TIER, tierCap(c.level));
+  const cap = levelCap(c), tcap = Math.min(MAX_TIER, tierCap(c.level));
   const dx = Math.max(1, day.xp), dg = Math.max(1, day.gold);
   for (let step = 0; step < 4000 && partyPower(c) < target; step++) {
     const p0 = partyPower(c);
@@ -163,9 +164,10 @@ export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = pa
   if (lean === 'gold') share = Math.min(0.85, Math.max(0.65, share + 0.2));
   if (lean === 'xp') share = Math.max(0.15, Math.min(0.35, share - 0.2));
   let gold = GOLD_UPGRADES[tier] * LEAN_GOLD[lean] * goldUnit(s.game), xp = total * (1 - share) * dx;
-  // Never more than the party can use: what one side cannot use moves to the other (if it can).
+  // Gold the Armory cannot use moves to XP. XP is never cut (no level cap, not the plateau): the
+  // pack grants its full stated amount (Todd 2026-12-11); only the engine bound could ever bind.
   if (gold > cap.gold) { xp += (gold - cap.gold) / dg * dx; gold = cap.gold; }
-  if (xp > cap.xp) { const spare = (xp - cap.xp) / dx * dg; xp = cap.xp; gold = Math.min(cap.gold, gold + spare); }
+  if (xp > cap.xp) xp = cap.xp;
   return { xp: nice(xp), gold: nice(gold) };
 }
 

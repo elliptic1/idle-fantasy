@@ -1709,7 +1709,7 @@ function showShop(refreeze = panel !== 'shop') {
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? 'Connecting to Google Play…'
     : shop.state === 'unavailable' ? 'Google Play is not available right now. Try again later.'
-    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, never levels the party past what its lands can teach, and never skips a boss.';
+    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
     const st = packState(), ctx = packContext(st);

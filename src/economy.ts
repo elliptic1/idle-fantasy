@@ -583,12 +583,12 @@ export function xpFoeLevel(g: Game, level: number) {
 export const xpGap = (g: Game, level: number) => atLevelCap(g) ? 0 : gapShare(partyLevel(g) - foeLevel(xpFoeLevel(g, level)));
 /** Share of XP the lands here pay (xpGap at the current encounter level): repeatable non-fight XP (wander, rest, town games, errands) follows it too. */
 export const landShare = (g: Game) => xpGap(g, g.level);
-/** Below this share the lands are outgrown: the hint to head onward may show, and paid XP stops there (plateauLevel). */
+/** Below this share the lands are outgrown: the hint to head onward may show, and gem-paid Hurry XP stops there (plateauLevel). */
 export const PLATEAU_SHARE = 0.05;
 /**
  * The level at which the lands here have nothing much left to teach (their XP share falls under
- * PLATEAU_SHARE): where a party that stays put levels to. Paid XP (packs, Hurry) is bounded by it,
- * so money and gems skip waiting, never the walk.
+ * PLATEAU_SHARE): where a party that stays put levels to. Hurry (gems, a time skip) is bounded by it;
+ * XP packs are not (a sold product grants its full stated XP, iap/packs.ts).
  */
 export const plateauLevel = (g: Game) => Math.max(1, Math.ceil(foeLevel(xpFoeLevel(g, g.level)) + gapAt(PLATEAU_SHARE)));
 /** XP to bring every hero up to the plateau here (0 when the party is there already). */

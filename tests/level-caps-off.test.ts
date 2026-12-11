@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { fightXp } from '../src/combat';
 import { hurryRewards } from '../src/hurry';
-import { packGrant, toCap } from '../src/iap/packs';
+import { applyQuote, dayIncome, makeQuote, need, packGrant, TIERS, type Tier } from '../src/iap/packs';
 import { HINT_EVERY, noXpText, weakFoesHint, WEAK_FOES_HINT, xpHereInfo } from '../src/xphint';
 import { grind } from '../tools/plateau';
 
@@ -107,7 +107,7 @@ test('offline and idle earnings use the same falloff (and so do time skips)', ()
   assert.equal(E.applyGrant(skip, { skipHours: 4, xpHours: 4 }).xp, 0);
 });
 
-test('no back doors in easy lands: repeatable rewards fade, paid XP stops at the plateau, first finds stay', () => {
+test('no back doors in easy lands: repeatable rewards fade, Hurry stops at the plateau, first finds stay', () => {
   const g = party(20, 0.5);
   assert.equal(E.landShare(g), 0);
   assert.equal(E.xpMinutesHere(g, E.XP_MINUTES.rest), 0, 'resting / praying again, wander finds, town games, errands');
@@ -118,16 +118,15 @@ test('no back doors in easy lands: repeatable rewards fade, paid XP stops at the
   const top = E.plateauLevel(g);
   assert.ok(top >= 12 && top <= 18, `home-lands plateau (5% share) Lv ${top}`);
   assert.equal(E.xpToPlateau(g), 0, 'Lv 20 is past it');
-  // Packs and Hurry give no XP past the plateau (gold still flows).
-  assert.equal(toCap(g).xp, 0);
-  assert.equal(packGrant({ game: g }, 3, 'xp').xp, 0);
+  // Gem-paid Hurry (a time skip) gives no XP past the plateau (gold still flows).
   assert.equal(hurryRewards(g, 6 * 3600).xp, 0);
+  assert.equal(hurryRewards(party(E.plateauLevel(g), 0.5), 6 * 3600).xp, 0, 'exactly at the plateau: none either');
   assert.ok(hurryRewards(g, 6 * 3600).gold > 0);
   // Below it they still pay, at most up to it.
   const low = party(8, 0.5);
   const room = E.xpToPlateau(low), h = hurryRewards(low, 6 * 3600);
   assert.ok(h.xp > 0 && h.xp <= room);
-  assert.ok(packGrant({ game: low }, 3, 'xp').xp <= toCap(low).xp && toCap(low).xp === room);
+  assert.ok(packGrant({ game: low }, 3, 'xp').xp > 0);
   // XP banked and spent can never take a parked party past the curve's zero.
   E.earnXp(g, 1e7); E.levelAll(g);
   assert.equal(fightXp(g, g.level, [1]), 0);
@@ -153,4 +152,30 @@ test('no cap talk: a gentle hint, now and then, where the lands have little left
   assert.equal(xpHereInfo(g).short, 'Too easy here · head onward');
   assert.equal(xpHereInfo(ok).short, 'Full XP here');
   assert.doesNotMatch(xpHereInfo(g).hint, /Max Lv/);
+});
+
+test('XP packs are sold products: every size grants its full stated XP, at and far above the starter plateau', () => {
+  const top = E.plateauLevel(party(20, 0.5));
+  for (const lv of [top, top + 5, 40]) {
+    for (const t of [0, 1, 2, 3] as Tier[]) {
+      for (const lean of ['xp', 'mix', 'gold'] as const) {
+        const g = party(lv, 0.5);
+        assert.ok(E.landShare(g) < E.PLATEAU_SHARE, 'these lands have (almost) nothing left to teach');
+        // The stated size: tier.days x bonus x unit days of income, the pack's XP share of it.
+        const day = dayIncome(g), n = need({ game: g });
+        const unit = Math.min(2.5, Math.max(1, n.xp / Math.max(1, day.xp) + n.gold / Math.max(1, day.gold)));
+        const want = TIERS[t].days * TIERS[t].bonus * unit;
+        const q = makeQuote({ game: g }, `p${t}`, t, lean, false, 0);
+        const xd = q.xp / day.xp;
+        assert.ok(q.xp > 0 && xd > 0.1 * want && xd <= want * 1.01, `Lv ${lv} tier ${t} ${lean}: ${q.xp} XP = ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+        if (lean === 'xp') assert.ok(xd > 0.6 * want, `XP pack Lv ${lv} tier ${t}: ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+        // Applied exactly as quoted, and it buys levels past the plateau.
+        const xp0 = g.xp, lv0 = g.heroes.map(h => h.level);
+        const got = applyQuote(g, q);
+        assert.equal(got.xp, q.xp);
+        assert.equal(g.xp - xp0, q.xp, 'the full stated XP lands in the pool');
+        if (t === 3 && lean === 'xp' && lv === top) { E.levelAll(g); assert.ok(g.heroes.some((h, i) => h.level > lv0[i]), `Lv ${lv}: the XP buys levels`); }
+      }
+    }
+  }
 });
