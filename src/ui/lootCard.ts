@@ -28,7 +28,7 @@ export interface ItemCard {
   outcome: string;
   /**
    * The reveal card's one stat line, plain and positive (Todd, 2026-12-10): the gain for an
-   * upgrade ("Luck +10%", "Attack +60"), otherwise what became of it ("A spare: sold for 40 gold").
+   * upgrade ("Luck +10%", "Attack +60"), otherwise the outcome (spares sold for gold get no card: world.ts).
    */
   line: string;
   /** About five words of flavor ("Light, warm, and lucky."). */

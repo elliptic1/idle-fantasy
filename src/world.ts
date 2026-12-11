@@ -2636,25 +2636,31 @@ export class World {
    * shown as a treasure reveal (treasure.ts): the chest pops at `at` (default: at the party), the
    * prize rises with its procedural name (sprite-forge) and flies to the Gear tab or gold counter.
    */
-  private dropLoot(tier: number, source: string, at: V3 | null = null, chestTier = tier) {
+  private dropLoot(tier: number, source: string, at: V3 | null = null, chestTier = tier, fromChest = false) {
     const g = this.game;
     const slot = hash(g.seed, g.chests * 13 + g.totalKills, 11) % 12;
     const before = { ...g.gear[slot] };
     const r = loot(g, slot, tier);
+    // Todd (2026-12-11): an item no better than what that hero has (worn or waiting in Gear) is sold
+    // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A chest
+    // still opens and shows its gold like any gold chest; a battle drop just ticks the gold counter.
+    if (r.gold > 0) {
+      if (fromChest) this.reveal({ tier: chestTier, chestTier, reward: { kind: 'gold', text: `+${format(r.gold)} gold` }, to: 'gold', p: at });
+      else this.signals.collected?.('gold');
+      return;
+    }
     const row = r.equipped ? g.gear[slot] : { ...before, tier };
     const name = generate(`${g.seed}:${slot}`, gearType(g, slot), gearLevel(row), row.tier).name;
     const rarity = rarityOf(tier).name;
     const who = heroNames[Math.floor(slot / 3)];
-    const note = r.stashed ? `${rarity} · ${who}: equip in Gear`
-      : r.equipped ? `${rarity} · equipped on ${who}`
-      : `${rarity} spare · sold for ${format(r.gold)} gold`;
+    const note = r.stashed ? `${rarity} · ${who}: equip in Gear` : `${rarity} · equipped on ${who}`;
     // The reveal's banner replaces the old toast. Its note line must fit the 176 px ribbon (about 40
     // characters at 7 px), so the source ("Dropped by ...") shows only when it fits.
     const full = `${note} · ${source}`;
     // t393u: the big reveal card (stats against what the hero wears now: before.tier).
-    const outcome = r.stashed ? 'New gear! Equip it in Gear' : r.equipped ? `Equipped on ${who}` : `A spare: sold for ${format(r.gold)} gold`;
+    const outcome = r.stashed ? 'New gear! Equip it in Gear' : `Equipped on ${who}`;
     const card = itemCard(g, slot, tier, name, outcome, before.tier);
-    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: r.gold > 0 ? 'gold' : 'gear', p: at, card });
+    this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: 'gear', p: at, card });
   }
 
   /** t423u: about one chest in a hundred also holds a Purple Gem (a sparkle and a callout). */
@@ -2673,7 +2679,7 @@ export class World {
     g.chests++;
     if (at) recordOpenChest(g, at, tier);   // Todd: an opened chest stays where it was, open and empty
     if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
-      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier);
+      this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier, true);
     } else {
       // No XP in chests (Todd, 2026-12-10): more gold instead (CHEST_GOLD_BONUS).
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS));

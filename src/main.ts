@@ -279,7 +279,7 @@ function drawCard(c: LootCard) {
     for (const it of c.items) row.append(bigSprite(it.slot, it.tier, 56));
     lootCard.append(node('div', 'loot-glow'), node('strong', 'loot-name', c.title), row,
       node('p', 'loot-stats', c.items.map(i => i.name).join(' · ') + (c.more ? ` · and ${c.more} more` : '')),
-      node('small', 'loot-outcome', c.upgrades ? `${c.upgrades} upgrade${c.upgrades > 1 ? 's' : ''} waiting in Gear` : `${c.count} item${c.count > 1 ? 's' : ''} found · spares sold for gold`));
+      node('small', 'loot-outcome', c.upgrades ? `${c.upgrades} upgrade${c.upgrades > 1 ? 's' : ''} waiting in Gear` : `${c.count} item${c.count > 1 ? 's' : ''} found`));
   }
   lootCard.append(node('small', 'loot-tap', 'Tap to close'));
   lootCard.className = `loot-card px-panel ${c.kind}`;
@@ -2190,11 +2190,14 @@ function showAway() {
     sheet.close();
     music('overworld');
     // t393u: what the party found while away is one summary card, not a chain of popups.
-    if (found.length) {
-      const items: ItemCard[] = found.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
-        f.stashed ? 'Equip it in Gear' : f.equipped ? 'Equipped' : `Sold for ${format(f.gold)} gold`));
-      showCard(found.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
-    } else { pulseStat('xp'); if (p.gold > 0) pulseStat('gold'); }   // Todd: no "Pools refilled" text, just the counters
+    // Todd (2026-12-11): spares sold for gold are not news; only new or better gear gets a card.
+    const kept = found.filter(f => f.stashed || f.equipped);
+    if (kept.length) {
+      const items: ItemCard[] = kept.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
+        f.stashed ? 'Equip it in Gear' : 'Equipped'));
+      showCard(kept.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
+      if (kept.length < found.length) pulseStat('gold');
+    } else { pulseStat('xp'); if (p.gold > 0 || found.length) pulseStat('gold'); }   // Todd: no "Pools refilled" text, just the counters
     refreshHud();
   });
   body.append(scene, node('p', 'panel-meta', note), lines, node('p', 'panel-meta', 'Added to your pools, ready to spend.'), go);

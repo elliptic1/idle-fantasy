@@ -104,9 +104,13 @@ test('Todd 2026-12-10: a chest never pays XP, only gold (x CHEST_GOLD_BONUS) or 
   const shown: { reward: { kind: string; text?: string; note?: string } }[] = [];
   const reveal = W.reveal.bind(W);
   W.reveal = (r: (typeof shown)[number]) => { shown.push(r); reveal(r); };
+  // Gear that a chest's tier-3 find beats: since 2026-12-11 a spare (no better than what the hero
+  // has) is sold silently and its chest shows only gold, so only a kept item shows as 'item'.
+  for (const r of g.gear) r.tier = 1;
+  g.stash = Array(12).fill(0);
   for (let k = 0; k < 30; k++) {
     const xp0 = g.xp, xt0 = g.xpTotal, floats0 = W.rewardFloats.length;
-    W.openChest(1, null);
+    W.openChest(3, null);
     assert.equal(g.xp, xp0, 'no XP into the pool');
     assert.equal(g.xpTotal, xt0, 'no XP earned');
     for (const f of W.rewardFloats.slice(floats0)) assert.doesNotMatch(f.text, /XP/, 'no XP float');

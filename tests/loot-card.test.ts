@@ -114,3 +114,55 @@ test('a chest that holds an item sends its card as the prize rises (one card per
   assert.doesNotMatch(JSON.stringify(got[0]), /treasure chest|Test chest/, 'the card no longer carries the source');
   assert.equal(got.length, 1, 'one card per item');
 });
+
+// Todd (2026-12-11): "If I already have one, then I don't think I should see the message at all."
+// economy.ts loot(): an item no better than the hero's (worn or waiting) is sold for gold at once.
+function lootWorld(tiers: number) {
+  const g = E.newGame(0, 4242);
+  for (const r of g.gear) r.tier = tiers;
+  const cards: unknown[] = [], toasts: unknown[] = [], pulses: string[] = [];
+  const signals = new Proxy({}, { get: (_t, k) => k === 'itemCard' ? (c: unknown) => cards.push(c) : k === 'toast' ? (t: unknown) => toasts.push(t)
+    : k === 'collected' ? (kind: string) => pulses.push(kind) : noop }) as never;
+  const w = new World({ getContext: () => fakeCtx } as never, g, signals);
+  const W = w as unknown as Record<string, any>;
+  W.nextEnemy = 1e9; W.nextChest = 1e9;
+  for (const q of W.chart.pois) if (q.kind === 'lair') W.lairBlock.set(q.id, 1e12);   // no guardian news
+  const run = (s: number) => { for (let f = 0; f < 30 * s; f++) w.update(1 / 30, 0); };
+  return { g, w, W, cards, toasts, pulses, run };
+}
+
+test('an auto-sold spare (a battle drop) shows nothing at all: no card, reveal, toast or text; the gold goes up', () => {
+  const { g, W, cards, toasts, pulses, run } = lootWorld(8);
+  const gold = g.gold, stash = JSON.stringify(g.stash ?? null);
+  W.dropLoot(2, 'Dropped by a slime');
+  assert.ok(g.gold > gold, 'sold for gold');
+  assert.equal(JSON.stringify(g.stash ?? null), stash, 'nothing kept');
+  assert.equal(W.opening, null, 'no reveal');
+  assert.equal(W.revealQueue.length, 0);
+  run(6);
+  assert.equal(cards.length, 0, 'no item card');
+  assert.equal(toasts.length, 0, 'no toast: ' + JSON.stringify(toasts));
+  assert.deepEqual(pulses, ['gold'], 'only the gold counter ticks');
+});
+
+test('an auto-sold spare in a chest: the chest opens with its gold, never an item card or "sold" text', () => {
+  const { g, W, cards, toasts, run } = lootWorld(8);
+  const gold = g.gold;
+  W.dropLoot(2, 'From a treasure chest', [...W.pos], 2, true);
+  assert.ok(g.gold > gold);
+  assert.equal(W.opening?.tier, 2, 'the chest still opens');
+  const shown = JSON.stringify([W.treasureReveal.opts?.reward, W.revealQueue]);
+  assert.match(shown, /"kind":"gold"/);
+  assert.doesNotMatch(shown, /sold|spare/i);
+  run(6);
+  assert.equal(cards.length, 0);
+  assert.equal(toasts.length, 0, JSON.stringify(toasts));
+});
+
+test('a new, better item still gets its reveal card', () => {
+  const { W, cards, run } = lootWorld(0);
+  W.dropLoot(3, 'Dropped by a slime');
+  run(3);
+  assert.equal(cards.length, 1);
+  assert.doesNotMatch(JSON.stringify(cards[0]), /sold|spare/i);
+});
