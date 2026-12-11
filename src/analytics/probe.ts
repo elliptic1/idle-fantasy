@@ -3,6 +3,7 @@
 import { gearLevel, jobs, partyPower, type Game } from '../economy';
 import { BIOME, displayLevel, levelOf } from '../bigworld/gen';
 import { gemCount } from '../gems';
+import { foeName } from '../art';
 import * as M from './metrics';
 import type { FightEnd, FightFacts, Probe } from './game';
 
@@ -50,14 +51,15 @@ export function makeProbe(g: () => Game, w: () => WorldView, ui: () => string): 
 
 /** Battle facts at the start of a fight (world.ts startBattle). `dangerLevel` is the foe's danger value (foe.level ?? g.level). */
 export function fightFacts(g: Game, w: WorldView, foe: {
-  name: string; boss: boolean; guardian?: string; interior?: string; rare?: boolean; tapped?: boolean; look: { species?: string };
+  name: string; boss: boolean; guardian?: string; interior?: string; rare?: boolean; tapped?: boolean; look: { species?: string; archetype: number };
 }, dangerLevel: number, ambush: boolean): FightFacts {
   const heroLv = g.heroes.map(h => h.level);
   const enemy = levelOf(dangerLevel);
   return {
     zone: zoneOf(w).zone,
     threat_band: M.threatBand(displayLevel(dangerLevel), powerLevel(g)),
-    enemy_id: M.slugify(foe.look.species || foe.name, 60) || 'unknown',
+    // Species id, else the archetype kind: never foe.name (bosses are named after per-save places/rulers).
+    enemy_id: M.slugify(foe.look.species || `${foe.interior ? `${foe.interior}_` : foe.guardian ? 'guardian_' : ''}${foeName(foe.look.archetype)}`, 60) || 'unknown',
     enemy_level: enemy,
     party_level: M.partyLevel(heroLv),
     gear_score: M.gearScore(gearRowLevels(g)),

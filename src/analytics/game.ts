@@ -407,6 +407,7 @@ export class GameAnalytics {
 
   /** Every hero is down (the battle_lose with cause wiped is logged by battleEnd). */
   partyWipe(cause: string) {
+    if (cause !== 'battle') this.fight = null;   // an abandoned fight's foe is not to blame
     const f = this.fight;
     const w = this.where();
     this.log('party_wipe', { zone: f?.zone ?? w.zone, cause, threat_band: f?.threat_band, enemy_id: f?.enemy_id, enemy_level: f?.enemy_level, party_level: w.party_level, gear_score: f?.gear_score, level: w.level });
