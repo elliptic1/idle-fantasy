@@ -16,9 +16,11 @@ const fight = (name: string, r: number, kind: 'normal' | 'mini' | 'boss') => {
 test('combat: overworld rounds at even / +30% / -30% power', () => {
   for (const name of Object.keys(PARTIES)) {
     const [up, even, down] = [1.3, 1, 0.7].map(r => fight(name, r, 'normal').rounds);
-    assert.ok(even >= 2 && even <= 3, `${name}: even match ${even.toFixed(2)} rounds`);
+    // Todd 2026-12-10: home foes have more HP (economy.homeHp), so fights there run a round or two longer.
+    const home = 1.5 * E.homeShare(E.partyPower(PARTIES[name]()));
+    assert.ok(even >= 2 && even <= 3 + home, `${name}: even match ${even.toFixed(2)} rounds`);
     assert.ok(up < even && up >= 1.5, `${name}: +30% faster (${up.toFixed(2)})`);
-    assert.ok(down > even && down <= 3.5, `${name}: -30% slower (${down.toFixed(2)})`);
+    assert.ok(down > even && down <= 3.5 + home, `${name}: -30% slower (${down.toFixed(2)})`);
   }
 });
 
@@ -28,13 +30,13 @@ test('combat: dungeon floors climb gradually; at +-30% power the floor plays lik
     let prev = 0;
     for (let f = 0; f < 5; f++) {
       const lv = E.dungeonLevel(P, P, f), x = expectedFight(g, lv, 'normal');
-      assert.ok(x.rounds > prev && x.rounds >= 2 && x.rounds <= 3, `${name}: floor ${f + 1} ${x.rounds.toFixed(2)} rounds`);
+      assert.ok(x.rounds > prev && x.rounds >= 2 && x.rounds <= 3 + 1.5 * E.homeShare(P), `${name}: floor ${f + 1} ${x.rounds.toFixed(2)} rounds`);
       prev = x.rounds;
     }
     // A floor entered over- or under-powered (entrance level set by power ratio).
     const at = (r: number) => expectedFight(g, E.dungeonLevel(levelAtRatio(P, r), P, 1), 'normal').rounds;
     assert.ok(at(1.3) < at(1) && at(1) < at(0.7), `${name}: dungeon floor follows power`);
-    assert.ok(at(1) >= 2 && at(1) <= 3 && at(1.3) >= 1.5 && at(0.7) <= 3.8);
+    assert.ok(at(1) >= 2 && at(1) <= 3 + 1.5 * E.homeShare(P) && at(1.3) >= 1.5 && at(0.7) <= 3.8 + 1.5 * E.homeShare(P));
     const mini = expectedFight(g, E.dungeonLevel(P, P, 2, 'mini'), 'mini').rounds;
     const boss = expectedFight(g, E.dungeonLevel(P, P, 4, 'boss'), 'boss').rounds;
     assert.ok(mini > prev && mini < boss, `${name}: mini-boss ${mini.toFixed(2)} between floors and boss`);
@@ -51,10 +53,14 @@ test('combat: boss rounds at even / +30% / -30% power (10-round limit is the gea
   }
 });
 
-test('combat: hits to KO a fresh hero at even is ~6-10, fewer underpowered, more overpowered', () => {
+// Todd 2026-12-10 ("the enemies are doing no damage to them"): ordinary foes hit economy.FOE_PAIN x
+// harder than the old ~6-10 hits to KO, so an even fight costs the party real HP.
+test('combat: hits to KO a fresh hero at even is ~2.5-4.5, fewer underpowered, more overpowered', () => {
   for (const name of BALANCED) {
     const [up, even, down] = [1.3, 1, 0.7].map(r => 1 / fight(name, r, 'normal').hit);
-    assert.ok(even >= 6 && even <= 10, `${name}: ${even.toFixed(1)} hits to KO at even`);
+    // In the home lands a foe at the party's own level fights a little above it (economy.combatLevel).
+    const lo = E.homeShare(E.partyPower(PARTIES[name]())) > 0 ? 1.5 : 2.5;
+    assert.ok(even >= lo && even <= 4.5, `${name}: ${even.toFixed(1)} hits to KO at even`);
     assert.ok(up > even && down < even, `${name}: hits follow power (${up.toFixed(1)} / ${down.toFixed(1)})`);
   }
 });

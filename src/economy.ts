@@ -204,7 +204,7 @@ export function xpScale(g: Game) {
  * idle rate (and every reward sized by it) is scaled down so a fresh party reaches Lv 2 in ~2-3 min,
  * Lv 3 in ~5-8, Lv 5 in ~30 and Lv 10 in ~2-3 h of active play (tools/early-xp.ts, tests/early-xp).
  */
-export const EARLY_XP_LEVEL = 12, EARLY_XP_FLOOR = 0.07, EARLY_XP_EXP = 1.5;
+export const EARLY_XP_LEVEL = 12, EARLY_XP_FLOOR = 0.2, EARLY_XP_EXP = 1.5;
 export function earlyXp(ref: number) {
   const t = Math.min(1, Math.max(0, (ref - 1) / (EARLY_XP_LEVEL - 1)));
   return EARLY_XP_FLOOR + (1 - EARLY_XP_FLOOR) * t ** EARLY_XP_EXP;
@@ -358,6 +358,28 @@ export function foePain(g: Game, level: number, size: number) {
 /** Rounds a fight of `fight` sim seconds takes: 2.2 at an even match (4 s; live kills land in round 2-3), x0.75 power of length. */
 export const PAR_ROUNDS = 2.2, EVEN_FIGHT = 4, ROUND_EXP = 0.75;
 export const fightRounds = (fight: number) => Math.max(1, PAR_ROUNDS * (Math.max(0, fight) / EVEN_FIGHT) ** ROUND_EXP);
+/**
+ * Live fights with ordinary foes (Todd 2026-12-10: "I've never leveled them up or upgraded their
+ * weapons, and the enemies are doing no damage to them"). Two fixes, measured with tools/fight-sim.ts:
+ *  - The home lands' threat was off the hero-level scale: a fresh, never-upgraded Lv 1 party has
+ *    power ~0.87 (gen.levelOf: the power of a Lv 3 party) while the Lv 1-2 lands are danger 0-0.7, so
+ *    every home foe was 2-3x weaker than the party. combatLevel() lifts a foe's fighting level by
+ *    HOME_LIFT in the Lv 1 lands (to danger HOME_FLAT), fading out by HOME_FADE (Lv 8 lands): a fresh
+ *    party is slightly outmatched in the Lv 1 lands (close fights) and clearly in the Lv 2 lands.
+ *  - One foe turn took ~3% of the party pool at an even match (12.5% of one hero), so a fight cost
+ *    ~5-10% and the walk healed it before the next. Ordinary foes hit FOE_PAIN x harder (bosses keep
+ *    their own calibration). Home foes also have HOME_HP x the HP (fading with the lift), so fights
+ *    there last ~3-5 rounds of hits worth a quarter to a half of a hero, not one near-knockout blow.
+ * Rewards and renown keep the raw level; the offline sim (damageRate) keeps the gentler numbers.
+ */
+export const HOME_LIFT = 1.05, HOME_FLAT = 0.1, HOME_FADE = 2.4, FOE_PAIN = 2.5, HOME_HP = 2;
+export const homeShare = (level: number) => Math.min(1, Math.max(0, (HOME_FADE - level) / (HOME_FADE - HOME_FLAT)));
+/** The level a foe fights at (HP and attack): its level, lifted in the home lands. */
+export const combatLevel = (level: number) => level + HOME_LIFT * homeShare(level);
+/** Damage multiplier for an ordinary (non-boss) foe's turn. */
+export const normalPain = (_level: number) => FOE_PAIN;
+/** HP multiplier for foes at `level` (raw): home fights last longer (more, smaller hits than one big one). */
+export const homeHp = (level: number) => 1 + (HOME_HP - 1) * homeShare(level);
 /** Fraction of max HP the party loses per second of fighting (offline sim): foePain per round. */
 export function damageRate(g: Game, level: number, size: number) {
   const f = fightSeconds(g, level, size);

@@ -40,7 +40,7 @@ test('the idle rate grows with level instead of starting high (HUD XP/min vs the
   const g = E.newGame(0, 7);
   const perLevel = (lv: number) => { g.heroes.forEach(h => { h.level = lv; }); return E.levelCost(lv) / E.idleXpPerMin(g); };
   // Idle minutes for one hero level: Lv 1 is no longer ~2 minutes (it was 2.2: +55 XP/min vs 120 XP).
-  assert.ok(perLevel(1) >= 15, `Lv 1: ${perLevel(1).toFixed(1)} idle minutes a hero level`);
+  assert.ok(perLevel(1) >= 8, `Lv 1: ${perLevel(1).toFixed(1)} idle minutes a hero level`);
   for (let lv = 2; lv <= 14; lv++) assert.ok(perLevel(lv) >= perLevel(lv - 1), `idle minutes per level never fall (Lv ${lv})`);
   // Above the damp the rate is untouched.
   assert.equal(E.earlyXp(E.EARLY_XP_LEVEL), 1);

@@ -13,7 +13,7 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, eff, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpMinutes, type Game } from './economy';
+import { attack, BOSS_TIME, combatLevel, eff, homeHp, normalPain, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpMinutes, type Game } from './economy';
 import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
@@ -219,10 +219,13 @@ export function bossMove(turn: number, last: BossMove | null, enraged: boolean):
 
 export function expectedFight(g: Game, level: number, kind: 'normal' | 'mini' | 'boss') {
   const size = kind === 'normal' ? 1 : kind === 'mini' ? 2 : 3, boss = kind === 'boss';
-  const hp = groupHp(g, level, [size])[0];
+  // As the live battle (world.ts startBattle / foeAction): ordinary home foes fight at combatLevel with homeHp x the HP and hit normalPain x harder; bosses as before.
+  const raw = level;
+  if (!boss) level = combatLevel(raw);
+  const hp = groupHp(g, level, [size])[0] * (boss ? 1 : homeHp(raw));
   const rs = roundSim(g, hp, boss, BOSS_TIME, 1);
   const rounds = hp / (partyDps(g) * rs);
-  const pool = foePain(g, level, size);
+  const pool = foePain(g, level, size) * (boss ? 1 : normalPain(raw));
   const hit = g.heroes.reduce((t, h) => { const j = jobOf(h.job); return t + pool * 4 * ARMOR_CLASS_DAMAGE[j.armorClass] / j.hp; }, 0) / 4;
   return { rounds, hit, roundSim: rs, hp };
 }

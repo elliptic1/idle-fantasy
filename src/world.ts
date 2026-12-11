@@ -45,7 +45,7 @@ import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_RE
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
+  attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
   XP_MINUTES, xpMinutes, bossGold, chestGold, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, levelCap, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
@@ -1803,6 +1803,9 @@ export class World {
         // Castle camps (camps.ts): reaching one makes it a checkpoint; resting there heals the party fully.
         const st = unlockCamp(g.seed, g.world!, q.id), fresh = now - last >= 30 * 60_000;
         if (!st.fresh && !fresh) {
+          // Known from now on: an unrecorded place under the party pauses it every check (checkPlaces), and a
+          // party carried here after a wipe (marked, never recorded) stood frozen at the fire for good.
+          ex.record(entry);
           // Rested here lately (or just carried here after a wipe): sit by the fire until strong again.
           if ((g.hp ?? 1) < REST_UNTIL && !this.resting && !this.battle) this.resting = true;
           return;
@@ -2252,10 +2255,13 @@ export class World {
 
   private startBattle(foe: Target) {
     const g = this.game;
-    const lvl = foe.level ?? g.level;
+    // Todd 2026-12-10: ordinary home foes fight on the hero-level scale (economy.combatLevel); bosses keep
+    // their own calibration and rewards keep the raw level.
+    const lvl = foe.boss ? foe.level ?? g.level : combatLevel(foe.level ?? g.level);
     // [groups] every member's HP (combat.groupHp: n^-0.35 each, the no-one-shot floor on the total)
     const specs: MemberSpec[] = foe.group ?? [{ look: foe.look, name: foe.name, side: 0.04, fwd: foeDistance({ foe }) }];
-    const hps = groupHp(g, lvl, specs.map(m => m.look.size));
+    const home = foe.boss ? 1 : homeHp(foe.level ?? g.level);
+    const hps = groupHp(g, lvl, specs.map(m => m.look.size)).map(h => Math.ceil(h * home));
     const foes: Member[] = specs.map((m, j) => ({ ...m, hp: hps[j], max: hps[j] }));
     const max = hps.reduce((a, v) => a + v, 0);
     // The fight starts where the foes stand on the map (design §3.3): they ease from there to their spots.
@@ -2493,10 +2499,11 @@ export class World {
     const jb = this.jobs;
     const m = b.foes[j];
     if (!m || m.hp <= 0) return;   // knocked out: its turn is skipped
-    const lvl = b.foe.level ?? g.level;
+    const raw = b.foe.level ?? g.level, lvl = b.foe.boss ? raw : combatLevel(raw);
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
-    let pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale());
+    // Ordinary foes hit harder (economy.normalPain, Todd 2026-12-10); bosses keep their own calibration.
+    let pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw));
     // No one-shot from full HP unless the party is far underpowered (economy.ONE_SHOT_RATIO).
     const cap = powerRatio(partyPower(g), lvl) >= ONE_SHOT_RATIO ? ONE_SHOT_CAP : 1;
     if (guardian) {
