@@ -4,7 +4,8 @@
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
 import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, elevation, nearestLand, planet, terrain, WATER } from './gen';
-import { AIR_SPEED, allowed, crossesOcean, FLY_MIN, has, waterKindAt } from './water';
+import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
+import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
 import { interiorProgress } from './explore';
@@ -101,6 +102,8 @@ export interface WalkResult {
   chests?: number;
   /** Travel journal (design §12.4): notable things on the way, oldest first. */
   journal?: TravelNote[];
+  /** The airship (airship.ts): tiles flown (also counted in `walked`), and flights taken. */
+  flown?: number; flights?: number;
 }
 
 export interface TravelNote { at: number; text: string }
@@ -171,6 +174,47 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     rnd: () => (ihash(seed, cycle, out.walked) % 10007) / 10007,
   });
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
+  // The airship (airship.ts), planned as live play plans it: walk to where it is parked, board, fly
+  // (no fights up there), set down on clear ground near the destination, park it and walk in.
+  let tripKey = '', trip: Trip | null = null;
+  const airTrip = (): Trip | null => {
+    const to = dest();
+    if (!to || !has(veh, 'airship') || w.flight) return null;
+    if (!w.airship) w.airship = { p: parkNear(seed, p, veh) ?? p };
+    const key = `${w.dest!.id}|${w.airship.p.join()}|${veh?.ship ?? 0}`;
+    if (key !== tripKey) { tripKey = key; trip = planTrip(seed, p, to, w.airship.p, veh); }
+    return trip!.fly ? trip : null;
+  };
+  const board = (tr: Trip) => {
+    p = tr.ship!;
+    w.flight = { to: dest()!, name: w.dest!.name, land: tr.land, route: tr.route?.slice() };
+    w.airship = undefined;
+    out.flights = (out.flights ?? 0) + 1;
+    const walkIn = Math.round(angle(tr.land!, dest()!) * RADIUS);
+    note(`Took the airship toward ${w.dest!.name}${walkIn > 8 ? `; no clear ground right by it, so it sets down ${walkIn} tiles out` : ''}.`);
+  };
+  /** One stretch of flight (no fights); true once it has set down (parked where it landed). */
+  const fly = (tiles: number) => {
+    const fl = w.flight!, to = dest();
+    if (to && angle(to, fl.to) > 1e-7) { fl.to = to; fl.name = w.dest!.name; fl.land = undefined; }
+    if (!fl.land || !Array.isArray(fl.land)) {
+      fl.land = bestLanding(seed, fl.to, veh)?.p ?? parkNear(seed, p, veh) ?? p;
+      fl.route = flightPath(seed, p, fl.land);
+    }
+    const route = fl.route?.length ? fl.route : [fl.land];
+    let left = tiles;
+    while (left > 1e-6 && route.length) {
+      const q = route[0], d = angle(p, q) * RADIUS;
+      if (d <= left) { left -= d; out.flown = (out.flown ?? 0) + d; out.walked += d; f = tangent(q, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); p = q; route.shift(); }
+      else { f = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); p = flyToward(p, q, left); out.flown = (out.flown ?? 0) + left; out.walked += left; left = 0; }
+    }
+    fl.route = route;
+    if (route.length) return false;
+    p = fl.land; w.airship = { p: fl.land }; w.flight = undefined;
+    const walkIn = to ? Math.round(angle(p, to) * RADIUS) : 0;
+    note(`The airship set down on clear ground${to ? ` near ${w.dest!.name}` : ''}${walkIn > 8 ? `; ${walkIn} tiles on foot from there` : ''}.`);
+    return true;
+  };
   const arrive = (q: V3) => {
     const d = w.dest!;
     w.flight = undefined;   // the airship sets down at the destination
@@ -232,19 +276,20 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
 
-  while (t < seconds && cycle < 20000 && out.walked < fine) {
+  while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight) {
     // Parked at the destination (a boss door, a town): the party camps there, safe, until you come.
     if (parked) break;
     cycle++; sinceWipe++;
     // Walk (until the tile cap), steering like the live autopilot.
     if (!stuck && !parked && out.walked < fine) {
-      for (let s = 0; s < CYCLE_TILES && out.walked < fine && !parked; s++) {
+      for (let s = 0; s < CYCLE_TILES && out.walked < fine && !parked && !w.flight; s++) {
         if ((out.walked + s) % 10 === 0 || ((out.walked + s) % 2 === 0 && exploring())) {
           const camp = w.camp;
           if ((out.walked + s) % 200 === 0) farm = farming(w, power, at());
-          const to = dest();
+          const tr = airTrip(), to = tr ? tr.ship! : dest();
           if (farm && camp && angle(p, camp) * RADIUS > FARM_RADIUS) f = bearingTo(p, camp);
           else if (to && !farm) {
+            if (tr && angle(p, to) * RADIUS <= AT_SHIP) { board(tr); break; }
             if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3)) { arrive(p); continue; }
             const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
@@ -355,6 +400,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   while (t < seconds && out.walked < maxTiles && !stuck && !parked) {
     const dt = Math.min(COARSE_DT, seconds - t);
     t += dt;
+    // In the air: no fights, AIR_SPEED, round the storms, then park on the landing.
+    if (w.flight) { fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt)); hp = Math.min(1, hp + REGEN * dt); continue; }
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
     const hit = fightDamage(g, L, 1);
@@ -372,19 +419,18 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     hp = Math.max(REST_UNTIL, Math.min(1, 1 - hit));
     farm = farming(w, power, at());
-    const camp = w.camp, to = dest();
+    // Walking to the parked airship (airship.ts) when the trip flies from there.
+    const tr = airTrip(), camp = w.camp, to = tr ? tr.ship! : dest();
     if (farm && camp) {
       // Farming: stay around the camp until power grows or the retry time passes.
       if (angle(p, camp) * RADIUS > FARM_RADIUS) { p = camp; f = tangent(p, f); }
       stall(dt);
       continue;
     }
-    // The airship flies a far walk (water.ts): faster, and over the sea and the mountains alike.
-    const flying = !!to && has(veh, 'airship') && angle(p, to) * RADIUS > FLY_MIN;
-    if (flying && !w.flight) { w.flight = { to, name: w.dest!.name }; note(`Took the airship toward ${w.dest!.name}.`); }
-    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * (flying ? AIR_SPEED : paceAt(seed, p)) * dt);
+    if (tr && angle(p, tr.ship!) * RADIUS <= Math.max(AT_SHIP, 60)) { board(tr); continue; }
+    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p) * dt);
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
-    const dry = (dir: V3) => flying || !gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400);
+    const dry = (dir: V3) => !gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400);
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
     // top (Dread pockets) are walked through where every fight is still winnable. Free walking
@@ -397,7 +443,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     };
     let dir: V3 | null = null;
     if (to) {
-      if (angle(p, to) * RADIUS < 60) { arrive(nearestLand(seed, to, 60, true)); continue; }
+      if (angle(p, to) * RADIUS < 60) { if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true)); continue; }
       const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
       if (safe(ahead)) dir = ahead;
       else {
@@ -411,7 +457,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       const left = angle(p, to) * RADIUS;
       if (left <= dist && dir === ahead) {
         out.walked += Math.round(left);
-        arrive(nearestLand(seed, to, 60, true));
+        if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true));
         addTrail(w, p);
         continue;
       }

@@ -49,6 +49,7 @@ Each theme section below says how the motif appears.
 | Leviathan Waters (Sea Battle) | Long fights with sea monsters | G dorian → C dorian → A dorian | 6/8, 300 bpm/eighth, ~62 s loop |
 | The Guardian Wakes (Boss) | Guardian (boss) fights | F harmonicMinor → Bb harmonicMinor → G harmonicMinor | 8/8 (3+3+2), 280 bpm/eighth, ~82 s loop |
 | The Deep One Rises (Sea Guardian) | Ocean guardians (great sea monsters) | C# phrygian → A ionian | 12/8, 252 bpm/eighth, ~114 s loop |
+| Over the Clouds (Airship) | Flying the airship | Eb lydian → G ionian → Eb ionian → F lydian | 4/4, 138 bpm/quarter, ~101 s loop |
 
 ## Per-theme notes
 
@@ -379,6 +380,19 @@ Each theme section below says how the motif appears.
 - **Leitmotif:** **inverted and augmented** across two 12/8 bars: a sinking fifth, C#–F#–G#–A… In B it turns upward (original direction, augmented) in A major, answered by a reed canon. C has inverted head fragments.
 - **Instrumentation:** pulse-25 lead (choir alt), reed counter, warm pad, harp swirl arpeggio, FM bass, kit with **gong** every other bar plus timpani rolls.
 - **Danger layers:** L1 brings hats. L2 is a saw drone pedal on the section tonic.
+
+### Airship: "Over the Clouds" (`airship`)
+- **Key/mode:** Eb Lydian (the Lydian **II**, F major with A natural, is the "lift-off" chord). B is in G major (chromatic mediant), C back in Eb with mixture, and the last A is lifted a whole tone to F Lydian.
+- **Tempo/meter:** 4/4, 138 bpm, 16th-note grid. Loop: 58 bars, about 101 s.
+- **Form:** intro (2) · A · A[thirds] · B[prep] · A[prep,orn,swap] · C · A[up2,prep,sixths] · B[canon].
+- **Progressions:**
+  - A: I | vi | **II** | V | I | iii | **II** | **V7/V** V7
+  - B (G): I | vi | IV | **V7/V** (A7) | V | iii | IV **bVII** (borrowed F) | V (D major slides up a semitone into the Eb intro at the loop seam)
+  - C (Eb ionian): I | IV | V | iii | **bVI** | **bVII** | **iv** | V7 (modal mixture)
+- **Modulations:** Eb → G by dominant preparation (D7 replaces A's final V7); G → Eb likewise (Bb7); C → F Lydian prepared by C7; F Lydian → G major is a step up (G is F Lydian's II).
+- **Leitmotif:** augmented two-fold on brass from the 5th, so the rising fifth is a slow climb (Bb→F) over the propeller; inverted from the top D in G major (B); augmented again in low brass beneath a descant in C.
+- **Instrumentation:** brass lead (strings alt), strings counter, warm pad stabs, pick bass in driving eighths, a pulse-25 16th "propeller" arpeggio, wind sweeps on the drums.
+- **Danger layers:** L1 brings 16th hats/shaker. L2 is a square-bass drive on the tonic.
 
 ## Architecture
 

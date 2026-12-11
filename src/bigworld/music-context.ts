@@ -20,6 +20,8 @@ export interface WorldMusicContext {
   inDungeon: boolean;
   dread: boolean;
   inBattle: boolean;
+  /** Up in the airship: the flight theme (director.ts exploreTheme). */
+  flying: boolean;
   battleKind: MusicBattleKind;
   boss: boolean;
   blend: { to: number; mix: number } | null;
@@ -38,7 +40,7 @@ export function musicContextOf(a: Ambience): WorldMusicContext {
   return {
     scene: a.inCastle ? 'castle' : a.interior?.theme === 'town' || a.interior?.theme === 'port' || a.interior?.theme === 'shrine' || a.interior?.theme === 'grove' ? 'town' : a.interior ? 'dungeon' : 'world', theme: a.interior?.theme ?? null,
     floor: a.interior?.floor ?? 0, depth: a.interior?.depth ?? 0, area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
-    atSea: a.atSea, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
-    inBattle: a.inBattle, battleKind, boss: a.boss, blend,
+    atSea: a.atSea && !a.flying, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
+    inBattle: a.inBattle, flying: !!a.flying && !a.interior && !a.inCastle, battleKind, boss: a.boss, blend,
   };
 }

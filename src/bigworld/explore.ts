@@ -62,8 +62,12 @@ export interface WorldSave {
   npcGift?: number;
   /** Water traversal (2026-12-11, water.ts): the canoe, ship and airship the party has been given. */
   vehicles?: Vehicles;
-  /** In the air (the airship): where it is flying to, so a reload flies on. */
-  flight?: { to: V3; name: string };
+  /** In the air (the airship): where it is flying to, the landing (clear ground, airship.ts) and the
+   *  waypoints round the storms, so a reload flies on. */
+  flight?: { to: V3; name: string; land?: V3; route?: V3[] };
+  /** Where the airship is parked (airship.ts): it stays there until the party walks back and boards.
+   *  Absent while it flies, and before it is given. */
+  airship?: { p: V3 };
 }
 /** Town life (town-life.ts TownRec): reputation, activities, secrets, the tavern, castle titles and errands. */
 export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;

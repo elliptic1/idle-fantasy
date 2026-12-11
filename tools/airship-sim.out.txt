@@ -1,0 +1,35 @@
+
+== seed 7: 4 stops from main quest 8 (Castle Emberspire) ==
+cave     Nydra Grotto               FLY  walk 6 + fly 90035 + walk 304
+town     Amberwatch                 FLY  walk 304 + fly 116098 + walk 180
+dungeon  The Starforge              FLY  walk 180 + fly 200756 + walk 3226
+planner: 3 flights; walked 4200 tiles (back to the airship 490, in from landings 3710), flew 406889
+walking-leg share: 1.0% of the distance, 2.5% of the travel time
+  offline -> Nydra Grotto: arrived; flights 1, flew 90035, walked 304
+  offline -> Amberwatch: arrived; flights 1, flew 116098, walked 484
+  offline -> The Starforge: arrived; flights 1, flew 200756, walked 3406
+offline: reached 3/3; 3 flights; walked 4194 tiles, flew 406889; walking share 1.0% of the distance
+
+== seed 1337: 4 stops from main quest 8 (Castle Rosekeep) ==
+tower    Tower of Luntir            FLY  walk 2481 + fly 160993 + walk 304
+town     Hearthmere                 FLY  walk 304 + fly 169262 + walk 180
+dungeon  The Starforge              FLY  walk 180 + fly 198226 + walk 3226
+planner: 3 flights; walked 6675 tiles (back to the airship 2965, in from landings 3710), flew 528480
+walking-leg share: 1.2% of the distance, 3.1% of the travel time
+  offline -> Tower of Luntir: arrived; flights 1, flew 160993, walked 2785
+  offline -> Hearthmere: arrived; flights 1, flew 169206, walked 484
+  offline -> The Starforge: arrived; flights 1, flew 198284, walked 3406
+offline: reached 3/3; 3 flights; walked 6675 tiles, flew 528483; walking share 1.2% of the distance
+
+== seed 4242: 4 stops from main quest 8 (Cinderpier) ==
+dungeon  The Ember Crypt            FLY  walk 304 + fly 107113 + walk 1909
+castle   Castle Briarspire          FLY  walk 1909 + fly 362304 + walk 1129
+dungeon  The Starforge              FLY  walk 1129 + fly 111978 + walk 3226
+planner: 3 flights; walked 9606 tiles (back to the airship 3342, in from landings 6264), flew 581395
+walking-leg share: 1.6% of the distance, 4.0% of the travel time
+  offline -> The Ember Crypt: arrived; flights 1, flew 107113, walked 2213
+  offline -> Castle Briarspire: arrived; flights 1, flew 362304, walked 3048
+  offline -> The Starforge: arrived; flights 1, flew 111978, walked 4355
+offline: reached 3/3; 3 flights; walked 9616 tiles, flew 581395; walking share 1.6% of the distance
+
+ALL: 9 trips; walking-leg share 1.3% of the distance, 3.3% of the travel time

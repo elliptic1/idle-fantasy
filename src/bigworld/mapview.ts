@@ -45,6 +45,8 @@ export interface GlobeScene {
   markers: GlobeMarker[]; selected?: string; trail?: V3[]; dest?: V3;
   /** t385u: a tapped spot (not a place) shown with a pin. */
   spot?: V3;
+  /** Where the airship is parked (airship.ts): a little red balloon. */
+  airship?: V3;
   /** Animation clock (seconds) for waves, lava and the selection pulse. */
   time: number;
   /** 2026-12-10: the cloud layer over the lands not yet visited (updated by the caller). */
@@ -565,6 +567,15 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#10121e'; ctx.fillRect(x - 3, y - 9, 7, 6); ctx.fillRect(x - 1, y - 3, 3, 3);
     ctx.fillStyle = '#ff6ab0'; ctx.fillRect(x - 2, y - 8, 5, 4); ctx.fillRect(x, y - 4, 1, 4);
     ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 1, y - 7, 1, 1);
+  }
+  // The parked airship (airship.ts): a little red balloon over its gondola.
+  const ap = s.airship && projectGlobe(v, s.airship);
+  if (ap) {
+    const x = Math.round(ap.x), y = Math.round(ap.y);
+    ctx.fillStyle = '#10121e'; ctx.fillRect(x - 5, y - 9, 11, 6); ctx.fillRect(x - 3, y - 3, 7, 3);
+    ctx.fillStyle = '#d4584e'; ctx.fillRect(x - 4, y - 8, 9, 4);
+    ctx.fillStyle = '#ffd34d'; ctx.fillRect(x - 4, y - 6, 9, 1);
+    ctx.fillStyle = '#8a5a30'; ctx.fillRect(x - 2, y - 2, 5, 1);
   }
   // The Walk there goal: a flag (t384u).
   const goal = s.dest && projectGlobe(v, s.dest);

@@ -10,7 +10,7 @@ import type { TransitionKind } from './engine';
 const GROUPS: Array<[string, ThemeId[]]> = [
   ['Menus', ['title', 'prologue', 'camp']],
   ['Lands', ['meadow', 'forest', 'desert', 'swamp', 'snow', 'volcanic', 'shoals', 'steppe', 'crater', 'veil']],
-  ['Places', ['town', 'port', 'dungeon', 'ocean']],
+  ['Places', ['town', 'port', 'dungeon', 'ocean', 'airship']],
   ['Danger', ['dread', 'maelstrom']],
   ['Battle', ['battle', 'seaBattle', 'guardian', 'seaGuardian']],
 ];

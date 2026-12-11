@@ -247,7 +247,7 @@ function tick(): void {
   } catch { /* never let the timer throw */ }
 }
 
-const UNDUCKED = new Set<ThemeId>(['rain', 'battle', 'seaBattle', 'guardian', 'seaGuardian', 'title', 'prologue', 'camp']);
+const UNDUCKED = new Set<ThemeId>(['rain', 'airship', 'battle', 'seaBattle', 'guardian', 'seaGuardian', 'title', 'prologue', 'camp']);
 /** After rain stops, birds and drips get this long before the area music crossfades back. */
 const MUSIC_BACK_AFTER = 9;
 function rainy(): boolean {

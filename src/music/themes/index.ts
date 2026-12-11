@@ -24,8 +24,9 @@ import seaBattle from './seaBattle';
 import guardian from './guardian';
 import seaGuardian from './seaGuardian';
 import rain from './rain';
+import airship from './airship';
 
 export const THEMES: Record<ThemeId, ThemeDef> = {
-  title, prologue, camp, meadow, forest, desert, swamp, snow, volcanic, shoals, steppe, crater, veil, dread, maelstrom, ocean, town, port, dungeon, battle, seaBattle, guardian, seaGuardian, rain,
+  title, prologue, camp, meadow, forest, desert, swamp, snow, volcanic, shoals, steppe, crater, veil, dread, maelstrom, ocean, town, port, dungeon, battle, seaBattle, guardian, seaGuardian, rain, airship,
 };
 export const THEME_IDS = Object.keys(THEMES) as ThemeId[];

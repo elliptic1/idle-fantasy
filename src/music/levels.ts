@@ -27,4 +27,5 @@ export const LEVELS: Partial<Record<ThemeId, number>> = {
   guardian: 1.029,
   seaGuardian: 1.041,
   rain: 0.817,
+  airship: 1.865,
 };

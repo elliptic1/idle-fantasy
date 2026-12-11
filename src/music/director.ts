@@ -30,6 +30,8 @@ export interface MusicContext {
   /** Inside a Dread zone (Maelstrom waters when atSea). */
   dread: boolean;
   inBattle: boolean;
+  /** Up in the airship (big-world airship.ts): the soaring flight theme plays until it lands. */
+  flying?: boolean;
   battleKind: BattleKind;
   /** Guardian / boss fight (legacy flag; same as battleKind 'guardian'). */
   boss: boolean;
@@ -83,6 +85,8 @@ export function areaTheme(area: number | string | undefined): ThemeId {
 /** Theme for the world when not fighting. */
 export function exploreTheme(c: MusicContext): ThemeId {
   if (c.inDungeon) return 'dungeon';
+  // The airship's own theme while airborne (over sea, Dread and rain alike); a fight still takes over.
+  if (c.flying) return 'airship';
   if (c.weather === 'rain' && c.rainTheme) return 'rain';
   if (c.inTown) return c.port ? 'port' : 'town';
   if (c.dread) return c.atSea ? 'maelstrom' : 'dread';
@@ -196,7 +200,8 @@ export class Director {
     // returns from battle are immediate.
     // A blend weight already carries its own hysteresis, so it hands over at once.
     // Entering/leaving towns, ports and interiors is a discrete event (no border to flicker on).
-    const discrete = INTERIORS.has(want) || (this.current !== null && INTERIORS.has(this.current));
+    // Taking off and landing are discrete too: the flight theme crossfades in and out at once.
+    const discrete = INTERIORS.has(want) || (this.current !== null && INTERIORS.has(this.current)) || want === 'airship' || this.current === 'airship';
     const immediate = blended || discrete || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
     if (!immediate) {
       if (!this.pending || this.pending.theme !== want) this.pending = { theme: want, since: now };

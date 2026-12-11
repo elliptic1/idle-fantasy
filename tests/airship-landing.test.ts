@@ -1,0 +1,265 @@
+// The airship must not trivialise the game (Todd, 2026-12-11, airship.ts): it lands only on clear open
+// ground, walk-only approaches are walked, storms are flown round, the parked airship stays where it
+// set down (and in the save), there are no fights in the air, and it has its own flight theme.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+import { BIOME, biomeAt, planet, terrain, Tile, WATER } from '../src/bigworld/gen';
+import { homeOf, placesOf, STARFORGE_ID } from '../src/bigworld/places';
+import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { freshWorld } from '../src/bigworld/migrate';
+import {
+  AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, NEVER_BIOMES, parkNear, pathTiles, planTrip, STORM_MARGIN, stormAt, storms,
+  STORY_WALK, TOWN_CLEAR, WALK_IN,
+} from '../src/bigworld/airship';
+import { FLY_MIN, type Vehicles } from '../src/bigworld/water';
+import { musicContextOf } from '../src/bigworld/music-context';
+import { Director } from '../src/music/director';
+
+const noop = () => {};
+const fakeCtx: unknown = new Proxy({}, {
+  get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop,
+  set: () => true,
+});
+const g0 = globalThis as unknown as { document?: unknown };
+g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
+(globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+const { World } = await import('../src/world');
+const { offlineWalk } = await import('../src/bigworld/offline');
+
+const ALL: Vehicles = { m: 1, canoe: 1, ship: 1, airship: 1 };
+const tiles = (a: V3, b: V3) => angle(a, b) * RADIUS;
+/** The tile and its four neighbours are open grass or plains, and it is no water. */
+function clear(seed: number, p: V3) {
+  const f = tangent(p, Math.abs(p[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+  const r: V3 = [p[1] * f[2] - p[2] * f[1], p[2] * f[0] - p[0] * f[2], p[0] * f[1] - p[1] * f[0]];
+  return [p, walk(p, f, 1).p, walk(p, r, 1).p, walk(p, [-f[0], -f[1], -f[2]], 1).p, walk(p, [-r[0], -r[1], -r[2]], 1).p]
+    .every(q => LAND_TILES.has(terrain(seed, q)) && !WATER[terrain(seed, q)]);
+}
+
+for (const seed of [7, 1337]) {
+  test(`planner (seed ${seed}): never lands on an invalid tile; the flight keeps out of the storms`, () => {
+    const home = homeOf(seed).p, list = placesOf(seed);
+    const picks = [1, 5, 9, 13, 21, 34, 55, 89, 144].map(i => list[i % list.length]);
+    let flew = 0;
+    for (const q of picks) {
+      const trip = planTrip(seed, home, q.p, home, ALL);
+      if (!trip.fly) continue;
+      flew++;
+      const land = trip.land!;
+      assert.equal(landingVeto(seed, land), null, `landing for ${q.name} passes every rule`);
+      assert.ok(clear(seed, land), `landing for ${q.name} is clear grass or plains (tile ${terrain(seed, land)})`);
+      assert.ok(![Tile.Forest, Tile.Mountain, Tile.Sand, Tile.Marsh, Tile.Snow, Tile.Cliff, Tile.River, Tile.Sea, Tile.Shallows].includes(terrain(seed, land) as never));
+      assert.ok(!NEVER_BIOMES.has(biomeAt(seed, land, planet(seed).spawn, planet(seed).seaLevel)));
+      assert.ok(tiles(land, q.p) >= (q.kind === 'town' || q.kind === 'port' || q.kind === 'castle' || q.kind === 'shrine' ? TOWN_CLEAR : WALK_IN) - 0.5, `not on ${q.name} itself`);
+      // The legs join up: (walk to the airship,) fly, walk in.
+      assert.equal(trip.legs.find(l => l.mode === 'fly')!.to, land);
+      assert.ok(tiles(trip.legs[trip.legs.length - 1].to, q.p) < 1e-3);
+      // The flight: every sample of it outside every storm.
+      let p = home;
+      for (const w of trip.route!) {
+        const n = Math.max(2, Math.ceil(tiles(p, w) / 2000));
+        for (let k = 0; k <= n; k++) {
+          const s = walk(p, tangent(p, [w[0] - p[0], w[1] - p[1], w[2] - p[2]]), tiles(p, w) * k / n).p;
+          assert.equal(stormAt(seed, s), null, `flight to ${q.name} keeps out of the storms`);
+        }
+        p = w;
+      }
+    }
+    assert.ok(flew >= 5, `most far trips fly (${flew})`);
+  });
+}
+
+test('storms: a few no-fly zones, never over home or a place; a flight through one bends round it', () => {
+  const seed = 7, list = storms(seed), home = homeOf(seed).p;
+  assert.ok(list.length >= 8 && list.length <= 24);
+  for (const s of list) {
+    assert.ok(tiles(s.c, home) > s.r);
+    for (const q of placesOf(seed)) assert.ok(tiles(q.p, s.c) > s.r, `${q.name} is not under ${s.name}`);
+  }
+  // Straight across the middle of a storm: the route bends, lands at the far side and never enters it.
+  const s = list[0], f = tangent(s.c, [0, 0, 1]);
+  const a = walk(s.c, f, -(s.r + 3000)).p, b = walk(s.c, f, s.r + 3000).p;
+  assert.ok(stormAt(seed, s.c));
+  const route = flightPath(seed, a, b);
+  assert.ok(route.length >= 2, 'a waypoint round the storm');
+  assert.ok(tiles(route[route.length - 1], b) < 1e-6);
+  assert.ok(pathTiles(a, route) > tiles(a, b), 'the way round is longer');
+  let p = a;
+  for (const w of route) {
+    for (let k = 0; k <= 40; k++) assert.ok(tiles(walk(p, tangent(p, [w[0] - p[0], w[1] - p[1], w[2] - p[2]]), tiles(p, w) * k / 40).p, s.c) > s.r - 1, 'outside the storm');
+    p = w;
+  }
+  assert.ok(STORM_MARGIN > 0);
+});
+
+test('walk-only: dungeon and cave approaches, and the Starforge, end in a walking leg', () => {
+  const seed = 7, home = homeOf(seed).p;
+  const caves = placesOf(seed).filter(q => q.kind === 'dungeon' || q.kind === 'cave' || q.kind === 'ruins' || q.kind === 'tower').filter(q => tiles(home, q.p) > 5000).slice(0, 5);
+  assert.ok(caves.length >= 3);
+  for (const q of caves) {
+    const trip = planTrip(seed, home, q.p, home, ALL);
+    assert.ok(trip.fly, `${q.name} is flown to`);
+    const last = trip.legs[trip.legs.length - 1];
+    assert.equal(last.mode, 'walk', `${q.name}: parked and walked in`);
+    assert.ok(last.tiles >= WALK_IN - 0.5, `${q.name}: walked at least ${WALK_IN} tiles (${last.tiles.toFixed(0)})`);
+  }
+  const forge = placesOf(seed).find(q => q.id === STARFORGE_ID)!;
+  const trip = planTrip(seed, home, forge.p, home, ALL);
+  assert.ok(trip.fly);
+  assert.ok(trip.legs[trip.legs.length - 1].tiles >= STORY_WALK - 1, 'the last stretch to the Starforge is walked');
+  // Every landing it picks passes every rule.
+  for (const q of caves) assert.equal(landingVeto(seed, bestLanding(seed, q.p, ALL)!.p), null);
+});
+
+test('planner: no airship, a short walk, or the airship parked out of the way all walk', () => {
+  const seed = 7, home = homeOf(seed).p, far = placesOf(seed).find(q => tiles(home, q.p) > 50000 && q.kind === 'town')!;
+  assert.equal(planTrip(seed, home, far.p, null, { m: 1, ship: 1, canoe: 1 }).fly, false);
+  const near = walk(home, tangent(home, [0, 0, 1]), FLY_MIN - 10).p;
+  assert.equal(planTrip(seed, home, near, home, ALL).fly, false, 'a short walk walks');
+  // Parked on the far side of the world from both ends: walking back to it costs more than it saves.
+  const away = walk(home, tangent(home, [1, 0, 0]), 400000).p;
+  const t = planTrip(seed, home, walk(home, tangent(home, [-1, 0, 0]), 3000).p, away, ALL);
+  assert.equal(t.fly, false);
+  // Parked a little way off: the trip starts with a walk back to it.
+  const parked = parkNear(seed, walk(home, tangent(home, [0, 1, 0]), 300).p, ALL)!;
+  const t2 = planTrip(seed, home, far.p, parked, ALL);
+  assert.ok(t2.fly);
+  assert.equal(t2.legs[0].mode, 'walk');
+  assert.ok(tiles(t2.legs[0].to, parked) < 1e-6, 'walk to where it is parked');
+  assert.equal(t2.legs[1].mode, 'fly');
+});
+
+test('offline: the same trip (walk to the airship, fly with no fights, park, walk in); the parked airship is saved', () => {
+  const seed = 7, home = homeOf(seed).p;
+  const dest = placesOf(seed).filter(q => q.kind === 'dungeon' || q.kind === 'cave').find(q => tiles(home, q.p) > 20000 && tiles(home, q.p) < 200000)!;
+  const g = E.newGame(0, seed);
+  g.world = freshWorld(seed);
+  g.heroes.forEach(h => h.level = 60);
+  g.gear.forEach(r => { r.tier = 8; });
+  const parked = parkNear(seed, walk(home, tangent(home, [0, 1, 0]), 200).p, ALL)!;
+  g.world.vehicles = { ...ALL };
+  g.world.airship = { p: parked };
+  g.world.p = home; g.world.f = tangent(home, dest.p);
+  g.world.dest = { id: dest.id, name: dest.name, p: dest.p };
+  const r = offlineWalk(g, 3 * 86400, 1e12, Infinity, { coarse: true });
+  assert.equal(r.flights, 1, 'boarded once');
+  assert.ok((r.flown ?? 0) > tiles(home, dest.p) * 0.9, 'flew most of the way');
+  assert.ok(r.journal!.some(j => /Took the airship/.test(j.text)));
+  assert.ok(r.journal!.some(j => /set down on clear ground/.test(j.text)));
+  const at = g.world.airship!.p;
+  assert.ok(at && tiles(at, dest.p) >= WALK_IN - 0.5, 'parked outside the approach');
+  assert.equal(landingVeto(seed, at), null);
+  assert.equal(r.arrived, dest.name, 'and walked in');
+  // The save keeps where it is parked.
+  const back = JSON.parse(JSON.stringify(g));
+  assert.deepEqual(back.world.airship.p, at);
+});
+
+test('offline: no fights in the air (a party far too weak for the land below flies over it unharmed)', () => {
+  const seed = 7, home = homeOf(seed).p;
+  const g = E.newGame(0, seed);
+  g.world = freshWorld(seed);
+  const far = placesOf(seed).filter(q => q.kind === 'town').sort((a, b) => tiles(home, b.p) - tiles(home, a.p))[0];
+  const land = bestLanding(seed, far.p, ALL)!.p;
+  g.world.vehicles = { ...ALL };
+  g.world.p = walk(home, tangent(home, far.p), 100000).p;   // mid-flight, over dangerous country
+  g.world.flight = { to: far.p, name: far.name, land, route: flightPath(seed, g.world.p, land) };
+  g.world.dest = { id: far.id, name: far.name, p: far.p };
+  const r = offlineWalk(g, 3600, 1e12, Infinity, { coarse: true });
+  assert.ok((r.flown ?? 0) > 1000, 'flew on');
+  assert.equal(r.wipes, 0, 'no fights up there');
+  assert.ok(!r.ambushes && !r.fled);
+  assert.ok(g.world.flight, 'still in the air after an hour');
+});
+
+function liveWorld(seed = 7) {
+  const g = E.newGame(0, seed);
+  const toasts: { title: string; detail: string }[] = [];
+  const signals = new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string; detail: string }) => toasts.push(n) : noop }) as never;
+  const w = new World({ getContext: () => fakeCtx } as never, g, signals);
+  const W = w as unknown as Record<string, any>;
+  W.nextChest = 1e9;
+  return { g, w, W, toasts, signals };
+}
+
+test('live: walks to the parked airship, flies (no battles, the flight theme), lands on clear ground, parks; save and load keep it', () => {
+  const seed = 7;
+  const { g, w, W, toasts, signals } = liveWorld(seed);
+  const home = g.world!.p;
+  // A clear spot a few tiles off, and a destination some 500 tiles away (far enough to fly).
+  const parked = parkNear(seed, walk(home, g.world!.f, 12).p, ALL)!;
+  const target = parkNear(seed, walk(home, g.world!.f, 520).p, ALL)!;
+  const dest = { id: 'test:far', name: 'Far Meadow', p: walk(target, tangent(target, g.world!.f), 2).p };
+  g.world!.vehicles = { ...ALL };
+  g.world!.airship = { p: parked };
+  g.world!.dest = { id: dest.id, name: dest.name, p: dest.p };
+  W.nextEnemy = 0;   // tempt the random fights
+  const director = new Director();
+  let boardedAt: V3 | null = null;
+  let flewAt = -1, landedAt = -1, battleInAir = false, themeInAir = new Set<string>(), afterTheme = '';
+  for (let i = 0; i < 4000 && landedAt < 0; i++) {
+    w.update(0.25, 0);
+    if (W.battle) { if (W.flight) battleInAir = true; W.battle = null; W.nextEnemy = W.clock; }   // fights on foot are not this test's business
+    const amb = w.ambience;
+    const d = director.update(musicContextOf(amb) as never, i * 0.25);
+    if (W.flight && flewAt < 0) { flewAt = i; boardedAt = g.world!.p; }
+    if (W.flight && W.flight.alt > 0.5) themeInAir.add(d.theme);
+    if (flewAt >= 0 && !W.flight && landedAt < 0) { landedAt = i; afterTheme = director.update(musicContextOf(w.ambience) as never, i * 0.25 + 0.25).theme; }
+  }
+  assert.ok(flewAt > 0, 'took off');
+  assert.ok(tiles(home, parked) > AT_SHIP + 2 && tiles(boardedAt!, parked) <= AT_SHIP + 0.5, 'walked back to the parked airship to board it');
+  assert.ok(toasts.some(t => /All aboard/.test(t.title)));
+  assert.ok(landedAt > flewAt, 'landed');
+  assert.equal(battleInAir, false, 'no battles in the air');
+  assert.deepEqual([...themeInAir], ['airship'], 'the flight theme plays while airborne');
+  assert.notEqual(afterTheme, 'airship', 'and gives way on landing');
+  const at = g.world!.airship!.p;
+  assert.equal(landingVeto(seed, at), null, 'parked on clear ground');
+  assert.ok(clear(seed, at));
+  assert.ok(tiles(at, dest.p) < 60, 'near the destination');
+  assert.ok(tiles(g.world!.p, at) < 2, 'the party stepped off there');
+  // Save and load: the parked airship is where it was left.
+  const g2 = JSON.parse(JSON.stringify(g));
+  const w2 = new World({ getContext: () => fakeCtx } as never, g2, signals) as unknown as Record<string, any>;
+  assert.deepEqual(g2.world.airship.p, at);
+  assert.deepEqual(w2.parkedShip(), at);
+  assert.equal(w2.flight, null);
+});
+
+test('live: a save made mid-flight flies on to its landing after a reload', () => {
+  const seed = 7;
+  const { g, w, W, signals } = liveWorld(seed);
+  const home = g.world!.p;
+  const parked = parkNear(seed, home, ALL)!;
+  const target = parkNear(seed, walk(home, g.world!.f, 520).p, ALL)!;
+  const dest = { id: 'test:far', name: 'Far Meadow', p: target };
+  g.world!.vehicles = { ...ALL };
+  g.world!.airship = { p: parked };
+  g.world!.p = parked;
+  g.world!.dest = { id: dest.id, name: dest.name, p: dest.p };
+  for (let i = 0; i < 400 && !W.flight; i++) w.update(0.25, 0);
+  assert.ok(W.flight, 'in the air');
+  for (let i = 0; i < 40; i++) w.update(0.25, 0);
+  const save = JSON.parse(JSON.stringify(g));
+  assert.ok(save.world.flight?.land, 'the landing is saved');
+  assert.equal(save.world.airship, undefined, 'not parked while it flies');
+  const w2 = new World({ getContext: () => fakeCtx } as never, save, signals) as unknown as Record<string, any>;
+  assert.ok(w2.flight);
+  assert.deepEqual(w2.flight.land, save.world.flight.land);
+});
+
+test('music: the flight theme plays while flying, crossfades straight in and out, and a battle still takes over', () => {
+  const d = new Director();
+  const base = { scene: 'world' as const, area: 0, danger: 0, atSea: false, inTown: false, port: false, inDungeon: false, dread: false, inBattle: false, battleKind: 'normal' as const, boss: false, blend: null };
+  assert.equal(d.update(base, 0).theme, 'meadow');
+  const up = d.update({ ...base, flying: true }, 1);
+  assert.equal(up.theme, 'airship', 'takes over at once on take-off (no settle wait)');
+  assert.equal(d.update({ ...base, flying: true, atSea: true }, 5).theme, 'airship', 'over the sea too');
+  assert.equal(d.update({ ...base, flying: true, weather: 'rain', rainTheme: true }, 6).theme, 'airship', 'and through the rain');
+  const down = d.update(base, 9);
+  assert.equal(down.theme, 'meadow', 'back to the land on landing, at once');
+  const fight = d.update({ ...base, inBattle: true }, 10);
+  assert.equal(fight.theme, 'battle', 'a fight right after landing gets battle music at once');
+  assert.equal(fight.transition, 'stinger');
+});

@@ -43,8 +43,9 @@ import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, t
 import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
-import { allowed, AIR_SPEED, classifyWater, flyToward, has, landableTile, landingCell, modeFor, shouldFly, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
+import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
+import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
@@ -231,6 +232,8 @@ export interface Ambience {
   regionMix: number;
   danger: number; power: number; atSea: boolean; inTown: boolean; port: boolean; inDungeon: boolean; dread: boolean;
   inBattle: boolean; battleKind: 'none' | 'normal' | 'dungeon' | 'guardian'; boss: boolean;
+  /** Up in the airship (airship.ts): the flight theme plays. */
+  flying: boolean;
   /** Inside a castle, and the interior's theme, floor (0-based), depth and whether the boss is near (design §2.10). */
   inCastle: boolean; interior: { theme: string; floor: number; depth: number; boss: boolean } | null;
   /** Foe size (1 normal, 2 great, 3 guardian) when in battle. */
@@ -436,9 +439,13 @@ export class World {
   private vessel: Vessel = 'ship';
   private wade = 0;
   private gateNoted = '';
-  /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1 and the landing spot. */
-  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3 } | null = null;
+  /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1, the
+   *  landing (clear ground, airship.ts), the waypoints still ahead (round the storms) and whether the
+   *  landing has been checked on the live chart. */
+  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean } | null = null;
   private nextFlyCheck = 0;
+  /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
+  private trip: { key: string; plan: Trip } | null = null;
   /** A maker's talk and the vehicle reveal (vehicle-quests.ts), played in their town. */
   private vscene: { id: VehicleId; town: string; lines: string[]; line: number; t: number; phase: 'talk' | 'build' | 'reveal'; reveal: string; detail: string } | null = null;
   /** Pole of the intended great circle (pole x p = intended heading). */
@@ -656,8 +663,11 @@ export class World {
     this.boat = this.deepUnder();
     this.boatT = this.boat ? 1 : 0;
     const fl = game.world!.flight;
-    if (fl && valid(fl.to)) this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1 };
-    else game.world!.flight = undefined;
+    if (fl && valid(fl.to)) {
+      const land = valid(fl.land) ? norm(fl.land!) : undefined, route = Array.isArray(fl.route) ? fl.route.filter(valid).map(q => norm(q)) : [];
+      this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1, land, route: land && route.length ? route : land ? [land] : [] };
+    } else game.world!.flight = undefined;
+    if (game.world!.airship && !valid(game.world!.airship.p)) game.world!.airship = undefined;
     this.checkRegion(true);
     // Closed the app inside an interior: resume at the start of that floor.
     const inside = game.world!.inside;
@@ -771,6 +781,8 @@ export class World {
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
     this.boat = this.deepUnder(p); this.boatT = this.boat ? 1 : 0;
+    // Fast travel mid-flight: the airship sets down at its landing and waits there.
+    if (this.flight) this.game.world!.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, this.game.world!.vehicles, false) ?? p };
     this.flight = null; this.game.world!.flight = undefined;
     this.sidestep.reset();
     this.reset();
@@ -975,8 +987,9 @@ export class World {
     // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
     const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
     const town = this.walkChart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
-    this.inTown = !!town;
-    this.inPort = town?.kind === 'port';
+    // Passing over a town in the airship is not being in it (the flight theme keeps playing).
+    this.inTown = !!town && !this.flight;
+    this.inPort = !this.flight && town?.kind === 'port';
     // Castle camps within a day or so of walking are heard of (on the Map as rumours) until reached.
     for (const c of campsNear(this.game.seed, this.pos, CAMP_HEAR)) this.explorer.addRumour(c.id);
     this.checkCampDetour();
@@ -1303,9 +1316,10 @@ export class World {
     const b = this.battle;
     return {
       region: this.region, neighbor: other, biome: this.musicBiome < 0 ? this.palette : this.musicBiome, neighborBiome: this.musicBiome < 0 ? this.palette : this.musicOther,
-      mix: Math.round(this.musicMix * 1000) / 1000, regionMix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: this.inTown || this.inside?.plan.kind === 'town',
+      mix: Math.round(this.musicMix * 1000) / 1000, regionMix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: (this.inTown && !this.flight) || this.inside?.plan.kind === 'town',
       port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
+      flying: !!this.flight && !this.inside,
       foeSize: b?.foe.look.size ?? 0,
       inCastle: this.inside?.plan.kind === 'castle',
       interior: this.inside ? { theme: this.inside.plan.theme, floor: this.inside.floor, depth: this.inside.plan.floors, boss: this.inside.atBoss || b?.foe.interior === 'boss' } : null,
@@ -1426,10 +1440,25 @@ export class World {
     }
     // A maker's town (main story): the talk and the reveal play here (vehicle-quests.ts).
     if (d.vehicle && left < 5) { this.startVehicleScene(d.vehicle); return; }
-    // The airship: a far walk flies (water.ts FLY_MIN), taking off from open ground.
-    if (!this.flight && this.clock >= this.nextFlyCheck) {
-      this.nextFlyCheck = this.clock + 2;
-      if (this.canFly(left)) { this.takeOff(d.p, d.name); return; }
+    // The airship (airship.ts, Final Fantasy rules): walk to where it is parked, board, fly, set down
+    // on clear ground near the destination and walk in. Only when that beats walking all the way.
+    const ship = this.flight ? null : this.parkedShip();
+    if (ship) {
+      const trip = this.tripTo(d, ship);
+      if (trip.fly && trip.land) {
+        if (angle(p, ship) * RADIUS <= AT_SHIP) {
+          if (this.clock >= this.nextFlyCheck && this.canBoard()) { this.nextFlyCheck = this.clock + 1; this.takeOff(d.p, d.name, trip.land, trip.route ?? [trip.land]); }
+          else this.bias = ship;
+          return;
+        }
+        // On the way back to the airship: steer for it.
+        if (angle(p, ship) * RADIUS < 40) this.bias = ship;
+        if (idle) {
+          const want = norm(cross(p, bearingTo(p, ship)));
+          if (dot(want, this.pole) < 0.9995) { this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.8 + want[i] * 0.2) as V3); w.pole = this.pole; }
+        }
+        return;
+      }
     }
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
     if (d.id.startsWith('explore')) {
@@ -2112,34 +2141,86 @@ export class World {
     this.waterKey = '';
   }
 
-  /** A far walk flies: the airship is the party's, the way is long, and it stands on open ground. */
-  private canFly(left: number) {
-    return !this.battle && !this.inside && !this.travel && !this.opening && !this.vscene && !this.defeat && !this.boat && !this.resting
-      && shouldFly(this.game.world!.vehicles, left, landableTile(this.chart.tileAt(this.pos)));
+  /** Where the airship is parked (null: not the party's yet, or flying). An old save's is parked where the party stands. */
+  private parkedShip(): V3 | null {
+    const w = this.game.world!;
+    if (!has(w.vehicles, 'airship') || this.flight) return null;
+    if (!w.airship) w.airship = { p: parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos };
+    return w.airship.p;
   }
-  /** The nearest open ground to `to` on the walking chart (null while it is off the chart). */
-  private landingSpot(to: V3): V3 | null {
-    const c = this.walkChart.toChart(to);
-    if (!c) return null;
-    const cell = landingCell(this.walkChart.tiles, PLAN_WIN, c.x, c.y);
-    return cell ? this.walkChart.fromChart(cell.x + 0.5, cell.y + 0.5) : null;
+  /** The trip to the destination (airship.ts planTrip), planned once per destination and parking spot. */
+  private tripTo(d: { id: string; p: V3 }, ship: V3): Trip {
+    const v = this.game.world!.vehicles, key = `${d.id}|${d.p.map(x => x.toFixed(7))}|${ship.map(x => x.toFixed(7))}|${v?.ship ?? 0}`;
+    if (this.trip?.key !== key) {
+      this.trip = { key, plan: planTrip(this.game.seed, this.pos, d.p, ship, v, false) };
+      const t = this.trip.plan;
+      if (t.fly && t.legs[0].mode === 'walk' && t.legs[0].tiles > 20) this.signals.toast({ title: 'Back to the airship', detail: `The party walks ${Math.round(t.legs[0].tiles)} tiles back to where the airship is parked, then flies on toward ${(d as { name?: string }).name ?? 'the next stop'}.`, tone: 'region' });
+    }
+    return this.trip.plan;
   }
-  private takeOff(to: V3, name: string) {
-    this.flight = { to, name, phase: 0, alt: 0 };
-    this.game.world!.flight = { to, name };
+  /** Boarding: at the parked airship, nothing else going on. */
+  private canBoard() {
+    return !this.battle && !this.inside && !this.travel && !this.opening && !this.vscene && !this.defeat && !this.boat && !this.resting;
+  }
+  private takeOff(to: V3, name: string, land: V3, route: V3[]) {
+    const w = this.game.world!;
+    this.flight = { to, name, phase: 0, alt: 0, land, route: route.length ? route.slice() : [land] };
+    w.flight = { to, name, land, route: this.flight.route };
+    w.airship = undefined;
+    this.trip = null;
     this.enemy = null; this.treasure = null; this.path = []; this.endDetour();
     this.signals.sound('embark');
-    this.signals.toast({ title: 'All aboard the airship', detail: `Flying to ${name}. Nothing reaches you up here.`, tone: 'region' });
+    const walkIn = Math.round(angle(land, to) * RADIUS);
+    this.signals.toast({ title: 'All aboard the airship', detail: `Flying to ${name}. Nothing reaches you up here.${walkIn > 8 ? ` No clear ground right by it: the airship sets down ${walkIn} tiles out and the party walks in.` : ''}`, tone: 'region' });
   }
-  /** The airship: lift off, cruise straight over everything toward the destination, set down on open ground. */
+  /** Re-aim a flight at a new landing (a new destination, or none: set down near here). */
+  private reroute(target: V3, name: string) {
+    const fl = this.flight!, w = this.game.world!, seed = this.game.seed;
+    fl.to = target; fl.name = name;
+    if (w.dest) fl.idle = false;
+    const L = bestLanding(seed, target, w.vehicles, { exact: false });
+    if (!L) { if (w.flight) { w.flight.to = target; w.flight.name = name; } return; }   // nowhere better: keep to the landing already planned
+    fl.land = L.p; fl.route = flightPath(seed, this.pos, L.p); fl.checked = false;
+    w.flight = { to: target, name, land: L.p, route: fl.route };
+  }
+  /**
+   * The landing checked on the live chart as the airship comes in (the plan used the base terrain): the
+   * spot and its four neighbours open grass or plains and nothing in airship.ts against it; else the
+   * nearest spot on the chart that is, else the best clear ground further out.
+   */
+  private confirmLanding(at: V3): V3 | null {
+    const seed = this.game.seed, wc = this.walkChart, c = wc.toChart(at);
+    const ok = (x: number, y: number) => {
+      if (x < 1 || y < 1 || x >= PLAN_WIN - 1 || y >= PLAN_WIN - 1) return false;
+      for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (!LAND_TILES.has(wc.tiles[(y + dy) * PLAN_WIN + x + dx])) return false;
+      return landingVeto(seed, wc.fromChart(x + 0.5, y + 0.5)) === null;
+    };
+    if (c) {
+      const cx = Math.floor(c.x), cy = Math.floor(c.y);
+      if (landingVeto(seed, at) === null && ok(cx, cy)) return at;
+      for (let k = 1; k <= 24; k++) for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== k) continue;
+        if (ok(cx + dx, cy + dy)) return wc.fromChart(cx + dx + 0.5, cy + dy + 0.5);
+      }
+    }
+    if (landingVeto(seed, at) === null) return at;
+    return bestLanding(seed, at, this.game.world!.vehicles, { exact: true })?.p ?? null;
+  }
+  /**
+   * The airship: lift off, cruise toward the landing (round the storms, airship.ts), set down on the
+   * clear ground there and park. The party walks the rest.
+   */
   private updateFlight(dt: number) {
     const fl = this.flight!, w = this.game.world!, d = w.dest;
     if (fl.phase < 2) {
-      if (!d) { if (!fl.land) { fl.to = this.pos; fl.land = this.landingSpot(this.pos) ?? nearestLand(this.game.seed, this.pos, 200, true); } }
-      else if (Array.isArray(d.p) && angle(d.p, fl.to) > 1e-7) { fl.to = d.p; fl.name = d.name; fl.land = undefined; w.flight = { to: d.p, name: d.name }; }
+      if (!d) { if (!fl.idle) { fl.idle = true; this.reroute(this.pos, fl.name); } }
+      else if (Array.isArray(d.p) && angle(d.p, fl.to) > 1e-7) this.reroute(d.p, d.name);
+      if (!fl.land) { this.reroute(fl.to, fl.name); if (!fl.land) fl.land = parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos; fl.route = [fl.land]; }
     }
     if (fl.phase === 0 && (fl.alt = Math.min(1, fl.alt + dt / 2.2)) >= 1) fl.phase = 1;
-    const target = fl.land ?? fl.to, left = angle(this.pos, target) * RADIUS;
+    // Passed a waypoint (round a storm): on to the next.
+    while (fl.route.length > 1 && angle(this.pos, fl.route[0]) * RADIUS < 2) { fl.route.shift(); if (w.flight) w.flight.route = fl.route; }
+    const target = fl.route[0] ?? fl.land!, left = angle(this.pos, target) * RADIUS;
     if (fl.alt > 0.3 && left > 0.05) {
       w.f = tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]);
       const step = Math.min(left, SPEED * AIR_SPEED * dt * (fl.phase === 2 ? 0.4 : Math.min(1, fl.alt)));
@@ -2149,15 +2230,27 @@ export class World {
       this.moving = true;
       this.pole = norm(cross(w.p, w.f)); w.pole = this.pole;
     }
-    if (fl.phase === 1 && !fl.land && angle(this.pos, fl.to) * RADIUS < 24) fl.land = this.landingSpot(fl.to) ?? undefined;
-    if (fl.phase === 1 && fl.land && angle(this.pos, fl.land) * RADIUS < 1.5) fl.phase = 2;
+    const toLand = angle(this.pos, fl.land!) * RADIUS;
+    // Coming in: check the landing on the live chart (never set down on anything but clear ground).
+    if (fl.phase === 1 && !fl.checked && fl.route.length <= 1 && toLand < 20) {
+      fl.checked = true;
+      const ok = this.confirmLanding(fl.land!);
+      if (ok && angle(ok, fl.land!) > 1e-9) { fl.land = ok; fl.route = [ok]; if (w.flight) { w.flight.land = ok; w.flight.route = fl.route; } }
+      else if (!ok) { fl.checked = false; this.reroute(fl.to, fl.name); }
+    }
+    if (fl.phase === 1 && fl.checked && fl.route.length <= 1 && angle(this.pos, fl.land!) * RADIUS < 1.5) fl.phase = 2;
     if (fl.phase === 2 && (fl.alt = Math.max(0, fl.alt - dt / 2.2)) <= 0) {
+      const land = fl.land!;
       this.flight = null; w.flight = undefined;
+      w.airship = { p: land };
+      this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       this.scout.set('walk');
       this.sidestep.reset();
       this.signals.sound('land');
-      this.signals.toast({ title: 'Landed', detail: `The airship sets down${d ? ` near ${d.name}` : ''}. It waits here for the next long trip.`, tone: 'region' });
+      const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
+      this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
+      this.signals.save();
       return;
     }
     // Up high the camera rises with the ship (the hilltop stop), and comes back down to land.
@@ -2191,6 +2284,8 @@ export class World {
     s.phase = 'reveal';
     const w = this.game.world!;
     unlock(w.vehicles ??= { m: 1 }, s.id);
+    // The airship waits on clear ground outside the maker's town (airship.ts).
+    if (s.id === 'airship') w.airship = { p: parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos };
     this.waterKey = '';
     this.gateNoted = '';
     this.signals.sound('victory');
@@ -3511,6 +3606,17 @@ export class World {
           ctx.fillText(em.e, 0.5, y + 8);
         }
       });
+    }
+
+    // The parked airship (airship.ts): it waits on the clear ground where it last set down.
+    const parked = !this.flight && !this.inside ? this.game.world!.airship?.p : undefined;
+    if (parked && angle(parked, p) * RADIUS < 60) {
+      const ps = projQ(parked);
+      if (ps) {
+        const k = ps.k * 0.9;
+        at(ps, k, () => airshipShadow(ctx, 0.15), 0.3);
+        at(ps, k, () => { ctx.translate(0, -10); airshipBack(ctx, this.clock); airshipFront(ctx, this.clock); });
+      }
     }
 
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.

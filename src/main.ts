@@ -1223,7 +1223,7 @@ function showMap() {
       const dest = game.world?.dest, xp = world.exploring;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers

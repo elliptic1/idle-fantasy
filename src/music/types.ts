@@ -12,7 +12,7 @@ export type ThemeId =
   | 'dread' | 'maelstrom' | 'ocean'
   | 'town' | 'port' | 'dungeon'
   | 'battle' | 'seaBattle' | 'guardian' | 'seaGuardian'
-  | 'rain';
+  | 'rain' | 'airship';
 
 export type Role = 'lead' | 'counter' | 'pad' | 'bass' | 'arp' | 'drums' | 'drone' | 'perc';
 
