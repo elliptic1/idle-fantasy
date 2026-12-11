@@ -1,6 +1,7 @@
 // The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
-import { capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
+import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
+import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { danger, planet } from '../bigworld/gen';
 import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
@@ -78,7 +79,8 @@ function cleanObjective(o: unknown): Objective | null {
   if (!KINDS.includes(x.kind) || !isNum(x.count) || x.count <= 0) return null;
   if (x.p !== undefined && !isV3(x.p)) delete x.p;
   for (const k of ['monsterType', 'targetId', 'notId'] as const) if (x[k] !== undefined && typeof x[k] !== 'string') return null;
-  for (const k of ['family', 'regionId', 'minDistance', 'near'] as const) if (x[k] !== undefined && !isNum(x[k])) return null;
+  for (const k of ['family', 'regionId', 'minDistance', 'near', 'tier'] as const) if (x[k] !== undefined && !isNum(x[k])) return null;
+  if (x.kind === 'armory' && (!isNum(x.tier) || x.tier < 1)) return null;
   for (const k of ['port', 'distinct'] as const) if (x[k] !== undefined && typeof x[k] !== 'boolean') delete x[k];
   x.label = typeof x.label === 'string' ? x.label : x.kind;
   return x;
@@ -193,6 +195,8 @@ export class QuestSystem {
     this.rollover();
     this.placeOnStory();
     this.ensureStory();
+    if (this.mainQuest) this.armorySteps(this.mainQuest);
+    this.syncArmory();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
     this.offerSide(this.world.region());
     this.syncOffline();
@@ -303,10 +307,48 @@ export class QuestSystem {
     const leg = this.route[m.n - 1];
     const tier = Math.max(0, Math.floor(this.world.levelAt(leg.site.p)));
     const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, m.steps.map(st => this.mainStep(st, leg)), { ...m.reward });
+    this.armorySteps(q);
     s.from = this.world.pos();
     this.queueBeat(beatId(m.n, 'intro'));
     this.issue(q, !this.tracked || this.tracked.source !== 'board');
     this.steerStory();
+  }
+
+  /**
+   * Armories on the main quest (Todd, 2026-12-11): "your next quest objective will be to visit the
+   * next level armory". Every armory this quest's stretch of road passes (storyArmories), and any an
+   * earlier quest led past that the party still has not walked into, become 'armory' steps, in tier
+   * order, each before the first step that lies farther out than it. Idempotent: an active quest
+   * from an older save gets its missing armory steps on load; tiers already visited are skipped.
+   */
+  private armorySteps(q: Quest) {
+    if (q.source !== 'story' || q.state !== 'active') return;
+    const n = mainN(q), seed = this.world.seed, visited = armoryVisited(this.game);
+    const owned = storyArmories(seed, this.route.map(l => [l.giver.p, l.site.p])).slice(0, n).flat();
+    const has = new Set(q.steps.filter(o => o.kind === 'armory').map(o => o.tier));
+    let from = q.step;
+    for (const tier of owned) {
+      if (tier <= visited) continue;
+      if (has.has(tier)) { from = Math.max(from, q.steps.findIndex(o => o.kind === 'armory' && o.tier === tier) + 1); continue; }
+      const a = armoryOf(seed, tier);
+      if (!a) continue;
+      const way = wayRound(seed, a.place.p);
+      let at = q.steps.findIndex((o, k) => k >= from && o.kind !== 'armory' && !!o.p && wayRound(seed, o.p) > way);
+      if (at < 0) at = q.steps.length;
+      q.steps.splice(at, 0, { kind: 'armory', count: 1, tier, targetId: a.place.id, p: a.place.p, label: armoryStepLabel(tier, a.place.name) });
+      if (at === q.step) { q.have = 0; q.milestone = 0; }
+      from = at + 1;
+    }
+  }
+
+  /** An armory step is done once the party has walked into that armory (now or before). */
+  private syncArmory() {
+    const visited = armoryVisited(this.game);
+    for (let guard = 0; guard < 16; guard++) {
+      const q = this.st.quests.find(x => x.state === 'active' && current(x)?.kind === 'armory' && (current(x)!.tier ?? 99) <= visited);
+      if (!q) return;
+      this.bump(q, 1, false);
+    }
   }
 
   /**
@@ -361,19 +403,24 @@ export class QuestSystem {
     if (this.st.storyHold || (this.st.autopilot && t && t !== q && this.target(t))) { if (cur?.story) w.setDestination(null); return; }
     // Standing at a walking step's place: nothing to steer (the step completes). A boss door is
     // held instead: the party parks there and waits for the player.
-    if (o.kind !== 'dungeon' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
-    const chain: { id: string; name: string; p: V3; hold?: boolean }[] = [];
+    if (o.kind !== 'dungeon' && o.kind !== 'armory' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
+    const chain: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] = [];
     for (let k = q.step; k < q.steps.length; k++) {
       const x = q.steps[k];
       if (!x.p || !x.targetId) break;
-      const name = placeById(w.seed, x.targetId)?.name ?? x.label;
-      const hold = x.kind === 'dungeon';
+      // An armory stop is held too: the party walks into the town and its armory (world.ts), live;
+      // away, it waits there for you to shop (offline.ts).
+      const arm = x.kind === 'armory' ? x.tier : undefined;
+      const town = placeById(w.seed, x.targetId)?.name;
+      const name = arm ? `${town ?? 'The'} armory` : town ?? x.label;
+      const hold = x.kind === 'dungeon' || !!arm;
       const last = chain[chain.length - 1];
-      if (last?.id === x.targetId) { if (hold) last.hold = true; } else chain.push({ id: x.targetId, name, p: x.p, ...(hold ? { hold } : {}) });
+      if (last?.id === x.targetId) { if (hold) last.hold = true; if (arm) { last.armory = arm; last.name = name; } }
+      else chain.push({ id: x.targetId, name, p: x.p, ...(hold ? { hold } : {}), ...(arm ? { armory: arm } : {}) });
       if (hold) break;
     }
     if (!chain.length) return;
-    if (cur?.id === chain[0].id && !!cur.hold === !!chain[0].hold && (cur.then?.length ?? 0) === chain.length - 1) return;
+    if (cur?.id === chain[0].id && !!cur.hold === !!chain[0].hold && cur.armory === chain[0].armory && (cur.then?.length ?? 0) === chain.length - 1) return;
     const [first, ...then] = chain;
     w.setDestination({ ...first, story: true, ...(then.length ? { then } : {}) });
   }
@@ -761,6 +808,7 @@ export class QuestSystem {
     this.lastPos = pos;
     this.presence();
     this.proximity(pos);
+    this.syncArmory();
     if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story')) this.ensureStory();
     this.steerStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.
@@ -825,6 +873,7 @@ export class QuestSystem {
     for (const id of w?.reached ?? []) this.signal({ kind: 'reach', id, offline: true });
     if (w) w.reached = [];
     this.proximity(this.world.pos(), true);
+    this.syncArmory();
     this.lastPos = this.world.pos(); // the offline walk is not live travel
     this.version++;
   }

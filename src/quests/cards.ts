@@ -40,7 +40,7 @@ export function shortTitle(title: string, max = MAX_TITLE_WORDS): string {
 export const OBJECTIVE_ICON: Record<ObjectiveKind, IconName> = {
   kill: 'gear', sea_kill: 'gear', boss: 'gear', clear: 'chest', dungeon: 'chest', wreck: 'chest',
   travel: 'boot', ocean: 'boot', reach: 'boot', region: 'map', landmark: 'map', discover: 'map',
-  town: 'quests', shard: 'crystal',
+  town: 'quests', shard: 'crystal', armory: 'gear',
 };
 
 /** The card's source glyph (Idle Symbols), as in the HUD tracker. */

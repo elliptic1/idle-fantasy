@@ -86,3 +86,54 @@ export function autoBuy(g: Game, tier: number) {
     bought.push(best.slot);
   }
 }
+
+// ---- Armories on the main quest (Todd, 2026-12-11) ----------------------------------------------
+// "While you're doing the quest, your next quest objective will be to visit the next level armory
+// ... so people don't go through the game and totally miss one of the armories." Each main quest
+// owns the armories that lie on its stretch of the road (no farther out than its farthest stop, with
+// a little slack); the last quest takes whatever is left, so the chain walks into every armory,
+// Tier 1 to 8, in order. The quest engine inserts 'armory' steps for these (quests/engine.ts).
+
+/** Fraction of the way round to the antipode (0 home … 1 antipode); story-route.ts wayRound. */
+const wayOf = (seed: number, p: V3) => angle(planet(seed).spawn, p) / Math.PI;
+const owners = new Map<number, number[][]>();
+
+/**
+ * The armory tiers each main quest leads past: `stops[k]` are the places of quest k+1 (its giver and
+ * site). Tiers are handed out in order, so the concatenation is always 1..8.
+ */
+export function storyArmories(seed: number, stops: V3[][]): number[][] {
+  const key = seed * 31 + stops.length;
+  const hit = owners.get(key);
+  if (hit) return hit;
+  const arms = armoriesOf(seed), out: number[][] = stops.map(() => []);
+  let t = 0;
+  stops.forEach((ps, k) => {
+    const far = Math.max(0, ...ps.map(p => wayOf(seed, p)));
+    const last = k === stops.length - 1;
+    while (t < arms.length && (last || wayOf(seed, arms[t].place.p) <= far * 1.25 + 0.002)) out[k].push(arms[t++].tier);
+  });
+  owners.set(key, out);
+  return out;
+}
+
+/** The objective line for an armory step. */
+export const armoryStepLabel = (tier: number, town: string) => `Visit the Tier ${tier} armory in ${town}`;
+
+/** "2 days' walk", "5 hours' walk", "under an hour's walk". */
+export function walkText(seconds: number) {
+  const h = seconds / 3600;
+  if (h < 1) return 'under an hour’s walk';
+  if (h < 36) { const n = Math.round(h); return n === 1 ? '1 hour’s walk' : `${n} hours’ walk`; }
+  const d = Math.round(h / 24);
+  return d === 1 ? '1 day’s walk' : `${d} days’ walk`;
+}
+
+/** The Gear screen's pointer to the next armory: "Tier 3 armory: Duskport, 2 days' walk". */
+export function armoryHintText(next: Armory | null, walkSeconds: number) {
+  if (!next) return { title: 'Every armory visited', detail: 'Tier 8 is the finest steel there is. Keep upgrading levels here.' };
+  return {
+    title: `Tier ${next.tier} armory: ${next.place.name}, ${walkText(walkSeconds)}`,
+    detail: `Better gear is sold there, not here. The main quest leads you past it: step inside to shop (your levels are kept).`,
+  };
+}

@@ -815,12 +815,12 @@ export class World {
    * Set (or clear) the destination quietly: the main story steers this way (design §12.2), with
    * `then` naming the places to walk on to after this one (live and offline).
    */
-  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; then?: { id: string; name: string; p: V3; hold?: boolean }[] } | null) {
+  setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] } | null) {
     const w = this.game.world!;
     if (!d) { w.dest = undefined; w.explore = undefined; return; }
     if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
-    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
+    w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
     if (fresh) {
       const p = this.pos;
       this.pole = norm(cross(p, tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]])));
@@ -1291,6 +1291,15 @@ export class World {
     const w = this.game.world!, d = w.dest;
     if (!d || !Array.isArray(d.p) || this.campDetour) return;
     const p = this.pos, left = angle(p, d.p) * RADIUS;
+    // An armory stop (main story, quests/engine.ts armorySteps): at the town, walk in; the armory is
+    // visited first (town-gen plan.armory) and that completes the quest step.
+    if (d.armory && left < 5) {
+      if (d.armory > armoryState(this.game).visited && !this.inside && !this.battle && !this.travel && !this.defeat) {
+        const q = placeById(this.game.seed, d.id);
+        if (q) this.enterInterior({ id: q.id, kind: q.kind as PoiKind, name: q.name, region: q.region, p: q.p });
+      }
+      return;
+    }
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
     if (d.id.startsWith('explore')) {
       // Explore mode: at a waypoint, on to the next (or rest); resting, stay put at the area's heart.

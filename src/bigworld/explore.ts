@@ -21,7 +21,7 @@ export interface WorldSave {
   rumored?: string[];
   /** "Walk there": the place the party is travelling to (place id or journal id) and where it is. */
   /** `hold`: a boss door (main story): arriving parks the party there, safe, until the player comes. */
-  dest?: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; then?: { id: string; name: string; p: V3; hold?: boolean }[] };
+  dest?: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number }[] };
   /** Stops of a chained walk reached while away (place ids), credited by the quest engine on the next open. */
   reached?: string[];
   /** Sampled path of the party (every ~2,000 tiles, newest last), drawn on the Map. */

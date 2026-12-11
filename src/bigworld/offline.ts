@@ -174,7 +174,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     if (d.hold) {
       // A boss door (main story): the party waits there, safe; the fight is the player's.
-      if (!parked) note(`Reached ${d.name}. Its master waits for you.`);
+      if (!parked) note(d.armory ? `Reached ${d.name}. Tier ${d.armory} gear waits for you to step inside and shop.` : `Reached ${d.name}. Its master waits for you.`);
       out.arrived = d.name; parked = true; p = q;
       return;
     }

@@ -98,6 +98,7 @@ function finish(f: Fake, sys: QuestSystem, q: Quest) {
   for (let k = 0; q.state === 'active' && k < 2000; k++) {
     const o = q.steps[q.step];
     if (o.kind === 'reach') { f.at = o.p!; sys.tick(); continue; }
+    if (o.kind === 'armory') { const st = E.armoryState(sys.game); st.visited = Math.max(st.visited, o.tier!); sys.tick(); continue; }
     if (o.kind === 'travel') { f.at = norm([f.at[0], f.at[1] + 30 / 5215, f.at[2]]); sys.tick(); continue; }
     if (o.kind === 'region') { f.reg = o.regionId ?? f.regions.find(r => r.palette === o.family)!.id; sys.tick(); continue; }
     nudge(f, q, k);
@@ -175,14 +176,20 @@ test('main quest 1: walking there completes the step, beats queue, ready (not au
   const { world, game, sys } = setup();
   const q = sys.byId('main:1')!;
   assert.ok(q && q.state === 'active');
-  assert.equal(q.steps[0].kind, 'reach');
+  // The home armory comes first (armories on the main quest, 2026-12-11); walking in completes it.
+  assert.equal(q.steps[0].kind, 'armory');
+  assert.equal(q.steps[0].tier, 1);
+  E.armoryState(game).visited = 1;
+  sys.tick();
+  assert.equal(q.step, 1);
+  assert.equal(q.steps[1].kind, 'reach');
   assert.equal(sys.nextBeat()?.id, beatId(1, 'intro'));
   assert.equal(sys.tracked?.id, 'main:1', 'the main quest is tracked by default');
   // Kills and other towns do nothing; standing at the place does.
   world.bus.emit('kill', { monsterType: 'Wolf', regionId: 0, dangerTier: 0, atSea: false, size: 1 });
   world.bus.emit('town_arrived', { id: '0:1:1:0', name: 'Mossgate', regionId: 0, first: true, fastTravel: false });
   assert.equal(q.state, 'active');
-  world.at = q.steps[0].p!;
+  world.at = q.steps[1].p!;
   sys.tick();
   assert.equal(q.state, 'ready');
   assert.equal(game.xp, 0, 'nothing is auto-claimed');
@@ -633,6 +640,7 @@ test('Proof of Courage (main quest 5): no Renown gate; the boss and the claim se
   setQuestJobsBridge({ unlockJob: () => {}, setFlag: (_g, f) => got.push(f) });
   const { world, game, sys } = setup();
   game.renown = 0;
+  E.armoryState(game).visited = E.MAX_TIER;   // every armory walked into: no armory steps in the way
   sys.st.quests = sys.st.quests.filter(q => q.source !== 'story');
   sys.st.story.chapter = m.n - 1;
   sys.tick();

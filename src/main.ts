@@ -73,7 +73,7 @@ import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
-import { armoryAt, armoryStock } from './bigworld/armories';
+import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
 import { dangerWarning, dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
@@ -826,14 +826,10 @@ function gearDetail(i: number) {
 function armoryHint() {
   const next = world.nextArmory();
   const box = node('div', 'armory-banner');
-  if (!next) {
-    box.append(node('strong', '', 'Every armory visited'), node('small', '', 'Tier 8 is the finest steel there is. Keep upgrading levels here.'));
-    return box;
-  }
-  const tiles = Math.round(angle(world.pos, next.place.p) * RADIUS);
-  const walk = etaSeconds(game.seed, world.pos, next.place.p, 10);
-  box.append(node('strong', '', `Next armory: Tier ${next.tier} gear at ${next.place.name}`),
-    node('small', '', `About ${tiles.toLocaleString('en-US')} tiles away (${duration(walk)} on foot). Walk there and step inside to shop.`));
+  // "Tier 3 armory: Duskport, 2 days' walk" (Todd, 2026-12-11: the main quest leads past each one).
+  const hint = armoryHintText(next, next ? etaSeconds(game.seed, world.pos, next.place.p, 10) : 0);
+  box.append(node('strong', '', hint.title), node('small', '', hint.detail));
+  if (!next) return box;
   const find = button('Find on Map', 'small', () => { mapSelected = next.place.id; showMap(); });
   box.append(find);
   return box;
@@ -2147,7 +2143,8 @@ function showAway() {
   if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
   if (p.passed?.length) line('Passed', p.passed.join(' · '), 'found');
   const dest = game.world?.dest;
-  if (p.arrived && dest?.hold && dest.name === p.arrived) line('Boss awaits', `${p.arrived} · the party waits at the door`, 'found');
+  if (p.arrived && dest?.hold && dest.armory && dest.name === p.arrived) line('Armory', `${p.arrived} · Tier ${dest.armory} gear: the party waits for you to shop`, 'found');
+  else if (p.arrived && dest?.hold && dest.name === p.arrived) line('Boss awaits', `${p.arrived} · the party waits at the door`, 'found');
   else if (p.arrived) line('Arrived at', p.arrived, 'found');
   else if (p.halted) line('Stopped', p.halted);
   if (p.stuck) line('Stuck near', `${p.stuck} · upgrade to push on`, 'wipes');
