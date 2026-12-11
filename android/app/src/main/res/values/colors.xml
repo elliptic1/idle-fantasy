@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The title splash's night colour (src/intro.css .intro-layer, index.html boot guard). -->
+    <color name="splashNight">#0b0a1f</color>
+</resources>

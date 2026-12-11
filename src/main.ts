@@ -2182,6 +2182,7 @@ function boot() {
     continuing: game.introSeen,
     auto: game.introSeen,   // t420u: a returning player's splash fades into the world by itself
     onStart: auto => {
+      document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
       analytics.gameStart(game.introSeen, game);
       startAudio(auto);
       if (!auto) sfx('select');

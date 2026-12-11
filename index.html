@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,6 +9,14 @@
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <title>Idle Fantasy</title>
+  <style>
+    /* Cold start: the title splash must be the first thing on screen. Until the player leaves the
+       title (main.ts boot() removes .booting), the game HUD stays invisible (still laid out) and the
+       page is the splash's own night colour (#0b0a1f, .intro-layer in src/intro.css), which the
+       Android launch screen and WebView background match too. */
+    html.booting, html.booting body, html.booting #game { background: #0b0a1f; }
+    html.booting #game > :not(.intro-layer), html.booting #game::after { visibility: hidden; }
+  </style>
 </head>
 <body>
   <main id="game" aria-label="Idle Fantasy">

@@ -3,7 +3,7 @@
   "appName": "Idle Fantasy",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#20232e"
+    "backgroundColor": "#0b0a1f"
   },
   "plugins": {
     "LocalNotifications": {
