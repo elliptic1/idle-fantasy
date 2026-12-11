@@ -463,7 +463,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const dt = Math.min(COARSE_DT, seconds - t);
     t += dt;
     // In the air: no fights, AIR_SPEED, round the storms, then park on the landing.
-    if (w.flight) { fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt)); hp = Math.min(1, hp + REGEN * dt); continue; }
+    if (w.flight) { fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt)); continue; }   // no HP back in the air either (FF rules, vitals.ts)
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
     const hit = fightDamage(g, L, 1);
