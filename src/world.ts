@@ -43,6 +43,7 @@ import { allowed, AIR_SPEED, classifyWater, flyToward, has, landableTile, landin
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
+import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus } from './bigworld/events';
@@ -88,7 +89,7 @@ import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
-import { pickRumour, placeById, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
+import { pickRumour, placeById, placesOf, STARFORGE_BOSS, STARFORGE_ID, type Place } from './bigworld/places';
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
 import { seeMonster, winMonster } from './monsters/bestiary';
@@ -128,6 +129,10 @@ const FALL = 1.4, DIM = 0.6, RISE = 0.8;
 const VICTORY_BEAT = 1.5;
 /** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
+/** Quest interiors: the party walks in once this close (tiles) to a place a live quest step points at. */
+const QUEST_DOOR = 4;
+/** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
+const BUBBLE_TOP = 74;
 /** t381u: seconds the party waits at an armory counter (longer while the shop sheet is open, up to this). */
 const ARMORY_HOLD = 90;
 /** Every change of view dissolves the last frame into the next (design §2.8 rule 7: no cuts, no black). */
@@ -138,7 +143,7 @@ const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 116, y: 257, w: 60
 const IN_ZOOM = 1.5;
 /** Where the camera keeps the leader (zoomed units), and the band between the HUD and the action bar. */
 const IN_VIEW_TOP = 30, IN_VIEW_BOTTOM = BAR.y / IN_ZOOM;
-const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0 };
+const NPC_JOB: Record<NpcRole, number> = { ruler: 2, guard: 1, smith: 0, merchant: 3, sage: 2, villager: 0, innkeeper: 0, shopkeeper: 3, priest: 2, board: 0, quest: 1, local: 0, healer: 2 };
 /** Town visit pacing (design §2.11): seconds between visits (safe regions sooner), and the idle visit cap. */
 const TOWN_GAP = 150, TOWN_GAP_SAFE = 90, TOWN_VISIT_MAX = 95;
 const DAY = () => Math.floor(Date.now() / 86_400_000);
@@ -277,12 +282,30 @@ interface Inside {
   squad: Squad | null; goalT: number;
   /** The last interior view transform (map tiles to screen), for battle staging. */
   view: { ox: number; oy: number; z: number; px: number; py: number; zk: number };
+  /** A quest visit (quest-visit.ts): the steps that brought the party here and the people it walks to. */
+  quest: QuestVisit | null;
+}
+/**
+ * A quest visit: the calls (quest steps) this place answers, who stands where (NPC indices on the
+ * floor the cast was put on), who has been talked to, and whether the contact has been reached.
+ */
+interface QuestVisit {
+  calls: QuestCall[]; floor: number; contact: number; local: number; extra: number; extraRole: 'healer' | 'merchant' | null;
+  order: number[]; talked: number[]; done: boolean;
+  /** Entered a dungeon already cleared, only for the quest: out again once the contact is reached. */
+  only: boolean;
 }
 /** Optional module hook for castle NPCs (quests, jobs): replace a line, run an action on meeting. */
 export interface InteriorHooks {
   /** Quests claimed so far: one opens each town's locked house (design §2.11). */
   questsDone?: () => number;
   talk?: (role: NpcRole, place: { id: string; kind: 'castle' | 'town'; name: string; regionId: number; ruler: string; npc: string }) => { line: string; action?: () => void } | null | undefined;
+  /** Quest interiors (quest-visit.ts): the live quest steps a place answers (quests/engine.ts callsAt). */
+  questCalls?: (placeId: string) => QuestCall[];
+  /** The party reached the contact inside: complete those steps (quests/engine.ts completeInside). */
+  questArrive?: (placeId: string) => QuestCall[];
+  /** Places live quest steps point at, for walking in at the door. */
+  questTargets?: () => { id: string; p: V3 }[];
 }
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
@@ -598,7 +621,7 @@ export class World {
     if (inside) {
       game.world!.inside = undefined;
       // Towns and castles end when the app closes (design §2.11): back outside the gate.
-      if (inside.kind === 'town' || inside.kind === 'port' || (inside.kind === 'castle' && !castleOf(game.seed, inside.region)?.ruined)) {
+      if (inside.kind === 'town' || inside.kind === 'port' || inside.kind === 'shrine' || inside.kind === 'landmark' || (inside.kind === 'castle' && !castleOf(game.seed, inside.region)?.ruined)) {
         try {
           const out = walk(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f), 2.5);
           this.jump(this.chart.blocked(out.p) ? norm(inside.entry.p) : out.p, tangent(norm(inside.entry.p), inside.entry.f));
@@ -1263,6 +1286,8 @@ export class World {
         ? { title: `Arrived at ${tr.name}`, detail: 'A safe camp: the party rests here to full strength.', tone: 'region' }
         : { title: `Arrived at ${tr.name}`, detail: 'Fast travel between discovered towns is free.', tone: 'region' });
       this.arrived.set(tr.id, this.clock);
+      // [quest interiors] A step that fast travel lands on completes the old way (no interior).
+      this.fastGateUntil = this.clock + 30;
       if (!tr.id.startsWith('castle:') && !isCampId(tr.id)) this.events.emit(tr.port ? 'port_arrived' : 'town_arrived', { id: tr.id, name: tr.name, regionId: tr.region, first: false, fastTravel: true });
       tr.phase = 'in'; tr.t = 0;
     } else if (tr.phase === 'in' && tr.t >= TRAVEL_IN) this.travel = null;
@@ -1362,6 +1387,8 @@ export class World {
       if (d.id === 'explore:rest') { if (left < 5) return; }
       else if (left < 5) { this.exploreNext(); return; }
     }
+    // [quest interiors] A quest step's place: walk up to the door and in (questDoor), then on.
+    if (left < 5 && this.questCallsAt(d.id).length && this.questGate(d.id)) { this.bias = d.p; return; }
     if (left < 5) {
       // A chained walk (the main story) carries straight on to the next place.
       const next = d.then?.[0];
@@ -1383,6 +1410,8 @@ export class World {
       this.nextDangerCheck = this.clock + 1;
       this.power = partyPower(this.game);
       if (idle) this.avoidDanger();
+      this.questDoor();
+      if (this.inside) return 0;
       this.steerToDest(idle);
       const cd = this.campDetour;
       if (idle && cd) {
@@ -4025,18 +4054,145 @@ export class World {
   }
 
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
+  private planFor(q: PoiRef) {
+    const g = this.game;
+    const castle = q.kind === 'castle' || q.kind === 'ruins' ? placeById(g.seed, q.id)?.castle ?? castleOf(g.seed, q.region) : null;
+    return { castle, plan: planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier) };
+  }
+
+  // ---- quest interiors (quest-visit.ts) ------------------------------------------------------
+
+  /** Clock time until which quest steps complete the old way (just arrived by fast travel). */
+  private fastGateUntil = -1;
+
+  /** Live quest steps this place answers (none while a fast-travel arrival settles). */
+  private questCallsAt(id: string): QuestCall[] {
+    if (this.clock < this.fastGateUntil) return [];
+    try { return this.interiorHooks.questCalls?.(id) ?? []; } catch (err) { console.error('quest calls failed', err); return []; }
+  }
+
+  /** The place behind an id: a catalog place, or a chart landmark (`face:cx:cy:k`). */
+  private poiById(id: string): PoiRef | null {
+    const pl = placeById(this.game.seed, id);
+    if (pl) return { id: pl.id, kind: pl.kind as PoiKind, name: pl.name, region: pl.region, p: pl.p };
+    const m = /^(\d+):(\d+):(\d+):\d+$/.exec(id);
+    if (!m) return null;
+    try {
+      const q = this.chart.chunk(+m[1], +m[2], +m[3]).pois.find(x => x.id === id);
+      return q ? { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p } : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Whether a live quest step at this place completes inside it (quests/engine.ts holds back its
+   * overworld completion on this): the place has an interior and no fast travel just landed there.
+   */
+  questGate(id: string): boolean {
+    if (this.clock < this.fastGateUntil) return false;
+    let has = this.gateMemo.get(id);
+    if (has === undefined) {
+      const q = this.poiById(id);
+      has = !!q && this.planFor(q).plan !== null;
+      if (this.gateMemo.size > 64) this.gateMemo.clear();
+      this.gateMemo.set(id, has);
+    }
+    return has;
+  }
+  /** Whether a place has an interior never changes: remembered per id (no chunk regeneration per tick). */
+  private gateMemo = new Map<string, boolean>();
+
+  /** Walk in at the door of a place a live quest step points at (within QUEST_DOOR tiles). */
+  private questDoor() {
+    if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.boat || this.vscene || this.foeNear || this.opening || this.resting) return;
+    let list: { id: string; p: V3 }[] = [];
+    try { list = this.interiorHooks.questTargets?.() ?? []; } catch { return; }
+    for (const t of list) {
+      if (!Array.isArray(t.p) || angle(this.pos, t.p) * RADIUS > QUEST_DOOR) continue;
+      if (!this.questCallsAt(t.id).length) continue;
+      const q = this.poiById(t.id);
+      if (q && this.enterInterior(q)) return;
+    }
+  }
+
+  /**
+   * The contact is reached (or the visit is cut short): the quest steps complete here, with a small
+   * reward moment (the engine's toast, a chime, a float and a note in the action bar). The visit
+   * then wraps up: out of a town, castle or site; on into a dungeon not yet cleared.
+   */
+  private questReached() {
+    const s = this.inside, qv = s?.quest;
+    if (!s || !qv || qv.done) return;
+    qv.done = true;
+    let done: QuestCall[] = [];
+    try { done = this.interiorHooks.questArrive?.(s.plan.id) ?? []; } catch (err) { console.error('quest arrive failed', err); }
+    const call = done[0] ?? qv.calls[0];
+    this.signals.sound('victory');
+    this.rewardFloats.push({ text: 'Quest!', color: '#ffe066', age: 0, x: 0, y: 0 });
+    s.note = { text: `${call.label}: done!`, t: 4 };
+    s.visitMax = Math.min(s.visitMax, s.time + 6);
+    this.signals.save();
+  }
+
+  /** One of the quest's people was reached (or tapped): their line, and what they do. False if not one of them. */
+  private questTalk(i: number): boolean {
+    const s = this.inside!, qv = s.quest!, g = this.game, npc = s.map.npcs[i];
+    if (!npc || (i !== qv.contact && i !== qv.local && i !== qv.extra)) return false;
+    if (!qv.talked.includes(i)) qv.talked.push(i);
+    const h = hash(g.seed, hashId(s.plan.id), i * 7 + qv.talked.length);
+    const say = (line: string, t: number) => { s.bubble = { at: npc.at, lines: wrap(line, 27, 5), t }; s.wait = t; };
+    this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name });
+    if (i === qv.contact) {
+      if (qv.done) { say('Safe roads, friends. Come back and tell me how it went!', 2.4); return true; }
+      say(contactLine(qv.calls.find(c => c.story) ?? qv.calls[0], s.plan.name, h), 3.6);
+      this.questReached();
+    } else if (i === qv.local) say(this.localLine(npc), 3.6);
+    else if (qv.extraRole === 'healer') {
+      if ((g.hp ?? 1) < 1) this.heroFloats.push({ text: 'HP full', color: '#9ff0c8', age: 0, x: 0, y: 0 });
+      g.hp = 1; this.resting = false;
+      this.signals.sound('heal');
+      say(HEALER_LINES[h % HEALER_LINES.length], 2.4);
+    } else say(MERCHANT_LINES[h % MERCHANT_LINES.length], 2.6);
+    return true;
+  }
+
+  /** What the local knows: a place not yet heard of (added to the Map, once a day here), else a real place nearby. */
+  private localLine(npc: { name: string }): string {
+    const s = this.inside!, g = this.game, w = g.world!, from = s.poi.p, day = DAY();
+    const rec = interiorProgress(w, s.plan.id);
+    if (rec.r !== day) {
+      const [q] = this.revealRumours(from, 1, npc.name);
+      if (q) {
+        rec.r = day;
+        // The bubble says it; the action bar notes the Map (no big panel over the scene).
+        s.note = { text: `${q.name} added to the Map`, t: 4 };
+        this.signals.sound('region');
+        return this.rumourText(q, from);
+      }
+    }
+    const near = placesOf(g.seed).filter(q => q.id !== s.plan.id && angle(q.p, from) * RADIUS > 4)
+      .map(q => ({ q, d: angle(q.p, from) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    const q = near[hash(g.seed, hashId(npc.name), day) % Math.max(1, near.length)]?.q;
+    return q ? this.rumourText(q, from) : villagerLine(g.seed, hashId(s.plan.id), 0, day, this.talkContext());
+  }
+
+  /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
   private enterInterior(q: PoiRef, floor?: number, resume = false): boolean {
     const g = this.game, w = g.world!;
-    const castle = q.kind === 'castle' || q.kind === 'ruins' ? placeById(g.seed, q.id)?.castle ?? castleOf(g.seed, q.region) : null;
-    const plan = planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier);
+    const { castle, plan } = this.planFor(q);
     if (!plan) return false;
+    const calls = this.questCallsAt(q.id);
+    // Shrines and landmarks are entered only for a quest.
+    if (plan.kind === 'site' && !calls.length) return false;
+    // A quest visit counts as this place's visit: no second, ordinary visit on the way back out.
+    if (calls.length) this.lastTownVisit = this.clock;
     // t381u: an armory town: its armory building, visited first; walking in counts as visiting it.
     const arm = plan.kind === 'town' ? armoryAt(g.seed, q.id) : null;
     if (arm) plan.armory = arm.tier;
     const first = !w.interiors?.[q.id];
     const prog = interiorProgress(w, q.id);
-    if (plan.kind === 'dungeon' && prog.b) return false;
-    void prog;
+    // A cleared dungeon is entered again only for a quest step (the contact waits on the first floor).
+    if (plan.kind === 'dungeon' && prog.b && !calls.length) return false;
+    const only = plan.kind === 'dungeon' && !!prog.b;
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null;
@@ -4048,11 +4204,14 @@ export class World {
       advance: true, talkTo: null, bubble: null, time: 0, cam: { ox: 0, oy: 0 }, mates: null, regroup: null, visitMax: TOWN_VISIT_MAX,
       roofs: null, camX: 0, camY: 0, follow: followAt(0, 0), note: null, squad: null, goalT: 0, view: { ox: 0, oy: 0, z: 1, px: 0, py: 0, zk: 1 },
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
+      quest: calls.length ? { calls, floor: -1, contact: -1, local: -1, extra: -1, extraRole: null, order: [], talked: [], done: false, only } : null,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
-    this.loadFloor(Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
+    this.loadFloor(only ? 0 : Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
     if (!resume) {
-      if (plan.kind === 'town') {
+      if (plan.kind === 'site') {
+        this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${calls[0]?.label ?? ''}`, tone: 'region' });
+      } else if (plan.kind === 'town') {
         if (arm) this.visitArmory(arm.tier);
         this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
         if (this.namedPlace !== q.id) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
@@ -4078,6 +4237,12 @@ export class World {
     const s = this.inside!, g = this.game;
     s.floor = n;
     s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked() });
+    const qv = s.quest;
+    if (qv && !qv.done && (qv.floor < 0 || qv.floor === n)) {
+      const cast = questCast(s.map, s.plan, qv.calls, { hurt: (g.hp ?? 1) < 0.7 });
+      s.map = cast.floor;
+      Object.assign(qv, { floor: n, contact: cast.contact, local: cast.local, extra: cast.extra, extraRole: cast.extraRole, order: cast.order, talked: [] });
+    }
     s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), n), s.plan.kind === 'dungeon');
     s.roofs = s.map.buildings && s.map.tier ? renderRoofs(s.map, hash(g.seed, hashId(s.plan.id), 5)) : null;
     s.camX = s.map.start.x; s.camY = s.map.start.y; s.note = null;
@@ -4092,7 +4257,8 @@ export class World {
     s.regroup = null;
     // Visits end on their own: about 40 s plus 9 s for every spot still to find (at most two and a half minutes).
     s.visitMax = clamp(40 + 9 * this.unexplored().length, 45, 150);
-    s.mates = s.plan.kind === 'dungeon' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
+    if (qv && !qv.done) s.visitMax = Math.min(s.visitMax, QUEST_VISIT_MAX + 15);
+    s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
       g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
@@ -4103,6 +4269,8 @@ export class World {
   private leaveInterior(why?: Notice, force = false) {
     const s = this.inside;
     if (!s || s.fade?.kind === 'out') return;
+    // Leaving (or skipping) a quest visit never loses the step: it completes on the way out.
+    if (s.quest && !s.quest.done) this.questReached();
     if (s.mates?.length && !force) {
       // Everyone walks back to the gate first and leaves together (a second Leave tap skips the wait).
       if (!s.regroup) {
@@ -4152,6 +4320,8 @@ export class World {
     this.emitPlace();
     s.time += dt;
     if (s.bubble && (s.bubble.t -= dt) <= 0) s.bubble = null;
+    // A quest visit never drags on: past the budget the step completes and the party heads out.
+    if (s.quest && !s.quest.done && s.time > QUEST_VISIT_MAX && !this.battle && !s.fade) this.questReached();
     if (s.fade) {
       const fd = s.fade;
       fd.t += dt;
@@ -4199,7 +4369,7 @@ export class World {
       s.goal = this.nextGoal();
       if (!s.goal) { this.leaveInterior(); return; }
       s.goalT = 0;
-      if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' ? 1 : 0); }
+      if (s.squad) { s.route = []; s.squad.setGoal(s.map, s.goal.at, s.goal.kind === 'chest' || s.goal.kind === 'boss' || s.goal.kind === 'stop' ? 1 : 0); }
       else s.route = this.routeTo(s.goal);
     }
     if (s.squad) { this.stepSquad(s, s.squad, s.goal, dt); return; }
@@ -4260,12 +4430,24 @@ export class World {
 
   private nextGoal(): Goal | null {
     const s = this.inside!, m = s.map;
-    if (s.plan.kind !== 'dungeon') {
-      if (s.talkTo !== null) {
-        const i = s.talkTo;
-        s.talkTo = null;
+    if (s.talkTo !== null) {
+      const i = s.talkTo;
+      s.talkTo = null;
+      if (m.npcs[i]) return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
+    }
+    // A quest visit: past the local (and the healer or merchant) to the contact, then out again.
+    const qv = s.quest;
+    if (qv && !s.regroup) {
+      if (!qv.done && qv.contact < 0) this.questReached();
+      if (!qv.done) {
+        const i = qv.order.find(k => !qv.talked.includes(k)) ?? qv.contact;
         return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
       }
+      // An armory town carries on to its counter (the armory is visited first); anywhere else, out.
+      if (s.plan.kind !== 'dungeon' && !s.plan.armory) return { kind: 'exit', at: m.up };
+      if (qv.only) return null;
+    }
+    if (s.plan.kind !== 'dungeon') {
       let st: Stop | undefined = m.stops[s.stop];
       // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
       if (s.plan.kind === 'town' && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
@@ -4390,6 +4572,7 @@ export class World {
       case 'talk': {
         const npc = s.map.npcs[stop.npc!];
         if (!npc) { s.wait = 0.1; break; }
+        if (s.quest && this.questTalk(stop.npc!)) break;
         const { line } = talk(npc.role, villagerLine(g.seed, town, stop.npc!, day, this.talkContext()), npc);
         say(npc.at, line);
         s.wait = 3.2;
@@ -4785,13 +4968,19 @@ export class World {
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
     if (hit(BAR)) return true;
     if (s.regroup) return false;   // walking to the gate: Leave again to go now
-    if (s.plan.kind !== 'dungeon' && !this.battle) {
+    if (!this.battle) {
       // Tap an NPC (its sprite stands on its tile and the one above).
       const tx = Math.floor((x / IN_ZOOM - s.cam.ox) / TILE), ty = Math.floor((y / IN_ZOOM - s.cam.oy) / TILE);
       const i = s.map.npcs.findIndex(n => n.at.x === tx && (n.at.y === ty || n.at.y === ty + 1));
       if (i >= 0) {
         s.talkTo = i; s.goal = null; s.route = []; s.wait = 0; s.offer = null; s.advance = false;
         return true;
+      }
+      // [quest interiors] Tap open floor: the leader walks there, looks about, and carries on.
+      if (!s.squad && passable(s.map, tx, ty) && (tx !== s.cell.x || ty !== s.cell.y)) {
+        const goal: Goal = { kind: 'spot', at: { x: tx, y: ty } };
+        const route = pathTo(s.map, s.cell, goal.at);
+        if (route.length) { s.goal = goal; s.route = route; s.wait = 0; s.offer = null; s.advance = false; return true; }
       }
     }
     if (s.atBoss && !this.battle) {
@@ -4856,9 +5045,19 @@ export class World {
     } });
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
     m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)));
-    for (const n of m.npcs) {
+    const qv = s.quest;
+    m.npcs.forEach((n, ni) => {
       at(n.at.x, n.at.y, npcK, () => {
         avatar(ctx, NPC_JOB[n.role], 0);
+        if (n.role === 'quest') { box(ctx, '#2a4a8a', -6, -25, 12, 4); box(ctx, '#c8a050', -6, -22, 12, 1); }
+        if (n.role === 'local') { box(ctx, '#d8b860', -7, -24, 14, 2); box(ctx, '#d8b860', -4, -27, 8, 3); }
+        if (n.role === 'healer') { box(ctx, '#f4f0e8', -6, -26, 12, 5); box(ctx, '#c83c3c', -1, -25, 2, 4); box(ctx, '#c83c3c', -2, -24, 4, 2); }
+        // Quest visit: a bobbing gold "!" over the contact; a small speech mark over the others not yet met.
+        if (qv && !this.battle && qv.order.includes(ni) && !qv.talked.includes(ni) && !(qv.done && ni === qv.contact)) {
+          const bob = Math.round(Math.sin(this.clock * 4 + ni) * 1.5), y0 = -40 + bob;
+          if (ni === qv.contact && !qv.done) { box(ctx, ink, -3, y0, 7, 13); box(ctx, '#ffe066', -2, y0 + 1, 5, 7); box(ctx, '#ffe066', -2, y0 + 9, 5, 3); }
+          else { box(ctx, ink, -5, y0 + 4, 11, 8); box(ctx, '#fbf8ef', -4, y0 + 5, 9, 6); box(ctx, '#2a2438', -2, y0 + 8, 1, 1); box(ctx, '#2a2438', 0, y0 + 8, 1, 1); box(ctx, '#2a2438', 2, y0 + 8, 1, 1); }
+        }
         if (n.role === 'ruler') { box(ctx, ink, -5, -27, 10, 5); box(ctx, '#ffe066', -4, -26, 8, 3); box(ctx, '#ffe066', -4, -28, 2, 2); box(ctx, '#ffe066', 2, -28, 2, 2); }
         if (n.role === 'sage') { box(ctx, '#6a4aa8', -6, -25, 12, 4); box(ctx, '#c8b8ff', -1, -29, 2, 4); }
         if (n.role === 'innkeeper') { box(ctx, '#f4f0e8', -5, -12, 10, 8); }
@@ -4866,7 +5065,7 @@ export class World {
         if (n.role === 'priest') { box(ctx, '#f4f0ff', -6, -26, 12, 5); box(ctx, '#ffe066', -1, -12, 2, 5); }
         if (n.role === 'villager') { const c = ['#b8483c', '#3c6cb8', '#c8a03c', '#6a4aa8'][n.name.length % 4]; box(ctx, c, -6, -25, 12, 4); box(ctx, c, -4, -27, 8, 2); }
       });
-    }
+    });
     if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
     if (m.boss && !prog.b && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, 0.3, () => foe(ctx, look, this.clock, false)); }
     if (m.hidden && prog.h !== DAY()) {
@@ -4959,12 +5158,15 @@ export class World {
         ctx.font = `bold 7px ${PIXEL_FONT}`;
         const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
         const ax = Math.round((ox + (bl.at.x + 0.5) * TILE) * Z), ay = Math.round((oy + bl.at.y * TILE - 12) * Z);
-        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(ay - bh - 4, 46, BAR.y - bh - 8);
+        // Clear of the HUD and quest line at the top: a speaker high on screen (a ruler on the throne) talks from below.
+        const above = ay - bh - 4 >= BUBBLE_TOP;
+        const feet = Math.round((oy + (bl.at.y + 1) * TILE + 3) * Z);
+        const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(above ? ay - bh - 4 : feet + 4, BUBBLE_TOP, BAR.y - bh - 8);
         box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
         box(ctx, '#fbf8ef', bx, by, bw, bh);
         const tx = clamp(ax, bx + 3, bx + bw - 3);
-        box(ctx, ink, tx - 2, by + bh + 1, 4, 1); box(ctx, ink, tx - 1, by + bh + 2, 2, 2);
-        box(ctx, '#fbf8ef', tx - 1, by + bh, 2, 2);
+        if (above) { box(ctx, ink, tx - 2, by + bh + 1, 4, 1); box(ctx, ink, tx - 1, by + bh + 2, 2, 2); box(ctx, '#fbf8ef', tx - 1, by + bh, 2, 2); }
+        else { box(ctx, ink, tx - 2, by - 2, 4, 1); box(ctx, ink, tx - 1, by - 4, 2, 2); box(ctx, '#fbf8ef', tx - 1, by - 2, 2, 2); }
         ctx.textAlign = 'left';
         ctx.fillStyle = '#2a2438';
         lines.forEach((l, k) => ctx.fillText(l, bx + 4, by + 9 + k * 8));
@@ -5080,11 +5282,14 @@ export class World {
       return str + '…';
     };
     const m = s.map, spots = m.spots?.length ?? 0;
-    const tierName = m.tier ? m.tier[0].toUpperCase() + m.tier.slice(1) : s.plan.kind === 'castle' ? 'Castle' : this.floorLabel();
+    const tierName = m.tier ? m.tier[0].toUpperCase() + m.tier.slice(1) : s.plan.kind === 'castle' ? 'Castle' : s.plan.kind === 'site' ? THEMES[s.plan.theme].label : this.floorLabel();
+    const qv = s.quest;
     say(fit(s.plan.name, L.x - B.x - 10, 8), B.x + 6, B.y + 11, '#ffffff', 8);
     let sub: string, subColor = '#fff6a8';
     if (s.regroup) { sub = 'Everyone to the gate…'; subColor = '#c8e0ff'; }
     else if (s.note) sub = s.note.text;
+    else if (qv && !qv.done) { sub = `Quest: ${qv.calls[0].label}`; subColor = '#ffe066'; }
+    else if (s.plan.kind === 'site') sub = `${tierName} · a quiet visit`;
     else if (spots) {
       const found = m.spots!.filter((_, i) => this.isExplored(i)).length;
       sub = found >= spots ? `${tierName} · all ${spots} spots found` : `${tierName} · exploring ${found}/${spots}`;

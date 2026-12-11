@@ -4,10 +4,11 @@
 // player at the Quests tab, where they choose.
 import { cross, dot, tangent, type V3 } from '../bigworld/sphere';
 import type { QuestSystem } from './engine';
+import type { QuestCall } from '../bigworld/quest-visit';
 import { MAIN } from './story';
 import { current, type Quest } from './types';
 
-export type TalkRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board';
+export type TalkRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board' | 'quest' | 'local' | 'healer';
 export interface TalkPlace { id: string; kind: 'castle' | 'town'; name: string; regionId: number; ruler: string; npc: string }
 export type TalkResult = { line: string; action?: () => void } | null;
 export type TalkHook = (role: TalkRole, place: TalkPlace) => TalkResult | undefined;
@@ -100,4 +101,11 @@ export function installQuestTalk(hooks: { talk?: TalkHook }, sys: QuestSystem, n
     try { r = mine(role, place); } catch (err) { console.error('quest talk failed', err); }
     return r ?? prev?.(role, place) ?? null;
   };
+}
+
+/** Quest interiors (bigworld/quest-visit.ts): the world asks which steps a place answers, completes them inside, and finds the doors. */
+export function installQuestVisits(hooks: { questCalls?: (id: string) => QuestCall[]; questArrive?: (id: string) => QuestCall[]; questTargets?: () => { id: string; p: V3 }[] }, sys: QuestSystem) {
+  hooks.questCalls = id => sys.callsAt(id);
+  hooks.questArrive = id => sys.completeInside(id);
+  hooks.questTargets = () => sys.insideTargets();
 }

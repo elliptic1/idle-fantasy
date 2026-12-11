@@ -4,9 +4,10 @@ import { STARFORGE_ID } from './places';
 import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
+import { siteFloor } from './quest-visit';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
-export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port';
+export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port' | 'shrine' | 'grove';
 export const T = {
   Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16,
   // Towns (town-gen.ts): bridges and steps, indoor planks and walls, garden hedges, flowers, fields, a locked door.
@@ -16,7 +17,9 @@ export const T = {
 export const SOLID = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1]);
 
 export interface Cell { x: number; y: number }
-export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board';
+export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board'
+  // Quest visits (quest-visit.ts): the one the quest is about, a local with word of a real place, a healer.
+  | 'quest' | 'local' | 'healer';
 export interface Npc { role: NpcRole; name: string; at: Cell }
 /** A castle visit is a sequence of stops: where to stand, and what happens there. */
 export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'; npc?: number }
@@ -46,7 +49,7 @@ export type SpotKind = 'market' | 'fountain' | 'well' | 'garden' | 'secret' | 'r
 /** A place worth finding in town: where to stand, what it is, its name for toasts and the journal. */
 export interface Spot { at: Cell; kind: SpotKind; name: string; district: number; chest?: number }
 export interface InteriorPlan {
-  id: string; kind: 'dungeon' | 'castle' | 'town'; theme: Theme; name: string;
+  id: string; kind: 'dungeon' | 'castle' | 'town' | 'site'; theme: Theme; name: string;
   /** Number of floors (castles: 1). */
   floors: number;
   /** Danger at the entrance; encounter level is max(level + 0.35 * floor, P - 1.5). */
@@ -70,6 +73,9 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
   town: { wall: '#3c6a3c', top: '#5c9a4c', floor: '#6aa84c', floor2: '#72b052', accent: '#ffe066', hazard: '#4a8ac8', label: 'Town' },
   port: { wall: '#3c6a3c', top: '#5c9a4c', floor: '#6aa84c', floor2: '#72b052', accent: '#9ff0ff', hazard: '#3a78b8', label: 'Port town' },
   castle: { wall: '#8c889c', top: '#c8c4d8', floor: '#5a5466', floor2: '#625c6e', accent: '#d84a4a', hazard: '#4a8ac8', label: 'Castle' },
+  // Quest sites (quest-visit.ts): a shrine's hall, and the grounds round a landmark (open air).
+  shrine: { wall: '#9a8a70', top: '#d8c8a4', floor: '#4a4250', floor2: '#524a58', accent: '#ffe066', hazard: '#4a9ac8', label: 'Shrine' },
+  grove: { wall: '#3c5a34', top: '#5a8a48', floor: '#5c9a48', floor2: '#64a24e', accent: '#ffe066', hazard: '#3a88c0', label: 'Landmark' },
 };
 
 /** Region palette (content REGIONS index) to dungeon theme. */
@@ -84,6 +90,9 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
     return { ...base, kind: 'castle', theme: 'castle', floors: 1, castle };
   }
   if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1, ...(tier ? { tier } : {}) };
+  // Quest sites (quest-visit.ts): entered only while a quest step points at them.
+  if (poi.kind === 'shrine') return { ...base, kind: 'site', theme: 'shrine', floors: 1 };
+  if (poi.kind === 'landmark') return { ...base, kind: 'site', theme: 'grove', floors: 1 };
   // World rev 7 catalog kinds (places.ts): caves, towers, volcanoes and ruins are dungeons; shrines are passed, not entered.
   const deep = (n: number) => Math.min(5, n + Math.floor(Math.max(0, level) / 3));
   if (poi.kind === 'cave') return { ...base, kind: 'dungeon', theme: palette === 4 ? 'ice' : 'cave', floors: deep(2) };
@@ -164,6 +173,7 @@ const center = (r: Room): Cell => ({ x: r.x + (r.w >> 1), y: r.y + (r.h >> 1) })
 export function generateFloor(plan: InteriorPlan, floor: number, day = 0, opts: { unlocked?: boolean } = {}): Floor {
   if (plan.kind === 'castle') return castleFloor(plan);
   if (plan.kind === 'town') return townFloor(plan, day, !!opts.unlocked);
+  if (plan.kind === 'site') return siteFloor(plan);
   const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0xd00d, hashId(plan.id), floor); return () => ihash(base, k++, 7); })();
   const tower = plan.theme === 'tower';
   const W = tower ? 18 : 24, H = tower ? 18 : 24;

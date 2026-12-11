@@ -8,6 +8,7 @@ import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
 import { migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
+import type { QuestCall } from '../bigworld/quest-visit';
 import type { WorldEvents } from '../bigworld/events';
 import { economyAdapter, type QuestEconomy, type QuestWorld } from './adapter';
 import { questAnalytics } from './analytics';
@@ -39,7 +40,20 @@ interface Signal {
   offline?: boolean;
   /** Arrived by free fast travel: never completes deliveries or other targeted town steps. */
   fastTravel?: boolean;
+  /** Quest interiors: reached the contact inside the place (or the grace below ran out). */
+  inside?: boolean;
 }
+
+/**
+ * Quest interiors (bigworld/quest-visit.ts): live, a step that names a place with an interior is
+ * done inside it (talking to the contact), not on walking near it. Offline credit, the time-away walk
+ * and fast travel complete it the old way. If the party lingers near the place this long (seconds,
+ * live) without getting in, the step completes anyway: a quest can never stick at a door.
+ */
+const INSIDE_KINDS: ReadonlySet<ObjectiveKind> = new Set(['reach', 'landmark', 'town']);
+export const INSIDE_GRACE = 120;
+/** The grace counts only this close (tiles) to the place: lingering at its door, not passing in the region. */
+const DOOR_NEAR = 10;
 
 /** Main quest number of a story quest ('main:5' -> 5). */
 export const mainN = (q: Quest) => Number(q.id.split(':')[1]) || 0;
@@ -164,6 +178,9 @@ export class QuestSystem {
   /** Optional host hook after a claim (world rev 7: a finished board, story or side quest tells of a place). */
   onClaimed: ((q: Quest) => void) | null = null;
   private lastPos: V3 | null = null;
+  /** Quest interiors: live seconds each quest's gated step has spent near its place (INSIDE_GRACE). */
+  private nearDoor = new Map<string, number>();
+  private lastProx = 0;
   private ourBias: V3 | null = null;
   private boardCache: { key: string; offers: Quest[] } | null = null;
   /** Bumped on every state change (lets the UI skip redundant re-renders). */
@@ -452,7 +469,7 @@ export class QuestSystem {
     if (this.st.storyHold || (this.st.autopilot && t && t !== q && this.target(t))) { if (cur?.story) w.setDestination(null); return; }
     // Standing at a walking step's place: nothing to steer (the step completes). A boss door is
     // held instead: the party parks there and waits for the player.
-    if (o.kind !== 'dungeon' && o.kind !== 'armory' && o.kind !== 'vehicle' && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
+    if (o.kind !== 'dungeon' && o.kind !== 'armory' && o.kind !== 'vehicle' && !this.gated(o) && angle(w.pos(), o.p) * RADIUS <= REACH_RADIUS / 2) { if (cur?.story) w.setDestination(null); return; }
     const chain: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: 'canoe' | 'ship' | 'airship' }[] = [];
     for (let k = q.step; k < q.steps.length; k++) {
       const x = q.steps[k];
@@ -543,6 +560,7 @@ export class QuestSystem {
     if (o.kind !== s.kind) return false;
     if (s.offline && ACTIVE_ONLY.has(o.kind)) return false;
     if (o.targetId !== undefined && o.targetId !== s.id) return false;
+    if (!s.offline && !s.inside && !s.fastTravel && this.gated(o)) return false;
     if (o.notId !== undefined && o.notId === s.id) return false;
     if (o.monsterType !== undefined && o.monsterType.toLowerCase() !== (s.monsterType ?? '').toLowerCase()) return false;
     if (o.regionId !== undefined && o.regionId !== s.regionId) return false;
@@ -868,13 +886,67 @@ export class QuestSystem {
     this.applyBias(this.st.autopilot && !farm ? this.target() : null);
   }
 
+  // ---- quest interiors (bigworld/quest-visit.ts) --------------------------------------------
+  /** A live step at a place with an interior: it completes inside (completeInside), not on walking near. */
+  gated(o: Objective): boolean {
+    if (!o.targetId || !INSIDE_KINDS.has(o.kind)) return false;
+    try { return !!this.world.questGate?.(o.targetId); } catch { return false; }
+  }
+
+  private isPort(id: string) { return placeById(this.world.seed, id)?.kind === 'port'; }
+
+  /** Live steps this place answers: who the party is here to see, and why. */
+  callsAt(placeId: string): QuestCall[] {
+    const out: QuestCall[] = [];
+    for (const q of this.st.quests) {
+      const o = current(q);
+      if (q.state !== 'active' || !o || o.targetId !== placeId || !INSIDE_KINDS.has(o.kind)) continue;
+      const kind = placeById(this.world.seed, placeId)?.kind;
+      const role: QuestCall['role'] = o.kind === 'town' ? 'deliver' : o.kind === 'landmark' || kind === 'shrine' ? 'sight'
+        : kind === 'town' || kind === 'port' || kind === 'castle' ? 'giver' : 'site';
+      out.push({ questId: q.id, title: q.title, label: o.label, role, ...(q.source === 'story' ? { story: true } : {}) });
+    }
+    return out;
+  }
+
+  /** The party reached the contact inside the place: those steps complete (live). Returns the calls answered. */
+  completeInside(placeId: string): QuestCall[] {
+    const calls = this.callsAt(placeId);
+    const kinds = new Set(calls.map(c => current(this.byId(c.questId)!)?.kind).filter((k): k is ObjectiveKind => !!k));
+    for (const kind of kinds) this.signal({ kind, id: placeId, regionId: this.world.region(), port: this.isPort(placeId), inside: true });
+    this.nearDoor.clear();
+    if (calls.length) this.steerStory();
+    return calls;
+  }
+
+  /** Places live gated steps point at (the world walks in at their doors). */
+  insideTargets(): { id: string; p: V3 }[] {
+    const out: { id: string; p: V3 }[] = [];
+    for (const q of this.st.quests) {
+      const o = current(q);
+      if (q.state === 'active' && o?.targetId && o.p && INSIDE_KINDS.has(o.kind)) out.push({ id: o.targetId, p: o.p });
+    }
+    return out;
+  }
+
   /** A named landmark step also completes on arrival, even if the place was discovered before (landmark_reached fires once). */
   private proximity(pos: V3, offline = false) {
+    const now = this.clock(), dt = Math.max(0, Math.min(1, (now - this.lastProx) / 1000));
+    this.lastProx = now;
     for (const q of [...this.st.quests]) {
       const o = current(q);
       if (q.state !== 'active' || !o?.targetId || !o.p) continue;
       const d = angle(pos, o.p) * RADIUS;
-      if (o.kind === 'landmark' && d <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region() });
+      // Quest interiors: live, a gated step waits for the visit inside; near the place for too long, it completes anyway.
+      if (!offline && INSIDE_KINDS.has(o.kind) && d <= (o.kind === 'reach' ? REACH_RADIUS : POINT_RADIUS + 1) && this.gated(o)) {
+        const key = `${q.id}:${q.step}`;
+        if (d > DOOR_NEAR) continue;
+        const t = (this.nearDoor.get(key) ?? 0) + dt;
+        this.nearDoor.set(key, t);
+        if (t >= INSIDE_GRACE) { this.nearDoor.delete(key); this.signal({ kind: o.kind, id: o.targetId, regionId: this.world.region(), port: this.isPort(o.targetId), inside: true }); }
+        continue;
+      }
+      if (o.kind === 'landmark' && d <= POINT_RADIUS + 1) this.signal({ kind: 'landmark', id: o.targetId, regionId: this.world.region(), offline });
       // Walking steps (main story): standing at the place, live or after time away, is enough.
       if (o.kind === 'reach' && d <= REACH_RADIUS) this.signal({ kind: 'reach', id: o.targetId, offline });
     }

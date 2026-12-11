@@ -7,6 +7,7 @@ import type { EventBus } from '../bigworld/events';
 import { tileOf, type V3 } from '../bigworld/sphere';
 import { grantGear, grantGold, grantXp, rates, tierCap, type Game } from '../economy';
 import type { VehicleId } from '../bigworld/water';
+import type { QuestCall } from '../bigworld/quest-visit';
 /** Share of a minute of chest gold a quest pays per reward minute (t423u: gold is mostly chests). */
 const QUEST_GOLD = 0.25;
 
@@ -31,6 +32,8 @@ export interface QuestWorld {
   /** "Walk there" (world rev 7): the party's destination, and setting it (the main story steers with it). */
   destination?(): StoryDest | null;
   setDestination?(d: StoryDest | null): void;
+  /** Quest interiors (bigworld/quest-visit.ts): this place's live quest step completes inside it. */
+  questGate?(id: string): boolean;
 }
 
 /** `armory`: a held stop at armory N's town (main story): the party walks in to shop (world.ts steerToDest). `vehicle`: a maker's town. */
@@ -82,7 +85,9 @@ export interface WorldLike {
   readonly destination: StoryDest | null;
   setDestination(d: StoryDest | null): void;
   /** Town/castle interiors (big-world §2.10–2.11); absent on older worlds. */
-  interiorHooks?: { talk?: TalkHook };
+  interiorHooks?: { talk?: TalkHook; questCalls?: (id: string) => QuestCall[]; questArrive?: (id: string) => QuestCall[]; questTargets?: () => { id: string; p: V3 }[] };
+  /** Quest interiors: whether a place's live quest step completes inside it. */
+  questGate?(id: string): boolean;
 }
 
 export function worldAdapter(w: WorldLike): QuestWorld {
@@ -102,5 +107,6 @@ export function worldAdapter(w: WorldLike): QuestWorld {
     fastTravel: id => w.fastTravel(id),
     destination: () => w.destination,
     setDestination: d => w.setDestination(d),
+    ...(w.questGate ? { questGate: (id: string) => w.questGate!(id) } : {}),
   };
 }

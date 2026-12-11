@@ -5,7 +5,7 @@ import type { Game } from '../economy';
 import type { GlobeView } from '../bigworld/mapview';
 import { worldAdapter, type WorldLike } from './adapter';
 import { QuestSystem } from './engine';
-import { installQuestTalk } from './talk';
+import { installQuestTalk, installQuestVisits } from './talk';
 import { mountQuestUi, type QuestHost } from './ui';
 
 export { setQuestAnalyticsSink } from './analytics';
@@ -18,7 +18,10 @@ export function installQuests(opts: { game: Game; world: WorldLike; host: QuestH
   system.start();
   const ui = mountQuestUi(system, opts.host);
   // The town quest board and townsfolk speak for the quest log (no main.ts change needed).
-  if (opts.world.interiorHooks) installQuestTalk(opts.world.interiorHooks, system, n => opts.host.toast(n));
+  if (opts.world.interiorHooks) {
+    installQuestTalk(opts.world.interiorHooks, system, n => opts.host.toast(n));
+    installQuestVisits(opts.world.interiorHooks, system);
+  }
   let last = 0;
   let reported = false;
   // A quest bug must never stop the game loop or its autosave: log once and carry on.
