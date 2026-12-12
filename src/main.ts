@@ -24,8 +24,9 @@ import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero }
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
 import { splashOnResume } from './splash';
 import { World, type Notice } from './world';
-import { beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
+import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
@@ -2329,8 +2330,27 @@ function showAway() {
 }
 
 // ---- intro flow ---------------------------------------------------------------------
+/**
+ * Todd 2026-12-12: the Map used to open on a coarse globe that sharpened over the next second or two.
+ * Once the game is running, the cells of the Map's first view (the panel and the full-screen shape,
+ * around the party) are computed in the background, a few milliseconds at a time.
+ */
+let mapWarmTimer = 0;
+function warmMapInBackground() {
+  clearTimeout(mapWarmTimer);
+  const terrain = globeTerrain(game.seed), at = { c: world.pos, u: world.heading, zoom: 6 };
+  const shapes = [{ w: MAP_PX, h: MAP_PX }, { w: Math.max(60, Math.round(innerWidth / FULL_PX)), h: Math.max(60, Math.round(innerHeight / FULL_PX)) }];
+  const warmer = new Warmer(terrain, () => warmMapView(terrain, at, shapes, at.zoom));
+  const tick = () => {
+    try { if (warmer.step(5)) return; } catch (err) { console.error('map preload failed', err); return; }
+    mapWarmTimer = window.setTimeout(tick, 40);
+  };
+  mapWarmTimer = window.setTimeout(tick, 1500);
+}
+
 function startGame() {
   playing = true;
+  warmMapInBackground();
   music(game.pending ? 'camp' : 'overworld');
   refreshHud();
   analytics.screen('world');
@@ -2380,6 +2400,7 @@ function startHometown(replay = false, held = false): HometownScene | null {
     dress: game.heroes.map((_, i) => heroDress(game, i)), kit: game.heroes.map((_, i) => heroKit(game, i)),   // GB-135
     onDone: skipped => {
       townScene = false;
+      globeTerrain(game.seed).dropFiner(2);   // the reveal's fine cells (~1.3 M) have played: free them; the Map refills lazily
       if (!replay) {
         if (skipped) analytics.tutorialSkip('hometown'); else analytics.tutorialComplete('hometown');
         finishHometown(game);
@@ -2398,16 +2419,20 @@ function startHometown(replay = false, held = false): HometownScene | null {
 function hometownReveal(): HometownOpts['reveal'] {
   // No cloud cover here: for these few seconds the whole world shows (the clouds are back on the map).
   const terrain = globeTerrain(game.seed), glow = glowSite();
-  const view: GlobeView = { c: world.pos, u: world.heading, zoom: 400 };
+  const view: GlobeView = { c: world.pos, u: world.heading, zoom: REVEAL_ZOOM_FROM };
   let buf: HTMLCanvasElement | null = null, bctx: CanvasRenderingContext2D | null = null, img: ImageData | null = null;
-  return (k, time, aspect) => {
-    const w = aspect >= 1 ? Math.round(150 * aspect) : 150, h = aspect >= 1 ? 150 : Math.round(150 / aspect);
+  // Todd 2026-12-12: the globe used to draw from cells that fill in a little each frame (pixelated,
+  // then sharpening). The scene calls warm() while the town plays: every cell the pull-back shows is
+  // computed up front, and the fade waits for it (hometown/scene.ts).
+  let warmer: Warmer | null = null, warmAspect = 0;
+  const reveal: NonNullable<HometownOpts['reveal']> = (k, time, aspect) => {
+    const { w, h } = revealSize(aspect);
     if (!buf || buf.width !== w || buf.height !== h) {
       buf = document.createElement('canvas'); buf.width = w; buf.height = h;
       bctx = buf.getContext('2d')!; img = bctx.createImageData(w, h);
     }
     view.w = w; view.h = h;
-    view.zoom = Math.exp(Math.log(400) + (Math.log(1.1) - Math.log(400)) * k);
+    view.zoom = revealZoom(k);
     renderGlobe(bctx!, img!, view, {
       explorer: world.explorer, terrain, party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
       markers: [], time, glow,
@@ -2415,6 +2440,14 @@ function hometownReveal(): HometownOpts['reveal'] {
     terrain.frame();
     return buf;
   };
+  reveal.warm = (aspect, ms) => {
+    if (!warmer || Math.abs(aspect / warmAspect - 1) > 0.01) {
+      warmAspect = aspect;
+      warmer = new Warmer(terrain, () => warmReveal(terrain, { c: world.pos, u: world.heading, zoom: REVEAL_ZOOM_FROM }, aspect));
+    }
+    return warmer.step(ms);
+  };
+  return reveal;
 }
 
 function boot() {

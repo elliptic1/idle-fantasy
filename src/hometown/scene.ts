@@ -24,6 +24,17 @@ type Ctx = CanvasRenderingContext2D;
 /** Meadow drawn round the town wall (units each side), so the camera never shows an edge. */
 const M = 150;
 
+/**
+ * The reveal draw function. warm (optional) pre-computes what the globe needs for a screen of the
+ * given aspect, about ms milliseconds per call, and returns true once the whole globe is ready;
+ * the scene holds the fade on black (at most REVEAL_HOLD_MAX seconds) until it is.
+ */
+export type HometownReveal = ((k: number, time: number, aspect: number) => HTMLCanvasElement | null) & {
+  warm?: (aspect: number, ms: number) => boolean;
+};
+/** Longest the fade waits for the globe to finish loading, so a slow phone never hangs the scene. */
+export const REVEAL_HOLD_MAX = 6;
+
 export interface HometownOpts {
   heroes: TownHero[];
   /** Each hero's weapon icon (24x24 art.ts item canvas), drawn in hand once it is handed over. */
@@ -37,7 +48,7 @@ export interface HometownOpts {
    * the given aspect, and return it (main.ts renders the real globe). Missing or failing: a
    * painted horizon instead.
    */
-  reveal?: (k: number, time: number, aspect: number) => HTMLCanvasElement | null;
+  reveal?: HometownReveal;
   onDone: (skipped: boolean) => void;
   /**
    * Held: the town is only a backdrop (the first story plays over it). Nobody has come out yet,
@@ -91,6 +102,10 @@ export function playHometown(root: HTMLElement, opts: HometownOpts): HometownSce
   skip.hidden = held;
   let raf = 0, finished = false, disposed = false, fadeTimer = 0, shownBeat: unknown = null, lastFrame = performance.now();
   let cam = { ...focusPoint(list, 0), z: 0.7 };
+  let lastTick = performance.now(), holdSpent = 0, globeReady = !opts.reveal?.warm;
+  const warmGlobe = (aspect: number, ms: number) => {
+    try { return opts.reveal?.warm?.(aspect, ms) ?? true; } catch (err) { console.error('globe preload failed', err); return true; }
+  };
 
   const fit = () => {
     const r = layer.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -117,9 +132,19 @@ export function playHometown(root: HTMLElement, opts: HometownOpts): HometownSce
     if (disposed) return;
     raf = requestAnimationFrame(loop);
     // While held, the scene's clock stands still (only the chimney smoke drifts).
-    const t = held ? 0 : (now - started) / 1000, amb = (now - opened) / 1000;
-    if (t >= TOTAL) { finish(false); }
     fit();
+    const sinceTick = Math.min(250, now - lastTick); lastTick = now;
+    let t = held ? 0 : (now - started) / 1000;
+    const amb = (now - opened) / 1000;
+    // Todd 2026-12-12: the whole globe loads at full detail while the town plays; if it is not ready
+    // when the fade reaches it, the fade waits (on black) for it, up to REVEAL_HOLD_MAX seconds.
+    if (!held && !globeReady) {
+      globeReady = warmGlobe(canvas.width / canvas.height, t >= REVEAL_T0 ? 14 : 7);
+      if (!globeReady && t >= REVEAL_T0 && holdSpent < REVEAL_HOLD_MAX * 1000) {
+        holdSpent += sinceTick; started += sinceTick; t = REVEAL_T0 - 0.001;
+      }
+    }
+    if (t >= TOTAL) { finish(false); }
     const b = beatAt(list, t);
     if (held) { /* the story on top has the words */ } else if (b !== shownBeat) {
       shownBeat = b;

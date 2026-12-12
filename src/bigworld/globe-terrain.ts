@@ -9,7 +9,8 @@ import { fromFace, N } from './sphere';
 /** Cells per face edge at level 0; level k has BASE << k. */
 export const BASE = 32;
 export const MAX_LEVEL = 9;
-const CAP = 400_000;
+// Room for the reveal's pre-computed fine levels (globe-warm.ts) as well as the Map's lazy cells.
+const CAP = 2_500_000;
 
 /** Height band of a cell: 0 deep sea, 1 sea, 2 shallows, 3 beach/lowland, 4.. higher land (0.03 lift each). */
 export function band(lift: number) {
@@ -31,6 +32,15 @@ export class GlobeTerrain {
     const pl = planet(seed);
     this.sea = pl.seaLevel; this.spawn = pl.spawn;
     for (let f = 0; f < 6; f++) for (let j = 0; j < BASE; j++) for (let i = 0; i < BASE; i++) this.compute(0, f, i, j);
+  }
+
+  /** Cells held (tests; memory watch). */
+  get size() { return this.cells.size; }
+
+  /** Forget the cells finer than level 'from' (the reveal's pre-computed detail, once it has played). */
+  dropFiner(from: number) {
+    const per = 6 * 16384 * 16384;
+    for (const key of [...this.cells.keys()]) if (Math.floor(key / per) > from) this.cells.delete(key);
   }
 
   /** Start a new frame's budget for fine cells. Returns true if the last frame left cells missing. */
