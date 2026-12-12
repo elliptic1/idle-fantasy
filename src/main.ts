@@ -57,6 +57,8 @@ import { levelUpDetail } from './ui/levelToast';
 import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
+import { foundCards, statDeltas } from './ui/foundGear';
+import { foundGear, statPop, type FoundGearDeps } from './ui/foundGearView';
 import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
@@ -846,6 +848,45 @@ function upgradeRow(i: number) {
   redrawDoll(i);
 }
 
+/** Found-gear cards above the doll (ui/foundGearView.ts): equip one, or "Equip all best" like the old button did. */
+function foundDeps(): FoundGearDeps {
+  return {
+    picture: (slot, tier) => gearPicture(slot, { ...game.gear[slot], tier }),
+    name: (slot, tier) => gearName(slot, { ...game.gear[slot], tier }),
+    portrait: heroPortrait,
+    cards: () => foundCards(game),
+    equip: equipFoundCard,
+    equipAll: () => {
+      const found = stashed(game);
+      for (const i of found) { const gs0 = tele.gearScore(game); if (equipFound(game, i)) tele.equip(game, i, gs0, 'manual'); }
+      sfx('loot');
+      showNotice({ title: 'Found gear equipped', detail: 'Higher tiers: more attack, speed and HP.', gear: found[0], tone: 'loot' });
+      save();
+      showGear();
+      refreshHud();
+    },
+    showHero: h => { if (panel === 'gear') { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), h)); updateGear(); } },
+  };
+}
+
+/** Equip one found item from its card: the doll jumps to that hero, their changed stats pop up. */
+function equipFoundCard(i: number) {
+  const hero = Math.floor(i / 3);
+  const deltas = statDeltas(game, i, game.stash?.[i] ?? 0);
+  const gs0 = tele.gearScore(game);
+  if (!equipFound(game, i)) return;
+  tele.equip(game, i, gs0, 'manual');
+  sfx('loot');
+  save();
+  refreshHud();
+  const sec = document.querySelector('.found-gear'), next = foundGear(foundDeps());
+  if (sec) next ? sec.replaceWith(next) : sec.remove();
+  document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero));
+  document.getElementById('row-' + i)?.classList.add('just-forged');
+  updateGear();
+  statPop(document.querySelector('.doll-hero'), deltas);
+}
+
 function equipRow(i: number) {
   const gs0 = tele.gearScore(game);
   if (!equipFound(game, i)) return;
@@ -994,21 +1035,10 @@ function showGear() {
   });
   best.id = 'upgrade-best';
   top.append(best);
-  const found = stashed(game);
-  if (found.length) {
-    const all = button(`Equip ${found.length} found item${found.length > 1 ? 's' : ''}`, 'gold-button small', () => {
-      for (const i of stashed(game)) { const gs0 = tele.gearScore(game); if (equipFound(game, i)) tele.equip(game, i, gs0, 'manual'); }
-      sfx('loot');
-      showNotice({ title: 'Found gear equipped', detail: 'Higher tiers: more attack, speed and HP.', gear: found[0], tone: 'loot' });
-      save();
-      showGear();
-      refreshHud();
-    });
-    all.id = 'equip-found';
-    top.append(all);
-  }
   // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.
   content.append(top);
+  const foundSec = foundGear(foundDeps());   // 2026-12-12: one card per found item (what, who, stat changes)
+  if (foundSec) content.append(foundSec);
   content.append(gearDoll(dollDeps()));   // t397u: paper doll, one hero at a time
   content.append(armoryHint());   // t381u: tiers are bought at the armories now
   updateGear();

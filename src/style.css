@@ -842,3 +842,33 @@ body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .2
   .map-zoom-in .globe { animation: none; }
   .map-pinch-hint { animation: none; opacity: 1; }
 }
+
+/* ---- Found gear cards (ui/foundGearView.ts, Todd 2026-12-12): what it is, who gets it, what it changes ---- */
+.found-gear { display: grid; gap: calc(2 * var(--px)); margin-bottom: calc(3 * var(--px)); min-width: 0; }
+.fg-head { display: flex; align-items: center; justify-content: space-between; gap: calc(2 * var(--px)); min-width: 0;
+  font: 700 var(--fs-s)/1.1 var(--font); color: var(--gold-hi); }
+.fg-all { font-size: var(--fs-xs); padding-inline: calc(2 * var(--px)); white-space: nowrap; }
+.fg-card { display: grid; grid-template-columns: calc(18 * var(--px)) minmax(0, 1fr) auto; align-items: center; gap: calc(2 * var(--px));
+  padding: calc(2 * var(--px)); min-width: 0; border: var(--px) solid var(--rar, var(--ink)); background: #00000038;
+  box-shadow: inset var(--px) var(--px) 0 #00000055; }
+.fg-pic { width: 100%; height: auto; aspect-ratio: 1; border: 0; background: #10121e99; }
+.fg-words { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; }
+.fg-name { font: 700 var(--fs-s)/1.1 var(--font); color: var(--rar, var(--white)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg-who { display: inline-flex; align-items: center; gap: var(--px); min-width: 0; padding: 0; border: 0; background: none; text-align: left;
+  font: 700 var(--fs-xs)/1.1 var(--font); color: var(--text-dim); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.fg-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg-who:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.fg-face { flex: none; width: calc(7 * var(--px)); height: calc(7 * var(--px)); }
+.fg-stats { display: flex; flex-wrap: wrap; gap: var(--px) calc(2 * var(--px)); }
+.fg-stat { font: 700 var(--fs-xs)/1.1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: var(--text-shadow); }
+.fg-stat.up { color: #6fe08a; }
+.fg-stat.down { color: #ff7a7a; }
+.fg-stat.same { color: var(--text-dim); }
+.fg-equip { min-width: calc(18 * var(--px)); font-size: var(--fs-xs); }
+.fg-more { justify-self: center; font-size: var(--fs-xs); }
+.doll-hero { position: relative; }
+.fg-pop { position: absolute; left: 50%; top: 20%; z-index: 2; display: grid; justify-items: center; gap: var(--px); transform: translateX(-50%); pointer-events: none; }
+.fg-pop .fg-stat { padding: 0 calc(2 * var(--px)); background: #10121ecc; font-size: var(--fs-s); animation: fg-pop 1.5s steps(8) both; }
+@keyframes fg-pop { 0% { transform: translateY(calc(4 * var(--px))) scale(.6); opacity: 0; } 20% { transform: translateY(0) scale(1.25); opacity: 1; }
+  35% { transform: scale(1); } 75% { opacity: 1; } 100% { transform: translateY(calc(-8 * var(--px))); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fg-pop .fg-stat { animation: none; } }
