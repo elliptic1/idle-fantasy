@@ -95,7 +95,7 @@ import { PIXEL_FONT } from './ui/font';
 import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
-import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
+import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
@@ -6938,6 +6938,20 @@ export class World {
       if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
       placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
       if (q.kind === 'castle') castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);
+    }
+    // Treasure chests (Todd, 2026-12-12: "Sometimes after they open a treasure chest, they'll just walk
+    // right through it. Can you make them walk around it?"). Chests were never footprints, so the heroes
+    // walked through an opened one left sitting there. Every chest is solid, closed or opened: the one
+    // waiting to be opened, the one opening now, and the opened, empty ones kept in the save. The party
+    // still reaches a chest to open it: it opens from about 1.3 tiles off, outside the footprint.
+    if (!this.boat) {
+      const add = (q: V3 | null | undefined) => {
+        const c = q ? chart.toChart(q) : null;
+        if (c && Math.abs(c.x - pc.x) <= R + 1 && Math.abs(c.y - pc.y) <= R + 1) out.push({ x: c.x, y: c.y, r: CHEST_R });
+      };
+      add(this.treasure?.p);
+      add(this.opening?.p);
+      for (const c of this.game.openChests ?? []) if (!this.opening?.p || angle(c.p, this.opening.p) >= 1e-9) add(c.p);
     }
     return out;
   }

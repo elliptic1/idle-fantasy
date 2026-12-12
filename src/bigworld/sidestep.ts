@@ -52,6 +52,11 @@ export const LANE_GAP = 0.3;
 export const HOLD = 0.9;
 /** Sideways settling speed with the party standing still (tiles/s). */
 export const LAT_REST = 0.3;
+/**
+ * Solid footprint radius (tiles) of a treasure chest, closed or opened: art.chest() draws its body 20
+ * sprite px wide, at 0.9 x the projection scale (s.k = px / 18), so about 1 tile across.
+ */
+export const CHEST_R = 0.45;
 
 /**
  * Solid footprint radius (tiles, at the feet) of a prop as drawn. Big trees: the trunk with its root
