@@ -72,6 +72,22 @@ const CROWN_TOP = [0, 1, 2, 3].map(crownTop), CROWN_R = [0, 1, 2, 3].map(crownRa
 const c8 = (v: number) => v < 0 ? 0 : v > 255 ? 255 : v | 0;
 const pack = (r: number, g: number, b: number) => (255 << 24 | c8(b) << 16 | c8(g) << 8 | c8(r)) >>> 0;
 
+/** Lattice of 0..1 values for vnoise (64 x 64, wrapping). */
+const VN = Float32Array.from({ length: 64 * 64 }, (_, k) => (hash3(0x51ab, k & 63, k >> 6) & 0xffff) / 0xffff);
+/**
+ * Smooth value noise (0..1) at world coordinates (tiles): bilinear between lattice points with a
+ * smoothstep, so rock and snow get continuous, world-anchored mottling instead of tile-sized blocks
+ * (Todd 2026-12-12: mountainsides "way too pixelated" up close). Cheap: four table reads.
+ */
+export function vnoise(x: number, y: number) {
+  const xf = Math.floor(x), yf = Math.floor(y);
+  let u = x - xf, v = y - yf;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+  const x0 = xf & 63, y0 = (yf & 63) << 6, x1 = (xf + 1) & 63, y1 = ((yf + 1) & 63) << 6;
+  const a = VN[y0 + x0], b = VN[y0 + x1], c = VN[y1 + x0], d = VN[y1 + x1];
+  return a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;
+}
+
 /**
  * Target silhouette tops for the far skyline (t382u): a 7-wide median drops one- to three-column
  * spikes and notches left by sampling each column on its own, then a 1-2-1 blur turns stairs into
@@ -90,6 +106,44 @@ export function despeckle(top: ArrayLike<number>, ceil: ArrayLike<number>, out: 
     out[x] = t >= nt ? t : Math.min(nt, Math.round((med[x > 0 ? x - 1 : 0] + 2 * med[x] + med[x < n - 1 ? x + 1 : x]) / 4));
   }
   return out;
+}
+
+/**
+ * Chart altitude (quarter tiles) at chart point (x, y), Catmull-Rom across the 4 x 4 cell centres
+ * around it (2026-12-12): bilinear drew every steep cell as its own flat facet, so mountainsides up
+ * close were a mosaic of triangles and sawtooth crests. Passes through every cell centre, as the
+ * bilinear did; bilinear at the chart's border, where the 4 x 4 would leave it.
+ */
+export function smoothAlt(alt: ArrayLike<number>, x: number, y: number) {
+  const hx = Math.floor(x - 0.5), hy = Math.floor(y - 0.5), ux = x - 0.5 - hx, uy = y - 0.5 - hy;
+  if (hx < 1 || hy < 1 || hx > WIN - 3 || hy > WIN - 3) {
+    const cx = hx < 0 ? 0 : hx > WIN - 2 ? WIN - 2 : hx, cy = hy < 0 ? 0 : hy > WIN - 2 ? WIN - 2 : hy;
+    const vx = Math.min(1, Math.max(0, x - 0.5 - cx)), vy = Math.min(1, Math.max(0, y - 0.5 - cy)), k = cy * WIN + cx;
+    const top = alt[k] + (alt[k + 1] - alt[k]) * vx;
+    return top + (alt[k + WIN] + (alt[k + WIN + 1] - alt[k + WIN]) * vx - top) * vy;
+  }
+  // Catmull-Rom weights.
+  const u2 = ux * ux, u3 = u2 * ux, v2 = uy * uy, v3 = v2 * uy;
+  const wx0 = (-u3 + 2 * u2 - ux) * 0.5, wx1 = (3 * u3 - 5 * u2 + 2) * 0.5, wx2 = (-3 * u3 + 4 * u2 + ux) * 0.5, wx3 = (u3 - u2) * 0.5;
+  const wy0 = (-v3 + 2 * v2 - uy) * 0.5, wy1 = (3 * v3 - 5 * v2 + 2) * 0.5, wy2 = (-3 * v3 + 4 * v2 + uy) * 0.5, wy3 = (v3 - v2) * 0.5;
+  let k = (hy - 1) * WIN + hx - 1, h = 0;
+  for (let r = 0; r < 4; r++, k += WIN) {
+    const row = alt[k] * wx0 + alt[k + 1] * wx1 + alt[k + 2] * wx2 + alt[k + 3] * wx3;
+    h += row * (r === 0 ? wy0 : r === 1 ? wy1 : r === 2 ? wy2 : wy3);
+  }
+  return h;
+}
+
+/**
+ * Walkable ground's altitude (quarter tiles): smooth (smoothAlt) where it is gentle, bilinear where
+ * it terraces (k = terraceK, 1 fully): ledges cut from the curved surface broke into a comb of
+ * one-pixel treads, so a terraced slope keeps the planar cells its ledges were tuned on. Continuous
+ * as k moves. a0..a3, ux, uy: the bilinear cell and offsets at (x, y).
+ */
+function groundAlt(alt: ArrayLike<number>, x: number, y: number, a0: number, a1: number, a2: number, a3: number, ux: number, uy: number, k: number) {
+  const top = a0 + (a1 - a0) * ux, hb = top + (a2 + (a3 - a2) * ux - top) * uy;
+  const w = 1 - k * 4;
+  return w <= 0 ? hb : hb + (smoothAlt(alt, x, y) - hb) * w * w;
 }
 
 export interface GroundInput {
@@ -181,19 +235,20 @@ export class Ground3D {
     return { x: this.camX + this.fx * d + this.rx * lat, y: this.camY + this.fy * d + this.ry * lat };
   }
 
-  /** Bilinear ground altitude (tiles) at a chart point (clamped to the chart). */
+  /** Smooth ground altitude (tiles) at a chart point (clamped to the chart), as drawn. */
   altAt(chart: Chart, x: number, y: number) {
     const alt = chart.alt;
     const hx = Math.min(WIN - 2, Math.max(0, Math.floor(x - 0.5))), hy = Math.min(WIN - 2, Math.max(0, Math.floor(y - 0.5)));
     const ux = Math.min(1, Math.max(0, x - 0.5 - hx)), uy = Math.min(1, Math.max(0, y - 0.5 - hy)), k = hy * WIN + hx;
     const a0 = alt[k], a1 = alt[k + 1], a2 = alt[k + WIN], a3 = alt[k + WIN + 1];
-    const h = ((a0 * (1 - ux) + a1 * ux) * (1 - uy) + (a2 * (1 - ux) + a3 * ux) * uy) / 4;
-    // Sprites stand on the ledges the renderer draws (slopes.ts), not on the smooth slope under them.
+    // Sprites stand on the ledges the renderer draws (slopes.ts), not on the smooth slope under them,
+    // and on the same surface (groundAlt / smoothAlt).
     const cx = Math.min(WIN - 1, Math.max(0, Math.floor(x))), cy = Math.min(WIN - 1, Math.max(0, Math.floor(y)));
-    if (!CLIMB[chart.tiles[cy * WIN + cx]]) return h;
+    if (!CLIMB[chart.tiles[cy * WIN + cx]]) return smoothAlt(alt, x, y) / 4;
     const gx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) / 4, gy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) / 4;
+    const grade = Math.hypot(gx, gy), h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, terraceK(grade)) / 4;
     const ci = cy * WIN + cx;
-    return ledgeHeight(h, Math.hypot(gx, gy), ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
+    return ledgeHeight(h, grade, ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
   }
 
   /** Steepness (tiles of rise per tile) of the chart ground around a point. */
@@ -280,19 +335,26 @@ export class Ground3D {
     // Horizontal strata by height with a shadowed crevice under each layer and the odd deep recess;
     // farther rock turns cooler and lighter (aerial perspective) and loses contrast.
     let rR = 0, rG = 0, rB = 0;
-    const rockAt = (hT: number, tidv: number, pal: number, down: number, dist: number, sheer: boolean) => {
+    const rockAt = (hT: number, wx: number, wy: number, pal: number, down: number, dist: number, sheer: boolean) => {
       const ir = (pal * TILE_KINDS + Tile.Mountain) * 3;
-      const sb = hT * 1.25, band = Math.floor(sb), fr = sb - band, bh = (band * 2654435761) >>> 0;
-      const rec = ((bh ^ Math.imul(tidv, 0x27d4eb2d)) >>> 0) % 17;
+      // Strata warped by broad world noise, so layers bend across a face instead of ruling it flat.
+      const sb = (hT + (vnoise(wx * 0.19, wy * 0.19) - 0.5) * 1.8) * 1.25, band = Math.floor(sb), fr = sb - band, bh = (band * 2654435761) >>> 0;
+      // Mottling (2026-12-12, replaces a per-tile recess that drew tile-sized blocks): broad patches
+      // and a finer grain, continuous in the world (wx, wy) and up a face (hT), the grain fading with distance.
+      const det = dist <= 8 ? 1 : dist >= 48 ? 0.3 : 1 - (dist - 8) / 40 * 0.7;
+      const blot = vnoise(wx * 0.47 + hT * 0.31, wy * 0.47 - hT * 0.53) - 0.5;
+      const grain = vnoise(wx * 1.9 + hT * 1.3 + 7.1, wy * 1.9 + hT * 1.7) - 0.5;
       // Pass 6: calmer walls: broad soft bands, a shadowed crevice under only every third layer.
-      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -3 : 2) + (fr < 0.12 && bh % 3 === 0 ? -10 : 0) + (rec === 0 ? -8 : 0);
+      // Up close a third, finer octave: chips and pits a few pixels across.
+      const chip = dist < 16 ? (vnoise(wx * 4.3 - hT * 2.9, wy * 4.3 + hT * 3.7) - 0.5) * (1 - dist / 16) : 0;
+      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -2 : 2) + (fr < 0.12 && bh % 3 === 0 ? -9 : 0) + blot * 18 + grain * 14 * det + chip * 12;
       const a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
       v *= 1 - a * 0.55;
       let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
       r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
       rR = r; rG = g; rB = b;
     };
-    /** Ground height (tiles) at a chart point: bilinear, water flat at its own level, slopes terraced. */
+    /** Ground height (tiles) at a chart point: smooth (smoothAlt), water flat at its own level, slopes terraced. */
     const heightAt = (x: number, y: number) => {
       const hxi = (x - 0.5) | 0, hyi = (y - 0.5) | 0;
       const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
@@ -300,13 +362,12 @@ export class Ground3D {
       sK = 0;
       if (WATER[t] || t === Tile.River) return alt[idx] * 0.25;
       const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
-      const top = a0 + (a1 - a0) * ux;
-      const h = (top + ((a2 + (a3 - a2) * ux) - top) * uy) * 0.25;
-      if (!CLIMB[t]) return h;
+      if (!CLIMB[t]) return smoothAlt(alt, x, y) * 0.25;
       sGx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) * 0.25; sGy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) * 0.25;
       const grade = Math.hypot(sGx, sGy);
-      sRaw = h;
       sK = terraceK(grade);
+      const h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, sK) * 0.25;
+      sRaw = h;
       if (sK <= 0) return h;
       sWob = ledgeWobble(cI[idx] + x - (x | 0), cJ[idx] + y - (y | 0));
       return ledgeHeight(h, grade, sWob);
@@ -399,7 +460,8 @@ export class Ground3D {
       // Texture resolution falls off with distance so far tiles don't sparkle.
       const su = (fx * res) | 0, sv = (fy * res) | 0;
       const n = hash3(tid[idx], su, sv);
-      const hs = res === 8 ? (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy : shade[idx];
+      // Bilinear at every range: per-tile shade past the near texture range drew tile-sized light and dark blocks.
+      const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
       let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
       let r = c0, g = c1, b = c2;
       if (WATER[t] || t === Tile.River || t === Tile.Ford) {
@@ -456,7 +518,7 @@ export class Ground3D {
           // Impassable rock (never terraced): the shared strata rule (rockAt) plus world-anchored detail
           // that fades with distance: short dark cracks, pale pebbles, a fine grain; hill shading counts
           // for more on rock, so its faces read lit and shadowed.
-          rockAt(av / 4, tid[idx], palA[idx], 0, d, t === Tile.Cliff);
+          rockAt(av / 4, wx, wy, palA[idx], 0, d, t === Tile.Cliff);
           r = rR; g = rG; b = rB;
           const det = d < 10 ? 1 : d > 40 ? 0.25 : 1 - (d - 10) / 40 * 0.75;
           const cr = hash3(tid[idx] ^ 0xc4a, (wx * 6 + wy * 2) | 0, (wy * 3) | 0);
@@ -472,7 +534,7 @@ export class Ground3D {
           // Grass running up to rock: scree and bare earth thicken toward it.
           const sc = Math.max(0, Math.min(1, (rockF + wob - 0.12) / 0.4));
           if (sc > 0) {
-            rockAt(av / 4, tid[idx], palA[idx], 0, d, false);
+            rockAt(av / 4, wx, wy, palA[idx], 0, d, false);
             const m2 = sc * (n % 4 === 0 ? 0.95 : 0.6);
             r += (rR - r) * m2; g += (rG - g) * m2; b += (rB - b) * m2;
           }
@@ -490,47 +552,61 @@ export class Ground3D {
           if (k > 0 && ph >= TREAD) {
             const m = 0.8 * k;
             r += (rr - r) * m; g += (rg - g) * m; b += (rb - b) * m;
-            // Riser: strata by height only (no per-texel speckle, which striped tall risers column by column).
-            v = (((tid[idx] % 5) - 2) - 14 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -5 : 0)) * (1 - aa * 0.55);
+            // Riser: strata by height (no per-texel speckle, which striped tall risers column by column),
+            // mottled by world noise rather than a per-tile shade (tile-sized blocks up close).
+            const mot = vnoise(wx * 0.9 + sRaw * 0.6, wy * 0.9 - sRaw * 0.8) - 0.5;
+            v = (mot * 12 - 12 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -3 : 0)) * (1 - aa * 0.55);
           } else if (k > 0) {
             v += 7 * k + (ph < 0.09 ? 14 * k : 0);
             if (t !== Tile.Snow && res >= 4 && n % 19 === 0) { r -= 14; g += 4; b -= 12; }   // a tuft
           }
         }
+        tSnow = false;
         if (snowAlt < 1e9 || t === Tile.Snow) {
           // Snow by altitude, thickening toward the peaks (no jagged tile-edge streaks); risers and
           // sheer rock hold less of it. Dithered per texel so the edge stays pixel art.
           const line = snowAlt < 1e9 ? snowAlt : av / 4 + 2;
-          const jit = 0.6 * Math.sin(wx * 0.9 + wy * 0.4) + 0.4 * Math.sin(wy * 1.7 - wx * 1.3);
+          const jit = 0.4 * Math.sin(wx * 0.9 + wy * 0.4) + 0.25 * Math.sin(wy * 1.7 - wx * 1.3) + (vnoise(wx * 0.43, wy * 0.43) - 0.5) * 1.4;
           let cov = snowCover(av / 4, line, jit);
           if (t === Tile.Snow) cov = Math.max(cov, 0.7);
           // Risers and sheer rock only whiten well above the line: bands of rock between snowy ledges
           // lower down, all white near the peaks.
-          if (BLOCKED[t] || (k > 0 && stepPhase(sRaw + sWob) >= TREAD)) cov = Math.min(cov, snowCover(av / 4, line + 9, jit));
+          // (2026-12-12) A riser keeps most of the snow around it: all-or-nothing drew every thin
+          // ledge as a hard white dash on grey rock once faces were sampled every couple of rows.
+          if (BLOCKED[t]) cov = Math.min(cov, snowCover(av / 4, line + 9, jit));
+          else if (k > 0 && stepPhase(sRaw + sWob) >= TREAD) cov = Math.max(Math.min(cov, snowCover(av / 4, line + 9, jit)), cov * 0.85);
+          // A face painted below this texel (paint) whitens by the same rule, row by row down it.
+          tSnow = true; tLine = BLOCKED[t] ? line + 9 : line; tJit = jit; tSnowMin = t === Tile.Snow ? 0.7 : 0;
           // One snowfield with a soft drifted edge (world-anchored wobble, no per-texel dither or
           // scattered cubes): blended in over a narrow band, thin snow showing a little rock.
           cov = cov < 0.3 ? 0 : cov > 0.62 ? 1 : (cov - 0.3) / 0.32;
           if (cov > 0.01) {
             const is = (palA[idx] * TILE_KINDS + Tile.Snow) * 3;
-            // Drifts: soft blue-grey hollows in bands across the slope, brighter crests.
-            const dr = (wx * 0.45 + wy * 0.8 + 0.6 * Math.sin(wx * 0.7 - wy * 0.3)) % 1, drift = dr < 0.16 ? -9 : dr < 0.24 ? 5 : 0;
-            const sr = CF[is] + drift, sg = CF[is + 1] + drift, sb = CF[is + 2] + drift * 0.4;
+            // Drifts: soft blue-grey hollows and brighter wind-packed crests, smooth world noise (the
+            // old modulo bands drew hard parallel stripes across every snowfield), a finer ripple near by.
+            const dn = vnoise(wx * 0.31 + wy * 0.11, wy * 0.31 - wx * 0.09) - 0.5, fine = d < 24 ? (vnoise(wx * 1.6 + 3.3, wy * 1.6) - 0.5) * (1 - d / 24) : 0;
+            const drift = dn * 22 + fine * 14;
+            const sr = CF[is] + drift, sg = CF[is + 1] + drift, sb = CF[is + 2] + drift * 0.45;
+            tSr = sr; tSg = sg; tSb = sb;
             r += (sr - r) * cov; g += (sg - g) * cov; b += (sb - b) * cov;
-            v = v * (1 - cov) + cov * ((n % 47 === 0 ? 8 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -14 : 0));
+            v = v * (1 - cov) + cov * ((n % 47 === 0 ? 8 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -9 : 0));
           }
         }
         v += hs | 0;
         r += v; g += v; b += v;
+        tHs = BLOCKED[t] ? (hs | 0) * 0.6 : hs | 0;
       }
       // Haze with distance.
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
       // riser, snowfields, any terraced slope), and its height, palette and haze.
       tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0 || t === Tile.Road);
-      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1; tRoad = t === Tile.Road; tD = d;
+      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1; tRoad = t === Tile.Road; tD = d; tWx = wx; tWy = wy;
       return pack(r, g, b);
     };
-    let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0;
+    let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0, tWx = 0, tWy = 0, tHs = 0;
+    /** The last texel's snow rule (line, jitter, floor) and snow colour, for the face painted below it. */
+    let tSnow = false, tLine = 0, tJit = 0, tSnowMin = 0, tSr = 0, tSg = 0, tSb = 0;
     /** The last texel was a canopy impostor: its palette, light and tree (a tall span is a wall of leaves). */
     let tLeaf = false, tLeafPal = 0, tLeafL = 0, tLeafTid = 0;
     /**
@@ -563,18 +639,20 @@ export class Ground3D {
         // read as grey speckle across the path (pass 5). Its edge stones are drawn on the trail itself.
         if (tRoad) { tFace = false; return paint(sx, y0, y1, col, 0); }
         const is = (tPal * TILE_KINDS + Tile.Snow) * 3;
-        const sline = snowAlt < 1e9 ? snowAlt + 7 : 1e9;
         for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
           let cc = col;
           if (row > y0) {
             const hr2 = tH - (row - y0) / rpt, down = (row - y0) / span;
-            rockAt(hr2, tTid, tPal, down, tD, tRock);
-            let r = rR, g = rG, b = rB;
-            if (sline < 1e9) {
-              // Snow lies on the face's ledges, thickening with height: blended in, a soft edge, no
-              // blocks or holes. Shadowed a little (a face is steeper than the snowfield above).
-              const sc = snowCover(hr2, sline, 0), cv = sc < 0.25 ? 0 : sc > 0.75 ? 0.85 : (sc - 0.25) / 0.5 * 0.85;
-              if (cv > 0) { r += (CF[is] - 12 - r) * cv; g += (CF[is + 1] - 10 - g) * cv; b += (CF[is + 2] - 4 - b) * cv; }
+            rockAt(hr2, tWx, tWy, tPal, down, tD, tRock);
+            // The texel's hill shading carries down its face (2026-12-12): the top row alone had it,
+            // which striped faces once they were sampled every couple of rows.
+            let r = rR + tHs, g = rG + tHs, b = rB + tHs;
+            if (tSnow) {
+              // Snow lies on the face's ledges by the texel's own rule (line, wander, soft edge), row by
+              // row with height, so a face and the ground above it whiten alike; a little shadowed.
+              let cv = Math.max(snowCover(hr2, tLine, tJit), tSnowMin);
+              cv = cv < 0.3 ? 0 : cv > 0.62 ? 1 : (cv - 0.3) / 0.32;
+              if (cv > 0.01) { const sd = -6 - 8 * down; r += (tSr + sd - r) * cv; g += (tSg + sd - g) * cv; b += (tSb + sd * 0.4 - b) * cv; }
             }
             if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
             cc = pack(r, g, b);
@@ -631,7 +709,9 @@ export class Ground3D {
         const gap = k > 0 ? Math.max(1.6, (d - kD[k - 1]) * 2.5) : 1e9;
         const extra = span - kFlat[k];
         if (k > 0 && (extra >= 2 || (steep && span > -24))) {
-          const d0 = kD[k - 1], n = span > 10 ? 10 : span > 3 ? span : 3;
+          // Up close a tall face gets a sub-step (its own texel) every two rows or so, not one texel
+          // smeared over a block of rows (2026-12-12); farther off ten sub-steps are plenty.
+          const d0 = kD[k - 1], n = span > 10 ? Math.max(10, Math.min(d < 30 ? 24 : 10, (span + 1) >> 1)) : span > 3 ? span : 3;
           const res = kRes[k], fk0 = kFog[k - 1], fk1 = kFog[k];
           let raised = 0;
           for (let j = 1; j <= n; j++) {
@@ -795,6 +875,33 @@ export class Ground3D {
       }
     }
     this.smoothSkyline(step);
+    if (step > 1) this.blendColumns(step);
+  }
+
+  /**
+   * Adaptive quality marches every 2nd or 3rd column and repeated each one across the skipped
+   * columns, which turned mountainsides into blocks two or three pixels wide (2026-12-12). Below the
+   * silhouette, a skipped pixel between two similar marched ones takes the blend of the two; across an
+   * edge (a ridge, a trail's border, a crown) the repeat stays, so edges stay crisp.
+   */
+  private blendColumns(step: number) {
+    const px = this.px, top = this.top;
+    for (let x0 = 0; x0 + step < VW; x0 += step) {
+      const x1 = x0 + step;
+      let y = top[x0] > top[x1] ? top[x0] : top[x1];
+      for (let kk = 1; kk < step; kk++) if (top[x0 + kk] > y) y = top[x0 + kk];
+      for (let o = y * VW; y < VH; y++, o += VW) {
+        const a = px[o + x0], b = px[o + x1];
+        if (a === b) continue;
+        const ar = a & 255, ag = a >>> 8 & 255, ab = a >>> 16 & 255, br = b & 255, bg = b >>> 8 & 255, bb = b >>> 16 & 255;
+        const dr = br - ar, dg = bg - ag, db = bb - ab;
+        if ((dr < 0 ? -dr : dr) + (dg < 0 ? -dg : dg) + (db < 0 ? -db : db) > 60) continue;
+        for (let kk = 1; kk < step; kk++) {
+          const u = kk / step;
+          px[o + x0 + kk] = (255 << 24 | (ab + db * u + 0.5 | 0) << 16 | (ag + dg * u + 0.5 | 0) << 8 | (ar + dr * u + 0.5 | 0)) >>> 0;
+        }
+      }
+    }
   }
 
   /**
