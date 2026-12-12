@@ -561,7 +561,13 @@ function refreshHud() {
   const rk = playing ? world.rallyKind : null;
   const rallyBtn = rallyButton();
   rallyBtn.hidden = !rk;
-  if (rk) rallyBtn.querySelector('span')!.textContent = rk === 'revive' ? `Rally here · ${RALLY_GEMS}` : `Full heal · ${RALLY_GEMS}`;
+  if (rk) {
+    const heal = rk === 'heal';
+    rallyBtn.classList.toggle('heal', heal);
+    rallyBtn.querySelector('.rally-label')!.textContent = heal ? 'Full Heal' : 'Rally here ·';
+    rallyBtn.querySelector('.rally-cost')!.textContent = String(RALLY_GEMS);
+    rallyBtn.setAttribute('aria-label', `${heal ? 'Full Heal' : 'Rally here'}: ${RALLY_GEMS} Purple Gems`);
+  }
   // Castle camps: at a camp, its free warp back to the next-easier camp.
   const back = playing && !rk && !s.battle && !sheet.open ? world.campFallback : null;
   const campBtn = campButton();
@@ -2256,9 +2262,11 @@ function rallyButton() {
   // click then go to the canvas): act on pointerdown; keyboard clicks (detail 0) still work.
   b.addEventListener('pointerdown', e => { if (!e.isPrimary) return; e.preventDefault(); e.stopPropagation(); act(); });
   b.addEventListener('click', e => { if (e.detail === 0) act(); });
-  b.append(PixelIcon('pgem'), node('span', '', ''));
+  // Todd 2026-12-12: no floating button in the middle of the screen any more. It is a compact pill
+  // in the top HUD, at the right end of the travel row (the spare space beside the goal).
+  b.append(PixelIcon('heart', 'rally-heart'), PixelIcon('pgem', 'rally-gem'), node('span', 'rally-label', ''), PixelIcon('pgem', 'rally-cost-gem'), node('span', 'rally-cost', ''));
   b.hidden = true;
-  byId('game').append(b);
+  document.querySelector('.dest-row')!.append(b);
   return (rallyEl = b);
 }
 

@@ -22,15 +22,18 @@ test('the Abilities summary wraps whole names: no ellipsis, no single-line clip'
   assert.doesNotMatch(r, /overflow-wrap:\s*anywhere/, 'a name never breaks mid-word');
 });
 
-test('the Rally (revive) button is as wide as its words, never wider than the screen, and may grow taller', () => {
+test('the Rally / Full Heal button is a compact pill in the top HUD travel row, not floating mid-screen (Todd 2026-12-12)', () => {
   const r = rule('.rally-btn');
   assert.ok(r, 'rule found');
-  assert.match(r, /width:\s*max-content/, 'not the half-screen width an absolute left: 50% box shrinks to');
-  const cap = r.match(/max-width:\s*calc\(100% - (\d+)px\)/);
-  assert.ok(cap && +cap[1] >= 8, 'capped inside the screen with a margin');
-  assert.match(r, /min-height:\s*44px/, 'a 44 px tap target');
-  assert.doesNotMatch(r, /(^|[^-])height:\s*\d/, 'no fixed height that would cut a wrapped label');
-  assert.match(r, /left:\s*50%;[^;]*transform:\s*translateX\(-50%\)/, 'centred, so max-width keeps both edges on screen');
+  assert.doesNotMatch(r, /position:\s*absolute/, 'no longer absolutely placed over the world');
+  assert.doesNotMatch(r, /top:\s*24%/, 'no longer at 24% of the screen height');
+  assert.match(r, /border-radius:\s*999px/, 'pill shaped');
+  assert.match(r, /margin:[^;]*auto/, 'pushed to the right end of the travel row, in the spare space');
+  assert.match(r, /white-space:\s*nowrap/, 'one line');
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.match(main, /document\.querySelector\('\.dest-row'\)!\.append\(b\)/, 'lives in the HUD travel row');
+  assert.ok(main.includes("document.querySelector('.dest-row')!.append(b);\n  return (rallyEl = b)"), 'the Rally button is appended to the HUD travel row');
+  assert.match(main, /PixelIcon\('heart', 'rally-heart'\)/, 'Full Heal shows a heart');
 });
 
 test('Rally label fits a 360 dp portrait screen at up to 1.6x text (width model)', () => {

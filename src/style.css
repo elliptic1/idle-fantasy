@@ -629,16 +629,23 @@ strong.tappable:hover { color: var(--gold-hi); }
 .dye-swatches .dye.own { background: repeating-linear-gradient(45deg, #c8cce0 0 4px, #7c8098 4px 8px); }
 .dye-swatches .dye.on { outline: 2px solid var(--gold-hi); outline-offset: 1px; }
 .dye-swatches .dye.locked { opacity: 0.75; }
+/* Rally / Full Heal (Todd 2026-12-12): a compact pill at the right end of the HUD travel row, in the
+   spare space beside the goal, instead of floating over the middle of the world. */
 .rally-btn {
-  /* Up in the sky, clear of the notices (bottom 25%) that a wipe shows at the same moment. */
-  position: absolute; top: 24%; left: 50%; transform: translateX(-50%); z-index: 6;
-  /* GB-116: one line, as wide as its words (not the half-width an absolute left: 50% box shrinks to),
-     never wider than the screen; it grows taller rather than cut text under a large system font. */
-  display: inline-flex; align-items: center; gap: calc(2 * var(--px)); min-height: 44px; padding: 0 calc(4 * var(--px));
-  width: max-content; max-width: calc(100% - 16px);
-  font: 700 var(--fs-m, 14px)/1 var(--font); pointer-events: auto;
+  position: static; flex: none; margin: var(--px) 0 var(--px) auto;
+  display: inline-flex; align-items: center; gap: calc(1 * var(--px));
+  min-height: 32px; min-width: 0; padding: calc(1 * var(--px)) calc(3 * var(--px));
+  border: var(--px) solid var(--ink); border-radius: 999px;
+  max-width: 100%;
+  font: 700 var(--fs-s, 12px)/1 var(--font); white-space: nowrap; pointer-events: auto; cursor: pointer;
 }
-.rally-btn span { min-width: 0; white-space: normal; text-align: center; }
+.rally-btn .rally-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rally-btn .rally-cost { color: inherit; }
+.rally-btn.heal .rally-cost { color: #e2c8ff; }
+.rally-btn .rally-heart, .rally-btn .rally-cost-gem { display: none; }
+.rally-btn.heal .rally-heart, .rally-btn.heal .rally-cost-gem { display: inline-block; }
+.rally-btn.heal .rally-gem { display: none; }
+.rally-btn.heal { --face: #4a2278; --hi: #7a46b8; --lo: #26103f; --fg: #fff; color: #fff; }
 .rally-btn[hidden] { display: none; }
 /* Castle camps: the free fall-back warp while the party stands at a camp. */
 .camp-btn {
