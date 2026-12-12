@@ -1,6 +1,14 @@
 // Local travel notifications (design §12.5). Device-local only: @capacitor/local-notifications
-// schedules them with the OS alarm service (inexact: SCHEDULE_EXACT_ALARM is stripped in the
-// manifest). No server, no push service, no network. On the web this is a no-op.
+// schedules them with the OS alarm service, INEXACT (a few minutes of drift is fine). No server, no
+// push service, no network. On the web this is a no-op.
+//
+// Exact alarms are never used and never asked for (alarm-loop fix, 2026-12-11). The manifest strips
+// SCHEDULE_EXACT_ALARM, so Android's "Alarms & reminders" toggle is greyed out for this app and
+// canScheduleExactAlarms() is always false. Plugin 8.3.x defaults every notification to
+// isExactNotification: true and, when exact alarms are not allowed, schedule() opens that Settings
+// screen; the app re-plans on every resume, so backing out of Settings re-opened it forever. Every
+// notification is therefore sent with isExactNotification: false (see toPluginNotifications), and the
+// plugin's exact-alarm settings call is never made.
 //
 // When: re-planned on every open and every pause from forecast.ts (the same offline walk, run
 // ahead on a copy of the save). Permission (POST_NOTIFICATIONS, Android 13+) is asked once, on the
@@ -84,19 +92,34 @@ export function planFor(g: Game, now: number): Planned[] {
   return plan;
 }
 
-/** Re-plan: cancel what is pending, then schedule from a fresh forecast. Safe to call often. */
-export async function reschedule(g: Game, now = Date.now()) {
-  const p = (await ln())?.ln;
-  if (!p) return;
-  await cancelAll();
+/** Plugin payload for a plan: inexact (never prompts for exact alarms), allowed to fire in Doze. */
+export function toPluginNotifications(plan: Planned[]) {
+  return plan.map(n => ({
+    id: n.id, title: n.title, body: n.body, channelId: CHANNEL,
+    schedule: { at: new Date(n.at), allowWhileIdle: true },
+    isExactNotification: false, isExactMandatory: false,
+  }));
+}
+
+/** The plugin calls reschedule needs (a subset, so the tests can pass a fake). */
+export type SchedulerPlugin = Pick<LN, 'cancel' | 'checkPermissions' | 'schedule'>;
+
+/** Re-plan with a given plugin: cancel what is pending, then schedule from a fresh forecast. */
+export async function rescheduleWith(p: SchedulerPlugin, g: Game, now: number) {
+  try { await p.cancel({ notifications: ALL_NOTIFY_IDS.map(id => ({ id })) }); } catch { /* none pending */ }
   const st = notifyState(g);
   if (!st.on) return;
   try {
     if ((await p.checkPermissions()).display !== 'granted') return;
     const plan = planFor(g, now);
     if (!plan.length) return;
-    await p.schedule({
-      notifications: plan.map(n => ({ id: n.id, title: n.title, body: n.body, channelId: CHANNEL, schedule: { at: new Date(n.at), allowWhileIdle: true } })),
-    });
+    await p.schedule({ notifications: toPluginNotifications(plan) });
   } catch (err) { console.warn('notify schedule', err); }
+}
+
+/** Re-plan: cancel what is pending, then schedule from a fresh forecast. Safe to call often. */
+export async function reschedule(g: Game, now = Date.now()) {
+  const p = (await ln())?.ln;
+  if (!p) return;
+  await rescheduleWith(p, g, now);
 }
