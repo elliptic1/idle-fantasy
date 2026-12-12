@@ -7,7 +7,7 @@
 export interface NoticeLike { title: string; detail: string; tone?: string; gear?: number; tap?: boolean }
 
 export const NOTICE_MS = 2500;
-export const NOTICE_LONG_MS = 4200;
+export const NOTICE_LONG_MS = 3000;   // Todd 2026-12-12: notices retract after about 2.5-3 s
 /** A newer notice waits until the current one has been up at least this long. */
 export const NOTICE_MIN_MS = 1200;
 /** The same notice (title + detail) is not shown again within this long of its last showing. */

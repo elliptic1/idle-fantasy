@@ -303,11 +303,20 @@ function drawNotice(n: Notice) {
   notice.replaceChildren(...(n.gear === undefined ? [] : [gearPicture(n.gear)]), copy);
   notice.className = `notice px-panel ${n.tone ?? ''}${n.tap ? ' tap' : ''}`;
   notice.hidden = false;
+  notice.style.animation = 'none'; void notice.offsetWidth; notice.style.animation = '';   // restart the slide for a replacement
 }
 function tickNotices(now = performance.now(), tapped = false) {
   const r = tapped ? notices.dismiss(now) : notices.tick(now);
-  if (r === 'hide') notice.hidden = true;
+  if (r === 'hide') retractNotice();
   else if (r) drawNotice(r);
+}
+// Todd 2026-12-12: the notice banner sinks back into the tab bar instead of vanishing.
+let noticeLeaveTimer: ReturnType<typeof setTimeout> | undefined;
+function retractNotice() {
+  if (notice.hidden || notice.classList.contains('leaving')) return;
+  notice.classList.add('leaving');
+  clearTimeout(noticeLeaveTimer);
+  noticeLeaveTimer = setTimeout(() => { if (notice.classList.contains('leaving')) notice.hidden = true; }, 200);
 }
 
 // ---- t393u: item reveal cards (ui/lootCard.ts): a big crisp sprite, name, stats; ~5.5 s or a tap ----

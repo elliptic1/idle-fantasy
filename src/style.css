@@ -97,15 +97,24 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .spot-cue::before { content: '\2726\00a0'; color: #fff1a8; }
 .spot-cue.show { animation: spot-cue 1.8s ease-out forwards; }
 @keyframes spot-cue { 0% { opacity: 0; } 12% { opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
-.notice {
-  position: absolute; left: var(--pad); right: var(--pad); bottom: 25%;
-  width: fit-content; max-width: calc(100% - 2 * var(--pad)); margin-inline: auto;
-  display: flex; align-items: center; gap: calc(4 * var(--px)); padding: calc(2 * var(--px)) calc(5 * var(--px));
-  pointer-events: auto; cursor: pointer; font-size: var(--fs-s);   /* t379u: every notice closes on a tap */
-  animation: px-pop .18s steps(3);
+.notice-dock {
+  /* Clips the banner while it slides, so it looks like it rises out of (and sinks back into) the tab bar.
+     Placed on #game (not inside the footer) so z-index 22 keeps "Level up!" visible over the edge-to-edge
+     hero status screen (z 19-20). Its bottom edge is the tab bar's top edge (--nav-h = distance from the
+     bottom of #game to the tab bar top, + 8), and its sides line up with the tab bar's sides. */
+  position: absolute; z-index: 22; bottom: calc(var(--nav-h, 96px) - 8px);
+  left: calc(var(--sa-left) + var(--pad)); right: calc(var(--sa-right) + var(--pad));
+  overflow: hidden; pointer-events: none;
 }
-.notice.loot { bottom: 26%; --win: var(--win-gold); border-image-source: var(--frame-gold); }
-.notice.level { --win: var(--win-green); border-image-source: var(--frame-green); z-index: 21; }   /* job milestones: "Level up!" shows over the Heroes and Hero sheets that caused it */
+.notice {
+  position: relative; width: 100%; margin: 0;   /* sits flush on the tab bar: attached */
+  display: flex; align-items: center; gap: calc(4 * var(--px)); padding: calc(1.5 * var(--px)) calc(5 * var(--px));
+  pointer-events: auto; cursor: pointer; font-size: var(--fs-s);   /* t379u: every notice closes on a tap */
+  animation: notice-rise .22s steps(4);
+}
+@keyframes notice-rise { from { transform: translateY(100%); } }
+.notice.loot { --win: var(--win-gold); border-image-source: var(--frame-gold); }
+.notice.level { --win: var(--win-green); border-image-source: var(--frame-green); }   /* job milestones: "Level up!" */
 .notice.region, .notice.boss { --win: var(--win-purple); }
 .notice > div { min-width: 0; }
 .notice strong, .notice small { display: block; overflow-wrap: anywhere; }
@@ -164,6 +173,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   background: var(--icon-more) center / 100% 100% no-repeat; image-rendering: pixelated;
 }
 @media (prefers-reduced-motion: reduce) { .notice, .hint { animation: none; } }
+/* The banner sinking back into the tab bar when its time is up (main.ts tickNotices). */
+.notice.leaving { animation: notice-sink .2s steps(4) forwards; pointer-events: none; }
+@keyframes notice-sink { to { transform: translateY(100%); } }
 
 /* ---- bottom: steering hint + tab bar ------------------------------------------------------- */
 .controls {
