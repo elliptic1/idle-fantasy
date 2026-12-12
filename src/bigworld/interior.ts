@@ -5,10 +5,13 @@ import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { siteFloor } from './quest-visit';
+import { castleFloor as keepFloor, castleStyle, STYLE_THEME, type Keep, type Say } from './castle-gen';
 import type { CastleRoom } from './town-life';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
-export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port' | 'shrine' | 'grove';
+export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port' | 'shrine' | 'grove'
+  // Big castles (castle-gen.ts): one style per region (stone is 'castle').
+  | 'keep_sand' | 'keep_ice' | 'keep_elven' | 'keep_dark' | 'keep_sea';
 export const T = {
   Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16,
   // Towns (town-gen.ts): bridges and steps, indoor planks and walls, garden hedges, flowers, fields, a locked door.
@@ -23,12 +26,19 @@ export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villa
   | 'quest' | 'local' | 'healer';
 export interface Npc { role: NpcRole; name: string; at: Cell;
   /** Castles (town-life.ts): an idle animation: knights sparring in the yard, guests at the banquet. */
-  act?: 'spar' | 'feast' }
+  act?: 'spar' | 'feast';
+  /** Big castles (castle-gen.ts): what this person talks about. */
+  say?: Say }
 /** A castle visit is a sequence of stops: where to stand, and what happens there. */
 export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'
   // Town life (town-life.ts): a mini-activity (index into the town's activities), the rare merchant, the crier;
   // castles: the banquet, the treasury's royal chest, watching the knights spar.
-  | 'activity' | 'rare' | 'banquet' | 'treasury' | 'spar'; npc?: number; act?: number }
+  | 'activity' | 'rare' | 'banquet' | 'treasury' | 'spar'
+  // Big castles (castle-gen.ts): arriving in a room, a chest, a secret door, a tower climb, the crypt.
+  | 'area' | 'crate' | 'secret' | 'tower' | 'crypt';
+  npc?: number; act?: number;
+  /** Big castles: the room (index into floor.rooms), the chest (floor.chests), the secret door (keep.secrets). */
+  room?: number; chest?: number; secret?: number }
 export interface Floor {
   w: number; h: number; tiles: Uint8Array;
   /** Where the party appears (next to the stairs up / the gate). */
@@ -46,6 +56,8 @@ export interface Floor {
   spots?: Spot[];
   /** Castles (town-life.ts): named rooms, the royal chest in the treasury, the sparring ring, training dummies. */
   rooms?: CastleRoom[]; royal?: Cell; sparring?: Cell[]; dummies?: Cell[]; beds?: Cell[];
+  /** Big castles (castle-gen.ts): style, ruler, secret doors, towers, the crypt; coffins (solid, drawn). */
+  keep?: Keep; coffins?: Cell[];
 }
 export type TownTier = 'hamlet' | 'town' | 'city';
 export type BuildingKind = 'inn' | 'shop' | 'church' | 'house' | 'armory' | 'library' | 'barn';
@@ -55,7 +67,7 @@ export interface District { kind: DistrictKind; name: string; x: number; y: numb
 export type SpotKind = 'market' | 'fountain' | 'well' | 'garden' | 'secret' | 'rooftop' | 'docks' | 'farm' | 'bridge' | 'cellar' | 'attic'
   | 'library' | 'armory' | 'inn' | 'shop' | 'church' | 'castle' | 'stairs' | 'lane';
 /** A place worth finding in town: where to stand, what it is, its name for toasts and the journal. */
-export interface Spot { at: Cell; kind: SpotKind; name: string; district: number; chest?: number }
+export interface Spot { at: Cell; kind: SpotKind; name: string; district: number; chest?: number; /** Castles: the room it stands in. */ room?: number }
 export interface InteriorPlan {
   id: string; kind: 'dungeon' | 'castle' | 'town' | 'site'; theme: Theme; name: string;
   /** Number of floors (castles: 1). */
@@ -84,6 +96,12 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
   // Quest sites (quest-visit.ts): a shrine's hall, and the grounds round a landmark (open air).
   shrine: { wall: '#9a8a70', top: '#d8c8a4', floor: '#4a4250', floor2: '#524a58', accent: '#ffe066', hazard: '#4a9ac8', label: 'Shrine' },
   grove: { wall: '#3c5a34', top: '#5a8a48', floor: '#5c9a48', floor2: '#64a24e', accent: '#ffe066', hazard: '#3a88c0', label: 'Landmark' },
+  // Big castles (castle-gen.ts): sandstone, ice, elven white-and-green, dark basalt, sea-white.
+  keep_sand: { wall: '#a8885a', top: '#e0c890', floor: '#7a6448', floor2: '#826a4e', accent: '#d8802c', hazard: '#3a9ac8', label: 'Sandstone castle' },
+  keep_ice: { wall: '#7a98b8', top: '#d8ecf8', floor: '#4a5c74', floor2: '#52647c', accent: '#9fe0ff', hazard: '#6ac0f0', label: 'Ice castle' },
+  keep_elven: { wall: '#8aa890', top: '#e4f0dc', floor: '#5a6a5a', floor2: '#627262', accent: '#7cd8a0', hazard: '#4aa8c8', label: 'Elven castle' },
+  keep_dark: { wall: '#4a4050', top: '#7a6c84', floor: '#2e2834', floor2: '#36303c', accent: '#c83a4a', hazard: '#5a4a8a', label: 'Dark castle' },
+  keep_sea: { wall: '#9ab0b8', top: '#eef6f4', floor: '#4a6268', floor2: '#526a70', accent: '#3cc8c0', hazard: '#2a88b8', label: 'Sea castle' },
 };
 
 /** Region palette (content REGIONS index) to dungeon theme. */
@@ -95,7 +113,7 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
   const base = { id: poi.id, name: poi.name, level, seed, region: poi.region, palette };
   if (poi.kind === 'castle' && castle) {
     if (castle.ruined) return { ...base, kind: 'dungeon', theme: 'haunted', floors: 3, castle };
-    return { ...base, kind: 'castle', theme: 'castle', floors: 1, castle };
+    return { ...base, kind: 'castle', theme: STYLE_THEME[castleStyle(seed, poi.id, palette)], floors: 1, castle };
   }
   if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1, ...(tier ? { tier } : {}) };
   // Quest sites (quest-visit.ts): entered only while a quest step points at them.
@@ -178,8 +196,8 @@ interface Room { x: number; y: number; w: number; h: number }
 const center = (r: Room): Cell => ({ x: r.x + (r.w >> 1), y: r.y + (r.h >> 1) });
 
 /** `opts.unlocked`: towns open their locked door (the quest-gated house). */
-export function generateFloor(plan: InteriorPlan, floor: number, day = 0, opts: { unlocked?: boolean } = {}): Floor {
-  if (plan.kind === 'castle') return castleFloor(plan);
+export function generateFloor(plan: InteriorPlan, floor: number, day = 0, opts: { unlocked?: boolean; secrets?: number } = {}): Floor {
+  if (plan.kind === 'castle') return keepFloor(plan, { secrets: opts.secrets });
   if (plan.kind === 'town') return townFloor(plan, day, !!opts.unlocked);
   if (plan.kind === 'site') return siteFloor(plan);
   const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0xd00d, hashId(plan.id), floor); return () => ihash(base, k++, 7); })();
@@ -276,89 +294,6 @@ export function reachable(f: Floor) {
   const d = distances(f, f.start, (x, y) => passable(f, x, y) || f.tiles[y * f.w + x] === T.Chest);
   const goals = [f.up, ...(f.down ? [f.down] : []), ...f.chests, ...(f.boss ? [f.boss] : []), ...(f.portal ? [f.portal] : [])];
   return goals.every(c => d[c.y * f.w + c.x] >= 0 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => d[(c.y + dy) * f.w + c.x + dx] >= 0));
-}
-
-/**
- * A castle (town-life.ts gives it its life): seeded names on a fixed grand plan, three tiers of rooms.
- *   top:    chapel | throne room (carpet, pillars, banners) | treasury (the royal chest, gold)
- *   middle: armory (racks, the smith) | great hall (banquet tables, guests) | library (the sage)
- *   bottom: the courtyard: a fountain, knights sparring in a ring, training dummies, a merchant's stall,
- *           the gate guards.
- * The carpet runs from the gate's courtyard door up through the hall to the throne.
- */
-function castleFloor(plan: InteriorPlan): Floor {
-  const W = 31, H = 37;
-  const tiles = new Uint8Array(W * H);
-  const rect = (x0: number, y0: number, x1: number, y1: number, t: number = T.Floor) => {
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tiles[y * W + x] = t;
-  };
-  const c = plan.castle!;
-  const short = plan.name.replace(/^The /, '');
-  const rooms: CastleRoom[] = [
-    { kind: 'throne', name: 'the throne room', x: 9, y: 1, w: 13, h: 7 },
-    { kind: 'chapel', name: 'the chapel', x: 1, y: 1, w: 7, h: 6 },
-    { kind: 'treasury', name: 'the treasury', x: 23, y: 1, w: 7, h: 6 },
-    { kind: 'hall', name: `the great hall of ${short}`, x: 7, y: 9, w: 17, h: 9 },
-    { kind: 'armory', name: 'the armory', x: 1, y: 10, w: 5, h: 7 },
-    { kind: 'library', name: 'the library', x: 25, y: 10, w: 5, h: 7 },
-    { kind: 'courtyard', name: 'the courtyard', x: 2, y: 19, w: 27, h: 16 },
-  ];
-  for (const r of rooms) rect(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1);
-  for (const [x, y] of [[8, 4], [22, 4], [15, 8], [6, 13], [24, 13], [15, 18]]) tiles[y * W + x] = T.Floor; // doors
-  rect(15, 3, 15, 18, T.Carpet);
-  tiles[2 * W + 15] = T.Throne;
-  for (const [x, y] of [[11, 3], [19, 3], [11, 6], [19, 6], [8, 10], [22, 10], [8, 16], [22, 16]]) tiles[y * W + x] = T.Pillar;
-  // Banquet tables: two long boards each side of the carpet.
-  for (const y of [11, 15]) { rect(9, y, 13, y, T.Counter); rect(17, y, 21, y, T.Counter); }
-  tiles[2 * W + 4] = T.Altar;
-  tiles[13 * W + 2] = T.Counter;           // the smith's counter
-  rect(25, 10, 29, 10, T.Counter);         // the library's shelves
-  tiles[30 * W + 24] = T.Counter;          // the merchant's stall
-  // The courtyard: gravel walks (gate to hall, and across), trees along the walls, the fountain.
-  rect(15, 19, 15, 34, T.Road); rect(3, 26, 27, 26, T.Road); rect(13, 23, 17, 25, T.Road);
-  for (const [x, y] of [[3, 20], [6, 20], [24, 20], [27, 20], [3, 33], [27, 33], [27, 23], [3, 23], [11, 33], [19, 33]]) tiles[y * W + x] = T.Tree;
-  rect(14, 24, 16, 24, T.Hazard);          // the courtyard fountain
-  const dummies = [{ x: 21, y: 28 }, { x: 24, y: 28 }];
-  for (const d of dummies) tiles[d.y * W + d.x] = T.Hedge;   // solid; drawn as dummies
-  tiles[2 * W + 26] = T.Hedge;             // the royal chest (solid; drawn by town-life decor)
-  tiles[35 * W + 15] = T.Up;               // the gate
-  const h = ihash(plan.seed ^ 0xc0de, hashId(plan.id), 1);
-  const GUARDS = ['Sir Bram', 'Dame Ilsa', 'Sir Oswin', 'Dame Petra', 'Sir Tobin', 'Dame Wren'];
-  const SMITHS = ['Hagen', 'Marta', 'Orrin', 'Bess'];
-  const MERCHANTS = ['Pim', 'Sella', 'Quill', 'Rudd'];
-  const SAGES = ['Elder Maelis', 'Elder Thorne', 'Elder Sabine', 'Elder Corvo'];
-  const GUESTS = ['Lady Fenna', 'Lord Ambry', 'the Court Jester', 'Baroness Quell', 'the Royal Cook', 'Squire Tam', 'the Bard Lio'];
-  const g = (k: number) => GUARDS[(h >>> k) % 6];
-  const npcs: Npc[] = [
-    { role: 'ruler', name: `${c.title} ${c.ruler}`, at: { x: 15, y: 2 } },
-    { role: 'guard', name: g(0), at: { x: 14, y: 34 } },
-    { role: 'guard', name: g(3) === g(0) ? GUARDS[(h % 6 + 1) % 6] : g(3), at: { x: 16, y: 34 } },
-    { role: 'guard', name: g(6), at: { x: 13, y: 2 } },
-    { role: 'guard', name: g(9), at: { x: 17, y: 2 } },
-    { role: 'smith', name: SMITHS[(h >>> 12) % 4], at: { x: 1, y: 13 } },
-    { role: 'merchant', name: MERCHANTS[(h >>> 14) % 4], at: { x: 25, y: 30 } },
-    { role: 'sage', name: SAGES[(h >>> 16) % 4], at: { x: 27, y: 12 } },
-    { role: 'priest', name: 'the chaplain', at: { x: 6, y: 2 } },
-    // Knights sparring in the ring, and guests at the banquet.
-    { role: 'guard', name: GUARDS[(h >>> 18) % 6], at: { x: 6, y: 28 }, act: 'spar' },
-    { role: 'guard', name: GUARDS[(h >>> 21) % 6 === (h >>> 18) % 6 ? ((h >>> 18) % 6 + 3) % 6 : (h >>> 21) % 6], at: { x: 9, y: 28 }, act: 'spar' },
-    ...[[10, 10], [12, 12], [20, 10], [18, 12], [10, 14], [20, 16]].map(([x, y], k) => ({ role: 'villager' as const, name: GUESTS[(h + k * 3) % GUESTS.length], at: { x, y }, act: 'feast' as const })),
-  ];
-  const stops: Stop[] = [
-    { at: { x: 7, y: 30 }, kind: 'spar' },
-    { at: { x: 23, y: 30 }, kind: 'merchant' },
-    { at: { x: 15, y: 13 }, kind: 'banquet' },
-    { at: { x: 3, y: 13 }, kind: 'smith' },
-    { at: { x: 27, y: 13 }, kind: 'sage' },
-    { at: { x: 15, y: 3 }, kind: 'ruler' },
-    { at: { x: 4, y: 4 }, kind: 'chapel' },
-    { at: { x: 26, y: 3 }, kind: 'treasury' },
-    { at: { x: 15, y: 34 }, kind: 'exit' },
-  ];
-  return {
-    w: W, h: H, tiles, start: { x: 15, y: 34 }, up: { x: 15, y: 35 }, down: null, chests: [], miniBoss: null, boss: null, portal: null, npcs, stops,
-    rooms, royal: { x: 26, y: 2 }, sparring: [{ x: 7, y: 28 }], dummies, beds: [{ x: 10, y: 21 }, { x: 20, y: 21 }, { x: 11, y: 30 }, { x: 19, y: 30 }],
-  };
 }
 
 export const VILLAGERS = ['Old Tam', 'Mira', 'Little Pip', 'Goodwife Ada', 'Bertram', 'Nell', 'Farmer Joss', 'Wenna', 'Ulric', 'Dot', 'Captain Rook', 'Sefa', 'Old Hessa', 'Brin', 'Goodman Alder', 'Lark', 'Fenwick', 'Tilly'];

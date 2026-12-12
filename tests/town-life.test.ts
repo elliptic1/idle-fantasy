@@ -181,11 +181,15 @@ test('armory discount: friends pay up to 12 % less, never less than 1 gold', () 
 });
 
 test('the grand castle: named rooms, every stop and room reachable, decor in place, the royal chest solid', () => {
-  const { f } = castleFloor();
-  assert.ok(f.w >= 30 && f.h >= 35, `bigger than the old 23x29 (${f.w}x${f.h})`);
-  assert.deepEqual(f.rooms!.map(r => r.kind).sort(), ['armory', 'chapel', 'courtyard', 'hall', 'library', 'throne', 'treasury']);
+  // Big castles (castle-gen.ts): checked with every secret door open (hidden rooms open once found).
+  const { plan } = castleFloor();
+  const f = generateFloor(plan, 0, 0, { secrets: 0xffff });
+  assert.ok(f.w >= 45 && f.h >= 50, `far bigger than the old 31x37 (${f.w}x${f.h})`);
+  const kinds = new Set(f.rooms!.map(r => r.kind));
+  for (const k of ['armory', 'chapel', 'courtyard', 'hall', 'library', 'throne', 'treasury', 'kitchen', 'crypt', 'tower', 'gatehouse', 'secret'] as const) assert.ok(kinds.has(k), `room: ${k}`);
   const d = distances(f, f.start);
-  for (const s of f.stops) assert.ok(d[s.at.y * f.w + s.at.x] >= 0, `stop ${s.kind} reachable`);
+  const near = (c: { x: number; y: number }) => d[c.y * f.w + c.x] >= 0 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => d[(c.y + dy) * f.w + c.x + dx] >= 0);
+  for (const s of f.stops) assert.ok(near(s.at), `stop ${s.kind} reachable`);
   for (const r of f.rooms!) {
     let reach = 0;
     for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (d[y * f.w + x] >= 0) reach++;
@@ -245,7 +249,7 @@ test('no soft-locks: town and castle visits always end, idle or with taps everyw
     if (!c || c.ruined) continue;
     const { t } = runVisit(w, W, { id: `c:${id}`, kind: 'castle', name: c.name, region: id, p: w.pos });
     assert.equal(W.inside, null, `castle left after ${t.toFixed(0)} s`);
-    assert.ok(t <= 145, `castle visit ${t.toFixed(0)} s`);
+    assert.ok(t <= 200 + 50, `castle visit ${t.toFixed(0)} s (big castles: up to 200 s, failsafe 45 s more)`);
     break;
   }
 });

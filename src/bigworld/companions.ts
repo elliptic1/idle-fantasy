@@ -199,7 +199,7 @@ export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arche
     }
     // Then explore: up to three unfound spots nobody has claimed (each companion heads for other districts).
     if (f.spots) {
-      const open = f.spots.map((sp, k) => ({ sp, k })).filter(o => !explored(o.k) && !claimed.has(o.k));
+      const open = f.spots.map((sp, k) => ({ sp, k })).filter(o => !explored(o.k) && !claimed.has(o.k) && !throne(o.sp.at));
       const last = acts[acts.length - 1]?.at ?? start;
       open.sort((a, b) => (Math.abs(a.sp.at.x - last.x) + Math.abs(a.sp.at.y - last.y)) - (Math.abs(b.sp.at.x - last.x) + Math.abs(b.sp.at.y - last.y)));
       // Each companion starts its search from a different part of the list (spreads them out).

@@ -35,6 +35,9 @@ export interface TownRec {
   rc?: number; tt?: number; er?: string; ed?: number;
   /** Day the rare merchant's ware was bought here (one sale per day). */
   rm?: number;
+  /** Big castles (castle-gen.ts): secret doors found (bitmask, found once, ever); tower tops climbed for a
+   *  rumour (bitmask); day the crypt fight last paid. */
+  cx?: number; cv?: number; cf?: number;
 }
 
 export const REP_MAX = 100;
@@ -56,7 +59,7 @@ export const repDiscount = (tier: number) => Math.max(0, Math.min(4, tier | 0)) 
 export function cleanRec<R extends TownRec>(r: R): R {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
   r.rep = Math.max(0, Math.min(REP_MAX, Math.floor(num(r.rep) ?? 0)));
-  for (const k of ['rv', 'tv', 'rc', 'tt', 'ed', 'rm', 's'] as const) if (r[k] !== undefined && num(r[k]) === undefined) delete r[k];
+  for (const k of ['rv', 'tv', 'rc', 'tt', 'ed', 'rm', 's', 'cx', 'cv', 'cf'] as const) if (r[k] !== undefined && num(r[k]) === undefined) delete r[k];
   if (r.a !== undefined && (typeof r.a !== 'object' || r.a === null || Array.isArray(r.a))) delete r.a;
   if (r.er !== undefined && typeof r.er !== 'string') delete r.er;
   return r;
@@ -468,9 +471,14 @@ export function crierNews(c: ChatCtx): string[] {
 
 // ---- castles: rooms and decor ---------------------------------------------------------------------------
 
-export type RoomKind = 'throne' | 'chapel' | 'treasury' | 'hall' | 'armory' | 'library' | 'courtyard';
-export interface CastleRoom { kind: RoomKind; name: string; x: number; y: number; w: number; h: number }
-export type DecorKind = 'banner' | 'torch' | 'rack' | 'food' | 'gold' | 'shelf' | 'dummy' | 'ring' | 'flowers' | 'chest' | 'bed';
+export type RoomKind = 'throne' | 'chapel' | 'treasury' | 'hall' | 'armory' | 'library' | 'courtyard'
+  // Big castles (castle-gen.ts).
+  | 'gatehouse' | 'tower' | 'kitchen' | 'crypt' | 'dungeon' | 'barracks' | 'stables' | 'garden' | 'gallery' | 'solar' | 'secret';
+export interface CastleRoom { kind: RoomKind; name: string; x: number; y: number; w: number; h: number; /** Behind a secret door. */ hidden?: boolean }
+export type DecorKind = 'banner' | 'torch' | 'rack' | 'food' | 'gold' | 'shelf' | 'dummy' | 'ring' | 'flowers' | 'chest' | 'bed'
+  // Big castles (castle-gen.ts): coffins, the kitchen hearth, stalls with hay, portraits, a sleeping cot,
+  // the spiral stair up a tower, and a crack in the stones where a secret door hides.
+  | 'coffin' | 'hearth' | 'hay' | 'painting' | 'cot' | 'stair' | 'crack' | 'hedge';
 export interface Decor { kind: DecorKind; at: Cell; hue?: number }
 
 /** Decor for a castle floor: banners and torches on the walls of every room, and the furnishings of each. */
@@ -481,14 +489,24 @@ export function castleDecor(f: Floor): Decor[] {
   for (const r of rooms) {
     // The wall row just above the room: alternate banners and torches along it.
     for (let x = r.x; x < r.x + r.w; x++) {
-      if (tile(x, r.y - 1) !== T.Wall) continue;
+      if (tile(x, r.y - 1) !== T.Wall || r.hidden) continue;
       const k = x - r.x;
+      if (r.kind === 'gallery' && k % 3 === 1) { out.push({ kind: 'painting', at: { x, y: r.y - 1 }, hue: (x * 7 + r.y) % 5 }); continue; }
+      if ((r.kind === 'crypt' || r.kind === 'dungeon') && k % 4 === 1) { out.push({ kind: 'torch', at: { x, y: r.y - 1 } }); continue; }
+      if (r.kind === 'crypt' || r.kind === 'dungeon') continue;
       if (r.kind === 'courtyard') { if (k % 4 === 1) out.push({ kind: 'torch', at: { x, y: r.y - 1 } }); else if (k % 4 === 3) out.push({ kind: 'banner', at: { x, y: r.y - 1 }, hue: (k >> 2) % 2 }); continue; }
       if (k % 3 === 1) out.push({ kind: r.kind === 'throne' || r.kind === 'hall' ? 'banner' : 'torch', at: { x, y: r.y - 1 }, hue: k % 2 });
       else if (k % 3 === 0 && (r.kind === 'throne' || r.kind === 'hall')) out.push({ kind: 'torch', at: { x, y: r.y - 1 } });
     }
     if (r.kind === 'armory') for (let x = r.x; x < r.x + r.w; x += 2) out.push({ kind: 'rack', at: { x, y: r.y } });
-    if (r.kind === 'library') for (let x = r.x; x < r.x + r.w; x++) if (tile(x, r.y) === T.Counter) out.push({ kind: 'shelf', at: { x, y: r.y } });
+    if (r.kind === 'library') for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (tile(x, y) === T.Counter) out.push({ kind: 'shelf', at: { x, y } });
+    if (r.kind === 'kitchen') for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+      if (tile(x, y) !== T.Counter) continue;
+      out.push(y === r.y && (x - r.x) % 3 === 1 ? { kind: 'hearth', at: { x, y } } : { kind: 'food', at: { x, y }, hue: (x * 3 + y) % 4 });
+    }
+    if (r.kind === 'stables') for (let x = r.x; x < r.x + r.w; x++) if (tile(x, r.y) === T.Hedge) out.push({ kind: 'hay', at: { x, y: r.y }, hue: x % 3 });
+    if (r.kind === 'garden') for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (tile(x, y) === T.Hedge) out.push({ kind: 'hedge', at: { x, y } });
+    if (r.kind === 'garden') for (let y = r.y + 1; y < r.y + r.h - 1; y++) for (let x = r.x + 1; x < r.x + r.w - 1; x++) if (tile(x, y) === T.Floor && (x * 5 + y * 3) % 7 === 0) out.push({ kind: 'flowers', at: { x, y } });
     if (r.kind === 'treasury') for (let x = r.x; x < r.x + r.w; x++) if (x !== (r.x + (r.w >> 1)) && tile(x, r.y) === T.Floor) out.push({ kind: 'gold', at: { x, y: r.y } });
     if (r.kind === 'hall') for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (tile(x, y) === T.Counter) out.push({ kind: 'food', at: { x, y }, hue: (x * 3 + y) % 4 });
     if (r.kind === 'chapel') out.push({ kind: 'flowers', at: { x: r.x, y: r.y } }, { kind: 'flowers', at: { x: r.x + r.w - 1, y: r.y } });
@@ -496,7 +514,10 @@ export function castleDecor(f: Floor): Decor[] {
   for (const s of f.sparring ?? []) out.push({ kind: 'ring', at: s });
   for (const d of f.dummies ?? []) out.push({ kind: 'dummy', at: d });
   if (f.royal) out.push({ kind: 'chest', at: f.royal });
-  for (const b of f.beds ?? []) out.push({ kind: 'bed', at: b });
+  for (const b of f.beds ?? []) out.push({ kind: tile(b.x, b.y) === T.Counter ? 'cot' : 'bed', at: b });
+  for (const c of f.coffins ?? []) out.push({ kind: 'coffin', at: c });
+  for (const t of f.keep?.towers ?? []) out.push({ kind: 'stair', at: t.at });
+  for (const sc of f.keep?.secrets ?? []) if (tile(sc.door.x, sc.door.y) === T.Wall) out.push({ kind: 'crack', at: sc.door });
   return out;
 }
 

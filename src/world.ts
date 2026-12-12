@@ -51,6 +51,7 @@ import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pl
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
+import { castleLine, castleTour, castleVisitMax, cryptFight, CRYPT_GOLD, CRYPT_XP_MIN, openSecret, rulerLine, towerLine } from './bigworld/castle-gen';
 import {
   addRep, castleDecor, castleTitle, chatterLine, cleanRec, crierNews, playActivity, RARE_MERCHANT_NAMES, rareMerchantToday, rareStall, REP_GAIN, REP_NAMES, repDiscount,
   repTier, REST_BONUS, REST_MINUTES, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep,
@@ -183,6 +184,8 @@ const DAY = () => Math.floor(Date.now() / 86_400_000);
 const MATE_TRINKETS = ['a lucky pebble', 'a faded ribbon', 'a sprig of mint', 'a bent old coin', 'a bright feather', 'a carved wooden bird', 'a smooth sea-glass', 'a pressed flower'];
 /** What an activity's item prize is called (town-life.ts). */
 const ACTIVITY_PRIZE: Record<Activity['kind'], string> = { wish: 'A wishing-well gift', wrestle: 'An arm-wrestling prize', fortune: 'A lucky charm', fish: 'Something off the hook', dummy: 'A training reward' };
+/** Big castles: a castle chest's gold (fraction of a dungeon chest), and the blessing for exploring a keep end to end. */
+const CASTLE_CHEST_GOLD = 0.6, KEEP_BLESSING_MIN = 20;
 const RULER_LINES = [
   'Welcome, travellers. The roads grow dark beyond our borders.',
   'Our scouts speak of shards falling from the sky. Keep your eyes open.',
@@ -343,6 +346,10 @@ interface Life {
   /** Crier: seconds to the next shout, and which line is next. NPC emote: who, what, how long. */
   crierT: number; crierK: number; emote: { i: number; e: string; t: number } | null; emoteT: number;
   ctx: ChatCtx;
+  /** Big castles (castle-gen.ts): the crypt fight playing out (foes rise at coffins, fall one by one), and
+   *  the view from a tower top (seconds in, the line). */
+  crypt?: { t: number; foes: { at: Cell; look: MonsterLook; fall: number; hit: number }[]; dur: number; paid: boolean; beat: number } | null;
+  view?: { t: number; dur: number; name: string } | null;
 }
 /**
  * A quest visit: the calls (quest steps) this place answers, who stands where (NPC indices on the
@@ -4972,7 +4979,8 @@ export class World {
     this.signals.sound('victory');
     this.rewardFloats.push({ text: 'Quest!', color: '#ffe066', age: 0, x: 0, y: 0 });
     s.note = { text: `${call.label}: done!`, t: 4 };
-    s.visitMax = Math.min(s.visitMax, s.time + 6);
+    // A big castle: the report is in, and the keep is open to explore (its own time budget); elsewhere, out soon.
+    if (!s.map.keep) s.visitMax = Math.min(s.visitMax, s.time + 6);
     this.signals.save();
   }
 
@@ -5084,7 +5092,8 @@ export class World {
   private loadFloor(n: number) {
     const s = this.inside!, g = this.game;
     s.floor = n;
-    s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked() });
+    const castle = s.plan.kind === 'castle';
+    s.map = generateFloor(s.plan, n, DAY(), { unlocked: this.townUnlocked(), ...(castle ? { secrets: this.townRec().cx ?? 0 } : {}) });
     const qv = s.quest;
     if (qv && !qv.done && (qv.floor < 0 || qv.floor === n)) {
       const cast = questCast(s.map, s.plan, qv.calls, { hurt: (g.hp ?? 1) < 0.7 });
@@ -5106,12 +5115,19 @@ export class World {
     // Todd 2026-12-11 (town fun): a visit is 30-90 s of idle play, a little longer while corners are left to find.
     s.visitMax = clamp(40 + 4 * this.unexplored().length, 45, 62);
     if (qv && !qv.done) s.visitMax = Math.min(s.visitMax, QUEST_VISIT_MAX + 15);
-    s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
+    // Big castles: the party keeps together and explores room by room (castle-gen.ts castleTour).
+    s.mates = s.plan.kind === 'dungeon' || s.plan.kind === 'site' || castle ? null : planVisit(s.map, s.plan.kind, hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 60_000)),
       g.heroes.map(h => archeOf(JOBS[h.job] ?? JOBS[0])), 0, i => this.isExplored(i));
     s.life = null; this.pokedSecret = false;
-    if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && !(qv && !qv.done && s.plan.kind === 'castle')) this.setupLife(s);
-    else if (s.plan.kind === 'castle') s.life = this.emptyLife(s, castleDecor(s.map));
-    if (s.plan.kind === 'castle') s.visitMax = qv && !qv.done ? QUEST_VISIT_MAX + 15 : 75;
+    if (s.plan.kind === 'town' || castle) this.setupLife(s);
+    if (castle) {
+      // This visit's tour: the ruler (the quest's contact) and the treasury, then rooms not yet explored,
+      // nearest first; whatever the time budget leaves waits for the next visit.
+      const prog = this.progress(), rec = this.townRec();
+      const tour = castleTour(s.map, { x: prog.x, cx: rec.cx, c: prog.c[0], cv: rec.cv, crypt: rec.cf !== undefined }, hash(g.seed, hashId(s.plan.id), DAY()));
+      s.map.stops = tour.stops;
+      s.visitMax = castleVisitMax(tour.todo) + (qv && !qv.done ? 20 : 0);
+    }
     const prog = this.progress();
     prog.f = Math.max(prog.f, n);
     g.world!.inside!.floor = n;
@@ -5299,7 +5315,8 @@ export class World {
         return { kind: 'stop', at: m.npcs[i].at, index: -1 - i };
       }
       // An armory town carries on to its counter (the armory is visited first); anywhere else, out.
-      if (s.plan.kind !== 'dungeon' && !s.plan.armory) return { kind: 'exit', at: m.up };
+      // A castle: the report is in; now the keep is the party's to explore (its tour carries on).
+      if (s.plan.kind !== 'dungeon' && s.plan.kind !== 'castle' && !s.plan.armory) return { kind: 'exit', at: m.up };
       if (qv.only) return null;
     }
     if (s.plan.kind !== 'dungeon') {
@@ -5308,6 +5325,8 @@ export class World {
       if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
       // No new show (5-15 s) when the visit's time is nearly up.
       while (st?.kind === 'activity' && s.time + 16 > s.visitMax) st = m.stops[++s.stop];
+      // Castles: no crypt fight or tower climb starts in the last few seconds.
+      while ((st?.kind === 'crypt' || st?.kind === 'tower') && s.time + 9 > s.visitMax) st = m.stops[++s.stop];
       // Before heading out, the leader looks into corners nobody has found yet (while the visit lasts).
       if (st?.kind === 'exit' && s.time < s.visitMax) {
         const claimed = new Set((s.mates ?? []).flatMap(mt => mt.acts.slice(mt.k).map(a => a.spot)));
@@ -5404,7 +5423,8 @@ export class World {
     const day = DAY(), town = hashId(s.plan.id);
     switch (stop.kind) {
       case 'ruler': {
-        const fb = RULER_LINES[hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000)) % RULER_LINES.length];
+        const rh = hash(g.seed, hashId(s.plan.id), Math.floor(Date.now() / 86_400_000));
+        const fb = s.map.keep ? rulerLine(s.map.keep.personality, rh) : RULER_LINES[rh % RULER_LINES.length];
         const { n, line } = talk('ruler', fb);
         // A quest module may have its own word for the ruler (a quest hook line): it wins.
         if (line !== fb) {
@@ -5472,7 +5492,8 @@ export class World {
         if (s.quest && this.questTalk(stop.npc!)) break;
         // Town life: about half the time the villager talks to (and about) the party itself.
         const hc = hash(g.seed, town + stop.npc! * 131, day * 977 + Math.floor(s.time / 20));
-        const base = hc % 100 < 50 ? chatterLine(s.life?.ctx ?? this.chatCtx(s), hc) : villagerLine(g.seed, town, stop.npc!, day, this.talkContext());
+        const base = npc.say && c ? castleLine(npc.say, s.plan.name, c.title, hc)
+          : hc % 100 < 50 ? chatterLine(s.life?.ctx ?? this.chatCtx(s), hc) : villagerLine(g.seed, town, stop.npc!, day, this.talkContext());
         const { line } = talk(npc.role, base, npc);
         say(npc.at, line);
         s.wait = 3.2;
@@ -5538,8 +5559,131 @@ export class World {
         this.signals.save();
         break;
       }
+      case 'area': s.wait = 0.5; break;
+      case 'crate': this.castleCrate(stop.chest ?? -1); break;
+      case 'secret': this.castleSecret(stop.secret ?? -1); break;
+      case 'tower': this.towerTop(stop); break;
+      case 'crypt': this.cryptStart(); break;
       case 'exit': this.leaveInterior(); break;
     }
+  }
+
+  // ---- big castles (castle-gen.ts) ------------------------------------------------------------
+
+  /** A castle chest: opens once, ever (gold, or now and then a piece of gear). */
+  private castleCrate(i: number) {
+    const s = this.inside!, g = this.game, prog = this.progress(), bits = prog.c[0] ?? 0;
+    if (i < 0 || i >= s.map.chests.length || bits & (1 << i)) { s.wait = 0.1; return; }
+    prog.c[0] = bits | (1 << i);
+    g.chests++;
+    this.signals.sound('chest');
+    const hidden = s.map.rooms?.some(r => r.hidden && s.map.chests[i].x >= r.x && s.map.chests[i].x < r.x + r.w && s.map.chests[i].y >= r.y && s.map.chests[i].y < r.y + r.h);
+    const lvl = encounterLevel(this.placeLevel, partyPower(g));
+    if (hidden || hash(g.seed, hashId(s.plan.id), 31 + i) % 3 === 0) this.dropLoot(Math.max(1, lootTier(lvl, hash(g.seed, hashId(s.plan.id), 41 + i))), `${hidden ? 'A hidden chest' : 'A chest'} in ${s.plan.name}`);
+    else {
+      const gold = liveGold(g, chestGold(g, CASTLE_CHEST_GOLD));
+      earnGold(g, gold, 'castle');
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      s.note = { text: `A chest: ${format(gold)} gold`, t: 2.5 };
+    }
+    s.wait = 1.4;
+    this.signals.save();
+  }
+
+  /** A secret door: the leader taps the stones, and the wall swings open. Found once, ever. */
+  private castleSecret(k: number) {
+    const s = this.inside!, g = this.game, keep = s.map.keep, rec = this.townRec();
+    const sec = keep?.secrets[k];
+    if (!sec || (rec.cx ?? 0) & (1 << k)) { s.wait = 0.1; return; }
+    rec.cx = (rec.cx ?? 0) | (1 << k);
+    openSecret(s.map, k);
+    s.art = renderFloor(s.map, s.plan.theme, hash(g.seed, hashId(s.plan.id), s.floor), false);
+    const who = heroNames[hash(g.seed, hashId(s.plan.id), k) % 4] ?? 'Someone';
+    s.note = { text: `${who} found a secret door!`, t: 3.5 };
+    s.bubble = { at: sec.front, lines: wrap(`A draught behind the stones… ${sec.name[0].toUpperCase()}${sec.name.slice(1)}!`, 27, 5), t: 2.6 };
+    this.signals.sound('region');
+    this.events.emit('npc_met', { castleId: s.plan.id, role: 'villager', name: sec.name });
+    s.wait = 2.6;
+    this.signals.save();
+  }
+
+  /** A tower climb: the view from the top, and (once per tower, ever) word of a place seen from up there. */
+  private towerTop(stop: Stop) {
+    const s = this.inside!, g = this.game, keep = s.map.keep, rec = this.townRec(), life = s.life;
+    const k = keep?.towers.findIndex(t => t.at.x === stop.at.x && t.at.y === stop.at.y) ?? -1;
+    const name = k >= 0 ? keep!.towers[k].name : 'the tower';
+    if (life) life.view = { t: 0, dur: 4.2, name };
+    s.wait = 4.4;
+    this.signals.sound('chime');
+    if (k >= 0 && k < 16 && !((rec.cv ?? 0) & (1 << k))) {
+      rec.cv = (rec.cv ?? 0) | (1 << k);
+      const [q] = this.revealRumours(s.poi.p, 1, `the top of ${name}`);
+      if (q) {
+        s.note = { text: `${q.name} added to the Map`, t: 4 };
+        this.signals.toast({ title: `From ${name}: ${q.name}`, detail: `${this.rumourText(q, s.poi.p)} · added to the Map`, tone: 'region' });
+        this.signals.save();
+        return;
+      }
+    }
+    s.note = { text: towerLine(name, hash(g.seed, hashId(s.plan.id), DAY() + k)), t: 4 };
+  }
+
+  /** The crypt: the dead stir and the party puts them back to rest (a short fight that plays itself). */
+  private cryptStart() {
+    const s = this.inside!, g = this.game, life = s.life, cr = s.map.keep?.crypt;
+    if (!life || !cr) { s.wait = 0.1; return; }
+    const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
+    const fight = cryptFight(g.seed, s.plan.id, DAY() + Math.floor(s.time), partyLevel(g));
+    const spots = cr.coffins.length ? cr.coffins : [cr.at];
+    life.crypt = {
+      t: 0, dur: fight.dur, paid: false, beat: 0,
+      foes: fight.falls.map((fall, j) => {
+        const roll = hash(g.seed, hashId(s.plan.id), 300 + j + DAY());
+        const m = memberOf(pal, roll, roll);
+        const archetype = info.roster[roll % info.roster.length];
+        const c = spots[j % spots.length];
+        // Rise in front of the coffin (the tile below it), not on it.
+        return { at: { x: c.x, y: c.y + 1 }, look: m?.look ?? { archetype, hue: 270, size: 1, seed: roll }, fall, hit: -1 };
+      }),
+    };
+    s.note = { text: 'The dead stir in the crypt!', t: 2 };
+    this.signals.sound('frost');
+    s.wait = fight.dur + 0.4;
+  }
+
+  /** Per frame (lifeTick): the crypt fight's blows and its end; the tower view's clock. */
+  private keepTick(s: Inside, dt: number) {
+    const life = s.life!, g = this.game;
+    if (life.view && (life.view.t += dt) >= life.view.dur) life.view = null;
+    const cr = life.crypt;
+    if (!cr) return;
+    if (s.wait <= 0 && cr.t < cr.dur) { life.crypt = null; return; }   // walked away mid-fight: no prize
+    cr.t += dt;
+    const beat = Math.floor(cr.t / 0.45);
+    if (beat > cr.beat && cr.t < cr.dur - 1) {
+      cr.beat = beat;
+      const alive = cr.foes.filter(f => f.fall > cr.t);
+      if (alive.length) {
+        const f = alive[beat % alive.length];
+        f.hit = cr.t;
+        this.signals.sound(beat % 3 ? 'hit' : 'clang');
+      }
+    }
+    for (const f of cr.foes) if (f.fall <= cr.t && f.fall > cr.t - dt) this.signals.sound('thunk');
+    if (cr.t >= cr.dur && !cr.paid) {
+      cr.paid = true;
+      const rec = this.townRec(), day = DAY();
+      if (rec.cf === day || !takeDaily(g.world!, day)) { s.note = { text: 'The crypt is quiet again', t: 2.4 }; return; }
+      rec.cf = day;
+      const gold = liveGold(g, chestGold(g, CRYPT_GOLD)), xp = xpMinutesHere(g, CRYPT_XP_MIN);
+      earnGold(g, gold, 'castle');
+      this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
+      if (xp > 0) { earnXp(g, xp, 'castle'); this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: '#9ff0c8', age: 0.15, x: 0, y: 9 }); }
+      s.note = { text: `The crypt is at rest. +${format(gold)} G${xp > 0 ? ` +${format(xp)} XP` : ''}`, t: 3 };
+      this.signals.sound('victory');
+      this.signals.save();
+    }
+    if (cr.t >= cr.dur + 0.4) life.crypt = null;
   }
 
   /**
@@ -5660,7 +5804,12 @@ export class World {
         earnGold(this.game, gold, 'explore');
         this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0, x: 0, y: 0 });
         this.signals.sound('victory');
-        this.signals.toast({ title: `${s.plan.name} fully explored!`, detail: `Every corner found (${spots.length}/${spots.length}). The townsfolk chip in ${format(gold)} gold.`, tone: 'region' });
+        if (m.keep) {
+          // The castle's own keepsake, and the crown's blessing: fights pay a little more XP for a while.
+          const w = this.game.world!, now = Date.now();
+          w.rested = Math.max(w.rested && w.rested > now ? w.rested : now, now + KEEP_BLESSING_MIN * 60_000);
+          this.signals.toast({ title: `${s.plan.name} fully explored!`, detail: `Every room found (${spots.length}/${spots.length}). The ${s.plan.castle?.title ?? 'ruler'} gives you ${m.keep.relic} and ${format(gold)} gold. The crown's blessing: fights pay ${Math.round(REST_BONUS * 100)}% more XP for ${KEEP_BLESSING_MIN} min.`, tone: 'level' });
+        } else this.signals.toast({ title: `${s.plan.name} fully explored!`, detail: `Every corner found (${spots.length}/${spots.length}). The townsfolk chip in ${format(gold)} gold.`, tone: 'region' });
       }
       this.signals.save();
     });
@@ -5889,6 +6038,8 @@ export class World {
     if (s.offer && hit(OFFER_BTN)) { this.buyOffer(); return true; }
     if (hit(BAR)) return true;
     if (s.regroup) return false;   // walking to the gate: Leave again to go now
+    // Big castles: a tap while the party lingers (a talk, a chest, the view) hurries it along.
+    if (!this.battle && s.map.keep && s.wait > 0.6 && !s.offer && !s.life?.crypt && this.shopHold <= 0) { s.wait = 0.25; if (s.life?.view) s.life.view.dur = Math.min(s.life.view.dur, s.life.view.t + 0.5); return true; }
     if (!this.battle) {
       // Tap an NPC (its sprite stands on its tile and the one above).
       const tx = Math.floor((x / IN_ZOOM - s.cam.ox) / TILE), ty = Math.floor((y / IN_ZOOM - s.cam.oy) / TILE);
@@ -5994,6 +6145,7 @@ export class World {
   /** Per frame: townsfolk walk, the crier shouts, NPCs emote, stashes turn up, the activity show runs. */
   private lifeTick(s: Inside, dt: number) {
     const life = s.life!, g = this.game;
+    if (s.map.keep) this.keepTick(s, dt);
     stepFolk(s.map, life.folk, dt);
     // NPC emotes: someone hums, someone gasps, every couple of seconds.
     if (life.emote && (life.emote.t -= dt) <= 0) life.emote = null;
@@ -6208,11 +6360,15 @@ export class World {
       ctx.restore();
     } });
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
-    m.chests.forEach((c, i) => at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)));
+    m.chests.forEach((c, i) => { if (c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= x0 + W / Z / TILE + 3 && c.y <= y0 + H / Z / TILE + 4) at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, !!(bits & 1 << i), 1 + s.floor, true)); });
     const qv = s.quest;
     const ring = m.sparring?.[0];
     // GB-135: townsfolk face the camera, and turn to the party when it comes over (or is talking to them).
+    const vx1 = x0 + Math.ceil(W / Z / TILE) + 4, vy1 = y0 + Math.ceil(H / Z / TILE) + 4;
+    const onView = (c: Cell) => c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= vx1 && c.y <= vy1 + 2;
     m.npcs.forEach((n, ni) => {
+      // Big castles hold dozens of people: only those in view are drawn.
+      if (m.keep && !onView(n.at)) return;
       const talking = s.bubble && s.bubble.at.x === n.at.x && s.bubble.at.y === n.at.y;
       const face: Facing = talking || Math.hypot(s.x - n.at.x, s.y - n.at.y) < NPC_TURN ? facingToward(n.at.x, n.at.y, s.x, s.y, 'down') : 'down';
       at(n.at.x, n.at.y, npcK, () => {
@@ -6251,6 +6407,28 @@ export class World {
       life.acts.forEach((a, k) => objs.push({ y: a.prop.y + 0.45, draw: () => drawActivity(ctx, a, ox, oy, TILE, this.clock, life.play?.k === k ? { t: life.play.t, dur: a.dur, res: life.play.res } : null) }));
       if (life.rare) { const r = life.rare; objs.push({ y: r.prop.y + 0.45, draw: () => drawRareStall(ctx, ox + r.prop.x * TILE, oy + r.prop.y * TILE, TILE, this.clock) }); }
       life.folk.forEach((p, li) => { const f = this.townFace.update(`life${li}`, p.x, p.y); if (!this.underRoof(p.x, p.y)) at(p.x, p.y, npcK, () => drawFolk(ctx, p, this.clock, p.path.length > 0, f)); });
+      // Big castles: the crypt's dead rise in front of their coffins, take their blows, and crumble.
+      const cr = life.crypt;
+      if (cr) for (const fo of cr.foes) {
+        const since = cr.t - fo.fall;
+        if (since > 0.8) continue;
+        const rise = Math.min(1, cr.t / 0.7);
+        at(fo.at.x, fo.at.y, 0.34, () => {
+          ctx.save();
+          if (since > 0) ctx.globalAlpha = Math.max(0, 1 - since / 0.8);
+          ctx.translate(0, Math.round((1 - rise) * 14 + (since > 0 ? since * 10 : 0)));
+          foe(ctx, fo.look, this.clock, cr.t - fo.hit < 0.15);
+          ctx.restore();
+        });
+        if (cr.t - fo.hit < 0.25 && since < 0) {
+          const k = (cr.t - fo.hit) / 0.25;
+          objs.push({ y: fo.at.y + 0.6, draw: () => {
+            const px = ox + (fo.at.x + 0.5) * TILE, py = oy + fo.at.y * TILE;
+            box(ctx, '#ffffff', Math.round(px - 6 + k * 12), Math.round(py - 4 + k * 6), 3, 1);
+            box(ctx, '#ffe066', Math.round(px - 5 + k * 12), Math.round(py - 3 + k * 6), 2, 1);
+          } });
+        }
+      }
       const rec = cleanRec(prog);
       life.secrets.forEach((c, k) => {
         if ((rec.s ?? 0) & (1 << k)) return;
@@ -6311,6 +6489,8 @@ export class World {
       ctx.fillText(mt.emote, ex, by + 7);
     }
     ctx.restore();
+    // Big castles: the view from a tower top, a panorama across the top of the screen.
+    if (life?.view && !this.battle) this.drawTowerView(life.view, s);
     // Weather and night over the open-air town map (t389u); other interiors are under a roof.
     this.updateSky(dt, 0);
     if (s.plan.kind === 'town') {
@@ -6489,7 +6669,11 @@ export class World {
     else if (spots) {
       const found = m.spots!.filter((_, i) => this.isExplored(i)).length, rt = repTier(this.townRec().rep);
       const who = rt > 0 ? `${REP_NAMES[rt]} · ` : '';
-      sub = found >= spots ? `${tierName} · ${who}all ${spots} found` : `${tierName} · ${who}exploring ${found}/${spots}`;
+      const what = m.keep ? ' rooms' : '';
+      const tt = m.keep ? this.townRec().tt ?? 0 : 0;
+      const head = m.keep && tt > 0 ? castleTitle(tt, s.plan.name)! : tierName;
+      sub = m.keep ? (found >= spots ? `${head} · all ${spots} rooms` : `${head} · rooms ${found}/${spots}`)
+        : found >= spots ? `${head} · ${who}all ${spots}${what} found` : `${head} · ${who}exploring ${found}/${spots}${what}`;
     } else if (s.plan.kind === 'castle') {
       const tt = this.townRec().tt ?? 0;
       sub = tt > 0 ? `Castle · ${castleTitle(tt, s.plan.name)}` : `Castle · the ${s.plan.castle?.title ?? 'royal'}'s court`;
@@ -6504,6 +6688,48 @@ export class World {
     box(ctx, '#ffffff', px + 2, py + 1, 4, 5); box(ctx, '#ffffff', px + 6, py + 2, 3, 1);
     box(ctx, '#d8d8e8', px + 3, py + 4, 3, 1);
     say(s.regroup ? 'Go now' : 'Leave', L.x + 18, B.y + 17, '#ffffff', 8);
+  }
+
+  /** The view from a castle tower: sky, sun, far hills in the region's colours, a road and the keep's own roofs below. */
+  private drawTowerView(v: { t: number; dur: number; name: string }, s: Inside) {
+    const ctx = this.ctx, k = Math.min(1, v.t / 0.5, (v.dur - v.t) / 0.5);
+    if (k <= 0) return;
+    const pw = W - 16, ph = 92, px = 8, py = 34 - Math.round((1 - k) * 20);
+    ctx.save();
+    ctx.globalAlpha = k;
+    box(ctx, ink, px - 1, py - 1, pw + 2, ph + 2);
+    const sky = ['#6ab8e8', '#8ccaf0', '#b0dcf4', '#d8ecf4'];
+    for (let j = 0; j < 4; j++) box(ctx, sky[j], px, py + j * 10, pw, 10);
+    box(ctx, '#d8ecf4', px, py + 40, pw, 20);
+    const seed = hashId(s.plan.id), sunX = px + 20 + seed % (pw - 40);
+    box(ctx, '#fff6c2', sunX - 5, py + 10, 10, 10); box(ctx, '#ffffff', sunX - 3, py + 12, 6, 6);
+    // Clouds drifting.
+    for (let c = 0; c < 3; c++) {
+      const cxp = px + ((seed >>> (c * 5)) % pw + Math.floor(this.clock * (3 + c))) % pw;
+      box(ctx, '#ffffff', Math.min(cxp, px + pw - 16), py + 6 + c * 9, 14, 3); box(ctx, '#ffffff', Math.min(cxp + 3, px + pw - 10), py + 4 + c * 9, 8, 2);
+    }
+    // Far and near hills (seeded silhouettes), a road winding away.
+    const hue = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0]?.hue[0] ?? 110;
+    const far = `hsl(${hue}, 22%, 62%)`, nearC = `hsl(${hue}, 32%, 42%)`, nearer = `hsl(${hue}, 36%, 32%)`;
+    for (let x = 0; x < pw; x += 2) {
+      const hx = x + px;
+      const h1 = 14 + Math.round(8 * Math.sin((x + seed % 97) / 17) + 5 * Math.sin((x + seed % 53) / 7));
+      box(ctx, far, hx, py + 52 - h1, 2, h1 + 8);
+      const h2 = 8 + Math.round(6 * Math.sin((x + seed % 71) / 11) + 3 * Math.sin(x / 5));
+      box(ctx, nearC, hx, py + 66 - h2, 2, h2 + 10);
+    }
+    box(ctx, nearer, px, py + 72, pw, ph - 72);
+    for (let j = 0; j < 10; j++) box(ctx, '#d8c49c', px + pw / 2 + Math.round(Math.sin(j * 0.7 + seed) * (4 + j * 3)), py + 72 - j * 2, 3 + (j >> 2), 2);
+    // The keep's battlements in the foreground.
+    for (let x = px; x < px + pw; x += 10) { box(ctx, ink, x, py + ph - 12, 7, 12); box(ctx, THEMES[s.plan.theme].top, x + 1, py + ph - 11, 5, 11); }
+    box(ctx, ink, px, py + ph - 6, pw, 6); box(ctx, THEMES[s.plan.theme].wall, px, py + ph - 5, pw, 5);
+    ctx.font = `bold 7px ${PIXEL_FONT}`;
+    ctx.textAlign = 'center';
+    const title = `The view from ${v.name}`;
+    ctx.fillStyle = '#00000080'; ctx.fillText(title, px + pw / 2 + 1, py + ph + 10);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(title, px + pw / 2, py + ph + 9);
+    ctx.textAlign = 'left';
+    ctx.restore();
   }
 
   /** One wandering companion in town: walking, or sitting, looking about, nodding, petting a cat. */

@@ -56,7 +56,8 @@ test('castles: about a tenth of the place catalog, some ruined, one per region a
     const intact = castles.find(q => !q.castle!.ruined)!.castle!;
     const plan = planInterior(seed, { id: `pl:${intact.region}`, kind: 'castle', name: intact.name, region: intact.region }, 0, 0, intact)!;
     assert.equal(plan.kind, 'castle');
-    const f = generateFloor(plan, 0);
+    // Big castles (castle-gen.ts): hidden rooms are reachable once their secret doors are found.
+    const f = generateFloor(plan, 0, 0, { secrets: 0xffff });
     for (const s of f.stops) assert.ok(pathTo(f, f.start, s.at).length > 0 || (s.at.x === f.start.x && s.at.y === f.start.y), `stop ${s.kind}`);
     assert.ok(f.npcs.some(n => n.role === 'ruler' && n.name.includes(intact.ruler)));
     assert.ok(planet(seed).regions.length === REGION_COUNT);

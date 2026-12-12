@@ -21,6 +21,9 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
   const owner = new Int16Array(f.w * f.h).fill(-1);
   (f.buildings ?? []).forEach((b, i) => { for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) owner[y * f.w + x] = i; });
   const town = !!f.tier;
+  // Big castles: each room its own floor (grass in the bailey and gardens, flagstones, kitchen tiles,
+  // dark crypt stone, wooden boards in the library and solar).
+  const roomFloor = f.keep ? keepFloors(f) : null;
   for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
     const t = at(x, y), px = x * TILE, py = y * TILE;
     const h = ihash(seed, x, y);
@@ -45,7 +48,11 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
       }
       continue;
     }
-    box(ctx, (x + y) % 2 ? th.floor : th.floor2, px, py, TILE, TILE);
+    const fl = roomFloor ? FLOORS[roomFloor[y * f.w + x]] : null;
+    box(ctx, fl ? ((x + y) % 2 ? fl[0] : fl[1]) : (x + y) % 2 ? th.floor : th.floor2, px, py, TILE, TILE);
+    if (fl && fl[2] === 'grass') { if (h % 3 === 0) box(ctx, '#3c7a34', px + (h >>> 4) % 10, py + (h >>> 8) % 9, 1, 2); }
+    else if (fl && fl[2] === 'flag') { box(ctx, '#00000018', px, py + TILE - 1, TILE, 1); box(ctx, '#00000018', px + ((y % 2) ? 5 : 11), py, 1, TILE); }
+    else if (fl && fl[2] === 'board') { box(ctx, '#00000020', px, py + 3, TILE, 1); box(ctx, '#00000020', px, py + 8, TILE, 1); }
     if (h % 5 === 0) box(ctx, '#ffffff10', px + (h >>> 4) % 9, py + (h >>> 8) % 9, 2, 1);
     if (at(x, y - 1) === T.Wall) box(ctx, '#00000040', px, py, TILE, 2);
     switch (t) {
@@ -143,6 +150,26 @@ export function renderFloor(f: Floor, theme: Theme, seed: number, decor = false)
     }
   }
   return c;
+}
+
+/** Floor looks by index (keepFloors): two shades and a texture. 0 = the theme's own floor. */
+const FLOORS: ([string, string, 'grass' | 'flag' | 'board' | 'plain'] | null)[] = [
+  null,
+  ['#5c9a48', '#64a24e', 'grass'],      // 1 bailey, garden
+  ['#8a5a3c', '#925f40', 'flag'],       // 2 kitchen tiles
+  ['#24222c', '#2a2834', 'flag'],       // 3 crypt, dungeon
+  ['#5a3c28', '#62442e', 'board'],      // 4 library, solar, barracks
+  ['#4a4a66', '#525270', 'flag'],       // 5 chapel
+  ['#7a6a4a', '#82704e', 'board'],      // 6 stables (straw)
+];
+const KIND_FLOOR: Partial<Record<string, number>> = { courtyard: 1, garden: 1, kitchen: 2, crypt: 3, dungeon: 3, secret: 3, library: 4, solar: 4, barracks: 4, chapel: 5, stables: 6 };
+function keepFloors(f: Floor) {
+  const out = new Uint8Array(f.w * f.h);
+  for (const r of f.rooms ?? []) {
+    const k = KIND_FLOOR[r.kind] ?? 0;
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) out[y * f.w + x] = k;
+  }
+  return out;
 }
 
 /** Animated tiles drawn over the static floor: hazards shimmer, the portal swirls. */
@@ -352,7 +379,7 @@ function castleArt(ctx: Ctx, f: Floor, seed: number) {
   const BAN = [['#b8343c', '#ffe066'], ['#2c4cb0', '#f4f0e8']];
   // A red runner along the great hall's walls and a rug before the throne.
   const throne = f.rooms!.find(r => r.kind === 'throne');
-  if (throne) { const cx = (throne.x + (throne.w >> 1)) * TILE; box(ctx, '#6a1a2a', cx - TILE - 2, 1 * TILE + 8, 3 * TILE + 4, 2); }
+  if (throne) { const cx = (throne.x + (throne.w >> 1)) * TILE; box(ctx, '#6a1a2a', cx - TILE - 2, throne.y * TILE + 8, 3 * TILE + 4, 2); }
   for (const d of castleDecor(f)) {
     const px = d.at.x * TILE, py = d.at.y * TILE, h = ihash(seed, d.at.x, d.at.y);
     switch (d.kind) {
@@ -419,6 +446,47 @@ function castleArt(ctx: Ctx, f: Floor, seed: number) {
       case 'flowers':
         box(ctx, '#2c6a34', px + 3, py + 6, 1, 4); box(ctx, '#2c6a34', px + 7, py + 5, 1, 5);
         box(ctx, '#f4ecd8', px + 2, py + 4, 3, 2); box(ctx, '#e86a8a', px + 6, py + 3, 3, 2); box(ctx, ink, px + 2, py + 9, 7, 3); box(ctx, '#8a6040', px + 3, py + 9, 5, 2);
+        break;
+      case 'coffin':
+        box(ctx, '#00000038', px, py + 9, TILE, 3);
+        box(ctx, ink, px + 1, py - 2, 10, 13); box(ctx, '#6a5a4a', px + 2, py - 1, 8, 11); box(ctx, '#8a7a64', px + 2, py - 1, 8, 2);
+        box(ctx, '#c8c0a8', px + 5, py + 1, 2, 7); box(ctx, '#c8c0a8', px + 3, py + 3, 6, 2);
+        break;
+      case 'hearth':
+        box(ctx, ink, px, py - 6, TILE, 16); box(ctx, '#6a5a58', px + 1, py - 5, TILE - 2, 14);
+        box(ctx, '#2a1a14', px + 2, py + 1, TILE - 4, 7); box(ctx, '#ff8a2a', px + 3, py + 4, TILE - 6, 4); box(ctx, '#ffe066', px + 5, py + 5, 2, 2);
+        box(ctx, '#3a3a40', px + 3, py - 1, 6, 3);   // the pot
+        break;
+      case 'hay':
+        box(ctx, '#00000030', px, py + 9, TILE, 3);
+        box(ctx, ink, px, py, TILE, 11); box(ctx, '#d8b858', px + 1, py + 1, TILE - 2, 9);
+        box(ctx, '#b89838', px + 2, py + 3, TILE - 4, 1); box(ctx, '#b89838', px + 3, py + 6, TILE - 6, 1);
+        if ((d.hue ?? 0) === 1) { box(ctx, ink, px + 2, py - 7, 8, 8); box(ctx, '#8a5a3a', px + 3, py - 6, 6, 6); box(ctx, '#f4ecd8', px + 4, py - 4, 1, 1); }   // a horse's head over the stall
+        break;
+      case 'painting': {
+        const fr = ['#c8a050', '#8a6040', '#d8d4e8'][(d.hue ?? 0) % 3];
+        box(ctx, ink, px + 1, py + 1, 10, 10); box(ctx, fr, px + 2, py + 2, 8, 8);
+        box(ctx, ['#3c6cb8', '#4a8a4c', '#8a2a3a', '#5a4a8a', '#c88a3c'][(d.hue ?? 0) % 5], px + 3, py + 3, 6, 6);
+        box(ctx, '#e8d4b8', px + 5, py + 4, 2, 2); box(ctx, '#2a2438', px + 4, py + 6, 4, 3);   // a stern ancestor
+        break;
+      }
+      case 'cot':
+        box(ctx, ink, px, py, TILE, 11); box(ctx, '#6e4a2e', px + 1, py + 1, TILE - 2, 9);
+        box(ctx, '#f4ecd8', px + 2, py + 2, 4, 3); box(ctx, '#3c6cb8', px + 2, py + 5, TILE - 4, 4);
+        break;
+      case 'stair':
+        box(ctx, ink, px - 1, py - 1, TILE + 2, TILE + 2);
+        for (let k = 0; k < 4; k++) box(ctx, k % 2 ? '#8c88a0' : '#a8a4bc', px + 1 + k, py + 1 + k * 2, TILE - 2 - k * 2, 2);
+        box(ctx, '#14101c', px + 5, py + 9, 2, 2);
+        break;
+      case 'hedge':
+        box(ctx, '#00000030', px, py + 9, TILE, 3);
+        box(ctx, ink, px, py - 1, TILE, 11); box(ctx, '#2c6a34', px + 1, py, TILE - 2, 9); box(ctx, '#4a8a3c', px + 2, py, TILE - 5, 3);
+        if (h % 3 === 0) box(ctx, '#e86a8a', px + 3 + (h >>> 3) % 5, py + 3, 2, 2);
+        break;
+      case 'crack':
+        // A secret door: a faint seam and a draughty gap in the stones.
+        box(ctx, '#00000050', px + 5, py + 3, 1, 8); box(ctx, '#00000050', px + 6, py + 6, 1, 4); box(ctx, '#ffffff22', px + 4, py + 3, 1, 2);
         break;
     }
   }
