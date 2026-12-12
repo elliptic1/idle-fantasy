@@ -11,14 +11,16 @@ import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
 import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
 import { areaRing } from './exploremode';
+import { altitudeOf, planet, regionAt } from './gen';
+import { fieldColor, fieldColorShared, fieldsAt, fieldWeight, K, landClass, NFLD, paintRoads, paintWater, settlement, stampSprites, tilesPerPx, vn2, type DetailTarget, type Projector } from './mapdetail';
 
 export const MAP_PX = 180;
 /** Zoom range: the whole globe at 1; at the top a map pixel is under a tile, so a walking party
  *  visibly moves (t395u; at 1024 it crept a pixel every few seconds). Close up, explored ground is
  *  the 4-tile fog cells, drawn as blocks. */
 export const ZOOM_MIN = 1, ZOOM_MAX = 8192;
-/** Above this zoom, explored ground is drawn from the fog cells (the real tiles). */
-const DETAIL_ZOOM = 180;
+/** Within this many tiles a pixel, explored ground is drawn from the fog cells (the real tiles); coarser, the terrain detail draws it. */
+const DETAIL_TPP = 4;
 
 /** The view: centre, up, zoom, and the buffer size in map pixels (default MAP_PX square; the
  *  full-screen map, 2026-12-10, draws a buffer the shape of the screen). The globe's diameter is
@@ -309,7 +311,16 @@ interface PixCache {
   cloud: Float32Array; glow: Float32Array;
   /** 1 open water (glints), 2 lava. */
   anim: Uint8Array;
+  /** Detail mode (mapdetail.ts): class, painted-flags and biome of a pixel; the road field and altitude (tiles). */
+  cls: Uint8Array; flag: Uint8Array; biome: Uint8Array; road: Float32Array; alt: Float32Array;
+  /** Tiles a pixel, and the detail's weight 0..1 at this view. */
+  tpp: number; fw: number;
+  /** Set when a hydrology block was still to be computed: rebuild once s.time passes it (rivers fill in). */
+  hydroWait: number;
 }
+/** Field grid of the detail mode (NFLD channels a point) and the next time a hydrology block may be computed. */
+let fgrid = new Float32Array(0);
+let hydroNext = 0;
 let pix: PixCache | null = null;
 const cov = { cover: 0, sea: 0 };
 /** Half-resolution cloud-noise grid: NGX x NGY points (resized with the buffer). */
@@ -330,11 +341,32 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   const c: PixCache = pix && pix.kind.length === PIX ? pix : {
     key, complete: true, kind: new Uint8Array(PIX), h: new Uint32Array(PIX), band: new Uint8Array(PIX),
     rgb: new Uint8ClampedArray(PIX * 3), cloud: new Float32Array(PIX), glow: new Float32Array(PIX), anim: new Uint8Array(PIX),
+    cls: new Uint8Array(PIX), flag: new Uint8Array(PIX), biome: new Uint8Array(PIX), road: new Float32Array(PIX), alt: new Float32Array(PIX), tpp: 1e9, fw: 0, hydroWait: 0,
   };
   c.key = key; c.complete = true;
   const e = cross(v.u, v.c), k = viewK(v), ex = s.explorer, ter = s.terrain, fog = s.fog, gl = s.glow;
   const lvl = levelFor(v.zoom), n = BASE << lvl;
-  const detail = v.zoom >= DETAIL_ZOOM, textured = v.zoom >= 24;
+  const tpp = tilesPerPx(k), fw = fieldWeight(tpp), field = fw > 0.02;
+  const detail = tpp <= DETAIL_TPP, textured = v.zoom >= 24 && fw < 0.5;
+  c.tpp = tpp; c.fw = fw; c.hydroWait = 0; c.flag.fill(0); c.cls.fill(K.GROUND);
+  const seed = s.terrain.seed, seaLv = planet(seed).seaLevel;
+  // The generator's fields on a coarse grid (2 or 4 px), bilinear between: coasts, ridges, forests and roads at pixel accuracy.
+  const GS = Math.max(3, Math.min(8, Math.round(64 / tpp))), GW = Math.ceil(W / GS) + 2, GH = Math.ceil(H / GS) + 2;
+  if (field) {
+    if (fgrid.length !== GW * GH * NFLD) fgrid = new Float32Array(GW * GH * NFLD);
+    for (let gy = 0, g = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++, g += NFLD) {
+      let X = (gx * GS + 0.5 - CX) / k, Y = -(gy * GS + 0.5 - CY) / k;
+      const r2 = X * X + Y * Y;
+      if (r2 > 0.998) { const r = Math.sqrt(r2 / 0.998); X /= r; Y /= r; }
+      const Z = Math.sqrt(Math.max(0, 1 - X * X - Y * Y));
+      fieldsAt(seed, [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]], fgrid, g);
+    }
+  }
+  // Cells wider than ~2 px get their borders bent (a noise warp of the lookup), so biome edges are not straight blocks.
+  const cellTiles = N / (BASE << lvl), warp = cellTiles / tpp >= 2.5 ? cellTiles : 0;
+  const fv = [0, 0, 0, 0, 0], tw = Math.max(10, tpp * 3);
+  // Zoomed out the ridges are thinner than a pixel: widen them a little so ranges read as ranges, not speckle.
+  const ridgeWiden = 0.05 * Math.max(0, Math.min(1, (tpp - 8) / 16));
   const oct = cloudOctaves(v.zoom);
   // Texture dots about a pixel apiece at globe zooms; close up, patches of the finest cells (no static).
   const tn = v.zoom > 96 ? BASE << 9 : n * 2;
@@ -370,26 +402,57 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
       const p: V3 = [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]];
       const face = faceOf(p), fc = faceCoords(p, face);
       const ti = Math.min(N - 1, Math.max(0, Math.floor(fc.a))), tj = Math.min(N - 1, Math.max(0, Math.floor(fc.b)));
+      // Detail mode: this pixel's fields (bilinear from the grid), class and colour.
+      let fcls: number = K.GROUND, falt = 0, flift = 0;
+      if (field) {
+        const gxf = x / GS, gyf = y / GS, gx0 = Math.floor(gxf), gy0 = Math.floor(gyf), tx = gxf - gx0, ty = gyf - gy0;
+        const g00 = (gy0 * GW + gx0) * NFLD, g10 = g00 + NFLD, g01 = g00 + GW * NFLD, g11 = g01 + NFLD;
+        for (let q = 0; q < NFLD; q++) fv[q] = (fgrid[g00 + q] * (1 - tx) + fgrid[g10 + q] * tx) * (1 - ty) + (fgrid[g01 + q] * (1 - tx) + fgrid[g11 + q] * tx) * ty;
+        flift = fv[0] - seaLv;
+        falt = altitudeOf(fv[0], fv[1], fv[2], seaLv);
+        fcls = landClass(flift, fv[1] + ridgeWiden, fv[2], fv[4], falt, p[2]);
+        c.road[o] = fv[3]; c.alt[o] = falt; c.cls[o] = fcls;
+      }
       const h = c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);
       const lit = 0.7 + 0.3 * Z;
       if (gl) c.glow[o] = glowAt(p[0] * gl[0] + p[1] * gl[1] + p[2] * gl[2]);
       const cell = detail ? ex.cell(face, ti, tj) : null;
       let col: number[];
+      let wa = 0, wb = 0;
+      if (warp) {
+        const w1 = warp * 1.6;
+        wa = (vn2(seed ^ 0x3a1, fc.a / w1, fc.b / w1) - 0.5) * 1.0 * warp;
+        wb = (vn2(seed ^ 0x3b1, fc.a / w1, fc.b / w1) - 0.5) * 1.0 * warp;
+      }
       if (cell) {
         c.kind[o] = 3;
         const turf = (MAP_BIOME[cell.palette] ?? MAP_BIOME[0]) as unknown as number[];
         col = cell.water ? (cell.palette === 5 ? BIOMES[5].water : SHALLOW) : cell.blocked ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(turf, 0.86) : turf);
         if (cell.dread) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
         if (cell.water) { c.anim[o] = 1; sea[o] = 1; }
-        col = mul(col, lit);
+        c.biome[o] = cell.palette;
+        // Ordinary explored ground looks like the unexplored (the detail mode draws it); water, rock and dread stay as walked.
+        if (field && !cell.water && !cell.blocked && !cell.dread) { c.kind[o] = 2; col = mul(mix(turf, fieldColor(fcls, turf, flift, falt, 1), fw), lit); }
+        else col = mul(col, lit);
       } else {
-        const at = ter.at(face, fc.a, fc.b, lvl);
+        const at = ter.at(face, Math.min(N - 1e-3, Math.max(0, fc.a + wa)), Math.min(N - 1e-3, Math.max(0, fc.b + wb)), lvl);
         if (at.k < lvl) c.complete = false;
         c.kind[o] = 2;
-        const bnd = at.v & 15, biome = at.v >> 4;
+        const biome = at.v >> 4;
+        let bnd = at.v & 15;
+        c.biome[o] = biome;
+        // Lava fields in detail mode: cracks in blobs, not static.
+        const hh = field && biome === 5 ? (h & ~15) | (vn2(seed ^ 0x1a7a, fc.a / Math.max(6, tpp * 2), fc.b / Math.max(6, tpp * 2)) > 0.68 ? 0 : 5) : h;
+        // Detail mode: the band comes from the real fields (coast, peaks), the colour from the class.
+        if (field && fw >= 0.5) bnd = fcls <= 2 ? fcls : fcls === K.PEAK || fcls === K.SNOW ? 11 : fcls === K.ROCK ? 9 : Math.min(8, 3 + Math.floor(Math.max(0, flift) / 0.03));
         c.band[o] = bnd;
-        if (bnd <= 2) { sea[o] = 1; c.anim[o] = 1; } else if (biome === 5 && h % 16 < 2) c.anim[o] = 2;
-        col = mul(mapColor(at.v, h, textured), lit);
+        if (bnd <= 2) { sea[o] = 1; c.anim[o] = 1; } else if (biome === 5 && hh % 16 < 2) c.anim[o] = 2;
+        if (field && c.anim[o] !== 2) {
+          const tone = 1 + (vn2(seed ^ 0x70, fc.a / tw, fc.b / tw) - 0.5) * 0.14 + (((h >>> 4) & 7) / 7 - 0.5) * 0.04;
+          const fc3 = fieldColorShared(fcls, (MAP_BIOME[biome] ?? MAP_BIOME[0]) as unknown as number[], flift, falt, tone);
+          col = fw >= 0.999 ? [fc3[0], fc3[1], fc3[2]] : mix(mapColor(at.v - (at.v & 15) + bnd, hh, textured), fc3, fw);
+        } else col = mapColor(at.v - (at.v & 15) + bnd, hh, textured);
+        col = mul(col, lit);
         // Clouds over the lands the party has not been to (the sea only partly; peaks poke through).
         if (fog) {
           fog.sample(face, fc.a, fc.b, cov);
@@ -431,7 +494,8 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
       let f = 1;
       if (!sea[o]) {
         const up = o - W - 1;
-        if (c.kind[up] === 2 && !sea[up]) f += Math.max(-2, Math.min(2, c.band[up] - c.band[o])) * -0.07 * vis;
+        if (field && fw >= 0.5) { if (c.kind[up] === 2 && !sea[up]) f -= Math.max(-2.5, Math.min(2.5, (c.alt[up] - c.alt[o]) / tpp)) * 0.1 * vis * fw; }
+        else if (c.kind[up] === 2 && !sea[up]) f += Math.max(-2, Math.min(2, c.band[up] - c.band[o])) * -0.07 * vis;
         // A lone speck of land in the sea reads as noise: show it as shallows (islands of 2+ pixels stay).
         if (sea[o - 1] + sea[o + 1] + sea[o - W] + sea[o + W] >= 4) {
           const a = vis;
@@ -446,6 +510,16 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
       if (f !== 1) { c.rgb[o * 3] *= f; c.rgb[o * 3 + 1] *= f; c.rgb[o * 3 + 2] *= f; }
     }
   }
+  // Detail passes: rivers and lakes, roads, then the pixel-art features on top.
+  if (field) {
+    const T: DetailTarget = { W, H, kind: c.kind, rgb: c.rgb, cloud: c.cloud, cls: c.cls, flag: c.flag, biome: c.biome };
+    const pr: Projector = { project: p => projectGlobe(v, p), unproject: (x, y) => unprojectGlobe(v, x, y) };
+    const hy = paintWater(T, seed, pr, tpp, fw, s.time >= hydroNext ? 1 : 0);
+    if (hy.computed) hydroNext = s.time + 1.2;
+    c.hydroWait = hy.missing ? Math.max(hydroNext, s.time + 0.25) : 0;
+    paintRoads(T, c.road, fw);
+    stampSprites(T, seed, pr, tpp, fw);
+  }
   return c;
 }
 
@@ -457,7 +531,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   s.terrain.frame();
   const frame = Math.floor(s.time * 4);
   const key = `${W}x${H}|${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}`;
-  if (!pix || pix.key !== key || !pix.complete) pix = buildPixels(v, s, key);
+  if (!pix || pix.key !== key || !pix.complete || (pix.hydroWait > 0 && s.time >= pix.hydroWait)) pix = buildPixels(v, s, key);
   const c = pix, rgb = c.rgb;
   const beat = glowPulse(s.time);
   for (let o = 0, a = 0; o < PIX; o++, a += 4) {
@@ -523,6 +597,12 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   const sc = glyphScale(v.zoom);
   const shown = clusterMarkers(v, s.markers, s.selected);
   shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
+  // Settlements: roofs, a worn patch and field strips round a town's icon once the ground is close.
+  if (c.tpp <= 40) for (const { m, sp, n } of shown) {
+    const tier = SETTLE[m.glyph];
+    if (tier === undefined || m.shroud || n > 1) continue;
+    settlement(ctx, m.id, sp.x, sp.y, tier, Math.max(4, Math.min(12, Math.round(40 * (1 + tier * 0.4) / c.tpp))));
+  }
   for (const { m, sp, n } of shown) {
     if (m.shroud) {
       // Under the clouds: only an outline, as if something tall breaks the cloud top.
@@ -562,6 +642,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   // The names of the regions the party knows, across the land at middle zooms (an atlas look).
   if (s.regions?.length && v.zoom >= REGION_LABEL_ZOOM[0] && v.zoom <= REGION_LABEL_ZOOM[1]) regionLabels(ctx, v, s.regions, taken);
+  if (s.regions?.length && v.zoom > REGION_LABEL_ZOOM[1]) regionBanner(ctx, v, s);
   // A tapped spot (t385u): a pin.
   const pin = s.spot && projectGlobe(v, s.spot);
   if (pin) {
@@ -640,6 +721,18 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
 
 /** Region names are written between these zooms (too small to read below, too big to matter above). */
 export const REGION_LABEL_ZOOM = [4, 48] as const;
+/** Glyphs that stand for a settlement, with the size tier of its surroundings. */
+const SETTLE: Record<string, number> = { hamlet: 0, town: 1, port: 1, city: 2, castle: 2 };
+/** Close up, the region the view is centred on is named across the top (only a region the party knows). */
+function regionBanner(ctx: CanvasRenderingContext2D, v: GlobeView, s: GlobeScene) {
+  const id = regionAt(s.terrain.seed, v.c), name = planet(s.terrain.seed).regions[id]?.name;
+  if (!name || !s.regions?.some(r => r.name === name)) return;
+  const text = name.toUpperCase();
+  ctx.font = '8px ' + PIXEL_FONT; ctx.textAlign = 'center';
+  const w = Math.ceil(ctx.measureText(text).width) + 8, x = Math.round(viewW(v) / 2), y = 11;
+  ctx.globalAlpha = 0.7; ctx.fillStyle = '#10121e'; ctx.fillRect(x - Math.round(w / 2), y - 8, w, 11); ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff2cc'; ctx.fillText(text, x, y);
+}
 function regionLabels(ctx: CanvasRenderingContext2D, v: GlobeView, regions: { p: V3; name: string; sea: boolean }[], taken: number[][]) {
   ctx.font = `8px ${PIXEL_FONT}`;
   ctx.textAlign = 'center';

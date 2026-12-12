@@ -943,6 +943,9 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
   return blk;
 }
 
+/** Whether the hydrology block holding cell (face, ci, cj) is already computed (the Map draws rivers only from ready blocks, a few at a time). */
+export const hydroReady = (seed: number, face: number, ci: number, cj: number) => hydroCache.has(seed + ':' + face + ':' + Math.floor(ci / HBLOCK) + ':' + Math.floor(cj / HBLOCK));
+
 /** Lake depth threshold (tiles): filled surface this far above the ground floods. */
 const LAKE_DEPTH = 0.75;
 export interface HydroCell {
