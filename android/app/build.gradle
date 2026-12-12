@@ -14,12 +14,13 @@ android {
         applicationId "com.tbse.idlefantasy"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
+        // CI (.github/workflows/play-internal.yml) passes -PreleaseVersionCode/-PreleaseVersionName for Play internal uploads.
+        versionCode (project.findProperty("releaseVersionCode") ?: "3") as int
         // Pre-release versioning: the game is not in production on Play yet, so the name stays 0.0.x and
         // each bump raises the patch (0.0.1 -> 0.0.2 -> ...). 1.0.0 is reserved for the production Play launch.
         // Keep package.json "version" in step. versionCode is separate and must only ever go up
         // (debug builds use minutes-since-epoch, see below), never lower it when the name changes.
-        versionName "0.0.1"
+        versionName (project.findProperty("releaseVersionName") ?: "0.0.1")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // RELEASE: Firebase Analytics stays deactivated (no collection, no network) unless built with
         // -Panalytics=on (do that only once the Play Data safety form and privacy policy cover it:

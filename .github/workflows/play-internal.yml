@@ -1,0 +1,80 @@
+name: Play internal testing
+
+# Every push to big-world (the branch ~/bin/if-integrate.sh fast-forwards and pushes after each integration)
+# builds the signed release AAB (com.tbse.idlefantasy) and uploads it to the Google Play INTERNAL testing track.
+# Internal testing needs no Google review. Never promotes to closed/open/production.
+# versionCode = 1000 + run number (always above every code uploaded by hand: 1..4), versionName = 0.0.<run number>.
+on:
+  push:
+    branches: [big-world, ci-play-internal]
+  workflow_dispatch:
+
+concurrency:
+  group: play-internal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION_CODE: ${{ github.run_number + 1000 }}
+      VERSION_NAME: 0.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Web build and Capacitor sync
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Write upload keystore
+        env:
+          IF_KEYSTORE_B64: ${{ secrets.IF_KEYSTORE_B64 }}
+          IF_STORE_PASSWORD: ${{ secrets.IF_STORE_PASSWORD }}
+          IF_KEY_ALIAS: ${{ secrets.IF_KEY_ALIAS }}
+          IF_KEY_PASSWORD: ${{ secrets.IF_KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$IF_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/upload.jks"
+            echo "storePassword=$IF_STORE_PASSWORD"
+            echo "keyAlias=$IF_KEY_ALIAS"
+            echo "keyPassword=$IF_KEY_PASSWORD"
+          } > "$RUNNER_TEMP/upload.properties"
+
+      - name: Build signed release AAB
+        working-directory: android
+        env:
+          IDLEFANTASY_UPLOAD_PROPERTIES: ${{ runner.temp }}/upload.properties
+        run: ./gradlew --no-daemon bundleRelease -PreleaseVersionCode=$VERSION_CODE -PreleaseVersionName=$VERSION_NAME
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idle-fantasy-${{ env.VERSION_NAME }}-vc${{ env.VERSION_CODE }}
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
+      - name: Upload to Play internal testing
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.tbse.idlefantasy
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: completed
+          releaseName: ${{ env.VERSION_NAME }}
