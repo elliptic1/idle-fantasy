@@ -186,6 +186,7 @@ img, canvas { image-rendering: pixelated; }
 .px-icon--sparkle { background-image: var(--icon-sparkle); width: calc(3.5 * var(--px)); height: calc(3.5 * var(--px)); }
 .px-icon--crystal { background-image: var(--icon-crystal); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--boot { background-image: var(--icon-boot); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
+.px-icon--bolt { background-image: var(--icon-bolt); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--heart { background-image: var(--icon-heart); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--shield { background-image: var(--icon-shield); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .px-icon--up { background-image: var(--icon-up); width: calc(4 * var(--px)); height: calc(4 * var(--px)); }

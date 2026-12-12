@@ -87,7 +87,7 @@ function unitOf(h1: number, h2: number): V3 {
 export const stormAt = (seed: number, p: V3) => storms(seed).find(s => angle(s.c, p) * RADIUS < s.r) ?? null;
 
 /** Places that make the ground round them walk-only (approach radius) or unlandable (towns). */
-interface Keepout { p: V3; r: number; why: string }
+export interface Keepout { p: V3; r: number; why: string }
 const keep$ = new Map<number, Keepout[]>();
 function keepouts(seed: number): Keepout[] {
   const hit = keep$.get(seed);
@@ -102,6 +102,10 @@ function keepouts(seed: number): Keepout[] {
   keep$.set(seed, out);
   return out;
 }
+
+/** The walk-only approaches (dungeons, caves, towers, ruins, volcanoes, lairs: WALK_IN; the Starforge:
+ *  STORY_WALK), without the towns' small no-landing discs. Gem travel (gemtravel.ts) lands outside them. */
+export const walkOnlyZones = (seed: number): Keepout[] => keepouts(seed).filter(k => k.r > TOWN_CLEAR);
 
 /** Why the airship may not land at p (null: it may). `near` limits the place checks (a planner's list). */
 export function landingVeto(seed: number, p: V3, near?: Keepout[]): string | null {

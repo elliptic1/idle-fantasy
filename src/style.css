@@ -606,6 +606,10 @@ strong.tappable:hover { color: var(--gold-hi); }
 .gem-price { display: inline-flex; align-items: center; gap: calc(var(--px)); color: var(--gem); font-variant-numeric: tabular-nums; }
 .gem-buy { min-width: 64px; }
 .travel-btn .px-icon--pgem { margin-left: calc(var(--px)); }
+/* Gem travel (gemtravel.ts): [bolt] 12 [gem] beside Walk there; dimmed when it cannot go (tap says why). */
+.gem-travel-btn { gap: calc(1 * var(--px)); }
+.gem-travel-btn.off { opacity: 0.55; }
+.gem-travel-btn.short { color: var(--text-dim); }
 .gem-cta { width: 100%; margin-top: calc(3 * var(--px)); }
 .dye-row .row-info { gap: calc(2 * var(--px)); }
 .dye-swatches { display: flex; flex-wrap: wrap; gap: calc(2 * var(--px)); margin-top: calc(var(--px)); }

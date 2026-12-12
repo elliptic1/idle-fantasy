@@ -261,6 +261,17 @@ export const ICONS = {
     '..kbBk..',
     '...kk...',
   ],
+  /** Gem travel (gemtravel.ts): there at once, a lightning bolt. */
+  bolt: [
+    '....kkkk',
+    '...kyyk.',
+    '..kyyk..',
+    '.kyyykkk',
+    'kkkyyyok',
+    '..kyyok.',
+    '.kyok...',
+    '.kkk....',
+  ],
   /** Walk there (set the party's heading): a travelling boot. */
   boot: [
     '..kkkk..',

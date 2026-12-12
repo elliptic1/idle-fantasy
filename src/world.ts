@@ -1,6 +1,7 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { earnGems, hasteMult } from './gems';
+import { gemTravelBlocker, planGemTravel } from './gemtravel';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
 import { tele } from './analytics/hooks';   // [analytics] one-line hooks (docs/analytics-plan.md)
 import { ledger } from './analytics/ledger';
@@ -625,7 +626,7 @@ export class World {
   private inDread = false;
   private placeKey = '';
   /** Fast travel walk-out / arrival (design §2.8). */
-  private travel: { id: string; port: boolean; region: number; name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number } | null = null;
+  private travel: { id: string; port: boolean; region: number; name: string; p: V3; phase: 'out' | 'in'; t: number; palette: number; /** Gem travel: where it lands (gemtravel.ts). */ gem?: { land: V3 } } | null = null;
 
   constructor(canvas: HTMLCanvasElement, readonly game: Game, private readonly signals: Signals) {
     // 2x backing pixels under a base scale (projection.ts BASE): logical 180x320 drawing everywhere,
@@ -839,6 +840,34 @@ export class World {
     if (this.travel) return 'Already warping. Hold on a moment.';
     if (this.battle) return 'Not during a battle. Finish the fight first.';
     return null;
+  }
+
+  /** Why gem travel (gemtravel.ts) cannot start right now, or null if it can. */
+  gemTravelBlocker(): string | null {
+    return gemTravelBlocker({ battle: !!this.battle, defeat: !!this.defeat, travel: !!this.travel, inside: this.inside?.plan.name ?? null, vscene: !!this.vscene });
+  }
+  /** Gem travel's plan from here to `to` (landing, what it skips, the price), or why it cannot go. */
+  planGemTravel(to: V3, name: string) {
+    return planGemTravel(this.game.seed, this.pos, to, name, { vehicles: this.game.world!.vehicles });
+  }
+  /**
+   * Gem travel (Todd, 2026-12-11): the same walk-out and fade as a warp, then the party lands at
+   * plan.land and walks the last stretch in (the place becomes the Walk there destination, so arriving
+   * is what walking would do). Ends the current walk, exploring and any detour; heals nobody (the KO'd
+   * stay on the sled); a parked airship stays parked, one in flight sets down at its landing (jump()).
+   * The caller has checked the blocker and takes the gems. False when it cannot start.
+   */
+  gemTravel(dest: { id: string; name: string; p: V3 }, plan: { land: V3 }) {
+    if (this.gemTravelBlocker()) return false;
+    const w = this.game.world!;
+    w.explore = undefined;
+    w.dest = { id: dest.id, name: dest.name, p: dest.p };
+    this.healGoal = null; this.campDetour = null; this.noWayFor = '';
+    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null;
+    const reg = regionAt(this.game.seed, plan.land);
+    this.travel = { id: dest.id, port: false, region: reg, name: dest.name, p: dest.p, phase: 'out', t: 0, palette: this.planet.regions[reg]?.palette ?? this.palette, gem: { land: plan.land } };
+    this.signals.sound('region');
+    return true;
   }
 
   /** Free fast travel to a discovered town or port: walk out, fade, arrive walking in (design §2.8). */
@@ -1541,7 +1570,19 @@ export class World {
     const tr = this.travel;
     if (!tr) return;
     tr.t += dt;
-    if (tr.phase === 'out' && tr.t >= TRAVEL_OUT) {
+    if (tr.phase === 'out' && tr.t >= TRAVEL_OUT && tr.gem) {
+      // Gem travel: land at the planned spot facing the place; the walk there does the arriving.
+      const land = tr.gem.land, far = angle(land, tr.p) * RADIUS;
+      this.snapshot();
+      this.jump(land, far > 0.5 ? bearingTo(land, tr.p) : this.heading);
+      const d = this.game.world!.dest;
+      if (d?.id === tr.id) {
+        const p = this.pos, f = tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]]);
+        this.pole = norm(cross(p, f)); this.game.world!.pole = this.pole;
+      }
+      this.signals.toast({ title: `Arrived near ${tr.name}`, detail: far > 30 ? `The last ${Math.round(far).toLocaleString('en-US')} tiles are walked: the party heads in on foot.` : 'The party walks the last few steps in.', tone: 'region' });
+      tr.phase = 'in'; tr.t = 0;
+    } else if (tr.phase === 'out' && tr.t >= TRAVEL_OUT) {
       // Arrive 6 tiles before the town, facing it, already walking in.
       const back = walk(tr.p, this.heading, -6).p;
       this.snapshot();

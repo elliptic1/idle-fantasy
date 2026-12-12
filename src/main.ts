@@ -71,6 +71,7 @@ const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('v
 if (location.search.includes('vfx')) setTimeout(() => void import('./jobs/vfx/gallery').then(m => m.openSpellGallery()), 300);
 import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/pixel';
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
+import { GEM_TRAVEL, gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
 import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
 import { foundSummary } from './ui/away';
@@ -207,6 +208,46 @@ function warpTo(id: string) {
   }
   spendGems(game, cost, 'warp');
   analytics.mapAction('warp');
+  save(); sheet.close(); refreshHud();
+  return true;
+}
+/**
+ * The gem travel button ([bolt] 12 [gem]) for a place card, and a note line when the landing is short of
+ * the place (a walk-only approach, a storm). The price is fixed when the card is drawn: what it shows is
+ * what it takes. Disabled in a battle (or a wipe, inside, a warp under way); short of gems it opens the
+ * gem shop like a warp does; null when the place is right ahead.
+ */
+function gemTravelButton(id: string, name: string, p: V3) {
+  const plan = world.planGemTravel(p, name);
+  if (!plan.ok && angle(world.pos, p) * RADIUS < GEM_TRAVEL.minTiles) return null;
+  const b = button(plan.ok ? gemTravelLabel(plan.gems) : '', 'buy travel-btn gem-travel-btn', () => {
+    if (!plan.ok) { showNotice({ title: 'Can\u2019t travel there by gems', detail: plan.reason, tone: 'boss' }); return; }
+    gemTravelTo(id, name, p, plan);
+  });
+  b.prepend(PixelIcon('bolt'));
+  b.append(PixelIcon('pgem'));
+  b.setAttribute('aria-label', plan.ok ? gemTravelHint(name, plan.gems) : plan.reason);
+  b.title = plan.ok ? gemTravelHint(name, plan.gems) : plan.reason;
+  if (!plan.ok) b.classList.add('off');
+  b.disabled = !!world.gemTravelBlocker();
+  if (plan.ok && gemCount(game) < plan.gems) b.classList.add('short');
+  const note = plan.ok && plan.note && plan.walkIn > 30
+    ? node('small', 'map-note', `\u26A1 lands ${Math.round(plan.walkIn).toLocaleString('en-US')} tiles out (${plan.note}), then walks in.`)
+    : null;
+  return { button: b, note };
+}
+/** Gem travel to a place: the card's price, or a toast that says why not; short of gems, the gem shop. */
+function gemTravelTo(id: string, name: string, p: V3, plan: GemTravelPlan) {
+  const why = world.gemTravelBlocker();
+  if (why) { showNotice({ title: 'Can\u2019t travel right now', detail: why, tone: 'boss' }); return false; }
+  if (gemCount(game) < plan.gems) { showGemsShort(plan.gems, `travel to ${name} at once`); return false; }
+  quests?.system.setAutopilot(false);   // like Walk there: the player's pick wins over Head toward quest
+  if (!world.gemTravel({ id, name, p }, plan)) { showNotice({ title: 'Can\u2019t travel right now', detail: 'Try again in a moment.', tone: 'boss' }); return false; }
+  const paid = payGemTravel(game, plan);
+  if (!paid.ok) { showGemsShort(plan.gems, `travel to ${name} at once`); return false; }   // checked above: never happens
+  analytics.mapAction('gem_travel');
+  if (native) void rescheduleNotifications(game);
+  mapSpot = null;
   save(); sheet.close(); refreshHud();
   return true;
 }
@@ -1580,6 +1621,8 @@ function placeTapCard(j: MapEntry) {
   walk.disabled = here || going;
   row.append(walk);
   if (j.visited && warpable(j.kind) && !here) row.append(travelButton('warp', () => warpTo(j.id), warpGems(dist)));
+  // Gem travel (Todd, 2026-12-11): right next to Walk there, there at once for Purple Gems (gemtravel.ts).
+  else if (!here) { const gt = gemTravelButton(j.id, j.name, j.p); if (gt) { row.append(gt.button); if (gt.note) card.append(gt.note); } }
   // At a camp: its free warp back to the next-easier camp.
   const back = j.kind === 'camp' && world.campHere?.id === j.id ? world.campFallback : null;
   if (back) row.append(freeWarpButton(back.name));
