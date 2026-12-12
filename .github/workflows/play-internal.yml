@@ -20,11 +20,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      VERSION_CODE: ${{ github.run_number + 1000 }}
-      VERSION_NAME: 0.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: Compute version
+        run: |
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=0.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
