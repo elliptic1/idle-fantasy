@@ -897,3 +897,29 @@ body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .2
   font: 700 var(--fs-s)/1.15 var(--font); color: var(--gold-hi); text-align: center; }
 .best-note.same { border-color: var(--ink); background: #00000038; color: var(--text-dim); }
 .doll-slot.just-forged .doll-pic { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold), inset 0 0 0 var(--px) #00000066; }
+
+/* In-game Update pill (Todd 2026-12-12, Play in-app updates): a small gold pill just under the HUD,
+   on the left, below the travel row (where Full Heal / Rally and the goal pins live) and well above
+   the bottom toolbar and the notice toasts. Hidden unless Play has a newer version. */
+.app-update {
+  position: absolute; top: calc(100% + 16 * var(--px)); left: calc(var(--sa-left) + var(--pad)); z-index: 8;
+  display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  min-height: 36px; min-width: 44px; padding: calc(1 * var(--px)) calc(4 * var(--px));
+  border-radius: 999px; pointer-events: auto; cursor: pointer;
+  font: 700 var(--fs-s, 12px)/1 var(--font); white-space: nowrap;
+  animation: px-pop .2s steps(3);
+}
+.app-update[hidden] { display: none; }
+.app-update:disabled { opacity: 1; cursor: default; }
+.app-update-label { position: relative; }
+.app-update-label::before { content: "\2191\00a0"; }
+.app-update[data-phase="downloading"] .app-update-label::before,
+.app-update[data-phase="downloaded"] .app-update-label::before,
+.app-update[data-phase="installing"] .app-update-label::before { content: ""; }
+.app-update-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--update-progress, 0) * 100%);
+  background: rgba(255, 255, 255, .38); transition: width .3s steps(4);
+}
+.app-update[data-phase="available"] .app-update-fill { display: none; }
+#game:not([data-panel="world"]) .app-update, #game:has(#sheet[open]) .app-update { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .app-update { animation: none; } }

@@ -151,6 +151,7 @@ export const EVENT_CATALOG = {
   map_open: { trigger: 'Map sheet opened (ui_surface = entry point)', req: ['ui_surface'], opt: ['zone', 'level'] },
   map_close: { trigger: 'Map sheet closed (outcome = what was done there)', req: ['duration_s'], opt: ['outcome', 'ui_surface'] },
   settings_change: { trigger: 'A settings toggle', req: ['setting_name', 'setting_value'] },
+  play_update: { trigger: 'In-game Update pill (Play in-app updates): outcome = available | tapped | accepted | canceled | downloaded | installing | restart_tapped | immediate_fallback | start_failed | failed | install_failed; source = where it was noticed or why it failed', req: [], opt: ['outcome', 'source'], perMinute: 12 },
 } as const satisfies Record<string, Spec>;
 
 export type EventName = keyof typeof EVENT_CATALOG;

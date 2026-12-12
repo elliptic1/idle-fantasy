@@ -15,6 +15,7 @@ import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicC
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
+import { UpdateController, mountUpdatePill, updateBridge, CHECK_EVERY_MS } from './appUpdate';
 import { installDecideLog } from './decideSink';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
@@ -2730,6 +2731,26 @@ document.addEventListener('visibilitychange', () => {
   else audioLife.foreground(native ? ['inactive', 'paused'] : []);
   updateActivity();
 });
+
+// In-game Update pill (Todd 2026-12-12): Play in-app updates. Checks on launch, on every return to
+// the front, and every 12 min while in front; nothing shows unless Play has a newer version.
+const appUpdate = new UpdateController({
+  bridge: null,
+  save: () => save(),
+  render: v => renderUpdatePill(v),
+  log: (outcome, source) => { analytics.log('play_update', source ? { outcome, source } : { outcome }); },
+});
+const renderUpdatePill = mountUpdatePill(byId('game'), () => { void appUpdate.tap(); });
+if (native) {
+  void updateBridge().then(b => {
+    if (!b) return;
+    appUpdate.setBridge(b);
+    void appUpdate.init();
+    setInterval(() => { if (active) void appUpdate.check('timer'); }, CHECK_EVERY_MS);
+  });
+  void App.addListener('appStateChange', state => { if (state.isActive) void appUpdate.check('resume'); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void appUpdate.check('resume'); });
+}
 window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); world.suspend(); if (active) save(); analytics.appBackground(); });
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));

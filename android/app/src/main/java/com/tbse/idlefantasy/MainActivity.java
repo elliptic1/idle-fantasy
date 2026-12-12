@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AudioFocusPlugin.class);
         registerPlugin(KeepAwakePlugin.class);
         registerPlugin(DecideLogPlugin.class);
+        registerPlugin(InAppUpdatePlugin.class);
         PlayGamesPlugin.initialize(this); // no-op until games_ids.xml has a real project id
         super.onCreate(savedInstanceState);
         // The title music starts on the splash screen, before any tap. A WebView by default refuses

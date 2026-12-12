@@ -79,6 +79,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.android.billingclient:billing:9.1.0"
+    // Google Play in-app updates: the in-game Update pill (InAppUpdatePlugin.java, src/appUpdate.ts).
+    implementation "com.google.android.play:app-update:2.1.0"
     // Firebase Analytics only (no Crashlytics / Perf / Ads). Config: app/google-services.json.
     implementation platform("com.google.firebase:firebase-bom:35.2.0")
     implementation "com.google.firebase:firebase-analytics"

@@ -180,6 +180,7 @@ catalog entry are dropped at runtime. GA4 also collects `first_open`, `session_s
 | `map_open` | Map sheet opened (ui_surface = entry point) | **ui_surface**, zone, level |  |
 | `map_close` | Map sheet closed (outcome = what was done there) | **duration_s**, outcome, ui_surface |  |
 | `settings_change` | A settings toggle | **setting_name**, **setting_value** |  |
+| `play_update` | In-game Update pill (Play in-app updates): shown, tapped, downloaded, installing, failed | outcome, source |  |
 
 ## 4. User properties
 

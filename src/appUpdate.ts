@@ -1,0 +1,300 @@
+// In-game "Update" pill backed by Google Play in-app updates (Todd, 2026-12-12: "While I'm watching
+// the screen inside the game, there'll be an update button that appears, and I can just press it,
+// and it'll download the update from the Play Store and relaunch the app").
+//
+// Native side: InAppUpdatePlugin.java ("IdleAppUpdate"), com.google.android.play:app-update.
+// Flow: check Play on launch, whenever the game comes back to the front, and every 12 min while it
+// is in front. When the Play track the install came from (Todd's internal testing) has a newer
+// versionCode, a small gold pill "Update" shows under the HUD on the left. A tap starts a FLEXIBLE
+// update (Play asks once, then downloads in the background while he keeps playing; the pill shows
+// the %). When it is downloaded the game is saved and completeUpdate() installs and relaunches it.
+// If flexible is not allowed, IMMEDIATE (Play's full-screen flow) is used instead.
+// In the side-by-side .debug build (not installed from Play), on the web, or in an older APK
+// without the plugin, the check finds nothing and no pill ever shows.
+
+export interface UpdateCheck {
+  ok: boolean;
+  reason?: string;
+  availability?: 'available' | 'in_progress' | 'none' | 'unknown';
+  installStatus?: string;
+  flexibleAllowed?: boolean;
+  immediateAllowed?: boolean;
+  versionCode?: number;
+}
+
+export interface InstallState { status: string; bytes?: number; total?: number }
+export interface FlowResult { result: 'ok' | 'canceled' | 'failed'; type?: string }
+export interface StartResult { ok: boolean; started?: boolean; downloaded?: boolean; reason?: string; flexibleAllowed?: boolean; immediateAllowed?: boolean }
+
+export interface UpdateBridge {
+  check(): Promise<UpdateCheck>;
+  startFlexible(): Promise<StartResult>;
+  startImmediate(): Promise<StartResult>;
+  complete(): Promise<{ ok: boolean; reason?: string }>;
+  addListener(event: 'state', cb: (s: InstallState) => void): Promise<unknown> | unknown;
+  addListener(event: 'flowResult', cb: (r: FlowResult) => void): Promise<unknown> | unknown;
+}
+
+export type UpdatePhase = 'hidden' | 'available' | 'starting' | 'downloading' | 'downloaded' | 'installing' | 'restart';
+
+export interface UpdateView { phase: UpdatePhase; label: string; progress: number | null; tappable: boolean }
+
+/** How often the game asks Play while it is in front. */
+export const CHECK_EVERY_MS = 12 * 60 * 1000;
+/** Resume checks are cheap but not free: at most one every 30 s from resume signals. */
+export const RESUME_MIN_GAP_MS = 30 * 1000;
+/** A canceled Play dialog hides the pill this long before it offers the update again. */
+export const CANCEL_SNOOZE_MS = 30 * 60 * 1000;
+/** After a failed start/download, wait before offering again. */
+export const FAIL_SNOOZE_MS = 10 * 60 * 1000;
+
+/** What the pill shows for a phase. Pure. */
+export function viewFor(phase: UpdatePhase, progress: number | null): UpdateView {
+  switch (phase) {
+    case 'available': return { phase, label: 'Update', progress: null, tappable: true };
+    case 'starting': return { phase, label: 'Update…', progress: null, tappable: false };
+    case 'downloading': return { phase, label: progress === null ? 'Downloading…' : 'Downloading ' + Math.floor(progress * 100) + '%', progress, tappable: false };
+    case 'downloaded': return { phase, label: 'Restarting…', progress: 1, tappable: false };
+    case 'installing': return { phase, label: 'Installing…', progress: 1, tappable: false };
+    case 'restart': return { phase, label: 'Restart', progress: 1, tappable: true };
+    default: return { phase: 'hidden', label: '', progress: null, tappable: false };
+  }
+}
+
+export type CheckDecision = 'available' | 'downloaded' | 'downloading' | 'none';
+
+/** Interpret a Play check. Pure. */
+export function decideFromCheck(c: UpdateCheck | null | undefined): CheckDecision {
+  if (!c || !c.ok) return 'none';
+  if (c.installStatus === 'downloaded') return 'downloaded';
+  if (c.availability === 'in_progress') {
+    if (c.installStatus === 'installing') return 'downloaded';
+    return 'downloading';
+  }
+  if (c.availability === 'available' && (c.flexibleAllowed || c.immediateAllowed)) return 'available';
+  return 'none';
+}
+
+export interface UpdateDeps {
+  bridge: UpdateBridge | null;
+  /** Save the game now (synchronously). Called right before the app restarts to install. */
+  save(): unknown;
+  /** Draw the pill. */
+  render(v: UpdateView): void;
+  log?(outcome: string, source?: string): void;
+  now?(): number;
+}
+
+export class UpdateController {
+  phase: UpdatePhase = 'hidden';
+  progress: number | null = null;
+  private snoozeUntil = 0;
+  private lastCheck = -Infinity;
+  private shownLogged = false;
+  private completing = false;
+  private flowType: 'flexible' | 'immediate' | null = null;
+  private readonly now: () => number;
+
+  constructor(private readonly d: UpdateDeps) { this.now = d.now ?? (() => Date.now()); }
+
+  /** Attach the native bridge once it is known (it loads asynchronously). */
+  setBridge(b: UpdateBridge | null) { this.d.bridge = b; }
+
+  get view() { return viewFor(this.phase, this.progress); }
+
+  private set(phase: UpdatePhase, progress: number | null = null) {
+    this.phase = phase;
+    this.progress = progress;
+    try { this.d.render(this.view); } catch { /* drawing must never break the game */ }
+  }
+
+  private log(outcome: string, source?: string) { try { this.d.log?.(outcome, source); } catch { /* ignore */ } }
+
+  async init() {
+    const b = this.d.bridge;
+    if (!b) return;
+    try {
+      await b.addListener('state', s => this.onInstallState(s));
+      await b.addListener('flowResult', r => this.onFlowResult(r));
+    } catch { /* older bridge */ }
+    await this.check('launch');
+  }
+
+  /** Ask Play. why: launch | resume | timer. */
+  async check(why: string) {
+    const b = this.d.bridge;
+    if (!b) return;
+    if (this.phase === 'starting' || this.phase === 'downloaded' || this.phase === 'installing') return;
+    const t = this.now();
+    if (why === 'resume' && t - this.lastCheck < RESUME_MIN_GAP_MS) return;
+    this.lastCheck = t;
+    let c: UpdateCheck | null = null;
+    try { c = await b.check(); } catch { c = null; }
+    const d = decideFromCheck(c);
+    if (d === 'downloaded') {
+      // A flexible download finished earlier (e.g. the app was closed before it restarted).
+      this.log('downloaded', 'check');
+      await this.install();
+      return;
+    }
+    if (d === 'downloading') {
+      if (this.phase !== 'downloading') { this.log('downloading', 'resumed'); this.set('downloading', this.progress); }
+      return;
+    }
+    if (this.phase === 'downloading') return;   // a check racing the download: leave it alone
+    if (d === 'available') {
+      if (t < this.snoozeUntil) return;
+      if (this.phase !== 'available' && this.phase !== 'restart') {
+        this.set('available');
+        if (!this.shownLogged) { this.shownLogged = true; this.log('available', why); }
+      }
+      return;
+    }
+    if (this.phase !== 'hidden' && this.phase !== 'restart') this.set('hidden');
+  }
+
+  /** The pill was tapped. */
+  async tap() {
+    if (this.phase === 'restart') { this.log('restart_tapped'); await this.install(); return; }
+    if (this.phase !== 'available') return;
+    const b = this.d.bridge;
+    if (!b) return;
+    this.log('tapped');
+    this.set('starting');
+    let r: StartResult;
+    this.flowType = 'flexible';
+    try { r = await b.startFlexible(); } catch { r = { ok: false, reason: 'error' }; }
+    if (r.downloaded) { await this.install(); return; }
+    if (r.ok && r.started) return;   // wait for flowResult / install states
+    if (r.reason === 'type_not_allowed' || r.immediateAllowed) {
+      await this.startImmediate();
+      return;
+    }
+    this.log('start_failed', r.reason);
+    this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
+    this.set('hidden');
+  }
+
+  private async startImmediate() {
+    const b = this.d.bridge!;
+    this.flowType = 'immediate';
+    this.log('immediate_fallback');
+    try { this.d.save(); } catch { /* still try the update */ }
+    let r: StartResult;
+    try { r = await b.startImmediate(); } catch { r = { ok: false }; }
+    if (!(r.ok && r.started)) {
+      this.log('start_failed', r.reason ?? 'immediate');
+      this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
+      this.set('hidden');
+    }
+  }
+
+  onFlowResult(r: FlowResult) {
+    if (this.flowType === 'immediate') {
+      // Immediate: OK means Play installs and restarts by itself.
+      if (r.result !== 'ok') { this.snoozeUntil = this.now() + CANCEL_SNOOZE_MS; this.set('available'); }
+      return;
+    }
+    if (this.phase !== 'starting' && this.phase !== 'downloading') return;
+    if (r.result === 'ok') {
+      this.log('accepted');
+      if (this.phase === 'starting') this.set('downloading', this.progress);
+    } else if (r.result === 'canceled') {
+      this.log('canceled');
+      this.snoozeUntil = this.now() + CANCEL_SNOOZE_MS;
+      this.set('hidden');
+    } else {
+      this.log('failed', 'flow');
+      this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
+      this.set('hidden');
+    }
+  }
+
+  onInstallState(s: InstallState) {
+    switch (s.status) {
+      case 'pending':
+        if (this.phase === 'starting' || this.phase === 'available') this.set('downloading', null);
+        break;
+      case 'downloading': {
+        const p = s.total && s.total > 0 ? Math.max(0, Math.min(1, (s.bytes ?? 0) / s.total)) : null;
+        this.set('downloading', p);
+        break;
+      }
+      case 'downloaded':
+        this.log('downloaded', 'flexible');
+        void this.install();
+        break;
+      case 'installing':
+        this.set('installing');
+        break;
+      case 'failed':
+      case 'canceled':
+        this.log(s.status, 'download');
+        this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
+        this.set('hidden');
+        break;
+    }
+  }
+
+  /** Save, then ask Play to install the downloaded update and relaunch. */
+  async install() {
+    const b = this.d.bridge;
+    if (!b || this.completing) return;
+    this.completing = true;
+    this.set('downloaded');
+    try { this.d.save(); } catch { /* the periodic save still ran; continue */ }
+    let r: { ok: boolean; reason?: string };
+    try { r = await b.complete(); } catch { r = { ok: false, reason: 'error' }; }
+    if (!r.ok) {
+      this.log('install_failed', r.reason);
+      this.completing = false;
+      this.set('restart');
+    } else {
+      this.log('installing');
+      // Play restarts the process; if it has not within a while, offer a Restart tap.
+      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.completing = false; this.set('restart'); } }, 20000);
+    }
+  }
+}
+
+/** Wire the controller to a pill element. Creates the pill inside the HUD if it is missing. */
+export function mountUpdatePill(game: HTMLElement, onTap: () => void): (v: UpdateView) => void {
+  let pill = game.querySelector<HTMLButtonElement>('#app-update');
+  if (!pill) {
+    pill = document.createElement('button');
+    pill.id = 'app-update';
+    pill.type = 'button';
+    pill.className = 'app-update px-btn px-btn--gold';
+    pill.hidden = true;
+    const fill = document.createElement('i');
+    fill.className = 'app-update-fill';
+    fill.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'app-update-label';
+    pill.append(fill, label);
+    (game.querySelector('.hud') ?? game).append(pill);
+  }
+  const el = pill;
+  const act = () => { if (!el.disabled) onTap(); };
+  // The canvas takes pointer capture on pointerdown elsewhere; act on pointerdown like the other HUD pills.
+  el.addEventListener('pointerdown', e => { if (!e.isPrimary) return; e.preventDefault(); e.stopPropagation(); act(); });
+  el.addEventListener('click', e => { if (e.detail === 0) act(); });
+  return v => {
+    el.hidden = v.phase === 'hidden';
+    el.disabled = !v.tappable;
+    el.dataset.phase = v.phase;
+    el.querySelector('.app-update-label')!.textContent = v.label;
+    el.style.setProperty('--update-progress', v.progress === null ? '0' : String(v.progress));
+    el.setAttribute('aria-label', v.phase === 'available' ? 'Update: download the new version and restart the game'
+      : v.phase === 'restart' ? 'Restart to finish the update' : v.label);
+  };
+}
+
+/** The native bridge, or null off Android. */
+export async function updateBridge(): Promise<UpdateBridge | null> {
+  try {
+    const core = await import('@capacitor/core');
+    if (!core.Capacitor.isNativePlatform() || core.Capacitor.getPlatform() !== 'android') return null;
+    return core.registerPlugin<UpdateBridge>('IdleAppUpdate');
+  } catch { return null; }
+}
