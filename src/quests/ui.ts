@@ -178,8 +178,8 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     ah.title = 'Dailies and weeklies reset in';
     root.append(ah);
     for (const q of active) root.append(card(q));
-    if (!active.length) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
-    if (!active.some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
+    if (!active.length && !heading) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
+    if (![...active, ...(heading ? [heading] : [])].some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
 
     root.append(boardSection());
     root.append(sideSection());
