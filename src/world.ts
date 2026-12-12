@@ -98,8 +98,8 @@ import { Drift, Squad } from './bigworld/squad';
 import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
-import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
-import { landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
+import { castleWalls, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { CASTLE_NEAR_K, landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
@@ -163,6 +163,9 @@ const campTents = () => TENTS.slice(0, tentCount(4));
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
 /** Quest interiors: the party walks in once this close (tiles) to a place a live quest step points at. */
 const QUEST_DOOR = 4;
+/** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
+ *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
+const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
 const BUBBLE_TOP = 74;
 /** t381u: seconds the party waits at an armory counter (longer while the shop sheet is open, up to this). */
@@ -1760,6 +1763,7 @@ export class World {
       // A chained walk (the main story) carries straight on to the next place.
       const next = d.then?.[0];
       this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
+      this.arrivedAt = { id: d.id, until: this.clock + DEST_GRACE };
       w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
       this.signals.toast({ title: `Arrived at ${d.name}`, detail: next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
       return;
@@ -2372,12 +2376,30 @@ export class World {
   /** Resolve places the party is standing at (design §2.7). */
   /** A monster is on screen (or nearly): don't step into a place yet, it would vanish. */
   private get foeNear() { return !!this.enemy && angle(this.enemy.p, this.pos) * RADIUS < 24; }
+  /**
+   * A monster that should be dealt with before stepping into a place (entering would make it vanish).
+   * A group the party passes up (too weak, ignored, left behind) never gets fought, so it must not
+   * keep the party out of a castle, town, port or dungeon (Todd 2026-12-12: they cannot get into the castle).
+   */
+  /** A monster holds the party out of place `id`: any near one on a pass-by, only a fight-worthy one when the party was sent there. */
+  private foeHolds(id: string) { return this.seeking(id) ? this.foeBlocksEntry : this.foeNear; }
+  private get foeBlocksEntry() {
+    const e = this.enemy;
+    if (!e || e.left || !this.worthFighting(e)) return false;
+    return angle(e.p, this.pos) * RADIUS < 24;
+  }
+
+  /** The place the party was sent to (Walk there / a quest step) and has just arrived at: it is walked into, not just passed. */
+  private arrivedAt: { id: string; until: number } | null = null;
+  private seeking(id: string) {
+    return this.game.world!.dest?.id === id || (this.arrivedAt?.id === id && this.clock < this.arrivedAt.until);
+  }
 
   private checkPlaces() {
     const now = Date.now();
     for (const q of this.walkChart.pois) {
       const l = this.local(q.p);
-      if (Math.hypot(l.side, l.fwd) > 1.6) continue;
+      if (Math.hypot(l.side, l.fwd) > (this.seeking(q.id) ? DEST_REACH : PLACE_REACH)) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
@@ -2423,7 +2445,7 @@ export class World {
         const calls = !!arm && (arm.tier > ast.visited || armoryStock(g, arm.tier).some(x => x.price <= g.gold));
         // 2026-12-11: a party that needs the church or the inn always goes in.
         const care = !!needsCare(g) || this.healGoal?.id === q.id;
-        const visit = (calls || care || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000) && !this.battle && !this.foeNear;
+        const visit = (calls || care || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 || this.seeking(q.id)) && !this.battle && !this.foeHolds(q.id);
         if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
@@ -2543,7 +2565,7 @@ export class World {
         }
         if (g.world!.interiors?.[q.id]?.b || now - last < 10 * 60_000) return;
         // A monster on screen first: going in would make it vanish (it is fought, then the party goes in).
-        if (this.foeNear || this.battle) return;
+        if (this.foeHolds(q.id) || this.battle) return;
         if (castle && !castle.ruined && now - last >= 30 * 60_000) {
           const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90, !isNew);
           this.namedPlace = q.id;
@@ -4047,7 +4069,7 @@ export class World {
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
       const spec = this.lmSpec(poi);
       const here = arr?.id === poi.id;
-      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (here ? arr!.scale : 1);
+      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (here ? arr!.scale : 1);
       if (here) { arrC = { x: poi.cx, y: poi.cy }; this.arrivalAt = { x: s.x, y: s.y - ((spec?.h ?? 32) + 8) * pk - 4 }; }
       // Up high (t419u): towns and landmarks get floating labels.
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
@@ -4949,7 +4971,7 @@ export class World {
 
   /** Walk in at the door of a place a live quest step points at (within QUEST_DOOR tiles). */
   private questDoor() {
-    if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.boat || this.vscene || this.foeNear || this.opening || this.resting) return;
+    if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.boat || this.vscene || this.foeBlocksEntry || this.opening || this.resting) return;
     let list: { id: string; p: V3 }[] = [];
     try { list = this.interiorHooks.questTargets?.() ?? []; } catch { return; }
     for (const t of list) {
@@ -6915,6 +6937,7 @@ export class World {
     for (const q of chart.pois) {
       if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
       placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
+      if (q.kind === 'castle') castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);
     }
     return out;
   }

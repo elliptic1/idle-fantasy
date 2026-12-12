@@ -693,3 +693,19 @@ export function drawLandmarkGlyph(ctx: Ctx, s: LandmarkSpec, x: number, y: numbe
     ctx.fillRect(x0 + c, y0 + r, 1, 1);
   }
 }
+
+/**
+ * Castle walls on the ground (Todd 2026-12-12: the party walks in through the gate, not through the
+ * walls). The huge near castle (horizon.ts CASTLE_NEAR_K) spans about 15 tiles across its curtain wall;
+ * two solid stretches either side of the gate, along the camera right like the sprite, leave the
+ * gate in the middle (about 4.8 tiles wide) open. Visual only, like every footprint (sidestep.ts).
+ */
+export const CASTLE_WALL_HALF = 7.6, CASTLE_GATE_HALF = 2.4;
+export function castleWalls(cx: number, cy: number, rx: number, ry: number, out: { x: number; y: number; r: number }[]) {
+  const len = CASTLE_WALL_HALF - CASTLE_GATE_HALF, r = len / 2;
+  for (const s of [-1, 1]) {
+    const m = s * (CASTLE_GATE_HALF + r);
+    out.push({ x: cx + rx * m, y: cy + ry * m, r });
+  }
+  return out;
+}

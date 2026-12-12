@@ -83,3 +83,15 @@ export function landmarkBoost(d: number, d0: number) {
   if (d <= d0 || d0 <= 0) return 1;
   return Math.min(MAX_BOOST, Math.pow(d / d0, BOOST_EXP));
 }
+
+/**
+ * Castles (Todd 2026-12-12: "The castle far away is bigger than the castle up close", "I want the castle
+ * to be big, really big, and huge up close"). One world size for a castle: the skyline silhouette
+ * (WONDER_HEIGHT.castle 30 x 0.62) and the map sprite up close are drawn at the same height in tiles,
+ * so perspective alone sets the size and a near castle towers over the trees and the party.
+ */
+export const CASTLE_TILES = 30 * 0.62;
+/** Height of the castle map sprite (sprites.ts poiSprite: banner top at -52). */
+export const CASTLE_ART_H = 52;
+/** Extra scale of the near castle sprite over the usual place scale (1.24 x PROP_K, 18 px per tile). */
+export const CASTLE_NEAR_K = CASTLE_TILES * 18 / (CASTLE_ART_H * 1.24 * 1.25);

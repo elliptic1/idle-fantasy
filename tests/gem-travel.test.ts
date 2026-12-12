@@ -228,10 +228,12 @@ test('World: the party lands at the plan, walks on toward the place, the KO\'d s
   W.update(0.6, 0);   // the walk-out ends: the jump (and a step or two on toward the place)
   assert.ok(tiles(g.world!.p, plan.land) < 3, `landed ${tiles(g.world!.p, plan.land)} from the plan`);
   assert.ok(toasts.some(t => t.title === `Arrived near ${q.name}`));
-  run(w, 2);
-  assert.equal(w.gemTravelBlocker(), null, 'free again after arriving');
+  // The jump itself heals nobody (the KO'd stay down, no HP back); a party that then walks into the place it was
+  // sent to (castles, towns: Todd 2026-12-12) is looked after by its church and inn like any other visit.
   assert.deepEqual(v.ko, ko0, 'the KO\'d stay down');
   assert.deepEqual(v.hp.map((h, i) => ko0[i] ? h : +h.toFixed(6)), hp0.map((h, i) => ko0[i] ? h : +h.toFixed(6)), 'no HP back');
   assert.equal(g.hp, pool0);
+  run(w, 2);
+  assert.ok(W.inside || w.gemTravelBlocker() === null, 'free again after arriving (or walked into the place)');
   assert.equal(g.world!.airship, undefined, 'no airship appears');
 });
