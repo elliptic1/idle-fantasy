@@ -1117,8 +1117,12 @@ export class World {
       turnBy = clamp(s, -lim, lim) * TURN_RATE * dt;
     }
     if (steer || this.battle) { this.seekPace = 1; this.seekSharp = false; }
-    if (turnBy) w.f = turn(w.p, w.f, turnBy);
-    if (steer) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
+    // Campfire rest (Todd 2026-12-12): while the camp scene shows, the party holds its heading. The
+    // autopilot kept steering it at a standstill (toward the intended circle, a foe, a chest), and a
+    // drag turned it too; the chase camera then swung round while the camp stayed fixed on screen.
+    const campHold = !this.inside && this.campScene.shown;
+    if (turnBy && !campHold) w.f = turn(w.p, w.f, turnBy);
+    if (steer && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
 
     this.moving = false;
     if (this.flight) this.updateFlight(dt);
@@ -4536,7 +4540,8 @@ export class World {
     const dt = clamp(this.clock - this.camClock, 0, 0.1);
     this.camClock = this.clock;
     const fi = tangent(p, cross(this.pole, p)), fw = this.heading;
-    if (!this.battle && !this.defeat && fi.every(Number.isFinite)) {
+    // ...and the camera holds its view for the whole scene (zoom in, rest, zoom out), like a fight.
+    if (!this.battle && !this.defeat && !(!this.inside && this.campScene.shown) && fi.every(Number.isFinite)) {
       const r = norm(cross(u, p));
       const ai = Math.atan2(dot(fi, r), dot(fi, u));
       const a = fw.every(Number.isFinite) ? camAim(Math.atan2(dot(fw, r), dot(fw, u)), ai) : ai;
@@ -4545,7 +4550,7 @@ export class World {
     }
     this.camUp = u;
     // The look-around (lookout.ts): the view pans off the road and back; the heading itself is kept.
-    if (this.lookout) {
+    if (this.lookout && !this.campScene.shown) {
       const yaw = lookoutYaw(this.lookout.t, this.lookout.dur), r = norm(cross(u, p));
       return tangent(p, [u[0] * Math.cos(yaw) + r[0] * Math.sin(yaw), u[1] * Math.cos(yaw) + r[1] * Math.sin(yaw), u[2] * Math.cos(yaw) + r[2] * Math.sin(yaw)]);
     }

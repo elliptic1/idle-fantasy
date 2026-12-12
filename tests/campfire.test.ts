@@ -219,3 +219,36 @@ test('no campfire aboard the canoe or ship: a rest under way stops, and is made 
   assert.equal(W.boat, false, 'ashore');
   assert.equal(w.resting_, true, 'rests once ashore');
 });
+
+// Todd 2026-12-12: during a campfire rest the background sometimes spun while the camp stayed fixed on
+// screen. The party kept being steered at a standstill (autopilot toward its intended circle, a drag),
+// and the chase camera followed; the camp is drawn in screen space. Now both hold for the whole scene.
+test("the camera and heading hold still for the whole campfire scene, even when steered", async () => {
+  const { turn, cross, norm } = await import("../src/bigworld/sphere");
+  const ang = (a: readonly number[], b: readonly number[]) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI;
+  for (const seed of [4242, 99]) {
+    const { g, w, W } = world(seed);
+    for (let k = 0; k < 200; k++) w.update(DT, 0);
+    startRest(g, w);
+    // the intended circle well off the heading, as after a detour or avoiding danger
+    const nf = turn(g.world!.p, g.world!.f, 1.2);
+    W.pole = norm(cross(g.world!.p, nf)); g.world!.pole = W.pole;
+    w.update(DT, 0); w.draw();
+    assert.ok(w.camp_.shown, "the scene is showing");
+    const u0 = [...w.viewUp], f0 = [...g.world!.f];
+    let maxCam = 0, maxHead = 0, frames = 0;
+    for (let k = 0; k < 600; k++) {
+      w.update(DT, k > 40 && k < 80 ? 1 : 0); w.draw();   // a drag partway through the rest
+      if (!w.camp_.shown) break;
+      frames++;
+      maxCam = Math.max(maxCam, ang(u0, w.viewUp));
+      maxHead = Math.max(maxHead, ang(f0, g.world!.f));
+    }
+    assert.ok(frames > 60, `the scene lasted ${frames} frames`);
+    assert.ok(maxCam < 0.01, `seed ${seed}: the camera turned ${maxCam.toFixed(2)} deg during the camp scene`);
+    assert.ok(maxHead < 0.01, `seed ${seed}: the heading turned ${maxHead.toFixed(2)} deg during the camp scene`);
+    // once the scene is gone the camera follows the party again
+    for (let k = 0; k < 100; k++) { w.update(DT, 0); w.draw(); }
+    assert.ok(ang(u0, w.viewUp) > 1, `seed ${seed}: the camera picks the party up again after the scene`);
+  }
+});
