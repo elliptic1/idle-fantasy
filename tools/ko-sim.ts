@@ -2,7 +2,7 @@
 // World headless from a fresh save for `hours` of active play: the player levels everyone and buys gear
 // as soon as they can (as tools/early-xp.ts). Counts wipes, KOs, revivals by source, Cures and potions,
 // and prints levels and gold every `every` minutes, so a death spiral at Lv 1-5 shows at a glance.
-// Run: npx tsx tools/ko-sim.ts [hours=3] [seed=7] [every=15]
+// Run: npx tsx tools/ko-sim.ts [hours=3] [seed=7] [every=15]   (env NO_NUDGE=1, DLOG=1: see the stall nudge below)
 import * as E from '../src/economy';
 import * as V from '../src/vitals';
 
@@ -74,11 +74,17 @@ export async function koGame(hours = 3, seed = 7, every = 15, fps = 15): Promise
       }
       if (process.env.DIAG) console.error(m, 'pos', W.pos?.map((x: number) => x.toFixed(4)).join(','), 'hp', g.hp?.toFixed(2), 'ko', V.koCount(g), 'battle', !!W.battle, 'inside', !!W.interior || !!W.inside, 'town', W.town?.name ?? W.inTown ?? '', 'heal', W.healGoal?.name ?? '', 'dest', W.dest ? 'y' : '', 'defeat', !!W.defeat, 'arrival', !!W.arrival, 'pause', ((W.pauseUntil ?? 0) - W.clock).toFixed(1), 'kills', g.totalKills, 'enemy', !!W.enemy, 'next', ((W.nextEnemy ?? 0) - W.clock).toFixed(0));
       const here = String(W.pos);
-      if (here === lastPos) W.setDestination?.(null);
+      if (here === lastPos && !process.env.NO_NUDGE) W.setDestination?.(null);
       lastPos = here;
-      // A pre-existing headless stall (not KO related): an ignored passive group on the party's own
-      // tile, which the berth detour sidesteps forever. A player would tap on; drop the target.
-      if (g.totalKills === lastKills && !W.battle && ++still >= 3) { W.enemy = null; nudges++; still = 0; }
+      // A headless stall used to need this (an ignored passive group on the party's own tile, which the
+      // berth detour sidestepped for ever); fixed 2026-12-11 (world.ts berth + checkStuck). NO_NUDGE=1
+      // turns these nudges off to check that; DLOG=1 prints the decision log after 3 min without a kill.
+      if (process.env.DLOG && g.totalKills === lastKills && !W.battle && still === 2) {
+        const { decideLog, formatLine } = await import('../src/bigworld/decide-log');
+        console.error(`--- minute ${m}: no kills for 3 min, last decisions:`);
+        for (const e of decideLog.entries().slice(-40)) console.error(formatLine(e));
+      }
+      if (g.totalKills === lastKills && !W.battle && ++still >= 3 && !process.env.NO_NUDGE) { W.enemy = null; nudges++; still = 0; }
       else if (g.totalKills !== lastKills) still = 0;
       lastKills = g.totalKills;
       if (m % every === 0) {

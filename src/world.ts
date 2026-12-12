@@ -40,7 +40,8 @@ import { camAim, camStep, walkGate } from './bigworld/facing';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
-import { angle, bearingTo, cross, dot, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, bearingTo, cross, dot, faceCoords, faceOf, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { lineClear, planRoute } from './bigworld/path';
@@ -185,6 +186,10 @@ const RULER_LINES = [
 ];
 /** Seconds without input before autopilot detours and danger avoidance resume. */
 const IDLE_AUTOPILOT = 6;
+/** Stuck detector (checkStuck): free to walk this long (s) and yet within STUCK_NET tiles of where it was. */
+export const STUCK_WINDOW = 10, STUCK_NET = 2.5;
+/** ... and over a longer stretch (s): back and forth between two goals gets nowhere either. */
+export const STUCK_LONG = 45, STUCK_LONG_NET = 8;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
@@ -281,6 +286,12 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
   left?: boolean;
   /** Which side of the way the party passes it on (+1 right, -1 left), chosen once (berth()). */
   berthSide?: 1 | -1;
+  /** The point the party steps round it by, fixed when the step-round starts, and when to give up on it (clock s). */
+  berth?: { p: V3; until: number };
+  /** Stepped round (or no room to, or the goal stands beside it): walk on, no more berths for this group. */
+  berthDone?: boolean;
+  /** The stuck detector widened the berth (tiles added to the room). */
+  berthWide?: number;
   /** [fieldtap] The player tapped it: the party charges it from any distance. When it appeared (clock s). */
   tapped?: boolean; born?: number }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
@@ -967,12 +978,13 @@ export class World {
    */
   setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] } | null) {
     const w = this.game.world!;
-    if (!d) { w.dest = undefined; w.explore = undefined; return; }
+    if (!d) { if (w.dest) this.decide('dest', `walk to ${w.dest.name} cleared`); w.dest = undefined; w.explore = undefined; return; }
     if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
     w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.vehicle ? { vehicle: d.vehicle } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
     if (fresh) {
       const p = this.pos;
+      this.decide('dest', `walk to ${d.name} (${d.id}${d.story ? ', story' : ''}) ${(angle(p, d.p) * RADIUS).toFixed(0)} tiles, at ${this.dlogAt(d.p)}`);
       this.pole = norm(cross(p, tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]])));
       w.pole = this.pole;
       this.path = [];
@@ -1261,17 +1273,18 @@ export class World {
   private checkHealGoal() {
     const g = this.game, w = g.world!;
     const need = needsCare(g);
-    if (!need) { this.healGoal = null; return; }
+    if (!need) { if (this.healGoal) this.decide('heal', `no care needed any more: trip to ${this.healGoal.name} over`); this.healGoal = null; return; }
     const hg = this.healGoal;
     if (hg && !this.inside && !this.battle) {
       // Arrived but it did not help (a shrine still refilling, a door that would not open): try the next one.
-      if (angle(hg.p, this.pos) * RADIUS < 4 && ++this.healNear > 6) { this.healTried.set(hg.id, this.clock); this.healGoal = null; this.healNear = 0; }
+      if (angle(hg.p, this.pos) * RADIUS < 4 && ++this.healNear > 6) { this.decide('heal', `${hg.name} did not help: try the next healer`); this.healTried.set(hg.id, this.clock); this.healGoal = null; this.healNear = 0; }
       else if (angle(hg.p, this.pos) * RADIUS >= 4) this.healNear = 0;
     }
     if (this.healGoal || this.inside || this.battle || this.travel || this.defeat || this.flight) return;
     const spot = this.nearestHealing(need === 'ko');
     if (!spot) return;
     this.healGoal = spot;
+    this.decide('heal', `need ${need}: head to ${spot.name} (${spot.kind}) ${(angle(spot.p, this.pos) * RADIUS).toFixed(0)} tiles, fights avoided on the way`);
     this.campDetour = null;
     this.path = [];
     const who = livingOf(g).length === 1 ? `${heroNames[livingOf(g)[0]]} hauls the others` : 'The party heads';
@@ -1625,6 +1638,7 @@ export class World {
     }
     if (!best) return;
     this.campDetour = best;
+    this.decide('camp', `detour to camp ${best.name}`);
     this.path = [];
     this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.shown} castle camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
   }
@@ -1652,6 +1666,7 @@ export class World {
     const options = [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI].map(at);
     const best = options.reduce((m, o) => o.d < m.d ? o : m, options[0]);
     if (!force && best.d >= ahead.d) return;
+    this.decide('danger', `turn aside ${best.a.toFixed(1)} rad: ahead Lv ${ahead.d.toFixed(1)} too dangerous${force ? ' (forced)' : ''}`);
     this.pole = norm(cross(p, best.f));
     this.game.world!.pole = this.pole;
     this.path = [];
@@ -1714,6 +1729,7 @@ export class World {
     if (left < 5) {
       // A chained walk (the main story) carries straight on to the next place.
       const next = d.then?.[0];
+      this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
       w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
       this.signals.toast({ title: `Arrived at ${d.name}`, detail: next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
       return;
@@ -1735,6 +1751,7 @@ export class World {
       this.questDoor();
       if (this.inside) return 0;
       this.steerToDest(idle);
+      this.checkStuck(idle);
       const cd = this.campDetour, hg = this.healGoal;
       if (idle && hg) {
         // Off to heal (vitals.ts needsCare): straight for the church, camp or spring.
@@ -1754,6 +1771,7 @@ export class World {
     }
     let target: V3 = this.intendedPoint(40);
     let why: Purpose = this.game.world!.dest ? 'dest' : 'free';
+    let label = this.game.world!.dest ? `toward ${this.game.world!.dest.name}` : 'free roam';
     let meander = 0;
     const dest = this.game.world!.dest;
     if (idle) this.updateLong();
@@ -1766,25 +1784,26 @@ export class World {
       const shy = e && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
       const folk = this.chat ? null : this.npcGoal();
-      if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; }
-      else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; }   // the last stretch to the healer
-      else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; }   // [npc-talk] go and say hello
-      else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; }   // the last stretch to the camp
-      else if (way) { target = way; why = 'route'; this.wander = null; }   // round a big range: the long route's next waypoint
-      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) target = dest.p;   // the last stretch: route right to it
-      else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) this.wander = null;   // walking round a range: no side trips until the way on is open
-      else if (this.checkCourse(target, why), this.detourSide || this.bent) this.wander = null;
+      if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
+      else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
+      else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
+      else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
+      else if (way) { target = way; why = 'route'; this.wander = null; label = 'long route waypoint'; }   // round a big range: the long route's next waypoint
+      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
+      else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
+      else if (this.checkCourse(target, why), this.detourSide || this.bent) { this.wander = null; label += ' (detour)'; }
       else {
         const w = this.wander;
         const reached = w && angle(this.pos, w.p) * RADIUS < 1.6;
         if (reached) this.reachWander(w!);
         if (!w || reached || this.clock > w.until) this.wander = this.pickWander();
-        if (this.wander) { target = this.wander.p; why = 'wander'; }
+        if (this.wander) { target = this.wander.p; why = 'wander'; label = `wander to ${this.wander.label}`; }
         // Gentle curves instead of ruler-straight lines.
         meander = 0.2 * Math.sin(this.clock * 0.55 + (this.game.seed % 7)) + 0.1 * Math.sin(this.clock * 1.37);
       }
       const b = shy && this.berth(shy, target);
-      if (b) { target = b; why = 'goal'; meander = 0; }
+      if (b) { target = b; why = 'goal'; meander = 0; label = `berth ${shy!.name} on the ${shy!.berthSide! > 0 ? 'right' : 'left'} (then ${label})`; }
+      this.decideNote('target', 'target', `${why}: ${label}`);
     }
     return this.steerToward(target, why) + meander;
   }
@@ -1939,13 +1958,111 @@ export class World {
     if (!this.detourSide && !this.bent) Object.assign(this, keep);
   }
 
+  /** Stuck detector: where the party stood when the current window started, and how far it has escalated. */
+  private stuckRef: { p: V3; t: number } | null = null;
+  /** The long window (STUCK_LONG): back and forth between two goals, a few tiles each way, gets nowhere either. */
+  private stuckLong: { p: V3; t: number } | null = null;
+  private stuckLevel = 0;
+  private stuckSeen = -1;
+
+  /**
+   * Stuck detector (Todd 2026-12-11: the party "keeps walking, turning around and spinning in place
+   * without getting anywhere"). stalled() only notices walking into a wall: turning in place, or
+   * walking back and forth between two targets, never counted. This looks at net progress instead:
+   * free to walk for STUCK_WINDOW seconds and yet within STUCK_NET tiles of where it was, the party
+   * is stuck, and each window without progress escalates one step: replan; a wider berth on the
+   * other side / drop the side trip; then deal with the group in the way (fight it if it is no
+   * danger and the party is not off to heal, else walk on through it); then drop every side goal.
+   */
+  private checkStuck(idle: boolean) {
+    const w = this.game.world!, d = w.dest;
+    const atDest = !!d && Array.isArray(d.p) && angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle);
+    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
+      && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
+    // A pause (a look round, a talk) restarts the windows; only a real change of scene starts over.
+    // Not looked at for a while (a fight, a drag, a scene: the autopilot was not running): start afresh.
+    const gap = this.clock - this.stuckSeen > 2.5;
+    this.stuckSeen = this.clock;
+    if (gap) this.stuckLevel = 0;
+    if (!free || gap || !this.stuckRef || !this.stuckLong) { this.stuckRef = this.stuckLong = { p: this.pos, t: this.clock }; return; }
+    if (this.clock - this.stuckLong.t >= STUCK_LONG) {
+      const net = angle(this.stuckLong.p, this.pos) * RADIUS;
+      this.stuckLong = { p: this.pos, t: this.clock };
+      if (net < STUCK_LONG_NET) { this.stuckRef = { p: this.pos, t: this.clock }; this.escalateStuck(++this.stuckLevel, net, STUCK_LONG); return; }
+    }
+    if (this.clock - this.stuckRef.t < STUCK_WINDOW) return;
+    const net = angle(this.stuckRef.p, this.pos) * RADIUS;
+    this.stuckRef = { p: this.pos, t: this.clock };
+    if (net >= STUCK_NET) {
+      // Progress over the short window; a long window going nowhere keeps the level it reached.
+      if (this.stuckLevel && this.clock - this.stuckLong.t < STUCK_WINDOW * 1.5) return;
+      if (this.stuckLevel && angle(this.stuckLong.p, this.pos) * RADIUS < STUCK_NET * 2) return;
+      if (this.stuckLevel) this.decide('stuck', `moving again (${net.toFixed(1)} tiles in ${STUCK_WINDOW} s)`);
+      this.stuckLevel = 0;
+      return;
+    }
+    this.escalateStuck(++this.stuckLevel, net, STUCK_WINDOW);
+  }
+
+  private escalateStuck(level: number, net: number, secs: number) {
+    const w = this.game.world!, e = this.enemy;
+    const near = e && angle(e.p, this.pos) * RADIUS < 12 ? e : null;
+    const why = `no progress: ${net.toFixed(1)} tiles in ${secs} s`;
+    this.path = []; this.aim = null; this.stalls = 0;
+    if (level === 1) {
+      this.decide('escalate', `${why}; 1: replan${near?.berth ? `, new step-round for ${near.name}` : ''}`);
+      if (near?.berth) { near.berth = undefined; near.berthDone = false; }
+      return;
+    }
+    if (level === 2) {
+      if (near && this.passingUp(near)) {
+        near.berth = undefined; near.berthDone = false;
+        near.berthSide = (near.berthSide ? -near.berthSide : 1) as 1 | -1;
+        near.berthWide = (near.berthWide ?? 0) + 3;
+        this.decide('escalate', `${why}; 2: wider step-round of ${near.name} on the ${near.berthSide > 0 ? 'right' : 'left'}`);
+      } else {
+        this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock;
+        this.decide('escalate', `${why}; 2: drop the side trip, detour the other way (${this.detourSide})`);
+      }
+      this.wander = null;
+      if (this.treasure && !this.treasure.tapped) { this.treasure = null; this.nextChest = this.clock + 20; }
+      return;
+    }
+    if (level === 3 && near && this.passingUp(near)) {
+      const safe = !this.healGoal && near.pick?.choice === 'ignore' && !badlyHurt(this.game);
+      if (safe) {
+        near.pick = { choice: 'fight', why: 'needed' };
+        near.chase = undefined;
+        this.decide('escalate', `${why}; 3: fight ${near.name} (it is in the way)`);
+      } else {
+        near.left = true; near.berthDone = true; near.berth = undefined;
+        this.decide('escalate', `${why}; 3: walk on through ${near.name} (${this.healGoal ? 'healing trip' : near.pick?.choice ?? 'avoid'})`);
+        this.dropFoe('stuck in the way');
+      }
+      return;
+    }
+    // 3 with no group in the way, and on: drop every side goal and re-aim at the destination.
+    this.wander = null; this.campDetour = null; this.seekTarget = null;
+    if (this.treasure) { this.treasure = null; this.nextChest = this.clock + 30; }
+    if (near) { near.left = true; this.dropFoe('stuck'); }
+    this.endDetour();
+    const d = w.dest;
+    const to = d && Array.isArray(d.p) ? d.p : this.healGoal?.p;
+    if (to) { this.pole = norm(cross(this.pos, bearingTo(this.pos, to))); w.pole = this.pole; }
+    else { this.pole = norm(cross(this.pos, turn(this.pos, w.f, Math.PI / 2))); w.pole = this.pole; }
+    this.decide('escalate', `${why}; ${level}: drop side goals, head ${to ? `straight for ${d?.name ?? this.healGoal?.name}` : 'off at a right angle'}`);
+    if (level >= 6) this.stuckLevel = 3;
+  }
+
   /** Walking (not paused, fighting or resting) for a while, yet barely moved: pressed against something. */
   private stalled() {
     if (this.clock < this.stallAt) return false;
     const was = this.stallPos, walked = this.stallWalk;
     this.stallPos = this.pos; this.stallAt = this.clock + 1.5; this.stallWalk = 0;
     if (!was || walked < 1.2 || angle(was, this.pos) * RADIUS > SPEED * walked * 0.25) { this.stalls = 0; return false; }
-    if (++this.stalls >= 2) { this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock; this.stalls = 0; }
+    const flip = ++this.stalls >= 2;
+    if (flip) { this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock; this.stalls = 0; }
+    this.decide('stall', `walked ${walked.toFixed(1)} s, moved ${(angle(was, this.pos) * RADIUS).toFixed(2)} tiles: replan${flip ? `, detour side now ${this.detourSide}` : ''}`);
     return true;
   }
 
@@ -1964,7 +2081,8 @@ export class World {
     const left = angle(this.pos, target) * RADIUS;
     if (why === 'wander' || why === 'goal' || why === 'route') {
       // Side trips leave the detour alone; a wander point with no way to it is dropped.
-      if (r.kind === 'nearest' && why === 'wander') this.wander = null;
+      this.decideNote('plan', 'plan', `${why}: route ${r.kind}`);
+      if (r.kind === 'nearest' && why === 'wander') { this.wander = null; this.decide('plan', 'no way to the wander point: dropped'); }
       return;
     }
     // Bent: the route takes far more steps than the straight line to its end (it goes round something).
@@ -1974,6 +2092,7 @@ export class World {
     this.bent = bent;
     if (r.kind === 'exit' && Math.abs(r.turn) > 0.3 && !this.detourSide) this.detourSide = Math.sign(r.turn);
     else if (r.kind === 'goal' || (r.kind === 'exit' && Math.abs(r.turn) <= 0.3 && !bent)) this.detourSide = 0;
+    this.decideNote('plan', 'plan', `${why}: route ${r.kind}, detour side ${this.detourSide}${bent ? ', bent' : ''}`);
     if (this.detourSide || this.bent) {
       if (!was) { this.detourSince = this.clock; this.detourBest = left; this.detourFlips = 0; }
       if (left < this.detourBest - 8) { this.detourBest = left; this.detourSince = this.clock; }
@@ -2028,7 +2147,8 @@ export class World {
   /** A detour that has got no closer for a long while: try the other way once, then give up on it. */
   private detourStuck(why: Purpose) {
     this.detourSince = this.clock;
-    if (this.detourFlips++ < 1) { this.detourSide = -(this.detourSide || 1); return; }
+    if (this.detourFlips++ < 1) { this.detourSide = -(this.detourSide || 1); this.decide('detour', `no closer for ${DETOUR_PATIENCE} s: try the other side (${this.detourSide})`); return; }
+    this.decide('detour', `no closer either way: give up the detour (${why})`);
     this.detourSide = 0; this.bent = false; this.detourBest = Infinity; this.detourFlips = 0;
     if (why === 'dest') this.noWay();
     else { this.pole = norm(cross(this.pos, this.game.world!.f)); this.game.world!.pole = this.pole; }
@@ -2107,7 +2227,19 @@ export class World {
     return true;
   }
 
+  /** Decision log (decide-log.ts): where the party stands, as cube-face tile coordinates. */
+  dlog: DecideLog = decideLog;
+  private dlogAt(p: V3 = this.pos): string {
+    const f = faceOf(p), c = faceCoords(p, f);
+    return `f${f}:${c.a.toFixed(1)},${c.b.toFixed(1)}`;
+  }
+  /** Log a decision (counted, not repeated, when it is the same as the last one). */
+  private decide(kind: string, msg: string) { this.dlog.add(kind, msg, this.dlogAt()); }
+  /** Log a re-evaluated state only when it changes (`key`: which state). */
+  private decideNote(key: string, kind: string, msg: string) { this.dlog.note(key, kind, msg, this.dlogAt()); }
+
   private noWay() {
+    this.decide('noway', `no way on foot to ${this.game.world!.dest?.name ?? 'the goal'}: stop as close as possible`);
     const w = this.game.world!, d = w.dest;
     this.path = []; this.detourSide = 0; this.bent = false;
     this.longRoute?.cancel(); this.longOn = false;
@@ -2714,6 +2846,7 @@ export class World {
       // the party goes for it on its own; a tap sends it sooner. Too dangerous, it still needs a tap.
       if (rare && enemy.pick.choice === 'ignore') enemy.pick = { choice: 'fight', why: 'needed' };
       enemy.born = this.clock;
+      this.decide('foe', `${name}${count > 1 ? ` x${count}` : ''} Lv ${(enemy.level ?? g.level).toFixed(1)} ${(angle(p, this.pos) * RADIUS).toFixed(1)} tiles off: ${enemy.pick.choice} (${enemy.pick.why}), ${enemy.traits?.temper ?? '?'}${this.healGoal ? ', on a healing trip' : ''}`);
       if (rare) this.heroFloats.push({ text: `A ${name}!`, color: '#ffe066', age: 0, x: 0, y: -12 });
       this.enemy = enemy;
     }
@@ -2728,6 +2861,7 @@ export class World {
       }
       // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
       if (this.touchingFoe()) {
+        this.decide('bump', `touched ${e.name} (${e.pick?.choice ?? 'fight'}${e.chase ? `, chase ${e.chase.outcome}` : ''}): fight`);
         if (this.passingUp(e)) {
           this.events.emit('encounter', { name: e.name, choice: e.pick!.choice, outcome: 'touched', text: `Walked into ${e.name}!` });
           this.heroFloats.push({ text: 'bumped!', color: '#ff8a7a', age: 0, x: 0, y: -12 });
@@ -2740,12 +2874,13 @@ export class World {
       if (this.passingUp(e)) {
         const d = angle(e.p, this.pos) * RADIUS;
         if (e.left) {
-          if (d > 26) { this.enemy = null; this.nextEnemy = this.clock + 0.8; }
+          if (d > 26) { this.dropFoe('out of range'); }
           return;
         }
         if (!e.chase && e.traits && provoked(e.traits, d)) {
           const pace = partyPace(g);
           e.chase = { outcome: chase(e.traits, pace), t: 0, ambush: ambushed(e.traits, pace) };
+          this.decide('chase', `${e.name} gives chase at ${d.toFixed(1)} tiles: it will ${e.chase.outcome === 'caught' ? 'catch the party' : 'fall behind'}`);
         }
         if (e.chase) {
           e.chase.t += dt;
@@ -2757,7 +2892,7 @@ export class World {
         } else if (!e.passed && d < 6) e.passed = true;
         else if (e.passed && d > 8) { this.skipped(e, e.pick!.choice === 'avoid' ? 'fled!' : 'ignored'); return; }
         if (!e.chase || e.chase.outcome === 'escaped') {
-          if (d > 26) { this.enemy = null; this.nextEnemy = this.clock + 0.8; }
+          if (d > 26) { this.dropFoe('out of range'); }
           return;
         }
       }
@@ -2776,8 +2911,7 @@ export class World {
         this.enemy = null;
       } else if (Math.hypot(l.side, l.fwd) > 26) {
         // 26 tiles is well off screen (the view spans about 9 tiles to each side and 21 ahead).
-        this.enemy = null;
-        this.nextEnemy = this.clock + 0.8;
+        this.dropFoe('out of range');
       }
     }
   }
@@ -2904,6 +3038,12 @@ export class World {
     return true;
   }
 
+  /** Forget the current wild group (well off screen): a short lull before the next. */
+  private dropFoe(why: string) {
+    if (this.enemy) this.decide('foe', `${this.enemy.name}: dropped, ${why}`);
+    this.enemy = null; this.nextEnemy = this.clock + 0.8;
+  }
+
   /** [t399u] A wild group the party chose not to fight (and has not been run down by yet). */
   private passingUp(e: Target) { return !!e.pick && e.pick.choice !== 'fight'; }
 
@@ -2940,18 +3080,55 @@ export class World {
    * Null once the group is behind on the way or already clear of it: walk the way on.
    */
   private berth(e: Target, way: V3): V3 | null {
+    // Decision log 2026-12-11 (Todd's party "walking, turning around and spinning" by a Rock Golem):
+    // this used to be re-decided every frame against whatever the party was walking to, with nothing
+    // kept, so a goal standing beside the group (a chest by it, the way on running past it) or a berth
+    // point the party could not reach (in a lake, up a cliff) flipped the target between the berth
+    // and the goal every second or two, for ever. Now a step-round is decided once, to a fixed point
+    // it can walk to, and done once reached or timed out; with no room for one, the party walks on
+    // (if it touches the group, they fight: Todd, "If they touch, they fight").
+    if (e.berthDone) return null;
     const p = this.pos;
+    if (e.berth) {
+      const left = angle(p, e.berth.p) * RADIUS;
+      if (left > 1 && this.clock < e.berth.until) return e.berth.p;
+      e.berth = undefined; e.berthDone = true;
+      this.decide('berth', `${e.name}: ${left <= 1 ? 'stepped round it' : 'step-round timed out'}, walk on`);
+      return null;
+    }
     if (angle(p, way) * RADIUS < 0.5) return null;
     const dir = bearingTo(p, way), r = rightOf(p, dir);
     const d: V3 = [e.p[0] - p[0], e.p[1] - p[1], e.p[2] - p[2]];
     const along = dot(d, dir) * RADIUS, lat = dot(d, r) * RADIUS;
-    const room = (e.pick?.choice === 'avoid' && !e.left ? 4 : 2.6) + (e.group ? 0.8 : 0) + (e.look.size > 1 ? 0.6 : 0);
+    const room = (e.pick?.choice === 'avoid' && !e.left ? 4 : 2.6) + (e.group ? 0.8 : 0) + (e.look.size > 1 ? 0.6 : 0) + (e.berthWide ?? 0);
     if (along < -0.6 || along > 9) return null;          // behind on the way, or still far off
-    e.berthSide ??= lat > 0.15 ? -1 : lat < -0.15 ? 1 : (this.game.seed & 1 ? 1 : -1);
+    if (!e.berthSide) {
+      e.berthSide = lat > 0.15 ? -1 : lat < -0.15 ? 1 : (this.game.seed & 1 ? 1 : -1);
+    }
     if (e.berthSide * -lat > room + 0.4) return null;   // already well clear on its side
-    // A point beside the group, `room` tiles across the way on the chosen side and a step past it.
-    const side = rightOf(e.p, dir).map(x => x * e.berthSide!) as V3;
-    return walk(walk(e.p, side, room).p, tangent(e.p, dir), 1.5).p;
+    // The goal stands beside the group: no stepping round it and still getting there.
+    if (angle(way, e.p) * RADIUS < room + 0.5) {
+      e.berthDone = true;
+      this.decide('berth', `${e.name}: the goal is beside it (${(angle(way, e.p) * RADIUS).toFixed(1)} tiles), no step-round`);
+      return null;
+    }
+    // A point beside the group, `room` tiles across the way on the chosen side and a step past it;
+    // the other side if that one cannot be walked to; neither: walk on.
+    const stop = (q: V3) => this.chart.blocked(q) || this.gated(q);
+    for (const s of [e.berthSide, -e.berthSide as 1 | -1]) {
+      const side = rightOf(e.p, dir).map(x => x * s) as V3;
+      const q = walk(walk(e.p, side, room).p, tangent(e.p, dir), 1.5).p;
+      const pc = this.walkChart.toChart(p), qc = this.walkChart.toChart(q);
+      if (stop(q) || (pc && qc && !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, qc.x, qc.y, this.walkChart.alt))) continue;
+      e.berthSide = s;
+      const dist = angle(p, q) * RADIUS;
+      e.berth = { p: q, until: this.clock + dist / SPEED * 2.5 + 3 };
+      this.decide('berth', `${e.name} ${along.toFixed(1)} ahead, ${lat.toFixed(1)} across: step round on the ${s > 0 ? 'right' : 'left'} at ${room.toFixed(1)} tiles (${dist.toFixed(1)} to walk)`);
+      return q;
+    }
+    e.berthDone = true;
+    this.decide('berth', `${e.name}: no room to step round on either side, walk on`);
+    return null;
   }
 
   /** [t399u] Whether the party should walk into this group: it chose to, or the group caught it. */
@@ -2964,6 +3141,7 @@ export class World {
    */
   private skipped(e: Target, text: 'ignored' | 'fled!') {
     const outcome = text === 'ignored' ? 'ignored' : 'fled';
+    this.decide('skip', `${e.name}: ${outcome}${e.chase ? ' (outran it)' : ''}, left behind`);
     this.events.emit('encounter', {
       name: e.name, choice: e.pick?.choice ?? 'ignore', outcome,
       text: outcome === 'ignored' ? `Walked past ${e.name}.` : e.chase ? `Outran ${e.name}.` : `Gave ${e.name} a wide berth.`,
@@ -3021,6 +3199,7 @@ export class World {
 
   private startBattle(foe: Target) {
     const g = this.game;
+    this.decide('fight', `start: ${foe.name}${foe.group ? ` x${foe.group.length}` : ''}${foe.boss ? ' (boss)' : ''}${foe.chase ? ` (${foe.chase.ambush ? 'ambush' : 'caught'})` : ''}`);
     // Todd 2026-12-10: ordinary home foes fight on the hero-level scale (economy.combatLevel); bosses keep
     // their own calibration and rewards keep the raw level.
     const lvl = foe.boss ? foe.level ?? g.level : combatLevel(foe.level ?? g.level);
@@ -3321,6 +3500,7 @@ export class World {
     const g = this.game;
     const b = this.battle!;
     tele.battleEnd(this, b, won, why);   // [analytics]
+    this.decide('fight', `${b.foe.name}: ${won ? 'won' : why ?? 'lost'} after ${b.elapsed.toFixed(0)} s`);
     this.battle = null;
     this.jobs.end(g); // [jobs] each hero's HP and KO carry on past the fight (vitals.ts: the KO'd stay down)
     const size = b.foe.look.size, sizes = b.foes.map(m => m.look.size), n = b.foes.length;

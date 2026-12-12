@@ -15,6 +15,7 @@ import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicC
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
+import { installDecideLog } from './decideSink';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
@@ -130,6 +131,8 @@ let androidActive = true;
 // Keep screen on (Todd: an idle game is left running): from launch, the splash included, while the
 // app is in front and the setting is on (default). updateActivity() releases it in the background.
 const keepAwake = createKeepAwake(keepAwakeBridge(), game.keepAwake !== false, active);
+// The party AI's decision log (bigworld/decide-log.ts; docs/decision-log.md): logcat IFDecide + files/decide-log.txt.
+installDecideLog(native ? App.getInfo().then(i => `${i.id} ${i.version}`).catch(() => 'app') : 'web');
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
 let townScene = false;         // the hometown opening is on screen: the world waits (no walking, no XP)
