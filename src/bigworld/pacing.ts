@@ -1,5 +1,5 @@
 // The one tuning table for the main story's month-long walk (design §12). Planet size, the idle
-// walking pace, the threat climb from home to the antipode, and the story legs are calibrated
+// walking pace, the monster-level climb (gen.ts ringLevel), and the story legs are calibrated
 // together here: the leg ETAs (travel.ts) and the leg threats (gen.ts danger) both line up with the
 // schedule below. sphere.ts, gen.ts and travel.ts read their constants from this file, and
 // tools/story-sim.ts + tests/story.test.ts check that a player who checks in once or twice a day
@@ -11,9 +11,7 @@ export const PLANET_SCALE = 100;
 export const IDLE_PACE = 1.05;
 /** Sea legs run this much faster than walking (a ship from any port). */
 export const SEA_SPEED = 1.6;
-/** Threat at the antipode (danger units; Lv 65), and the shape of the climb over s = distance / half the world. */
-export const DANGER_MAX = 9.5;
-export const DANGER_EXP = 0.3;
+/** Monster level climbs by distance only: gen.ts ringLevel (Lv 1 at home to Lv 60 at the antipode, one formula for the map's threat and the monsters). */
 /**
  * The Starforge's entrance threat (the final dungeon), fixed so its five floors and The Hollow Heart
  * land on what a 30-day party has, whatever the local noise at the antipode.

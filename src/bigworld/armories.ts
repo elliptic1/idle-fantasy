@@ -40,7 +40,9 @@ export function armoriesOf(seed: number): Armory[] {
       for (const q of all) {
         if (used.has(q.id) || q.story) continue;
         const d = placeDanger(seed, q);
-        if (tierCap(d) < tier) continue;
+        // The far lands top out at ring Lv 60 (danger ~9.05) and few towns stand beyond Lv 55: the last tier takes the
+        // hardest town there is (Tier 7's reach), nearest the band's start.
+        if (tierCap(d) < Math.min(tier, 7)) continue;
         // In the band (just inside it is best), along the way out; past the band only as a fallback.
         const s = Math.abs(d - (lo + 0.25 * (hi - lo))) + (d >= hi ? 3 + (d - hi) : 0) + (1 - along(q.p)) * 0.6;
         if (s < bs) { bs = s; best = q; }

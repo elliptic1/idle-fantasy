@@ -4,9 +4,9 @@
 // takes the worse of the place and the way there; places and route monsters show banded levels.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bandLevel, displayLevel, LEVEL_SHOWN_MAX, levelOf, planet, danger, DANGER_MAX } from '../src/bigworld/gen';
+import { displayLevel, levelOf, planet, danger, DANGER_MAX } from '../src/bigworld/gen';
 import { DANGER_COLOR, DANGER_LABEL, dangerTier, threatTier } from '../src/bigworld/glyphs';
-import { dangerWarning, placeThreat } from '../src/bigworld/atlas';
+import { placeThreat } from '../src/bigworld/atlas';
 import { placesOf } from '../src/bigworld/places';
 
 // Invert levelOf: the danger / power value whose level is `lv`.
@@ -27,36 +27,27 @@ test("Todd's case: a Lv 16 party sees Lv 25+ places as Hard or worse, never Easy
   assert.equal(DANGER_LABEL[dangerTier(at(18), power)], 'Fair');
 });
 
-test('the card header agrees with the route warning (the worse of place and way)', () => {
+test('the card header is the place\'s own monster level (no banding, no "worse of the way")', () => {
   const power = at(16);
-  const t = placeThreat(at(35), at(49), power);
+  const t = placeThreat(at(35), power);
   assert.equal(t.level, 35);
-  assert.equal(t.way, 50, 'route monsters are banded too (49 -> 50)');
   assert.equal(t.label, 'Deadly');
-  const warn = dangerWarning(at(49), power, displayLevel)!;
-  assert.match(warn, /^Deadly: Lv 50 monsters on the way/);
-  // An easy place behind a hard pass reads Hard, like its warning.
-  const pass = placeThreat(at(15), at(25), power);
-  assert.equal(pass.label, 'Hard');
-  assert.match(dangerWarning(at(25), power, displayLevel)!, /^Hard: Lv 25/);
-  // A safe way: no warning, and the header is the place's own tier.
-  assert.equal(dangerWarning(at(17), power, displayLevel), null);
-  assert.equal(placeThreat(at(17), at(17), power).label, 'Easy', 'Lv 17 shows as Lv 15');
-  assert.equal(placeThreat(at(19), at(19), power).label, 'Fair', 'Lv 19 shows as Lv 20: +4');
+  assert.equal(placeThreat(at(17), power).level, 17, 'Lv 17 shows as Lv 17');
+  assert.equal(placeThreat(at(17), power).label, 'Fair', 'Lv 17 against a Lv 16 party: +1');
+  assert.equal(placeThreat(at(15), power).label, 'Easy');
+  assert.equal(placeThreat(at(20), power).label, 'Fair', 'Lv 20: +4');
+  assert.equal(placeThreat(at(21), power).label, 'Hard', 'Lv 21: +5');
 });
 
-test('levels come in bands of 5 (Lv 1-4 at home), capped at 60', () => {
-  for (const lv of [1, 2, 3, 4]) assert.equal(bandLevel(lv), lv);
-  assert.equal(bandLevel(16), 15);
-  assert.equal(bandLevel(27), 25);
-  assert.equal(bandLevel(49), 50);
-  assert.equal(bandLevel(70), LEVEL_SHOWN_MAX);
+test('levels are whole rings 1..60 (distance levels, 2026-12-12), not bands of 5', () => {
   assert.equal(displayLevel(DANGER_MAX), 60, 'the antipode shows Lv 60');
-  // A whole planet's places use only a handful of distinct numbers.
+  assert.equal(displayLevel(0), 1);
+  assert.deepEqual([1, 2, 3, 16, 27, 49, 60].map(lv => displayLevel(at(lv))), [1, 2, 3, 16, 27, 49, 60]);
+  assert.equal(displayLevel(at(70)), 60, 'capped at 60');
+  // A whole planet's places use a wide spread of distinct numbers, every one of them the ring level.
   for (const seed of [7, 1337]) {
     const pl = planet(seed);
     const shown = new Set(placesOf(seed).map(q => displayLevel(danger(seed, q.p, pl.spawn))));
-    for (const lv of shown) assert.ok(lv < 5 || lv % 5 === 0, `Lv ${lv}`);
-    assert.ok(shown.size <= 16, `${shown.size} distinct place levels`);
+    assert.ok(shown.size > 25, shown.size + ' distinct place levels');
   }
 });

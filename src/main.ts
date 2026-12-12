@@ -84,7 +84,7 @@ import { NoticeQueue } from './notices';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
-import { dangerWarning, dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
+import { dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
 import './style.css';
@@ -1589,34 +1589,22 @@ function glyphIcon(e: MapEntry) {
   return c;
 }
 /**
- * Threat of a trip (Todd, 2026-12-10): the place's banded level and the highest level on the way,
- * the worse of the two against the party's level. Route samples are cached per spot and party
- * position, so the list can show them for every row.
+ * Threat of a place (Todd, 2026-12-12): its monster level, the same number the fights use (gen.danger is
+ * a function of the distance from home), against the party's level for the colour and label.
  */
-const routeMemo = new Map<string, number>();
-let routeMemoAt = '';
-function tripThreat(at: V3, here: number) {
-  const from = world.pos.map(x => x.toFixed(5)).join(',');
-  if (from !== routeMemoAt) { routeMemo.clear(); routeMemoAt = from; }
-  const key = at.map(x => x.toFixed(5)).join(',');
-  let way = routeMemo.get(key);
-  if (way === undefined) { way = routeDanger(game.seed, world.pos, at); routeMemo.set(key, way); }
-  return placeThreat(here, way, partyPower(game));
+function tripThreat(_at: V3, here: number) {
+  return placeThreat(here, partyPower(game));
 }
-/** "Lv 35 · Hard" plus "· Lv 50 on the way" when the way is worse than the place and above the party. */
+/** "Lv 35 · Hard". */
 function threatText(t: ReturnType<typeof tripThreat>) {
-  return `Lv ${t.level} · ${t.label}${t.way > t.level && t.way > t.party ? ` · Lv ${t.way} on the way` : ''}`;
+  return 'Lv ' + t.level + ' · ' + t.label;
 }
-/** The danger lines of a card: the threat (agreeing with the warning), and the warning when the way is Hard or Deadly. */
+/** The danger line of a card: the threat level only (Todd, 2026-12-12: no warning line under it, the card is busy enough). */
 function threatLines(at: V3, here: number) {
   const t = tripThreat(at, here);
-  const el = node('small', 'map-danger', `Threat: ${threatText(t)} (party Lv ${t.party})`);
+  const el = node('small', 'map-danger', 'Threat: ' + threatText(t) + ' (party Lv ' + t.party + ')');
   el.style.color = t.color;
-  const warn = dangerWarning(Math.max(here, routeMemo.get(at.map(x => x.toFixed(5)).join(',')) ?? here), partyPower(game), displayLevel);
-  if (!warn) return [el];
-  const w = node('small', 'map-warn', warn);
-  w.style.color = t.color;
-  return [el, w];
+  return [el];
 }
 /** Walk there (anywhere): the destination, the permission ask on the first long walk, and the notification plan. */
 function walkThere(id: string, name: string, p: V3) {

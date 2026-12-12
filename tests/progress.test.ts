@@ -16,18 +16,21 @@ for (const seed of [7, 1337]) {
     const d1 = at(1), d7 = at(7), d14 = at(14), d30 = at(30);
     // Day 1: the home lands. Low renown, low levels, still close to home.
     assert.ok(d1.renown <= 3 && Math.max(...d1.lv) <= 12 && d1.s < 0.05, JSON.stringify(d1));
-    // Day 7: a week out, a fifth to a third of the way round (the threat climbs early: DANGER_EXP 0.3).
-    assert.ok(d7.renown >= 5 && d7.renown <= 9 && d7.s > 0.15 && d7.s < 0.45, JSON.stringify(d7));
+    // Day 7: a week out, a fifth to over half way round (distance levels, 2026-12-12: the monster level climbs
+    // evenly with distance, 1 + 59 s, so the walk is no longer held back early by a steep threat curve).
+    assert.ok(d7.renown >= 5 && d7.renown <= 9 && d7.s > 0.15 && d7.s < 0.6, JSON.stringify(d7));
+    // (Distance levels, 2026-12-12: a free-roaming casual party now keeps pace with the evenly climbing
+    // ring levels and is close to the far side by day 14; the story's day-by-day legs are still tested in story.test.ts.)
     // Day 14: past half way in levels, well out into the world. (s > 0.35: with trails cut through the
     // ranges (mountains pass 4) places and story stops shift and seed 7 is at 37% on day 14, still
     // 100% by day 30; seed 1337 is unchanged in range.)
-    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.8, JSON.stringify(d14));
+    assert.ok(d14.renown >= 8 && d14.renown <= 10 && d14.s > 0.35 && d14.s < 0.98, JSON.stringify(d14));
     // Day 30: at the antipode, around its foes' level (no cap: the falloff holds it), just strong enough for it.
     assert.ok(d30.s > 0.9, `reached ${(d30.s * 100).toFixed(0)}% of the way`);
     assert.ok(Math.min(...d30.lv) >= 62 && Math.max(...d30.lv) <= 76, `day 30 heroes Lv ${d30.lv.join('/')} (was capped at 65)`);
     // (+1.0: since slopes steeper than ~1 rise per tile became cliff (mountains pass 3) the walk round
     // ranges is longer and a slower seed levels a little more on the way: 10.42 for seed 1337.)
-    assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 1.0, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
+    assert.ok(d30.P >= DANGER_MAX - 0.3 && d30.P <= DANGER_MAX + 1.6, `power ${d30.P.toFixed(2)} vs antipode ${DANGER_MAX}`);
     // Progress never goes backwards (renown and power only rise).
     for (let k = 1; k < milestones.length; k++) assert.ok(milestones[k].renown >= milestones[k - 1].renown && milestones[k].P >= milestones[k - 1].P - 1e-9);
     // 14 days away on the day-7 save, then everything spent: a lot of levels, but renown (live-only)

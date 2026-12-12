@@ -4,8 +4,8 @@
 // next-easier castle."
 //
 // Camps sit on rings around home graded by monster level (RING_LEVELS, display levels), the way
-// armories sit in their tiers' lands: each ring's camps are placed where the local danger (noise and
-// all) matches the ring's level, several to a ring (more on the wide middle rings), the first one on
+// armories sit in their tiers' lands: each ring's camps are placed where the local danger
+// matches the ring's level, several to a ring (more on the wide middle rings), the first one on
 // the main story's way out. Ring 0 is Hearth Camp, a few steps from home, always unlocked: the
 // fallback that always exists. The layout is a pure function of the world seed (cached); a save keeps
 // only the unlocked camp ids (WorldSave.camps).
@@ -18,7 +18,7 @@
 //  - Standing at a camp, a free warp goes to the next-easier unlocked camp: the highest ring strictly
 //    below this camp's ring (nearest within it), or Hearth Camp. Never sideways or up.
 //  - Unlocked camps are ordinary warp targets (Purple Gems by distance, ui/travel.ts).
-import { baseTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, DANGER_EXP, DANGER_MAX, danger, displayLevel, dread, levelOf, offset, planet, regionAt } from './gen';
+import { baseTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, danger, dangerAt, dangerForLevel, displayLevel, LEVEL_MAX, levelAt, dread, levelOf, offset, planet, regionAt } from './gen';
 import { homeOf, snap, storyBearing } from './places';
 import { storyRoute } from './story-route';
 import type { WorldSave } from './explore';
@@ -34,7 +34,7 @@ export interface Camp {
 }
 
 /** Monster level (display) of each ring; ring 0 is home. */
-export const RING_LEVELS = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65];
+export const RING_LEVELS = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
 export const HEARTH_ID = 'camp:0';
 /** Within this many tiles of a camp the party is "at" it (rest, free warp button). */
 export const CAMP_REACH = 8;
@@ -50,17 +50,9 @@ const SPACING = 300_000, MIN_PER_RING = 3, MAX_PER_RING = 8;
 
 const NAME_B = ['Camp', 'Bastion', 'Redoubt', 'Bivouac', 'Outpost', 'Watch'];
 
-/** Inverse of gen.displayLevel: the danger shown as monster level `lv`. */
-export function dangerForLevel(lv: number) {
-  const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
-  for (let k = 1; k < pts.length; k++) {
-    const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
-    if (lv <= y1) return x0 + (x1 - x0) * Math.max(0, lv - y0) / (y1 - y0);
-  }
-  return 12;
-}
-/** Angle from home (radians) where the smooth danger ramp (gen.dangerAt) reaches d. */
-const thetaFor = (d: number) => Math.PI * Math.min(1, Math.max(0, d / DANGER_MAX)) ** (1 / DANGER_EXP);
+export { dangerForLevel };
+/** Angle from home (radians) where the ring level reaches the danger d (the inverse of gen.dangerAt). */
+const thetaFor = (d: number) => Math.PI * Math.min(1, Math.max(0, (levelAt(d) - 1) / (LEVEL_MAX - 1)));
 
 interface Layout { list: Camp[]; byId: Map<string, Camp>; byChunk: Map<string, Camp[]> }
 const cache = new Map<number, Layout>();
@@ -128,7 +120,7 @@ function build(seed: number): Layout {
         for (let it = 0; it < 4; it++) {
           const q = at(t, a), err = danger(seed, q, home) - want;
           if (Math.abs(err) < 0.05) break;
-          const base = DANGER_MAX * (t / Math.PI) ** DANGER_EXP;
+          const base = dangerAt(t / Math.PI);
           t = Math.min(Math.PI - 0.003, thetaFor(Math.max(0.05, base - err)));
         }
         const q = at(t, a);

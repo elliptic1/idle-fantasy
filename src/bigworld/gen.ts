@@ -5,7 +5,6 @@ import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { springsInChunk } from './springs';
 import { fbm3, ihash, ridge3, u01 } from './noise';
-import { DANGER_EXP as EXP, DANGER_MAX as MAX } from './pacing';
 import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
@@ -377,23 +376,35 @@ export function terrain(seed: number, p: V3): Tile {
 }
 const tileTerrain = terrain;
 
-/** Danger at the antipode (design §11.5): what a party has after about 30 days of casual play. */
-export const DANGER_MAX = MAX;
-/** Shape of the climb from home (0) to the antipode (DANGER_MAX) over the great-circle fraction s. */
-export const DANGER_EXP = EXP;
-/** Danger by distance alone: s = great-circle angle from home / π (0 at home, 1 at the antipode). */
-export const dangerAt = (s: number) => DANGER_MAX * Math.pow(Math.max(0, Math.min(1, s)), DANGER_EXP);
+/** Hero level at a power / danger value (piecewise linear; tools/progress.ts, FF pacing): [danger, level] points. */
+const LEVEL_PTS = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
 
-/** Danger field D(p) (design §4.1, rev 7 §11.5): a function of the distance from home, plus a little local texture. */
-export function danger(seed: number, p: V3, spawn: V3) {
-  const theta = angle(p, spawn);
-  const base = dangerAt(theta / Math.PI);
-  // Local variation fades in over the first 30,000 tiles, so there are no easy valleys near the start.
-  const w = Math.min(1, theta * RADIUS / 30000);
-  if (w === 0) return 0;
-  const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  const n = fbm3(seed ^ 0xd00d, x / 60000, y / 60000, z / 60000, 2);
-  return Math.max(0, base + w * (1.2 * (n - 0.5) + 1.5 * dread(seed, p)));
+/**
+ * Monster level by distance (Todd, 2026-12-12: "cut up the globe in hemispheres and divide up the
+ * levels from 1 to 60 in the latitude bars ... a function of the distance from the starting point.
+ * The threat level and the level of the monsters can be the same number"). ONE formula for the whole
+ * planet: the great-circle angle theta from home maps to level 1 at home and LEVEL_MAX at the
+ * antipode, in rings of equal width. Everything that needs a level (encounters, regions, camps,
+ * the map's threat labels, dungeon entrances) reads it through danger() / displayLevel(); there is
+ * no second threat formula.
+ */
+export const LEVEL_MAX = 60;
+/** The (continuous) ring level at angle theta from home: 1 at home, LEVEL_MAX at the antipode. */
+export const ringLevelAt = (theta: number) => 1 + (LEVEL_MAX - 1) * Math.max(0, Math.min(1, theta / Math.PI));
+/** The whole-number ring (monster level) at angle theta: clamp(1 + round(59 theta / pi), 1, 60). */
+export const ringLevel = (theta: number) => Math.max(1, Math.min(LEVEL_MAX, 1 + Math.round((LEVEL_MAX - 1) * theta / Math.PI)));
+/** Danger by distance alone: s = great-circle angle from home / pi (0 at home, 1 at the antipode). */
+export const dangerAt = (s: number) => dangerForLevel(ringLevelAt(s * Math.PI));
+/** Danger at the antipode (the Lv 60 ring). */
+export const DANGER_MAX = dangerAt(1);
+
+/**
+ * Danger field D(p): a pure function of the distance from home (the ring level, as a danger value:
+ * the danger whose hero level, levelAt, is the ring's). No noise and no Dread bonus: the number the
+ * map shows IS the level of the monsters there (displayLevel(danger(p)) === ringLevel(angle)).
+ */
+export function danger(_seed: number, p: V3, spawn: V3) {
+  return dangerAt(angle(p, spawn) / Math.PI);
 }
 
 /** 0..1 strength of a Dread zone / Maelstrom at p (a few hours of walking across). */
@@ -410,7 +421,7 @@ export function dread(seed: number, p: V3) {
 export const levelOf = (d: number) => Math.round(levelAt(d));
 /** levelOf unrounded (economy.xpGap compares it with the party's average hero level). */
 export function levelAt(d: number) {
-  const pts = [[0, 1], [1, 3], [2.4, 8], [4, 18], [5.5, 27], [7.16, 37], [8.61, 55], [9.5, 65], [12, 70]];
+  const pts = LEVEL_PTS;
   const x = Math.max(0, d);
   for (let k = 1; k < pts.length; k++) {
     const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
@@ -418,17 +429,21 @@ export function levelAt(d: number) {
   }
   return 70;
 }
+/** Inverse of levelAt: the danger / power value whose hero level is lv. */
+export function dangerForLevel(lv: number) {
+  const pts = LEVEL_PTS;
+  for (let k = 1; k < pts.length; k++) {
+    const [x0, y0] = pts[k - 1], [x1, y1] = pts[k];
+    if (lv <= y1) return x0 + (x1 - x0) * Math.max(0, lv - y0) / (y1 - y0);
+  }
+  return 12;
+}
 
 /**
- * Level bands (Todd, 2026-12-10: "Do we have to have so many levels?"): places, regions and the
- * monsters on a route show their level in steps of LEVEL_BAND (the home lands keep Lv 1-4), capped
- * at LEVEL_SHOWN_MAX, so nearby places share one number and a route warning lines up with them.
+ * Monster level shown to the player for a danger value: the whole ring level, 1 at home to LEVEL_MAX
+ * at the antipode (no bands: the map's threat number and the monsters' level are the same number).
  */
-export const LEVEL_BAND = 5, LEVEL_SHOWN_MAX = 60;
-export const bandLevel = (lv: number) => lv < 5 ? Math.max(1, lv) : Math.min(LEVEL_SHOWN_MAX, LEVEL_BAND * Math.round(lv / LEVEL_BAND));
-
-/** Monster level shown to the player for a danger value (design §11.5): banded, Lv 1-4 at home, 60 at most. */
-export const displayLevel = (d: number) => bandLevel(levelOf(d));
+export const displayLevel = (d: number) => Math.max(1, Math.min(LEVEL_MAX, levelOf(d)));
 /**
  * The shown monster level of a milestone (the save's `renown`: the toughest fight won, rounded;
  * economy.recordKill). Players never see the word (Todd, 2026-12-10: "I don't think I care about

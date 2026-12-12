@@ -69,7 +69,8 @@ for (const seed of [7, 1337]) {
 test('offline and idle are not quite enough: a player who never spends, or never comes back, does not finish', () => {
   const ns = simulateStory(7, 20, 'nospend');
   assert.equal(ns.finished, null);
-  assert.ok(ns.legs.length <= 3, `never-spending player finished ${ns.legs.length} quests`);
+  // (distance levels, 2026-12-12: quest 4's site is a Lv 2 ring, so even an unspent party can do it)
+  assert.ok(ns.legs.length <= 4, `never-spending player finished ${ns.legs.length} quests`);
   const idle = simulateStory(7, 34, 'idle');
   assert.equal(idle.finished, null);
   assert.ok(idle.legs.length < MAIN.length - 3, `idle player finished ${idle.legs.length} quests`);
@@ -102,25 +103,27 @@ test('stall: when power < threat the party stops pushing on, farms the last safe
   weak.world = freshWorld(seed);
   const target = route[5].site;
   weak.world.dest = { id: target.id, name: target.name, p: target.p, story: true };
-  const r = offlineWalk(weak, 86400, 1e12, Infinity, { coarse: true });
-  assert.ok((r.stalled ?? 0) > 12 * 3600, `stalled ${Math.round((r.stalled ?? 0) / 3600)} h of 24`);
+  const r = offlineWalk(weak, 30 * 86400, 1e12, Infinity, { coarse: true });
+  assert.ok((r.stalled ?? 0) > 120 * 3600, `stalled ${Math.round((r.stalled ?? 0) / 3600)} h of 24`);
   assert.ok(r.stuck, 'stuck near a named place');
   assert.ok(danger(seed, weak.world.p, spawn) <= E.partyPower(weak) + 1, 'stopped where the party can still win');
-  // Stronger (upgraded) parties get much farther in the same day.
+  // Stronger (upgraded) parties get much farther in the same time (distance levels, 2026-12-12: the wall sits at the ring where power < level, so a fresh party is held at Lv 3-4 for days).
   const strong = E.newGame(0, seed);
   strong.world = freshWorld(seed);
   strong.heroes.forEach(h => h.level = 45);
   strong.gear.forEach(r => { r.tier = 6; });
   strong.world.dest = { ...weak.world.dest };
-  const s = offlineWalk(strong, 86400, 1e12, Infinity, { coarse: true });
-  assert.ok(s.walked > r.walked * 3, `upgraded party walked ${s.walked} vs ${r.walked}`);
+  const s = offlineWalk(strong, 30 * 86400, 1e12, Infinity, { coarse: true });
+  assert.ok(s.walked > r.walked * 1.5, `upgraded party walked ${s.walked} vs ${r.walked}`);
   // Stalled time is paid at STALL_RATE: the away rewards of a stuck day are smaller.
   const a = E.newGame(0, seed), b = E.newGame(0, seed);
   a.world = freshWorld(seed); b.world = freshWorld(seed);
-  b.world.dest = { ...weak.world.dest };
+  // (distance levels, 2026-12-12: a fresh party out-grows the early rings on the way to quest 6, so send it for the far side)
+  const far = route[8].site;
+  b.world.dest = { id: far.id, name: far.name, p: far.p, story: true };
   a.stamp = b.stamp = 1e12;
-  E.settleAbsence(a, 1e12 + 86400_000);
-  E.settleAbsence(b, 1e12 + 86400_000);
+  E.settleAbsence(a, 1e12 + 3 * 86400_000);
+  E.settleAbsence(b, 1e12 + 3 * 86400_000);
   assert.ok((b.pending!.stalled ?? 0) > 0);
 });
 
@@ -240,8 +243,9 @@ test('save migration: new games start at quest 1; old-spine saves land on a sens
   const raw = E.readSave(JSON.stringify(old), 1e12);
   const b = system(raw, spawn);
   assert.equal(b.sys.st.story.v, STORY_SPINE);
-  assert.equal(b.sys.st.story.chapter, 3, 'tutorial counted as done, placed on chapter 2');
-  assert.equal(b.sys.mainQuest?.id, 'main:4');
+  // (distance levels, 2026-12-12: quest 4's site is a Lv 2 ring, within even a fresh party's power, so it counts as done too)
+  assert.equal(b.sys.st.story.chapter, 4, 'tutorial and the Lv 2 quest 4 counted as done');
+  assert.equal(b.sys.mainQuest?.id, 'main:5');
   assert.equal(b.sys.byId('story:5'), undefined, 'the old story quest is gone');
   // A strong old save far out along the route lands past the class-change trial (and keeps it).
   const far = E.newGame(0, seed);

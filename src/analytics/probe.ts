@@ -18,7 +18,8 @@ export interface WorldView {
 
 export function zoneOf(w: WorldView): { zone: string; band: number } {
   const a = w.analyticsWhere;
-  const band = displayLevel(a.danger);
+  // GA4 zone keys stay in steps of 5 (Lv 1-4 as is) so the monster levels' 60 rings do not blow up the key space.
+  const lv = displayLevel(a.danger), band = lv < 5 ? lv : 5 * Math.round(lv / 5);
   return { zone: M.zoneKey({ biome: BIOME_NAMES[a.palette] ?? 'unknown', bandLevel: band, home: a.home, sea: a.sea, inside: a.inside }), band };
 }
 

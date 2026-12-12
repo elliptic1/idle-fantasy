@@ -10,7 +10,7 @@ import { homeOf, placesOf } from '../src/bigworld/places';
 import { armoriesOf } from '../src/bigworld/armories';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { clusterMarkers, glyphScale, projectGlobe, unprojectGlobe, type GlobeMarker, type GlobeView } from '../src/bigworld/mapview';
-import { BIOME_LABEL, dangerWarning, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, visitedText, whyGo } from '../src/bigworld/atlas';
+import { BIOME_LABEL, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, visitedText, whyGo } from '../src/bigworld/atlas';
 import { notifyState, planFor, stallKey } from '../src/notify';
 
 const seed = 7;
@@ -87,10 +87,11 @@ test('info card facts: seeded lore, services with the armory tier, ETA in days a
   assert.equal(etaDH(3 * 86400 + 4 * 3600), '3 d 4 h');
   const home = homeOf(seed).p, far = walk(home, tangent(home, [0, 1, 0]), 600_000).p, near = walk(home, tangent(home, [0, 1, 0]), 3000).p;
   const top = routeDanger(seed, home, far);
-  assert.ok(top > routeDanger(seed, home, near) + 2, 'threat rises with distance from home');
+  assert.ok(top > routeDanger(seed, home, near) + 2,  'threat rises with distance from home');
   const g = E.newGame(0, seed), power = E.partyPower(g);
-  assert.equal(dangerWarning(routeDanger(seed, home, near), power, displayLevel), null);
-  assert.match(dangerWarning(top, power, displayLevel)!, /^(Hard|Deadly): Lv \d+ monsters/);
+  assert.ok(displayLevel(routeDanger(seed, home, near)) <= 2, 'a flag near home is Lv 1-2');
+  assert.ok(displayLevel(top) >= 20, 'the far side is high level');
+  assert.ok(power > 0);
 });
 
 test('the wall by distance: a new party sent across the world is beaten back and stalls, even after days away', () => {
@@ -99,7 +100,8 @@ test('the wall by distance: a new party sent across the world is beaten back and
   const home = homeOf(seed).p, far = walk(home, tangent(home, [0, 1, 0]), 900_000).p;
   const s = spotAt(seed, far, home)!;
   g.world.dest = { id: spotId(s.p), name: 'the far side', p: s.p };
-  const r = offlineWalk(g, 5 * 86400, 1e12, Infinity, { coarse: true });
+  // Idle away time pays only a day or so at full rate (MAX_EFFECTIVE_HOURS), so the party reaches the wall of a Lv 3-4 ring, then waits there.
+  const r = offlineWalk(g, 30 * 86400, 1e12, Infinity, { coarse: true });
   assert.equal(r.arrived, undefined, 'never gets there');
   assert.ok((r.stalled ?? 0) > 2 * 86400, `stalled ${Math.round((r.stalled ?? 0) / 3600)} h`);
   assert.ok(angle(g.world.p, home) * RADIUS < 200_000, 'stopped well short');

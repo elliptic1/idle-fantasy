@@ -47,7 +47,7 @@ test('renown still works under the hood: the gear cap rises with the toughest wi
 });
 
 test('milestones are told as the monster level the player sees', () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(milestoneFoeLevel), [1, 2, 5, 10, 15, 20, 25]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(milestoneFoeLevel), [1, 2, 5, 9, 15, 21, 27]);
   for (let r = 1; r < 12; r++) assert.ok(milestoneFoeLevel(r) >= milestoneFoeLevel(r - 1));
   assert.doesNotMatch(src('src/world.ts'), /title: `?'?Renown/);
 });

@@ -177,9 +177,9 @@ test('old saves: tiers up to the best are kept; the active main quest gets only 
   g.gear[3].tier = 4; g.level = 2;
   delete (g.modules as Record<string, unknown>).armories;
   // An active quest 5 issued before armory steps existed (no armory steps in it).
-  const route = storyRoute(seed), leg = route[4];
+  const route = storyRoute(seed), leg = route[6];   // distance levels (2026-12-12): Tier 5's armory (~Lv 26, a third of the way round) lies on the way to quest 7's site (s = 0.6), not quest 5's (s = 0.2)
   g.modules = { ...g.modules, quests: { version: 1, story: { chapter: 4, done: false, beats: [], v: 2 }, quests: [{
-    id: 'main:5', source: 'story', type: 'story', title: 'Proof of Courage', blurb: '', tier: 5,
+    id: 'main:7', source: 'story', type: 'story', title: 'Proof of Courage', blurb: '', tier: 7,
     steps: [{ kind: 'reach', count: 1, targetId: leg.site.id, p: leg.site.p, label: 'Walk to it' }, { kind: 'dungeon', count: 1, targetId: leg.site.id, p: leg.site.p, label: 'Boss' }, { kind: 'reach', count: 1, targetId: leg.giver.id, p: leg.giver.p, label: 'Report' }],
     step: 0, have: 0, state: 'active', reward: { xpMin: 1, goldMin: 1 }, acceptedAt: 1,
   }] } };
@@ -187,14 +187,14 @@ test('old saves: tiers up to the best are kept; the active main quest gets only 
   const st = E.armoryState(back);
   assert.deepEqual([st.visited, st.known], [4, 5], 'no loss of access: Tier 4 still on sale, armory 5 heard of');
   const { sys } = system(back, route[3].site.p);
-  const q = sys.byId('main:5')!;
+  const q = sys.byId('main:7')!;
   const tiers = q.steps.filter(o => o.kind === 'armory').map(o => o.tier);
   assert.ok(tiers.length >= 1 && tiers.every(t => t! > 4), `only armories not yet visited: ${tiers}`);
   assert.deepEqual(tiers, [...tiers].sort((a, b) => a! - b!), 'in tier order');
   assert.equal(tiers[0], 5, 'the next armory comes first');
   // Loading again adds nothing twice.
   const again = system(E.readSave(JSON.stringify(sys.game), 1e12), route[3].site.p);
-  assert.deepEqual(again.sys.byId('main:5')!.steps.filter(o => o.kind === 'armory').map(o => o.tier), tiers);
+  assert.deepEqual(again.sys.byId('main:7')!.steps.filter(o => o.kind === 'armory').map(o => o.tier), tiers);
   // A save that has visited every armory gets no armory steps at all.
   const done = E.newGame(0, seed);
   E.armoryState(done).visited = 8;
