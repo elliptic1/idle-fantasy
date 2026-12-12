@@ -156,3 +156,49 @@ test('wiring: plugin registered, dependency added, pill styled clear of toolbar 
   assert.match(main, /appUpdate\.check\('resume'\)/);
   assert.match(main, /setInterval\(\(\) => \{ if \(active\) void appUpdate\.check\('timer'\); \}, CHECK_EVERY_MS\)/);
 });
+
+
+test('Play check every 10 minutes, on launch and on every resume', () => {
+  assert.equal(CHECK_EVERY_MS, 10 * 60 * 1000);
+});
+
+test('a failing or hanging Play check shows nothing, is logged, and shows in the Settings readout', async () => {
+  const s = setup();
+  (s.b as any).check = async () => { throw new Error('Play Store not available'); };
+  await s.c.init();
+  assert.equal(s.c.phase, 'hidden');
+  assert.ok(s.logs.some(l => l.startsWith('check_failed:Play Store not available')), s.logs.join());
+  assert.match(s.c.debugLines()[0], /failed, Play Store not available/);
+  (s.b as any).check = async () => ({ ok: false, reason: 'ERROR_API_NOT_AVAILABLE' });
+  await s.c.check('timer');
+  assert.equal(s.c.phase, 'hidden');
+  assert.match(s.c.debugLines()[0], /ERROR_API_NOT_AVAILABLE/);
+});
+
+test('the first check does not wait for listener registration', async () => {
+  const s = setup();
+  s.b.checkResult = AVAILABLE;
+  (s.b as any).addListener = () => new Promise(() => { /* never answers */ });
+  await s.c.init();
+  assert.equal(s.c.phase, 'available');
+});
+
+test('the Settings readout says what Play answered', async () => {
+  const s = setup();
+  s.b.checkResult = AVAILABLE;
+  assert.match(s.c.debugLines()[0], /waiting/);
+  await s.c.init();
+  assert.match(s.c.debugLines()[0], /newer build \d+ is available/);
+  s.b.checkResult = { ok: true, availability: 'none', installStatus: 'unknown' };
+  await s.c.check('manual');
+  assert.match(s.c.debugLines()[0], /newest build/);
+  assert.match(s.c.debugLines()[1], /checks this session: 2/);
+});
+
+test('every check writes a diagnostic line for logcat', async () => {
+  const lines: string[] = [];
+  const b = new FakeBridge(); b.checkResult = AVAILABLE;
+  const c = new UpdateController({ bridge: b, save: () => {}, render: () => {}, trace: l => lines.push(l) });
+  await c.init();
+  assert.match(lines[0], /IdleUpdate check\(launch\): availability=available availableVersionCode=\d+ installStatus=\S+ flexible=true/);
+});

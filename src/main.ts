@@ -2272,6 +2272,20 @@ function rallyButton() {
 }
 
 // ---- Settings ---------------------------------------------------------------------
+/** Settings > Updates (Android): the app's own version and what the last Play update check said. */
+function updateRows(): HTMLElement[] {
+  const info = node('p', 'panel-meta', 'Version: reading…');
+  const status = node('p', 'panel-meta', '');
+  const redraw = () => { status.textContent = appUpdate.debugLines().join('\n'); status.style.whiteSpace = 'pre-line'; };
+  void App.getInfo().then(i => { info.textContent = 'Version ' + i.version + ' (build ' + i.build + ')'; }).catch(() => { info.textContent = 'Version unknown'; });
+  redraw();
+  const again = button('Check for update now', 'nav-action', () => {
+    sfx('select');
+    status.textContent = 'Asking Google Play…';
+    void appUpdate.check('manual').then(redraw, redraw);
+  });
+  return [info, status, again];
+}
 function showSettings() {
   showSheet('settings', 'Settings');
   const body = node('div', 'settings-body');
@@ -2302,6 +2316,7 @@ function showSettings() {
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until the party beats a Lv ${milestoneFoeLevel(EARLY_RENOWN)} foe), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
+    ...(native ? updateRows() : []),
     ...(native ? [node('p', 'panel-meta', 'Travel notifications are scheduled on this device only (none between 10pm and 8am): when the party reaches a place, waits at a boss door, or needs upgrades.')] : []),
   );
   const privacy = node('a', '', 'Privacy policy ↗');
@@ -2739,6 +2754,7 @@ const appUpdate = new UpdateController({
   save: () => save(),
   render: v => renderUpdatePill(v),
   log: (outcome, source) => { analytics.log('play_update', source ? { outcome, source } : { outcome }); },
+  trace: line => console.info(line),   // WebView console -> logcat (tag Capacitor/Console)
 });
 const renderUpdatePill = mountUpdatePill(byId('game'), () => { void appUpdate.tap(); });
 if (native) {

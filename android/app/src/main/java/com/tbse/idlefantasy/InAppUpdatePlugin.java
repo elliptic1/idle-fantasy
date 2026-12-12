@@ -2,6 +2,7 @@ package com.tbse.idlefantasy;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.util.Log;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -36,6 +37,8 @@ import com.google.android.play.core.install.model.UpdateAvailability;
 @CapacitorPlugin(name = "IdleAppUpdate")
 public class InAppUpdatePlugin extends Plugin {
 
+    private static final String TAG = "IdleAppUpdate";
+
     private AppUpdateManager manager;
     private ActivityResultLauncher<IntentSenderRequest> launcher;
     private AppUpdateInfo cached;
@@ -54,7 +57,9 @@ public class InAppUpdatePlugin extends Plugin {
         try {
             manager = AppUpdateManagerFactory.create(getContext());
             manager.registerListener(installListener);
+            Log.i(TAG, "AppUpdateManager ready");
         } catch (Throwable t) {
+            Log.w(TAG, "AppUpdateManager unavailable: " + t);
             manager = null;
         }
         try {
@@ -68,6 +73,7 @@ public class InAppUpdatePlugin extends Plugin {
                         notifyListeners("flowResult", o);
                     });
         } catch (Throwable t) {
+            Log.w(TAG, "update launcher unavailable: " + t);
             launcher = null;
         }
     }
@@ -94,6 +100,7 @@ public class InAppUpdatePlugin extends Plugin {
     }
 
     private static JSObject fail(String reason) {
+        Log.w(TAG, "update check/flow failed: " + reason);
         JSObject o = new JSObject();
         o.put("ok", false);
         o.put("reason", reason == null ? "unknown" : reason);
@@ -113,6 +120,10 @@ public class InAppUpdatePlugin extends Plugin {
         o.put("immediateAllowed", info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE));
         o.put("versionCode", info.availableVersionCode());
         o.put("stalenessDays", info.clientVersionStalenessDays() == null ? -1 : info.clientVersionStalenessDays());
+        Log.i(TAG, "Play update info: availability=" + availability + " availableVersionCode=" + info.availableVersionCode()
+                + " installStatus=" + statusName(info.installStatus()) + " flexibleAllowed=" + info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+                + " immediateAllowed=" + info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE) + " priority=" + info.updatePriority()
+                + " staleness=" + info.clientVersionStalenessDays());
         return o;
     }
 

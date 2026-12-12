@@ -3,7 +3,7 @@
 // and it'll download the update from the Play Store and relaunch the app").
 //
 // Native side: InAppUpdatePlugin.java ("IdleAppUpdate"), com.google.android.play:app-update.
-// Flow: check Play on launch, whenever the game comes back to the front, and every 12 min while it
+// Flow: check Play on launch, whenever the game comes back to the front, and every 10 min while it
 // is in front. When the Play track the install came from (Todd's internal testing) has a newer
 // versionCode, a small gold pill "Update" shows under the HUD on the left. A tap starts a FLEXIBLE
 // update (Play asks once, then downloads in the background while he keeps playing; the pill shows
@@ -40,7 +40,9 @@ export type UpdatePhase = 'hidden' | 'available' | 'starting' | 'downloading' | 
 export interface UpdateView { phase: UpdatePhase; label: string; progress: number | null; tappable: boolean }
 
 /** How often the game asks Play while it is in front. */
-export const CHECK_EVERY_MS = 12 * 60 * 1000;
+export const CHECK_EVERY_MS = 10 * 60 * 1000;
+/** A Play check that has not answered by then counts as failed (logged, nothing shown). */
+export const CHECK_TIMEOUT_MS = 15 * 1000;
 /** Resume checks are cheap but not free: at most one every 30 s from resume signals. */
 export const RESUME_MIN_GAP_MS = 30 * 1000;
 /** A canceled Play dialog hides the pill this long before it offers the update again. */
@@ -82,6 +84,8 @@ export interface UpdateDeps {
   /** Draw the pill. */
   render(v: UpdateView): void;
   log?(outcome: string, source?: string): void;
+  /** One diagnostic line per check (goes to logcat through the WebView console). */
+  trace?(line: string): void;
   now?(): number;
 }
 
@@ -94,6 +98,9 @@ export class UpdateController {
   private completing = false;
   private flowType: 'flexible' | 'immediate' | null = null;
   private readonly now: () => number;
+  /** The last Play check, for the Settings readout and logcat. */
+  last: { at: number; why: string; check: UpdateCheck | null; error?: string; decision: CheckDecision } | null = null;
+  checks = 0;
 
   constructor(private readonly d: UpdateDeps) { this.now = d.now ?? (() => Date.now()); }
 
@@ -113,9 +120,11 @@ export class UpdateController {
   async init() {
     const b = this.d.bridge;
     if (!b) return;
+    // Never let listener registration hold up the first check (a bridge that never answers addListener
+    // used to mean no check at all, silently).
     try {
-      await b.addListener('state', s => this.onInstallState(s));
-      await b.addListener('flowResult', r => this.onFlowResult(r));
+      void Promise.resolve(b.addListener('state', s => this.onInstallState(s))).catch(() => { /* older bridge */ });
+      void Promise.resolve(b.addListener('flowResult', r => this.onFlowResult(r))).catch(() => { /* older bridge */ });
     } catch { /* older bridge */ }
     await this.check('launch');
   }
@@ -129,8 +138,15 @@ export class UpdateController {
     if (why === 'resume' && t - this.lastCheck < RESUME_MIN_GAP_MS) return;
     this.lastCheck = t;
     let c: UpdateCheck | null = null;
-    try { c = await b.check(); } catch { c = null; }
+    let error: string | undefined;
+    try { c = await withTimeout(b.check(), CHECK_TIMEOUT_MS); } catch (e) { c = null; error = errText(e); }
+    if (c && !c.ok) error = c.reason ?? 'not ok';
     const d = decideFromCheck(c);
+    this.checks++;
+    this.last = { at: t, why, check: c, error, decision: d };
+    this.trace(why, c, error, d);
+    if (error) this.log('check_failed', error.slice(0, 80));
+    else if (this.checks === 1 || d !== 'none') this.log('check_' + d, why);
     if (d === 'downloaded') {
       // A flexible download finished earlier (e.g. the app was closed before it restarted).
       this.log('downloaded', 'check');
@@ -151,6 +167,28 @@ export class UpdateController {
       return;
     }
     if (this.phase !== 'hidden' && this.phase !== 'restart') this.set('hidden');
+  }
+
+  private trace(why: string, c: UpdateCheck | null, error: string | undefined, d: CheckDecision) {
+    const line = 'IdleUpdate check(' + why + '): ' + (error ? 'ERROR ' + error : 'availability=' + (c?.availability ?? '?')
+      + ' availableVersionCode=' + (c?.versionCode ?? '?') + ' installStatus=' + (c?.installStatus ?? '?')
+      + ' flexible=' + c?.flexibleAllowed + ' immediate=' + c?.immediateAllowed) + ' -> ' + d + ' (pill ' + this.phase + ')';
+    try { this.d.trace?.(line); } catch { /* ignore */ }
+  }
+
+  /** One-line summary of the latest Play check for the Settings screen. */
+  debugLines(): string[] {
+    if (!this.d.bridge) return ['Play update check: not available here (not the Play-installed Android app)'];
+    const l = this.last;
+    if (!l) return ['Play update check: waiting for the first answer…'];
+    const ago = Math.max(0, Math.round((this.now() - l.at) / 1000));
+    const when = ago < 90 ? ago + ' s ago' : Math.round(ago / 60) + ' min ago';
+    if (l.error) return ['Play update check (' + when + '): failed, ' + l.error];
+    const c = l.check;
+    const avail = c?.availability === 'available' ? 'newer build ' + (c.versionCode ?? '?') + ' is available'
+      : c?.availability === 'in_progress' ? 'update in progress (' + (c.installStatus ?? '?') + ')'
+      : c?.availability === 'none' ? 'Play says you have the newest build' : 'Play answered "' + (c?.availability ?? '?') + '"';
+    return ['Play update check (' + when + '): ' + avail, 'Pill: ' + this.phase + ' · checks this session: ' + this.checks];
   }
 
   /** The pill was tapped. */
@@ -255,6 +293,19 @@ export class UpdateController {
       setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.completing = false; this.set('restart'); } }, 20000);
     }
   }
+}
+
+function errText(e: unknown): string {
+  if (e instanceof Error) return e.message || e.name;
+  if (typeof e === 'string') return e;
+  try { return JSON.stringify(e) ?? 'error'; } catch { return 'error'; }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error('timed out after ' + Math.round(ms / 1000) + ' s')), ms);
+    Promise.resolve(p).then(v => { clearTimeout(id); resolve(v); }, e => { clearTimeout(id); reject(e); });
+  });
 }
 
 /** Wire the controller to a pill element. Creates the pill inside the HUD if it is missing. */
