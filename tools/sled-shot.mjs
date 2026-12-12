@@ -19,6 +19,7 @@ try {
   await page.goto(`${server.resolvedUrls.local[0]}tools/sled-shot/index.html?${qs}`, { waitUntil: 'commit', timeout: 240000 });
   await page.waitForFunction(() => window.done === true, null, { timeout: 300000 });
   await page.locator('#c').screenshot({ path: out });
+  console.log('sled box', JSON.stringify(await page.evaluate(() => window.sled)), 'lift', await page.evaluate(() => window.lift));
   console.log(out);
 } finally {
   await browser.close();

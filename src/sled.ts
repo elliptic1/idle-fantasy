@@ -100,3 +100,66 @@ export function drawRope(ctx: Ctx, x0: number, y0: number, x1: number, y1: numbe
     box(ctx, '#6a4a2a', x - 0.5, y - 0.5, 1.2, 1.2);
   }
 }
+
+// ---- framing (Todd 2026-12-11: "part of the animation is hidden behind the toolbar at the bottom") ----
+
+/** The part of the canvas nobody covers: rows below `top` (the HUD) and above `bottom` (the tab bar), canvas px. */
+export interface Band { top: number; bottom: number; left: number; right: number }
+/** Margin (canvas px) the sled keeps from the band's edges. */
+export const SLED_MARGIN = 3;
+/** The sled never draws smaller than this to fit (it slides in toward the haulers first). */
+export const SLED_MIN_SCALE = 0.6;
+
+/**
+ * The sled's box at hero scale 1, relative to drawSled's origin (the middle of its front edge), with
+ * the rider overhang and the bump: lengthwise when `dir` is mostly up/down the screen, else side-on.
+ */
+export function sledBox(n: number, dir: { x: number; y: number } = { x: 0, y: 1 }) {
+  if (n <= 0) return { x0: 0, y0: 0, x1: 0, y1: 0 };
+  if (Math.abs(dir.y) >= Math.abs(dir.x)) {
+    const len = sledLength(n) + 4;
+    return dir.y < 0 ? { x0: -13, y0: -len - 22, x1: 13, y1: 4 } : { x0: -13, y0: -22, x1: 13, y1: len };
+  }
+  const len = sledLengthSide(n) + 6;
+  return dir.x < 0 ? { x0: -len, y0: -24, x1: 6, y1: 5 } : { x0: -6, y0: -24, x1: len, y1: 5 };
+}
+
+/**
+ * Fit a sled drawn at screen point (x, y) with scale `k` (canvas px per sled px) into `band`: first
+ * slide it back toward its haulers along `dir` by up to `slack` canvas px (the rope gap), then draw it
+ * smaller (to SLED_MIN_SCALE), then nudge it sideways/up/down whatever is left. Returns where to draw
+ * it and at what scale; unchanged when it already fits.
+ */
+export function fitSled(x: number, y: number, k: number, n: number, dir: { x: number; y: number }, band: Band, slack = 0) {
+  const b = sledBox(n, dir), m = SLED_MARGIN;
+  const over = (px: number, py: number, s: number) => ({
+    down: py + b.y1 * s - (band.bottom - m), up: (band.top + m) - (py + b.y0 * s),
+    right: px + b.x1 * s - (band.right - m), left: (band.left + m) - (px + b.x0 * s),
+  });
+  const len = Math.hypot(dir.x, dir.y) || 1, ux = dir.x / len, uy = dir.y / len;
+  // How far past the band the sled reaches along the way it trails (only that direction is slid/shrunk).
+  const along = (o: ReturnType<typeof over>) => Math.max(uy > 0.5 ? o.down : uy < -0.5 ? o.up : 0, ux > 0.5 ? o.right : ux < -0.5 ? o.left : 0, 0);
+  let s = k, px = x, py = y;
+  const need = along(over(px, py, s));
+  if (need > 0) {
+    const slide = Math.min(need, Math.max(0, slack));
+    px -= ux * slide; py -= uy * slide;
+    const rest = along(over(px, py, s));
+    if (rest > 0) {
+      // the sled's reach along dir at scale s is reach * s: shrink it by what is left
+      const reach = Math.max(Math.abs(b.y1), Math.abs(b.y0), Math.abs(b.x1), Math.abs(b.x0));
+      s = Math.max(k * SLED_MIN_SCALE, (reach * s - rest) / reach);
+    }
+  }
+  // Whatever is still out (a sideways overhang, or a band too small): nudge it in.
+  const o = over(px, py, s);
+  if (o.down > 0) py -= o.down; else if (o.up > 0) py += o.up;
+  if (o.right > 0) px -= o.right; else if (o.left > 0) px += o.left;
+  return { x: px, y: py, k: s };
+}
+
+/** Screen box of a sled drawn at (x, y) with scale k (canvas px). */
+export function sledScreenBox(x: number, y: number, k: number, n: number, dir: { x: number; y: number }) {
+  const b = sledBox(n, dir);
+  return { x0: x + b.x0 * k, y0: y + b.y0 * k, x1: x + b.x1 * k, y1: y + b.y1 * k };
+}

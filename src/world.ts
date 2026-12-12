@@ -110,7 +110,7 @@ import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/i
 import { sparkle } from './monsters/sparkle';
 // KO and healing between fights (2026-12-11, Todd: FF rules): vitals.ts rules, the KO sled, springs.
 import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingHp, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, WIPE_HP, xpShare, type CareEvent } from './vitals';
-import { drawRope, drawSled, sledPlan, SLED_GAP } from './sled';
+import { drawRope, drawSled, fitSled, sledPlan, sledScreenBox, SLED_GAP, SLED_MARGIN, type Band } from './sled';
 import { springDry, useSpring } from './bigworld/springs';
 
 setNumberFormat(format);
@@ -1361,12 +1361,53 @@ export class World {
    */
   private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
     haul: { x: number; y: number; d: number; k: number }[], riders: number[]) {
-    const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2);
-    const k = rear[0].k, x = rear.reduce((t, h) => t + h.x, 0) / rear.length, y = rear[0].y + SLED_GAP * k;
+    const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2), down = { x: 0, y: 1 };
+    const k0 = rear[0].k, x0 = rear.reduce((t, h) => t + h.x, 0) / rear.length, y0 = rear[0].y + SLED_GAP * k0;
+    // Framing (Todd 2026-12-11): the sled trails below the party, toward the tab bar. Lift the view up to
+    // the bar's height so it clears it (drawWorld blits the frame up), then fit what is left (fitSled).
+    const reach = sledScreenBox(x0, y0, k0, riders.length, down).y1 - (H - this.chrome.bottom - SLED_MARGIN);
+    this.liftGoal = clamp(reach, 0, this.chrome.bottom);
+    const f = fitSled(x0, y0, k0, riders.length, down, this.viewBand(), (SLED_GAP - 4) * k0);
+    const k = f.k, x = f.x, y = f.y, L = Math.round(this.lift), sb = sledScreenBox(x, y, k, riders.length, down);
+    this.sledShown = { x0: sb.x0, y0: sb.y0 - L, x1: sb.x1, y1: sb.y1 - L, k };
     at({ d: rear[0].d - 0.35, x, y }, k, () => {
       for (const h of rear) drawRope(ctx, (h.x - x) / k + 3, (h.y - y) / k - 12, 0, 1, this.clock);
-      drawSled(ctx, g, riders, this.clock, this.moving, { x: 0, y: 1 });
+      drawSled(ctx, g, riders, this.clock, this.moving, down);
     }, 0, true);
+  }
+
+  /**
+   * What the HUD (top) and the tab bar (bottom) cover of the canvas, in canvas px (main.ts measures
+   * them; zero headless). The sled is kept in the band between them.
+   */
+  private chrome = { top: 0, bottom: 0 };
+  /** Where the sled showed on screen last frame (canvas px, after the lift; tests and tools). */
+  sledShown: { x0: number; y0: number; x1: number; y1: number; k: number } | null = null;
+  setChrome(top: number, bottom: number) {
+    this.chrome = { top: clamp(top, 0, H / 3), bottom: clamp(bottom, 0, H / 3) };
+  }
+  /** The overworld view is drawn this many rows higher (a sled near the tab bar), eased; taps follow it. */
+  private lift = 0;
+  private liftGoal = 0;
+  get lift_() { return this.lift; }
+  /** The uncovered band of the canvas in this frame's drawing coordinates (before the lift blit). */
+  viewBand(): Band {
+    const L = this.inside ? 0 : Math.round(this.lift);
+    return { top: this.chrome.top + L, bottom: H - this.chrome.bottom + L, left: 0, right: W };
+  }
+  /** Move the finished frame up by the lift; the rows it leaves (under the tab bar) take the bar's ink. */
+  private liftFrame(dt: number) {
+    this.lift += clamp(this.liftGoal - this.lift, -40 * dt, 40 * dt);
+    if (Math.abs(this.liftGoal - this.lift) < 0.05) this.lift = this.liftGoal;
+    this.liftGoal = 0;   // set again by the next frame's sled
+    const L = Math.round(this.lift), ctx = this.ctx, c = ctx.canvas as HTMLCanvasElement | undefined;
+    if (L <= 0 || !c || !c.width) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(c, 0, L * BASE, W * BASE, (H - L) * BASE, 0, 0, W * BASE, (H - L) * BASE);
+    ctx.fillStyle = '#0c0e24';
+    ctx.fillRect(0, (H - L) * BASE, W * BASE, L * BASE);
+    ctx.restore();
   }
 
   /** Inside (towns, dungeons): the sled trails the last hauler along the way it walks (tile coords, top-down). */
@@ -1382,8 +1423,14 @@ export class World {
     t.x = h.x; t.y = h.y;
     const dl = Math.hypot(t.dx, t.dy) || 1, bx = -t.dx / dl, by = -t.dy / dl;   // back along the way it walks
     const sx = h.x + bx * 0.55, sy = h.y + by * 0.55;
-    const toZ = (x: number, y: number) => { const m = this.inScreen(x, y); return { x: ((m.x - v.px) / v.zk + v.px) / Z, y: ((m.y - v.py) / v.zk + v.py) / Z }; };
-    const at = toZ(sx, sy), hand = toZ(h.x, h.y), scale = 1 / (Z * v.zk);
+    const unZ = (m: { x: number; y: number }) => ({ x: ((m.x - v.px) / v.zk + v.px) / Z, y: ((m.y - v.py) / v.zk + v.py) / Z });
+    // Framing (2026-12-11): on screen the sled is drawn at 1 canvas px per sled px; keep it inside the
+    // room's view (between the HUD / top edge and the bottom bar), sliding it in toward the hauler first.
+    const m = this.inScreen(sx, sy), mh = this.inScreen(h.x, h.y), vb = this.viewBand();
+    const band = { top: Math.max(vb.top, IN_VIEW_TOP * Z), bottom: Math.min(vb.bottom, IN_VIEW_BOTTOM * Z), left: vb.left, right: vb.right };
+    const f = fitSled(m.x, m.y, 1, riders.length, { x: bx, y: by }, band, Math.hypot(m.x - mh.x, m.y - mh.y) * 0.6);
+    const at = unZ(f), hand = unZ(mh), scale = f.k / (Z * v.zk);
+    this.sledShown = { ...sledScreenBox(f.x, f.y, f.k, riders.length, { x: bx, y: by }), k: f.k };
     objs.push({ y: sy - 0.001, draw: () => {
       ctx.save();
       ctx.translate(Math.round(at.x * Z) / Z, Math.round(at.y * Z) / Z);
@@ -3956,6 +4003,7 @@ export class World {
     if (this.ripples.length) this.ripples = drawRipples(ctx, this.ripples, dt);
     this.drawOpening();
     this.drawFloats();
+    this.liftFrame(dt);
   }
 
   /** [fieldtap] Where the traveller's head is on screen this frame (for the speech bubble). */
@@ -5474,7 +5522,7 @@ export class World {
     if (!s && this.skipArrival()) return true;
     if (!s && this.campScene.skip()) return true;   // GB-137: tap to get up from the fire (the rest goes on)
     if (!s && this.skipChat()) return true;
-    if (!s) return this.tapView(x, y, cssPerUnit);
+    if (!s) return this.tapView(x, y + Math.round(this.lift), cssPerUnit);   // the frame is drawn lifted
     if (s.fade || this.defeat) return false;
     const hit = (r: { x: number; y: number; w: number; h: number }) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     if (hit(LEAVE_BTN)) {

@@ -559,6 +559,25 @@ function selectTab(name: string) {
   root.dataset.panel = name;
 }
 
+/**
+ * 2026-12-11 (Todd: the KO sled was half hidden behind the tab bar): tell the World how many canvas
+ * rows the HUD (top) and the tab bar (bottom, with the steering hint when shown) cover, so the sled
+ * is kept in the band between them. The canvas already stops above the system navigation bar.
+ */
+let chromeAt = -1e9;
+function measureWorldChrome(now = performance.now()) {
+  if (now - chromeAt < 1000) return;
+  chromeAt = now;
+  const c = canvas.getBoundingClientRect();
+  if (c.height <= 0) return;
+  const rows = 320 / c.height;
+  const mast = document.querySelector('.masthead')?.getBoundingClientRect();
+  const tabs = document.querySelector('.tabs')?.getBoundingClientRect();
+  const steer = steerBar.style.visibility === 'hidden' ? null : steerBar.getBoundingClientRect();
+  const navTop = Math.min(tabs?.top ?? c.bottom, steer && steer.height > 0 ? steer.top : Infinity);
+  world.setChrome(mast ? (mast.bottom - c.top) * rows : 0, (c.bottom - navTop) * rows);
+}
+
 /** Keep the sheet between the masthead and the tab bar so the tabs stay visible and tappable. */
 function measureChrome() {
   const box = root.getBoundingClientRect();
@@ -2389,6 +2408,7 @@ hint.addEventListener('click', hideHint);
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && handleBack()) { e.preventDefault(); e.stopPropagation(); } }, true);
 let fullResize = 0;
 window.addEventListener('resize', () => {
+  chromeAt = -1e9;
   if (sheet.open) measureChrome();
   // Full-screen map: a new buffer for the new shape (rotation, split screen).
   if (mapFull && panel === 'map') { clearTimeout(fullResize); fullResize = window.setTimeout(() => { if (mapFull && panel === 'map') showMap(); }, 150); }
@@ -2582,6 +2602,7 @@ function frame(now: number) {
     // t392u (Todd): the hint goes away for good the first time the player drags (saved with the game).
     if (input && !game.dragged) { game.dragged = true; save(); }
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) ? 'hidden' : '';
+    measureWorldChrome();
     world.update(dt, input);
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));
