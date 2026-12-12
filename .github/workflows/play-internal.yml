@@ -6,7 +6,7 @@ name: Play internal testing
 # versionCode = 1000 + run number (always above every code uploaded by hand: 1..4), versionName = 0.0.<run number>.
 on:
   push:
-    branches: [big-world, ci-play-internal]
+    branches: [big-world]
   workflow_dispatch:
 
 concurrency:
