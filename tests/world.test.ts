@@ -39,7 +39,7 @@ test('monsters and chests leave the map only by engaging / opening, or once well
     const le = e ? w.local(e.p) : null, lt = t ? w.local(t.p) : null;
     w.update(DT, f >= 30 * 50 && f < 30 * 70 ? 0.6 : 0);   // walk on, then steer away a while so some pass by
     if (e && W.enemy !== e) {
-      if (W.battle?.foe === e) engaged++;
+      if (W.battle?.foe === e || W.swatted === e) engaged++;   // [level-gap] a swat in passing is an engagement too
       else assert.ok(!onScreen(le!), `a monster vanished on screen at ${le!.side.toFixed(1)}, ${le!.fwd.toFixed(1)} (frame ${f}, inside ${!!W.inside}, travel ${!!W.travel}, defeat ${!!W.defeat}, opening ${!!W.opening}, enemy ${W.enemy?.name})`);
     }
     if (t && W.treasure !== t) {

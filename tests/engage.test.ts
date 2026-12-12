@@ -103,6 +103,7 @@ test('World: an overpowered party walks past the mushrooms instead of detouring 
   const w = quietWorld(g);
   const e = spawnOne(w);
   assert.equal(e.pick.choice, 'ignore');
+  e.swat = false;   // [level-gap] the step-round rule for groups near the party's level (far below: swatted, level-gap.test.ts)
   e.traits = { temper: 'passive', aggro: 0, speed: 0.6 };
   const floats: string[] = [], seen: string[] = [];
   w.events.on('encounter', (x: { outcome: string }) => seen.push(x.outcome));
@@ -126,6 +127,7 @@ test('World: a fast aggressive monster runs the party down and strikes first; a 
   // Fast: caught, ambushed, battle with the foes first in round one.
   let w = quietWorld(g);
   let e = spawnOne(w);
+  e.swat = false;   // [level-gap] chases are for groups near the party's level (far below ones never chase)
   e.traits = { temper: 'aggressive', aggro: 30, speed: pace * 1.4 };
   const seen: string[] = [];
   w.events.on('encounter', (x: { outcome: string }) => seen.push(x.outcome));
@@ -140,6 +142,7 @@ test('World: a fast aggressive monster runs the party down and strikes first; a 
   // Slow: the party turns away and outruns it.
   w = quietWorld(strong());
   e = spawnOne(w);
+  e.swat = false;
   e.traits = { temper: 'aggressive', aggro: 30, speed: pace * 0.7 };
   const floats: string[] = [], fled: string[] = [];
   w.events.on('encounter', (x: { outcome: string }) => fled.push(x.outcome));

@@ -51,7 +51,8 @@ test('Map marker: glides after the walking party, holds still in a fight', () =>
 
   // A fight: let an enemy come, then the marker holds still while the battle lasts.
   w.nextEnemy = w.clock;
-  for (let f = 0; f < 30 * 60 && !w.battle; f++) tick();
+  // [level-gap] This Lv 30 party would swat the home lands' monsters in passing: make them stand and fight.
+  for (let f = 0; f < 30 * 60 && !w.battle; f++) { if (w.enemy) w.enemy.swat = false; tick(); }
   assert.ok(w.battle, 'a fight started');
   for (let f = 0; f < 15; f++) tick();   // the ease settles (half a second)
   const at = tick();

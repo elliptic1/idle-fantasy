@@ -5,7 +5,7 @@
 // Pure: no DOM. The caller (main.ts) shows a confirm step with the quote, then calls applyHurry.
 import { offlineWalk } from './bigworld/offline';
 import { etaSeconds } from './bigworld/travel';
-import { awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, type Game } from './economy';
+import { awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
 import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
 
 /** Chests paid per hour skipped, and at most this many per Hurry (a day's worth). */
@@ -29,7 +29,7 @@ export interface HurryQuote extends HurryOption {
 export function hurryEta(g: Game) {
   const w = g.world, d = w?.dest;
   if (!w || !d || !Array.isArray(d.p)) return 0;
-  return etaSeconds(g.seed, w.p, d.p, 12);
+  return etaSeconds(g.seed, w.p, d.p, 12, partyLevel(g));
 }
 
 /**

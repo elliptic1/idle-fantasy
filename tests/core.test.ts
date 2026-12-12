@@ -282,6 +282,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
 
 test('offline walk: tile by tile for 600 tiles then the coarse walk, reveals fog, same fights and wipes as live play', async () => {
   const { offlineWalk, farming, FARM_RETRY } = await import('../src/bigworld/offline');
+  const { SPEED_MAX } = await import('../src/bigworld/level-gap');
   const { planet, danger } = await import('../src/bigworld/gen');
   const { angle, RADIUS, tangent } = await import('../src/bigworld/sphere');
   const seed = 2024;
@@ -293,7 +294,8 @@ test('offline walk: tile by tile for 600 tiles then the coarse walk, reveals fog
   const r = offlineWalk(g, 8 * 3600, 1e12);
   // Rev 7: real travel. 8 h at the idle pace (IDLE_PACE tiles/s, terrain and sea change it) is ~23,000 tiles,
   // unless the frontier stops the party first.
-  assert.ok(r.walked > 600 && r.walked <= 8 * 3600 * 0.8 * 1.6 + 600, `walked ${r.walked}`);
+  // [level-gap] A party far over the home lands walks them faster (up to SPEED_MAX).
+  assert.ok(r.walked > 600 && r.walked <= 8 * 3600 * 0.8 * 1.6 * SPEED_MAX + 600, `walked ${r.walked}`);
   assert.ok(r.cells > 50);
   assert.ok(angle(g.world.p, pl.spawn) * RADIUS <= r.walked + 1);
   assert.ok((g.world.trail?.length ?? 0) >= 2, 'the path is sampled for the Map');

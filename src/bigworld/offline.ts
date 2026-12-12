@@ -19,8 +19,9 @@ import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
 import {
-  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyPower, rates, retreatLevel, TRAVEL, type Game,
+  BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyLevel, partyPower, rates, retreatLevel, TRAVEL, type Game,
 } from '../economy';
+import { landGapOf, SWAT_GAP, travelSpeed } from './level-gap';
 // KO and healing (2026-12-11, FF rules): the same rules as live play (vitals.ts).
 import { badlyHurt, campRest, church, fieldCare, isHealer, needsRest, koCount, livingHp, livingOf, needsCare, newCareClock, restoreParty, SPRING_COOLDOWN, syncPool, takeHits, vitalsOf, wipePenalty, type CareEvent } from '../vitals';
 import { campById, campUnlocked } from './camps';
@@ -99,6 +100,8 @@ export interface WalkResult {
   stuck?: string;
   /** [t399u] Groups passed up as no test, groups kept clear of or outrun, and ambushes suffered. */
   skipped?: number; fled?: number; ambushes?: number;
+  /** [level-gap] Wild groups far below the party, swatted in passing (no stop, no harm). */
+  swatted?: number;
   /** t400u: landmark arrival moments played on the way (each costs ARRIVAL_SECS of game time). */
   arrivals?: number;
   /** Seconds the party spent stalled (beaten back, farming the last safe zone, or held at a wall). */
@@ -396,8 +399,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         }
       }
     }
-    t += TRAVEL;
-    koTime += TRAVEL * koCount(g) / 4;
+    // [level-gap] In lands the party has far outgrown the walk is faster (level-gap.ts), as it is live.
+    const D0 = danger(seed, p, pl.spawn), quick = travelSpeed(landGapOf(g, D0));
+    t += TRAVEL / quick;
+    koTime += TRAVEL / quick * koCount(g) / 4;
     // No HP comes back by walking (2026-12-11): healers, potions, and a walk to a healer when needed.
     between(TRAVEL);
     // Worn out: make camp until the standing heroes are well again (campRest; the KO'd stay down).
@@ -411,6 +416,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const meet = offlineEncounter(g, { seed, cycle, hp: badlyHurt(g) ? 0 : hp(), power, level: L, size, urgent: !!dest() && !farm, behind: farm });
     if (!meet.fight) {
       if (meet.outcome === 'fled') out.fled = (out.fled ?? 0) + 1; else out.skipped = (out.skipped ?? 0) + 1;
+      if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
+      continue;
+    }
+    // [level-gap] Far below the party: swatted in passing, no fight to stop for and no harm.
+    if (landGapOf(g, D) >= SWAT_GAP) {
+      out.swatted = (out.swatted ?? 0) + 1; t += 0.2;
       if ((stuck || parked || out.walked >= maxTiles) && sinceWipe > 300) break;
       continue;
     }
@@ -437,8 +448,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   }
 
   // [t399u] One line for the battles the party picked (a line per skip would drown the journal).
-  if (out.skipped || out.fled || out.ambushes) {
-    const bits = [out.skipped && `walked past ${out.skipped} easy group${out.skipped > 1 ? 's' : ''}`, out.fled && `kept clear of ${out.fled}`, out.ambushes && `was ambushed ${out.ambushes} time${out.ambushes > 1 ? 's' : ''}`].filter(Boolean);
+  if (out.skipped || out.fled || out.ambushes || out.swatted) {
+    const bits = [out.swatted && `swatted ${out.swatted} weak group${out.swatted > 1 ? 's' : ''} aside without stopping`, out.skipped && `walked past ${out.skipped} easy group${out.skipped > 1 ? 's' : ''}`, out.fled && `kept clear of ${out.fled}`, out.ambushes && `was ambushed ${out.ambushes} time${out.ambushes > 1 ? 's' : ''}`].filter(Boolean);
     note(`On the road the party ${bits.join(', ')}.`);
   }
   // Explore mode never takes the coarse walk (it would cross the area without lifting the fog):
@@ -491,7 +502,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       continue;
     }
     if (tr && angle(p, tr.ship!) * RADIUS <= Math.max(AT_SHIP, 60)) { board(tr); continue; }
-    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p) * dt);
+    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
     const dry = (dir: V3) => !gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400);
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):

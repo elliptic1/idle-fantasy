@@ -8,6 +8,8 @@ import type { VehicleId, Vehicles } from './water';
 export interface JournalEntry { id: string; kind: PoiKind; name: string; region: number; p: V3; at: number }
 export interface WorldSave {
   p: V3; f: V3; pole?: V3;
+  /** [level-gap] When the "outgrown this area" nudge last showed (ms) and in which region (level-gap.ts hintDue). */
+  gapHintAt?: number; gapHintZone?: number;
   /** chunkKey -> base64 of a 33-byte record: seen, water, blocked, dread masks (8 bytes each) + palette. */
   fog?: Record<string, string>;
   journal?: JournalEntry[];

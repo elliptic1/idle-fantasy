@@ -60,7 +60,7 @@ import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
 import { foundCards, statDeltas } from './ui/foundGear';
-import { applyBestStep, planBestParty } from './economy';
+import { applyBestStep, partyLevel, planBestParty } from './economy';
 import { foundGear, statPop, type FoundGearDeps } from './ui/foundGearView';
 import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
@@ -513,7 +513,7 @@ function hudDest() {
   el.hidden = !d;
   if (!d) { byId('hurry').hidden = true; return; }
   const now = performance.now();
-  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaSeconds(game.seed, world.pos, d.p, 12); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
+  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaSeconds(game.seed, world.pos, d.p, 12, partyLevel(game)); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
   // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
   const hb = byId('hurry');
   // Explore mode: the chip names the area, not a waypoint (and there is nothing to hurry to).
@@ -970,7 +970,7 @@ function armoryHint() {
   const next = world.nextArmory();
   const box = node('div', 'armory-banner');
   // "Tier 3 armory: Duskport, 2 days' walk" (Todd, 2026-12-11: the main quest leads past each one).
-  const hint = armoryHintText(next, next ? etaSeconds(game.seed, world.pos, next.place.p, 10) : 0);
+  const hint = armoryHintText(next, next ? etaSeconds(game.seed, world.pos, next.place.p, 10, partyLevel(game)) : 0);
   box.append(node('strong', '', hint.title), node('small', '', hint.detail));
   if (!next) return box;
   const find = button('Find on Map', 'small', () => { mapSelected = next.place.id; showMap(); });
@@ -1178,7 +1178,7 @@ const etaCache = new Map<string, number>();
 function etaTo(e: MapEntry) {
   if (!etaFrom || angle(etaFrom, world.pos) * RADIUS > 400) { etaFrom = world.pos; etaCache.clear(); }
   let t = etaCache.get(e.id);
-  if (t === undefined) { t = etaSeconds(game.seed, world.pos, e.p, 10); etaCache.set(e.id, t); }
+  if (t === undefined) { t = etaSeconds(game.seed, world.pos, e.p, 10, partyLevel(game)); etaCache.set(e.id, t); }
   return t;
 }
 
@@ -1543,7 +1543,7 @@ function showMap() {
     d.append(info, button('Stop', 'buy', () => { world.stopExplore(); save(); showMap(); }));
     content.append(d);
   } else if (dest) {
-    const left = etaSeconds(game.seed, world.pos, dest.p);
+    const left = etaSeconds(game.seed, world.pos, dest.p, 32, partyLevel(game));
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
     info.append(node('strong', '', `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
@@ -1627,7 +1627,7 @@ function walkThere(id: string, name: string, p: V3) {
   quests?.system.setAutopilot(false); // [quests] an explicit Walk there wins over Head toward quest
   world.walkTo(id, name, p);
   analytics.mapAction('walk_set');   // [analytics]
-  if (native && etaSeconds(game.seed, world.pos, p) > 3600) void askNotifications(game, 99).then(() => rescheduleNotifications(game));
+  if (native && etaSeconds(game.seed, world.pos, p, 32, partyLevel(game)) > 3600) void askNotifications(game, 99).then(() => rescheduleNotifications(game));
   else if (native) void rescheduleNotifications(game);
   mapSpot = null;
   save(); sheet.close(); refreshHud();
@@ -1772,7 +1772,7 @@ function glowTapCard(s: Spot) {
   const tiles = angle(world.pos, s.p) * RADIUS;
   card.append(head,
     node('small', 'map-note', 'At the far side of the world something burns, slow and steady as a heartbeat. No traveller\'s map shows what lies there.'),
-    node('small', '', `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`),
+    node('small', '', `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p, 32, partyLevel(game)))} on foot`),
     ...threatLines(s.p, s.danger));
   card.append(spotActions(() => walkThere(spotId(s.p), 'The red glow', s.p), s.p, false));
   return card;
@@ -1831,7 +1831,7 @@ function spotTapCard(s: Spot) {
   head.append(node('strong', '', hidden ? (s.water ? 'Unexplored waters' : 'Unexplored') : s.ground === s.biome ? s.biome : `${s.ground} · ${s.biome} nearby`), tapClose());
   const tiles = angle(world.pos, s.p) * RADIUS, here = tiles < 3;
   card.append(head, node('small', '', hidden ? (s.water ? 'Glimpsed through a gap in the clouds' : 'Shrouded in cloud') : s.regionName || 'Uncharted lands'),
-    node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p))} on foot`));
+    node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p, 32, partyLevel(game)))} on foot`));
   if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
   if (s.sails) card.append(node('small', 'map-note', game.world?.vehicles?.ship || game.world?.vehicles?.airship ? 'Crosses the sea: the ship (or the airship) from the coast.' : 'Across the sea: the party needs a ship first (main quest).'));
   card.append(...threatLines(s.p, s.danger));

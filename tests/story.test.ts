@@ -187,7 +187,7 @@ test('notification forecast: the same walk run ahead predicts leg milestones and
   assert.ok(boss, 'boss door predicted');
   assert.equal(boss.place, leg.site.name);
   const hours = (boss.at - now) / 3600_000;
-  const eta = etaSeconds(seed, p, leg.site.p) / 3600;
+  const eta = etaSeconds(seed, p, leg.site.p, 32, E.partyLevel(g)) / 3600;   // [level-gap] the party's own pace
   assert.ok(hours > eta * 0.6 && hours < eta * 1.6, `boss in ${hours.toFixed(0)} h, ETA ${eta.toFixed(0)} h`);
   for (let k = 1; k < ev.length; k++) assert.ok(ev[k].at >= ev[k - 1].at, 'in time order');
   // A weak party heading far out: the forecast says it gets stuck.

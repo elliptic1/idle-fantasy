@@ -1,5 +1,6 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
+import { easeSpeed, hintDue, landGapOf, levelGapOf, passThrough, strideRate, SWAT_NEXT, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
 import { earnGems, hasteMult } from './gems';
 import { gemTravelBlocker, planGemTravel } from './gemtravel';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
@@ -295,6 +296,8 @@ interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: numbe
 interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[];
   /** [t399u] Wild groups: temperament and pace, the party's call, and a chase under way (with its outcome). */
   traits?: FoeTraits; pick?: Pick; chase?: { outcome: 'caught' | 'escaped'; t: number; ambush: boolean }; passed?: boolean;
+  /** [level-gap] Far below the party: touching it swats it in passing (level-gap.ts), no stop, no chase. */
+  swat?: boolean;
   /** Left behind (bubble shown): it stays on the map until well off screen, and no longer matters. */
   left?: boolean;
   /** Which side of the way the party passes it on (+1 right, -1 left), chosen once (berth()). */
@@ -379,6 +382,8 @@ export interface InteriorHooks {
 interface Float { text: string; color: string; age: number; x: number; y: number }
 interface Fx { element: Element; age: number }
 interface Battle {
+  /** [level-gap] A swat in passing (level-gap.ts): resolved the same tick, no victory pause. */
+  swat?: boolean;
   /** The encounter; hp / max are the whole group's totals (the fight is won at 0). */
   foe: Target; hp: number; max: number; elapsed: number;
   /** [groups] Every member, leader first; KO'd members stay in the list with hp 0 (their turns are skipped). */
@@ -542,6 +547,12 @@ export class World {
   private h0 = -1;
   private room = 1;
   private walkT = 0;
+  /** [level-gap] The live walk multiplier in outgrown lands (level-gap.ts travelSpeed), eased. */
+  private gapMul = 1;
+  /** [level-gap] Next check for the "outgrown this area" nudge (clock seconds). */
+  private nextGapHint = 0;
+  /** [level-gap] The last foe swatted in passing (tests and the decision log). */
+  private swatted: Target | null = null;
   /** How hard the party is climbing (0 level ground .. 1 a steep rise ahead), smoothed. */
   private climb = 0;
   /** How steep the ground under the party is (0 level .. 1 a mountainside), smoothed: it bunches up. */
@@ -1023,7 +1034,7 @@ export class World {
     this.path = [];
     this.manualUntil = 0;
     const dest = this.game.world!.dest;
-    const eta = dest ? formatEta(etaSeconds(this.game.seed, p, target)) : '';
+    const eta = dest ? formatEta(etaSeconds(this.game.seed, p, target, 32, partyLevel(this.game))) : '';
     this.signals.toast({ title: `Heading for ${name}`, detail: dest ? `${eta} at idle pace, fights included. The party keeps walking while you are away. Drag to change course.` : 'The party will walk there on its own. Drag to change course.' });
   }
 
@@ -1105,6 +1116,7 @@ export class World {
     if (this.lookout) { this.updateLookout(dt); return; }
     if (this.clock >= this.nextRegionCheck) {
       this.nextRegionCheck = this.clock + 0.5; this.checkRegion();
+      this.checkGapHint();
       // Explore mode: an area finished while away is paid now; a resting party keeps its spot.
       const st = w.explore;
       if (st?.done) { if (!st.paid) this.payExplore(); if (!w.dest) this.restExplore(); }
@@ -1160,7 +1172,10 @@ export class World {
       // Water (water.ts): wading is slow going (WADE_SPEED); the canoe paddles and the ship sails.
       const wet = WATER[this.chart.tileAt(w.p)] === 1;
       // 2026-12-11: hauling the KO'd on the sled is slower going (vitals.ts dragSpeed).
-      const step = SPEED * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
+      // [level-gap] On foot in lands the party has far outgrown, the walk speeds up (level-gap.ts).
+      // Walking up to a chest, foe or traveller close by (seek.ts) is the normal pace: it turns and arrives as before.
+      this.gapMul = easeSpeed(this.gapMul, this.boat || this.inside || this.inTown || this.seekTarget ? 1 : travelSpeedAt(g, this.placeLevel), dt);
+      const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
       // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
       // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
       this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
@@ -1815,7 +1830,7 @@ export class World {
       const e = this.enemy;
       const goal = this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure;
       // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
-      const shy = e && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;
+      const shy = e && !e.swat && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;   // [level-gap] no stepping round a foe it swats
       const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
       const folk = this.chat ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
@@ -2971,11 +2986,16 @@ export class World {
       if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home);
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
       enemy.traits = foeTraits(g.seed, roll, archetype);
+      const wanted = questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat);
       enemy.pick = pickBattle(g, {
         hp: this.healGoal || badlyHurt(g) ? 0 : g.hp ?? 1, power: this.power, level: enemy.level ?? g.level, size: look.size, count: enemy.group?.length ?? 1,
         need: nextNeed(g), urgent: !!g.world!.dest, behind: farming(g.world!, this.power),
-        quest: questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat),
+        quest: wanted,
       });
+      // [level-gap] Far below the party (and not a rare or a kill-quest target): no stop, no chase;
+      // the party walks on, and touching it swats it in passing (swat()).
+      enemy.swat = passThrough({ gap: levelGapOf(g, enemy.level ?? g.level), boss, rare, quest: wanted, interior: !!this.inside });
+      if (enemy.swat) enemy.pick = { choice: 'ignore', why: 'trivial' };
       // [fieldtap] A rare is worth the detour even when it is no test (the Golden Jelly at level 17):
       // the party goes for it on its own; a tap sends it sooner. Too dangerous, it still needs a tap.
       if (rare && enemy.pick.choice === 'ignore') enemy.pick = { choice: 'fight', why: 'needed' };
@@ -2995,6 +3015,7 @@ export class World {
       }
       // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
       if (this.touchingFoe()) {
+        if (e.swat) { this.swat(e); return; }
         this.decide('bump', `touched ${e.name} (${e.pick?.choice ?? 'fight'}${e.chase ? `, chase ${e.chase.outcome}` : ''}): fight`);
         if (this.passingUp(e)) {
           this.events.emit('encounter', { name: e.name, choice: e.pick!.choice, outcome: 'touched', text: `Walked into ${e.name}!` });
@@ -3011,7 +3032,7 @@ export class World {
           if (d > 26) { this.dropFoe('out of range'); }
           return;
         }
-        if (!e.chase && e.traits && provoked(e.traits, d)) {
+        if (!e.chase && !e.swat && e.traits && provoked(e.traits, d)) {
           const pace = partyPace(g);
           e.chase = { outcome: chase(e.traits, pace), t: 0, ambush: ambushed(e.traits, pace) };
           this.decide('chase', `${e.name} gives chase at ${d.toFixed(1)} tiles: it will ${e.chase.outcome === 'caught' ? 'catch the party' : 'fall behind'}`);
@@ -3170,6 +3191,47 @@ export class World {
     this.enemy = { p: this.ahead(10, kind === 'rare' ? 0.4 : 3), look: kind === 'rare' ? look : { ...look, size: 1, shiny: false }, name: s.name, boss: false, level: g.level, rare: kind === 'rare',
       traits: { temper: 'passive', aggro: 0, speed: 1 }, pick: { choice: kind === 'rare' ? 'fight' : 'ignore', why: 'trivial' }, born: this.clock };
     return true;
+  }
+
+  /**
+   * [level-gap] Todd 2026-12-12: "Even if monsters run up to me and we make contact, I shouldn't have
+   * to stop to fight them if they're so far below my level." A swat in passing: the foe falls at once
+   * through the normal kill path (startBattle + finish: kill events, quest progress, bestiary, XP at
+   * the level-gap falloff, drops, analytics), with a small hit and no stop or victory pause.
+   */
+  private swat(e: Target) {
+    this.decide('swat', `${e.name}: swatted in passing (gap ${levelGapOf(this.game, e.level ?? this.game.level).toFixed(1)})`);
+    this.startBattle(e);
+    const b = this.battle;
+    this.enemy = null;
+    if (!b) return;
+    b.swat = true;
+    this.swatted = e;
+    for (const m of b.foes) m.hp = 0;
+    b.hp = 0; b.dealt = b.max;
+    this.finish(true);
+    this.heroFloats.push({ text: 'swat!', color: '#ffd27a', age: 0, x: 0, y: -12 });
+    this.signals.sound('hit');
+    this.nextEnemy = this.clock + SWAT_NEXT;
+  }
+
+  /**
+   * [level-gap] The nudge onward: far over the lands' level, once per zone entry and at most every
+   * HINT_COOLDOWN_MS (persisted in the save), a toast naming the way to lands that fit the party.
+   */
+  private checkGapHint() {
+    const g = this.game, w = g.world!;
+    if (this.clock < this.nextGapHint) return;
+    this.nextGapHint = this.clock + 5;
+    if (this.inside || this.inTown || this.battle || this.flight || this.travel || this.opening || this.resting || this.region < 0) return;
+    const now = Date.now();
+    if (!hintDue(landGapOf(g, this.placeLevel), this.region, now, w)) return;
+    const h = zoneHintFor(g, this.pos, this.heading);
+    if (!h) return;
+    w.gapHintAt = now; w.gapHintZone = this.region;
+    this.weakHintAt = this.clock;   // the generic "too easy here" hint keeps its distance
+    this.decide('hint', `outgrown: ${h.detail} (${Math.round(h.tiles)} tiles)`);
+    this.signals.toast({ title: h.title, detail: h.detail, tone: 'region' });
   }
 
   /** Forget the current wild group (well off screen): a short lull before the next. */
@@ -3663,7 +3725,7 @@ export class World {
       return;
     }
     if (!won) return;
-    if (!this.inside || this.inside.squad) this.victoryT = 0.7;
+    if (!b.swat && (!this.inside || this.inside.squad)) this.victoryT = 0.7;
     // Every member counts as a kill (quests, achievements); the battle counts once for renown.
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
@@ -3682,7 +3744,7 @@ export class World {
     const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now()) * firstFightXp(g.totalKills)) * restMult(g.world?.rested, Date.now()) * xpShare(g), 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
-    } else if (weakFoesHint(g, this.clock, this.weakHintAt)) {
+    } else if (!b.swat && weakFoesHint(g, this.clock, this.weakHintAt)) {
       // Outgrown lands: now and then (not every fight) a gentle nudge onward, never a cap.
       this.weakHintAt = this.clock;
       this.signals.toast({ ...WEAK_FOES_HINT, tone: 'region' });
@@ -4216,7 +4278,7 @@ export class World {
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.
     const b = this.battle, d = this.defeat;
     if (!b) partyFrame(this.clock, g, null);
-    if (this.moving) this.walkT += dt * (1 - 0.3 * this.climb);   // shorter, slower steps uphill
+    if (this.moving) this.walkT += dt * (1 - 0.3 * this.climb) * strideRate(this.gapMul);   // [level-gap] a brisker step when the walk is sped up   // shorter, slower steps uphill
     if (pc) {
       const hs = cam.heroScale;
       if (this.flight) {
@@ -4265,7 +4327,7 @@ export class World {
         const obsNear = this.nearFeet(pc);
         // A group the party passes up: the heroes dodge round it (soft, contact.ts); touching it is a fight.
         const e = this.enemy;
-        if (e && !e.left && this.passingUp(e) && e.chase?.outcome !== 'caught') for (const q of this.foeBodiesNow()) obsNear.push(q);
+        if (e && !e.left && !e.swat && this.passingUp(e) && e.chase?.outcome !== 'caught') for (const q of this.foeBodiesNow()) obsNear.push(q);
         const feetAt = this.sidestep.step(this.stepBase, hx, hy, hrx, hry, obsNear, dt, this.stepAt);
         this.stepAtT = this.clock;
         // 2026-12-11: the KO'd ride the sled (sled.ts) behind the rearmost haulers, not in the line.

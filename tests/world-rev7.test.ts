@@ -173,7 +173,7 @@ test('Walk there: offline time walks the real route and arrives; the way past th
   g.world = freshWorld(seed);
   const target = all[1];
   g.world.dest = { id: target.id, name: target.name, p: target.p };
-  const need = etaSeconds(seed, pl.spawn, target.p);
+  const need = etaSeconds(seed, pl.spawn, target.p, 32, 12);   // [level-gap] a Lv 12 party's pace
   const r = offlineWalk(g, need * 1.6 + 1800, 1e12);
   assert.equal(r.arrived, target.name, `arrived (walked ${r.walked}, halted: ${r.halted})`);
   assert.ok(angle(g.world.p, target.p) * RADIUS < 80, 'at the place');
