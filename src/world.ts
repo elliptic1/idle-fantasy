@@ -167,6 +167,8 @@ const QUEST_DOOR = 4;
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
+/** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
+const ARRIVED_REACH = 7;
 /** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
 const BUBBLE_TOP = 74;
 /** t381u: seconds the party waits at an armory counter (longer while the shop sheet is open, up to this). */
@@ -2414,7 +2416,10 @@ export class World {
     const now = Date.now();
     for (const q of this.walkChart.pois) {
       const l = this.local(q.p);
-      if (Math.hypot(l.side, l.fwd) > (this.seeking(q.id) ? DEST_REACH : PLACE_REACH)) continue;
+      // Just arrived where it was sent but held off by a fight there: anywhere in the town's own
+      // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
+      const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH : PLACE_REACH;
+      if (Math.hypot(l.side, l.fwd) > reach) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
@@ -2945,6 +2950,9 @@ export class World {
   private explore(dt = 1 / 30) {
     const g = this.game;
     // lookout.ts: a fresh party walks a little way from the start before anything appears.
+    // Just arrived where it was sent (arrivedAt): no new group springs up to hold it out of the
+    // place while it walks in (a quest-wanted spawn kept a party from entering its town).
+    if (!this.enemy && this.clock >= this.nextEnemy && this.arrivedAt && this.clock < this.arrivedAt.until) { this.nextEnemy = this.clock + 1; return; }
     if (!this.enemy && this.clock >= this.nextEnemy && startCalm(g.totalKills, angle(this.pos, this.planet.spawn) * RADIUS)) { this.nextEnemy = this.clock + 1; return; }
     if (!this.enemy && this.clock >= this.nextEnemy) {
       const roll = hash(g.seed, ++this.spawnCount, this.region);
