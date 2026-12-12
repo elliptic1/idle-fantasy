@@ -95,6 +95,7 @@ import { JOBS } from './jobs/data';
 import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
 import { footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
+import { HaulRig, type HaulPose } from './bigworld/haul';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
@@ -534,6 +535,9 @@ export class World {
   private drift: Drift | null = null;
   /** Each hero steering round trunks and rocks on its own (sidestep.ts): visual offsets only. */
   private readonly sidestep = new Sidestep();
+  /** The KO sled's crew (pullers, ropes, sled) steering round trunks and rocks as one rigid unit (haul.ts). */
+  private readonly haulRig = new HaulRig();
+  private readonly haulPose: HaulPose = { pullers: [], front: { x: 0, y: 0 }, tail: { x: 0, y: 0 } };
   /** Walking up to a chest or foe close by (seek.ts): the target, pace factor, and the sharp turn. */
   private seekTarget: V3 | null = null;
   private seekPace = 1;
@@ -800,7 +804,7 @@ export class World {
     // Fast travel mid-flight: the airship sets down at its landing and waits there.
     if (this.flight) this.game.world!.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, this.game.world!.vehicles, false) ?? p };
     this.flight = null; this.game.world!.flight = undefined;
-    this.sidestep.reset();
+    this.sidestep.reset(); this.haulRig.release();
     this.reset();
     this.checkRegion(true);
     this.ambSnap = true;
@@ -1406,9 +1410,9 @@ export class World {
    * the screen, so behind is nearer the camera), roped to their hands.
    */
   private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
-    haul: { x: number; y: number; d: number; k: number }[], riders: number[]) {
+    haul: { x: number; y: number; d: number; k: number }[], riders: number[], anchor: { x: number; y: number; d: number } | null = null) {
     const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2), down = { x: 0, y: 1 };
-    const k0 = rear[0].k, x0 = rear.reduce((t, h) => t + h.x, 0) / rear.length, y0 = rear[0].y + SLED_GAP * k0;
+    const k0 = rear[0].k, x0 = anchor ? anchor.x : rear.reduce((t, h) => t + h.x, 0) / rear.length, y0 = anchor ? anchor.y : rear[0].y + SLED_GAP * k0;
     // Framing (Todd 2026-12-11): the sled trails below the party, toward the tab bar. Lift the view up to
     // the bar's height so it clears it (drawWorld blits the frame up), then fit what is left (fitSled).
     const reach = sledScreenBox(x0, y0, k0, riders.length, down).y1 - (H - this.chrome.bottom - SLED_MARGIN);
@@ -1416,7 +1420,7 @@ export class World {
     const f = fitSled(x0, y0, k0, riders.length, down, this.viewBand(), (SLED_GAP - 4) * k0);
     const k = f.k, x = f.x, y = f.y, L = Math.round(this.lift), sb = sledScreenBox(x, y, k, riders.length, down);
     this.sledShown = { x0: sb.x0, y0: sb.y0 - L, x1: sb.x1, y1: sb.y1 - L, k };
-    at({ d: rear[0].d - 0.35, x, y }, k, () => {
+    at({ d: anchor ? anchor.d - 0.2 : rear[0].d - 0.35, x, y }, k, () => {
       for (const h of rear) drawRope(ctx, (h.x - x) / k + 3, (h.y - y) / k - 12, 0, 1, this.clock);
       drawSled(ctx, g, riders, this.clock, this.moving, down);
     }, 0, true);
@@ -2661,7 +2665,7 @@ export class World {
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       this.scout.set('walk');
-      this.sidestep.reset();
+      this.sidestep.reset(); this.haulRig.release();
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
       this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
@@ -4140,9 +4144,22 @@ export class World {
         this.stepAtT = this.clock;
         // 2026-12-11: the KO'd ride the sled (sled.ts) behind the rearmost haulers, not in the line.
         const sled = !d && !b ? sledPlan(vitalsOf(g).ko) : null;
-        const haul: { x: number; y: number; d: number; k: number }[] = [];
+        const haul: { x: number; y: number; d: number; k: number; dx: number; dy: number }[] = [];
+        // 2026-12-12 (Todd: the sled ropes went right through trees when the two pullers passed either
+        // side): the rearmost haulers, their ropes and the sled steer round trunks as ONE rigid crew
+        // (haul.ts), one lane for all of it, narrowing in tight gaps, instead of each puller on its own.
+        const pull = sled && sled.riders.length && sled.haulers.length ? sled.haulers.slice(-2) : [];
+        if (pull.length) {
+          const pose = this.haulRig.step(pull.map(i => this.stepBase[i]), pull.map(i => feetAt[i]), hx, hy, hrx, hry, obsNear, dt, sled!.riders.length, this.haulPose);
+          pull.forEach((i, k) => {
+            feetAt[i].x = pose.pullers[k].x; feetAt[i].y = pose.pullers[k].y;
+            // A sled that ends hands the heroes back to their own stepping from where they stand.
+            this.sidestep.off[i].x = feetAt[i].x - this.stepBase[i].x; this.sidestep.off[i].y = feetAt[i].y - this.stepBase[i].y;
+          });
+        } else this.haulRig.release();
         for (let i = 3; i >= 0; i--) {
           let s = proj(feetAt[i].x, feetAt[i].y);
+          const s0 = s ? { x: s.x, y: s.y } : null;
           // Arrival (t400u): the party gathers round the landmark as it would round a foe.
           if (s && arr && arrC && arr.k > 0) {
             const o = ARRIVAL_SPOTS[i], t = proj(arrC.x + g3.fx * o.fwd + g3.rx * o.side, arrC.y + g3.fy * o.fwd + g3.ry * o.side);
@@ -4167,7 +4184,7 @@ export class World {
           const hop = this.victoryT > 0 ? 1 : 0;   // GB-136: party.ts's victory dance does the hopping
           if (this.campScene.shown) { this.heroAt[i] = { x: spot.x, y: spot.y, d: spot.d }; continue; }   // GB-137: drawCampStage() draws them
           if (sled?.riders.includes(i)) continue;
-          if (sled?.riders.length) haul.push({ x: spot.x, y: spot.y, d: spot.d, k: hs + (HERO_SCALE - hs) * k });
+          if (sled?.riders.length && (!pull.length || pull.includes(i))) haul.push({ x: spot.x, y: spot.y, d: spot.d, k: hs + (HERO_SCALE - hs) * k, dx: s0 ? spot.x - s0.x : 0, dy: s0 ? spot.y - s0.y : 0 });
           at(spot, hs + (HERO_SCALE - hs) * k, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             if (fall) ctx.rotate(fall * (i % 2 ? 1.45 : -1.45));
@@ -4181,7 +4198,12 @@ export class World {
             ctx.globalAlpha = 1;
           }, 0, true);
         }
-        if (sled && sled.riders.length && haul.length) this.drawSledBehind(at, haul, sled.riders);
+        if (sled && sled.riders.length && haul.length) {
+          // The sled rides where the crew put it (chart point behind the pullers), moved as the pullers' own screen spots were (arrival, after a fight).
+          const pf = pull.length ? proj(this.haulPose.front.x, this.haulPose.front.y) : null;
+          const anchor = pf ? { x: pf.x + haul.reduce((t, h) => t + h.dx, 0) / haul.length, y: pf.y + haul.reduce((t, h) => t + h.dy, 0) / haul.length, d: pf.d } : null;
+          this.drawSledBehind(at, haul, sled.riders, anchor);
+        }
       }
       if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
