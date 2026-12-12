@@ -872,3 +872,9 @@ body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .2
 @keyframes fg-pop { 0% { transform: translateY(calc(4 * var(--px))) scale(.6); opacity: 0; } 20% { transform: translateY(0) scale(1.25); opacity: 1; }
   35% { transform: scale(1); } 75% { opacity: 1; } 100% { transform: translateY(calc(-8 * var(--px))); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .fg-pop .fg-stat { animation: none; } }
+
+/* "Upgrade best" run: a one-line note above the doll naming who is being done (main.ts runBestParty). */
+.best-note { margin: 0 0 calc(2 * var(--px)); padding: calc(1.5 * var(--px)) calc(2 * var(--px)); border: var(--px) solid var(--gold); background: #ffd04a22;
+  font: 700 var(--fs-s)/1.15 var(--font); color: var(--gold-hi); text-align: center; }
+.best-note.same { border-color: var(--ink); background: #00000038; color: var(--text-dim); }
+.doll-slot.just-forged .doll-pic { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold), inset 0 0 0 var(--px) #00000066; }

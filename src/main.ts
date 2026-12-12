@@ -59,6 +59,7 @@ import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
 import { foundCards, statDeltas } from './ui/foundGear';
+import { applyBestStep, planBestParty } from './economy';
 import { foundGear, statPop, type FoundGearDeps } from './ui/foundGearView';
 import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
@@ -1018,22 +1019,102 @@ function updateGear() {
     if (b) b.disabled = slotButton(game, i).disabled;
     document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
   });
-  byId<HTMLButtonElement>('upgrade-best').disabled = best < 0;
+  byId<HTMLButtonElement>('upgrade-best').disabled = bestRun !== null || (best < 0 && !stashed(game).length);
+}
+
+// ---- "Upgrade best" as a visible run across the party (Todd, 2026-12-12) -----------------------
+/** Set while the run plays; a tap anywhere sets skip (the rest finishes at once, nothing is lost). */
+let bestRun: { skip: boolean; wake: (() => void) | null } | null = null;
+const BEST_FLASH_MS = 700, BEST_SAME_MS = 350, BEST_PAGE_MS = 250;
+const bestWait = (run: NonNullable<typeof bestRun>, ms: number) => run.skip ? Promise.resolve() : new Promise<void>(res => {
+  const t = setTimeout(res, ms);
+  run.wake = () => { clearTimeout(t); res(); };
+});
+
+function refreshFound() {
+  const sec = document.querySelector('.found-gear'), next = foundGear(foundDeps());
+  if (sec) next ? sec.replaceWith(next) : sec.remove();
+}
+
+/**
+ * Starting on the hero shown, equip their found gear and buy their best upgrades with a short flash on
+ * the slots that changed, page to the next hero, and so on through the party; it stays on the last
+ * one. A hero with nothing to do gets an "Already best" note for a moment. Each step is the plain
+ * economy step (planBestParty / applyBestStep), so the total is what Upgrade best always gave.
+ */
+async function runBestParty() {
+  if (bestRun) return;
+  const steps = planBestParty(game, dollHero());
+  if (!steps.some(s => s.equips.length || s.levels.length)) {
+    sfx('upgrade');
+    showNotice({ title: 'Already best', detail: 'Nothing to equip, and no upgrade you can afford yet.' });
+    return;
+  }
+  const run = { skip: false, wake: null as (() => void) | null };
+  bestRun = run;
+  let spentTotal = 0, upgradesTotal = 0, equippedTotal = 0;
+  const onDown = () => {
+    run.skip = true; run.wake?.();
+    // The tap that skips must not also press whatever is under it.
+    const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
+    document.addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener('click', stop, true), 600);
+  };
+  document.addEventListener('pointerdown', onDown, { capture: true, once: true });
+  updateGear();
+  const note = node('div', 'best-note');
+  note.setAttribute('role', 'status');
+  note.setAttribute('aria-live', 'polite');
+  document.querySelector('.doll-wrap')?.before(note);
+  try {
+    let paged = false;
+    for (const step of steps) {
+      if (panel !== 'gear') run.skip = true;   // they left the screen: finish quietly
+      const hero = step.hero, name = heroNames[hero], did = step.equips.length + step.levels.length > 0;
+      if (!run.skip) {
+        if (paged) { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero)); updateGear(); await bestWait(run, BEST_PAGE_MS); }
+        note.textContent = did ? name + ': equipping the best gear…' : name + ': already best';
+        note.classList.toggle('same', !did);
+      }
+      paged = true;
+      const gs0 = tele.gearScore(game), gold0 = game.gold;
+      const r = applyBestStep(game, step);
+      for (const i of r.equipped) tele.equip(game, i, gs0, 'manual');
+      if (r.upgrades) tele.gearUpgrade(game, null, gold0 - game.gold, r.upgrades, 'best');
+      spentTotal += r.spent; upgradesTotal += r.upgrades; equippedTotal += r.equipped.length;
+      if (run.skip) continue;
+      if (did) {
+        save();
+        refreshHud();
+        refreshFound();
+        document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero));
+        for (const i of [...step.equips, ...step.levels.map(l => l.slot)]) document.getElementById('row-' + i)?.classList.add('just-forged');
+        const bits = [r.equipped.length ? r.equipped.length + ' equipped' : '', r.upgrades ? r.upgrades + (r.upgrades > 1 ? ' upgrades' : ' upgrade') : ''].filter(Boolean);
+        note.textContent = name + ': ' + bits.join(', ');
+        sfx(r.equipped.length ? 'loot' : 'upgrade');
+        updateGear();
+        await bestWait(run, BEST_FLASH_MS);
+      } else await bestWait(run, BEST_SAME_MS);
+    }
+  } finally {
+    document.removeEventListener('pointerdown', onDown, true);
+    bestRun = null;
+    note.remove();
+    save();
+    refreshHud();
+    if (panel === 'gear') { gearDoll(dollDeps(), steps[steps.length - 1].hero); showGear(); }   // stays on the last hero
+    if (upgradesTotal || equippedTotal) {
+      sfx('upgrade');
+      const parts = [equippedTotal ? equippedTotal + ' found item' + (equippedTotal > 1 ? 's' : '') + ' equipped' : '', upgradesTotal ? upgradesTotal + ' upgrade' + (upgradesTotal > 1 ? 's' : '') + ' forged' : ''].filter(Boolean);
+      showNotice({ title: parts.join(' · '), detail: 'The best gear for the whole party.' });
+    }
+  }
 }
 
 function showGear() {
   showSheet('gear', 'Gear');
   const top = poolBar('pool-gold', 'gold', 'gold to spend');
-  const best = button('Upgrade best', 'gold-button small', () => {
-    const gold0 = game.gold;
-    const n = upgradeBest(game);
-    if (!n) return;
-    tele.gearUpgrade(game, null, gold0 - game.gold, n, 'best');
-    sfx('upgrade');
-    showNotice({ title: `${n} upgrade${n > 1 ? 's' : ''} forged`, detail: 'Gold spent on the best-value gear.' });
-    save();
-    showGear();
-  });
+  const best = button('Upgrade best', 'gold-button small', () => { void runBestParty(); });
   best.id = 'upgrade-best';
   top.append(best);
   // No look gallery or 'new shape every N levels' explainer: new looks are a surprise when reached.

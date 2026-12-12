@@ -839,6 +839,51 @@ export function upgradeBest(g: Game) {
   return bought;
 }
 
+// ---- Upgrade best, one hero at a time (Todd, 2026-12-12: "it will push the button on one character
+// screen and then go to the next character screen so that I can just see it happen") -------------
+/** What "Upgrade best" does for one hero: found items to equip, and rows to level up to a level. */
+export interface BestStep {
+  hero: number;
+  /** Gear rows whose found item gets equipped (before any levelling). */
+  equips: number[];
+  /** Gear rows to level up to `to`. */
+  levels: { slot: number; to: number }[];
+}
+/**
+ * The whole "Upgrade best" run as one step per hero, starting at hero `first` and wrapping round.
+ * It is the old all-party result: equip every found item, then spend gold on the best-value upgrades
+ * (same loop as upgradeBest), worked out on a copy so nothing changes (and no ledger line is written)
+ * until each step is applied.
+ */
+export function planBestParty(g: Game, first = 0): BestStep[] {
+  const sim = structuredClone(g) as Game;
+  const n = g.heroes.length;
+  const equips: number[] = stashed(sim);
+  for (const i of equips) equipFound(sim, i);
+  for (let b = bestUpgrade(sim); b >= 0 && canUpgrade(sim, b); b = bestUpgrade(sim)) {
+    sim.gold -= upgradeCost(b, sim.gear[b]);
+    sim.gear[b].level++;
+  }
+  return Array.from({ length: n }, (_, k) => {
+    const hero = (first + k) % n;
+    const rows = [0, 1, 2].map(j => hero * 3 + j);
+    return {
+      hero,
+      equips: equips.filter(i => rows.includes(i)),
+      levels: rows.filter(i => sim.gear[i].level > g.gear[i].level).map(slot => ({ slot, to: sim.gear[slot].level })),
+    };
+  });
+}
+/** Do one hero's step for real. Safe to repeat: a second call finds nothing left to equip or buy. */
+export function applyBestStep(g: Game, step: BestStep) {
+  const equipped: number[] = [];
+  let upgrades = 0;
+  const gold0 = g.gold;
+  for (const slot of step.equips) if (equipFound(g, slot)) equipped.push(slot);
+  for (const { slot, to } of step.levels) while (g.gear[slot].level < to && upgrade(g, slot)) upgrades++;
+  return { equipped, upgrades, spent: gold0 - g.gold };
+}
+
 // ---- loot -------------------------------------------------------------------
 export function gearType(g: Game, i: number): GearType {
   const ji = g.heroes[Math.floor(i / 3)].job;
