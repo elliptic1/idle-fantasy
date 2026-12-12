@@ -20,7 +20,8 @@ export const tooSteep = (alt: ArrayLike<number> | undefined, i: number, j: numbe
 export interface Cell { x: number; y: number }
 const SQRT2 = Math.SQRT2;
 
-export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, maxNodes = 6000): Cell[] {
+/** `alt` (quarter tiles): steps steeper than SLOPE_MAX are not taken (tooSteep), as in flood. */
+export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, maxNodes = 6000, alt?: ArrayLike<number>): Cell[] {
   const n = size * size;
   const g = new Float32Array(n).fill(Infinity);
   const from = new Int32Array(n).fill(-1);
@@ -81,6 +82,7 @@ export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, 
         if (closed[j] || BLOCKED[tiles[j]]) continue;
         // No corner cutting past blocked tiles.
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
+        if (tooSteep(alt, i, j, !!(dx && dy))) continue;
         const ng = g[i] + (dx && dy ? SQRT2 : 1);
         if (ng < g[j]) { g[j] = ng; from[j] = i; push(ng + h(j), j); }
       }
@@ -197,18 +199,20 @@ export interface RoutePlan {
   turn: number;
 }
 
-/** True if the walkable region around (x, y) does not reach the chart's border. */
-function enclosed(tiles: Uint8Array, size: number, x: number, y: number) {
+/** True if the walkable region around (x, y) does not reach the chart's border (steps too steep to walk, given `alt`, wall it in too). */
+function enclosed(tiles: Uint8Array, size: number, x: number, y: number, alt?: ArrayLike<number>) {
   const seen = new Uint8Array(size * size), stack = [y * size + x];
   seen[stack[0]] = 1;
   while (stack.length) {
     const i = stack.pop()!, cx = i % size, cy = (i - cx) / size;
     if (cx === 0 || cy === 0 || cx === size - 1 || cy === size - 1) return false;
-    for (const j of [i - 1, i + 1, i - size, i + size]) if (!seen[j] && !BLOCKED[tiles[j]]) { seen[j] = 1; stack.push(j); }
+    for (const j of [i - 1, i + 1, i - size, i + size]) if (!seen[j] && !BLOCKED[tiles[j]] && !tooSteep(alt, i, j, false)) { seen[j] = 1; stack.push(j); }
   }
   return true;
 }
 
+/** Exit score added per tile of climb to a chart-edge exit (radians of bearing): 20 tiles up weighs like 0.4 rad off course. */
+const EXIT_CLIMB = 0.02;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
@@ -238,7 +242,7 @@ export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { 
   const sx = start.x, sy = start.y;
   // A goal that cannot be reached and is not worth a detour off the chart: in a valley ringed by
   // mountains that close within the chart, or in rock. Then the nearest point is the honest answer.
-  const walled = final && inside && (BLOCKED[tiles[gy * size + gx]] || enclosed(tiles, size, gx, gy));
+  const walled = final && inside && (BLOCKED[tiles[gy * size + gx]] || enclosed(tiles, size, gx, gy, alt));
   if (!walled) {
     const want = Math.atan2(goal.y - sy, goal.x - sx);
     const e0 = 2, e1 = size - 3;
@@ -250,7 +254,10 @@ export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { 
       if (Math.hypot(x - sx, y - sy) < 10) continue;
       const t = wrap(Math.atan2(y - sy, x - sx) - want);
       // Keep to the committed side unless this exit is nearly straight on.
-      const s = Math.abs(t) + (side && Math.sign(t) !== side && Math.abs(t) > 0.3 ? Math.PI : 0) + fl.dist[i] * 1e-4;
+      // An exit high up a range (its altitude over the start's) costs a little: what lies past the
+      // chart's edge is unknown, and a climb toward it may well end at a wall (the long route checks).
+      const climb = alt ? Math.max(0, alt[i] - alt[fl.start]) / 4 : 0;
+      const s = Math.abs(t) + (side && Math.sign(t) !== side && Math.abs(t) > 0.3 ? Math.PI : 0) + fl.dist[i] * 1e-4 + climb * EXIT_CLIMB;
       if (s < bestS) { bestS = s; best = i; bestT = t; }
     }
     if (best >= 0) {

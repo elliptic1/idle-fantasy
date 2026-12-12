@@ -361,8 +361,8 @@ export class Chart {
 const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
   'pois', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
 
-/** Weight of a trail cell beside the path's centre line (path, 0..255). */
-export const PATH_SIDE = 140;
+/** Weight of a trail cell beside the path's centre line (path, 0..255), and of one beside that (the soft edge). */
+export const PATH_SIDE = 170, PATH_EDGE = 70;
 /**
  * The drawn path of the trails in a chart (Chart.path): Zhang-Suen thinning of the Road cells to a
  * one-cell centre line, then its 4-neighbours on the trail at PATH_SIDE. A few passes over the chart's cells
@@ -406,5 +406,11 @@ function* trailPathSteps(tiles: Uint8Array, out: Uint8Array, W: number): Generat
     if (!thin[k]) continue;
     out[k] = 255;
     for (const j of [k - 1, k + 1, k - W, k + W]) if (j >= 0 && j < W * W && tiles[j] === Tile.Road && out[j] < PATH_SIDE) out[j] = PATH_SIDE;
+  }
+  // A soft outer edge (Todd 2026-12-12: the trail was a thin line the party spilled off): trail cells
+  // next to the path's sides fade the dirt out into the ground (ground3d blends by this weight).
+  for (let k = 0; k < W * W; k++) {
+    if (out[k] !== PATH_SIDE) continue;
+    for (const j of [k - 1, k + 1, k - W, k + W]) if (j >= 0 && j < W * W && tiles[j] === Tile.Road && out[j] < PATH_EDGE) out[j] = PATH_EDGE;
   }
 }

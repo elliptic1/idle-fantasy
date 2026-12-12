@@ -118,7 +118,12 @@ export function slopeOf(f: ArrayLike<number>, du: ArrayLike<number>, dv: ArrayLi
 // and |grad u| <= 1, no walk along a trail is steeper than TRAIL_GRADE_MAX whatever the mountain does.
 // Which family carries the trail is decided on each corridor's centre line, so it is the same right
 // across the corridor (a family switching part way across a flank broke the trails).
-export const TRAIL_SPACING = 64, TRAIL_A = 10, TRAIL_R = 10, TRAIL_HALF = 1.3;
+// TRAIL_HALF (Todd 2026-12-12: the four heroes did not fit on the thin trail): 1.45 tiles of height
+// either side of a leg (was 1.3), about three tiles across the slope, room for the party two by two
+// (world.ts updateRoom folds it to 2x2 on a mountain trail). Wider regrades the band's edges into steps
+// steeper than SLOPE_MAX (tests/mountains3, from 1.9) and reshapes the land the offline walk crosses
+// (tests/explore-mode, from 1.5).
+export const TRAIL_SPACING = 64, TRAIL_A = 10, TRAIL_R = 10, TRAIL_HALF = 1.45;
 /** Each leg ends in a flat landing this long (tiles of u), where it meets the next leg at one height: the hairpin. */
 export const TRAIL_LANDING = 2.5;
 /** Steepest walk along a trail (tiles per tile). */
@@ -336,6 +341,20 @@ export function altitudeAt(seed: number, face: number, i: number, j: number) {
   if (!inRange(f, sea)) return h;
   const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl);
   return th === th ? trailGround(h, th, sl) : h;
+}
+/**
+ * Tile class (before water and altitude biomes, as baseTerrain) and altitude (tiles, as altitudeAt)
+ * of tile (face, i, j), in one pass over its fields: the long-range planner's tile-level check of a
+ * crossing (route.ts) samples thousands of tiles this way, far cheaper than whole chunks.
+ */
+export function walkSample(seed: number, face: number, i: number, j: number, out: { tile: number; alt: number }) {
+  const pl = planet(seed), sea = pl.seaLevel;
+  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), p = tileCenter(face, i, j);
+  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, p));
+  const th = inRange(f, sea) ? trailHeight(seed, sea, face, i, j, h, sl) : NaN;
+  out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
+  out.alt = th === th ? trailGround(h, th, sl) : h;
+  return out;
 }
 /** Trail height for a tile with fields f at p (slope sl), NaN off the trail or outside the ranges. */
 function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: number, i: number, j: number, sl: number) {

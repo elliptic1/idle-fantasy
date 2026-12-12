@@ -15,7 +15,7 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
@@ -44,7 +44,7 @@ import { angle, bearingTo, cross, dot, faceCoords, faceOf, norm, RADIUS, rightOf
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
-import { lineClear, planRoute } from './bigworld/path';
+import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
@@ -129,6 +129,12 @@ const ZOOM_KEY = 'idle-fantasy.zoom';
 const SCOUT_LABEL = new Set(['camp', 'town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
 const DETOUR_PATIENCE = 240;
+/** Milliseconds per frame for building the long route (route.ts): its tile-by-tile check samples ~10-20k tiles. */
+const LONG_MS = 3;
+/** Side trips (wander points) never lie more than this many tiles above the party. */
+const WANDER_CLIMB = 5;
+/** A chart route toward a point off the chart that climbs this many tiles asks for the long route (route.ts). */
+const CLIMB_LONG = 4;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 type Context = CanvasRenderingContext2D;
 
@@ -504,6 +510,8 @@ export class World {
   private longRoute: LongRoute | null = null;
   private longOn = false;
   private longBest = Infinity;
+  /** Until when the course wants the long route (route.ts): the chart route climbs into a range. */
+  private wantLong = -1;
   private longSince = 0;
   private nextDangerCheck = 0;
   private warnedRegion = -1;
@@ -1153,8 +1161,13 @@ export class World {
       this.stallWalk += dt * gate * this.seekPace;   // turning in place (camera or seek.ts) is not pressing against something
       // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
       // Deep water without its vessel (water.ts) is a wall too, except for a party already out on it.
-      const stop = (q: V3) => this.chart.blocked(q) || this.gated(q);
-      if (stop(next.p) && !stop(w.p)) {
+      // A wall of rock between two tiers of a switchback, or a ledge, is no step to take either (the
+      // planners refuse it: path.ts tooSteep): the walk slides along it like any obstacle. Held there
+      // for a while (wedged in a corner of steps), it lets the party step down or up and out.
+      const wall = (q: V3) => this.steepHold < 1.5 && this.steepStep(w.p, q);
+      const stop = (q: V3) => this.chart.blocked(q) || this.gated(q) || wall(q);
+      const wasStuck = this.steepHold;
+      if (stop(next.p) && !this.chart.blocked(w.p) && !this.gated(w.p)) {
         if (this.gated(next.p)) this.noteGate(next.p);
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
@@ -1171,7 +1184,8 @@ export class World {
           }
         }
         if (!moved) { w.f = turn(w.p, w.f, TURN_RATE * dt); next = { p: w.p, f: w.f }; }
-      }
+        this.steepHold = moved ? 0 : wasStuck + dt;
+      } else this.steepHold = 0;
       if (next.p !== w.p) {
         w.p = next.p; w.f = next.f;
         g.distance += went * 4;
@@ -1197,7 +1211,8 @@ export class World {
     if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
       const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
       const p = this.ahead(11, dir * 1.7);
-      if (!this.chart.blocked(p) && !openChestNear(g, p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+      // Only where the party can walk to it (not up on a ledge of rock or a switchback tier above).
+      if (!this.chart.blocked(p) && !openChestNear(g, p) && this.reachable(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
       else this.nextChest = this.clock + 2;
     }
     if (this.treasure) {
@@ -1840,6 +1855,7 @@ export class World {
       if (d < 3 || d > 45 || a > 1.9 || recent(q.p)) continue;
       const known = this.explorer.known(q.id);
       if (danger(seed, q.p, this.planet.spawn) > limit) continue;
+      if (!this.reachable(q.p, 1.8)) continue;
       offer(q.p, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
     }
     for (let k = 0; k < 28; k++) {
@@ -1852,6 +1868,9 @@ export class World {
       if (!c || c.x < 2 || c.y < 2 || c.x >= PLAN_WIN - 2 || c.y >= PLAN_WIN - 2) continue;
       const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * PLAN_WIN + cx];
       if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q)) continue;
+      // Never a side trip up a mountainside (Todd 2026-12-12: up the slope, nowhere to go, back down),
+      // nor to a spot only a long way round can reach (a ledge, the far side of a river).
+      if (this.climbTo(q) > WANDER_CLIMB || !this.reachable(q, 1.6)) continue;
       let water = 0, mount = 0, forest = 0, road = 0;
       for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
         const u = chart.tiles[(cy + j) * PLAN_WIN + cx + i];
@@ -1881,7 +1900,7 @@ export class World {
     const roll = hash(g.seed, this.wanderCount, 47) % 100;
     if (roll < 8 && !this.treasure) {
       const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
-      if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
+      if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q) && this.reachable(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
     } else if (roll < 14) {
       const xp = xpMinutesHere(g, XP_MINUTES.wander);   // repeatable: fades in outgrown lands
       earnXp(g, xp, 'wander');
@@ -2091,6 +2110,7 @@ export class World {
       // Side trips leave the detour alone; a wander point with no way to it is dropped.
       this.decideNote('plan', 'plan', `${why}: route ${r.kind}`);
       if (r.kind === 'nearest' && why === 'wander') { this.wander = null; this.decide('plan', 'no way to the wander point: dropped'); }
+      if (r.kind === 'nearest' && why === 'goal') this.unreachableGoal(target);
       return;
     }
     // Bent: the route takes far more steps than the straight line to its end (it goes round something).
@@ -2098,6 +2118,12 @@ export class World {
     const bent = r.kind !== 'nearest' && !!a && r.cells.length - 1 > 1.3 * Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) + 4;
     const was = this.detourSide || this.bent;
     this.bent = bent;
+    // Up into a range toward a point off the chart: whether that climb leads anywhere is past what the
+    // chart shows (Todd 2026-12-12: up the mountainside, no way on, back down). Ask the long route,
+    // which checks the whole crossing tile by tile, before the party commits to the climb.
+    // Likewise an exit round something off the chart: the sooner the long route takes over, the less
+    // the chart's guess is walked (and walked back). ('nearest' the chart settles itself: no way there.)
+    if (r.kind === 'exit' || (r.kind !== 'goal' && this.climbs(r.cells))) this.wantLong = this.clock + 20;
     if (r.kind === 'exit' && Math.abs(r.turn) > 0.3 && !this.detourSide) this.detourSide = Math.sign(r.turn);
     else if (r.kind === 'goal' || (r.kind === 'exit' && Math.abs(r.turn) <= 0.3 && !bent)) this.detourSide = 0;
     this.decideNote('plan', 'plan', `${why}: route ${r.kind}, detour side ${this.detourSide}${bent ? ', bent' : ''}`);
@@ -2115,8 +2141,78 @@ export class World {
     }
   }
 
+  /**
+   * A chest or a group the walk cannot reach (up on a ledge, past a wall of rock between switchback
+   * tiers): let it go at once and for a while, instead of walking up and down below it (Todd
+   * 2026-12-12: "Rock Golem x2" and a chest on a band partway up a cliff).
+   */
+  private unreachableGoal(target: V3) {
+    const t = this.treasure, e = this.enemy;
+    if (t && angle(t.p, target) * RADIUS < 1.5) {
+      this.decide('plan', 'no way up to the chest: left it');
+      this.treasure = null; this.nextChest = this.clock + 30;
+      if (this.seekTarget === target) this.seekTarget = null;
+    } else if (e && angle(e.p, target) * RADIUS < 3) {
+      this.decide('plan', `no way to ${e.name}: passed up`);
+      e.left = true; e.berthDone = true;
+      if (e.pick?.choice === 'fight') e.pick = { choice: 'ignore', why: 'trivial' };
+      this.dropFoe('out of reach');
+      if (this.seekTarget === target) this.seekTarget = null;
+    }
+  }
+
+  /** Walking-chart flood from where the party stands (path.ts flood: blocked tiles, tooSteep steps), at most twice a second. */
+  private reachFl: Flood | null = null;
+  private reachAt = -1;
+  private reachKey: V3 | null = null;
+  /**
+   * The party can walk to q without a long way round: q is on the walking chart and the walk there
+   * (routing as the autopilot does) is at most `slack` times the straight distance, plus a few tiles.
+   */
+  private reachable(q: V3, slack = 2.5) {
+    const chart = this.walkChart, pc = chart.toChart(this.pos), qc = chart.toChart(q);
+    if (!pc || !qc) return false;
+    const qx = Math.floor(qc.x), qy = Math.floor(qc.y);
+    if (qx < 0 || qy < 0 || qx >= PLAN_WIN || qy >= PLAN_WIN) return false;
+    if (!this.reachFl || this.clock - this.reachAt > 0.5 || this.reachKey !== chart.anchor) {
+      const c = (v: number) => Math.max(0, Math.min(PLAN_WIN - 1, Math.floor(v)));
+      this.reachFl = flood(this.waterNow().walk, PLAN_WIN, { x: c(pc.x), y: c(pc.y) }, PLAN_WIN * PLAN_WIN, chart.alt, WALK_COST, chart.path);
+      this.reachAt = this.clock; this.reachKey = chart.anchor;
+    }
+    const d = this.reachFl.dist[qy * PLAN_WIN + qx];
+    return d < Infinity && d <= slack * angle(q, this.pos) * RADIUS + 6;
+  }
+
+  /** Tiles q stands above the party (walking chart altitudes; 0 off the chart). */
+  private climbTo(q: V3) {
+    const chart = this.walkChart, a = chart.toChart(this.pos), b = chart.toChart(q);
+    if (!a || !b) return 0;
+    const k = (c: { x: number; y: number }) => { const x = Math.floor(c.x), y = Math.floor(c.y); return x < 0 || y < 0 || x >= PLAN_WIN || y >= PLAN_WIN ? -1 : y * PLAN_WIN + x; };
+    const i = k(a), j = k(b);
+    return i < 0 || j < 0 ? 0 : (chart.alt[j] - chart.alt[i]) / 4;
+  }
+
+  /** Seconds the walk has been held at a step too steep to take (movement escape hatch). */
+  private steepHold = 0;
+  /** The step from a to b crosses into a chart cell too far above or below (path.ts tooSteep). */
+  private steepStep(a: V3, b: V3) {
+    const chart = this.chart, ca = chart.toChart(a), cb = chart.toChart(b);
+    if (!ca || !cb) return false;
+    const ax = Math.floor(ca.x), ay = Math.floor(ca.y), bx = Math.floor(cb.x), by = Math.floor(cb.y);
+    if ((ax === bx && ay === by) || ax < 0 || ay < 0 || bx < 0 || by < 0 || ax >= WIN || ay >= WIN || bx >= WIN || by >= WIN) return false;
+    return tooSteep(chart.alt, ay * WIN + ax, by * WIN + bx, ax !== bx && ay !== by);
+  }
+
+  /** The chart route (cells of the walking chart) climbs well above where it starts: into a range. */
+  private climbs(cells: { x: number; y: number }[]) {
+    const alt = this.walkChart.alt, a0 = cells.length ? alt[cells[0].y * PLAN_WIN + cells[0].x] : 0;
+    for (const c of cells) if (alt[c.y * PLAN_WIN + c.x] - a0 > CLIMB_LONG * 4) return true;
+    return false;
+  }
+
   /** Drop every detour (a drag took over, the goal changed, or the party got where it was going). */
   private endDetour() {
+    this.wantLong = -1;
     this.detourSide = 0; this.bent = false; this.detourBest = Infinity; this.detourFlips = 0;
     this.longRoute?.cancel(); this.longOn = false;
   }
@@ -2134,8 +2230,9 @@ export class World {
       const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
       if (changed) { L.cancel(); this.longOn = false; }
     }
-    if (L.state === 'building' && L.step(2)) {
+    if (L.state === 'building' && L.step(LONG_MS)) {
       this.longOn = true; this.longBest = Infinity; this.longSince = this.clock;
+      this.decide('long', `long route ${L.plan?.kind}, ${L.fine ? 'checked tile by tile' : 'coarse'}${L.tries > 1 ? ` (${L.tries} tries)` : ''}, ${L.remaining(p).toFixed(0)} tiles`);
     }
     if (this.longOn) {
       const left = L.remaining(p);
@@ -2149,7 +2246,7 @@ export class World {
       }
       return;
     }
-    if (L.state === 'idle' && (this.detourSide || this.bent) && this.pathFor === 'course') L.request(p, goal ?? this.intendedPoint(300), this.detourSide, !!goal);
+    if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') L.request(p, goal ?? this.intendedPoint(300), this.detourSide, !!goal);
   }
 
   /** A detour that has got no closer for a long while: try the other way once, then give up on it. */
@@ -2813,7 +2910,7 @@ export class World {
       let p = this.ahead(10, side0), best = Infinity;
       for (const [fwd, side] of [[10, side0], [10, 0], [12, -0.6], [12, 0.6], [14, 0], [8, 0]]) {
         const q = this.ahead(fwd, side);
-        if (this.chart.blocked(q)) continue;
+        if (this.chart.blocked(q) || !this.reachable(q)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }
@@ -4282,12 +4379,24 @@ export class World {
   /** Free width around the party (1 open, 0 a one-tile pass), eased; turning squeezes the group in a little. */
   private updateRoom(dt: number, pc: { x: number; y: number }, turning: number) {
     const chart = this.chart, g3 = this.g3;
+    const px = Math.floor(pc.x), py = Math.floor(pc.y);
+    const a0 = px >= 0 && py >= 0 && px < WIN && py < WIN ? chart.alt[py * WIN + px] : -1;
     const blockedAt = (lat: number, fwd: number) => {
       const x = Math.floor(pc.x + g3.fx * fwd + g3.rx * lat), y = Math.floor(pc.y + g3.fy * fwd + g3.ry * lat);
       if (x < 0 || y < 0 || x >= WIN || y >= WIN) return false;
       const t = chart.tiles[y * WIN + x];
-      return BLOCKED[t] === 1 || (WATER[t] === 1 && !this.boat);
+      // A ledge or the rock wall beside a mountain trail (the next tier up or down) is no room either
+      // (Todd 2026-12-12: two heroes stood on the grey rock and snow beside the thin trail).
+      const ledge = a0 >= 0 && Math.abs(chart.alt[y * WIN + x] - a0) > (SLOPE_MAX * Math.hypot(lat, fwd) + 0.35) * 4;
+      // On a mountain trail the heroes keep to the trail itself: the slope beside it is rock and snow.
+      return BLOCKED[t] === 1 || (WATER[t] === 1 && !this.boat) || ledge || (mountainTrail && t !== Tile.Road);
     };
+    let mountainTrail = false;
+    if (a0 >= 0 && px > 0 && py > 0 && px < WIN - 1 && py < WIN - 1 && chart.tiles[py * WIN + px] === Tile.Road) {
+      const k = py * WIN + px;
+      const rise = Math.max(Math.abs(chart.alt[k + 1] - chart.alt[k - 1]), Math.abs(chart.alt[k + WIN] - chart.alt[k - WIN])) / 8;
+      mountainTrail = rise > 0.45;
+    }
     let room = 1;
     for (const fwd of [0.6, -0.4]) {
       if (blockedAt(-1.1, fwd) || blockedAt(1.1, fwd)) room = 0;
