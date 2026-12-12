@@ -137,3 +137,16 @@ export function questSections(qs: readonly Quest[], tracked: string | null) {
     done: all.filter(q => q.state === 'claimed'),
   };
 }
+
+/**
+ * The active quest closest to completion (highest progress on its current step), or null when
+ * none is active. The HUD quest line shows this one: every quest progresses at once (t620u).
+ */
+export function closestQuest(qs: readonly Quest[]): Quest | null {
+  let best: Quest | null = null;
+  for (const q of qs) {
+    if (q.state !== 'active') continue;
+    if (!best || percent(q) > percent(best)) best = q;
+  }
+  return best;
+}

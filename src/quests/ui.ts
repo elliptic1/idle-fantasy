@@ -10,7 +10,7 @@ import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
-import { cardModel, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
+import { cardModel, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import { TRAVEL, travelLabel } from '../ui/travel';
@@ -101,7 +101,8 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
 
   function updateTracker() {
     const ready = sys.readyCount;
-    const t = sys.tracked;
+    // Every quest progresses at once (t620u): the HUD line shows the active quest closest to done.
+    const t = closestQuest(sys.st.quests);
     let text = '';
     if (ready && (!t || t.state === 'ready')) text = ready === 1 && t ? `✓ Ready to claim · ${t.title}` : `✓ ${ready} quest${ready > 1 ? 's' : ''} ready to claim`;
     else if (t) {
@@ -111,7 +112,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     }
     // The travel line above already says "→ Brookmere · 4 min": a step that only means going there is not repeated.
     const pin = document.getElementById('dest');
-    if (!(ready && (!t || t.state === 'ready')) && pin && !pin.hidden && trackerRepeatsDest(t, sys.goName(t), pin.dataset.name)) text = '';
+    if (!(ready && (!t || t.state === 'ready')) && pin && !pin.hidden && t && t.state === 'active' && trackerRepeatsDest(t, sys.goName(t), pin.dataset.name)) text = '';
     tracker.hidden = !text;
     if (tracker.textContent !== text) tracker.textContent = text;
     tracker.classList.toggle('ready', ready > 0 && (!t || t.state === 'ready'));
@@ -125,10 +126,16 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   }
 
   // ---- the sheet --------------------------------------------------------------------------
+  /** t621u: quest id whose card should animate up to the top after the next render (Go was tapped). */
+  let animateTo: string | null = null;
+  const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   function render() {
     const root = host.panel() === PANEL ? document.getElementById('sheet-content') : null;
     if (!root) return;
     const scroll = root.scrollTop;
+    const before = new Map<string, number>();
+    for (const c of root.querySelectorAll<HTMLElement>('.q-card[data-qid]')) before.set(c.dataset.qid!, c.getBoundingClientRect().top);
     root.replaceChildren();
     updaters = [];
     renderedKey = key();
@@ -150,21 +157,17 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       root.append(row);
     }
 
-    // Heading status (replaces the old Head to quest toggle): where the party is walking, and Stop.
-    // Starting a walk is each quest card's Go button.
-    const hq = sys.headingQuest();
-    if (hq) {
-      const line = el('div', 'q-heading px-panel px-panel--dark');
-      line.setAttribute('role', 'status');
-      const txt = el('span', 'q-heading-text');
-      txt.append(el('span', 'q-heading-arrow', '➜'), el('span', '', 'Heading to: '), el('b', '', placeName(hq)));
-      const stopBtn = btn('Stop', 'buy small q-stop', () => stop());
-      stopBtn.setAttribute('aria-label', `Stop heading to ${placeName(hq)}`);
-      line.append(txt, stopBtn);
-      root.append(line);
-    }
+    // t620u: one short line so the old Track buttons are not missed.
+    root.append(el('p', 'panel-meta q-all', 'All quests progress at once'));
 
-    const { ready, active } = questSections(st.quests, st.tracked);
+    // t621u: the quest the party is heading to sits at the very top, with its status on the card.
+    const hq = sys.headingQuest();
+    const heading = hq && hq.state === 'active' ? hq : null;
+    if (heading) root.append(card(heading));
+
+    const sections = questSections(st.quests, null);
+    const ready = sections.ready;
+    const active = sections.active.filter(q => q.id !== heading?.id);
     if (ready.length) {
       root.append(el('h2', 'hero-label', 'Ready'));
       for (const q of ready) root.append(card(q));
@@ -181,7 +184,20 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     root.append(boardSection());
     root.append(sideSection());
     root.append(doneSection());
-    root.scrollTop = scroll;
+    if (animateTo) {
+      const id = animateTo;
+      animateTo = null;
+      const c = root.querySelector<HTMLElement>('[data-qid="' + CSS.escape(id) + '"]');
+      if (c) {
+        root.scrollTop = 0;
+        const prev = before.get(id);
+        const dy = prev === undefined ? -Math.min(root.clientHeight, 240) : prev - c.getBoundingClientRect().top;
+        if (!reduceMotion() && typeof c.animate === 'function') {
+          c.animate([{ transform: 'translateY(' + dy + 'px)', opacity: prev === undefined ? 0.2 : 1 }, { transform: 'none', opacity: 1 }],
+            { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        }
+      } else root.scrollTop = scroll;
+    } else root.scrollTop = scroll;
   }
 
   /** Expanded cards (tap a card for its story and full objective); kept across re-renders. */
@@ -211,6 +227,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       main.setAttribute('aria-label', `${fullTitle}. ${now ? 'Hide' : 'Show'} details`);
       row.classList.toggle('open', now);
     });
+    row.dataset.qid = id;
     row.classList.toggle('open', open);
     const actions = el('div', 'q-actions');
     row.append(main, actions, more);
@@ -251,19 +268,25 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
 
   function card(q: Quest, extra: string[] = []) {
     const m = cardModel(q);
-    const tracked = sys.st.tracked === q.id;
+    const going = sys.heading(q);
     const lore = [...m.details];
     if (q.source === 'story') {
       const mq = MAIN.find(x => `main:${x.n}` === q.id);
       if (mq) lore.push(`${STORY_TITLE} · Chapter ${mq.chapter} of ${MAIN[MAIN.length - 1].chapter}: ${mq.chapterTitle}`);
     }
-    const { row, body, actions, more } = cardShell(q.id, m.glyph, m.title, m.fullTitle, [...lore, ...extra], `${q.state}${tracked ? ' tracked' : ''}`);
+    const { row, body, actions, more } = cardShell(q.id, m.glyph, m.title, m.fullTitle, [...lore, ...extra], `${q.state}${going ? ' going' : ''}`);
     const prog = progressRow(q);
     updaters.push(prog.upd);
     body.append(prog.row, chips(sys.rewardFor(q)));
+    if (going) {
+      const st = el('div', 'q-going');
+      st.setAttribute('role', 'status');
+      st.append(PixelIcon('boot'), el('span', '', 'Party heading there now'));
+      body.append(st);
+    }
     if (q.state === 'ready') {
       actions.append(btn('Claim', 'gold-button small', () => claim(q)));
-    } else if (sys.heading(q)) {
+    } else if (going) {
       const h = btn('Stop', 'buy q-go on', () => stop());
       h.title = `Heading to ${placeName(q)}`;
       h.setAttribute('aria-label', `Heading to ${placeName(q)}. Stop`);
@@ -272,15 +295,6 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       const g = btn('➜ Go', 'gold-button small q-go', () => go(q));
       g.setAttribute('aria-label', `Go: walk to ${placeName(q)}`);
       actions.append(g);
-    } else if (tracked) {
-      const t = el('span', 'q-tracked');
-      t.append(PixelIcon('quests'));
-      t.setAttribute('role', 'img');
-      t.setAttribute('aria-label', 'Tracked');
-      t.title = 'Tracked';
-      actions.append(t);
-    } else {
-      actions.append(btn('Track', 'buy', () => { sys.track(q.id); host.sfx('select'); host.save(); render(); }));
     }
     if (q.state === 'active' && (q.source === 'board' || q.source === 'side')) {
       more.append(btn('Abandon', 'buy q-abandon', () => {
@@ -294,23 +308,22 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   /** "Brookmere", or the quest's short title when its step names no place. */
   function placeName(q: Quest) { return sys.goName(q) ?? shortTitle(q.title); }
 
-  /** Go: track this quest, head to it, close the sheet so the party is seen setting off. */
+  /**
+   * Go (t621u): head to this quest and keep the sheet open. The quest moves to the top with a short
+   * animation and says "Party heading there now". Only one quest is the destination: Go on another
+   * quest switches it.
+   */
   function go(q: Quest) {
     if (!sys.go(q.id)) return;
     host.sfx('select');
-    const farm = (sys.game.world as { farm?: boolean } | undefined)?.farm === true;
-    host.toast({
-      title: `Heading to ${placeName(q)}`,
-      detail: farm ? 'The party sets off once it has regrouped. Drag to steer any time.' : 'The party sets off. Drag to steer any time.',
-    });
+    animateTo = q.id;
     host.save();
-    host.close();
+    render();
   }
 
   function stop() {
     sys.stopGoing();
     host.sfx('select');
-    host.toast({ title: 'Free walking', detail: 'The party walks where it likes. Tap Go on a quest to head out again.' });
     host.save();
     render();
   }
@@ -343,7 +356,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       const acc = btn(b.full ? 'Full' : 'Accept', 'buy', () => {
         if (!sys.accept(o.id)) return;
         host.sfx('select');
-        host.toast({ title: 'Quest accepted', detail: `${o.title} · tracked` });
+        host.toast({ title: 'Quest accepted', detail: o.title });
         host.save();
         render();
       });
@@ -483,7 +496,8 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
 
   // ---- globe markers ----------------------------------------------------------------------
   function drawGlobe(ctx: CanvasRenderingContext2D, view: GlobeView) {
-    const tracked = sys.st.tracked;
+    // The flag marks where the party is heading (its Go destination), not a tracked quest.
+    const tracked = sys.headingQuest()?.id ?? null;
     const list = sys.quests.filter(q => q.state === 'active' && current(q)?.p).sort(a => a.id === tracked ? 1 : -1);
     for (const q of list) {
       const s = projectGlobe(view, current(q)!.p!);

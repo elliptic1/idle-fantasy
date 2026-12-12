@@ -17,7 +17,7 @@
   border: var(--px) solid var(--ink); background: #00000038;
   box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
 }
-.q-card.tracked { border-color: var(--gold); }
+.q-card.going { border-color: var(--xp); }
 .q-card.ready { border-color: var(--xp); background: #2c8a5833; }
 .q-card.q-beat { border-color: var(--magic); background: #5c3ca055; }
 .q-main {
@@ -55,6 +55,13 @@
 .q-details p.q-full { color: var(--gold-hi); font-weight: 700; }
 .q-details .q-abandon { margin-top: var(--px); }
 .q-abandon, .q-skip { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
+/* t620u: the one line at the top of the Quests sheet. */
+.q-all { margin: 0 0 calc(2 * var(--px)); text-align: center; }
+/* t621u: "Party heading there now" on the destination quest's card. */
+.q-going { display: flex; align-items: center; gap: calc(2 * var(--px)); color: var(--xp-hi); font: 700 var(--fs-s)/1.2 var(--font); }
+.q-going .px-icon { width: calc(7 * var(--px)); height: calc(7 * var(--px)); flex: 0 0 auto; animation: q-step .8s steps(2) infinite; }
+.q-card.going { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .q-going .px-icon { animation: none; } }
 /* Heading status (replaces the old Head to quest toggle): ➜ Heading to: Brookmere   [Stop] */
 .q-heading {
   display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px));

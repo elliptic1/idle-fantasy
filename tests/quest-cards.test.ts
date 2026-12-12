@@ -2,7 +2,7 @@
 // and ordering (ready, then active with the tracked one first, claimed last).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardModel, MAX_TITLE_WORDS, orderQuests, placeFromLabel, questSections, rewardChips, shortTitle } from '../src/quests/cards';
+import { cardModel, closestQuest, MAX_TITLE_WORDS, orderQuests, placeFromLabel, questSections, rewardChips, shortTitle } from '../src/quests/cards';
 import type { Quest } from '../src/quests/types';
 
 const q = (id: string, source: Quest['source'], state: Quest['state'], have = 0, count = 5, extra: Partial<Quest> = {}): Quest => ({
@@ -77,4 +77,16 @@ test('placeFromLabel: the named place in an objective sentence, or null', () => 
   assert.equal(placeFromLabel('Clear the dungeon beneath the roots'), null);
   assert.equal(placeFromLabel('Defeat 20 foes'), null);
   assert.equal(placeFromLabel('Travel 300 tiles'), null);
+});
+
+test('closestQuest: the active quest furthest along its current step; ready and claimed ones do not count', () => {
+  const list = [
+    q('a', 'daily', 'active', 1), q('b', 'board', 'active', 3), q('c', 'story', 'active', 2),
+    q('r', 'side', 'ready', 5), q('d', 'weekly', 'claimed', 5),
+  ];
+  assert.equal(closestQuest(list)?.id, 'b');
+  // Ties keep the earlier quest; nothing active gives null.
+  assert.equal(closestQuest([q('x', 'daily', 'active', 2), q('y', 'board', 'active', 2)])?.id, 'x');
+  assert.equal(closestQuest([q('r', 'side', 'ready', 5)]), null);
+  assert.equal(closestQuest([]), null);
 });
