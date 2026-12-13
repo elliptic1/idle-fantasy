@@ -79,3 +79,12 @@ jobs:
           track: internal
           status: completed
           releaseName: ${{ env.VERSION_NAME }}
+
+      - name: Report Play track state (read-only, diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m pip install --quiet google-auth requests
+          python3 scripts/play-track-report.py

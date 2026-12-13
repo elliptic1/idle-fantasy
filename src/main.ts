@@ -138,6 +138,9 @@ let androidActive = true;
 // app is in front and the setting is on (default). updateActivity() releases it in the background.
 const keepAwake = createKeepAwake(keepAwakeBridge(), game.keepAwake !== false, active);
 // The party AI's decision log (bigworld/decide-log.ts; docs/decision-log.md): logcat IFDecide + files/decide-log.txt.
+/** The installed app's real versionName and versionCode (Android), for Settings. Web: 'web build'. */
+let appVersionLabel = native ? 'v…' : 'web build';
+if (native) void App.getInfo().then(i => { appVersionLabel = 'v' + i.version + ' (build ' + i.build + ')'; }).catch(() => { appVersionLabel = 'version unknown'; });
 installDecideLog(native ? App.getInfo().then(i => `${i.id} ${i.version}`).catch(() => 'app') : 'web');
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
@@ -2278,10 +2281,10 @@ function rallyButton() {
 // ---- Settings ---------------------------------------------------------------------
 /** Settings > Updates (Android): the app's own version and what the last Play update check said. */
 function updateRows(): HTMLElement[] {
-  const info = node('p', 'panel-meta', 'Version: reading…');
+  const info = node('p', 'panel-meta', 'Idle Fantasy ' + appVersionLabel);
   const status = node('p', 'panel-meta', '');
   const redraw = () => { status.textContent = appUpdate.debugLines().join('\n'); status.style.whiteSpace = 'pre-line'; };
-  void App.getInfo().then(i => { info.textContent = 'Version ' + i.version + ' (build ' + i.build + ')'; }).catch(() => { info.textContent = 'Version unknown'; });
+  void App.getInfo().then(i => { info.textContent = 'Idle Fantasy v' + i.version + ' (build ' + i.build + ')'; }).catch(() => { info.textContent = 'Idle Fantasy version unknown'; });
   redraw();
   const again = button('Check for update now', 'nav-action', () => {
     sfx('select');
@@ -2297,6 +2300,7 @@ function showSettings() {
     const b = button(label(), 'nav-action', () => { act(); b.textContent = label(); save(); });
     return b;
   };
+  if (native) body.append(...updateRows());   // version, build and the last Play update answer sit at the top
   body.append(
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
@@ -2320,14 +2324,13 @@ function showSettings() {
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
     node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until the party beats a Lv ${milestoneFoeLevel(EARLY_RENOWN)} foe), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
-    ...(native ? updateRows() : []),
     ...(native ? [node('p', 'panel-meta', 'Travel notifications are scheduled on this device only (none between 10pm and 8am): when the party reaches a place, waits at a boss door, or needs upgrades.')] : []),
   );
   const privacy = node('a', '', 'Privacy policy ↗');
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
-  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy v1.0 · free to play, no ads, no accounts. Optional purchases on Android only.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
+  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy ' + appVersionLabel + ' · free to play, no ads, no accounts. Optional purchases on Android only.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
   void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button)); });
   content.append(body);
