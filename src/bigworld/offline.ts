@@ -3,7 +3,8 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, elevation, nearestLand, planet, terrain, WATER } from './gen';
+import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, nearestLand, planet, structureAt, structsOfChunk, terrain, WATER } from './gen';
+import { STRUCT_KINDS } from './structures';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
@@ -238,10 +239,32 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   let coarse = false;
   const exploreEnv = (): ExploreEnv => ({
     seen: q => { const c = tileOf(q); return !!ex.cell(c.face, c.i, c.j); },
-    passable: q => { const tt = chart.globalTile(q).tile; return !BLOCKED[tt] && !WATER[tt]; },
+    // Not inside a town's or castle's walls (the walk below has no way to their gates; towns are visited, not charted).
+    passable: q => { const tt = chart.globalTile(q).tile; return !BLOCKED[tt] && !WATER[tt] && !inWalls(q); },
     rnd: () => (ihash(seed, cycle, out.walked) % 10007) / 10007,
   });
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
+  /** Inside the walls of a town or castle (structures.ts). */
+  const inWalls = (q: V3) => {
+    const t = tileOf(q);
+    return structsOfChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)).some(s => angle(q, s.p) * RADIUS < s.R + 1.5);
+  };
+  /** Explore mode: tiles walked toward the current waypoint, and the most it may take (else it is given up). */
+  let legWalked = 0, legKey = '', legBudget = 0;
+  /** At the walls of the destination town or castle: arrived (this walk has no A* to its gate; live play walks in). */
+  const wallsOf = new Map<string, { p: V3; R: number } | null>();
+  const atWalls = (q: V3) => {
+    const id = w.dest?.id;
+    if (!id) return false;
+    let s = wallsOf.get(id);
+    if (s === undefined) {
+      const pl0 = placeById(seed, id);
+      const st = pl0 && STRUCT_KINDS.has(pl0.kind) ? structureAt(seed, pl0) : null;
+      s = st ? { p: st.p, R: st.R } : null;
+      wallsOf.set(id, s);
+    }
+    return !!s && angle(q, s.p) * RADIUS < s.R + 3;
+  };
   // The airship (airship.ts), planned as live play plans it: walk to where it is parked, board, fly
   // (no fights up there), set down on clear ground near the destination, park it and walk in.
   let tripKey = '', trip: Trip | null = null;
@@ -382,7 +405,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
               out.halted = `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`;
               out.blocked = 'airship'; stuck = true; stalledAt(p); break;
             }
-            if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3)) { arrive(p); continue; }
+            if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3) || atWalls(p)) { arrive(p); continue; }
+            // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after three times the
+            // straight way, give it up and take the next from here.
+            if (exploring()) {
+              if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 3 + 60; }
+              if (legWalked > legBudget) { arrive(p); continue; }
+            }
             const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
@@ -408,11 +437,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             if (!BLOCKED[chart.globalTile(n2.p).tile] && !gatedAt(n2.p)) { next = n2; ok = true; break; }
           }
           // Boxed in by mountains: turn around (live play has A* for this) and try again.
-          if (!ok) { f = turn(p, f, Math.PI * 0.75 + (out.walked % 3) * 0.3); stuck = ++boxed > 40; if (stuck) break; continue; }
+          if (!ok) {
+            // Exploring, boxed in on the way to a waypoint: give it up and take the next from here.
+            if (exploring() && boxed > 20) { boxed = 0; arrive(p); continue; }
+            f = turn(p, f, Math.PI * 0.75 + (out.walked % 3) * 0.3); stuck = ++boxed > 40; if (stuck) break; continue;
+          }
         }
         p = next.p; f = next.f;
         boxed = 0;
-        out.walked++;
+        out.walked++; legWalked++;
         if (out.walked % 6 === 0) {
           out.cells += ex.reveal(p, src);
           // Castle camps within a short detour: the party walks over (as it does live), makes it a checkpoint and rests.

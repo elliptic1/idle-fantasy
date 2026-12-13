@@ -103,7 +103,8 @@ for (const seed of [7, 4242]) {
 test('a passed-up monster beside the castle does not keep the party out', () => {
   const seed = 7, L = live(seed);
   const q = dawnhold(placesOf(seed))!;
-  const s = startNear(seed, q.p, 22)!;
+  // Start outside the castle's walls (the huge castle is ~22 tiles in radius; no monsters spawn inside them).
+  const s = startNear(seed, q.p, 40)!;
   L.g.world!.p = s; L.W.jump(s, [0, 0, 1]);
   L.W.setDestination({ id: q.id, name: q.name, p: q.p });
   let ignored = 0, entered = false;

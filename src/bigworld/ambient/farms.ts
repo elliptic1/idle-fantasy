@@ -9,13 +9,15 @@
 // town's own buildings included), or another farm. The renderer (ambient/layer.ts) clears trees and
 // rocks off the farm and draws it.
 import { ihash } from '../noise';
-import { BIOME, CHUNK, Tile, type Chunk, type PoiKind } from '../gen';
+import { BIOME, CHUNK, structureAt, Tile, type Chunk, type PoiKind } from '../gen';
+import { placeById } from '../places';
+import { STRUCT_KINDS } from '../structures';
 import { angle, cross, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../sphere';
 import { hashId } from '../roadfolk';
 
 /** Farms by a place of each kind. */
 export const FARMS_AT: Partial<Record<PoiKind, number>> = { town: 2, port: 1 };
-/** How far out from the town a farm's middle lies (tiles). */
+/** How far out from the town (from its walls, for a walled town: farmRing) a farm's middle lies (tiles). */
 export const FARM_NEAR = 8, FARM_FAR = 13;
 /** Clear ground kept between a farm (fence, barn) and any place's middle (tiles). */
 export const PLACE_CLEAR = 6;
@@ -50,6 +52,17 @@ export interface Ground { tile: number; alt: number; pal: number }
 export type Sampler = (p: V3) => Ground | null;
 /** A place to keep clear of. */
 export interface FarmPlace { id: string; kind: PoiKind; p: V3 }
+
+/**
+ * Where a place's farms are measured from: its middle, or for a town laid out with walls
+ * (structures.ts, huge landmarks) the middle of the walls and their radius, so farms lie in the
+ * fields outside them.
+ */
+export function farmRing(seed: number, place: FarmPlace): { c: V3; r0: number } {
+  const q = STRUCT_KINDS.has(place.kind) ? placeById(seed, place.id) : undefined;
+  const s = q ? structureAt(seed, q) : null;
+  return s ? { c: s.p, r0: s.R + 2 } : { c: place.p, r0: 0 };
+}
 
 const unit = (h: number) => (h >>> 0) / 4294967296;
 
@@ -123,17 +136,18 @@ export function farmsOf(seed: number, place: FarmPlace, sample: Sampler, places:
   const out: Farm[] = [];
   const count = FARMS_AT[place.kind] ?? 0;
   const ph = hashId(place.id);
-  const north = tangent(place.p, [0, 0, 1]), east = cross(north, place.p);
+  const ring = farmRing(seed, place), o = ring.c;
+  const north = tangent(o, [0, 0, 1]), east = cross(north, o);
   for (let k = 0; k < count; k++) {
     // The first open spot of the seeded tries; else the first that fits at all (a clearing in the woods).
     let best: Farm | null = null;
     for (let t = 0; t < 10; t++) {
       const h = ihash(seed ^ 0x2fa3, ph + k * 104729, t);
-      const az = unit(h) * Math.PI * 2, dist = FARM_NEAR + unit(ihash(h, 1, 2)) * (FARM_FAR - FARM_NEAR);
+      const az = unit(h) * Math.PI * 2, dist = ring.r0 + FARM_NEAR + unit(ihash(h, 1, 2)) * (FARM_FAR - FARM_NEAR);
       const dir: V3 = [north[0] * Math.cos(az) + east[0] * Math.sin(az), north[1] * Math.cos(az) + east[1] * Math.sin(az), north[2] * Math.cos(az) + east[2] * Math.sin(az)];
-      const c = walk(place.p, dir, dist).p;
+      const c = walk(o, dir, dist).p;
       // Rows run across the way out from the town or along it.
-      const out0 = tangent(c, [c[0] - place.p[0], c[1] - place.p[1], c[2] - place.p[2]]);
+      const out0 = tangent(c, [c[0] - o[0], c[1] - o[1], c[2] - o[2]]);
       const along = (ihash(h, 3, 4) & 1) === 0;
       const ax = along ? out0 : norm(cross(c, out0)), ay = norm(cross(c, ax));
       const w = 5 + (ihash(h, 5, 6) % 3), d = 4 + (ihash(h, 7, 8) % 2);

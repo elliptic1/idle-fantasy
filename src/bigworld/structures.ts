@@ -1,0 +1,970 @@
+// Huge towns and castles (Todd, 2026-12-12: "I want huge castles. I want to see them on the horizon.
+// I want them to get bigger and bigger as I approach them. And the towns too should be huge. I don't
+// want it like Legend of Zelda where the town is the same size as the party and they touch it and go
+// inside ... We have a huge globe with so much open space, so we don't need tiny icons").
+//
+// Every town, port, castle and castle ruin of the place catalog (places.ts) stands on the land as a
+// real structure many tiles across: a ring of walls with towers and open gates, streets from the gates
+// to a plaza (the place's own point, where the party walks in), and dozens of buildings; a castle is a
+// curtain wall ~44 tiles across with great round towers, a gatehouse and a keep whose great tower
+// rises ~30 tiles, four times the tallest trees.
+//
+// A structure is a pure function of (seed, place): its layout is laid out once on the face tile grid
+// round the place's tile (local u along face i, v along face j, in tiles, origin at the place's tile
+// centre) from the raw terrain, keeping off water, rock, steep ground and other places' spots. Its
+// solids are stamped into the tiles (Tile.Wall, impassable), its streets become roads (bridges over a
+// river), and trees are cleared inside and round the walls (gen.ts stampTile, stream.ts). The same
+// layout is drawn by the near-field ray march (ground3d.ts, real 3D blocks), the far perspective pass
+// (ground3d.ts farStruct, out to the horizon) and the World Map (map-structs.ts), so all three agree.
+import { ihash, u01 } from './noise';
+import { N, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
+
+export type StructKind = 'town' | 'port' | 'castle' | 'ruins';
+export const STRUCT_KINDS: ReadonlySet<string> = new Set(['town', 'port', 'castle', 'ruins']);
+
+/** Element shapes. */
+export const BOX = 0, CYL = 1;
+/** Element tops. */
+export const FLAT = 0, GABLE = 1, HIP = 2, PYRAMID = 3, CONE = 4, CRENEL = 5, WALLTOP = 6, DOME = 7, RUIN = 8, SPIKES = 9;
+/** Wall face patterns. */
+export const W_STONE = 0, W_HOUSE = 1, W_WOOD = 2, W_LIGHT = 3;
+
+/** One solid of a structure: a box (any orientation) or an upright cylinder, with a roof. */
+export interface Elem {
+  shape: number;
+  /** Centre (local tiles). */
+  cx: number; cy: number;
+  /** Box: unit axis of its length (local), half length along it and half width across it. */
+  ax: number; ay: number; hl: number; hw: number;
+  /** Cylinder radius. */
+  r: number;
+  /** Ground altitude (tiles, as the chart's alt / 4) it stands on: the lowest under its footprint. */
+  base: number;
+  /** Wall height and roof rise (true tiles). */
+  h: number; rh: number;
+  roof: number;
+  /** Wall and roof colours (indices into the structure's colour table), face pattern. */
+  wall: number; roofc: number; pat: number;
+  /** Box with a door on its +b (1) or -b (-1) side, 0 none; WALLTOP: the outer side (+1 / -1). */
+  side: number;
+  /** Bounding radius round the centre. */
+  bound: number;
+  /** Seed for small per-element variation. */
+  hs: number;
+}
+
+export interface Gate { u: number; v: number; dx: number; dy: number }
+
+export interface Structure {
+  id: string; kind: StructKind; tier: string; name: string;
+  face: number; i: number; j: number; p: V3;
+  /** Ground altitude (tiles) at the place's tile. */
+  alt0: number;
+  /** Biome palette (colours). */
+  pal: number;
+  /** Radius of the walls (tiles) and the half size of the raster (cells either side of the centre). */
+  R: number; ext: number;
+  elems: Elem[];
+  /** Per raster cell (S x S, S = 2 ext + 1), the elements that may cover it (CSR: start offsets, list). */
+  start: Int32Array; list: Int32Array;
+  /** Per raster cell: CODE_* (what the stamp does to the tile there). */
+  code: Uint8Array;
+  gates: Gate[];
+  /** Tallest top above alt0 (true tiles) and the colour table (r, g, b per entry). */
+  top: number;
+  rgb: Float32Array;
+  ruined: boolean;
+}
+
+/** Raster codes: nothing, a solid (impassable), a street (road / bridge), clear ground (no trees). */
+export const CODE_NONE = 0, CODE_SOLID = 1, CODE_STREET = 2, CODE_YARD = 3;
+
+/** Wall radius per kind / tier (tiles): a hamlet is ~26 tiles across, a town ~42, a city ~54, a castle ~46. */
+export const STRUCT_R: Record<string, number> = { hamlet: 15, town: 21, city: 27, castle: 22, ruins: 17 };
+/** The largest raster half size: anything farther than this from a place's tile is never stamped. */
+export const MAX_EXT = 34;
+
+/** Raw terrain hooks (gen.ts): the tile and altitude before any structure is stamped. */
+export interface RawTerrain {
+  tile(face: number, i: number, j: number): number;
+  alt(face: number, i: number, j: number): number;
+  walkable(t: number): boolean;
+  /** The river tile (a street across it becomes a bridge). */
+  river?: number;
+  /** Spots that must stay open (other places, camps, springs, lairs) near p. */
+  keep(p: V3, tiles: number): V3[];
+  /** Where a new game starts (the home town is laid out clear of it, the walls well off). */
+  spawn?: V3;
+  palette(p: V3): number;
+}
+
+export interface StructPlace { id: string; kind: string; tier?: string; name: string; p: V3; n?: number; region?: number }
+
+const rnd = (h: number, k: number) => u01(ihash(h, k, 0x5717));
+
+// ---- colours ------------------------------------------------------------------------------------
+/** Colour slots of a structure's table. */
+const C_STONE = 0, C_STONE_TOP = 1, C_PLASTER = 2, C_PLASTER2 = 3, C_PLASTER3 = 4, C_TIMBER = 5,
+  C_ROOF = 6, C_ROOF2 = 7, C_ROOF3 = 8, C_TOWER_ROOF = 9, C_WOOD = 10, C_GLASS = 11, C_DOOR = 12, C_LIGHT = 13, C_BANNER = 14;
+const SLOTS = 15;
+type RGB = [number, number, number];
+/** Per biome palette (palettes.ts order): stone, plaster, roofs and tower roofs. */
+const LOOK: { stone: RGB; plaster: RGB; roofs: RGB[]; tower: RGB }[] = [
+  /* Sunpetal Downs */ { stone: [176, 168, 156], plaster: [236, 224, 196], roofs: [[184, 76, 58], [156, 92, 60], [92, 104, 150]], tower: [70, 92, 156] },
+  /* Briarwood */      { stone: [148, 150, 132], plaster: [222, 210, 176], roofs: [[150, 112, 62], [96, 120, 72], [134, 70, 52]], tower: [62, 104, 78] },
+  /* Amber Dunes */    { stone: [214, 184, 136], plaster: [240, 226, 196], roofs: [[222, 206, 168], [196, 120, 70], [72, 120, 176]], tower: [80, 140, 186] },
+  /* Moonfen */        { stone: [140, 142, 136], plaster: [210, 204, 180], roofs: [[132, 112, 72], [96, 96, 82], [120, 80, 64]], tower: [82, 96, 110] },
+  /* Rimecrest */      { stone: [156, 164, 178], plaster: [232, 230, 222], roofs: [[72, 84, 108], [104, 70, 64], [60, 66, 80]], tower: [58, 74, 120] },
+  /* Ember Ruins */    { stone: [106, 96, 100], plaster: [176, 158, 146], roofs: [[96, 52, 48], [70, 62, 66], [138, 72, 46]], tower: [120, 40, 36] },
+  /* Glasscoral */     { stone: [222, 216, 202], plaster: [246, 242, 232], roofs: [[64, 112, 170], [206, 112, 74], [72, 150, 160]], tower: [60, 110, 176] },
+  /* Skyspire */       { stone: [182, 170, 148], plaster: [230, 216, 188], roofs: [[168, 92, 56], [140, 128, 96], [96, 112, 140]], tower: [128, 60, 50] },
+  /* Starfall */       { stone: [150, 140, 160], plaster: [220, 212, 226], roofs: [[96, 80, 140], [70, 94, 140], [140, 90, 120]], tower: [110, 80, 170] },
+  /* Veilward */       { stone: [132, 138, 150], plaster: [206, 210, 214], roofs: [[70, 90, 110], [100, 84, 120], [60, 104, 96]], tower: [90, 70, 130] },
+];
+function colourTable(pal: number, ruined: boolean): Float32Array {
+  const L = LOOK[pal] ?? LOOK[0], t = new Float32Array(SLOTS * 3);
+  const set = (k: number, c: number[]) => { t[k * 3] = c[0]; t[k * 3 + 1] = c[1]; t[k * 3 + 2] = c[2]; };
+  const moss = (c: RGB): RGB => ruined ? [c[0] * 0.78 + 16, c[1] * 0.8 + 22, c[2] * 0.74 + 8] : c;
+  set(C_STONE, moss(L.stone));
+  set(C_STONE_TOP, moss([L.stone[0] * 1.08, L.stone[1] * 1.08, L.stone[2] * 1.06]));
+  set(C_PLASTER, L.plaster);
+  set(C_PLASTER2, [L.plaster[0] * 0.94 + 10, L.plaster[1] * 0.9, L.plaster[2] * 0.82]);
+  set(C_PLASTER3, [L.plaster[0] * 0.92, L.plaster[1] * 0.93, L.plaster[2] * 0.96]);
+  set(C_TIMBER, [92, 62, 42]);
+  set(C_ROOF, L.roofs[0]); set(C_ROOF2, L.roofs[1]); set(C_ROOF3, L.roofs[2]);
+  set(C_TOWER_ROOF, L.tower);
+  set(C_WOOD, [128, 92, 58]);
+  set(C_GLASS, [58, 70, 96]);
+  set(C_DOOR, [90, 58, 36]);
+  set(C_LIGHT, [236, 232, 222]);
+  set(C_BANNER, [200, 48, 52]);
+  return t;
+}
+
+// ---- element geometry -----------------------------------------------------------------------------
+/** Ripple of a wall top's merlons along `a` (0 or 1). */
+const merlon = (a: number, w = 1.1) => { const x = a / w - Math.floor(a / w); return x < 0.56 ? 1 : 0; };
+
+/**
+ * Height (true tiles above e.base) of element e at local point (u, v), or -1 outside it. Sets
+ * topPart: 0 the wall's own top (walkway, flat roof, merlon), 1 roof, and topSide (light side, -1..1).
+ */
+export const hit = { part: 0, nx: 0, ny: 0, slope: 0 };
+export function elemTop(e: Elem, u: number, v: number): number {
+  const du = u - e.cx, dv = v - e.cy;
+  if (e.shape === CYL) {
+    const r2 = du * du + dv * dv;
+    if (r2 > e.r * e.r) return -1;
+    const rr = Math.sqrt(r2), q = rr / e.r;
+    hit.nx = rr > 1e-6 ? du / rr : 0; hit.ny = rr > 1e-6 ? dv / rr : 0;
+    switch (e.roof) {
+      case CONE: hit.part = 1; hit.slope = q; return e.h + e.rh * (1 - q);
+      case DOME: hit.part = 1; hit.slope = q; return e.h + e.rh * Math.sqrt(Math.max(0, 1 - q * q));
+      case CRENEL: hit.part = 0; return e.h + (rr > e.r - 0.55 && merlon(Math.atan2(dv, du) * e.r + 40) ? 0.85 : 0);
+      case RUIN: hit.part = 0; return e.h * (0.72 + 0.28 * ruinNoise(e, Math.atan2(dv, du) * e.r, 0));
+      default: hit.part = 0; return e.h;
+    }
+  }
+  const a = du * e.ax + dv * e.ay, b = -du * e.ay + dv * e.ax;
+  const aa = a < 0 ? -a : a, bb = b < 0 ? -b : b;
+  if (aa > e.hl || bb > e.hw) return -1;
+  switch (e.roof) {
+    case GABLE: {
+      hit.part = 1; hit.slope = bb / e.hw;
+      const s = b >= 0 ? 1 : -1; hit.nx = -e.ay * s; hit.ny = e.ax * s;
+      return e.h + e.rh * (1 - bb / e.hw);
+    }
+    case HIP: {
+      const kb = 1 - bb / e.hw, ka = (e.hl - aa) / e.hw;
+      hit.part = 1;
+      if (kb <= ka) { const s = b >= 0 ? 1 : -1; hit.nx = -e.ay * s; hit.ny = e.ax * s; hit.slope = 1 - kb; return e.h + e.rh * kb; }
+      const s = a >= 0 ? 1 : -1; hit.nx = e.ax * s; hit.ny = e.ay * s; hit.slope = 1 - Math.max(0, ka); return e.h + e.rh * Math.max(0, ka);
+    }
+    case PYRAMID: {
+      const ka = aa / e.hl, kb = bb / e.hw;
+      hit.part = 1;
+      if (ka > kb) { const s = a >= 0 ? 1 : -1; hit.nx = e.ax * s; hit.ny = e.ay * s; hit.slope = ka; return e.h + e.rh * (1 - ka); }
+      const s = b >= 0 ? 1 : -1; hit.nx = -e.ay * s; hit.ny = e.ax * s; hit.slope = kb; return e.h + e.rh * (1 - kb);
+    }
+    case CRENEL: hit.part = 0; return e.h + ((e.hl - aa < 0.55 || e.hw - bb < 0.55) && merlon((e.hl - aa < 0.55 ? b : a) + 40) ? 0.85 : 0);
+    case WALLTOP: hit.part = 0; return e.h + (b * e.side > e.hw - 0.6 && merlon(a + 40) ? 0.8 : 0);
+    case SPIKES: hit.part = 0; { const x = (a + 40) / 0.5 - Math.floor((a + 40) / 0.5); return e.h + 0.55 * (1 - Math.abs(x - 0.5) * 2); }
+    case RUIN: hit.part = 0; return e.h * (0.55 + 0.45 * ruinNoise(e, a, b));
+    default: hit.part = 0; return e.h;
+  }
+}
+/** Broken wall tops of a ruin: a jagged, world-anchored profile (0..1). */
+function ruinNoise(e: Elem, a: number, b: number) {
+  const k = Math.floor((a + 40) * 0.9), f = (a + 40) * 0.9 - k;
+  const h0 = u01(ihash(e.hs, k, 7)), h1 = u01(ihash(e.hs, k + 1, 7));
+  return Math.max(0, Math.min(1, h0 + (h1 - h0) * f + (b > 0 ? 0.05 : 0)));
+}
+
+/** Highest element at local point (u, v) of structure s: its index (or -1); the height is in topH (absolute: base + top, true tiles above base). */
+export const topOut = { e: -1, h: 0, abs: 0 };
+export function structTop(s: Structure, u: number, v: number): number {
+  const ext = s.ext, x = Math.round(u) + ext, y = Math.round(v) + ext, S = 2 * ext + 1;
+  topOut.e = -1;
+  if (x < 0 || y < 0 || x >= S || y >= S) return -1;
+  const c = y * S + x, a = s.start[c], b = s.start[c + 1];
+  if (a === b) return -1;
+  let best = -1, bestAbs = -1e9, part = 0, nx = 0, ny = 0, slope = 0;
+  for (let k = a; k < b; k++) {
+    const e = s.elems[s.list[k]];
+    const t = elemTop(e, u, v);
+    if (t < 0) continue;
+    // Elements stand at their own ground levels: compare absolute tops (terrain altitude is drawn at vz,
+    // heights are true; a fixed 0.42 keeps the order the renderer draws).
+    const abs = e.base * 0.42 + t;
+    if (abs > bestAbs) { bestAbs = abs; best = s.list[k]; topOut.h = t; part = hit.part; nx = hit.nx; ny = hit.ny; slope = hit.slope; }
+  }
+  if (best < 0) return -1;
+  hit.part = part; hit.nx = nx; hit.ny = ny; hit.slope = slope;
+  topOut.e = best; topOut.abs = bestAbs;
+  return best;
+}
+
+/**
+ * Where a line (o + t d, local tiles) enters element e: t, the face normal (nx, ny), the face
+ * coordinate along it and the face's half extent; false when it misses. For a box the slab entry; for a
+ * cylinder the near root. Results in ray.
+ */
+export const ray = { t: 0, nx: 0, ny: 0, fu: 0, fh: 0, peak: NaN };
+export function enterElem(e: Elem, ox: number, oy: number, dx: number, dy: number): boolean {
+  const px = ox - e.cx, py = oy - e.cy;
+  ray.peak = NaN;
+  if (e.shape === CYL) {
+    const A = dx * dx + dy * dy, B = px * dx + py * dy, C = px * px + py * py - e.r * e.r;
+    const disc = B * B - A * C;
+    if (disc < 0) return false;
+    const sq = Math.sqrt(disc), t0 = (-B - sq) / A, t1 = (-B + sq) / A;
+    if (t1 < 0) return false;
+    ray.t = t0;
+    const hx = px + dx * t0, hy = py + dy * t0;
+    ray.nx = hx / e.r; ray.ny = hy / e.r;
+    ray.fu = Math.atan2(hy, hx) * e.r; ray.fh = e.r * Math.PI;
+    if (e.roof === CONE || e.roof === DOME) ray.peak = -B / A;
+    return true;
+  }
+  const oa = px * e.ax + py * e.ay, ob = -px * e.ay + py * e.ax;
+  const da = dx * e.ax + dy * e.ay, db = -dx * e.ay + dy * e.ax;
+  let tin = -Infinity, tout = Infinity, face = 0;
+  if (Math.abs(da) < 1e-9) { if (oa < -e.hl || oa > e.hl) return false; }
+  else {
+    let t0 = (-e.hl - oa) / da, t1 = (e.hl - oa) / da;
+    if (t0 > t1) { const q = t0; t0 = t1; t1 = q; }
+    if (t0 > tin) { tin = t0; face = 0; }
+    if (t1 < tout) tout = t1;
+  }
+  if (Math.abs(db) < 1e-9) { if (ob < -e.hw || ob > e.hw) return false; }
+  else {
+    let t0 = (-e.hw - ob) / db, t1 = (e.hw - ob) / db;
+    if (t0 > t1) { const q = t0; t0 = t1; t1 = q; }
+    if (t0 > tin) { tin = t0; face = 1; }
+    if (t1 < tout) tout = t1;
+  }
+  if (tin > tout || tout < 0) return false;
+  ray.t = tin;
+  if (face === 0) {
+    const s = da > 0 ? -1 : 1;
+    ray.nx = e.ax * s; ray.ny = e.ay * s; ray.fu = (ob + db * tin) * s; ray.fh = e.hw;
+  } else {
+    const s = db > 0 ? -1 : 1;
+    ray.nx = -e.ay * s; ray.ny = e.ax * s; ray.fu = (oa + da * tin) * -s; ray.fh = e.hl;
+  }
+  // The ridge (gable, hip) or apex (pyramid) inside the box: a sample there draws the roof's top.
+  if (e.roof === GABLE || e.roof === HIP) { if (Math.abs(db) > 1e-9) { const tr = -ob / db; if (tr > tin && tr < tout) ray.peak = tr; } }
+  else if (e.roof === PYRAMID) { const A = dx * dx + dy * dy, tr = -(px * dx + py * dy) / A; if (tr > tin && tr < tout) ray.peak = tr; }
+  return true;
+}
+
+// ---- shading (shared by the ray march and the impostors) -------------------------------------------
+/** Sun direction in local / chart axes (from the upper left, as the hill shade). */
+const SUNX = -0.6, SUNY = -0.8;
+export const rgbOut = [0, 0, 0];
+/** Pseudo-random 0..1 per integer cell. */
+const cellRnd = (h: number, a: number, b: number) => (ihash(h, a, b) & 1023) / 1023;
+
+/**
+ * Colour of a wall face of e (into rgbOut): normal (nx, ny), face coordinate fu (half extent fh),
+ * height hT (true tiles above e.base). `detail` 0..1: windows, joints and courses fade out far away.
+ * Returns 1 for a window pane (lit at night).
+ */
+export function faceRGB(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, hT: number, detail: number): number {
+  const t = s.rgb;
+  let c = e.wall, k = 1, win = 0;
+  const lit = nx * SUNX + ny * SUNY;
+  k = 0.7 + 0.36 * (lit > 0 ? lit : lit * 0.4);
+  if (e.pat === W_STONE) {
+    // Coursed stone: 0.5-tile courses, mortar lines, staggered joints, a lighter coping and a plinth.
+    const sb = hT * 2, band = Math.floor(sb), fr = sb - band;
+    const x = (fu + 80 + (band & 1) * 0.55) / 1.1, bx = Math.floor(x), fx = x - bx;
+    let m = 1 + (cellRnd(e.hs, band, bx) - 0.5) * 0.1 * detail;
+    if (fr < 0.16) m *= 1 - 0.16 * detail;
+    else if (fx < 0.09) m *= 1 - 0.12 * detail;
+    if (hT > e.h - 0.3 && hT <= e.h + 0.05) m *= 1.08;
+    if (hT < 0.6) m *= 0.9;
+    k *= m;
+    // Arrow slits on towers and keeps; a gate's dark arch is the street itself.
+    if (e.roof !== WALLTOP && detail > 0.3 && e.h > 5) {
+      const step = 3.1, sx = (fu + 80) / step - Math.floor((fu + 80) / step);
+      const ry = hT / 4.2 - Math.floor(hT / 4.2);
+      if (sx > 0.44 && sx < 0.56 && ry > 0.45 && ry < 0.72 && hT > 2 && hT < e.h - 1) { rgbOut[0] = 30; rgbOut[1] = 26; rgbOut[2] = 36; return 0; }
+    }
+  } else if (e.pat === W_HOUSE) {
+    // Plaster between timber: floor beams, corner posts, a stone plinth, windows each storey, a door.
+    const floorH = 1.25, fl = Math.floor(hT / floorH), fy = hT - fl * floorH;
+    const edge = fh - (fu < 0 ? -fu : fu);
+    if (hT < 0.28) c = C_STONE;
+    else if (edge < 0.16 * (0.5 + detail * 0.5) || (fy < 0.1 && hT < e.h) || (hT > e.h - 0.14 && hT <= e.h)) c = C_TIMBER;
+    else if (e.side !== 0 && detail > 0.2 && (fu < 0 ? -fu : fu) < 0.38 && hT < 1.25 && sideIs(e, nx, ny)) c = C_DOOR;
+    else if (detail > 0.25 && hT < e.h - 0.2) {
+      const wx = (fu + fh) / 1.15, cx = wx - Math.floor(wx);
+      if (fy > 0.45 && fy < 0.98 && cx > 0.32 && cx < 0.68 && edge > 0.45) { c = C_GLASS; win = 1; k = 0.85 + 0.15 * k; }
+    }
+    if (c === C_TIMBER && hT > e.h) c = e.wall;
+  } else if (e.pat === W_WOOD) {
+    // Upright logs.
+    const x = (fu + 80) / 0.45, lx = x - Math.floor(x);
+    k *= lx < 0.18 ? 0.78 : 1 + (cellRnd(e.hs, Math.floor(x), 3) - 0.5) * 0.12;
+  } else if (e.pat === W_LIGHT) {
+    // A lighthouse: red and white bands, a lit lamp room on top.
+    const band = Math.floor(hT / 1.6);
+    if (hT > e.h - 1.2) { c = C_GLASS; win = 1; k = 1.2; }
+    else c = band & 1 ? C_BANNER : C_LIGHT;
+  }
+  if (c === C_GLASS && win) { rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k + 8; return 1; }
+  rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
+  return win;
+}
+const sideIs = (e: Elem, nx: number, ny: number) => (-nx * e.ay + ny * e.ax) * e.side > 0.7;
+
+/**
+ * Colour of the top of e at (u, v) (into rgbOut), after structTop / elemTop set hit: roofs shaded by
+ * the side they face with shingle rows; flat tops and walkways in lighter stone.
+ */
+export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: number) {
+  const t = s.rgb;
+  if (hit.part === 1) {
+    const c = e.roofc, lit = hit.nx * SUNX + hit.ny * SUNY;
+    let k = 0.84 + 0.3 * lit;
+    const row = hit.slope * (e.shape === CYL ? e.r : e.hw) / 0.36;
+    if (row - Math.floor(row) < 0.2) k *= 1 - 0.14 * detail;
+    if (hit.slope < 0.06) k *= 1.1;   // the ridge / apex catches the light
+    rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
+    return;
+  }
+  const c = e.pat === W_WOOD ? C_WOOD : e.pat === W_HOUSE ? e.roofc : C_STONE_TOP;
+  const n = (ihash(e.hs, Math.floor(u * 2) | 0, Math.floor(v * 2) | 0) & 15) / 15;
+  const k = 0.96 + (n - 0.5) * 0.1 * detail;
+  rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
+}
+
+// ---- layout ---------------------------------------------------------------------------------------
+const cache = new Map<string, Structure | null>();
+/** Bumped whenever a layout is added (the World Map repaints its cached pixels). */
+export const structVersion = { n: 0 };
+let cacheSeed = NaN;
+const building = new Set<string>();
+
+/** The structure of a place (cached per seed and id), or null for kinds that have none. */
+export function structureOf(seed: number, q: StructPlace, raw: RawTerrain): Structure | null {
+  if (!STRUCT_KINDS.has(q.kind)) return null;
+  if (seed !== cacheSeed) { cache.clear(); cacheSeed = seed; }
+  const hitc = cache.get(q.id);
+  if (hitc !== undefined) return hitc;
+  if (building.has(q.id)) return null;   // re-entered while laying it out (raw terrain never stamps)
+  building.add(q.id);
+  try {
+    const s = layout(seed, q, raw);
+    cache.set(q.id, s);
+    structVersion.n++;
+    if (cache.size > 512) cache.delete(cache.keys().next().value!);
+    return s;
+  } finally { building.delete(q.id); }
+}
+/** Forget every cached layout (tests). */
+export function clearStructures() { cache.clear(); }
+/** A cached layout (null: none), or undefined when not laid out yet. */
+export function peekStructure(seed: number, id: string): Structure | null | undefined {
+  return seed === cacheSeed ? cache.get(id) : undefined;
+}
+/** Half-size (tiles) of a place's raster, known before it is laid out. */
+export function structExt(q: { kind: string; tier?: string }) {
+  const tier = q.kind === 'castle' ? 'castle' : q.kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
+  return Math.min(MAX_EXT, Math.ceil((STRUCT_R[tier] ?? 15) + 7));
+}
+
+interface Ctx {
+  seed: number; q: StructPlace; raw: RawTerrain; face: number; i0: number; j0: number; ext: number; S: number;
+  tiles: Int16Array; alts: Float32Array; keep: { u: number; v: number; r?: number }[];
+  elems: Elem[]; code: Uint8Array; h: number;
+}
+
+function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
+  const p = q.p;
+  // The place's tile (face, i, j) from its point.
+  const t = tileOfPoint(p);
+  const kind = q.kind as StructKind;
+  const tier = kind === 'castle' ? 'castle' : kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
+  const R = STRUCT_R[tier] ?? 15;
+  const ext = structExt(q);
+  const S = 2 * ext + 1;
+  const h = ihash(seed ^ 0x57c7, q.n ?? hashStr(q.id), 0x1d);
+  // Against a mountain or a shore the walls would ring half rock: the layout's middle moves (up to
+  // SHIFT_K R) toward the open ground, the place's own spot staying open inside the walls.
+  let sh = openShift(raw, t.face, t.i, t.j, R);
+  // A new game starts just outside the home town: its walls keep SPAWN_CLEAR tiles off that spot, the
+  // middle moving away from it if need be (still within SHIFT_K R, so the place stays inside the walls).
+  const st = raw.spawn ? tileOf(raw.spawn) : null;
+  if (st && st.face === t.face && Math.hypot(st.i - t.i, st.j - t.j) < R + ext) {
+    const lim = Math.floor(R * SHIFT_K);
+    const away = (du: number, dv: number) => {
+      const su = st.i - (t.i + du), sv = st.j - (t.j + dv), d = Math.hypot(su, sv), need = R + SPAWN_CLEAR + 1.5 - d;
+      return need <= 0 || d < 1e-6 ? { du, dv } : { du: du - Math.round(su / d * need), dv: dv - Math.round(sv / d * need) };
+    };
+    let s2 = away(sh.du, sh.dv);
+    if (Math.hypot(s2.du, s2.dv) > lim) {
+      s2 = away(0, 0);
+      const l = Math.hypot(s2.du, s2.dv);
+      if (l > lim) s2 = { du: Math.round(s2.du / l * lim), dv: Math.round(s2.dv / l * lim) };
+    }
+    sh = s2;
+  }
+  const c: Ctx = {
+    seed, q, raw, face: t.face, i0: t.i + sh.du, j0: t.j + sh.dv, ext, S,
+    tiles: new Int16Array(S * S).fill(-1), alts: new Float32Array(S * S).fill(NaN), keep: [], elems: [], code: new Uint8Array(S * S), h,
+  };
+  // The place's own spot: an open square where the party arrives (and where it stands on the map).
+  // (A castle's spot is its courtyard, the keep behind it: only a small patch, as for a shifted one.)
+  if (kind === 'castle' || kind === 'ruins') { if (sh.du || sh.dv) c.keep.push({ u: -sh.du, v: -sh.dv }); }
+  else c.keep.push({ u: -sh.du, v: -sh.dv, r: PLACE_CLEAR });
+  if (st && st.face === t.face) {
+    const su = st.i - c.i0, sv = st.j - c.j0;
+    if (Math.abs(su) <= ext + SPAWN_CLEAR && Math.abs(sv) <= ext + SPAWN_CLEAR) c.keep.push({ u: su, v: sv, r: SPAWN_CLEAR });
+  }
+  // Other places' spots, camps, springs and lairs nearby stay open (2.5 tiles round each).
+  for (const k of raw.keep(p, ext * 1.5)) {
+    const o = localOf(c, k);
+    if (o && (Math.abs(o.u) > 0.6 || Math.abs(o.v) > 0.6)) c.keep.push(o);
+  }
+  const pal = raw.palette(p);
+  const ruined = kind === 'ruins';
+  if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined);
+  else townLayout(c, R, tier, kind === 'port');
+  // Raster: per cell the elements that may cover it, and the stamp codes.
+  const codeBase = c.code.slice(), spot = (-sh.dv + ext) * S + (-sh.du + ext);
+  let start = new Int32Array(0), list = new Int32Array(0);
+  for (let round = 0; ; round++) {
+    const lists: number[][] = Array.from({ length: S * S }, () => []);
+    c.elems.forEach((e, k) => {
+      const b = e.bound;
+      const x0 = Math.max(0, Math.floor(e.cx - b + 0.5) + ext), x1 = Math.min(S - 1, Math.ceil(e.cx + b - 0.5) + ext);
+      const y0 = Math.max(0, Math.floor(e.cy - b + 0.5) + ext), y1 = Math.min(S - 1, Math.ceil(e.cy + b - 0.5) + ext);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) lists[y * S + x].push(k);
+    });
+    start = new Int32Array(S * S + 1);
+    let n = 0;
+    for (let k = 0; k < S * S; k++) { start[k] = n; n += lists[k].length; }
+    start[S * S] = n;
+    list = new Int32Array(n);
+    lists.forEach((l, k) => l.forEach((e, m) => { list[start[k] + m] = e; }));
+    // Solids: tiles whose centre an element covers (inflated a little, so a diagonal wall has no corner gaps).
+    c.code.set(codeBase);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const k = y * S + x;
+      for (let m = start[k]; m < start[k + 1]; m++) if (covers(c.elems[list[m]], x - ext, y - ext, 0.2)) { c.code[k] = CODE_SOLID; break; }
+    }
+    // The place's own spot must be reachable from outside. If the buildings have shut it in (a pass
+    // between mountains, a shelf off the street), take down those round its pocket and try again.
+    const pk = fillPockets(c, spot);
+    if (!pk || round >= 5) break;
+    const drop = new Set<number>();
+    for (const k of pk) {
+      const x = k % S, y = Math.floor(k / S);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const m = ny * S + nx;
+        for (let a = start[m]; a < start[m + 1]; a++) if (covers(c.elems[list[a]], nx - ext, ny - ext, 0.2)) drop.add(list[a]);
+      }
+    }
+    if (!drop.size) break;
+    c.elems = c.elems.filter((_, k) => !drop.has(k));
+  }
+  let top = 0;
+  const a0 = altAt(c, 0, 0);
+  for (const e of c.elems) top = Math.max(top, (e.base - a0) * 0.42 + e.h + e.rh);
+  const gates = (c as unknown as { gates?: Gate[] }).gates ?? [];
+  return {
+    id: q.id, kind, tier, name: q.name, face: t.face, i: c.i0, j: c.j0, p: tileCenter(t.face, c.i0, c.j0),
+    alt0: altAt(c, 0, 0), pal, R, ext, elems: c.elems, start, list, code: c.code, gates, top, rgb: colourTable(pal, ruined), ruined,
+  };
+}
+
+/** Furthest the layout's middle moves from the place (times its radius), and how much more open ground it must win. */
+export const SHIFT_K = 0.45;
+/** Open ground (tiles) kept round a place's own spot inside its walls, and round the new-game spawn. */
+const PLACE_CLEAR = 6, SPAWN_CLEAR = 6.5;
+/**
+ * Where to centre a layout of radius R near tile (face, i, j): the spot within SHIFT_K R whose ring holds
+ * the most walkable ground near its own height; the place itself unless that wins clearly.
+ */
+function openShift(raw: RawTerrain, face: number, i: number, j: number, R: number) {
+  const score = (ci: number, cj: number) => {
+    if (ci < 0 || cj < 0 || ci >= N || cj >= N) return 0;
+    const a0 = raw.alt(face, ci, cj);
+    let n = 0;
+    for (let v = -R; v <= R; v += 2) for (let u = -R; u <= R; u += 2) {
+      if (u * u + v * v > R * R) continue;
+      const x = ci + u, y = cj + v;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue;
+      if (raw.walkable(raw.tile(face, x, y)) && Math.abs(raw.alt(face, x, y) - a0) < 6) n++;
+    }
+    return n;
+  };
+  const s0 = score(i, j), lim = Math.floor(R * SHIFT_K);
+  let best = { du: 0, dv: 0 }, bs = s0 * 1.15;
+  for (let dv = -lim; dv <= lim; dv += 3) for (let du = -lim; du <= lim; du += 3) {
+    if (du * du + dv * dv > lim * lim || (!du && !dv)) continue;
+    const sc = score(i + du, j + dv);
+    if (sc > bs) { bs = sc; best = { du, dv }; }
+  }
+  return best;
+}
+
+const hashStr = (s: string) => { let h = 2166136261; for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619); return h >>> 0; };
+
+const tileOfPoint = (p: V3) => tileOf(p);
+
+/** Local (u, v) of a surface point: its face tile's offset when on the same face, else null. */
+function localOf(c: Ctx, p: V3) {
+  const t = tileOf(p);
+  if (t.face !== c.face) return null;
+  return { u: t.i - c.i0, v: t.j - c.j0 };
+}
+
+function rawTile(c: Ctx, u: number, v: number) {
+  const x = u + c.ext, y = v + c.ext;
+  const i = c.i0 + u, j = c.j0 + v;
+  if (i < 0 || j < 0 || i >= N || j >= N) return -2;
+  if (x < 0 || y < 0 || x >= c.S || y >= c.S) return c.raw.tile(c.face, i, j);
+  const k = y * c.S + x;
+  if (c.tiles[k] === -1) c.tiles[k] = c.raw.tile(c.face, i, j);
+  return c.tiles[k];
+}
+function altAt(c: Ctx, u: number, v: number) {
+  const x = u + c.ext, y = v + c.ext, i = c.i0 + u, j = c.j0 + v;
+  if (i < 0 || j < 0 || i >= N || j >= N) return 0;
+  if (x < 0 || y < 0 || x >= c.S || y >= c.S) return Math.round(c.raw.alt(c.face, i, j) * 4) / 4;
+  const k = y * c.S + x;
+  if (c.alts[k] !== c.alts[k]) c.alts[k] = Math.round(c.raw.alt(c.face, i, j) * 4) / 4;
+  return c.alts[k];
+}
+const walkable = (c: Ctx, u: number, v: number) => { const t = rawTile(c, u, v); return t >= 0 && c.raw.walkable(t); };
+
+/** Does element e cover the tile centre (u, v), its footprint grown by `pad`? */
+function covers(e: Elem, u: number, v: number, pad: number) {
+  const du = u - e.cx, dv = v - e.cy;
+  if (e.shape === CYL) return du * du + dv * dv <= (e.r + pad) * (e.r + pad);
+  const a = du * e.ax + dv * e.ay, b = -du * e.ay + dv * e.ax;
+  return Math.abs(a) <= e.hl + pad && Math.abs(b) <= e.hw + pad;
+}
+
+/**
+ * Try to place e: every tile it would stamp must be walkable raw land, inside the raster, clear of
+ * streets and kept spots, its ground no steeper than `steep` tiles across. Sets e.base. True if placed.
+ */
+function place(c: Ctx, e: Elem, steep: number, force = false): boolean {
+  const b = e.bound + 1;
+  let lo = Infinity, hi = -Infinity;
+  for (let v = Math.floor(e.cy - b); v <= Math.ceil(e.cy + b); v++) for (let u = Math.floor(e.cx - b); u <= Math.ceil(e.cx + b); u++) {
+    if (!covers(e, u, v, 0.2)) continue;
+    const x = u + c.ext, y = v + c.ext;
+    if (x < 1 || y < 1 || x >= c.S - 1 || y >= c.S - 1) return false;
+    if (!force && c.code[y * c.S + x] === CODE_STREET) return false;
+    if (!walkable(c, u, v)) return false;
+    const a = altAt(c, u, v);
+    if (a < lo) lo = a;
+    if (a > hi) hi = a;
+  }
+  if (lo === Infinity || hi - lo > steep) return false;
+  for (const k of c.keep) {
+    const du = k.u - e.cx, dv = k.v - e.cy, kr = k.r ?? 2.5;
+    if (Math.hypot(du, dv) < e.bound + kr && covers(e, k.u, k.v, kr)) return false;
+  }
+  e.base = lo;
+  c.elems.push(e);
+  return true;
+}
+
+function box(cx: number, cy: number, ax: number, ay: number, hl: number, hw: number, h: number, roof: number, rh: number, wall: number, roofc: number, pat: number, hs: number, side = 0): Elem {
+  const l = Math.hypot(ax, ay) || 1;
+  return { shape: BOX, cx, cy, ax: ax / l, ay: ay / l, hl, hw, r: 0, base: 0, h, rh, roof, wall, roofc, pat, side, bound: Math.hypot(hl, hw), hs };
+}
+function cyl(cx: number, cy: number, r: number, h: number, roof: number, rh: number, wall: number, roofc: number, pat: number, hs: number): Elem {
+  return { shape: CYL, cx, cy, ax: 1, ay: 0, hl: r, hw: r, r, base: 0, h, rh, roof, wall, roofc, pat, side: 0, bound: r, hs };
+}
+
+/** Mark a street (a segment, half width hw) in the raster, out past the walls; a plaza is a disc. */
+function street(c: Ctx, x0: number, y0: number, x1: number, y1: number, hw: number) {
+  const vx = x1 - x0, vy = y1 - y0, L2 = vx * vx + vy * vy || 1;
+  for (let y = 0; y < c.S; y++) for (let x = 0; x < c.S; x++) {
+    const u = x - c.ext, v = y - c.ext;
+    const t = Math.max(0, Math.min(1, ((u - x0) * vx + (v - y0) * vy) / L2));
+    const dx = u - (x0 + vx * t), dy = v - (y0 + vy * t);
+    if (dx * dx + dy * dy <= hw * hw) c.code[y * c.S + x] = CODE_STREET;
+  }
+}
+function disc(c: Ctx, u0: number, v0: number, r: number, code: number, over = false) {
+  for (let y = 0; y < c.S; y++) for (let x = 0; x < c.S; x++) {
+    const u = x - c.ext, v = y - c.ext, k = y * c.S + x;
+    if ((u - u0) ** 2 + (v - v0) ** 2 <= r * r && (over || c.code[k] === CODE_NONE)) c.code[k] = code;
+  }
+}
+
+/**
+ * How good the outside of a gate in direction (dx, dy) is: walkable tiles on a fan of short rays out
+ * from the wall (a gate onto the sea or a cliff scores low; a road leading in scores high).
+ */
+function gateScore(c: Ctx, dx: number, dy: number, R: number) {
+  let s = 0;
+  for (const side of [-1.5, 0, 1.5]) for (let r = R - 2; r <= R + 10; r++) {
+    const u = Math.round(dx * r - dy * side), v = Math.round(dy * r + dx * side);
+    const t = rawTile(c, u, v);
+    if (t >= 0 && c.raw.walkable(t)) s += t === 1 ? 1.6 : 1; else if (r > R) break;
+  }
+  return s;
+}
+
+const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+/** A ring of walls (`nv` vertices round radius R, wobbled) with the gate gaps left open. */
+function ringWall(c: Ctx, R: number, nv: number, wob: number, rot: number, gates: [number, number][], gateHalf: number,
+  wallH: number, thick: number, pat: number, roof: number, split: number) {
+  const pts: [number, number][] = [];
+  for (let k = 0; k < nv; k++) {
+    const a = rot + k / nv * Math.PI * 2;
+    const rr = R * (1 + wob * (Math.sin(3 * a + c.h % 7) * 0.6 + Math.sin(5 * a + (c.h >>> 3) % 5) * 0.4));
+    pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+  }
+  const inGate = (u: number, v: number) => gates.some(([dx, dy]) => {
+    const along = u * dx + v * dy, across = -u * dy + v * dx;
+    return along > 0 && Math.abs(across) < gateHalf + thick * 0.5;
+  });
+  for (let k = 0; k < nv; k++) {
+    const [ax, ay] = pts[k], [bx, by] = pts[(k + 1) % nv];
+    for (let s = 0; s < split; s++) {
+      const t0 = s / split, t1 = (s + 1) / split;
+      const x0 = ax + (bx - ax) * t0, y0 = ay + (by - ay) * t0, x1 = ax + (bx - ax) * t1, y1 = ay + (by - ay) * t1;
+      // Cut round a gate: march the segment in short pieces and keep the runs outside the gap.
+      const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / 0.5));
+      let run = -1;
+      for (let m = 0; m <= n; m++) {
+        const tm = m / n, u = x0 + (x1 - x0) * tm, v = y0 + (y1 - y0) * tm;
+        const open = m === n || inGate(u, v);
+        if (!open && run < 0) run = m;
+        if ((open || m === n) && run >= 0) {
+          const end = open ? m - 1 : m;
+          if (end > run) {
+            const ua = x0 + (x1 - x0) * run / n, va = y0 + (y1 - y0) * run / n, ub = x0 + (x1 - x0) * end / n, vb = y0 + (y1 - y0) * end / n;
+            const mx = (ua + ub) / 2, my = (va + vb) / 2, len = Math.hypot(ub - ua, vb - va);
+            const e = box(mx, my, ub - ua, vb - va, len / 2 + 0.35, thick / 2, wallH, roof, 0, C_STONE, C_STONE_TOP, pat, ihash(c.h, k, s * 31 + run));
+            // The merlons stand on the outer side.
+            e.side = (-mx * e.ay + my * e.ax) >= 0 ? 1 : -1;
+            if (pat === W_WOOD) { e.wall = C_WOOD; e.roof = SPIKES; }
+            place(c, e, 3.2);
+          }
+          run = -1;
+        }
+      }
+    }
+  }
+  return pts;
+}
+
+function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
+  const h = c.h;
+  const city = tier === 'city', hamlet = tier === 'hamlet';
+  // Gates: on the sides whose outside is open land, the best first; towns keep at least two.
+  const scored = DIRS.map(([dx, dy], k) => ({ dx, dy, s: gateScore(c, dx, dy, R) + (k === h % 4 ? 0.5 : 0) })).sort((a, b) => b.s - a.s);
+  const keep = scored.filter((g, k) => k < 2 || g.s >= scored[0].s * 0.55);
+  const gates: Gate[] = keep.map(g => ({ u: g.dx * R, v: g.dy * R, dx: g.dx, dy: g.dy }));
+  (c as unknown as { gates: Gate[] }).gates = gates;
+  const sw = hamlet ? 1.3 : city ? 2.1 : 1.6;
+  const plaza = hamlet ? 3.6 : city ? 6 : 4.6;
+  // Streets: gate to plaza, and on out past the wall to meet the land.
+  for (const g of gates) street(c, 0, 0, g.dx * (R + 6), g.dy * (R + 6), sw);
+  if (city) for (let k = 0; k < 24; k++) {
+    const a0 = k / 24 * Math.PI * 2, a1 = (k + 1) / 24 * Math.PI * 2, rr = R * 0.56;
+    street(c, Math.cos(a0) * rr, Math.sin(a0) * rr, Math.cos(a1) * rr, Math.sin(a1) * rr, 1.2);
+  }
+  disc(c, 0, 0, plaza, CODE_STREET, true);
+  // Walls: stone with towers for towns and cities, a palisade of logs round a hamlet.
+  const wallH = hamlet ? 2.4 : city ? 4.6 : 3.6, thick = hamlet ? 1.5 : city ? 2.0 : 1.7;
+  const nv = Math.max(12, Math.round(Math.PI * 2 * R / 4.2));
+  const pts = ringWall(c, R, nv, hamlet ? 0.07 : 0.05, (h % 100) / 100 * 0.5, gates.map(g => [g.dx, g.dy]), sw + 0.6,
+    wallH, thick, hamlet ? W_WOOD : W_STONE, WALLTOP, 1);
+  const tr = hamlet ? 1.1 : city ? 1.9 : 1.55, th = wallH + (hamlet ? 1.6 : city ? 3.2 : 2.6);
+  pts.forEach(([u, v], k) => {
+    if (k % (hamlet ? 4 : 2) !== 0) return;
+    const e = hamlet ? box(u, v, u, v, tr, tr, th, PYRAMID, 1.4, C_WOOD, C_ROOF, W_WOOD, ihash(h, k, 77))
+      : cyl(u, v, tr, th, (k / 2) % 2 ? CONE : CRENEL, 2.4, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, k, 77));
+    place(c, e, 3.5);
+  });
+  // Gate towers flank every gate.
+  for (const g of gates) for (const s of [-1, 1]) {
+    const across = sw + 0.6 + tr + 0.2, rr = R * 0.99;
+    const u = g.dx * rr - g.dy * across * s, v = g.dy * rr + g.dx * across * s;
+    place(c, hamlet ? box(u, v, g.dx, g.dy, tr, tr, th + 0.4, PYRAMID, 1.5, C_WOOD, C_ROOF, W_WOOD, ihash(h, s, 91))
+      : cyl(u, v, tr + 0.15, th + 0.8, CONE, 2.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, g.dx * 3 + g.dy, s + 5)), 3.5);
+  }
+  // Landmark buildings on the plaza: a church with a tall bell tower, a hall with a clock tower.
+  const back = gates[0] ? [-gates[0].dx, -gates[0].dy] : [0, -1];
+  const pr = plaza + 0.9;
+  const diag = (s: number) => [back[0] * 0.7 - back[1] * 0.7 * s, back[1] * 0.7 + back[0] * 0.7 * s];
+  {
+    const [dx, dy] = diag(1), hl = hamlet ? 2.2 : 3.2, hw = hamlet ? 1.5 : 1.9;
+    const cx = dx * (pr + hl + 0.6), cy = dy * (pr + hl + 0.6);
+    const ch = box(cx, cy, dx, dy, hl, hw, hamlet ? 3.2 : 4.4, GABLE, hamlet ? 2.2 : 2.8, C_STONE, C_ROOF3, W_STONE, ihash(h, 1, 501), -1);
+    if (place(c, ch, 2.5)) {
+      const tw = hamlet ? 0.95 : 1.25, tx = cx + dx * (hl + tw - 0.2), ty = cy + dy * (hl + tw - 0.2);
+      place(c, box(tx, ty, dx, dy, tw, tw, hamlet ? 6.5 : city ? 12.5 : 10, PYRAMID, hamlet ? 3 : 4.6, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 2, 501)), 3);
+    }
+  }
+  if (!hamlet) {
+    const [dx, dy] = diag(-1), hl = city ? 3.4 : 2.8, hw = city ? 2.6 : 2.2;
+    const cx = dx * (pr + hw + 0.6), cy = dy * (pr + hw + 0.6);
+    if (place(c, box(cx, cy, -dy, dx, hl, hw, city ? 5.2 : 4.4, HIP, 2.2, C_PLASTER3, C_ROOF2, W_HOUSE, ihash(h, 3, 501), 1), 2.5)) {
+      place(c, box(cx, cy, -dy, dx, 0.9, 0.9, city ? 9 : 7.6, PYRAMID, 2.6, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 4, 501)), 3);
+    }
+  }
+  // A lighthouse at a port, on the shore nearest the sea.
+  if (port) {
+    let best: [number, number] | null = null, bs = Infinity;
+    for (let k = 0; k < 32; k++) {
+      const a = k / 32 * Math.PI * 2;
+      for (let rr = R - 3; rr <= R + 3; rr++) {
+        const u = Math.round(Math.cos(a) * rr), v = Math.round(Math.sin(a) * rr);
+        if (!walkable(c, u, v)) continue;
+        let wet = 0;
+        for (const [dx, dy] of DIRS) if (rawTile(c, u + dx * 3, v + dy * 3) === 2 || rawTile(c, u + dx * 3, v + dy * 3) === 3) wet++;
+        if (wet && rr + (4 - wet) < bs) { bs = rr + (4 - wet); best = [u, v]; }
+      }
+    }
+    if (best) place(c, cyl(best[0], best[1], 1.3, 11, CONE, 2, C_LIGHT, C_BANNER, W_LIGHT, ihash(h, 9, 9)), 3, true);
+  }
+  // Houses: packed close along the streets and in blocks between them (a jittered fine grid, tried in a
+  // seeded order), each set square to the nearest street, never on a street, the plaza or another house.
+  const lim = R - thick - (hamlet ? 1.4 : 1.6);
+  const cand: [number, number, number][] = [];
+  const step = hamlet ? 2.2 : 2.1;
+  for (let gy = -R; gy <= R; gy += step) for (let gx = -R; gx <= R; gx += step) {
+    const hh = ihash(h, Math.round(gx * 10), Math.round(gy * 10) ^ 0x4e5);
+    const u = gx + (rnd(hh, 1) - 0.5) * step * 0.6, v = gy + (rnd(hh, 2) - 0.5) * step * 0.6;
+    const rr = Math.hypot(u, v);
+    if (rr > lim || rr < plaza + 1.1) continue;
+    // Nearer the plaza first (the old town is densest), shuffled a little.
+    cand.push([u, v, rr + rnd(hh, 8) * (hamlet ? 9 : 5)]);
+  }
+  cand.sort((a, b) => a[2] - b[2]);
+  const plasters = [C_PLASTER, C_PLASTER2, C_PLASTER3], roofs = [C_ROOF, C_ROOF, C_ROOF2, C_ROOF3];
+  let k = 0;
+  for (const [u, v] of cand) {
+    const hh = ihash(h, k++, 0x4e6);
+    if (hamlet && rnd(hh, 9) < 0.1) continue;
+    const rr = Math.hypot(u, v);
+    const dir = hamlet ? [-v / rr, u / rr] : Math.abs(u) < Math.abs(v) ? [0, 1] : [1, 0];
+    // Long side along the street; towns build tall and narrow, cities taller still.
+    const hl = 1.2 + rnd(hh, 3) * (city ? 1.2 : 0.9), hw = 1.0 + rnd(hh, 4) * 0.45;
+    const storeys = city ? 2 + (rnd(hh, 5) < 0.45 ? 1 : 0) : hamlet ? 1 + (rnd(hh, 5) < 0.25 ? 1 : 0) : 1 + (rnd(hh, 5) < 0.7 ? 1 : 0);
+    const e = box(u, v, dir[0], dir[1], hl, hw, storeys * 1.25 + 0.55, rnd(hh, 6) < (city ? 0.3 : 0.15) ? HIP : GABLE, 1.3 + hw * 0.6 + rnd(hh, 7) * 0.4,
+      plasters[hh % 3], roofs[(hh >>> 3) % 4], W_HOUSE, hh, (hh >>> 7) & 1 ? 1 : -1);
+    if (c.elems.some(o => overlap(o, e, hamlet ? 0.75 : 0.45))) continue;
+    place(c, e, 1.6);
+  }
+  // Clear ground inside and round the walls (no trees in the streets and gardens).
+  disc(c, 0, 0, R + 3.5, CODE_YARD);
+}
+
+function castleLayout(c: Ctx, R: number, ruined: boolean) {
+  const h = c.h;
+  // The gate faces the most open approach (a road counts double).
+  const scored = DIRS.map(([dx, dy], k) => ({ dx, dy, s: gateScore(c, dx, dy, R) + (k === h % 4 ? 0.5 : 0) })).sort((a, b) => b.s - a.s);
+  const g0 = scored[0];
+  const gates: Gate[] = [{ u: g0.dx * R, v: g0.dy * R, dx: g0.dx, dy: g0.dy }];
+  (c as unknown as { gates: Gate[] }).gates = gates;
+  const gx = g0.dx, gy = g0.dy, px = -gy, py = gx;
+  const gateHalf = 2.6;
+  street(c, 0, 0, gx * (R + 7), gy * (R + 7), 2.1);
+  disc(c, 0, 0, 3.2, CODE_STREET, true);
+  const k = (x: number) => ruined ? x * (0.5 + 0.4 * rnd(h, Math.round(x * 17))) : x;
+  const wallH = ruined ? 4.2 : 7, thick = 2.3;
+  // Curtain wall: an octagon with a flat side to the gate.
+  const nv = 8, rot = Math.atan2(gy, gx) + Math.PI / nv;
+  const pts: [number, number][] = [];
+  for (let m = 0; m < nv; m++) { const a = rot + m / nv * Math.PI * 2; pts.push([Math.cos(a) * R / Math.cos(Math.PI / nv) * 0.98, Math.sin(a) * R / Math.cos(Math.PI / nv) * 0.98]); }
+  const inGate = (u: number, v: number) => u * gx + v * gy > 0 && Math.abs(u * px + v * py) < gateHalf + thick * 0.5;
+  pts.forEach(([ax, ay], m) => {
+    const [bx, by] = pts[(m + 1) % nv];
+    for (let s = 0; s < 3; s++) {
+      if (ruined && rnd(h, m * 3 + s + 400) < 0.3) continue;
+      const t0 = s / 3, t1 = (s + 1) / 3;
+      const x0 = ax + (bx - ax) * t0, y0 = ay + (by - ay) * t0, x1 = ax + (bx - ax) * t1, y1 = ay + (by - ay) * t1;
+      // Cut the gate gap out of the piece that holds it.
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      if (inGate(mx, my) || inGate(x0, y0) || inGate(x1, y1)) {
+        const parts: [number, number, number, number][] = [];
+        const n = 40;
+        let run = -1;
+        for (let q = 0; q <= n; q++) {
+          const u = x0 + (x1 - x0) * q / n, v = y0 + (y1 - y0) * q / n, open = q === n || inGate(u, v);
+          if (!open && run < 0) run = q;
+          if (open && run >= 0) { const e2 = q === n && !inGate(u, v) ? q : q - 1; if (e2 > run) parts.push([x0 + (x1 - x0) * run / n, y0 + (y1 - y0) * run / n, x0 + (x1 - x0) * e2 / n, y0 + (y1 - y0) * e2 / n]); run = -1; }
+        }
+        for (const [ua, va, ub, vb] of parts) wallPiece(c, ua, va, ub, vb, k(wallH), thick, ruined, ihash(h, m, s + 60));
+        continue;
+      }
+      wallPiece(c, x0, y0, x1, y1, k(wallH), thick, ruined, ihash(h, m, s));
+    }
+  });
+  // Great round towers at the corners.
+  pts.forEach(([u, v], m) => {
+    const cone = !ruined && m % 2 === 0;
+    place(c, cyl(u, v, 2.7, k(11.5), ruined ? RUIN : cone ? CONE : CRENEL, 4.2, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, m, 300)), 4.5);
+  });
+  // The gatehouse: two tall towers either side of the gate.
+  const gr = R * 0.99;
+  for (const s of [-1, 1]) {
+    const across = gateHalf + 2.5;
+    place(c, cyl(gx * gr + px * across * s, gy * gr + py * across * s, 2.5, k(13), ruined ? RUIN : CONE, 4.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, s, 333)), 4.5);
+  }
+  // The keep behind the courtyard: a square tower house, corner turrets and the great tower.
+  // It stands where the ground allows: straight back from the gate if it can, else nearer the middle or
+  // to one side, a little smaller, on rougher ground; a castle always has its keep.
+  let kcx = 0, kcy = 0, khs = 5.4, kept = false;
+  // (Its front stays 2.5 tiles or more behind the middle, where the party comes in.)
+  for (const [kd, side, hs, steep] of [[9.4, 0, 5.4, 4.5], [8, 0, 5.4, 4.5], [8, 5, 5, 4.5], [8, -5, 5, 4.5], [8, 0, 4.6, 6.5], [8, 6, 4.4, 6.5],
+    [8, -6, 4.4, 6.5], [6.5, 0, 4, 8], [8, 0, 4.4, 10], [6.5, 7, 4, 10], [6.5, -7, 4, 10]] as const) {
+    kcx = -gx * kd + px * side; kcy = -gy * kd + py * side; khs = hs;
+    if (place(c, box(kcx, kcy, gx, gy, khs, khs, k(14), ruined ? RUIN : CRENEL, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, 7, 700)), steep, true)) { kept = true; break; }
+  }
+  if (kept) {
+    for (const [sa, sb] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const u = kcx + gx * khs * sa + px * khs * sb, v = kcy + gy * khs * sa + py * khs * sb;
+      place(c, cyl(u, v, 1.75, k(18), ruined ? RUIN : CONE, 3.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, sa * 2 + sb, 710)), 6, true);
+    }
+    place(c, cyl(kcx - gx * 1.2, kcy - gy * 1.2, 3.0, k(23), ruined ? RUIN : CONE, 7.5, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 0, 720)), 8, true);
+  }
+  // Halls along the inner walls either side of the courtyard.
+  for (const s of [-1, 1]) for (const f of [0.15, -0.35]) {
+    const u = px * s * (R - thick - 3.4) + gx * R * f, v = py * s * (R - thick - 3.4) + gy * R * f;
+    place(c, box(u, v, gx, gy, 3.6, 1.8, k(4.4), ruined ? RUIN : GABLE, 2.2, C_STONE, C_ROOF, W_STONE, ihash(h, s, Math.round(f * 100) + 800)), 2);
+  }
+  disc(c, 0, 0, R + 4, CODE_YARD);
+}
+
+/** Do two elements' footprints (cylinders as boxes) come within `gap` of each other? (separating axes) */
+function overlap(a: Elem, b: Elem, gap: number) {
+  const dx = b.cx - a.cx, dy = b.cy - a.cy;
+  if (Math.hypot(dx, dy) > a.bound + b.bound + gap) return false;
+  for (const [ux, uy] of [[a.ax, a.ay], [-a.ay, a.ax], [b.ax, b.ay], [-b.ay, b.ax]]) {
+    const ra = a.hl * Math.abs(a.ax * ux + a.ay * uy) + a.hw * Math.abs(-a.ay * ux + a.ax * uy);
+    const rb = b.hl * Math.abs(b.ax * ux + b.ay * uy) + b.hw * Math.abs(-b.ay * ux + b.ax * uy);
+    if (Math.abs(dx * ux + dy * uy) > ra + rb + gap) return false;
+  }
+  return true;
+}
+
+/** Steepest step the party takes (path.ts STEP_Q: gen.ts SLOPE_MAX 1.15 in quarter tiles), straight and diagonal. */
+const STEP_Q = 1.15 * 4 + 1, STEP_QD = 1.15 * 4 * Math.SQRT2 + 1;
+/**
+ * Pockets: walkable ground the walls and houses shut in (a nook between a house and the palisade).
+ * Flooded from the raster's edge the way the party walks (8 neighbours, no corner cutting, no step
+ * steeper than SLOPE_MAX); what is walkable but never reached is filled, so nothing open is cut off.
+ */
+/**
+ * Walkable cells the flood from the raster's edge cannot reach become solid (no one is shut in). If the
+ * place's own spot (cell `spot`) is shut in, its pocket is left open and returned (the caller opens it up).
+ */
+function fillPockets(c: Ctx, spot = -1): number[] | null {
+  const S = c.S, n = S * S, ext = c.ext, seen = new Uint8Array(n), open = new Uint8Array(n), alt = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const u = k % S - ext, v = Math.floor(k / S) - ext, code = c.code[k], t = rawTile(c, u, v);
+    open[k] = code === CODE_SOLID ? 0 : t >= 0 && (c.raw.walkable(t) || (code === CODE_STREET && t === c.raw.river)) ? 1 : 0;
+    alt[k] = altAt(c, u, v) * 4;
+  }
+  const q: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const x = k % S, y = Math.floor(k / S);
+    if ((x === 0 || y === 0 || x === S - 1 || y === S - 1) && open[k]) { seen[k] = 1; q.push(k); }
+  }
+  for (let h = 0; h < q.length; h++) {
+    const k = q[h], x = k % S, y = Math.floor(k / S);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+      const m = ny * S + nx;
+      if (seen[m] || !open[m]) continue;
+      if (dx && dy && (!open[y * S + nx] || !open[ny * S + x])) continue;
+      if (Math.abs(alt[m] - alt[k]) > (dx && dy ? STEP_QD : STEP_Q)) continue;
+      seen[m] = 1; q.push(m);
+    }
+  }
+  if (spot >= 0 && spot < n && open[spot] && !seen[spot]) {
+    // The spot's pocket (same moves as the flood), for the caller to open up.
+    const pk = [spot], inPk = new Uint8Array(n);
+    inPk[spot] = 1;
+    for (let h = 0; h < pk.length; h++) {
+      const k = pk[h], x = k % S, y = Math.floor(k / S);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const m = ny * S + nx;
+        if (inPk[m] || !open[m]) continue;
+        if (dx && dy && (!open[y * S + nx] || !open[ny * S + x])) continue;
+        if (Math.abs(alt[m] - alt[k]) > (dx && dy ? STEP_QD : STEP_Q)) continue;
+        inPk[m] = 1; pk.push(m);
+      }
+    }
+    // Other pockets are filled as usual; the spot's is left open (if it cannot be opened up, better a
+    // shut-in square than a wall on the place: rescueParty and the walk planner cope with that).
+    for (let k = 0; k < n; k++) if (open[k] && !seen[k] && !inPk[k] && rawTile(c, k % S - ext, Math.floor(k / S) - ext) >= 0 && c.raw.walkable(rawTile(c, k % S - ext, Math.floor(k / S) - ext))) c.code[k] = CODE_SOLID;
+    return pk;
+  }
+  for (let k = 0; k < n; k++) if (open[k] && !seen[k] && rawTile(c, k % S - ext, Math.floor(k / S) - ext) >= 0 && c.raw.walkable(rawTile(c, k % S - ext, Math.floor(k / S) - ext))) c.code[k] = CODE_SOLID;
+  return null;
+}
+
+function wallPiece(c: Ctx, x0: number, y0: number, x1: number, y1: number, wallH: number, thick: number, ruined: boolean, hs: number) {
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 0.8) return;
+  const e = box(mx, my, x1 - x0, y1 - y0, len / 2 + 0.4, thick / 2, wallH, ruined ? RUIN : WALLTOP, 0, C_STONE, C_STONE_TOP, W_STONE, hs);
+  e.side = (-mx * e.ay + my * e.ax) >= 0 ? 1 : -1;
+  place(c, e, 4);
+}
+
+// ---- stamping -------------------------------------------------------------------------------------
+/** The raster code of structure s at face tile (i, j) (CODE_NONE off its raster or another face). */
+export function codeAt(s: Structure, face: number, i: number, j: number) {
+  if (face !== s.face) return CODE_NONE;
+  const x = i - s.i + s.ext, y = j - s.j + s.ext, S = 2 * s.ext + 1;
+  if (x < 0 || y < 0 || x >= S || y >= S) return CODE_NONE;
+  return s.code[y * S + x];
+}
+
+/** Tile codes (gen.ts Tile) the stamp needs, passed in to keep this module free of gen.ts. */
+export interface StampTiles { Wall: number; Road: number; Bridge: number; Ground: number; River: number; Forest: number; walkable(t: number): boolean }
+/** What a structure does to raw tile t under raster code `code`. */
+export function stamp(code: number, t: number, T: StampTiles): number {
+  if (code === CODE_NONE) return t;
+  if (code === CODE_SOLID) return T.walkable(t) ? T.Wall : t;
+  if (code === CODE_STREET) return t === T.River ? T.Bridge : T.walkable(t) ? T.Road : t;
+  return t === T.Forest ? T.Ground : t;
+}
+
+/** Distance (tiles) from a surface point to a place within which its structure may stand. */
+export const STRUCT_REACH = MAX_EXT * 1.5;
+export const structReachRad = STRUCT_REACH / RADIUS;

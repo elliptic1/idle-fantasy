@@ -85,6 +85,19 @@ export function landmarkBoost(d: number, d0: number) {
 }
 
 /**
+ * Towns and castles (huge landmarks, Todd 2026-12-12: "I want to see them on the horizon. I want them to
+ * get bigger and bigger as I approach them"). Real blocks up to the near field's end (`d0`, camera
+ * depth); past it the same structure is drawn grown about its centre by this factor, 1 at d0 so the
+ * hand-over has no jump, then (d/d0)^0.6 up to STRUCT_MAX_BOOST: its apparent size (boost / d) still
+ * grows on every step toward it, and a castle reads on the horizon.
+ */
+export const STRUCT_MAX_BOOST = 3.2;
+export function structBoost(d: number, d0: number) {
+  if (d <= d0 || d0 <= 0) return 1;
+  return Math.min(STRUCT_MAX_BOOST, Math.pow(d / d0, BOOST_EXP));
+}
+
+/**
  * Castles (Todd 2026-12-12: "The castle far away is bigger than the castle up close", "I want the castle
  * to be big, really big, and huge up close"). One world size for a castle: the skyline silhouette
  * (WONDER_HEIGHT.castle 30 x 0.62) and the map sprite up close are drawn at the same height in tiles,

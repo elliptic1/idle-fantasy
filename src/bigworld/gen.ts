@@ -9,22 +9,24 @@ import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
 import { inMoat, nearMoat } from './ember-isle';
+import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, structureOf, type RawTerrain, type Structure } from './structures';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
 export const SAFE_RADIUS = 6;
 
-export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8, Snow: 9, Marsh: 10, River: 11, Ford: 12, Bridge: 13, Lava: 14 } as const;
+/** Wall (huge landmarks, 2026-12-12): the stamped footprint of a town's or castle's walls, towers and buildings (structures.ts). */
+export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8, Snow: 9, Marsh: 10, River: 11, Ford: 12, Bridge: 13, Lava: 14, Wall: 15 } as const;
 export type Tile = typeof Tile[keyof typeof Tile];
-export const TILE_KINDS = 15;
+export const TILE_KINDS = 16;
 /**
  * Impassable: mountains, cliffs, river water (cross at fords and bridges; design §2.5.2) and lava
  * (lava fields, 2026-12-12: pools, flows and the rivers of a lava region). Open water is crossed by boat.
  */
-export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
-export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1]);
+export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 /** Walking speed factor per tile (design §2.5.2). */
-export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 1, 0.45, 1, 1]);
+export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 1, 0.45, 1, 1, 1]);
 
 // Tuned with tools/planet-stats.ts: ~40% ocean, ~6% of land impassable, ~8% Dread.
 export const OCEAN_SHARE = 0.4;
@@ -323,6 +325,12 @@ function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i
 const one = new Float32Array(4 * NF);
 /** Terrain of tile (face, i, j). Identical to what generateChunk produces for that tile. */
 export function tileAt(seed: number, face: number, i: number, j: number): Tile {
+  const t = rawTileAt(seed, face, i, j);
+  const list = structsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  return list.length ? stampOne(list, face, i, j, t) : t;
+}
+/** Terrain of tile (face, i, j) before any town or castle is stamped on it (structures.ts lays them out on this). */
+export function rawTileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
   const f = tileFields(seed, face, i, j);
   const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel);
@@ -1043,7 +1051,7 @@ function vn2(seed: number, x: number, y: number) {
 
 const keepCache = new Map<string, V3[]>();
 /** Castles, wonders and lairs near tile (face, i, j): water never covers the 3 tiles around them. */
-function keepClear(seed: number, face: number, i: number, j: number): V3[] {
+export function keepClear(seed: number, face: number, i: number, j: number): V3[] {
   const pl = planet(seed);
   const bk = `${seed}:${face}:${Math.floor(i / (N / BUCKETS))}:${Math.floor(j / (N / BUCKETS))}`;
   let list = keepCache.get(bk);
@@ -1391,10 +1399,17 @@ export function poiName(kind: PoiKind, h: number, region: Region) {
   }
 }
 
-export function generateChunk(seed: number, face: number, cx: number, cy: number): Chunk {
+/** A chunk's raw terrain (tiles before any town or castle is stamped, altitude, the biome blend grid), cached. */
+interface ChunkTerrain { tiles: Uint8Array; alt: Uint8Array; gw: Map<number, number>[]; gn: Float32Array; water: number }
+const terrainCache = new Map<number, ChunkTerrain>();
+let terrainSeed = NaN;
+export function chunkTerrain(seed: number, face: number, cx: number, cy: number): ChunkTerrain {
+  if (seed !== terrainSeed) { terrainCache.clear(); terrainSeed = seed; }
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  const hitc = terrainCache.get(key);
+  if (hitc) return hitc;
   const pl = planet(seed);
   const tiles = new Uint8Array(CHUNK * CHUNK);
-  const biome = new Uint8Array(CHUNK * CHUNK);
   const i0 = cx * CHUNK, j0 = cy * CHUNK;
   const L = CHUNK / LATTICE + 1;
   const lat = new Float32Array(L * L * NF);
@@ -1450,6 +1465,22 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       water += WATER[t];
     }
   }
+  const out: ChunkTerrain = { tiles, alt, gw, gn, water };
+  if (terrainCache.size >= 160) terrainCache.delete(terrainCache.keys().next().value!);
+  terrainCache.set(key, out);
+  return out;
+}
+
+export function generateChunk(seed: number, face: number, cx: number, cy: number): Chunk {
+  const pl = planet(seed);
+  const raw = chunkTerrain(seed, face, cx, cy);
+  const tiles = raw.tiles.slice(), alt = raw.alt, gw = raw.gw, gn = raw.gn, water = raw.water;
+  const biome = new Uint8Array(CHUNK * CHUNK);
+  const i0 = cx * CHUNK, j0 = cy * CHUNK;
+  const G = 5, STEP = CHUNK / (G - 1);
+  // Towns and castles standing on this chunk (structures.ts): walls and buildings, streets, cleared ground.
+  const structs = structsOfChunk(seed, face, cx, cy);
+  if (structs.length) for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) tiles[j * CHUNK + i] = stampOne(structs, face, i0 + i, j0 + j, tiles[j * CHUNK + i]);
   // Biome blend (design §2.8 rev 4): palette weights and a 40-tile noise field sampled every 8 tiles
   // on the global lattice and interpolated per tile. The two strongest palettes give the colour mix,
   // pushed by the noise mid-band so the next biome arrives in organic fingers, not a straight ramp.
@@ -1569,3 +1600,94 @@ export function nearestLand(seed: number, p: V3, maxR = 300, coarse = false): V3
 }
 
 export { FACES };
+
+// ---- towns and castles on the land (structures.ts, huge landmarks 2026-12-12) ----------------------
+const STAMP_T = { Wall: Tile.Wall, Road: Tile.Road, Bridge: Tile.Bridge, Ground: Tile.Ground, River: Tile.River, Forest: Tile.Forest, walkable: (t: number) => !BLOCKED[t] && !WATER[t] };
+function stampOne(list: Structure[], face: number, i: number, j: number, t: number): Tile {
+  for (const s of list) {
+    const code = codeAt(s, face, i, j);
+    if (code) return stamp(code, t, STAMP_T) as Tile;
+  }
+  return t as Tile;
+}
+const rawHooks = new Map<number, RawTerrain>();
+/** The raw terrain a structure is laid out on (before any stamping), for structures.ts. */
+export function rawTerrain(seed: number): RawTerrain {
+  let r = rawHooks.get(seed);
+  if (!r) {
+    r = {
+      tile: (face, i, j) => chunkTerrain(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK)).tiles[(j % CHUNK) * CHUNK + i % CHUNK],
+      alt: (face, i, j) => chunkTerrain(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK)).alt[(j % CHUNK) * CHUNK + i % CHUNK] / 4,
+      walkable: t => !BLOCKED[t] && !WATER[t],
+      river: Tile.River,
+      spawn: planet(seed).spawn,
+      keep: (p, tiles) => {
+        const t = tileOf(p), out: V3[] = [];
+        for (const q of keepClear(seed, t.face, t.i, t.j)) if (angle(q, p) * RADIUS < tiles) out.push(q);
+        const r2 = Math.ceil(tiles / CHUNK);
+        for (let dj = -r2; dj <= r2; dj++) for (let di = -r2; di <= r2; di++) {
+          const cx = Math.floor(t.i / CHUNK) + di, cy = Math.floor(t.j / CHUNK) + dj;
+          if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) continue;
+          for (const c of campsInChunk(seed, t.face, cx, cy)) if (angle(c.p, p) * RADIUS < tiles) out.push(c.p);
+          for (const s of springsInChunk(seed, t.face, cx, cy)) if (angle(s.p, p) * RADIUS < tiles) out.push(s.p);
+        }
+        return out;
+      },
+      palette: p => planet(seed).regions[regionAt(seed, p)]?.palette ?? 0,
+    };
+    if (rawHooks.size > 8) rawHooks.clear();
+    rawHooks.set(seed, r);
+  }
+  return r;
+}
+const chunkStructs = new Map<number, Structure[]>();
+let chunkStructSeed = NaN;
+/** Structures whose raster reaches chunk (face, cx, cy): towns, ports, castles and ruins of the catalog. */
+export function structsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
+  if (seed !== chunkStructSeed) { chunkStructs.clear(); chunkStructSeed = seed; }
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  let list = chunkStructs.get(key);
+  if (list) return list;
+  list = [];
+  const reach = Math.ceil((MAX_EXT + 13) / CHUNK);   // a layout may sit up to SHIFT_K R off its place
+  for (let dj = -reach; dj <= reach; dj++) for (let di = -reach; di <= reach; di++) {
+    const x = cx + di, y = cy + dj;
+    if (x < 0 || y < 0 || x >= CHUNKS_PER_FACE || y >= CHUNKS_PER_FACE) continue;
+    for (const q of placesInChunk(seed, face, x, y)) {
+      if (!STRUCT_KINDS.has(q.kind)) continue;
+      const s = structureOf(seed, q, rawTerrain(seed));
+      if (!s) continue;
+      const i0 = cx * CHUNK, j0 = cy * CHUNK;
+      if (s.i + s.ext < i0 || s.i - s.ext >= i0 + CHUNK || s.j + s.ext < j0 || s.j - s.ext >= j0 + CHUNK) continue;
+      list.push(s);
+    }
+  }
+  if (chunkStructs.size > 4096) chunkStructs.clear();
+  chunkStructs.set(key, list);
+  return list;
+}
+/**
+ * A far place's structure a step at a time, so seeing a castle on the horizon never stalls a frame:
+ * generates at most `chunks` chunks of the raw terrain it is laid out on per call, then lays it out.
+ * The structure (or null for a kind with none) once ready, undefined while still preparing.
+ */
+export function structureStep(seed: number, q: { id: string; kind: string; tier?: string; name: string; p: V3; n?: number }, chunks = 1): Structure | null | undefined {
+  if (!STRUCT_KINDS.has(q.kind)) return null;
+  const have = peekStructure(seed, q.id);
+  if (have !== undefined) return have;
+  if (seed !== terrainSeed) { terrainCache.clear(); terrainSeed = seed; }
+  // Its raster, round a middle up to SHIFT_K R off the place (structures.ts openShift), and the ring it scores.
+  const t = tileOf(q.p), e = structExt(q) + 16;
+  const cx0 = Math.max(0, Math.floor((t.i - e) / CHUNK)), cx1 = Math.min(CHUNKS_PER_FACE - 1, Math.floor((t.i + e) / CHUNK));
+  const cy0 = Math.max(0, Math.floor((t.j - e) / CHUNK)), cy1 = Math.min(CHUNKS_PER_FACE - 1, Math.floor((t.j + e) / CHUNK));
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+    if (terrainCache.has((t.face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy)) continue;
+    if (chunks-- <= 0) return undefined;
+    chunkTerrain(seed, t.face, cx, cy);
+  }
+  return structureOf(seed, q, rawTerrain(seed));
+}
+/** The structure of a catalog place (or null for a kind with none). */
+export function structureAt(seed: number, q: { id: string; kind: string; tier?: string; name: string; p: V3; n?: number }) {
+  return structureOf(seed, q, rawTerrain(seed));
+}

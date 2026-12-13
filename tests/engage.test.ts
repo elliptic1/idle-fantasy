@@ -7,6 +7,7 @@ import * as E from '../src/economy';
 import { ambushed, chase, foeTraits, nextNeed, offlineEncounter, partyPace, pickBattle, provoked, questWants, type FoeTraits } from '../src/bigworld/engage';
 import { offlineWalk } from '../src/bigworld/offline';
 import { angle, RADIUS } from '../src/bigworld/sphere';
+import { openGround } from './open-ground';
 
 const noop = () => {};
 const any: unknown = new Proxy(noop, { get: (_t, k) => k === Symbol.toPrimitive ? () => 0 : any, apply: () => any, set: () => true });
@@ -123,6 +124,7 @@ test('World: an overpowered party walks past the mushrooms instead of detouring 
 
 test('World: a fast aggressive monster runs the party down and strikes first; a slow one is outrun', () => {
   const g = strong();
+  openGround(g);
   const pace = partyPace(g);
   // Fast: caught, ambushed, battle with the foes first in round one.
   let w = quietWorld(g);
@@ -140,7 +142,9 @@ test('World: a fast aggressive monster runs the party down and strikes first; a 
   assert.ok(w.battle.order.slice(0, foes).every((a: number) => a >= 4), `round one order ${w.battle.order}`);
 
   // Slow: the party turns away and outruns it.
-  w = quietWorld(strong());
+  const g2 = strong();
+  openGround(g2);
+  w = quietWorld(g2);
   e = spawnOne(w);
   e.swat = false;
   e.traits = { temper: 'aggressive', aggro: 30, speed: pace * 0.7 };

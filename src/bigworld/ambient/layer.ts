@@ -192,7 +192,8 @@ export class Ambient {
 
   /** Clear trees, rocks and reeds off a farm and a yard round it (CLEARING), and keep flowers off the farm. */
   private clear(chart: Chart, v: FarmView, avoid: Uint8Array) {
-    const n = chart.n, bx = farmBox(v.f, CLEARING), fb = farmBox(v.f, 1);
+    // Flowers stand anywhere in their cell: keep them off every cell that reaches the farm (+0.75 tiles).
+    const n = chart.n, bx = farmBox(v.f, CLEARING), fb = farmBox(v.f, Math.min(CLEARING, 1.75));
     const det = v.ux * v.vy - v.uy * v.vx;
     if (Math.abs(det) < 1e-9) return;
     const r = Math.hypot(bx.a1 - bx.a0, bx.b1 - bx.b0) / 2 + 1;

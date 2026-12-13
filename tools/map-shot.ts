@@ -6,9 +6,13 @@ import { homedir } from 'node:os';
 import { Explorer } from '../src/bigworld/explore';
 import { GlobeTerrain } from '../src/bigworld/globe-terrain';
 import { renderGlobe, centreGlobe, type GlobeView, type GlobeMarker } from '../src/bigworld/mapview';
-import { generateChunk, offset, planet, CHUNK } from '../src/bigworld/gen';
+import { generateChunk, offset, planet, CHUNK, structureStep } from '../src/bigworld/gen';
+import { FOOT_LAYOUT_TPP } from '../src/bigworld/map-structs';
+import { STRUCT_KINDS } from '../src/bigworld/structures';
 import { glyphName } from '../src/bigworld/glyphs';
-import { tileOf, fromFace, type V3 } from '../src/bigworld/sphere';
+import { tileOf, fromFace, RADIUS, type V3 } from '../src/bigworld/sphere';
+const dist = (a: V3, b: V3) => Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+import { placesOf } from '../src/bigworld/places';
 
 const out = process.argv[2] ?? homedir() + '/if-screenshots', tag = process.argv[3] ?? 'map';
 mkdirSync(out, { recursive: true });
@@ -47,20 +51,30 @@ function townsNear(p: V3, n = 3): GlobeMarker[] {
   const t = tileOf(p), cx = Math.floor(t.i / CHUNK), cy = Math.floor(t.j / CHUNK), ms: GlobeMarker[] = [];
   for (let dy = -n; dy <= n; dy++) for (let dx = -n; dx <= n; dx++) {
     const c = generateChunk(SEED, t.face, cx + dx, cy + dy);
-    for (const q of c.pois) if (['town', 'port', 'dungeon', 'castle', 'tower', 'shrine', 'ruins', 'cave'].includes(q.kind)) ms.push({ id: q.id, p: q.p, glyph: glyphName(q.kind), label: q.name, rank: 1 });
+    for (const q of c.pois) if (['town', 'port', 'dungeon', 'castle', 'tower', 'shrine', 'ruins', 'cave'].includes(q.kind)) ms.push({ id: q.id, p: q.p, glyph: glyphName(q.kind, (q as { tier?: 'hamlet' | 'town' | 'city' }).tier), label: q.name, rank: 1 });
   }
   return ms;
 }
-const spots = (process.env.SPOTS ?? '600:300').split(',').map(s => s.split(':').map(Number));
-for (const [dx, dy] of spots) {
-  const p = offset(pl.spawn, dx, dy);
+// SPOTS: tile offsets from home (dx:dy), or @Place Name to centre on a place.
+const spots = (process.env.SPOTS ?? '600:300').split(',');
+for (const spot of spots) {
+  const [dx, dy] = spot.startsWith('@') ? [spot.slice(1).replace(/ /g, '_'), ''] : spot.split(':').map(Number);
+  const p = spot.startsWith('@') ? placesOf(SEED).find(q => q.name === spot.slice(1))!.p : offset(pl.spawn, dx as number, dy as number);
   for (const zoom of (process.env.ZOOMS ?? '256,1024').split(',').map(Number)) {
     const v: GlobeView = { c: p, u: [0, 0, 1], zoom, w: W, h: H }; centreGlobe(v, p);
     const { ctx, buf } = makeCtx(W, H), img = ctx.createImageData(W, H);
-    const markers = zoom >= 64 && !process.env.NOMARK ? townsNear(p, zoom >= 1024 ? 4 : 12) : [];
+    // Every catalog place on the near side (as the game's Map shows the known ones), at any zoom.
+    const markers: GlobeMarker[] = process.env.NOMARK ? [] : placesOf(SEED).filter(q => q.p[0] * p[0] + q.p[1] * p[1] + q.p[2] * p[2] > 0.05)
+      .map(q => ({ id: q.id, p: q.p, glyph: glyphName(q.kind, q.tier), label: q.name, rank: q.kind === 'castle' || q.tier === 'city' ? 2 : 1 }));
+    // A few seconds of the map open: the places near the centre are laid out for their real plans (renderGlobe
+    // does a step a frame); &LAZY=1 shows the first frame instead.
+    if (!process.env.LAZY && RADIUS / (Math.min(W, H) / 2 * zoom) <= FOOT_LAYOUT_TPP) {
+      const near = placesOf(SEED).filter(q => STRUCT_KINDS.has(q.kind)).sort((a, b) => dist(a.p, p) - dist(b.p, p)).slice(0, 8);
+      for (const q of near) structureStep(SEED, q, 1e9);
+    }
     const t0 = performance.now();
-    renderGlobe(ctx, img as never, v, { explorer: ex, terrain, party: p, heading: [0, 0, 1], pole: [0, 0, 1], spawn: pl.spawn, markers, time: 1.0, regions: [] });
-    for (let i = 0; i < 3; i++) renderGlobe(ctx, img as never, v, { explorer: ex, terrain, party: p, heading: [0, 0, 1], pole: [0, 0, 1], spawn: pl.spawn, markers, time: 1.0, regions: [] });
+    renderGlobe(ctx, img as never, v, { explorer: ex, terrain, party: pl.spawn, heading: [0, 0, 1], pole: [0, 0, 1], spawn: pl.spawn, markers, time: 1.0, regions: [] });
+    for (let i = 0; i < 3; i++) renderGlobe(ctx, img as never, v, { explorer: ex, terrain, party: pl.spawn, heading: [0, 0, 1], pole: [0, 0, 1], spawn: pl.spawn, markers, time: 1.0, regions: [] });
     const t1 = performance.now();
     const file = out + '/' + tag + '-s' + SEED + '-' + dx + '_' + dy + '-z' + zoom + '.png';
     writeFileSync(file, png(W, H, buf, UPS));

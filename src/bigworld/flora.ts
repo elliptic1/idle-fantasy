@@ -73,7 +73,7 @@ export interface FloraInput {
 }
 
 const CLEAR = new Uint8Array(16);
-CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
+CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = CLEAR[Tile.Wall] = 1;
 
 /**
  * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains carry none

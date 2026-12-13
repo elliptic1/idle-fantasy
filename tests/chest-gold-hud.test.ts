@@ -73,7 +73,8 @@ test('several chests queued: each released by its own landing, in order', () => 
   const pending0 = r.hud.pending;
   r.run(3.7);   // the first reveal (≤ 3.6 s) is done, the rest still queued
   assert.ok(r.hud.pending < pending0 && r.hud.pending > 0, 'only the first chest let in');
-  r.run(20);
+  // Three reveals take at most 3 x 3.6 s; stop soon after, before the wandering party can find another chest.
+  r.run(8);
   assert.equal(r.hud.pending, 0);
   const order = r.log.filter(l => l.startsWith('collected gold')).map(l => +l.split(' ')[2]).filter(Boolean);
   assert.deepEqual(order.slice(-3), ids);

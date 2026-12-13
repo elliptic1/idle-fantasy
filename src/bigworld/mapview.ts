@@ -8,6 +8,8 @@ import { angle, cross, dot, faceCoords, faceOf, N, norm, RADIUS, type V3 } from 
 import type { PoiKind } from './gen';
 import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
 import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
+import { layoutStep, paintFootprints } from './map-structs';
+import { structVersion } from './structures';
 import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
 import { areaRing } from './exploremode';
@@ -310,6 +312,12 @@ interface PixCache {
   kind: Uint8Array; h: Uint32Array; band: Uint8Array;
   /** Base colour (cloud included), 3 bytes a pixel. */
   rgb: Uint8ClampedArray;
+  /** Towns and castles painted as plans (map-structs.ts), with their half-size in pixels: no doodle or glyph over them. */
+  foot?: Map<string, number>;
+  /** Places near the centre still to be laid out for their real plans (a step a frame, renderGlobe). */
+  footPending?: string[];
+  /** Smaller places inside a bigger one's plan at this zoom (not drawn). */
+  footHidden?: Set<string>;
   /** Cloud opacity (0..1) and the red glow's strength (0..1). */
   cloud: Float32Array; glow: Float32Array;
   /** 1 open water (glints), 2 lava. */
@@ -523,6 +531,11 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
     paintRoads(T, c.road, fw);
     stampSprites(T, seed, pr, tpp, fw);
   }
+  // Towns and castles as plans (huge landmarks) at every zoom: grown to a readable size wherever there is
+  // room round them, their real layouts once laid out.
+  const fp = paintFootprints(c.rgb, c.kind, c.anim, c.cloud, { W, H, k, c: v.c, u: v.u, e }, seed,
+    s.markers.filter(m => !m.shroud && FOOT_GLYPH.has(m.glyph) || m.glyph === 'goal' || m.glyph === 'rumour').map(m => m.id), tpp);
+  c.foot = fp.drawn; c.footPending = fp.pending; c.footHidden = fp.hidden;
   return c;
 }
 
@@ -533,8 +546,16 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   const k = viewK(v), W = viewW(v), H = viewH(v), PIX = W * H;
   s.terrain.frame();
   const frame = Math.floor(s.time * 4);
-  const key = `${W}x${H}|${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}`;
+  const key = `${W}x${H}|${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}|${structVersion.n}|${s.markers.length}`;
   if (!pix || pix.key !== key || !pix.complete || (pix.hydroWait > 0 && s.time >= pix.hydroWait)) pix = buildPixels(v, s, key);
+  // Lay out the towns and castles near the centre for their real plans, a step at a time with rests
+  // between (a finished layout bumps structVersion, so the pixels are rebuilt with it).
+  if (pix.footPending?.length && performance.now() >= footNext) {
+    const t0 = performance.now();
+    layoutStep(s.terrain.seed, pix.footPending);
+    const ms = performance.now() - t0;
+    footNext = performance.now() + Math.min(500, ms * 4);
+  }
   const c = pix, rgb = c.rgb;
   const beat = glowPulse(s.time);
   for (let o = 0, a = 0; o < PIX; o++, a += 4) {
@@ -599,12 +620,18 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   // Places (t384u): glyphs that grow with the zoom, faint '?' for rumours, an armory tier badge,
   // crowded ones merged with a count, names close up; the selected one pulses and is always named.
   const sc = glyphScale(v.zoom);
-  const shown = clusterMarkers(v, s.markers, s.selected);
+  // Towns and castles drawn as plans stand alone (the plans are sized to keep clear of their neighbours).
+  const foot = c.foot ?? new Map<string, number>();
+  const shown = clusterMarkers(v, s.markers.filter(m => !foot.has(m.id) && (!c.footHidden?.has(m.id) || m.id === s.selected)), s.selected);
+  for (const m of s.markers) {
+    const sp = foot.has(m.id) ? projectGlobe(v, m.p) : null;
+    if (sp) shown.push({ m, sp, n: 1, ids: [m.id] });
+  }
   shown.sort((a, b) => (a.m.id === s.selected ? 1 : 0) - (b.m.id === s.selected ? 1 : 0) || a.sp.y - b.sp.y);
   // Settlements: roofs, a worn patch and field strips round a town's icon once the ground is close.
   if (c.tpp <= 40) for (const { m, sp, n } of shown) {
     const tier = SETTLE[m.glyph];
-    if (tier === undefined || m.shroud || n > 1) continue;
+    if (tier === undefined || m.shroud || n > 1 || foot.has(m.id)) continue;
     settlement(ctx, m.id, sp.x, sp.y, tier, Math.max(4, Math.min(12, Math.round(40 * (1 + tier * 0.4) / c.tpp))));
   }
   for (const { m, sp, n } of shown) {
@@ -618,8 +645,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     }
     if (m.faint) ctx.globalAlpha = 0.55;
     else if (m.dim) ctx.globalAlpha = 0.72;
-    if (m.ring) pixelRing(ctx, sp.x, sp.y, 6 * sc, m.ring);
-    drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
+    const fh = foot.get(m.id);
+    if (m.ring) pixelRing(ctx, sp.x, sp.y, fh ? Math.round(fh) + 1 : 6 * sc, m.ring);
+    // A town or castle drawn as its plan needs no icon on top (quest marks still show).
+    if (!(fh && FOOT_GLYPH.has(m.glyph))) drawGlyph(ctx, m.glyph, sp.x, sp.y, m.tint, sc);
     ctx.globalAlpha = 1;
     if (m.beasts && n === 1) beastDot(ctx, Math.round(sp.x) - 5 * sc - 1, Math.round(sp.y) - 5 * sc - 1, Math.max(1, Math.round(sc))); // [t416u]
     const bx = Math.round(sp.x) + 3 * sc, by = Math.round(sp.y) - 5 * sc - 2;
@@ -627,7 +656,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     else if (m.armory) digits(ctx, String(m.armory), bx, Math.round(sp.y) + 2 * sc, '#10121e', '#ffd84a');
   }
   // Label space: every marker and the party are kept clear; place names first, then region names.
-  const taken: number[][] = shown.map(({ sp }) => [sp.x - 4.5 * sc, sp.y - 4.5 * sc, sp.x + 4.5 * sc, sp.y + 4.5 * sc]);
+  const half = (m: GlobeMarker) => foot.get(m.id) ?? 4.5 * sc;
+  const taken: number[][] = shown.map(({ m, sp }) => [sp.x - half(m), sp.y - half(m), sp.x + half(m), sp.y + half(m)]);
   const pp0 = projectGlobe(v, s.party);
   if (pp0) taken.push([pp0.x - 6, pp0.y - 6, pp0.x + 6, pp0.y + 6]);
   if (v.zoom >= LABEL_ZOOM) {
@@ -635,7 +665,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.textAlign = 'center';
     for (const { m, sp, n } of [...shown].sort((a, b) => (b.m.rank ?? 0) - (a.m.rank ?? 0))) {
       if (n > 1 || !m.label || m.shroud || m.id === s.selected) continue;
-      const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y) + 5 * sc + 7;
+      // Under the glyph, or under the plan of a town or castle.
+      const w = Math.ceil(ctx.measureText(m.label).width) + 2, x = Math.round(sp.x), y = Math.round(sp.y + Math.max(5 * sc, foot.get(m.id) ?? 0)) + 7;
       const r = [x - w / 2, y - 7, x + w / 2, y + 2];
       if (r[0] < 0 || r[2] > W || r[3] > H || taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) continue;
       taken.push(r);
@@ -674,7 +705,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   const sel = shown.find(o => o.m.id === s.selected);
   if (sel) {
-    const r = 8 * sc + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
+    const r = Math.max(8 * sc, Math.round(foot.get(sel.m.id) ?? 0) + 2) + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
     pixelRing(ctx, sel.sp.x, sel.sp.y, r, '#ffffff');
     pixelRing(ctx, sel.sp.x, sel.sp.y, r + 1, '#10121e');
     const label = sel.m.label;
@@ -683,7 +714,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       ctx.textAlign = 'center';
       const w = Math.ceil(ctx.measureText(label).width) + 6;
       const lx = Math.max(w / 2 + 1, Math.min(W - w / 2 - 1, Math.round(sel.sp.x)));
-      const ly = sel.sp.y > 24 + 8 * sc ? Math.round(sel.sp.y) - 8 * sc - 6 : Math.round(sel.sp.y) + 8 * sc + 6;
+      const lr = Math.max(8 * sc, Math.round(foot.get(sel.m.id) ?? 0) + 2);
+      const ly = sel.sp.y > 24 + lr ? Math.round(sel.sp.y) - lr - 6 : Math.round(sel.sp.y) + lr + 6;
       ctx.fillStyle = '#10121ed8';
       ctx.fillRect(Math.round(lx - w / 2), ly - 7, w, 10);
       ctx.fillStyle = '#ffffff';
@@ -726,6 +758,10 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
 
 /** Region names are written between these zooms (too small to read below, too big to matter above). */
 export const REGION_LABEL_ZOOM = [4, 48] as const;
+/** Clock (performance.now) of the next map layout step (renderGlobe). */
+let footNext = 0;
+/** Glyphs that stand for a town or castle (drawn as plans, map-structs.ts). */
+const FOOT_GLYPH = new Set(['hamlet', 'town', 'port', 'city', 'castle', 'ruins']);
 /** Glyphs that stand for a settlement, with the size tier of its surroundings. */
 const SETTLE: Record<string, number> = { hamlet: 0, town: 1, port: 1, city: 2, castle: 2 };
 /** Close up, the region the view is centred on is named across the top (only a region the party knows). */

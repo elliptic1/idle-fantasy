@@ -1,7 +1,8 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, CHUNK, chunkKey, generateChunk, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
 import { DARK_PLACES } from './tree-species';
@@ -44,6 +45,8 @@ export interface ChartOptions {
 }
 
 export interface ChartPoi extends Poi { cx: number; cy: number }
+/** A town or castle on the chart (structures.ts): its local origin (the place's tile centre) in chart coordinates. */
+export interface ChartStruct { s: Structure; ox: number; oy: number }
 
 export class Chart {
   tiles!: Uint8Array;
@@ -72,6 +75,8 @@ export class Chart {
   /** Hillshade per cell (−32..32), lit from the chart's upper left (design §2.5.2). */
   shade!: Int8Array;
   pois: ChartPoi[] = [];
+  /** Towns and castles whose raster reaches this chart, on the chart's own face (huge landmarks). */
+  structs: ChartStruct[] = [];
   anchor: V3 = [0, 0, 1];
   face = 4; ai = 0; aj = 0;
   /** Tangent vectors (in tiles) of one step in i and in j at the anchor. */
@@ -214,12 +219,14 @@ export class Chart {
     // Chunks touched by this rebuild, keyed numerically (avoids a string key per cell).
     const local = new Map<number, Chunk>();
     const pois: ChartPoi[] = [];
+    const structs: Structure[] = [];
     const get = (face: number, cx: number, cy: number) => {
       const key = (face * 256 + cx) * 256 + cy;
       let c = local.get(key);
       if (!c) {
         c = this.chunk(face, cx, cy);
         local.set(key, c);
+        if (face === this.face) for (const st of structsOfChunk(this.seed, face, cx, cy)) if (!structs.includes(st)) structs.push(st);
         for (const q of c.pois) {
           const cc = this.toChart(q.p);
           if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < this.n && cc.y < this.n) pois.push({ ...q, cx: cc.x, cy: cc.y });
@@ -253,6 +260,8 @@ export class Chart {
       }
     }
     this.pois = pois;
+    const half = this.n / 2;
+    this.structs = structs.map(st => ({ s: st, ox: st.i - this.ai + half + 0.5, oy: st.j - this.aj + half + 0.5 }));
     if (this.withProps) {
       const places = pois.map(q => ({ x: q.cx, y: q.cy, dark: DARK_PLACES.has(q.kind) }));
       yield* layoutPropsSteps({ seed: this.seed, w: this.n, h: this.n, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid, places, biome: this.biome }, this.props, this.tsize, this.tspec);
@@ -268,6 +277,15 @@ export class Chart {
       // carries a rock, so the slope reads as rough ground (not up in the snow: no scattered cubes).
       const grade = Math.hypot(dx, dy) / 8;
       if (!props[k] && CLIMB[tiles[k]] && tiles[k] !== Tile.Snow && grade > G1 && grade < 3 && tid[k] % 7 === 0) props[k] = Prop.Rock;
+    }
+    // No trees or boulders in a town's streets and gardens or round its walls (structures.ts).
+    if (this.withProps) for (const { s: st, ox, oy } of this.structs) {
+      const S = 2 * st.ext + 1, x0 = Math.round(ox - 0.5) - st.ext, y0 = Math.round(oy - 0.5) - st.ext;
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const cx = x0 + x, cy = y0 + y;
+        if (cx < 0 || cy < 0 || cx >= this.n || cy >= this.n || st.code[y * S + x] === CODE_NONE) continue;
+        props[cy * this.n + cx] = 0;
+      }
     }
     yield* trailPathSteps(tiles, this.path, this.n);
   }
@@ -387,7 +405,7 @@ export class Chart {
 
 /** Chart fields swapped in whole when a background build finishes (Chart.adopt). */
 const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'tspec', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
-  'pois', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
+  'pois', 'structs', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
 
 /** Weight of a trail cell beside the path's centre line (path, 0..255), and of one beside that (the soft edge). */
 export const PATH_SIDE = 170, PATH_EDGE = 70;

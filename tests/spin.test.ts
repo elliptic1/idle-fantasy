@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { angle, cross, dot, norm, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { openGround } from './open-ground';
 
 const noop = () => {};
 const fakeCtx: unknown = new Proxy({}, {
@@ -29,6 +30,9 @@ const DT = 1 / 30, DEG = Math.PI / 180;
 function makeWorld(seed: number) {
   const g = E.newGame(0, seed);
   for (const h of g.heroes) h.level = 30;
+  // Clear of the walled home town. (The about-face bound is sensitive to the spot on base code too: at 90
+  // tiles out, seed 4242's 'avoid at (6, 0)' swings 119 degrees with or without towns.)
+  openGround(g, 40);
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
   return { w, g, W: w as unknown as Record<string, any> };
 }

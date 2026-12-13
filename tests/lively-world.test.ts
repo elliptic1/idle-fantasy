@@ -10,7 +10,7 @@ import { BIOME, BLOCKED, CHUNK, CHUNKS_PER_FACE, generateChunk, planet, Tile, WA
 import { Chart } from '../src/bigworld/stream';
 import { angle, RADIUS, tileOf, walk, tangent, type V3 } from '../src/bigworld/sphere';
 import { canGrow, FLOWER_DENSITY, layoutFlowers, MAX_FLOWERS } from '../src/bigworld/ambient/flowers';
-import { chunkSampler, farmBox, farmPoint, farmsOf, FARMS_AT, inFarm, PLACE_CLEAR, type Farm } from '../src/bigworld/ambient/farms';
+import { chunkSampler, farmBox, farmPoint, farmRing, farmsOf, FARMS_AT, inFarm, PLACE_CLEAR, type Farm } from '../src/bigworld/ambient/farms';
 import { Ambient } from '../src/bigworld/ambient/layer';
 import { ACTIVE, GREET_R } from '../src/bigworld/ambient/npcBehavior';
 import { pot, RoadFolk, stopForTalk, WANDER, type Place } from '../src/bigworld/roadfolk';
@@ -140,7 +140,9 @@ test('farms sit on flat open ground by the towns: no roads, water, rock, places 
       assert.deepEqual(farmsOf(seed, town, sample, placesNear(seed, town), others).map(f => f.id), fs.map(f => f.id), 'pure placement agrees');
       for (const f of fs) {
         farms++;
-        assert.ok(tiles(f.c, town.p) >= 7.9 && tiles(f.c, town.p) <= 13.1, 'near its town');
+        // Near its town: 8-13 tiles out (from a walled town's walls: farmRing).
+        const ring = farmRing(seed, town);
+        assert.ok(tiles(f.c, ring.c) - ring.r0 >= 7.9 && tiles(f.c, ring.c) - ring.r0 <= 13.1, 'near its town');
         const bx = farmBox(f, 1);
         for (let b = bx.b0; b <= bx.b1; b += 0.5) for (let a = bx.a0; a <= bx.a1; a += 0.5) {
           const g = sample(farmPoint(f, a, b))!;

@@ -17,7 +17,7 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -28,8 +28,9 @@ import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
-import { Heightfield, bearingOf, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
-import { Ground3D, FAR_MAX } from './bigworld/ground3d';
+import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
+import { Ground3D, FAR_MAX, type FarStruct } from './bigworld/ground3d';
+import { peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
@@ -688,6 +689,14 @@ export class World {
   private marksAt = -9;
   private marks: { lm: { p: V3; name: string }; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
   private farPlaces: ChartPoi[] | null = null;
+  /**
+   * Towns and castles of the catalog in sight range (huge landmarks): laid out a chunk of ground per
+   * frame ahead of time (gen.ts structureStep), drawn past the chart by Ground3D's far pass.
+   */
+  private structPlaces: Place[] = [];
+  /** Clock time of the next far layout step (farStructs): layouts take a share of frame time, not every frame. */
+  private structNext = 0;
+  private structFrames = new Map<string, { ex: V3; ey: V3; g00: number; g01: number; g11: number; det: number }>();
   /** 0 exploring .. 1 the battle staging has taken over the party and foes (eased); its linear clock. */
   private stageK = 0;
   private stageT = 0;
@@ -1217,7 +1226,7 @@ export class World {
     this.blend = bl;
     // Hysteresis: leave the current region only once it is clearly behind (mix toward it < 0.4).
     const id = quiet || this.region < 0 || bl.b !== this.region || bl.t < 0.4 ? bl.a : this.region;
-    const town = this.walkChart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && angle(q.p, this.pos) * RADIUS < 7);
+    const town = this.walkChart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && (angle(q.p, this.pos) * RADIUS < 7 || this.withinWalls(this.pos, q.id)));
     // Passing over a town in the airship is not being in it (the flight theme keeps playing).
     this.inTown = !!town && !this.flight;
     this.inPort = !this.flight && town?.kind === 'port';
@@ -1929,7 +1938,8 @@ export class World {
     if (d.armory && there) {
       if (d.armory > armoryState(this.game).visited && !this.inside && !this.battle && !this.travel && !this.defeat) {
         const q = placeById(this.game.seed, d.id);
-        if (q) this.enterInterior({ id: q.id, kind: q.kind as PoiKind, name: q.name, region: q.region, p: q.p });
+        this.firstVisit(d.id);
+        if (q && !this.inside) this.enterInterior({ id: q.id, kind: q.kind as PoiKind, name: q.name, region: q.region, p: q.p });
       }
       return;
     }
@@ -1966,7 +1976,7 @@ export class World {
     }
     // [quest interiors] A quest step's place: walk up to the door and in (questDoor), then on.
     if (there && this.questCallsAt(d.id).length && this.questGate(d.id)) {
-      if (stalled) { const q = this.poiById(d.id); if (q && this.enterInterior(q)) return; }
+      if (stalled) { this.firstVisit(d.id); const q = this.poiById(d.id); if (q && (this.inside || this.enterInterior(q))) return; }
       this.bias = d.p; return;
     }
     if (there) {
@@ -2022,6 +2032,18 @@ export class World {
    * Go into the destination's place now (arrived at its door, or as near as the ground allows): the
    * same rules as walking onto it (discover: not cleared, not just left, no foe in the way).
    */
+  /**
+   * A first visit to a place walked straight into (an armory or quest step at the door) counts as its
+   * discovery, as walking onto it does. Walled towns and castles (huge landmarks) keep the party a few
+   * tiles off the place spot when it goes in, so it never reaches PLACE_REACH first. discover() may
+   * take the party in itself (a town visit): callers check `inside` before going in again.
+   */
+  private firstVisit(id: string) {
+    if (this.inside || this.explorer.known(id)) return;
+    const q = this.walkChart.pois.find(x => x.id === id);
+    if (q) this.discover(q, Date.now());
+  }
+
   private enterDest(id: string): boolean {
     if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.vscene || this.opening || this.resting) return false;
     const q = this.walkChart.pois.find(x => x.id === id);
@@ -3346,6 +3368,18 @@ export class World {
     else { airshipBack(ctx, this.clock); crew(-10, false); airshipFront(ctx, this.clock); }
   }
 
+  /**
+   * Inside a town's or castle's walls (huge landmarks: the whole walled place, not just its middle).
+   * `id`: that place only; otherwise any town, port or castle (not ruins) on the chart.
+   */
+  private withinWalls(p: V3, id?: string) {
+    for (const { s } of this.chart.structs ?? []) {
+      if (id ? s.id !== id : s.kind === 'ruins') continue;
+      if (angle(s.p, p) * RADIUS < s.R + 1) return true;
+    }
+    return false;
+  }
+
   private explore(dt = 1 / 30) {
     const g = this.game;
     // lookout.ts: a fresh party walks a little way from the start before anything appears.
@@ -3362,6 +3396,8 @@ export class World {
       for (const [fwd, side] of [[10, side0], [10, 0], [12, -0.6], [12, 0.6], [14, 0], [8, 0]]) {
         const q = this.ahead(fwd, side);
         if (this.chart.blocked(q) || !this.reachable(q)) continue;
+        // Towns and castles are safe: nothing springs up inside their walls.
+        if (this.withinWalls(q)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }
@@ -4563,7 +4599,8 @@ export class World {
     this.hf.budget = sl > 0.05 ? 96 : 48;
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep });
+    const lit = clamp(townLightLevel(this.light), 0, 1) * 0.85;
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right) });
     this.tunePerf(performance.now() - t0);
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -4633,6 +4670,8 @@ export class World {
       const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
       const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
+      // Towns and castles stand as real walls, towers and houses (structures.ts): no sprite.
+      if (STRUCT_KINDS.has(poi.kind) && peekStructure(g.seed, poi.id)) continue;
       at(s, pk * (ar ? ar.scale : 1), () => {
         ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec);
         if ((poi.kind === 'town' || poi.kind === 'port') && this.light.night + this.light.warm > 0.05) {
@@ -5076,6 +5115,54 @@ export class World {
   }
 
   /**
+   * Towns and castles past the chart for Ground3D's far pass (huge landmarks): the catalog's within
+   * sight, each in its own tile axes. Lays out one more chunk of ground per frame for those not ready.
+   */
+  private farStructs(cam: Cam, p: V3, up: V3, right: V3): FarStruct[] {
+    const seed = this.game.seed, out: FarStruct[] = [];
+    if (this.clock - this.marksAt > 0.25 || !this.structPlaces.length) {
+      const reach = (LANDMARK_VIEW + 200) / RADIUS;
+      this.structPlaces = placesOf(seed).filter(q => STRUCT_KINDS.has(q.kind) && angle(q.p, p) < reach)
+        .sort((a, b) => angle(a.p, p) - angle(b.p, p));
+    }
+    const onChart = new Set((this.chart.structs ?? []).map(cs => cs.s.id));
+    // One step (a chunk of raw terrain, ~10 ms on a desktop, or the layout itself) at a time, never
+    // while a chart is building in the background, then a rest long enough that laying out far towns
+    // takes ~15% of the time: a castle 900 tiles off is ready long before it comes into view.
+    let budget = this.clock >= this.structNext && !this.chart.building && !this.walkChart.building ? 1 : 0;
+    for (const q of this.structPlaces) {
+      let s: Structure | null | undefined = peekStructure(seed, q.id);
+      if (s === undefined) {
+        if (budget <= 0) continue;
+        budget--;
+        const t0 = performance.now();
+        s = structureStep(seed, q, 1);
+        this.structNext = this.clock + clamp((performance.now() - t0) / 1000 * 6, 0.05, 1);
+      }
+      if (!s || onChart.has(s.id)) continue;
+      const { bearing, d } = bearingOf(p, up, s.p);
+      if (d > LANDMARK_VIEW) continue;
+      let fr = this.structFrames.get(s.id);
+      if (!fr) {
+        const sc = (v: V3) => [v[0] * RADIUS, v[1] * RADIUS, v[2] * RADIUS] as V3;
+        const a = fromFace(s.face, s.i, s.j + 0.5), b = fromFace(s.face, s.i + 1, s.j + 0.5);
+        const c2 = fromFace(s.face, s.i + 0.5, s.j), d2 = fromFace(s.face, s.i + 0.5, s.j + 1);
+        const ex = sc([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), ey = sc([d2[0] - c2[0], d2[1] - c2[1], d2[2] - c2[2]]);
+        const g00 = dot(ex, ex), g01 = dot(ex, ey), g11 = dot(ey, ey);
+        fr = { ex, ey, g00, g01, g11, det: g00 * g11 - g01 * g01 };
+        if (this.structFrames.size > 64) this.structFrames.clear();
+        this.structFrames.set(s.id, fr);
+      }
+      const F = fr;
+      const loc = (w: V3) => { const a = dot(w, F.ex), b = dot(w, F.ey); return [(F.g11 * a - F.g01 * b) / F.det, (F.g00 * b - F.g01 * a) / F.det]; };
+      const [fwx, fwy] = loc(up), [rtx, rty] = loc(right);
+      const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
+      out.push({ s, ox: -(fwx * cd + rtx * lat), oy: -(fwy * cd + rty * lat), fwx, fwy, rtx, rty, cd, lat });
+    }
+    return out;
+  }
+
+  /**
    * Far landmarks (castles, towers, wonders, peaks) from world data on and above the horizon
    * (design §3.2): they shrink with distance and grow on approach; a tap heads for them.
    */
@@ -5092,7 +5179,7 @@ export class World {
       const chart = this.chart;
       this.farPlaces = chart.cachedPois().filter(q => {
         const c = chart.toChart(q.p);
-        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder';
+        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder' && !STRUCT_KINDS.has(q.kind);
       }).map(q => ({ ...q, cx: 0, cy: 0 }));
     }
     for (const q of this.farPlaces) {
@@ -5122,7 +5209,16 @@ export class World {
         ctx.restore();
       } });
     }
+    // Towns and castles drawn by the far pass: tap boxes and scout labels where they landed.
+    for (const b of g3.farBoxes) {
+      const q = placeById(g.seed, b.id);
+      if (!q) continue;
+      this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: b.y1 - b.y0 } });
+      if (this.scout.overlay > 0) this.scoutCands.push({ text: q.name, x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
+    }
     for (const s of this.markList) {
+      // Castles, ruins and cities are real structures now (the far pass draws them, or will once laid out).
+      if (STRUCT_KINDS.has(placeById(g.seed, s.lm.id)?.kind ?? '')) continue;
       const { bearing, d } = bearingOf(p, up, s.lm.p);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
       if (cd < 8) continue;
@@ -5657,8 +5753,9 @@ export class World {
     for (const t of list) {
       if (!Array.isArray(t.p) || angle(this.pos, t.p) * RADIUS > QUEST_DOOR) continue;
       if (!this.questCallsAt(t.id).length) continue;
+      this.firstVisit(t.id);
       const q = this.poiById(t.id);
-      if (q && this.enterInterior(q)) return;
+      if (q && (this.inside || this.enterInterior(q))) return;
     }
   }
 
@@ -7676,7 +7773,8 @@ export class World {
     for (const q of chart.pois) {
       if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
       placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
-      if (q.kind === 'castle') castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);
+      // A castle without a laid-out structure keeps its old ring of wall footprints; the others are walls in the tiles.
+      if (q.kind === 'castle' && !peekStructure(this.game.seed, q.id)) castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);
     }
     // Treasure chests (Todd, 2026-12-12: "Sometimes after they open a treasure chest, they'll just walk
     // right through it. Can you make them walk around it?"). Chests were never footprints, so the heroes

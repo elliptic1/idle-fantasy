@@ -22,6 +22,7 @@ import { baseTerrain, biomeAt, BIOME, coarseElevation, PALETTE_SPEED, planet, te
 import { crossesMoat, onForgeIsle, inMoat, isleCentre, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT } from './ember-isle';
 import { ihash } from './noise';
 import { placesOf, STARFORGE_ID } from './places';
+import { SHIFT_K, STRUCT_R } from './structures';
 import { angle, cross, dot, norm, RADIUS, tangent, walk, type V3 } from './sphere';
 import { AIR_SPEED, FLY_MIN, has, SHIP_SPEED, type Vehicles } from './water';
 
@@ -88,7 +89,7 @@ function unitOf(h1: number, h2: number): V3 {
 export const stormAt = (seed: number, p: V3) => storms(seed).find(s => angle(s.c, p) * RADIUS < s.r) ?? null;
 
 /** Places that make the ground round them walk-only (approach radius) or unlandable (towns). */
-export interface Keepout { p: V3; r: number; why: string }
+export interface Keepout { p: V3; r: number; why: string; town?: true }
 const keep$ = new Map<number, Keepout[]>();
 function keepouts(seed: number): Keepout[] {
   const hit = keep$.get(seed);
@@ -96,7 +97,11 @@ function keepouts(seed: number): Keepout[] {
   const out: Keepout[] = [];
   for (const q of placesOf(seed)) {
     if (q.id === STARFORGE_ID) out.push({ p: q.p, r: STORY_WALK, why: `the last stretch to ${q.name} is walked` });
-    else if (q.kind === 'town' || q.kind === 'port' || q.kind === 'castle' || q.kind === 'shrine') out.push({ p: q.p, r: TOWN_CLEAR, why: `no landing in ${q.name} itself` });
+    // Towns and castles: nowhere inside their walls (huge landmarks: tens of tiles across, the layout up to SHIFT_K R off the place).
+    else if (q.kind === 'town' || q.kind === 'port' || q.kind === 'castle' || q.kind === 'shrine') {
+      const R = q.kind === 'shrine' ? 0 : STRUCT_R[q.kind === 'castle' ? 'castle' : q.tier ?? 'town'] ?? 0;
+      out.push({ p: q.p, r: Math.max(TOWN_CLEAR, R * (1 + SHIFT_K) + 3), why: `no landing in ${q.name} itself`, town: true });
+    }
     else out.push({ p: q.p, r: WALK_IN, why: `the approach to ${q.name} is on foot` });
   }
   for (const p of planet(seed).lairs.values()) if (p) out.push({ p: p as V3, r: WALK_IN, why: 'the approach to the lair is on foot' });
@@ -106,7 +111,7 @@ function keepouts(seed: number): Keepout[] {
 
 /** The walk-only approaches (dungeons, caves, towers, ruins, volcanoes, lairs: WALK_IN; the Starforge:
  *  STORY_WALK), without the towns' small no-landing discs. Gem travel (gemtravel.ts) lands outside them. */
-export const walkOnlyZones = (seed: number): Keepout[] => keepouts(seed).filter(k => k.r > TOWN_CLEAR);
+export const walkOnlyZones = (seed: number): Keepout[] => keepouts(seed).filter(k => !k.town);
 
 /** Why the airship may not land at p (null: it may). `near` limits the place checks (a planner's list). */
 export function landingVeto(seed: number, p: V3, near?: Keepout[]): string | null {

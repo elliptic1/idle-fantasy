@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
 import { DecideLog } from '../src/bigworld/decide-log';
+import { openGround } from './open-ground';
 
 const noop = () => {};
 const fakeCtx: unknown = new Proxy({}, {
@@ -24,10 +25,12 @@ const { World, STUCK_WINDOW } = await import('../src/world');
 const signals = new Proxy({}, { get: () => noop }) as never;
 const DT = 1 / 30;
 
-/** A walking party (settled for 6 s) and a wild group planted relative to it, passed up ('ignore'). */
-function setup(seed: number, fwd: number, side: number) {
+/** A walking party (settled for 6 s) and a wild group planted relative to it, passed up ('ignore').
+ *  `open`: start on open ground away from the walled home town (open-ground.ts). */
+function setup(seed: number, fwd: number, side: number, open = false) {
   const g = E.newGame(0, seed);
   for (const h of g.heroes) h.level = 30;
+  if (open) openGround(g);
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
   const W = w as unknown as Record<string, any>;
   W.dlog = new DecideLog(4000);
@@ -66,7 +69,7 @@ test('a chest right beside a passed-up group: the party gets the chest (or fight
 
 test('walking on past a passed-up group: a step-round is decided once and finished', () => {
   for (const seed of [7, 11, 4242]) for (const [fwd, side] of [[6, 0], [5, 1], [6, -0.5]]) {
-    const { w, W, e } = setup(seed, fwd, side);
+    const { w, W, e } = setup(seed, fwd, side, true);
     const p0 = W.pos as V3;
     let fought = false;
     for (let f = 0; f < 30 * 20; f++) { w.update(DT, 0); if (W.battle) { fought = true; break; } }

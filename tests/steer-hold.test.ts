@@ -10,6 +10,7 @@ import * as E from '../src/economy';
 import { angle, cross, dot, norm, RADIUS, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { DecideLog } from '../src/bigworld/decide-log';
 import { holdClock, holdView, newHold, STEER_HOLD, tickHold } from '../src/bigworld/steerhold';
+import { openGround } from './open-ground';
 
 const noop = () => {};
 const stub: any = new Proxy(function () {}, {
@@ -28,8 +29,10 @@ g0.OffscreenCanvas ??= class { constructor(public width: number, public height: 
 const { World } = await import('../src/world');
 const DT = 1 / 30;
 
-function setup(seed: number, level = 1) {
+/** `open`: start on open ground away from the walled home town (open-ground.ts). */
+function setup(seed: number, level = 1, open = false) {
   const g = E.newGame(0, seed);
+  if (open) openGround(g);
   g.heroes.forEach(h => { h.level = level; });
   g.totalKills = 50;
   const w = new World({ width: 0, height: 0, getContext: () => stub } as never, g, new Proxy({}, { get: () => noop }) as never);
@@ -213,7 +216,7 @@ test('a heading into impassable ground: the party walks round it and keeps going
 });
 
 test('a held heading with no way on (pinned in place): replan, the other side, then it lets go and says so', () => {
-  const { w, W } = setup(7);
+  const { w, W } = setup(7, 1, true);
   drag(w, 1, 0.5);
   const p0 = W.pos as V3;
   let released = -1;
@@ -229,7 +232,7 @@ test('a held heading with no way on (pinned in place): replan, the other side, t
 });
 
 test('combat that catches the party interrupts the hold; afterwards it walks on the steered way (no stuck alarm)', () => {
-  const { w, W, g } = setup(7, 8);
+  const { w, W, g } = setup(7, 8, true);
   drag(w, 1, 0.5);
   const n = W.hold.pole as V3;
   for (let f = 0; f < 30 * 10; f++) { w.update(DT, 0); noFoes(W); }
