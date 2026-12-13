@@ -2155,7 +2155,11 @@ export class World {
       const goal = this.climbGoal(this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure);
       // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
       const shy = e && !e.swat && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;   // [level-gap] no stepping round a foe it swats
-      const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
+      // A dungeon it cannot go back into yet (destParked): it trains round about, so no way on toward
+      // it either (round a range that long route went far past the 40 tiles, and the banner came back).
+      const parked = !!dest && Array.isArray(dest.p) && this.destParked(dest);
+      if (parked && (this.longOn || this.detourSide || this.bent)) this.endDetour();
+      const way = this.longOn && !parked ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
       const folk = this.chat || climbing ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
       else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
@@ -2163,8 +2167,8 @@ export class World {
       else if (!climbing && this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; label = 'long route waypoint'; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40 && !this.destParked(dest)) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
-      else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
-      else if (this.checkCourse(target, why), this.detourSide || this.bent) { this.wander = null; label += ' (detour)'; }
+      else if (!parked && (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course'))) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
+      else if (!parked && (this.checkCourse(target, why), this.detourSide || this.bent)) { this.wander = null; label += ' (detour)'; }
       else if (climbing) { this.wander = null; label += ' (on the mountain path)'; }   // [mountain-wide] up or down the switchback, no side trips
       else {
         const w = this.wander;
@@ -2242,6 +2246,9 @@ export class World {
     const roads = hash(seed, n, 41) % 4 === 0;
     const rel = (q: V3) => { const d: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; return Math.atan2(dot(d, ri), dot(d, fi)); };
     const recent = (q: V3) => this.recentWander.some(r => angle(r, q) * RADIUS < 8);
+    // Round about a dungeon it cannot go back into yet (destParked): spots near it, not off past the 40 tiles.
+    const dd = this.game.world!.dest, near = dd && Array.isArray(dd.p) && this.destParked(dd) ? dd.p : null;
+    const astray = (q: V3) => !!near && angle(q, near) * RADIUS > 30;
     let best: { p: V3; label: string; feature: boolean; score: number } | null = null;
     const offer = (q: V3, label: string, feature: boolean, score: number) => { if (!best || score > best.score) best = { p: q, label, feature, score }; };
     // [t416u] In the secret isle's mist the idle boat drifts toward it until it is found.
@@ -2250,7 +2257,7 @@ export class World {
     for (const q of chart.pois) {
       if (q.kind === 'lair' || q.kind === 'shard' && this.explorer.found[q.id]) continue;
       const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
-      if (d < 3 || d > 45 || a > 1.9 || recent(q.p)) continue;
+      if (d < 3 || d > 45 || a > 1.9 || recent(q.p) || astray(q.p)) continue;
       const known = this.explorer.known(q.id);
       if (danger(seed, q.p, this.planet.spawn) > limit) continue;
       if (!this.reachable(q.p, 1.8)) continue;
@@ -2265,7 +2272,7 @@ export class World {
       const c = chart.toChart(q);
       if (!c || c.x < 2 || c.y < 2 || c.x >= PLAN_WIN - 2 || c.y >= PLAN_WIN - 2) continue;
       const cx = Math.floor(c.x), cy = Math.floor(c.y), t = chart.tiles[cy * PLAN_WIN + cx];
-      if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q)) continue;
+      if (BLOCKED[t] || (WATER[t] && !this.boat) || recent(q) || astray(q)) continue;
       // Never a side trip up a mountainside (Todd 2026-12-12: up the slope, nowhere to go, back down),
       // nor to a spot only a long way round can reach (a ledge, the far side of a river).
       if (this.climbTo(q) > WANDER_CLIMB || !this.reachable(q, 1.6)) continue;
