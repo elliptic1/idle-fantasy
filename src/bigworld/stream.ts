@@ -4,6 +4,7 @@
 import { BLOCKED, CHUNK, chunkKey, generateChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
+import { DARK_PLACES } from './tree-species';
 import { CLIMB, G1 } from './slopes';
 import { dot, fromFace, N, RADIUS, sub, tileOf, scale, type V3 } from './sphere';
 
@@ -55,6 +56,8 @@ export class Chart {
   props!: Uint8Array;
   /** Tree size class per cell (trees.ts TreeSize), laid out with the props. */
   tsize!: Uint8Array;
+  /** Tree species code per cell (tree-species.ts speciesCode, 0: none), laid out with the props. */
+  tspec!: Uint8Array;
   private cFace!: Uint8Array;
   cI!: Int32Array;
   cJ!: Int32Array;
@@ -95,7 +98,7 @@ export class Chart {
     this.owner = o.owner ?? null;
     if (this.owner) this.cache = this.owner.cache;
     this.tiles = new Uint8Array(nn); this.biome = new Uint8Array(nn); this.palA = new Uint8Array(nn); this.palB = new Uint8Array(nn);
-    this.mix = new Uint8Array(nn); this.tid = new Uint32Array(nn); this.props = new Uint8Array(nn); this.tsize = new Uint8Array(nn);
+    this.mix = new Uint8Array(nn); this.tid = new Uint32Array(nn); this.props = new Uint8Array(nn); this.tsize = new Uint8Array(nn); this.tspec = new Uint8Array(nn);
     this.cFace = new Uint8Array(nn); this.cI = new Int32Array(nn); this.cJ = new Int32Array(nn);
     this.alt = new Uint8Array(nn); this.path = new Uint8Array(nn); this.shade = new Int8Array(nn);
   }
@@ -250,7 +253,10 @@ export class Chart {
       }
     }
     this.pois = pois;
-    if (this.withProps) yield* layoutPropsSteps({ seed: this.seed, w: this.n, h: this.n, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid }, this.props, this.tsize);
+    if (this.withProps) {
+      const places = pois.map(q => ({ x: q.cx, y: q.cy, dark: DARK_PLACES.has(q.kind) }));
+      yield* layoutPropsSteps({ seed: this.seed, w: this.n, h: this.n, tiles: this.tiles, face: this.cFace, i: this.cI, j: this.cJ, palA: this.palA, palB: this.palB, mix: this.mix, tid: this.tid, places, biome: this.biome }, this.props, this.tsize, this.tspec);
+    }
     const alt = this.alt, shade = this.shade, props = this.props, tiles = this.tiles, tid = this.tid;
     for (let y = 0; y < this.n; y++) for (let x = 0; x < this.n; x++) {
       if (x === 0 && (y & 31) === 31) yield;
@@ -380,7 +386,7 @@ export class Chart {
 }
 
 /** Chart fields swapped in whole when a background build finishes (Chart.adopt). */
-const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
+const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'tspec', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
   'pois', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
 
 /** Weight of a trail cell beside the path's centre line (path, 0..255), and of one beside that (the soft edge). */

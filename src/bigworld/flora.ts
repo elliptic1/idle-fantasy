@@ -14,6 +14,7 @@
 // once per recentre (about every 16 tiles), never per frame.
 import { Tile } from './gen';
 import { ihash, vnoise3 } from './noise';
+import { GLOOM_R, pickSpecies, ROCK_TILE, speciesCode, WET_TILE } from './tree-species';
 
 export const Prop = { None: 0, Tree: 1, Rock: 2, Reed: 3, Palm: 4, SnowRock: 5, Peak: 6 } as const;
 export type Prop = typeof Prop[keyof typeof Prop];
@@ -65,6 +66,10 @@ export interface FloraInput {
   palA: ArrayLike<number>; palB: ArrayLike<number>; mix: ArrayLike<number>;
   /** Per-cell identity hash (Chart.tid): props on mountains and cliffs keep their old look. */
   tid: ArrayLike<number>;
+  /** Places on the grid (chart coordinates), for tree species: dark ones grow twisted woods (tree-species.ts). */
+  places?: readonly { x: number; y: number; dark: boolean }[];
+  /** The tile's own biome palette (Chart.biome); without it, the nearer of palA / palB. */
+  biome?: ArrayLike<number>;
 }
 
 const CLEAR = new Uint8Array(16);
@@ -74,8 +79,8 @@ CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = 1;
  * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains carry none
  * and cliffs the odd rock (the rock is part of the terrain there).
  */
-export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h), sizes?: Uint8Array): Uint8Array {
-  const steps = layoutPropsSteps(inp, out, sizes);
+export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h), sizes?: Uint8Array, spec?: Uint8Array): Uint8Array {
+  const steps = layoutPropsSteps(inp, out, sizes, spec);
   while (!steps.next().done) { /* run to the end */ }
   return out;
 }
@@ -84,7 +89,7 @@ export function layoutProps(inp: FloraInput, out = new Uint8Array(inp.w * inp.h)
  * layoutProps in slices: yields every few rows, so a chart can be laid out across several frames
  * (stream.ts builds the next chart in the background). Same result as layoutProps.
  */
-export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint8Array): Generator<void, void, void> {
+export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint8Array, spec?: Uint8Array): Generator<void, void, void> {
   const { w, h, tiles, tid } = inp;
   const n = w * h;
   const kind = new Uint8Array(n), prio = new Uint32Array(n), rad = new Uint8Array(n), str = new Float32Array(n);
@@ -159,6 +164,48 @@ export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint
     }
   }
   if (sizes) yield* treeSizes(inp, out, prio, str, sizes);
+  if (sizes && spec) yield* treeSpecies(inp, out, sizes, spec);
+}
+
+/**
+ * Tree species per cell (tree-species.ts, 2026-12-13): a pure pick from the tile, its biome and its
+ * surroundings, written as a species code (0 for cells without a tree). Only the sprite depends on it.
+ */
+function* treeSpecies(inp: FloraInput, props: Uint8Array, sizes: Uint8Array, spec: Uint8Array): Generator<void, void, void> {
+  const { w, h, tiles } = inp;
+  spec.fill(0);
+  const places = inp.places ?? [];
+  const count = (x: number, y: number, R: number, kind: (t: number) => number) => {
+    let n = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      if (dx * dx + dy * dy > R * R + 1) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      n += kind(tiles[yy * w + xx]);
+    }
+    return n;
+  };
+  const wet = (t: number) => WET_TILE[t], rock = (t: number) => ROCK_TILE[t];
+  const snow = (t: number) => t === Tile.Snow ? 1 : 0, bloom = (t: number) => t === Tile.Flowers ? 1 : 0;
+  for (let y = 0; y < h; y++) {
+    if ((y & 15) === 15) yield;
+    for (let x = 0; x < w; x++) {
+      const k = y * w + x, pr = props[k];
+      if (pr !== Prop.Tree && pr !== Prop.Palm) continue;
+      let place = Infinity, dark = Infinity;
+      for (const q of places) {
+        const d = Math.hypot(q.x - (x + 0.5), q.y - (y + 0.5));
+        if (q.dark) { if (d < dark) dark = d; } else if (d < place) place = d;
+      }
+      const pal = inp.biome ? inp.biome[k] : inp.mix[k] > 127 ? inp.palB[k] : inp.palA[k];
+      spec[k] = speciesCode(pickSpecies({
+        seed: inp.seed, face: inp.face[k], i: inp.i[k], j: inp.j[k], pal, tile: tiles[k],
+        prop: pr === Prop.Palm ? 'palm' : 'tree', size: sizes[k],
+        water: count(x, y, 2, wet), rock: count(x, y, 3, rock), snow: count(x, y, 2, snow), flowers: count(x, y, 1, bloom),
+        gloom: Math.max(0, Math.min(1, (GLOOM_R - dark) / 8)), place,
+      }));
+    }
+  }
 }
 
 /**

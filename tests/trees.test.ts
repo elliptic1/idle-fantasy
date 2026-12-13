@@ -63,5 +63,5 @@ test('trees: every biome has a species mix', () => {
     assert.ok(SPECIES[b.flora]?.length, `${b.name} (${b.flora})`);
     for (let look = 0; look < 6; look++) assert.ok(speciesFor(b.flora, look));
   }
-  assert.equal(new Set([0, 1, 2, 3, 4, 5].map(l => speciesFor('round', l))).size, 2, 'plains mix oaks and birches');
+  assert.ok(new Set([0, 1, 2, 3, 4, 5].map(l => speciesFor('round', l))).size >= 4, 'plains mix oaks, maples, birches and blossoms');
 });

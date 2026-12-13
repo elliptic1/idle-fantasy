@@ -38,6 +38,7 @@ import { bearingStep } from './bigworld/celestial';
 import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
+import { speciesOfCode } from './bigworld/tree-species';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, spriteFacing, walkGate } from './bigworld/facing';
 import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
@@ -7500,13 +7501,17 @@ export class World {
         let spr: Billboard;
         let k = k0, top = 50, half = 12;
         if (size > 0) {
-          const t = bigTree(prop === Prop.Palm ? 'palm' : speciesFor(BIOMES[pal]?.flora ?? 'round', look), size, (h >>> 3) % 12);
+          // The species laid out with the props (tree-species.ts): by biome, water, rock, snow, flowers, dark places.
+          const sp = speciesOfCode(chart.tspec[idx]) ?? (prop === Prop.Palm ? 'palm' : speciesFor(BIOMES[pal]?.flora ?? 'round', look));
+          const t = bigTree(sp, size, (h >>> 3) % 12);
           spr = t; top = t.h; half = t.w / 2;
         }
         else if (prop === Prop.Reed) spr = billboard(`reed|${look}`, c2 => reeds(c2, h % 97));
         else if (prop === Prop.SnowRock) spr = billboard(`snowrock|${pal}|${look}`, c2 => { rock(c2, pal, look * 7919); box(c2, '#eef4fb', -3, -7, 6, 2); });
         else if (prop === Prop.Peak) { spr = billboard(`peak|${pal}|${look}`, c2 => peak(c2, pal, look * 7919)); k *= 1.15; }
         else if (prop === Prop.Tree) spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
+        // A shore sapling that is not a palm (a snowy beach's fir, tree-species.ts) keeps its biome's small tree.
+        else if (prop === Prop.Palm && chart.tspec[idx] && speciesOfCode(chart.tspec[idx]) !== 'palm') spr = billboard(`tree|${pal}|${look}|${v}`, c2 => tree(c2, 0, 0, 0.8 + v / 10, pal, look * 7919));
         else if (prop === Prop.Palm) spr = billboard(`palm|${look}`, c2 => tree(c2, 0, 0, 0.8, 6, look * 7919));
         else spr = billboard(`rock|${pal}|${look}`, c2 => rock(c2, pal, look * 7919));
         const occ = g3.occAt(x, c.d - 0.6);
