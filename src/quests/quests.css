@@ -57,7 +57,7 @@
 .q-details p { margin: 0 0 calc(1.5 * var(--px)); color: var(--text-dim); font-size: var(--fs-s); line-height: 1.35; }
 .q-details p.q-full { color: var(--gold-hi); font-weight: 700; }
 .q-details .q-abandon { margin-top: var(--px); }
-.q-abandon, .q-skip { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
+.q-abandon { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
 /* t620u: the one line at the top of the Quests sheet. */
 .q-all { margin: 0 0 calc(2 * var(--px)); text-align: center; }
 /* t621u: "Party heading there now" on the destination quest's card. */
@@ -87,9 +87,4 @@
 .q-done-h { margin: calc(2 * var(--px)) 0 var(--px); color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
 .q-done .panel-meta { margin-top: calc(2 * var(--px)); }
 
-/* Dialogue (PixelDialog): roomy, with a framed portrait. */
-.q-dialogue { min-height: calc(56 * var(--px)); }
-.q-portrait { width: calc(28 * var(--px)) !important; height: calc(28 * var(--px)) !important; }
-.q-dialogue-bar { display: flex; align-items: center; justify-content: flex-end; gap: calc(3 * var(--px)); margin-top: calc(3 * var(--px)); }
-.q-dialogue-bar small { margin-right: auto; }
 @media (prefers-reduced-motion: reduce) { .q-bar i { transition: none; } }

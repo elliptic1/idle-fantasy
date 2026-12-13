@@ -276,3 +276,9 @@ export function beat(id: string): Beat | null {
   const lines = m[2] === 'intro' ? q.intro : m[2] === 'outro' ? q.outro : q.steps[Number(m[3])]?.beat;
   return lines?.length ? { id, lines } : null;
 }
+
+/** The main quest a story beat belongs to (the reader's title and chapter), or undefined. */
+export function beatQuest(id: string): MainQuest | undefined {
+  const m = /^m(\d+):/.exec(id);
+  return m ? mainQuest(Number(m[1])) : undefined;
+}

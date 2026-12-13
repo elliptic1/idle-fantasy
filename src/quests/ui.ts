@@ -8,11 +8,13 @@ import { format } from '../economy';
 import { projectGlobe, type GlobeView } from '../bigworld/mapview';
 import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
-import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
+import { HERO_SLOT, MAIN, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
 import { cardModel, claimDetail, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
-import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
+import { pixelButtonFor, PixelIcon } from '../ui/pixel';
+import { StoryReader } from './reader';
+import { openStoryScroll, type StoryScroll } from './scroll';
 import { TRAVEL, travelLabel } from '../ui/travel';
 import { warpGems } from '../gems';
 import './quests.css';
@@ -78,6 +80,25 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   let renderedKey = '';
   let updaters: (() => void)[] = [];
   let reading: { beat: Beat; line: number } | null = null;
+  // The story scroll (scroll.ts draws it, reader.ts decides what taps do).
+  let scroll: StoryScroll | null = null;
+  const reader = new StoryReader(sys, {
+    show: (b, line, fresh) => {
+      scroll ??= openStoryScroll({
+        host: document.getElementById('game') ?? document.body,
+        portrait, blip: () => host.sfx('blip'),
+        onTap: () => { const s = reader.tap(); if (s !== 'reveal') host.sfx('select'); },
+        onSkip: () => { host.sfx('select'); reader.skip(); },
+        onBack: () => reader.dismiss(),
+        onRevealed: () => reader.revealed(),
+      });
+      reading = { beat: b, line };
+      scroll.show(b, line, fresh);
+    },
+    finish: () => scroll?.finish(),
+    close: () => { scroll?.close(); scroll = null; reading = null; render(); },
+    save: () => host.save(),
+  });
 
   function key() {
     const s = sys.st, b = sys.board();
@@ -94,7 +115,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     if (tab.title !== text) tab.title = text;
     tab.setAttribute('aria-label', text ? `Quests, ${text}` : 'Quests');
     updateTracker();
-    if (host.panel() !== PANEL) { reading = null; return; }
+    if (host.panel() !== PANEL) { if (reader.open) reader.dismiss(); reading = null; return; }
     if (reading) return;
     if (key() !== renderedKey) render(); else for (const u of updaters) u();
   }
@@ -120,6 +141,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   }
 
   function open() {
+    if (reader.open) reader.dismiss();
     reading = null;
     host.open(PANEL, 'Quests');
     render();
@@ -433,42 +455,10 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     if (next && q.source === 'story') startBeat(next); else render();
   }
 
-  // ---- dialogue beats ---------------------------------------------------------------------
+  // ---- dialogue beats: the story scroll (scroll.ts draws it, reader.ts decides what taps do) ------
   function startBeat(b: Beat) {
-    reading = { beat: b, line: 0 };
-    drawBeat();
-  }
-
-  function drawBeat() {
-    const root = host.panel() === PANEL ? document.getElementById('sheet-content') : null;
-    if (!root || !reading) return;
-    const { beat, line } = reading;
-    const l = beat.lines[line];
-    root.replaceChildren();
-    root.scrollTop = 0;
-    // PixelDialog: typewriter text with a soft blip; a tap while it types shows the whole line,
-    // a tap once it is out goes to the next line (like the classic menus).
-    const narrator = l.who === 'narrator';
-    const { box } = PixelDialog({
-      speaker: narrator ? undefined : SPEAKER_NAME[l.who], text: l.text, narrator,
-      portrait: narrator ? undefined : portrait(l.who), className: 'q-dialogue',
-      blip: () => host.sfx('blip'), onNext: () => next.click(),
-    });
-    const last = line >= beat.lines.length - 1;
-    const next = btn(last ? 'Done' : 'Next ▸', 'gold-button small is-cursor', () => {
-      host.sfx('select');
-      if (!reading) return;
-      if (reading.line < reading.beat.lines.length - 1) { reading.line++; drawBeat(); return; }
-      sys.readBeat(reading.beat.id);
-      host.save();
-      const more = sys.nextBeat();
-      if (more) startBeat(more); else { reading = null; render(); }
-    });
-    const skip = btn('Skip', 'buy q-skip', () => { if (!reading) return; sys.readBeat(reading.beat.id); host.save(); reading = null; render(); });
-    const bar = el('div', 'q-dialogue-bar');
-    bar.append(el('small', 'panel-meta', `${line + 1} / ${beat.lines.length}`), skip, next);
-    root.append(box, bar);
-    next.focus();
+    if (host.panel() !== PANEL) return;
+    reader.start(b);
   }
 
   function portrait(who: Speaker) {

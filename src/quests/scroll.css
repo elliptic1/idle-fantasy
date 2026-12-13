@@ -1,0 +1,195 @@
+/* The quest story scroll (scroll.ts). 16-bit rules as in theme.css: hard pixel edges, banded fills,
+   stepped (not smooth) gradients and animations. The border, grain and candles are pixel art drawn
+   by scroll.ts (--qs-frame, --qs-grain, --qs-candle) and scaled by --px. */
+.qs-back {
+  --qs-ink: #3a2210;
+  --qs-red: #8a1c1c;
+  --qs-fs: clamp(24px, 6.4cqw, 34px);
+  position: absolute; inset: 0; z-index: 30;
+  display: flex; flex-direction: column; align-items: center;
+  padding: calc(var(--sa-top) + 5 * var(--px)) calc(var(--sa-right) + 3 * var(--px)) calc(var(--sa-bottom) + 4 * var(--px)) calc(var(--sa-left) + 3 * var(--px));
+  /* A stepped vignette: candle-lit in the middle, dark at the edges. */
+  background:
+    radial-gradient(ellipse 60% 22% at 12% 100%, #ffb04030 0 40%, #ffb04018 40% 70%, transparent 70%),
+    radial-gradient(ellipse 60% 22% at 88% 100%, #ffb04030 0 40%, #ffb04018 40% 70%, transparent 70%),
+    radial-gradient(ellipse 80% 70% at 50% 45%, #1c1236e6 0 45%, #140c2cee 45% 62%, #0e0822f4 62% 78%, #07041af8 78%);
+  cursor: default;
+  image-rendering: pixelated;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- the scroll: two rods and the parchment between ------------------------------------------- */
+.qs-scroll {
+  position: relative; z-index: 1;
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: 620px;
+  display: flex; flex-direction: column; align-items: center;
+}
+.qs-rod {
+  position: relative; z-index: 2; flex: none;
+  width: calc(100% - 14 * var(--px)); height: calc(9 * var(--px));
+  border: var(--px) solid #1a0c04;
+  background: linear-gradient(#c08850 0 15%, #a06a38 15% 35%, #84522a 35% 60%, #683e1e 60% 82%, #4a2a12 82%);
+}
+/* Gold finials at both ends. */
+.qs-rod::before, .qs-rod::after {
+  content: ''; position: absolute; top: calc(-2 * var(--px)); width: calc(7 * var(--px)); height: calc(11 * var(--px));
+  border: var(--px) solid var(--ink);
+  background: linear-gradient(#fff0a0 0 18%, #f8d058 18% 50%, #d8a040 50% 78%, #a86c28 78%);
+}
+.qs-rod::before { left: calc(-8 * var(--px)); }
+.qs-rod::after { right: calc(-8 * var(--px)); }
+/* The parchment curls round the rod: a shadow band where it meets the wood. */
+.qs-rod--top { margin-bottom: calc(-1 * var(--px)); box-shadow: 0 var(--px) 0 #00000066; }
+.qs-rod--bottom { margin-top: calc(-1 * var(--px)); box-shadow: 0 calc(-1 * var(--px)) 0 #00000044, 0 calc(2 * var(--px)) 0 #00000088; }
+
+.qs-sheet {
+  position: relative; flex: 1 1 auto; min-height: 0; width: calc(100% - 22 * var(--px));
+  display: flex; flex-direction: column;
+  overflow: hidden auto; overscroll-behavior: contain;
+  border: calc(12 * var(--px)) solid #8a5a30;
+  border-image: var(--qs-frame) 12 / calc(12 * var(--px)) round;
+  padding: calc(3 * var(--px)) calc(4 * var(--px)) calc(4 * var(--px));
+  /* Parchment: grain over hard bands, darker toward the rods; scorched edges are stepped insets. */
+  background:
+    var(--qs-grain) 0 0 / calc(16 * var(--px)) repeat,
+    linear-gradient(#e6cc90 0 4%, #eed8a2 4% 12%, #f3e0b0 12% 30%, #f6e6ba 30% 70%, #f3e0b0 70% 88%, #eed8a2 88% 96%, #e6cc90 96%);
+  box-shadow: inset 0 0 0 var(--px) #d8b878, inset 0 0 0 calc(2 * var(--px)) #e4c88c;
+  color: var(--qs-ink);
+  cursor: pointer;
+  scrollbar-width: none;
+}
+
+/* ---- the heading ------------------------------------------------------------------------------ */
+.qs-head { flex: none; display: grid; justify-items: center; gap: calc(1.5 * var(--px)); padding-top: calc(2 * var(--px)); text-align: center; }
+.qs-chapter { margin: 0; color: #7a5228; font: 700 var(--fs-xs)/1.2 var(--font); letter-spacing: .08em; text-transform: uppercase; }
+.qs-title {
+  margin: 0; color: var(--qs-red);
+  font: 700 clamp(26px, 7cqw, 40px)/1.1 var(--font-pixel);
+  -webkit-font-smoothing: none; font-smooth: never;
+  text-shadow: var(--px) var(--px) 0 #f8d05899, calc(-1 * var(--px)) 0 0 #fff4d0;
+  text-wrap: balance;
+}
+/* A flourished rule: a red line each side of a gold gem. */
+.qs-rule { position: relative; width: 78%; height: calc(5 * var(--px)); margin-top: var(--px); }
+.qs-rule::before {
+  content: ''; position: absolute; left: 0; right: 0; top: calc(2 * var(--px)); height: var(--px);
+  background: linear-gradient(90deg, transparent 0 4%, var(--qs-red) 4% 44%, transparent 44% 56%, var(--qs-red) 56% 96%, transparent 96%);
+  box-shadow: 0 var(--px) 0 #f8d05866;
+}
+.qs-rule i, .qs-gem {
+  /* A stepped diamond (no rotation, so the edges stay pixel-hard). */
+  /* A 9x9-cell diamond: at 9 UI pixels every step is one whole pixel. */
+  clip-path: polygon(55.556% 0%, 55.556% 11.111%, 66.667% 11.111%, 66.667% 22.222%, 77.778% 22.222%, 77.778% 33.333%, 88.889% 33.333%, 88.889% 44.444%, 100% 44.444%, 100% 55.556%, 88.889% 55.556%, 88.889% 66.667%, 77.778% 66.667%, 77.778% 77.778%, 66.667% 77.778%, 66.667% 88.889%, 55.556% 88.889%, 55.556% 100%, 44.444% 100%, 44.444% 88.889%, 33.333% 88.889%, 33.333% 77.778%, 22.222% 77.778%, 22.222% 66.667%, 11.111% 66.667%, 11.111% 55.556%, 0% 55.556%, 0% 44.444%, 11.111% 44.444%, 11.111% 33.333%, 22.222% 33.333%, 22.222% 22.222%, 33.333% 22.222%, 33.333% 11.111%, 44.444% 11.111%, 44.444% 0%);
+}
+.qs-rule i { position: absolute; left: 50%; top: calc(-2 * var(--px)); width: calc(9 * var(--px)); height: calc(9 * var(--px)); translate: -50% 0; background: linear-gradient(#fff0a0 0 40%, #e0a838 40% 80%, #a86c28 80%); }
+
+/* ---- the page --------------------------------------------------------------------------------- */
+.qs-page {
+  position: relative; flex: 1 0 auto;
+  display: flex; flex-direction: column; justify-content: center; gap: calc(4 * var(--px));
+  padding: calc(6 * var(--px)) calc(3 * var(--px)) calc(10 * var(--px));
+}
+.qs-who { display: flex; flex-direction: column; align-items: center; gap: calc(2 * var(--px)); }
+.qs-medal {
+  flex: none; width: calc(46 * var(--px)); height: calc(46 * var(--px)); padding: calc(3 * var(--px));
+  border: var(--px) solid var(--ink);
+  background: linear-gradient(#3d5ac8 0 25%, #314ab0 25% 50%, #2b42a4 50% 75%, #20328c 75%);
+  box-shadow: inset 0 0 0 var(--px) #f8d058, 0 0 0 var(--px) #a86c28, var(--px) var(--px) 0 calc(var(--px)) #00000044;
+}
+.qs-medal canvas { display: block; width: 100% !important; height: 100% !important; image-rendering: pixelated; }
+/* The speaker's name on a red ribbon with notched tails. */
+.qs-name {
+  position: relative; padding: calc(1.5 * var(--px)) calc(9 * var(--px)) calc(2 * var(--px));
+  color: #fff4d0; background: linear-gradient(#b83030 0 30%, #9a2020 30% 75%, #741616 75%);
+  font: 700 clamp(20px, 5cqw, 28px)/1.1 var(--font-pixel); -webkit-font-smoothing: none;
+  text-shadow: var(--px) var(--px) 0 #3a0808;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 5 * var(--px)) 50%, 100% 100%, 0 100%, calc(5 * var(--px)) 50%);
+}
+.qs-text { position: relative; }
+.qs-text p {
+  margin: 0; color: var(--qs-ink);
+  font: 400 var(--qs-fs)/1.55 var(--font);
+  overflow-wrap: anywhere; hyphens: none;
+}
+/* The illuminated capital: a gold letter on a banded blue tile in a gold frame, two lines tall. */
+.qs-cap {
+  float: left; display: grid; place-items: center;
+  width: calc(var(--qs-fs) * 2.55); height: calc(var(--qs-fs) * 2.55);
+  margin: calc(var(--qs-fs) * .22) calc(4 * var(--px)) var(--px) 0;
+  border: var(--px) solid var(--ink);
+  background: linear-gradient(#4462d4 0 20%, #3752bc 20% 40%, #2b42a4 40% 60%, #20328c 60% 80%, #1a2a80 80%);
+  box-shadow: inset 0 0 0 var(--px) #f8d058, inset 0 0 0 calc(2 * var(--px)) #a86c28, var(--px) var(--px) 0 #00000055;
+  color: #f8d058; font: 700 calc(var(--qs-fs) * 2.1)/1 var(--font-pixel);
+  -webkit-font-smoothing: none; font-smooth: never;
+  text-shadow: var(--px) var(--px) 0 var(--ink), 0 calc(-1 * var(--px)) 0 #fff0a0;
+}
+.qs-text p .px-type-rest { color: transparent; }
+/* The "more" caret: a red pixel chevron that bobs once the page is out. */
+.qs-more {
+  position: absolute; right: calc(2 * var(--px)); bottom: calc(2 * var(--px));
+  width: calc(7 * var(--px)); height: calc(5 * var(--px)); opacity: 0;
+  background: var(--qs-red);
+  clip-path: polygon(0 0, 100% 0, 100% 20%, 85.7% 20%, 85.7% 40%, 71.4% 40%, 71.4% 60%, 57.1% 60%, 57.1% 80%, 42.9% 80%, 42.9% 60%, 28.6% 60%, 28.6% 40%, 14.3% 40%, 14.3% 20%, 0 20%);
+}
+.qs-page.is-done .qs-more { opacity: 1; animation: qs-bob .8s steps(1) infinite; }
+@keyframes qs-bob { 50% { translate: 0 var(--px); } }
+
+/* ---- page gems -------------------------------------------------------------------------------- */
+.qs-gems { flex: none; display: flex; justify-content: center; gap: calc(4 * var(--px)); padding: calc(2 * var(--px)) 0; }
+.qs-gem { width: calc(9 * var(--px)); height: calc(9 * var(--px)); background: linear-gradient(#b89868 0 40%, #a08050 40% 80%, #806038 80%); opacity: .7; }
+.qs-gem.is-read { opacity: 1; background: linear-gradient(#e05040 0 40%, #9a2020 40% 80%, #5a1010 80%); }
+.qs-gem.is-now { opacity: 1; background: linear-gradient(#fff0a0 0 30%, #f8d058 30% 60%, #d8a040 60% 85%, #a86c28 85%); animation: qs-glint 1.6s steps(1) infinite; }
+@keyframes qs-glint { 60% { filter: brightness(1.35); } 80% { filter: none; } }
+
+/* ---- buttons and candles ---------------------------------------------------------------------- */
+.qs-bar { position: relative; z-index: 1; flex: none; width: 100%; max-width: 620px; display: flex; align-items: flex-end; justify-content: center; gap: calc(4 * var(--px)); margin-top: calc(4 * var(--px)); }
+.qs-bar .px-btn { min-height: 56px; min-width: calc(48 * var(--px)); font-size: var(--fs-l); }
+.qs-skip { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
+.qs-bar .qs-next { margin-left: calc(9 * var(--px)); }
+.qs-candle {
+  flex: none; width: calc(18 * var(--px)); height: calc(30 * var(--px)); margin: 0 auto;
+  background: var(--qs-candle) 0 0 / calc(36 * var(--px)) 100% no-repeat;
+  animation: qs-flicker .5s steps(1) infinite;
+}
+.qs-candle:last-child { animation-delay: -.25s; }
+@keyframes qs-flicker { 50% { background-position: 100% 0; } }
+
+/* ---- dust in the candlelight ------------------------------------------------------------------ */
+.qs-motes { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+.qs-motes i {
+  position: absolute; bottom: -4px; width: var(--px); height: var(--px); background: #fff0c0; opacity: 0;
+  animation: qs-mote 9s steps(60) infinite;
+}
+.qs-motes i:nth-child(3n) { width: calc(2 * var(--px)); height: calc(2 * var(--px)); }
+@keyframes qs-mote {
+  0% { transform: translate(0, 0); opacity: 0; }
+  15% { opacity: .55; }
+  50% { transform: translate(calc(6 * var(--px)), -50vh); }
+  85% { opacity: .4; }
+  100% { transform: translate(calc(-4 * var(--px)), -100vh); opacity: 0; }
+}
+
+/* ---- opening, closing and turning pages -------------------------------------------------------- */
+.qs-unroll { animation: qs-dim .25s steps(4) both; }
+.qs-unroll .qs-sheet { animation: qs-open .6s steps(12) .12s both; }
+.qs-unroll .qs-rod--top { animation: qs-rod-top .6s steps(12) .12s both; }
+.qs-unroll .qs-rod--bottom { animation: qs-rod-bottom .6s steps(12) .12s both; }
+.qs-unroll .qs-bar { animation: qs-dim .2s steps(3) .6s both; }
+.qs-rollup { animation: qs-dim .2s steps(3) .2s reverse both; }
+.qs-rollup .qs-sheet { animation: qs-open .3s steps(8) reverse both; }
+.qs-rollup .qs-rod--top { animation: qs-rod-top .3s steps(8) reverse both; }
+.qs-rollup .qs-rod--bottom { animation: qs-rod-bottom .3s steps(8) reverse both; }
+.qs-rollup .qs-bar { visibility: hidden; }
+@keyframes qs-dim { from { opacity: 0; } }
+@keyframes qs-open { from { clip-path: inset(50% 0 50% 0); } to { clip-path: inset(0); } }
+@keyframes qs-rod-top { from { transform: translateY(calc(var(--qs-h, 400px) / 2)); } }
+@keyframes qs-rod-bottom { from { transform: translateY(calc(var(--qs-h, 400px) / -2)); } }
+.qs-page.qs-turn > *, .qs-head.qs-turn { animation: qs-ink .24s steps(4) both; }
+@keyframes qs-ink { from { opacity: 0; translate: calc(4 * var(--px)) 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-back *, .qs-back { animation: none !important; }
+  .qs-motes { display: none; }
+}
+.qs-calm *, .qs-calm { animation: none !important; }
+.qs-calm .qs-page.is-done .qs-more { opacity: 1; }
