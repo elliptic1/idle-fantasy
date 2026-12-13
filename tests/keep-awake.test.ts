@@ -80,7 +80,7 @@ test('web / no bridge: a harmless no-op', async () => {
 test('main.ts: created at launch from the save, fed by updateActivity and the Settings toggle', () => {
   const main = read('src/main.ts');
   assert.match(main, /const keepAwake = createKeepAwake\(keepAwakeBridge\(\), game\.keepAwake !== false, active\)/);
-  assert.ok(main.indexOf('const keepAwake = createKeepAwake') < main.indexOf('\nboot();'), 'before the splash');
+  assert.ok(main.indexOf('const keepAwake = createKeepAwake') < main.search(/\n(void )?boot\(\);/), 'before the splash');
   const act = main.slice(main.indexOf('function updateActivity'), main.indexOf('function syncNotifications'));
   assert.match(act, /active = open;\n\s*keepAwake\.setForeground\(open\)/);
   assert.match(main, /'Keep screen on: on' : 'Keep screen on: off', \(\) => \{ game\.keepAwake = game\.keepAwake === false; keepAwake\.setEnabled\(game\.keepAwake\); save\(\);/);

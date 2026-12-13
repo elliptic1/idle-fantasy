@@ -33,6 +33,14 @@ export interface UpdateBridge {
   complete(): Promise<{ ok: boolean; reason?: string }>;
   addListener(event: 'state', cb: (s: InstallState) => void): Promise<unknown> | unknown;
   addListener(event: 'flowResult', cb: (r: FlowResult) => void): Promise<unknown> | unknown;
+  /**
+   * The resume-after-update flag kept natively (SharedPreferences, commit(): on disk when this
+   * resolves, unlike localStorage). Older APKs lack these: the calls reject and are ignored.
+   */
+  setResume?(o: { at: number }): Promise<{ ok: boolean }>;
+  clearResume?(): Promise<unknown>;
+  /** Read and remove the native flag; also this app's versionCode. */
+  takeResume?(): Promise<{ ok: boolean; at?: number; versionCode?: number }>;
 }
 
 export type UpdatePhase = 'hidden' | 'available' | 'starting' | 'downloading' | 'downloaded' | 'installing' | 'restart';
@@ -47,6 +55,10 @@ export const CHECK_TIMEOUT_MS = 15 * 1000;
 export const RESUME_MIN_GAP_MS = 30 * 1000;
 /** A canceled Play dialog hides the pill this long before it offers the update again. */
 export const CANCEL_SNOOZE_MS = 30 * 60 * 1000;
+/** Play has not restarted the app this long after completeUpdate(): offer a Restart tap. */
+export const RESTART_OFFER_MS = 20_000;
+/** The longest the durable resume flag write may hold up the install. */
+export const MARK_TIMEOUT_MS = 1500;
 /** After a failed start/download, wait before offering again. */
 export const FAIL_SNOOZE_MS = 10 * 60 * 1000;
 
@@ -81,8 +93,11 @@ export interface UpdateDeps {
   bridge: UpdateBridge | null;
   /** Save the game now (synchronously). Called right before the app restarts to install. */
   save(): unknown;
-  /** The app is about to relaunch into the update: skip the splash on the next boot (resumeAfterUpdate.ts). */
-  markResume?(): void;
+  /**
+   * The app is about to relaunch into the update: skip the splash on the next boot (resumeAfterUpdate.ts).
+   * May return a promise (the native write): it is awaited, up to MARK_TIMEOUT_MS, before Play restarts the app.
+   */
+  markResume?(): void | Promise<unknown>;
   /** That relaunch is off (cancelled, failed, or Play never restarted): the next launch is normal. */
   clearResume?(): void;
   /** Draw the pill. */
@@ -120,7 +135,9 @@ export class UpdateController {
   }
 
   private log(outcome: string, source?: string) { try { this.d.log?.(outcome, source); } catch { /* ignore */ } }
-  private markResume() { try { this.d.markResume?.(); } catch { /* the splash shows; harmless */ } }
+  private async markResume() {
+    try { await withTimeout(Promise.resolve(this.d.markResume?.()), MARK_TIMEOUT_MS); } catch { /* the splash shows; harmless */ }
+  }
   private clearResume() { try { this.d.clearResume?.(); } catch { /* ignore */ } }
 
   async init() {
@@ -223,7 +240,7 @@ export class UpdateController {
     const b = this.d.bridge!;
     this.flowType = 'immediate';
     this.log('immediate_fallback');
-    this.markResume();
+    await this.markResume();
     try { this.d.save(); } catch { /* still try the update */ }
     let r: StartResult;
     try { r = await b.startImmediate(); } catch { r = { ok: false }; }
@@ -291,8 +308,8 @@ export class UpdateController {
     if (!b || this.completing) return;
     this.completing = true;
     this.set('downloaded');
-    // Flag first, then save: the relaunch goes straight back into the game from this save.
-    this.markResume();
+    // Flag first (on disk: awaited), then save: the relaunch goes straight back into the game from this save.
+    await this.markResume();
     try { this.d.save(); } catch { /* the periodic save still ran; continue */ }
     let r: { ok: boolean; reason?: string };
     try { r = await b.complete(); } catch { r = { ok: false, reason: 'error' }; }
@@ -303,9 +320,11 @@ export class UpdateController {
       this.set('restart');
     } else {
       this.log('installing');
-      // Play restarts the process; if it has not within a while, offer a Restart tap.
-      // (The game is still running, so the flag is cleared; a Restart tap sets it again.)
-      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.clearResume(); this.completing = false; this.set('restart'); } }, 20000);
+      // Play restarts the process; if it has not within a while, offer a Restart tap. The flag is
+      // KEPT: Play can take longer than this to install and then kill and relaunch the app (clearing
+      // it here was one reason the 0.0.29 -> 0.0.30 update still showed the splash). It goes stale
+      // on its own (RESUME_WINDOW_MS) and every boot consumes it.
+      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.completing = false; this.set('restart'); } }, RESTART_OFFER_MS);
     }
   }
 }
@@ -316,7 +335,7 @@ function errText(e: unknown): string {
   try { return JSON.stringify(e) ?? 'error'; } catch { return 'error'; }
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = setTimeout(() => reject(new Error('timed out after ' + Math.round(ms / 1000) + ' s')), ms);
     Promise.resolve(p).then(v => { clearTimeout(id); resolve(v); }, e => { clearTimeout(id); reject(e); });
@@ -371,6 +390,9 @@ export function wrapPlugin(p: UpdateBridge): UpdateBridge {
     startImmediate: () => p.startImmediate(),
     complete: () => p.complete(),
     addListener: ((event: string, cb: (x: never) => void) => p.addListener(event as 'state', cb as (s: InstallState) => void)) as UpdateBridge['addListener'],
+    setResume: o => p.setResume!(o),
+    clearResume: () => p.clearResume!(),
+    takeResume: () => p.takeResume!(),
   };
 }
 

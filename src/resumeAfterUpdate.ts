@@ -9,7 +9,28 @@
 // exactly as a tap on "Tap to continue" would. A cancelled or failed update clears it at once, so a
 // normal launch later still shows the splash.
 
+//
+// Why 0.0.29 -> 0.0.30 still showed the splash (Todd 2026-12-13, "I just updated it again and I still
+// have to tap on the splash screen"): localStorage is NOT written to disk when setItem returns. The
+// WebView (Chromium) keeps changes in memory and commits them in batches, rate limited to about one
+// commit a minute once the page writes often (the game saves all the time). Play's completeUpdate()
+// kills the process a moment after the flag was set, so the flag never reached the disk and the
+// relaunch found nothing. (tools/ls-flush-check.mjs shows it: a value set seconds before the browser
+// is killed is gone on the next start.) The 20 s "Play has not restarted yet" timer also cleared the
+// flag when Play took longer than that to install.
+// Now: (1) the flag is also written natively (InAppUpdatePlugin.setResume: SharedPreferences
+// commit(), synchronous, on disk before completeUpdate() is called) and taken back natively at boot;
+// (2) the timer no longer clears it; (3) a fallback that needs no flag at all: if the app's
+// versionCode went up since the last run, and that run was being played (past the opening, not on
+// the splash) within the last RELAUNCH_WINDOW_MS, the splash is skipped too (lastRun heartbeat).
+
 export const RESUME_KEY = 'idle-fantasy.resumeAfterUpdate';
+/** The last run's heartbeat: its versionCode, when it was last seen and whether it was being played. */
+export const LAST_RUN_KEY = 'idle-fantasy.lastRun';
+/** How recent the last played moment must be for a versionCode bump to count as an in-game update. */
+export const RELAUNCH_WINDOW_MS = 10 * 60_000;
+/** How often the heartbeat is written while the app runs. */
+export const HEARTBEAT_MS = 15_000;
 /** A flag older than this is stale (the update never restarted the app soon after): splash as usual. */
 export const RESUME_WINDOW_MS = 30 * 60_000;
 /** Clock slack: a flag stamped slightly in the future (clock adjusted) still counts. */
@@ -51,4 +72,42 @@ export function consumeResumeAfterUpdate(store: FlagStore, now: number): boolean
  */
 export function bootMode(flagFresh: boolean, game: { introSeen: boolean }, hometownPending: boolean): 'resume' | 'splash' {
   return flagFresh && game.introSeen && !hometownPending ? 'resume' : 'splash';
+}
+
+export interface LastRun { vc: number; at: number; playing: boolean }
+
+/** Read the last run's heartbeat; null when missing or unreadable. */
+export function readLastRun(store: FlagStore): LastRun | null {
+  try {
+    const raw = store.getItem(LAST_RUN_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw) as Partial<LastRun>;
+    if (typeof o.vc !== 'number' || typeof o.at !== 'number' || !Number.isFinite(o.vc) || !Number.isFinite(o.at)) return null;
+    return { vc: o.vc, at: o.at, playing: o.playing === true };
+  } catch { return null; }
+}
+
+/** Write this run's heartbeat (best effort). */
+export function writeLastRun(store: FlagStore, r: LastRun): void {
+  try { store.setItem(LAST_RUN_KEY, JSON.stringify({ vc: r.vc, at: Math.round(r.at), playing: r.playing })); } catch { /* ignore */ }
+}
+
+/**
+ * The fallback that needs no flag: this launch runs a newer versionCode than the last run, and the
+ * last run was being played (not under the splash, past the opening) a moment ago. That is an update
+ * from inside the game (or from Play while the game had just been played): no splash. Pure.
+ */
+export function upgradedWhilePlaying(prev: LastRun | null, vc: number | null | undefined, now: number): boolean {
+  if (!prev || !prev.playing || vc === null || vc === undefined || !Number.isFinite(vc) || vc <= prev.vc) return false;
+  return now - prev.at <= RELAUNCH_WINDOW_MS && prev.at - now <= FUTURE_SLACK_MS;
+}
+
+export type ResumeWhy = 'flag' | 'native-flag' | 'version-up' | null;
+
+/** Should this boot skip the splash, and why? Pure (the inputs are read at boot). */
+export function resumeReason(i: { localFlag: boolean; nativeAt?: number | null; prev: LastRun | null; vc?: number | null; now: number }): ResumeWhy {
+  if (i.localFlag) return 'flag';
+  if (i.nativeAt && resumeFlagFresh(i.nativeAt, i.now)) return 'native-flag';
+  if (upgradedWhilePlaying(i.prev, i.vc, i.now)) return 'version-up';
+  return null;
 }

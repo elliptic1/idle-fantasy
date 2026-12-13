@@ -8,7 +8,9 @@
 //   - the monster banner (.bst-banner): the first free band under the HUD.
 // Behind a takeover (title, cutscene, modal window) toasts wait: they are hidden and the queue's
 // clock stops (NoticeQueue.freeze), so nothing is shown unseen. Item cards and monster banners wait
-// behind every panel too. Elements can opt in as obstacles with data-overlay="avoid".
+// behind every panel too. Elements can opt in as obstacles with data-overlay="avoid"; things painted
+// on the world canvas (the interior action bar and its Leave button) are reported by their owner
+// through setCanvasBlockers, in screen px.
 import { type Rect, type Surface, holdsPopups, holdsToasts, intersects, placeBand, placeCard, rectH, sheetReserve, surfaceOf } from './overlayLayout';
 
 export interface OverlayState { surface: Surface; toastsHeld: boolean; popupsHeld: boolean }
@@ -18,6 +20,11 @@ export interface OverlayHost {
   state(): OverlayState;
   /** Every blocker the host currently knows (for tests and debugging). */
   blockers(): { name: string; rect: Rect }[];
+  /**
+   * Things painted on the world canvas that messages must not cover (the interior action bar with its
+   * Leave button): the DOM cannot be measured for them, so their owner reports them in screen px.
+   */
+  setCanvasBlockers(fn: () => { name: string; rect: Rect }[]): void;
   destroy(): void;
 }
 
@@ -78,6 +85,8 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
   let last: OverlayState = { surface: 'world', toastsHeld: false, popupsHeld: false };
   let known: { name: string; rect: Rect }[] = [];
   let busy = false;
+  let canvasBlockers: () => { name: string; rect: Rect }[] = () => [];
+  const painted = () => { try { return canvasBlockers(); } catch { return []; } };
 
   /** Every visible window / backdrop on the page (generic), minus the messages themselves. */
   const windows = () => allVisible(document, [WINDOW_SEL]).filter(w => !w.el.closest('.notice-dock, #loot-card, .bst-banner'));
@@ -115,7 +124,16 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       const hud = visibleRect(q('.hud'));
       const mast = visibleRect(q('.masthead'));
       const tabs = visibleRect(q('.tabs'));
-      const hint = visibleRect(q('#hint'));
+      // Painted on the world canvas (the town / castle / dungeon action bar): only on the open world;
+      // a panel, the hero screen or the full-screen map covers the canvas and the bar with it.
+      const paintedNow = surface === 'world' ? painted() : [];
+      // The gold hint sits in the footer's flow and cannot move: over the bar (it would cover Leave)
+      // it waits, held, until the party is out again (Todd 2026-12-13).
+      const hintEl = q('#hint');
+      const hb = hintEl && !hintEl.hidden ? hintEl.getBoundingClientRect() : null;
+      const hintOverBar = !!hb && hb.height > 0 && paintedNow.some(p => intersects({ left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom }, p.rect));
+      if (hintEl) setHeld(hintEl, hintOverBar);
+      const hint = hintOverBar ? null : visibleRect(hintEl);
       const controls = visibleRect(q('.controls'));
       // Behind a panel's scrim the world's buttons cannot be pressed, so only the surface itself matters.
       const floaters = surface === 'sheet' || surface === 'hero' || mapFull ? [] : allVisible(root, WORLD_FLOATERS);
@@ -134,7 +152,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
         if (tabs) toastBlockers.push({ name: 'tabs', rect: { ...tabs, top: tabs.top + 4 } });
         if (hint) toastBlockers.push({ name: 'hint', rect: hint });
       }
-      toastBlockers.push(...floaters, ...mapControls);
+      toastBlockers.push(...floaters, ...mapControls, ...paintedNow);
       // Every window and backdrop on the page is an obstacle, whatever kind of surface it is.
       for (const w of windows()) if (w.el !== sheet || surface !== 'map-full') toastBlockers.push({ name: 'window', rect: w.rect });
       if (cardRect) toastBlockers.push({ name: 'loot-card', rect: cardRect });
@@ -179,7 +197,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       const cardOn = !card.hidden;
       setHeld(card, cardOn && popupsHeld);
       if (cardOn && !popupsHeld) {
-        const blockers = [...floaters.map(f => f.rect)];
+        const blockers = [...floaters.map(f => f.rect), ...paintedNow.map(p => p.rect)];
         if (controls) blockers.push({ left: frame.left, right: frame.right, top: controls.top, bottom: controls.bottom });
         if (toastRect) blockers.push(toastRect);
         const h = Math.ceil(card.getBoundingClientRect().height);
@@ -193,7 +211,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       // ---- monster banners --------------------------------------------------------------------
       for (const b of root.querySelectorAll<HTMLElement>('.bst-banner')) {
         if (holdsPopups(surface) && surface !== 'sheet') { setHeld(b, true); continue; }
-        const blockers = floaters.map(f => f.rect);
+        const blockers = [...floaters.map(f => f.rect), ...paintedNow.map(p => p.rect)];
         if (surface === 'sheet') { const r = visibleRect(sheet); if (r) blockers.push(r); }
         else if (controls) blockers.push(controls);
         if (cardNow) blockers.push(cardNow);
@@ -224,6 +242,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
     update,
     state: () => last,
     blockers: () => known,
+    setCanvasBlockers(fn) { canvasBlockers = fn; update(); },
     destroy() { mo.disconnect(); removeEventListener('resize', update); clearInterval(timer); probe.remove(); },
   };
 }

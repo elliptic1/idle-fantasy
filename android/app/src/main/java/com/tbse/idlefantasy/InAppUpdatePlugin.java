@@ -1,7 +1,11 @@
 package com.tbse.idlefantasy;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.util.Log;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -195,6 +199,70 @@ public class InAppUpdatePlugin extends Plugin {
     /** Start an IMMEDIATE update: Play's full-screen flow downloads, installs and restarts. */
     @PluginMethod
     public void startImmediate(PluginCall call) { start(call, AppUpdateType.IMMEDIATE, "immediate"); }
+
+    // ---- resume after update (src/resumeAfterUpdate.ts) ------------------------------------------
+    // The "skip the splash on the relaunch" flag, kept here because localStorage is not on disk when
+    // setItem returns: the WebView commits it later (rate limited, about once a minute when the page
+    // writes often), and Play kills the process a moment after completeUpdate(). commit() is
+    // synchronous: when setResume resolves, the flag is on disk and survives the kill and the update.
+
+    private static final String PREFS = "idle_update";
+    private static final String RESUME_AT = "resumeAt";
+
+    private SharedPreferences prefs() { return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+
+    private long versionCode() {
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Set the flag ({at: ms}) and write it to disk now. */
+    @PluginMethod
+    public void setResume(PluginCall call) {
+        JSObject o = new JSObject();
+        try {
+            Double at = call.getDouble("at");
+            long v = at == null ? System.currentTimeMillis() : at.longValue();
+            boolean ok = prefs().edit().putLong(RESUME_AT, v).commit();
+            Log.i(TAG, "resume flag set at=" + v + " ok=" + ok);
+            o.put("ok", ok);
+        } catch (Throwable t) {
+            o.put("ok", false);
+            o.put("reason", t.getClass().getSimpleName());
+        }
+        call.resolve(o);
+    }
+
+    /** The update was cancelled or failed: the next launch is a normal one. */
+    @PluginMethod
+    public void clearResume(PluginCall call) {
+        JSObject o = new JSObject();
+        try { o.put("ok", prefs().edit().remove(RESUME_AT).commit()); } catch (Throwable t) { o.put("ok", false); }
+        call.resolve(o);
+    }
+
+    /** On boot: read and ALWAYS remove the flag ({at: 0} when none), with this app's versionCode. */
+    @PluginMethod
+    public void takeResume(PluginCall call) {
+        JSObject o = new JSObject();
+        try {
+            SharedPreferences p = prefs();
+            long at = p.getLong(RESUME_AT, 0L);
+            if (at != 0L) p.edit().remove(RESUME_AT).commit();
+            o.put("ok", true);
+            o.put("at", at);
+            o.put("versionCode", versionCode());
+            Log.i(TAG, "resume flag taken at=" + at + " versionCode=" + versionCode());
+        } catch (Throwable t) {
+            o.put("ok", false);
+            o.put("reason", t.getClass().getSimpleName());
+        }
+        call.resolve(o);
+    }
 
     /** Install a downloaded flexible update and restart the app. Save the game BEFORE calling this. */
     @PluginMethod

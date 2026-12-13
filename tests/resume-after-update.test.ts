@@ -210,6 +210,6 @@ test('audio after a splash-less start: the first touch re-wakes it if the WebVie
 
 test('only an update started from inside the game (not from under the splash) sets the flag', () => {
   const ctl = main.slice(main.indexOf('new UpdateController({'));
-  assert.match(ctl, /markResume: \(\) => \{ if \(!splashUp && game\.introSeen\) markResumeAfterUpdate\(/);
-  assert.match(ctl, /clearResume: \(\) => clearResumeAfterUpdate\(/);
+  assert.match(ctl, /markResume: async \(\) => \{\s*if \(splashUp \|\| !game\.introSeen\) return;[\s\S]*?markResumeAfterUpdate\(localStorage/);
+  assert.match(ctl, /clearResume: \(\) => \{ clearResumeAfterUpdate\(localStorage\)/);
 });

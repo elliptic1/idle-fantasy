@@ -13,6 +13,16 @@ export interface Rect { left: number; top: number; right: number; bottom: number
 export const rectW = (r: Rect) => r.right - r.left;
 export const rectH = (r: Rect) => r.bottom - r.top;
 
+/**
+ * A rect painted on the world canvas (logical px of its lw x lh bitmap) in screen px. The bitmap is
+ * stretched to the canvas box (#world: width 100%, height to the nav bar's top), so each axis scales
+ * on its own; `box` is canvas.getBoundingClientRect(), which already includes any CSS transform.
+ */
+export function canvasToScreen(r: { x: number; y: number; w: number; h: number }, box: Rect, lw = 180, lh = 320): Rect {
+  const sx = rectW(box) / lw, sy = rectH(box) / lh;
+  return { left: box.left + r.x * sx, top: box.top + r.y * sy, right: box.left + (r.x + r.w) * sx, bottom: box.top + (r.y + r.h) * sy };
+}
+
 /** Do two rects share any area? Touching edges do not count. */
 export function intersects(a: Rect, b: Rect, slack = 0): boolean {
   return a.left < b.right - slack && b.left < a.right - slack && a.top < b.bottom - slack && b.top < a.bottom - slack;

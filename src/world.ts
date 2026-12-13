@@ -180,6 +180,8 @@ const ARMORY_HOLD = 90;
 const DISSOLVE = 0.7;
 /** The interior action bar (a pixel window above the nav tabs): place, progress, and Leave on the right. */
 const BAR = { x: 4, y: 257, w: 172, h: 27 }, LEAVE_BTN = { x: 116, y: 257, w: 60, h: 27 }, OFFER_BTN = { x: 16, y: 112, w: 148, h: 18 };
+/** Seconds the action bar's second line names where a town or castle is, right after walking in. */
+const ARRIVAL_NOTE_S = 4;
 /** Towns and castles are drawn closer (18 px per tile, heroes at full size, like the map's close camera). */
 const IN_ZOOM = 1.5;
 /** Where the camera keeps the leader (zoomed units), and the band between the HUD and the action bar. */
@@ -5207,6 +5209,16 @@ export class World {
 
   // ---- castles and dungeons (design §2.10) ------------------------------------------------
 
+  /**
+   * The interior action bar and its Leave button in logical canvas px (180x320), for as long as the
+   * party is inside (null on the overworld). The bar is painted on the canvas, so the DOM overlay host
+   * cannot measure it: main.ts converts these to screen px and registers them as blockers, so no
+   * toast, card or banner ever lands on the bar or covers Leave (Todd 2026-12-13).
+   */
+  get barRects(): { bar: { x: number; y: number; w: number; h: number }; leave: { x: number; y: number; w: number; h: number } } | null {
+    return this.inside ? { bar: { ...BAR }, leave: { ...LEAVE_BTN } } : null;
+  }
+
   /** What the party is inside, for the HUD and modules (null on the overworld). */
   get interior() {
     const s = this.inside;
@@ -5412,7 +5424,7 @@ export class World {
     w.inside = { ...this.inside.poi, floor: 0, entry };
     this.loadFloor(only ? 0 : Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
     // 2026-12-11 (FF rules): walking into a town or castle, the church raises the fallen and the inn heals; the shop restocks potions.
-    const cared = !resume && (plan.kind === 'town' || plan.kind === 'castle') && this.townCare(q.name);
+    if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.townCare(q.name);
     // Town life: the first visit of the day here is worth a point of reputation.
     if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.gainRep(REP_GAIN.visit, 'visit');
     if (!resume) {
@@ -5421,11 +5433,14 @@ export class World {
       } else if (plan.kind === 'town') {
         if (arm) this.visitArmory(arm.tier);
         this.events.emit('town_visited', { id: q.id, name: q.name, regionId: q.region, port: plan.theme === 'port' });
-        if (this.namedPlace !== q.id && !cared) this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, tone: 'region' });
+        // Todd 2026-12-13: the arrival used to be a toast ("Cinderford / Town · Sunpetal Downs") on
+        // top of the action bar that already names the town. Now the bar says it: its second line
+        // shows where this is for the first few seconds, and no toast covers the bar or Leave.
+        this.inside.note = { text: `${THEMES[plan.theme].label} · ${this.planet.regions[q.region]?.name ?? ''}`, t: ARRIVAL_NOTE_S };
         track('town_visit', { port: plan.theme === 'port', first, region: q.region });
       } else if (plan.kind === 'castle') {
         this.events.emit('castle_visited', { id: q.id, name: q.name, regionId: q.region, ruler: `${castle!.title} ${castle!.ruler}`, first });
-        if (this.namedPlace !== q.id && !cared) this.signals.toast({ title: q.name, detail: `${castle!.title} ${castle!.ruler}'s court`, tone: 'region' });
+        this.inside.note = { text: `${castle!.title} ${castle!.ruler}'s court`, t: ARRIVAL_NOTE_S };   // in the bar, as for towns
         for (const n of this.inside.map.npcs.filter(n => n.role === 'guard').slice(0, 2)) this.events.emit('npc_met', { castleId: q.id, role: 'guard', name: n.name });
         track('castle_visit', { first, region: q.region });
       } else {

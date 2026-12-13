@@ -15,7 +15,7 @@ import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicC
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
-import { UpdateController, mountUpdatePill, updateBridge, CHECK_EVERY_MS } from './appUpdate';
+import { UpdateController, mountUpdatePill, updateBridge, withTimeout, CHECK_EVERY_MS, type UpdateBridge } from './appUpdate';
 import { installDecideLog } from './decideSink';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
@@ -24,7 +24,7 @@ import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
 import { splashOnResume } from './splash';
-import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate } from './resumeAfterUpdate';
+import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
@@ -84,6 +84,7 @@ import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { installOverlayHost } from './ui/overlayHost';
+import { canvasToScreen, type Rect } from './ui/overlayLayout';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
@@ -440,7 +441,18 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.questsDone = () => quests?.system.st.claimed ?? 0;
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, hudGold, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES };
+// The interior action bar ("Cinderford / Hamlet: all 4 found", Leave) is painted on the canvas: the
+// overlay host cannot see it in the DOM, so the World reports it here, in screen px, as a blocker for
+// every toast, card and banner (Todd 2026-12-13: the arrival toast sat on the bar).
+function canvasBars(): { bar: Rect; leave: Rect } | null {
+  const r = world.barRects;
+  if (!r) return null;
+  const box = canvas.getBoundingClientRect();
+  if (box.width < 1 || box.height < 1) return null;
+  return { bar: canvasToScreen(r.bar, box), leave: canvasToScreen(r.leave, box) };
+}
+overlay.setCanvasBlockers(() => { const b = canvasBars(); return b ? [{ name: 'town-bar', rect: b.bar }] : []; });
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, hudGold, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES, barRect: () => canvasBars()?.bar ?? null, leaveRect: () => canvasBars()?.leave ?? null };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -2578,10 +2590,47 @@ function hometownReveal(): HometownOpts['reveal'] {
   return reveal;
 }
 
-function boot() {
-  // Relaunched by an in-game update (src/resumeAfterUpdate.ts): the flag is always consumed here; a
-  // fresh one skips the splash and the game simply continues from the save, as the start tap would.
-  const mode = bootMode(consumeResumeAfterUpdate(localStorage, Date.now()), game, hometownPending(game));
+/** The native bridge (Android), loaded once and shared by boot and the update pill. */
+const nativeBridge: Promise<UpdateBridge | null> = native ? updateBridge() : Promise.resolve(null);
+/** This app's versionCode (Android), once boot has asked; null on the web. */
+let appVersionCode: number | null = null;
+
+/** The native side of the resume flag (and the versionCode); null off Android, in an older APK, or if it hangs. */
+async function takeNativeResume(): Promise<{ at: number; versionCode: number | null } | null> {
+  try {
+    const b = await withTimeout(nativeBridge, 1500);
+    if (!b?.takeResume) return null;
+    const r = await withTimeout(b.takeResume(), 1500);
+    if (!r?.ok) return null;
+    const vc = Number(r.versionCode);
+    return { at: Number(r.at) || 0, versionCode: Number.isFinite(vc) && vc > 0 ? vc : null };
+  } catch { return null; }
+}
+
+/** The last-run heartbeat (resumeAfterUpdate.ts): this run's versionCode, now, and whether it is being played. */
+function heartbeat() {
+  if (appVersionCode === null) return;
+  writeLastRun(localStorage, { vc: appVersionCode, at: Date.now(), playing: playing && !splashUp && !townScene && game.introSeen && !hometownPending(game) });
+}
+
+async function boot() {
+  // Relaunched by an in-game update (src/resumeAfterUpdate.ts): the flags (localStorage and the
+  // native one that is surely on disk) are always consumed here; a fresh one, or a versionCode that
+  // went up right after the last run was being played, skips the splash and the game simply
+  // continues from the save, as the start tap would. The last run's heartbeat is read before this
+  // run writes its own. The world stays frozen (as under the splash) while the native side answers.
+  splashUp = true;
+  const now = Date.now();
+  const localFlag = consumeResumeAfterUpdate(localStorage, now);
+  const prev = readLastRun(localStorage);
+  const nat = await takeNativeResume();
+  appVersionCode = nat?.versionCode ?? null;
+  const why = resumeReason({ localFlag, nativeAt: nat?.at ?? null, prev, vc: appVersionCode, now: Date.now() });
+  console.info('IdleUpdate boot: local flag=' + localFlag + ' native flag=' + (nat?.at ?? 'n/a') + ' versionCode=' + (appVersionCode ?? 'n/a')
+    + ' last run=' + (prev ? JSON.stringify(prev) : 'none') + ' -> ' + (why ?? 'splash'));
+  heartbeat();
+  setInterval(heartbeat, HEARTBEAT_MS);
+  const mode = bootMode(why !== null, game, hometownPending(game));
   if (mode === 'resume') {
     analytics.appOpen('cold');
     // Sound settings first, then straight into the world theme (no title music under a splash that
@@ -2798,15 +2847,24 @@ const appUpdate = new UpdateController({
   bridge: null,
   save: () => save(),
   // Only an update started while playing (not from under the title splash) skips the next splash.
-  markResume: () => { if (!splashUp && game.introSeen) markResumeAfterUpdate(localStorage, Date.now()); },
-  clearResume: () => clearResumeAfterUpdate(localStorage),
+  // The localStorage flag alone is not enough: it may not be on disk when Play kills the app. The
+  // native one (SharedPreferences commit()) is awaited before Play is asked to install.
+  markResume: async () => {
+    if (splashUp || !game.introSeen) return;
+    const at = Date.now();
+    markResumeAfterUpdate(localStorage, at);
+    heartbeat();
+    const b = await nativeBridge;
+    if (b?.setResume) await b.setResume({ at }).catch(() => undefined);
+  },
+  clearResume: () => { clearResumeAfterUpdate(localStorage); void nativeBridge.then(b => b?.clearResume?.()).catch(() => undefined); },
   render: v => renderUpdatePill(v),
   log: (outcome, source) => { analytics.log('play_update', source ? { outcome, source } : { outcome }); },
   trace: line => console.info(line),   // WebView console -> logcat (tag Capacitor/Console)
 });
 const renderUpdatePill = mountUpdatePill(byId('game'), () => { void appUpdate.tap(); });
 if (native) {
-  void updateBridge().then(b => {
+  void nativeBridge.then(b => {
     if (!b) { console.info('IdleUpdate: no native bridge, update checks off'); return; }
     appUpdate.setBridge(b);
     void appUpdate.init();
@@ -2815,7 +2873,7 @@ if (native) {
   void App.addListener('appStateChange', state => { if (state.isActive) void appUpdate.check('resume'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void appUpdate.check('resume'); });
 }
-window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); hudGold.flush(); world.suspend(); if (active) save(); analytics.appBackground(); });
+window.addEventListener('pagehide', () => { heartbeat(); audioLife.set('pagehide', true); hudGold.flush(); world.suspend(); if (active) save(); analytics.appBackground(); });
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
@@ -2930,7 +2988,7 @@ save();
 selectTab('world');
 checkStarterGems();   // t378u: saves that already have warping unlocked get the starter gems once
 refreshHud();
-boot();
+void boot();
 void shop.start();
 // Debug builds (com.tbse.idlefantasy.debug, never on Play) and the dev server: gem packs offer a DEV
 // test purchase. The web bundle is shared by both APKs, so the app id decides (never the Play build).
