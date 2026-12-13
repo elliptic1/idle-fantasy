@@ -7,7 +7,7 @@
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
-import { BIOME, BLOCKED, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
+import { BIOME, BLOCKED, snowLineAt, TILE_KINDS, Tile, WATER } from './gen';
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
@@ -325,9 +325,9 @@ export class Ground3D {
       sum += a[k]; n++;
     }
     this.snowFor = chart.anchor;
-    // No snowfield in the chart: the climate's snow line here (gen.snowLine), so a summit massif
-    // still wears a snowcap on its rock (pass 5).
-    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(chart.anchor[2], 0.5) - 4;
+    // No snowfield in the chart: the climate's snow line here (world gen 8: gen.snowLineAt, from the
+    // temperature), so a cold summit massif still wears a snowcap on its rock (pass 5) and a hot one none.
+    this.snowAlt = n >= 4 ? sum / n / 4 : snowLineAt(chart.anchor) - 4;
     return this.snowAlt;
   }
   private snowFor: unknown = null;

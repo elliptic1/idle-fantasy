@@ -2,14 +2,15 @@
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
 import { isleLift, islePois } from '../monsters/isle';
-import { campsInChunk } from './camps';
+import { campsInChunk, campsOf } from './camps';
 import { springsInChunk } from './springs';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { LAIR_SAFE } from './lookout';
-import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
-import { castleIn, placesInChunk, placesInRegion } from './places';
-import { inMoat, nearMoat } from './ember-isle';
+import { angle, cross, dot, faceCoords, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
+import { castleIn, placesInChunk, placesInRegion, placesOf } from './places';
+import { inMoat, isleCentre, MOAT_OUT, nearMoat } from './ember-isle';
 import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, structureOf, type RawTerrain, type Structure } from './structures';
+import { beltAt, climate, climBiome, CLIM, drainage, drainCell, drainNear, HG, LAPSE, linePoints, moistAt, nearWater, SNOW_T, tempGrid, type ClimateInput } from './climate';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
@@ -67,7 +68,9 @@ export function coarseElevation(seed: number, p: V3) {
 
 export function isSeaAt(seed: number, p: V3) { return elevation(seed, p) < planet(seed).seaLevel; }
 
-const NF = 5; // fields per lattice point: elevation, ridge, pass, trail, moisture
+// Fields per lattice point: elevation, ridge, pass (the range field), trail (roads), moisture, and
+// (world gen 8) sea-level temperature.
+const NF = 6;
 
 // ---- elevation (design §2.5.2) -------------------------------------------------------------
 /** Altitude scale: tiles above sea level of the highest peaks (normalised altitude = alt / ALT_MAX). */
@@ -187,7 +190,7 @@ const lineCache = new Map<string, number>();
  * (1) or not (0: off the ranges, or along the ridge).
  */
 function lineSample(seed: number, sea: number, fam: number, k: number, vi: number, hemi: number) {
-  const key = `${seed}|${fam}|${k}|${vi}|${hemi}`;
+  const key = `${seed}|${fam}|${k}|${vi}|${hemi}|${legacy}`;
   const got = lineCache.get(key);
   if (got !== undefined) return got;
   const ax = trailAxis(seed), e = ax[fam], g = ax[1 - fam], n = ax[2];
@@ -294,16 +297,142 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
 /** The ground height of a trail tile: regraded fully on steep rock, blending to the natural height on gentle ground. */
 export const trailGround = (h: number, th: number, grade: number) => h + (th - h) * band01((grade - 0.5) / 0.5);
 
-/** Snow line (tiles) at planet latitude z (-1..1 along the axis), nudged by moisture: above the plateaus (≤15), so snow caps the ranges. */
+/** World gen 7's snow line (tiles) at planet z, nudged by moisture (kept for reference; gen 8 uses snowy / snowLineAt). */
 export const snowLine = (z: number, moist: number) => 40 - 16 * z * z + (moist - 0.5) * 6;
+/** World gen 8: ground at sea-level temperature t (the temperature field) and altitude alt (tiles) lies under snow. */
+export const snowy = (t: number, alt: number) => t - LAPSE * alt < SNOW_T;
+/** Snow line (tiles of altitude) at p for the planet last built (Infinity where it never snows: the ground3d snowcap fallback). */
+export function snowLineAt(p: V3, seed = lastSeed) {
+  if (!Number.isFinite(seed)) return Infinity;
+  const t = tempGrid(climate(climateInput(seed)), p);
+  return Math.max(0, (t - SNOW_T) / LAPSE);
+}
+let lastSeed = NaN;
 function latticePoint(seed: number, face: number, li: number, lj: number, out: Float32Array, o: number) {
-  const p = fromFace(face, li * LATTICE, lj * LATTICE);
+  fieldsAt(seed, fromFace(face, li * LATTICE, lj * LATTICE), out, o);
+}
+/**
+ * The generator's fields at unit vector p (gen.ts lattice points, the Map's detail mode, the skyline).
+ * World gen 8 (climate.ts): the range field rises only in the mountain belts along the plate lines
+ * and fades where a river or lake of the drainage passes (valleys and gorges, so the water runs
+ * through and the ranges open into passes); moisture and temperature come from the planet's climate.
+ * In layout mode (layoutTerrain) the world gen 7 fields instead, where every place was laid out.
+ */
+export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
   out[o] = elevation(seed, p);
   out[o + 1] = ridge3(seed ^ 0x2468ace, x / 150, y / 150, z / 150);
-  out[o + 2] = fbm3(seed ^ 0x13579b, x / 700, y / 700, z / 700, 2);
+  const pass0 = fbm3(seed ^ 0x13579b, x / 700, y / 700, z / 700, 2);
   out[o + 3] = fbm3(seed ^ 0x51ed27, x / 620, y / 620, z / 620, 2);
-  out[o + 4] = fbm3(seed ^ 0x9e3779, x / 320, y / 320, z / 320, 2);
+  const moist0 = fbm3(seed ^ 0x9e3779, x / 320, y / 320, z / 320, 2);
+  if (legacy) { out[o + 2] = pass0; out[o + 4] = moist0; out[o + 5] = 12; return; }
+  const ci = climateInput(seed), cl = climate(ci);
+  const b = beltAt(seed, p);
+  // Inside a belt the old range field still shapes peaks and saddles; outside it nothing rises.
+  let pass = 0.3 + 0.42 * b + (pass0 - 0.5) * 0.36 * b;
+  let m = moistAt(cl, p) + (moist0 - 0.5) * 0.6, t = tempGrid(cl, p);
+  // Keep zones (KEEP_IN..KEEP_OUT round every town, castle, camp and lair: they were laid out on world
+  // gen 7's ground and keep their places): the ranges open, so none sits on a peak or is walled into a
+  // pocket; the land is cleared for fields (no wall-to-wall jungle or marsh: room to farm and to land
+  // the airship); and in the frozen north it is a sheltered, thawed haven (tundra, not the ice cap).
+  // The fields reach further out than the opening in the ranges: an airship sets down a few hundred
+  // tiles from a dungeon (airship.ts WALK_IN) and needs open ground there.
+  if (pass > 0.4 || m > moist0 || t < HAVEN_T) {
+    const kd = keepDistance(seed, p, FIELDS_OUT);
+    if (kd < KEEP_OUT) {
+      const w = 1 - band01((kd - KEEP_IN) / (KEEP_OUT - KEEP_IN));
+      pass -= 0.5 * w;
+      if (t < HAVEN_T) t += (HAVEN_T - t) * w;
+    }
+    // Fields: no wetter than world gen 7's ground there (its meadows and woods, never solid jungle).
+    if (kd < FIELDS_OUT && m > moist0) m += (moist0 - m) * (1 - band01((kd - FIELDS_IN) / (FIELDS_OUT - FIELDS_IN)));
+  }
+  if (pass > 0.4) {
+    const wd = nearWater(drainage(ci), p);
+    if (wd < VALLEY) pass -= 0.45 * (1 - band01(wd / VALLEY));
+  }
+  // The old country: right round home (where every new and early save walks) and round the Starforge's
+  // isle (its Molten Sea ring and landing were laid out on it), the ground is world gen 7's as it was
+  // (its ranges, woods and meadows; no keep zones or valleys), blending into the climate planet beyond.
+  const old = oldCountry(seed, p);
+  if (old > 0) { pass += (pass0 - pass) * old; m += (moist0 - m) * old; }
+  out[o + 2] = pass;
+  out[o + 4] = Math.max(0, Math.min(1, m));
+  out[o + 5] = t;
+}
+/** The old country (fieldsAt): world gen 7's ground within OLD_IN tiles of home, blending out by OLD_OUT;
+ *  round the Starforge's isle the same within OLD_ISLE_IN / OLD_ISLE_OUT tiles of its Molten Sea. */
+export const OLD_IN = 1500, OLD_OUT = 3000, OLD_ISLE_IN = 300, OLD_ISLE_OUT = 2500;
+/** 1 in the old country, 0 beyond, smooth between. */
+export function oldCountry(seed: number, p: V3) {
+  const pl = planet(seed);
+  let w = 1 - band01((angle(p, pl.spawn) * RADIUS - OLD_IN) / (OLD_OUT - OLD_IN));
+  if (w < 1) {
+    const c = isleCentre(seed);
+    if (c) w = Math.max(w, 1 - band01((angle(p, c) * RADIUS - MOAT_OUT - OLD_ISLE_IN) / (OLD_ISLE_OUT - OLD_ISLE_IN)));
+  }
+  return w;
+}
+/** Fields round a kept place: cleared to FIELDS_IN tiles, back to the wild by FIELDS_OUT. */
+const FIELDS_IN = 520, FIELDS_OUT = 900;
+/** Sea-level temperature of a kept place's haven: above the snow line at the low ground round it. */
+const HAVEN_T = 2;
+/** Keep zones (world gen 8): no range within KEEP_IN tiles of a kept place, fading back in by KEEP_OUT. */
+export const KEEP_IN = 150, KEEP_OUT = 380;
+const keepIdx = new Map<number, Map<string, V3[]>>();
+const KEEP_CELL = 1000;
+/** Places, camps and castles of the layout, hashed into 1,000-tile cells of 3D space. */
+function keepIndex(seed: number) {
+  let m = keepIdx.get(seed);
+  if (!m) {
+    m = new Map();
+    const add = (q: V3) => {
+      const k = `${Math.floor(q[0] * RADIUS / KEEP_CELL)}:${Math.floor(q[1] * RADIUS / KEEP_CELL)}:${Math.floor(q[2] * RADIUS / KEEP_CELL)}`;
+      const a = m!.get(k); if (a) a.push(q); else m!.set(k, [q]);
+    };
+    for (const q of placesOf(seed)) add(q.p);
+    for (const c of campsOf(seed)) add(c.p);
+    if (keepIdx.size > 4) keepIdx.clear();
+    keepIdx.set(seed, m);
+  }
+  return m;
+}
+/**
+ * Distance (tiles, capped at `cap`) from p to the nearest kept point: a place, a camp or a land region's
+ * lair. All of them were placed on world gen 7's ground (layoutTerrain), so this never recurses.
+ */
+export function keepDistance(seed: number, p: V3, cap: number): number {
+  const m = keepIndex(seed), X = p[0] * RADIUS / KEEP_CELL, Y = p[1] * RADIUS / KEEP_CELL, Z = p[2] * RADIUS / KEEP_CELL;
+  let best = cap;
+  const r = Math.ceil(cap / KEEP_CELL);
+  for (let a = Math.floor(X) - r; a <= Math.floor(X) + r; a++) for (let b = Math.floor(Y) - r; b <= Math.floor(Y) + r; b++) for (let c = Math.floor(Z) - r; c <= Math.floor(Z) + r; c++) {
+    const list = m.get(`${a}:${b}:${c}`);
+    if (list) for (const q of list) { const d = angle(p, q) * RADIUS; if (d < best) best = d; }
+  }
+  const pl = planet(seed);
+  for (const id of candidates(pl, p).slice(0, 4)) {
+    const g = pl.regions[id];
+    if (g.sea || angle(p, g.p) * RADIUS > cap + 450) continue;
+    const d = angle(p, lairOf(seed, id)) * RADIUS;
+    if (d < best) best = d;
+  }
+  return best;
+}
+/** Ranges fade out within this many tiles of a river's bank or a lake's shore (world gen 8). */
+const VALLEY = 56;
+/** Layout mode depth (layoutTerrain): while > 0 the fields are world gen 7's. */
+let legacy = 0;
+/** The climate inputs of a planet (climate.ts). */
+const inputs = new Map<number, ClimateInput>();
+export function climateInput(seed: number, spawn?: V3, sea?: number): ClimateInput {
+  let ci = inputs.get(seed);
+  if (!ci) {
+    const pl = spawn && sea !== undefined ? { spawn, seaLevel: sea } : planet(seed);
+    ci = { seed, sea: pl.seaLevel, axis: climateNorthFor(seed, pl.spawn), elev: (q: V3) => coarseElevation(seed, q) };
+    if (inputs.size > 8) inputs.clear();
+    inputs.set(seed, ci);
+  }
+  return ci;
 }
 
 function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i: number, j: number, slope = 0, trail = false): Tile {
@@ -318,7 +447,8 @@ function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i
   if (ds >= SAFE_RADIUS && slope > SLOPE_MAX) return Tile.Cliff;
   if (Math.abs(f[3] - 0.5) < 0.0045) return Tile.Road;
   if (f[4] > 0.575) return Tile.Forest;
-  if (f[4] < 0.43 && (ihash(seed ^ 0xf10, i, j) & 15) === 0) return Tile.Flowers;
+  // World gen 8: no flowers in the dry deserts or on frozen ground.
+  if (f[4] < 0.43 && (legacy || (f[4] > 0.22 && f[5] > 3)) && (ihash(seed ^ 0xf10, i, j) & 15) === 0) return Tile.Flowers;
   return Tile.Ground;
 }
 
@@ -356,6 +486,18 @@ export function baseTerrain(seed: number, p: V3): Tile {
   return tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS);
 }
 
+/**
+ * World gen 8: baseTerrain on world gen 7's fields (its range field, moisture and trails): the ground
+ * the world's layout was made on and still is (home, the place catalog, castle camps, springs,
+ * guardian lairs), so no save finds a town, camp or quest target moved or renumbered. The gen 8
+ * terrain keeps them walkable and reachable (keepPoints: the ranges keep their gen 7 shape round
+ * them, and water stays clear).
+ */
+export function layoutTerrain(seed: number, p: V3): Tile {
+  legacy++;
+  try { return baseTerrain(seed, p); } finally { legacy--; }
+}
+
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
   const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
@@ -388,10 +530,11 @@ function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: nu
  * Lattice points recently sampled by tileFields (lava fields, 2026-12-12): a pool's check classifies a
  * few hundred tiles around it, four lattice points each, nearly all shared. Pure cache, same values.
  */
-const latCache = new Map<number, Float32Array>();
+const latCacheN = new Map<number, Float32Array>(), latCacheL = new Map<number, Float32Array>();
 let latSeed = NaN;
 function latticeCached(seed: number, face: number, li: number, lj: number, out: Float32Array, o: number) {
-  if (seed !== latSeed) { latCache.clear(); latSeed = seed; }
+  if (seed !== latSeed) { latCacheN.clear(); latCacheL.clear(); latSeed = seed; }
+  const latCache = legacy ? latCacheL : latCacheN;
   const key = (face * 262144 + li) * 262144 + lj;
   let v = latCache.get(key);
   if (!v) {
@@ -537,12 +680,75 @@ export function climateAxis(seed: number, spawn?: V3): V3 {
   return a;
 }
 
+/** World gen 8: the planet's north (climate.ts), tilted so home lies at a mild northern latitude (~43 deg). */
+export const climateNorth = (seed: number) => climateNorthFor(seed, planet(seed).spawn);
+const norths = new Map<number, V3>();
+function climateNorthFor(seed: number, spawn: V3): V3 {
+  let a = norths.get(seed);
+  if (!a) {
+    const r = randomUnit(ihash(seed ^ 0xc11a, 1, 1), ihash(seed ^ 0xc11a, 2, 2)), d = dot(r, spawn);
+    let q: V3 = [r[0] - spawn[0] * d, r[1] - spawn[1] * d, r[2] - spawn[2] * d];
+    if (Math.hypot(...q) < 1e-6) q = cross(spawn, [0, 0, 1]);
+    q = norm(q);
+    const c = HOME_SIN_LAT, sn = Math.sqrt(1 - c * c);
+    a = norm([spawn[0] * c + q[0] * sn, spawn[1] * c + q[1] * sn, spawn[2] * c + q[2] * sn]);
+    if (norths.size > 8) norths.clear();
+    norths.set(seed, a);
+  }
+  return a;
+}
+/** sin(latitude) of home about climateNorth. */
+export const HOME_SIN_LAT = 0.68;
+
 /**
- * Climate biome at p: latitude and altitude set the temperature, broad noise the moisture, a rare
+ * World gen 8 biome palette at p (climate.ts): temperature from latitude and altitude, moisture from
+ * the winds off the ocean and the rain shadows, mapped onto the game's palettes:
+ *   polar ice, tundra (and cold ranges)  -> Tundra (Rimecrest)
+ *   taiga, temperate forest, jungle      -> Forest (Briarwood)
+ *   grassland                            -> Plains (Sunpetal)
+ *   steppe, savanna, warm bare ranges    -> Hills (Skyspire Steppe)
+ *   desert                               -> Desert (Amber Dunes)
+ *   swamp                                -> Swamp (Moonfen)
+ *   warm low coasts                      -> Coast (Glasscoral Shoals)
+ * The lava fields stay where world gen 7 had them (its volcanoes were placed there), home is plains
+ * and the lands round it lean mild, and the far side of the world is the Veil.
+ */
+export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+  const theta = angle(p, spawn), d = theta * RADIUS;
+  if (d < 8000) return BIOME.Plains;
+  if (theta / Math.PI > 0.94) return BIOME.Veil;
+  const e = elev ?? elevation(seed, p);
+  if (layoutBiome(seed, p, spawn, sea, e) === BIOME.Lava) return BIOME.Lava;
+  const cl = climate(climateInput(seed, spawn, sea)), lift = e - sea;
+  let t = tempGrid(cl, p), m = moistAt(cl, p);
+  // Home's pull: mild and green near the start, blending out by ~30,000 tiles.
+  const w = 1 - band01((d - 8000) / 22000);
+  t += (13 - t) * w * 0.8; m += (0.5 - m) * w * 0.8;
+  if (lift < 0) return t < -4 ? BIOME.Tundra : BIOME.Coast;
+  const b = beltAt(seed, p);
+  // The high ranges of a belt: cold ones snowbound, warm ones bare rock and scrub.
+  const tAlt = t - LAPSE * Math.min(lift, 0.3) * 50;
+  if (b > 0.55 && lift > 0.02) return tAlt - LAPSE * 30 < SNOW_T ? BIOME.Tundra : t > 16 ? BIOME.Hills : BIOME.Mountains;
+  const c = climBiome(tAlt, m, lift);
+  if (lift < 0.012 && t > 12 && c !== CLIM.Desert && c !== CLIM.Swamp) return BIOME.Coast;
+  switch (c) {
+    case CLIM.Ice: case CLIM.Tundra: return BIOME.Tundra;
+    case CLIM.Taiga: case CLIM.Forest: case CLIM.Jungle: return BIOME.Forest;
+    case CLIM.Grass: return BIOME.Plains;
+    case CLIM.Steppe: case CLIM.Savanna: return BIOME.Hills;
+    case CLIM.Desert: return BIOME.Desert;
+    case CLIM.Swamp: return BIOME.Swamp;
+  }
+  return BIOME.Plains;
+}
+
+/**
+ * World gen 7's biome at p (the layout: places.ts volcanoes, springs.ts oases were placed by it, and
+ * world gen 8 keeps the lava fields where they were). Climate biome at p: latitude and altitude set the temperature, broad noise the moisture, a rare
  * ridged field the volcanic belts. Home is plains, and the lands around it lean mild and gentle
  * (blending out over ~40,000 tiles, with a noisy edge); the far side of the world is the Veil.
  */
-export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+export function layoutBiome(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
   const theta = angle(p, spawn), d = theta * RADIUS;
   if (d < 8000) return BIOME.Plains;
   if (theta / Math.PI > 0.94) return BIOME.Veil;
@@ -628,7 +834,8 @@ function open(seed: number, sea: number, p: V3) {
 
 /** Tile type ignoring the start clearing (usable while the planet is being built). */
 function rawTile(seed: number, sea: number, face: number, i: number, j: number) {
-  return tileClass(seed, sea, face, i, j, 1e9);
+  legacy++;
+  try { return tileClass(seed, sea, face, i, j, 1e9); } finally { legacy--; }
 }
 
 /** Point `dx`, `dy` tiles from p in a local (arbitrary but fixed) tangent frame. */
@@ -709,6 +916,7 @@ export function planet(seed: number): Planet {
   }
   const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map(), castles: new Map(), wonders: new Map() };
   planets.set(seed, pl);
+  lastSeed = seed;
   return pl;
 }
 
@@ -795,7 +1003,7 @@ export function lairOf(seed: number, id: number): V3 {
   search: for (let r = 1; r < 400; r += 3) {
     for (let a = 0; a < 12; a++) {
       const q = offset(g.p, Math.cos(a * Math.PI / 6) * r, Math.sin(a * Math.PI / 6) * r);
-      const t = baseTerrain(seed, q);
+      const t = layoutTerrain(seed, q);
       if (BLOCKED[t] || !clear(q)) continue;
       if (g.sea ? t === Tile.Sea : !WATER[t] && regionAt(seed, q) === id) { found = q; break search; }
       if (!loose && !g.sea && !WATER[t]) loose = q;
@@ -893,25 +1101,103 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   const mountain = lift > 0.025 && ridge > 0.9 && pass > 0.5;
   // The same altitude as the tiles (design §2.5.2), plus the forest canopy.
   let h = altitudeOf(e, ridge, pass, pl.seaLevel, summitKeep(seed, pl.seaLevel, skyOne, p));
-  const snow = h > snowLine(p[2], moist);
+  const snow = snowy(skyOne[5], h);
   const forest = !mountain && !snow && moist > 0.575;
   if (forest) h += 4;
   return { h, water: false, mountain, forest, snow, palA, palB, mix };
 }
 
-// ---- water: flow and drainage (design §2.5.2) --------------------------------------------
-/**
- * Hydro cell = 64 tiles (2x2 chunks). Rev 7: the planet is 100x larger, so drainage is flooded in blocks
- * of 128x128 cells (8,192 tiles, ~0.35 s each, a few cached): every river reaches the sea, a lake
- * outlet or the block edge.
- */
+// ---- water: flow and drainage (design §2.5.2; world gen 8) -----------------------------------
+// Two tiers. The planet's rivers and lakes come from its drainage (climate.ts): a priority flood of the
+// whole sphere, so every river runs downhill from the belts and highlands to the sea and every lake
+// spills into an outlet river. The land's own streams and ponds (this section) are flooded in blocks of
+// 128x128 hydro cells of 64 tiles, as before, but now drain to the sea, the planet's rivers and lakes
+// ("sinks") or the block edge, and only those that reach a sink are kept (no stream ends nowhere). A
+// stream into a river ends ON the river's line, and everything is drawn through the same warp of the
+// sample point, so the joins stay joined.
+/** Hydro cell = 64 tiles (2x2 chunks), flooded in blocks of HBLOCK x HBLOCK cells (8,192 tiles, a few cached). */
 export const HC = 64;
 const CELLS = N / HC;
 const HBLOCK = 128;
 export const RIVER_ACC = 32, LAKE_ACC = 20;
-interface HydroBlock { x0: number; y0: number; w: number; h: number; alt: Float32Array; level: Float32Array; down: Int32Array; acc: Float32Array }
+/** Streams stay narrow (River tiles crossed at fords and bridges); the planet's rivers grow wide. */
+const STREAM_W = 2.4;
+interface HydroBlock {
+  x0: number; y0: number; w: number; h: number; alt: Float32Array; level: Float32Array; down: Int32Array; acc: Float32Array;
+  /** 1 where the cell's water reaches the sea or a planet river or lake (not just the block edge). */
+  term: Uint8Array;
+  /** Join point (face tile coords) of a sink cell on the planet river's line, NaN elsewhere. */
+  jx: Float32Array; jy: Float32Array;
+}
 const hydroCache = new Map<string, HydroBlock>();
 const hydroOne = new Float32Array(NF);
+
+/** The planet's drainage (climate.ts), built once per seed. */
+export const drainOf = (seed: number) => drainage(climateInput(seed));
+
+/** A planet river sub-segment or lake in face tile coordinates (one face's frame). */
+export interface PlanetWater {
+  rivers: { ax: number; ay: number; bx: number; by: number; w: number; len: number; acc: number }[];
+  lakes: { x: number; y: number; r: number }[];
+}
+/**
+ * The planet rivers and lakes that can reach the box [x0, x1] x [y0, y1] (face tile coords of `face`),
+ * from the drainage cells round its middle (reach: the box plus `pad` tiles).
+ */
+export function planetWater(seed: number, face: number, x0: number, y0: number, x1: number, y1: number, pad = 48): PlanetWater {
+  const d = drainOf(seed), out: PlanetWater = { rivers: [], lakes: [] };
+  const mid = fromFace(face, (x0 + x1) / 2, (y0 + y1) / 2);
+  const span = Math.max(x1 - x0, y1 - y0) / 2 + pad, cellT = N / HG;
+  const rings = Math.ceil(span / cellT) + 2;
+  const seen = new Set<number>();
+  // Cells within `rings` steps of the middle's cell (breadth first over the drainage neighbours).
+  let front = [drainCell(mid)];
+  seen.add(front[0]);
+  for (let r = 0; r < rings; r++) {
+    const next: number[] = [];
+    for (const c of front) for (const n of drainNear(c)) if (!seen.has(n)) { seen.add(n); next.push(n); }
+    front = next;
+  }
+  const fc = (x: number, y: number, z: number) => faceCoords([x, y, z], face);
+  const bx0 = x0 - pad, bx1 = x1 + pad, by0 = y0 - pad, by1 = y1 + pad;
+  for (const c of seen) {
+    const px = d.pts[c * 3], py = d.pts[c * 3 + 1], pz = d.pts[c * 3 + 2];
+    // Only cells on this face's side of the sphere project sensibly.
+    const F = FACES[face];
+    if (px * F.n[0] + py * F.n[1] + pz * F.n[2] < 0.35) continue;
+    if (d.lake[c] && d.lakeR[c] > 0) {
+      const q = fc(px, py, pz), r = d.lakeR[c];
+      // A lake never drowns a kept place (its spill river still runs on): the same answer from every chunk.
+      if (q.a + r > bx0 && q.a - r < bx1 && q.b + r > by0 && q.b - r < by1 && !lakeDrowns(seed, c, r)) out.lakes.push({ x: q.a, y: q.b, r });
+    }
+    const L = d.line[c];
+    if (!L) continue;
+    let prev = fc(L[0], L[1], L[2]);
+    for (let s = 1; s < linePoints(L); s++) {
+      const q = fc(L[s * 3], L[s * 3 + 1], L[s * 3 + 2]);
+      const w = d.width[c];
+      if (Math.max(prev.a, q.a) + w > bx0 && Math.min(prev.a, q.a) - w < bx1 && Math.max(prev.b, q.b) + w > by0 && Math.min(prev.b, q.b) - w < by1) {
+        out.rivers.push({ ax: prev.a, ay: prev.b, bx: q.a, by: q.b, w, len: Math.hypot(q.a - prev.a, q.b - prev.b), acc: d.acc[c] });
+      }
+      prev = q;
+    }
+  }
+  return out;
+}
+
+const drowns = new Map<string, boolean>();
+/** Whether the planet lake of drainage cell c (radius r tiles) would cover a place, camp or lair. */
+function lakeDrowns(seed: number, c: number, r: number) {
+  const key = seed + ':' + c;
+  let v = drowns.get(key);
+  if (v === undefined) {
+    const d = drainOf(seed);
+    v = keepDistance(seed, [d.pts[c * 3], d.pts[c * 3 + 1], d.pts[c * 3 + 2]], r * 1.2 + 12) < r * 1.2 + 12;
+    if (drowns.size > 4096) drowns.clear();
+    drowns.set(key, v);
+  }
+  return v;
+}
 
 function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBlock {
   const key = `${seed}:${face}:${bx}:${by}`;
@@ -928,11 +1214,36 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
     // Drainage surface: the terrain altitude plus a gentle uncapped tilt with elevation, so flat plateaus
     // still drain toward the coast instead of all becoming basins.
     alt[k] = hydroOne[0] < pl.seaLevel ? -1 : altitudeOf(hydroOne[0], hydroOne[1], hydroOne[2], pl.seaLevel) + (hydroOne[0] - pl.seaLevel) * 12;
-    rain[k] = (0.5 + hydroOne[4]) * (HC / CHUNK) ** 2; // catchment in chunk-cell units
+    // World gen 8: the climate's rain (dry deserts send few streams), none off frozen ground.
+    rain[k] = 2 * hydroOne[4] ** 1.5 * band01((hydroOne[5] + 8) / 8) * (HC / CHUNK) ** 2; // catchment in chunk-cell units
+  }
+  // Sinks: the cells a planet river's line crosses (joined at a point on the line) and a planet lake's middle.
+  const sink = new Uint8Array(n), jx = new Float32Array(n).fill(NaN), jy = new Float32Array(n).fill(NaN);
+  const pw = planetWater(seed, face, x0 * HC, y0 * HC, x1 * HC, y1 * HC, 0);
+  for (const rv of pw.rivers) {
+    const steps = Math.max(1, Math.ceil(rv.len / 16));
+    for (let s = 0; s <= steps; s++) {
+      const px = rv.ax + (rv.bx - rv.ax) * s / steps, py = rv.ay + (rv.by - rv.ay) * s / steps;
+      const ci = Math.floor(px / HC) - x0, cj = Math.floor(py / HC) - y0;
+      if (ci < 0 || cj < 0 || ci >= w || cj >= h) continue;
+      const k = cj * w + ci;
+      if (sink[k]) continue;
+      sink[k] = 1; jx[k] = px; jy[k] = py;
+    }
+  }
+  for (const l of pw.lakes) {
+    const r = l.r * 0.6;
+    for (let cj = Math.max(0, Math.floor((l.y - r) / HC) - y0); cj <= Math.min(h - 1, Math.floor((l.y + r) / HC) - y0); cj++) {
+      for (let ci = Math.max(0, Math.floor((l.x - r) / HC) - x0); ci <= Math.min(w - 1, Math.floor((l.x + r) / HC) - x0); ci++) {
+        const mx = (x0 + ci) * HC + HC / 2, my = (y0 + cj) * HC + HC / 2;
+        if ((mx - l.x) ** 2 + (my - l.y) ** 2 < r * r) { const k = cj * w + ci; sink[k] = 1; jx[k] = mx; jy[k] = my; }
+      }
+    }
   }
   // Priority flood (design §2.5.2): fill depressions from the outlets inward, so every land cell drains
-  // to the sea or off the face edge. down: -2 = sea, -3 = face edge; level = filled surface (> alt in lakes).
-  const level = new Float32Array(n), closed = new Uint8Array(n);
+  // to an outlet. down: -2 = sea, -3 = block edge, -4 = a planet river or lake; level = filled surface
+  // (> alt in ponds). term: whether the water gets to the sea or a planet river or lake.
+  const level = new Float32Array(n), closed = new Uint8Array(n), term = new Uint8Array(n);
   const heap: number[] = [];
   const less = (i: number, j: number) => level[heap[i]] < level[heap[j]] || (level[heap[i]] === level[heap[j]] && heap[i] < heap[j]);
   const push = (k: number) => {
@@ -955,7 +1266,8 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
   };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const k = y * w + x;
-    if (alt[k] < 0) { down[k] = -2; level[k] = -1; closed[k] = 1; push(k); }
+    if (alt[k] < 0) { down[k] = -2; level[k] = -1; closed[k] = 1; term[k] = 1; push(k); }
+    else if (sink[k]) { down[k] = -4; level[k] = alt[k]; closed[k] = 1; term[k] = 1; push(k); }
     else if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { down[k] = -3; level[k] = alt[k]; closed[k] = 1; push(k); }
   }
   while (heap.length) {
@@ -968,6 +1280,7 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
       closed[kk] = 1;
       level[kk] = Math.max(alt[kk], level[c] + 1e-3);
       down[kk] = c;
+      term[kk] = term[c];
       push(kk);
     }
   }
@@ -977,7 +1290,7 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
     acc[k] += rain[k];
     if (down[k] >= 0 && alt[down[k]] >= 0) acc[down[k]] += acc[k];
   }
-  const blk = { x0, y0, w, h, alt, level, down, acc };
+  const blk = { x0, y0, w, h, alt, level, down, acc, term, jx, jy };
   hydroCache.set(key, blk);
   while (hydroCache.size > 8) hydroCache.delete(hydroCache.keys().next().value!);
   return blk;
@@ -994,6 +1307,10 @@ export interface HydroCell {
   /** A filled depression: a lake that spills into its downstream cell. */
   basin: boolean;
   down: { ci: number; cj: number } | null;
+  /** World gen 8: the water reaches the sea or a planet river or lake (else it is not drawn). */
+  reaches: boolean;
+  /** Where its stream joins a planet river or lake (face tile coords), for a cell that is such a sink. */
+  join: { x: number; y: number } | null;
 }
 /** Hydrology of cell (face, ci, cj): altitude, catchment and the downstream cell (from its own block). */
 export function hydroCell(seed: number, face: number, ci: number, cj: number): HydroCell {
@@ -1001,37 +1318,46 @@ export function hydroCell(seed: number, face: number, ci: number, cj: number): H
   const k = (cj - b.y0) * b.w + (ci - b.x0);
   const d = b.down[k];
   return {
-    alt: b.alt[k], level: b.level[k], acc: b.acc[k], sea: d === -2, basin: d !== -2 && b.level[k] - b.alt[k] > LAKE_DEPTH,
+    alt: b.alt[k], level: b.level[k], acc: b.acc[k], sea: d === -2, basin: d !== -2 && d !== -4 && b.level[k] - b.alt[k] > LAKE_DEPTH,
     down: d >= 0 ? { ci: b.x0 + d % b.w, cj: b.y0 + Math.floor(d / b.w) } : null,
+    reaches: !!b.term[k], join: d === -4 ? { x: b.jx[k], y: b.jy[k] } : null,
   };
 }
 
 interface WaterFeatures {
-  rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean }[];
+  /** fords: planet rivers have a ford every `fordEvery` tiles of their length (0: streams, a ford mid-segment). */
+  rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean; len: number; fordEvery: number }[];
   lakes: { x: number; y: number; r: number }[];
   deltas: { x: number; y: number; r: number }[];
 }
+/** A planet river has a ford this often (tiles along it) where it is narrow enough to be River tiles. */
+const RIVER_FORD_EVERY = 240;
 const waterCache = new Map<string, WaterFeatures>();
-/** Rivers, lakes and deltas that can touch chunk (cx, cy): features of the 3x3 hydro cells around it, in face tile coords. */
+/** Rivers, lakes and deltas that can touch chunk (cx, cy): the planet's and the streams of the 3x3 hydro cells around it, in face tile coords. */
 function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatures {
   const key = `${seed}:${face}:${cx}:${cy}`;
   const hit = waterCache.get(key);
   if (hit) return hit;
   const out: WaterFeatures = { rivers: [], lakes: [], deltas: [] };
+  const pw = planetWater(seed, face, cx * CHUNK, cy * CHUNK, (cx + 1) * CHUNK, (cy + 1) * CHUNK, WARP + 8);
+  for (const rv of pw.rivers) out.rivers.push({ ax: rv.ax, ay: rv.ay, bx: rv.bx, by: rv.by, w: rv.w, ford: rv.w < 3, len: rv.len, fordEvery: RIVER_FORD_EVERY });
+  for (const l of pw.lakes) out.lakes.push({ x: l.x, y: l.y, r: l.r });
   const mid = (c: number) => c * HC + HC / 2;
   const hi = Math.floor((cx * CHUNK + CHUNK / 2) / HC), hj = Math.floor((cy * CHUNK + CHUNK / 2) / HC);
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const ci = hi + dx, cj = hj + dy;
     if (ci < 0 || cj < 0 || ci >= CELLS || cj >= CELLS) continue;
     const c = hydroCell(seed, face, ci, cj);
-    if (c.sea || c.alt < 0) continue;
-    // Lakes fill depressions; their outflow continues as a river below.
+    if (c.sea || c.alt < 0 || !c.reaches || c.join) continue;
+    // Ponds fill depressions; their outflow continues as a stream below.
     if (c.basin && c.acc >= LAKE_ACC) out.lakes.push({ x: mid(ci), y: mid(cj), r: Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC)) });
     if (c.acc < RIVER_ACC || !c.down) continue;
-    const w = Math.min(4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
+    const w = Math.min(STREAM_W, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
     const down = hydroCell(seed, face, c.down.ci, c.down.cj);
-    out.rivers.push({ ax: mid(ci), ay: mid(cj), bx: mid(c.down.ci), by: mid(c.down.cj), w, ford: w < 3 });
-    if (down.sea) out.deltas.push({ x: (mid(ci) + mid(c.down.ci)) / 2, y: (mid(cj) + mid(c.down.cj)) / 2, r: 4 + w * 3 });
+    // Into a planet river or lake: the stream runs on to its join point on the river's line.
+    const bx = down.join ? down.join.x : mid(c.down.ci), by = down.join ? down.join.y : mid(c.down.cj);
+    out.rivers.push({ ax: mid(ci), ay: mid(cj), bx, by, w, ford: true, len: Math.hypot(bx - mid(ci), by - mid(cj)), fordEvery: 0 });
+    if (down.sea) out.deltas.push({ x: (mid(ci) + bx) / 2, y: (mid(cj) + by) / 2, r: 4 + w * 3 });
   }
   waterCache.set(key, out);
   while (waterCache.size > 512) waterCache.delete(waterCache.keys().next().value!);
@@ -1048,6 +1374,19 @@ function vn2(seed: number, x: number, y: number) {
   const a = u01(ihash(seed, xi, yi)), b = u01(ihash(seed, xi + 1, yi)), c = u01(ihash(seed, xi, yi + 1)), d = u01(ihash(seed, xi + 1, yi + 1));
   return (a + (b - a) * su) * (1 - sv) + (c + (d - c) * su) * sv;
 }
+/** How far (tiles) the shared warp of the water can move a sample point. */
+const WARP = 7 + 26;
+/**
+ * The warped sample point of tile (i, j) for water (face tile coords): every river, stream, lake and
+ * delta is tested at this point, so features that meet on their lines meet on the ground. Two scales:
+ * the bends of a river (~26 tiles over ~190) and its wiggle (~7 over 28).
+ */
+export function waterWarp(seed: number, i: number, j: number): [number, number] {
+  return [
+    i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14 + (vn2(seed ^ 0x53, i / 190, j / 190) - 0.5) * 52,
+    j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14 + (vn2(seed ^ 0x54, i / 190, j / 190) - 0.5) * 52,
+  ];
+}
 
 const keepCache = new Map<string, V3[]>();
 /** Castles, wonders and lairs near tile (face, i, j): water never covers the 3 tiles around them. */
@@ -1061,6 +1400,9 @@ export function keepClear(seed: number, face: number, i: number, j: number): V3[
       list.push(lairOf(seed, id));
       for (const q of placesInRegion(seed, id)) list.push(q.p);
     }
+    // World gen 8: the castle camps too (rivers now cross the old ground they were laid out on).
+    const c = tileCenter(face, (Math.floor(i / (N / BUCKETS)) + 0.5) * N / BUCKETS, (Math.floor(j / (N / BUCKETS)) + 0.5) * N / BUCKETS);
+    for (const cp of campsOf(seed)) if (angle(cp.p, c) * RADIUS < N / BUCKETS) list.push(cp.p);
     keepCache.set(bk, list);
   }
   return list;
@@ -1068,9 +1410,10 @@ export function keepClear(seed: number, face: number, i: number, j: number): V3[
 
 /**
  * Water and altitude biomes over the base tile (design §2.5.2): lakes, rivers (fords, bridges, wide
- * rivers as open water), deltas, snow above the snow line and marsh on wet lowland.
+ * rivers as open water), deltas, snow where it is below freezing and marsh on wet lowland. Next to a
+ * place or lair a river is crossed by a bridge and lakes and deltas stay off.
  */
-function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, z: number, keep: V3[]): Tile {
+function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, _z: number, keep: V3[]): Tile {
   if (base === Tile.Sea || base === Tile.Shallows) return base;
   const alt = altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
   let clear = ds < 12;
@@ -1078,30 +1421,35 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
     const p = tileCenter(face, i, j);
     for (const q of keep) if (angle(p, q) * RADIUS < 3.5) { clear = true; break; }
   }
-  if (!clear && base !== Tile.Mountain) {
-    const x = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
-    for (const l of wf.lakes) {
-      const r = l.r * (0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
+  if (base !== Tile.Mountain && (wf.rivers.length || wf.lakes.length || wf.deltas.length)) {
+    const [x, y] = waterWarp(seed, i, j);
+    if (!clear) for (const l of wf.lakes) {
+      const r = l.r * (l.r > 40 ? 0.84 + 0.3 * vn2(seed ^ 0x1b, x / (l.r * 0.3), y / (l.r * 0.3)) : 0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
       if ((x - l.x) ** 2 + (y - l.y) ** 2 < r * r) return Tile.Shallows;
     }
     for (const rv of wf.rivers) {
       const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, L2 = vx * vx + vy * vy;
-      const t = Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / L2));
+      const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / L2)) : 0;
       const dx = x - (rv.ax + vx * t), dy = y - (rv.ay + vy * t);
       // At least 0.75 wide each side so a thin diagonal river leaves no corner gaps to slip through.
       if (dx * dx + dy * dy < Math.max(0.75, rv.w / 2) ** 2) {
+        // Beside a place or a lair the river passes under a bridge (it used to stop short there).
+        if (clear || base === Tile.Road) return Tile.Bridge;
         if (rv.w >= 3) return Tile.Shallows;
-        if (base === Tile.Road) return Tile.Bridge;
-        if (rv.ford && t > 0.35 && t < 0.65) return Tile.Ford;
+        if (rv.fordEvery ? (t * rv.len) % rv.fordEvery < 4 : rv.ford && t > 0.35 && t < 0.65) return Tile.Ford;
         return Tile.River;
       }
     }
-    if (base !== Tile.Cliff && base !== Tile.Road) for (const d of wf.deltas) {
+    if (!clear && base !== Tile.Cliff && base !== Tile.Road) for (const d of wf.deltas) {
       if ((x - d.x) ** 2 + (y - d.y) ** 2 < d.r * d.r) return alt < 1 ? Tile.Sand : Tile.Marsh;
     }
   }
-  if ((base === Tile.Ground || base === Tile.Flowers || base === Tile.Forest) && alt > snowLine(z, f[4])) return Tile.Snow;
+  // World gen 8: snow where the ground is below freezing, from the climate's temperature and the
+  // altitude (the polar ice, the northern ranges; the ranges toward the equator stay bare).
+  if ((base === Tile.Ground || base === Tile.Flowers || base === Tile.Forest) && snowy(f[5], alt)) return Tile.Snow;
   if ((base === Tile.Ground || base === Tile.Flowers) && alt < 3 && f[4] > 0.56 && !clear) return Tile.Marsh;
+  // World gen 8: the swamps (the climate's wettest lowlands) are fen and mire among the trees.
+  if (base === Tile.Forest && alt < 3 && f[4] > 0.8 && !clear) return Tile.Marsh;
   return base;
 }
 
@@ -1575,7 +1923,12 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   // Castle camps (camps.ts): graded checkpoints whose tile falls in this chunk.
   for (const c of campsInChunk(seed, face, cx, cy)) pois.push({ id: c.id, kind: 'camp', p: c.p, name: c.name, region: c.region });
   // Fairy springs and oases (springs.ts): revive and heal the party.
-  for (const s of springsInChunk(seed, face, cx, cy)) pois.push({ id: s.id, kind: 'spring', p: s.p, name: s.name, region: s.region });
+  // World gen 8: a spring the new rivers or ranges have covered is not there.
+  for (const s of springsInChunk(seed, face, cx, cy)) {
+    const t = tileOf(s.p), u = t.face === face ? tiles[(t.j - cy * CHUNK) * CHUNK + (t.i - cx * CHUNK)] : undefined;
+    if (u !== undefined && (BLOCKED[u] || WATER[u])) continue;
+    pois.push({ id: s.id, kind: 'spring', p: s.p, name: s.name, region: s.region });
+  }
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
   pois.push(...islePois(seed, face, cx, cy, CHUNK));
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };

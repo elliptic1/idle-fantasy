@@ -28,7 +28,7 @@ import { splashOnResume } from './splash';
 import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { chipText, coarsePlanner, drawRouteLine, drawRouteMarks, formatTiles, frameRoute, MapRoute, routeEta, shortEta, type RouteView } from './bigworld/maproute';
-import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { MAP_PX, beastDot, centreGlobe, mapNorth, setMapNorth, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
@@ -38,7 +38,7 @@ import { etaSeconds, formatEta } from './bigworld/travel';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
-import { danger, displayLevel, milestoneFoeLevel } from './bigworld/gen';
+import { climateNorth, danger, displayLevel, milestoneFoeLevel } from './bigworld/gen';
 import { Shop } from './iap/billing';
 import { combatPace, cycleCombatPace, rushCast, setWorldVisible } from './party';
 import { GEM_PRODUCTS, PRODUCTS, type GemProduct, type Product } from './iap/catalog';
@@ -1414,6 +1414,7 @@ function showMap() {
   if (panel !== 'map') { world.scoutLeaveMap(); mapFrameNext = true; }
   showSheet('map', 'World Map');
   const ex = world.explorer;
+  setMapNorth(climateNorth(game.seed));
   const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6 };
   mapView = view;
   const terrain = globeTerrain(game.seed);
@@ -1752,9 +1753,9 @@ function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: 
   // Shrink back to the World Map panel (2026-12-11, Todd: "shrink it down to the normal world map screen").
   const exit = fab('World Map', 'Shrink to the World Map screen', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
   exit.prepend(PixelIcon('map'));
-  // The compass needle points north on screen (where +z is, seen from the view's centre).
+  // The compass needle points north on screen (the planet's cold pole, seen from the view's centre).
   const north = fab('N', 'North up', act.north, 'map-fab-north');
-  const e = cross(view.u, view.c), nz: V3 = [0, 0, 1];
+  const e = cross(view.u, view.c), nz: V3 = mapNorth;
   north.style.setProperty('--north', `${Math.atan2(dot(nz, e), dot(nz, view.u)) * 180 / Math.PI}deg`);
   const col = node('div', 'map-full-col');
   col.append(

@@ -6,7 +6,7 @@
 // trees, peaks, knolls, dunes and flowers stamped on a world-anchored grid so they never swim as you pan.
 // Pure (no DOM): mapview.ts feeds it the pixel buffers and a projector.
 import { fbm3, ihash, ridge3, u01 } from './noise';
-import { altitudeOf, elevation, hydroCell, hydroReady, HC, LAKE_ACC, RIVER_ACC, snowLine } from './gen';
+import { altitudeOf, fieldsAt, hydroCell, hydroReady, HC, LAKE_ACC, planetWater, RIVER_ACC, snowy } from './gen';
 import { faceCoords, faceOf, fromFace, N, RADIUS, type V3 } from './sphere';
 
 /** Tiles per map pixel at a view: the planet radius over the pixels a radius spans. */
@@ -22,23 +22,16 @@ export const K = { DEEP: 0, SEA: 1, SHALLOW: 2, SAND: 3, GROUND: 4, MEADOW: 5, F
 export const F_ROAD = 1, F_WATER = 2;
 
 /** Stride of the field grid: elevation, ridge, range ("pass"), road, moisture. */
-export const NFLD = 5;
-/** The generator's fields at unit vector p (the same formulas as gen.ts latticePoint, evaluated exactly). */
-export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
-  const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
-  out[o] = elevation(seed, p);
-  out[o + 1] = ridge3(seed ^ 0x2468ace, x / 150, y / 150, z / 150);
-  out[o + 2] = fbm3(seed ^ 0x13579b, x / 700, y / 700, z / 700, 2);
-  out[o + 3] = fbm3(seed ^ 0x51ed27, x / 620, y / 620, z / 620, 2);
-  out[o + 4] = fbm3(seed ^ 0x9e3779, x / 320, y / 320, z / 320, 2);
-}
+export const NFLD = 6;
+/** The generator's fields at unit vector p (gen.ts fieldsAt: elevation, ridge, range, road, moisture, sea-level temperature). */
+export { fieldsAt };
 
 export const BEACH = 0.009;
-/** The terrain class from elevation above the sea (lift), the ridge and range fields, moisture, altitude (tiles) and latitude z. */
-export function landClass(lift: number, f1: number, f2: number, f4: number, alt: number, z: number): number {
+/** The terrain class from elevation above the sea (lift), the ridge and range fields, moisture, altitude (tiles) and sea-level temperature t (world gen 8). */
+export function landClass(lift: number, f1: number, f2: number, f4: number, alt: number, t: number): number {
   if (lift < 0) return lift < -0.06 ? K.DEEP : lift < -0.015 ? K.SEA : K.SHALLOW;
   if (lift < BEACH) return K.SAND;
-  const snow = alt > snowLine(z, f4);
+  const snow = snowy(t, alt);
   if (lift > 0.025 && f1 > 0.9 && f2 > 0.5) return snow ? K.SNOW : f1 > 0.935 ? K.PEAK : K.ROCK;
   if (snow) return K.SNOW;
   if (lift > 0.02 && f2 > 0.42 && f1 > 0.8 && alt > 5) return K.HILL;
@@ -183,13 +176,43 @@ export function paintWater(t: DetailTarget, seed: number, pr: Projector, tpp: nu
   const minAcc = RIVER_ACC * Math.pow(Math.max(1, tpp / 6), 1.5);
   const WATERC = [74, 148, 208], BANK = [150, 196, 226];
   const mid = (c: number) => c * HC + HC / 2;
+  const walls = (cls: number) => waterWalls(cls) || cls === K.HILL;
+  // World gen 8: the planet's rivers and lakes (gen.ts planetWater), over the face boxes on screen.
+  const boxes = new Map<number, number[]>();
+  for (const c of cells) {
+    const b = boxes.get(c.face);
+    if (!b) boxes.set(c.face, [c.ci, c.cj, c.ci, c.cj]);
+    else { b[0] = Math.min(b[0], c.ci); b[1] = Math.min(b[1], c.cj); b[2] = Math.max(b[2], c.ci); b[3] = Math.max(b[3], c.cj); }
+  }
+  for (const [face, b] of boxes) {
+    const pw = planetWater(seed, face, b[0] * HC, b[1] * HC, (b[2] + 1) * HC, (b[3] + 1) * HC, HC);
+    for (const l of pw.lakes) {
+      const q = pr.project(fromFace(face, l.x, l.y)), rp = l.r / tpp;
+      if (!q) continue;
+      if (rp < 1.1) { if (q.x >= 0 && q.y >= 0 && q.x < t.W && q.y < t.H && blend(t, Math.floor(q.x), Math.floor(q.y), WATERC, 0.9 * alpha)) t.flag[Math.floor(q.y) * t.W + Math.floor(q.x)] |= F_WATER; continue; }
+      const R = Math.ceil(rp + 1);
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        const x = Math.floor(q.x) + dx, y = Math.floor(q.y) + dy, lump = 0.84 + 0.3 * u01(ihash(seed ^ 0x1b4e, x * 7, y * 13));
+        const d = Math.hypot(dx + 0.5 - (q.x % 1), dy + 0.5 - (q.y % 1)) / (rp * lump);
+        if (d > 1 || x < 0 || y < 0 || x >= t.W || y >= t.H) continue;
+        const o = y * t.W + x;
+        if (!walls(t.cls[o])) continue;
+        if (blend(t, x, y, d > 0.85 && rp > 4 ? BANK : WATERC, 0.9 * alpha)) t.flag[o] |= F_WATER;
+      }
+    }
+    for (const rv of pw.rivers) {
+      const a = pr.project(fromFace(face, rv.ax, rv.ay)), z = pr.project(fromFace(face, rv.bx, rv.by));
+      if (a && z) line(t, a.x, a.y, z.x, z.y, Math.min(3, Math.max(1, rv.w / tpp)), WATERC, 0.92 * alpha, F_WATER, walls);
+    }
+  }
   for (const { face, ci, cj } of all.values()) {
     if (!hydroReady(seed, face, ci, cj)) {
       if (res.computed >= blocksAllowed) { res.missing = true; continue; }
       res.computed++;
     }
     const c = hydroCell(seed, face, ci, cj);
-    if (c.sea || c.alt < 0) continue;
+    // Only the streams that reach the sea or a planet river or lake (as the walking world draws them).
+    if (c.sea || c.alt < 0 || !c.reaches || c.join) continue;
     if (c.basin && c.acc >= LAKE_ACC) {
       const r = Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC)) * 1.1;
       const q = pr.project(fromFace(face, mid(ci), mid(cj)));
@@ -207,16 +230,16 @@ export function paintWater(t: DetailTarget, seed: number, pr: Projector, tpp: nu
       }
     }
     if (c.acc < minAcc || !c.down) continue;
-    const w = Math.min(4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
+    const w = Math.min(2.4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
     const d = hydroCell(seed, face, c.down.ci, c.down.cj);
-    let ax = mid(ci), ay = mid(cj), bx = mid(c.down.ci), by = mid(c.down.cj);
+    let ax = mid(ci), ay = mid(cj), bx = d.join ? d.join.x : mid(c.down.ci), by = d.join ? d.join.y : mid(c.down.cj);
     if (d.sea) { bx = (ax + bx) / 2; by = (ay + by) / 2; }
     const len = Math.hypot(bx - ax, by - ay), nx = -(by - ay) / len, ny = (bx - ax) / len, STEPS = 6;
     let px: number | null = null, py: number | null = null;
     for (let s = 0; s <= STEPS; s++) {
       const f = s / STEPS, wob = s === 0 || s === STEPS ? 0 : (u01(ihash(seed ^ 0x7137, ci * 977 + s, cj * 31 + c.down.ci)) - 0.5) * 0.5 * HC * Math.sin(Math.PI * f);
       const q = pr.project(fromFace(face, ax + (bx - ax) * f + nx * wob, ay + (by - ay) * f + ny * wob));
-      if (q && px !== null && py !== null) line(t, px, py, q.x, q.y, Math.min(3, Math.max(1, w / tpp)), WATERC, 0.92 * alpha, F_WATER, cls => waterWalls(cls) || cls === K.HILL);
+      if (q && px !== null && py !== null) line(t, px, py, q.x, q.y, Math.min(3, Math.max(1, w / tpp)), WATERC, 0.92 * alpha, F_WATER, walls);
       px = q ? q.x : null; py = q ? q.y : null;
     }
   }

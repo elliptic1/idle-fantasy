@@ -599,7 +599,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       else {
         // Bend around a dangerous patch (up to 60 degrees off course, or a sidestep to the same side as
         // last time, so a small Dread pocket on the road is walked round), else wait for more power.
-        if (!across || unmolten(ahead)) for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
+        // The distance ring itself (power < threat all the way round) is no pocket: no walking round it
+        // (sidesteps along it would circle for ever), only through it where it is crossable, below.
+        const ringWall = dangerAt(angle(walk(p, ahead, Math.min(LOOK, dist)).p, pl.spawn) / Math.PI) > power + RING_SLACK;
+        if (!ringWall && (!across || unmolten(ahead))) for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
         // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
         if (!dir && crossable(ahead) && dry(ahead)) dir = ahead;
         if (!dir) {

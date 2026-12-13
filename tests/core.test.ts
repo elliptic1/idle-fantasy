@@ -262,7 +262,7 @@ test('v2 (1.0) saves migrate to v3: progress, purchases and settings kept, backu
   assert.ok(!BLOCKED[t] && !WATER[t], 'placed on walkable land');
   // World rev 7: the old world is re-laid on the big planet; the party starts again at home, knowing
   // home and the three nearby places (design §11.8). Renown, heroes and gear are kept (above).
-  assert.equal(g.world!.gen, 7);
+  assert.equal(g.world!.gen, 8);   // world gen 8 (2026-12-13): the climate planet
   assert.ok(danger(1337, g.world!.p, planet(1337).spawn) < 0.5, 'back at home');
   assert.equal(g.world!.rumored?.filter(id => !id.startsWith('camp:')).length, 3);   // (+ the nearest castle camps)
   assert.ok(g.world!.journal?.some(j => j.id === 'pl:0'), 'home visited');

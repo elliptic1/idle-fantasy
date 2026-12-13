@@ -240,6 +240,8 @@ function searchLanding(seed: number, to: V3, v: Vehicles | undefined, o: Landing
       if (near.some(z => angle(z.p, p) * RADIUS < z.r) || stormAt(seed, p)) continue;
       // Never on the isle or by the Molten Sea for a trip outside it (ember-isle.ts).
       if (isleDistance(seed, p) < MOAT_OUT + SHORE_CLEAR) continue;
+      // Nor across the Molten Sea from `to` (a landing the walk in could never reach: the far side of the ring).
+      if (crossesMoat(seed, p, to)) continue;
       const e = coarseElevation(seed, p);
       if (e < pl.seaLevel) continue;
       const bio = biomeAt(seed, p, pl.spawn, pl.seaLevel, e);

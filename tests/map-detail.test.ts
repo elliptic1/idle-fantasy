@@ -3,8 +3,8 @@
 // is not the flat green slab it used to be.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { altitudeOf, hydroReady, offset, planet, Tile, tileAt } from '../src/bigworld/gen';
-import { faceCoords, faceOf, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
+import { altitudeOf, drainOf, hydroReady, offset, planet, Tile, tileAt } from '../src/bigworld/gen';
+import { angle, faceCoords, faceOf, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
 import { Explorer } from '../src/bigworld/explore';
 import { GlobeTerrain } from '../src/bigworld/globe-terrain';
 import { centreGlobe, projectGlobe, renderGlobe, unprojectGlobe, type GlobeView } from '../src/bigworld/mapview';
@@ -20,28 +20,35 @@ test('map detail: the fields give the classes the walking world has (forest, mou
   const f = new Float32Array(NFLD);
   let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
   let forest = 0, forestHit = 0, mount = 0, mountHit = 0;
-  for (let i = 0; i < 1200; i++) {
+  // World gen 8: drier country round home (more meadow, less wood), so a few more samples for 100 woods.
+  for (let i = 0; i < 2000; i++) {
     const d = rnd() * (i % 2 ? 60000 : 4000), a = rnd() * 6.28, p = offset(pl.spawn, Math.cos(a) * d, Math.sin(a) * d), t = tileOf(p), c = tileCenter(t.face, t.i, t.j);
     fieldsAt(SEED, c, f, 0);
-    const alt = altitudeOf(f[0], f[1], f[2], pl.seaLevel), cls = landClass(f[0] - pl.seaLevel, f[1], f[2], f[4], alt, c[2]);
+    const alt = altitudeOf(f[0], f[1], f[2], pl.seaLevel), cls = landClass(f[0] - pl.seaLevel, f[1], f[2], f[4], alt, f[5]);
     const real = tileAt(SEED, t.face, t.i, t.j);
     if (real === Tile.Forest) { forest++; if (cls === K.FOREST) forestHit++; }
     if (real === Tile.Mountain) { mount++; if (cls === K.PEAK || cls === K.ROCK || cls === K.SNOW) mountHit++; }
   }
   assert.ok(forest > 100 && forestHit / forest > 0.8, 'forest ' + forestHit + '/' + forest);
-  assert.ok(mount > 20 && mountHit / mount > 0.9, 'mountain ' + mountHit + '/' + mount);
+  // World gen 8: ranges run in chains along the plate belts (not scattered all over), so fewer random
+  // samples land on a peak. The count only has to make the ratio mean something: with 10 or more, a
+  // single misclassified peak already shows (9/10 is not over 0.9).
+  assert.ok(mount >= 10 && mountHit / mount > 0.9, 'mountain ' + mountHit + '/' + mount);
 });
 
 test('map detail: the sea is the sea, a beach rims the land, snow only high', () => {
-  assert.equal(landClass(-0.1, 0.5, 0.5, 0.5, 0, 0), K.DEEP);
-  assert.equal(landClass(-0.03, 0.5, 0.5, 0.5, 0, 0), K.SEA);
-  assert.equal(landClass(-0.005, 0.5, 0.5, 0.5, 0, 0), K.SHALLOW);
-  assert.equal(landClass(0.004, 0.5, 0.5, 0.5, 0, 0), K.SAND);
-  assert.equal(landClass(0.05, 0.5, 0.5, 0.7, 2, 0), K.FOREST);
-  assert.equal(landClass(0.05, 0.5, 0.5, 0.3, 2, 0), K.MEADOW);
-  assert.equal(landClass(0.05, 0.5, 0.5, 0.5, 2, 0), K.GROUND);
-  assert.equal(landClass(0.3, 0.95, 0.7, 0.5, 20, 0), K.PEAK);
-  assert.equal(landClass(0.3, 0.95, 0.7, 0.5, 70, 0), K.SNOW);
+  assert.equal(landClass(-0.1, 0.5, 0.5, 0.5, 0, 12), K.DEEP);
+  assert.equal(landClass(-0.03, 0.5, 0.5, 0.5, 0, 12), K.SEA);
+  assert.equal(landClass(-0.005, 0.5, 0.5, 0.5, 0, 12), K.SHALLOW);
+  assert.equal(landClass(0.004, 0.5, 0.5, 0.5, 0, 12), K.SAND);
+  assert.equal(landClass(0.05, 0.5, 0.5, 0.7, 2, 12), K.FOREST);
+  assert.equal(landClass(0.05, 0.5, 0.5, 0.3, 2, 12), K.MEADOW);
+  assert.equal(landClass(0.05, 0.5, 0.5, 0.5, 2, 12), K.GROUND);
+  assert.equal(landClass(0.3, 0.95, 0.7, 0.5, 20, 12), K.PEAK);
+  assert.equal(landClass(0.3, 0.95, 0.7, 0.5, 70, 12), K.SNOW);
+  // World gen 8: the snow line follows the temperature (a frozen north, a hot south's bare peaks).
+  assert.equal(landClass(0.05, 0.5, 0.5, 0.5, 2, -8), K.SNOW);
+  assert.equal(landClass(0.3, 0.95, 0.7, 0.5, 70, 28), K.PEAK);
 });
 
 test('map detail: the detail fades in between FIELD_TPP and 40 tiles a pixel', () => {
@@ -65,8 +72,8 @@ test('noise: the hot-path vnoise3 is bit-identical to the original formulation',
   for (let i = 0; i < 20000; i++) { const sd = (r() * 2 ** 32) | 0, x = (r() - 0.5) * 1e5, y = (r() - 0.5) * 1e5, z = (r() - 0.5) * 1e5; assert.equal(vnoise3(sd, x, y, z), old(sd, x, y, z)); }
 });
 
-function view(dx: number, dy: number, zoom: number, w = 150, h = 330): GlobeView {
-  const p = offset(pl.spawn, dx, dy), v: GlobeView = { c: p, u: [0, 0, 1], zoom, w, h };
+function view(dx: number, dy: number, zoom: number, w = 150, h = 330, from: V3 = pl.spawn): GlobeView {
+  const p = offset(from, dx, dy), v: GlobeView = { c: p, u: [0, 0, 1], zoom, w, h };
   centreGlobe(v, p);
   return v;
 }
@@ -93,7 +100,15 @@ test('map detail: features are world-anchored (the same ground gives the same sp
 });
 
 test('map detail: sprites never paint the sea', () => {
-  const t = target(150, 330), v = view(600, 300, 2048), tpp = tilesPerPx(75 * 2048);
+  // World gen 8: rivers run where the planet's drainage puts them; look at the river nearest home.
+  const d = drainOf(SEED);
+  let near: V3 = pl.spawn, bd = Infinity;
+  for (let k = 0; k < d.acc.length; k++) {
+    if (!d.line[k] || d.lake[k] || d.ocean[k]) continue;
+    const q: V3 = [d.pts[k * 3], d.pts[k * 3 + 1], d.pts[k * 3 + 2]], a = angle(q, pl.spawn);
+    if (a < bd) { bd = a; near = q; }
+  }
+  const t = target(150, 330), v = view(0, 0, 2048, 150, 330, near), tpp = tilesPerPx(75 * 2048);
   for (let i = 4 * 150; i < t.cls.length; i++) t.cls[i] = K.FOREST;
   for (let i = 0; i < t.cls.length; i += 5) t.flag[i] = F_ROAD;
   const before = Uint8ClampedArray.from(t.rgb);
@@ -102,7 +117,15 @@ test('map detail: sprites never paint the sea', () => {
 });
 
 test('map detail: rivers come only from hydrology blocks that are ready, a few at a time', () => {
-  const t = target(150, 330), v = view(600, 300, 2048), tpp = tilesPerPx(75 * 2048), pr = projector(v);
+  // World gen 8: rivers run where the planet's drainage puts them; look at the river nearest home.
+  const d = drainOf(SEED);
+  let near: V3 = pl.spawn, bd = Infinity;
+  for (let k = 0; k < d.acc.length; k++) {
+    if (!d.line[k] || d.lake[k] || d.ocean[k]) continue;
+    const q: V3 = [d.pts[k * 3], d.pts[k * 3 + 1], d.pts[k * 3 + 2]], a = angle(q, pl.spawn);
+    if (a < bd) { bd = a; near = q; }
+  }
+  const t = target(150, 330), v = view(0, 0, 2048, 150, 330, near), tpp = tilesPerPx(75 * 2048), pr = projector(v);
   const p = pr.unproject(75, 165)!, face = faceOf(p), fc = faceCoords(p, face);
   const none = paintWater(t, SEED, pr, tpp, 1, 0);
   if (!hydroReady(SEED, face, Math.floor(fc.a / 64), Math.floor(fc.b / 64))) assert.ok(none.missing && none.computed === 0, 'nothing computed when no block is allowed');

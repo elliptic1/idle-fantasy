@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALT_MAX, BIOME, biomeAt, BLOCKED, CHUNK, coarseElevation, generateChunk, HC, hydroCell, LAKE_ACC, planet, RIVER_ACC, snowLine, Tile, tileAt, TILE_KINDS, TILE_SPEED, WATER } from '../src/bigworld/gen';
+import { ALT_MAX, BIOME, biomeAt, BLOCKED, CHUNK, coarseElevation, drainOf, generateChunk, HC, hydroCell, LAKE_ACC, planet, RIVER_ACC, snowLine, Tile, tileAt, TILE_KINDS, TILE_SPEED, WATER } from '../src/bigworld/gen';
 import { ELDER_CHANCE, ELDER_MIN, ELDERS, MOUNTAIN, pickFauna, WATERSIDE, type FaunaInput } from '../src/bigworld/fauna';
-import { N, norm, tileOf } from '../src/bigworld/sphere';
+import { angle, N, norm, tileOf } from '../src/bigworld/sphere';
 
 const spawnCell = (seed: number) => {
   const t = tileOf(planet(seed).spawn);
@@ -49,9 +49,23 @@ test('rivers flow downhill to the sea; lakes fill depressions and spill onward (
   assert.ok(lakes >= 3, `${lakes} lakes`);
 });
 
+/** The chunk of the narrow (forded) planet river cell nearest home (gen.ts drainOf). */
+const riverCell = (seed: number) => {
+  const d = drainOf(seed), home = planet(seed).spawn;
+  let best = 0, bd = Infinity;
+  for (let k = 0; k < d.acc.length; k++) {
+    if (!d.line[k] || d.lake[k] || d.ocean[k] || d.width[k] >= 3) continue;
+    const p: [number, number, number] = [d.pts[k * 3], d.pts[k * 3 + 1], d.pts[k * 3 + 2]], a = angle(p, home);
+    if (a < bd) { bd = a; best = k; }
+  }
+  const t = tileOf([d.pts[best * 3], d.pts[best * 3 + 1], d.pts[best * 3 + 2]]);
+  return { face: t.face, ci: Math.floor(t.i / CHUNK), cj: Math.floor(t.j / CHUNK) };
+};
+
 test('river, ford and bridge tiles appear in generated chunks and rivers are crossable', () => {
   const count = new Array(TILE_KINDS).fill(0);
-  for (const seed of [7, 1337]) for (let s = spawnCell(seed), cy = s.cj - 10; cy <= s.cj + 10; cy++) for (let cx = s.ci - 10; cx <= s.ci + 10; cx++) {
+  // World gen 8: along the narrow planet river nearest home (rivers start in the highlands and run to the sea).
+  for (const seed of [7, 1337]) for (let s = riverCell(seed), cy = s.cj - 10; cy <= s.cj + 10; cy++) for (let cx = s.ci - 10; cx <= s.ci + 10; cx++) {
     const c = generateChunk(seed, s.face, cx, cy);
     for (const t of c.tiles) count[t]++;
     // The chunk's tiles match the point generator, and altitude is filled.

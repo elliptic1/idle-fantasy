@@ -167,9 +167,12 @@ export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
 }
 
 /** Centre the view on p, keeping north (toward +z) up where possible. */
+/** The Map's north (world gen 8: the planet's cold pole, gen.climateNorth; main.ts sets it per world). */
+export let mapNorth: V3 = [0, 0, 1];
+export const setMapNorth = (n: V3) => { mapNorth = norm(n); };
 export function centreGlobe(v: GlobeView, p: V3) {
   v.c = norm(p);
-  const up: V3 = Math.abs(v.c[2]) > 0.98 ? [1, 0, 0] : [0, 0, 1];
+  const up: V3 = Math.abs(dot(v.c, mapNorth)) > 0.98 ? norm(cross(mapNorth, Math.abs(mapNorth[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])) : mapNorth;
   const d = dot(up, v.c);
   v.u = norm([up[0] - v.c[0] * d, up[1] - v.c[1] * d, up[2] - v.c[2] * d]);
 }
@@ -421,7 +424,7 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
         for (let q = 0; q < NFLD; q++) fv[q] = (fgrid[g00 + q] * (1 - tx) + fgrid[g10 + q] * tx) * (1 - ty) + (fgrid[g01 + q] * (1 - tx) + fgrid[g11 + q] * tx) * ty;
         flift = fv[0] - seaLv;
         falt = altitudeOf(fv[0], fv[1], fv[2], seaLv);
-        fcls = landClass(flift, fv[1] + ridgeWiden, fv[2], fv[4], falt, p[2]);
+        fcls = landClass(flift, fv[1] + ridgeWiden, fv[2], fv[4], falt, fv[5]);
         c.road[o] = fv[3]; c.alt[o] = falt; c.cls[o] = fcls;
       }
       const h = c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);

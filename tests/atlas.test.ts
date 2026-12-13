@@ -119,9 +119,11 @@ test('walk anywhere: an easy spot is reached offline, the same as a town', () =>
 });
 
 test('stuck notification: one per stall; a stronger party stuck again gets a new one', () => {
+  // World gen 8: sent the other way round the world (this way the walk meets the ring wall within the
+  // week's forecast; the +y way first skirts a coast for days, see offline.ts's coarse walk).
   const g = E.newGame(0, seed);
   g.world = freshWorld(seed);
-  const home = homeOf(seed).p, far = walk(home, tangent(home, [0, 1, 0]), 900_000).p;
+  const home = homeOf(seed).p, far = walk(home, tangent(home, [0, -1, 0]), 900_000).p;
   g.world.dest = { id: 'pt:far', name: 'the far side', p: spotAt(seed, far, home)!.p };
   const now = 1e12;
   const first = planFor(g, now).find(p => p.kind === 'stuck');

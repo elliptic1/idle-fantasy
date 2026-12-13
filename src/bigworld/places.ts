@@ -5,7 +5,7 @@
 // Pure and deterministic: no terrain beyond baseTerrain (so building the catalog never recurses into
 // the hydrology), cached per seed.
 import {
-  baseTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
+  layoutTerrain as baseTerrain, layoutBiome as biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
   offset, planet, PORT_B, QUEENS, randomUnit, regionAt, TOWN_A, TOWN_B, WATER, WONDER_NAMES, type Castle,
 } from './gen';
 import { ihash, u01 } from './noise';
