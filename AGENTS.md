@@ -31,8 +31,12 @@ Player-note: The lava fields now have glowing lava pools and rivers
 - Player-facing change: `Player-note: <one short sentence a player understands>` (no file names,
   no jargon, about 80 characters at most). Several `Player-note:` lines make several bullets.
 - Not player-facing (tests, CI, refactors, tooling, docs): `Player-note: none`.
-- Without the line the script guesses from the subject (drops `chore:`/`test:`/`CI:`/`refactor:`/
-  `docs:`/merge commits, strips `(Todd ...)` and the text after `;`), which is often clumsy.
+- If any commit since the last Play build has a `Player-note:` line (even `none`), the notes are
+  made of `Player-note:` lines only, so one line per feature is enough: put it on the feature's
+  last commit (or an empty `git commit --allow-empty` "Release notes for ..." commit).
+- With no `Player-note:` anywhere the script guesses from the subjects (skips `chore:`/`test:`/
+  `CI:`/`refactor:`/`docs:`/merge commits, commits touching only tools/, tests/, scripts/, docs,
+  screenshots or CI, and subjects naming code like `HeldCounter: ...`), which is often clumsy.
 - Try it: `node scripts/whatsnew.mjs --base origin/big-world --out /tmp/wn` prints the notes for
   your commits. The CI log shows them under "What's new", and the "Report Play track state" step
   prints the `releaseNotes` Play stored for each release.

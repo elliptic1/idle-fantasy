@@ -9,8 +9,8 @@ import { join } from 'node:path';
 // @ts-ignore plain ESM script, no types
 import * as wn from '../scripts/whatsnew.mjs';
 
-const { FALLBACK, PLAY_LIMIT, buildNotes, formatNotes, friendlyLine, linesForCommit, parseGitLog, writeNotes, main } = wn as any;
-const c = (subject: string, body = '') => ({ sha: 'x', subject, body });
+const { FALLBACK, PLAY_LIMIT, buildNotes, formatNotes, friendlyLine, linesForCommit, looksInternal, onlyNonPlayerPaths, parseGitLog, writeNotes, main } = wn as any;
+const c = (subject: string, body = '', files?: string[]) => ({ sha: 'x', subject, body, files });
 const read = (p: string) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 
 test('a Player-note trailer wins over the subject', () => {
@@ -103,16 +103,17 @@ test('notes go to whatsNew/whatsnew-en-US, and git history end to end', () => {
     const file = writeNotes(join(dir, 'out'), '• Hello');
     assert.equal(file, join(dir, 'out', 'whatsnew-en-US'));
     assert.deepEqual(readdirSync(join(dir, 'out')), ['whatsnew-en-US']);
-    assert.equal(readFileSync(file, 'utf8').trim(), '• Hello');
+    assert.equal(readFileSync(file, 'utf8'), '• Hello'); // no trailing newline for Play
 
     const repo = join(dir, 'repo');
     const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' }).trim();
     execFileSync('git', ['init', '-q', repo]);
     g('config', 'user.email', 't@example.com');
     g('config', 'user.name', 'T');
-    const commit = (msg: string) => {
-      writeFileSync(join(repo, 'f'), msg);
-      g('add', 'f');
+    execFileSync('mkdir', ['-p', join(repo, 'src'), join(repo, 'tools')]);
+    const commit = (msg: string, path = 'src/game.ts') => {
+      writeFileSync(join(repo, path), msg);
+      g('add', path);
       g('commit', '-q', '-m', msg);
       return g('rev-parse', 'HEAD');
     };
@@ -127,11 +128,17 @@ test('notes go to whatsNew/whatsnew-en-US, and git history end to end', () => {
     try {
       process.chdir(repo);
       const out = join(dir, 'wn');
-      assert.equal(main(['--base', base, '--out', out]), '• The airship can land on town towers\n• Chests sparkle');
-      assert.equal(readFileSync(join(out, 'whatsnew-en-US'), 'utf8'), '• The airship can land on town towers\n• Chests sparkle\n');
+      // A Player-note in the range: only Player-note lines ("Chests sparkle" has none).
+      assert.equal(main(['--base', base, '--out', out]), '• The airship can land on town towers');
+      assert.equal(readFileSync(join(out, 'whatsnew-en-US'), 'utf8'), '• The airship can land on town towers');
+      // No Player-note: guessed from subjects, tools-only commits skipped by their paths.
+      const mid = g('rev-parse', 'HEAD');
+      commit('Rivers sparkle at dawn');
+      commit('Sparkle checker: compare two dawns', 'tools/sparkle.mjs');
+      assert.equal(main(['--base', mid, '--out', out]), '• Rivers sparkle at dawn');
       // Unknown or non-ancestor base: just the head commit, never a failure.
-      assert.equal(main(['--base', 'deadbeef', '--out', out]), '• The airship can land on town towers');
-      assert.equal(main(['--out', out]), '• The airship can land on town towers');
+      assert.equal(main(['--base', 'deadbeef', '--out', out]), FALLBACK); // head commit is tools-only
+      assert.equal(main(['--out', out]), FALLBACK);
     } finally {
       process.chdir(cwd);
       console.log = log;
@@ -142,12 +149,105 @@ test('notes go to whatsNew/whatsnew-en-US, and git history end to end', () => {
   }
 });
 
-test('parseGitLog reads the %H%x1f%B%x1e format', () => {
-  const raw = 'abc\x1fSubject one\n\nBody line\nPlayer-note: X\n\x1e\ndef\x1fSubject two\n\x1e\n';
+test('parseGitLog reads the %x1e%H%x1f%B%x1f --name-only format', () => {
+  const raw = '\x1eabc\x1fSubject one\n\nBody line\nPlayer-note: X\n\x1f\n\nsrc/a.ts\ntools/b.mjs\n\x1edef\x1fSubject two\n\x1f\n';
   assert.deepEqual(parseGitLog(raw), [
-    { sha: 'abc', subject: 'Subject one', body: 'Body line\nPlayer-note: X' },
-    { sha: 'def', subject: 'Subject two', body: '' },
+    { sha: 'abc', subject: 'Subject one', body: 'Body line\nPlayer-note: X', files: ['src/a.ts', 'tools/b.mjs'] },
+    { sha: 'def', subject: 'Subject two', body: '', files: [] },
   ]);
+  // Without file lists the files are unknown.
+  assert.deepEqual(parseGitLog('abc\x1fOnly subject\n\x1e'), [{ sha: 'abc', subject: 'Only subject', body: '' }]);
+});
+
+test('commits that only touch tools, tests, screenshots, scripts, CI or docs are skipped', () => {
+  for (const files of [
+    ['tools/chest-gold-shot.mjs'],
+    ['tests/steer-hold.test.ts'],
+    ['screenshots/chest.png', 'design/shots/a.png'],
+    ['scripts/whatsnew.mjs'],
+    ['.github/workflows/play-internal.yml'],
+    ['docs/analytics-plan.md'],
+    ['AGENTS.md', 'README.md'],
+    ['icon-options/big-sword.png'],
+    ['play-assets/feature.png'],
+    [], // an empty commit with no Player-note
+  ]) {
+    assert.equal(onlyNonPlayerPaths(files), true, files.join(' '));
+    assert.deepEqual(linesForCommit(c('Rivers sparkle at dawn', '', files)), [], files.join(' '));
+  }
+  // Touching the game keeps a commit eligible, even alongside tools and tests.
+  for (const files of [['src/world.ts', 'tools/x.mjs', 'tests/x.test.ts'], ['android/app/src/main/res/mipmap/ic.png'], ['public/music.ogg'], ['index.html'], ['assets/sword.png']]) {
+    assert.equal(onlyNonPlayerPaths(files), false, files.join(' '));
+    assert.deepEqual(linesForCommit(c('Rivers sparkle at dawn', '', files)), ['Rivers sparkle at dawn']);
+  }
+  assert.equal(onlyNonPlayerPaths(undefined), false); // unknown: judged by subject only
+});
+
+test('subjects that name code or tooling are skipped, plain topic subjects kept', () => {
+  for (const s of [
+    'HeldCounter: HUD number that holds chest gold until its coins land (real total unchanged)',
+    'updateBridge: hand out a plain wrapper',
+    'Tools/: screenshots and checks of a normal launch and an update relaunch',
+    'tools/resume-update-shot.mjs: screenshots and checks of a normal launch',
+    'src/world: chunk cache',
+    'world.ts: split helpers',
+    'save_state: version 3',
+    'steer-hold test: two obstacle runs are enough',
+    'Chest gold tests: cover the pulse',
+    'Chest-gold screenshot tool: step the world clock to each reveal beat; expose hudGold in the ?qa hook',
+    'Chest gold: keep holds alive while reveals play (slow frames never time out early); chest-gold screenshot tool',
+    'Screenshots of the hometown at dusk',
+    'Release notes for the update relaunch change',
+  ]) {
+    assert.equal(looksInternal(s), true, s);
+    assert.deepEqual(linesForCommit(c(s, '', ['src/main.ts'])), [], s);
+  }
+  for (const [s, line] of [
+    ['Launcher icon: a big, magical sword corner to corner (Todd 2026-12-12)', 'Launcher icon: a big, magical sword corner to corner'],
+    ['Lava fields have lava: glowing, animated lava pools; lava is impassable', 'Lava fields have lava: glowing, animated lava pools'],
+    ['Pop-ups: windows never overlap', 'Pop-ups: windows never overlap'],
+    ['Chest gold: the HUD gold box goes up when the coins land and it pulses', 'Chest gold: the HUD gold box goes up when the coins land and it pulses'],
+    ['KO sled crew steers round trunks (haul.ts)', 'KO sled crew steers round trunks'],
+    ['Merge the quest tracker and travel pin into one line', 'Merge the quest tracker and travel pin into one line'],
+    ["World Map detail: close up the Map draws the generator's own fields; headless render tools", "World Map detail: close up the Map draws the generator's own fields"],
+  ]) {
+    assert.equal(looksInternal(s), false, s);
+    assert.deepEqual(linesForCommit(c(s, '', ['src/main.ts'])), [line], s);
+  }
+});
+
+test('a range with any Player-note uses only Player-note lines', () => {
+  const range = [
+    c('Release notes', 'Player-note: Boats can carry the party across lakes', []),
+    c('Boat hull art', '', ['src/boat.ts']),
+    c('Boat steering', '', ['src/boat.ts']),
+  ];
+  assert.equal(buildNotes(range), '• Boats can carry the party across lakes');
+  // "Player-note: none" counts as writing notes: the siblings stay out, and nothing left falls back.
+  assert.equal(buildNotes([c('Tidy boat code', 'Player-note: none', ['src/boat.ts']), c('Boat steering', '', ['src/boat.ts'])]), FALLBACK);
+  // Without any Player-note the filtered guesses are used.
+  assert.equal(buildNotes([c('Boat steering', '', ['src/boat.ts']), c('BoatHull: art', '', ['src/boat.ts'])]), '• Boat steering');
+});
+
+// The commits of Play builds 0.0.28 (deb3b64..ed3e64f) and 0.0.29 (ed3e64f..dc66ee6), newest first.
+const CO = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
+test('real range 0.0.28: only the chest-gold Player-note', () => {
+  const range = [
+    c('Chest-gold screenshot tool: step the world clock to each reveal beat; expose hudGold in the ?qa hook', CO + '\nPlayer-note: Treasure chest gold now counts up in your gold total when the coins fly into it and it pulses.', ['src/main.ts', 'tools/chest-gold-shot.mjs']),
+    c('Chest gold: keep holds alive while reveals play (slow frames never time out early); chest-gold screenshot tool', CO, ['src/world.ts', 'tests/chest-gold-hud.test.ts', 'tools/chest-gold-shot.mjs']),
+    c('Chest gold: the HUD gold box goes up when the coins land and it pulses, not when the chest opens', 'World holds each gold reveal\'s amount via signals.hold (token per chest).\n' + CO, ['src/heldCounter.ts', 'src/main.ts', 'src/world.ts', 'tests/chest-gold-hud.test.ts']),
+    c('HeldCounter: HUD number that holds chest gold until its coins land (real total unchanged)', CO, ['src/heldCounter.ts', 'tests/held-counter.test.ts']),
+  ];
+  assert.equal(buildNotes(range), '• Treasure chest gold now counts up in your gold total when the coins fly into it and it pulses');
+});
+
+test('real range 0.0.29: only the update-relaunch Player-note', () => {
+  const range = [
+    c('Release notes for the update relaunch change', 'Player-note: After you tap Update while playing, the game comes straight back with no tap-to-start screen.', []),
+    c('tools/resume-update-shot.mjs: screenshots and checks of a normal launch (splash) and an update relaunch (straight into the game)', CO, ['tools/resume-update-shot.mjs']),
+    c('Update relaunch skips the splash: tapping Update while playing saves, sets a one-shot resume flag', CO, ['src/appUpdate.ts', 'src/main.ts', 'src/resumeAfterUpdate.ts', 'tests/resume-after-update.test.ts']),
+  ];
+  assert.equal(buildNotes(range), '• After you tap Update while playing, the game comes straight back with no tap-to-start screen');
 });
 
 test('the Play workflow generates the notes before the upload and passes whatsNewDirectory', () => {

@@ -5,8 +5,10 @@
 //
 // Writes <out>/whatsnew-<locale> (the file name r0adkll/upload-google-play's whatsNewDirectory wants)
 // and prints the notes. Notes are "• line" bullets, at most 500 characters (the Play limit).
-// A commit line "Player-note: <text>" wins; "Player-note: none" (or "-") hides the commit.
-// Otherwise chores/tests/CI/refactors/docs/merges are skipped and the subject is shortened.
+// A commit line "Player-note: <text>" wins; "Player-note: none" (or "-") hides the commit. When any
+// commit in the range has a Player-note line, only Player-note lines are used. Otherwise subjects are
+// shortened into lines, skipping chores/tests/CI/refactors/docs/merges, commits that touch no game
+// path (src/, android/, public/, assets/, index.html) and subjects that name code ("HeldCounter: ...").
 // Never fails: on any error it writes "Bug fixes and polish." and exits 0.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -23,22 +25,64 @@ const AND_MORE = BULLET + 'And more.';
 const SKIP_PREFIX =
   /^(?:test|tests|testing|ci|chore|chores|refactor|docs?|build|lint|style|types?|typing|tooling|tools?|workflows?|scripts?|deps?|dependencies|release|wip|debug|dev|infra|agents?|meta|revert)(?:\([^)]*\))?!?\s*:/i;
 const SKIP_START =
-  /^(?:merge\b|revert\b|bump\b|wip\b|agents\.md\b|claude\.md\b|readme\b|ci\b|tests?\b|refactor\b|lint\b|typecheck\b|chore\b)/i;
+  /^(?:merge (?:branch|pull request|remote|tag|commit)\b|merge ['"]|revert\b|bump\b|wip\b|agents\.md\b|claude\.md\b|readme\b|ci\b|tests?\b|refactor\b|lint\b|typecheck\b|chore\b)/i;
 const CONVENTIONAL_PREFIX = /^(?:feat|feature|fix|fixes|bugfix|hotfix|perf|ux|ui|content|game|gameplay)(?:\([^)]*\))?!?\s*:\s*/i;
 const FIX_PREFIX = /^(?:fix|fixes|bugfix|hotfix)(?:\([^)]*\))?!?\s*:\s*/i;
 const NOTE_LINE = /^\s*player[- ]notes?\s*:\s*(.*)$/i;
 
-/** Split `git log --format=%H%x1f%B%x1e` output into {sha, subject, body} commits. */
+/**
+ * Split `git log --format=%x1e%H%x1f%B%x1f --name-only` output into {sha, subject, body, files}
+ * commits (files: the paths the commit changed). Without the trailing %x1f (no --name-only)
+ * `files` is undefined: unknown, so the commit is not judged by its paths.
+ */
 export function parseGitLog(raw) {
   return String(raw || '')
     .split('\x1e')
     .map((rec) => rec.replace(/^\s+/, ''))
     .filter((rec) => rec.includes('\x1f'))
     .map((rec) => {
-      const [sha, msg = ''] = rec.split('\x1f');
+      const [sha, msg = '', fileList] = rec.split('\x1f');
       const lines = msg.replace(/\r/g, '').split('\n');
-      return { sha: sha.trim(), subject: (lines[0] || '').trim(), body: lines.slice(1).join('\n').trim() };
+      const commit = { sha: sha.trim(), subject: (lines[0] || '').trim(), body: lines.slice(1).join('\n').trim() };
+      if (fileList !== undefined) commit.files = fileList.split('\n').map((f) => f.trim()).filter(Boolean);
+      return commit;
     });
+}
+
+// Paths whose changes players can see: the game itself and the Android shell around it.
+// Anything else (tools/, tests/, screenshots/, scripts/, .github/, docs/, *.md, icon-options/,
+// play-assets/, design/, package files...) is invisible in the game.
+const PLAYER_PATH = /^(?:src|android|ios|public|assets|res)\/|^index\.html$|^capacitor\.config\.[a-z]+$/i;
+
+/** True when we know the commit's files and none of them is a player-visible path. */
+export function onlyNonPlayerPaths(files) {
+  if (!Array.isArray(files)) return false;
+  return !files.some((f) => PLAYER_PATH.test(f) && !/\.md$/i.test(f));
+}
+
+/**
+ * Subjects that name code rather than the game: a leading CamelCase/camelCase identifier
+ * ("HeldCounter: ...", "updateBridge: ..."), a path or file ("Tools/: ...", "tools/x.mjs: ...",
+ * "src/world: ..."), "<name> test: ...", snake_case, or screenshot/QA tooling.
+ * Plain topic words ("Launcher icon: ...", "Chest gold: ...", "Pop-ups: ...") are fine.
+ */
+export function looksInternal(subject) {
+  const s = String(subject || '').trim();
+  const colon = s.indexOf(':');
+  const head = colon > 0 ? s.slice(0, colon).trim() : '';
+  if (head) {
+    if (/^[A-Za-z]*[a-z][A-Z]\w*$/.test(head)) return true; // HeldCounter, updateBridge, appUpdate
+    if (!/\s/.test(head) && (/\/$/.test(head) || /^\.?[a-z0-9_.-]+\//.test(head) || /\.[a-z]{1,5}$/i.test(head))) return true; // Tools/, src/x, a.ts
+    if (/\w_\w/.test(head) && !/\s/.test(head)) return true; // snake_case
+    if (/\btests?$/i.test(head)) return true; // "steer-hold test: ...", "Chest gold tests: ..."
+  }
+  // Tooling named anywhere, or test/screenshot words in the part that would become the bullet
+  // (a feature subject may end with "; headless render tools").
+  if (/\b(?:screenshot|shot|qa) tools?\b|\bqa hook\b|\?qa\b|\btest (?:helper|fixture|harness)s?\b/i.test(s)) return true;
+  const lead = s.split(/;\s|\.\s|\s\(/)[0];
+  if (/\bscreenshots?\b|\bheadless\b|\blogcat\b/i.test(lead)) return true;
+  if (/^release notes?\b|^player[- ]notes?\b/i.test(s)) return true; // notes-only commits
+  return false;
 }
 
 /** Player-note lines of a commit message: [] when absent, ['none'] style values are kept for the caller. */
@@ -117,14 +161,33 @@ export function friendlyLine(subject) {
   return capitalize(shorten(tidy(s)));
 }
 
-/** Player lines for one commit: explicit Player-note lines win, else the friendly subject. */
+const noteLines = (notes) => notes.filter((n) => !isNone(n)).map((n) => capitalize(tidy(n.replace(/^[•*-]\s*/, ''))));
+const commitNotes = (commit) => playerNotes(commit.subject + '\n' + (commit.body || ''));
+
+/** Player lines for one commit: explicit Player-note lines win, else a guess from the subject. */
 export function linesForCommit(commit) {
-  const notes = playerNotes(commit.subject + '\n' + (commit.body || ''));
-  if (notes.length) {
-    return notes.filter((n) => !isNone(n)).map((n) => capitalize(tidy(n.replace(/^[•*-]\s*/, ''))));
-  }
+  const notes = commitNotes(commit);
+  if (notes.length) return noteLines(notes);
+  return guessedLines(commit);
+}
+
+/** A guessed line from the subject, for commits that touch the game and do not name code. */
+export function guessedLines(commit) {
+  if (onlyNonPlayerPaths(commit.files)) return []; // tools, tests, screenshots, CI, docs only
+  if (looksInternal(commit.subject)) return [];
   const line = friendlyLine(commit.subject);
   return line ? [line] : [];
+}
+
+/**
+ * Lines for a range of commits. When any commit in the range has a Player-note line (even
+ * "Player-note: none"), only Player-note lines are used: the authors are writing notes, and the
+ * guessed subjects of their sibling commits would leak technical text. Otherwise every commit's
+ * subject is guessed from, after the path and identifier filters.
+ */
+export function linesForRange(commits) {
+  if (commits.some((c) => commitNotes(c).length)) return commits.flatMap((c) => noteLines(commitNotes(c)));
+  return commits.flatMap(guessedLines);
 }
 
 /** Bullets joined by newlines, whole bullets only, at most `limit` characters. */
@@ -159,9 +222,7 @@ export function formatNotes(lines, limit = PLAY_LIMIT) {
 export function buildNotes(commits, limit = PLAY_LIMIT) {
   try {
     // Newest first (git log order): when space runs out, the oldest changes are the ones dropped.
-    const lines = [];
-    for (const c of commits) lines.push(...linesForCommit(c));
-    return formatNotes(lines, limit);
+    return formatNotes(linesForRange(commits), limit);
   } catch {
     return FALLBACK;
   }
@@ -170,7 +231,7 @@ export function buildNotes(commits, limit = PLAY_LIMIT) {
 export function writeNotes(dir, notes, locale = 'en-US') {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'whatsnew-' + locale);
-  writeFileSync(file, notes + '\n');
+  writeFileSync(file, notes); // no trailing newline: Play stores the text as given
   return file;
 }
 
@@ -201,7 +262,7 @@ export function resolveRange(base, head = 'HEAD') {
 
 export function commitsInRange(range, single = false) {
   if (!range) return [];
-  const args = ['log', '--no-merges', '--format=%H%x1f%B%x1e'];
+  const args = ['log', '--no-merges', '--name-only', '--format=%x1e%H%x1f%B%x1f'];
   if (single) args.push('-1');
   args.push(range);
   return parseGitLog(git(args));
