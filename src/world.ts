@@ -20,6 +20,7 @@ import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
 import { BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
+import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
 import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
@@ -6655,6 +6656,13 @@ export class World {
     this.signals.save();
   }
 
+  private townLightCache: { map: unknown; lights: TownLight[] } | null = null;
+  /** The town's night lights (streetlamps, windows, door lamps, board lantern), computed once per map. */
+  private townLightsFor(map: Inside['map']): TownLight[] {
+    if (this.townLightCache?.map !== map) this.townLightCache = { map, lights: townLights(map) };
+    return this.townLightCache.lights;
+  }
+
   private drawInside() {
     const ctx = this.ctx, s = this.inside!, g = this.game, m = s.map, th = THEMES[s.plan.theme];
     box(ctx, '#07060c', 0, 0, W, H);
@@ -6695,6 +6703,11 @@ export class World {
     }
     ctx.scale(Z, Z);
     ctx.drawImage(s.art, ox, oy);
+    // Streetlamp posts along the town streets (town-night.ts), under everyone walking by.
+    if (s.plan.kind === 'town') {
+      this.updateSky(0, 0);
+      drawTownLampPosts(ctx, this.townLightsFor(s.map), townLightLevel(this.light));
+    }
     const x0 = Math.floor(-ox / TILE) - 2, y0 = Math.floor(-oy / TILE) - 2;
     drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
     const life = s.life;
@@ -6851,9 +6864,14 @@ export class World {
         ctx.fillRect(0, 0, W, H);
         ctx.globalCompositeOperation = 'source-over';
       }
-      this.lamps.length = 0;
-      for (const r of s.roofs ?? []) this.lamps.push({ x: (ox + r.x + r.c.width / 2) * Z, y: (oy + r.y + r.c.height + 4) * Z, k: Z * 0.8 });
-      drawNightLamps(ctx, this.lamps, this.light, this.clock);
+      // Streetlamps, glowing windows, door lamps and the board lantern: warm pools of light over the
+      // night tint, so the town reads as night without just being darker (Todd 2026-12-13).
+      const lights = this.townLightsFor(m), blds = m.buildings ?? [];
+      drawTownNight(ctx, W, H, lights, this.light, this.clock, (x, y) => ({ x: (ox + x) * Z, y: (oy + y) * Z }), Z, l => {
+        if (l.b === undefined) return true;
+        const b = blds[l.b];
+        return !(b.enter && s.x > b.x - 0.5 && s.x < b.x + b.w - 0.5 && s.y > b.y - 0.5 && s.y < b.y + b.h - 0.5);
+      });
       drawFlash(ctx, W, H, this.weather.flash);
     }
 
