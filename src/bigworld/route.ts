@@ -114,6 +114,9 @@ export class LongRoute {
     return norm([a[0] + u * this.e1[0] + v * this.e2[0], a[1] + u * this.e1[1] + v * this.e2[1], a[2] + u * this.e1[2] + v * this.e2[2]]);
   }
 
+  /** Whether p lies inside the coarse grid. */
+  inGrid(p: V3) { const c = this.cell(p); return c.x >= 0 && c.y >= 0 && c.x < LONG && c.y < LONG; }
+
   /** Coarse grid coordinates of p (may lie outside the grid). */
   cell(p: V3) {
     const k = dot(p, this.anchor);

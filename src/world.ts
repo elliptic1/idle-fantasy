@@ -2728,7 +2728,11 @@ export class World {
       if (left < this.longBest - 8) { this.longBest = left; this.longSince = this.clock; }
       if (left < 24 || this.clock - this.longSince > DETOUR_PATIENCE) {
         // Near the end: the chart planner takes it from here (a goal with no way to it says so).
-        const enclosed = L.plan?.kind === 'nearest' && !!goal && !this.hold;
+        // [mountains-wide] Only a goal inside the grid and well beyond the chart from the plan's end: the
+        // coarse cells sample one tile in 36, so a goal a few cells past a 'nearest' end (its own cell
+        // sampled on rock) is the chart planner's to settle, which says so itself if there is no way.
+        const end = L.path[L.path.length - 1];
+        const enclosed = L.plan?.kind === 'nearest' && !!goal && !this.hold && L.inGrid(goal) && (!end || angle(end, goal) * RADIUS > PLAN_WIN / 2 - 8);
         this.endDetour();
         if (enclosed) this.noWay();
       }
