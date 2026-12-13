@@ -5,7 +5,7 @@
 // Pure and deterministic: no terrain beyond baseTerrain (so building the catalog never recurses into
 // the hydrology), cached per seed.
 import {
-  baseTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
+  layoutTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
   offset, planet, PORT_B, QUEENS, randomUnit, regionAt, TOWN_A, TOWN_B, WATER, WONDER_NAMES, type Castle,
 } from './gen';
 import { ihash, u01 } from './noise';
@@ -60,16 +60,16 @@ export function snap(seed: number, p: V3, coast: boolean, maxR = 900): V3 | null
     const steps = r ? Math.min(48, Math.max(8, Math.round(r / 6))) : 1;
     for (let a = 0; a < steps; a++) {
       const q = r ? offset(p, Math.cos(a / steps * Math.PI * 2) * r, Math.sin(a / steps * Math.PI * 2) * r) : p;
-      const t = baseTerrain(seed, q);
+      const t = layoutTerrain(seed, q);
       if (BLOCKED[t] || WATER[t]) continue;
       if (coast) {
         let wet = false;
-        for (let k = 0; k < 8 && !wet; k++) if (WATER[baseTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 3, Math.sin(k * Math.PI / 4) * 3))]) wet = true;
+        for (let k = 0; k < 8 && !wet; k++) if (WATER[layoutTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 3, Math.sin(k * Math.PI / 4) * 3))]) wet = true;
         if (!wet) continue;
       }
       // Room to stand: the tiles around must be walkable too.
       let open = 0;
-      for (let k = 0; k < 8; k++) { const tt = baseTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 2, Math.sin(k * Math.PI / 4) * 2)); if (!BLOCKED[tt]) open++; }
+      for (let k = 0; k < 8; k++) { const tt = layoutTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 2, Math.sin(k * Math.PI / 4) * 2)); if (!BLOCKED[tt]) open++; }
       if (open < 6) continue;
       const t2 = tileOf(q);
       return tileCenter(t2.face, t2.i, t2.j);
@@ -93,7 +93,7 @@ function shore(seed: number, sea: number, p: V3, a: number): V3 | null {
     // Near the coarse coastline: scan the real tiles along the ray for the last land before water.
     let land: V3 | null = null;
     for (let d = Math.max(0, r - 900); d <= r + 900; d += 3) {
-      const q = offset(p, Math.cos(a) * d, Math.sin(a) * d), t = baseTerrain(seed, q);
+      const q = offset(p, Math.cos(a) * d, Math.sin(a) * d), t = layoutTerrain(seed, q);
       if (WATER[t] && land) { const t2 = tileOf(land); return tileCenter(t2.face, t2.i, t2.j); }
       land = BLOCKED[t] || WATER[t] ? null : q;
     }

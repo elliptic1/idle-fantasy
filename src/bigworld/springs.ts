@@ -5,7 +5,7 @@
 // out, a little denser in the home lands, and one always a short walk from the home town.
 // Pure function of the world seed: each 2,048-tile cell of a cube face holds at most one, decided by
 // a hash; chunks ask only for the cell they lie in, so nothing is built up front.
-import { baseTerrain, BIOME, biomeAt, BLOCKED, CHUNK, offset, planet, regionAt, WATER } from './gen';
+import { layoutTerrain, BIOME, biomeAt, BLOCKED, CHUNK, offset, planet, regionAt, WATER } from './gen';
 import { ihash, u01 } from './noise';
 import { snap } from './places';
 import { angle, N, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
@@ -59,7 +59,7 @@ function cellSpring(seed: number, face: number, cx: number, cy: number): Spring 
   const pl = planet(seed);
   const near = angle(p, pl.spawn) * RADIUS < NEAR;
   if (u01(ihash(h, 3, 5)) < (near ? P_NEAR : P_FAR)) {
-    const t = baseTerrain(seed, p);
+    const t = layoutTerrain(seed, p);
     const home = homeSpring(seed);
     if (!BLOCKED[t] && !WATER[t] && !(home && angle(home.p, p) * RADIUS < 1500)) {
       s = { id: `spring:${face}:${ux}:${uy}`, name: nameOf(seed, p, h >>> 7), p, region: regionAt(seed, p), oasis: isOasis(seed, p) };

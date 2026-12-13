@@ -9,7 +9,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { angle, norm, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { rescueParty } from '../src/bigworld/migrate';
+import type { WorldSave } from '../src/bigworld/explore';
 import { DecideLog } from '../src/bigworld/decide-log';
 import { openGround } from './open-ground';
 
@@ -123,8 +125,21 @@ const FROZEN = [
     treasure: [0.6868507785318243, 0.012980048307139893, 0.7266825485562255], wander: [0.6868662126544428, 0.012962234265138657, 0.7266682780998476] },
 ] as const;
 
+/** A FROZEN stall moved with rescueParty onto open walkable ground if its spot is not that any more. */
+function moved<T extends (typeof FROZEN)[number]>(c: T): T {
+  const w = { p: [...c.p] as V3, f: [...c.f] as V3 } as unknown as WorldSave;
+  if (!rescueParty(c.seed, w)) return c;
+  const q = w.p as V3, sh = (v: readonly number[]) => norm([v[0] - c.p[0] + q[0], v[1] - c.p[1] + q[1], v[2] - c.p[2] + q[2]]);
+  const out = { ...c, p: q, e: { ...c.e, p: sh(c.e.p) } } as Record<string, unknown>;
+  if ('treasure' in c) { out.treasure = sh(c.treasure); out.wander = sh(c.wander); }
+  return out as unknown as T;
+}
+
 test('the sim stalls of seeds 7 and 11 (a passed-up group on the party\'s spot): the party gets going again', () => {
-  for (const c of FROZEN) {
+  for (const c0 of FROZEN) {
+    // Mountains-wide: the ranges grew and seed 11's spot is rock now; the same stall one rescue away
+    // (the party, the group, the chest and the wander point moved together onto open ground).
+    const c = moved(c0);
     const g = E.newGame(0, c.seed);
     for (const h of g.heroes) h.level = 30;
     const w = new World({ getContext: () => fakeCtx } as never, g, signals);
