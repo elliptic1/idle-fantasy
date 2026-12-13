@@ -47,6 +47,8 @@ export interface GlobeMarker {
 export interface GlobeScene {
   explorer: Explorer; terrain: GlobeTerrain; party: V3; heading: V3; pole: V3; spawn: V3;
   markers: GlobeMarker[]; selected?: string; trail?: V3[]; dest?: V3;
+  /** [mountains-wide] The planned way toward dest (world.wayAhead: the long route, round a range unless the pass is quicker); straight on from its end. Drawn when no `route` is given. */
+  way?: V3[] | null;
   /** t385u: a tapped spot (not a place) shown with a pin. */
   spot?: V3;
   /** Where the airship is parked (airship.ts): a little red balloon. */
@@ -595,16 +597,22 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   // The way ahead: to the "Walk there" destination (orange), else the intended great circle (yellow).
   if (s.route) s.route.under(ctx);
   if (s.dest && !s.route) {
-    const a0 = Math.acos(Math.max(-1, Math.min(1, dot(s.party, s.dest))));
-    const f = norm(cross(cross(s.party, s.dest), s.party));
     ctx.fillStyle = '#ffa040';
-    const steps = Math.min(400, Math.max(8, Math.round(a0 * k / 2)));
-    for (let i = 1; i < steps; i++) {
-      if ((i + Math.floor(s.time * 6)) % 3 === 0) continue;
-      const tt = a0 * i / steps;
-      const q: V3 = [s.party[0] * Math.cos(tt) + f[0] * Math.sin(tt), s.party[1] * Math.cos(tt) + f[1] * Math.sin(tt), s.party[2] * Math.cos(tt) + f[2] * Math.sin(tt)];
-      const sp = projectGlobe(v, q);
-      if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
+    const way = [...(s.way?.length ? s.way : [s.party]), s.dest];
+    let n = 0;
+    for (let w = 0; w + 1 < way.length; w++) {
+      const a = way[w], b = way[w + 1];
+      const a0 = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+      if (a0 < 1e-9) continue;
+      const f = norm(cross(cross(a, b), a));
+      const steps = Math.min(400, Math.max(w + 2 < way.length ? 1 : 8, Math.round(a0 * k / 2)));
+      for (let i = 1; i <= steps; i++, n++) {
+        if ((n + Math.floor(s.time * 6)) % 3 === 0) continue;
+        const tt = a0 * i / steps;
+        const q: V3 = [a[0] * Math.cos(tt) + f[0] * Math.sin(tt), a[1] * Math.cos(tt) + f[1] * Math.sin(tt), a[2] * Math.cos(tt) + f[2] * Math.sin(tt)];
+        const sp = projectGlobe(v, q);
+        if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
+      }
     }
   } else if (!s.dest) {
     const pc = norm([s.party[0] - s.pole[0] * dot(s.party, s.pole), s.party[1] - s.pole[1] * dot(s.party, s.pole), s.party[2] - s.pole[2] * dot(s.party, s.pole)]);

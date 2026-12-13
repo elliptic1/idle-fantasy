@@ -2,10 +2,11 @@
 // time on average (walking, fights and rests included), a little slower in deserts, swamps, snow and
 // highlands, faster on the open sea once it has a ship. The ETA on the Map and the offline walk use
 // the same numbers, so "~19 days" is what it really takes.
-import { biomeAt, coarseElevation, danger, PALETTE_SPEED, planet } from './gen';
+import { altitudeAt, biomeAt, coarseElevation, danger, PALETTE_SPEED, planet } from './gen';
+import { slopeCost } from './path';
 import { foeLevel } from '../economy';
 import { travelSpeed } from './level-gap';
-import { angle, RADIUS, walk, tangent, type V3 } from './sphere';
+import { angle, RADIUS, tileOf, walk, tangent, type V3 } from './sphere';
 import { IDLE_PACE, SEA_SPEED } from './pacing';
 export { IDLE_PACE, SEA_SPEED };
 
@@ -52,3 +53,21 @@ export function formatEta(sec: number) {
 
 /** Days of idle travel for d tiles at plain walking pace (rumours: "about a day's walk"). */
 export const daysFor = (tiles: number) => tiles / IDLE_PACE / 86400;
+
+/**
+ * [mountains-wide] Seconds of idle travel along a planned way (world.wayAhead: the long route, round a
+ * range unless the pass is quicker), each stretch at the pace the walk climbs or descends it (path.ts
+ * slopeCost, as the walk itself goes), then on from its end to b along the great circle. With no way
+ * planned, from `from` straight to b (etaSeconds).
+ */
+export function etaVia(seed: number, way: V3[] | null, from: V3, b: V3, maxSamples = 32, lv?: number) {
+  if (!way || way.length < 2) return etaSeconds(seed, from, b, maxSamples, lv);
+  const alt = (p: V3) => { const t = tileOf(p); return altitudeAt(seed, t.face, t.i, t.j); };
+  let t = 0, a0 = alt(way[0]);
+  for (let k = 1; k < way.length; k++) {
+    const d = angle(way[k - 1], way[k]) * RADIUS, a1 = alt(way[k]);
+    if (d > 1e-3) t += etaSeconds(seed, way[k - 1], way[k], 1, lv) * slopeCost((a1 - a0) / d);
+    a0 = a1;
+  }
+  return t + etaSeconds(seed, way[way.length - 1], b, maxSamples, lv);
+}

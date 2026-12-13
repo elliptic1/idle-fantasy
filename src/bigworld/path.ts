@@ -17,6 +17,21 @@ const STEP_Q = SLOPE_MAX * 4 + 1, STEP_QD = SLOPE_MAX * 4 * Math.SQRT2 + 1;
 export const tooSteep = (alt: ArrayLike<number> | undefined, i: number, j: number, diag: boolean) =>
   !!alt && Math.abs(alt[j] - alt[i]) > (diag ? STEP_QD : STEP_Q);
 
+/**
+ * Walking cost of a rise (mountains-wide, Todd 2026-12-12: "climbing a mountain is probably slower than
+ * walking around it"): each tile of altitude climbed costs CLIMB_K tiles of level walking, each tile
+ * descended DESCEND_K. The planners add it to every step, and the walk (world.ts) goes at
+ * 1 / slopeCost(rise per tile), so a route's cost is its walking time and the ETA matches the walk:
+ * a route goes round a range unless the pass over it is truly quicker.
+ */
+export const CLIMB_K = 1.6, DESCEND_K = 0.35;
+/** Walking time per tile (x level ground) at `rise` tiles of altitude per tile walked (negative: downhill). */
+export const slopeCost = (rise: number) => 1 + (rise > 0 ? CLIMB_K * rise : -DESCEND_K * rise);
+/** Extra cost (tiles of level walking) of a step that rises dh tiles. */
+const climbCost = (dh: number) => (dh > 0 ? CLIMB_K * dh : -DESCEND_K * dh);
+/** Altitudes for the climb cost only (no step refused), `per` tiles per grid cell: the long route's coarse grid. */
+export interface Climb { alt: ArrayLike<number>; per: number }
+
 export interface Cell { x: number; y: number }
 const SQRT2 = Math.SQRT2;
 
@@ -83,7 +98,7 @@ export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, 
         // No corner cutting past blocked tiles.
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
-        const ng = g[i] + (dx && dy ? SQRT2 : 1);
+        const ng = g[i] + (dx && dy ? SQRT2 : 1) + (alt ? climbCost((alt[j] - alt[i]) / 4) : 0);
         if (ng < g[j]) { g[j] = ng; from[j] = i; push(ng + h(j), j); }
       }
     }
@@ -115,7 +130,9 @@ export function lineClear(tiles: Uint8Array, size: number, x0: number, y0: numbe
  * of them. A blocked start cell is still expanded, so a party standing on a cliff edge walks off it.
  */
 export interface Flood { size: number; dist: Float32Array; from: Int32Array; start: number }
-export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>): Flood {
+export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>, climb?: Climb): Flood {
+  // Climbing costs (slopeCost): the chart's altitudes (quarter tiles), or a coarse grid's own.
+  const ca = climb ? climb.alt : alt, cs = climb ? 1 / climb.per : 0.25;
   const n = size * size;
   const dist = new Float32Array(n).fill(Infinity);
   const from = new Int32Array(n).fill(-1);
@@ -170,7 +187,7 @@ export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = s
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
         // A trail cell off its drawn path (Chart.path, pass 6) costs as open ground: the party keeps to the path.
         const cj = path && tiles[j] === Tile.Road && !path[j] ? cost[Tile.Ground] : cost[tiles[j]];
-        const nd = dist[i] + (dx && dy ? SQRT2 : 1) * cj;
+        const nd = dist[i] + ((dx && dy ? SQRT2 : 1) + (ca ? climbCost((ca[j] - ca[i]) * cs) : 0)) * cj;
         if (nd < dist[j]) { dist[j] = nd; from[j] = i; push(nd, j); }
       }
     }
@@ -226,8 +243,8 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
  * the nearest reachable cell instead of a detour off the chart.
  * `alt` (chart altitudes, quarter tiles): steps steeper than SLOPE_MAX are not walked (tooSteep).
  */
-export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { x: number; y: number }, side = 0, final = false, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>): RoutePlan {
-  const fl = flood(tiles, size, start, maxNodes, alt, cost, path);
+export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { x: number; y: number }, side = 0, final = false, maxNodes = size * size, alt?: ArrayLike<number>, cost: ArrayLike<number> = TILE_COST, path?: ArrayLike<number>, climb?: Climb): RoutePlan {
+  const fl = flood(tiles, size, start, maxNodes, alt, cost, path, climb);
   const gx = Math.floor(goal.x), gy = Math.floor(goal.y);
   const inside = gx >= 0 && gy >= 0 && gx < size && gy < size;
   if (inside && fl.dist[gy * size + gx] < Infinity) return { cells: traceRoute(fl, { x: gx, y: gy }), kind: 'goal', turn: 0 };
@@ -256,8 +273,8 @@ export function planRoute(tiles: Uint8Array, size: number, start: Cell, goal: { 
       // Keep to the committed side unless this exit is nearly straight on.
       // An exit high up a range (its altitude over the start's) costs a little: what lies past the
       // chart's edge is unknown, and a climb toward it may well end at a wall (the long route checks).
-      const climb = alt ? Math.max(0, alt[i] - alt[fl.start]) / 4 : 0;
-      const s = Math.abs(t) + (side && Math.sign(t) !== side && Math.abs(t) > 0.3 ? Math.PI : 0) + fl.dist[i] * 1e-4 + climb * EXIT_CLIMB;
+      const up = alt ? Math.max(0, alt[i] - alt[fl.start]) / 4 : 0;
+      const s = Math.abs(t) + (side && Math.sign(t) !== side && Math.abs(t) > 0.3 ? Math.PI : 0) + fl.dist[i] * 1e-4 + up * EXIT_CLIMB;
       if (s < bestS) { bestS = s; best = i; bestT = t; }
     }
     if (best >= 0) {

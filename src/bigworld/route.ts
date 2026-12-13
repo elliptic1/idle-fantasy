@@ -15,7 +15,7 @@
 // along it, with the very rules the walk uses (path.ts flood: BLOCKED tiles and tooSteep steps). A
 // coarse route with no way through on the tiles has the cells where the check stalls blocked and is
 // planned again, until one goes through; the party is only ever handed a route it can finish.
-import { baseTerrain, BLOCKED, Tile, TILE_KINDS, trailCorridor, walkSample } from './gen';
+import { altitudeAt, baseTerrain, BLOCKED, Tile, TILE_KINDS, trailCorridor, walkSample } from './gen';
 import { inMoat, nearMoat } from './ember-isle';
 import { flood, planRoute, TILE_COST, traceRoute, type Cell, type RoutePlan } from './path';
 import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tileOf, type V3 } from './sphere';
@@ -49,6 +49,8 @@ export type FineSampler = (face: number, i: number, j: number, out: { tile: numb
 
 export class LongRoute {
   readonly tiles = new Uint8Array(LONG * LONG);
+  /** Altitude (tiles) at each coarse cell's centre: climbing costs (path.ts slopeCost), so a route goes round a range unless the pass is quicker. */
+  readonly alts = new Float32Array(LONG * LONG);
   state: LongState = 'idle';
   /** What the route serves (the goal it was asked for) and the plan found. */
   goal: V3 | null = null;
@@ -83,7 +85,10 @@ export class LongRoute {
   /** `fineSample`: tile class and altitude of a tile for the crossing pass (gen.walkSample by default; none with a custom `sample` unless given). */
   private readonly corridor: (p: V3) => boolean;
   private readonly fineSample: FineSampler | null;
-  constructor(readonly seed: number, private readonly sample?: (p: V3) => number, corridor?: (p: V3) => boolean, fineSample?: FineSampler | null) {
+  /** `altitude(p)`: altitude (tiles) under p for the climb costs (gen.altitudeAt by default; level with a custom `sample` unless given). */
+  private readonly altitude: ((p: V3) => number) | null;
+  constructor(readonly seed: number, private readonly sample?: (p: V3) => number, corridor?: (p: V3) => boolean, fineSample?: FineSampler | null, altitude?: ((p: V3) => number) | null) {
+    this.altitude = altitude !== undefined ? altitude : sample ? null : p => { const t = tileOf(p); return altitudeAt(seed, t.face, t.i, t.j); };
     this.corridor = corridor ?? (sample ? () => false : p => trailCorridor(seed, p));
     this.fineSample = fineSample !== undefined ? fineSample : sample ? null : (face, i, j, out) => walkSample(seed, face, i, j, out);
   }
@@ -133,6 +138,7 @@ export class LongRoute {
       let lava = 0;
       for (const [u, v] of QUAD) { const q = this.point(x, y, u, v); hits += BLOCKED[this.sample ? this.sample(q) : baseTerrain(this.seed, q)]; if (moat && inMoat(this.seed, q)) lava++; }
       this.tiles[this.next] = lava ? Tile.Mountain : hits < 2 ? Tile.Ground : this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
+      this.alts[this.next] = this.altitude && !BLOCKED[this.tiles[this.next]] ? this.altitude(this.point(x, y)) : 0;
       this.next++;
       if (++done >= cells || ((done & 7) === 0 && performance.now() - t0 > budgetMs)) return false;
     }
@@ -161,7 +167,7 @@ export class LongRoute {
   private planCoarse() {
     const s = this.cell(this.from), g = this.cell(this.goal!);
     const start = { x: Math.max(0, Math.min(LONG - 1, Math.floor(s.x))), y: Math.max(0, Math.min(LONG - 1, Math.floor(s.y))) };
-    this.plan = planRoute(this.tiles, LONG, start, g, this.side, this.final, LONG * LONG, undefined, LONG_COST);
+    this.plan = planRoute(this.tiles, LONG, start, g, this.side, this.final, LONG * LONG, undefined, LONG_COST, undefined, this.altitude ? { alt: this.alts, per: CELL } : undefined);
     this.path = this.plan.cells.map(c => this.point(c.x, c.y));
     this.path[0] = this.from;
     if (this.plan.kind === 'goal') this.path[this.path.length - 1] = this.goal!;
@@ -321,6 +327,12 @@ export class LongRoute {
   }
 
   // ---- following ---------------------------------------------------------------------------
+
+  /** The route still ahead of p (from the point after the nearest one on it): the Map's dotted line and the ETA. */
+  ahead(p: V3) {
+    this.track(p);
+    return this.path.slice(this.at + 1);
+  }
 
   /** Tiles from p to the route's end, following the route from the nearest point on it. */
   remaining(p: V3) {

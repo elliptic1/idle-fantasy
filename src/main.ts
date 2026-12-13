@@ -34,7 +34,7 @@ import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReve
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
-import { etaSeconds, formatEta } from './bigworld/travel';
+import { etaSeconds, etaVia, formatEta } from './bigworld/travel';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
@@ -556,7 +556,7 @@ function hudDest() {
   el.hidden = !d;
   if (!d) { byId('hurry').hidden = true; return; }
   const now = performance.now();
-  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaSeconds(game.seed, world.pos, d.p, 12, partyLevel(game)); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
+  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaVia(game.seed, world.wayAhead(), world.pos, d.p, 12, partyLevel(game)); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
   // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
   const hb = byId('hurry');
   // Explore mode: the chip names the area, not a waypoint (and there is nothing to hurry to).
@@ -1511,7 +1511,7 @@ function showMap() {
       const rv = routeView(), info = `${formatTiles(routeInfo.tiles)} · ${shortEta(routeInfo.eta)}`;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, way: world.wayAhead(), time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
         sled: game.vitals?.ko.filter(Boolean).length ?? 0,
         route: {

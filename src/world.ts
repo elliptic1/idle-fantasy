@@ -17,7 +17,7 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { altitudeAt, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -52,7 +52,7 @@ import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOp
 import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
 import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
-import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/path';
+import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
@@ -158,6 +158,8 @@ const WANDER_CLIMB = 5;
 const CLIMB_GRADE = 0.9, CLIMB_OFF = 3, CLIMB_MAX = 300, CLIMB_REST = 30, CLIMB_FOE = 8;
 /** [mountain-wide] Bearing (rad) to the next path node past which, on a mountain path, the party slows to turn round first (a hairpin). */
 const HAIRPIN_A = 1.2;
+/** [mountains-wide] The straight way on is looked at this far (tiles, inside the long route's reach) for ranges; up and down more than RELIEF_MIN tiles plans the long route, at most every RELIEF_EVERY s. */
+const RELIEF_REACH = 220, RELIEF_MIN = 24, RELIEF_EVERY = 20;
 /** A chart route toward a point off the chart that climbs this many tiles asks for the long route (route.ts). */
 const CLIMB_LONG = 4;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -1360,7 +1362,10 @@ export class World {
     else if (!this.battle && !this.resting && !this.opening && !this.vscene && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
-      const grade = a0 >= 0 && a1 >= 0 ? Math.max(0, a1 - a0) : 0;
+      const rise = a0 >= 0 && a1 >= 0 ? clamp(a1 - a0, -SLOPE_MAX, SLOPE_MAX) : 0, grade = Math.max(0, rise);
+      // [mountains-wide] Pace on the slope as the planners cost it (path.ts slopeCost): a climb is slow
+      // going, so a route over a range is taken only when it is truly quicker than the way round.
+      this.slopePace += (1 / slopeCost(rise) - this.slopePace) * Math.min(1, dt * 4);
       // Biomes set the pace too (rev 7, design §11.2): deserts, swamps, snow and highlands are slower going.
       // Climbing (a steep rise ahead): slower still, shorter steps, the party bunched up (drawWorld).
       this.climb += (clamp((grade - 0.35) / 1.4, 0, 1) - this.climb) * Math.min(1, dt * 3);
@@ -1372,7 +1377,7 @@ export class World {
       // [level-gap] On foot in lands the party has far outgrown, the walk speeds up (level-gap.ts).
       // Walking up to a chest, foe or traveller close by (seek.ts) is the normal pace: it turns and arrives as before.
       this.gapMul = easeSpeed(this.gapMul, this.boat || this.inside || this.inTown || this.seekTarget ? 1 : travelSpeedAt(g, this.placeLevel), dt);
-      const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
+      const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * this.slopePace;
       // Face the way first (facing.ts): far off its body facing the party stops and turns in place, and
       // only walks on (walk cycle and all) once it roughly faces its way. The camera follows that body
       // loosely (loosecam.ts), so the party may walk across or toward the screen, shown side-on or face on.
@@ -2180,6 +2185,10 @@ export class World {
     for (let i = 0; i < this.path.length; i++) { const d = angle(this.pos, this.path[i]); if (d < bd) { bd = d; best = i; } }
     return best;
   }
+  /** [mountains-wide] No route planned for the climb ahead (reliefAhead) before this clock. */
+  private reliefFree = 0;
+  /** [mountains-wide] Walking pace on the slope underfoot (1 / path.ts slopeCost, eased). */
+  private slopePace = 1;
   private pathHold: { since: number; lastOn: number } | null = null;
   private climbAt = 0;
   private climbFree = 0;
@@ -2710,6 +2719,40 @@ export class World {
       return;
     }
     if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') L.request(p, goal ?? this.intendedPoint(300), this.detourSide, !!goal);
+    else if (L.state === 'idle' && goal && !this.hold && this.clock >= this.reliefFree) {
+      // [mountains-wide] The way on climbs a range: plan the long route now, round it unless the pass is quicker.
+      const climbs = this.reliefAhead(goal);
+      this.reliefFree = this.clock + (climbs ? RELIEF_EVERY : 5);
+      if (climbs) {
+        L.request(p, goal, 0, true);
+        this.decide('long', 'the way on climbs a range: plan the long route (round it unless the pass is quicker)');
+      }
+    }
+  }
+
+  /**
+   * [mountains-wide] Whether the straight way to `goal` (as far as the long route reaches) goes up and
+   * down more than RELIEF_MIN tiles: then the long route, which costs the climbing (path.ts slopeCost),
+   * plans the way, and the Map shows it (Todd 2026-12-12: "is our fastest path really going to be to go
+   * up and down that mountain two times instead of just walking around it?").
+   */
+  private reliefAhead(goal: V3) {
+    const p = this.pos, d = Math.min(angle(p, goal) * RADIUS, RELIEF_REACH);
+    if (d < 30) return false;
+    const f = tangent(p, [goal[0] - p[0], goal[1] - p[1], goal[2] - p[2]]), seed = this.game.seed;
+    let relief = 0, last = NaN;
+    for (let t = 0; t <= d; t += 4) {
+      const q = tileOf(walk(p, f, t).p), a = altitudeAt(seed, q.face, q.i, q.j);
+      if (last === last) relief += Math.abs(a - last);
+      last = a;
+    }
+    return relief > RELIEF_MIN;
+  }
+
+  /** [mountains-wide] The way the walk is planned to take, from the party on (the long route ahead), or null when it walks straight on: the Map's dotted line and the ETA. */
+  wayAhead(): V3[] | null {
+    const L = this.longRoute;
+    return this.longOn && L && L.path.length ? [this.pos, ...L.ahead(this.pos)] : null;
   }
 
   /** A detour that has got no closer for a long while: try the other way once, then give up on it. */
@@ -5363,13 +5406,21 @@ export class World {
     };
     const dest = this.game.world!.dest;
     if (ov > 0 && dest) {
-      // Dotted path: dots every few tiles along the way, marching toward the destination.
-      const total = angle(p, dest.p) * RADIUS;
+      // Dotted path: dots every few tiles along the way, marching toward the destination. [mountains-wide]
+      // Along the planned way (the long route, round a range unless the pass is quicker), then straight on.
+      const way = [...(this.wayAhead() ?? [p]), dest.p];
       const gap = Math.max(1.5, cam.dp / 14), off = (this.clock * 3) % gap;
-      const dir = tangent(p, [dest.p[0] - p[0], dest.p[1] - p[1], dest.p[2] - p[2]]);
       ctx.globalAlpha = 0.9 * ov;
-      for (let t = 1.5 + off, n = 0; t < Math.min(total, 1500) && n < 160; t += gap * (1 + t / 400), n++) {
-        const s = spotOf(walk(p, dir, t).p);
+      let seg = 0, segAt = 0, segLen = angle(way[0], way[1]) * RADIUS;
+      const along = (t: number): V3 | null => {
+        while (t - segAt > segLen) { if (++seg >= way.length - 1) return null; segAt += segLen; segLen = angle(way[seg], way[seg + 1]) * RADIUS; }
+        const a = way[seg], b = way[seg + 1];
+        return segLen < 1e-6 ? a : walk(a, tangent(a, [b[0] - a[0], b[1] - a[1], b[2] - a[2]]), t - segAt).p;
+      };
+      for (let t = 1.5 + off, n = 0; t < 1500 && n < 160; t += gap * (1 + t / 400), n++) {
+        const q = along(t);
+        if (!q) break;
+        const s = spotOf(q);
         if (!s || s.y < 40 || s.y > H || s.x < 0 || s.x > W) continue;
         const r = s.d < cam.dp + 30 ? 2 : 1;
         box(ctx, ink, Math.round(s.x) - r, Math.round(s.y) - r, r * 2 + 1, r * 2 + 1);
