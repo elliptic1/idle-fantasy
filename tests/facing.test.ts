@@ -78,7 +78,9 @@ function watch(W: Record<string, any>, w: InstanceType<typeof World>, frames: nu
     each?.(f);
     const p0 = W.game.world.p as V3;
     w.update(DT, steer(f));
-    const p1 = W.game.world.p as V3, u = W.camUp as V3 | null;
+    // The party faces where it walks: steps are measured from its body facing (the camera now follows
+    // that body loosely, loosecam.ts, so the party may cross the screen side-on or face on).
+    const p1 = W.game.world.p as V3, u = (W.bodyUp ?? W.camUp) as V3 | null;
     if (W.battle) { W.battle.hp = Math.min(W.battle.hp, 1); continue; }
     if (W.revealing) w.skipReveal();
     if (!u || W.travel || W.inside || p0 === p1 || angle(p0, p1) * RADIUS < 1e-6) continue;
@@ -135,4 +137,47 @@ test('overworld: a warp lands facing the way on (no turn in place)', () => {
   w.jump(p, f);
   const u = W.camUp as V3;
   assert.ok(Math.abs(stepAngle(p, walk(p, wd.f, 0.1).p, u)) < 1e-6);
+});
+
+// ---- the loose camera on the real overworld (Todd 2026-12-12) ---------------------------------------
+test('overworld: the camera never whips round (autopilot, chests, foes, steering), and the heroes show the side the camera sees', async () => {
+  const { MAX_RATE } = await import('../src/bigworld/loosecam');
+  const { spriteFacing } = await import('../src/bigworld/facing');
+  for (const seed of [4242, 77]) {
+    const { w, W } = makeWorld(seed);
+    let worst = 0, prevU: V3 | null = null, prevP: V3 | null = null, sides = 0, fronts = 0, frames = 0;
+    for (let f = 0; f < 30 * 90; f++) {
+      w.update(DT, f > 30 * 30 && f < 30 * 34 ? 1 : f > 30 * 60 && f < 30 * 62 ? -1 : 0);
+      W.cameraUp();   // as draw() does every frame (the headless World draws nothing)
+      if (W.battle) { W.battle.hp = Math.min(W.battle.hp, 1); prevU = null; continue; }
+      if (W.revealing) w.skipReveal();
+      const p = W.game.world.p as V3, u = W.camUp as V3 | null;
+      if (!u || W.travel || W.inside || W.boat || W.flight) { prevU = null; continue; }
+      if (prevU && prevP && angle(prevP, p) * RADIUS < 1) {
+        const a = Math.abs(stepAngle(p, walk(p, tangent(p, prevU), 0.01).p, u));
+        worst = Math.max(worst, a / DT);
+      }
+      prevU = u; prevP = p;
+      // The sprite pick follows the body's angle from the camera.
+      const rel = W.bodyRel as number, face = spriteFacing(rel, 'up');
+      frames++;
+      if (face === 'left' || face === 'right') sides++;
+      if (face === 'down') fronts++;
+      if (Math.abs(rel) < 40 * DEG) assert.equal(face, 'up');
+      if (Math.abs(rel) > 140 * DEG) assert.equal(face, 'down');
+    }
+    assert.ok(worst <= MAX_RATE * 1.05 + 1e-6, `camera turned at most ${(worst / DEG).toFixed(0)}°/s (seed ${seed})`);
+    assert.ok(frames > 30 * 40, `watched ${frames} frames`);
+    void sides; void fronts;
+  }
+});
+
+test('overworld: a warp snaps the loose camera and the body behind the party', () => {
+  const { w, W, g } = makeWorld();
+  for (let f = 0; f < 30 * 5; f++) w.update(DT, 0);
+  const wd = g.world!;
+  const p = walk(wd.p, turn(wd.p, wd.f, 2), 30).p, f = turn(p, tangent(p, [0, 0, 1]), 2.5);
+  w.jump(p, f);
+  assert.ok(Math.abs(W.bodyRel) < 1e-9, 'the body faces screen-up');
+  assert.deepEqual({ ...W.loose }, { sx: 0, sy: 1, v: 0, sweep: false });
 });

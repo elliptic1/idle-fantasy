@@ -39,7 +39,8 @@ import { laneAlpha, laneBox, laneStep, type Box } from './bigworld/lane';
 import { Prop } from './bigworld/flora';
 import { bigTree, speciesFor } from './bigworld/trees';
 import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
-import { camAim, camStep, walkGate } from './bigworld/facing';
+import { camAim, camStep, spriteFacing, walkGate } from './bigworld/facing';
+import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
@@ -88,7 +89,7 @@ import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensu
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
-  boatPose, drawHero, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
+  boatPose, drawHero, drawHeroFacing, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
   spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
@@ -568,6 +569,17 @@ export class World {
   private inside: Inside | null = null;
   /** Camera up vector (parallel-transported) and the party's recent positions (followers walk on them). */
   private camUp: V3 | null = null;
+  /**
+   * The party's body facing (Todd 2026-12-12, loose camera): it turns quickly to face where the party
+   * walks (facing.ts, the law the camera itself used to follow); the camera follows it loosely (loosecam.ts),
+   * and the heroes show their back, side or front by how it sits from the camera's screen-up.
+   */
+  private bodyUp: V3 | null = null;
+  private readonly loose = looseCam();
+  /** Last time the player dragged to steer (the camera follows a steer sooner). */
+  private steerAt = -1e9;
+  /** The heroes' on-screen facing on the overworld (spriteFacing, with its hysteresis). */
+  private partyFace: Facing = 'up';
   private camClock = 0;
   /** Real horizon (design §3.2): heightfield cache, the cached terrain layer and what was drawn last. */
   // Chase camera (design §3.3).
@@ -859,6 +871,7 @@ export class World {
     const w = this.game.world!;
     w.p = p; w.f = tangent(p, f);
     this.camUp = w.f;   // land facing the way on (no turn-in-place after a warp or a doorway)
+    this.bodyUp = w.f; looseReset(this.loose); this.partyFace = 'up';   // a warp snaps the loose camera too
     this.pole = norm(cross(w.p, w.f));
     w.pole = this.pole;
     this.path = [];
@@ -1221,6 +1234,7 @@ export class World {
     if (steer) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
+      this.steerAt = this.clock;
       turnBy = steer * TURN_RATE * dt;
       // t379u: a long drag takes over from "Walk there". The story's own walk is not cancelled (the
       // quest would set it again every tick, and each cancel used to queue another toast): the
@@ -1276,10 +1290,11 @@ export class World {
       // Walking up to a chest, foe or traveller close by (seek.ts) is the normal pace: it turns and arrives as before.
       this.gapMul = easeSpeed(this.gapMul, this.boat || this.inside || this.inTown || this.seekTarget ? 1 : travelSpeedAt(g, this.placeLevel), dt);
       const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * Math.max(0.6, 1 / (1 + 0.06 * grade)) * (1 - 0.3 * this.climb);
-      // Face the way first (facing.ts): far off screen-up the party stops and turns in place while the
-      // camera swings round, and only walks on (walk cycle and all) once it roughly faces its way.
-      this.cameraUp();   // the camera turns with the party even when no frame is drawn (draw calls it too)
-      const gateOf = (f: V3) => walkGate(this.relToView(w.p, f));
+      // Face the way first (facing.ts): far off its body facing the party stops and turns in place, and
+      // only walks on (walk cycle and all) once it roughly faces its way. The camera follows that body
+      // loosely (loosecam.ts), so the party may walk across or toward the screen, shown side-on or face on.
+      this.cameraUp();   // the body and camera turn even when no frame is drawn (draw calls it too)
+      const gateOf = (f: V3) => walkGate(this.relToBody(w.p, f));
       const gate = gateOf(w.f);
       let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
       let went = step * gate;
@@ -4566,10 +4581,16 @@ export class World {
           }, 0, true);
         }
       } else {
-        const f = this.heading;
-        const turnA = clamp(Math.atan2(dot(f, right), dot(f, up)), -0.8, 0.8);
+        // The loose camera (loosecam.ts): the party's body may face across or toward the screen. The
+        // formation is laid out along the body's facing (rotated by beta from the camera's forward), and
+        // the heroes show the matching back / side / front sprites (spriteFacing).
+        const beta = this.bodyRel, cb = Math.cos(beta), sb = Math.sin(beta);
+        const bfx = g3.fx * cb + g3.rx * sb, bfy = g3.fy * cb + g3.ry * sb, brx = g3.rx * cb - g3.fx * sb, bry = g3.ry * cb - g3.fy * sb;
+        if (!b && !this.campScene.shown) this.partyFace = spriteFacing(beta, this.partyFace);
+        const face = this.partyFace;
+        const turnA = clamp(this.bodyUp ? this.relToBody(p, this.heading) : Math.atan2(dot(this.heading, right), dot(this.heading, up)), -0.8, 0.8);
         this.updateRoom(dt, pc, Math.abs(turnA));
-        // The line pivots a little toward the heading (the camera catches up and it straightens again).
+        // The line pivots a little toward the heading (the body catches up and it straightens again).
         const spots = formation(this.clock, this.room, turnA * 0.35, this.spots);
         (this.drift ??= new Drift(hash(g.seed, 0x5a, 3))).apply(spots, dt, this.moving, this.room);
         // Climbing, the party bunches up: a hero a tile ahead on a steep slope stood a whole ledge higher.
@@ -4584,7 +4605,7 @@ export class World {
         const hrl = Math.hypot(hrx, hry) || 1; hrx /= hrl; hry /= hrl;
         for (let i = 0; i < 4; i++) {
           const sp = spots[i], q = this.stepBase[i];
-          q.x = pc.x + g3.fx * sp.fwd + g3.rx * sp.lat; q.y = pc.y + g3.fy * sp.fwd + g3.ry * sp.lat;
+          q.x = pc.x + bfx * sp.fwd + brx * sp.lat; q.y = pc.y + bfy * sp.fwd + bry * sp.lat;
         }
         const obsNear = this.nearFeet(pc);
         // A group the party passes up: the heroes dodge round it (soft, contact.ts); touching it is a fight.
@@ -4643,7 +4664,7 @@ export class World {
             // Wading (water.ts): the water line cuts the heroes off at the knees or the waist.
             const wl = this.wade > 0.03 && !fall && !hop ? waterLine(this.wade) : 0;
             if (wl) { ctx.save(); ctx.beginPath(); ctx.rect(-40, -90, 80, 90 - wl); ctx.clip(); }
-            drawHero(ctx, g, i, null, still || hop ? 0 : this.walkT + i * 0.031);
+            drawHeroFacing(ctx, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
             if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
           }, 0, true);
@@ -5018,27 +5039,55 @@ export class World {
     return Math.atan2(dot(f, r), dot(f, u));
   }
 
+  /** Signed angle (rad, + = right) of heading f at p from the party's body facing. */
+  private relToBody(p: V3, f: V3) {
+    const u = tangent(p, this.bodyUp ?? this.camUp!), r = norm(cross(u, p));
+    return Math.atan2(dot(f, r), dot(f, u));
+  }
+
+  /** Signed angle (rad, + = right) of the party's body facing from the camera's screen-up (0 = seen from behind). */
+  get bodyRel(): number {
+    const p = this.pos;
+    if (!this.camUp || !this.bodyUp) return 0;
+    const a = this.relToView(p, tangent(p, this.bodyUp));
+    return Number.isFinite(a) ? a : 0;
+  }
+
   /** Screen "up" on the sphere: parallel-transported from the last frame (the party's heading at first). */
   private cameraUp(): V3 {
     const p = this.pos;
     let u = this.camUp ? tangent(p, this.camUp) : this.heading;
     if (!u.every(Number.isFinite) || Math.hypot(...u) < 0.5) u = this.heading;
-    // Ease toward the intended heading (never the meander), so what the party travels toward stands on
-    // the horizon (design §3.2), but never far off the way the party actually walks: the heroes are
-    // drawn from behind, so the camera is how they turn (facing.ts). A small drift eases at up to
-    // 50°/s; a real turn (a foe or chest close beside or behind) swings round quickly.
+    let b = this.bodyUp ? tangent(p, this.bodyUp) : u;
+    if (!b.every(Number.isFinite) || Math.hypot(...b) < 0.5) b = u;
+    const rot = (v: V3, r: V3, a: number) => tangent(p, [v[0] * Math.cos(a) + r[0] * Math.sin(a), v[1] * Math.cos(a) + r[1] * Math.sin(a), v[2] * Math.cos(a) + r[2] * Math.sin(a)]);
+    // The party's body turns to face where it walks (the old camera law, facing.ts): a small drift eases
+    // at up to 50°/s; a real turn (a foe or chest close beside or behind) swings round quickly. The
+    // camera then follows the body loosely (loosecam.ts, Todd 2026-12-12): glances and quick turns
+    // barely move it; a heading kept for a second or so and it sweeps round behind, at most 80°/s.
+    // It still aims at the intended heading (never the meander) within FACE_LEAD of the body, so what
+    // the party travels toward stands on the horizon (design §3.2).
     const dt = clamp(this.clock - this.camClock, 0, 0.1);
     this.camClock = this.clock;
     const fi = tangent(p, cross(this.pole, p)), fw = this.heading;
     // ...and the camera holds its view for the whole scene (zoom in, rest, zoom out), like a fight.
     if (!this.battle && !this.defeat && !(!this.inside && this.campScene.shown) && fi.every(Number.isFinite)) {
+      if (fw.every(Number.isFinite)) {
+        const rb = norm(cross(b, p));
+        b = rot(b, rb, camStep(Math.atan2(dot(fw, rb), dot(fw, b)), dt));
+      }
       const r = norm(cross(u, p));
       const ai = Math.atan2(dot(fi, r), dot(fi, u));
-      const a = fw.every(Number.isFinite) ? camAim(Math.atan2(dot(fw, r), dot(fw, u)), ai) : ai;
-      const step = camStep(a, dt);
-      u = tangent(p, [u[0] * Math.cos(step) + r[0] * Math.sin(step), u[1] * Math.cos(step) + r[1] * Math.sin(step), u[2] * Math.cos(step) + r[2] * Math.sin(step)]);
-    }
+      const a = camAim(Math.atan2(dot(b, r), dot(b, u)), ai);
+      // Afloat or aloft the vessel is drawn from behind only: the camera stays at its stern (the old law).
+      const vessel = this.boat || !!this.flight;
+      let step: number;
+      if (vessel) { step = camStep(a, dt); looseReset(this.loose); }
+      else step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
+      u = rot(u, r, step);
+    } else this.loose.v = 0;   // a fight, a rest or a defeat: the view holds still, and starts again from rest
     this.camUp = u;
+    this.bodyUp = b;
     // The look-around (lookout.ts): the view pans off the road and back; the heading itself is kept.
     if (this.lookout && !this.campScene.shown) {
       const yaw = lookoutYaw(this.lookout.t, this.lookout.dur), r = norm(cross(u, p));

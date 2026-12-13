@@ -952,6 +952,21 @@ export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, po
   }
   ctx.restore();
 }
+/**
+ * The overworld party seen from any side (Todd 2026-12-12, loose camera): `face` is how the hero sits
+ * from the camera ('up' = from behind, the usual chase view; 'down' = facing us; 'left' / 'right' side-on,
+ * the left view the right one mirrored). The back view, a victory dance and kneeling at a chest stay
+ * with drawHero; the other views draw the walker sprites (art.ts) with the same walk / idle frames.
+ */
+export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: 'up' | 'down' | 'left' | 'right', clock: number) {
+  if (face === 'up' || victoryOn || i === reachHero || portraitP !== -1) { drawHero(ctx, g, i, null, clock); return; }
+  const adult = isPromoted(g, i), dress = heroDress(g, i);
+  const pose = idleOn[i] || clock === 0 ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : POSE.WALK + walkFrame(clock + i / 11);
+  box(ctx, '#00000038', -6, -1, 12, 3);
+  drawTurned(ctx, g, i, { face, pose, lift: 0, dx: 0 }, adult, dress, adult ? -37 : -34);
+  const hp = shownHeroHp(i);
+  if (hp < 0.995) hpBar(ctx, hp);
+}
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
   const adult = isPromoted(g, i);   // [jobs] class change: grown-up sprite

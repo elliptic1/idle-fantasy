@@ -59,3 +59,23 @@ export function walkGate(rel: number) {
   if (a >= WALK_STOP - 1e-9) return 0;
   return 1 - (a - WALK_FULL) / (WALK_STOP - WALK_FULL);
 }
+
+/**
+ * Which way a hero shows on screen (walk-facing.ts Facing) when the party's body faces `rel` (rad, + =
+ * right) from the camera's screen-up (Todd 2026-12-12: with the loose camera "we would get to see the
+ * other sprites that show them sideways and facing us"): within 45° the back ('up'), past 135° the front
+ * ('down'), in between the side it turns to. HYST keeps the last one a little past a boundary, so a
+ * heading that hovers at 45° does not flicker between the back and the side.
+ */
+export const FACE_HYST = 10 * DEG;
+export function spriteFacing(rel: number, last: 'up' | 'down' | 'left' | 'right' = 'up'): 'up' | 'down' | 'left' | 'right' {
+  const a = wrap(rel), m = Math.abs(a);
+  const pick = (h: number): 'up' | 'down' | 'left' | 'right' => m <= 45 * DEG + h ? 'up' : m >= 135 * DEG - h ? 'down' : a > 0 ? 'right' : 'left';
+  const plain = pick(0);
+  if (plain === last) return last;
+  // Hold the last facing while within FACE_HYST of the boundary it would cross.
+  if (last === 'up' && m <= 45 * DEG + FACE_HYST) return 'up';
+  if (last === 'down' && m >= 135 * DEG - FACE_HYST) return 'down';
+  if ((last === 'left' || last === 'right') && m > 45 * DEG - FACE_HYST && m < 135 * DEG + FACE_HYST && (last === 'right') === (a > 0)) return last;
+  return plain;
+}
