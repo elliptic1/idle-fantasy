@@ -1,0 +1,35 @@
+name: Play listing icon and status (one-off)
+
+# One-off: runs on every push to the play-listing-icon-status branch. MODE comes from a file
+# scripts/play-listing-mode.txt in that branch (report | upload-icon).
+# Uses the same PLAY_SERVICE_ACCOUNT_JSON secret as play-internal.yml. Never prints secrets.
+# mode=report : read-only. Opens an edit, reads tracks/listings/images, deletes the edit.
+# mode=upload-icon : replaces ONLY the en-US hi-res store icon with
+#   docs/brand/app-icon-sword/big-sword/concept-big-sword-play-512.png, commits the edit,
+#   then re-reads to verify. Touches no text, screenshots or tracks.
+on:
+  push:
+    branches: [play-listing-icon-status]
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          MODE: ${{ vars.PLAY_ICON_MODE || 'report' }}
+        run: |
+          python3 -m pip install --quiet google-auth requests pillow
+          MODE="$(cat scripts/play-listing-mode.txt 2>/dev/null || echo report)" python3 scripts/play-listing-icon-status.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: play-listing-icons
+          path: out/
+          if-no-files-found: ignore
