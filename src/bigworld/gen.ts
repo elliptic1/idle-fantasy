@@ -532,6 +532,10 @@ export function walkSample(seed: number, face: number, i: number, j: number, out
   const th = inRange(f, sea, sh) ? trailHeight(seed, sea, face, i, j, h, sl, gi, gj, sh) : NaN;
   out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
   out.alt = th === th ? trailGround(h, th, sl) : h;
+  // Towns' and castles' walls (structures.ts) as tileAt stamps them: the long route's tile-by-tile check
+  // planned straight through them (seed 14: a held heading stalled at Copperwick's wall and let go).
+  const list = structsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  if (list.length) out.tile = stampOne(list, face, i, j, out.tile as Tile);
   return out;
 }
 /** Trail height for a tile with fields f at p (slope sl), NaN off the trail or outside the ranges. */

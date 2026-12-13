@@ -264,7 +264,9 @@ test('combat that catches the party interrupts the hold; afterwards it walks on 
 });
 
 test('a group far below the party on the way is swatted in passing; the hold goes on', () => {
-  const { w, W } = setup(7, 40);
+  // On open ground (open-ground.ts): by home the held heading meets a range and follows the long route round
+  // it, and a group set straight ahead is passed at arm's length instead of walked into.
+  const { w, W } = setup(7, 40, true);
   drag(w, 1, 0.5);
   for (let f = 0; f < 30 * 5; f++) { w.update(DT, 0); noFoes(W); }
   W.nextEnemy = 0; W.spawnWaits = 9;
