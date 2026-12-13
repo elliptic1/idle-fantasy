@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   canopyAt, canopyWeight, CROWN_REACH, crownRadius, crownTop, domeAt, farCanopy, FAR_BUMP, FAR_CANOPY,
   landmarkBoost, MAX_BOOST, PROP_END, PROP_FULL, propFade, PX_FADE_HI, PX_FADE_LO,
+  CLEAR_IN, nextReach, PROP_BUDGET, PROP_BUDGET_LO, REACH_MIN,
 } from '../src/bigworld/horizon';
 import { groveOf } from '../src/bigworld/skyline';
 import { WIN } from '../src/bigworld/stream';
@@ -34,12 +35,28 @@ test('sprites too small to read hand over to impostors by scale too', () => {
   assert.ok(propFade(10, (PX_FADE_HI + PX_FADE_LO) / 2) > 0 && propFade(10, (PX_FADE_HI + PX_FADE_LO) / 2) < 1);
 });
 
-test('canopy impostors are the other side of the cross-fade, never round the party or behind it', () => {
-  for (let d = 0; d < 80; d += 3) for (const px of [1, 2, 3, 9, 18]) assert.ok(Math.abs(canopyWeight(d, px) + propFade(d, px) - 1) < 1e-12);
-  assert.equal(canopyAt(PROP_END + 5, 9, 40), 1, 'impostor at full height past the sprites');
-  assert.equal(canopyAt(PROP_FULL - 5, 9, 20), 0, 'sprites only, close by');
-  assert.equal(canopyAt(2, 1, 5), 0, 'a high camera keeps the party clear of impostor crowns');
-  assert.equal(canopyAt(30, 1, -4), 0, 'nothing between the camera and the party');
+test('canopy impostors are the other side of the cross-fade, never round the party, on every side of it', () => {
+  for (let d = 0; d < 80; d += 3) for (const px of [1, 2, 3, 9, 18]) for (const r of [1, 0.6]) assert.ok(Math.abs(canopyWeight(d, px, r) + propFade(d, px, r) - 1) < 1e-12);
+  assert.equal(canopyAt(PROP_END + 5, 9), 1, 'impostor at full height past the sprites');
+  assert.equal(canopyAt(PROP_FULL - 5, 9), 0, 'sprites only, close by');
+  assert.equal(canopyAt(2, 1), 0, 'a high camera keeps the party clear of impostor crowns');
+  assert.equal(canopyAt(CLEAR_IN, 1), 0, 'the clearing round the party');
+  // Todd 2026-12-13: "no trees are ever drawn that are behind me". canopyAt depends on the distance
+  // from the party alone, so trees between the camera and the party stand like those ahead.
+  assert.equal(canopyAt(30, 1), 1, 'a high camera sees crowns behind the party as well as ahead');
+  assert.equal(canopyAt.length, 2, 'no camera-depth argument: nothing is cut at the party\'s depth');
+});
+
+test('sprite budget: the reach shrinks over budget, grows back under it, and the hand-over follows', () => {
+  let r = 1;
+  for (let k = 0; k < 100; k++) r = nextReach(r, PROP_BUDGET * 3);
+  assert.equal(r, REACH_MIN, 'never below REACH_MIN');
+  assert.ok(PROP_END * REACH_MIN > 20, 'sprites still stand well round the party at the smallest reach');
+  for (let k = 0; k < 200; k++) r = nextReach(r, PROP_BUDGET_LO - 1);
+  assert.equal(r, 1);
+  assert.equal(nextReach(0.7, (PROP_BUDGET + PROP_BUDGET_LO) / 2), 0.7, 'steady inside the band (no flicker)');
+  assert.equal(propFade(PROP_END * 0.6, 18, 0.6), 0, 'a smaller reach hands over sooner');
+  assert.equal(canopyAt(PROP_END * 0.6 + 1, 18, 0.6), 1, 'and the impostors take the same trees');
 });
 
 test('trees fade out well inside the render chart, whatever the zoom', () => {

@@ -112,7 +112,7 @@ import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
-import { CASTLE_NEAR_K, landmarkBoost, PROP_END, propFade } from './bigworld/horizon';
+import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
@@ -4600,7 +4600,7 @@ export class World {
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
     const lit = clamp(townLightLevel(this.light), 0, 1) * 0.85;
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right) });
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right), propReach: this.propReach });
     this.tunePerf(performance.now() - t0);
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -7792,28 +7792,56 @@ export class World {
     return out;
   }
 
+  /**
+   * Tree sprite reach (0.45..1 of horizon.ts PROP_FULL/PROP_END), adapted each frame to the sprite
+   * budget (horizon.ts nextReach): in a dense forest the far sprites hand over to canopy impostors
+   * sooner (the ground renderer reads the same reach), so a phone never draws thousands of sprites.
+   */
+  private propReach = 1;
+  /** Prop sprites queued last frame (the budget's count; tests and the shot tools read it). */
+  propN = 0;
+
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
-    // Up high (t419u) the trees between the camera and the party would hide it: only the ground beyond stands.
+    // Trees stand on every side of the party (Todd 2026-12-13: "It looks like no trees are ever drawn
+    // that are behind me"): no cut at the party's depth any more (up high, t419u, everything nearer
+    // than the party was left out), and a tree whose feet are below the bottom of the screen still
+    // stands if its crown reaches up into view. One standing between the camera and the party turns
+    // see-through where it covers them (xray below), at every camera height.
     // Past PROP_END tiles from the party (or too small to read) a tree is a canopy impostor in the
     // ground (horizon.ts): sprites fade out over the hand-over by party distance, so nothing pops.
-    const dMin = Math.max(depthOfRow(cam, H + 30), this.scout.level > 0.3 ? cam.dp - 0.5 : 0), dMax = cam.dp + PROP_END + 1;
+    const reach = this.propReach;
+    const dMin = 1.2, dMax = cam.dp + PROP_END * reach + 1;
     const pc = chart.toChart(this.pos) ?? { x: WIN / 2, y: WIN / 2 };
-    for (let cy = 1; cy < WIN - 1; cy++) {
-      for (let cx = 1; cx < WIN - 1; cx++) {
+    // Where the party stands on screen (the chase view's PARTY_Y; up high, on the ground at its depth).
+    const partyY = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
+    // Camera-space axes (inlined toCam: no object per chart cell each frame).
+    const gx = g3.camX, gy = g3.camY, grx = g3.rx, gry = g3.ry, gfx = g3.fx, gfy = g3.fy, gdet = g3.det;
+    // Only the cells inside the view's reach: a box round the party PROP_END wide, plus the camera.
+    const R = Math.ceil(PROP_END * reach + 2);
+    const x0 = Math.max(1, Math.floor(Math.min(pc.x, gx)) - R), x1 = Math.min(WIN - 2, Math.ceil(Math.max(pc.x, gx)) + R);
+    const y0 = Math.max(1, Math.floor(Math.min(pc.y, gy)) - R), y1 = Math.min(WIN - 2, Math.ceil(Math.max(pc.y, gy)) + R);
+    let n = 0;
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
         const idx = cy * WIN + cx;
         // Clustered layout (flora.ts, t299u): groves, outcrops and clearings, laid out per chart rebuild.
         const prop = chart.props[idx];
         if (!prop) continue;
         const h = chart.tid[idx];
         const px = cx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5, py = cy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5;
-        const c = g3.toCam(px, py);
-        if (c.d < dMin || c.d > dMax || Math.abs(c.lat) > c.d * 0.46 + 2) continue;
+        const ddx = px - gx, ddy = py - gy;
+        const cd = (ddx * gry - ddy * grx) / gdet;
+        if (cd < dMin || cd > dMax) continue;
+        const clat = (gfx * ddy - gfy * ddx) / gdet;
+        if (Math.abs(clat) > cd * 0.46 + 2) continue;
+        const c = { d: cd, lat: clat };
         const k0 = pxAt(cam, c.d) / PX_REF * PROP_K;
-        const fade = propFade(Math.hypot(px - pc.x, py - pc.y), pxAt(cam, c.d));
+        const fade = propFade(Math.hypot(px - pc.x, py - pc.y), pxAt(cam, c.d), reach);
         if (fade <= 0.02) continue;
         const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
-        if (x < -70 || x > W + 70 || y < 0 || y > H + 60) continue;
+        // Feet below the screen: still drawn while the tallest crown (old growth, ~100 art px) shows.
+        if (x < -70 || x > W + 70 || y < 0 || y - 104 * k0 > H) continue;
         // Past the detailed ground in this column the low-res far field stands at other heights: a
         // prop there would hang in the air over it (the floating rocks on mountainsides).
         if (c.d > g3.nearReach(x) - 0.8) continue;
@@ -7849,7 +7877,7 @@ export class World {
         // A prop standing between the camera and the party turns see-through where it covers them
         // (a big tree's whole crown counts).
         const bx0 = x - half * k, bx1 = x + half * k, by0 = y - top * k;
-        const xray = c.d < cam.dp + 0.6 && y > PARTY_Y - 30 && bx1 > VIEW_X - 40 && bx0 < VIEW_X + 40 && by0 < PARTY_Y;
+        const xray = c.d < cam.dp + 0.6 && y > partyY - 30 && bx1 > VIEW_X - 40 && bx0 < VIEW_X + 40 && by0 < partyY;
         // During a fight on the map, props in the battle lane fade out (lane.ts, t299u). The box is
         // the sprite's visible core (the small sprites' 64x80 canvas has empty margins around the art).
         // Props standing in the arena (between and around the fighters, by their feet on the stage)
@@ -7858,6 +7886,7 @@ export class World {
         const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT) * (ar ? ar.alpha : 1) * fade;
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
+        n++;
         objs.push({ d: c.d, draw: () => {
           const w = spr.c.width * ks, hh = spr.c.height * ks;
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
@@ -7871,6 +7900,8 @@ export class World {
         } });
       }
     }
+    this.propN = n;
+    this.propReach = nextReach(reach, n);
   }
 }
 

@@ -14,8 +14,9 @@ import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
 import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TREAD } from './slopes';
 import { Prop } from './flora';
-import { canopyAt, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
+import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
+import { SPECIES_LIST, speciesCode } from './tree-species';
 import { enterElem, faceRGB, ray, rgbOut, structTop, topOut, topRGB, type Elem, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
@@ -63,14 +64,37 @@ const hash3 = (s: number, x: number, y: number) => {
   return (v ^ v >>> 16) >>> 0;
 };
 /**
- * Canopy impostor colours per palette (horizon.ts): the biome's tree species' leaf ramps averaged,
- * 4 shades (dark .. highlight) x RGB.
+ * Canopy impostor colours, 4 shades (dark .. highlight) x RGB per ramp: first one per palette (the
+ * biome's tree species' leaf ramps averaged, for a tree with no species), then one per species
+ * (tree-species.ts SPECIES_LIST order), so a cherry grove stays pink and autumn maples stay red past
+ * the sprites, as far as the trees reach (Todd 2026-12-13: "after a certain distance, all the colorful
+ * trees stop": every impostor was the palette's average, an olive mush).
  */
-const CANOPY = new Float32Array(BIOMES.length * 12);
+const NPAL = BIOMES.length;
+const CANOPY = new Float32Array((NPAL + SPECIES_LIST.length) * 12);
 BIOMES.forEach((b, pal) => {
   const list = SPECIES[b.flora] ?? SPECIES.round;
   for (const sp of list) leafRamp(sp).forEach((c, k) => { for (let ch = 0; ch < 3; ch++) CANOPY[pal * 12 + k * 3 + ch] += c[ch] / list.length; });
 });
+SPECIES_LIST.forEach((sp, i) => leafRamp(sp).forEach((c, k) => { for (let ch = 0; ch < 3; ch++) CANOPY[(NPAL + i) * 12 + k * 3 + ch] = c[ch]; }));
+/** Ramp offset into CANOPY of a laid-out tree: its species (Chart.tspec code), else its palette. */
+const rampOf = (code: number, pal: number) => (code > 0 && code <= SPECIES_LIST.length ? NPAL + code - 1 : pal) * 12;
+/**
+ * The far canopy's species mix per palette (CANOPY ramp offsets, repeated by weight): the same typical
+ * mix the battle backdrop uses (tree-species.ts SPECIES), so the far forest wears the near trees' colours.
+ */
+const FAR_MIX: Int32Array[] = BIOMES.map(b => Int32Array.from(SPECIES[b.flora] ?? SPECIES.round, sp => rampOf(speciesCode(sp), 0)));
+/**
+ * Impostor crowns stand at this share of their tree's height: seen from afar a grove is a roof of
+ * round crowns. At full height (4.6 tiles on a 1.25-tile radius) a crown poking over its neighbours
+ * drew as a tall single-colour column (Todd 2026-12-13 review: the far forest looked streaky).
+ */
+const IMPOSTOR_H = 0.55;
+/** Deep shade under and between crowns (the sides of impostor crowns sink into it). */
+const UNDER = [26, 44, 30];
+/** World-anchored far species patches (about 11 tiles across, like the near patches) per unit of sphere. */
+const PATCH_K = RADIUS / 11;
+
 /** World-anchored far crown cells (about 2.4 tiles across), and the canopy height that is full leaf colour. */
 const CROWN_K = RADIUS / 2.4, FAR_CANOPY_REF = 2.2;
 /** Canopy impostor light on the leaf ramp (0 dark .. 3 highlight): shaded crowns, lit tops short of the highlight. */
@@ -175,7 +199,8 @@ export interface GroundInput {
   /** Lamp light 0..1 (dusk and night): town windows glow (huge landmarks). */
   lit?: number;
   /** Towns and castles beyond the chart (the World's catalog places), drawn by the far pass. */
-  farStructs?: FarStruct[];
+  farStructs?: FarStruct[];  /** Tree sprite reach (horizon.ts propFade, world.ts sprite budget): impostors take over where sprites fade. */
+  propReach?: number;
 }
 
 /**
@@ -221,7 +246,7 @@ export class Ground3D {
   readonly occ = new Float32Array(VW * NB);
   /** Camera ground point in chart coordinates and the chart axes (per tile forward / right). */
   camX = 0; camY = 0; fx = 0; fy = 1; rx = 1; ry = 0;
-  private det = 1;
+  det = 1;
   private input: GroundInput | null = null;
   private skyRow = new Uint32Array(VH);
   /** Per column: first non-sky row, and the near-field-only top (for silhouette smoothing). */
@@ -425,18 +450,19 @@ export class Ground3D {
     };
     // Canopy impostors (horizon.ts): past the sprite range, each laid-out tree is a crown dome in the
     // ground itself, where its sprite stood, so groves reach the chart's edge at no sprite cost.
-    const props = chart.props, tsize = chart.tsize, biome = chart.biome, ivz = 1 / vz, dp = c.dp;
+    const props = chart.props, tsize = chart.tsize, tspec = chart.tspec, biome = chart.biome, ivz = 1 / vz, dp = c.dp;
     const pcx = pc.x, pcy = pc.y;
-    /** Last canopy query: point, dome height (altitude units, as heightAt), light 0..1, palette. */
-    let cnX = NaN, cnY = NaN, cnH = 0, cnL = 0, cnPal = 0, cnTid = 0;
+    /** Last canopy query: point, dome height (altitude units, as heightAt), light 0..1, leaf ramp (CANOPY offset). */
+    let cnX = NaN, cnY = NaN, cnH = 0, cnL = 0, cnO = 0, cnTid = 0, cnHt = 0, cnTop = 1;
     // Every point nearer than this camera depth is within PROP_FULL of the party (the view is under
     // 0.45 d wide) with sprites big enough to read: sprites only, no impostor to look up.
-    const dSprite = c.f / PX_FADE_HI < (PROP_FULL + dp) / 1.45 ? c.f / PX_FADE_HI : (PROP_FULL + dp) / 1.45;
+    const reachK = inp.propReach ?? 1, pFull = PROP_FULL * reachK;
+    const dSprite = c.f / PX_FADE_HI < (pFull + dp) / 1.45 ? c.f / PX_FADE_HI : (pFull + dp) / 1.45;
     const canopy = (x: number, y: number, d: number) => {
       if (d < dSprite) { cnX = NaN; cnH = 0; return 0; }
       if (x === cnX && y === cnY) return cnH;
       cnX = x; cnY = y; cnH = 0;
-      const w = canopyAt(Math.hypot(x - pcx, y - pcy), f / d, d - dp);
+      const w = canopyAt(Math.hypot(x - pcx, y - pcy), f / d, reachK);
       if (w <= 0.001) return 0;
       const cx = x | 0, cy = y | 0;
       if (cx < 1 || cy < 1 || cx >= WIN - 1 || cy >= WIN - 1) return 0;
@@ -449,14 +475,14 @@ export class Ground3D {
         const ex = x - (cx + dx + 0.25 + ((h >>> 9) & 7) / 7 * 0.5), ey = y - (cy + dy + 0.35 + ((h >>> 12) & 7) / 7 * 0.5);
         const r2 = ex * ex + ey * ey, R = CROWN_R[sz];
         if (r2 >= R * R) continue;
-        const top = CROWN_TOP[sz] * (0.9 + (h >>> 20 & 7) * 0.03), hh = domeAt(top, R, r2);
+        const top = CROWN_TOP[sz] * IMPOSTOR_H * (0.9 + (h >>> 20 & 7) * 0.03), hh = domeAt(top, R, r2);
         if (hh > best) {
-          best = hh; bu = 1 - r2 / (R * R); cnPal = biome[idx]; cnTid = h;
+          best = hh; bu = 1 - r2 / (R * R); cnO = rampOf(tspec[idx], biome[idx]); cnTid = h; cnTop = top;
           // Lit on the side toward the sun-ish upper left of the crown, darker at its foot.
           cnL = Math.max(0, Math.min(1, 0.25 + 0.55 * Math.sqrt(bu) + 0.2 * hh / top - 0.18 * (ex * rd.x + ey * rd.y) / R));
         }
       }
-      cnH = best * w * ivz;
+      cnH = best * w * ivz; cnHt = best * w; cnTop *= w;
       return cnH;
     };
     /** The textured, hill-shaded, hazed ground colour at a chart point. */
@@ -465,13 +491,13 @@ export class Ground3D {
       if (canopy(x, y, d) > 0.15) {
         // A crown: leaf ramp by light, a little world-anchored leaf speckle, in the same haze.
         const lt = LEAF_LO + cnL * LEAF_SPAN + ((hash3(cnTid, (x * 3) | 0, (y * 3) | 0) & 3) - 1.5) * 0.18;
-        const i0 = lt <= 0 ? 0 : lt >= 3 ? 3 : lt | 0, i1 = i0 < 3 ? i0 + 1 : 3, u = lt <= 0 ? 0 : lt >= 3 ? 0 : lt - i0, o = cnPal * 12;
+        const i0 = lt <= 0 ? 0 : lt >= 3 ? 3 : lt | 0, i1 = i0 < 3 ? i0 + 1 : 3, u = lt <= 0 ? 0 : lt >= 3 ? 0 : lt - i0, o = cnO;
         let r = CANOPY[o + i0 * 3] + (CANOPY[o + i1 * 3] - CANOPY[o + i0 * 3]) * u;
         let g = CANOPY[o + i0 * 3 + 1] + (CANOPY[o + i1 * 3 + 1] - CANOPY[o + i0 * 3 + 1]) * u;
         let b = CANOPY[o + i0 * 3 + 2] + (CANOPY[o + i1 * 3 + 2] - CANOPY[o + i0 * 3 + 2]) * u;
         if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
         tFace = false; tRoad = false; tRock = false; tH = 0; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tD = d;
-        tLeaf = true; tLeafPal = cnPal; tLeafL = cnL; tLeafTid = cnTid;
+        tLeaf = true; tLeafO = cnO; tLeafL = cnL; tLeafTid = cnTid; tLeafH = cnHt; tLeafTop = cnTop;
         return pack(r, g, b);
       }
       tLeaf = false;
@@ -719,8 +745,8 @@ export class Ground3D {
     let tEmit = 0;
     /** The last texel's snow rule (line, jitter, floor) and snow colour, for the face painted below it. */
     let tSnow = false, tLine = 0, tJit = 0, tSnowMin = 0, tSr = 0, tSg = 0, tSb = 0;
-    /** The last texel was a canopy impostor: its palette, light and tree (a tall span is a wall of leaves). */
-    let tLeaf = false, tLeafPal = 0, tLeafL = 0, tLeafTid = 0;
+    /** The last texel was a canopy impostor: its leaf ramp, light and tree (a tall span is a wall of leaves). */
+    let tLeaf = false, tLeafO = 0, tLeafL = 0, tLeafTid = 0, tLeafH = 0, tLeafTop = 1;
     /**
      * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
      * toward us: shaded a little darker, with a lit lip on a real cliff. On rock and terraced slopes
@@ -731,14 +757,20 @@ export class Ground3D {
     const paint = (sx: number, y0: number, y1: number, col: number, rpt = 0) => {
       const span = y1 - y0;
       if (span > 1 && tLeaf) {
-        // The side of a crown seen from afar: leaf clumps, lit at the top and shadowed toward the foot,
-        // speckled per row (world-anchored to the tree), not one flat colour stripe per column.
-        const o = tLeafPal * 12;
+        // The side of a crown seen from afar, by each row's height on the crown (rpt / vz rows per tile: crowns are not exaggerated): the
+        // crown's body lit toward its top, and below its foot (CROWN_FOOT of the top) the shade under the
+        // crowns, whatever the species (the dark gaps make a grove read as trees, and a pink crown is a
+        // pink cap, not a pink column to the ground). Shading per painted span (before 2026-12-13) left
+        // walls painted a few rows at a time unshaded, and per-row random speckle striped them.
+        const o = tLeafO, top = tLeafTop > 0.05 ? tLeafTop : 1;
         for (let row = y0, p0 = y0 * VW + sx; row < y1; row++, p0 += VW) {
-          const t2 = (row - y0) / span, nz = (hash3(tLeafTid, row, sx >> 1) & 7) - 3.5;
-          const lt = Math.max(0, Math.min(2.99, LEAF_LO + tLeafL * LEAF_SPAN * (1 - 0.7 * t2) + nz * 0.16));
+          const fz = rpt > 0 ? (tLeafH - (row - y0) * vz / rpt) / top : CROWN_FOOT + (1 - CROWN_FOOT) * (1 - (row - y0) / span);
+          const up = fz <= CROWN_FOOT ? 0 : (fz - CROWN_FOOT) / (1 - CROWN_FOOT);
+          const lt = Math.max(0, Math.min(2.99, LEAF_LO + tLeafL * LEAF_SPAN * (0.45 + 0.55 * up)));
           const i0 = lt | 0, u = lt - i0, a = o + i0 * 3;
           let r = CANOPY[a] + (CANOPY[a + 3] - CANOPY[a]) * u, g = CANOPY[a + 1] + (CANOPY[a + 4] - CANOPY[a + 1]) * u, b = CANOPY[a + 2] + (CANOPY[a + 5] - CANOPY[a + 2]) * u;
+          const sh = fz >= CROWN_FOOT ? 0 : Math.min(0.85, 0.35 + (CROWN_FOOT - fz) / CROWN_FOOT);
+          if (sh > 0) { r += (UNDER[0] - r) * sh; g += (UNDER[1] - g) * sh; b += (UNDER[2] - b) * sh; }
           if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
           const cc = pack(r, g, b);
           px[p0] = cc;
@@ -1003,7 +1035,15 @@ export class Ground3D {
           if (hc > 0) {
             // Treetops: the biome's leaf colours, lit crowns brighter, over the ground colour.
             // Same light range as the near impostors (LEAF_LO..), so the chart's edge doesn't show.
-            const o = sm.c.palA * 12, lt = LEAF_LO + bump * LEAF_SPAN * 0.85, i0 = lt | 0, u = lt - i0, a = o + i0 * 3, kc = Math.min(1, hc / FAR_CANOPY_REF);
+            // Crowns take a species from the biome's mix by patch (world-anchored, about 11 tiles across,
+            // noise-warped edges), so far forests read as stands of green, pink, red and gold. Close to the
+            // chart's edge a few crowns take their own pick; farther out, where a column's samples are many
+            // tiles apart, one-off crowns would draw lone single-column streaks of colour.
+            // Patch edges wander (noise-warped), so stands are blobs, not grid-aligned boxes.
+            const wq = (vnoise(q[1] * PATCH_K * 0.45, q[2] * PATCH_K * 0.45) - 0.5) * 1.6;
+            const mixL = FAR_MIX[sm.c.palA], hq = hash3(0x5ec7, (q[0] * PATCH_K + wq) | 0, ((q[1] * PATCH_K - wq) | 0) ^ Math.imul((q[2] * PATCH_K + wq) | 0, 0x9e3779b1));
+            const hc2 = hash3(0x1eaf, (q[0] * CROWN_K) | 0, ((q[1] * CROWN_K) | 0) ^ Math.imul((q[2] * CROWN_K) | 0, 0x85ebca6b));
+            const o = mixL[((hc2 & 255) < (dd < 110 ? 200 : 256) ? hq >>> 8 : hc2 >>> 8) % mixL.length], lt = LEAF_LO + bump * LEAF_SPAN * 0.85, i0 = lt | 0, u = lt - i0, a = o + i0 * 3, kc = Math.min(1, hc / FAR_CANOPY_REF);
             c0 += (CANOPY[a] + (CANOPY[a + 3] - CANOPY[a]) * u - c0) * kc;
             c1 += (CANOPY[a + 1] + (CANOPY[a + 4] - CANOPY[a + 1]) * u - c1) * kc;
             c2 += (CANOPY[a + 2] + (CANOPY[a + 5] - CANOPY[a + 2]) * u - c2) * kc;
@@ -1034,7 +1074,14 @@ export class Ground3D {
               const sb = (h - (row - yi) / rpt) * 1.2, band = Math.floor(sb), t2 = (row - yi) / span;
               // Strata with a shadowed crevice under each layer on rock, fading into the haze.
               const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - ((band & 1 ? 0.03 : 0) + (rock > 0.5 && sb - band < 0.12 && band % 3 === 0 ? 0.05 : 0)) * (1 - k) * fade;
-              const cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
+              let cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
+              // A grove's edge: leaf colour on its canopy rows only, then the shade under the crowns
+              // (hazed as the rest), so a stand of autumn maples is a red cap, not a red column.
+              const below = hc > 0 ? (row - yi) - hc * rpt * 0.6 : 0;
+              if (below > 0) {
+                const sh = Math.min(0.8, below / Math.max(2, hc * rpt * 0.6)) * (1 - k);
+                cc = pack(r * kk2 + (UNDER[0] - r * kk2) * sh, g * kk2 + (UNDER[1] - g * kk2) * sh, b * kk2 + (UNDER[2] - b * kk2) * sh);
+              }
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
             }
