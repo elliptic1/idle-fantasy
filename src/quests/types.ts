@@ -59,6 +59,9 @@ export interface Reward {
   goldMin: number;
   /** Gear at tierCap(level) + gearTier (absent = no gear). */
   gearTier?: number;
+  /** Purple Gems paid once on claim (side quests). */
+  gems?: number;
+  /** Legacy (titles were removed 2026-12-13): may linger in old saves; ignored. */
   title?: string;
   cosmetic?: string;
   unlocks?: RewardUnlock[];

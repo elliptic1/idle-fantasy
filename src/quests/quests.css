@@ -44,6 +44,9 @@
 .q-card.ready .q-bar i { background: linear-gradient(var(--xp-hi) 0 34%, var(--xp) 0 70%, var(--xp-lo) 0); }
 .q-rewards { display: flex; flex-wrap: wrap; gap: var(--px) calc(3 * var(--px)); align-items: center; }
 .q-chip { display: inline-flex; align-items: center; gap: var(--px); color: var(--text); font: 700 var(--fs-s)/1.2 var(--font); font-variant-numeric: tabular-nums; }
+/* A named reward ("Job trial") takes its own line and wraps rather than clip. */
+.q-chip.q-chip-wide { flex: 1 1 100%; min-width: 0; color: var(--gold-hi); }
+.q-chip.q-chip-wide b { min-width: 0; overflow-wrap: anywhere; }
 .q-chip .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
 .q-chip .px-icon--sparkle, .q-chip .px-icon--heroes, .q-chip .px-icon--gear { width: calc(6 * var(--px)); height: calc(6 * var(--px)); }
 .q-actions { display: grid; gap: calc(2 * var(--px)); justify-items: stretch; align-self: center; }
@@ -80,7 +83,6 @@
 .q-board, .q-side { margin-top: var(--px); }
 .q-done { margin-top: calc(4 * var(--px)); padding: calc(2 * var(--px)) calc(3 * var(--px)); border: var(--px) solid var(--ink); background: #0000002a; }
 .q-done-sum { display: flex; justify-content: space-between; align-items: center; gap: calc(3 * var(--px)); min-height: 44px; cursor: pointer; color: var(--text); font: 700 var(--fs-m)/1.2 var(--font); }
-.q-title-worn { color: var(--gold); font-size: var(--fs-s); }
 .q-done-row { margin: 0 0 calc(1.5 * var(--px)); color: var(--text-dim); font-size: var(--fs-s); }
 .q-done-h { margin: calc(2 * var(--px)) 0 var(--px); color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
 .q-done .panel-meta { margin-top: calc(2 * var(--px)); }

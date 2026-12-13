@@ -1,5 +1,5 @@
 // Quests UI (docs/quests-design.md §6): the Quests tab button + badge, the one-line HUD tracker,
-// the Quests sheet (story, dailies, weekly, board, side questlines, titles), pixel dialogue beats,
+// the Quests sheet (story, dailies, weekly, board, side questlines), pixel dialogue beats,
 // and quest markers on the globe. Everything is mounted from here so index.html stays untouched.
 import { avatar, heroDress } from '../art';
 import { paintFrontPortrait } from '../hero-front';
@@ -10,7 +10,7 @@ import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, MAIN, SPEAKER_NAME, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
-import { cardModel, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
+import { cardModel, claimDetail, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
 import { pixelButtonFor, PixelDialog, PixelIcon } from '../ui/pixel';
 import { TRAVEL, travelLabel } from '../ui/travel';
@@ -82,7 +82,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   function key() {
     const s = sys.st, b = sys.board();
     return JSON.stringify([
-      s.quests.map(q => [q.id, q.state, q.step]), s.tracked, s.autopilot, s.side, s.titles, s.title, s.pendingBeats.length,
+      s.quests.map(q => [q.id, q.state, q.step]), s.tracked, s.autopilot, s.side, s.pendingBeats.length,
       sys.streak, b && [b.town.townId, b.offers.map(o => o.id), b.inRange, b.full], s.dayKey, s.weekKey,
       sys.headingQuest()?.id ?? null, s.quests.filter(q => sys.canGo(q)).map(q => q.id),
     ]);
@@ -239,7 +239,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const list = rewardChips(r, format);
     box.setAttribute('aria-label', `Reward: ${list.map(c => c.label).join(', ')}`);
     for (const c of list) {
-      const chip = el('span', 'q-chip');
+      const chip = el('span', c.wide ? 'q-chip q-chip-wide' : 'q-chip');
       chip.title = c.label;
       chip.append(PixelIcon(c.icon));
       if (c.text) chip.append(el('b', '', c.text));
@@ -378,13 +378,10 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     for (const c of offered) {
       const k = chainKey(c);
       const { row, body, actions } = cardShell(`side:${k}`, SOURCE_GLYPH.side, shortTitle(c.title), c.title,
-        [c.blurb, `${FAMILY_NAMES[c.family]} · ${c.steps.length} steps`, `Title: “${c.reward.title}”`], 'offer');
-      const r = el('div', 'q-rewards');
-      const chip = el('span', 'q-chip');
-      chip.title = `Title: ${c.reward.title}`;
-      chip.append(PixelIcon('sparkle'), el('b', '', 'Title'));
-      r.append(chip);
-      body.append(r);
+        [c.blurb, `${FAMILY_NAMES[c.family]} · ${c.steps.length} steps`, 'One-time reward on completion.'], 'offer');
+      // The real reward (XP, gold, gems, gear tier), as on active quest cards.
+      const preview = sys.sideRewardPreview(k);
+      if (preview) body.append(chips(preview));
       const b = btn('Start', 'buy', () => { if (sys.startSide(k)) { host.sfx('select'); host.save(); render(); } });
       b.disabled = sys.sideSlots() >= MAX_SIDE_ACTIVE;
       actions.append(b);
@@ -403,16 +400,10 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     d.addEventListener('toggle', () => { if (d.open) expanded.add('done'); else expanded.delete('done'); });
     const sum = el('summary', 'q-done-sum');
     sum.append(el('span', '', `✓ Done · ${st.claimed}`));
-    if (st.title) sum.append(el('span', 'q-title-worn', `✦ ${st.title}`));
     d.append(sum);
+    // Todd 2026-12-13: no titles (old saves may still hold some; they are not shown).
     const doneChains = ALL_CHAINS.filter(c => st.side[chainKey(c)] === 'done');
-    for (const c of doneChains) d.append(el('p', 'q-done-row', `❧ ${c.title} · ✓ ${c.reward.title}`));
-    if (st.titles.length) {
-      d.append(el('p', 'q-done-h', 'Titles'));
-      const t = el('div', 'map-filters');
-      for (const x of st.titles) t.append(btn(x, `chip${x === st.title ? ' on' : ''}`, () => { sys.wearTitle(x === st.title ? null : x); host.sfx('select'); host.save(); render(); }));
-      d.append(t);
-    }
+    for (const c of doneChains) d.append(el('p', 'q-done-row', `❧ ${c.title} ✓`));
     const streak = sys.streak;
     d.append(el('p', 'panel-meta', streak
       ? `Streak: ${streak} day${streak > 1 ? 's' : ''} · daily and weekly rewards +${Math.round(sys.streakBonus * 100)}%`
@@ -426,12 +417,12 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   }
 
   function claim(q: Quest) {
-    const r = sys.claim(q.id);
+    // The reward popup goes first, ahead of anything the claim hook has to say.
+    const r = sys.claim(q.id, paid => {
+      host.sfx('loot');
+      host.toast({ title: `${q.title} claimed!`, detail: claimDetail(paid, format), tone: 'loot' });
+    });
     if (!r) return;
-    host.sfx('loot');
-    const gear = r.gear ? (r.gear.equipped ? ` · Tier ${r.gear.tier} gear equipped` : ` · gear salvaged for ${format(r.gear.gold)} gold`) : '';
-    host.toast({ title: `${q.title} claimed!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold${gear}`, tone: 'loot' });
-    if (r.title) host.toast({ title: `Title earned: ${r.title}`, detail: 'Wear it from the Quests tab.', tone: 'level' });
     for (const u of r.unlocks) {
       host.toast(u.type === 'unlockJob'
         ? { title: 'New job unlocked!', detail: `${u.jobId} · change jobs in town`, tone: 'level' }

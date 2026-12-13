@@ -48,20 +48,22 @@ export const SOURCE_GLYPH: Record<Quest['source'], string> = { story: '✦', boa
 export const SOURCE_NAME: Record<Quest['source'], string> = { story: 'Story', board: 'Board', daily: 'Daily', weekly: 'Weekly', side: 'Side quest' };
 
 export interface RewardLike {
-  xp: number; gold: number; gearTier: number; title?: string;
+  xp: number; gold: number; gearTier: number; gems?: number;
   unlocks: readonly { type: string }[];
 }
-export interface RewardChip { icon: IconName; text: string; label: string }
+/** `wide`: a named reward (a job) that gets its own line under the number chips. */
+export interface RewardChip { icon: IconName; text: string; label: string; wide?: boolean }
 
-/** Rewards as icon + short value chips: XP, gold, gear tier, then a title or job if any. */
+/** Rewards as icon + short value chips: XP, gold, Purple Gems, gear tier, then a job if any. */
 export function rewardChips(r: RewardLike, fmt: (n: number) => string = n => Math.floor(n).toLocaleString('en-US')): RewardChip[] {
   const out: RewardChip[] = [];
   if (r.xp > 0) out.push({ icon: 'gem', text: fmt(r.xp), label: `${fmt(r.xp)} XP` });
   if (r.gold > 0) out.push({ icon: 'coin', text: fmt(r.gold), label: `${fmt(r.gold)} gold` });
-  if (r.gearTier) out.push({ icon: 'gear', text: `T${r.gearTier}`, label: `Tier ${r.gearTier} gear` });
-  if (r.title) out.push({ icon: 'sparkle', text: '', label: `Title: ${r.title}` });
-  if (r.unlocks.some(u => u.type === 'unlockJob')) out.push({ icon: 'heroes', text: '', label: 'New job' });
-  else if (r.unlocks.length) out.push({ icon: 'heroes', text: '', label: 'Job trial' });
+  if (r.gems) out.push({ icon: 'pgem', text: fmt(r.gems), label: `${fmt(r.gems)} Purple Gem${r.gems === 1 ? '' : 's'}` });
+  if (r.gearTier) out.push({ icon: 'gear', text: `T${r.gearTier} gear`, label: `Tier ${r.gearTier} gear` });
+  // Todd 2026-12-12/13: no more titles (a bare sparkle read as "+ Title"); a job is named in words.
+  if (r.unlocks.some(u => u.type === 'unlockJob')) out.push({ icon: 'heroes', text: 'New job', label: 'New job', wide: true });
+  else if (r.unlocks.length) out.push({ icon: 'heroes', text: 'Job trial', label: 'Job trial', wide: true });
   return out;
 }
 
@@ -149,4 +151,15 @@ export function closestQuest(qs: readonly Quest[]): Quest | null {
     if (!best || percent(q) > percent(best)) best = q;
   }
   return best;
+}
+
+/**
+ * The claim popup's detail line: every reward that was paid, e.g.
+ * "+240 XP · +800 gold · +2 Purple Gems · Tier 3 gear equipped".
+ */
+export function claimDetail(r: { xp: number; gold: number; gems: number; gear?: { tier: number; equipped: boolean; gold: number } }, fmt: (n: number) => string = n => Math.floor(n).toLocaleString('en-US')) {
+  const parts = [`+${fmt(r.xp)} XP`, `+${fmt(r.gold)} gold`];
+  if (r.gems) parts.push(`+${fmt(r.gems)} Purple Gem${r.gems === 1 ? '' : 's'}`);
+  if (r.gear) parts.push(r.gear.equipped ? `Tier ${r.gear.tier} gear equipped` : `gear salvaged for ${fmt(r.gear.gold)} gold`);
+  return parts.join(' · ');
 }

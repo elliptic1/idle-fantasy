@@ -2,7 +2,7 @@
 // and ordering (ready, then active with the tracked one first, claimed last).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardModel, closestQuest, MAX_TITLE_WORDS, orderQuests, placeFromLabel, questSections, rewardChips, shortTitle } from '../src/quests/cards';
+import { cardModel, claimDetail, closestQuest, MAX_TITLE_WORDS, orderQuests, placeFromLabel, questSections, rewardChips, shortTitle } from '../src/quests/cards';
 import type { Quest } from '../src/quests/types';
 
 const q = (id: string, source: Quest['source'], state: Quest['state'], have = 0, count = 5, extra: Partial<Quest> = {}): Quest => ({
@@ -44,10 +44,14 @@ test('a card shows numbers, an objective icon, and keeps the story behind the ta
   assert.equal(m.details[0], 'Return home (step 2 of 2)');
 });
 
-test('rewards become icon chips: XP, gold, gear tier, title, job', () => {
-  const chips = rewardChips({ xp: 1627, gold: 88, gearTier: 2, title: 'Picnic Paladin', unlocks: [{ type: 'unlockJob' }] });
-  assert.deepEqual(chips.map(c => [c.icon, c.text]), [['gem', '1,627'], ['coin', '88'], ['gear', 'T2'], ['sparkle', ''], ['heroes', '']]);
-  assert.deepEqual(chips.map(c => c.label), ['1,627 XP', '88 gold', 'Tier 2 gear', 'Title: Picnic Paladin', 'New job']);
+test('rewards become icon chips: XP, gold, gems, gear tier, job (no titles)', () => {
+  const chips = rewardChips({ xp: 1627, gold: 88, gems: 2, gearTier: 2, unlocks: [{ type: 'unlockJob' }] });
+  // Every chip says what it is: numbers, "T2 gear", and the job in words (no bare sparkle "+").
+  assert.deepEqual(chips.map(c => [c.icon, c.text]), [['gem', '1,627'], ['coin', '88'], ['pgem', '2'], ['gear', 'T2 gear'], ['heroes', 'New job']]);
+  assert.deepEqual(chips.map(c => !!c.wide), [false, false, false, false, true]);
+  assert.deepEqual(chips.map(c => c.label), ['1,627 XP', '88 gold', '2 Purple Gems', 'Tier 2 gear', 'New job']);
+  assert.ok(!chips.some(c => c.icon === 'sparkle' || /title/i.test(c.label)));
+  assert.equal(rewardChips({ xp: 1, gold: 1, gems: 1, gearTier: 0, unlocks: [] })[2].label, '1 Purple Gem');
   assert.deepEqual(rewardChips({ xp: 5, gold: 0, gearTier: 0, unlocks: [] }).map(c => c.icon), ['gem']);
   assert.equal(rewardChips({ xp: 1, gold: 1, gearTier: 0, unlocks: [{ type: 'flag' }] }).at(-1)?.label, 'Job trial');
 });
@@ -89,4 +93,10 @@ test('closestQuest: the active quest furthest along its current step; ready and 
   assert.equal(closestQuest([q('x', 'daily', 'active', 2), q('y', 'board', 'active', 2)])?.id, 'x');
   assert.equal(closestQuest([q('r', 'side', 'ready', 5)]), null);
   assert.equal(closestQuest([]), null);
+});
+
+test('the claim popup lists every reward paid', () => {
+  assert.equal(claimDetail({ xp: 240, gold: 800, gems: 2, gear: { tier: 3, equipped: true, gold: 0 } }), '+240 XP · +800 gold · +2 Purple Gems · Tier 3 gear equipped');
+  assert.equal(claimDetail({ xp: 5, gold: 1, gems: 0 }), '+5 XP · +1 gold');
+  assert.equal(claimDetail({ xp: 5, gold: 1, gems: 1, gear: { tier: 2, equipped: false, gold: 40 } }), '+5 XP · +1 gold · +1 Purple Gem · gear salvaged for 40 gold');
 });

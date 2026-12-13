@@ -160,7 +160,7 @@ export const MAIN: MainQuest[] = [
       L('glim', 'A fifth of the way. Maybe. Stars are bad at counting.'),
       L('iona', 'We\'ve grown. All of us. I can feel it in my staff.'),
     ],
-    reward: { xpMin: 22, goldMin: 22, gearTier: 0, title: 'Road-Proven', unlocks: [{ type: 'flag', flag: 'quest:proof_of_courage' }] },
+    reward: { xpMin: 22, goldMin: 22, gearTier: 0, unlocks: [{ type: 'flag', flag: 'quest:proof_of_courage' }] },
   },
   {
     n: 6, chapter: 4, chapterTitle: 'The Cold Mile', title: 'The Cold Mile',
@@ -259,7 +259,7 @@ export const MAIN: MainQuest[] = [
       L('glim', 'The whole world is still out there. And it\'s round. Walk far enough and you come home from the other side.'),
       L('narrator', 'The End, which on a round world is also the beginning. The roads, the towns and the dungeons all remain. Keep walking.'),
     ],
-    reward: { xpMin: 45, goldMin: 45, gearTier: 1, title: 'Forge-Lighter', cosmetic: 'banner:star' },
+    reward: { xpMin: 45, goldMin: 45, gearTier: 1, cosmetic: 'banner:star' },
   },
 ];
 

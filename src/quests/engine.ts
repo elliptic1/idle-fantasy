@@ -17,6 +17,7 @@ import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './g
 import { beat, beatId, MAIN, mainQuest, type Beat, type MainStep } from './story';
 import { ALL_CHAINS, chainByKey, chainKey } from './side';
 import { placeFromLabel } from './cards';
+import { earnGems } from '../gems';
 import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
   ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_LANDS, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
@@ -26,7 +27,7 @@ import {
 } from './types';
 
 export interface QuestNotice { title: string; detail: string; tone?: 'loot' | 'level' | 'region' }
-export interface ClaimResult { quest: Quest; xp: number; gold: number; gear?: { tier: number; equipped: boolean; gold: number }; title?: string; unlocks: RewardUnlock[] }
+export interface ClaimResult { quest: Quest; xp: number; gold: number; gear?: { tier: number; equipped: boolean; gold: number }; gems: number; unlocks: RewardUnlock[] }
 
 /** A progress signal from a world event (or offline credit). */
 interface Signal {
@@ -589,6 +590,18 @@ export class QuestSystem {
     return true;
   }
 
+  /**
+   * What an offered side chain would pay if started here and now: the same numbers `claim` grants
+   * for the quest `startSide` issues (tier = where the party stands). Null for an unknown chain.
+   */
+  sideRewardPreview(key: string | number) {
+    const k = String(key);
+    const chain = chainByKey(k);
+    if (!chain) return null;
+    const type = k.startsWith('job:') ? 'job_trial' : 'side';
+    return this.rewardFor(makeQuest(`side:${k}`, 'side', type, chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), structuredClone(chain.reward)));
+  }
+
   // ---- boards -----------------------------------------------------------------------------
   /** The current board: its town, today's offers not yet taken, and whether the party is close enough. */
   board() {
@@ -747,6 +760,9 @@ export class QuestSystem {
   // ---- claiming ---------------------------------------------------------------------------
   /** What claiming would pay right now (minutes of income at the quest's level, streak bonus included). */
   rewardFor(q: Quest) {
+    // Side quests pay what their chain pays now (a quest started before a reward change, e.g. the
+    // 2026-12-13 titles-to-gems swap, is not stuck with the old reward).
+    if (q.source === 'side') { const c = chainByKey(q.id.slice(5)); if (c) q = { ...q, reward: c.reward }; }
     const level = Math.max(q.tier, this.game.level - 1);
     const mult = q.source === 'daily' || q.source === 'weekly' ? 1 + this.streakBonus : 1;
     const pm = this.eco.perMinute(this.game, level);
@@ -756,26 +772,26 @@ export class QuestSystem {
       xp: capOneOff(this.game, Math.max(1, Math.floor(pm.xp * questXpMinutes(q.reward.xpMin) * mult))),
       gold: Math.max(1, Math.floor(pm.gold * q.reward.goldMin * mult)),
       gearTier: q.reward.gearTier === undefined ? 0 : Math.max(1, Math.min(8, this.eco.tierCap(level) + q.reward.gearTier)),
-      title: q.reward.title,
+      gems: Math.max(0, Math.floor(q.reward.gems ?? 0)),
       unlocks: q.reward.unlocks ?? [],
     };
   }
 
-  claim(id: string): ClaimResult | null {
+  /**
+   * Pay a ready quest. `paid` runs once the rewards are granted and before the host's claim hook,
+   * so the reward popup is the first message the player sees (the hook may tell of a new place).
+   */
+  claim(id: string, paid?: (r: ClaimResult) => void): ClaimResult | null {
     const q = this.byId(id);
     if (!q || q.state !== 'ready') return null;
-    const { xp, gold, gearTier } = this.rewardFor(q);
+    const { xp, gold, gearTier, gems, unlocks } = this.rewardFor(q);
     this.eco.grantXp(this.game, xp);
     this.eco.grantGold(this.game, gold);
-    const out: ClaimResult = { quest: q, xp, gold, unlocks: [] };
+    if (gems) earnGems(this.game, gems, 'quest');
+    const out: ClaimResult = { quest: q, xp, gold, gems, unlocks: [] };
     if (gearTier) out.gear = { tier: gearTier, ...this.eco.grantGear(this.game, gearTier) };
-    if (q.reward.title && !this.st.titles.includes(q.reward.title)) {
-      this.st.titles.push(q.reward.title);
-      this.st.title ??= q.reward.title;
-      out.title = q.reward.title;
-    }
     if (q.reward.cosmetic && !this.st.cosmetics.includes(q.reward.cosmetic)) this.st.cosmetics.push(q.reward.cosmetic);
-    out.unlocks = q.reward.unlocks ?? [];
+    out.unlocks = unlocks;
     for (const u of out.unlocks) this.grantUnlock(u);
     if ((q.source === 'story' || q.source === 'side') && !this.st.completedQuests.includes(q.id)) this.st.completedQuests.push(q.id);
     const tk = `${q.source}:${q.type}`;
@@ -783,7 +799,7 @@ export class QuestSystem {
     q.state = 'claimed';
     this.st.quests = this.st.quests.filter(x => x !== q);
     this.st.claimed++;
-    questAnalytics.quest('quest_claim', q, { xp, gold, gear_tier: out.gear?.tier ?? 0, title: out.title ?? '' });
+    questAnalytics.quest('quest_claim', q, { xp, gold, gear_tier: out.gear?.tier ?? 0, gems });
     if (q.source === 'story') {
       const n = mainN(q);
       this.queueBeat(beatId(n, 'outro'));
@@ -793,6 +809,7 @@ export class QuestSystem {
     if (q.source === 'side') this.st.side[q.id.slice(5)] = 'done';
     this.retrack();
     this.version++;
+    try { paid?.(out); } catch (err) { console.error('quest claim popup', err); }
     try { this.onClaimed?.(q); } catch (err) { console.error('quest claim hook', err); }
     return out;
   }
@@ -828,12 +845,6 @@ export class QuestSystem {
   // ---- tracking and heading bias ----------------------------------------------------------
   track(id: string | null) {
     this.st.tracked = id && this.byId(id) ? id : null;
-    this.version++;
-  }
-
-  wearTitle(title: string | null) {
-    if (title !== null && !this.st.titles.includes(title)) return;
-    this.st.title = title;
     this.version++;
   }
 

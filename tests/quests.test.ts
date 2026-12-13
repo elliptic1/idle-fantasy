@@ -452,19 +452,29 @@ test('story and side data: 9 main quests in 7 chapters on the pacing table, boss
   assert.deepEqual(SIDE_CHAINS.map(s => s.family), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   for (const s of SIDE_CHAINS) {
     assert.ok(s.steps.length >= 3 && s.steps.length <= 4);
-    assert.ok(s.reward.title);
+    assert.equal(s.reward.title, undefined, 'no titles');
+    assert.ok((s.reward.gems ?? 0) >= 1 && (s.reward.gems ?? 0) <= 3, 'a few gems');
+    assert.ok(s.reward.gearTier !== undefined, 'a gear piece');
     for (const o of s.steps) if (o.monsterType) assert.ok(rosterTypes(s.family).includes(o.monsterType), `${o.monsterType} spawns in family ${s.family}`);
   }
 });
 
-test('side chains: offered on entering a family, start, abandon restarts, finish grants the title', () => {
-  const { world, sys, notes } = setup();
+test('side chains: offered on entering a family, start, abandon restarts, finish pays XP, gold, gems and gear once', () => {
+  const { world, game, sys, notes } = setup();
   assert.equal(sys.st.side['0'], 'offered', 'meadow chain offered at once');
   world.reg = 4;
   world.bus.emit('region_entered', { regionId: 4, name: 'Land 4', biome: 4, sea: false, level: 4 });
   assert.equal(sys.st.side['4'], 'offered');
   assert.ok(notes.some(n => n.includes('Frostbitten')));
+  // The offered card previews the real reward: XP, gold, gems and a gear tier, the same numbers the
+  // started quest will pay.
+  const pre = sys.sideRewardPreview(4)!;
+  assert.ok(pre.xp > 0 && pre.gold > 0 && pre.gearTier > 0);
+  assert.equal(pre.gems, 2);
+  assert.ok(!('title' in pre));
+  assert.equal(sys.sideRewardPreview('nope'), null);
   assert.ok(sys.startSide(4));
+  assert.deepEqual(sys.rewardFor(sys.byId('side:4')!), pre);
   assert.ok(sys.startSide(0));
   assert.equal(sys.startSide(0), false);
   assert.ok(sys.abandon('side:4'));
@@ -472,11 +482,34 @@ test('side chains: offered on entering a family, start, abandon restarts, finish
   const q = sys.byId('side:0')!;
   world.reg = 0;
   finish(world, sys, q);
-  const r = sys.claim('side:0')!;
-  assert.equal(r.title, 'Picnic Paladin');
-  assert.equal(sys.st.title, 'Picnic Paladin', 'first title is worn');
+  const gems0 = game.gems?.n ?? 0, gold0 = game.gold, pre0 = sys.rewardFor(q);
+  const order: string[] = [];
+  sys.onClaimed = () => order.push('hook');
+  const r = sys.claim('side:0', p => order.push(`paid ${p.gems}`))!;
+  assert.deepEqual(order, ['paid 1', 'hook'], 'the reward popup comes before the claim hook');
+  assert.equal(r.gems, 1);
+  assert.equal(game.gems?.n, gems0 + 1, 'gems paid');
+  assert.ok(r.gear, 'a gear piece');
+  assert.ok(game.gold >= gold0 + pre0.gold, 'gold paid');
+  assert.equal(sys.st.titles.length, 0, 'no title earned');
+  assert.equal(sys.st.title, null);
+  assert.equal(sys.claim('side:0'), null, 'paid once');
   assert.equal(sys.st.side['0'], 'done');
   assert.ok(sys.st.cosmetics.includes('banner:0'));
+});
+
+test('old saves: titles are ignored, a side quest started for a title pays the new gems reward', () => {
+  const game = E.newGame(0, 42);
+  const { sys } = setup({ game });
+  assert.ok(sys.startSide(0));
+  const q = sys.byId('side:0')!;
+  q.reward = { xpMin: 12, goldMin: 12, gearTier: 0, title: 'Picnic Paladin' };   // as saved before 2026-12-13
+  sys.st.titles.push('Lantern-Keeper'); sys.st.title = 'Lantern-Keeper';
+  const r = sys.rewardFor(q);
+  assert.equal(r.gems, 1);
+  assert.ok(!('title' in r));
+  const again = setup({ game }).sys;   // reload: leftover title fields load without error
+  assert.deepEqual(again.st.titles, ['Lantern-Keeper']);
 });
 
 // ---- 9. heading bias -------------------------------------------------------------------------
@@ -590,6 +623,10 @@ test('job unlocks: reward unlocks queue until the jobs bridge is wired, then del
   world.reg = 3;
   world.bus.emit('region_entered', { regionId: 3, name: 'Fen', biome: 3, sea: false, level: 3 });
   assert.equal(sys.st.side['job:lost_verse'], 'offered');
+  const trialPre = sys.sideRewardPreview('job:lost_verse')!;
+  assert.ok(trialPre.xp > 0 && trialPre.gold > 0);
+  assert.equal(trialPre.gems, 2);
+  assert.deepEqual(trialPre.unlocks, [{ type: 'flag', flag: 'quest:lost_verse' }]);
   assert.ok(sys.startSide('job:lost_verse'));
   const trial = sys.byId('side:job:lost_verse')!;
   assert.equal(trial.type, 'job_trial');

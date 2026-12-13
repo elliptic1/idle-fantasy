@@ -10,7 +10,7 @@ Quests give the always-forward walk a reason to steer: somewhere to go, somethin
 - **Reasons to steer, not chores.** Every quest points at a place or a kind of foe. The tracked quest can gently bias the autopilot toward its objective ("Head toward quest"). Drag steering always wins.
 - **Idle-friendly.** Hunts, travel and exploration progress while the party walks offline. Dungeons, wrecks, guardians, sea monsters, ocean crossings and Star Shards need active play, exactly as in the world itself. A finished quest shows **Ready to claim**. Nothing is auto-claimed.
 - **Deterministic.** Boards, dailies and weeklies come from a seeded generator: `hash(world seed, town id or "daily"/"weekly", period)`. The same save on the same day always sees the same quests. This makes them reproducible and testable.
-- **No real-money gating.** Rewards are gold, XP, gear, titles and cosmetics. No quest can be bought, skipped or sped up with a purchase. The IAP ids and products are not touched.
+- **No real-money gating.** Rewards are gold, XP, gear and a few Purple Gems (side quests; titles were removed 2026-12-13). No quest can be bought, skipped or sped up with a purchase. The IAP ids and products are not touched.
 - **Merge-friendly.** All code lives in `src/quests/` and `tests/quests.test.ts`. Other files only get short call sites marked `// [quests]`.
 
 ## 2. Quest sources
