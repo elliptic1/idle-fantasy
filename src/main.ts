@@ -20,6 +20,7 @@ import { installDecideLog } from './decideSink';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
+import { offlineWalk } from './bigworld/offline';
 import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
@@ -492,6 +493,8 @@ quests = installQuests({
     travel: id => warpTo(id),
   },
 });
+// A start inside a dungeon after time away (Todd 2026-12-13): play that time there now (catchUpDungeon).
+catchUpDungeonOnStart();
 // [t416u] Bestiary: the New monster! banner, page / book gems, and the screen (opened from the Map).
 const bestiaryUi = installBestiary({
   game, events: world.events, root, toast: showNotice, sfx, save: () => { save(); },
@@ -548,7 +551,8 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 /** t384u: the Walk there goal and its ETA under the HUD (ETA refreshed every few seconds). */
 let destEta = { id: '', at: 0, secs: 0, text: '' };
 function hudDest() {
-  const el = byId('dest'), d = game.world?.dest;
+  // Not while inside the place itself, nor parked by a dungeon it cannot go back into yet (world.travelDest).
+  const el = byId('dest'), d = world.travelDest;
   el.hidden = !d;
   if (!d) { byId('hurry').hidden = true; return; }
   const now = performance.now();
@@ -2862,7 +2866,9 @@ function updateActivity() {
     const longAway = splashOnResume(hiddenAt, Date.now());
     hiddenAt = null;
     if (longAway && playing) resumeSplash();
+    catchUpDungeon();
     settleAway(game, Date.now());   // nothing accrues while a new game is still at home
+    if (game.world) delete game.world.insideAway;   // played just now (catchUpDungeon), not again on the next start
     world.resync();
     quests?.syncOffline(); // [quests] credit time away
     syncNotifications(true);
@@ -2882,6 +2888,39 @@ function updateActivity() {
   }
   save();
   if (!open) syncNotifications(false);
+}
+
+/**
+ * Back inside a dungeon after time away (Todd 2026-12-13: the party sat at "Tap to face <boss>" for
+ * as long as the app was closed): the visit plays on live for that time (world.catchUpInterior:
+ * fights, the boss, its credit, the way out), then the quests point the way on and the offline walk
+ * (settleAway) covers the rest of the absence from outside. Returns the seconds played inside.
+ */
+function catchUpDungeon(now = Date.now()): number {
+  if (!world.inDungeon || hometownPending(game)) return 0;
+  const away = (now - game.stamp) / 1000;
+  if (away < 1) return 0;
+  const used = world.catchUpInterior(away);
+  // That time is spent: the offline walk gets the rest (and the quests their next place first).
+  game.stamp = Math.min(now, game.stamp + used * 1000);
+  quests?.system.tick();
+  return used;
+}
+
+/**
+ * A cold start inside a dungeon: the absence was settled before the world existed (readSave), and
+ * the offline walk, which never walks from inside, left its seconds in insideAway. Played live now;
+ * once out, the rest of that time is walked (no second payout: settleAbsence paid the absence).
+ */
+function catchUpDungeonOnStart() {
+  const w = game.world, away = w?.insideAway ?? 0;
+  if (!w || !away) return;
+  delete w.insideAway;
+  if (!world.inDungeon || hometownPending(game)) return;
+  const used = world.catchUpInterior(away);
+  quests?.system.tick();
+  if (!world.inDungeon && away - used > 60) { offlineWalk(game, away - used, Date.now()); world.resync(); }
+  save();
 }
 
 /** Travel notifications (src/notify, design §12.5): re-planned on every open and pause; asked for once on the first long leg. */

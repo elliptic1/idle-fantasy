@@ -516,6 +516,21 @@ export class QuestSystem {
     }
   }
 
+  /**
+   * A dungeon step whose dungeon the party has already cleared (beaten live before the step came up,
+   * or a credit lost to an older build) is done: the party is never sent to a finished place, where
+   * nothing could complete it and it walked into the door again and again (Todd 2026-12-13).
+   */
+  syncCleared() {
+    const ints = this.game.world?.interiors;
+    if (!ints) return;
+    for (let guard = 0; guard < 8; guard++) {
+      const q = this.st.quests.find(x => { const o = x.state === 'active' ? current(x) : undefined; return o?.kind === 'dungeon' && !!o.targetId && !!ints[o.targetId]?.b; });
+      if (!q) return;
+      this.bump(q, 1, false);
+    }
+  }
+
   /** Main quests are never gated on Renown any more (the distance rings gate them); kept for the UI. */
   storyGate(): { n: number; title: string; renown: number } | null {
     return null;
@@ -964,6 +979,7 @@ export class QuestSystem {
     this.proximity(pos);
     this.syncArmory();
     this.syncVehicles();
+    this.syncCleared();
     if (!this.st.story.done && !this.st.quests.some(q => q.source === 'story')) this.ensureStory();
     this.steerStory();
     // Farm mode (big-world §4.5) wins: no quest pull while the party regroups and upgrades.

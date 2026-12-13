@@ -66,6 +66,12 @@ export interface WorldSave {
   lastQuest?: string;
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
+  /**
+   * Seconds away (the app closed) spent inside a dungeon, not yet played: the offline walk adds them
+   * (it never walks from inside), the next start plays them live (main.ts catchUpDungeon). Away
+   * rewards for that time are paid as usual; the boss and the way out come on top.
+   */
+  insideAway?: number;
   /** [fieldtap] When a wayside traveller last gave the party a gift (ms). */
   npcGift?: number;
   /** Water traversal (2026-12-11, water.ts): the canoe, ship and airship the party has been given. */

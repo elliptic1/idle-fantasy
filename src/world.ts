@@ -67,7 +67,7 @@ import {
 } from './bigworld/town-life';
 import { drawActivity, drawEmote, drawFolk, drawGlint, drawRareStall, drawSmoke, drawSpark, drawTorchGlow, sparLunge } from './bigworld/town-life-draw';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
-import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
+import { Explorer, interiorProgress, SHARD_CAP, type WorldSave } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
 import { RoadFolk, stopForTalk, type Folk } from './bigworld/roadfolk';
 import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlife';
@@ -173,8 +173,30 @@ const campGround = (x: number, y: number) => { const q = campPx(x, y); return gr
 const campTents = () => TENTS.slice(0, tentCount(4));
 /** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
+/**
+ * Todd 2026-12-13 (idle-friendly bosses): at "Tap to face <boss>" the fight starts on its own after
+ * this many seconds without a tap. After a lost boss fight (out of rounds) it waits for a tap again
+ * (BOSS_WAIT, then the party climbs out to train), so a party too weak never loops on the boss.
+ */
+export const BOSS_AUTO = 5;
+/** A visit away (app in the background, closed) inside a dungeon is caught up live, at most this long (game s) and in steps of CATCHUP_DT. */
+export const CATCHUP_MAX = 900;
+const CATCHUP_DT = 0.1;
+/**
+ * Arriving (Todd 2026-12-13, The Whispering Crypt): within NEAR_GOAL tiles of the destination, a party
+ * that has not got NEAR_GAIN tiles closer for NEAR_STALL seconds (a ledge, a wall of rock, the last
+ * tiles of a range in the way) has arrived: it walks in, or the walk ends there. Never a loop.
+ */
+export const NEAR_GOAL = 16, NEAR_STALL = 8;
+/** Further out, in the last stretch (LAST_STRETCH tiles), the same after FAR_STALL seconds without a tile gained. */
+export const LAST_STRETCH = 40, FAR_STALL = 30;
+const NEAR_GAIN = 1;
+/** Seconds after leaving a dungeon unbeaten before the party goes back in (the overworld's own 10 min). */
+export const REENTER = 600;
 /** Quest interiors: the party walks in once this close (tiles) to a place a live quest step points at. */
 const QUEST_DOOR = 4;
+/** Places the party walks into (discover): castles, dungeons, caves, towers, volcanoes, ruins, wrecks and wonders. */
+const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'wonder', 'cave', 'tower', 'volcano', 'ruins']);
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
@@ -353,6 +375,8 @@ interface Inside {
   goal: Goal | null; stepIn: number;
   fade: { kind: 'in' | 'stairs' | 'out'; t: number; done?: boolean; why?: Notice } | null;
   atBoss: boolean; bossWait: number; bossSeen: boolean;
+  /** The boss beat the party this visit (out of rounds): no auto-start; a tap, or out after BOSS_WAIT. */
+  bossLost?: boolean;
   stop: number; wait: number; offer: Offer | null;
   poi: PoiRef; entry: { p: V3; f: V3 };
   /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
@@ -1098,6 +1122,9 @@ export class World {
   setDestination(d: { id: string; name: string; p: V3; story?: boolean; hold?: boolean; armory?: number; vehicle?: VehicleId; then?: { id: string; name: string; p: V3; hold?: boolean; armory?: number; vehicle?: VehicleId }[] } | null) {
     const w = this.game.world!;
     if (!d) { if (w.dest) this.decide('dest', `walk to ${w.dest.name} cleared`); w.dest = undefined; w.explore = undefined; return; }
+    // Inside the very place (Todd 2026-12-13: "→ The Whispering Crypt · under a minute" on its third
+    // floor): it is reached; the quest steps it again once the party is back outside, if still needed.
+    if (this.inside && d.id === this.inside.plan.id) { if (w.dest?.id === d.id) w.dest = undefined; return; }
     if (!d.id.startsWith('explore')) w.explore = undefined;   // another walk (a quest's Go) ends exploring
     const fresh = w.dest?.id !== d.id;
     w.dest = { id: d.id, name: d.name, p: d.p, ...(d.story ? { story: true } : {}), ...(d.hold ? { hold: true } : {}), ...(d.armory ? { armory: d.armory } : {}), ...(d.vehicle ? { vehicle: d.vehicle } : {}), ...(d.then?.length ? { then: d.then.map(t => ({ ...t })) } : {}) };
@@ -1887,11 +1914,19 @@ export class World {
   /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
-    if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) return;
+    if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) { this.nearGoal = null; return; }
     const p = this.pos, left = angle(p, d.p) * RADIUS;
+    // Arrived (Todd 2026-12-13): at the place, or as close as the ground lets the party get (no closer
+    // for NEAR_STALL s within NEAR_GOAL tiles: a ledge, the last of a range). Never a loop at the door.
+    const stalled = left >= 5 && this.nearStalled(d.id, left);
+    if (stalled) this.decide('dest', `no closer to ${d.name} for ${left <= NEAR_GOAL ? NEAR_STALL : FAR_STALL} s at ${left.toFixed(1)} tiles: arrived`);
+    const there = left < 5 || stalled;
+    // A held stop at a dungeon (main story's boss step) just left unbeaten, or already cleared: the
+    // party trains round about (no steering at the door, no banner) until it can go back in.
+    if (this.destParked(d, left)) { this.nearGoal = null; return; }
     // An armory stop (main story, quests/engine.ts armorySteps): at the town, walk in; the armory is
     // visited first (town-gen plan.armory) and that completes the quest step.
-    if (d.armory && left < 5) {
+    if (d.armory && there) {
       if (d.armory > armoryState(this.game).visited && !this.inside && !this.battle && !this.travel && !this.defeat) {
         const q = placeById(this.game.seed, d.id);
         if (q) this.enterInterior({ id: q.id, kind: q.kind as PoiKind, name: q.name, region: q.region, p: q.p });
@@ -1899,7 +1934,7 @@ export class World {
       return;
     }
     // A maker's town (main story): the talk and the reveal play here (vehicle-quests.ts).
-    if (d.vehicle && left < 5) { this.startVehicleScene(d.vehicle, d.name); return; }
+    if (d.vehicle && there) { this.startVehicleScene(d.vehicle, d.name); return; }
     // The airship (airship.ts, Final Fantasy rules): walk to where it is parked, board, fly, set down
     // on clear ground near the destination and walk in. Only when that beats walking all the way.
     const ship = this.flight ? null : this.parkedShip();
@@ -1920,23 +1955,29 @@ export class World {
         return;
       }
     }
-    if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
+    // A boss door (the story's dungeon step): walk straight in; the dungeon takes it from here.
+    if (d.hold && there) { this.enterDest(d.id); return; }
     // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).
-    if (d.id === EXPLORE_GO && w.explore && left < 5) { this.decide('dest', `reached ${d.name}: exploring`); this.exploreNext(); return; }
+    if (d.id === EXPLORE_GO && w.explore && there) { this.decide('dest', `reached ${d.name}: exploring`); this.exploreNext(); return; }
     if (d.id.startsWith('explore')) {
       // Explore mode: at a waypoint, on to the next (or rest); resting, stay put at the area's heart.
-      if (d.id === 'explore:rest') { if (left < 5) return; }
-      else if (left < 5) { this.exploreNext(); return; }
+      if (d.id === 'explore:rest') { if (there) return; }
+      else if (there) { this.exploreNext(); return; }
     }
     // [quest interiors] A quest step's place: walk up to the door and in (questDoor), then on.
-    if (left < 5 && this.questCallsAt(d.id).length && this.questGate(d.id)) { this.bias = d.p; return; }
-    if (left < 5) {
+    if (there && this.questCallsAt(d.id).length && this.questGate(d.id)) {
+      if (stalled) { const q = this.poiById(d.id); if (q && this.enterInterior(q)) return; }
+      this.bias = d.p; return;
+    }
+    if (there) {
       // A chained walk (the main story) carries straight on to the next place.
       const next = d.then?.[0];
       this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
       this.arrivedAt = { id: d.id, until: this.clock + DEST_GRACE };
-      w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
+      this.advanceDest(d);
       this.signals.toast({ title: `Arrived at ${d.name}`, detail: next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
+      // A place to go into (a dungeon at the end of a Walk there): in now, wherever the ground stopped the party.
+      if (stalled) this.enterDest(d.id);
       return;
     }
     if (left < 40) this.bias = d.p;   // the last stretch: walk right up to it
@@ -1946,6 +1987,70 @@ export class World {
       this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.8 + want[i] * 0.2) as V3);
       w.pole = this.pole;
     }
+  }
+
+  /** The destination is reached: the chained walk's next place, or none. */
+  private advanceDest(d: NonNullable<WorldSave['dest']>) {
+    const w = this.game.world!, next = d.then?.[0];
+    w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
+  }
+
+  /** Near the destination: how close it has got lately (nearStalled). */
+  private nearGoal: { id: string; best: number; t: number } | null = null;
+
+  /**
+   * Within NEAR_GOAL tiles of the destination, true once the party has got no NEAR_GAIN tiles closer
+   * for NEAR_STALL seconds of free walking (a fight, a rest, a scene or a pause restarts the window).
+   */
+  private nearStalled(id: string, left: number): boolean {
+    if (left > LAST_STRETCH) { this.nearGoal = null; return false; }
+    const ng = this.nearGoal;
+    if (!ng || ng.id !== id) { this.nearGoal = { id, best: left, t: this.clock }; return false; }
+    const busy = !!this.battle || this.resting || !!this.opening || !!this.vscene || !!this.travel || !!this.flight || !!this.defeat
+      || !!this.arrival || !!this.chat || !!this.inside || this.clock < this.pauseUntil || this.clock < this.manualUntil;
+    if (busy || left < ng.best - NEAR_GAIN) { ng.best = Math.min(ng.best, left); ng.t = this.clock; return false; }
+    if (this.clock - ng.t < (left <= NEAR_GOAL ? NEAR_STALL : FAR_STALL)) return false;
+    ng.t = this.clock;   // told once per window: a place it cannot go into yet is tried again a window later
+    return true;
+  }
+
+  /**
+   * Go into the destination's place now (arrived at its door, or as near as the ground allows): the
+   * same rules as walking onto it (discover: not cleared, not just left, no foe in the way).
+   */
+  private enterDest(id: string): boolean {
+    if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.vscene || this.opening || this.resting) return false;
+    const q = this.walkChart.pois.find(x => x.id === id);
+    if (!q || !ENTERABLE.has(q.kind)) return false;
+    this.discover(q, Date.now());
+    return !!this.inside;
+  }
+
+  /**
+   * A held stop at a dungeon (the story's boss step) the party cannot go into right now: cleared
+   * already (quests/engine.ts syncCleared moves the quest on) or left unbeaten under REENTER s ago.
+   * Within 40 tiles of it the party is "there": it trains round about, no steering at the door
+   * (the door on a mountain was walked into again and again), no travel banner (travelDest).
+   */
+  private destParked(d: NonNullable<WorldSave['dest']>, left = angle(this.pos, d.p) * RADIUS): boolean {
+    if (!d.hold || d.armory || d.vehicle || left > 40) return false;
+    const kind = placeById(this.game.seed, d.id)?.kind ?? this.walkChart.pois.find(x => x.id === d.id)?.kind;
+    if (!kind || !ENTERABLE.has(kind)) return false;
+    if (this.game.world!.interiors?.[d.id]?.b) return true;
+    const last = this.explorer.found[d.id] ?? 0;
+    return Date.now() - last < REENTER * 1000;
+  }
+
+  /**
+   * Where the travel banner says the party is walking (main.ts hudDest): the destination, except
+   * while inside it or held near a dungeon it cannot go back into yet (destParked).
+   */
+  get travelDest() {
+    const d = this.game.world!.dest;
+    if (!d || !Array.isArray(d.p)) return d ?? null;
+    if (this.inside?.plan.id === d.id) return null;
+    if (!this.inside && this.destParked(d)) return null;
+    return d;
   }
 
   private autopilot(idle: boolean) {
@@ -2009,7 +2114,7 @@ export class World {
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
       else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; label = 'long route waypoint'; }   // round a big range: the long route's next waypoint
-      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
+      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40 && !this.destParked(dest)) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
       else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
       else if (this.checkCourse(target, why), this.detourSide || this.bent) { this.wander = null; label += ' (detour)'; }
       else {
@@ -2202,7 +2307,7 @@ export class World {
    */
   private checkStuck(idle: boolean) {
     const w = this.game.world!, d = w.dest;
-    const atDest = !!d && Array.isArray(d.p) && angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle);
+    const atDest = !!d && Array.isArray(d.p) && (angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle) || this.destParked(d));
     const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
       && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
     // A pause (a look round, a talk) restarts the windows; only a real change of scene starts over.
@@ -2622,6 +2727,8 @@ export class World {
       else w.dest = { id: 'explore:rest', name: d.name, p: this.pos };   // no way to the heart: rest right here
       return;
     }
+    // Near enough (NEAR_GOAL): as close as the ground allows is there; a place to go into is gone into.
+    if (angle(d.p, this.pos) * RADIUS <= LAST_STRETCH && this.enterDest(d.id)) return;
     if (this.noWayFor !== d.id) {
       this.noWayFor = d.id;
       this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. The party stopped as close as it could get.`, tap: true });
@@ -4013,7 +4120,7 @@ export class World {
     if (!won && b.foe.interior && this.inside) {
       const s = this.inside;
       if (b.foe.interior === 'boss') {
-        s.atBoss = true; s.bossWait = 0;
+        s.atBoss = true; s.bossWait = 0; s.bossLost = true;
         this.signals.music('overworld');
         this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Grow stronger, then tap to face it again.`, tone: 'boss' });
       } else {
@@ -5650,6 +5757,9 @@ export class World {
       life: null,
     };
     w.inside = { ...this.inside.poi, floor: 0, entry };
+    // Reached (Todd 2026-12-13): the walk to this place ends at its door, and the banner with it.
+    if (w.dest?.id === q.id) { this.decide('dest', `into ${q.name}: walk there done`); this.advanceDest(w.dest); }
+    this.nearGoal = null;
     this.loadFloor(only ? 0 : Math.min(plan.floors - 1, floor ?? prog.f ?? 0));
     // 2026-12-11 (FF rules): walking into a town or castle, the church raises the fallen and the inn heals; the shop restocks potions.
     if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.townCare(q.name);
@@ -5778,6 +5888,9 @@ export class World {
 
   private updateInsideParty(dt: number) {
     const s = this.inside!;
+    // A save from before 2026-12-13 inside a dungeon still walking to it: that walk is done.
+    const wd = this.game.world!.dest;
+    if (wd?.id === s.plan.id) this.advanceDest(wd);
     this.ageFloats(dt);
     this.emitPlace();
     s.time += dt;
@@ -5827,6 +5940,12 @@ export class World {
     }
     if (s.atBoss) {
       s.bossWait += dt;
+      // Idle-friendly (Todd 2026-12-13): no tap within BOSS_AUTO seconds, the party faces the boss itself.
+      if (!s.bossLost && s.bossWait >= BOSS_AUTO && !this.battle) {
+        this.decide('fight', `${this.bossName()}: no tap in ${BOSS_AUTO} s, the party faces it`);
+        this.faceBoss();
+        return;
+      }
       if (s.bossWait >= BOSS_WAIT) this.leaveInterior({ title: 'The party climbs back out', detail: `${this.bossName()} still waits below. Come back and tap to face it; progress is kept.`, tone: 'boss' });
       return;
     }
@@ -5984,7 +6103,7 @@ export class World {
         s.atBoss = true; s.bossWait = 0;
         if (!s.bossSeen) {
           s.bossSeen = true;
-          this.signals.toast({ title: `${this.bossName()} waits beyond the door`, detail: 'Tap the screen to face it. Bosses need you here.', tone: 'boss' });
+          this.signals.toast({ title: `${this.bossName()} waits beyond the door`, detail: `Tap to face it now, or the party goes in on its own in ${BOSS_AUTO} seconds.`, tone: 'boss' });
         }
         break;
       case 'portal': this.leaveInterior(); break;
@@ -6419,6 +6538,31 @@ export class World {
     this.exitInterior();
   }
 
+  /** Inside a dungeon (or a fight in one): the visit catchUpInterior plays on while the app is away. */
+  get inDungeon() { return !!this.inside && this.inside.plan.kind !== 'town' && this.inside.plan.kind !== 'castle' && this.inside.plan.kind !== 'site'; }
+
+  /**
+   * Todd 2026-12-13 ("would it just freeze here forever until I checked?"): time away inside a
+   * dungeon, the app in the background or closed, is played on live, as if the screen were on:
+   * the fights, the floors, the boss (no tap needed: BOSS_AUTO), its reward and quest credit (the
+   * same events as live play), and the way out. At most CATCHUP_MAX game seconds; sounds and music
+   * stay quiet meanwhile. Returns the seconds used: the rest of the absence is the offline walk's
+   * (economy.settleAbsence), which then goes on from outside toward whatever the quests point at next.
+   */
+  catchUpInterior(seconds: number): number {
+    if (!this.inDungeon || !(seconds > 0)) return 0;
+    const lim = Math.min(seconds, CATCHUP_MAX), sig = this.signals, sound = sig.sound, music = sig.music;
+    sig.sound = () => {}; sig.music = () => {};
+    const from = this.inside!.plan.name;
+    let t = 0;
+    try {
+      while (t < lim && (this.inside || this.defeat)) { this.update(CATCHUP_DT, 0); t += CATCHUP_DT; }
+    } finally { sig.sound = sound; sig.music = music; }
+    this.decide('away', `caught up ${t.toFixed(0)} s in ${from}: ${this.inside ? `still inside (${this.floorLabel()})` : 'back outside'}`);
+    this.signals.save();
+    return t;
+  }
+
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
   private talkContext() {
     const s = this.inside!, p = s.poi.p;
@@ -6649,13 +6793,17 @@ export class World {
         if (route.length) { s.goal = goal; s.route = route; s.wait = 0; s.offer = null; s.advance = false; return true; }
       }
     }
-    if (s.atBoss && !this.battle) {
-      s.atBoss = false;
-      if (this.bossTooStrong()) return true;
-      this.interiorFight('boss');
-      return true;
-    }
+    if (s.atBoss && !this.battle) { this.faceBoss(); return true; }
     return false;
+  }
+
+  /** "Tap to face <boss>" answered (a tap, or BOSS_AUTO seconds without one): the boss fight, unless the boss is far too strong. */
+  private faceBoss() {
+    const s = this.inside;
+    if (!s?.atBoss || this.battle) return;
+    s.atBoss = false;
+    if (this.bossTooStrong()) return;
+    this.interiorFight('boss');
   }
 
   // ---- town and castle life (town-life.ts) ----------------------------------------------------
@@ -7154,13 +7302,9 @@ export class World {
         ctx.fillStyle = '#2a2438';
         lines.forEach((l, k) => ctx.fillText(l, bx + 4, by + 9 + k * 8));
       }
-      if (s.atBoss) {
-        const pulse = 0.65 + Math.sin(this.clock * 5) * 0.35;
-        box(ctx, '#05040acc', 0, 108, W, 26);
-        ctx.globalAlpha = pulse;
-        text(`Tap to face ${this.bossName()}`, 90, 125, '#ff9a52', this.bossName().length > 22 ? 7 : 8);
-        ctx.globalAlpha = 1;
-      } else if (s.offer) {
+      // At the boss door the HUD's red pill (main.ts #encounter, world.status) says "Tap to face <boss>":
+      // no second, full-width band across the view (Todd 2026-12-13: it was shown twice).
+      if (s.offer && !s.atBoss) {
         const O = OFFER_BTN, afford = g.gold >= s.offer.price;
         box(ctx, ink, O.x, O.y, O.w, O.h);
         box(ctx, afford ? '#3c6a3c' : '#4a3c3c', O.x + 1, O.y + 1, O.w - 2, O.h - 2);

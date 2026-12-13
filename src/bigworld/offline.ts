@@ -44,6 +44,8 @@ const FIGHT_LIMIT = 30;
 const WIN_MARGIN = 0.85;
 
 const PASSIVE = new Set(['town', 'port', 'landmark', 'island', 'marvel', 'spring']);
+/** Interiors left as they are when the app closes (towns, castles, shrines: back outside on the next start). */
+const INSIDE_PASSIVE = new Set(['town', 'port', 'castle', 'shrine', 'landmark']);
 export const FARM_WINDOW = 45 * 60_000;
 export const FARM_RADIUS = 300;
 
@@ -155,8 +157,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const w = g.world!;
   const out: WalkResult = { walked: 0, found: [], cells: 0, wipes: 0, level: g.level, farm: false };
   if (!w || seconds <= 0) return out;
-  // Inside a castle or dungeon the party camps there: no walking offline (design §2.10).
-  if (w.inside) return out;
+  // Inside a castle or dungeon the party camps there: no walking offline (design §2.10). A dungeon's
+  // time is played live on the next start instead (world.ts catchUpInterior): the boss is fought.
+  if (w.inside) {
+    if (!INSIDE_PASSIVE.has(w.inside.kind)) w.insideAway = Math.min(86_400, (w.insideAway ?? 0) + seconds);
+    return out;
+  }
   const seed = g.seed;
   const pl = planet(seed);
   const chart = new Chart(seed);
