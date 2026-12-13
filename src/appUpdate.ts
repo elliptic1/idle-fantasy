@@ -341,11 +341,29 @@ export function mountUpdatePill(game: HTMLElement, onTap: () => void): (v: Updat
   };
 }
 
+/**
+ * Wrap a Capacitor plugin proxy in a plain object. A Capacitor plugin is a Proxy that answers EVERY
+ * property, 'then' included, with a native-method wrapper. Returning it from an async function (or
+ * resolving a promise with it) makes the promise machinery call proxy.then(resolve, reject): that asks
+ * native for a method called "then", never calls resolve or reject, and the promise never settles.
+ * That is why 0.0.11 to 0.0.15 never checked Play at all and never showed the pill (Todd 2026-12-12:
+ * the Play Store offered the update, the game did not). A plain object has no 'then'.
+ */
+export function wrapPlugin(p: UpdateBridge): UpdateBridge {
+  return {
+    check: () => p.check(),
+    startFlexible: () => p.startFlexible(),
+    startImmediate: () => p.startImmediate(),
+    complete: () => p.complete(),
+    addListener: ((event: string, cb: (x: never) => void) => p.addListener(event as 'state', cb as (s: InstallState) => void)) as UpdateBridge['addListener'],
+  };
+}
+
 /** The native bridge, or null off Android. */
 export async function updateBridge(): Promise<UpdateBridge | null> {
   try {
     const core = await import('@capacitor/core');
     if (!core.Capacitor.isNativePlatform() || core.Capacitor.getPlatform() !== 'android') return null;
-    return core.registerPlugin<UpdateBridge>('IdleAppUpdate');
+    return wrapPlugin(core.registerPlugin<UpdateBridge>('IdleAppUpdate'));
   } catch { return null; }
 }

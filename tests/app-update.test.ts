@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  UpdateController, decideFromCheck, viewFor, CHECK_EVERY_MS,
+  UpdateController, decideFromCheck, viewFor, CHECK_EVERY_MS, wrapPlugin,
   type UpdateBridge, type UpdateCheck, type InstallState, type FlowResult, type StartResult, type UpdateView,
 } from '../src/appUpdate';
 
@@ -201,4 +201,37 @@ test('every check writes a diagnostic line for logcat', async () => {
   const c = new UpdateController({ bridge: b, save: () => {}, render: () => {}, trace: l => lines.push(l) });
   await c.init();
   assert.match(lines[0], /IdleUpdate check\(launch\): availability=available availableVersionCode=\d+ installStatus=\S+ flexible=true/);
+});
+
+
+test('wrapPlugin: a Capacitor-style plugin proxy (every property, then included, is a native-method wrapper) no longer hangs an async return', async () => {
+  const calls: string[] = [];
+  // Mimics @capacitor/core's registerPlugin proxy: any property is a function returning a promise;
+  // "then" never calls its resolve/reject (the native side has no such method).
+  const proxy = new Proxy({}, {
+    get(_t, prop) {
+      return (...args: unknown[]) => {
+        calls.push(String(prop));
+        if (prop === 'then') return Promise.reject(new Error('"IdleAppUpdate.then()" is not implemented on android')).catch(() => {});
+        return Promise.resolve(prop === 'check' ? AVAILABLE : { ok: true, args: args.length });
+      };
+    },
+  }) as unknown as UpdateBridge;
+  const timedOut = Symbol('timeout');
+  const race = (p: Promise<unknown>) => Promise.race([p, new Promise(r => setTimeout(() => r(timedOut), 200))]);
+  const viaAsync = async () => proxy;
+  assert.equal(await race(viaAsync()), timedOut, 'the raw proxy hangs when returned from an async function (the 0.0.11-0.0.15 bug)');
+  const wrapped = async () => wrapPlugin(proxy);
+  const b = await race(wrapped());
+  assert.notEqual(b, timedOut, 'the wrapped bridge resolves');
+  const c = new UpdateController({ bridge: b as UpdateBridge, save: () => {}, render: () => {} });
+  await c.init();
+  assert.equal(c.phase, 'available');
+  assert.ok(calls.includes('check'));
+});
+
+test('main.ts and appUpdate.ts only hand out the wrapped plugin', () => {
+  const src = read('src/appUpdate.ts');
+  assert.match(src, /return wrapPlugin\(core\.registerPlugin<UpdateBridge>\('IdleAppUpdate'\)\)/);
+  assert.ok(!/return core\.registerPlugin/.test(src));
 });

@@ -2766,7 +2766,7 @@ const appUpdate = new UpdateController({
 const renderUpdatePill = mountUpdatePill(byId('game'), () => { void appUpdate.tap(); });
 if (native) {
   void updateBridge().then(b => {
-    if (!b) return;
+    if (!b) { console.info('IdleUpdate: no native bridge, update checks off'); return; }
     appUpdate.setBridge(b);
     void appUpdate.init();
     setInterval(() => { if (active) void appUpdate.check('timer'); }, CHECK_EVERY_MS);
