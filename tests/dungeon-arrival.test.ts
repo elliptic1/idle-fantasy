@@ -269,3 +269,29 @@ test('existing saves: inside a dungeon with the banner still on it, it clears on
   const qq = sys.byId('b:crypt')!;
   assert.notEqual(current(qq)?.kind, 'dungeon', 'on to the next step');
 });
+
+test('Explore This Area, the trip there: arriving (at the spot, or held off by a ledge) starts exploring once; no "Arrived" toast, no stale trip banner', async () => {
+  const { EXPLORE_GO } = await import('../src/bigworld/exploremode');
+  for (const ledge of [false, true]) {
+    const seed = 7, [{ p }] = dungeonsByRock(seed, 1);
+    const { g, world, w, toasts, step } = makeWorld(seed, openNear(new Chart(seed), p.p, 3));
+    // An area some way off: the first leg is the trip there (EXPLORE_GO).
+    const area = openNear(new Chart(seed), p.p, 400);
+    world.exploreArea(area);
+    const trip = g.world!.dest!;
+    assert.equal(trip.id, EXPLORE_GO, 'a trip there first');
+    // The party has walked most of the way: 12 tiles short of where the trip ends.
+    const near = openNear(new Chart(seed), trip.p, 12);
+    g.world!.p = near; w.jump(near, [0, 0, 1]);
+    g.world!.dest = trip; g.world!.explore!.done = false;
+    if (ledge) { const steep = w.steepStep.bind(w); w.steepStep = (a: V3, b: V3) => (angle(b, trip.p) * RADIUS < 8 && angle(a, trip.p) * RADIUS >= 8) || steep(a, b); }
+    const mark = w.dlog.entries().length;   // the decision log is shared: count this run's lines only
+    step(120, () => g.world!.dest?.id !== EXPLORE_GO);
+    const d = g.world!.dest;
+    assert.ok(d && d.id !== EXPLORE_GO && d.id.startsWith('explore'), `${ledge ? 'ledge: ' : ''}exploring now (${d?.id})`);
+    const hits = w.dlog.entries().slice(mark).filter((e: { msg: string }) => /: exploring$/.test(e.msg));
+    assert.equal(hits.length, 1, 'arrived once');
+    assert.ok(!toasts.some(t => /^Arrived at/.test(t)), 'no "Arrived at" toast for a trip that turns into exploring');
+    assert.notEqual(world.travelDest?.id, EXPLORE_GO, 'no trip banner left');
+  }
+});
