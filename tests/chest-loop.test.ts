@@ -31,6 +31,12 @@ g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () =>
 g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 g0.DOMMatrix ??= class { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0; };
 g0.OffscreenCanvas ??= class { constructor(public width: number, public height: number) {} getContext() { return stub; } };
+// The sim spends its per-frame budgets (long route, chart builds, far layouts) by performance.now(), so on a
+// slower machine the same seed walked a different way: CI runs #42-#47 circled on seed 5 while it passed on the
+// dev box. A fake clock that ticks 0.02 ms per read turns those budgets into fixed amounts of work, so the
+// walk is the same everywhere. (This test checks the pathing, not how it copes with a slow device.)
+let fakeMs = 0;
+performance.now = () => (fakeMs += 0.02);
 const { World } = await import('../src/world');
 
 /** A Lv 17 party near home sent to the nearest town over 1500 tiles off; sampled every 5 s of game time. */
