@@ -2470,6 +2470,12 @@ export class World {
     return false;
   }
 
+  /** The long route the party is following right now (route.ts), read-only for the Map's route overlay (maproute.ts). */
+  get routeAhead(): { goal: V3; path: readonly V3[]; done: boolean } | null {
+    const L = this.longRoute;
+    return this.longOn && L && L.state === 'ready' && L.goal && L.path.length > 1 ? { goal: L.goal, path: L.path, done: L.plan?.kind === 'goal' } : null;
+  }
+
   /** Drop every detour (a drag took over, the goal changed, or the party got where it was going). */
   private endDetour() {
     this.wantLong = -1;

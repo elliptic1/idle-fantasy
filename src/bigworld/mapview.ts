@@ -61,6 +61,9 @@ export interface GlobeScene {
   explore?: { c: V3; r: number; done?: boolean };
   /** KO'd heroes on the sled (vitals.ts, sled.ts): the party marker trails a little sled. */
   sled?: number;
+  /** The way ahead (maproute.ts): drawn instead of the plain destination line and flag; `under` below the
+   *  place glyphs, `over` on top of everything (the destination flag and "You are here"). */
+  route?: { under(ctx: CanvasRenderingContext2D): void; over(ctx: CanvasRenderingContext2D): void };
 }
 
 /** Explore mode's area on the globe: a soft dashed circle (dashes drift slowly), never under ~9 px in radius. */
@@ -569,7 +572,8 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
   }
   if (s.explore) exploreCircle(ctx, v, s.explore, s.time);
   // The way ahead: to the "Walk there" destination (orange), else the intended great circle (yellow).
-  if (s.dest) {
+  if (s.route) s.route.under(ctx);
+  if (s.dest && !s.route) {
     const a0 = Math.acos(Math.max(-1, Math.min(1, dot(s.party, s.dest))));
     const f = norm(cross(cross(s.party, s.dest), s.party));
     ctx.fillStyle = '#ffa040';
@@ -581,7 +585,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
       const sp = projectGlobe(v, q);
       if (sp) ctx.fillRect(Math.round(sp.x), Math.round(sp.y), 1, 1);
     }
-  } else {
+  } else if (!s.dest) {
     const pc = norm([s.party[0] - s.pole[0] * dot(s.party, s.pole), s.party[1] - s.pole[1] * dot(s.party, s.pole), s.party[2] - s.pole[2] * dot(s.party, s.pole)]);
     const bdir = cross(s.pole, pc);
     ctx.fillStyle = '#ffe06699';
@@ -661,7 +665,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#8a5a30'; ctx.fillRect(x - 2, y - 2, 5, 1);
   }
   // The Walk there goal: a flag (t384u).
-  const goal = s.dest && projectGlobe(v, s.dest);
+  const goal = !s.route && s.dest && projectGlobe(v, s.dest);
   if (goal) {
     const x = Math.round(goal.x), y = Math.round(goal.y);
     ctx.fillStyle = '#10121e'; ctx.fillRect(x - 1, y - 10, 3, 11); ctx.fillRect(x + 1, y - 11, 6, 6);
@@ -717,6 +721,7 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#10121e'; ctx.fillRect(pp.x - 3.5, pp.y - 3.5, 7, 7);
     ctx.fillStyle = '#ff5a5a'; ctx.fillRect(pp.x - 2.5, pp.y - 2.5, 5, 5);
   }
+  s.route?.over(ctx);
 }
 
 /** Region names are written between these zooms (too small to read below, too big to matter above). */

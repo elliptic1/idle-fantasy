@@ -26,7 +26,8 @@ import { playHometown, type HometownOpts, type HometownScene } from './hometown/
 import { splashOnResume } from './splash';
 import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
-import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { chipText, coarsePlanner, drawRouteLine, drawRouteMarks, formatTiles, frameRoute, MapRoute, routeEta, shortEta, type RouteView } from './bigworld/maproute';
+import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
@@ -1207,6 +1208,25 @@ interface MapEntry {
   shrouded?: boolean;
 }
 let mapView: GlobeView | null = null;
+/**
+ * 2026-12-13 (Todd: "make it really clear where I'm going ... and what the path is to get there"):
+ * the way to the destination on the Map (bigworld/maproute.ts). Planned once per destination and kept
+ * across openings; the Map frames the party and the destination each time it is opened.
+ */
+let mapRoute: { seed: number; r: MapRoute } | null = null;
+const theMapRoute = () => (mapRoute?.seed === game.seed ? mapRoute : (mapRoute = { seed: game.seed, r: new MapRoute(() => coarsePlanner(game.seed)) })).r;
+let mapFrameNext = false;
+/** The destination the route goes to (none while resting in an explored area). */
+const routeDest = () => { const d = game.world?.dest; return d && Array.isArray(d.p) && d.id !== 'explore:rest' ? { id: d.id, name: d.name, p: d.p as V3 } : null; };
+/** Fit the party, the destination and the route ahead in the view (with room for the labels). */
+function frameMapRoute(view: GlobeView) {
+  const d = routeDest();
+  if (!d) return null;
+  const r = theMapRoute(), { route } = r.ahead(world.pos);
+  const pts: V3[] = [world.pos, d.p];
+  for (let i = 0; i < route.length; i += 4) pts.push(route[i]);
+  return frameRoute(pts, viewW(view), viewH(view), 30, ZOOM_MIN, 4096);
+}
 /** The Map follows the party (set by the Party button, cleared by a drag or Home); kept across reopenings. */
 let mapFollow = false;
 let mapFilter = 'All';
@@ -1387,7 +1407,7 @@ function mapLegend() {
 function showMap() {
   // Opening the map (not a re-render): the world camera behind it drops back to walking now, so
   // however the map is left, the world comes back as it was, never mid-climb (2026-12-10).
-  if (panel !== 'map') world.scoutLeaveMap();
+  if (panel !== 'map') { world.scoutLeaveMap(); mapFrameNext = true; }
   showSheet('map', 'World Map');
   const ex = world.explorer;
   const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6 };
@@ -1401,6 +1421,14 @@ function showMap() {
   // Full screen: a buffer the shape of the screen (the globe spans the shorter side at zoom 1).
   if (mapFull) { view.w = Math.max(60, Math.round(innerWidth / FULL_PX)); view.h = Math.max(60, Math.round(innerHeight / FULL_PX)); }
   else view.w = view.h = undefined;
+  // Freshly opened with somewhere to go: the party and the destination both in view.
+  const route = theMapRoute();
+  route.update(world.pos, routeDest(), world.routeAhead, 0);
+  if (mapFrameNext) {
+    mapFrameNext = false;
+    const f = frameMapRoute(view);
+    if (f) { centreGlobe(view, f.c); view.zoom = f.zoom; mapFollow = false; }
+  }
   const canvas = node('canvas', 'planet globe');
   canvas.width = viewW(view); canvas.height = viewH(view);
   const ctx = canvas.getContext('2d')!;
@@ -1422,6 +1450,21 @@ function showMap() {
   const marker = new PartyMarker();
   let frameAt = performance.now(), drawnParty: V3 | null = null;
   const toParty = () => flyTo(marker.step(world.pos, 0), Math.max(view.zoom, PARTY_ZOOM), true);
+  // The route chip: "Heading to X · N tiles · ~Xm"; a tap frames the whole way there.
+  const chip = node('button', 'map-route-chip px-panel', chipText(routeDest()));
+  chip.classList.toggle('none', !routeDest());
+  chip.setAttribute('data-overlay', 'avoid');
+  chip.addEventListener('click', () => { sfx('select'); const f = frameMapRoute(view); if (f) flyTo(f.c, f.zoom); });
+  let routeInfo = { at: -Infinity, id: '', tiles: 0, eta: 0 };
+  // Full screen: the marks keep clear of the chip (top) and the button column (right).
+  const routeSafe = () => {
+    if (!mapFull || !canvas.isConnected) return undefined;
+    const cr = canvas.getBoundingClientRect(), k = canvas.width / Math.max(1, cr.width);
+    const col = canvas.parentElement?.querySelector('.map-full-col')?.getBoundingClientRect();
+    const top = Math.max(chip.isConnected ? chip.getBoundingClientRect().bottom : cr.top, cr.top) - cr.top;
+    return { t: Math.ceil(top * k) + 2, r: col ? Math.ceil((cr.right - col.left) * k) + 2 : 0, b: 4, l: 4 };
+  };
+  const routeView = (): RouteView => ({ project: p => projectGlobe(view, p), w: viewW(view), h: viewH(view), k: viewK(view), c: view.c, u: view.u, safe: routeSafe() });
   // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
@@ -1451,11 +1494,26 @@ function showMap() {
       if (fog.key !== fogKey) { fogKey = fog.key; sights = mapSights(entries); regionNames = seenRegions(); markerZoom = -1; }
       if (markerBucket(markerZoom) !== markerBucket(view.zoom)) { markers = globeMarkers(entries, view.zoom, sights); markerZoom = view.zoom; }
       const dest = game.world?.dest, xp = world.exploring;
+      // The way ahead (maproute.ts): the planner gets a few ms a frame only while it is planning.
+      const rd = routeDest();
+      route.update(world.pos, rd, world.routeAhead, 3);
+      if (rd && (routeInfo.id !== rd.id || now - routeInfo.at > 500)) {
+        const t = route.remaining(world.pos), straight = angle(world.pos, rd.p) * RADIUS;
+        routeInfo = { at: now, id: rd.id, tiles: t, eta: routeEta(etaSeconds(game.seed, world.pos, rd.p, 32, partyLevel(game)), t, straight) };
+        const text = chipText(rd, t, routeInfo.eta);
+        if (chip.textContent !== text) chip.textContent = text;
+      }
+      const ahead = rd ? route.ahead(party) : null;
+      const rv = routeView(), info = `${formatTiles(routeInfo.tiles)} · ${shortEta(routeInfo.eta)}`;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
         markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
         sled: game.vitals?.ko.filter(Boolean).length ?? 0,
+        route: {
+          under: c => { if (ahead) drawRouteLine(c, rv, ahead.route, ahead.course, now / 1000); },
+          over: c => drawRouteMarks(c, rv, party, rd, info, now / 1000, ahead?.course ? [...ahead.route, ahead.course[1]] : ahead?.route),
+        },
       });
       quests?.drawGlobe(ctx, view); // [quests] quest markers
       // Finer terrain still filling in: keep drawing.
@@ -1563,11 +1621,12 @@ function showMap() {
       zoom: f => zoomTo(view.zoom * f), party: toParty, home: () => flyTo(world.planet.spawn),
       north: () => { fly = null; spin = null; centreGlobe(view, view.c); draw(); },
     }, [...entries, ...sights.filter(s => !s.shrouded)]));
+    if (mapSearch === null) stage.append(chip);
     content.append(stage);
     requestAnimationFrame(loop);
     return;
   }
-  content.append(stage, tools);
+  content.append(chip, stage, tools);
   // t391u: the marker key, shown the first time the Map opens (and from the Key button).
   const ui = mapUi(game);
   if (!ui.legend || legendOpen) content.append(mapLegend());

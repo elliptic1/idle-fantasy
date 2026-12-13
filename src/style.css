@@ -971,3 +971,10 @@ body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .2
 .app-update[data-phase="available"] .app-update-fill { display: none; }
 #game:not([data-panel="world"]) .app-update, #game:has(#sheet[open]) .app-update { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .app-update { animation: none; } }
+/* 2026-12-13: the route chip on the World Map ("Heading to X · N tiles · ~Xm"); a tap frames the way there. */
+.map-route-chip { display: block; box-sizing: border-box; width: 100%; margin: 0 0 calc(2 * var(--px)); padding: 6px 10px;
+  min-height: 40px; text-align: left; font: inherit; font-size: var(--fs-s); color: #ffd23c; white-space: normal; }
+.map-route-chip.none { color: var(--text-dim); cursor: default; }
+body.map-full .map-stage .map-route-chip { position: absolute; z-index: 3; margin: 0; width: auto; max-width: 420px;
+  top: calc(max(10px, env(safe-area-inset-top)) + 54px); left: max(10px, env(safe-area-inset-left));
+  right: calc(max(10px, env(safe-area-inset-right)) + 66px); }
