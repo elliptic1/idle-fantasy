@@ -194,6 +194,8 @@ export const LAST_STRETCH = 40, FAR_STALL = 30;
 const NEAR_GAIN = 1;
 /** Seconds after leaving a dungeon unbeaten before the party goes back in (the overworld's own 10 min). */
 export const REENTER = 600;
+/** How far (tiles) the party may train round a dungeon it is parked at (destParked) and still be there. */
+export const PARK_KEEP = 400;
 /** Quest interiors: the party walks in once this close (tiles) to a place a live quest step points at. */
 const QUEST_DOOR = 4;
 /** Places the party walks into (discover): castles, dungeons, caves, towers, volcanoes, ruins, wrecks and wonders. */
@@ -2059,13 +2061,19 @@ export class World {
    * (the door on a mountain was walked into again and again), no travel banner (travelDest).
    */
   private destParked(d: NonNullable<WorldSave['dest']>, left = angle(this.pos, d.p) * RADIUS): boolean {
-    if (!d.hold || d.armory || d.vehicle || left > 40) return false;
+    // Parked within 40 tiles; once parked, it stays so while it trains round about (on open ground
+    // that takes it further off than a door hemmed in by rock does) up to PARK_KEEP tiles.
+    const parked = this.parkedAt === d.id;
+    if (!d.hold || d.armory || d.vehicle || left > (parked ? PARK_KEEP : 40)) { if (parked) this.parkedAt = null; return false; }
     const kind = placeById(this.game.seed, d.id)?.kind ?? this.walkChart.pois.find(x => x.id === d.id)?.kind;
     if (!kind || !ENTERABLE.has(kind)) return false;
-    if (this.game.world!.interiors?.[d.id]?.b) return true;
     const last = this.explorer.found[d.id] ?? 0;
-    return Date.now() - last < REENTER * 1000;
+    const yes = !!this.game.world!.interiors?.[d.id]?.b || Date.now() - last < REENTER * 1000;
+    this.parkedAt = yes ? d.id : null;
+    return yes;
   }
+  /** The dungeon the party is parked at (destParked), so the training round about keeps it parked. */
+  private parkedAt: string | null = null;
 
   /**
    * Where the travel banner says the party is walking (main.ts hudDest): the destination, except
