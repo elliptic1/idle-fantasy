@@ -18,6 +18,12 @@ export interface WorldEvents {
   ocean_crossed: { distance: number };
   /** A maker gave the party a vehicle (bigworld/vehicle-quests.ts): the canoe, ship or airship. */
   vehicle_unlocked: { id: 'canoe' | 'ship' | 'airship'; town: string };
+  /**
+   * The party was stopped for want of a vehicle (Todd 2026-12-12): the open sea without a ship, the
+   * Molten Sea without the airship. quests/engine.ts issues that vehicle's quest (once) and fills in
+   * `quest` (its title) and `town` (where the maker is), so the world's message can say so.
+   */
+  vehicle_blocked: { id: 'ship' | 'airship'; p: [number, number, number]; quest?: string; town?: string; tracked?: boolean; fresh?: boolean };
   shard_found: { id: string; name: string; counted: boolean; total: number };
   /** A place was heard of (world rev 7): it now shows on the Map as rumoured. */
   place_rumoured: { id: string; name: string; kind: string };

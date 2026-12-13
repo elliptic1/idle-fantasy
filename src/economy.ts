@@ -51,6 +51,8 @@ export interface Away {
   wipes?: number;
   /** "Walk there" (world rev 7): the destination reached while away, or why the party stopped short. */
   arrived?: string; halted?: string;
+  /** The vehicle the offline walk was stopped for (bigworld/offline.ts): quests/engine.ts issues its quest. */
+  blocked?: 'ship' | 'airship';
   /** Main story (design §12): stops passed on a chained walk, where the party got stuck, and the travel journal. */
   passed?: string[]; stuck?: string; journal?: TravelNote[];
   /** Seconds of the absence spent stalled (paid at STALL_RATE). */
@@ -1076,6 +1078,7 @@ export function settleAbsence(g: Game, now: number) {
     a.wipes = (prior?.wipes ?? 0) + (trip?.wipes ?? 0);
     if (trip?.arrived) a.arrived = trip.arrived;
     if (trip?.halted && !trip.arrived) a.halted = trip.halted;
+    if (trip?.blocked && !trip.arrived) a.blocked = trip.blocked;
     const passed = [...(prior?.passed ?? []), ...(trip?.passed ?? [])];
     if (passed.length) a.passed = passed.slice(-12);
     if (trip?.stuck) a.stuck = trip.stuck;

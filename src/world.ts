@@ -50,6 +50,7 @@ import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/pa
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
+import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
@@ -62,7 +63,7 @@ import {
 import { drawActivity, drawEmote, drawFolk, drawGlint, drawRareStall, drawSmoke, drawSpark, drawTorchGlow, sparLunge } from './bigworld/town-life-draw';
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
-import { EventBus } from './bigworld/events';
+import { EventBus, type WorldEvents } from './bigworld/events';
 import { RoadFolk, type Folk } from './bigworld/roadfolk';
 import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
@@ -1290,6 +1291,7 @@ export class World {
       const wasStuck = this.steepHold;
       if (stop(next.p) && !this.chart.blocked(w.p) && !this.gated(w.p)) {
         if (this.gated(next.p)) this.noteGate(next.p);
+        else if (!has(w.vehicles, 'airship') && inMoat(g.seed, next.p)) this.noteLava(next.p);
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
         // A deflection far off screen-up turns the party to face it rather than sliding sideways.
@@ -1318,6 +1320,7 @@ export class World {
     this.recover(dt);
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
+      this.checkIsle();
       this.explorer.reveal(w.p, this.tileSource);
       addTrail(w, w.p);
       if (!this.battle && !this.travel && !this.opening) this.checkPlaces();   // a treasure reveal holds places (lairs, towns) too
@@ -1843,7 +1846,7 @@ export class World {
       return;
     }
     // A maker's town (main story): the talk and the reveal play here (vehicle-quests.ts).
-    if (d.vehicle && left < 5) { this.startVehicleScene(d.vehicle); return; }
+    if (d.vehicle && left < 5) { this.startVehicleScene(d.vehicle, d.name); return; }
     // The airship (airship.ts, Final Fantasy rules): walk to where it is parked, board, fly, set down
     // on clear ground near the destination and walk in. Only when that beats walking all the way.
     const ship = this.flight ? null : this.parkedShip();
@@ -2828,8 +2831,53 @@ export class World {
     const k = this.kindAt(q), id = k === WaterKind.Lake ? 'canoe' : 'ship';
     if (this.gateNoted === id) return;
     this.gateNoted = id;
+    if (id === 'ship') { this.noteBlock('ship', q, 'The open sea', 'The party cannot cross the open sea without a ship.'); return; }
     const vq = vehicleQuest(this.game.seed, id);
-    this.signals.toast({ title: k === WaterKind.Lake ? 'Too deep to wade' : 'The open sea', detail: `The party needs ${id === 'canoe' ? 'a canoe' : 'a ship'} for this water. ${MAKERS[id].npc} in ${vq.town.name} can help (main quest ${vq.leg}).`, tone: 'region' });
+    this.signals.toast({ title: 'Too deep to wade', detail: `The party needs a canoe for this water. ${MAKERS[id].npc} in ${vq.town.name} can help (main quest ${vq.leg}).`, tone: 'region' });
+  }
+  /** At the Molten Sea without the airship (ember-isle.ts): once per stretch of its shore. */
+  private noteLava(q: V3) {
+    if (this.gateNoted === 'airship') return;
+    this.gateNoted = 'airship';
+    this.noteBlock('airship', q, 'The Molten Sea', 'A sea of lava rings the Starforge\'s isle. Nothing crosses it but an airship.');
+  }
+  /**
+   * Stopped for want of the ship or the airship (Todd 2026-12-12: "the first time you try to cross the
+   * ocean ... a 'get the boat' quest should pop up"): quests/engine.ts issues the vehicle's quest (once)
+   * and the one message says why the party stopped and where the vehicle is to be had.
+   */
+  private noteBlock(id: 'ship' | 'airship', q: V3, title: string, why: string) {
+    const e: WorldEvents['vehicle_blocked'] = { id, p: [q[0], q[1], q[2]] };
+    this.events.emit('vehicle_blocked', e);
+    const vq = vehicleQuest(this.game.seed, id), m = MAKERS[id], town = e.town ?? vq.town.name;
+    const who = `${m.npc}, ${m.trade} of ${town}, ${id === 'ship' ? 'builds ships' : 'flies one'}`;
+    const tail = e.quest
+      ? `${e.fresh ? 'New quest' : 'Quest'}: ${e.quest}. ${who}${e.tracked ? ': the party heads there now.' : '. See Quests.'}`
+      : `${who} (main quest ${vq.leg}).`;
+    this.signals.toast({ title, detail: `${why} ${tail}`, tone: 'region' });
+  }
+  /**
+   * Twice a second: by the Molten Sea without the airship, heading in, the party is stopped (noteLava);
+   * on the isle without it (an old save that walked there before the lava), the sky captain's airship
+   * is the party's, so nobody is stranded.
+   */
+  private checkIsle() {
+    const w = this.game.world!, seed = this.game.seed;
+    if (this.flight || this.inside || has(w.vehicles, 'airship')) return;
+    if (onForgeIsle(seed, w.p)) {
+      unlock(w.vehicles ??= { m: 1 }, 'airship');
+      w.airship = { p: parkNear(seed, w.p, w.vehicles) ?? w.p };
+      this.waterKey = ''; this.gateNoted = '';
+      const town = vehicleQuest(seed, 'airship').town.name;
+      this.events.emit('vehicle_unlocked', { id: 'airship', town });
+      this.signals.toast({ title: 'You got the Airship!', detail: `Stranded on the Starforge's isle, the party is found by ${MAKERS.airship.npc}'s airship. Only an airship crosses ${MOAT_NAME}.`, tone: 'level' });
+      this.signals.save();
+      return;
+    }
+    const d = isleDistance(seed, w.p), c = isleCentre(seed);
+    if (!c || d > MOAT_OUT + 14 || this.battle) return;
+    // Facing in toward the isle (the walk wants to go on across).
+    if (dot(w.f, tangent(w.p, [c[0] - w.p[0], c[1] - w.p[1], c[2] - w.p[2]])) > 0.2) this.noteLava(w.p);
   }
 
   /** Saves from before vehicles: grant only what the save is already past (vehicle-quests.ts). */
@@ -2845,6 +2893,11 @@ export class World {
     const w = this.game.world!;
     if (!has(w.vehicles, 'airship') || this.flight) return null;
     if (!w.airship) w.airship = { p: parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos };
+    else if (onForgeIsle(this.game.seed, w.airship.p) !== onForgeIsle(this.game.seed, this.pos)) {
+      // Parked across the Molten Sea from the party (a wipe's camp, a warp): her crew brings her round.
+      w.airship = { p: parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos };
+      this.signals.toast({ title: 'The airship comes round', detail: `Her crew flies the airship over ${MOAT_NAME} to the party.`, tone: 'region' });
+    }
     return w.airship.p;
   }
   /** The trip to the destination (airship.ts planTrip), planned once per destination and parking spot. */
@@ -2957,10 +3010,11 @@ export class World {
     this.scout.touch();
   }
 
-  private startVehicleScene(id: VehicleId) {
+  private startVehicleScene(id: VehicleId, townName?: string) {
     if (this.vscene || has(this.game.world!.vehicles, id) || this.battle || this.inside || this.travel || this.defeat || this.opening || this.flight) return;
-    const vq = vehicleQuest(this.game.seed, id), m = makerLines(id, vq.town.name);
-    this.vscene = { id, town: vq.town.name, lines: m.lines, line: 0, t: 0, phase: 'talk', reveal: m.reveal, detail: m.detail };
+    // The maker's town: the main quest's, or (a quest from a block, quests/engine.ts) the one it sent the party to.
+    const town = townName ?? vehicleQuest(this.game.seed, id).town.name, m = makerLines(id, town);
+    this.vscene = { id, town, lines: m.lines, line: 0, t: 0, phase: 'talk', reveal: m.reveal, detail: m.detail };
     this.enemy = null; this.path = [];
     this.scout.set('walk');
     this.signals.sound('select');

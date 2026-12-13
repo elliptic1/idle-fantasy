@@ -5,6 +5,7 @@
 // spending, party power never rises, so idling stalls at the frontier.
 import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, elevation, nearestLand, planet, terrain, WATER } from './gen';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
+import { crossesMoat, MOAT_NAME, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
@@ -94,6 +95,8 @@ export interface WalkResult {
   land?: number;
   /** "Walk there": the destination reached during the run, or why the party stopped short of it. */
   arrived?: string; halted?: string;
+  /** The vehicle the walk was stopped for (the sea without a ship, the Molten Sea): its quest comes on the next open. */
+  blocked?: 'ship' | 'airship';
   /** Chained stops reached on the way (main story "walk on to …"). */
   passed?: string[];
   /** Where the party got stuck (a nearby known place), if it did. */
@@ -236,6 +239,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const to = dest();
     if (!to || !has(veh, 'airship') || w.flight) return null;
     if (!w.airship) w.airship = { p: parkNear(seed, p, veh) ?? p };
+    // Parked across the Molten Sea from the party (a wipe's camp, a warp): her crew brings her round (as live).
+    else if (onForgeIsle(seed, w.airship.p) !== onForgeIsle(seed, p)) w.airship = { p: parkNear(seed, p, veh) ?? p };
     const key = `${w.dest!.id}|${w.airship.p.join()}|${veh?.ship ?? 0}`;
     if (key !== tripKey) { tripKey = key; trip = planTrip(seed, p, to, w.airship.p, veh); }
     return trip!.fly ? trip : null;
@@ -504,7 +509,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (tr && angle(p, tr.ship!) * RADIUS <= Math.max(AT_SHIP, 60)) { board(tr); continue; }
     const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
-    const dry = (dir: V3) => !gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400);
+    // The Molten Sea round the Starforge's isle (ember-isle.ts) is a wall to every walk (the airship flies it, above).
+    const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, Math.min(LOOK, dist)).p);
+    const dry = (dir: V3) => unmolten(dir) && (!gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400));
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
     // top (Dread pockets) are walked through where every fight is still winnable. Free walking
@@ -526,7 +533,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
         // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
         if (!dir && crossable(ahead) && dry(ahead)) dir = ahead;
-        if (!dir) { out.halted = dry(ahead) ? `the way to ${w.dest!.name} is too dangerous for now` : `the sea lies between the party and ${w.dest!.name}: it needs a ship`; stall(dt); continue; }
+        if (!dir) {
+          out.halted = dry(ahead) ? `the way to ${w.dest!.name} is too dangerous for now`
+            : !unmolten(ahead) ? `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`
+            : `the sea lies between the party and ${w.dest!.name}: it needs a ship`;
+          // The block the party met (world.ts issues the vehicle's quest from it on the next open).
+          if (!dry(ahead)) out.blocked = !unmolten(ahead) ? 'airship' : 'ship';
+          stall(dt); continue;
+        }
       }
       const left = angle(p, to) * RADIUS;
       if (left <= dist && dir === ahead) {

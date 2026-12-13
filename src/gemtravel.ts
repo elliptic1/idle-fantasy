@@ -13,9 +13,12 @@
 //   rough      never lands on water, mountain or wall tiles: it backs off along the way to firm ground.
 //   the sea    no crossing the open sea before the party has a ship (or the airship): the main quest
 //              gates the sea, gems do not skip it.
+//   lava       never onto the Starforge's isle from outside the Molten Sea (ember-isle.ts): it lands
+//              outside the lava (only the airship crosses).
 // Pure: no DOM. World.gemTravel does the jump; main.ts the card, the gem check and the save.
 import { stormAt, walkOnlyZones, type Keepout } from './bigworld/airship';
 import { crossesWater } from './bigworld/atlas';
+import { onForgeIsle, isleCentre, MOAT_NAME, MOAT_OUT } from './bigworld/ember-isle';
 import { BLOCKED, terrain, WATER } from './bigworld/gen';
 import { angle, RADIUS, tangent, walk, type V3 } from './bigworld/sphere';
 import { etaSeconds } from './bigworld/travel';
@@ -80,6 +83,10 @@ export function planGemTravel(seed: number, from: V3, to: V3, name: string, o: G
     return { ok: false, reason: `${name} lies across the sea: the party needs a ship first (main quest).` };
   }
   const zones = (o.zones ?? walkOnlyZones(seed)).filter(z => angle(z.p, to) * RADIUS < total + z.r + 10);
+  // The Molten Sea (ember-isle.ts): gems never carry the party onto the Starforge's isle from outside
+  // it (only the airship crosses); it lands outside the lava and walks (or flies) on from there.
+  const isle = isleCentre(seed);
+  if (isle && !onForgeIsle(seed, from) && angle(isle, to) * RADIUS < total + MOAT_OUT + 10) zones.push({ p: isle, r: MOAT_OUT + 8, why: `${MOAT_NAME} rings the Starforge's isle: only the airship crosses it` });
   const firm = o.firm ?? ((p: V3) => { const t = terrain(seed, p); return !BLOCKED[t] && !WATER[t]; });
   const storm = o.storm ?? ((p: V3) => stormAt(seed, p));
   const back = tangent(to, [from[0] - to[0], from[1] - to[1], from[2] - to[2]]);

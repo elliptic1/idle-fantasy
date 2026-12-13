@@ -59,7 +59,7 @@ export function isleDistance(seed: number, p: V3) {
 }
 
 /** Is p on the isle side of the Molten Sea (inside its midline)? */
-export function inIsle(seed: number, p: V3) {
+export function onForgeIsle(seed: number, p: V3) {
   const c = isleCentre(seed);
   return !!c && dot(p, c) > COS_SIDE;
 }

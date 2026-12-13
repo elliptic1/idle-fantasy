@@ -19,6 +19,7 @@
 //              spot that leaves the least walking, park it there and walk in. It stays parked until the
 //              next long trip, and the trip is only taken when it beats walking.
 import { baseTerrain, biomeAt, BIOME, coarseElevation, PALETTE_SPEED, planet, terrain, Tile } from './gen';
+import { crossesMoat, onForgeIsle, inMoat, isleCentre, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT } from './ember-isle';
 import { ihash } from './noise';
 import { placesOf, STARFORGE_ID } from './places';
 import { angle, cross, dot, norm, RADIUS, tangent, walk, type V3 } from './sphere';
@@ -112,12 +113,21 @@ export function landingVeto(seed: number, p: V3, near?: Keepout[]): string | nul
   for (const k of near ?? keepouts(seed)) if (angle(k.p, p) * RADIUS < k.r) return k.why;
   const s = stormAt(seed, p);
   if (s) return `${s.name} rages here`;
+  if (moatShore(seed, p)) return `${MOAT_NAME} burns here`;
   const pl = planet(seed);
   if (NEVER_BIOMES.has(biomeAt(seed, p, pl.spawn, pl.seaLevel))) return 'no clear ground in this country';
   if (!clearGround(seed, p)) return 'no clear spot to set down';
   return null;
 }
 export const canLand = (seed: number, p: V3) => landingVeto(seed, p) === null;
+
+/** The Molten Sea (ember-isle.ts) and SHORE_CLEAR tiles of ground either side of it: no landing there. */
+export const SHORE_CLEAR = 30;
+function moatShore(seed: number, p: V3) {
+  if (inMoat(seed, p)) return true;
+  const d = isleDistance(seed, p);
+  return d > ISLE_R - SHORE_CLEAR && d < MOAT_OUT + SHORE_CLEAR;
+}
 
 /** The tile under p and its four neighbours are open grass or plains. */
 function clearGround(seed: number, p: V3, tile: (seed: number, p: V3) => number = terrain) {
@@ -135,6 +145,8 @@ function clearGround(seed: number, p: V3, tile: (seed: number, p: V3) => number 
 export function walkCost(seed: number, a: V3, b: V3, v?: Vehicles): number {
   const d = angle(a, b) * RADIUS;
   if (d < 0.5) return 0;
+  // No walk crosses the Molten Sea (ember-isle.ts): only the airship does.
+  if (crossesMoat(seed, a, b)) return d * MOAT_WALL;
   const pl = planet(seed), n = Math.max(1, Math.min(48, Math.ceil(d / 8)));
   const f = tangent(a, [b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
   let sum = 0;
@@ -145,6 +157,9 @@ export function walkCost(seed: number, a: V3, b: V3, v?: Vehicles): number {
   }
   return sum / n * d * WALK_FIGHTS;
 }
+
+/** walkCost's factor for a way across the Molten Sea: no walk does it, so it is never the cheaper way. */
+export const MOAT_WALL = 1e4;
 
 export interface Landing { p: V3; walk: number; tiles: number }
 export interface LandingOpts {
@@ -163,7 +178,44 @@ export interface LandingOpts {
  * all: the party walks.
  */
 export function bestLanding(seed: number, to: V3, v?: Vehicles, o: LandingOpts = {}): Landing | null {
+  // The Starforge's isle (ember-isle.ts): a trip there lands inside the Molten Sea, a trip elsewhere outside it.
+  if (onForgeIsle(seed, to)) return isleLanding(seed, to, v, o);
   return searchLanding(seed, to, v, o, true) ?? searchLanding(seed, to, v, o, false);
+}
+/** Rings of the isle searched for a landing (tiles apart, and spots per ring). */
+const ISLE_RING = 80, ISLE_SPOTS = 48;
+/**
+ * The landing for a trip to `to` on the Starforge's isle: clear ground inside the Molten Sea, outside
+ * every walk-only approach (the Starforge's STORY_WALK above all, so its last stretch is walked), the
+ * spots nearest `to` first; of the first few found, the one that leaves the least walking.
+ */
+function isleLanding(seed: number, to: V3, v: Vehicles | undefined, o: LandingOpts): Landing | null {
+  const c = isleCentre(seed);
+  if (!c) return null;
+  const budget = (o.budget ?? 60) * 2;
+  const near = keepouts(seed).filter(k => angle(k.p, c) * RADIUS < ISLE_R + k.r + 10);
+  const f = tangent(c, Math.abs(c[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]), pl = planet(seed);
+  const spots: { p: V3; d: number }[] = [];
+  for (let r = ISLE_R - SHORE_CLEAR - 10; r >= ISLE_RING; r -= ISLE_RING) {
+    for (let k = 0; k < ISLE_SPOTS; k++) {
+      const p = walk(c, rot(c, f, (k + (r / ISLE_RING) * 0.37) * 2 * Math.PI / ISLE_SPOTS), r).p;
+      spots.push({ p, d: angle(p, to) });
+    }
+  }
+  spots.sort((a, b) => a.d - b.d);
+  const found: Landing[] = [];
+  let tried = 0;
+  for (const { p } of spots) {
+    if (near.some(z => angle(z.p, p) * RADIUS < z.r) || stormAt(seed, p) || moatShore(seed, p)) continue;
+    const e = coarseElevation(seed, p);
+    if (e < pl.seaLevel || NEVER_BIOMES.has(biomeAt(seed, p, pl.spawn, pl.seaLevel, e))) continue;
+    if (++tried > budget) break;
+    if (!clearGround(seed, p, baseTerrain) || (o.exact !== false && !clearGround(seed, p, terrain))) continue;
+    found.push({ p, walk: walkCost(seed, p, to, v), tiles: angle(p, to) * RADIUS });
+    if (found.length >= 4) break;
+  }
+  found.sort((a, b) => a.walk - b.walk);
+  return found[0] ?? null;
 }
 function searchLanding(seed: number, to: V3, v: Vehicles | undefined, o: LandingOpts, grass: boolean): Landing | null {
   const budget = o.budget ?? 60;
@@ -181,6 +233,8 @@ function searchLanding(seed: number, to: V3, v: Vehicles | undefined, o: Landing
       if (r <= LAND_SEARCH ? inner >= budget : outer >= budget) break;
       const p = r ? walk(to, rot(to, f, (k + (r / 6) * 0.37) * 2 * Math.PI / n), r).p : to;
       if (near.some(z => angle(z.p, p) * RADIUS < z.r) || stormAt(seed, p)) continue;
+      // Never on the isle or by the Molten Sea for a trip outside it (ember-isle.ts).
+      if (isleDistance(seed, p) < MOAT_OUT + SHORE_CLEAR) continue;
       const e = coarseElevation(seed, p);
       if (e < pl.seaLevel) continue;
       const bio = biomeAt(seed, p, pl.spawn, pl.seaLevel, e);
