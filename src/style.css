@@ -222,6 +222,24 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 @keyframes nudge-r { 50% { transform: translateX(calc(2 * var(--px))); } }
 @media (prefers-reduced-motion: reduce) { .steer.teach span { animation: none; } }
 #game:not([data-panel="world"]) .steer { opacity: 0; }
+/* Steering hold (Todd 2026-12-12): a slim chip where the steering hint sits, "➜ Heading north 2:41 ✕"
+   with a bar that shrinks as the hold runs out; the whole chip fades a little toward the end. A tap on
+   it lets the party roam again. Toasts keep off it (data-overlay="avoid"). */
+.steer-hold {
+  pointer-events: auto; position: relative; width: fit-content; margin: 0 auto calc(4 * var(--px));
+  padding: var(--px) calc(4 * var(--px)) calc(2 * var(--px));
+  display: flex; gap: .55em; align-items: center; color: var(--text); font: 700 var(--fs-s)/1.25 var(--font);
+  opacity: calc(.55 + .45 * var(--frac, 1)); cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.steer-hold[hidden] { display: none; }
+.steer-hold .sh-arrow { display: inline-block; color: var(--gold); transform: rotate(calc(var(--rel, 0) * 1rad - 90deg)); }
+.steer-hold .sh-time { font-style: normal; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.steer-hold .sh-x { opacity: .6; font-size: .85em; }
+.steer-hold .sh-bar {
+  position: absolute; left: calc(3 * var(--px)); right: calc(3 * var(--px)); bottom: calc(.5 * var(--px)); height: var(--px);
+  background: var(--gold); opacity: .75; transform-origin: left center; transform: scaleX(var(--frac, 1)); pointer-events: none;
+}
+#game:not([data-panel="world"]) .steer-hold { visibility: hidden; }
 
 /* PixelTabBar: one window holding the tabs; the open page gets a gold highlight box. */
 /* Every tab is the same fixed grid (icon row, one-line label row) with no text autosizing in the bar

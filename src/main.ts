@@ -645,7 +645,8 @@ function measureWorldChrome(now = performance.now()) {
   const mast = document.querySelector('.masthead')?.getBoundingClientRect();
   const tabs = document.querySelector('.tabs')?.getBoundingClientRect();
   const steer = steerBar.style.visibility === 'hidden' ? null : steerBar.getBoundingClientRect();
-  const navTop = Math.min(tabs?.top ?? c.bottom, steer && steer.height > 0 ? steer.top : Infinity);
+  const held = holdChip.hidden ? null : holdChip.getBoundingClientRect();
+  const navTop = Math.min(tabs?.top ?? c.bottom, steer && steer.height > 0 ? steer.top : Infinity, held && held.height > 0 ? held.top : Infinity);
   world.setChrome(mast ? (mast.bottom - c.top) * rows : 0, (c.bottom - navTop) * rows);
 }
 
@@ -2824,6 +2825,21 @@ function steerHint() {
     : (touch ? 'Drag to turn · the party walks on its own' : 'Drag or ← → to turn · the party walks on its own');
 }
 steerHint();
+// Steering hold (src/bigworld/steerhold.ts): the chip where the hint sits shows the held heading and the
+// time left; a tap on it lets the party roam again (so does a tap on the party itself).
+const holdChip = byId('steer-hold') as HTMLButtonElement;
+const holdLabel = holdChip.querySelector<HTMLElement>('.sh-label')!;
+const holdTime = holdChip.querySelector<HTMLElement>('.sh-time')!;
+holdChip.addEventListener('click', () => { if (world.cancelSteerHold()) sfx('select'); syncHoldChip(); });
+function syncHoldChip() {
+  const v = playing && !world.interior && !world.fighting ? world.steerHold : null;
+  if (holdChip.hidden !== !v) { holdChip.hidden = !v; chromeAt = -1e9; }
+  if (!v) return;
+  if (holdLabel.textContent !== v.label) holdLabel.textContent = v.label;
+  if (holdTime.textContent !== v.time) holdTime.textContent = v.time;
+  holdChip.style.setProperty('--frac', v.frac.toFixed(3));
+  holdChip.style.setProperty('--rel', v.rel.toFixed(2));
+}
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
@@ -2840,9 +2856,10 @@ function frame(now: number) {
     // t401u: no drag hint over a fight (nothing to steer while the party battles); interiors steer themselves.
     // t392u (Todd): the hint goes away for good the first time the player drags (saved with the game).
     if (input && !game.dragged) { game.dragged = true; save(); }
-    steerBar.style.visibility = inside || world.fighting || !showDragHint(game) ? 'hidden' : '';
-    measureWorldChrome();
     world.update(dt, input);
+    syncHoldChip();
+    steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
+    measureWorldChrome();
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));
     setWeatherAudio(playing ? world.weatherAudio : null);   // t390u rain ambience

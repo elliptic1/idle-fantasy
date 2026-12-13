@@ -1,5 +1,6 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
+import { HOLD_ARRIVE, holdView, newHold, STEER_MIN_TURN, tickHold, type HoldView, type SteerHold } from './bigworld/steerhold';
 import { easeSpeed, hintDue, landGapOf, levelGapOf, passThrough, strideRate, SWAT_NEXT, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
 import { earnGems, hasteMult } from './gems';
 import { gemTravelBlocker, planGemTravel } from './gemtravel';
@@ -468,6 +469,13 @@ export class World {
   private steerHeld = 0;
   /** The "Heading changed" note was shown during this drag (once per drag: t379u). */
   private steerNoted = false;
+  /**
+   * Steering hold (steerhold.ts): after a steer the party keeps to that heading for a few minutes of
+   * game time, ignoring chests, wandering, folk, detours to camps and towns, and the story's walk.
+   */
+  private hold: SteerHold | null = null;
+  /** How far (rad) the current drag has turned the party (a steer counts from STEER_MIN_TURN). */
+  private dragTurn = 0;
   private spawnCount = 0;
   private nextRegionCheck = 0;
   private moving = false;
@@ -1035,8 +1043,13 @@ export class World {
     }
   }
 
-  /** Point the intended heading along the great circle toward a place ("Head there"). */
-  headToward(target: V3, name: string, keepDest = false) {
+  /**
+   * Point the intended heading along the great circle toward a place ("Head there"). `hold`: a steer
+   * on the field (a tap on the far ground or a landmark): the party holds that heading for a while
+   * (steerhold.ts), to the place itself when `hold.to` is set. Any other call (the Map, a quest's Go)
+   * is a new order and ends a steering hold.
+   */
+  headToward(target: V3, name: string, keepDest = false, hold?: { to?: boolean }) {
     if (!keepDest) this.clearDestination();
     const p = this.pos;
     const f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
@@ -1044,9 +1057,44 @@ export class World {
     this.game.world!.pole = this.pole;
     this.path = [];
     this.manualUntil = 0;
+    if (hold) {
+      const replaces = !!this.hold;
+      this.hold = newHold(this.pole, hold.to ? target : undefined, hold.to ? name : undefined);
+      this.endDetour();
+      this.decide('hold', `tapped toward ${name}: hold the heading ${holdView(this.hold, p).dir}${hold.to ? ' until there' : ''}${replaces ? ' (replaces the last steer)' : ''}`);
+      this.signals.toast({ title: `Heading for ${name}`, detail: 'The party keeps this way for a few minutes. Tap the party to let it roam again.' });
+      return;
+    }
+    if (this.hold) this.endHold(`new course for ${name}`);
     const dest = this.game.world!.dest;
     const eta = dest ? formatEta(etaSeconds(this.game.seed, p, target, 32, partyLevel(this.game))) : '';
     this.signals.toast({ title: `Heading for ${name}`, detail: dest ? `${eta} at idle pace, fights included. The party keeps walking while you are away. Drag to change course.` : 'The party will walk there on its own. Drag to change course.' });
+  }
+
+  /** The steering hold for the indicator (main.ts), or null when the autopilot is in charge. */
+  get steerHold(): (HoldView & { rel: number }) | null {
+    if (!this.hold || this.inside) return null;
+    // rel: the held way on screen (radians clockwise from straight up, the way the chase camera looks).
+    const p = this.pos, up = this.camUp ?? this.heading, right = norm(cross(up, p)), fi = norm(cross(this.hold.pole, p));
+    return { ...holdView(this.hold, p), rel: Math.atan2(dot(fi, right), dot(fi, up)) };
+  }
+
+  /** Let go of the held heading (a tap on the party or on the indicator): the autopilot takes over now. */
+  cancelSteerHold(): boolean {
+    if (!this.hold) return false;
+    this.endHold('let go by the player');
+    this.heroFloats.push({ text: 'Exploring again', color: '#fff6c2', age: 0, x: 0, y: -12 });
+    return true;
+  }
+
+  /** The hold is over: chests, wandering, folk and the story's walk take over again at once. */
+  private endHold(why: string) {
+    if (!this.hold) return;
+    this.hold = null;
+    this.manualUntil = 0;
+    this.path = []; this.aim = null;
+    this.endDetour();
+    this.decide('hold', `heading released: ${why}`);
   }
 
   get tileSource() {
@@ -1138,6 +1186,17 @@ export class World {
 
     let turnBy = 0;
     if (!steer) { this.steerHeld = 0; this.steerNoted = false; }
+    // Steering hold: counts down in game time, paused while the party is held up (a fight, a chest
+    // reveal, a campfire); a hold toward a tapped place ends there. Fast travel or the airship end it.
+    const hold = this.hold;
+    if (hold && !steer) {
+      if (this.travel || this.flight || this.vscene) this.endHold('the party set off another way');
+      else {
+        const there = !!hold.to && angle(hold.to, w.p) * RADIUS < HOLD_ARRIVE;
+        if (there) this.endHold(`reached ${hold.name ?? 'the spot'}`);
+        else if (!tickHold(hold, dt, !!this.battle || !!this.opening || this.resting || this.campScene.shown)) this.endHold('the held heading ran out');
+      }
+    }
     if (steer) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
@@ -1156,7 +1215,7 @@ export class World {
       this.endDetour();
     } else if (!this.battle) {
       this.seekPace = 1; this.seekSharp = false; this.seekTarget = null;
-      const s = this.autopilot(this.clock >= this.manualUntil);
+      const s = this.autopilot(this.clock >= this.manualUntil && !this.hold);
       // Close to a chest or foe the turn may be sharper (seek.ts), so the party never circles it.
       const lim = this.seekSharp ? TURN_BOOST : 1;
       turnBy = clamp(s, -lim, lim) * TURN_RATE * dt;
@@ -1168,6 +1227,15 @@ export class World {
     const campHold = !this.inside && this.campScene.shown;
     if (turnBy && !campHold) w.f = turn(w.p, w.f, turnBy);
     if (steer && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
+    // A drag that really turns the party is a steer: it holds that heading (a new steer replaces the old).
+    if (steer) {
+      const was = this.dragTurn;
+      this.dragTurn += Math.abs(turnBy);
+      if (!campHold && this.dragTurn >= STEER_MIN_TURN) {
+        if (was < STEER_MIN_TURN) this.decide('hold', `steered: hold the heading ${holdView(newHold(this.pole), w.p).dir}${this.hold ? ' (replaces the last steer)' : ''}`);
+        this.hold = newHold(this.pole);
+      }
+    } else this.dragTurn = 0;
 
     this.moving = false;
     if (this.flight) this.updateFlight(dt);
@@ -1411,6 +1479,7 @@ export class World {
     this.healGoal = null;
     this.campDetour = null;
     this.defeat = { t: 0, respawned: false, name: '', level: this.game.level };
+    this.hold = null;
     this.signals.music('overworld');
   }
 
@@ -1689,7 +1758,7 @@ export class World {
   private checkCampDetour() {
     const g = this.game, w = g.world!, d = this.campDetour;
     if (d && (campUnlocked(w, d.id) || angle(d.p, this.pos) * RADIUS > CAMP_DETOUR * 1.5)) this.campDetour = null;
-    if (this.campDetour || this.healGoal || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold) return;
+    if (this.campDetour || this.healGoal || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold || this.hold) return;
     const limit = dangerLimit(this.power, farming(w, this.power));
     let best: Camp | null = null;
     for (const c of campsNear(g.seed, this.pos, CAMP_DETOUR)) {
@@ -1809,10 +1878,11 @@ export class World {
       this.nextDangerCheck = this.clock + 1;
       this.power = partyPower(this.game);
       if (idle) this.avoidDanger();
-      this.questDoor();
+      // Holding a steered heading: no quest doors and no arriving at the story's places on the way.
+      if (!this.hold) this.questDoor();
       if (this.inside) return 0;
-      this.steerToDest(idle);
-      this.checkStuck(idle);
+      if (!this.hold) this.steerToDest(idle);
+      this.checkStuck(idle || !!this.hold);
       const cd = this.campDetour, hg = this.healGoal;
       if (idle && hg) {
         // Off to heal (vitals.ts needsCare): straight for the church, camp or spring.
@@ -1829,6 +1899,20 @@ export class World {
         this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.94 + want[i] * 0.06) as V3);
         this.game.world!.pole = this.pole;
       }
+    }
+    const hold = this.hold;
+    if (hold) {
+      // Steering hold (steerhold.ts): keep to the steered great circle (nothing else bends it meanwhile:
+      // a story walk, a detour given up), round water, lava and cliffs by the chart route and, past a
+      // range wider than the chart, the long route toward the heading.
+      this.pole = hold.pole; this.game.world!.pole = this.pole;
+      this.wander = null;
+      this.updateLong();
+      const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
+      const target = way ?? this.intendedPoint(40);
+      const v = holdView(hold, this.pos);
+      this.decideNote('target', 'target', `${way ? 'route' : 'free'}: held heading ${v.label.replace(/^Heading /, '')}${way ? ' (long route waypoint)' : ''}`);
+      return this.steerToward(target, way ? 'route' : 'free');
     }
     let target: V3 = this.intendedPoint(40);
     let why: Purpose = this.game.world!.dest ? 'dest' : 'free';
@@ -2122,6 +2206,16 @@ export class World {
     if (this.treasure) { this.treasure = null; this.nextChest = this.clock + 30; }
     if (near) { near.left = true; this.dropFoe('stuck'); }
     this.endDetour();
+    if (this.hold) {
+      // Holding a steered heading: a replan and the other side were tried (levels 1-2) and the party
+      // still gets nowhere: no way on that way (a bay, a valley closed by cliffs). Say so and let go,
+      // rather than stand there for the rest of the hold.
+      const dir = holdView(this.hold, this.pos).dir;
+      this.decide('escalate', `${why}; ${level}: no way on ${dir}, let go of the held heading`);
+      this.endHold(`no way on ${dir}`);
+      this.signals.toast({ title: `No way on ${dir}`, detail: 'The party found no way through, and explores on its own again.' });
+      return;
+    }
     const d = w.dest;
     const to = d && Array.isArray(d.p) ? d.p : this.healGoal?.p;
     if (to) { this.pole = norm(cross(this.pos, bearingTo(this.pos, to))); w.pole = this.pole; }
@@ -2273,7 +2367,8 @@ export class World {
    */
   private updateLong() {
     const w = this.game.world!, d = w.dest, p = this.pos;
-    const goal = d && Array.isArray(d.p) ? d.p : null;
+    // Holding a steered heading: the long route goes the held way (to a tapped place, or along the circle).
+    const goal = this.hold ? this.hold.to ?? null : d && Array.isArray(d.p) ? d.p : null;
     const L = this.longRoute ??= new LongRoute(this.game.seed);
     if (L.state !== 'idle') {
       const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
@@ -2289,7 +2384,7 @@ export class World {
       if (left < this.longBest - 8) { this.longBest = left; this.longSince = this.clock; }
       if (left < 24 || this.clock - this.longSince > DETOUR_PATIENCE) {
         // Near the end: the chart planner takes it from here (a goal with no way to it says so).
-        const enclosed = L.plan?.kind === 'nearest' && !!goal;
+        const enclosed = L.plan?.kind === 'nearest' && !!goal && !this.hold;
         this.endDetour();
         if (enclosed) this.noWay();
       }
@@ -2351,7 +2446,7 @@ export class World {
       if (c.done) { this.chat = null; if (this.talker === c.id) { this.talk = null; this.talker = null; } }
       return;
     }
-    if (this.battle || this.travel || this.opening || this.arrival || this.foeNear || this.clock < this.manualUntil) return;
+    if (this.battle || this.travel || this.opening || this.arrival || this.foeNear || this.clock < this.manualUntil || this.hold) return;
     for (const n of this.folk.folk.values()) {
       if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
       this.talkToNpc(n);
@@ -2486,8 +2581,9 @@ export class World {
         const calls = !!arm && (arm.tier > ast.visited || armoryStock(g, arm.tier).some(x => x.price <= g.gold));
         // 2026-12-11: a party that needs the church or the inn always goes in.
         const care = !!needsCare(g) || this.healGoal?.id === q.id;
-        const visit = (calls || care || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 || this.seeking(q.id)) && !this.battle && !this.foeHolds(q.id);
-        if (visit && arm && arm.tier <= ast.visited) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
+        // Holding a steered heading the party walks on through (unless it badly needs the church or inn).
+        const visit = (calls || care || this.clock - this.lastTownVisit >= gap && now - (g.world!.interiors?.[q.id]?.at ?? 0) >= 10 * 60_000 || this.seeking(q.id)) && !this.battle && !this.foeHolds(q.id) && (!this.hold || care);
+        if (visit && arm && arm.tier <= ast.visited && !this.hold) this.signals.toast({ title: `Better gear at ${q.name}`, detail: `The armory sells Tier ${arm.tier} gear you can afford. The party drops in.`, tone: 'loot' });
         if (now - last >= 30 * 60_000) {
           ex.record(entry); ex.mark(q.id, now);
           const b = burst(isNew ? find(XP_MINUTES.first) : XP_MINUTES.rest, 90, !isNew);
@@ -3185,6 +3281,7 @@ export class World {
       if (!was) tele.tapToFight(this.game, this, e, e.level ?? this.game.level, hit.kind === 'rare');   // [analytics]
       if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
       this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
+      this.endHold(`tapped ${e.name}`);
       if (this.scout.up) this.scout.set('walk');   // tapped from up high: come down and watch the charge
       this.signals.sound('select');
       return true;
@@ -3195,6 +3292,7 @@ export class World {
       if (!this.treasure.tapped) this.heroFloats.push({ text: 'Treasure!', color: '#fff0a0', age: 0, x: 0, y: -12 });
       this.treasure.tapped = true;
       this.manualUntil = 0;
+      this.endHold('tapped a chest');
       this.signals.sound('select');
       return true;
     }
@@ -4492,11 +4590,13 @@ export class World {
     if (!b) for (const t of tags) drawTag(ctx, PIXEL_FONT, t.text, t.x, t.y, t.color, t.a * (1 - sf));
     if (this.scout.up) this.drawScout(cam, proj, up, h0);
 
-    // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after).
-    if (this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 && !b && pc) {
+    // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after),
+    // and while a steer holds (steerhold.ts), fading as the hold runs out.
+    const held = this.hold && !this.battle ? holdView(this.hold, p).frac : 0;
+    if ((this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 || held > 0) && !b && pc) {
       const fi = norm(cross(this.pole, p));
       const a = Math.atan2(dot(fi, right), dot(fi, up));
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 ? 0.85 : 0.3 + 0.45 * held;
       for (let k = 0; k < 3; k++) {
         const r = 2.4 + k * 0.6, s = proj(pc.x + g3.fx * Math.cos(a) * r + g3.rx * Math.sin(a) * r, pc.y + g3.fy * Math.cos(a) * r + g3.ry * Math.sin(a) * r);
         if (s) box(ctx, '#fff6c2', Math.round(s.x) - 1, Math.round(s.y) - 1, 3, 2);
@@ -4768,12 +4868,14 @@ export class World {
     const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
-      this.headToward(m.lm.p, m.lm.name);
+      this.headToward(m.lm.p, m.lm.name, false, { to: true });
       return true;
     }
     // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
     if (this.scout.level > 0.5) return this.scoutTap(x, y);
     // Only the ground well above the party steers (taps on the party and the HUD band stay free).
+    // A tap on the party itself lets go of a held heading (steerhold.ts).
+    if (this.hold && Math.abs(x - VIEW_X) <= 26 && y >= PARTY_Y - 34 && y <= PARTY_Y + 14) return this.cancelSteerHold();
     if (y > PARTY_Y - 34) return false;
     const hit = this.g3.pick(x, y);
     if (!hit || hit.d < this.camera.dp + 3) return false;
@@ -4787,7 +4889,7 @@ export class World {
     const name = t >= 0
       ? (WATER[t] ? 'the water' : t === Tile.Mountain || t === Tile.Cliff || t === Tile.Snow ? 'the peaks' : t === Tile.Forest ? 'the forest' : t === Tile.Road ? 'the road' : 'over there')
       : c?.water ? 'the coast' : c?.mountain ? 'the peaks' : c?.forest ? 'the forest' : 'the far lands';
-    this.headToward(q, name);
+    this.headToward(q, name, false, {});
     return true;
   }
 
@@ -5216,6 +5318,7 @@ export class World {
     if (!resume) this.snapshot();
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null;
     const at = { x: 0, y: 0 };
+    if (this.hold) this.endHold(`went into ${plan.name}`);
     this.inside = {
       plan, floor: 0, map: null as unknown as Floor, art: null as unknown as HTMLCanvasElement,
       x: 0, y: 0, cell: at, route: [], trail: [], goal: null, stepIn: 0, fade: { kind: 'in', t: 0 },
