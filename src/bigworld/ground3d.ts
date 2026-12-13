@@ -102,6 +102,8 @@ const LEAF_LO = 0.35, LEAF_SPAN = 1.55;
 /** Crown top (tiles) and radius per tree size class, for the impostor domes. */
 const CROWN_TOP = [0, 1, 2, 3].map(crownTop), CROWN_R = [0, 1, 2, 3].map(crownRadius);
 
+/** 4x4 ordered-dither thresholds (0..15), for the skipped columns' edges (blendColumns). */
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const c8 = (v: number) => v < 0 ? 0 : v > 255 ? 255 : v | 0;
 const pack = (r: number, g: number, b: number) => (255 << 24 | c8(b) << 16 | c8(g) << 8 | c8(r)) >>> 0;
 
@@ -1003,7 +1005,7 @@ export class Ground3D {
       }
       if (ytop > 0) {
         const far = inp.far, q = this.q, farK = inp.farStep ?? 1;
-        let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d, litS = 0;
+        let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d, litS = 0, lastCol = 0;
         /** Sample the heightfield at depth dd along this column (into q). */
         const sampleAt = (dd: number) => {
           const u = dd - c.dp, L = lx * dd, dist = Math.hypot(u, L);
@@ -1043,11 +1045,15 @@ export class Ground3D {
             // noise-warped edges), so far forests read as stands of green, pink, red and gold. Close to the
             // chart's edge a few crowns take their own pick; farther out, where a column's samples are many
             // tiles apart, one-off crowns would draw lone single-column streaks of colour.
+            // Todd 2026-12-13: fewer one-off crowns, and only near the chart, so far stands aren't sprinkled
+            // with lone pink and orange specks. A crown cell (2.4 tiles) is smaller than the far march's depth
+            // step, so its light varies only a little round the mean: a full-range light per cell drew the
+            // far forest as light and dark bricks.
             // Patch edges wander (noise-warped), so stands are blobs, not grid-aligned boxes.
             const wq = (vnoise(q[1] * PATCH_K * 0.45, q[2] * PATCH_K * 0.45) - 0.5) * 1.6;
             const mixL = FAR_MIX[sm.c.palA], hq = hash3(0x5ec7, (q[0] * PATCH_K + wq) | 0, ((q[1] * PATCH_K - wq) | 0) ^ Math.imul((q[2] * PATCH_K + wq) | 0, 0x9e3779b1));
             const hc2 = hash3(0x1eaf, (q[0] * CROWN_K) | 0, ((q[1] * CROWN_K) | 0) ^ Math.imul((q[2] * CROWN_K) | 0, 0x85ebca6b));
-            const o = mixL[((hc2 & 255) < (dd < 110 ? 200 : 256) ? hq >>> 8 : hc2 >>> 8) % mixL.length], lt = LEAF_LO + bump * LEAF_SPAN * 0.85, i0 = lt | 0, u = lt - i0, a = o + i0 * 3, kc = Math.min(1, hc / FAR_CANOPY_REF);
+            const o = mixL[((hc2 & 255) < (dd < 80 ? 236 : 256) ? hq >>> 8 : hc2 >>> 8) % mixL.length], lt = LEAF_LO + (0.55 + 0.3 * (bump - 0.5)) * LEAF_SPAN * 0.85, i0 = lt | 0, u = lt - i0, a = o + i0 * 3, kc = Math.min(1, hc / FAR_CANOPY_REF);
             c0 += (CANOPY[a] + (CANOPY[a + 3] - CANOPY[a]) * u - c0) * kc;
             c1 += (CANOPY[a + 1] + (CANOPY[a + 4] - CANOPY[a + 1]) * u - c1) * kc;
             c2 += (CANOPY[a + 2] + (CANOPY[a + 5] - CANOPY[a + 2]) * u - c2) * kc;
@@ -1089,10 +1095,21 @@ export class Ground3D {
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
             }
-          } else for (let row = yi; row < ytop; row++) {
-            let o = row * VW + sx;
-            for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = col;
+          } else {
+            // Todd 2026-12-13 ("the trees look really good up close, but then they're all pixelated in the
+            // back"): a few rows of one far sample shade from its own colour at the top (crown tops a
+            // touch lit) down into the colour of the sample below it, so the far forest is soft layered
+            // treetops, not a stack of flat bricks, one per depth sample.
+            const r0 = col & 255, g0 = col >>> 8 & 255, b0 = col >>> 16 & 255, top = hc > 0 ? 1.06 : 1;
+            const dr = lastCol ? (lastCol & 255) - r0 : 0, dg = lastCol ? (lastCol >>> 8 & 255) - g0 : 0, db = lastCol ? (lastCol >>> 16 & 255) - b0 : 0;
+            for (let row = yi; row < ytop; row++) {
+              const t = (row - yi) / span * 0.6;
+              const cc = row === yi ? pack(r0 * top, g0 * top, b0 * top) : pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
+              let o = row * VW + sx;
+              for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
+            }
           }
+          lastCol = col;
           const raised = ytop - yi;
           ytop = yi; dDrawn = dd;
           return raised;
@@ -1363,7 +1380,14 @@ export class Ground3D {
         if (a === b) continue;
         const ar = a & 255, ag = a >>> 8 & 255, ab = a >>> 16 & 255, br = b & 255, bg = b >>> 8 & 255, bb = b >>> 16 & 255;
         const dr = br - ar, dg = bg - ag, db = bb - ab;
-        if ((dr < 0 ? -dr : dr) + (dg < 0 ? -dg : dg) + (db < 0 ? -db : db) > 60) continue;
+        if ((dr < 0 ? -dr : dr) + (dg < 0 ? -dg : dg) + (db < 0 ? -db : db) > 60) {
+          // Todd 2026-12-13 ("they're all pixelated in the back"): across an edge (a pink stand beside a
+          // green one, a lit crown beside a shaded one) the skipped columns take one side or the other by
+          // an ordered dither, so the edge steps across them in the two colours themselves (pixel art,
+          // no smeared in-between) instead of every edge being a block two or three pixels wide.
+          for (let kk = 1, bq = (y & 3) << 2; kk < step; kk++) px[o + x0 + kk] = kk * 16 > (BAYER4[bq + ((x0 + kk) & 3)] + 0.5) * step ? b : a;
+          continue;
+        }
         for (let kk = 1; kk < step; kk++) {
           const u = kk / step;
           px[o + x0 + kk] = (255 << 24 | (ab + db * u + 0.5 | 0) << 16 | (ag + dg * u + 0.5 | 0) << 8 | (ar + dr * u + 0.5 | 0)) >>> 0;
