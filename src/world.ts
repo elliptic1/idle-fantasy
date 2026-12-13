@@ -198,6 +198,12 @@ export const REENTER = 600;
 const QUEST_DOOR = 4;
 /** Places the party walks into (discover): castles, dungeons, caves, towers, volcanoes, ruins, wrecks and wonders. */
 const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'wonder', 'cave', 'tower', 'volcano', 'ruins']);
+/** A group the party swats in passing (level-gap) is hit within this many tiles of the party. */
+const SWAT_REACH = 1;
+/** Tiles round a town's walls where no wild group springs up (its gates and the roads out stay clear). */
+const TOWN_CLEAR = 6;
+/** The least walk gate (facing.ts walkGate) that steps at all; below it the party turns in place first. */
+const GATE_MIN = 0.1;
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
@@ -1322,6 +1328,9 @@ export class World {
       this.endDetour();
     } else if (!this.battle) {
       this.seekPace = 1; this.seekSharp = false; this.seekTarget = null;
+      // A chest on solid ground (openNear) moves to the open tile beside it before the walk plans a way.
+      const tr = this.treasure;
+      if (tr && !this.boat && this.chart.blocked(tr.p)) tr.p = this.openNear(tr.p) ?? tr.p;
       const s = this.autopilot(this.clock >= this.manualUntil && !this.hold);
       // Close to a chest or foe the turn may be sharper (seek.ts), so the party never circles it.
       const lim = this.seekSharp ? TURN_BOOST : 1;
@@ -1366,7 +1375,10 @@ export class World {
       // only walks on (walk cycle and all) once it roughly faces its way. The camera follows that body
       // loosely (loosecam.ts), so the party may walk across or toward the screen, shown side-on or face on.
       this.cameraUp();   // the body and camera turn even when no frame is drawn (draw calls it too)
-      const gateOf = (f: V3) => walkGate(this.relToBody(w.p, f));
+      // A sliver of a step (gate under GATE_MIN: almost WALK_STOP off its facing, as when sliding along
+      // a town wall picks a steep deflection) is no step: the party turns to it first, then walks. A
+      // walk cycle over a thousandth of a tile is a shuffle on the spot, not a walk.
+      const gateOf = (f: V3) => { const k = walkGate(this.relToBody(w.p, f)); return k < GATE_MIN ? 0 : k; };
       const gate = gateOf(w.f);
       let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
       let went = step * gate;
@@ -3380,6 +3392,15 @@ export class World {
     return false;
   }
 
+  /** Within TOWN_CLEAR tiles outside a town's or port's walls (structures on the chart). */
+  private byTownWalls(p: V3) {
+    for (const { s } of this.chart.structs ?? []) {
+      if (s.kind !== 'town' && s.kind !== 'port') continue;
+      if (angle(s.p, p) * RADIUS < s.R + TOWN_CLEAR) return true;
+    }
+    return false;
+  }
+
   private explore(dt = 1 / 30) {
     const g = this.game;
     // lookout.ts: a fresh party walks a little way from the start before anything appears.
@@ -3396,8 +3417,10 @@ export class World {
       for (const [fwd, side] of [[10, side0], [10, 0], [12, -0.6], [12, 0.6], [14, 0], [8, 0]]) {
         const q = this.ahead(fwd, side);
         if (this.chart.blocked(q) || !this.reachable(q)) continue;
-        // Towns and castles are safe: nothing springs up inside their walls.
-        if (this.withinWalls(q)) continue;
+        // Towns and castles are safe: nothing springs up inside their walls, nor within TOWN_CLEAR of a
+        // town's (its gates and the roads out stay clear: a group there stands in the one way through,
+        // and the party walks into a group it meant to pass). Castles stand in the wilds.
+        if (this.withinWalls(q) || this.byTownWalls(q)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }
@@ -3460,7 +3483,12 @@ export class World {
         this.enemy = null; this.nextEnemy = this.clock + 2;
         return;
       }
+      // A group standing on solid ground steps out to the nearest open tile (openNear).
+      if (!e.left && !this.boat && this.chart.blocked(e.p)) e.p = this.openNear(e.p) ?? e.p;
       // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
+      // A group far below the party is swatted in passing: within arm's reach (SWAT_REACH) is enough,
+      // body contact or not (in a town's streets the party brushes past one it never steps round).
+      if (e.swat && !e.left && !this.battle && angle(e.p, this.pos) * RADIUS < SWAT_REACH) { this.swat(e); return; }
       if (this.touchingFoe()) {
         if (e.swat) { this.swat(e); return; }
         this.decide('bump', `touched ${e.name} (${e.pick?.choice ?? 'fight'}${e.chase ? `, chase ${e.chase.outcome}` : ''}): fight`);
@@ -3702,6 +3730,27 @@ export class World {
     const g3 = this.g3;
     const members = e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size })) : [{ side: 0, fwd: 0, size: e.look.size }];
     return foeBodies(c.x, c.y, g3.fx, g3.fy, g3.rx, g3.ry, members, out);
+  }
+
+  /**
+   * The nearest open tile to `p` (up to 4 tiles round; nearest the party on ties), or null. A group or a
+   * chest standing on solid ground (a town's walls or houses laid out round it after it appeared, or
+   * put there) moves to it, where the party can reach it.
+   */
+  private openNear(p: V3): V3 | null {
+    const c = this.chart.toChart(p);
+    if (!c) return null;
+    let best: V3 | null = null, bd = Infinity;
+    for (let r = 1; r <= 4 && !best; r++) {
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const q = this.chart.fromChart(Math.floor(c.x) + dx + 0.5, Math.floor(c.y) + dy + 0.5);
+        if (this.chart.blocked(q)) continue;
+        const d = Math.hypot(dx, dy) + angle(q, this.pos) * RADIUS * 1e-3;
+        if (d < bd) { bd = d; best = q; }
+      }
+    }
+    return best;
   }
 
   /**
