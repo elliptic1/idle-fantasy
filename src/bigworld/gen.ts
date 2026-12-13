@@ -8,6 +8,7 @@ import { fbm3, ihash, ridge3, u01 } from './noise';
 import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
+import { inMoat, nearMoat } from './ember-isle';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
@@ -326,11 +327,19 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const f = tileFields(seed, face, i, j);
   const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel);
   const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl)));
-  if (base === Tile.Sea || base === Tile.Shallows) return base; // skip the hydrology (and its face flood) at sea
+  if (base === Tile.Sea || base === Tile.Shallows) return inMoat(seed, p) ? Tile.Lava : base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   const moist = f[4];
   const t = landform(seed, base, f, ds, face, i, j, waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, i, j));
-  return LAVA_FORM[t] && lavaCore(seed, face, i, j) ? volcanic(seed, t, moist, face, i, j) : t;
+  return moltenSea(seed, p, LAVA_FORM[t] && lavaCore(seed, face, i, j) ? volcanic(seed, t, moist, face, i, j) : t);
+}
+
+/**
+ * The Molten Sea round the Starforge's isle (ember-isle.ts): every tile of its ring is lava, land and
+ * water alike (rock walls stay rock: they block too). Applied last, in tileAt and generateChunk.
+ */
+export function moltenSea(seed: number, p: V3, t: Tile): Tile {
+  return t !== Tile.Mountain && t !== Tile.Cliff && t !== Tile.Lava && inMoat(seed, p) ? Tile.Lava : t;
 }
 
 /** Terrain before water and altitude biomes (used to place castles, wonders and lairs; design §2.5.2). */
@@ -1393,6 +1402,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     latticePoint(seed, face, i0 / LATTICE + li, j0 / LATTICE + lj, lat, (lj * L + li) * NF);
   }
   const nearSpawn = angle(tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), pl.spawn) * RADIUS < 90;
+  // The Molten Sea (ember-isle.ts): only chunks it can reach look at it tile by tile.
+  const moat = nearMoat(seed, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), CHUNK);
   const wf = waterOf(seed, face, cx, cy), z = chunkZ(face, cx, cy), keep = keepClear(seed, face, i0, j0);
   // Biome blend grid (used below for the colour mix), sampled first: its lava weights say whether
   // this chunk has any lava-region core (lavaCore reads the same grid points, shared through lavaW).
@@ -1433,6 +1444,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
       const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl) : NaN;
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
+      if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
       alt[j * CHUNK + i] = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));
       tiles[j * CHUNK + i] = t;
       water += WATER[t];

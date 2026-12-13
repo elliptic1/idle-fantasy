@@ -16,6 +16,7 @@
 // coarse route with no way through on the tiles has the cells where the check stalls blocked and is
 // planned again, until one goes through; the party is only ever handed a route it can finish.
 import { baseTerrain, BLOCKED, Tile, TILE_KINDS, trailCorridor, walkSample } from './gen';
+import { inMoat, nearMoat } from './ember-isle';
 import { flood, planRoute, TILE_COST, traceRoute, type Cell, type RoutePlan } from './path';
 import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tileOf, type V3 } from './sphere';
 
@@ -123,12 +124,15 @@ export class LongRoute {
     if (this.state !== 'building') return this.state === 'ready';
     const t0 = performance.now(), n = LONG * LONG;
     let done = 0;
+    const moat = nearMoat(this.seed, this.point(LONG / 2, LONG / 2), FINE);
     while (this.next < n) {
       const x = this.next % LONG, y = (this.next - x) / LONG;
       // Four samples 3 tiles apart: a ridge 3+ tiles thick always hits two of them; a lone rock does not.
       let hits = 0;
-      for (const [u, v] of QUAD) hits += BLOCKED[this.sample ? this.sample(this.point(x, y, u, v)) : baseTerrain(this.seed, this.point(x, y, u, v))];
-      this.tiles[this.next] = hits < 2 ? Tile.Ground : this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
+      // The Molten Sea round the Starforge's isle (ember-isle.ts) is lava: a wall the walk never crosses.
+      let lava = 0;
+      for (const [u, v] of QUAD) { const q = this.point(x, y, u, v); hits += BLOCKED[this.sample ? this.sample(q) : baseTerrain(this.seed, q)]; if (moat && inMoat(this.seed, q)) lava++; }
+      this.tiles[this.next] = lava ? Tile.Mountain : hits < 2 ? Tile.Ground : this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
       this.next++;
       if (++done >= cells || ((done & 7) === 0 && performance.now() - t0 > budgetMs)) return false;
     }
