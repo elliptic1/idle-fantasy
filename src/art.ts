@@ -1562,8 +1562,12 @@ export function rock(ctx: Context, biome: number, variation: number) {
       b.line(-1, 0, -1, -3, tuft, 2);
       b.line(0, 0, 1, -4, tuft, 3);
     } else {
+      // A flat slab. Its grass grows out beside it, not under it: tufts under each end read as four legs, and
+      // pale slabs on legs were the "sheep" in the meadows (Todd 2026-12-13). A crack and a chipped lump make it stone.
       b.ell(0, -1.5, 6, 1.8, st, { bias: 0.1 });
-      for (const x of [-5, -4, 4, 5]) b.line(x, 0, x + (x > 0 ? 1 : -1), -3, tuft, 2 + (x & 1));
+      b.ell(-2.5, -2.6, 2.6, 1.2, st, { bias: 0.3 });
+      b.line(1, -3, 3, -1, st, 1);
+      for (const x of [-8, -7, 7, 8]) b.line(x, 0, x + (x > 0 ? 1 : -1), -2 - (x & 1), tuft, 2 + (x & 1));
       if (bi === 5) b.dot(1, -2, b.mat(rampHex('#7c1c08', '#e04c10', '#ffa030', '#fff0a0')), 3, 1);
       if (bi === 8 || bi === 9) b.dot(-1, -2, b.mat(bi === 8 ? EYES[4] : EYES[2]), 4, 1);
     }
