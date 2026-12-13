@@ -1,9 +1,10 @@
-// Opened chests stay (Todd, 2026-12-10): "I don't want treasure chests to disappear after you open
-// them and take the stuff. They should just be sitting there open and empty."
+// Opened chests (Todd, 2026-12-10: "sitting there open and empty"; 2026-12-12: "What's up with all these
+// treasure chests ... They look open"): an opened chest stays open and empty for a short while, then fades
+// out and is gone; only a few are ever kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { OPEN_CHEST_MAX, openChestNear, openChestsShown, recordOpenChest, sanitizeOpenChests } from '../src/bigworld/openChests';
+import { ageOpenChests, OPEN_CHEST_FADE, OPEN_CHEST_LIFE, OPEN_CHEST_MAX, openChestAlpha, openChestNear, openChestsShown, recordOpenChest, sanitizeOpenChests } from '../src/bigworld/openChests';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
 
 const noop = () => {};
@@ -38,7 +39,7 @@ function openOne() {
   return { g, w, W, p };
 }
 
-test('an opened chest stays where it was, open and empty, and is not a target or a tap any more', () => {
+test('an opened chest stays a while where it was, open and empty, and is not a target or a tap any more', () => {
   const { g, w, W, p } = openOne();
   assert.equal(W.treasure, null, 'opened');
   assert.equal(g.chests, 1);
@@ -57,6 +58,26 @@ test('an opened chest stays where it was, open and empty, and is not a target or
   assert.equal(g.chests, 1, 'cannot be opened or looted again');
   assert.equal(W.treasure, null, 'not a target');
   assert.equal(g.openChests?.length, 1);
+  // ...then it fades out and is gone (the list empties, nothing drawn).
+  for (let f = 0; f < 30 * (OPEN_CHEST_LIFE + 2); f++) { w.update(1 / 30, 0); if (W.treasure) W.treasure = null; }
+  assert.equal(g.openChests?.length ?? 0, 0, 'gone after OPEN_CHEST_LIFE seconds');
+  assert.equal(openChestsShown(g, null).length, 0);
+});
+
+test('an opened chest fades in its last seconds and is never solid', () => {
+  const c = { p: [1, 0, 0] as V3, tier: 1, age: 0 };
+  assert.equal(openChestAlpha(c), 1);
+  c.age = OPEN_CHEST_LIFE - OPEN_CHEST_FADE; assert.equal(openChestAlpha(c), 1);
+  c.age = OPEN_CHEST_LIFE - OPEN_CHEST_FADE / 2; assert.ok(Math.abs(openChestAlpha(c) - 0.5) < 1e-9);
+  c.age = OPEN_CHEST_LIFE; assert.equal(openChestAlpha(c), 0);
+  const g = { openChests: [c] };
+  ageOpenChests(g, 0.1);
+  assert.equal(g.openChests.length, 0);
+  // Never solid: with opened chests lying right beside the party, none is a footprint (nearFeet).
+  const { W } = openOne();
+  const before = (W.nearFeet(W.walkChart.toChart(W.pos)) as unknown[]).length;
+  for (let i = 0; i < 4; i++) recordOpenChest(W.game, [W.pos[0], W.pos[1], W.pos[2]], 1);
+  assert.equal((W.nearFeet(W.walkChart.toChart(W.pos)) as unknown[]).length, before, 'opened chests add no footprint');
 });
 
 test('no new chest spawns on top of an opened one', () => {
@@ -70,6 +91,7 @@ test('no new chest spawns on top of an opened one', () => {
 
 test('open chests persist through save and load', () => {
   const { g } = openOne();
+  assert.equal(g.openChests?.length, 1);
   const back = E.readSave(JSON.stringify(g), g.stamp);
   assert.deepEqual(back.openChests, g.openChests);
   const again = E.readSave(JSON.stringify(back), back.stamp);
@@ -81,8 +103,11 @@ test('migration: an old save (no list) starts with none; junk is dropped; the li
   const old = JSON.parse(JSON.stringify(g));
   delete old.openChests;
   assert.deepEqual(E.readSave(JSON.stringify(old), g.stamp).openChests, []);
-  old.openChests = [{ p: [1, 0, 0], tier: 2 }, { p: [1, 0], tier: 1 }, { p: [0, 'x', 1], tier: 1 }, null, { p: [0, 1, 0], tier: 99 }];
-  assert.deepEqual(E.readSave(JSON.stringify(old), g.stamp).openChests, [{ p: [1, 0, 0], tier: 2 }, { p: [0, 1, 0], tier: 8 }]);
+  old.openChests = [{ p: [1, 0, 0], tier: 2, age: 3 }, { p: [1, 0], tier: 1, age: 1 }, { p: [0, 'x', 1], tier: 1, age: 1 }, null, { p: [0, 1, 0], tier: 99, age: 5 }];
+  assert.deepEqual(E.readSave(JSON.stringify(old), g.stamp).openChests, [{ p: [1, 0, 0], tier: 2, age: 3 }, { p: [0, 1, 0], tier: 8, age: 5 }]);
+  // An old save's pile of ageless chests (up to 64, kept for ever) is gone at once.
+  old.openChests = Array.from({ length: 64 }, (_, i) => ({ p: [Math.cos(i), Math.sin(i), 0], tier: 1 }));
+  assert.deepEqual(E.readSave(JSON.stringify(old), g.stamp).openChests, []);
   assert.deepEqual(sanitizeOpenChests('nope'), []);
   const h = {};
   for (let i = 0; i < OPEN_CHEST_MAX + 10; i++) recordOpenChest(h, [Math.cos(i), Math.sin(i), 0], 1);

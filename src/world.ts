@@ -43,7 +43,7 @@ import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
-import { openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
+import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
@@ -206,6 +206,13 @@ const IDLE_AUTOPILOT = 6;
 export const STUCK_WINDOW = 10, STUCK_NET = 2.5;
 /** ... and over a longer stretch (s): back and forth between two goals gets nowhere either. */
 export const STUCK_LONG = 45, STUCK_LONG_NET = 8;
+/**
+ * Net progress must also be at least this share of the ground actually covered in a window (Todd
+ * 2026-12-12: "walking around in the same place forever"). A fast walker (x2.25 over the lands it has
+ * outgrown) can cover 35 tiles in STUCK_WINDOW and still end a few tiles from where it began, which a
+ * fixed tile count mistook for progress; going round in circles never reaches this share.
+ */
+export const STUCK_EFFICIENCY = 0.15;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
@@ -1229,6 +1236,7 @@ export class World {
       if (!this.battle && !this.travel && !this.opening) this.checkPlaces();   // a treasure reveal holds places (lairs, towns) too
     }
     this.ageFloats(dt);
+    ageOpenChests(g, dt);   // an opened chest fades out and is gone shortly after its loot is taken
 
     if (this.battle) this.fight(dt);
     else if (!this.travel && !this.resting && !this.opening && !this.flight && !this.vscene) this.explore(dt);   // no random fights in the air (FF classic)
@@ -1833,7 +1841,7 @@ export class World {
       const goal = this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure;
       // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
       const shy = e && !e.swat && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;   // [level-gap] no stepping round a foe it swats
-      const way = this.longOn ? this.longRoute!.waypoint(this.pos) : null;
+      const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
       const folk = this.chat ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
       else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
@@ -2019,6 +2027,10 @@ export class World {
   private stuckLong: { p: V3; t: number } | null = null;
   private stuckLevel = 0;
   private stuckSeen = -1;
+  /** Ground covered (tiles, summed per frame) since each stuck window began, and the last frame's position. */
+  private stuckWalk = 0;
+  private stuckWalkLong = 0;
+  private stuckPrev: V3 | null = null;
 
   /**
    * Stuck detector (Todd 2026-12-11: the party "keeps walking, turning around and spinning in place
@@ -2039,19 +2051,22 @@ export class World {
     const gap = this.clock - this.stuckSeen > 2.5;
     this.stuckSeen = this.clock;
     if (gap) this.stuckLevel = 0;
-    if (!free || gap || !this.stuckRef || !this.stuckLong) { this.stuckRef = this.stuckLong = { p: this.pos, t: this.clock }; return; }
+    const step = this.stuckPrev && free ? angle(this.stuckPrev, this.pos) * RADIUS : 0;
+    this.stuckPrev = this.pos;
+    if (!free || gap || !this.stuckRef || !this.stuckLong) { this.stuckRef = this.stuckLong = { p: this.pos, t: this.clock }; this.stuckWalk = this.stuckWalkLong = 0; return; }
+    if (step < 20) { this.stuckWalk += step; this.stuckWalkLong += step; }   // (a warp or a jump is not ground walked)
     if (this.clock - this.stuckLong.t >= STUCK_LONG) {
-      const net = angle(this.stuckLong.p, this.pos) * RADIUS;
-      this.stuckLong = { p: this.pos, t: this.clock };
-      if (net < STUCK_LONG_NET) { this.stuckRef = { p: this.pos, t: this.clock }; this.escalateStuck(++this.stuckLevel, net, STUCK_LONG); return; }
+      const net = angle(this.stuckLong.p, this.pos) * RADIUS, walked = this.stuckWalkLong;
+      this.stuckLong = { p: this.pos, t: this.clock }; this.stuckWalkLong = 0;
+      if (net < Math.max(STUCK_LONG_NET, STUCK_EFFICIENCY * walked)) { this.stuckRef = { p: this.pos, t: this.clock }; this.stuckWalk = 0; this.escalateStuck(++this.stuckLevel, net, STUCK_LONG); return; }
     }
     if (this.clock - this.stuckRef.t < STUCK_WINDOW) return;
-    const net = angle(this.stuckRef.p, this.pos) * RADIUS;
-    this.stuckRef = { p: this.pos, t: this.clock };
-    if (net >= STUCK_NET) {
+    const net = angle(this.stuckRef.p, this.pos) * RADIUS, walked = this.stuckWalk, need = Math.max(STUCK_NET, STUCK_EFFICIENCY * walked);
+    this.stuckRef = { p: this.pos, t: this.clock }; this.stuckWalk = 0;
+    if (net >= need) {
       // Progress over the short window; a long window going nowhere keeps the level it reached.
       if (this.stuckLevel && this.clock - this.stuckLong.t < STUCK_WINDOW * 1.5) return;
-      if (this.stuckLevel && angle(this.stuckLong.p, this.pos) * RADIUS < STUCK_NET * 2) return;
+      if (this.stuckLevel && angle(this.stuckLong.p, this.pos) * RADIUS < Math.max(STUCK_NET * 2, STUCK_EFFICIENCY * this.stuckWalkLong)) return;
       if (this.stuckLevel) this.decide('stuck', `moving again (${net.toFixed(1)} tiles in ${STUCK_WINDOW} s)`);
       this.stuckLevel = 0;
       return;
@@ -2064,6 +2079,10 @@ export class World {
     const near = e && angle(e.p, this.pos) * RADIUS < 12 ? e : null;
     const why = `no progress: ${net.toFixed(1)} tiles in ${secs} s`;
     this.path = []; this.aim = null; this.stalls = 0;
+    // The long route's waypoint is what the party has been walking to: when it is the thing the party
+    // goes back and forth over, re-planning the same way from the same waypoint changes nothing, so a
+    // stuck party drops it and has it worked out afresh (the chart planner asks for it again if needed).
+    if (this.longOn) { this.longRoute?.cancel(); this.longOn = false; this.wantLong = -1; this.decide('escalate', 'dropped the long route (it is worked out afresh)'); }
     if (level === 1) {
       this.decide('escalate', `${why}; 1: replan${near?.berth ? `, new step-round for ${near.name}` : ''}`);
       if (near?.berth) { near.berth = undefined; near.berthDone = false; }
@@ -4207,7 +4226,7 @@ export class World {
     // Opened chests stay where they were, open and empty: scenery (no glint, marker, ring or tap).
     for (const c of openChestsShown(g, this.opening?.p)) {   // the reveal draws the one opening now
       const s = projQ(c.p);
-      if (s && s.x > -24 && s.x < W + 24) at(s, s.k * 0.9, () => chest(ctx, true, c.tier, true));
+      if (s && s.x > -24 && s.x < W + 24) at(s, s.k * 0.9, () => { ctx.save(); ctx.globalAlpha *= openChestAlpha(c); chest(ctx, true, c.tier, true); ctx.restore(); });
     }
     if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
@@ -7020,8 +7039,7 @@ export class World {
         if (c && Math.abs(c.x - pc.x) <= R + 1 && Math.abs(c.y - pc.y) <= R + 1) out.push({ x: c.x, y: c.y, r: CHEST_R });
       };
       add(this.treasure?.p);
-      add(this.opening?.p);
-      for (const c of this.game.openChests ?? []) if (!this.opening?.p || angle(c.p, this.opening.p) >= 1e-9) add(c.p);
+      add(this.opening?.p);   // opened chests are scenery that fades away: never solid (a pile of them once held the party)
     }
     return out;
   }

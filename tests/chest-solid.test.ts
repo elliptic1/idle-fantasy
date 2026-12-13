@@ -1,7 +1,8 @@
 // Todd (2026-12-12): "Sometimes after they open a treasure chest, they'll just walk right through it.
 // Can you make them walk around it?" Opened chests stay on the ground as scenery (openChests.ts) but
-// were never footprints, so the heroes walked through them. Chests are solid now, closed or opened
-// (world.ts nearFeet, sidestep.ts CHEST_R), and the party still reaches one to open it.
+// were never footprints, so the heroes walked through them. A chest waiting to be opened is solid
+// (world.ts nearFeet, sidestep.ts CHEST_R) and the party still reaches one to open it. (Later the same
+// day opened chests piled up and were made scenery that fades away, never solid: tests/open-chests.test.ts.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
@@ -45,7 +46,7 @@ function roam(seed: number, secs: number) {
         const d = Math.hypot(h.x - cc.x, h.y - cc.y);
         if (d < 4) near++;
         minD = Math.min(minD, d);
-        if (d < CHEST_R + HERO_R - 1e-3) insideOpened++;
+        if (d < CHEST_R + HERO_R - 1e-3) insideOpened++;   // (counted only: an opened chest is not solid any more)
       }
     }
     if (W.treasure) {
@@ -61,12 +62,10 @@ function roam(seed: number, secs: number) {
   return { opened: g.chests as number, insideOpened, insideClosed, minD, near, openAt };
 }
 
-test('chests: solid closed and opened: no hero walks through a chest, and the party still opens it from beside it', () => {
+test('chests: a waiting chest is solid: no hero walks through it, and the party still opens it from beside it', () => {
   for (const seed of [4242, 1, 7]) {
     const r = roam(seed, 120);
     assert.ok(r.opened >= 2, 'seed ' + seed + ': the party opened chests (' + r.opened + ')');
-    assert.ok(r.near > 0, 'seed ' + seed + ': heroes walked past opened chests');
-    assert.equal(r.insideOpened, 0, 'seed ' + seed + ': hero feet never inside an opened chest (closest ' + r.minD.toFixed(2) + ')');
     assert.equal(r.insideClosed, 0, 'seed ' + seed + ': hero feet never inside a closed chest');
     for (const d of r.openAt) assert.ok(d < 0 || d > CHEST_R, 'seed ' + seed + ': opened from beside the chest, not inside it (' + d.toFixed(2) + ')');
   }

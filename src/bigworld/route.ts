@@ -26,6 +26,8 @@ export const CELL = 6;
 const LEAD = 30;
 /** Along a route checked tile by tile, waypoints are this close: the chart planner walks to each one on the checked way. */
 export const FINE_LEAD = 14;
+/** Nearer leads tried, in turn, when the waypoint a lead ahead has no direct way to it on the chart (waypoint's ok). */
+export const SHORT_LEADS = [10, 7, 4.5, 2.5];
 const QUAD = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
 /** Coarse cell costs: a range crossed by a switchback trail (Road) is passable at about the trail's
  *  extra length (its legs zig-zag across the corridor), so it is taken when going round is longer. */
@@ -331,12 +333,24 @@ export class LongRoute {
   }
 
   /** The point LEAD (FINE_LEAD on a checked route) tiles on along the route from where the party is (the end once close). */
-  waypoint(p: V3): V3 | null {
+  waypoint(p: V3, ok?: (q: V3) => boolean): V3 | null {
     if (!this.path.length) return null;
     this.track(p);
-    const lead = this.fine ? FINE_LEAD : LEAD;
-    for (let i = this.at; i < this.path.length; i++) if (angle(p, this.path[i]) * RADIUS >= lead) return this.path[i];
-    return this.path[this.path.length - 1];
+    const at = (lead: number) => {
+      for (let i = this.at; i < this.path.length; i++) if (angle(p, this.path[i]) * RADIUS >= lead) return this.path[i];
+      return this.path[this.path.length - 1];
+    };
+    const far = at(this.fine ? FINE_LEAD : LEAD);
+    if (!ok || ok(far)) return far;
+    // The point a lead ahead may lie where the party's own planner finds no direct way (a ridge the checked
+    // route crosses on a step the chart calls too steep, a cell on a cliff edge): that waypoint flips between
+    // a short walk and a long way round as the chart re-centres, and the party turns back and forth for ever
+    // (Todd 2026-12-12). Take the farthest point on the route up to there that it can walk to straight.
+    for (const lead of SHORT_LEADS) {
+      const q = at(lead);
+      if (ok(q)) return q;
+    }
+    return far;
   }
 
   /** Advance the nearest-point index (searching a little back and well ahead). */
