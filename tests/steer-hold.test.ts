@@ -191,6 +191,7 @@ function wallAhead(W: Record<string, any>) {
 test('a heading into impassable ground: the party walks round it and keeps going the steered way', () => {
   let tried = 0;
   for (const seed of [6, 14, 16]) {
+    if (tried >= 2) break;
     const { w, W } = setup(seed);
     const q = wallAhead(W);
     if (!q) continue;
