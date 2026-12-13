@@ -1997,6 +1997,8 @@ export class World {
 
   /** Near the destination: how close it has got lately (nearStalled). */
   private nearGoal: { id: string; best: number; t: number } | null = null;
+  /** What the autopilot walked toward last (autopilot's `why`): only time spent on the way there counts as stalling. */
+  private aimWhy: string = 'free';
 
   /**
    * Within NEAR_GOAL tiles of the destination, true once the party has got no NEAR_GAIN tiles closer
@@ -2007,7 +2009,9 @@ export class World {
     const ng = this.nearGoal;
     if (!ng || ng.id !== id) { this.nearGoal = { id, best: left, t: this.clock }; return false; }
     const busy = !!this.battle || this.resting || !!this.opening || !!this.vscene || !!this.travel || !!this.flight || !!this.defeat
-      || !!this.arrival || !!this.chat || !!this.inside || this.clock < this.pauseUntil || this.clock < this.manualUntil;
+      || !!this.arrival || !!this.chat || !!this.inside || this.clock < this.pauseUntil || this.clock < this.manualUntil
+      // Turned aside (a traveller to greet, a chest, a foe, a wander): not pressing on toward the place.
+      || (this.aimWhy !== 'dest' && this.aimWhy !== 'route');
     if (busy || left < ng.best - NEAR_GAIN) { ng.best = Math.min(ng.best, left); ng.t = this.clock; return false; }
     if (this.clock - ng.t < (left <= NEAR_GOAL ? NEAR_STALL : FAR_STALL)) return false;
     ng.t = this.clock;   // told once per window: a place it cannot go into yet is tried again a window later
@@ -2130,6 +2134,7 @@ export class World {
       if (b) { target = b; why = 'goal'; meander = 0; label = `berth ${shy!.name} on the ${shy!.berthSide! > 0 ? 'right' : 'left'} (then ${label})`; }
       this.decideNote('target', 'target', `${why}: ${label}`);
     }
+    this.aimWhy = why;
     return this.steerToward(target, why) + meander;
   }
 

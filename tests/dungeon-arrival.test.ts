@@ -113,6 +113,7 @@ test('near the goal and no closer for a while: arrived (the watchdog), never a l
   const { world, w } = makeWorld(seed, openNear(new Chart(seed), p.p, 10));
   world.setDestination(holdTo(p));
   const d = (w.game.world.dest);
+  w.aimWhy = 'dest';   // walking toward it (a side goal restarts the window)
   // Standing still 10 tiles out: not yet...
   assert.equal(w.nearStalled(d.id, 10), false);
   w.clock += NEAR_STALL - 1;
@@ -123,6 +124,9 @@ test('near the goal and no closer for a while: arrived (the watchdog), never a l
   w.clock += 1;
   assert.equal(w.nearStalled(d.id, 8.5), false);
   assert.equal(w.nearStalled(d.id, 41), false, 'far off: never');
+  // Turned aside (a traveller, a chest): that time is not stalling.
+  w.nearGoal = null; w.nearStalled(d.id, 10); w.aimWhy = 'goal'; w.clock += NEAR_STALL + 2;
+  assert.equal(w.nearStalled(d.id, 10), false, 'turned aside: not arrived');
 });
 
 /** The party inside `p`, on its last floor, at the boss door ("Tap to face <boss>"). */
