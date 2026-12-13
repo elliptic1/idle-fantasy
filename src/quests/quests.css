@@ -3,8 +3,8 @@
 
 /* One slim window under the region strip; tap to open. */
 .quest-tracker {
-  pointer-events: auto; display: block; width: 100%; margin-top: calc(2 * var(--px)); padding: 0 calc(3 * var(--px));
-  min-height: 0; color: var(--text); font: 400 var(--fs-s)/1.6 var(--font); text-align: left;
+  pointer-events: auto; display: block; width: 100%; margin-top: var(--px); padding: 0 calc(3 * var(--px));
+  min-height: 0; color: var(--text); font: 400 var(--fs-s)/1.35 var(--font); text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .quest-tracker.ready { color: var(--xp); --win: var(--win-green); border-image-source: var(--frame-green); }

@@ -44,12 +44,12 @@ h1, h2, p { margin: 0; }
 /* ---- HUD: two counter windows + Shop / Settings, then the region strip ---------------------- */
 .hud {
   pointer-events: none; position: absolute; inset: 0 0 auto;
-  padding: calc(var(--sa-top) + 3 * var(--px)) calc(var(--sa-right) + var(--pad)) 0 calc(var(--sa-left) + var(--pad));
+  padding: calc(var(--sa-top) + 2 * var(--px)) calc(var(--sa-right) + var(--pad)) 0 calc(var(--sa-left) + var(--pad));
 }
 .masthead { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); }
 .ledger { display: flex; gap: calc(3 * var(--px)); min-width: 0; flex: 1 1 auto; }
 .stat {
-  display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; height: 44px; padding: 0 calc(3 * var(--px));
+  display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; height: 40px; padding: 0 calc(3 * var(--px));
   white-space: nowrap;
 }
 .stat strong { font: 700 var(--fs-m)/1 var(--font); letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; min-width: 0; }
@@ -60,17 +60,31 @@ h1, h2, p { margin: 0; }
 button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: inherit; color: inherit; }
 .stat.gem-cell strong { color: var(--gem); }
 .mast-actions { position: relative; z-index: 7; display: flex; gap: calc(3 * var(--px)); }
+/* Compact top: the masthead buttons are 40 px tall (still a comfortable touch target). */
+.masthead .icon-button { height: 40px; min-height: 40px; }
 .icon-button { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(3 * var(--px)); }
 .icon-button .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
 #close-sheet .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
 .shop-button span { font: 700 var(--fs-s)/1 var(--font); }
 @container (max-width: 380px) { .shop-button span { display: none; } }
 .icon-button.selected { --face: var(--gold); --hi: var(--gold-hi); --lo: var(--gold-lo); }
-.journey { margin: calc(2 * var(--px)) 0 0; }
+/* Compact top (Todd 2026-12-12, "condense everything at the top to save vertical space"): the region
+   name, the XP rate / danger warning and the travel goal share ONE line under the counters. */
+.journey {
+  display: flex; align-items: center; gap: calc(3 * var(--px)); margin: calc(1 * var(--px)) 0 0; min-width: 0;
+}
 .journey > div {
-  display: flex; justify-content: space-between; align-items: baseline; gap: calc(4 * var(--px));
+  display: flex; justify-content: space-between; align-items: baseline; gap: calc(3 * var(--px));
+  flex: 1 1 auto; min-width: 0;
   font-size: var(--fs-s); line-height: 1.2; text-shadow: var(--text-shadow); white-space: nowrap;
 }
+/* Walking somewhere: the goal takes the whole line (long names stay readable). The region name and
+   XP rate step aside; a danger warning stays, small, at the left. Tap the goal to open the Map. */
+.journey:has(#dest:not([hidden])) > div { display: none; }
+.journey:has(#dest:not([hidden])):has(#gate:not([hidden])) > div { display: flex; flex: 0 0 auto; }
+.journey:has(#dest:not([hidden])) #biome { display: none; }
+.journey .dest-row { flex: 1 1 auto; justify-content: flex-start; }
+.journey .dest-row:not(:has(> :not([hidden]))) { display: none; }
 .journey > div > span:last-child { display: flex; gap: .8em; min-width: 0; }
 #biome { color: var(--gold); font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #xp-rate { font-style: normal; color: var(--xp); }
@@ -645,7 +659,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* Rally / Full Heal (Todd 2026-12-12): a compact pill at the right end of the HUD travel row, in the
    spare space beside the goal, instead of floating over the middle of the world. */
 .rally-btn {
-  position: static; flex: none; margin: var(--px) 0 var(--px) auto;
+  position: static; flex: none; margin: 0 0 0 auto;
   display: inline-flex; align-items: center; gap: calc(1 * var(--px));
   min-height: 32px; min-width: 0; padding: calc(1 * var(--px)) calc(3 * var(--px));
   border: var(--px) solid var(--ink); border-radius: 999px;
@@ -670,7 +684,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 
 /* t384u: the Walk there goal under the HUD (tap: the Map). */
 .dest-pin {
-  display: flex; align-items: center; gap: calc(2 * var(--px)); max-width: 100%; margin: var(--px) 0;
+  display: flex; align-items: center; gap: calc(2 * var(--px)); max-width: 100%; margin: 0;
+  min-height: 32px;
   pointer-events: auto; padding: var(--px) calc(3 * var(--px)); border: 0; background: #10121ecc; color: #ffd08a;
   font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
 }
@@ -688,7 +703,7 @@ strong.tappable:hover { color: var(--gold-hi); }
 .dest-row { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; max-width: 100%; }
 .dest-row .dest-pin { min-width: 0; }
 .hurry-pin {
-  flex: none; display: inline-flex; align-items: center; gap: var(--px); margin: var(--px) 0; pointer-events: auto;
+  flex: none; display: inline-flex; align-items: center; gap: var(--px); margin: 0; min-height: 32px; pointer-events: auto;
   padding: var(--px) calc(3 * var(--px)); border: 0; background: #2a1848e6; color: var(--gem);
   font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
 }
