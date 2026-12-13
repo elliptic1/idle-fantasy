@@ -66,7 +66,6 @@ test('live: at the open sea without a ship, one message and the "Find a boat" qu
   const seed = 7, route = storyRoute(seed), a = route[3].site.p, b = route[4].giver.p;
   assert.ok(crossesOcean(seed, a, b));
   const { g, w, W, toasts, sys } = live(seed, a, b, { m: 1, canoe: 1 });
-  w.update(0.25, 0);
   // Deep ocean on the walking chart near the party's way over the sea: where the coarse sea starts, then
   // the chart's own water kinds there.
   const f = tangent(a, b), len = angle(a, b) * RADIUS;

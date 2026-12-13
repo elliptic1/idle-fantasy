@@ -9,6 +9,7 @@ import { GEM_TRAVEL, gemTravelBlocker, gemTravelGems, gemTravelShort, payGemTrav
 import { gemCount, HURRY, hurryGems, WARP_TIERS } from '../src/gems';
 import { STORY_WALK, WALK_IN, walkOnlyZones } from '../src/bigworld/airship';
 import { placesOf, STARFORGE_ID } from '../src/bigworld/places';
+import { MOAT_OUT } from '../src/bigworld/ember-isle';
 import { planet } from '../src/bigworld/gen';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { ICONS } from '../src/ui/icons';
@@ -118,7 +119,10 @@ test('plan: a walk-only approach (dungeon WALK_IN, Starforge STORY_WALK) lands o
   const s = planGemTravel(seed, away(sf.p, 30000), sf.p, sf.name, { ...open, zones });
   assert.ok(s.ok);
   assert.ok(s.walkIn >= STORY_WALK, `Starforge lands ${s.walkIn} tiles out`);
-  assert.match(s.note ?? '', /walked/);
+  // From outside, the Molten Sea (ember-isle.ts) is the outermost walk-only ring: gems land beyond the
+  // lava and the note says why (only the airship crosses it).
+  assert.ok(s.walkIn >= MOAT_OUT, `Starforge lands ${s.walkIn} tiles out, beyond the Molten Sea`);
+  assert.match(s.note ?? '', /Molten Sea/);
   // Already inside the approach: nothing to buy, a clear reason.
   const inside = planGemTravel(seed, away(sf.p, STORY_WALK - 200), sf.p, sf.name, { ...open, zones });
   assert.equal(inside.ok, false);

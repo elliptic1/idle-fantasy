@@ -11,6 +11,7 @@ import { danger, planet } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { LEGS, STALL_RATE, STARFORGE_THREAT } from '../src/bigworld/pacing';
 import { storyRoute, wayRound, type RouteLeg } from '../src/bigworld/story-route';
+import { unlock } from '../src/bigworld/vehicle-quests';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
 import { MAIN, type StepRole } from '../src/quests/story';
 import { REACH_RADIUS } from '../src/quests/types';
@@ -103,6 +104,10 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
         const r = offlineWalk(g, away, at, Infinity, { coarse: true });
         if (process.env.SIMDBG) console.log('away', d, hour, JSON.stringify({ walked: r.walked, arrived: r.arrived, passed: r.passed, halted: r.halted, stalled: r.stalled, wipes: r.wipes, dest: g.world!.dest?.name, then: g.world!.dest?.then?.length, k, step, left: Math.round(angle(g.world!.p, (route[k] ? placeOf(steps()[step].role) : route[0].site).p) * RADIUS), journal: r.journal?.map(j => j.text) }));
         if (r.wipes || r.stalled) out.stalls++;
+        // The sim walks every leg (it does not model the canoe, ship or airship trips). Only the airship
+        // crosses the Molten Sea round the Starforge's isle (ember-isle.ts): when it stops the party,
+        // the airship comes (main quest 8's step, or the "Find the airship" errand) and the walk goes on.
+        if (r.blocked === 'airship') unlock(g.world!.vehicles ??= { m: 1 }, 'airship');
         const eff = Math.min(E.effectiveSeconds(away), E.awayCap(g)) * (1 - Math.min(1, (r.stalled ?? 0) / away) * (1 - STALL_RATE));
         const rw = E.idleRewards(g, eff);
         E.earnXp(g, rw.xp); E.earnGold(g, rw.gold + Math.min(E.OFFLINE_CHESTS, Math.floor(away / 1800) + (r.chests ?? 0)) * E.chestGold(g));   // t423u: the chests passed
