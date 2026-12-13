@@ -124,6 +124,45 @@ export const vehicleQuest = (seed: number, id: VehicleId) => vehicleQuests(seed)
 export const vehiclesForLeg = (seed: number, n: number) => vehicleQuests(seed).filter(v => v.leg === n);
 
 /**
+ * Quests from a block (Todd, 2026-12-12): "The first time you try to cross the ocean and get the
+ * 'can't cross the ocean' message, a 'get the boat' quest should pop up, even if you didn't run the
+ * quests in normal order. Getting the boat may be in an area you're not strong enough for yet; the
+ * quest takes you there and you have to deal with it. Same with the airship: the first time lava
+ * blocks you, you get a quest to go get the airship." (quests/engine.ts vehicleBlocked issues them.)
+ */
+export const ERRANDS: Record<'ship' | 'airship', { title: string; blurb: (npc: string, trade: string, town: string) => string }> = {
+  ship: {
+    title: 'Find a boat',
+    blurb: (npc, trade, town) => `The open sea stopped the party. ${npc}, ${trade} of ${town}, builds ships. The road there may be hard going: deal with it.`,
+  },
+  airship: {
+    title: 'Find the airship',
+    blurb: (npc, trade, town) => `A sea of lava rings the Starforge's isle, and nothing crosses it but an airship. ${npc}, ${trade} of ${town}, has one. The road there may be hard going: deal with it.`,
+  },
+};
+/** Quest id of a block's vehicle quest (a side quest: its key in QuestSave.side is 'vehicle:<id>'). */
+export const errandId = (id: 'ship' | 'airship') => `side:vehicle:${id}`;
+
+/**
+ * Where a block's quest sends the party: the maker's town of the main quest (vehicleQuests). The
+ * shipwright's town lies on the home side of the ocean; a party already across it (an old voyage, a
+ * warp) is sent instead to the nearest town or port it can walk to (a port first), where a shipwright
+ * also builds. The airship's sky captain is always the main quest's: the way there may need the ship
+ * (a block on the way issues that quest too).
+ */
+export function errandTown(seed: number, id: 'ship' | 'airship', from: V3): Place {
+  const vq = vehicleQuest(seed, id);
+  if (id !== 'ship' || !crossesOcean(seed, from, vq.town.p, 300)) return vq.town;
+  const near = placesOf(seed)
+    .filter(q => q.kind === 'town' || q.kind === 'port')
+    .map(q => ({ q, d: angle(from, q.p) * (q.kind === 'port' ? 1 : 1.5) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 16)
+    .find(c => !crossesOcean(seed, from, c.q.p, 300));
+  return near?.q ?? vq.town;
+}
+
+/**
  * Unlock a vehicle (a ship brings the canoe's water with it: lakes too). Returns true if it was new.
  */
 export function unlock(v: Vehicles, id: VehicleId): boolean {

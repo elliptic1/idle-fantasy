@@ -373,7 +373,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const st = sys.st;
     const offered = ALL_CHAINS.filter(c => st.side[chainKey(c)] === 'offered');
     const h = el('h2', 'hero-label', 'Side quests');
-    h.append(el('span', '', `❧ ${sys.activeOf('side').length}/${MAX_SIDE_ACTIVE}`));
+    h.append(el('span', '', `❧ ${sys.sideSlots()}/${MAX_SIDE_ACTIVE}`));
     box.append(h);
     for (const c of offered) {
       const k = chainKey(c);
@@ -386,7 +386,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       r.append(chip);
       body.append(r);
       const b = btn('Start', 'buy', () => { if (sys.startSide(k)) { host.sfx('select'); host.save(); render(); } });
-      b.disabled = sys.activeOf('side').length >= MAX_SIDE_ACTIVE;
+      b.disabled = sys.sideSlots() >= MAX_SIDE_ACTIVE;
       actions.append(b);
       box.append(row);
     }

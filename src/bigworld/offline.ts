@@ -5,7 +5,7 @@
 // spending, party power never rises, so idling stalls at the frontier.
 import { baseTerrain, biomeAt, BLOCKED, danger, dangerAt, elevation, nearestLand, planet, terrain, WATER } from './gen';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
-import { crossesMoat, MOAT_NAME, onForgeIsle } from './ember-isle';
+import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
@@ -34,6 +34,8 @@ export const OFFLINE_MAX_TILES = 600;
 /** Coarse walk (world rev 7, design §11.6): sim-time per step, and how far ahead it looks for danger. */
 const COARSE_DT = 1800;
 const LOOK = 3000;
+/** Walking up to the Molten Sea (ember-isle.ts) toward a destination across it: it stops this close to the lava. */
+const SHORE_LOOK = 60;
 /** Trail points (drawn on the Map) every this many tiles, at most TRAIL_CAP kept. */
 export const TRAIL_EVERY = 2000;
 export const TRAIL_CAP = 400;
@@ -332,6 +334,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (stallNoted) return;
     stallNoted = true;
     const near = nearName(q);
+    // Stopped for want of a vehicle (the vehicle's quest comes on the next open, quests/engine.ts), not by monsters.
+    if (out.blocked === 'airship') { note(`Reached ${MOAT_NAME}${near ? ` near ${near}` : ''}: only an airship crosses the lava. The party waits on its shore.`); return; }
+    if (out.blocked === 'ship') { note(`Reached the open sea${near ? ` near ${near}` : ''}: the party needs a ship to cross it.`); return; }
     out.stuck = near ?? 'the frontier';
     note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
@@ -350,6 +355,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
           if (farm && camp && angle(p, camp) * RADIUS > FARM_RADIUS) f = bearingTo(p, camp);
           else if (to && !farm) {
             if (tr && angle(p, to) * RADIUS <= AT_SHIP) { board(tr); break; }
+            // At the shore of the Molten Sea (ember-isle.ts) with the destination across it and no airship trip: the walk ends here.
+            if (!tr && onForgeIsle(seed, p) !== onForgeIsle(seed, to) && Math.abs(isleDistance(seed, p) - (ISLE_R + MOAT_OUT) / 2) < MOAT_W / 2 + SHORE_LOOK) {
+              out.halted = `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`;
+              out.blocked = 'airship'; stuck = true; stalledAt(p); break;
+            }
             if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3)) { arrive(p); continue; }
             const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
@@ -510,7 +520,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
     // The Molten Sea round the Starforge's isle (ember-isle.ts) is a wall to every walk (the airship flies it, above).
-    const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, Math.min(LOOK, dist)).p);
+    // A destination across it (on the isle from outside, or out from it) is walked toward up to its shore,
+    // and there the walk stops (no going round: there is no way round); one beyond it is walked round.
+    const across = !!to && onForgeIsle(seed, p) !== onForgeIsle(seed, to);
+    const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, across ? dist + SHORE_LOOK : Math.min(LOOK, dist)).p);
     const dry = (dir: V3) => unmolten(dir) && (!gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400));
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
@@ -530,7 +543,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       else {
         // Bend around a dangerous patch (up to 60 degrees off course, or a sidestep to the same side as
         // last time, so a small Dread pocket on the road is walked round), else wait for more power.
-        for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
+        if (!across || unmolten(ahead)) for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
         // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
         if (!dir && crossable(ahead) && dry(ahead)) dir = ahead;
         if (!dir) {

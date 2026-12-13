@@ -6,7 +6,7 @@ import { baseTerrain, danger, elevation, planet } from '../bigworld/gen';
 import { waterKindAt } from '../bigworld/water';
 import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
-import { migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
+import { ERRANDS, errandId, errandTown, MAKERS, migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { QuestCall } from '../bigworld/quest-visit';
 import type { WorldEvents } from '../bigworld/events';
@@ -57,6 +57,8 @@ const DOOR_NEAR = 10;
 
 /** Main quest number of a story quest ('main:5' -> 5). */
 export const mainN = (q: Quest) => Number(q.id.split(':')[1]) || 0;
+/** A vehicle quest from a block (vehicleBlocked): "Find a boat", "Find the airship". */
+export const isErrand = (q: Quest) => q.source === 'side' && q.id.startsWith('side:vehicle:');
 
 const PASSIVE_PLACES = new Set(['town', 'port', 'landmark', 'island', 'marvel']);
 const POINT_RADIUS = 3;
@@ -211,6 +213,7 @@ export class QuestSystem {
     on('ocean_crossed', e => this.signal({ kind: 'ocean', distance: e.distance }));
     on('shard_found', e => this.signal({ kind: 'shard', id: e.id }));
     on('vehicle_unlocked', e => this.syncVehicles(e.id));
+    on('vehicle_blocked', e => { const r = this.vehicleBlocked(e.id, e.p); if (r) Object.assign(e, r); });
     this.offs.push(onQuestJobsBridge(() => this.flushJobGrants()));
     this.flushJobGrants();
     this.rollover();
@@ -433,6 +436,73 @@ export class QuestSystem {
     w.vehicles = migrateVehicles(seed, w.vehicles, { chapter: this.st.story.chapter, done: this.st.story.done, pos, under });
   }
 
+  /** Side quests that take a slot of MAX_SIDE_ACTIVE (a vehicle quest from a block does not). */
+  sideSlots() { return this.activeOf('side').filter(q => !isErrand(q)).length; }
+
+  /**
+   * Stopped for want of a vehicle (world.ts: the open sea without a ship, the Molten Sea without the
+   * airship; offline.ts the same on the walk away). The first time, that vehicle's quest is issued
+   * (vehicle-quests.ts ERRANDS: "Find a boat", "Find the airship") with one step, talk to the maker,
+   * at errandTown; it is tracked and the party heads there (Go), whatever lands lie on the way. Never
+   * when the party has the vehicle; never twice (an open one is headed for again; one done is done,
+   * saved in QuestSave.side as 'vehicle:<id>'); and when the main quest is already on its way to that
+   * maker (its vehicle step), that quest is the one headed for. Returns what the message should say.
+   */
+  vehicleBlocked(id: 'ship' | 'airship', at?: V3): { quest: string; town: string; fresh: boolean; tracked: boolean } | null {
+    const w = this.game.world;
+    if (!w || w.vehicles?.[id] || (id === 'ship' && w.vehicles?.airship)) return null;
+    const seed = this.world.seed, here = at ?? this.world.pos();
+    const townOf = (o: Objective) => (o.targetId ? placeById(seed, o.targetId)?.name : undefined) ?? MAKERS[id].npc;
+    const main = this.mainQuest, mo = main?.state === 'active' ? current(main) : undefined;
+    if (main && mo?.kind === 'vehicle' && mo.vehicle === id) return { quest: main.title, town: townOf(mo), fresh: false, tracked: this.heading(main) };
+    // Already issued: said again, never re-imposed (the player may have stopped it on purpose).
+    const key = `vehicle:${id}`, qid = errandId(id), open = this.byId(qid);
+    if (open) {
+      const o = current(open);
+      if (open.state !== 'active' || !o) return null;
+      return { quest: open.title, town: townOf(o), fresh: false, tracked: this.heading(open) };
+    }
+    if (this.st.side[key] === 'done') return null;
+    const town = errandTown(seed, id, here), m = MAKERS[id], e = ERRANDS[id];
+    const tier = Math.max(0, Math.floor(this.world.levelAt(town.p)));
+    const step: Objective = { kind: 'vehicle', count: 1, vehicle: id, targetId: town.id, p: town.p, label: vehicleStepLabel(id, town.name) };
+    const q = makeQuest(qid, 'side', 'vehicle', e.title, e.blurb(m.npc, m.trade, town.name), tier, [step], { xpMin: 10, goldMin: 10 });
+    this.st.side[key] = 'active';
+    this.issue(q, true);
+    // "The quest takes you there": Go, unless the party is exploring an area (the player's own choice).
+    const dest = this.world.destination?.(), exploring = !!dest?.id.startsWith('explore:');
+    let tracked = false;
+    if (!exploring) {
+      this.st.autopilot = true;
+      delete this.st.storyHold;
+      if (dest) this.world.setDestination?.(null);
+      this.steerStory();
+      const farm = (w as { farm?: boolean }).farm === true;
+      if (!farm) this.applyBias(this.target());
+      tracked = this.heading(q);
+    }
+    this.version++;
+    return { quest: q.title, town: town.name, fresh: true, tracked };
+  }
+
+  /**
+   * The walk to a block's vehicle quest (vehicleBlocked): while it is tracked with Go on, the party
+   * walks to the maker's town and holds there for the talk (world.ts startVehicleScene), as the main
+   * quest's own vehicle step does. A walk the player chose since is left alone. True while it steers.
+   */
+  private steerErrand(): boolean {
+    const w = this.world, t = this.tracked;
+    if (!this.st.autopilot || this.st.storyHold || !t || t.state !== 'active' || !isErrand(t)) return false;
+    const o = current(t);
+    if (!o || o.kind !== 'vehicle' || !o.p || !o.targetId) return false;
+    const cur = w.destination!();
+    if (cur && !cur.story) return true;
+    if (cur?.id === o.targetId && cur.vehicle === o.vehicle && !cur.then?.length) return true;
+    const name = placeById(this.world.seed, o.targetId)?.name ?? o.label;
+    w.setDestination!({ id: o.targetId, name, p: o.p, story: true, hold: true, vehicle: o.vehicle });
+    return true;
+  }
+
   /** A vehicle step is done once the party has that vehicle (given live, or granted to an older save). */
   syncVehicles(got?: 'canoe' | 'ship' | 'airship') {
     const have: Record<string, unknown> = { ...(this.game.world?.vehicles ?? {}) };
@@ -460,6 +530,7 @@ export class QuestSystem {
   steerStory() {
     const w = this.world;
     if (!w.setDestination || !w.destination) return;
+    if (this.steerErrand()) return;
     const q = this.mainQuest, o = q && q.state === 'active' ? current(q) : undefined;
     const cur = w.destination();
     if (!q || !o?.p || !o.targetId) { if (cur?.story) w.setDestination(null); return; }
@@ -511,7 +582,7 @@ export class QuestSystem {
     const k = String(key);
     const chain = chainByKey(k);
     if (!chain || this.st.side[k] !== 'offered' || this.byId(`side:${k}`)) return false;
-    if (this.activeOf('side').length >= MAX_SIDE_ACTIVE) return false;
+    if (this.sideSlots() >= MAX_SIDE_ACTIVE) return false;
     this.st.side[k] = 'active';
     const type = k.startsWith('job:') ? 'job_trial' : 'side';
     this.issue(makeQuest(`side:${k}`, 'side', type, chain.title, chain.blurb, this.tierHere(), chain.steps.map(o => ({ ...o })), structuredClone(chain.reward)), true);
@@ -612,6 +683,8 @@ export class QuestSystem {
       questAnalytics.quest('quest_complete', q, { offline: !!q.offline });
       if (q.source === 'daily') this.dailyDone();
       this.notify({ title: 'Quest complete!', detail: `${q.title} · ready to claim in Quests`, tone: 'level' });
+      // A vehicle quest done (the ship on the way to the airship): on with the other one still open.
+      if (isErrand(q) && this.st.tracked === q.id) { const next = this.st.quests.find(x => x.state === 'active' && isErrand(x)); if (next) { this.st.tracked = next.id; this.steerStory(); } }
     } else {
       this.resolveStep(q);
       this.notify({ title: q.title, detail: `Next: ${q.steps[q.step].label}` });
@@ -833,7 +906,7 @@ export class QuestSystem {
   private retrack() {
     if (this.tracked && this.tracked.state === 'active') return;
     const active = this.st.quests.filter(q => q.state === 'active');
-    const pick = active.find(q => q.source === 'story') ?? active.find(q => q.source === 'board') ?? active.at(-1) ?? this.st.quests[0];
+    const pick = active.find(isErrand) ?? active.find(q => q.source === 'story') ?? active.find(q => q.source === 'board') ?? active.at(-1) ?? this.st.quests[0];
     this.st.tracked = pick?.id ?? null;
   }
 
@@ -999,6 +1072,9 @@ export class QuestSystem {
     this.proximity(this.world.pos(), true);
     this.syncArmory();
     this.syncVehicles();
+    // The offline walk was stopped for want of a vehicle (the sea, the Molten Sea): its quest now.
+    const blocked = (p as { blocked?: 'ship' | 'airship' } | undefined)?.blocked;
+    if (blocked) this.vehicleBlocked(blocked);
     this.lastPos = this.world.pos(); // the offline walk is not live travel
     this.version++;
   }
