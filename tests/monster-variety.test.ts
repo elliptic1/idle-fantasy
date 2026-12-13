@@ -35,9 +35,9 @@ const FAUNA: FaunaPick[] = [{ kind: 'biome' },
 
 /** The full spawn pipeline as world.ts runs it, over many rolls: every species that came out, with its context. */
 function sweep(fn: (s: Species, home: number, palette: number, ctx: SpawnCtx, fauna: FaunaPick) => void) {
-  let n = 0;
-  for (const ctx of contexts()) for (const palette of BIOME_HOMES) for (const fauna of ctx.sea ? [FAUNA[0]] : FAUNA) for (let k = 0; k < 12; k++) {
-    const roll = (Math.imul(k + 1, 2654435761) ^ Math.imul(palette + 7, 40503) ^ (ctx.alt * 1000)) >>> 0;
+  let n = 0, c = 0;
+  for (const ctx of contexts()) if (++c) for (const palette of BIOME_HOMES) for (const fauna of ctx.sea ? [FAUNA[0]] : FAUNA) for (let k = 0; k < 12; k++) {
+    const roll = Math.imul(Math.imul(k + 1, 2654435761) ^ Math.imul(palette + 7, 40503) ^ Math.imul(c, 0x9e3779b1), 0x85ebca6b) >>> 0;
     const rCoast = (k * 0.083) % 1, rRare = k === 5 ? 0.001 : 0.5;
     const home = spawnHome(palette, ctx.sea, false, fauna, ctx, rCoast);
     const w = wildSpecies(home, fauna, rRare, roll, roll, 1, ctx);
@@ -103,6 +103,7 @@ test('variety bodies: every body draws idle, walk and attack frames that differ,
     assert.notDeepEqual(strike.data, idle.data, `${id}: the strike looks like idle`);
     assert.notDeepEqual(wind.data, idle.data, `${id}: the wind-up looks like idle`);
     let moved = false;
+    const walk0 = raster(id, 0, 1).data;
     for (const f of [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]) {
       for (const act of [0, 1, 2, 3]) {
         const r = raster(id, f, act);
@@ -111,7 +112,7 @@ test('variety bodies: every body draws idle, walk and attack frames that differ,
         assert.ok(r.x0 >= -w / 2 - 2 && r.x1 <= w / 2 + 2, `${id} f${f} act${act}: x ${r.x0}..${r.x1} outside ${w}`);
         assert.ok(r.y0 >= -h - 3 && r.y1 <= 3, `${id} f${f} act${act}: y ${r.y0}..${r.y1} outside ${h}`);
       }
-      if (f && raster(id, f, 1).data.some((v, i) => v !== raster(id, 0, 1).data[i])) moved = true;
+      if (f && !moved) { const d = raster(id, f, 1).data; moved = d.some((v, i) => v !== walk0[i]); }
     }
     assert.ok(moved, `${id}: the walk never moves`);
   }

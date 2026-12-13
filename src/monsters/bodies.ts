@@ -71,7 +71,7 @@ export const BODIES: Record<string, Body> = {
       // Mouth, then the tongue on the strike.
       if (open) b.poly([-9.5, -7.5 + y, -4, -6.6 + y, -4, -5 + y, -9, -5.4 + y], M.red, 0.15);
       else b.line(-9.6, -7 + y, -3, -6 + y, M.dark, 0);
-      if (act === 3) { b.line(-9, -6.4, -17, -7.5, M.red, 2, 1.1); b.ell(-17.5, -7.6, 1.6, 1.3, M.red); }
+      if (act === 3) { b.line(-9, -6.4, -14.5, -7.3, M.red, 2, 1.1); b.ell(-15, -7.4, 1.5, 1.2, M.red); }
     },
   },
 
@@ -110,7 +110,7 @@ export const BODIES: Record<string, Body> = {
 
   // A great worm bursting from the ground: ringed segments, a round maw full of teeth. It rears and lunges.
   worm: {
-    w: 38, h: 38,
+    w: 44, h: 38,
     draw(b, M, f, act) {
       const sway = cyc(f) * (act === 1 ? 2.2 : 1.2);
       const back = act === 2 ? 4 : act === 3 ? -6 : 0, down = act === 3 ? 6 : act === 2 ? -2 : 0;
@@ -183,7 +183,7 @@ export const BODIES: Record<string, Body> = {
         const flare = act === 3 ? -6 - i * 0.6 : 0;
         let px = x0, py = y0;
         for (let s = 1; s <= 5; s++) {
-          const nx = x0 + Math.sin(f * 1.6 + i + s * 0.9) * 1.3 + flare * s / 5, ny = y0 + s * (act === 3 ? 2 : 2.8);
+          const nx = x0 + Math.sin(f * 1.6 + i + s * 0.9) * 1.3 + flare * s / 5, ny = y0 + s * (act === 3 ? 2 : 2.3);
           b.line(px, py, nx, ny, i % 2 ? M.B : M.G, 1, 0.7);
           px = nx; py = ny;
         }
@@ -297,7 +297,7 @@ export const BODIES: Record<string, Body> = {
 
   // A drifting sheet of a ghost: hollow eyes, a moaning mouth, a wavy hem; it swoops with its arms out.
   ghost: {
-    fast: 4,
+    fast: 4, h: 32,
     draw(b, M, f, act) {
       const cy = -6 + cyc(f) * 1.5, lean = act === 3 ? -3 : act === 2 ? 1 : 0;
       // Hem: a wavy, rippling edge.
@@ -327,7 +327,7 @@ export const BODIES: Record<string, Body> = {
 
   // A rattling skeleton with a notched blade: glowing sockets, a chattering jaw; it hacks overhead.
   skeleton: {
-    h: 30,
+    h: 36,
     draw(b, M, f, act) {
       const st = act === 1 ? cyc(f) : 0, bob = act === 1 ? Math.abs(cyc(f)) * 0.6 : 0;
       const y = -bob;
@@ -407,7 +407,7 @@ export const BODIES: Record<string, Body> = {
   // A living heap of stone: a hunched boulder torso split by glowing seams, a small head sunk between
   // heavy shoulders, and great fists that float free of it; it raises one high and hammers it down.
   elemental: {
-    w: 36, h: 32,
+    w: 40, h: 36,
     draw(b, M, f, act) {
       const hov = cyc(f) * 0.7, lf = cyc(f, 0.5) * 0.9;
       const lean = act === 3 ? -2.5 : act === 2 ? 1 : 0;
@@ -496,7 +496,7 @@ export const BODIES: Record<string, Body> = {
 
   // A shaggy giant ape of the peaks: long arms to the ground, a dark face, fangs; it hammers with both fists.
   yeti: {
-    w: 36, h: 36,
+    w: 36, h: 40,
     draw(b, M, f, act) {
       const st = act === 1 ? cyc(f) : 0, br = act === 0 ? cyc(f) * 0.5 : 0;
       // Legs: short and thick.

@@ -55,10 +55,19 @@ try {
         return { p: best, score: bs };
       };
       let p, label;
-      if (sc.where === 'biome') { const r = land.find(r => r.palette === sc.palette && r.id > 3) ?? land.find(r => r.palette === sc.palette); p = G.nearestLand(seed, r.p, 400); label = r.name; }
+      // A spot well inside the biome (no blend with the next land), so its own monsters come.
+      const core = (pal) => {
+        for (const r of land.filter(r => r.palette === pal)) for (const [dx, dy] of [[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30], [60, 60], [-60, -60]]) {
+          const q = G.nearestLand(seed, G.offset(r.p, dx, dy), 200);
+          const b = G.paletteBlend(seed, q)[0];
+          if (b.pal === pal && b.w > 0.97) return { p: q, name: r.name };
+        }
+        const r = land.find(r => r.palette === pal); return { p: G.nearestLand(seed, r.p, 400), name: r.name + ' (edge)' };
+      };
+      if (sc.where === 'biome') { const c = core(sc.palette); p = c.p; label = c.name; }
       else if (sc.where === 'lava') {
-        const r = land.find(r => r.palette === 5);
-        const c = G.nearestLand(seed, r.p, 400);
+        const cc = core(5), r = { name: cc.name };
+        const c = cc.p;
         // Ground a few tiles from the nearest lava.
         const lava = scan(c, (ch, k) => ch.tiles[k] === G.Tile.Lava ? 1 : 0).p ?? c;
         p = scan(lava, (ch, k) => G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]] || ch.tiles[k] === G.Tile.Lava ? -1e9 : -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), lava) * S.RADIUS - 5), 1).p; label = r.name;
@@ -77,32 +86,50 @@ try {
       }
       const a = 0.7, ahead = G.offset(p, Math.cos(a) * 10, Math.sin(a) * 10);
       g.world = { p, f: S.tangent(p, [ahead[0] - p[0], ahead[1] - p[1], ahead[2] - p[2]]), gen: 7, lmNames: 1 };
-      for (const h of g.heroes ?? []) h.level = Math.max(h.level ?? 1, 30);
+      for (const h of g.heroes ?? []) h.level = Math.max(h.level ?? 1, Number(window.__lvl ?? 60));
       window.__idle.save();
       return label;
     }, [sc, seed]);
     await page.reload({ waitUntil: 'load', timeout: 240000 });
     await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
-    await page.waitForTimeout(2500);
+    const fresh = () => page.evaluate(async () => { const V = await import('/src/vitals.ts'); if (window.__idle?.game) V.restoreParty(window.__idle.game, { revive: true, mp: true }); if (window.__idle?.world) window.__idle.world.resting = false; });
+    for (let i = 0; i < 5; i++) { await fresh(); await page.waitForTimeout(500); }
     await page.mouse.click(206, 300);   // dismiss the title tap
     await page.waitForTimeout(1500);
+    await page.waitForFunction(() => window.__idle?.world, null, { timeout: 240000 });
+    // The scene's own monsters: the biome's (or the lava land's), the Highlands', the sea's.
+    const want = sc.where === 'biome' || sc.where === 'lava' ? [sc.palette] : sc.where === 'high' ? [10] : [12];
+    await page.evaluate(w => { window.__want = w; }, want);
     const seen = [];
     let hit = null;
-    for (let i = 0; i < 90 && !hit; i++) {
-      const r = await page.evaluate(() => {
+    for (let i = 0; i < 160 && !hit; i++) {
+      const r = await page.evaluate(async () => {
+        if (!window.__idle?.world) return null;
         const w = window.__idle.world, e = w.enemy;
+        // Keep the party fresh: no campfire rests or wipes (they would move it off the spot).
+        const V = await import('/src/vitals.ts');
+        V.restoreParty(window.__idle.game, { revive: true, mp: true });
+        w.resting = false;
         if (w.battle) return { battle: true };
         if (!e) { w.nextEnemy = 0; return null; }
         const out = { name: e.name, body: e.look.body ?? '', species: e.look.species, members: (e.group ?? []).map(m => m.look.species), night: w.light.night };
-        if (!e.look.body) { w.enemy = null; w.nextEnemy = 0; }
+        const S = window.__idle.species, sp = S.find(x => x.id === e.look.species);
+        const want = window.__want;
+        out.ok = !!e.look.body && (!want || want.includes(sp?.home));
+        if (!out.ok) { w.enemy = null; w.nextEnemy = 0; }
         return out;
       });
-      if (r && !r.battle) { seen.push(r.name); if (r.body) hit = r; }
+      if (r && !r.battle) { seen.push(r.name); if (r.ok) hit = r; }
       if (r?.battle) await page.waitForTimeout(1500);
       await page.waitForTimeout(hit ? 1200 : 350);
     }
     console.log(name, `(${placed})`, 'spawned:', [...new Set(seen)].join(', '));
-    if (!hit) { console.log(name, 'no new species came up'); await ctx.close(); continue; }
+    if (!hit) {
+      const why = await page.evaluate(() => { const w = window.__idle.world; return { resting: w.resting, defeat: !!w.defeat, enemy: w.enemy?.name, pos: window.__idle.game.world.p, inTown: w.inTown, inside: !!w.inside, boat: w.boat, battle: !!w.battle, clock: w.clock, next: w.nextEnemy, arrived: w.arrivedAt, dest: !!window.__idle.game.world.dest }; });
+      console.log(name, 'no new species came up', JSON.stringify(why));
+      await page.screenshot({ path: `${out}/world-${name}-nospawn.png` });
+      await ctx.close(); continue;
+    }
     // Stop the party walking into it, so the map shot shows it standing there.
     await page.evaluate(() => { const w = window.__idle.world; w.enemy.pick = { choice: 'ignore', why: 'trivial' }; });
     await page.screenshot({ path: `${out}/world-${name}-map.png` });
