@@ -937,6 +937,9 @@ export class World {
   /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
   resync() {
     this.campScene.abort();   // GB-137: a rest done offline or skipped over has no cutscene
+    // Todd 2026-12-13: back after a while, the splash still showed the old rain and the game then eased
+    // from it into the new place's weather (clear, then snow). The weather is the place's weather now.
+    this.weather.snap();
     const w = this.game.world!;
     if (this.chart.toChart(w.p) && angle(w.p, this.chart.anchor) * RADIUS < 8 && this.pole === w.pole) return;
     // The offline walk wrote fog/journal into the save: reload them before revealing more.

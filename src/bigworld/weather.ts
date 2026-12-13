@@ -174,9 +174,11 @@ export class WeatherState {
     const fk = inp.forced?.kind;
     this.rainTheme = fk === 'rainsong' ? true : fk === 'rain' || fk === 'storm' ? false : rainThemeDay(inp.seed, inp.region, day);
     // A save that opens mid-shower starts in it; changes after that ease in and out.
+    // A snap holds through frames that do not move the clock (dt 0: the world drawn behind the title
+    // splash): the first frame that plays is the place's weather now, not an ease from before.
     const k = this.first ? 1 : Math.min(1, dt / (roll.intensity > this.wet ? 20 : 25));
     const kc = this.first ? 1 : Math.min(1, dt / 12);
-    this.first = false;
+    if (dt > 0) this.first = false;
     if (roll.precip) this.precip = roll.precip;
     if (roll.intensity >= this.wet) this.wet += (roll.intensity - this.wet) * k;
     else this.wet = Math.max(roll.intensity, this.wet - Math.max((this.wet - roll.intensity) * k, dt * 0.02));
@@ -195,6 +197,6 @@ export class WeatherState {
     }
   }
 
-  /** Teleports and warps: jump straight to the new place's weather. */
+  /** Teleports, warps and coming back to the app: jump straight to the place's weather now. */
   snap() { this.first = true; }
 }

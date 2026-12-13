@@ -128,3 +128,21 @@ test('rain stems: levels follow the weather (roof patter only in town, snow is o
   const light = RainSound.levels({ ...base, wet: 0.2 }), hard = RainSound.levels({ ...base, wet: 1 });
   assert.ok(light.heavy === 0 && hard.heavy > light.heavy && hard.field > light.field, 'a downpour layers on as it gets harder');
 });
+
+test('snap: back after time away, the weather is the new weather at once, also through the frozen splash frames', () => {
+  const at = (kind: 'rain' | 'clear' | 'snow') => ({ seed: 1, region: 0, palette: 2, alt: 0, ms: 0, forced: { kind } });
+  const w = new WeatherState();
+  for (let i = 0; i < 120 * 60; i++) w.update(1 / 60, at('rain'));
+  assert.ok(w.precip === 'rain' && w.wet > 0.7, 'raining when the app went away');
+  w.snap();
+  // The title splash: the world draws but its clock stands still (dt 0) until the tap.
+  for (let i = 0; i < 30; i++) w.update(0, at('clear'));
+  assert.equal(w.wet, 0, 'the splash shows the weather now, not the old rain');
+  // After the tap the party is somewhere snowy: the first frame that plays is snow, not an ease from clear.
+  w.update(1 / 60, at('snow'));
+  assert.equal(w.precip, 'snow');
+  assert.ok(w.wet > 0.4, `snow at once (${w.wet})`);
+  // From then on changes ease again.
+  w.update(1 / 60, at('clear'));
+  assert.ok(w.wet > 0.4, 'eases out, no jump');
+});
