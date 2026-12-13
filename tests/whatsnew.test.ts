@@ -256,6 +256,8 @@ test('the Play workflow generates the notes before the upload and passes whatsNe
   const upload = yml.indexOf('r0adkll/upload-google-play');
   assert.ok(gen > 0 && upload > gen, 'notes step before upload');
   assert.match(yml, /whatsNewDirectory:\s*whatsnew\b/);
+  // The notes file has no trailing newline: the log group must still close on its own line.
+  assert.match(yml, /cat whatsnew\/whatsnew-en-US; echo/);
   assert.match(yml, /fetch-depth:\s*0/);
   assert.match(yml, /actions:\s*read/);
   assert.match(yml, /contents:\s*read/);

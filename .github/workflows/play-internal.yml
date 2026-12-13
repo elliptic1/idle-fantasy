@@ -89,7 +89,7 @@ jobs:
             mkdir -p whatsnew && echo "Bug fixes and polish." > whatsnew/whatsnew-en-US
           fi
           echo "::group::What's new ($VERSION_NAME, vc$VERSION_CODE)"
-          cat whatsnew/whatsnew-en-US
+          cat whatsnew/whatsnew-en-US; echo   # the file has no trailing newline
           echo "::endgroup::"
           exit 0
 
