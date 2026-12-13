@@ -101,6 +101,9 @@ function spawnOne(w: Record<string, any>) {
 
 test('World: an overpowered party walks past the mushrooms instead of detouring to fight them', () => {
   const g = strong();
+  // On open ground (open-ground.ts), as the chase test below: by home the wander spot picked next can lie
+  // right beside the group (the goal-beside-it rule then walks up to it), which depends on the land round home.
+  openGround(g);
   const w = quietWorld(g);
   const e = spawnOne(w);
   assert.equal(e.pick.choice, 'ignore');
