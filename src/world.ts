@@ -2334,11 +2334,16 @@ export class World {
           // Never the node the party stands on (or one within a tile of it) unless it is the last: aiming
           // at its own cell, it circled there on the spot (mountains-wide: seed 7, 25 s spinning).
           const far = (i: number) => i === this.path.length - 1 || angle(this.path[i], this.pos) * RADIUS > AIM_MIN;
+          // A near node in sight in another cell (the corner of a hairpin, a tile off) when no far one is:
+          // aiming past it at a node behind a wall of rock had the party slide up the wrong leg (seed 5).
+          let near = -1;
           for (let i = this.path.length - 1; i >= from; i--) {
-            if (!far(i)) continue;
             const c = chart.toChart(this.path[i]);
-            if (c && lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
+            if (!c || !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) continue;
+            if (far(i)) { this.aim = this.path[i]; break; }
+            if (near < 0 && (Math.floor(c.x) !== Math.floor(pc.x) || Math.floor(c.y) !== Math.floor(pc.y))) near = i;
           }
+          if (!this.aim && near >= 0) this.aim = this.path[near];
           // None in clear sight: the next node on the way past the party's own (the planner found that step walkable).
           if (!this.aim && this.path.length > 1) {
             let i = Math.max(1, from);
