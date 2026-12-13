@@ -263,3 +263,48 @@ test('the Play workflow generates the notes before the upload and passes whatsNe
   assert.match(yml, /contents:\s*read/);
   assert.match(read('scripts/play-track-report.py'), /releaseNotes/);
 });
+
+test('a batch build with many Player-notes: deduped, newest first, long notes shortened, whole bullets, <= 500', () => {
+  const { MAX_NOTE } = wn as any;
+  const long = 'The airship can now land on any flat ground near the Starforge and ' + 'it waits for the party while they explore the island and the lava sea around it'.repeat(2);
+  const range = [ // git log order: newest first
+    c('Moon lower', 'Player-note: The moon now rises lower so you can see it under the top bar at night', ['src/bigworld/celestial.ts']),
+    c('Tidy', 'Player-note: none', ['src/x.ts']),
+    c('Airship landing', 'Player-note: ' + long, ['src/bigworld/airship.ts']),
+    c('Boat quest', 'Player-note: A new quest asks you to find a boat when the sea blocks your way', ['src/q.ts']),
+    c('Boat quest again', 'Player-note: a new quest asks you to find a boat, when the sea blocks your way.', ['src/q.ts']),
+    ...Array.from({ length: 8 }, (_, i) => c('Feature ' + i, `Player-note: Feature number ${i} makes the world a little more wonderful`, ['src/f.ts'])),
+  ];
+  const notes = buildNotes(range);
+  assert.ok(notes.length <= PLAY_LIMIT, String(notes.length));
+  const bullets = notes.split('\n');
+  assert.equal(bullets[0], '• The moon now rises lower so you can see it under the top bar at night');
+  assert.ok(bullets.every((b) => b.startsWith('• ')), 'every line is a bullet');
+  assert.ok(bullets.every((b) => b.length <= MAX_NOTE + 2), 'no bullet longer than MAX_NOTE');
+  assert.equal(bullets.filter((b) => /find a boat/i.test(b)).length, 1, 'duplicate note once');
+  assert.ok(!bullets.some((b) => /none/i.test(b)));
+  assert.equal(bullets.at(-1), '• And more.');
+  assert.ok(bullets.some((b) => /^• Feature number 0\b/.test(b)), 'shorter notes after a long one still fit');
+  // Older notes are the ones left out
+  assert.ok(!bullets.includes('• Feature number 7 makes the world a little more wonderful'));
+});
+
+test('a long bullet that does not fit is skipped, the shorter ones after it still fit', () => {
+  const lines = ['A'.repeat(60), 'B b '.repeat(34).trim(), 'C'.repeat(60), 'D'.repeat(70)];
+  const notes = formatNotes(lines, 200);
+  assert.ok(notes.length <= 200);
+  assert.deepEqual(notes.split('\n'), ['• ' + 'A'.repeat(60), '• ' + 'C'.repeat(60), '• And more.']);
+});
+
+test('play-internal is batched: dispatch only, full suite gates the upload, the summary lists the batch', () => {
+  const yml = read('.github/workflows/play-internal.yml');
+  const on = yml.slice(yml.indexOf('\non:'), yml.indexOf('\nconcurrency:'));
+  assert.match(on, /workflow_dispatch/);
+  assert.doesNotMatch(on, /\bpush:/, 'a push to big-world must not build');
+  assert.match(yml, /cancel-in-progress:\s*false/);
+  assert.match(yml, /needs:\s*\[batch, test, build\]/, 'upload waits for every test shard and the build');
+  assert.match(yml, /--test-shard=/);
+  assert.match(yml, /status=success/, 'the previous Play build is the last SUCCESSFUL run');
+  assert.match(yml, /GITHUB_STEP_SUMMARY/);
+  assert.match(yml, /batch\/commits\.txt/);
+});

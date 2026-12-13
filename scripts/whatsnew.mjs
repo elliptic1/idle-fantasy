@@ -190,31 +190,32 @@ export function linesForRange(commits) {
   return commits.flatMap(guessedLines);
 }
 
-/** Bullets joined by newlines, whole bullets only, at most `limit` characters. */
+/**
+ * Bullets joined by newlines, whole bullets only, at most `limit` characters.
+ * A batch build covers many merges, so: duplicates (same words, any case/punctuation) are dropped,
+ * a bullet longer than MAX_NOTE is shortened at a clause or word boundary, and the bullets are filled
+ * in order (newest first) skipping any that would overflow, so one long note never hides the shorter
+ * notes after it. Anything left out is summed up as a last "• And more." bullet.
+ */
+export const MAX_NOTE = 140;
 export function formatNotes(lines, limit = PLAY_LIMIT) {
   const seen = new Set();
   const uniq = [];
   for (const l of lines) {
-    const key = l.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const key = String(l || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    uniq.push(l);
+    uniq.push(String(l).trim());
   }
   if (!uniq.length) return FALLBACK;
-  const bullets = uniq.map((l) => BULLET + (l.length > limit - BULLET.length ? shorten(l, 120) : l));
+  const bullets = uniq.map((l) => BULLET + (l.length > MAX_NOTE ? shorten(l, MAX_NOTE) : l));
+  const total = (arr) => arr.reduce((n, b) => n + b.length, 0) + Math.max(0, arr.length - 1); // + newlines
+  if (total(bullets) <= limit) return bullets.join('\n');
+  const room = limit - AND_MORE.length - 1; // something is dropped: keep room for "And more."
   const kept = [];
-  let dropped = false;
-  for (let i = 0; i < bullets.length; i++) {
-    const next = [...kept, bullets[i]].join('\n');
-    const room = i < bullets.length - 1 ? AND_MORE.length + 1 : 0; // keep room for "And more."
-    if (next.length + room <= limit) kept.push(bullets[i]);
-    else {
-      dropped = true;
-      break;
-    }
-  }
+  for (const b of bullets) if (total([...kept, b]) <= room) kept.push(b);
   if (!kept.length) return FALLBACK;
-  if (dropped) kept.push(AND_MORE);
+  kept.push(AND_MORE);
   return kept.join('\n');
 }
 

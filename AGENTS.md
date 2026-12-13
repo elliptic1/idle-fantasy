@@ -2,25 +2,47 @@
 
 ## Finishing a task: ship it with `~/bin/if-integrate.sh` (mandatory)
 
-Work that is committed in a worktree but never reaches `big-world` and the phone is lost work
-(audit 2026-12-10: finished branches sat unmerged for hours; threads raced each other's 20-minute
-test runs). When your task is done, commit on your branch in your own worktree and run:
+Work that is committed in a worktree but never reaches `big-world` is lost work
+(audit 2026-12-10: finished branches sat unmerged for hours; threads raced each other's test runs).
+When your task is done, commit on your branch in your own worktree and run, as its own user unit:
 
 ```
-~/bin/if-integrate.sh <your-worktree>        # add --no-phone only if Todd asked for no install
+systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktree> --no-phone
 ```
 
-It takes a machine-wide lock (one integration at a time), rebases onto `big-world`, runs
-`npx tsc --noEmit` + the full suite, fast-forwards `big-world`, builds the debug APK from that commit
-and pushes it to the phone (retrying). Exit 0 means merged AND installed; anything else is not
-done: read the message, fix, re-run. Never fast-forward `big-world` by hand outside this script.
-Log: `~/if-integrate-log.txt` (one line per run), details in `~/if-integrate-logs/`.
+**Merges are one at a time; Play builds are batched (Todd 2026-12-13).**
+
+- `if-integrate.sh` takes a machine-wide lock (one integration at a time), rebases onto `big-world`,
+  runs the per-merge checks: `npx tsc --noEmit`, a web build (`vite build` to a temp dir) and the
+  tests RELATED to your change (`scripts/related-tests.mjs`: changed tests, tests within 2 import
+  hops of a changed file, long simulation tests only when 1 hop away, tests that name a changed
+  file, smoke tests; the full suite when package/tsconfig/vite config change or most tests are
+  related; `--full` forces it). Then it fast-forwards `big-world` and pushes it to GitHub. Exit 0 means
+  merged and pushed; anything else is not done: read the message, fix, re-run. Never fast-forward
+  `big-world` by hand outside this script. Log: `~/if-integrate-log.txt`, details in `~/if-integrate-logs/`.
+- A push does **not** build. `~/bin/if-batch-build.sh` (systemd `--user` timer `if-batch-build.timer`,
+  every 5 min, the only automatic dispatcher) starts `.github/workflows/play-internal.yml` once the
+  integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `big-world` has
+  commits newer than the last successful Play build. While merges keep flowing it still builds at
+  most every ~45 min. One run = one batch: the FULL test suite (4 shards), the signed AAB, and only
+  if every shard passes, the upload to the Play **internal** track as `0.0.<run number>`.
+- Batch status: `~/bin/if-batch-build.sh --status` (tip, last Play build, unbuilt commits, queue,
+  what it will do). Log: `~/if-integrate-logs/batch-build.log`. Force a build now:
+  `~/bin/if-batch-build.sh --now`. The run's summary page lists the batch's commits and the What's new text.
+- Tradeoff: per merge only related tests run, so a merge can break an unrelated test without being
+  stopped. The batch run then fails, nothing uploads, its summary names the batch's commits and the
+  failing tests; fix it through `if-integrate.sh` like any change. The next batch starts from the last
+  successful Play build, so nothing is skipped in the notes. A failed tip is retried once
+  automatically (transient errors), then waits for a new commit (or `--now`).
+- Dev (debug) builds no longer go to the phone by default (Todd plays the Play build); `--phone`
+  opts in for a one-off.
 
 ## Commit messages: add a `Player-note:` line (Play "What's new", Todd 2026-12-12)
 
-Every push to `big-world` uploads to the Play internal track, and its "What's new" text is built
-from the commits since the previous Play build by `scripts/whatsnew.mjs` (500-character limit,
-English, one `• ` bullet per change). Give every commit a trailer line in its message body:
+Every batched Play build uploads to the Play internal track, and its "What's new" text is built
+from all the commits since the previous Play build (the whole batch) by `scripts/whatsnew.mjs`
+(500-character limit, English, one `• ` bullet per change: duplicates dropped, newest first, notes
+over 140 characters shortened, whole bullets only, the rest summed up as "• And more."). Give every commit a trailer line in its message body:
 
 ```
 Lava fields have lava: lava pools and rivers in the lava biome; lava is impassable (Todd 2026-12-12)
@@ -38,8 +60,8 @@ Player-note: The lava fields now have glowing lava pools and rivers
   `CI:`/`refactor:`/`docs:`/merge commits, commits touching only tools/, tests/, scripts/, docs,
   screenshots or CI, and subjects naming code like `HeldCounter: ...`), which is often clumsy.
 - Try it: `node scripts/whatsnew.mjs --base origin/big-world --out /tmp/wn` prints the notes for
-  your commits. The CI log shows them under "What's new", and the "Report Play track state" step
-  prints the `releaseNotes` Play stored for each release.
+  your commits. The run summary and the CI log show them under "What's new", and the "Report Play
+  track state" step prints the batch's commits and the `releaseNotes` Play stored for each release.
 
 ## Dev builds go to Todd's phone
 

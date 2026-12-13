@@ -7,6 +7,15 @@ from google.oauth2 import service_account
 import requests
 
 PKG = os.environ.get("PKG", "com.tbse.idlefantasy")
+
+# Batched builds (2026-12-13): the workflow passes the batch's commit list (git log --format='%h %s').
+_batch = os.environ.get("BATCH_COMMITS_FILE")
+if _batch and os.path.exists(_batch):
+    with open(_batch, encoding="utf-8") as fh:
+        _lines = [l.rstrip("\n") for l in fh if l.strip()]
+    print("batch commits (%d, newest first):" % len(_lines))
+    for l in _lines:
+        print("  " + l)
 info = json.loads(os.environ["PLAY_SERVICE_ACCOUNT_JSON"])
 creds = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/androidpublisher"])
 creds.refresh(google.auth.transport.requests.Request())
