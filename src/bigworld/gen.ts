@@ -337,7 +337,10 @@ export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
   // the airship); and in the frozen north it is a sheltered, thawed haven (tundra, not the ice cap).
   // The fields reach further out than the opening in the ranges: an airship sets down a few hundred
   // tiles from a dungeon (airship.ts WALK_IN) and needs open ground there.
-  if (pass > 0.4 || m > moist0 || t < HAVEN_T) {
+  // Right round home (old 1) the pass and moisture are world gen 7's whatever the keep zones and
+  // valleys would make them (below): only the haven's thaw is looked up there.
+  const old = oldCountry(seed, p);
+  if (old >= 1 ? t < HAVEN_T : pass > 0.4 || m > moist0 || t < HAVEN_T) {
     const kd = keepDistance(seed, p, FIELDS_OUT);
     if (kd < KEEP_OUT) {
       const w = 1 - band01((kd - KEEP_IN) / (KEEP_OUT - KEEP_IN));
@@ -347,14 +350,13 @@ export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
     // Fields: no wetter than world gen 7's ground there (its meadows and woods, never solid jungle).
     if (kd < FIELDS_OUT && m > moist0) m += (moist0 - m) * (1 - band01((kd - FIELDS_IN) / (FIELDS_OUT - FIELDS_IN)));
   }
-  if (pass > 0.4) {
+  if (old < 1 && pass > 0.4) {
     const wd = nearWater(drainage(ci), p);
     if (wd < VALLEY) pass -= 0.45 * (1 - band01(wd / VALLEY));
   }
   // The old country: right round home (where every new and early save walks) and round the Starforge's
   // isle (its Molten Sea ring and landing were laid out on it), the ground is world gen 7's as it was
   // (its ranges, woods and meadows; no keep zones or valleys), blending into the climate planet beyond.
-  const old = oldCountry(seed, p);
   if (old >= 1) { pass = pass0; m = moist0; }   // exactly (a blend by 1 is not bit-exact)
   else if (old > 0) { pass += (pass0 - pass) * old; m += (moist0 - m) * old; }
   out[o + 2] = pass;
@@ -1340,6 +1342,8 @@ interface WaterFeatures {
   rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean; len: number; fordEvery: number; old?: boolean }[];
   lakes: { x: number; y: number; r: number; old?: boolean }[];
   deltas: { x: number; y: number; r: number; old?: boolean }[];
+  /** Any world gen 8 feature, any world gen 7 (old) one: which warps landform needs. */
+  anyNew?: boolean; anyOld?: boolean;
 }
 /**
  * Hydro cell (face, ci, cj) is in the old country round home (oldCountry, home only): its streams
@@ -1391,6 +1395,7 @@ function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatu
     out.rivers.push({ ax: mid(ci), ay: mid(cj), bx, by, w, ford: true, len: Math.hypot(bx - mid(ci), by - mid(cj)), fordEvery: 0 });
     if (down.sea) out.deltas.push({ x: (mid(ci) + bx) / 2, y: (mid(cj) + by) / 2, r: 4 + w * 3 });
   }
+  for (const list of [out.rivers, out.lakes, out.deltas]) for (const x of list) { if (x.old) out.anyOld = true; else out.anyNew = true; }
   waterCache.set(key, out);
   while (waterCache.size > 512) waterCache.delete(waterCache.keys().next().value!);
   return out;
@@ -1447,7 +1452,14 @@ export function keepClear(seed: number, face: number, i: number, j: number): V3[
  */
 /** Chunk (face, cx, cy) lies wholly in the home old country (homeOld 1 at its middle): world gen 7's flowers and snow line there. */
 const oldChunks = new Map<string, boolean>();
+let ocSeed = NaN, ocFace = -1, ocX = -1, ocY = -1, ocV = false;
 function oldChunk(seed: number, face: number, cx: number, cy: number) {
+  // Called per tile: the last chunk asked about answers without a lookup.
+  if (cx === ocX && cy === ocY && face === ocFace && seed === ocSeed) return ocV;
+  ocSeed = seed; ocFace = face; ocX = cx; ocY = cy;
+  return (ocV = oldChunkLookup(seed, face, cx, cy));
+}
+function oldChunkLookup(seed: number, face: number, cx: number, cy: number) {
   const key = `${seed}:${face}:${cx}:${cy}`;
   let v = oldChunks.get(key);
   if (v === undefined) {
@@ -1468,9 +1480,11 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
     for (const q of keep) if (angle(p, q) * RADIUS < 3.5) { clear = true; break; }
   }
   if (base !== Tile.Mountain && (wf.rivers.length || wf.lakes.length || wf.deltas.length)) {
-    const [x, y] = waterWarp(seed, i, j);
+    // Each warp only where a feature of its kind is near (wf.anyNew / wf.anyOld: per chunk).
+    let x = 0, y = 0, x7 = 0, y7 = 0;
+    if (wf.anyNew) [x, y] = waterWarp(seed, i, j);
     // World gen 7's streams (oldStreams): its warp, and nothing of them beside a kept place.
-    const x7 = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y7 = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
+    if (wf.anyOld) { x7 = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14; y7 = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14; }
     if (!clear) for (const l of wf.lakes) {
       const lx = l.old ? x7 : x, ly = l.old ? y7 : y;
       const r = l.r * (l.r > 40 ? 0.84 + 0.3 * vn2(seed ^ 0x1b, x / (l.r * 0.3), y / (l.r * 0.3)) : 0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
