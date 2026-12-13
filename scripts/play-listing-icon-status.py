@@ -62,6 +62,17 @@ def report(tag):
                             pim = Image.open(io.BytesIO(rr.content)); desc = f"{pim.size} {pim.mode}"
                         except Exception as e: desc = "unreadable"
                         print(f"    icon sha256={hashlib.sha256(rr.content).hexdigest()} bytes={len(rr.content)} {desc} saved={fn} sha1={i.get('sha1')} sha256api={i.get('sha256')}")
+        st, iap = call("GET", ROOT + "/oneTimeProducts")
+        if st == 200:
+            prods = iap.get("oneTimeProducts", [])
+            print("oneTimeProducts:", st, len(prods), [(p.get("productId"), [ (o.get("state")) for o in p.get("purchaseOptions", [])]) for p in prods])
+        else:
+            show("oneTimeProducts", st, iap, 300)
+            st, iap = call("GET", ROOT + "/inappproducts")
+            if st == 200:
+                print("inappproducts:", st, [(p.get("sku"), p.get("status")) for p in iap.get("inappproduct", [])])
+            else:
+                show("inappproducts", st, iap, 300)
         st, d = call("GET", ROOT + f"/edits/{eid}/details")
         show("details", st, d, 500)
         st, ca = call("GET", ROOT + f"/edits/{eid}/countryAvailability/production")
@@ -102,11 +113,8 @@ if MODE == "upload-icon":
             print("ABORT: listing text changed unexpectedly; not committing"); sys.exit(1)
         st, v = call("POST", ROOT + f"/edits/{eid}:validate")
         show("validate", st, v, 600)
-        st, c = call("POST", ROOT + f"/edits/{eid}:commit")
-        show("commit", st, c, 800)
-        if st != 200:
-            st, c = call("POST", ROOT + f"/edits/{eid}:commit?changesNotSentForReview=true")
-            show("commit with changesNotSentForReview=true", st, c, 800)
+        st, c = call("POST", ROOT + f"/edits/{eid}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW")
+        show("commit (ERROR_IF_IN_REVIEW, never cancels a review)", st, c, 1500)
         committed = st == 200
     finally:
         if not committed:
