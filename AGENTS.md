@@ -40,3 +40,16 @@ After **every** dev (debug) build, agents must run:
   `~/if-outbox/` and the script exits non-zero. Log: `~/if-push-phone.log`.
 - Report the result (OK / which failure) and the commit hash that was pushed.
 - No Play uploads, release builds or pushes to the remote as part of this.
+
+## On-screen messages: never cover anything (Todd 2026-12-12)
+
+Toasts (`#notice`), item cards (`#loot-card`), monster banners (`.bst-banner`) and modal windows
+(`PixelModal`) are placed by `src/ui/overlayHost.ts` (geometry in `src/ui/overlayLayout.ts`): it measures
+the HUD, tab bar, hint, open panel and floating buttons and puts a message in the free band, above an open
+panel (a panel too tall shrinks from its top edge via `--toast-reserve`), behind nothing. Takeovers (title,
+cutscene, modal window) hold toasts (their clock stops: `NoticeQueue.freeze`); any panel holds item cards
+and banners; modal windows queue. Do not position a new pop-up with a fixed `top`/`bottom`: add it to the
+host, or mark a floating control `data-overlay="avoid"` so messages keep off it. Check with
+`PLAYWRIGHT=<playwright pkg> node tools/overlay-shot/run.mjs` (screenshots in ~/if-screenshots/no-overlap,
+exit 1 on any overlap; also tests/overlay-dom.test.ts).
+

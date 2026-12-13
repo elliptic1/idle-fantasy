@@ -98,6 +98,7 @@ export class LootCards {
   until = 0;
   shownAt = 0;
   readonly queue: LootCard[] = [];
+  private frozenAt: number | null = null;
 
   /** Offer a card: returned when it should be drawn now, null when it waits its turn. */
   push(c: LootCard, now: number): LootCard | null {
@@ -124,12 +125,19 @@ export class LootCards {
 
   /** The next card when the current one is done, 'hide' when none is left, null when nothing changes. */
   tick(now: number): LootCard | 'hide' | null {
+    this.frozenAt = null;
     if (this.current && now < this.until) return null;
     const next = this.queue.shift();
     if (next) return this.show(next, now);
     if (!this.current) return null;
     this.current = null;
     return 'hide';
+  }
+
+  /** A panel or window is open: the card waits (its time stops) until the screen is free again. */
+  freeze(now: number) {
+    if (this.current && this.frozenAt !== null) { const dt = Math.max(0, now - this.frozenAt); this.until += dt; this.shownAt += dt; }
+    this.frozenAt = now;
   }
 
   /** A tap: this card closes now and the next one (if any) shows. */

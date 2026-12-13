@@ -22,6 +22,7 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
   /** When the current notice goes away (ms, same clock as the calls). */
   until = 0;
   private shownAt = 0;
+  private frozenAt: number | null = null;
   readonly queue: N[] = [];
   private recent = new Map<string, number>();
 
@@ -54,12 +55,23 @@ export class NoticeQueue<N extends NoticeLike = NoticeLike> {
    * notice when one takes its place, or null when nothing changes.
    */
   tick(now: number): N | 'hide' | null {
+    this.frozenAt = null;
     if (this.current && now < this.until) return null;
     const next = this.queue.shift();
     if (next) return this.show(next, now);
     if (!this.current) return null;
     this.current = null;
     return 'hide';
+  }
+
+  /**
+   * The screen is covered (a title, cutscene or modal window hides the toasts): stop the clock, so
+   * the current notice keeps its remaining time and nothing expires unseen. Call on every tick
+   * while covered; the next tick() resumes.
+   */
+  freeze(now: number) {
+    if (this.current && this.frozenAt !== null) { const dt = Math.max(0, now - this.frozenAt); this.until += dt; this.shownAt += dt; }
+    this.frozenAt = now;
   }
 
   /** A tap on the notice: close it now (the next one, if any, shows on the following tick). */

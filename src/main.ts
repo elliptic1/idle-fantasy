@@ -44,7 +44,7 @@ import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBos
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
 import { installQuests, setQuestAnalyticsSink } from './quests'; // [quests]
-import { installBestiary } from './monsters/bestiary-ui'; // [t416u]
+import { installBestiary, SPECIES } from './monsters/bestiary-ui'; // [t416u]
 import { placeMonsters } from './monsters/bestiary'; // [t416u]
 import { analytics, analyticsLive, bridgeWorldEvents, jobsSink, questSink } from './analytics'; // [analytics] docs/analytics-plan.md
 import { makeProbe } from './analytics/probe';
@@ -82,6 +82,7 @@ import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
 import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
+import { installOverlayHost } from './ui/overlayHost';
 import { itemCard, LootCards, summarize, type ItemCard, type LootCard } from './ui/lootCard';
 import { showDragHint } from './hints';
 import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
@@ -161,6 +162,7 @@ const SUBTITLES: Record<string, string> = {
   settings: '',
   away: '',
 };
+const overlay = installOverlayHost(byId('game'));   // where toasts, item cards and banners may go: never over a panel, button or each other
 const notices = new NoticeQueue<Notice>();   // t379u: timed, tap to close, no repeats
 let quests: ReturnType<typeof installQuests> | undefined; // [quests]
 
@@ -307,6 +309,7 @@ function drawNotice(n: Notice) {
   notice.style.animation = 'none'; void notice.offsetWidth; notice.style.animation = '';   // restart the slide for a replacement
 }
 function tickNotices(now = performance.now(), tapped = false) {
+  if (!tapped && overlay.state().toastsHeld) { notices.freeze(now); return; }   // hidden behind a takeover: wait
   const r = tapped ? notices.dismiss(now) : notices.tick(now);
   if (r === 'hide') retractNotice();
   else if (r) drawNotice(r);
@@ -363,6 +366,7 @@ let cardShown: LootCard | null = null;
 function cardOn(c: LootCard) { if (cardShown) analytics.popupDismiss(cardSurface(cardShown), 'replaced'); cardShown = c; analytics.popupShown(cardSurface(c), c.kind === 'item' ? { item_rarity: c.rarity.toLowerCase() } : {}); drawCard(c); }
 function showCard(c: LootCard) { const now = cards.push(c, performance.now()); if (now) cardOn(now); }
 function tickCards(now = performance.now(), tapped = false) {
+  if (!tapped && overlay.state().popupsHeld) { cards.freeze(now); return; }   // a panel is open: the card waits
   const r = tapped ? cards.dismiss(now) : cards.tick(now);
   if (r && cardShown) analytics.popupDismiss(cardSurface(cardShown), tapped ? 'tap' : 'auto');
   if (r === 'hide') { lootCard.hidden = true; cardShown = null; }
@@ -421,7 +425,7 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.questsDone = () => quests?.system.st.claimed ?? 0;
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway(), placesOf };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES };
 
 const shop = new Shop(game, {
   granted: (p, r) => {

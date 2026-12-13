@@ -139,7 +139,17 @@ class Banner {
     n.addEventListener('pointerdown', e => { e.stopPropagation(); close(); });
     this.host.root.append(n);
     this.node = n;
-    setTimeout(close, 3200);
+    // Its ~3.2 s only counts while it is on screen: while the overlay host holds it behind a panel or
+    // window (data-held, src/ui/overlayHost.ts) the clock waits, so it is never missed unseen.
+    let left = 3200, last = performance.now();
+    const tick = () => {
+      if (done) return;
+      const now = performance.now();
+      if (n.dataset.held !== '1') left -= now - last;
+      last = now;
+      if (left <= 0) close(); else setTimeout(tick, 200);
+    };
+    setTimeout(tick, 200);
   }
 }
 

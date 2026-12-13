@@ -8,6 +8,7 @@
 // installPixelTheme() bundles the pixel font (no network), publishes the icons as CSS variables
 // and snaps --px (one UI pixel) to the game canvas's integer scale.
 // The pixel title face (Pixelify Sans, patched: tools/pixel-font.py) is declared in theme.css as Idle Pixel.
+import { ModalQueue } from './overlayLayout';
 import '@fontsource/atkinson-hyperlegible/latin-400.css';   // t398u: body text, numbers, buttons
 import '@fontsource/atkinson-hyperlegible/latin-700.css';
 import './theme.css';
@@ -156,6 +157,7 @@ export function PixelDialog(opts: { speaker?: string; text: string; portrait?: H
   return { box, typewriter: tw };
 }
 
+const modalQueue = new ModalQueue<{ show: () => void }>();
 /**
  * A modal pixel window over the game (job picker, info "?", class-change details): a dimmed
  * backdrop, a framed panel with a title and a close X. Tap the backdrop, the X, Escape or Back to
@@ -182,19 +184,25 @@ export function PixelModal(title: string, opts: { host?: HTMLElement; className?
   win.append(head, body);
   back.append(win);
   let open = true;
+  let release = () => {};
+  // Modal windows never stack (Todd 2026-12-12): a second one waits, unseen, until the first closes.
+  const turn = { show: () => {
+    // System Back and Escape close the topmost overlay (src/ui/backstack.ts, wired in main.ts).
+    release = pushBack({ name: `modal:${title}`, close });
+    host.append(back);
+    queueMicrotask(() => x.focus());
+  } };
   const close = () => {
     if (!open) return;
     open = false;
     release();
     back.remove();
+    modalQueue.release(turn)?.show();
     opts.onClose?.();
   };
   x.addEventListener('click', close);
   back.addEventListener('click', e => { if (e.target === back) close(); });
-  // System Back and Escape close the topmost overlay (src/ui/backstack.ts, wired in main.ts).
-  const release = pushBack({ name: `modal:${title}`, close });
-  host.append(back);
-  queueMicrotask(() => x.focus());
+  if (modalQueue.request(turn)) turn.show();
   return { body, close, window: win };
 }
 

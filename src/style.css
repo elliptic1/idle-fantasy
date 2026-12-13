@@ -99,6 +99,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 @keyframes spot-cue { 0% { opacity: 0; } 12% { opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
 .notice-dock {
   /* Clips the banner while it slides, so it looks like it rises out of (and sinks back into) the tab bar.
+     (src/ui/overlayHost.ts now sets this dock's bottom: it rises out of the tab bar, or out of the open panel's top edge.)
      Placed on #game (not inside the footer) so z-index 22 keeps "Level up!" visible over the edge-to-edge
      hero status screen (z 19-20). Its bottom edge is the tab bar's top edge (--nav-h = distance from the
      bottom of #game to the tab bar top, + 8), and its sides line up with the tab bar's sides. */
@@ -177,6 +178,18 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .notice.leaving { animation: notice-sink .2s steps(4) forwards; pointer-events: none; }
 @keyframes notice-sink { to { transform: translateY(100%); } }
 
+/* ---- the overlay host (src/ui/overlayHost.ts, Todd 2026-12-12: messages must never cover anything) ----
+   It sets .notice-dock's bottom, #loot-card's and .bst-banner's top, and --toast-reserve (how far an
+   open panel gives way at its top edge). Held = behind a takeover or a panel: out of sight, clock stopped. */
+[data-held="1"] { visibility: hidden !important; pointer-events: none !important; }
+/* The steering hint is only decoration: it makes way while a toast rises out of the tab bar. */
+#game:has(#notice:not([hidden])) .steer { visibility: hidden; }
+/* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
+#game:has(#sheet[open]) .spot-cue { visibility: hidden; }
+/* The full-screen map covers the page: toasts ride on top of it, between its controls. */
+#game[data-ov="map-full"] .notice-dock { position: fixed; z-index: 70; }
+#game[data-ov="map-full"] .bst-banner { z-index: 70; }
+
 /* ---- bottom: steering hint + tab bar ------------------------------------------------------- */
 .controls {
   position: absolute; inset: auto 0 0; z-index: 7;
@@ -234,7 +247,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game[data-panel="shop"] .scrim { background: #160c22ee; }
 #sheet {
   position: absolute; z-index: 6; inset: auto 0 var(--nav-h, 96px); margin: 0 auto;
-  width: calc(100% - 2 * var(--pad)); max-width: min(92vw, 600px); min-width: 0; max-height: calc(100% - var(--nav-h, 96px) - var(--top-h, 80px));
+  width: calc(100% - 2 * var(--pad)); max-width: min(92vw, 600px); min-width: 0; max-height: calc(100% - var(--nav-h, 96px) - var(--top-h, 80px) - var(--toast-reserve, 0px));   /* a toast above the panel (overlayHost.ts) */
   padding: 0; overflow: hidden; color: var(--text);
 }
 #sheet[open] { display: flex; flex-direction: column; }
