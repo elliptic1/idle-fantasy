@@ -1174,6 +1174,9 @@ export class World {
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
     // Treasure reveal (presentation only; the reward is already granted): the party waits for it.
     if (this.opening && !this.treasureReveal.update(dt)) this.nextReveal_();
+    // Held chest gold (signals.hold): while reveals really play, keep their holds alive; the HUD's
+    // timeout backstop then only fires if the world stops advancing them (slow frames slow game time).
+    if (this.opening && this.signals.touchHold) for (const t of [this.revealHeld, ...this.revealQueue.map(r => r.held ?? 0)]) if (t) this.signals.touchHold(t);
     const focus = this.chartFocus();
     this.walkChart.update(focus);
     this.chart.update(focus);

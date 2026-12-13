@@ -44,7 +44,9 @@ function rig() {
     assert.equal(held, n);
   };
   const run = (secs: number) => { for (let f = 0; f < secs * 30; f++) { t += 1000 / 30; w.update(1 / 30, 0); } };
-  return { g, hud, log, W, w, openGold, run, now: () => t };
+  /** Slow frames: each update is 1/30 s of game time but `wallMs` on the clock the HUD's timeout uses. */
+  const slow = (frames: number, wallMs: number) => { for (let f = 0; f < frames; f++) { t += wallMs; hud.expire(t, g.gold); w.update(1 / 30, 0); } };
+  return { g, hud, log, W, w, openGold, run, slow, now: () => t };
 }
 
 test('a gold chest: real gold up at once, HUD number up only when its coins land', () => {
@@ -94,5 +96,20 @@ test('a tap-skip still lands the coins (and the gold) quickly', () => {
   r.run(0.2);
   r.w.skipReveal();
   r.run(0.4);
+  assert.equal(r.hud.pending, 0);
+});
+
+test('slow frames: holds stay alive while the world plays the reveals (no early timeout)', () => {
+  const r = rig();
+  r.openGold(3);
+  r.slow(60, 1000);   // a minute on the wall clock, 2 s of game time: no coins have landed after the first
+  assert.ok(r.hud.pending > 0, 'still held');
+  assert.equal(r.log.filter(l => l.startsWith('collected gold')).length, 0);
+});
+
+test('a world that stops advancing (paused) lets the held gold in after the timeout', () => {
+  const r = rig();
+  r.openGold(1);
+  r.hud.expire(r.now() + 9_000, r.g.gold);
   assert.equal(r.hud.pending, 0);
 });
