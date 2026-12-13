@@ -1565,10 +1565,16 @@ function poolOk(seed: number, face: number, pl: Pool) {
   const mi = Math.floor(pl.x), mj = Math.floor(pl.y);
   if (!lavaCore(seed, face, mi, mj)) return false;
   // Places (towns, castles, dungeons, landmarks...), camps, springs and lairs keep their ground.
-  const pc = tileCenter(face, mi, mj), clear = (pl.ext + POOL_PLACE_CLEAR) / RADIUS, reach = pl.ext + POOL_PLACE_CLEAR + 2;
+  // A town, port, castle or ruin (structures.ts) keeps its whole raster clear: its walls and gate roads
+  // reach up to structExt from a middle up to 16 tiles off the place (as structureStep), plus the margin.
+  const pc = tileCenter(face, mi, mj), clear = (pl.ext + POOL_PLACE_CLEAR) / RADIUS;
+  const reach = pl.ext + Math.max(POOL_PLACE_CLEAR, MAX_EXT + 16 + POOL_MARGIN) + 2;
   for (let cy = Math.floor((pl.y - reach) / CHUNK); cy <= Math.floor((pl.y + reach) / CHUNK); cy++) {
     for (let cx = Math.floor((pl.x - reach) / CHUNK); cx <= Math.floor((pl.x + reach) / CHUNK); cx++) {
-      for (const q of placesInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
+      for (const q of placesInChunk(seed, face, cx, cy)) {
+        if (angle(pc, q.p) < clear) return false;
+        if (STRUCT_KINDS.has(q.kind) && angle(pc, q.p) * RADIUS < pl.ext + structExt(q) + 16 + POOL_MARGIN) return false;
+      }
       for (const q of campsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
       for (const q of springsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
     }
