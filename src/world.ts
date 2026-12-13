@@ -67,9 +67,11 @@ import { drawActivity, drawEmote, drawFolk, drawGlint, drawRareStall, drawSmoke,
 import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
-import { RoadFolk, type Folk } from './bigworld/roadfolk';
+import { RoadFolk, stopForTalk, type Folk } from './bigworld/roadfolk';
 import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlife';
 import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as WildPose } from './bigworld/wildlife-draw';
+import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/layer';   // [lively] flowers, farms, folk at work
+import { actPose, drawHeld } from './bigworld/ambient/art';
 import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
@@ -459,7 +461,11 @@ export class World {
   private hops: Record<string, number> = {};
   /** [fieldtap] Wayside folk: each lives at a fixed home by a place and potters about there (roadfolk.ts). */
   private folkOf: RoadFolk | null = null;
-  private get folk() { if (!this.folkOf || this.folkSeed !== this.game.seed) { this.folkOf = new RoadFolk(this.game.seed); this.folkSeed = this.game.seed; } return this.folkOf; }
+  private get folk() { if (!this.folkOf || this.folkSeed !== this.game.seed) { this.folkOf = new RoadFolk(this.game.seed, (q, b) => this.lively.homes(q, b)); this.folkSeed = this.game.seed; } return this.folkOf; }
+  /** [lively] Wildflowers, farms by the towns and their folk (bigworld/ambient/): one per seed. */
+  private livelyOf: Lively | null = null;
+  private get lively() { if (!this.livelyOf || this.livelyOf.seed !== this.game.seed) this.livelyOf = new Lively(this.game.seed); return this.livelyOf; }
+  private livelyView: LivelyView | null = null;
   private folkSeed = 0;
   /**
    * Ambient wildlife (wildlife.ts, Todd 2026-12-13): grazing flocks, deer, rabbits, ducks, birds, lizards.
@@ -2490,7 +2496,7 @@ export class World {
   private npcGoal() {
     if (this.foeNear) { this.npcChase = null; return null; }   // never off to chat with monsters about
     const ahead = (f: Folk) => { const l = this.local(f.p); return Math.abs(Math.atan2(l.side, l.fwd)) <= NPC_CONE; };
-    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, f => this.npcUnreachable.has(f.id) || (f.id !== this.npcChase?.id && !ahead(f)));
+    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, f => !!f.role || this.npcUnreachable.has(f.id) || (f.id !== this.npcChase?.id && !ahead(f)));   // [lively] farmers and gossips: tap to chat, no detour
     if (!n) { this.npcChase = null; return null; }
     if (this.npcChase?.id !== n.id) this.npcChase = { id: n.id, since: this.clock };
     else if (this.clock - this.npcChase.since > 40) { this.npcUnreachable.add(n.id); this.npcChase = null; return null; }
@@ -2511,7 +2517,7 @@ export class World {
     }
     if (this.battle || this.travel || this.opening || this.arrival || this.foeNear || this.clock < this.manualUntil || this.hold) return;
     for (const n of this.folk.folk.values()) {
-      if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
+      if (n.role || angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;   // [lively] farmers and gossips only talk when tapped
       this.talkToNpc(n);
       const s = this.chat = new TalkScene(n.id);
       if (this.talk) this.talk.t = s.left;
@@ -3361,8 +3367,9 @@ export class World {
   private talkToNpc(n: Folk) {
     const g = this.game, w = g.world!;
     this.talker = n.id;
-    markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again
+    if (!n.role) markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again ([lively] extras never enter the save)
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
+    stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
     const rare = raresOf(this.palette)[0]?.name;
     const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
     const lines = wrap(line, 30, 7);
@@ -4387,6 +4394,7 @@ export class World {
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
     this.hf.budget = sl > 0.05 ? 96 : 48;
+    this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
     g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep });
     this.tunePerf(performance.now() - t0);
@@ -4430,6 +4438,12 @@ export class World {
     };
 
     this.drawProps(objs, cam, h0);
+    // [lively] Wildflowers and tilled fields on the ground; crops, fences, barns into the sorted sprites.
+    if (!this.scout.up) {
+      const lv = this.livelyView ??= { ctx, g3, cam, chart, h0, W, H, pxRef: PX_REF, propK: PROP_K, clock: 0 };
+      lv.cam = cam; lv.chart = chart; lv.h0 = h0; lv.clock = this.clock;
+      this.lively.begin(lv); this.lively.drawGround(lv, pc); this.lively.queue(lv, objs, pc);
+    }
     if (this.ring?.trees.length && this.stageK > 0.01) this.drawRing(objs, cam, h0);
     this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
@@ -4563,11 +4577,18 @@ export class World {
       const ff = this.folkFace.get(n.id) ?? { f: 'down' as Facing, look: n.face };
       if (walking) { const t = projQ(n.to!); if (t) ff.f = facingFrom(t.x - s.x, t.y - s.y, ff.f, 0.2); }
       else if (this.talker === n.id && this.heroAt[0]) ff.f = facingToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);
+      else if (n.look && n.look === this.pos && this.heroAt[0]) ff.f = facingToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);   // [lively] turns to the party
+      else if (n.look) { const t = projQ(n.look); if (t) ff.f = facingToward(s.x, s.y, t.x, t.y, ff.f); }   // [lively] faces a chat partner
       else if (n.face !== ff.look) ff.f = n.face < 0 ? 'left' : 'right';   // looking about while standing
       ff.look = n.face;
       this.folkFace.set(n.id, ff);
       at(s, k * hopK(n.id), () => {
+        // [lively] work and chat: a bob or a squash, and the hoe, broom or load in hand.
+        const pose = actPose(n.act, this.clock, n.n & 7), dy = pose.dy, sy = pose.sy;
+        if (dy || sy !== 1) { ctx.save(); ctx.translate(0, -Math.round(dy)); ctx.scale(1, sy); }
         drawTownsperson(ctx, FOLK_LOOK[n.spec.kind] ?? { job: n.spec.job, hat: n.spec.hat }, ff.f, walking ? this.clock * 1.6 + (n.n & 3) * 0.25 : null, this.clock, n.n);
+        if (n.act || n.carry) drawHeld(ctx, n.act, n.carry, ff.f === 'right' ? 1 : ff.f === 'left' ? -1 : 0, this.clock + (n.n & 7) * 0.13);
+        if (dy || sy !== 1) ctx.restore();
         if (em) {
           // A little emote bubble over the head.
           const y = -40 - Math.round(Math.min(1, (1.6 - em.t) * 6) * 2);
@@ -7439,6 +7460,7 @@ export class World {
         : prop === Prop.Peak ? footprint('peak') : footprint('rock');
       if (r > 0) out.push({ x: px, y: py, r });
     }
+    this.lively.feet(pc, R, out);   // [lively] barns by the farms
     // Landmarks and other standing places (ruins, pillars, towers, statues, shrines, wrecks): their
     // solid base as drawn (landmarkFeet / placeFeet), across the picture, i.e. along the camera's right.
     for (const q of chart.pois) {
