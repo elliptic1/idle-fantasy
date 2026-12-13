@@ -439,7 +439,7 @@ export function climateInput(seed: number, spawn?: V3, sea?: number): ClimateInp
   return ci;
 }
 
-function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i: number, j: number, slope = 0, trail = false): Tile {
+function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, slope = 0, trail = false): Tile {
   let e = f[0];
   if (ds < 40) e += (40 - ds) / 40 * 0.08;
   if (e < sea) return e > sea - SHALLOW ? Tile.Shallows : Tile.Sea;
@@ -452,7 +452,8 @@ function classify(seed: number, sea: number, f: ArrayLike<number>, ds: number, i
   if (Math.abs(f[3] - 0.5) < 0.0045) return Tile.Road;
   if (f[4] > 0.575) return Tile.Forest;
   // World gen 8: no flowers in the dry deserts or on frozen ground.
-  if (f[4] < 0.43 && (legacy || (f[4] > 0.22 && f[5] > 3)) && (ihash(seed ^ 0xf10, i, j) & 15) === 0) return Tile.Flowers;
+  // (Right round home, world gen 7's flowers: oldChunk.)
+  if (f[4] < 0.43 && (legacy || (f[4] > 0.22 && f[5] > 3) || oldChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK))) && (ihash(seed ^ 0xf10, i, j) & 15) === 0) return Tile.Flowers;
   return Tile.Ground;
 }
 
@@ -468,7 +469,7 @@ export function rawTileAt(seed: number, face: number, i: number, j: number): Til
   const pl = planet(seed);
   const f = tileFields(seed, face, i, j);
   const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel);
-  const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl)));
+  const base = classify(seed, pl.seaLevel, f, ds, face, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl)));
   if (base === Tile.Sea || base === Tile.Shallows) return inMoat(seed, p) ? Tile.Lava : base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   const moist = f[4];
@@ -520,7 +521,7 @@ export function walkSample(seed: number, face: number, i: number, j: number, out
   const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), p = tileCenter(face, i, j);
   const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, p));
   const th = inRange(f, sea) ? trailHeight(seed, sea, face, i, j, h, sl) : NaN;
-  out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
+  out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, face, i, j, sl, th === th);
   out.alt = th === th ? trailGround(h, th, sl) : h;
   return out;
 }
@@ -572,7 +573,7 @@ const fdu = new Float32Array(NF), fdv = new Float32Array(NF);
 function tileClass(seed: number, sea: number, face: number, i: number, j: number, ds: number) {
   const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea);
   const th = inRange(f, sea) ? trailAtFields(seed, sea, f, face, i, j, sl) : NaN;
-  return classify(seed, sea, f, ds, i, j, sl, th === th);
+  return classify(seed, sea, f, ds, face, i, j, sl, th === th);
 }
 
 /** Terrain under unit vector p. */
@@ -1457,9 +1458,8 @@ function oldChunk(seed: number, face: number, cx: number, cy: number) {
   return v;
 }
 function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, z: number, keep: V3[]): Tile {
-  // Right round home the ground is world gen 7's as it was: its flowers (gen 8 has none on the dry or cold ground).
+  // Right round home the ground is world gen 7's as it was (its snow line; its flowers: classify).
   const old = oldChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
-  if (old && base === Tile.Ground && f[4] < 0.43 && (ihash(seed ^ 0xf10, i, j) & 15) === 0) base = Tile.Flowers;
   if (base === Tile.Sea || base === Tile.Shallows) return base;
   const alt = altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
   let clear = ds < 12;
@@ -1663,7 +1663,7 @@ function poolOk(seed: number, face: number, pl: Pool) {
     const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), ck = cy * 65536 + cx;
     let c = per.get(ck);
     if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
-    const t = landform(seed, classify(seed, sea, f, 1e9, i, j, sl, th === th), f, 1e9, face, i, j, c[0], c[1], c[2]);
+    const t = landform(seed, classify(seed, sea, f, 1e9, face, i, j, sl, th === th), f, 1e9, face, i, j, c[0], c[1], c[2]);
     if (!RING_OK[t]) return false;
     alt[k] = th === th ? trailGround(hh, th, sl) : hh;
     if (LAVA_FORM[t] && inPool(seed, pl, i + 0.5, j + 0.5) && lavaCore(seed, face, i, j)) lava[k] = 1;
@@ -1874,7 +1874,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
       const sl = slopeOf(f, du, dv, pl.seaLevel);
       const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j)) : 1);
       const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl) : NaN;
-      let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
+      let t = landform(seed, classify(seed, pl.seaLevel, f, ds, face, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
       alt[j * CHUNK + i] = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));
