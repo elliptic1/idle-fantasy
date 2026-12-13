@@ -2722,7 +2722,8 @@ export class World {
   private updateLong() {
     const w = this.game.world!, d = w.dest, p = this.pos;
     // Holding a steered heading: the long route goes the held way (to a tapped place, or along the circle).
-    const goal = this.hold ? this.hold.to ?? null : d && Array.isArray(d.p) ? d.p : null;
+    // (A trip that flies walks to the parked airship first: that walk's goal is the ship, not d.)
+    const goal = this.hold ? this.hold.to ?? null : d && Array.isArray(d.p) ? this.shipGoal(d as { id: string; p: V3 }) ?? d.p : null;
     const L = this.longRoute ??= new LongRoute(this.game.seed);
     if (L.state !== 'idle') {
       const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
@@ -3279,6 +3280,13 @@ export class World {
       if (t.fly && t.legs[0].mode === 'walk' && t.legs[0].tiles > 20) this.signals.toast({ title: 'Back to the airship', detail: `The party walks ${Math.round(t.legs[0].tiles)} tiles back to where the airship is parked, then flies on toward ${(d as { name?: string }).name ?? 'the next stop'}.`, tone: 'region' });
     }
     return this.trip.plan;
+  }
+  /** Where the walk to d goes first: the parked airship when the trip there flies (tripTo), else null. */
+  private shipGoal(d: { id: string; p: V3 }): V3 | null {
+    const ship = this.flight ? null : this.parkedShip();
+    if (!ship) return null;
+    const t = this.tripTo(d, ship);
+    return t.fly && t.land ? ship : null;
   }
   /** Boarding: at the parked airship, nothing else going on. */
   private canBoard() {
