@@ -9,7 +9,7 @@ import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
 import { inMoat, nearMoat } from './ember-isle';
-import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, structureOf, type RawTerrain, type Structure } from './structures';
+import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure } from './structures';
 
 export const CHUNK = 32;
 export const CHUNKS_PER_FACE = N / CHUNK;
@@ -1377,10 +1377,13 @@ function poolOk(seed: number, face: number, pl: Pool) {
   const mi = Math.floor(pl.x), mj = Math.floor(pl.y);
   if (!lavaCore(seed, face, mi, mj)) return false;
   // Places (towns, castles, dungeons, landmarks...), camps, springs and lairs keep their ground.
-  const pc = tileCenter(face, mi, mj), clear = (pl.ext + POOL_PLACE_CLEAR) / RADIUS, reach = pl.ext + POOL_PLACE_CLEAR + 2;
+  // A walled place's streets run out past its walls (structures.ts): the pool and its ring stay clear of
+  // all the ground its layout may cover (STRUCT_REACH), as they do of roads (seed 11, Thistlerest City).
+  const pc = tileCenter(face, mi, mj), clear = (pl.ext + POOL_PLACE_CLEAR) / RADIUS, wall = Math.max(clear, (pl.ext + POOL_MARGIN + STRUCT_REACH) / RADIUS);
+  const reach = Math.max(pl.ext + POOL_PLACE_CLEAR, pl.ext + POOL_MARGIN + STRUCT_REACH) + 2;
   for (let cy = Math.floor((pl.y - reach) / CHUNK); cy <= Math.floor((pl.y + reach) / CHUNK); cy++) {
     for (let cx = Math.floor((pl.x - reach) / CHUNK); cx <= Math.floor((pl.x + reach) / CHUNK); cx++) {
-      for (const q of placesInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
+      for (const q of placesInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < (STRUCT_KINDS.has(q.kind) ? wall : clear)) return false;
       for (const q of campsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
       for (const q of springsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return false;
     }
