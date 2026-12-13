@@ -20,15 +20,16 @@ const ALL = {
   'desert-day': { where: 'biome', palette: 2, hour: 13 }, 'desert-night': { where: 'biome', palette: 2, hour: 23 },
   'forest-day': { where: 'biome', palette: 1, hour: 11 }, 'forest-night': { where: 'biome', palette: 1, hour: 22 },
   'lava-day': { where: 'lava', palette: 5, hour: 13 }, 'lava-night': { where: 'lava', palette: 5, hour: 23 },
+  'lavaflow-day': { where: 'lava', palette: 5, hour: 15, near: 'lava' },
   'mountains-day': { where: 'high', hour: 12 }, 'mountains-night': { where: 'high', hour: 23 },
-  'coast-night': { where: 'coast', hour: 23 }, 'coast-day': { where: 'coast', hour: 12 },
+  'coast-night': { where: 'coast', hour: 23, water: 'shore' }, 'coast-day': { where: 'coast', hour: 12, water: 'shore' },
   'sea-day': { where: 'sea', hour: 13 }, 'sea-night': { where: 'sea', hour: 23 },
   'meadow-night': { where: 'biome', palette: 0, hour: 23 }, 'meadow-day': { where: 'biome', palette: 0, hour: 12 },
 };
 const names = (process.env.SCENES ?? Object.keys(ALL).join(',')).split(',');
 const seed = Number(process.env.SEED ?? 4242);
 try {
-  for (const name of names) {
+  for (const name of names) try {
     const sc = ALL[name];
     const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true });
     const page = await ctx.newPage();
@@ -81,7 +82,23 @@ try {
       } else if (sc.where === 'coast' || sc.where === 'sea') {
         const r = pl.regions.find(r => r.sea && r.id > 2);
         const shore = G.nearestLand(seed, r.p, 600);
-        if (sc.where === 'coast') { p = scan(shore, (ch, k) => G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]] ? -1e9 : -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), shore) * S.RADIUS - 3), 1).p; label = 'coast'; }
+        if (sc.where === 'coast') {
+          // Open ground a few tiles up from the sea, found from the land side (coast lands first).
+          const N = G.CHUNK, seaAt = (ch, i, j) => i >= 0 && j >= 0 && i < N && j < N && ch.tiles[j * N + i] === G.Tile.Sea;
+          const fit = (ch, k) => {
+            if (G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]]) return -1;
+            const i = k % N, j = Math.floor(k / N);
+            let sea = 0;
+            for (let dj = -4; dj <= 4; dj++) for (let di = -4; di <= 4; di++) if (seaAt(ch, i + di, j + dj)) sea++;
+            const near = seaAt(ch, i + 1, j) || seaAt(ch, i - 1, j) || seaAt(ch, i, j + 1) || seaAt(ch, i, j - 1);
+            return near ? -1 : Math.min(sea, 20);
+          };
+          for (const r of [...land.filter(r => r.palette === 6), ...land.filter(r => r.palette !== 6)].slice(0, 12)) {
+            const q = scan(G.nearestLand(seed, r.p, 400), fit, 4);
+            if (q.score >= 6) { p = q.p; label = `${r.name} shore (${q.score} sea tiles)`; break; }
+          }
+          if (!p) { p = shore; label = 'coast (fallback)'; }
+        }
         else { p = scan(shore, (ch, k) => ch.tiles[k] === G.Tile.Sea ? -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), shore) * S.RADIUS - 25) : -1e9, 2).p; label = 'open sea'; }
       }
       const a = 0.7, ahead = G.offset(p, Math.cos(a) * 10, Math.sin(a) * 10);
@@ -106,8 +123,8 @@ try {
     await page.evaluate(w => { window.__want = w; }, want);
     const seen = [];
     let hit = null;
-    for (let i = 0; i < 160 && !hit; i++) {
-      const r = await page.evaluate(async () => {
+    for (let i = 0; i < (sc.water ? 260 : 160) && !hit; i++) {
+      const r = await page.evaluate(async ([night, i, near, water]) => {
         if (!window.__idle?.world) return null;
         const w = window.__idle.world, e = w.enemy;
         // Keep the party fresh: no campfire rests or wipes (they would move it off the spot).
@@ -128,10 +145,10 @@ try {
         const out = { name: e.name, body: e.look.body ?? '', species: e.look.species, members: (e.group ?? []).map(m => m.look.species), night: w.light.night };
         const S = window.__idle.species, sp = S.find(x => x.id === e.look.species);
         const want = window.__want;
-        out.ok = !!e.look.body && (!want || want.includes(sp?.home));
-        if (!out.ok) { w.enemy = null; w.nextEnemy = 0; } else e.pick = { choice: 'ignore', why: 'trivial' };
+        out.ok = !!e.look.body && (!want || want.includes(sp?.home)) && (!night || i >= 100 || sp?.rule?.time === 'night') && (!near || i >= 100 || sp?.rule?.near === near) && (!water || i >= 140 || sp?.rule?.water === water);
+        if (!out.ok) { w.enemy = null; w.nextEnemy = 0; } else { e.pick = { choice: 'ignore', why: 'trivial' }; window.__hit = e; }
         return out;
-      });
+      }, [sc.hour >= 20 || sc.hour < 5, i, sc.near, sc.water]);
       if (r && !r.battle) { seen.push(r.name); if (r.ok) hit = r; }
       await page.waitForTimeout(hit ? 1200 : 350);
     }
@@ -143,17 +160,17 @@ try {
       await ctx.close(); continue;
     }
     // Stop the party walking into it, so the map shot shows it standing there.
-    await page.evaluate(() => { const w = window.__idle.world; w.enemy.pick = { choice: 'ignore', why: 'trivial' }; });
+    await page.evaluate(() => { const w = window.__idle.world; if (!w.enemy) w.enemy = window.__hit; w.enemy.pick = { choice: 'ignore', why: 'trivial' }; });
     await page.screenshot({ path: `${out}/world-${name}-map.png` });
     // Then the fight: started by hand, caught a moment in (attacks show their wind-up and strike poses).
-    await page.evaluate(() => { const w = window.__idle.world; w.startBattle(w.enemy); w.enemy = null; });
+    await page.evaluate(() => { const w = window.__idle.world; w.battle = null; w.startBattle(w.enemy ?? window.__hit); w.enemy = null; });
     await page.waitForTimeout(3500);
     await page.screenshot({ path: `${out}/world-${name}-battle.png` });
     await page.waitForTimeout(1600);
     await page.screenshot({ path: `${out}/world-${name}-battle2.png` });
     console.log(name, 'shot', JSON.stringify(hit));
     await ctx.close();
-  }
+  } catch (e) { console.log(name, 'scene failed:', e.message.split('\n')[0]); }
 } finally {
   await browser.close();
   await server.close();
