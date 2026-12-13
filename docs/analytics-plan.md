@@ -300,7 +300,7 @@ on; nothing has been submitted):
 ## 11. Shipping (release builds)
 
 - Debug (`com.tbse.idlefantasy.debug`): analytics always on (`android/app/build.gradle` debug `manifestPlaceholders`), into the debug stream. `build_channel` = debug.
-- Release (`com.tbse.idlefantasy`): Firebase stays **deactivated** (`firebase_analytics_collection_deactivated=true`, no collection, no network) unless built with `-Panalytics=on`. Turn it on only after the Data safety answers and the policy text above are live. Nothing has been uploaded to Play.
+- Release (`com.tbse.idlefantasy`): Firebase stays **deactivated** (`firebase_analytics_collection_deactivated=true`, no collection, no network) unless built with `-Panalytics=on`. **On since 2026-12-13** (Todd): play-internal.yml builds with `VITE_ANALYTICS=1` and `-Panalytics=on`; the privacy policy describing it went live first (main 1a2c36a). The Play Console Data safety answers (§10) still have to be entered by hand.
 - Web: `VITE_ANALYTICS=1` (gtag, `G-RLHQX3N823`).
 - In GA: link the Play app to Firebase (Project settings → Integrations → Google Play) so `in_app_purchase` revenue arrives.
 

@@ -188,6 +188,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Web build and Capacitor sync
+        # Analytics on in the Play build (Todd 2026-12-13): the web layer logs through the Firebase plugin.
+        env:
+          VITE_ANALYTICS: '1'
         run: |
           npm ci
           npm run build
@@ -216,7 +219,7 @@ jobs:
         # Up to 3 tries: Maven Central sometimes answers 429 Too Many Requests (run #34, 2026-12-13).
         run: |
           for try in 1 2 3; do
-            ./gradlew --no-daemon bundleRelease -PreleaseVersionCode=$VERSION_CODE -PreleaseVersionName=$VERSION_NAME && exit 0
+            ./gradlew --no-daemon bundleRelease -Panalytics=on -PreleaseVersionCode=$VERSION_CODE -PreleaseVersionName=$VERSION_NAME && exit 0
             echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
           done
           exit 1
