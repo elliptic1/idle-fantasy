@@ -2,7 +2,7 @@
 // spawn, and the lair guardians' looks. world.ts calls these from a few lines. Pure: no DOM.
 import type { MonsterLook } from '../art';
 import type { FaunaPick } from '../bigworld/fauna';
-import { bossOf, canSpawn, groupSpecies, HOME, localsOf, speciesByName, spawnSpecies, type SpawnCtx, type Species } from './species';
+import { bossOf, canSpawn, everydayOf, groupSpecies, HOME, localsOf, speciesByName, spawnSpecies, type SpawnCtx, type Species } from './species';
 
 export function lookOf(s: Species, seed: number, size: 1 | 2 | 3 = 1): MonsterLook {
   // Solo giants (the Sandmaw, the Bramble Bear) are never smaller than size 2.
@@ -31,7 +31,10 @@ export function spawnHome(palette: number, sea: boolean, isle: boolean, fauna: F
  * keep their order), so apart from the rares the same fights come up as before t416u.
  */
 export function wildSpecies(home: number, fauna: FaunaPick, rRare: number, roll: number, seed: number, size: 1 | 2 | 3, ctx?: SpawnCtx) {
-  const n = 9973, rPick = ((roll >>> 0) % n + 0.5) / n, rFeature = (((roll >>> 0) >>> 7) % 1009 + 0.5) / 1009;
+  // The pick keeps the old `roll % locals` index over the everyday roster (the same fights as before
+  // where no rule-bound species fits); a hashed fraction spreads it over a longer rule-filtered list.
+  const n = Math.max(1, everydayOf(home).length), frac = (Math.imul(roll >>> 0, 0x9e3779b1) >>> 0) / 4294967296;
+  const rPick = ((roll >>> 0) % n + frac) / n, rFeature = (((roll >>> 0) >>> 7) % 1009 + 0.5) / 1009;
   // A coastal spawn (home Sea on land) is never the terrain's named local.
   const local = fauna.kind === 'biome' || (ctx && !ctx.sea && home === HOME.Sea) ? undefined : fauna.kind === 'elder' ? undefined : fauna.species.name;
   const elder = fauna.kind === 'elder' && home === HOME.Highlands ? speciesByName(fauna.species.name) : undefined;

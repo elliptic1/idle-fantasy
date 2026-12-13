@@ -3193,8 +3193,9 @@ export class World {
       const fauna: FaunaPick = sea || isle || gentle ? { kind: 'biome' } : this.faunaAt(p, roll);
       // [variety] The hour and the ground round the spawn decide which rule-bound species may come
       // (monsters/species.ts canSpawn): night or day ones, lava, forest, sand, sea and mountain ones.
-      const sctx = this.spawnCtx(p, sea);
-      const home = spawnHome(pal, sea, isle, fauna, gentle ? undefined : sctx, (hash(g.seed, roll, 417) % 10000) / 10000);
+      // A new party's gentle first fights keep the everyday rosters (no context).
+      const sctx = gentle ? undefined : this.spawnCtx(p, sea);
+      const home = spawnHome(pal, sea, isle, fauna, sctx, (hash(g.seed, roll, 417) % 10000) / 10000);
       const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2, sctx);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
