@@ -230,6 +230,8 @@ test("the camera and heading hold still for the whole campfire scene, even when 
     const { g, w, W } = world(seed);
     for (let k = 0; k < 200; k++) w.update(DT, 0);
     startRest(g, w);
+    // No chest to walk to after the rest (a chest at a place straight ahead holds the heading: chestSites.ts).
+    W.treasure = null; W.nextChest = 1e9;
     // the intended circle well off the heading, as after a detour or avoiding danger
     const nf = turn(g.world!.p, g.world!.f, 1.2);
     W.pole = norm(cross(g.world!.p, nf)); g.world!.pole = W.pole;

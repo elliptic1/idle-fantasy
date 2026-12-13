@@ -102,11 +102,11 @@ test('offline (t423u): 10 days away pays the same as one (8 h of credit); early 
   assert.ok(E.ACTIVE_BONUS > 1, 'live play beats idle per minute');
 });
 
-test('drops: battle gear 0.75% + 0.5% per loot perk, chests 1 in 12 (world.ts)', async () => {
+test('drops: battle gear 0.75% + 0.5% per loot perk, chests 1 in 12, site chests 1 in SITE_GEAR (world.ts)', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/world.ts', import.meta.url), 'utf8');
   assert.match(src, /% 1000 < 10 \* \(0\.75 \+ 0\.5 \* perk\(g, 2\)\)/);
-  assert.match(src, /hash\(g\.seed, g\.chests, 5\) % 12 === 0/);
+  assert.match(src, /hash\(g\.seed, g\.chests, 5\) % \(site \? SITE_GEAR : 12\) === 0/);
 });
 
 test('afford (t381u): Armory tiers never badge the Gear tab (they are bought in the armory towns)', async () => {

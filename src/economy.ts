@@ -1,5 +1,6 @@
 import type { GearType } from './sprite-forge.js';
 import { sanitizeOpenChests, type OpenChest } from './bigworld/openChests';
+import { sanitizeSiteChests } from './bigworld/chestSites';
 import { ledger } from './analytics/ledger';
 import { HASTE, hasteShare, sanitizeGems, STARTER_GEMS, type GemState } from './gems';
 import { REGIONS, SPELLS, type Spell } from './content';
@@ -1210,6 +1211,10 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     if (g.econ !== ECON_SCALE) rescaleEconomy(g);
     // World rev 7: re-lay an older world before the time away is walked on it.
     if (g.world) migrateWorld(g);
+    // Chest sites (2026-12-13, additive: still version 4): which places' chests were opened and when. A save
+    // from before has none (every site full). Overworld chests out in the open were never saved unopened, so
+    // there is nothing else to cull: the few opened ones fade as before (sanitizeOpenChests).
+    if (g.world) { const sc = sanitizeSiteChests(g.world.siteChests); if (Object.keys(sc).length) g.world.siteChests = sc; else delete g.world.siteChests; }
     // Castle camps (2026-12-10, additive: still version 4): saves from before camps start with Hearth Camp unlocked.
     if (g.world) ensureCamps(g.seed, g.world);
     // Mountains pass 3: never left standing on ground that has since become cliff.

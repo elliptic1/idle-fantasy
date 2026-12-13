@@ -31,7 +31,8 @@ test('a spotted chest shows no centre label and bumps the cue once per chest', (
     if (t) {
       framesWithChest++;
       assert.ok(!/spotted|treasure|crate/i.test(w.status.label), `no centre label for a chest (got "${w.status.label}")`);
-      assert.match(w.treasureCue.label, /nearby/);
+      // A chest at a place or stash names it (chestSites.ts siteCue): "Treasure at the Old Waystone".
+      assert.match(w.treasureCue.label, /nearby|^Treasure (at|by) /);
     }
   }
   assert.ok(chests > 0 && framesWithChest > 0, 'a chest turned up');

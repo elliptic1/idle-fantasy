@@ -54,6 +54,8 @@ export interface WorldSave {
   lastCamp?: string;
   /** Fairy springs / oases (springs.ts): id -> when last used (ms), for their refill time. */
   springs?: Record<string, number>;
+  /** Overworld chests at places and stashes (chestSites.ts): site id -> when its chest was opened (ms). */
+  siteChests?: Record<string, number>;
   /** Explore mode (2026-12-10): the area the party is roaming (or resting in, once explored). */
   explore?: ExploreState;
   /** Interior progress by POI id (design §2.10): deepest floor, opened-chest bits per floor, mini-boss, cleared time, last offer day. */

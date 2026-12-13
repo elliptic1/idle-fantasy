@@ -627,7 +627,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       lastChest = out.walked;
       out.chests = (out.chests ?? 0) + 1;
       const near = nearName(p);
-      note(`Found a chest${near ? ` near ${near}` : ' in the wilds'}.`);
+      // Chests are at places or by a stash's prop now (chestSites.ts), never just lying in the open.
+      const STASHES = ['beside an abandoned cart', 'by a cold campfire', 'at an old grave', 'beside a fallen adventurer'];
+      note(`Found a chest${near ? ` near ${near}` : ` ${STASHES[Math.floor(out.walked / CHEST_EVERY) % STASHES.length]}`}.`);
     }
     const land = biomeAt(seed, p, pl.spawn, pl.seaLevel);
     // The scenery: the first time this absence the party walks into each kind of land.

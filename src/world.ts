@@ -48,6 +48,8 @@ import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
+import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
+import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
@@ -449,7 +451,12 @@ export class World {
   private nextEnemy = 1.5;
   private nextChest = 14;
   private enemy: Target | null = null;
-  private treasure: { p: V3; tier: number; tapped?: boolean } | null = null;
+  /** The chest the party is after; `site`: the place or stash it belongs to (chestSites.ts). */
+  private treasure: { p: V3; tier: number; tapped?: boolean; site?: ChestSite } | null = null;
+  /** Sites left behind (out of reach, walked away from): clock time until which they are not picked again. */
+  private skipSites = new Map<string, number>();
+  /** Stashes round the party (their props are drawn; refreshed with the chest scan). */
+  private stashes: ChestSite[] = [];
   /** The unobtrusive "treasure nearby" cue: `seq` goes up once per newly spotted chest. */
   private cueSeq = 0;
   private cueLabel = '';
@@ -1380,12 +1387,12 @@ export class World {
     if (!this.inside) this.updateRoad(dt);
     this.emitPlace();
 
+    // Chests are where they belong (chestSites.ts, Todd 2026-12-13): beside landmarks, ruins, caves, lairs,
+    // wrecks and the like, or now and then a stash by a cart, campfire, grave or fallen adventurer. Never
+    // just out in the open any more.
     if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
-      const dir = hash(g.seed, g.chests, Math.floor(this.clock)) % 2 ? -1 : 1;
-      const p = this.ahead(11, dir * 1.7);
-      // Only where the party can walk to it (not up on a ledge of rock or a switchback tier above).
-      if (!this.chart.blocked(p) && !openChestNear(g, p) && this.reachable(p)) this.treasure = { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
-      else this.nextChest = this.clock + 2;
+      this.nextChest = this.clock + 0.5;
+      this.treasure = this.findSiteChest();
     }
     if (this.treasure) {
       const t = this.treasure;
@@ -1395,15 +1402,14 @@ export class World {
       if (d < ARRIVE && !this.battle && !this.opening && !this.resting) this.treasureNear += dt;
       if ((reached(l.side, l.fwd) || this.treasureNear >= STUCK) && !this.battle && !this.opening) {
         this.treasure = null;
-        this.nextChest = this.clock + 55 / (1 + 0.35 * perk(g, 2));
-        this.openChest(t.tier, t.p);
-      } else if (d > (t.tapped ? 40 : 26)) {
-        this.treasure = null;
-        this.nextChest = this.clock + 20;
+        this.nextChest = Math.max(this.nextChest, this.clock + SITE_BREATHER);   // a breather before the next one
+        this.openChest(t.tier, t.p, t.site);
+      } else if (d > (t.tapped ? 40 : this.siteSpot() + 6)) {
+        this.leaveTreasure(20);
       }
     }
     // A newly spotted chest (any spawn path) bumps the cue, once per chest.
-    if (this.treasure && this.treasure !== this.cueOf) { this.cueSeq++; this.cueLabel = this.boat ? 'Floating crate nearby' : 'Treasure nearby'; }
+    if (this.treasure && this.treasure !== this.cueOf) { this.cueSeq++; this.cueLabel = this.treasure.site ? siteCue(this.treasure.site) : this.boat ? 'Floating crate nearby' : 'Treasure nearby'; }
     this.cueOf = this.treasure;
   }
 
@@ -2089,10 +2095,8 @@ export class World {
     const g = this.game;
     this.pauseUntil = this.clock + 1;
     const roll = hash(g.seed, this.wanderCount, 47) % 100;
-    if (roll < 8 && !this.treasure) {
-      const q = walk(this.pos, rightOf(this.pos, this.heading), 1.5).p;
-      if (!this.chart.blocked(q) && !this.chart.water(q) && !openChestNear(g, q) && this.reachable(q)) this.treasure = { p: q, tier: lootTier(g.level, hash(g.seed, g.chests, 9)) };
-    } else if (roll < 14) {
+    // (A find used to be a chest now and then, out on the hilltop or meadow: chests are at places now, chestSites.ts.)
+    if (roll >= 8 && roll < 14) {
       const xp = xpMinutesHere(g, XP_MINUTES.wander);   // repeatable: fades in outgrown lands
       earnXp(g, xp, 'wander');
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
@@ -2254,7 +2258,7 @@ export class World {
         this.decide('escalate', `${why}; 2: drop the side trip, detour the other way (${this.detourSide})`);
       }
       this.wander = null;
-      if (this.treasure && !this.treasure.tapped) { this.treasure = null; this.nextChest = this.clock + 20; }
+      if (this.treasure && !this.treasure.tapped) this.leaveTreasure(20);
       return;
     }
     if (level === 3 && near && this.passingUp(near)) {
@@ -2272,7 +2276,7 @@ export class World {
     }
     // 3 with no group in the way, and on: drop every side goal and re-aim at the destination.
     this.wander = null; this.campDetour = null; this.seekTarget = null;
-    if (this.treasure) { this.treasure = null; this.nextChest = this.clock + 30; }
+    if (this.treasure) this.leaveTreasure(30);
     if (near) { near.left = true; this.dropFoe('stuck'); }
     this.endDetour();
     if (this.hold) {
@@ -2353,6 +2357,50 @@ export class World {
     }
   }
 
+  /** Tiles within which a site's chest is spotted (heroes with the chest perk look further afield). */
+  private siteSpot() { return SITE_SPOT * (1 + 0.15 * perk(this.game, 2)); }
+
+  /** Leave the chest the party was after (out of reach, walked away): its site is not picked again for a while. */
+  private leaveTreasure(delay: number) {
+    const s = this.treasure?.site;
+    if (s) this.skipSites.set(s.id, this.clock + 300);
+    this.treasure = null; this.nextChest = this.clock + delay;
+  }
+
+  /**
+   * The nearest unopened site chest in sight (chestSites.ts): beside a place on the walking chart, or a stash
+   * by its prop. Not one well behind the party (no turning round for a chest), not one it cannot walk to.
+   */
+  private findSiteChest(): { p: V3; tier: number; site: ChestSite } | null {
+    const g = this.game, w = g.world, now = Date.now(), r = this.siteSpot();
+    this.stashes = stashesNear(g.seed, this.pos, 64);
+    if (!w) return null;
+    for (const [id, t] of this.skipSites) if (t <= this.clock) this.skipSites.delete(id);
+    const cands: { s: ChestSite; d: number }[] = [];
+    const consider = (s: ChestSite) => {
+      if (this.skipSites.has(s.id) || siteEmpty(w, s.id, now)) return;
+      const d = angle(s.spots[0], this.pos) * RADIUS;
+      if (d > r) return;
+      // Only ahead, in a cone round the way the party is going: never a turn round or a sharp swerve for a chest.
+      const l = this.local(s.spots[0]);
+      if (l.fwd < 3 || Math.abs(l.side) > l.fwd * 1.2 + 3) return;
+      cands.push({ s, d });
+    };
+    for (const s of this.stashes) consider(s);
+    for (const q of this.walkChart.pois) { const s = siteOfPoi(g.seed, q); if (s) consider(s); }
+    cands.sort((a, b) => a.d - b.d);
+    for (const { s } of cands.slice(0, 4)) {
+      // A crate by a wreck or sea marvel may float; every other chest stands on dry, open ground.
+      const wet = s.kind === 'poi' && (s.poiKind === 'wreck' || s.poiKind === 'marvel');
+      // The spot on the party's side of the place first: in view, not hidden behind it.
+      const near = [...s.spots].sort((a, b) => angle(a, this.pos) - angle(b, this.pos));
+      const p = near.find(q => !this.chart.blocked(q) && (wet || !this.chart.water(q)) && !openChestNear(g, q) && this.reachable(q));
+      if (p) return { p, tier: lootTier(g.level, hash(g.seed, g.chests, 9)), site: s };
+      this.skipSites.set(s.id, this.clock + 30);   // no way to it from here: look again in a while
+    }
+    return null;
+  }
+
   /**
    * A chest or a group the walk cannot reach (up on a ledge, past a wall of rock between switchback
    * tiers): let it go at once and for a while, instead of walking up and down below it (Todd
@@ -2362,7 +2410,7 @@ export class World {
     const t = this.treasure, e = this.enemy;
     if (t && angle(t.p, target) * RADIUS < 1.5) {
       this.decide('plan', 'no way up to the chest: left it');
-      this.treasure = null; this.nextChest = this.clock + 30;
+      this.leaveTreasure(30);
       if (this.seekTarget === target) this.seekTarget = null;
     } else if (e && angle(e.p, target) * RADIUS < 3) {
       this.decide('plan', `no way to ${e.name}: passed up`);
@@ -2677,11 +2725,7 @@ export class World {
           this.arrival = new Arrival(q.id, specOfPoi(g.seed, q), `First discovery · ${xpFloatText(g, b.xp, format)}`);
           this.pauseUntil = Math.max(this.pauseUntil, this.clock + this.arrival.left);
         }
-        // Now and then a discovery hides a chest.
-        if (hash(g.seed, hashId(q.id), 53) % 100 < 15 && !this.treasure) {
-          const c = walk(q.p, rightOf(this.pos, this.heading), 1.5).p;
-          if (!this.chart.blocked(c)) this.treasure = { p: c, tier: Math.max(1, lootTier(g.level, hash(g.seed, hashId(q.id), 9))) };
-        }
+        // A landmark's chest (if it has one) stands beside it: chestSites.ts, picked up by the chest scan.
         this.signals.sound('region');
         if (!moment) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${q.kind === 'island' ? 'Island' : q.kind === 'marvel' ? 'Sea marvel' : 'Landmark'} · first discovery · ${xpFloatText(g, b.xp, format)}`, tone: 'region' });
         break;
@@ -4093,17 +4137,22 @@ export class World {
     this.signals.toast({ title: 'A Purple Gem!', detail: 'Tucked in the bottom of the chest, sparkling. Gems open warps on the Map.', tone: 'loot' });
   }
 
-  /** Chest picked up on the overworld: grant the reward (same rolls as before), save, then reveal it. */
-  private openChest(tier: number, at: V3 | null = null) {
+  /**
+   * Chest picked up on the overworld: grant the reward (same rolls as before), save, then reveal it. A site's
+   * chest (chestSites.ts) holds `site.rich` times the gold and stays empty for a while (g.world.siteChests).
+   */
+  private openChest(tier: number, at: V3 | null = null, site?: ChestSite) {
     const g = this.game;
     g.chests++;
+    if (site && g.world) markSiteOpened(g.world, site.id, Date.now());
     if (at) recordOpenChest(g, at, tier);   // Todd: an opened chest stays where it was, open and empty
-    if (g.chests === 1 || hash(g.seed, g.chests, 5) % 12 === 0) {   // 1 chest in 12 holds gear (FF pacing)
+    // 1 chest in 12 holds gear (FF pacing); a site's chest 1 in SITE_GEAR (there are fewer of them, 2026-12-13).
+    if (g.chests === 1 || hash(g.seed, g.chests, 5) % (site ? SITE_GEAR : 12) === 0) {
       this.dropLoot(Math.max(tier, g.chests === 1 ? 2 : 1), 'From a treasure chest', at, tier, true);
       tele.chest(g, 'item', 0, 'overworld', tier);   // [analytics]
     } else {
       // No XP in chests (Todd, 2026-12-10): more gold instead (CHEST_GOLD_BONUS).
-      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS));
+      const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * (site?.rich ?? 1)));
       earnGold(g, gold, 'chest');
       this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at }, gold);
       const gems0 = g.gems?.n ?? 0;
@@ -4523,6 +4572,12 @@ export class World {
           at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)));
         }
       }
+    }
+    // Stash props (chestSites.ts): the cart, campfire, grave or fallen adventurer a wild chest stands beside.
+    for (const st of this.stashes) {
+      if (st.kind !== 'stash') continue;
+      const s = projQ(st.propP);
+      if (s && s.x > -32 && s.x < W + 32) at(s, s.k * 1.1, () => stashProp(ctx, st.prop, this.clock));
     }
     // Opened chests stay where they were, open and empty: scenery (no glint, marker, ring or tap).
     for (const c of openChestsShown(g, this.opening?.p)) {   // the reveal draws the one opening now
