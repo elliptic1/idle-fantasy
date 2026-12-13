@@ -270,7 +270,7 @@ test('combat that catches the party interrupts the hold; afterwards it walks on 
   assert.ok(g.totalKills > 50);
 });
 
-test('a group far below the party on the way is swatted in passing; the hold goes on', () => {
+test('a group far below the party on the way is walked past (too easy, no fight); the hold goes on', () => {
   // On open ground (open-ground.ts): by home the held heading meets a range and follows the long route round
   // it, and a group set straight ahead is passed at arm's length instead of walked into.
   const { w, W } = setup(7, 40, true);
@@ -279,14 +279,14 @@ test('a group far below the party on the way is swatted in passing; the hold goe
   W.nextEnemy = 0; W.spawnWaits = 9;
   for (let f = 0; f < 30 * 40 && !W.enemy; f++) { w.update(DT, 0); W.battle = null; W.nextEnemy = W.enemy ? 1e9 : 0; W.spawnWaits = 9; }
   const e = W.enemy;
-  assert.ok(e && e.swat, 'a trivial group (swatted in passing)');
+  assert.ok(e && e.swat, 'a trivial group (walked past as too easy)');
   W.nextEnemy = 1e9;
   e.p = W.ahead(1.2, 0); e.group = undefined;   // one body, right on the way
   const left = W.hold.left;
   let fought = false;
   for (let f = 0; f < 30 * 5; f++) { w.update(DT, 0); fought ||= !!W.battle && !W.battle.swat; W.nextEnemy = 1e9; }
   assert.equal(fought, false, 'no stop to fight');
-  assert.notEqual(W.enemy, e, 'the group is gone');
-  assert.match((W.dlog as DecideLog).toText(), /swatted in passing/);
+  assert.ok(W.enemy !== e || e.left, 'the group is left behind');
+  assert.match((W.dlog as DecideLog).toText(), /too easy, walked past/);
   assert.ok(W.hold && W.hold.left < left, 'the hold goes on');
 });

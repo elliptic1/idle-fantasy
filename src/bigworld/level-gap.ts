@@ -53,6 +53,13 @@ export const landGapOf = (g: Game, land: number) => partyLevel(g) - foeLevel(Mat
 
 /** Seconds the party waits before the next spawn after a swat (a normal small win waits 2.4 s). */
 export const SWAT_NEXT = 1.6;
+/**
+ * Todd 2026-12-13: "If they're not going to get any experience and it's too easy, then just don't do a fight
+ * at all... If they become a nuisance, we got to take care of them." A foe far below the party is walked
+ * past ("too easy"); only one that stays on the party this many seconds (it sits in the way, or the party
+ * has stopped beside it) is swatted to clear it.
+ */
+export const NUISANCE_S = 3;
 
 // ---- 2. faster walk ------------------------------------------------------------------------
 /** At or under this gap the walk is its normal pace (1x). */

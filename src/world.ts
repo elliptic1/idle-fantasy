@@ -1,7 +1,7 @@
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { HOLD_ARRIVE, holdView, newHold, STEER_MIN_TURN, tickHold, type HoldView, type SteerHold } from './bigworld/steerhold';
-import { easeSpeed, hintDue, landGapOf, levelGapOf, passThrough, strideRate, SWAT_NEXT, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
+import { easeSpeed, hintDue, landGapOf, levelGapOf, NUISANCE_S, passThrough, strideRate, SWAT_NEXT, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
 import { earnGems, hasteMult } from './gems';
 import { gemTravelBlocker, planGemTravel } from './gemtravel';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
@@ -379,8 +379,10 @@ interface MemberSpec { look: MonsterLook; name: string; side: number; fwd: numbe
 interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?: number; guardian?: string; interior?: 'fight' | 'mini' | 'boss'; /** A rare elder of the high peaks: guaranteed better drop. */ rare?: boolean; group?: MemberSpec[];
   /** [t399u] Wild groups: temperament and pace, the party's call, and a chase under way (with its outcome). */
   traits?: FoeTraits; pick?: Pick; chase?: { outcome: 'caught' | 'escaped'; t: number; ambush: boolean }; passed?: boolean;
-  /** [level-gap] Far below the party: touching it swats it in passing (level-gap.ts), no stop, no chase. */
+  /** [level-gap] Far below the party: touching it, the party walks on past it ("too easy", no fight, no kill); a nuisance is swatted (level-gap.ts NUISANCE_S). */
   swat?: boolean;
+  /** [too-easy] Walked past as too easy: seconds it has stayed on the party since (a nuisance past NUISANCE_S). */
+  easy?: number;
   /** Left behind (bubble shown): it stays on the map until well off screen, and no longer matters. */
   left?: boolean;
   /** Which side of the way the party passes it on (+1 right, -1 left), chosen once (berth()). */
@@ -3657,7 +3659,7 @@ export class World {
       }
       // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
       if (this.touchingFoe()) {
-        if (e.swat) { this.swat(e); return; }
+        if (e.swat) { this.tooEasy(e); return; }
         this.decide('bump', `touched ${e.name} (${e.pick?.choice ?? 'fight'}${e.chase ? `, chase ${e.chase.outcome}` : ''}): fight`);
         if (this.passingUp(e)) {
           this.events.emit('encounter', { name: e.name, choice: e.pick!.choice, outcome: 'touched', text: `Walked into ${e.name}!` });
@@ -3671,6 +3673,14 @@ export class World {
       if (this.passingUp(e)) {
         const d = angle(e.p, this.pos) * RADIUS;
         if (e.left) {
+          // [too-easy] One walked past that keeps on the party (in the way, or the party stopped beside it) is a nuisance: swat it.
+          if (e.easy !== undefined) {
+            e.left = false;
+            const on = this.touchingFoe();
+            e.left = true;
+            e.easy = on ? e.easy + dt : 0;
+            if (e.easy > NUISANCE_S) { e.left = false; this.decide('swat', `${e.name}: a nuisance, stayed on the party ${NUISANCE_S} s`); this.swat(e); return; }
+          }
           if (d > 26) { this.dropFoe('out of range'); }
           return;
         }
@@ -3851,6 +3861,14 @@ export class World {
    * through the normal kill path (startBattle + finish: kill events, quest progress, bestiary, XP at
    * the level-gap falloff, drops, analytics), with a small hit and no stop or victory pause.
    */
+  /** [too-easy] Todd 2026-12-13: far below the party and no XP in it: no fight, no kill. A "too easy" float and the party walks on through. */
+  private tooEasy(e: Target) {
+    this.decide('easy', `${e.name}: too easy, walked past (gap ${levelGapOf(this.game, e.level ?? this.game.level).toFixed(1)})`);
+    this.events.emit('encounter', { name: e.name, choice: 'ignore', outcome: 'ignored', text: `Too easy: walked past ${e.name}.` });
+    this.heroFloats.push({ text: 'too easy', color: '#cfe8ff', age: 0, x: 0, y: -12 });
+    e.left = true; e.easy = 0;
+  }
+
   private swat(e: Target) {
     this.decide('swat', `${e.name}: swatted in passing (gap ${levelGapOf(this.game, e.level ?? this.game.level).toFixed(1)})`);
     this.startBattle(e);

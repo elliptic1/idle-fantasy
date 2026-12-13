@@ -167,15 +167,19 @@ function trek(seed: number, lv: number, secs: number) {
     walked += angle(last, W.pos) * RADIUS; last = W.pos;
   }
   const swats = decide.filter(s => s.startsWith('swat:')).length;
-  return { g, rares, swats, kills: kills.length, battleFrames, maxMul, walked, fightsStarted, toasts, decide };
+  const easy = decide.filter(s => s.startsWith('easy:')).length;
+  return { g, rares, swats, easy, kills: kills.length, battleFrames, maxMul, walked, fightsStarted, toasts, decide, W };
 }
 
-test('a Lv 18 party in the Lv 1 lands walks on: contacts are swats, no stops, faster walk, a hint', () => {
+test('a Lv 18 party in the Lv 1 lands walks on: contacts are "too easy" walk-pasts, no stops, faster walk, a hint', () => {
   const r = trek(3, 18, 150);
   assert.ok(r.maxMul > 2 && r.maxMul <= LG.SPEED_MAX + 1e-9, `walk multiplier ${r.maxMul}`);
   assert.equal(r.battleFrames, 0, 'no frame is spent in a stopping fight (rares aside)');
-  assert.ok(r.swats >= 3 && r.fightsStarted - r.swats <= r.rares, `every non-rare contact is a swat (${r.fightsStarted} started, ${r.swats} swats, ${r.rares} rares)`);
-  assert.ok(r.kills >= r.swats, 'swats count as kills (quests, bestiary, achievements)');
+  // Todd 2026-12-13: no XP in it, so no fight and no kill: the party walks past ("too easy").
+  assert.ok(r.easy >= 3, `contacts are walked past as too easy (${r.easy})`);
+  assert.ok(r.fightsStarted - r.swats <= r.rares, `no non-rare fight starts (${r.fightsStarted} started, ${r.swats} nuisance swats, ${r.rares} rares)`);
+  assert.ok(r.swats <= Math.ceil(r.easy / 2), `only nuisances are swatted (${r.swats} of ${r.easy})`);
+  assert.ok(r.kills >= r.swats, 'a nuisance swat still counts as a kill (quests, bestiary, achievements)');
   assert.ok(r.toasts.some(t => t.title === 'Your party has outgrown this area'), r.toasts.map(t => t.title).join(' | '));
   const hints = r.toasts.filter(t => t.title === 'Your party has outgrown this area');
   assert.equal(hints.length, 1, 'shown once');
@@ -189,4 +193,31 @@ test('a Lv 1 party near home still stops and fights, at the normal pace, with no
   assert.equal(r.swats, 0);
   assert.ok(!r.toasts.some(t => t.title === 'Your party has outgrown this area'));
   console.log(`  Lv 1: walked ${r.walked.toFixed(0)} tiles in 150 s, fights ${r.fightsStarted}, battle frames ${r.battleFrames}`);
+});
+
+test('too easy: a foe far below the party that stays on it (a nuisance) is swatted after NUISANCE_S; one walked past is not killed', () => {
+  const g = E.newGame(0, 3);
+  g.heroes.forEach(h => h.level = 18);
+  g.totalKills = 50;
+  const w = new World({ width: 0, height: 0, getContext: () => stub } as never, g, new Proxy({}, { get: () => noop }) as never);
+  const W = w as unknown as Record<string, any>;
+  for (const q of W.chart.pois) if (q.kind === 'lair') W.lairBlock.set(q.id, 1e12);
+  const kills: string[] = [];
+  w.events.on('kill', (e: { monsterType: string }) => kills.push(e.monsterType));
+  for (let f = 0; f < 30 * 60 && !(W.enemy && W.enemy.swat && !W.enemy.rare); f++) { w.update(1 / 30, 0); W.battle = null; }
+  const e = W.enemy;
+  assert.ok(e && e.swat, 'a group far below the party');
+  W.nextEnemy = 1e9;
+  // Walked into: too easy, no fight, no kill; it stays on the map, no longer solid.
+  e.p = W.ahead(0.3, 0); e.group = undefined;
+  for (let f = 0; f < 10 && e.easy === undefined; f++) w.update(1 / 30, 0);
+  assert.equal(e.easy !== undefined && e.left, true, 'walked past as too easy');
+  assert.equal(kills.length, 0, 'no kill');
+  assert.equal(W.battle, null, 'no fight');
+  // It keeps on the party (pinned to it): a nuisance, swatted after NUISANCE_S.
+  let t = 0;
+  while (W.enemy === e && t < LG.NUISANCE_S + 2) { e.p = W.pos; w.update(1 / 30, 0); t += 1 / 30; }
+  assert.notEqual(W.enemy, e, 'the nuisance is cleared');
+  assert.ok(t > LG.NUISANCE_S - 0.1 && t < LG.NUISANCE_S + 1, `swatted after about ${LG.NUISANCE_S} s (${t.toFixed(2)} s)`);
+  assert.equal(kills.length, 1, 'the nuisance swat is a kill');
 });
