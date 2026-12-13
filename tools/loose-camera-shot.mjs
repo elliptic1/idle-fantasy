@@ -22,7 +22,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, hasTouch: true });
   const page = await ctx.newPage();
   page.on('pageerror', e => { console.error('page error:', e.message); failed = true; });
-  await page.goto(url + '?qa', { timeout: 240000 });
+  await page.goto(url + '?qa&hour=13&weather=clear', { timeout: 240000 });
   await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
   await page.evaluate(() => { const g = window.__idle.game; g.introSeen = true; g.hometown = true; g.dragged = true; window.__idle.save(); });
   await page.reload({ timeout: 240000 });
@@ -34,6 +34,18 @@ try {
   const calm = () => page.evaluate(() => { const w = window.__idle.world; w.enemy = null; w.nextEnemy = 1e12; w.treasure = null; w.nextChest = 1e12; w.wander = null; w.manualUntil = 0; });
   await calm();
   await page.waitForTimeout(2500);
+  // The world clock is frozen and stepped by hand in game time (the machine may be slow: wall-clock
+  // timing would skip whole turns between frames), calm before every step. Drawing still runs per frame.
+  await page.evaluate(() => {
+    const w = window.__idle.world, orig = w.update.bind(w);
+    w.update = () => {};
+    w.clearDestination();
+    // A steering hold keeps the party on the heading the shots give it (steerhold.ts): nothing else turns it.
+    w.hold = { pole: [...w.pole], left: 600, total: 600 };
+    window.__step = secs => { for (let i = 0; i < Math.round(secs * 30); i++) { w.talk = null; w.talker = null; w.chat = null; w.enemy = null; w.nextEnemy = 1e12; w.treasure = null; w.nextChest = 1e12; w.wander = null; orig(1 / 30, 0); } };
+  });
+  const step = secs => page.evaluate(s => window.__step(s), secs);
+  await step(1);
   // Turn the party (and its intended great circle) by `deg` to the right: the autopilot then keeps it.
   const turnBy = deg => page.evaluate(d => {
     const w = window.__idle.world, wd = w.game.world, p = wd.p, f = wd.f, a = d * Math.PI / 180;
@@ -42,7 +54,7 @@ try {
     const nf = [0, 1, 2].map(i => f[i] * Math.cos(a) + r[i] * Math.sin(a));
     wd.f = nf;
     const pole = [p[1] * nf[2] - p[2] * nf[1], p[2] * nf[0] - p[0] * nf[2], p[0] * nf[1] - p[1] * nf[0]];
-    const m = Math.hypot(...pole); w.pole = pole.map(v => v / m); wd.pole = w.pole;
+    const m = Math.hypot(...pole); w.pole = pole.map(v => v / m); wd.pole = w.pole; if (w.hold) w.hold.pole = [...w.pole];
   }, deg);
   const state = () => page.evaluate(() => { const w = window.__idle.world; return { rel: (w.bodyRel ?? 0) * 180 / Math.PI, face: w.partyFace ?? 'up', moving: w.moving }; });
   let n = 0;
@@ -51,7 +63,7 @@ try {
     // The game keeps running while the screenshot is taken: read the facing just before and just after.
     const s = await state();
     const tmp = `${out}/.shot.png`;
-    await page.screenshot({ path: tmp });
+    await page.screenshot({ path: tmp, timeout: 120000 });
     const s2 = await state();
     const tag = s.face === s2.face ? s.face : `${s.face}-to-${s2.face}`;
     const name = `${prefix}-${String(++n).padStart(2, '0')}-${what}-body${Math.round(s.rel)}to${Math.round(s2.rel)}-${tag}`;
@@ -61,9 +73,9 @@ try {
   };
   await shot('straight-on');
   await turnBy(90);
-  for (const [ms, what] of [[350, 'turn90-0.35s'], [450, 'turn90-0.8s'], [700, 'turn90-1.5s'], [1000, 'turn90-2.5s'], [2500, 'turn90-5s']]) { await page.waitForTimeout(ms); await shot(what); }
+  for (const [secs, what] of [[0.35, 'turn90-0.35s'], [0.45, 'turn90-0.8s'], [0.7, 'turn90-1.5s'], [1, 'turn90-2.5s'], [2.5, 'turn90-5s']]) { await step(secs); await shot(what); }
   await turnBy(180);
-  for (const [ms, what] of [[350, 'about-face-0.35s'], [450, 'about-face-0.8s'], [700, 'about-face-1.5s'], [700, 'about-face-2.2s'], [800, 'about-face-3s'], [3000, 'about-face-6s']]) { await page.waitForTimeout(ms); await shot(what); }
+  for (const [secs, what] of [[0.35, 'about-face-0.35s'], [0.45, 'about-face-0.8s'], [0.7, 'about-face-1.5s'], [0.7, 'about-face-2.2s'], [0.8, 'about-face-3s'], [3, 'about-face-6s']]) { await step(secs); await shot(what); }
 } finally {
   await browser.close();
   await server.close();
