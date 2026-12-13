@@ -40,7 +40,7 @@ export const SITE_CHANCE: Partial<Record<PoiKind, number>> = {
  * Gold in a site chest, in old roadside chests (chestGold units before CHEST_GOLD_BONUS). Calibrated with
  * tools/chest-sim.ts so a walk pays about the same chest gold as before with far fewer chests.
  */
-export const SITE_RICH = 2.7;
+export const SITE_RICH = 2.4;
 /** One site chest in this many holds gear (one roadside chest in 12 did): the same gear over a walk. */
 export const SITE_GEAR = 6;
 /** A stash in the wilds is a modest find: a traveller's purse, not a hoard. */
