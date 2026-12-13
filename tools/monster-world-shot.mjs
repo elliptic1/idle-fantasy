@@ -97,6 +97,10 @@ try {
     await page.mouse.click(206, 300);   // dismiss the title tap
     await page.waitForTimeout(1500);
     await page.waitForFunction(() => window.__idle?.world, null, { timeout: 240000 });
+    if (process.env.DEBUG) console.log(name, 'at', JSON.stringify(await page.evaluate(async () => {
+      const G = await import('/src/bigworld/gen.ts'); const w = window.__idle.world, g = window.__idle.game;
+      return { pos: g.world.p, palette: w.palette, blend: w.chart.blendAt(w.pos), pb: G.paletteBlend(g.seed, g.world.p).slice(0, 2), seed: g.seed, kills: g.totalKills };
+    })));
     // The scene's own monsters: the biome's (or the lava land's), the Highlands', the sea's.
     const want = sc.where === 'biome' || sc.where === 'lava' ? [sc.palette] : sc.where === 'high' ? [10] : [12];
     await page.evaluate(w => { window.__want = w; }, want);
@@ -110,20 +114,28 @@ try {
         const V = await import('/src/vitals.ts');
         V.restoreParty(window.__idle.game, { revive: true, mp: true });
         w.resting = false;
+        // Stay put: no quest walks, gem travel or camp respawns carrying the party out of the scene.
+        const gw = window.__idle.game.world;
+        window.__jumps = window.__jumps ?? 0;
+        if (!window.__start) window.__start = { p: [...gw.p], f: [...gw.f] };
+        gw.dest = undefined; w.travel = null;
+        const st = window.__start.p, d = Math.acos(Math.min(1, gw.p[0] * st[0] + gw.p[1] * st[1] + gw.p[2] * st[2])) * (await import('/src/bigworld/sphere.ts')).RADIUS;
+        // A stray fight (not the one we want a shot of) or a wipe: called off, back to the spot.
+        if (w.battle || w.defeat) { w.battle = null; w.defeat = null; w.enemy = null; w.nextEnemy = 0; }
+        if (d > 12) { window.__jumps++; w.enemy = null; w.jump(window.__start.p, window.__start.f); return null; }
         if (w.battle) return { battle: true };
         if (!e) { w.nextEnemy = 0; return null; }
         const out = { name: e.name, body: e.look.body ?? '', species: e.look.species, members: (e.group ?? []).map(m => m.look.species), night: w.light.night };
         const S = window.__idle.species, sp = S.find(x => x.id === e.look.species);
         const want = window.__want;
         out.ok = !!e.look.body && (!want || want.includes(sp?.home));
-        if (!out.ok) { w.enemy = null; w.nextEnemy = 0; }
+        if (!out.ok) { w.enemy = null; w.nextEnemy = 0; } else e.pick = { choice: 'ignore', why: 'trivial' };
         return out;
       });
       if (r && !r.battle) { seen.push(r.name); if (r.ok) hit = r; }
-      if (r?.battle) await page.waitForTimeout(1500);
       await page.waitForTimeout(hit ? 1200 : 350);
     }
-    console.log(name, `(${placed})`, 'spawned:', [...new Set(seen)].join(', '));
+    console.log(name, `(${placed})`, 'pulled back', await page.evaluate(() => window.__jumps), 'spawned:', [...new Set(seen)].join(', '));
     if (!hit) {
       const why = await page.evaluate(() => { const w = window.__idle.world; return { resting: w.resting, defeat: !!w.defeat, enemy: w.enemy?.name, pos: window.__idle.game.world.p, inTown: w.inTown, inside: !!w.inside, boat: w.boat, battle: !!w.battle, clock: w.clock, next: w.nextEnemy, arrived: w.arrivedAt, dest: !!window.__idle.game.world.dest }; });
       console.log(name, 'no new species came up', JSON.stringify(why));
