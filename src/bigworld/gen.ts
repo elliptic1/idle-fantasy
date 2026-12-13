@@ -1499,12 +1499,28 @@ const LANDMARKS_EXTRA = ['Broken Arch', 'Old Oak', 'Stone King', 'Sunken Gate', 
 /** Name index of a landmark placed with hash `ph` (the pre-2026-12-10 name). */
 export const landmarkBase = (ph: number) => (ph >>> 7) % LANDMARKS.length;
 /** The landmark name a chunk could hold (first placement try, ignoring terrain), or -1. */
+const lmMemo = new Map<string, number>();
 function landmarkCandidate(seed: number, face: number, cx: number, cy: number) {
   if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) return -1;
   const h = ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy);
   if ((h >>> 20) % 1000 >= 200) return -1;
   const k = ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8 ? 1 : 0;
-  return landmarkBase(ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16));
+  // [mountain-wide] The base of the attempt that places it (generateChunk tries up to 10 spots, skipping
+  // rock and water): with the bigger ranges the first spot was often on rock, its name came from a
+  // later attempt, and two neighbours could share it.
+  const key = `${seed}|${face}|${cx}|${cy}`, known = lmMemo.get(key);
+  if (known !== undefined) return known;
+  const spawn = planet(seed).spawn;
+  let base = landmarkBase(ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16));
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const ph = ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16 + attempt);
+    const i = cx * CHUNK + 3 + ph % 26, j = cy * CHUNK + 3 + (ph >>> 8) % 26, t = tileAt(seed, face, i, j);
+    if (BLOCKED[t] || WATER[t] === 1 || angle(tileCenter(face, i, j), spawn) * RADIUS < 14) continue;
+    base = landmarkBase(ph); break;
+  }
+  if (lmMemo.size > 4096) lmMemo.clear();
+  lmMemo.set(key, base);
+  return base;
 }
 /**
  * Final name of the landmark in chunk (face, cx, cy), slot k, whose base name index is `base`: the
