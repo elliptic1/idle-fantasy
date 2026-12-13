@@ -5,6 +5,7 @@
 // spending, party power never rises, so idling stalls at the frontier.
 import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
 import { STRUCT_KINDS } from './structures';
+import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
@@ -135,6 +136,8 @@ export const JOURNAL_CAP = 30;
 const LANDS = ['the plains', 'the forests', 'the deserts', 'the swamps', 'the tundra', 'the lava fields', 'the coasts', 'the hills', 'the mountains', 'the Veil'];
 /** Coarse steps bent off the way that bring the destination no closer by SIDEWAYS_GAIN tiles before the party stops at the wall. */
 const SIDEWAYS_MAX = 8, SIDEWAYS_GAIN = 200;
+/** Tile-by-tile walk: tiles with the destination no ROUND_GAIN tiles closer before the long route leads round; a route's end within ROUND_END tiles is reached. */
+const ROUND_AFTER = 60, ROUND_GAIN = 10, ROUND_END = 8;
 /** Tiles of coarse walking between chests found on the way, and how far off the path a small dungeon may be. */
 const CHEST_EVERY = 25_000;
 const SIDE_REACH = 2500;
@@ -228,6 +231,23 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const at = () => now - Math.max(0, seconds - t) * 1000;
   let farm = farming(w, power, now - seconds * 1000);
   let t = 0, cycle = 0, sinceWipe = 0, stuck = false, boxed = 0, parked = false;
+  // [mountain-wide] The tile-by-tile walk steers straight at the destination and slides along rock; in a
+  // bay of a big range it got no closer for hundreds of tiles. No closer for ROUND_AFTER tiles: the long
+  // route (route.ts, as the live autopilot) leads round, waypoint by waypoint.
+  let round: LongRoute | null = null, roundBest = Infinity, roundAt = 0;
+  const roundAim = (to: V3, walked: number): V3 => {
+    const left = angle(p, to) * RADIUS;
+    if (left < roundBest - ROUND_GAIN) { roundBest = left; roundAt = walked; }
+    if (round && (angle(p, round.path[round.path.length - 1]) * RADIUS < ROUND_END || walked - roundAt > ROUND_AFTER * 3)) { round = null; roundAt = walked; }
+    if (!round && walked - roundAt > ROUND_AFTER) {
+      const r = new LongRoute(seed);
+      r.request(p, to, 0, true);
+      for (let k = 0; k < 400 && !r.step(1e9, 300); k++);
+      round = r.state === 'ready' && r.path.length > 1 ? r : null;
+      roundAt = walked;
+    }
+    return round?.waypoint(p) ?? to;
+  };
   const bigEvery = Math.round(1 / BIG_CHANCE);
   // Tiles walked per encounter cycle (TRAVEL seconds at walking speed). Computed here, not at module
   // load, because economy.ts and this module import each other.
@@ -417,7 +437,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
               if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 3 + 60; }
               if (legWalked > legBudget) { arrive(p); continue; }
             }
-            const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
+            const aim = tr || exploring() ? to : roundAim(to, out.walked + s);
+            const ahead = tangent(p, [aim[0] - p[0], aim[1] - p[1], aim[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
           } else if (opts.seek && !farm && hp() > 0.6 && (out.walked + s) % 60 === 0) {
