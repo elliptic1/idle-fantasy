@@ -2,16 +2,25 @@
 // spawn, and the lair guardians' looks. world.ts calls these from a few lines. Pure: no DOM.
 import type { MonsterLook } from '../art';
 import type { FaunaPick } from '../bigworld/fauna';
-import { bossOf, groupSpecies, HOME, localsOf, speciesByName, spawnSpecies, type Species } from './species';
+import { bossOf, canSpawn, groupSpecies, HOME, localsOf, speciesByName, spawnSpecies, type SpawnCtx, type Species } from './species';
 
 export function lookOf(s: Species, seed: number, size: 1 | 2 | 3 = 1): MonsterLook {
-  return { archetype: s.family, hue: s.hue, size, seed, special: s.special, species: s.id, trait: s.trait, hue2: s.hue2, shiny: s.rank === 'rare' };
+  // Solo giants (the Sandmaw, the Bramble Bear) are never smaller than size 2.
+  const z = s.rule?.solo && size < 2 ? 2 : size;
+  return { archetype: s.family, hue: s.hue, size: z, seed, special: s.special, species: s.id, trait: s.trait, hue2: s.hue2, shiny: s.rank === 'rare', body: s.body };
 }
 
-/** The bestiary home of a wild spawn: the isle's mist, the sea, the high or wet ground, else the biome. */
-export function spawnHome(palette: number, sea: boolean, isle: boolean, fauna: FaunaPick) {
+/** Share of land spawns by the sea that are sea monsters come ashore (when one fits the hour). */
+export const COAST_CHANCE = 0.35;
+
+/**
+ * The bestiary home of a wild spawn: the isle's mist, the sea, the high or wet ground, else the biome.
+ * On land by the sea (ctx.near.sea), COAST_CHANCE of spawns (rCoast) are the sea's shore-goers instead.
+ */
+export function spawnHome(palette: number, sea: boolean, isle: boolean, fauna: FaunaPick, ctx?: SpawnCtx, rCoast = 1) {
   if (isle) return HOME.Isle;
   if (sea) return HOME.Sea;
+  if (ctx?.near.sea && rCoast < COAST_CHANCE && localsOf(HOME.Sea).some(s => canSpawn(s, ctx))) return HOME.Sea;
   if (fauna.kind === 'biome') return palette;
   return fauna.kind === 'water' ? HOME.Riverbanks : HOME.Highlands;
 }
@@ -21,18 +30,21 @@ export function spawnHome(palette: number, sea: boolean, isle: boolean, fauna: F
  * `roll` picks the local as `roll % locals` did with the old content.ts rosters (the species lists
  * keep their order), so apart from the rares the same fights come up as before t416u.
  */
-export function wildSpecies(home: number, fauna: FaunaPick, rRare: number, roll: number, seed: number, size: 1 | 2 | 3) {
-  const n = Math.max(1, localsOf(home).length), rPick = ((roll >>> 0) % n + 0.5) / n;
-  const species = fauna.kind === 'elder' ? speciesByName(fauna.species.name) ?? spawnSpecies(home, rRare, rPick)
-    : spawnSpecies(home, rRare, rPick, fauna.kind === 'biome' ? undefined : fauna.species.name);
+export function wildSpecies(home: number, fauna: FaunaPick, rRare: number, roll: number, seed: number, size: 1 | 2 | 3, ctx?: SpawnCtx) {
+  const n = 9973, rPick = ((roll >>> 0) % n + 0.5) / n, rFeature = (((roll >>> 0) >>> 7) % 1009 + 0.5) / 1009;
+  // A coastal spawn (home Sea on land) is never the terrain's named local.
+  const local = fauna.kind === 'biome' || (ctx && !ctx.sea && home === HOME.Sea) ? undefined : fauna.kind === 'elder' ? undefined : fauna.species.name;
+  const elder = fauna.kind === 'elder' && home === HOME.Highlands ? speciesByName(fauna.species.name) : undefined;
+  const species = elder ?? spawnSpecies(home, rRare, rPick, local, ctx, rFeature);
   const rare = species.rank === 'rare';
   const look = lookOf(species, seed, rare ? 2 : size);
-  return { species, look, rare, name: `${look.size === 2 && !rare ? 'Great ' : ''}${species.name}` };
+  // "Great" is a bigger-than-usual one: not a rare, and not a giant that is always this big.
+  return { species, look, rare, name: `${look.size === 2 && !rare && !species.rule?.solo ? 'Great ' : ''}${species.name}` };
 }
 
-/** A group member from a home's locals (never a rare or a hand-drawn sea monster). */
-export function memberOf(home: number, r: number, seed: number) {
-  const s = groupSpecies(home, (r % 10007) / 10007);
+/** A group member from a home's locals (never a rare, a solo giant or a hand-drawn sea monster; with a context, only what its rules allow). */
+export function memberOf(home: number, r: number, seed: number, ctx?: SpawnCtx) {
+  const s = groupSpecies(home, (r % 10007) / 10007, ctx);
   return s ? { look: lookOf(s, seed), name: s.name } : null;
 }
 

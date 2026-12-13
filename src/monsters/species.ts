@@ -38,7 +38,75 @@ export interface Species {
   special?: 'kraken' | 'ghost';
   /** One line for the bestiary. */
   note: string;
+  /** Monster variety: its own body plan (monsters/bodies.ts) instead of the family's body. */
+  body?: string;
+  /** Monster variety: when and where it may appear (no rule: whenever its home spawns). */
+  rule?: SpawnRule;
+  /** Its attack's name in battle (default: the family's). */
+  attack?: string;
 }
+
+// ---- spawn rules (monster variety, Todd 2026-12-12) ----------------------------------------------
+// "Some monsters only at night, some only in the day; some only in the desert, the forest, the ocean,
+// the lava fields, the mountains." A species' home already pins its land (a desert species' home is
+// the Amber Dunes palette, a mountain species' the Highlands); its rule narrows that further, all as
+// data checked by one pure function (canSpawn) that the spawn table, group members and tests share.
+
+export type TimeOfDay = 'day' | 'night' | 'any';
+/** Terrain that must be close to the spawn (world.ts counts the tiles around it: nearKinds). */
+export type NearKind = 'sea' | 'lava' | 'forest' | 'sand' | 'snow';
+export interface SpawnRule {
+  /** Only by day, or only at night (default any). */
+  time?: TimeOfDay;
+  /** Needs this terrain within a few tiles (lava pools, deep forest, open sand, the sea). */
+  near?: NearKind;
+  /** Sea species: 'sea' only out on the water (sailing; the default for Open Sea species), 'shore' also on land by the sea. */
+  water?: 'sea' | 'shore';
+  /** Highlands: the lowest normalised altitude (fauna.ts scale, 0..1) it lives at. */
+  minAlt?: number;
+  /** Too big for company: always alone, and never smaller than size 2. */
+  solo?: boolean;
+}
+/** Where and when a spawn happens. */
+export interface SpawnCtx {
+  night: boolean;
+  /** The spawn point is on open water (the party is sailing). */
+  sea: boolean;
+  /** Terrain kinds close to the spawn point. */
+  near: Partial<Record<NearKind, boolean>>;
+  /** Normalised altitude of the spawn point (0..1; 0 on water). */
+  alt: number;
+}
+/** Night for the spawn tables: the sky's darkness (sky.ts DayLight.night) past half. */
+export const isNight = (light: { night: number }) => light.night >= 0.5;
+/** Tiles round the spawn point that count as "near" (world.ts terrainNear). */
+export const NEAR_RADIUS = 8;
+/**
+ * Which terrain kinds are near, from tile counts in the (2 NEAR_RADIUS + 1)^2 window round the spawn:
+ * any lava or a little sea is enough (they are the point of those monsters); forest, sand and snow
+ * must be a real share of the ground.
+ */
+export function nearKinds(c: { n: number; sea: number; lava: number; forest: number; sand: number; snow: number }): SpawnCtx['near'] {
+  const n = Math.max(1, c.n);
+  return { sea: c.sea >= 3, lava: c.lava >= 1, forest: c.forest / n >= 0.12, sand: c.sand / n >= 0.2, snow: c.snow / n >= 0.15 };
+}
+
+/** May species s appear at a spawn like c? (Its home was already chosen: this is the rule on top.) */
+export function canSpawn(s: Species, c: SpawnCtx): boolean {
+  const r = s.rule;
+  if (s.home === HOME.Sea && !c.sea && !(r?.water === 'shore' && c.near.sea)) return false;
+  if (s.home !== HOME.Sea && c.sea && s.home !== HOME.Isle) return false;
+  if (!r) return true;
+  if (r.time === 'night' && !c.night) return false;
+  if (r.time === 'day' && c.night) return false;
+  if (r.water === 'sea' && !c.sea) return false;
+  if (r.near && !c.near[r.near]) return false;
+  if (r.minAlt !== undefined && c.alt < r.minAlt) return false;
+  return true;
+}
+/** Spawns whenever its home does: any time, no terrain or altitude need, fits in a group. */
+export const everyday = (s: Species) => !s.rule || (!s.rule.near && !s.rule.minAlt && !s.rule.solo && (s.rule.time ?? 'any') === 'any');
+
 
 export const HOME = { Highlands: 10, Riverbanks: 11, Sea: 12, Isle: 13 } as const;
 export interface Home { name: string; /** Where to look, for the bestiary's ??? hint. */ hint: string; hidden?: boolean }
@@ -193,7 +261,64 @@ const ISLE: Species[] = [
   B('isle-sovereign', 'The Mistveil Sovereign', HOME.Isle, 10, 330, 'crown', 'The ancient tree-king of the hidden isle.', 48),
 ];
 
-export const SPECIES: readonly Species[] = [...BIOMES, ...TERRAIN, ...SEA, ...ISLE];
+// ---- the monster variety pass (Todd 2026-12-12) --------------------------------------------------
+// New species with body plans of their own (monsters/bodies.ts) and spawn rules: night and day
+// creatures, desert, forest, sea and shore, lava and mountain monsters. `family` stays a classic
+// archetype for the game's rules (weaknesses, turn speed, kill quests) and is picked to suit
+// (a skeleton is an Imp, a bear a Boar); quest boards only ask for everyday families (homeFamilies).
+const V = (id: string, name: string, home: number, family: number, body: string, hue: number, hue2: number, rule: SpawnRule, note: string, attack: string, trait?: Trait): Species =>
+  ({ id, name, home, rank: 'local', family, hue, hue2, trait, note, body, rule, attack });
+const NIGHT: SpawnRule = { time: 'night' }, DAY: SpawnRule = { time: 'day' }, ANY: SpawnRule = {};
+const VARIETY: Species[] = [
+  // Night only.
+  V('glowmite-swarm', 'Glowmite Swarm', 0, 12, 'swarm', 60, 70, NIGHT, 'A cloud of fireflies that rises from the meadows after dark. Stings like nettles.', 'Swarm'),
+  V('gloomhoot', 'Gloomhoot', 1, 5, 'owl', 30, 55, NIGHT, 'Watches the forest paths at night with lamp-bright eyes.', 'Talons'),
+  V('sheetwraith', 'Sheetwraith', 3, 2, 'ghost', 190, 160, NIGHT, 'A drowned traveller\'s ghost. It moans over the fen when the moon is up.', 'Chill Touch'),
+  V('web-lurker', 'Web Lurker', 3, 1, 'spider', 280, 0, NIGHT, 'Spins between the reeds by moonlight. The red hourglass is a warning.', 'Venom Fang'),
+  V('rattlebones', 'Rattlebones', 7, 8, 'skeleton', 40, 190, NIGHT, 'An old soldier of the steppe wars, still on patrol after dark.', 'Rusty Hack'),
+  V('dusk-panther', 'Dusk Panther', 9, 3, 'cat', 262, 170, NIGHT, 'Only its teal eyes show in the mist. By day nobody has ever seen one.', 'Pounce'),
+  V('star-jelly', 'Star Jelly', 8, 0, 'jelly', 300, 60, NIGHT, 'Drifts through the crater air on starry nights, glowing like the star that fell.', 'Starsting', 'stars'),
+  // Day only.
+  V('sunshell-snail', 'Sunshell Snail', 0, 0, 'snail', 42, 60, DAY, 'Suns its golden shell on warm afternoons. Hides at dusk.', 'Slime Spit'),
+  V('pollen-pixie', 'Pollen Pixie', 1, 2, 'fairy', 320, 60, DAY, 'Flits between the sunbeams in Briarwood glades, flinging sparks.', 'Pixie Spark'),
+  V('snowy-owl', 'Snowy Owl', 4, 5, 'owl', 210, 48, DAY, 'Hunts the bright snowfields by day, when the glare hides it.', 'Talons'),
+  // Desert (the Amber Dunes).
+  V('sandmaw', 'Sandmaw', 2, 6, 'worm', 36, 10, { near: 'sand', solo: true }, 'A worm as long as a caravan. Feel the sand tremble, then run.', 'Engulf'),
+  V('sand-lynx', 'Sand Lynx', 2, 3, 'cat', 38, 50, ANY, 'A tufted desert cat the colour of the dunes. You see it when it pounces.', 'Pounce'),
+  V('sunscale-frill', 'Sunscale Frill', 2, 6, 'lizard', 34, 15, DAY, 'Basks on hot rocks by day and flares an orange frill at anyone close.', 'Frill Bite'),
+  V('sun-ant', 'Sun Ant', 2, 13, 'ant', 12, 50, DAY, 'Marches in long lines over the hot sand. Gone underground by nightfall.', 'Mandibles'),
+  V('tomb-wrapper', 'Tomb Wrapper', 2, 9, 'mummy', 42, 140, NIGHT, 'Climbs out of buried tombs once the dunes cool at night.', 'Grasp'),
+  // Forest (Briarwood), in the thick of the trees.
+  V('briar-snapper', 'Briar Snapper', 1, 10, 'flytrap', 110, 340, { near: 'forest' }, 'Waits rooted in the undergrowth with its jaws open. Do not step there.', 'Snap'),
+  V('thornback-weaver', 'Thornback Weaver', 1, 1, 'spider', 100, 60, { near: 'forest' }, 'Strings webs from trunk to trunk deep in the wood.', 'Venom Fang', 'spikes'),
+  V('bramble-bear', 'Bramble Bear', 1, 14, 'bear', 24, 40, { near: 'forest', solo: true }, 'The biggest thing in Briarwood, and it knows it.', 'Maul', 'moss'),
+  // Ocean: out on the water, and some along the coast.
+  V('reefjaw', 'Reefjaw', HOME.Sea, 6, 'fish', 205, 0, { water: 'sea' }, 'A shark that follows boats for scraps, and sometimes for sailors.', 'Bite'),
+  V('lanternfin', 'Lanternfin', HOME.Sea, 6, 'fish', 236, 60, { water: 'sea', time: 'night' }, 'A deep-water shark that surfaces at night, glowing spots and all.', 'Bite', 'glow'),
+  V('shell-titan', 'Shell Titan', HOME.Sea, 7, 'turtle', 140, 45, { water: 'shore', solo: true }, 'A turtle as big as a cottage, with a reef on its back. Comes ashore to rest.', 'Shell Slam', 'coral'),
+  V('tide-octo', 'Tide Octo', HOME.Sea, 7, 'octo', 352, 30, { water: 'shore' }, 'Crawls out of the surf to raid the tide pools.', 'Tentacle Whip'),
+  V('moon-jelly', 'Moon Jelly', HOME.Sea, 0, 'jelly', 220, 190, { water: 'shore', time: 'night' }, 'Rises on moonlit nights and drifts onto the beaches.', 'Sting'),
+  // Lava fields (the Ember Ruins' volcanic land); most need lava close by.
+  V('magma-brute', 'Magma Brute', 5, 9, 'elemental', 10, 30, { near: 'lava' }, 'Climbs out of the lava pools, still molten inside.', 'Molten Fist'),
+  V('cinder-salamander', 'Cinder Salamander', 5, 15, 'lizard', 4, 40, { near: 'lava' }, 'Swims in lava like a newt in a pond.', 'Fire Bite', 'flame'),
+  V('magmaw', 'Magmaw', 5, 6, 'worm', 2, 30, { near: 'lava', solo: true }, 'A worm that tunnels through cooling lava. The ground glows where it went.', 'Engulf', 'flame'),
+  V('ash-crawler', 'Ash Crawler', 5, 13, 'centipede', 20, 32, ANY, 'A centipede as long as a cart, black with soot and glowing at the joints.', 'Sting'),
+  V('ember-toad', 'Ember Toad', 5, 0, 'hopper', 18, 50, { near: 'lava' }, 'Sits by the lava pools to keep warm, and spits sparks.', 'Tongue Lash'),
+  V('cinder-shade', 'Cinder Shade', 5, 2, 'ghost', 16, 30, { time: 'night' }, 'The ghost of a burned city, glowing like an ember after dark.', 'Searing Touch'),
+  // Mountains (the Highlands: high ground in any land).
+  V('frostmane-yeti', 'Frostmane Yeti', HOME.Highlands, 9, 'yeti', 200, 190, { minAlt: 0.45, solo: true }, 'Lives above the snow line. Its roar starts avalanches.', 'Avalanche'),
+  V('crag-ram', 'Crag Ram', HOME.Highlands, 14, 'ram', 32, 40, { minAlt: 0.35 }, 'Leaps from ledge to ledge and butts anything on its path.', 'Headbutt'),
+  V('peak-eagle', 'Peak Eagle', HOME.Highlands, 15, 'eagle', 28, 46, { minAlt: 0.35, time: 'day' }, 'Circles the summits on the warm winds of the day.', 'Stoop'),
+  V('crag-weaver', 'Crag Weaver', HOME.Highlands, 1, 'spider', 214, 50, { minAlt: 0.35, time: 'night' }, 'Spins webs across mountain passes after dark.', 'Venom Fang', 'rocks'),
+  V('rune-brute', 'Rune Brute', HOME.Highlands, 9, 'elemental', 222, 190, { minAlt: 0.45 }, 'A mountain\'s heart of stone, held together by old blue runes.', 'Rune Fist'),
+  // Elsewhere.
+  V('mire-toad', 'Mire Toad', HOME.Riverbanks, 0, 'hopper', 92, 30, ANY, 'A warty toad the size of a dog. Its tongue is faster than an arrow.', 'Tongue Lash'),
+  V('sky-heron', 'Sky Heron', HOME.Riverbanks, 5, 'heron', 205, 36, DAY, 'Stalks the shallows by day on long legs, stabbing with its bill.', 'Spear Bill'),
+  V('rimeback-tortoise', 'Rimeback Tortoise', 4, 7, 'turtle', 196, 200, { solo: true }, 'Carries a glacier on its back. Very slow, very hard to hurt.', 'Shell Slam', 'frost'),
+  V('tidepool-snail', 'Tidepool Snail', 6, 0, 'snail', 176, 330, ANY, 'Its shell is a little rock pool, with tiny crabs living in it.', 'Slime Spit', 'bubbles'),
+];
+
+export const SPECIES: readonly Species[] = [...BIOMES, ...TERRAIN, ...SEA, ...ISLE, ...VARIETY];
 const BY_ID = new Map(SPECIES.map(s => [s.id, s]));
 const BY_NAME = new Map(SPECIES.map(s => [s.name, s]));
 export const speciesById = (id: string | undefined) => id ? BY_ID.get(id) : undefined;
@@ -206,8 +331,11 @@ export const localsOf = (home: number) => LOCALS[home] ?? [];
 export const raresOf = (home: number) => RARES[home] ?? [];
 export const bossOf = (home: number) => SPECIES.find(s => s.home === home && s.rank === 'boss');
 export const speciesOf = (home: number) => SPECIES.filter(s => s.home === home);
-/** The kinds of monster (family names) a biome's spawn table yields: quest boards ask for these. */
-export const homeFamilies = (home: number) => [...new Set(localsOf(home).map(s => s.family))];
+/** The kinds of monster (family names) a home yields at any hour: quest boards ask for these. */
+export const homeFamilies = (home: number) => [...new Set(EVERYDAY[home].map(s => s.family))];
+/** A home's locals that spawn whenever it does (no time, terrain or altitude need): group members and spawns without a context. */
+const EVERYDAY = HOMES.map((_, h) => LOCALS[h].filter(everyday));
+export const everydayOf = (home: number) => EVERYDAY[home] ?? [];
 
 /** Chance that a fight is a home's rare variant (t416u: "about 2% of fights", with a sparkle tell). */
 export const RARE_CHANCE = 0.02;
@@ -217,16 +345,26 @@ export const RARE_CHANCE = 0.02;
  * the spawn; `local` optionally names the local the terrain already chose (the Highlands' and
  * Riverbanks' altitude / wetness species, bigworld/fauna.ts). Only the home's locals and rares come out.
  */
-export function spawnSpecies(home: number, rRare: number, rPick: number, local?: string): Species {
-  const rares = raresOf(home), locals = localsOf(home);
+export function spawnSpecies(home: number, rRare: number, rPick: number, local?: string, ctx?: SpawnCtx, rFeature = 1): Species {
+  const rares = raresOf(home), all = localsOf(home);
+  // With a spawn context: every local whose rule fits it; without: the everyday ones.
+  const locals = ctx ? all.filter(s => canSpawn(s, ctx)) : everydayOf(home);
   const pick = <T>(a: readonly T[]) => a[Math.min(a.length - 1, Math.floor(rPick * a.length))];
-  if (!locals.length || (rares.length && rRare < RARE_CHANCE)) return pick(rares.length ? rares : locals);
+  const rareOk = ctx ? rares.filter(s => canSpawn(s, ctx)) : rares;
+  if (rareOk.length && rRare < RARE_CHANCE) return pick(rareOk);
+  if (!locals.length) return pick(rares.length ? rares : all.length ? all : [SPECIES[0]]);
   const named = local ? locals.find(s => s.name === local) : undefined;
-  return named ?? pick(locals);
+  if (named) {
+    // A Highlands or Riverbanks local the terrain chose: half the time one of the home's rule-bound
+    // species that fits here instead (the yeti above the snow line, the heron by day).
+    const featured = locals.filter(s => s.rule && s !== named);
+    return featured.length && rFeature < 0.5 ? featured[Math.min(featured.length - 1, Math.floor(rFeature * 2 * featured.length))] : named;
+  }
+  return pick(locals);
 }
 
-/** A biome's locals for a group member (no rares: a rare always comes alone). */
-export function groupSpecies(home: number, r: number) {
-  const locals = localsOf(home).filter(s => !s.special);
+/** A home's locals for a group member (no rares, solo giants or hand-drawn sea monsters; with a context, only those its rule allows). */
+export function groupSpecies(home: number, r: number, ctx?: SpawnCtx) {
+  const locals = (ctx ? localsOf(home).filter(s => canSpawn(s, ctx)) : everydayOf(home)).filter(s => !s.special && !s.rule?.solo);
   return locals.length ? locals[Math.min(locals.length - 1, Math.floor(r * locals.length))] : undefined;
 }

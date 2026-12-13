@@ -12,6 +12,7 @@ import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, type Dress, type View } from './hero-hd';
 import type { Facing } from './walk-facing';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
+import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
 export { POSE } from './hero-hd';
 export { resOf } from './pix';
@@ -823,7 +824,9 @@ export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress
 
 export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost';
   /** t416u: the species (monsters/species.ts): its trait overlay and accent hue, and a rare's sparkle tell. */
-  species?: string; trait?: Trait; hue2?: number; shiny?: boolean }
+  species?: string; trait?: Trait; hue2?: number; shiny?: boolean;
+  /** Monster variety: a body plan of its own (monsters/bodies.ts) instead of its family's; unknown ids draw the family. */
+  body?: string }
 export const ARCHETYPES: string[] = [
   'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
   'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',
@@ -1209,10 +1212,10 @@ const monsterCache = new Map<string, Sprite>();
 /** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
 const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0): Sprite {
+function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0, bodyId?: string, act = 0): Sprite {
   const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
-    const base = remember(cache, `${arch}|${hue}|${size}|${f}|${seed}|0|${res}|${trait ?? ''}|${hue2}`, cap, () => buildMonster(arch, hue, size, f, seed, false, res, trait, hue2));
+    const base = remember(cache, monsterKey(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act), cap, () => buildMonster(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act));
     const c = document.createElement('canvas');
     c.width = base.c.width;
     c.height = base.c.height;
@@ -1223,6 +1226,8 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     x.fillRect(0, 0, c.width, c.height);
     return { c, ox: base.ox, oy: base.oy };
   }
+  const body = bodyOf(bodyId);
+  if (body) return buildBody(body, hue, size, f, seed, res, trait, hue2, act);
   // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
   // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   const k = SIZE_K[size];
@@ -1263,17 +1268,70 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
   return sprite(b);
 }
 
-export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean) {
+/** Monster variety: a body plan's sprite (monsters/bodies.ts), with the species' accent and trait. */
+function buildBody(body: Body, hue: number, size: 1 | 2 | 3, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number): Sprite {
+  const k = SIZE_K[size] * (body.scale ?? 1);
+  const W = (Math.ceil((body.w ?? 32) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
+  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  b.ds = res;
+  const r = rng(seed * 7919 + hue * 131 + 29);
+  const M: BodyMats = {
+    A: b.mat(ramp(hue, 0.6, 0.52)),
+    B: b.mat(ramp(toward(hue, 55, 30), 0.5, 0.7)),
+    D: b.mat(ramp(toward(hue, 250, 20), 0.42, 0.34)),
+    G: b.mat(ramp(hue2, 0.85, 0.6)),
+    bone: b.mat(BONE),
+    eye: b.mat(EYES[Math.floor(r() * EYES.length)]),
+    metal: b.mat(METAL),
+    white: b.mat(WHITE),
+    red: b.mat(CRIMSON),
+    dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
+  };
+  body.draw(b, M, f, act, r);
+  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);
+  return sprite(b);
+}
+
+const monsterKey = (arch: number, hue: number, size: number, f: number, seed: number, flash: boolean, res: number, trait: Trait | undefined, hue2: number, body: string | undefined, act: number) =>
+  `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}|${trait ?? ''}|${hue2}|${body ?? ''}|${act}`;
+
+/** Monster poses (monster variety): standing still, on the move, an attack's wind-up and its strike. */
+export const ACT = { Idle: 0, Walk: 1, Windup: 2, Strike: 3 } as const;
+
+/**
+ * Draw a monster with its feet at the origin, facing left. `act` (ACT) picks the pose: body plans
+ * (monsters/bodies.ts) have their own idle, walk and attack frames; the classic family bodies keep
+ * their one cycle and squash and stretch into an attack.
+ */
+export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean, act = 0) {
   const arch = ((Math.floor(kind.archetype) % 16) + 16) % 16;
   const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
   const size = kind.size === 2 || kind.size === 3 ? kind.size : 1;
-  const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
+  const body = bodyOf(kind.body), bodyId = body ? kind.body : undefined;
   const res = resOf(ctx);
-  const f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
   const seed = (kind.seed >>> 0) & 15;
-  const trait = kind.trait, hue2 = trait ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
-  const s = remember(res > 1 ? monsterHdCache : monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}|${trait ?? ''}|${hue2}`, res > 1 ? 200 : 640,
-    () => buildMonster(arch, hue, size, f, seed, flash, res, trait, hue2));
+  const trait = kind.trait, hue2 = trait || body ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
+  let f: number, a = 0;
+  if (body) {
+    // Attack poses hold two frames (a flutter at most); idling runs slower than walking.
+    a = act >= 2 && act <= 3 ? act : act === 1 ? 1 : 0;
+    const fast = (body.fast ?? 5) * (a === 0 ? 0.6 : 1);
+    const t = Math.max(0, phase) * fast;
+    f = a >= 2 ? (Math.floor(t) % 2) * 2 : res > 1 ? (Math.floor(t * 2) % 8) / 2 : Math.floor(t) % 4;
+  } else {
+    const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
+    f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
+  }
+  const s = remember(res > 1 ? monsterHdCache : monsterCache, monsterKey(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a), res > 1 ? 240 : 640,
+    () => buildMonster(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a));
+  if (!body && act >= 2) {
+    // Classic bodies: gather (wide and low) for the wind-up, stretch tall into the strike.
+    ctx.save();
+    if (act === 2) ctx.scale(1.08, 0.92); else ctx.scale(0.93, 1.08);
+    blitAt(ctx, s, res);
+    ctx.restore();
+    return;
+  }
   blitAt(ctx, s, res);
 }
 

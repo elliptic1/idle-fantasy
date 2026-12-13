@@ -1421,6 +1421,15 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
  * 0 lunge/bite, 1 charge (wind back, then rush), 2 spit (rear back, snap forward),
  * 3 spell (stays put), 4 guardian flurry (close in, hop between blows).
  */
+/**
+ * [variety] Foe j's pose this frame (art.ts ACT): its attack's wind-up (2) and strike (3) while its
+ * own attack plays, else idle (0).
+ */
+export function foeAct(b: BattleView, j = 0) {
+  if (b !== battleRef || !cur.active || cur.kind !== 1 || cur.tgt !== j) return 0;
+  return cur.t < 0.32 ? 2 : cur.t < 0.8 ? 3 : 0;
+}
+
 function attackReach(style: number, u: number) {
   if (style === 0) return u < 0.45 ? 0.45 * ease(u / 0.45) : 0.45 * (1 - ease((u - 0.45) / 0.55));
   if (style === 1) {

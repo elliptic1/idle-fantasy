@@ -347,6 +347,28 @@ export class Chart {
     return n ? { wet: wet / n, marsh: marsh / n, snow: snow / n } : { wet: 0, marsh: 0, snow: 0 };
   }
 
+  /**
+   * Monster variety spawn rules (monsters/species.ts nearKinds): tiles of sea (and shallows), lava,
+   * forest, sand and snow within r tiles of p, and how many tiles were looked at.
+   */
+  terrainCounts(p: V3, r = 8) {
+    const out = { n: 0, sea: 0, lava: 0, forest: 0, sand: 0, snow: 0 };
+    const c = this.toChart(p);
+    if (!c) return out;
+    const x0 = Math.floor(c.x), y0 = Math.floor(c.y);
+    for (let y = y0 - r; y <= y0 + r; y++) for (let x = x0 - r; x <= x0 + r; x++) {
+      if (x < 0 || y < 0 || x >= this.n || y >= this.n) continue;
+      const t = this.tiles[y * this.n + x];
+      out.n++;
+      if (t === Tile.Sea || t === Tile.Shallows) out.sea++;
+      else if (t === Tile.Lava) out.lava++;
+      else if (t === Tile.Forest) out.forest++;
+      else if (t === Tile.Sand) out.sand++;
+      else if (t === Tile.Snow) out.snow++;
+    }
+    return out;
+  }
+
   /** Props (trees, rocks, reeds...) within r tiles of p: 0 in a clearing (encounters prefer those). */
   crowd(p: V3, r = 3) {
     const c = this.toChart(p);

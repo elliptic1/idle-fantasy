@@ -10,7 +10,7 @@ import { ledger } from './analytics/ledger';
 import { itemCard, type ItemCard } from './ui/lootCard';
 import { CampScene, CAMP_CLOSER, SEATS, TENTS, tentCount } from './camp-scene';
 import { campLayers } from './camp-draw';
-import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
+import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ACT, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { FacingTracker, facingFrom, facingToward, type Facing } from './walk-facing';
 import { drawTownsperson, FOLK_LOOK, NPC_LOOK } from './townsfolk';
 import { BIOMES } from './palettes';
@@ -89,7 +89,7 @@ import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensu
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
-  boatPose, drawHero, drawHeroFacing, drawShots, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
+  boatPose, drawHero, drawHeroFacing, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
   spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
@@ -114,7 +114,7 @@ import { pickRumour, placeById, placesOf, STARFORGE_BOSS, STARFORGE_ID, type Pla
 // [t416u] region-exclusive monsters, the bestiary and the secret isle
 import { guardianLook, memberOf, spawnHome, wildSpecies } from './monsters/spawn';
 import { seeMonster, winMonster } from './monsters/bestiary';
-import { HOME, localsOf, raresOf, speciesById } from './monsters/species';
+import { HOME, isNight, localsOf, NEAR_RADIUS, nearKinds, raresOf, speciesById, type SpawnCtx } from './monsters/species';
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
 // KO and healing between fights (2026-12-11, Todd: FF rules): vitals.ts rules, the KO sled, springs.
@@ -221,9 +221,9 @@ export const STUCK_LONG = 45, STUCK_LONG_NET = 8;
 export const STUCK_EFFICIENCY = 0.15;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
-function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean) {
+function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean, act = 0) {
   if (look.special) seaMonster(ctx, look.special, look.size, clock, flash);
-  else monster(ctx, look, clock, flash);
+  else monster(ctx, look, clock, flash, act);
   if (look.shiny) sparkle(ctx, look.size, clock, look.seed);   // [t416u] a rare's tell
 }
 
@@ -3191,13 +3191,16 @@ export class World {
       // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
       const isle = inIsle(g.seed, p);
       const fauna: FaunaPick = sea || isle || gentle ? { kind: 'biome' } : this.faunaAt(p, roll);
-      const home = spawnHome(pal, sea, isle, fauna);
-      const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2);
+      // [variety] The hour and the ground round the spawn decide which rule-bound species may come
+      // (monsters/species.ts canSpawn): night or day ones, lava, forest, sand, sea and mountain ones.
+      const sctx = this.spawnCtx(p, sea);
+      const home = spawnHome(pal, sea, isle, fauna, gentle ? undefined : sctx, (hash(g.seed, roll, 417) % 10000) / 10000);
+      const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2, sctx);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
-      // A rare always comes alone; so do sea monsters with their own art (kraken, ghost ship).
-      const count = special || rare ? 1 : n;
-      if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home);
+      // A rare always comes alone; so do sea monsters with their own art (kraken, ghost ship) and the giants.
+      const count = special || rare || wild.species.rule?.solo ? 1 : n;
+      if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home, sctx);
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
       enemy.traits = foeTraits(g.seed, roll, archetype);
       const wanted = questWants(g, [enemy.look, ...(enemy.group ?? []).map(m => m.look)].map(l => l.special ?? ARCHETYPES[l.archetype] ?? 'Beast'), pal, this.boat);
@@ -3566,14 +3569,14 @@ export class World {
    * kind (a pack), the rest are other locals of the same bestiary home (the blended biome's, the
    * sea's or the isle's), laid out on the battle stage by foe-group.ts. Stats stay level-based.
    */
-  private rollGroup(e: Target, n: number, roll: number, home: number) {
+  private rollGroup(e: Target, n: number, roll: number, home: number, sctx?: SpawnCtx) {
     // [t416u] Members are locals of the same home (monsters/species.ts): the biome's, the sea's or the isle's.
     const lead: MemberSpec = { look: e.look, name: e.name.replace(/^Great /, ''), side: 0, fwd: 0 };
     const members: MemberSpec[] = [lead];
     for (let k = 1; k < n; k++) {
       const r = hash(roll, k, 41);
       // Pack: the leader's kind (a Great leader's pack are ordinary-sized kin); else another local.
-      const other = r % 100 < 55 ? null : memberOf(home, r >>> 8, r);
+      const other = r % 100 < 55 ? null : memberOf(home, r >>> 8, r, sctx);
       members.push(other ? { ...other, side: 0, fwd: 0 } : { look: { ...e.look, size: 1, seed: r }, name: lead.name, side: 0, fwd: 0 });
     }
     const slots = groupSlots(members.map(m => m.look.size));
@@ -3598,6 +3601,12 @@ export class World {
     if (!slots) return undefined;
     members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
     return members;
+  }
+
+  /** [variety] The spawn rules' view of a spawn at p (monsters/species.ts SpawnCtx): the hour, the water, the ground round it. */
+  private spawnCtx(p: V3, sea: boolean): SpawnCtx {
+    const alt = sea ? 0 : Math.max(0, this.chart.altAt(p)) / ALT_MAX;
+    return { night: isNight(this.light), sea, near: nearKinds(this.chart.terrainCounts(p, NEAR_RADIUS)), alt };
   }
 
   /** Altitude/water species for a spawn at p, or { kind: 'biome' } for the regional roster. */
@@ -3904,7 +3913,7 @@ export class World {
     const hit = jb.foeTurn(g, pain, cap);
     if (!hit) return;
     queueFoeTurn(b, hit.target, Math.max(1, Math.round(hit.frac * heroHp(g, hit.target))), hit.frac, 1,
-      foeStyle(m.look.archetype, false), attackName(m.look.archetype, false), m.look.hue, j,
+      foeStyle(m.look.archetype, false), speciesById(m.look.species)?.attack ?? attackName(m.look.archetype, false), m.look.hue, j,
       { blocked: hit.blocked, covered: hit.covered });
   }
 
@@ -4454,6 +4463,8 @@ export class World {
         ctx.globalAlpha = 1;
         const fade = (render: () => void) => () => { ctx.globalAlpha = 1 - sf; render(); ctx.globalAlpha = 1; };
         this.foeMap = [];
+        // [variety] On the move (giving chase) it walks; otherwise it idles where it stands.
+        const moving = e.chase && !e.left ? ACT.Walk : ACT.Idle;
         if (e.group) {
           // [groups] the whole group on the map in its stage formation, shrunk to a cluster (back row behind).
           const g0 = e.group;
@@ -4464,12 +4475,12 @@ export class World {
           }
           for (let j = g0.length - 1; j >= 0; j--) {
             const m = g0[j], fm = this.foeMap[j];
-            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false)));
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false, moving)));
           }
         } else {
           const k = s.k * (e.look.size === 1 ? 0.85 : 1);
           this.foeMap = [{ x: s.x, y: s.y, k }];
-          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false)));
+          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)));
         }
       }
     }
@@ -5219,7 +5230,7 @@ export class World {
         ctx.save();
         foePose(ctx, b, j);   // its lunge, the recoil when struck, and its knockout
         if (j === 0) ctx.globalAlpha *= beat;
-        foe(ctx, m.look, this.clock + j * 0.37, false);   // no white flash: recoil + sparks instead
+        foe(ctx, m.look, this.clock + j * 0.37, false, foeAct(b, j));   // no white flash: recoil + sparks instead
         foeHits(ctx, b, j);
         ctx.restore();
         if (up) {
