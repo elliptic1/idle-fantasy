@@ -355,7 +355,8 @@ export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
   // isle (its Molten Sea ring and landing were laid out on it), the ground is world gen 7's as it was
   // (its ranges, woods and meadows; no keep zones or valleys), blending into the climate planet beyond.
   const old = oldCountry(seed, p);
-  if (old > 0) { pass += (pass0 - pass) * old; m += (moist0 - m) * old; }
+  if (old >= 1) { pass = pass0; m = moist0; }   // exactly (a blend by 1 is not bit-exact)
+  else if (old > 0) { pass += (pass0 - pass) * old; m += (moist0 - m) * old; }
   out[o + 2] = pass;
   out[o + 4] = Math.max(0, Math.min(1, m));
   out[o + 5] = t;
@@ -363,10 +364,13 @@ export function fieldsAt(seed: number, p: V3, out: Float32Array, o: number) {
 /** The old country (fieldsAt): world gen 7's ground within OLD_IN tiles of home, blending out by OLD_OUT;
  *  round the Starforge's isle the same within OLD_ISLE_IN / OLD_ISLE_OUT tiles of its Molten Sea. */
 export const OLD_IN = 1500, OLD_OUT = 3000, OLD_ISLE_IN = 300, OLD_ISLE_OUT = 2500;
+/** The home part of the old country: 1 within OLD_IN tiles of home, 0 beyond OLD_OUT. */
+export function homeOld(seed: number, p: V3) {
+  return 1 - band01((angle(p, planet(seed).spawn) * RADIUS - OLD_IN) / (OLD_OUT - OLD_IN));
+}
 /** 1 in the old country, 0 beyond, smooth between. */
 export function oldCountry(seed: number, p: V3) {
-  const pl = planet(seed);
-  let w = 1 - band01((angle(p, pl.spawn) * RADIUS - OLD_IN) / (OLD_OUT - OLD_IN));
+  let w = homeOld(seed, p);
   if (w < 1) {
     const c = isleCentre(seed);
     if (c) w = Math.max(w, 1 - band01((angle(p, c) * RADIUS - MOAT_OUT - OLD_ISLE_IN) / (OLD_ISLE_OUT - OLD_ISLE_IN)));
@@ -1199,8 +1203,12 @@ function lakeDrowns(seed: number, c: number, r: number) {
   return v;
 }
 
-function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBlock {
-  const key = `${seed}:${face}:${bx}:${by}`;
+/**
+ * Drainage block (bx, by) of a face. old: world gen 7's (its fields, its rain, no planet rivers or
+ * lakes to join), for the streams of the old country round home (oldStreams).
+ */
+function hydroBlock(seed: number, face: number, bx: number, by: number, old = false): HydroBlock {
+  const key = `${seed}:${face}:${bx}:${by}${old ? ':L' : ''}`;
   const hit = hydroCache.get(key);
   if (hit) { hydroCache.delete(key); hydroCache.set(key, hit); return hit; }
   const pl = planet(seed);
@@ -1209,17 +1217,19 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
   const alt = new Float32Array(n), rain = new Float32Array(n), down = new Int32Array(n), acc = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     // Cell centre on the lattice (cell size 64 = 16 lattice steps).
-    latticePoint(seed, face, (x0 + x) * (HC / LATTICE) + HC / LATTICE / 2, (y0 + y) * (HC / LATTICE) + HC / LATTICE / 2, hydroOne, 0);
+    if (old) legacy++;
+    try { latticePoint(seed, face, (x0 + x) * (HC / LATTICE) + HC / LATTICE / 2, (y0 + y) * (HC / LATTICE) + HC / LATTICE / 2, hydroOne, 0); }
+    finally { if (old) legacy--; }
     const k = y * w + x;
     // Drainage surface: the terrain altitude plus a gentle uncapped tilt with elevation, so flat plateaus
     // still drain toward the coast instead of all becoming basins.
     alt[k] = hydroOne[0] < pl.seaLevel ? -1 : altitudeOf(hydroOne[0], hydroOne[1], hydroOne[2], pl.seaLevel) + (hydroOne[0] - pl.seaLevel) * 12;
     // World gen 8: the climate's rain (dry deserts send few streams), none off frozen ground.
-    rain[k] = 2 * hydroOne[4] ** 1.5 * band01((hydroOne[5] + 8) / 8) * (HC / CHUNK) ** 2; // catchment in chunk-cell units
+    rain[k] = (old ? 0.5 + hydroOne[4] : 2 * hydroOne[4] ** 1.5 * band01((hydroOne[5] + 8) / 8)) * (HC / CHUNK) ** 2; // catchment in chunk-cell units
   }
   // Sinks: the cells a planet river's line crosses (joined at a point on the line) and a planet lake's middle.
   const sink = new Uint8Array(n), jx = new Float32Array(n).fill(NaN), jy = new Float32Array(n).fill(NaN);
-  const pw = planetWater(seed, face, x0 * HC, y0 * HC, x1 * HC, y1 * HC, 0);
+  const pw: PlanetWater = old ? { rivers: [], lakes: [] } : planetWater(seed, face, x0 * HC, y0 * HC, x1 * HC, y1 * HC, 0);
   for (const rv of pw.rivers) {
     const steps = Math.max(1, Math.ceil(rv.len / 16));
     for (let s = 0; s <= steps; s++) {
@@ -1313,8 +1323,8 @@ export interface HydroCell {
   join: { x: number; y: number } | null;
 }
 /** Hydrology of cell (face, ci, cj): altitude, catchment and the downstream cell (from its own block). */
-export function hydroCell(seed: number, face: number, ci: number, cj: number): HydroCell {
-  const b = hydroBlock(seed, face, Math.floor(ci / HBLOCK), Math.floor(cj / HBLOCK));
+export function hydroCell(seed: number, face: number, ci: number, cj: number, old = false): HydroCell {
+  const b = hydroBlock(seed, face, Math.floor(ci / HBLOCK), Math.floor(cj / HBLOCK), old);
   const k = (cj - b.y0) * b.w + (ci - b.x0);
   const d = b.down[k];
   return {
@@ -1326,9 +1336,17 @@ export function hydroCell(seed: number, face: number, ci: number, cj: number): H
 
 interface WaterFeatures {
   /** fords: planet rivers have a ford every `fordEvery` tiles of their length (0: streams, a ford mid-segment). */
-  rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean; len: number; fordEvery: number }[];
-  lakes: { x: number; y: number; r: number }[];
-  deltas: { x: number; y: number; r: number }[];
+  rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean; len: number; fordEvery: number; old?: boolean }[];
+  lakes: { x: number; y: number; r: number; old?: boolean }[];
+  deltas: { x: number; y: number; r: number; old?: boolean }[];
+}
+/**
+ * Hydro cell (face, ci, cj) is in the old country round home (oldCountry, home only): its streams
+ * and ponds are world gen 7's, from world gen 7's own drainage, drawn as world gen 7 drew them
+ * (old saves and every new game start there). Decided per cell, so a stream never breaks at a chunk edge.
+ */
+export function oldStreams(seed: number, face: number, ci: number, cj: number) {
+  return homeOld(seed, fromFace(face, ci * HC + HC / 2, cj * HC + HC / 2)) >= 0.5;
 }
 /** A planet river has a ford this often (tiles along it) where it is narrow enough to be River tiles. */
 const RIVER_FORD_EVERY = 240;
@@ -1347,6 +1365,19 @@ function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatu
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const ci = hi + dx, cj = hj + dy;
     if (ci < 0 || cj < 0 || ci >= CELLS || cj >= CELLS) continue;
+    if (oldStreams(seed, face, ci, cj)) {
+      // World gen 7's streams and ponds (its waterOf, as it was).
+      const c = hydroCell(seed, face, ci, cj, true);
+      if (c.sea || c.alt < 0) continue;
+      if (c.basin && c.acc >= LAKE_ACC) out.lakes.push({ x: mid(ci), y: mid(cj), r: Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC)), old: true });
+      if (c.acc < RIVER_ACC || !c.down) continue;
+      const w = Math.min(4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
+      const down = hydroCell(seed, face, c.down.ci, c.down.cj, true);
+      const bx = mid(c.down.ci), by = mid(c.down.cj);
+      out.rivers.push({ ax: mid(ci), ay: mid(cj), bx, by, w, ford: w < 3, len: Math.hypot(bx - mid(ci), by - mid(cj)), fordEvery: 0, old: true });
+      if (down.sea) out.deltas.push({ x: (mid(ci) + bx) / 2, y: (mid(cj) + by) / 2, r: 4 + w * 3, old: true });
+      continue;
+    }
     const c = hydroCell(seed, face, ci, cj);
     if (c.sea || c.alt < 0 || !c.reaches || c.join) continue;
     // Ponds fill depressions; their outflow continues as a stream below.
@@ -1413,7 +1444,22 @@ export function keepClear(seed: number, face: number, i: number, j: number): V3[
  * rivers as open water), deltas, snow where it is below freezing and marsh on wet lowland. Next to a
  * place or lair a river is crossed by a bridge and lakes and deltas stay off.
  */
-function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, _z: number, keep: V3[]): Tile {
+/** Chunk (face, cx, cy) lies wholly in the home old country (homeOld 1 at its middle): world gen 7's flowers and snow line there. */
+const oldChunks = new Map<string, boolean>();
+function oldChunk(seed: number, face: number, cx: number, cy: number) {
+  const key = `${seed}:${face}:${cx}:${cy}`;
+  let v = oldChunks.get(key);
+  if (v === undefined) {
+    v = homeOld(seed, fromFace(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2)) >= 1;
+    if (oldChunks.size > 8192) oldChunks.clear();
+    oldChunks.set(key, v);
+  }
+  return v;
+}
+function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, z: number, keep: V3[]): Tile {
+  // Right round home the ground is world gen 7's as it was: its flowers (gen 8 has none on the dry or cold ground).
+  const old = oldChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  if (old && base === Tile.Ground && f[4] < 0.43 && (ihash(seed ^ 0xf10, i, j) & 15) === 0) base = Tile.Flowers;
   if (base === Tile.Sea || base === Tile.Shallows) return base;
   const alt = altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
   let clear = ds < 12;
@@ -1423,11 +1469,27 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
   }
   if (base !== Tile.Mountain && (wf.rivers.length || wf.lakes.length || wf.deltas.length)) {
     const [x, y] = waterWarp(seed, i, j);
+    // World gen 7's streams (oldStreams): its warp, and nothing of them beside a kept place.
+    const x7 = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y7 = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
     if (!clear) for (const l of wf.lakes) {
+      const lx = l.old ? x7 : x, ly = l.old ? y7 : y;
       const r = l.r * (l.r > 40 ? 0.84 + 0.3 * vn2(seed ^ 0x1b, x / (l.r * 0.3), y / (l.r * 0.3)) : 0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
-      if ((x - l.x) ** 2 + (y - l.y) ** 2 < r * r) return Tile.Shallows;
+      if ((lx - l.x) ** 2 + (ly - l.y) ** 2 < r * r) return Tile.Shallows;
+    }
+    if (!clear) for (const rv of wf.rivers) {
+      if (!rv.old) continue;
+      const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, L2 = vx * vx + vy * vy;
+      const t = Math.max(0, Math.min(1, ((x7 - rv.ax) * vx + (y7 - rv.ay) * vy) / L2));
+      const dx = x7 - (rv.ax + vx * t), dy = y7 - (rv.ay + vy * t);
+      if (dx * dx + dy * dy < Math.max(0.75, rv.w / 2) ** 2) {
+        if (rv.w >= 3) return Tile.Shallows;
+        if (base === Tile.Road) return Tile.Bridge;
+        if (rv.ford && t > 0.35 && t < 0.65) return Tile.Ford;
+        return Tile.River;
+      }
     }
     for (const rv of wf.rivers) {
+      if (rv.old) continue;
       const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, L2 = vx * vx + vy * vy;
       const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / L2)) : 0;
       const dx = x - (rv.ax + vx * t), dy = y - (rv.ay + vy * t);
@@ -1441,15 +1503,16 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
       }
     }
     if (!clear && base !== Tile.Cliff && base !== Tile.Road) for (const d of wf.deltas) {
-      if ((x - d.x) ** 2 + (y - d.y) ** 2 < d.r * d.r) return alt < 1 ? Tile.Sand : Tile.Marsh;
+      const dx = d.old ? x7 : x, dy = d.old ? y7 : y;
+      if ((dx - d.x) ** 2 + (dy - d.y) ** 2 < d.r * d.r) return alt < 1 ? Tile.Sand : Tile.Marsh;
     }
   }
   // World gen 8: snow where the ground is below freezing, from the climate's temperature and the
   // altitude (the polar ice, the northern ranges; the ranges toward the equator stay bare).
-  if ((base === Tile.Ground || base === Tile.Flowers || base === Tile.Forest) && snowy(f[5], alt)) return Tile.Snow;
+  if ((base === Tile.Ground || base === Tile.Flowers || base === Tile.Forest) && (old ? alt > snowLine(z, f[4]) : snowy(f[5], alt))) return Tile.Snow;
   if ((base === Tile.Ground || base === Tile.Flowers) && alt < 3 && f[4] > 0.56 && !clear) return Tile.Marsh;
   // World gen 8: the swamps (the climate's wettest lowlands) are fen and mire among the trees.
-  if (base === Tile.Forest && alt < 3 && f[4] > 0.8 && !clear) return Tile.Marsh;
+  if (!old && base === Tile.Forest && alt < 3 && f[4] > 0.8 && !clear) return Tile.Marsh;
   return base;
 }
 
