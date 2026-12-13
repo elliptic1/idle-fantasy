@@ -23,8 +23,29 @@ const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const only = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
 
+/**
+ * In the page: a notice lasts ~2.5 s, less than a WebGL screenshot (or the boot's waits) can take. From
+ * now on, the first notice whose text matches `src` stays up (no replacement, no retract) until unpin().
+ */
+const pinWhen = src => {
+  const n = document.getElementById('notice');
+  const pin = () => {
+    if (window.__vqPinned || n.hidden || !new RegExp(src).test(n.textContent ?? '')) return;
+    window.__vqPinned = true;
+    n.classList.remove('leaving');
+    n.replaceChildren = () => {};
+    Object.defineProperty(n, 'hidden', { configurable: true, get: () => false, set: () => {} });
+    const st = document.createElement('style'); st.id = 'vq-pin';
+    st.textContent = '#notice.leaving { animation: none !important; pointer-events: auto !important; }';
+    document.head.append(st);
+  };
+  window.__vqObs?.disconnect();
+  window.__vqObs = new MutationObserver(pin);
+  window.__vqObs.observe(n, { childList: true, subtree: true, attributes: true });
+  pin();
+};
 /** Boot with a world set up in the page by `setup` (runs with the gen/sphere modules), reload, dismiss the title. */
-async function boot(setup, arg, zoom) {
+async function boot(setup, arg, zoom, pinRe) {
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true });
   const page = await ctx.newPage();
   page.on('pageerror', e => console.error('page error:', e.message));
@@ -34,34 +55,38 @@ async function boot(setup, arg, zoom) {
   if (zoom !== undefined) await page.evaluate(z => localStorage.setItem('idle-fantasy.zoom', String(z)), zoom);
   await page.reload({ waitUntil: 'load', timeout: 240000 });
   await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
+  if (pinRe) await page.evaluate(pinWhen, pinRe);
   await page.evaluate(() => { const w = window.__idle.world; w.nextEnemy = 1e9; w.enemy = null; w.nextChest = 1e9; });
   await page.waitForTimeout(2500);
   await page.mouse.click(206, 300);   // dismiss the title tap
   await page.evaluate(() => { const w = window.__idle.world; w.nextEnemy = 1e9; w.enemy = null; w.manualUntil = 0; });
   return { ctx, page, info };
 }
-/** Wait (up to `ms`) for a toast whose text matches `re`; returns its text or null. */
-const toastText = (page, re, ms = 30000) => page.waitForFunction(src => {
-  const n = document.getElementById('notice'), dock = document.querySelector('.notice-dock');
-  if (!n || dock?.dataset.held === '1') return null;
-  const cs = getComputedStyle(n), b = n.getBoundingClientRect(), t = n.textContent ?? '';
-  const ok = !n.hidden && cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.9 && b.height > 4 && new RegExp(src).test(t);
-  // A notice lasts ~2.5 s, less than a WebGL screenshot can take: pin the matched one until unpin().
-  if (ok) {
-    n.replaceChildren = () => {};
-    Object.defineProperty(n, 'hidden', { configurable: true, get: () => false, set: () => {} });
-    const st = document.createElement('style'); st.id = 'vq-pin';
-    st.textContent = '#notice.leaving { animation: none !important; pointer-events: auto !important; }';
-    document.head.append(st);
-  }
-  return ok ? t : null;
-}, re, { timeout: ms, polling: 100 }).then(async h => { await page.waitForTimeout(400); return h.jsonValue(); }).catch(() => null);
+/** Wait (up to `ms`) for a toast whose text matches `re`, pinned up (pinWhen); returns its text or null. */
+const toastText = async (page, re, ms = 30000) => {
+  await page.evaluate(pinWhen, re);
+  return page.waitForFunction(src => {
+    const n = document.getElementById('notice'), dock = document.querySelector('.notice-dock');
+    if (!n || dock?.dataset.held === '1' || !window.__vqPinned) return null;
+    const cs = getComputedStyle(n), b = n.getBoundingClientRect(), t = n.textContent ?? '';
+    return !n.hidden && cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.9 && b.height > 4 && new RegExp(src).test(t) ? t : null;
+  }, re, { timeout: ms, polling: 100 }).then(async h => { await page.waitForTimeout(400); return h.jsonValue(); }).catch(() => null);
+};
 const unpin = page => page.evaluate(() => {
   const n = document.getElementById('notice');
-  delete n.replaceChildren; delete n.hidden; document.getElementById('vq-pin')?.remove();
+  delete n.replaceChildren; delete n.hidden; document.getElementById('vq-pin')?.remove(); window.__vqPinned = false; window.__vqObs?.disconnect(); window.__vqObs = null;
   n.classList.add('leaving'); setTimeout(() => { n.hidden = true; }, 250);
 });
 const shot = async (page, name) => { const f = `${out}/${prefix}-${name}.png`; await page.screenshot({ path: f }); console.log(f); };
+
+/** Turn the party to face the Starforge's isle and hold that heading (as a drag does): the view looks at the lava. */
+const faceIsle = page => page.evaluate(async () => {
+  const S = await import('/src/bigworld/sphere.ts');
+  const P = await import('/src/bigworld/places.ts');
+  const w = window.__idle.world, g = window.__idle.game, c = P.placeById(g.seed, P.STARFORGE_ID).p, p = g.world.p;
+  const f = S.tangent(p, [c[0] - p[0], c[1] - p[1], c[2] - p[2]]);
+  g.world.f = f; w.pole = S.norm(S.cross(p, f)); g.world.pole = w.pole; w.path = []; w.manualUntil = w.clock + 1e6;
+});
 
 /** In the page: the party on the outer shore of the Molten Sea (or where it would be), facing the isle. */
 const atShore = async ([seed, vehicles, back, bearing, hold]) => {
@@ -86,6 +111,7 @@ try {
   // 1. The isle's shore, with the airship (nothing blocks: just the view), zoomed out.
   if (!only || only.has('isle')) {
     const { ctx, page, info } = await boot(atShore, [4242, { m: 1, canoe: 1, ship: 1, airship: 1 }, 10, 0.4, true], 1);
+    await faceIsle(page);
     await page.waitForTimeout(6000);
     console.log('isle', JSON.stringify(info));
     await shot(page, 'isle-shore-zoomed-out');
@@ -96,10 +122,12 @@ try {
   }
   // 2. The same shore without the airship: the block message and the quest; then Quests and the Map.
   if (!only || only.has('lava')) {
-    const { ctx, page, info } = await boot(atShore, [4242, { m: 1, canoe: 1, ship: 1 }, 8, 0.4]);
+    const { ctx, page, info } = await boot(atShore, [4242, { m: 1, canoe: 1, ship: 1 }, 8, 0.4], undefined, 'Molten Sea');
+    await faceIsle(page);
     console.log('lava', JSON.stringify(info), 'toast:', await toastText(page, 'Molten Sea'));
     await shot(page, 'lava-block-message');
     await unpin(page);
+    await page.evaluate(() => { window.__idle.world.manualUntil = 0; });   // let go: the party sets off for the maker
     const q = await page.evaluate(() => {
       const st = window.__idle.game.modules?.quests;
       return { quests: (st?.quests ?? []).map(q => `${q.id}:${q.title}:${q.state}`), dest: window.__idle.game.world.dest?.name ?? null, tracked: st?.tracked };
