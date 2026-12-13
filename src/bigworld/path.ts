@@ -32,6 +32,15 @@ const climbCost = (dh: number) => (dh > 0 ? CLIMB_K * dh : -DESCEND_K * dh);
 /** Altitudes for the climb cost only (no step refused), `per` tiles per grid cell: the long route's coarse grid. */
 export interface Climb { alt: ArrayLike<number>; per: number }
 
+/**
+ * A diagonal step from cell i to cell j past side cells a and b (mountains-wide): the walk going corner to
+ * corner really passes through one of them, with straight steps in and out, so one must allow both (a
+ * wall of rock between two tiers of a switchback, at either side cell, left the walk sliding up the wrong
+ * tier or circling its own cell when the planners and the line of sight took the laxer diagonal step).
+ */
+export const cornerOk = (alt: ArrayLike<number> | undefined, i: number, j: number, a: number, b: number) =>
+  !alt || (!tooSteep(alt, i, a, false) && !tooSteep(alt, a, j, false)) || (!tooSteep(alt, i, b, false) && !tooSteep(alt, b, j, false));
+
 export interface Cell { x: number; y: number }
 const SQRT2 = Math.SQRT2;
 
@@ -98,9 +107,7 @@ export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, 
         // No corner cutting past blocked tiles.
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
-        // Nor past a wall of rock between two tiers (mountains-wide): the walk going corner to corner
-        // brushes both side cells, and a step it cannot take there left it circling its own cell.
-        if (dx && dy && (tooSteep(alt, i, y * size + nx, false) || tooSteep(alt, i, ny * size + x, false))) continue;
+        if (dx && dy && !cornerOk(alt, i, j, y * size + nx, ny * size + x)) continue;
         const ng = g[i] + (dx && dy ? SQRT2 : 1) + (alt ? climbCost((alt[j] - alt[i]) / 4) : 0);
         if (ng < g[j]) { g[j] = ng; from[j] = i; push(ng + h(j), j); }
       }
@@ -122,7 +129,12 @@ export function lineClear(tiles: Uint8Array, size: number, x0: number, y0: numbe
     const i = y * size + x;
     if (BLOCKED[tiles[i]]) return false;
     // A wall of rock between two tiers of a switchback (no blocked tile, just a step) blocks the line too.
-    if (last >= 0 && i !== last && tooSteep(alt, last, i, last % size !== x && Math.floor(last / size) !== y)) return false;
+    if (last >= 0 && i !== last) {
+      const lx = last % size, ly = (last - lx) / size, diag = lx !== x && ly !== y;
+      if (tooSteep(alt, last, i, diag)) return false;
+      // Past a corner: by a side cell the walk can step into and out of (cornerOk), and not blocked.
+      if (diag && (BLOCKED[tiles[ly * size + x]] || BLOCKED[tiles[y * size + lx]] || !cornerOk(alt, last, i, ly * size + x, y * size + lx))) return false;
+    }
     last = i;
   }
   return true;
@@ -188,9 +200,7 @@ export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = s
         if (closed[j] || BLOCKED[tiles[j]]) continue;
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
-        // Nor past a wall of rock between two tiers (mountains-wide): the walk going corner to corner
-        // brushes both side cells, and a step it cannot take there left it circling its own cell.
-        if (dx && dy && (tooSteep(alt, i, y * size + nx, false) || tooSteep(alt, i, ny * size + x, false))) continue;
+        if (dx && dy && !cornerOk(alt, i, j, y * size + nx, ny * size + x)) continue;
         // A trail cell off its drawn path (Chart.path, pass 6) costs as open ground: the party keeps to the path.
         const cj = path && tiles[j] === Tile.Road && !path[j] ? cost[Tile.Ground] : cost[tiles[j]];
         const nd = dist[i] + ((dx && dy ? SQRT2 : 1) + (ca ? climbCost((ca[j] - ca[i]) * cs) : 0)) * cj;
