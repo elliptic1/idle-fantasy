@@ -43,7 +43,7 @@ export function forecast(g: Game, now: number, days = FORECAST_DAYS): ForecastEv
       // Parked at a boss door (a held destination) or at the end of the walk.
       if (d?.hold && d.name === r.arrived) { out.push({ at, kind: 'boss', place: r.arrived }); break; }
       out.push({ at, kind: 'arrive', place: r.arrived });
-      if (!d) break;
+      if (!d || d.id.startsWith('explore:')) break;   // reached an area to explore: it roams there from now on
     }
     if (!d) break;
     const done = 1 - chainLeft(w.p, d) / Math.max(1, total);

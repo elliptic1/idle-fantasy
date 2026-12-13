@@ -15,7 +15,7 @@ import { IDLE_PACE, paceAt } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
-import { advanceExplore, EXPLORE_FINE_TILES, type ExploreEnv } from './exploremode';
+import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
@@ -151,7 +151,7 @@ export function addTrail(w: WorldSave, p: V3) {
  * rest at the real idle pace (travel.ts), toward the "Walk there" destination if one is set. The
  * whole walk stops at `maxTiles`; after that the party keeps fighting where it stands.
  */
-export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = Infinity, opts: { seek?: boolean; coarse?: boolean } = {}): WalkResult {
+export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = Infinity, opts: { seek?: boolean; coarse?: boolean; park?: boolean } = {}): WalkResult {
   const w = g.world!;
   const out: WalkResult = { walked: 0, found: [], cells: 0, wipes: 0, level: g.level, farm: false };
   if (!w || seconds <= 0) return out;
@@ -227,7 +227,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   // opts.coarse (tools and long sims): skip the tile-by-tile walk.
   // Explore mode walks its (small) area tile by tile, so the fog lifts as it goes.
   const exploring = () => !!w.explore && !w.explore.done && !!w.dest?.id.startsWith('explore:') && w.dest.id !== 'explore:rest';
-  const fine = opts.coarse ? 0 : Math.min(maxTiles, exploring() ? EXPLORE_FINE_TILES : OFFLINE_MAX_TILES);
+  let fine = opts.coarse ? 0 : Math.min(maxTiles, exploring() ? EXPLORE_FINE_TILES : OFFLINE_MAX_TILES);
+  /** In the coarse walk (after the tile-by-tile one). */
+  let coarse = false;
   const exploreEnv = (): ExploreEnv => ({
     seen: q => { const c = tileOf(q); return !!ex.cell(c.face, c.i, c.j); },
     passable: q => { const tt = chart.globalTile(q).tile; return !BLOCKED[tt] && !WATER[tt]; },
@@ -280,6 +282,20 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const arrive = (q: V3) => {
     const d = w.dest!;
     w.flight = undefined;   // the airship sets down at the destination
+    if (d.id === EXPLORE_GO && w.explore) {
+      // Explore This Area: the trip there ends and the roaming starts, as it does live (the next waypoint).
+      const st = w.explore;
+      out.arrived = d.name; p = q;
+      note(`Reached ${st.name}: the party starts exploring.`);
+      const nx = st.done ? null : advanceExplore(st, q, f, exploreEnv(), now);
+      if (nx) w.dest = { id: `explore:${st.n}`, name: st.name, p: nx };
+      else { w.dest = { id: 'explore:rest', name: st.name, p: st.c }; parked = true; return; }
+      // Hurry's Arrive now stops here; on the long (coarse) road the rest is explored when you come
+      // back (explore mode never takes the coarse walk); on foot it explores tile by tile from here.
+      if (opts.park || coarse) parked = true;
+      else fine = Math.min(maxTiles, out.walked + EXPLORE_FINE_TILES);
+      return;
+    }
     if (d.id.startsWith('explore:') && w.explore) {
       // Explore mode: on to the next waypoint; once the area is mostly charted, rest there.
       const st = w.explore;
@@ -470,6 +486,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   // Explore mode never takes the coarse walk (it would cross the area without lifting the fog):
   // whatever is left is explored when you come back.
   if (w.explore && w.dest?.id.startsWith('explore')) parked = true;
+  coarse = true;
   // ---- the coarse walk: long absences cover real distance (design §11.6) ----
   // Each step is COARSE_DT of sim time at IDLE_PACE x the terrain's speed (fights and rests are in
   // the pace). The party heads for its destination, or keeps on outward, but never into country more

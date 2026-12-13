@@ -42,6 +42,32 @@ export interface ExploreEnv {
   rnd(): number;
 }
 
+/**
+ * Explore This Area on a far-off spot (Todd 2026-12-13): the trip to the area is a plain journey, like
+ * Go Here (the "-> Area · 2 h" bar, Hurry with gems, the long offline road, arrival), under this
+ * destination id. It does not start with 'explore' on purpose: the explore-only paths (the "Exploring"
+ * chip, the tile-by-tile offline walk) begin once the party reaches it, at the first waypoint of the area.
+ */
+export const EXPLORE_GO = 'to-explore';
+
+/** Is this destination part of exploring (the trip to the area, a waypoint in it, or resting there)? */
+export const exploreDest = (id: string | undefined) => !!id && (id.startsWith('explore:') || id === EXPLORE_GO);
+
+/** On the trip to an area to explore (not there yet)? */
+export const approaching = (w: { explore?: ExploreState; dest?: { id: string } }) => !!w.explore && !w.explore.done && w.dest?.id === EXPLORE_GO;
+
+/**
+ * Saves from before the trip leg: a party still on its first leg toward an area it is outside of was
+ * heading there; that leg becomes the trip (so it gets the ETA and Hurry). True if it changed.
+ */
+export function migrateApproach(w: { p: V3; explore?: ExploreState; dest?: { id: string; p: V3 } }) {
+  const st = w.explore, d = w.dest;
+  if (!st || st.done || st.n !== 1 || d?.id !== 'explore:1' || !Array.isArray(w.p)) return false;
+  if (angle(w.p, st.c) * RADIUS <= st.r) return false;
+  d.id = EXPLORE_GO;
+  return true;
+}
+
 export function newExplore(c: V3, name: string, region: number, r = EXPLORE_R): ExploreState {
   return { c: norm(c), r, name, region, n: 0, way: [] };
 }

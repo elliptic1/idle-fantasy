@@ -1,5 +1,6 @@
 // The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
+import { exploreDest } from '../bigworld/exploremode';
 import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { baseTerrain, danger, elevation, planet } from '../bigworld/gen';
@@ -471,7 +472,7 @@ export class QuestSystem {
     this.st.side[key] = 'active';
     this.issue(q, true);
     // "The quest takes you there": Go, unless the party is exploring an area (the player's own choice).
-    const dest = this.world.destination?.(), exploring = !!dest?.id.startsWith('explore:');
+    const dest = this.world.destination?.(), exploring = exploreDest(dest?.id);
     let tracked = false;
     if (!exploring) {
       this.st.autopilot = true;

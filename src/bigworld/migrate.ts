@@ -8,6 +8,7 @@ import { altitudeAt, BLOCKED, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER 
 import { placesOf } from './places';
 import { ensureCamps } from './camps';
 import { cleanTownLife } from './town-life';
+import { migrateApproach } from './exploremode';
 import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
@@ -30,7 +31,7 @@ export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tuto
 /** Bring a save's world to rev 7. Returns true if it changed (the caller saves). Never throws. */
 export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
   const w = g.world;
-  if (w && w.gen === WORLD_GEN) { renameJournal(g.seed, w); cleanTownLife(w); return false; }
+  if (w && w.gen === WORLD_GEN) { renameJournal(g.seed, w); cleanTownLife(w); migrateApproach(w); return false; }
   try {
     g.world = freshWorld(g.seed, w);
     if (w) g.world.relaid = Date.now();   // main.ts tells the player once

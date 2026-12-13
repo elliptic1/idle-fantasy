@@ -47,7 +47,7 @@ import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
-import { advanceExplore, coverage, newExplore, type ExploreEnv } from './bigworld/exploremode';
+import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
@@ -1005,6 +1005,10 @@ export class World {
     this.exploreNext(true);
     if (w.explore && !w.explore.done) {
       const far = angle(this.pos, c) * RADIUS > w.explore.r;
+      // Far off: the first leg is the trip there, a journey like Go Here (ETA bar, Hurry, the long
+      // offline road); exploring starts where it ends (exploremode.ts EXPLORE_GO).
+      const first = w.dest as { id: string } | undefined;   // set by exploreNext (TS narrowed it to undefined above)
+      if (far && first?.id === `explore:${w.explore.n}`) first.id = EXPLORE_GO;
       this.signals.toast({ title: `Exploring ${name}`, detail: `${far ? 'The party heads there, then roams' : 'The party roams'} the area until most of it is charted, and rests there. It keeps going while you are away. Drag to stop.`, tone: 'region' });
     }
   }
@@ -1886,6 +1890,8 @@ export class World {
       }
     }
     if (d.hold && left < 5) return;   // a boss door: stay; the dungeon takes it from here
+    // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).
+    if (d.id === EXPLORE_GO && w.explore && left < 5) { this.decide('dest', `reached ${d.name}: exploring`); this.exploreNext(); return; }
     if (d.id.startsWith('explore')) {
       // Explore mode: at a waypoint, on to the next (or rest); resting, stay put at the area's heart.
       if (d.id === 'explore:rest') { if (left < 5) return; }
@@ -2532,7 +2538,7 @@ export class World {
     this.longRoute?.cancel(); this.longOn = false;
     if (!d) return;
     // Exploring: a waypoint with no way to it is simply skipped (the picker remembers it).
-    if (d.id.startsWith('explore') && w.explore) {
+    if ((d.id.startsWith('explore') || d.id === EXPLORE_GO) && w.explore) {
       if (d.id !== 'explore:rest') this.exploreNext();
       else w.dest = { id: 'explore:rest', name: d.name, p: this.pos };   // no way to the heart: rest right here
       return;

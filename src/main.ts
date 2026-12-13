@@ -90,6 +90,7 @@ import { showDragHint } from './hints';
 import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
 import { dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
+import { EXPLORE_GO } from './bigworld/exploremode';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
 import { HeldCounter } from './heldCounter';
 import './style.css';
@@ -1584,7 +1585,7 @@ function showMap() {
     const left = etaSeconds(game.seed, world.pos, dest.p, 32, partyLevel(game));
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
-    info.append(node('strong', '', `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
+    info.append(node('strong', '', xp && dest.id === EXPLORE_GO ? `Walking to ${dest.name} to explore it` : `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
     // Hurry beside Stop on a journey over an hour (same menu and confirm step as the travel bar).
     if (left > HURRY.minSecs) d.append(info, hurryButton('buy hurry-btn'), button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
     else d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));

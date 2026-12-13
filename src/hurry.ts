@@ -81,7 +81,8 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   // "Arrive now" stops at the place even on a chained story walk (the next stop is set after).
   const then = q.kind === 'arrive' ? cw.dest!.then : undefined;
   if (then) delete cw.dest!.then;
-  const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now);
+  // Arrive now parks there (an area to explore: the roaming starts live, as on foot).
+  const r = offlineWalk(c, q.kind === 'arrive' ? q.secs * ARRIVE_SLACK + 600 : q.secs, now, Infinity, { park: q.kind === 'arrive' });
   const arrived = r.arrived === q.dest || !!r.passed?.includes(q.dest);
   if (q.kind === 'arrive' && !arrived) return { ok: false, reason: r.halted ? `Not now: ${r.halted}.` : `The party cannot reach ${q.dest} yet.` };
   // A skip that runs into a wall (danger ahead) or gets nowhere is refused: no paying to stand still.
