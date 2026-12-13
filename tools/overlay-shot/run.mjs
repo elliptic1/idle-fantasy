@@ -99,10 +99,17 @@ const WANT = {
   '12-modal-queue-and-toast': { want: [], forbid: ['toast'] },
   '10-item-card-held-behind-panel': { want: [], forbid: ['item-card'] },
   '11-update-pill-card-toast': { want: ['toast', 'item-card'] },
+  '14-hero-view-levelup': { want: [], forbid: ['toast'] },
+  '23-away-window-quest-complete': { want: [], forbid: ['toast'] },
+  '24-away-window-cold-start-quest-complete': { want: [], forbid: ['toast'] },
+  '25-hero-view-quest-complete': { want: [], forbid: ['toast'] },
+  '26-generic-dialog-window-quest-complete': { want: [], forbid: ['toast'] },
+  '27-pixelmodal-gear-detail-quest-complete': { want: [], forbid: ['toast'] },
   '16-world-monster-banner-card-toast': { want: ['toast', 'item-card', 'monster-banner'] },
   '22-small-phone-world-card-toast': { want: ['toast', 'item-card'] },
 };
 const monster = page => page.evaluate(() => { const s = window.__idle.species[0]; window.__idle.world.events.emit('monster_seen', { id: s.id, name: s.name, home: s.home, rank: s.rank, first: true }); });
+const QUEST = { title: 'Quest complete!', detail: 'Visit The Cloud Arch \u00b7 ready to claim in Quests', tone: 'level' };
 const SCENES = [
   ['01-world-toast', async page => { await fire(page, claim); }],
   ['02-world-hint-and-toast', async page => {
@@ -149,6 +156,43 @@ const SCENES = [
     await tab(page, 'heroes'); await settle(page, 500);
     await page.click('#sheet-content canvas >> nth=0');
     await settle(page, 700); await fire(page, levelUp);
+    // The hero screen fills the window: the level-up toast waits and shows once it is closed.
+    return async (p, shot) => { await p.keyboard.press('Escape'); await shot('14b-hero-view-closed-levelup-toast-shows', 800, ['toast']); };
+  }],
+  ['23-away-window-quest-complete', async page => {
+    await page.evaluate(() => { const g = window.__idle.game; g.pending = { seconds: 120, effective: 120, xp: 0, gold: 0, kills: 36, loot: [], level: 13, capped: false, chests: 0 }; window.__idle.showAway(); });
+    await settle(page, 500);
+    await fire(page, QUEST);
+    return async (p, shot) => {
+      await p.evaluate(() => [...document.querySelectorAll('#sheet button')].find(b => /Collect/.test(b.textContent))?.click());
+      await shot('23b-away-collected-quest-complete-toast-shows', 800, ['toast']);
+    };
+  }],
+  ['24-away-window-cold-start-quest-complete', async page => {
+    // The real return-to-game flow: the summary opens by itself after the title tap; the toast arrives while it is up.
+    await page.evaluate(() => { const g = window.__idle.game; g.pending = { seconds: 120, effective: 120, xp: 0, gold: 0, kills: 36, loot: [], level: 13, capped: false, chests: 0 }; window.__idle.save(); });
+    await page.reload(); await page.waitForFunction(() => window.__idle); await page.waitForTimeout(2600); await page.mouse.click(200, 400); await page.waitForTimeout(1500);
+    if (!(await page.evaluate(() => document.getElementById('sheet').open && document.getElementById('sheet').dataset.panel === 'away'))) throw new Error('away window did not open on cold start');
+    await fire(page, QUEST);
+    await settle(page, 300);
+  }],
+  ['25-hero-view-quest-complete', async page => {
+    await tab(page, 'heroes'); await settle(page, 500);
+    await page.click('#sheet-content canvas >> nth=0'); await settle(page, 700);
+    await fire(page, QUEST);
+  }],
+  ['26-generic-dialog-window-quest-complete', async page => {
+    // A window that is neither the sheet nor a PixelModal: a plain role=dialog panel over the game.
+    await page.evaluate(() => { const d = document.createElement('div'); d.id = 'qa-window'; d.setAttribute('role', 'dialog'); d.style.cssText = 'position:absolute;left:16px;right:16px;bottom:90px;height:300px;z-index:9;background:#223;border:3px solid #88a'; d.innerHTML = '<button style="position:absolute;left:20px;right:20px;bottom:12px;height:48px">OK</button>'; document.getElementById('game').append(d); });
+    await settle(page, 300);
+    await fire(page, QUEST);
+    return async (p, shot) => { await p.evaluate(() => document.getElementById('qa-window').remove()); await shot('26b-generic-window-closed-toast-shows', 700, ['toast']); };
+  }],
+  ['27-pixelmodal-gear-detail-quest-complete', async page => {
+    await tab(page, 'gear'); await settle(page, 500);
+    await page.evaluate(() => { const m = window.__idle.PixelModal('Iron Sword', {}); m.body.textContent = 'Gear detail'; });
+    await settle(page, 300);
+    await fire(page, QUEST);
   }],
   ['15-monster-banner-quests', async page => {
     await tab(page, 'quests-tab'); await settle(page, 300);

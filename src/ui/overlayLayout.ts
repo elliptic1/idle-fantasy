@@ -92,8 +92,9 @@ export function sheetReserve(hudBottom: number, sheetTop: number, h: number, gap
 export type Surface = 'world' | 'sheet' | 'hero' | 'map-full' | 'modal' | 'blocking';
 
 /** Highest-precedence surface from the set of flags. */
-export function surfaceOf(f: { blocking?: boolean; modal?: boolean; mapFull?: boolean; hero?: boolean; sheet?: boolean }): Surface {
-  return f.blocking ? 'blocking' : f.modal ? 'modal' : f.mapFull ? 'map-full' : f.hero ? 'hero' : f.sheet ? 'sheet' : 'world';
+export function surfaceOf(f: { blocking?: boolean; modal?: boolean; away?: boolean; mapFull?: boolean; hero?: boolean; sheet?: boolean }): Surface {
+  // The "While you were away" window is a sheet, but it is a report the player must collect: a blocking modal.
+  return f.blocking ? 'blocking' : f.modal ? 'modal' : f.away ? 'modal' : f.mapFull ? 'map-full' : f.hero ? 'hero' : f.sheet ? 'sheet' : 'world';
 }
 
 /** Toasts wait (their clocks stop) behind a full takeover: the title, a cutscene, a modal window. */

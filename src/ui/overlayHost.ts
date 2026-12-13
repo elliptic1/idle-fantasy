@@ -30,6 +30,13 @@ const WORLD_FLOATERS = ['.app-update', '.camp-btn', '.rally-btn', '.dest-pin', '
 const HERO_PARTS = ['.hero-view-head', '.hv-actions', '.hv-prev', '.hv-next', '.hv-banner', '.hv-gear-strip', '.hero-view-body .px-panel', '.hero-view-body details', '.hero-view-body summary'];
 /** Windows that take over the whole screen. */
 const BLOCKING = ['.intro-layer', '.class-change', '.vfx-gallery'];
+/**
+ * Windows are found by what they are, not by a list of class names (Todd 2026-12-12, the away window):
+ * any visible dialog, aria-modal window or role=dialog window anywhere in the page, plus the known
+ * backdrops. A window that is not the sheet, the hero screen or the full-screen map is a blocking modal.
+ */
+const WINDOW_SEL = 'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], .px-modal-back, .intro-layer, .class-change, .vfx-gallery';
+const BACKDROP_SEL = '.scrim, .px-modal-back, .hero-view-backing';
 
 const px = (s: string) => { const n = parseFloat(s); return Number.isFinite(n) ? n : 0; };
 
@@ -45,11 +52,11 @@ function visibleRect(el: Element | null | undefined): Rect | null {
   return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
 }
 
-function allVisible(root: ParentNode, selectors: readonly string[], skip?: (el: Element) => boolean): { name: string; rect: Rect }[] {
-  const out: { name: string; rect: Rect }[] = [];
+function allVisible(root: ParentNode, selectors: readonly string[], skip?: (el: Element) => boolean): { name: string; rect: Rect; el: Element }[] {
+  const out: { name: string; rect: Rect; el: Element }[] = [];
   for (const sel of selectors) for (const el of root.querySelectorAll(sel)) {
     const rect = skip?.(el) ? null : visibleRect(el);
-    if (rect) out.push({ name: sel, rect });
+    if (rect) out.push({ name: sel, rect, el });
   }
   return out;
 }
@@ -72,12 +79,20 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
   let known: { name: string; rect: Rect }[] = [];
   let busy = false;
 
+  /** Every visible window / backdrop on the page (generic), minus the messages themselves. */
+  const windows = () => allVisible(document, [WINDOW_SEL]).filter(w => !w.el.closest('.notice-dock, #loot-card, .bst-banner'));
+  const backdrops = () => allVisible(document, [BACKDROP_SEL]);
   const flags = () => {
     const blocking = BLOCKING.some(s => allVisible(document, [s]).length > 0);
-    const modal = allVisible(root, ['.px-modal-back']).length > 0;
     const mapFull = document.body.classList.contains('map-full') && sheet.open;
     const hero = allVisible(root, ['.hero-view']).length > 0;
-    return surfaceOf({ blocking, modal, mapFull, hero, sheet: sheet.open });
+    const wins = windows();
+    const known = (el: Element) => el === sheet || !!el.closest('#sheet, .hero-view');
+    const modal = wins.some(w => !known(w.el));
+    const away = sheet.open && sheet.dataset.panel === 'away';
+    // A dimming backdrop with no sheet, hero screen or map behind it belongs to some other window.
+    const strayBack = !sheet.open && !hero && backdrops().length > 0;
+    return surfaceOf({ blocking: blocking || strayBack, modal, away, mapFull, hero, sheet: sheet.open });
   };
 
   function setHeld(el: HTMLElement, held: boolean) {
@@ -120,6 +135,8 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
         if (hint) toastBlockers.push({ name: 'hint', rect: hint });
       }
       toastBlockers.push(...floaters, ...mapControls);
+      // Every window and backdrop on the page is an obstacle, whatever kind of surface it is.
+      for (const w of windows()) if (w.el !== sheet || surface !== 'map-full') toastBlockers.push({ name: 'window', rect: w.rect });
       if (cardRect) toastBlockers.push({ name: 'loot-card', rect: cardRect });
       if (toastOn && !toastHeld) {
         const h = Math.ceil(notice.getBoundingClientRect().height) || 56;

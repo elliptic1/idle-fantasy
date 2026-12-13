@@ -133,3 +133,16 @@ test('an item card waits behind a panel and keeps its time', () => {
   assert.equal(c.until > 10_100 && c.until - 10_100 <= CARD_MS, true);
 });
 
+
+test('the "While you were away" window is a blocking modal: toasts wait behind it (Todd 2026-12-12, "still overlap")', () => {
+  const away = surfaceOf({ sheet: true, away: true });
+  assert.equal(away, 'modal');
+  assert.equal(holdsToasts(away), true);
+  assert.equal(holdsPopups(away), true);
+  // An ordinary panel is still a sheet: toasts go above it, they are not held.
+  assert.equal(surfaceOf({ sheet: true }), 'sheet');
+  assert.equal(holdsToasts(surfaceOf({ sheet: true })), false);
+  // A window found generically (dialog / aria-modal) is a modal too.
+  assert.equal(holdsToasts(surfaceOf({ modal: true, sheet: true })), true);
+  assert.equal(holdsToasts(surfaceOf({ blocking: true, away: true })), true);
+});
