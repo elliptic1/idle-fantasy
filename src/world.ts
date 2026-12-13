@@ -44,7 +44,7 @@ import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
-import { angle, bearingTo, cross, dot, faceCoords, faceOf, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
@@ -67,6 +67,8 @@ import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, 
 import { Explorer, interiorProgress, SHARD_CAP } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
 import { RoadFolk, type Folk } from './bigworld/roadfolk';
+import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlife';
+import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as WildPose } from './bigworld/wildlife-draw';
 import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
@@ -458,6 +460,22 @@ export class World {
   private folkOf: RoadFolk | null = null;
   private get folk() { if (!this.folkOf || this.folkSeed !== this.game.seed) { this.folkOf = new RoadFolk(this.game.seed); this.folkSeed = this.game.seed; } return this.folkOf; }
   private folkSeed = 0;
+  /**
+   * Ambient wildlife (wildlife.ts, Todd 2026-12-13): grazing flocks, deer, rabbits, ducks, birds, lizards.
+   * Purely visual: ticked only from drawWorld (never in the background or an offline catch-up), never
+   * in the party's footing (nearFeet), routes or the save.
+   */
+  private wildOf: Wildlife | null = null;
+  private wildSeed = 0;
+  private get wild() {
+    if (!this.wildOf || this.wildSeed !== this.game.seed) { this.wildOf = new Wildlife(this.game.seed, (f, x, y) => this.chart.chunk(f, x, y)); this.wildSeed = this.game.seed; }
+    return this.wildOf;
+  }
+  private readonly wildView: WildView = { face: 0, x: 0, y: 0, fx: 1, fy: 0, far: 40, behind: 6, spread: 0.55 };
+  /** Last screen x of each pooled animal (facing from its motion on screen), and this frame's fireflies. */
+  private readonly wildX = new Float32Array(64).fill(NaN);
+  private readonly glows: { x: number; y: number; k: number; h: number }[] = [];
+  private wildGlows = 0;
   /** Who is talking (their id), for the speech bubble. */
   private talker: string | null = null;
   /** GB-135: which way each town walker faces (party heroes, companions), from how it moves. */
@@ -842,7 +860,7 @@ export class World {
   reset() {
     this.enemy = null;
     this.treasure = null;
-    this.folk.clear(); this.talk = null;
+    this.folk.clear(); this.talk = null; this.wildOf?.clear();
     this.battle = null;
     this.jobs.end(this.game); // [jobs]
     this.treasureReveal.cancel();
@@ -957,7 +975,7 @@ export class World {
     w.explore = undefined;
     w.dest = { id: dest.id, name: dest.name, p: dest.p };
     this.healGoal = null; this.campDetour = null; this.noWayFor = '';
-    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null;
+    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
     const reg = regionAt(this.game.seed, plan.land);
     this.travel = { id: dest.id, port: false, region: reg, name: dest.name, p: dest.p, phase: 'out', t: 0, palette: this.planet.regions[reg]?.palette ?? this.palette, gem: { land: plan.land } };
     this.signals.sound('region');
@@ -970,7 +988,7 @@ export class World {
     if (!e || this.warpBlocker(id)) return false;
     // Arriving in town does not re-trigger its rest bonus.
     this.explorer.mark(id, Date.now());
-    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null;
+    this.enemy = null; this.treasure = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
     this.travel = { id: e.id, port: e.kind === 'port', region: e.region, name: e.name, p: e.p, phase: 'out', t: 0, palette: this.planet.regions[e.region]?.palette ?? this.palette };
     this.signals.sound('region');
     return true;
@@ -4559,6 +4577,9 @@ export class World {
       });
     }
 
+    // Ambient wildlife (wildlife.ts): grazing flocks, deer and rabbits, ducks, birds, lizards; faded out as a fight stages.
+    this.drawWild(at, proj, cam, dt, up, sf);
+
     // The parked airship (airship.ts): it waits on the clear ground where it last set down.
     const parked = !this.flight && !this.inside ? this.game.world!.airship?.p : undefined;
     if (parked && angle(parked, p) * RADIUS < 60) {
@@ -4730,6 +4751,7 @@ export class World {
     this.drawLavaGlow();
     this.drawEmbers(dt, !!b);
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
+    for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night); }   // after the tint: they glow
     drawFlash(ctx, W, H, this.weather.flash);
     if (!b && this.campScene.shown && !this.inside) this.drawCampStage();
     if (b) {
@@ -4744,6 +4766,62 @@ export class World {
     this.drawOpening();
     this.drawFloats();
     this.liftFrame(dt);
+  }
+
+  /**
+   * Ambient wildlife: tick the pool (only what is near the camera's view moves) and queue the sprites among
+   * the other standing things, so terrain clips them and the night tint dims them. Fireflies are drawn
+   * after the tint (they glow). Reduced motion: they stand still; struggling frames: half as many drawn.
+   */
+  private drawWild(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
+    proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number; k: number } | null, cam: Cam, dt: number, up: V3, sf: number) {
+    this.wildGlows = 0;
+    if (sf > 0.98 || this.travel || !this.game.world) return;
+    const ctx = this.ctx, chart = this.chart, p = this.pos, wild = this.wild, v = this.wildView;
+    const face = faceOf(p), here = faceCoords(p, face), ahead = faceCoords(walk(p, up, 1).p, face);
+    const fl = Math.hypot(ahead.a - here.a, ahead.b - here.b) || 1;
+    v.face = face; v.x = here.a; v.y = here.b; v.fx = (ahead.a - here.a) / fl; v.fy = (ahead.b - here.b) / fl;
+    v.far = cam.dp + PROP_END + 4; v.behind = cam.dp + 2; v.spread = 0.55;
+    const night = this.light.night;
+    if (!WILD_STILL()) wild.update(dt, v, night);
+    const cap = this.perf.step >= 3 ? 30 : 60, alpha = 1 - sf;
+    let drawn = 0;
+    for (let i = 0; i < wild.pool.length && drawn < cap; i++) {
+      const a = wild.pool[i];
+      if (!a.live || a.state === 'hidden' || a.alpha <= 0.02) { this.wildX[i] = NaN; continue; }
+      if (!wild.inView(v, a.face, a.x, a.y, 1)) { this.wildX[i] = NaN; continue; }
+      const c = chart.toChart(fromFace(a.face, a.x, a.y));
+      if (!c || c.x < 1 || c.y < 1 || c.x > WIN - 1 || c.y > WIN - 1) continue;
+      const ground = proj(c.x, c.y);
+      if (!ground) continue;
+      const airborne = a.alt > 0.05 && a.kind !== 'firefly';
+      const s = airborne ? proj(c.x, c.y, a.alt) : ground;
+      if (!s || s.x < -30 || s.x > W + 30) continue;
+      drawn++;
+      // Facing from its motion on screen (a little dead band so standing ones do not flicker).
+      const px = this.wildX[i];
+      if (a.moving && px === px && Math.abs(s.x - px) > 0.25) a.dir = s.x > px ? 1 : -1;
+      this.wildX[i] = s.x;
+      if (a.kind === 'firefly') {
+        if (this.wildGlows < 8) { const q = this.glows[this.wildGlows] ?? (this.glows[this.wildGlows] = { x: 0, y: 0, k: 1, h: 0 }); q.x = s.x; q.y = s.y; q.k = Math.max(0.5, s.k); q.h = a.h; this.wildGlows++; }
+        continue;
+      }
+      const k = s.k * (airborne ? 1.3 : 1), op = a.alpha * alpha;   // birds up high drawn a little larger so they read
+      if (op <= 0.02) continue;
+      const pose = wildPose(a, this.clock), variant = a.kind === 'cow' ? a.h & 1 : a.kind === 'deer' && a.m === 0 ? 1 : 0;
+      const spr = wildSprite(a.kind, pose, variant);
+      const hop = a.kind === 'rabbit' && (a.state === 'flee' || a.state === 'walk') ? -Math.abs(Math.sin(this.clock * 9 + a.m)) * 3
+        : a.kind === 'duck' || a.kind === 'swan' ? Math.round(Math.sin(this.clock * 2.2 + a.m * 1.7) * 0.6) : 0;
+      const sw = a.kind === 'cow' ? 14 : a.kind === 'deer' ? 11 : a.kind === 'sheep' ? 11 : a.kind === 'swan' ? 9 : 6;
+      if (airborne) at({ d: ground.d, x: ground.x, y: ground.y }, ground.k * 0.85, () => { ctx.globalAlpha = op; wildShadow(ctx, a.kind === 'owl' ? 6 : 4, 0.18); ctx.globalAlpha = 1; });
+      at(s, k, () => {
+        ctx.globalAlpha = op;
+        if (!airborne && a.kind !== 'duck' && a.kind !== 'swan') wildShadow(ctx, sw);
+        if (a.dir < 0) ctx.scale(-1, 1);
+        ctx.drawImage(spr, -WILD_OX, -WILD_OY + hop);
+        ctx.globalAlpha = 1;
+      }, 0, airborne);
+    }
   }
 
   /** [fieldtap] Where the traveller's head is on screen this frame (for the speech bubble). */
@@ -5475,7 +5553,7 @@ export class World {
     const only = plan.kind === 'dungeon' && !!prog.b;
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
-    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null;
+    this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
     const at = { x: 0, y: 0 };
     if (this.hold) this.endHold(`went into ${plan.name}`);
     this.inside = {
@@ -7459,6 +7537,22 @@ export class World {
       }
     }
   }
+}
+
+/** Reduced motion (the OS setting): wildlife stands still. */
+const WILD_STILL = (() => { let m: MediaQueryList | null = null; return () => { try { m ??= matchMedia('(prefers-reduced-motion: reduce)'); return m.matches; } catch { return false; } }; })();
+
+/** Which sprite an animal shows this frame. */
+function wildPose(a: Animal, clock: number): WildPose {
+  const flap = Math.floor(clock * 8 + a.m * 0.37) % 2 ? 'fly1' : 'fly0';
+  if (a.kind === 'flyer' || a.kind === 'owl' || a.state === 'fly') return a.kind === 'owl' && Math.floor(clock * 1.5) % 3 ? 'fly1' : flap;
+  if (a.state === 'dip') return 'dip';
+  if (a.kind === 'lizard') return Math.floor(clock * 14) % 2 ? 'run1' : 'run0';
+  if (a.state === 'flee') return (a.kind === 'deer' || a.kind === 'rabbit') ? (Math.floor(clock * 7 + a.m) % 2 ? 'run1' : 'run0') : Math.floor(clock * 8) % 2 ? 'walk1' : 'walk0';
+  if (a.state === 'walk') return a.kind === 'rabbit' ? (Math.sin(clock * 9 + a.m) > 0 ? 'run0' : 'stand') : Math.floor(clock * 4 + a.m * 0.5) % 2 ? 'walk1' : 'walk0';
+  // Grazing: head down, now and then up to look about (and birds peck in bursts).
+  if (a.state === 'graze') return Math.floor(a.age * 1.3 + a.m) % 4 === 3 ? 'stand' : 'graze';
+  return 'stand';
 }
 
 /** A pre-rendered prop sprite: canvas plus the feet point inside it. */
