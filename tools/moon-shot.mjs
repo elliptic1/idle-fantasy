@@ -4,6 +4,8 @@
 // midnight, late night, moonset) with the camera turned to face the moon, and saves screenshots. Also one
 // daytime shot facing the sun. Logs the moon's screen spot against the HUD's bottom edge.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/moon-shot.mjs [outdir] [prefix]
+//   ZOOM=-1 (the low chase camera) .. 0 (default close view) .. 1 (wide)
+//   SPOT=seed:region (default 4242:67, open Sunpetal Downs meadow) so every run stands in the same place
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,13 +26,25 @@ try {
   page.on('pageerror', e => console.error('page error:', e.message));
   await page.goto(url + '?qa', { timeout: 240000 });
   await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
-  await page.evaluate(() => { const g = window.__idle.game; g.introSeen = true; g.hometown = true; g.dragged = true; window.__idle.save(); localStorage.setItem('idle-fantasy.weather-debug', JSON.stringify({ kind: 'clear', hour: 0 })); });
+  const [seed, region] = (process.env.SPOT ?? '4242:67').split(':').map(Number);
+  await page.evaluate(async ([seed, region]) => {
+    const G = await import('/src/bigworld/gen.ts');
+    const S = await import('/src/bigworld/sphere.ts');
+    const g = window.__idle.game;
+    g.seed = seed;
+    const p = G.nearestLand(seed, G.planet(seed).regions[region].p, 400), ahead = G.offset(p, 10, 0);
+    g.world = { p, f: S.tangent(p, [ahead[0] - p[0], ahead[1] - p[1], ahead[2] - p[2]]), gen: 7, lmNames: 1 };
+    for (const h of g.heroes ?? []) h.level = Math.max(h.level ?? 1, 40);
+  }, [seed, region]);
+  await page.evaluate(z => { const g = window.__idle.game; g.introSeen = true; g.hometown = true; g.dragged = true; window.__idle.save(); localStorage.setItem('idle-fantasy.weather-debug', JSON.stringify({ kind: 'clear', hour: 0 })); localStorage.setItem('idle-fantasy.zoom', z); }, process.env.ZOOM ?? '0');
   await page.reload({ timeout: 240000 });
   await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
   await page.evaluate(i => document.documentElement.style.setProperty('--safe-area-inset-top', `${i}px`), INSET);
   await page.waitForTimeout(2600);
   await page.mouse.click(200, 400);
   await page.waitForTimeout(2000);
+  // Stand still (the autopilot would walk off into the woods between shots).
+  await page.evaluate(() => { const w = window.__idle.world, p0 = [...w.pos]; window.__hold = setInterval(() => { w.game.world.p = [...p0]; w.enemy = null; w.nextEnemy = 1e12; }, 16); });
   // Times for today's date, and the camera turned onto a compass bearing (held there by hand).
   const hours = await page.evaluate(async () => {
     const { sunTimes } = await import('/src/bigworld/sky.ts');

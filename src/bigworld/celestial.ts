@@ -49,12 +49,24 @@ export const SKY_STARS: Star[] = (() => {
 })();
 
 /**
+ * The moon's arc, degrees of elevation: it comes up out of the hills (MOON_LOW, just under eye level,
+ * where the planet's curve has dropped the skyline) and tops out at MOON_HIGH around midnight.
+ * Todd, 2026-12-12: "Put the moon lower in the night sky because it's right at the top of my screen
+ * and it's hard to see." The old arc peaked at 18°, the very top row of the close view, under the
+ * HUD; now its highest point sits in the band of open sky between the HUD (resource bar, destination
+ * and quest chips, ~160 css px on a 412x915 phone) and the skyline, in every zoom.
+ */
+export const MOON_LOW = -3, MOON_HIGH = 2;
+
+/**
  * Where the moon stands: a full-moon-like arc opposite the sun, so it rises in the east as the sun sets
- * in the west, crosses the south around midnight and sets at dawn. sunPosition's night elevation is a
- * gentle stand-in (down to -18°), which puts the moon's highest point just inside the chase view's sky.
+ * in the west, crosses the south around midnight and sets at dawn. sunPosition's night elevation (0
+ * down to -18°) sets how far through the night it is; the moon's own height runs MOON_LOW..MOON_HIGH,
+ * kept low so it stays on screen below the HUD (and drops well out of sight in the day).
  */
 export function moonPosition(sun: SunPos): SunPos {
-  return { az: (sun.az + 180) % 360, elev: -sun.elev };
+  const s = -sun.elev / 18;   // 0 at sunset and sunrise, 1 at the bottom of the sun's night arc
+  return { az: (sun.az + 180) % 360, elev: MOON_LOW + (MOON_HIGH - MOON_LOW) * s };
 }
 
 /** Unwrapped change of bearing from `prev` to `az` (degrees, the short way round). */

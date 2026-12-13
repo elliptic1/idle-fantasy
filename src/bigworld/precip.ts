@@ -9,7 +9,7 @@
 //   drawFlash      lightning, last.
 
 import { smooth, type DayLight } from './sky';
-import { moonPosition, SKY_STARS, skyPoint, type SkyView } from './celestial';
+import { MOON_LOW, moonPosition, SKY_STARS, skyPoint, type SkyView } from './celestial';
 import type { BowView, SunPos } from './rainbow';
 
 type Ctx = CanvasRenderingContext2D;
@@ -147,7 +147,7 @@ export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bo
   }
   // A crescent moon, opposite the sun's arc (celestial.ts moonPosition); it sets behind the hills.
   const moon = moonPosition(sun);
-  const moonA = Math.min(1, starA * 1.2) * smooth(-6, -1, moon.elev);
+  const moonA = Math.min(1, starA * 1.2) * smooth(MOON_LOW - 4, MOON_LOW, moon.elev);
   const mp = moonA > 0.02 ? skyPoint(moon.az, moon.elev, view) : null;
   if (mp && mp.x > -8 && mp.x < W + 8 && mp.y > -8) {
     const mx = Math.round(mp.x), my = Math.round(mp.y);
