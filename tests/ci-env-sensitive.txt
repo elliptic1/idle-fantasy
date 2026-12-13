@@ -1,0 +1,7 @@
+# Test files that pass on the AOSP machine (where every merge is checked) but fail on GitHub's runners even
+# when re-run alone, because the game sim reads the real clock (Date.now(): sky, weather, hints, timers) and a
+# fast runner covers many sim-seconds per real second. In play-internal.yml a failure in one of these is a
+# WARNING in the job summary, not a failed batch; to keep the coverage, ~/bin/if-integrate.sh runs them on
+# EVERY merge (scripts/related-tests.mjs adds them to the smoke set). Remove a line once the test is
+# deterministic. Added 2026-12-13 (CI probes 49076885903, 49078645620).
+tests/mountain-crossing.test.ts

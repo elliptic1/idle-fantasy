@@ -1,0 +1,34 @@
+key,resource_name,name,description,points,hidden,incremental,steps,icon,order
+first_kill,achievement_first_kill,Steel Christened,Defeat your first foe.,5,no,no,,icons/achievement_first_kill.png,1
+first_boss,achievement_first_boss,Waystone Relit,Defeat your first guardian.,20,no,no,,icons/achievement_first_boss.png,2
+first_town,achievement_first_town,Warm Hearth,Reach your first town.,10,no,no,,icons/achievement_first_town.png,3
+hero_level_10,achievement_hero_level_10,Seasoned,Raise a hero to level 10.,10,no,no,,icons/achievement_hero_level_10.png,4
+hero_level_25,achievement_hero_level_25,Veteran,Raise a hero to level 25.,20,no,no,,icons/achievement_hero_level_25.png,5
+hero_level_50,achievement_hero_level_50,Champion,Raise a hero to level 50.,40,no,no,,icons/achievement_hero_level_50.png,6
+hero_level_100,achievement_hero_level_100,Living Legend,Raise a hero to level 100.,80,no,no,,icons/achievement_hero_level_100.png,7
+party_level_100,achievement_party_level_100,Fellowship Rising,Reach a total party level of 100.,20,no,no,,icons/achievement_party_level_100.png,8
+party_level_400,achievement_party_level_400,Banner of Four,Reach a total party level of 400.,60,no,no,,icons/achievement_party_level_400.png,9
+first_ocean_crossing,achievement_first_ocean_crossing,Over the Horizon,Cross an ocean by boat.,25,no,no,,icons/achievement_first_ocean_crossing.png,10
+first_sea_monster,achievement_first_sea_monster,Deep Water,Defeat a sea monster.,15,no,no,,icons/achievement_first_sea_monster.png,11
+first_kraken,achievement_first_kraken,Tentacle Tamer,Defeat a Kraken.,40,yes,no,,icons/achievement_first_kraken.png,12
+biome_briarwood,achievement_biome_briarwood,Into the Briars,Reach Briarwood.,10,no,no,,icons/achievement_biome_briarwood.png,13
+biome_amber_dunes,achievement_biome_amber_dunes,Sand in Your Boots,Reach the Amber Dunes.,15,no,no,,icons/achievement_biome_amber_dunes.png,14
+biome_moonfen,achievement_biome_moonfen,Lanterns on the Water,Reach Moonfen.,15,no,no,,icons/achievement_biome_moonfen.png,15
+biome_rimecrest,achievement_biome_rimecrest,Snowsong,Reach Rimecrest.,20,no,no,,icons/achievement_biome_rimecrest.png,16
+biome_ember_ruins,achievement_biome_ember_ruins,Still Smouldering,Reach the Ember Ruins.,25,no,no,,icons/achievement_biome_ember_ruins.png,17
+biome_glasscoral_shoals,achievement_biome_glasscoral_shoals,Tidewalker,Reach the Glasscoral Shoals.,30,no,no,,icons/achievement_biome_glasscoral_shoals.png,18
+biome_skyspire_steppe,achievement_biome_skyspire_steppe,Pillars of the Wind,Reach the Skyspire Steppe.,35,no,no,,icons/achievement_biome_skyspire_steppe.png,19
+biome_starfall_crater,achievement_biome_starfall_crater,Where the Star Fell,Reach Starfall Crater.,40,no,no,,icons/achievement_biome_starfall_crater.png,20
+biome_veilward_rim,achievement_biome_veilward_rim,Edge of the Mist,Reach the Veilward Rim.,60,no,no,,icons/achievement_biome_veilward_rim.png,21
+gold_1k,achievement_gold_1k,Pocket Change,"Earn 1,000 gold in total.",5,no,no,,icons/achievement_gold_1k.png,22
+gold_100k,achievement_gold_100k,Full Coffers,"Earn 100,000 gold in total.",15,no,no,,icons/achievement_gold_100k.png,23
+gold_1m,achievement_gold_1m,Treasury,"Earn 1,000,000 gold in total.",30,no,no,,icons/achievement_gold_1m.png,24
+gold_1b,achievement_gold_1b,Mountain of Gold,"Earn 1,000,000,000 gold in total.",75,no,no,,icons/achievement_gold_1b.png,25
+first_gear_upgrade,achievement_first_gear_upgrade,Fresh from the Forge,Upgrade a piece of gear.,5,no,no,,icons/achievement_first_gear_upgrade.png,26
+fully_outfitted,achievement_fully_outfitted,Fully Outfitted,Upgrade all 12 pieces of your party’s gear.,20,no,yes,12,icons/achievement_fully_outfitted.png,27
+first_retreat,achievement_first_retreat,Live to Fight Again,"Survive a guardian that was too strong, and regroup.",10,no,no,,icons/achievement_first_retreat.png,28
+first_offline_reward,achievement_first_offline_reward,While You Were Away,Collect rewards your party earned while you were away.,5,no,no,,icons/achievement_first_offline_reward.png,29
+first_shard,achievement_first_shard,Starstruck,Find a Star Shard.,25,no,no,,icons/achievement_first_shard.png,30
+first_spell,achievement_first_spell,First Spell,Teach a hero their first spell.,5,no,no,,icons/achievement_first_spell.png,31
+streak_3,achievement_streak_3,Three Days on the Road,Play on 3 days in a row.,10,no,no,,icons/achievement_streak_3.png,32
+streak_7,achievement_streak_7,A Week of Wandering,Play on 7 days in a row.,25,no,yes,7,icons/achievement_streak_7.png,33

@@ -1,0 +1,74 @@
+// Found-gear cards (Todd, 2026-12-12: the "Equip 1 item found" button "isn't fun because I can't see
+// what the item is or who gets it or how it changes their stats"). One card per found, not yet worn
+// item: the item (name, rarity), the hero who wears it, and what it changes for them against what
+// they wear now, e.g. "ATK +4" (green) "DEF −1" (red). Pure (no DOM): foundGearView.ts draws it.
+//
+// Who gets an item is fixed by its row: gear rows are hero*3 + slot, so a found item belongs to one
+// hero (there is no choice of hero to cycle through). The stat changes come from the same formulas
+// the Hero view and battles use (heroStats.statValue, economy.luck), by comparing the hero with the
+// found tier swapped into that row.
+import { format, heroNames, luck, slots, stashed, type Game, type Row } from '../economy';
+import { rarityOf } from '../treasure';
+import { statValue, type StatKey } from './heroStats';
+
+export type DeltaKey = StatKey | 'LUCK';
+export interface StatDelta {
+  key: DeltaKey;
+  /** After minus before, in the stat's own unit (points, swings/s, luck percent points). */
+  delta: number;
+  /** "ATK +4", "DEF −1", "SPD +0.05/s", "LUCK +3%". */
+  text: string;
+  /** Better for the hero (green) or worse (red). Every stat here is better when higher. */
+  good: boolean;
+}
+
+export interface FoundCard {
+  /** Gear row (hero * 3 + slot). */
+  slot: number;
+  hero: number;
+  heroName: string;
+  slotName: string;
+  tier: number;
+  wornTier: number;
+  rarity: string;
+  color: string;
+  deltas: StatDelta[];
+}
+
+/** More cards than this start collapsed behind "Show N more". */
+export const FOUND_SHOWN = 4;
+
+const MINUS = '\u2212';
+const signed = (v: number, body: string) => `${v < 0 ? MINUS : '+'}${body}`;
+
+/** The stats that change for the hero of row `slot` when it wears `tier`, zero changes left out. */
+export function statDeltas(g: Game, slot: number, tier: number): StatDelta[] {
+  const hero = Math.floor(slot / 3);
+  const row: Row = { ...g.gear[slot], tier };
+  const after = { ...g, gear: g.gear.map((r, i) => i === slot ? row : r) } as Game;
+  const out: StatDelta[] = [];
+  const add = (key: DeltaKey, delta: number, text: string) => { if (text) out.push({ key, delta, text: `${key} ${text}`, good: delta > 0 }); };
+  for (const key of ['HP', 'ATK', 'DEF', 'SPD', 'MAG'] as const) {
+    const d = statValue(after, hero, key) - statValue(g, hero, key);
+    if (key === 'SPD') { if (Math.abs(d) >= 0.005) add(key, d, signed(d, `${Math.abs(d).toFixed(2)}/s`)); continue; }
+    const r = Math.round(d);
+    if (r !== 0) add(key, r, signed(r, format(Math.abs(r))));
+  }
+  const l = Math.round((luck(after, hero) - luck(g, hero)) * 100);
+  if (l !== 0) add('LUCK', l, signed(l, `${Math.abs(l)}%`));
+  return out;
+}
+
+/** One card per found item waiting, the biggest jump in tier first (then gear order). */
+export function foundCards(g: Game): FoundCard[] {
+  return stashed(g).map(slot => {
+    const tier = g.stash![slot], hero = Math.floor(slot / 3), rar = rarityOf(tier);
+    return {
+      slot, hero, heroName: heroNames[hero], slotName: slots[slot % 3], tier, wornTier: g.gear[slot].tier,
+      rarity: rar.name, color: rar.color, deltas: statDeltas(g, slot, tier),
+    };
+  }).sort((a, b) => (b.tier - b.wornTier) - (a.tier - a.wornTier) || a.slot - b.slot);
+}
+
+/** How many cards show: all of them, or only the first few until "Show more" is tapped. */
+export const shownCount = (total: number, expanded: boolean) => expanded || total <= FOUND_SHOWN + 1 ? total : FOUND_SHOWN;

@@ -1,13 +1,27 @@
 import type { GearType } from './sprite-forge.js';
+import { sanitizeOpenChests, type OpenChest } from './bigworld/openChests';
+import { sanitizeSiteChests } from './bigworld/chestSites';
+import { ledger } from './analytics/ledger';
+import { HASTE, hasteShare, sanitizeGems, STARTER_GEMS, type GemState } from './gems';
 import { REGIONS, SPELLS, type Spell } from './content';
 import type { WorldSave } from './bigworld/explore';
-import { offlineWalk, OFFLINE_MAX_TILES, OFFLINE_SPEED } from './bigworld/offline';
+import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
+import { STALL_RATE } from './bigworld/pacing';
+import { migrateWorld, rescueParty } from './bigworld/migrate';
+import { ensureCamps } from './bigworld/camps';
+import { levelAt } from './bigworld/gen';
+// [jobs] job table, per-hero job milestones and the v3 -> v4 save migration (docs/jobs-design.md)
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
+import { isPromoted, jobRank, sanitizeJobsState } from './jobs/state';
+import { migrateV3toV4 } from './jobs/migrate';
+import { sanitizeBag, sanitizeVitals, STARTER_FEATHERS, STARTER_POTIONS, type Bag, type Vitals } from './vitals';
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
 //  - Experience (XP) is the hero pool: tap to level heroes (stats, skills, spells).
 //  - Gold is the item pool: tap to upgrade weapon / armor / trinket.
-//  - Nothing is auto-spent. Found loot auto-equips if it is a higher tier.
+//  - Nothing is auto-spent and nothing levels by itself: found loot waits in a stash until the
+//    player equips it (design §4.5). Paid grants equip directly.
 //  - Offline: full rate 8 h, 60% for the next 16 h, 30% for the next 24 h, nothing
 //    after 48 h away -> hard cap of 24.8 equivalent hours.
 //  - Big World (1.1, design docs/big-world-design.md §4): monsters scale with a continuous
@@ -16,12 +30,8 @@ import { offlineWalk, OFFLINE_MAX_TILES, OFFLINE_SPEED } from './bigworld/offlin
 //    purchases can never skip the adventure.
 // ---------------------------------------------------------------------------
 
-export const jobs = [
-  { name: 'Warrior', weapon: 'sword', armor: 'armor', color: '#e0604a', perk: '+20% battle gold' },
-  { name: 'Knight', weapon: 'spear', armor: 'shield', color: '#5f9de0', perk: 'Party attacks 10% faster' },
-  { name: 'Rogue', weapon: 'dagger', armor: 'helmet', color: '#7cc65a', perk: 'Finds more chests and loot' },
-  { name: 'Arcanist', weapon: 'staff', armor: 'armor', color: '#b07ef0', perk: '+15% experience' },
-] as const;
+/** [jobs] View of the job table used by gear, art and UI (index = hero.job; see jobs/data.ts). */
+export const jobs = JOBS.map(j => ({ name: j.name, weapon: j.weapon, armor: j.armor, color: j.color, perk: j.perk }));
 export const heroNames = ['Mira', 'Alden', 'Tavi', 'Iona'];
 export const slots = ['Weapon', 'Armor', 'Trinket'] as const;
 export const SAVE_KEY = 'idle-fantasy.v2';
@@ -38,11 +48,23 @@ export interface Away {
   loot: { slot: number; tier: number }[]; level: number; capped: boolean;
   /** Offline walk: tiles walked and names of places found on the way. */
   walked?: number; found?: string[];
+  /** Party wipes while away (the party regrouped at a camp). */
+  wipes?: number;
+  /** "Walk there" (world rev 7): the destination reached while away, or why the party stopped short. */
+  arrived?: string; halted?: string;
+  /** The vehicle the offline walk was stopped for (bigworld/offline.ts): quests/engine.ts issues its quest. */
+  blocked?: 'ship' | 'airship';
+  /** Main story (design §12): stops passed on a chained walk, where the party got stuck, and the travel journal. */
+  passed?: string[]; stuck?: string; journal?: TravelNote[];
+  /** Seconds of the absence spent stalled (paid at STALL_RATE). */
+  stalled?: number;
+  /** t423u: chests paid out this absence (at most OFFLINE_CHESTS). */
+  chests?: number;
 }
 /** 1.0 fields kept for the record after migration (unused by 1.1). */
 export interface Legacy { region: number; unlocked: number; kills: number[]; x: number; z: number; distance: number }
 export interface Game {
-  version: 3;
+  version: 4;
   seed: number;
   xp: number; gold: number; xpTotal: number; goldTotal: number;
   distance: number;
@@ -50,60 +72,190 @@ export interface Game {
   gear: Row[];
   /** Current encounter level L (continuous; design §4.2). */
   level: number;
-  /** Highest floor(L) defeated while watched. Sets the level and gear caps. */
+  /**
+   * Danger of the lands the party stands in, before encounters are lifted to its power
+   * (encounterLevel: max(danger, power - 1.5)). XP is measured against it (xpFoeLevel), so lands the
+   * party has outgrown stop paying even though their foes grow a little with it. Unset on old saves
+   * until the party moves (then the encounter level is used as is).
+   */
+  land?: number;
+  /** Fractional XP carried between fights (earnXpFrac), 0..1. */
+  xpFrac?: number;
+  /** Highest floor(L) defeated while watched. Sets the gear cap (hero level has no cap: Todd 2026-12-11). */
   renown: number;
   totalKills: number;
   chests: number;
   muted: boolean; music: boolean; introSeen: boolean;
   stamp: number;
   pending: Away | null;
-  /** IAP ledger: purchase tokens already granted (prevents double grants) and one-time ownership. */
-  iap: { granted: string[]; owned: string[] };
+  /**
+   * IAP ledger: purchase tokens already granted (prevents double grants), one-time ownership, and
+   * the pack amounts frozen when a purchase was started (iap/packs.ts), applied exactly on grant.
+   */
+  iap: { granted: string[]; owned: string[]; quotes?: Record<string, IapQuote> };
   /** Big World: party position (unit vector) and heading on the planet. */
   world?: WorldSave;
   legacy?: Legacy;
+  /** Saved state of optional modules (quests…), keyed by module name; see moduleState(). */
+  modules?: Record<string, unknown>;
+  /** Party HP as a fraction of max (design §4.5). Missing = full. A mirror of `vitals` (vitals.ts syncPool). */
+  hp?: number;
+  /** Each hero's HP / MP / KO between fights (vitals.ts, 2026-12-11 FF rules). Missing = everyone full. */
+  vitals?: Vitals;
+  /** Potions and Phoenix Feathers (vitals.ts). */
+  bag?: Bag;
+  /** Found gear waiting to be equipped: best pending tier per gear row (0 = none). */
+  stash?: number[];
+  /** Purple Gems (gems.ts, t378u): the premium currency and what it bought (Haste, dyes). */
+  gems?: GemState;
+  /** Overworld chests already opened: they stay there, open and empty (bigworld/openChests.ts). */
+  openChests?: OpenChest[];
+  /** The player has dragged to steer at least once: the drag hint is gone for good (t392u). */
+  dragged?: boolean;
+  /** Settings "Keep screen on" (Todd, 2026-12-11: an idle game left running): default on. */
+  keepAwake?: boolean;
+  /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
+  econ?: number;
+  /**
+   * Hometown opening (2026-12-11, hometown/plan.ts): false on a new game until the heroes have left
+   * town with their first weapons; saves from before it load as true (already done, never shown).
+   */
+  hometown?: boolean;
 }
+
+/** t423u: saves from before the small-numbers economy are rescaled once on load (rescaleEconomy). */
+export const ECON_SCALE = 2;
 
 export function newGame(now: number, seed = Math.floor(Math.random() * 2 ** 32)): Game {
   return {
-    version: 3, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0,
-    heroes: [0, 1, 2, 3].map(job => ({ job, level: 1 })),
+    version: 4, seed, xp: 0, gold: 0, xpTotal: 0, goldTotal: 0, distance: 0,
+    heroes: NEW_PARTY.map(id => ({ job: JOB_INDEX[id], level: 1 })),
     gear: Array.from({ length: 12 }, () => ({ level: 1, tier: 1 })),
     level: 0, renown: 0, totalKills: 0, chests: 0,
     muted: false, music: true, introSeen: false, stamp: now, pending: null,
     iap: { granted: [], owned: [] },
+    // t423u (Todd): a new party starts with a few Purple Gems (enough for a first warp).
+    gems: { n: STARTER_GEMS, starter: true }, econ: ECON_SCALE, dragged: false, keepAwake: true, hometown: false,
+    vitals: { hp: [1, 1, 1, 1], mp: [1, 1, 1, 1], ko: [false, false, false, false] },
+    bag: { potions: STARTER_POTIONS, feathers: STARTER_FEATHERS },
+    modules: { armories: { ...ARMORY_DEFAULTS, version: 1 } },
   };
 }
 
 // ---- caps ---------------------------------------------------------------------
-export const levelCap = (g: Game) => 12 + 10 * g.renown;
-export const gearCap = (g: Game) => 15 + 12 * g.renown;
+// FF pacing (Todd): about 1 classic-FF play hour per idle day; renown 10 (end of the main story) ~ day 27.
+/**
+ * No hero level cap (Todd 2026-12-11: "I don't like the level caps ... I want to remove the actual
+ * level cap"). Before, it was 12 + 6 x renown, at most 65 (18 in the first lands). Now the XP
+ * level-gap falloff (gapShare) is the only brake: lands the party has outgrown stop teaching it, so
+ * a party that stays put plateaus on its own (~Lv 18 in the home lands, tools/plateau.ts) and
+ * moving on always pays. MAX_HERO_LEVEL is only an engine bound for number safety, never reached.
+ */
+export const MAX_HERO_LEVEL = 999;
+/** The engine bound on hero level (kept as a function for its callers): no progression cap. */
+export const levelCap = (_g?: Game) => MAX_HERO_LEVEL;
+export const gearCap = (g: Game) => 10 + 12 * g.renown;
 /** Effective level for the exponential formulas: linear to 9, then 0.6x (numbers stay readable). */
 export const eff = (level: number) => { const l = Math.max(0, level); return l <= 9 ? l : 9 + (l - 9) * 0.6; };
 export const tierCap = (level: number) => Math.min(8, 1 + Math.floor(eff(level) * 0.8));
+/** Inverse of eff(). */
+export const uneff = (e: number) => e <= 9 ? Math.max(0, e) : 9 + (e - 9) / 0.6;
 /** Encounter level from the local danger and party power (design §4.2). */
 export const encounterLevel = (danger: number, power: number) => Math.max(0, danger, power - 1.5);
+/** Dungeon threat per floor: x1.05, so a 5-floor dungeon's last floor is ~x1.22, one zone (gradual). */
+export const FLOOR_THREAT = 1.05;
+/**
+ * Encounter level inside a dungeon / castle (world.ts interiorLevel): the entrance's level with
+ * threat x1.05 per floor. The mini-boss and the boss fight at their own floor's threat (the boss
+ * at the final floor's); their step up is their size class (SIZE_ATK, BOSS_HP), not their level.
+ */
+export function dungeonLevel(entrance: number, power: number, floor: number, _kind: 'normal' | 'mini' | 'boss' = 'normal') {
+  return uneff(eff(encounterLevel(entrance, power)) + floor * Math.log(FLOOR_THREAT) / Math.log(3.4));
+}
+
+// ---- walls and retreat (design-research 01: spend, push to even fights, wipe, fall back a little) --
+// A "zone" is one step of enemy threat x1.22. Monster HP and damage scale 3.4^eff(L), so one zone
+// is ln 1.22 / ln 3.4 ≈ 0.163 levels of eff(L) and the threat-per-zone target holds by construction;
+// XP (2.6^) and gold (2.5^) then grow ≈ x1.17 per zone, the research's ≈ x1.18 drop curve.
+export const ZONE_THREAT = 1.22;
+export const ZONE = Math.log(ZONE_THREAT) / Math.log(3.4);
+/** Party power over the threat of encounter level L: 1 = an even fight, < 1 the foes outclass the party. */
+export const powerRatio = (power: number, level: number) => 3.4 ** (eff(power) - eff(level));
+/** Below this ratio a fight is a wall: a wipe there is a retreat, not bad luck. */
+export const WALL_RATIO = 0.8;
+/** How far a retreat falls back, in zones (threat / 1.22^2 ≈ 0.67x). */
+export const RETREAT_ZONES = 2;
+/**
+ * The danger a wiped party regroups at: RETREAT_ZONES below the weaker of the level it fell at
+ * and its own power, so it farms just behind the wall. Nothing is lost (levels, gear, gold, XP).
+ */
+export const retreatLevel = (power: number, level: number) => uneff(eff(Math.max(0, Math.min(power, level))) - RETREAT_ZONES * ZONE);
 
 // ---- heroes -----------------------------------------------------------------
+/**
+ * XP for hero level `level` -> level + 1 (t423u, Todd: "if it were in the hundreds and I needed a
+ * thousand to do something, then that's something I could understand"): a gentle curve, 120 at
+ * Lv 1, ~1,150 at Lv 30, ~3,500 at Lv 65. Kill XP is scaled to it (xpScale), so the time a level
+ * takes is what the old exponential curve gave.
+ */
 export function levelCost(level: number) {
-  return Math.ceil(8 * level ** 1.5 * 1.14 ** level);
+  const l = Math.max(1, level);
+  return Math.round((100 + 20 * l + 0.5 * l * l) / 10) * 10;
+}
+/** The pre-t423u (exponential) level cost: the yardstick kill XP is scaled against, and old saves convert from. */
+export function legacyLevelCost(level: number) {
+  return Math.ceil(360 * level ** 1.5 * 1.13 ** level * Math.min(1, (level + 2) / 14));
+}
+/** Casual pacing (two short sessions a day) is kept although offline XP now stops at 8 h of credit. */
+export const XP_PACE = 1.9;
+/** Level the party's XP goes to next: its lowest hero still under the cap (or the lowest). */
+export function xpRefLevel(g: Game) {
+  const cap = levelCap(g);
+  let lo = Infinity;
+  for (const h of g.heroes) if (h.level < cap) lo = Math.min(lo, h.level);
+  return Number.isFinite(lo) ? lo : Math.min(...g.heroes.map(h => h.level));
+}
+/** New XP per old XP at the party's stage (kills per level stay what they were). */
+export function xpScale(g: Game) {
+  const ref = xpRefLevel(g);
+  // The pace boost ramps in with level: early on a session is mostly live play (no offline cap to make up for).
+  return (1 + (XP_PACE - 1) * Math.min(1, Math.max(0, ref - 8) / 20)) * levelCost(ref) / legacyLevelCost(ref) * earlyXp(ref);
+}
+/**
+ * Early-level XP damp (Todd 2026-12-10: "a brand new game, two or three minutes in I could level
+ * everybody to five and six"). The old curve's first levels were nearly free (legacyLevelCost ramps in
+ * by (level + 2) / 14), which was fine at one kill's XP a fight but not once fights and finds pay
+ * minutes of the idle rate: at Lv 1 one fight was worth more than a level. Below EARLY_XP_LEVEL the
+ * idle rate (and every reward sized by it) is scaled down so a fresh party reaches Lv 2 in ~2-3 min,
+ * Lv 3 in ~5-8, Lv 5 in ~30 and Lv 10 in ~2-3 h of active play (tools/early-xp.ts, tests/early-xp).
+ */
+export const EARLY_XP_LEVEL = 12, EARLY_XP_FLOOR = 0.2, EARLY_XP_EXP = 1.5;
+export function earlyXp(ref: number) {
+  const t = Math.min(1, Math.max(0, (ref - 1) / (EARLY_XP_LEVEL - 1)));
+  return EARLY_XP_FLOOR + (1 - EARLY_XP_FLOOR) * t ** EARLY_XP_EXP;
 }
 
-export function count(g: Game, job: number) {
-  return g.heroes.filter(h => h.job === job).length;
+/** Heroes whose job has economy perk `kind` (0 gold, 1 speed, 2 loot, 3 XP; jobs 0-3 are those perks). */
+export function count(g: Game, kind: number) {
+  return g.heroes.filter(h => jobOf(h.job).perkKind === kind).length;
 }
 
-/** Diminishing perk for stacking the same job: 1, 1.5, 1.75, 1.875. */
-export function perk(g: Game, job: number) {
-  return 2 * (1 - 0.5 ** count(g, job));
+/** Diminishing perk for stacking the same perk: 1, 1.5, 1.75, 1.875. */
+export function perk(g: Game, kind: number) {
+  return 2 * (1 - 0.5 ** count(g, kind));
+}
+
+/** Hero-level skills of a job (1.0 lists for jobs 0-3, the job table's for the rest). */
+export function skillList(job: number): Spell[] {
+  return SPELLS[job] ?? jobOf(job).strikes ?? [];
 }
 
 export function spells(h: Hero): Spell[] {
-  return SPELLS[h.job].filter(s => h.level >= s.level);
+  return skillList(h.job).filter(s => h.level >= s.level);
 }
 
 export function nextSpell(h: Hero): Spell | undefined {
-  return SPELLS[h.job].find(s => h.level < s.level);
+  return skillList(h.job).find(s => h.level < s.level);
 }
 
 export function weaponMult(row: Row) {
@@ -112,14 +264,15 @@ export function weaponMult(row: Row) {
 
 export function attack(g: Game, i: number) {
   const h = g.heroes[i];
-  const base = [6, 5, 4.5, 5.5][h.job] + [2.4, 2.1, 2.0, 2.3][h.job] * (h.level - 1);
-  return base * weaponMult(g.gear[i * 3]);
+  const [b0, grow] = jobOf(h.job).atk;
+  // [jobs] each job milestone tier reached above the first adds +3% attack in that job
+  return (b0 + grow * (h.level - 1)) * weaponMult(g.gear[i * 3]) * (1 + 0.03 * (jobRank(g, i) - 1)) * (isPromoted(g, i) ? CLASS_CHANGE.atk : 1);
 }
 
 /** Seconds between a hero's actions. Armor speeds the hero up; Knights speed up the party. */
 export function interval(g: Game, i: number) {
   const armor = g.gear[i * 3 + 1];
-  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1));
+  const speed = (1 + 0.035 * (armor.level - 1)) * 1.25 ** (armor.tier - 1) * (1 + 0.1 * perk(g, 1)) * jobOf(g.heroes[i].job).spd * (isPromoted(g, i) ? CLASS_CHANGE.spd : 1);
   return Math.max(0.35, 1.1 / Math.min(speed, 3.2));
 }
 
@@ -150,17 +303,177 @@ export function partyPower(g: Game) {
   return e <= 9 ? e : 9 + (e - 9) / 0.6; // invert eff()
 }
 
+// ---- party HP and damage (design §4.5) ------------------------------------------
+export const HP_REF = 48;
+/**
+ * Old pool regeneration per second while walking. 2026-12-11 (Todd: "Final Fantasy rules"): no HP
+ * comes back by walking any more (vitals.ts); kept only for old tools that model the pre-KO game.
+ */
+export const REGEN = 0.03;
+export const REST_RATE = 0.08;
+export const TOWN_RATE = 0.15;
+/** The party stops to rest below this HP fraction and walks on above REST_UNTIL. */
+export const REST_AT = 0.3;
+export const REST_UNTIL = 0.95;
+export const RESPAWN_HP = 0.6;
+/**
+ * Foe attack threat by size: normal, Great / mini-boss x1.5, guardian / boss only x1.45: most of a
+ * boss's threat is HP (combat.BOSS_HP) and move variety (combat.bossMove), not raw damage, so a
+ * boss hit at an even match takes ~20-35% of a hero's max HP.
+ */
+export const SIZE_ATK = [0, 1, 1.5, 1.45];
+/** Share of a full hit each turn lands (a guardian's 2-3 blows split this between them). */
+export const SIZE_HIT = [0, 1, 1, 1];
+/** Boss moves (combat.bossMove): the telegraphed big hit (~45% of a hero at even), the per-target area hit, the phase-2 boost to plain and area hits. */
+export const BOSS_BIG = 1.85, BOSS_AOE = 0.45, BOSS_ENRAGE = 1.2;
+/** No single hit takes more than this of a hero's max HP unless power/threat < ONE_SHOT_RATIO. */
+export const ONE_SHOT_CAP = 0.9, ONE_SHOT_RATIO = 0.6;
+
+export function heroHp(g: Game, i: number) {
+  const h = g.heroes[i];
+  const armor = g.gear[i * 3 + 1];
+  // [jobs] 0-3 keep their stage (g) bases; other jobs scale from the job table's HP multiplier
+  const base = ([44, 52, 34, 30][h.job] ?? Math.round(38 * jobOf(h.job).hp)) * (1 + 0.55 * (h.level - 1));
+  return base * (1 + 0.16 * (armor.level - 1)) * 1.6 ** (armor.tier - 1) * (isPromoted(g, i) ? CLASS_CHANGE.hp : 1); // [jobs] class change
+}
+
+export const partyHp = (g: Game) => g.heroes.reduce((sum, _, i) => sum + heroHp(g, i), 0);
+
+/** Toughness T: like party power, the log-3.4 level of max HP (a new party has T ≈ P ≈ 1). */
+export function partyToughness(g: Game) {
+  const e = Math.log(Math.max(1e-9, partyHp(g) / HP_REF)) / Math.log(3.4);
+  return e <= 9 ? e : 9 + (e - 9) / 0.6;
+}
+
+// ---- symmetric combat (Todd's dungeon bug: foes hit for ~0 yet took 4-5 rounds each) ----------
+// One threat number per encounter (its level) sets BOTH the foe's HP (monsterHp) and its attack
+// (foeAttack), x3.4 per level / x1.22 per zone. The party answers with one number too: its power
+// P (offence) sets kill speed, and its defence is the same P scaled by a bounded armor edge
+// (armor invested vs weapon), so neither side can run away from the other: at an even match a
+// normal foe dies in ~2.5 rounds and a fresh hero takes ~8 of its hits to fall.
+/** Foe attack: the same threat curve as its HP (x1.22 per zone). */
+export const foeAttack = (level: number) => 3.4 ** eff(level);
+const armorRow = (level: number, tier: number) => (1 + 0.16 * (level - 1)) * 1.6 ** (tier - 1);
+/**
+ * One hero's armor edge: its armor row against an armor row matched to its weapon row (same
+ * level and tier), ^0.35, within 0.7..1.4. 1 when armor keeps pace with the weapon; lagging armor
+ * takes harder hits, extra armor softer ones, but it never makes a hero immune or glass.
+ */
+export function armorEdge(g: Game, i: number) {
+  const a = g.gear[i * 3 + 1], w = g.gear[i * 3];
+  return Math.max(0.7, Math.min(1.4, (armorRow(a.level, a.tier) / armorRow(w.level, w.tier)) ** 0.35));
+}
+export const partyEdge = (g: Game) => g.heroes.reduce((t, _, i) => t + armorEdge(g, i), 0) / g.heroes.length;
+/** Party defence on the foeAttack scale: power, times the armor edge. */
+export const partyDefense = (g: Game) => 3.4 ** eff(partyPower(g)) * partyEdge(g);
+/** Below this share of raw attack a hit never drops (ratio damage never rounds to nothing). */
+export const HIT_MIN_RAW = 0.08;
+/** Damage from attack vs defence: atk^2 / (atk + def), at least HIT_MIN_RAW x atk; 1 at atk = def. */
+export function hitCurve(atk: number, def: number) {
+  const d = Math.max(1e-9, def);
+  return 2 * Math.max(HIT_MIN_RAW * atk, atk * atk / (atk + d)) / d;
+}
+/** A fresh hero's share of max HP one even-match foe turn takes (~8 hits to fall). */
+export const HIT_EVEN = 0.125;
+/**
+ * Share of the party HP pool one foe turn takes (the jobs layer lands it on one hero as x4,
+ * by armor class and job HP). Knights guard the party.
+ */
+export function foePain(g: Game, level: number, size: number) {
+  const guard = 1 - 0.08 * perk(g, 1);
+  return HIT_EVEN / 4 * hitCurve(foeAttack(level) * SIZE_ATK[size], partyDefense(g)) * SIZE_HIT[size] * guard;
+}
+/** Rounds a fight of `fight` sim seconds takes: 2.2 at an even match (4 s; live kills land in round 2-3), x0.75 power of length. */
+export const PAR_ROUNDS = 2.2, EVEN_FIGHT = 4, ROUND_EXP = 0.75;
+export const fightRounds = (fight: number) => Math.max(1, PAR_ROUNDS * (Math.max(0, fight) / EVEN_FIGHT) ** ROUND_EXP);
+/**
+ * Live fights with ordinary foes (Todd 2026-12-10: "I've never leveled them up or upgraded their
+ * weapons, and the enemies are doing no damage to them"). Two fixes, measured with tools/fight-sim.ts:
+ *  - The home lands' threat was off the hero-level scale: a fresh, never-upgraded Lv 1 party has
+ *    power ~0.87 (gen.levelOf: the power of a Lv 3 party) while the Lv 1-2 lands are danger 0-0.7, so
+ *    every home foe was 2-3x weaker than the party. combatLevel() lifts a foe's fighting level by
+ *    HOME_LIFT in the Lv 1 lands (to danger HOME_FLAT), fading out by HOME_FADE (Lv 8 lands): a fresh
+ *    party is slightly outmatched in the Lv 1 lands (close fights) and clearly in the Lv 2 lands.
+ *  - One foe turn took ~3% of the party pool at an even match (12.5% of one hero), so a fight cost
+ *    ~5-10% and the walk healed it before the next. Ordinary foes hit FOE_PAIN x harder (bosses keep
+ *    their own calibration). Home foes also have HOME_HP x the HP (fading with the lift), so fights
+ *    there last ~3-5 rounds of hits worth a quarter to a half of a hero, not one near-knockout blow.
+ * Rewards and renown keep the raw level; the offline sim (damageRate) keeps the gentler numbers.
+ */
+export const HOME_LIFT = 1.05, HOME_FLAT = 0.1, HOME_FADE = 2.4, FOE_PAIN = 2.5, HOME_HP = 2;
+export const homeShare = (level: number) => Math.min(1, Math.max(0, (HOME_FADE - level) / (HOME_FADE - HOME_FLAT)));
+/** The level a foe fights at (HP and attack): its level, lifted in the home lands. */
+export const combatLevel = (level: number) => level + HOME_LIFT * homeShare(level);
+/** Damage multiplier for an ordinary (non-boss) foe's turn. */
+export const normalPain = (_level: number) => FOE_PAIN;
+/** HP multiplier for foes at `level` (raw): home fights last longer (more, smaller hits than one big one). */
+export const homeHp = (level: number) => 1 + (HOME_HP - 1) * homeShare(level);
+/** Fraction of max HP the party loses per second of fighting (offline sim): foePain per round. */
+export function damageRate(g: Game, level: number, size: number) {
+  const f = fightSeconds(g, level, size);
+  return foePain(g, level, size) * fightRounds(f) / Math.max(1e-9, f);
+}
+
+export const fightSeconds = (g: Game, level: number, size: number) => monsterHp(level, size) / Math.max(1e-9, partyDps(g));
+
+/** HP fraction one whole fight costs. */
+export const fightDamage = (g: Game, level: number, size: number) => damageRate(g, level, size) * fightSeconds(g, level, size);
+
 // ---- monsters & rewards -----------------------------------------------------
 export const SIZE_HP = [0, 1, 2.6, 14];
 export function monsterHp(level: number, size: number) {
   return Math.ceil(28 * 3.4 ** eff(level) * SIZE_HP[size]);
 }
+/** XP for one monster (t423u: small numbers, a few XP a kill; fractional, the pool shows whole XP). */
 export function monsterXp(g: Game, level: number, size: number) {
-  return Math.ceil(5 * 2.6 ** eff(level) * SIZE_HP[size] * (1 + 0.15 * perk(g, 3)) * rewardBonus(g));
+  const old = 5 * 2.6 ** eff(level) * SIZE_HP[size] * (1 + 0.15 * perk(g, 3)) * rewardBonus(g);
+  return Math.round(old * xpScale(g) * 100) / 100;
 }
-export function monsterGold(g: Game, level: number, size: number) {
-  return Math.ceil(3 * 2.5 ** eff(level) * SIZE_HP[size] * (1 + 0.2 * perk(g, 0)) * rewardBonus(g));
+/**
+ * Gold a monster is "worth" (t423u: kills pay no gold; this only sizes job skills such as a
+ * Thief's steal): a sliver of an upgrade.
+ */
+export function monsterGold(g: Game, _level: number, size: number) {
+  return Math.max(1, Math.round(goldUnit(g) * 0.01 * SIZE_HP[size] * chestBonus(g)));
 }
+
+// ---- gold (t423u): chests, not kills ------------------------------------------------------------
+/**
+ * The gold yardstick: the cheapest thing the party can buy next (an upgrade or Armory tier). A
+ * chest holds a share of it, so chests mean the same thing all game ("about a third of an upgrade").
+ */
+export function goldUnit(g: Game) {
+  let best = Infinity;
+  g.gear.forEach((row, i) => {
+    if (row.level < rowCap(g, i)) best = Math.min(best, upgradeCost(i, row));
+    if (armoryHas(g, i)) best = Math.min(best, tierPrice(i, row));
+  });
+  return Number.isFinite(best) ? best : Math.max(...g.gear.map((row, i) => upgradeCost(i, row)));
+}
+/** Share of the yardstick an overworld chest holds (calibrated with tools/progress.ts). */
+export const CHEST_SHARE = 0.35;
+/** Seconds of live walking per overworld chest (world.ts spawns one ~55 s after the last). */
+export const CHEST_SECONDS = 60;
+/**
+ * Chests hold no experience (Todd, 2026-12-10: "This shouldn't be finding experience points in
+ * treasure chests"). A gold chest opened in the world pays this much more gold instead (the 5 / 3
+ * idle minutes of XP it used to hold went to fights: XP_MINUTES.fight). Applied where a chest is
+ * opened (world.ts), not in chestGold, so the calibrated live/offline gold rates stay as they were.
+ */
+export const CHEST_GOLD_BONUS = 1.25;
+/** At most this many chests pay out per absence (Todd: offline gold is the chests the walk passes). */
+export const OFFLINE_CHESTS = 2;
+/** Gold in a chest (`mult` x an overworld chest; Gold-perk heroes and reward bonuses count). */
+export function chestGold(g: Game, mult = 1) {
+  return Math.max(1, Math.round(goldUnit(g) * CHEST_SHARE * mult * chestBonus(g)));
+}
+/**
+ * Gold-perk heroes and lucky trinkets fill chests a little fuller. Trinket luck is damped (log): on
+ * the gentle t423u cost curve the full reward bonus (up to ~25x late) would snowball the Armory.
+ */
+export const chestBonus = (g: Game) => (1 + 0.2 * perk(g, 0)) * (1 + 0.25 * Math.log2(Math.max(1, rewardBonus(g))));
+/** Chance a chest also holds a Purple Gem (t423u). */
+export const GEM_CHEST_CHANCE = 0.01;
 
 export const TRAVEL = 3.2;      // seconds of walking between encounters
 export const BIG_CHANCE = 0.18;
@@ -172,16 +485,209 @@ export function rates(g: Game, region = g.level) {
   const fight = monsterHp(region, 1) * avgSize / dps;
   const perKill = TRAVEL + fight + 0.6;
   const kps = 1 / perKill;
+  const xpRaw = IDLE_XP * kps * monsterXp(g, region, 1) * avgSize;
   return {
     kps,
-    xp: kps * monsterXp(g, region, 1) * avgSize,
-    gold: kps * monsterGold(g, region, 1) * avgSize * 1.25, // includes chest coin
+    /** Idle XP per second here: the area's foes against the party's level (xpGap, measured against the lands). */
+    xp: xpRaw * xpGap(g, region),
+    /** The same before the level gap: the yardstick one-off rewards and purchases are sized by. */
+    xpRaw,
+    // t423u: kills pay no gold; live gold is the chests found while walking (11 in 12 hold gold).
+    gold: chestGold(g) * (11 / 12) * (1 + 0.35 * perk(g, 2)) / CHEST_SECONDS,
   };
 }
 
+// ---- XP economy (Todd, 2026-12-10: "a landmark gave 16 XP next to +30 XP/min idle") ----------
+/**
+ * Raw idle XP (the HUD's XP/min, offline time, purchased hours) relative to the old curve. Live
+ * rewards below are now worth many minutes of it, so the idle rate is lowered to keep the FF pacing
+ * table (tools/progress.ts) on target. Idle stays meaningful: about a third of a casual day's XP
+ * (two 30-min sessions), and all of it for days the game is not opened.
+ */
+export const IDLE_XP = 0.5;
+/**
+ * One-off XP rewards, in minutes of the CURRENT idle rate (so they grow with level). Measured live
+ * (headless World, tests/xp-economy.test.ts) the party meets ~3-5 fights and ~1 chest a minute;
+ * exploring pays ~10-15x the idle rate. Chests pay gold or gear only, never XP.
+ */
+export const XP_MINUTES = {
+  /**
+   * A normal fight (one ordinary foe); groups and tougher foes pay more, at most fightMax. Weaker foes
+   * pay less only by the level gap (xpGap; Todd 2026-12-11), down to nothing: no minimum.
+   * 3 min since chests stopped paying XP (2026-12-10): fights carry the live XP chests used to, so
+   * exploring still pays ~10-15x idling (tests/xp-economy).
+   */
+  fight: 3, fightMax: 6,
+  /** A sight on a wander stop ("Stopped at a hilltop"). */
+  wander: 2,
+  /** Discovering a place (shrine, dungeon, cave, tower, ruins...). */
+  discover: 15,
+  /** First time at a landmark, island, sea marvel, town, port or castle: 2x a discovery. */
+  first: 30,
+  /**
+   * Finds close together pay less: a discovery made `findGap` minutes or more after the last one
+   * pays in full, one sooner pays that share of it (at least `findFloor`), so a field of landmarks
+   * cannot out-earn a day of idling.
+   */
+  findGap: 10, findFloor: 0.25,
+  /** Resting at a known town or castle, praying at a known shrine (each at most every 30 min). */
+  rest: 3,
+  /** Rare creatures; the Golden Jelly. */
+  rare: 30, jelly: 45,
+  /** A dungeon's mini boss and boss, an optional area guardian. */
+  miniBoss: 5, dungeonBoss: 30, guardian: 45,
+} as const;
+/**
+ * Live XP per minute of play, in minutes of the idle rate: fights (~3 a minute at 1-2 min each),
+ * chests (1-1.5 a minute at 5 min), discoveries (15-30 min, fresh ones), rares and bosses. The
+ * headless World measures 17-21x while the party walks (tests/xp-economy.test.ts prints it); the
+ * pacing sim (tools/progress.ts) and the IAP day of income use 16, a little under, for stalls,
+ * menus and the sea.
+ */
+export const LIVE_XP_MULT = 16;
+/** XP per minute of idle play right now (what the HUD shows). */
+export const idleXpPerMin = (g: Game) => rates(g).xp * 60;
+/** The idle rate before the level gap (one-off rewards are minutes of it). */
+export const baseXpPerMin = (g: Game) => rates(g).xpRaw * 60;
+
+// ---- level gap (Todd 2026-12-11: "if I'm so good now, then if I fight an easy monster, that wouldn't
+// really give me any more experience ... if I'm much more advanced, then I'm not going to get any
+// experience at all") ---------------------------------------------------------------------------
+/**
+ * Share of fight / idle XP by `gap` = party level - foe level (Todd 2026-12-11, with the level cap
+ * gone this is what makes outgrown lands stop paying):
+ *
+ *   gapShare(gap) = 1                                  gap <= 0 (foe at or above the party)
+ *                 = (1 - gap / XP_GAP_ZERO) ^ XP_GAP_EXP  0 < gap < XP_GAP_ZERO
+ *                 = 0                                  gap >= XP_GAP_ZERO
+ *
+ * Smooth and steep: ~50% 3 levels up, ~10% 7 up, ~2% 10 up, a trickle to 12 and nothing from 14.
+ * Tuned with tools/plateau.ts so a party parked in the home lands plateaus near Lv 18 (the old cap
+ * there) while the next lands still pay in full.
+ */
+export const XP_GAP_ZERO = 14, XP_GAP_EXP = 3.5;
+export function gapShare(gap: number) {
+  if (!(gap > 0)) return 1;
+  if (gap >= XP_GAP_ZERO) return 0;
+  return (1 - gap / XP_GAP_ZERO) ** XP_GAP_EXP;
+}
+/** The gap at which gapShare falls to `share` (its inverse on 0 < share <= 1). */
+export const gapAt = (share: number) => XP_GAP_ZERO * (1 - Math.max(0, Math.min(1, share)) ** (1 / XP_GAP_EXP));
+/** The party's level for XP: its heroes' average level. */
+export const partyLevel = (g: Game) => g.heroes.reduce((t, h) => t + h.level, 0) / Math.max(1, g.heroes.length);
+/** A foe's level on the hero scale: the level it fights at (combatLevel) as the hero level of a party that strong (gen.levelAt). */
+export const foeLevel = (level: number) => levelAt(combatLevel(level));
+/** Every hero is at the engine bound (MAX_HERO_LEVEL, never reached in play): no XP is earned. */
+export const atLevelCap = (g: Game) => g.heroes.every(h => h.level >= levelCap(g));
+/**
+ * The encounter level XP is measured against. Where the party has outgrown its lands, foes are
+ * lifted to its power (encounterLevel: power - 1.5) so fights stay lively, but they are still the
+ * lands' monsters: the lift is taken off again, so outgrown lands pay by their own level (g.land) and
+ * a party cannot out-level its foes there by growing. Tougher foes (guardians, deep floors) keep what
+ * they have above the lift. Without g.land (old saves, bare test games) the level is used as is.
+ */
+export function xpFoeLevel(g: Game, level: number) {
+  const land = g.land;
+  if (land === undefined || !Number.isFinite(land)) return level;
+  const base = Math.max(0, land), lift = Math.max(0, encounterLevel(base, partyPower(g)) - base);
+  return lift > 0 ? Math.max(Math.min(level, base), level - lift) : level;
+}
+/** Share of XP a foe (or an area) at encounter `level` pays this party: by the level gap (0 at the engine bound). */
+export const xpGap = (g: Game, level: number) => atLevelCap(g) ? 0 : gapShare(partyLevel(g) - foeLevel(xpFoeLevel(g, level)));
+/** Share of XP the lands here pay (xpGap at the current encounter level): repeatable non-fight XP (wander, rest, town games, errands) follows it too. */
+export const landShare = (g: Game) => xpGap(g, g.level);
+/** Below this share the lands are outgrown: the hint to head onward may show, and gem-paid Hurry XP stops there (plateauLevel). */
+export const PLATEAU_SHARE = 0.05;
+/**
+ * The level at which the lands here have nothing much left to teach (their XP share falls under
+ * PLATEAU_SHARE): where a party that stays put levels to. Hurry (gems, a time skip) is bounded by it;
+ * XP packs are not (a sold product grants its full stated XP, iap/packs.ts).
+ */
+export const plateauLevel = (g: Game) => Math.max(1, Math.ceil(foeLevel(xpFoeLevel(g, g.level)) + gapAt(PLATEAU_SHARE)));
+/** XP to bring every hero up to the plateau here (0 when the party is there already). */
+export function xpToPlateau(g: Game) {
+  const top = Math.min(MAX_HERO_LEVEL, plateauLevel(g));
+  let xp = 0;
+  for (const h of g.heroes) for (let l = h.level; l < top; l++) xp += levelCost(l);
+  return xp;
+}
+/** XP for one level of every hero still under the cap (what "Level all" needs for one round). */
+export function partyLevelCost(g: Game) {
+  const cap = levelCap(g), open = g.heroes.filter(h => h.level < cap);
+  return (open.length ? open : g.heroes).reduce((t, h) => t + levelCost(h.level), 0);
+}
+/**
+ * No single reward (a fight, find, landmark, boss or quest) is worth more than this share of a party
+ * level (Todd 2026-12-10: a new party's first landmark was worth several levels). Binds only on the
+ * first few levels; later one-offs are a small slice of a level anyway.
+ */
+export const ONE_OFF_CAP = 0.5;
+export const capOneOff = (g: Game, xp: number) => atLevelCap(g) ? 0 : Math.max(0, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
+/** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level). */
+// (Minutes of the rate before the level gap: first finds and story quests are not foes; fights apply xpGap in combat.fightXp.)
+export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(baseXpPerMin(g) * minutes)));
+/**
+ * A repeatable reward (a wander find, resting at a known town or shrine, town games, errands) in
+ * minutes of the idle rate, times the lands' level gap (landShare): unlike first visits these never
+ * run out, so in lands the party has outgrown they fade like fights do (0 when the lands pay nothing).
+ */
+export const xpMinutesHere = (g: Game, minutes: number) => {
+  const share = landShare(g);
+  return share > 0 ? Math.max(0, Math.round(xpMinutes(g, minutes) * share)) : 0;
+};
+/**
+ * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
+ * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
+ */
+export const questXpMinutes = (xpMin: number) => Math.min(90, 25 + 2.5 * Math.max(0, xpMin));
+
+/** Gold for beating a dungeon boss: five minutes of the live chest rate (world.ts interiorWon). */
+export const BOSS_GOLD_SECONDS = 300;
+export const bossGold = (g: Game) => Math.ceil(rates(g).gold * BOSS_GOLD_SECONDS);
+
 // ---- earning & spending ------------------------------------------------------
-export function earnXp(g: Game, n: number) { g.xp += n; g.xpTotal += n; }
-export function earnGold(g: Game, n: number) { g.gold += n; g.goldTotal += n; }
+// [analytics] `source` tags the income for the economy rollups (src/analytics/ledger.ts).
+export function earnXp(g: Game, n: number, source = 'other') { g.xp += n; g.xpTotal += n; ledger('xp', n, source, g.xp); }
+/**
+ * Earn a possibly fractional amount (a fight's share in nearly outgrown lands, e.g. 0.4 XP): the
+ * whole part now, the rest kept in g.xpFrac for the next one, so a trickle is not rounded to 0.
+ * Returns the whole XP earned.
+ */
+export function earnXpFrac(g: Game, n: number, source = 'other') {
+  const t = Math.max(0, n) + (Number.isFinite(g.xpFrac) ? g.xpFrac! : 0), whole = Math.floor(t + 1e-9);
+  g.xpFrac = Math.max(0, t - whole);
+  if (whole > 0) earnXp(g, whole, source);
+  return whole;
+}
+export function earnGold(g: Game, n: number, source = 'other') { g.gold += n; g.goldTotal += n; ledger('gold', n, source, g.gold); }
+
+// ---- reward API for optional modules (quests) --------------------------------------------
+export const grantXp = (g: Game, n: number, source = 'quest') => earnXp(g, Math.max(0, Math.floor(n)), source);
+export const grantGold = (g: Game, n: number, source = 'quest') => earnGold(g, Math.max(0, Math.floor(n)), source);
+/** Grant one item of `tier` (clamped to 1..8) into `slot` (0..11, default: weakest row); equips if better. */
+export function grantGear(g: Game, tier: number, slot?: number) {
+  const s = slot ?? g.gear.reduce((m, r, i) => gearLevel(r) < gearLevel(g.gear[m]) ? i : m, 0);
+  return loot(g, Math.max(0, Math.min(11, Math.floor(s))), Math.max(1, Math.min(8, Math.floor(tier))));
+}
+
+/**
+ * Versioned, defaulted state for an optional module. Missing or older state is merged over
+ * `defaults` (new fields get their defaults), `version` is bumped, and the object is stored in the save.
+ */
+export function moduleState<T extends object>(g: Game, key: string, version: number, defaults: T, migrate?: (old: any, from: number) => Partial<T>): T & { version: number } {
+  g.modules ??= {};
+  const old = g.modules[key] as (Partial<T> & { version?: number }) | undefined;
+  let st: T & { version: number };
+  if (!old || typeof old !== 'object') st = { ...structuredClone(defaults), version };
+  else if ((old.version ?? 0) < version) st = { ...structuredClone(defaults), ...old, ...(migrate?.(old, old.version ?? 0) ?? {}), version };
+  else {
+    // Current version: fill missing fields in place, so every caller shares one live object.
+    st = old as T & { version: number };
+    for (const [k, v] of Object.entries(structuredClone(defaults))) if (!(k in st)) (st as Record<string, unknown>)[k] = v;
+  }
+  g.modules[key] = st;
+  return st;
+}
 
 export function canLevel(g: Game, i: number) {
   const h = g.heroes[i];
@@ -191,7 +697,9 @@ export function canLevel(g: Game, i: number) {
 export function levelUp(g: Game, i: number) {
   if (!canLevel(g, i)) return false;
   const h = g.heroes[i];
-  g.xp -= levelCost(h.level);
+  const cost = levelCost(h.level);
+  g.xp -= cost;
+  ledger('xp', -cost, 'hero_level', g.xp);
   h.level++;
   return true;
 }
@@ -209,19 +717,100 @@ export function levelAll(g: Game) {
   }
 }
 
+/**
+ * Gold for the next level of gear row i (t423u): a gentle curve, 50 / 85 / 115 / 140 ... at tier 1,
+ * about 2-2.5K for top gear at the end of the game. Weapons 1x, armor 0.85x, trinkets 1.15x.
+ */
 export function upgradeCost(i: number, row: Row) {
-  const base = [12, 9, 15][i % 3];
-  return Math.ceil(base * row.level ** 1.25 * 1.15 ** row.level * 1.6 ** (row.tier - 1));
+  const base = [50, 45, 55][i % 3];
+  return Math.round(base * Math.max(1, row.level) ** 0.75 * (1 + 0.05 * (row.tier - 1)) / 5) * 5;
 }
+/** The pre-t423u upgrade cost (old saves convert their gold by it). */
+export function legacyUpgradeCost(i: number, row: Row) {
+  const base = [12, 9, 15][i % 3];
+  return Math.ceil(base * UPGRADE_SCALE * row.level ** 1.25 * 1.05 ** row.level * 1.6 ** (row.tier - 1) * Math.min(1, (row.level + 1) / 8));
+}
+/** Gold scale of gear upgrades (the FF spec's 600, re-fit with tools/progress.ts: Lv 65 / renown 10 ~ day 22-25). */
+export const UPGRADE_SCALE = 300;
+
+// ---- Town Armory: buy the next tier of a row (keeps its level) -------------------------------
+export const MAX_TIER = 8;
+/** Gold for the next tier of row i: x3 per tier, trinkets and armor cheaper than weapons. */
+export function tierPrice(i: number, row: Row) {
+  // t423u: 200 for tier 2 up to about 2K for tier 8 (was 24K x3 per tier).
+  return Math.round(200 * row.tier ** 1.2 * [1, 0.8, 0.6][i % 3] / 10) * 10;
+}
+/** The pre-t423u Armory price (old saves convert by it). */
+export function legacyTierPrice(i: number, row: Row) {
+  return Math.ceil(24000 * 3 ** (row.tier - 1) * [1, 0.8, 0.6][i % 3]);
+}
+/**
+ * t381u: armories are real town shops (bigworld/armories.ts). Armory N (in a town of the tier-N
+ * lands) sells Tier N gear; the party must have walked there. `known` = highest armory heard of,
+ * `visited` = highest walked into, `seen` = highest whose shop was opened (the NEW sparkle),
+ * `auto` = buy affordable stock on a visit (an optional idle setting, off by default).
+ */
+export interface ArmoryState { known: number; visited: number; seen: number; auto: boolean }
+export const ARMORY_DEFAULTS: ArmoryState = { known: 1, visited: 0, seen: 0, auto: false };
+export const armoryState = (g: Game) => moduleState<ArmoryState>(g, 'armories', 1, ARMORY_DEFAULTS);
+/** Highest armory tier the party has visited (0 = none yet). */
+export const armoryVisited = (g: Game) => (g.modules?.armories as Partial<ArmoryState> | undefined)?.visited ?? 0;
+/** Gold to raise row i to `tier` at an armory (every tier step, the level is kept). */
+export function tierCost(i: number, row: Row, tier: number) {
+  let price = 0;
+  for (let t = row.tier; t < tier; t++) price += tierPrice(i, { level: row.level, tier: t });
+  return price;
+}
+/** Buy Tier `tier` for row i at its armory (the level is kept). False if not affordable or not better. */
+export function buyAt(g: Game, i: number, tier: number, discount = 0) {
+  const row = g.gear[i];
+  if (!row || tier <= row.tier || tier > MAX_TIER) return false;
+  // Town reputation (bigworld/town-life.ts): up to 12 % off at a friendly armory.
+  const price = Math.max(1, Math.ceil(tierCost(i, row, tier) * (1 - Math.max(0, Math.min(0.12, discount)))));
+  if (g.gold < price) return false;
+  g.gold -= price;
+  ledger('gold', -price, 'armory', g.gold);
+  row.tier = tier;
+  if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
+  return true;
+}
+/** Some armory the party has walked into stocks the next tier of row i (any of them: the sims and price yardsticks). */
+export const armoryHas = (g: Game, i: number) => !!g.gear[i] && g.gear[i].tier < MAX_TIER && g.gear[i].tier + 1 <= armoryVisited(g);
+export const canBuyTier = (g: Game, i: number) => armoryHas(g, i) && g.gold >= tierPrice(i, g.gear[i]);
+export function buyTier(g: Game, i: number) {
+  if (!canBuyTier(g, i)) return false;
+  const row = g.gear[i];
+  const price = tierPrice(i, row);
+  g.gold -= price;
+  ledger('gold', -price, 'armory', g.gold);
+  row.tier++;
+  if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
+  return true;
+}
+/** Buy every affordable Armory tier, cheapest first. Returns tiers bought. */
+export function buyTiers(g: Game) {
+  let n = 0;
+  for (;;) {
+    let best = -1;
+    g.gear.forEach((r, i) => { if (canBuyTier(g, i) && (best < 0 || tierPrice(i, r) < tierPrice(best, g.gear[best]))) best = i; });
+    if (best < 0 || !buyTier(g, best)) return n;
+    n++;
+  }
+}
+
+/** [jobs] Upgrade cap of gear row i: grown-up heroes (class change) get better gear access. */
+export const rowCap = (g: Game, i: number) => gearCap(g) + (isPromoted(g, Math.floor(i / 3)) ? CLASS_CHANGE.gearCap : 0);
 
 export function canUpgrade(g: Game, i: number) {
   const row = g.gear[i];
-  return !!row && row.level < gearCap(g) && g.gold >= upgradeCost(i, row);
+  return !!row && row.level < rowCap(g, i) && g.gold >= upgradeCost(i, row);
 }
 
 export function upgrade(g: Game, i: number) {
   if (!canUpgrade(g, i)) return false;
-  g.gold -= upgradeCost(i, g.gear[i]);
+  const cost = upgradeCost(i, g.gear[i]);
+  g.gold -= cost;
+  ledger('gold', -cost, 'gear_upgrade', g.gold);
   g.gear[i].level++;
   return true;
 }
@@ -253,12 +842,60 @@ export function upgradeBest(g: Game) {
   return bought;
 }
 
+// ---- Upgrade best, one hero at a time (Todd, 2026-12-12: "it will push the button on one character
+// screen and then go to the next character screen so that I can just see it happen") -------------
+/** What "Upgrade best" does for one hero: found items to equip, and rows to level up to a level. */
+export interface BestStep {
+  hero: number;
+  /** Gear rows whose found item gets equipped (before any levelling). */
+  equips: number[];
+  /** Gear rows to level up to `to`. */
+  levels: { slot: number; to: number }[];
+}
+/**
+ * The whole "Upgrade best" run as one step per hero, starting at hero `first` and wrapping round.
+ * It is the old all-party result: equip every found item, then spend gold on the best-value upgrades
+ * (same loop as upgradeBest), worked out on a copy so nothing changes (and no ledger line is written)
+ * until each step is applied.
+ */
+export function planBestParty(g: Game, first = 0): BestStep[] {
+  const sim = structuredClone(g) as Game;
+  const n = g.heroes.length;
+  const equips: number[] = stashed(sim);
+  for (const i of equips) equipFound(sim, i);
+  for (let b = bestUpgrade(sim); b >= 0 && canUpgrade(sim, b); b = bestUpgrade(sim)) {
+    sim.gold -= upgradeCost(b, sim.gear[b]);
+    sim.gear[b].level++;
+  }
+  return Array.from({ length: n }, (_, k) => {
+    const hero = (first + k) % n;
+    const rows = [0, 1, 2].map(j => hero * 3 + j);
+    return {
+      hero,
+      equips: equips.filter(i => rows.includes(i)),
+      levels: rows.filter(i => sim.gear[i].level > g.gear[i].level).map(slot => ({ slot, to: sim.gear[slot].level })),
+    };
+  });
+}
+/** Do one hero's step for real. Safe to repeat: a second call finds nothing left to equip or buy. */
+export function applyBestStep(g: Game, step: BestStep) {
+  const equipped: number[] = [];
+  let upgrades = 0;
+  const gold0 = g.gold;
+  for (const slot of step.equips) if (equipFound(g, slot)) equipped.push(slot);
+  for (const { slot, to } of step.levels) while (g.gear[slot].level < to && upgrade(g, slot)) upgrades++;
+  return { equipped, upgrades, spent: gold0 - g.gold };
+}
+
 // ---- loot -------------------------------------------------------------------
 export function gearType(g: Game, i: number): GearType {
-  const job = jobs[g.heroes[Math.floor(i / 3)].job];
+  const ji = g.heroes[Math.floor(i / 3)].job;
+  const job = jobs[ji];
   if (i % 3 === 0) return job.weapon;
   if (i % 3 === 1) return job.armor;
-  return 'ring';
+  // Trinket: the Warrior and the Thief (the 1.0 Rogue; art.ts cloakHem draws jobs 0 and 2) wear a
+  // cloak drawn on the hero, everyone else a ring.
+  return ji === 0 || ji === 2 ? 'cloak' : 'ring';
 }
 
 export function gearLevel(row: Row) {
@@ -266,60 +903,114 @@ export function gearLevel(row: Row) {
 }
 
 /** Equip a dropped item if it is a higher tier; otherwise salvage it for gold. */
-export function loot(g: Game, slot: number, tier: number) {
+/**
+ * A found item. Better than the equipped row: it waits in the stash (or equips at once when
+ * `equip`, used for paid grants). Otherwise it is salvaged for gold.
+ */
+export function loot(g: Game, slot: number, tier: number, equip = false) {
   const row = g.gear[slot];
   if (tier > row.tier) {
-    row.tier = tier;
-    return { equipped: true, gold: 0 };
+    if (equip) {
+      row.tier = tier;
+      if (g.stash && g.stash[slot] <= tier) g.stash[slot] = 0;
+      return { equipped: true, stashed: false, gold: 0 };
+    }
+    g.stash ??= Array(12).fill(0);
+    if (tier > g.stash[slot]) { g.stash[slot] = tier; return { equipped: false, stashed: true, gold: 0 }; }
   }
   const gold = Math.ceil(monsterGold(g, g.level, 1) * 4 * tier);
-  earnGold(g, gold);
-  return { equipped: false, gold };
+  earnGold(g, gold, 'salvage');
+  return { equipped: false, stashed: false, gold };
 }
 
+/** Rows with a better found item waiting. */
+export const stashed = (g: Game) => (g.stash ?? []).map((t, i) => t > g.gear[i].tier ? i : -1).filter(i => i >= 0);
+
+/** Equip the found item waiting for row `slot` (the player's tap). */
+export function equipFound(g: Game, slot: number) {
+  const t = g.stash?.[slot] ?? 0;
+  if (t <= g.gear[slot].tier) return false;
+  g.gear[slot].tier = t;
+  g.stash![slot] = 0;
+  return true;
+}
+
+/** Found-gear tier: mostly a tier or two under the shop (3% cap+1, 10% cap, 32% cap-1, 55% cap-2). */
 export function lootTier(region: number, roll: number) {
-  const cap = tierCap(region);
-  return Math.max(1, cap - (roll % 3 === 0 ? 1 : 0) - (roll % 7 === 0 ? 1 : 0));
+  const cap = tierCap(region), r = (roll >>> 0) % 100;
+  const t = r < 3 ? cap + 1 : r < 13 ? cap : r < 45 ? cap - 1 : cap - 2;
+  return Math.max(1, Math.min(MAX_TIER, t));
 }
 
 // ---- kills & renown -------------------------------------------------------------
-/** A watched win at encounter level `level` (live play only; offline never calls this). */
-export function recordKill(g: Game, level: number) {
-  g.totalKills++;
-  const r = Math.floor(Math.max(0, level) + 1e-9);
+/**
+ * A watched win at encounter level `level` (live play only; offline never calls this). `count` is
+ * the number of monsters in the battle (enemy groups): each counts toward the lifetime total, the
+ * battle counts once toward renown.
+ */
+export function recordKill(g: Game, level: number, count = 1) {
+  g.totalKills += Math.max(1, Math.floor(count));
+  // Rounded, not floored: with fights that hurt, the frontier sits a little under party power, so a
+  // floor would deadlock the caps (design §4.5).
+  const r = Math.floor(Math.max(0, level) + 0.5);
   if (r > g.renown) { g.renown = r; return true; }
   return false;
 }
 
 // ---- offline ------------------------------------------------------------------
-/** Real seconds away -> equivalent full-rate seconds (8h full, 60% to 24h, 30% to 48h, then 0). */
+/**
+ * Real seconds away -> equivalent full-rate seconds (t423u): full for 2 h, AWAY_TAPER rate from
+ * 2 h to 8 h, then nothing (Todd: a few days away must not pay a fortune). At most 4.4 full-rate
+ * hours (2026-12-10: tapered from 0.5 / 5 h so exploring clearly beats banking idle time).
+ */
+export const FULL_AWAY_HOURS = 2;
+export const AWAY_TAPER = 0.4;
 export function effectiveSeconds(seconds: number) {
   const h = Math.max(0, seconds) / 3600;
-  const eq = Math.min(h, FULL_HOURS) + 0.6 * Math.max(0, Math.min(h, 24) - FULL_HOURS) + 0.3 * Math.max(0, Math.min(h, MAX_AWAY_HOURS) - 24);
+  const eq = Math.min(h, FULL_AWAY_HOURS) + AWAY_TAPER * Math.max(0, Math.min(h, FULL_HOURS) - FULL_AWAY_HOURS);
   return eq * 3600;
 }
-export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 24.8
+export const MAX_EFFECTIVE_HOURS = effectiveSeconds(MAX_AWAY_HOURS * 3600) / 3600; // 4.4
+/** Early game (renown < 3) an absence pays at most this many full-rate hours, so the opening is played. */
+export const EARLY_RENOWN = 3, EARLY_MAX_HOURS = 4;
+export const awayCap = (g: Game) => g.renown < EARLY_RENOWN ? EARLY_MAX_HOURS * 3600 : Infinity;
 
 /**
  * Rewards for `eff` seconds of full-rate idle play at the current encounter level. Renown (and so
- * the level caps) never moves, and loot tiers are capped by level, so no amount of idle time
+ * the gear cap) never moves, XP follows the level gap (xpGap) like live play, and loot tiers are capped by level, so no amount of idle time
  * (offline or purchased) skips content.
  */
-export function idleRewards(g: Game, eff: number) {
-  const r = rates(g);
+export function idleRewards(g: Game, eff: number, level = g.level) {
+  const r = rates(g, level);
   const kills = Math.floor(eff * r.kps);
   g.totalKills += kills;
   const found: { slot: number; tier: number }[] = [];
   const finds = Math.min(3, Math.floor(eff / 5400));
   for (let k = 0; k < finds; k++) {
     const roll = (g.seed ^ Math.imul(g.totalKills + k, 2654435761)) >>> 0;
-    found.push({ slot: roll % 12, tier: lootTier(g.level, roll >>> 4) });
+    found.push({ slot: roll % 12, tier: lootTier(level, roll >>> 4) });
   }
-  return { xp: Math.floor(eff * r.xp), gold: Math.floor(eff * r.gold), kills, loot: found };
+  // t423u: idle time pays experience only; gold is the chests the walk passes (settleAbsence).
+  return { xp: Math.floor(eff * r.xp), gold: 0, kills, loot: found };
 }
 
 // ---- purchases ----------------------------------------------------------------------
-export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[] }
+/** A frozen pack offer (iap/packs.ts PackQuote). */
+export interface IapQuote { id: string; xp: number; gold: number; gear?: { slot: number; tier: number }; at: number }
+function sanitizeQuotes(v: unknown): Record<string, IapQuote> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, IapQuote> = {};
+  const ok = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  for (const [k, q] of Object.entries(v as Record<string, any>)) {
+    if (!q || typeof q !== 'object' || q.id !== k || !ok(q.xp) || !ok(q.gold) || !ok(q.at)) continue;
+    const gear = q.gear && Number.isInteger(q.gear.slot) && q.gear.slot >= 0 && q.gear.slot < 12 && Number.isInteger(q.gear.tier) && q.gear.tier >= 1 && q.gear.tier <= 8
+      ? { slot: q.gear.slot, tier: q.gear.tier } : undefined;
+    out[k] = { id: k, xp: q.xp, gold: q.gold, at: q.at, ...(gear ? { gear } : {}) };
+  }
+  return out;
+}
+
+export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[]; wipes?: number }
 
 /**
  * Apply a paid grant (hours of the current-region idle rate). XP and gold go into the pools;
@@ -332,21 +1023,22 @@ export function applyGrant(g: Game, grant: { xpHours?: number; goldHours?: numbe
   out.xp += Math.floor((grant.xpHours ?? 0) * 3600 * r.xp);
   out.gold += Math.floor((grant.goldHours ?? 0) * 3600 * r.gold);
   if (grant.skipHours) {
+    // The skip runs the same frontier simulation as time away (walk cap, fights, wipes), then pays
+    // the idle rate at the level the party ended up fighting at.
+    if (g.world) {
+      const w = offlineWalk(g, grant.skipHours * 3600, Date.now());
+      out.walked = w.walked; out.found = w.found; out.wipes = w.wipes;
+    }
     const s = idleRewards(g, grant.skipHours * 3600);
     out.xp += s.xp;
     out.gold += s.gold;
     out.kills = s.kills;
-    // The skip also walks the party on, exactly like time away (capped, avoiding danger).
-    if (g.world) {
-      const w = offlineWalk(g.seed, g.world, grant.skipHours * 3600 * OFFLINE_SPEED, partyPower(g), Date.now());
-      out.walked = w.walked; out.found = w.found;
-    }
     const tier = Math.max(1, tierCap(g.level) - 1);
     const slot = g.gear.findIndex(row => row.tier < tier);
-    if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier) });
+    if (slot >= 0) out.loot.push({ slot, tier, ...loot(g, slot, tier, true) });
   }
-  earnXp(g, out.xp);
-  earnGold(g, out.gold);
+  earnXp(g, out.xp, 'time_skip');
+  earnGold(g, out.gold, 'time_skip');
   return out;
 }
 
@@ -360,35 +1052,73 @@ export function markGranted(g: Game, token: string) {
 
 export function settleAbsence(g: Game, now: number) {
   const elapsed = (now - g.stamp) / 1000;
+  // t378u: the part of this absence covered by Haste pays HASTE.mult x.
+  const haste = 1 + (HASTE.mult - 1) * hasteShare(g, g.stamp, now);
   g.stamp = Math.max(g.stamp, now);
   if (elapsed < 90) return;
   const prior = g.pending;
   const totalAway = (prior?.seconds ?? 0) + elapsed;
   // Effective time is computed on the whole absence so repeated short peeks can't reset the taper.
-  const eff = effectiveSeconds(totalAway) - (prior?.effective ?? 0);
+  const eff = Math.min(effectiveSeconds(totalAway), awayCap(g)) - (prior?.effective ?? 0);
+  // Same simulation as live play: walk, fight, rest, wipe and regroup. Travel takes real time
+  // (world rev 7, design §11.6: the party keeps walking however long you are away); only the
+  // rewards are tapered and capped.
+  const walkedBefore = prior?.walked ?? 0;
+  // t423u: the gold of an absence is the chests the walk passed (about one per half hour of walking,
+  // plus any found on the way), at most OFFLINE_CHESTS however long the party was gone.
+  const payChests = (a: Away) => {
+    const passed = Math.floor(elapsed / 1800) + (trip?.chests ?? 0);
+    const n = Math.max(0, Math.min(OFFLINE_CHESTS - (a.chests ?? 0), passed));
+    a.chests = (a.chests ?? 0) + n;
+    a.gold += Math.round(n * chestGold(g) * haste);   // Haste doubles the chests of its share too
+  };
+  const trip = g.world ? offlineWalk(g, elapsed, now) : null;
+  const tripNote = (a: Away) => {
+    a.walked = walkedBefore + (trip?.walked ?? 0);
+    a.found = [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40);
+    a.wipes = (prior?.wipes ?? 0) + (trip?.wipes ?? 0);
+    if (trip?.arrived) a.arrived = trip.arrived;
+    if (trip?.halted && !trip.arrived) a.halted = trip.halted;
+    if (trip?.blocked && !trip.arrived) a.blocked = trip.blocked;
+    const passed = [...(prior?.passed ?? []), ...(trip?.passed ?? [])];
+    if (passed.length) a.passed = passed.slice(-12);
+    if (trip?.stuck) a.stuck = trip.stuck;
+    else if (trip?.walked && !trip.stalled) delete a.stuck;
+    const journal = [...(prior?.journal ?? []), ...(trip?.journal ?? [])];
+    if (journal.length) a.journal = journal.slice(-JOURNAL_CAP);
+    a.stalled = (prior?.stalled ?? 0) + (trip?.stalled ?? 0);
+  };
   if (eff <= 0) {
-    if (prior) { prior.seconds = totalAway; prior.capped = true; }
+    if (prior) { prior.seconds = totalAway; prior.capped = true; payChests(prior); tripNote(prior); }
     return;
   }
-  const { xp, gold, kills, loot: found } = idleRewards(g, eff);
-  if (xp < 1 && !prior) return;
-  const walkedBefore = prior?.walked ?? 0;
-  const trip = g.world ? offlineWalk(g.seed, g.world, Math.min(eff * OFFLINE_SPEED, OFFLINE_MAX_TILES - walkedBefore), partyPower(g), now) : null;
+  // Stalled time (beaten back, farming the last safe zone, held at a wall) pays at STALL_RATE;
+  // lost fights pay nothing at all (design §12.3), so idling cannot brute-force a wall.
+  const stallShare = trip && elapsed > 0 ? Math.min(1, (trip.stalled ?? 0) / elapsed) : 0;
+  // 2026-12-11: KO'd heroes earn no XP: the share of the absence the party spent with heroes down pays less.
+  const koShare = trip?.koShare ?? 0;
+  const { xp: idleXp, gold: idleGold, kills, loot: found } = idleRewards(g, eff * (1 - stallShare * (1 - STALL_RATE)) * (1 - koShare));
+  const xp = Math.floor(idleXp * haste);
+  void idleGold;   // t423u: idle time pays no gold; the chests the walk passes do (below)
+  // (An absence in an area the party has outgrown pays 0 XP but still gets its summary: the walk and the chests.)
+  if (xp < 1 && !prior && !trip) return;
   const lootFound = [...(prior?.loot ?? []), ...found];
   g.pending = {
     seconds: totalAway, effective: (prior?.effective ?? 0) + eff,
-    xp: (prior?.xp ?? 0) + xp, gold: (prior?.gold ?? 0) + gold, kills: (prior?.kills ?? 0) + kills,
-    loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600,
-    walked: walkedBefore + (trip?.walked ?? 0), found: [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40),
+    xp: (prior?.xp ?? 0) + xp, gold: prior?.gold ?? 0, kills: (prior?.kills ?? 0) + kills,
+    loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600 || (prior?.effective ?? 0) + eff >= awayCap(g),
+    chests: prior?.chests ?? 0,
   };
+  payChests(g.pending);
+  tripNote(g.pending);
 }
 
 /** Add the away rewards to the pools (nothing is spent) and equip any upgrades found. */
 export function collect(g: Game) {
   const p = g.pending;
   if (!p) return null;
-  earnXp(g, p.xp);
-  earnGold(g, p.gold);
+  earnXp(g, p.xp, 'offline');
+  earnGold(g, p.gold, 'offline');
   const results = p.loot.map(l => ({ ...l, ...loot(g, l.slot, l.tier) }));
   g.pending = null;
   return results;
@@ -400,12 +1130,12 @@ const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.
 const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 const vec = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(num) && Math.hypot(...(v as number[])) > 0.5;
 
-/** Fields shared by v2 and v3 saves. */
-function commonOk(g: any) {
+/** Fields shared by v2, v3 and v4 saves (v4 allows the full job table). */
+function commonOk(g: any, maxJob = 3) {
   return [g.xp, g.gold, g.xpTotal, g.goldTotal, g.distance, g.stamp].every(v => num(v) && v >= 0) &&
     int(g.seed, 0, 2 ** 32 - 1) &&
     int(g.totalKills, 0, Number.MAX_SAFE_INTEGER) && int(g.chests, 0, Number.MAX_SAFE_INTEGER) &&
-    Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every((h: Hero) => int(h.job, 0, 3) && int(h.level, 1, 1000)) &&
+    Array.isArray(g.heroes) && g.heroes.length === 4 && g.heroes.every((h: Hero) => int(h.job, 0, maxJob) && int(h.level, 1, 1000)) &&
     Array.isArray(g.gear) && g.gear.length === 12 && g.gear.every((r: Row) => int(r.level, 1, 1000) && int(r.tier, 1, 8)) &&
     g.iap && Array.isArray(g.iap.granted) && g.iap.granted.every((t: unknown) => typeof t === 'string') &&
     Array.isArray(g.iap.owned) && g.iap.owned.every((t: unknown) => typeof t === 'string') &&
@@ -419,9 +1149,9 @@ function v2Ok(g: any) {
     Array.isArray(g.kills) && g.kills.length === REGIONS.length && g.kills.every((k: unknown) => int(k, 0, KILLS_FOR_BOSS));
 }
 
-function v3Ok(g: any) {
+function v3Ok(g: any, version = 3) {
   const w = g?.world;
-  return g && g.version === 3 && commonOk(g) && num(g.level) && g.level >= 0 && int(g.renown, 0, 100_000) &&
+  return g && g.version === version && commonOk(g, version >= 4 ? JOBS.length - 1 : 3) && num(g.level) && g.level >= 0 && int(g.renown, 0, 100_000) &&
     (w === undefined || (w && typeof w === 'object' && vec(w.p) && vec(w.f)));
 }
 
@@ -450,12 +1180,74 @@ export function readSave(raw: string | null, now: number, place?: (region: numbe
     let g = JSON.parse(raw);
     if (g && typeof g === 'object' && !g.iap) g.iap = { granted: [], owned: [] };
     if (v2Ok(g)) g = migrateV2toV3(g, place);
-    if (!v3Ok(g)) return newGame(now);
-    settleAbsence(g, now);
+    if (v3Ok(g)) g = migrateV3toV4(g); // [jobs]
+    if (!v3Ok(g, 4)) return newGame(now);
+    // [jobs] repair a damaged jobs block once per load (never trust stored module state)
+    if (!g.modules || typeof g.modules !== 'object' || Array.isArray(g.modules)) g.modules = {};
+    g.modules.jobs = sanitizeJobsState(g.modules.jobs, g);
+    const quotes = sanitizeQuotes(g.iap.quotes);
+    if (quotes) g.iap.quotes = quotes; else delete g.iap.quotes;
+    // t378u: gems are additive (still version 4); repair or create the block.
+    g.gems = sanitizeGems(g.gems);
+    // Opened chests stay (2026-12-10, additive): older saves never tracked overworld chests, so none.
+    g.openChests = sanitizeOpenChests(g.openChests);
+    // t392u: the drag hint flag (older saves have none: the hint shows until the first drag).
+    g.dragged = g.dragged === true;
+    // Keep screen on (additive: still version 4): on unless the player turned it off.
+    g.keepAwake = g.keepAwake !== false;
+    // KO and healing (2026-12-11, additive): per-hero vitals and the potion bag; older saves start full.
+    const vit = sanitizeVitals(g.vitals);
+    if (vit) g.vitals = vit; else delete g.vitals;
+    const bag = sanitizeBag(g.bag);
+    g.bag = bag ?? { potions: STARTER_POTIONS, feathers: STARTER_FEATHERS };
+    // Hometown opening (additive: still version 4): a save from before it has already left home.
+    if (typeof g.hometown !== 'boolean') g.hometown = true;
+    // t381u: a save from before real armories knows and has visited every tier it could already buy.
+    if (!g.modules.armories) {
+      const top = Math.min(MAX_TIER, Math.max(1, tierCap(g.level), ...g.gear.map((r: Row) => r.tier)));
+      g.modules.armories = { known: Math.min(MAX_TIER, top + 1), visited: top, seen: top, auto: false, version: 1 };
+    }
+    // t423u: move gold and XP from the old exponential curve onto the small-numbers one.
+    if (g.econ !== ECON_SCALE) rescaleEconomy(g);
+    // World rev 7: re-lay an older world before the time away is walked on it.
+    if (g.world) migrateWorld(g);
+    // Chest sites (2026-12-13, additive: still version 4): which places' chests were opened and when. A save
+    // from before has none (every site full). Overworld chests out in the open were never saved unopened, so
+    // there is nothing else to cull: the few opened ones fade as before (sanitizeOpenChests).
+    if (g.world) { const sc = sanitizeSiteChests(g.world.siteChests); if (Object.keys(sc).length) g.world.siteChests = sc; else delete g.world.siteChests; }
+    // Castle camps (2026-12-10, additive: still version 4): saves from before camps start with Hearth Camp unlocked.
+    if (g.world) ensureCamps(g.seed, g.world);
+    // Mountains pass 3: never left standing on ground that has since become cliff.
+    if (g.world) rescueParty(g.seed, g.world);
+    // A new game still at home (first story / hometown opening): time away earns and walks nothing.
+    if (g.hometown === false) g.stamp = Math.max(g.stamp, now);
+    else settleAbsence(g, now);
     return g as Game;
   } catch {
     return newGame(now);
   }
+}
+
+/**
+ * t423u: rescale a save from the old exponential economy. Hero levels, gear and tiers are kept; gold
+ * (pool, total, pending, frozen quotes) is scaled by what the next purchase costs now vs. before, and
+ * XP by what the next hero level costs now vs. before, so a save keeps the same buying power.
+ */
+export function rescaleEconomy(g: Game) {
+  let was = Infinity;
+  g.gear.forEach((row, i) => {
+    if (row.level < rowCap(g, i)) was = Math.min(was, legacyUpgradeCost(i, row));
+    if (armoryHas(g, i)) was = Math.min(was, legacyTierPrice(i, row));
+  });
+  if (!Number.isFinite(was)) was = Math.max(...g.gear.map((row, i) => legacyUpgradeCost(i, row)));
+  const gf = goldUnit(g) / Math.max(1, was);
+  const ref = xpRefLevel(g), xf = levelCost(ref) / legacyLevelCost(ref);
+  const sg = (n: number) => Math.max(0, Math.floor(n * gf)), sx = (n: number) => Math.max(0, Math.floor(n * xf));
+  g.gold = sg(g.gold); g.goldTotal = sg(g.goldTotal);
+  g.xp = sx(g.xp); g.xpTotal = sx(g.xpTotal);
+  if (g.pending) { g.pending.gold = sg(g.pending.gold); g.pending.xp = sx(g.pending.xp); }
+  for (const q of Object.values(g.iap.quotes ?? {})) { q.gold = sg(q.gold); q.xp = sx(q.xp); }
+  g.econ = ECON_SCALE;
 }
 
 /** Read the save from storage, backing up a 1.0 (v2) save once before it is ever rewritten. */
@@ -469,11 +1261,28 @@ export function loadSave(storage: { getItem(k: string): string | null; setItem(k
 }
 
 // ---- formatting -----------------------------------------------------------------
+const SUFFIXES = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+/**
+ * Short, fixed-width numbers for the HUD, buttons and floats: up to 9,999 in full,
+ * then three significant digits with a suffix (12.3K, 456K, 4.56M, 1.2B, 7T, 3.1Qa...).
+ * Always rounds down so a price never looks affordable when it is not.
+ */
 export function format(n: number) {
-  const scales = [[1e12, 1e12, 'T'], [1e9, 1e9, 'B'], [1e6, 1e6, 'M']] as const;
-  for (const [min, d, s] of scales) if (n >= min) return (n / d).toPrecision(3).replace(/\.0+$|(\.\d*?)0+$/, '$1') + s;
-  if (n >= 100_000) return `${Math.floor(n / 1000)}K`;
-  return Math.floor(n).toLocaleString('en-US');
+  if (Number.isNaN(n)) return '0';
+  const sign = n < 0 ? '-' : '';
+  n = Math.abs(n);
+  if (n < 10_000) return sign + Math.floor(n).toLocaleString('en-US');
+  if (!Number.isFinite(n)) return sign + '∞';
+  let e = Math.floor(Math.log10(n) / 3);
+  if (e >= SUFFIXES.length) return sign + n.toExponential(2).replace('+', '');
+  let v = n / 1000 ** e;
+  if (v >= 1000 && e + 1 < SUFFIXES.length) { e++; v /= 1000; }
+  if (v < 1) { e--; v *= 1000; }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  const f = 10 ** digits;
+  let text = (Math.floor(v * f * (1 + 1e-12)) / f).toFixed(digits);
+  if (digits) text = text.replace(/\.?0+$/, '');
+  return sign + text + SUFFIXES[e];
 }
 
 export function duration(seconds: number) {
@@ -482,3 +1291,6 @@ export function duration(seconds: number) {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
 }
+
+/** Live play (app in the foreground) pays this much more XP and gold per battle than idle time. */
+export const ACTIVE_BONUS = 1.5;

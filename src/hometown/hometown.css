@@ -1,0 +1,42 @@
+/* Hometown opening (hometown/scene.ts): a full-screen town under the prologue's top bar and window. */
+.hometown-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  background: #05060f;
+  animation: intro-fade-in 0.45s ease both;
+}
+.hometown-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.hometown-top {
+  position: absolute;
+  top: max(12px, var(--sa-top));
+  left: max(16px, var(--sa-left));
+  right: max(16px, var(--sa-right));
+}
+.hometown-top .intro-chapter {
+  padding: 4px 8px;
+  background: #0b0a1fb0;
+}
+.hometown-say {
+  position: absolute;
+  left: max(12px, var(--sa-left));
+  right: max(12px, var(--sa-right));
+  bottom: max(16px, var(--sa-bottom));
+  width: auto;
+  min-height: 5.2em;
+  cursor: default;
+}
+.hometown-say[hidden] { display: none; }
+.hometown-say .intro-name[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .hometown-layer { animation: none; }
+}

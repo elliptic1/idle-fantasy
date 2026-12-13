@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "599790673078",
+    "project_id": "tbse-play-apps",
+    "storage_bucket": "tbse-play-apps.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:599790673078:android:c7417033245cb1fde4da17",
+        "android_client_info": {
+          "package_name": "com.tbse.idlefantasy"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2ChzPSFkr7av29ud2oMzn6trvyonnyVE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:599790673078:android:5ff5e88e256ff5b9e4da17",
+        "android_client_info": {
+          "package_name": "com.tbse.idlefantasy.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD2ChzPSFkr7av29ud2oMzn6trvyonnyVE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

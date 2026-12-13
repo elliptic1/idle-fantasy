@@ -1,9 +1,15 @@
 // The planet: an equi-angular cube-sphere (design §2). A surface point is a unit vector.
+import { PLANET_SCALE } from './pacing';
 
 export type V3 = [number, number, number];
 
+/**
+ * Planet scale (design §11, world rev 7): 100x the 1.1 prototype (8,192 tiles a face edge), so the
+ * antipode is about 1.64 million tiles away: three to four weeks of idle travel at IDLE_PACE.
+ */
+export const SCALE = PLANET_SCALE;
 /** Tiles along one cube-face edge; the circumference is 4N tiles. */
-export const N = 8192;
+export const N = 8192 * SCALE;
 export const CIRCUMFERENCE = 4 * N;
 /** Planet radius in tiles. */
 export const RADIUS = CIRCUMFERENCE / (2 * Math.PI);

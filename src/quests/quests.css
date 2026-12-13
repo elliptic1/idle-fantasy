@@ -1,0 +1,90 @@
+/* Quests UI (docs/quests-design.md §6), on the 16-bit kit (src/ui/theme.css) and the row styles
+   in style.css. The dialogue box itself is a PixelDialog. */
+
+/* One slim window under the region strip; tap to open. */
+.quest-tracker {
+  pointer-events: auto; display: block; width: 100%; margin-top: var(--px); padding: 0 calc(3 * var(--px));
+  min-height: 0; color: var(--text); font: 400 var(--fs-s)/1.35 var(--font); text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.quest-tracker.ready { color: var(--xp); --win: var(--win-green); border-image-source: var(--frame-green); }
+
+/* t398u: one compact card per quest. Grid: [icon + title / bar / rewards] [action]; tap the card
+   body for the story (.q-details). Body text in the readable face (theme.css --font). */
+.q-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: calc(2 * var(--px)) calc(3 * var(--px));
+  padding: calc(2 * var(--px)) calc(3 * var(--px)) calc(2 * var(--px)) calc(2 * var(--px)); margin-bottom: calc(2 * var(--px));
+  border: var(--px) solid var(--ink); background: #00000038;
+  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
+}
+.q-card.going { border-color: var(--xp); }
+.q-card.ready { border-color: var(--xp); background: #2c8a5833; }
+.q-card.q-beat { border-color: var(--magic); background: #5c3ca055; }
+.q-main {
+  display: flex; align-items: center; gap: calc(3 * var(--px)); min-width: 0; min-height: 44px; padding: 0;
+  border: 0; background: none; color: inherit; text-align: left; text-shadow: inherit; font: inherit; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.q-main:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.q-icon {
+  flex: 0 0 auto; display: grid; place-items: center; width: calc(18 * var(--px)); height: calc(18 * var(--px));
+  border: var(--px) solid var(--ink); background: #10143a; color: var(--gold); font: 400 var(--fs-l)/1 var(--font);
+}
+.q-card.q-beat .q-icon { color: var(--magic); }
+.q-body { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; flex: 1; }
+.q-title { font: 700 var(--fs-m)/1.15 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-sub { color: var(--text-dim); font-size: var(--fs-s); }
+.q-prog { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; }
+.q-prog .q-obj { width: calc(7 * var(--px)); height: calc(7 * var(--px)); flex: 0 0 auto; }
+.q-num { flex: 0 0 auto; min-width: 3ch; text-align: right; color: var(--gold-hi); font: 700 var(--fs-s)/1 var(--font); font-variant-numeric: tabular-nums; }
+.q-card.ready .q-num { color: var(--xp); }
+/* Progress: a PixelBar look. */
+.q-bar { flex: 1; min-width: calc(16 * var(--px)); height: calc(4 * var(--px)); border: var(--px) solid var(--ink); background: #20244a; overflow: hidden; }
+.q-bar i { display: block; height: 100%; width: 0; background: linear-gradient(var(--gold-hi) 0 34%, var(--gold) 0 70%, var(--gold-lo) 0); transition: width .3s steps(4); }
+.q-card.ready .q-bar i { background: linear-gradient(var(--xp-hi) 0 34%, var(--xp) 0 70%, var(--xp-lo) 0); }
+.q-rewards { display: flex; flex-wrap: wrap; gap: var(--px) calc(3 * var(--px)); align-items: center; }
+.q-chip { display: inline-flex; align-items: center; gap: var(--px); color: var(--text); font: 700 var(--fs-s)/1.2 var(--font); font-variant-numeric: tabular-nums; }
+/* A named reward ("Job trial") takes its own line and wraps rather than clip. */
+.q-chip.q-chip-wide { flex: 1 1 100%; min-width: 0; color: var(--gold-hi); }
+.q-chip.q-chip-wide b { min-width: 0; overflow-wrap: anywhere; }
+.q-chip .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.q-chip .px-icon--sparkle, .q-chip .px-icon--heroes, .q-chip .px-icon--gear { width: calc(6 * var(--px)); height: calc(6 * var(--px)); }
+.q-actions { display: grid; gap: calc(2 * var(--px)); justify-items: stretch; align-self: center; }
+.q-actions .px-btn { min-width: calc(32 * var(--px)); }
+.q-tracked { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.q-tracked .px-icon { width: calc(10 * var(--px)); height: calc(10 * var(--px)); }
+.q-details { grid-column: 1 / -1; padding: calc(2 * var(--px)) calc(2 * var(--px)) var(--px); border-top: var(--px) solid #ffffff22; }
+.q-details p { margin: 0 0 calc(1.5 * var(--px)); color: var(--text-dim); font-size: var(--fs-s); line-height: 1.35; }
+.q-details p.q-full { color: var(--gold-hi); font-weight: 700; }
+.q-details .q-abandon { margin-top: var(--px); }
+.q-abandon { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
+/* t620u: the one line at the top of the Quests sheet. */
+.q-all { margin: 0 0 calc(2 * var(--px)); text-align: center; }
+/* t621u: "Party heading there now" on the destination quest's card. */
+.q-going { display: flex; align-items: center; gap: calc(2 * var(--px)); color: var(--xp-hi); font: 700 var(--fs-s)/1.2 var(--font); }
+.q-going .px-icon { width: calc(7 * var(--px)); height: calc(7 * var(--px)); flex: 0 0 auto; animation: q-step .8s steps(2) infinite; }
+.q-card.going { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .q-going .px-icon { animation: none; } }
+/* Heading status (replaces the old Head to quest toggle): ➜ Heading to: Brookmere   [Stop] */
+.q-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px));
+  margin: 0 0 calc(2 * var(--px)); padding: var(--px) calc(2 * var(--px)) var(--px) calc(3 * var(--px)); min-height: 44px;
+  --win: var(--win-green); border-image-source: var(--frame-green);
+}
+.q-heading-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 400 var(--fs-s)/1.4 var(--font); }
+.q-heading-text b { color: var(--gold-hi); font-weight: 700; }
+.q-heading-arrow { display: inline-block; margin-right: calc(1.5 * var(--px)); color: var(--xp-hi); animation: q-step .8s steps(2) infinite; }
+@keyframes q-step { 50% { transform: translateX(var(--px)); } }
+@media (prefers-reduced-motion: reduce) { .q-heading-arrow { animation: none; } }
+/* Go: the quest card's walk-there button; Stop (heading) is the muted face. */
+.q-go.on, .q-stop { --face: #6a5a7a; --hi: #9a8aaa; --lo: #3a2e48; --fg: var(--text); text-shadow: var(--text-shadow); }
+.q-resets { font-size: var(--fs-s) !important; }
+.q-tip { margin: 0 0 calc(2 * var(--px)); }
+.q-board, .q-side { margin-top: var(--px); }
+.q-done { margin-top: calc(4 * var(--px)); padding: calc(2 * var(--px)) calc(3 * var(--px)); border: var(--px) solid var(--ink); background: #0000002a; }
+.q-done-sum { display: flex; justify-content: space-between; align-items: center; gap: calc(3 * var(--px)); min-height: 44px; cursor: pointer; color: var(--text); font: 700 var(--fs-m)/1.2 var(--font); }
+.q-done-row { margin: 0 0 calc(1.5 * var(--px)); color: var(--text-dim); font-size: var(--fs-s); }
+.q-done-h { margin: calc(2 * var(--px)) 0 var(--px); color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); }
+.q-done .panel-meta { margin-top: calc(2 * var(--px)); }
+
+@media (prefers-reduced-motion: reduce) { .q-bar i { transition: none; } }

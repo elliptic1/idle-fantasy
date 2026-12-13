@@ -1,6 +1,7 @@
 // Title screen and story prologue for Idle Fantasy.
 // All art is procedural 16-bit style pixel work drawn into small canvases
 // that the browser scales up with nearest-neighbour filtering.
+import { SplashGate } from './splash';
 import './intro.css';
 
 type RGB = [number, number, number];
@@ -687,10 +688,30 @@ async function loadAll<K extends string>(srcs: Record<K, string>): Promise<Recor
   return Object.fromEntries(keys.map((k, i) => [k, imgs[i]])) as Record<K, HTMLImageElement>;
 }
 
+// The splash party (tools/hero-front-sheet.ts, the same front-facing renderer as the Heroes
+// screens; style in docs/art-style.md): four heroes on the scene's own pixel grid, drawn on an
+// overlay canvas. Rows Warrior, Knight, Rogue, Arcanist; columns 4 idle-breath frames, then the
+// same 4 blinking. Sprite pixels; feet on row PARTY_FEET, centred on PARTY_CX.
+const PARTY_SHEET = './title/splash-heroes.png';
+const PARTY_FW = 56;
+const PARTY_FH = 76;
+const PARTY_CX = 28;
+const PARTY_FEET = 75;
+/** Overlay pixels per scene pixel. */
+const PARTY_RES = 1;
+/** Each hero's spot on the planet crest, in overlay pixels: centre x, feet y (scene x 38, 75, 107, 140). */
+const PARTY_SPOTS: [number, number][] = [[38, 257], [75, 251], [107, 251], [140, 256]];
+/** Where each hero's weapon catches the light (sprite pixels), and the Arcanist's crystal. */
+const PARTY_GLINTS: [number, number][] = [[14, 49], [17, 30], [15, 58], [17, 31]];
+const ORB: [number, number] = [17, 31];
+
 const LOGO_GOLD: RGB[] = ['#fff8d2', '#ffe58a', '#ffc94d', '#f39f2e', '#d06f22', '#9a4419'].map(hex);
 
 export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStart: () => void }): () => void {
   const reduced = prefersReducedMotion();
+  // The splash waits for a genuine tap, always (src/splash.ts): nothing time-based leaves it, and
+  // a touch that began before it was armed (e.g. the one that reopened the app) never counts.
+  const gate = new SplashGate(performance.now(), !document.hidden);
   const layer = document.createElement('section');
   layer.className = 'intro-layer intro-title';
   layer.setAttribute('aria-label', 'Title screen');
@@ -709,7 +730,13 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   hit.className = 'intro-hit';
   hit.setAttribute('aria-label', opts.continuing ? 'Continue your journey' : 'Begin');
 
-  layer.append(canvas, heading, hit);
+  // The party gets its own canvas at 1.5x the scene's resolution, stacked on top (same aspect,
+  // so object-fit lines the two up exactly).
+  const [heroCanvas, hctx] = makeCanvas(TW * PARTY_RES, TH * PARTY_RES);
+  heroCanvas.className = 'intro-canvas';
+  heroCanvas.setAttribute('aria-hidden', 'true');
+
+  layer.append(canvas, heroCanvas, heading, hit);
   root.append(layer);
 
   // ---- static assets -----------------------------------------------------
@@ -787,6 +814,12 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       ),
     );
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
+  // The front-facing party (tools/hero-front-sheet.ts); the old 22x24 run sheet stays the fallback.
+  let partySheet: HTMLImageElement | null = null;
+  loadImage(PARTY_SHEET).then((img) => { partySheet = img; if (reduced && mode === 'layers') draw(0); }, () => {});
+  // Blinks: each hero on their own irregular clock.
+  const blinkAt = [1.6, 2.9, 2.2, 3.6];
+  let heroesDrawn = false;
 
   // visible area of the cover-fitted canvas, in low-res pixels
   let view = { x0: 0, y0: 0, x1: TW, y1: TH };
@@ -881,11 +914,14 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       }
     }
     ctx.drawImage(L.planet, 0, 0);
-    // the party's run cycle on the crest
-    [60, 80, 100, 120].forEach((x, i) => {
-      const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
-      ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
-    });
+    // the party, standing together on the crest
+    if (partySheet) drawParty(t);
+    else {
+      [60, 80, 100, 120].forEach((x, i) => {
+        const f = reduced ? 0 : Math.floor(t * 6 + (i % 2) * 0.5) % 2;
+        ctx.drawImage(L.party, f * 22, i * 24, 22, 24, x - 11, 252 - 23 - (f ? 1 : 0), 22, 24);
+      });
+    }
     ctx.drawImage(L.logo, Math.round(TW / 2 - L.logo.width / 2), Math.round(66 - L.logo.height / 2));
     // a small shimmer over the logo
     if (!reduced) {
@@ -901,8 +937,64 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     }
   }
 
+  /** The party on the overlay canvas: idle breathing, blinks, weapon glints, the crystal's glow. */
+  function drawParty(t: number) {
+    const sheet = partySheet!;
+    hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
+    heroesDrawn = true;
+    PARTY_SPOTS.forEach(([cx, feet], i) => {
+      const x = cx - PARTY_CX;
+      const y = feet - PARTY_FEET;
+      // a soft contact shadow on the grass
+      hctx.fillStyle = 'rgba(20,10,40,0.32)';
+      hctx.fillRect(cx - 8, feet - 1, 17, 3);
+      hctx.fillRect(cx - 11, feet, 23, 1);
+      let f = 0;
+      let blink = false;
+      if (!reduced) {
+        // ~2.2 s breaths, each hero a little out of step with the others
+        f = Math.floor(((t / 2.2 + i * 0.27) % 1) * 4);
+        if (t >= blinkAt[i] + 0.14) blinkAt[i] = t + 2.4 + rnd() * 3;
+        blink = t >= blinkAt[i];
+      }
+      hctx.drawImage(sheet, (f + (blink ? 4 : 0)) * PARTY_FW, i * PARTY_FH, PARTY_FW, PARTY_FH, x, y, PARTY_FW, PARTY_FH);
+    });
+    if (reduced) return;
+    // the Arcanist's crystal pulses
+    const [ox, oy] = ORB;
+    const [acx, afeet] = PARTY_SPOTS[3];
+    const lift = Math.floor(((t / 2.2 + 3 * 0.27) % 1) * 4) % 3 ? 1 : 0;
+    const px = acx - PARTY_CX + ox;
+    const py = afeet - PARTY_FEET + oy - lift;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+    hctx.save();
+    hctx.globalCompositeOperation = 'lighter';
+    hctx.fillStyle = `rgba(120,200,255,${0.1 + 0.12 * pulse})`;
+    hctx.fillRect(px - 6, py - 3, 13, 7);
+    hctx.fillRect(px - 3, py - 6, 7, 13);
+    hctx.fillStyle = `rgba(160,230,255,${0.12 + 0.18 * pulse})`;
+    hctx.fillRect(px - 3, py - 1, 7, 3);
+    hctx.fillRect(px - 1, py - 3, 3, 7);
+    hctx.restore();
+    // a glint runs along the heroes' weapons in turn
+    const g = t % 5.6;
+    const who = Math.floor(g / 1.4);
+    const k = (g % 1.4) / 0.5;
+    if (k < 1) {
+      const [gx, gy] = PARTY_GLINTS[who];
+      const [hcx, hfeet] = PARTY_SPOTS[who];
+      const sx = hcx - PARTY_CX + gx;
+      const sy = hfeet - PARTY_FEET + gy;
+      const r = k < 0.3 || k > 0.7 ? 1 : 2;
+      hctx.fillStyle = 'rgba(255,255,255,0.95)';
+      hctx.fillRect(sx - r, sy, r * 2 + 1, 1);
+      hctx.fillRect(sx, sy - r, 1, r * 2 + 1);
+      if (r > 1) hctx.fillRect(sx - 1, sy - 1, 3, 3);
+    }
+  }
+
   function drawPrompt(t: number, y: number) {
-    const on = reduced || started || t % 1 < 0.62;
+    const on = gate.armed(performance.now()) && (reduced || started || t % 1 < 0.62);
     if (on) ctx.drawImage(prompt.canvas, Math.round((TW - prompt.w) / 2), Math.round(y - prompt.h / 2));
     ctx.drawImage(version.canvas, Math.floor(view.x1 - version.w - 3), Math.floor(view.y1 - version.h - 3));
   }
@@ -964,6 +1056,10 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   }
 
   function draw(t: number) {
+    if (heroesDrawn && !(mode === 'layers' && partySheet)) {
+      hctx.clearRect(0, 0, heroCanvas.width, heroCanvas.height);
+      heroesDrawn = false;
+    }
     if (mode === 'wait') {
       ctx.fillStyle = '#0b0a1f';
       ctx.fillRect(0, 0, TW, TH);
@@ -1004,7 +1100,16 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
 
   if (reduced) draw(0);
   else raf = requestAnimationFrame(frame);
+  // Reduced motion draws once, so the prompt (hidden until the gate arms) is redrawn here. This
+  // timer only redraws: it never leaves the splash.
+  let promptShown = false;
+  const tick = window.setInterval(() => {
+    const on = gate.armed(performance.now());
+    if (reduced && on !== promptShown) draw(0);
+    promptShown = on;
+  }, 100);
 
+  // Only a tap the gate passes starts the game (or the prologue).
   const begin = () => {
     if (started || disposed) return;
     started = true;
@@ -1018,13 +1123,32 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault();
-      begin();
+      if (gate.key(performance.now(), e.repeat)) begin();
     }
   };
-  hit.addEventListener('click', begin);
+  // A tap = pointerdown then pointerup of the same pointer on the splash, both after arming.
   layer.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse') begin();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    gate.pointerDown(e.pointerId, performance.now());
   });
+  layer.addEventListener('pointerup', (e) => {
+    if (gate.pointerUp(e.pointerId, performance.now())) begin();
+  });
+  const cancel = (e: PointerEvent) => gate.pointerCancel(e.pointerId);
+  layer.addEventListener('pointercancel', cancel);
+  layer.addEventListener('pointerleave', cancel);
+  // Pointer taps are handled above; a click with no pointer behind it (detail 0: a screen reader
+  // or switch activating the button) counts like a key press.
+  hit.addEventListener('click', (e) => {
+    if (e.detail === 0 && gate.key(performance.now())) begin();
+  });
+  // Going to the background disarms it; coming back re-arms SPLASH_ARM_MS later, so the touch
+  // that brings the app back never counts.
+  const onVisibility = () => {
+    if (document.hidden) gate.hide();
+    else gate.show(performance.now());
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('keydown', onKey);
   requestAnimationFrame(() => {
     if (!disposed) hit.focus({ preventScroll: true });
@@ -1034,9 +1158,11 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
     if (disposed) return;
     disposed = true;
     cancelAnimationFrame(raf);
+    clearInterval(tick);
     clearTimeout(fadeTimer);
     clearTimeout(waitTimer);
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVisibility);
     ro?.disconnect();
     layer.remove();
   }
@@ -1652,18 +1778,19 @@ function buildScenes(kit: SceneKit): Card[] {
     { text: 'The world of Orrin is small. Walk far enough and you come home from the other side.', scene: planetScene, duration: 7500 },
     { text: 'For an age, the Starforge at its heart lit every road and warmed every blade.', scene: coreScene, duration: 7500 },
     { text: 'Then the forge-light dimmed. Mist rolled over the far regions, and strange beasts walked out of it.', scene: mistScene, duration: 7500 },
-    { text: 'Four friends from Sunpetal Downs set out with a bronze sword, a spear, a knife and a crooked staff.', scene: heroesScene, duration: 7500 },
+    { text: 'Four friends from Sunpetal Downs set out with a bronze sword, a knife, a white staff and a crooked staff.', scene: heroesScene, duration: 7500 },
     { text: 'Every battle teaches them something. Every coin can reforge their gear.', scene: forgeScene, duration: 7500 },
     { text: 'They will keep walking, even while you rest. Watch over them.', scene: sunriseScene, duration: 7500 },
   ];
 }
 
-export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void }): () => void {
+export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolean) => void; overTown?: boolean; /** [analytics] card i of n shown */ onCard?: (i: number, n: number) => void }): () => void {
   const reduced = prefersReducedMotion();
   const cards = buildScenes({ reduced });
 
   const layer = document.createElement('section');
-  layer.className = 'intro-layer intro-prologue';
+  // overTown (a new game): the hometown is the backdrop behind the story (hometown/scene.ts).
+  layer.className = 'intro-layer intro-prologue' + (opts.overTown ? ' intro-over-town' : '');
   layer.setAttribute('role', 'dialog');
   layer.setAttribute('aria-label', 'Prologue');
 
@@ -1744,6 +1871,7 @@ export function playPrologue(root: HTMLElement, opts: { onDone: (skipped: boolea
 
   const show = (i: number) => {
     index = i;
+    try { opts.onCard?.(i, cards.length); } catch { /* analytics only */ }
     cardStart = performance.now();
     typedDoneAt = 0;
     dotEls.forEach((d, j) => {

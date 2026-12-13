@@ -1,46 +1,63 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#20232e">
+  <meta name="theme-color" content="#1a2a80">
   <meta name="description" content="Lead four heroes across an endless pixel world in Idle Fantasy.">
   <link rel="icon" href="./icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <title>Idle Fantasy</title>
+  <style>
+    /* Cold start: the title splash must be the first thing on screen. Until the player leaves the
+       title (main.ts boot() removes .booting), the game HUD stays invisible (still laid out) and the
+       page is the splash's own night colour (#0b0a1f, .intro-layer in src/intro.css), which the
+       Android launch screen and WebView background match too. */
+    html.booting, html.booting body, html.booting #game { background: #0b0a1f; }
+    html.booting #game > :not(.intro-layer), html.booting #game::after { visibility: hidden; }
+  </style>
 </head>
 <body>
   <main id="game" aria-label="Idle Fantasy">
     <canvas id="world" width="180" height="320" aria-label="Overworld. Your party explores on its own. Drag or use the arrow keys to nudge it."></canvas>
     <header class="hud">
-      <div class="masthead">
-        <div class="title"><span aria-hidden="true">✦</span> Idle Fantasy</div>
-        <div class="mast-actions"><button id="shop" class="icon-button shop-button" aria-label="Shop">🜚<span>Shop</span></button><button id="settings" class="icon-button" aria-label="Settings">⚙</button></div>
-      </div>
-      <div class="ledger">
-        <div class="xp-cell"><span class="xp-gem" aria-hidden="true"></span><strong id="xp">0</strong><small>XP <em id="xp-rate"></em></small></div>
-        <div><span class="coin" aria-hidden="true"></span><strong id="gold">0</strong><small>gold</small></div>
+      <h1 class="sr-only">Idle Fantasy</h1>
+      <div class="masthead bar">
+        <div class="ledger">
+          <div class="stat xp-cell px-panel px-panel--dark" title="Experience"><i class="px-icon px-icon--gem" aria-hidden="true"></i><strong id="xp" aria-describedby="xp-label">0</strong><span id="xp-label" class="sr-only">XP</span></div>
+          <div class="stat px-panel px-panel--dark" title="Gold"><i class="px-icon px-icon--coin" aria-hidden="true"></i><strong id="gold" aria-describedby="gold-label">0</strong><span id="gold-label" class="sr-only">gold</span></div>
+          <button id="gems" class="stat gem-cell px-panel px-panel--dark" title="Purple Gems" aria-describedby="gems-label"><i class="px-icon px-icon--pgem" aria-hidden="true"></i><strong id="gem-count">0</strong><span id="gems-label" class="sr-only">Purple Gems, open the gem shop</span></button>
+        </div>
+        <div class="mast-actions"><button id="shop" class="px-btn px-btn--gold icon-button shop-button" aria-label="Shop"><span>Shop</span></button><button id="settings" class="px-btn icon-button" aria-label="Settings"></button></div>
       </div>
       <div class="journey">
-        <div><span id="biome">Sunpetal Downs</span><span id="gate">0 / 24</span></div>
-        <progress id="journey" max="1" value="0" aria-label="Party power toward the next renown"></progress>
+        <div><span id="biome">Sunpetal Downs</span><span><em id="xp-rate"></em><span id="gate"></span></span></div>
+        <span class="dest-row"><button id="dest" class="dest-pin" hidden><i aria-hidden="true"></i><span></span><em class="dest-eta"></em></button><button id="hurry" class="hurry-pin" hidden aria-label="Hurry: skip travel time for Purple Gems"><i class="px-icon px-icon--pgem" aria-hidden="true"></i><span>Hurry</span></button></span>
       </div>
+      <div id="spot-cue" class="spot-cue" aria-live="polite" hidden></div>
     </header>
-    <div id="encounter" class="encounter" hidden></div>
-    <div id="notice" class="notice" role="status" hidden></div>
+    <div id="encounter" class="encounter px-panel" hidden></div>
+    <div id="loot-card" class="loot-card px-panel" role="status" hidden></div>
+    <!-- Todd 2026-12-12: event notices slide up out of the tab bar as a slim banner, never over the party. -->
+    <div class="notice-dock"><div id="notice" class="notice px-panel" role="status" hidden></div></div>
     <footer class="controls">
-      <div class="steer" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
-      <nav aria-label="Expedition">
-        <button id="heroes" class="nav-action primary"><span aria-hidden="true">✦</span><span>Heroes</span><i id="heroes-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="gear" class="nav-action"><span aria-hidden="true">⚒</span><span>Gear</span><i id="gear-ready" class="dot" aria-hidden="true" hidden></i></button>
-        <button id="map" class="nav-action"><span aria-hidden="true">◎</span><span>Map</span></button>
+      <!-- Steering hold (src/bigworld/steerhold.ts): the held heading and its time left; tap to let go. -->
+      <button id="steer-hold" class="steer-hold px-panel px-panel--dark" type="button" hidden data-overlay="avoid" aria-label="Holding the steered heading. Tap to let the party roam."><span class="sh-arrow" aria-hidden="true">➜</span><span class="sh-label">Heading north</span><em class="sh-time">3:00</em><span class="sh-x" aria-hidden="true">✕</span><i class="sh-bar" aria-hidden="true"></i></button>
+      <div class="steer px-panel px-panel--dark" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
+      <div id="hint" class="hint px-panel px-panel--gold" role="status" hidden></div>
+      <nav aria-label="Expedition" class="tabs px-panel">
+        <button id="world-tab" class="tab" aria-current="page"><span class="tab-icon" aria-hidden="true"></span><span>World</span></button>
+        <button id="heroes" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Heroes</span></button>
+        <button id="gear" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Gear</span></button>
+        <button id="map" class="tab"><span class="tab-icon" aria-hidden="true"></span><span>Map</span></button>
       </nav>
     </footer>
-    <dialog id="sheet" aria-labelledby="sheet-title">
+    <div id="scrim" class="scrim" hidden></div>
+    <dialog id="sheet" class="px-panel" aria-labelledby="sheet-title">
       <div class="sheet-head">
-        <h1 id="sheet-title"></h1>
-        <button id="close-sheet" class="icon-button" aria-label="Close">×</button>
+        <div class="sheet-titles"><h1 id="sheet-title"></h1><p id="sheet-sub" class="sheet-sub"></p></div>
+        <button id="close-sheet" class="px-btn icon-button" aria-label="Close"></button>
       </div>
       <div id="sheet-content"></div>
     </dialog>

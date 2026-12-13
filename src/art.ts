@@ -1,12 +1,22 @@
 // 16-bit style pixel art for Idle Fantasy. Everything is original and procedural:
 // sprites are composed from lit primitives on a small grid (4-shade ramps, Bayer
 // dithering, selective dark outlines), rendered once to offscreen canvases and cached.
+import { DYES, dyeOf } from './gems';
 import { generate } from './sprite-forge.js';
 import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
+import { JOBS, jobOf } from './jobs/data';
 import { BIOMES } from './palettes';
-
-type Context = CanvasRenderingContext2D;
-type RGB = [number, number, number];
+import type { Context, RGB } from './pix';
+import { buildGearHD, type GearKey } from './gear-hd';
+import { heroLook } from './outfit';
+import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, type Dress, type View } from './hero-hd';
+import type { Facing } from './walk-facing';
+import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
+import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
+import type { Trait } from './monsters/species';
+export { POSE } from './hero-hd';
+export { resOf } from './pix';
+import { blitAt, hexRgb, resOf, BARK, BONE, CRIMSON, EYES, GOLD, LEATHER, METAL, Pix, SKIN, type Sprite, WHITE, blit, clamp, ramp, rampFrom, rampHex, remember, rgbHsl, rng, sprite, toward } from './pix';
 
 export const ink = '#1c1830';
 
@@ -15,298 +25,6 @@ export function box(ctx: Context, color: string, x: number, y: number, w: number
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-// ---------------------------------------------------------------- colour
-
-const clamp = (v: number, a: number, b: number) => v < a ? a : v > b ? b : v;
-const quant = (v: number) => clamp(Math.round(v / 8) * 8, 0, 255);
-
-function hsl(h: number, s: number, l: number): RGB {
-  h = ((h % 360) + 360) % 360;
-  s = clamp(s, 0, 1);
-  l = clamp(l, 0, 1);
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
-  const m = l - c / 2;
-  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
-  return [quant((r + m) * 255), quant((g + m) * 255), quant((b + m) * 255)];
-}
-
-function hexRgb(hex: string): RGB {
-  const n = parseInt(hex.slice(1), 16);
-  return [n >> 16 & 255, n >> 8 & 255, n & 255];
-}
-
-function rgbHsl([r, g, b]: RGB): [number, number, number] {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, l];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  const h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [h * 60, s, l];
-}
-
-function toward(h: number, target: number, amount: number) {
-  const d = ((target - h + 540) % 360) - 180;
-  return h + Math.sign(d) * Math.min(Math.abs(d), amount);
-}
-
-/** A 4-shade hue-shifted ramp (dark, mid, light, highlight): shadows cool, highlights warm. */
-function ramp(h: number, s: number, l = 0.5): RGB[] {
-  return [
-    hsl(toward(h, 250, 22), s * 0.9, l - 0.25),
-    hsl(toward(h, 250, 8), s, l - 0.1),
-    hsl(toward(h, 55, 6), s * 0.95, l + 0.07),
-    hsl(toward(h, 55, 18), s * 0.75, l + 0.26),
-  ];
-}
-
-const rampHex = (...c: string[]): RGB[] => c.map(hexRgb);
-
-function rampFrom(hex: string, dl = 0) {
-  const [h, s, l] = rgbHsl(hexRgb(hex));
-  return ramp(h, Math.max(0.35, s), clamp(l - 0.08 + dl, 0.3, 0.7));
-}
-
-function lineOf(r: RGB[]): RGB {
-  const [h, s, l] = rgbHsl(r[0]);
-  return hsl(toward(h, 255, 18), s * 0.7, Math.max(0.05, l * 0.42));
-}
-
-const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
-
-function rng(seed: number) {
-  let a = seed >>> 0 || 1;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// ---------------------------------------------------------------- pixel builder
-
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const LX = -0.48, LY = -0.62, LZ = 0.62;
-interface Opt { rim?: boolean; bias?: number; spec?: boolean }
-type Lum = number | ((x: number, y: number) => number);
-
-/** A small paletted grid. Coordinates are in sprite units relative to the origin, scaled by k. */
-class Pix {
-  data: Int16Array;
-  pal: RGB[] = [];
-  constructor(public w: number, public h: number, public ox: number, public oy: number, public k = 1) {
-    this.data = new Int16Array(w * h).fill(-1);
-  }
-
-  mat(r: RGB[]) {
-    const i = this.pal.length / 5;
-    this.pal.push(lineOf(r), r[0], r[1], r[2], r[3]);
-    return i;
-  }
-
-  private get(gx: number, gy: number) {
-    return gx < 0 || gy < 0 || gx >= this.w || gy >= this.h ? -1 : this.data[gy * this.w + gx];
-  }
-
-  private put(gx: number, gy: number, v: number) {
-    if (gx >= 0 && gy >= 0 && gx < this.w && gy < this.h) this.data[gy * this.w + gx] = v;
-  }
-
-  /** Fill a region in scaled pixel space; lumAt returns lighting (null = outside the shape). */
-  private fill(x0: number, y0: number, x1: number, y1: number, lumAt: (x: number, y: number) => number | null, m: number, o: Opt) {
-    const xs = Math.floor(x0), ys = Math.floor(y0), xe = Math.ceil(x1), ye = Math.ceil(y1);
-    const bw = xe - xs + 1, bh = ye - ys + 1;
-    if (bw <= 0 || bh <= 0) return;
-    const mask = new Int8Array(bw * bh).fill(-1);
-    const spec = o.spec !== false;
-    for (let y = 0; y < bh; y++) {
-      for (let x = 0; x < bw; x++) {
-        const px = xs + x, py = ys + y;
-        const l = lumAt(px + 0.5, py + 0.5);
-        if (l === null) continue;
-        const gx = px + this.ox, gy = py + this.oy;
-        const v = l + (o.bias ?? 0) + (BAYER[(gy & 3) * 4 + (gx & 3)] / 16 - 0.47) * 0.2;
-        mask[y * bw + x] = v > 0.86 && spec ? 4 : v > 0.5 ? 3 : v > 0.14 ? 2 : 1;
-      }
-    }
-    const rim = o.rim !== false;
-    const writes: number[] = [];
-    for (let y = 0; y < bh; y++) {
-      for (let x = 0; x < bw; x++) {
-        let s = mask[y * bw + x];
-        if (s < 0) continue;
-        const gx = xs + x + this.ox, gy = ys + y + this.oy;
-        if (rim) {
-          for (const [dx, dy] of N4) {
-            const nx = x + dx, ny = y + dy;
-            const inside = nx >= 0 && ny >= 0 && nx < bw && ny < bh && mask[ny * bw + nx] >= 0;
-            if (inside) continue;
-            const prev = this.get(gx + dx, gy + dy);
-            if (prev >= 0 && Math.floor(prev / 5) !== m) { s = 0; break; }
-          }
-        }
-        writes.push(gx, gy, m * 5 + s);
-      }
-    }
-    for (let i = 0; i < writes.length; i += 3) this.put(writes[i], writes[i + 1], writes[i + 2]);
-  }
-
-  ell(cx: number, cy: number, rx: number, ry: number, m: number, o: Opt = {}) {
-    const k = this.k, X = cx * k, Y = cy * k, RX = Math.max(0.6, rx * k), RY = Math.max(0.6, ry * k);
-    this.fill(X - RX, Y - RY, X + RX, Y + RY, (x, y) => {
-      const nx = (x - X) / RX, ny = (y - Y) / RY, d = nx * nx + ny * ny;
-      if (d > 1) return null;
-      return nx * LX + ny * LY + Math.sqrt(1 - d) * LZ;
-    }, m, o);
-  }
-
-  cyl(x: number, y: number, w: number, h: number, m: number, o: Opt = {}) {
-    const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
-    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
-    this.fill(X0, Y0, X0 + W - 1, Y0 + H - 1, (px, py) => {
-      if (px < X0 || px > X0 + W || py < Y0 || py > Y0 + H) return null;
-      const nx = clamp((px - X0 - W / 2) / (W / 2), -1, 1);
-      return nx * LX + Math.sqrt(1 - nx * nx) * LZ + (0.5 - (py - Y0) / H) * 0.32 - 0.04;
-    }, m, o);
-  }
-
-  poly(pts: number[], m: number, lum: Lum = 0.4, o: Opt = {}) {
-    const k = this.k, p = pts.map(v => v * k);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let i = 0; i < p.length; i += 2) {
-      x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
-      y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]);
-    }
-    this.fill(x0, y0, x1, y1, (x, y) => {
-      let inside = false;
-      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
-        const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
-        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
-      }
-      if (!inside) return null;
-      return typeof lum === 'number' ? lum : lum(x / k, y / k);
-    }, m, o);
-  }
-
-  rect(x: number, y: number, w: number, h: number, m: number, s: number) {
-    const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
-    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
-    for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) this.put(X0 + xx + this.ox, Y0 + yy + this.oy, m * 5 + s);
-  }
-
-  dot(x: number, y: number, m: number, s: number, size = 0) {
-    const n = size || Math.max(1, Math.round(this.k * 0.8));
-    const X = Math.round(x * this.k), Y = Math.round(y * this.k);
-    for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) this.put(X + xx + this.ox, Y + yy + this.oy, m * 5 + s);
-  }
-
-  line(x0: number, y0: number, x1: number, y1: number, m: number, s: number, t = 1) {
-    const k = this.k, T = Math.max(1, Math.round(t * k));
-    const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * k) + 1;
-    const off = Math.floor(T / 2);
-    for (let i = 0; i <= steps; i++) {
-      const X = Math.round((x0 + (x1 - x0) * i / steps) * k) - off;
-      const Y = Math.round((y0 + (y1 - y0) * i / steps) * k) - off;
-      for (let yy = 0; yy < T; yy++) for (let xx = 0; xx < T; xx++) {
-        const edge = T > 1 && (xx === 0 || yy === 0);
-        this.put(X + xx + this.ox, Y + yy + this.oy, m * 5 + (edge ? Math.min(4, s + 1) : s));
-      }
-    }
-  }
-
-  /** A thick shaded limb from a to b (round-ish capsule). */
-  limb(x0: number, y0: number, x1: number, y1: number, r: number, m: number, o: Opt = {}) {
-    const k = this.k, ax = x0 * k, ay = y0 * k, bx = x1 * k, by = y1 * k, R = Math.max(0.7, r * k);
-    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
-    this.fill(Math.min(ax, bx) - R, Math.min(ay, by) - R, Math.max(ax, bx) + R, Math.max(ay, by) + R, (x, y) => {
-      const t = clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
-      const nx = (x - ax - dx * t) / R, ny = (y - ay - dy * t) / R, d = nx * nx + ny * ny;
-      if (d > 1) return null;
-      return nx * LX + ny * LY + Math.sqrt(1 - d) * LZ;
-    }, m, o);
-  }
-
-  outline() {
-    const src = this.data.slice();
-    for (let y = 0; y < this.h; y++) {
-      for (let x = 0; x < this.w; x++) {
-        if (src[y * this.w + x] >= 0) continue;
-        let best = -1;
-        for (const [dx, dy] of N4) {
-          const nx = x + dx, ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= this.w || ny >= this.h) continue;
-          const v = src[ny * this.w + nx];
-          if (v >= 0) { best = v; if (dy === -1) break; }
-        }
-        if (best >= 0) this.data[y * this.w + x] = Math.floor(best / 5) * 5;
-      }
-    }
-  }
-
-  canvas() {
-    const c = document.createElement('canvas');
-    c.width = this.w;
-    c.height = this.h;
-    const ctx = c.getContext('2d')!;
-    const img = ctx.createImageData(this.w, this.h);
-    for (let i = 0; i < this.data.length; i++) {
-      const v = this.data[i];
-      if (v < 0) continue;
-      const col = this.pal[v];
-      img.data[i * 4] = col[0];
-      img.data[i * 4 + 1] = col[1];
-      img.data[i * 4 + 2] = col[2];
-      img.data[i * 4 + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-    return c;
-  }
-}
-const N4 = [[0, -1], [-1, 0], [1, 0], [0, 1]] as const;
-
-interface Sprite { c: HTMLCanvasElement; ox: number; oy: number }
-
-function remember<T>(map: Map<string, T>, key: string, cap: number, make: () => T): T {
-  let v = map.get(key);
-  if (v === undefined) {
-    v = make();
-    if (map.size >= cap) map.delete(map.keys().next().value!);
-    map.set(key, v);
-  }
-  return v;
-}
-
-function sprite(p: Pix): Sprite {
-  p.outline();
-  return { c: p.canvas(), ox: p.ox, oy: p.oy };
-}
-
-function blit(ctx: Context, s: Sprite) {
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(s.c, -s.ox, -s.oy);
-}
-
-// Fixed material ramps
-const BONE = rampHex('#7c5c4c', '#c4a07c', '#ecd4a8', '#fff8e0');
-const METAL = rampHex('#3a4460', '#6a7896', '#a8b6cc', '#eef4fa');
-const WHITE = rampHex('#7c809c', '#bcc2d6', '#e8ecf4', '#ffffff');
-const GOLD = rampHex('#6a4214', '#b07a28', '#e8b848', '#fff0a0');
-const LEATHER = rampHex('#3c2228', '#64382e', '#8c5838', '#b8804c');
-const BARK = rampHex('#2e1e22', '#553630', '#7c5038', '#a8784c');
-const SKIN = rampHex('#7c4434', '#c27c5c', '#ecaa80', '#ffd8b0');
-const CRIMSON = rampHex('#4c0c1c', '#a01830', '#e03848', '#ff9c9c');
-const EYES = [
-  rampHex('#7c3c00', '#e09000', '#ffd040', '#fff8c0'),
-  rampHex('#600c18', '#c81830', '#ff5050', '#ffc0c0'),
-  rampHex('#0c4c5c', '#18a0b8', '#58e8f0', '#e0ffff'),
-  rampHex('#304808', '#78b018', '#c0f040', '#f0ffc0'),
-  rampHex('#481870', '#9040d0', '#d088ff', '#f8e0ff'),
-];
 
 // ---------------------------------------------------------------- gear icon (sprite-forge, unchanged pixels)
 
@@ -317,11 +35,12 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
   const type = gearType(g, i);
   const key = [g.seed, i, type, row.level, row.tier, detail].join('|');
   return remember(itemCache, key, 144, () => {
-    const result = generate(`${g.seed}:${i}`, type, gearLevel(row));
+    const result = generate(`${g.seed}:${i}`, type, gearLevel(row), row.tier);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 24;
     const ctx = canvas.getContext('2d')!;
     ctx.putImageData(new ImageData(result.pixels, 24, 24), 0, 0);
+    itemInfo.set(canvas, { seed: `${g.seed}:${i}`, type, level: gearLevel(row), tier: row.tier, detail });
     if (detail && row.level > 0) {
       const mark = temper[row.level % temper.length];
       const pips = 1 + row.level % 5;
@@ -337,6 +56,40 @@ export function item(g: Game, i: number, row: Row = g.gear[i], detail = true) {
   });
 }
 
+/** Which forge item each icon canvas shows, so an icon can be swapped for its hi-res raster. */
+const itemInfo = new WeakMap<HTMLCanvasElement, GearKey & { detail: boolean }>();
+const gearHdCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * The hand-held piece (weapon / shield) of gear row i re-rasterized from the forge's design at
+ * `res` backing pixels per unit for a slot `units` wide (16 for the hand slot): a 32 px canvas on
+ * the map, 48 px on the battle stage, so it draws 1:1 like the hero. res < 2: the 24 px icon.
+ */
+export function itemHD(g: Game, i: number, res: number, units = 16): HTMLCanvasElement {
+  const row = g.gear[i];
+  if (res < 2) return item(g, i, row, false);
+  const key: GearKey = { seed: `${g.seed}:${i}`, type: gearType(g, i), level: gearLevel(row), tier: row.tier };
+  return gearRaster(key, res, units) ?? item(g, i, row, false);
+}
+
+/** Hi-res raster of an icon made by item() (any other canvas comes back unchanged). */
+export function gearHD(icon: HTMLCanvasElement, res: number, units = 16): HTMLCanvasElement {
+  const info = res >= 2 ? itemInfo.get(icon) : undefined;
+  return info ? gearRaster(info, res, units) ?? icon : icon;
+}
+
+function gearRaster(key: GearKey, res: number, units: number) {
+  const size = Math.round(units * res);
+  const id = `${key.seed}|${key.type}|${key.level}|${key.tier}|${size}`;
+  const hit = gearHdCache.get(id);
+  if (hit) return hit;
+  const c = buildGearHD(key, size);
+  if (!c) return null;
+  if (gearHdCache.size >= 96) gearHdCache.delete(gearHdCache.keys().next().value!);
+  gearHdCache.set(id, c);
+  return c;
+}
+
 // ---------------------------------------------------------------- party avatar
 
 const heroCache = new Map<string, Sprite>();
@@ -350,13 +103,88 @@ function pose(p: number): Pose {
   return { bob, liftL: [2, 1, 0, 0][p], liftR: [0, 0, 2, 1][p], armL: swing, armR: -swing, up: false, hand: [5, -8 + bob - swing] };
 }
 
-function buildHero(job: number, p: number): Sprite {
+/**
+ * What a hero wears, derived from the sprite forge so it changes with every armour and
+ * trinket level and never runs out of looks:
+ * - metal / trim: the armour slot's generated palette (its metal and fittings) at this level;
+ * - rank: tier - 1 + level / 25 (uncapped), which grows pauldrons, trim bands and a tabard;
+ * - motif: a chest emblem picked per level (none, stripe, chevron, cross, studs);
+ * - cloak: the trinket slot's generated cloak (Warrior and Rogue), its cloth, lining and length.
+ * Nothing here is saved: it is recomputed from the gear rows (level and tier), so old saves
+ * simply show the new looks.
+ */
+export type { Dress } from './hero-hd';
+const PLAIN: Dress = { key: 'plain', metal: METAL, trim: LEATHER, rank: 0, motif: 0, cloak: null };
+const CLOAK_LEN: Record<string, number> = { short: 5, half: 8, long: 10, mantle: 9 };
+
+function strHash(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+const dressCache = new Map<string, Dress>();
+export function heroDress(g: Game, h: number): Dress {
+  const base = gearDress(g, h);
+  // Purple Gems dye (t378u): same armour, the outfit in the chosen colours.
+  const d = dyeOf(g, h), dye = d === null ? undefined : DYES[d];
+  if (!dye) return base;
+  return remember(dyedCache, `${base.key}|dye${d}`, 64, () => ({ ...base, key: `${base.key}|dye${d}`, dye: { main: dye.main, accent: dye.accent } }));
+}
+const dyedCache = new Map<string, Dress>();
+function gearDress(g: Game, h: number): Dress {
+  const ai = h * 3 + 1, ti = h * 3 + 2;
+  const arow = g.gear[ai], trow = g.gear[ti];
+  if (!arow || !trow) return PLAIN;
+  const aType = gearType(g, ai), tType = gearType(g, ti);
+  const id = [g.seed, h, aType, arow.level, arow.tier, tType, trow.level, trow.tier].join('|');
+  return remember(dressCache, id, 64, () => {
+    const lvl = gearLevel(arow);
+    const a = generate(`${g.seed}:${ai}`, aType, lvl, arow.tier);
+    const rank = Math.max(0, arow.tier - 1 + Math.floor(lvl / 25));
+    const motif = rank >= 1 ? strHash(`${g.seed}|${ai}|${lvl}|motif`) % 5 : 0;
+    let cloak: Dress['cloak'] = null, ck = '';
+    if (tType === 'cloak') {
+      const c = generate(`${g.seed}:${ti}`, 'cloak', gearLevel(trow), trow.tier);
+      const parts = (c.parts ?? {}) as { style?: string; pattern?: string };
+      const style = parts.style ?? 'half';
+      cloak = {
+        body: rampHex(...c.palette.cloth), lining: rampHex(...c.palette.fit),
+        len: CLOAK_LEN[style] ?? 8, wide: style === 'mantle',
+        hem: parts.pattern === 'hem' || parts.pattern === 'zigzag' || parts.pattern === 'runes',
+        stripe: parts.pattern === 'stripe' || parts.pattern === 'diamonds',
+      };
+      ck = [...c.palette.cloth, ...c.palette.fit, style, cloak.hem, cloak.stripe].join('');
+    }
+    const style = (a.parts as { style?: string; shape?: string } | undefined)?.style ?? '';
+    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier].join('');
+    return { key, tier: arow.tier, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, style: aType === 'armor' ? style : '' };
+  });
+}
+
+/** The generated cloak's hem (half-width, bottom y in hero-local px) for pose 0, or null. */
+const hemCache = new WeakMap<Dress, { w: number; bot: number; color: string; lining: string }>();
+export function cloakHem(dress: Dress, job: number): null | { w: number; bot: number; color: string; lining: string } {
+  const cl = heroLook(job, dress).cloak;   // GB-134: no cloak until the outfit earns it
+  if (!cl || (job !== 0 && job !== 2)) return null;
+  const hit = hemCache.get(dress);
+  if (hit) return hit;
+  const w = cl.wide ? 6 : job === 2 ? 4 : 5, bot = Math.min(-2, -14 + cl.len + (job === 2 ? 0 : 1));
+  const css = (c: RGB) => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const v = { w, bot, color: css(cl.body[1]), lining: css(cl.lining[2]) };
+  hemCache.set(dress, v);
+  return v;
+}
+
+function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
+  const look = Math.min(dress.rank, 6);
   const b = new Pix(24, 32, 12, 30);
   const P = pose(p);
   const main = b.mat(rampFrom(jobs[job].color));
   const deep = b.mat(rampFrom(jobs[job].color, -0.14));
   const skin = b.mat(SKIN);
-  const metal = b.mat(METAL);
+  const metal = b.mat(dress.metal);
+  const trim = b.mat(look >= 1 ? dress.trim : LEATHER);
   const leather = b.mat(LEATHER);
   const gold = b.mat(GOLD);
   const hair = b.mat([rampHex('#5c1c14', '#a8401c', '#e07030', '#ffb060'), rampHex('#4a3420', '#8a6034', '#c09450', '#ecc880'), rampHex('#1e1626', '#3a2838', '#5c3c4c', '#86606c'), rampHex('#3c3460', '#6c6094', '#9c90c0', '#d0c8ec')][job]);
@@ -364,7 +192,8 @@ function buildHero(job: number, p: number): Sprite {
   const y = P.bob;
   const robe = job === 3;
   const legMat = job === 1 ? metal : leather;
-  const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
+  // Cloaks and robes flare back on the swing (pose 5) and lift on a cast (pose 4).
+  const sway = p === 5 ? -2 : p === 4 ? 1 : [0, 1, 0, -1][p % 4];
 
   // legs
   if (!robe) {
@@ -397,9 +226,10 @@ function buildHero(job: number, p: number): Sprite {
     b.line(-1, -13 + y, -1, -3, deep, 2);
   } else {
     b.cyl(-4, -14 + y, 8, 8, job === 2 ? leather : main);
-    b.rect(-4, -8 + y, 8, 1, leather, 1);
+    b.rect(-4, -8 + y, 8, 1, look >= 1 ? trim : leather, 1);
     b.dot(-1, -8 + y, gold, 3, 1);
   }
+  if (robe && look >= 1) b.rect(-6, -3, 12, 1, trim, 3);
 
   if (!P.up) {
     drawArm(-6, -13 + y + P.armL, 5);
@@ -407,11 +237,34 @@ function buildHero(job: number, p: number): Sprite {
   }
 
   // job silhouettes
+  // chest emblem in the armour's trim, picked per level (under any cloak)
+  if (look >= 1 && job !== 2) {
+    const top = -13 + y, mid = robe ? -9 + y : -11 + y;
+    if (dress.motif === 1) b.rect(-1, top, 2, robe ? 9 : 5, trim, 2);
+    else if (dress.motif === 2) { b.line(-3, mid - 1, 0, mid + 1, trim, 2); b.line(0, mid + 1, 3, mid - 1, trim, 2); }
+    else if (dress.motif === 3) { b.rect(-1, mid - 2, 2, 5, trim, 2); b.rect(-3, mid - 1, 6, 1, trim, 2); }
+    else if (dress.motif === 4) { b.dot(-2, mid, trim, 3, 1); b.dot(1, mid, trim, 3, 1); b.dot(-2, mid + 2, trim, 3, 1); b.dot(1, mid + 2, trim, 3, 1); }
+  }
+
+  // generated cloak (trinket slot): cloth, lining collar, length and trim from the forge
+  const cl = dress.cloak;
+  if (cl && (job === 0 || job === 2)) {
+    const body = b.mat(cl.body), lining = b.mat(cl.lining);
+    const w = cl.wide ? 6 : job === 2 ? 4 : 5, bot = Math.min(-2, -14 + y + cl.len + (job === 2 ? 0 : 1));
+    b.poly([-4, -14 + y, 4, -14 + y, w + sway, bot, -w + sway, bot], body, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
+    b.line(-1 + sway * 0.5, -12 + y, -1 + sway, bot - 1, body, 0);
+    if (cl.stripe) b.line(sway * 0.5, -12 + y, sway, bot - 1, lining, 2);
+    b.rect(-w + sway, bot - 1, w * 2, 1, cl.hem ? lining : body, cl.hem ? 2 : 0);
+    b.rect(-4, -14 + y, 8, 1, lining, 2);
+  }
+
   if (job === 0) {
-    // Warrior: flowing cape, steel pauldrons, swept-up hair
-    b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -4, -5 + sway, -4], main, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
-    b.line(-1 + sway * 0.5, -12 + y, -1 + sway, -5, deep, 1);
-    b.rect(-5 + sway, -5, 10, 1, accent, 1);
+    // Warrior: flowing cape (the generated cloak, or the job colour without one), pauldrons, swept-up hair
+    if (!cl) {
+      b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -4, -5 + sway, -4], main, (px, py) => 0.62 - px * 0.07 - (py + 14) * 0.02);
+      b.line(-1 + sway * 0.5, -12 + y, -1 + sway, -5, deep, 1);
+      b.rect(-5 + sway, -5, 10, 1, accent, 1);
+    }
     b.ell(-4.5, -13.5 + y, 2.2, 1.8, metal);
     b.ell(4.5, -13.5 + y, 2.2, 1.8, metal);
   } else if (job === 1) {
@@ -427,14 +280,26 @@ function buildHero(job: number, p: number): Sprite {
     b.line(5, -13 + y + sway, 8, -12 + y - sway, accent, 2, 1);
   }
 
+  // armour upgrades: bigger pauldrons, trim, and a plume / mantle at the top tiers
+  if (look >= 2) {
+    const r = job === 3 ? 1.8 : 2.8;
+    b.ell(-4.8, -13.6 + y, r, r * 0.8, metal);
+    b.ell(4.8, -13.6 + y, r, r * 0.8, metal);
+    if (look >= 3) { b.rect(-6, -12 + y, 2, 1, trim, 3); b.rect(4, -12 + y, 2, 1, trim, 3); }
+  }
+  if (job === 2 && look >= 1) { b.rect(-6, -10 + y + P.armL, 2, 2, metal, 2); b.rect(4, -10 + y + P.armR, 2, 2, metal, 2); }
+  if (job === 0 && look >= 1) { b.rect(-4, -7 + y, 3, 2, metal, 2); b.rect(1, -7 + y, 3, 2, metal, 2); }
+  if (look >= 4 && job !== 3 && !cl) b.poly([-3, -14 + y, 3, -14 + y, 4 + sway, -3, -4 + sway, -3], trim, (px, py) => 0.55 - px * 0.06 - (py + 14) * 0.02, { rim: false });
+
   // head (back view)
   const hy = -18 + y;
   b.rect(-1, hy + 3, 2, 1, skin, 1);
   if (job === 1) {
     b.ell(0, hy, 4.4, 4.2, metal);
     b.rect(-4, hy + 1, 8, 1, metal, 1);
-    b.cyl(-1, hy - 6, 2, 6, accent);
+    b.cyl(-1, hy - 6, 2, 6, look >= 4 ? trim : accent);
     b.line(1, hy - 5, 3, hy - 3, accent, 2);
+    if (look >= 3) b.rect(-4, hy - 1, 8, 1, trim, 3);
   } else if (job === 2) {
     b.dot(-4, hy + 0.5, skin, 2, 1);
     b.ell(0, hy, 4.6, 4.4, main);
@@ -454,24 +319,263 @@ function buildHero(job: number, p: number): Sprite {
     b.ell(1.5, hy - 3.5, 2.2, 2, hair, { rim: false, bias: 0.05 });
     b.poly([-1, hy - 4, 1, hy - 7, 2, hy - 4], hair, 0.6);
     b.line(-4, hy + 1, -6, hy + 3, accent, 2);
-    b.rect(-4, hy + 1, 8, 1, accent, 2);
+    b.rect(-4, hy + 1, 8, 1, look >= 3 ? trim : accent, 2);
   }
   return sprite(b);
 }
 
-export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0) {
-  const j = ((job % 4) + 4) % 4;
-  const frame = Math.floor(Math.max(0, phase) * 8) % 4;
-  const p = attack > 0.04 ? 5 : cast > 0.04 ? 4 : frame;
-  const s = remember(heroCache, `${j}|${p}`, 64, () => buildHero(j, p));
+// [jobs] Jobs 4+ are built from their look spec (jobs/data.ts): body, headgear, cape/scarf,
+// pauldrons and sash over the same lit-pixel renderer and poses as the 1.0 heroes (back view).
+/** Extra height (px) of a grown-up (class-changed) hero: longer legs and torso, same head. */
+export const ADULT_LIFT = 3;
+
+function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = false): Sprite {
+  const O = heroLook(job, dress), L = O.look;   // GB-134: the outfit the equipped gear earns
+  const look = Math.min(dress.rank, 6);
+  const A = adult ? ADULT_LIFT : 0;
+  const b = new Pix(24, 32 + A + 2, 12, 30 + A + 2);
   const P = pose(p);
+  const main = b.mat(rampFrom(dress.dye?.main ?? L.main));
+  const deep = b.mat(rampFrom(dress.dye?.main ?? L.main, -0.14));
+  const acc = b.mat(rampFrom(dress.dye?.accent ?? L.accent));
+  const hair = b.mat(rampFrom(L.hair));
+  const trimC = b.mat(look >= 3 ? dress.trim : rampFrom(L.trim));
+  const skin = b.mat(SKIN);
+  const metal = b.mat(dress.metal);
+  const leather = b.mat(LEATHER);
+  const gold = b.mat(GOLD);
+  const y = P.bob - A;   // grown-ups: everything above the feet sits higher
+  const robe = L.body === 'robe';
+  const heavy = L.body === 'heavy';
+  const sway = [0, 1, 0, -1][p % 4] * (p < 4 ? 1 : 0);
+
+  if (L.cape && !P.up) b.poly([-4, -14 + y, 4, -14 + y, 5 + sway, -3, -5 + sway, -3], O.robeCape ? deep : acc, (px, py) => 0.6 - px * 0.07 - (py + 14) * 0.02);
+  // legs
+  if (!robe) {
+    const legMat = heavy ? metal : L.body === 'gi' ? main : leather;
+    for (const [x, lift] of [[-4, P.liftL], [1, P.liftR]] as const) {
+      b.cyl(x, -7 + y, 3, 7 - y - lift, legMat);
+      b.cyl(x, -2 - lift, 3, 2, heavy ? metal : leather, { bias: -0.15 });
+    }
+  } else {
+    b.cyl(-4, -2 - P.liftL, 3, 2, leather);
+    b.cyl(1, -2 - P.liftR, 3, 2, leather);
+  }
+  const armMat = heavy ? metal : robe ? main : L.body === 'gi' ? skin : main;
+  const drawArm = (x: number, top: number, len: number) => {
+    b.cyl(x, top, 2, len, armMat);
+    b.rect(x, top + len, 2, 1, heavy ? metal : skin, 2);
+  };
+  if (P.up) { drawArm(-6, -20, 6); drawArm(4, -20, 6); }
+  // torso
+  if (robe) {
+    b.poly([-4, -14 + y, 4, -14 + y, 6 + sway * 0.5, -1, -6 + sway * 0.5, -1], main, (px, py) => 0.5 - px * 0.08 - (py + 14) * 0.012);
+    b.rect(-6, -2, 12, 1, trimC, 2);
+    b.line(-1, -13 + y, -1, -3, acc, 2);
+    if (look >= 1) b.rect(-6, -3, 12, 1, metal, 3);
+  } else {
+    b.cyl(-4, -14 + y, 8, 8, main);
+    if (heavy) b.rect(-1, -14 + y, 2, 6, trimC, 2);
+    b.rect(-4, -8 + y, 8, 1, L.sash ? acc : leather, 1);
+    if (L.sash) b.line(2, -8 + y, 4, -4 + y + sway, acc, 2, 1);
+  }
+  if (L.cape && !P.up) b.rect(-5 + sway, -4, 10, 1, trimC, 1);
+  if (!P.up) { drawArm(-6, -13 + y + P.armL, 5); drawArm(4, -13 + y + P.armR, 5); }
+  if (L.pauldrons || look >= 2) {
+    const r = robe ? 1.8 : look >= 2 ? 2.8 : 2.3;
+    b.ell(-4.6, -13.5 + y, r, r * 0.8, metal);
+    b.ell(4.6, -13.5 + y, r, r * 0.8, metal);
+  }
+  if (L.scarf) {
+    b.ell(0, -12.5 + y, 5, 2.2, acc);
+    b.line(2, -14 + y, 5, -13 + y + sway, acc, 2, 1);
+    b.line(5, -13 + y + sway, 8, -12 + y - sway, acc, 2, 1);
+  }
+
+  // [class change] grown-up detail: mantle, collar, gold belt buckle, gloves and boot cuffs
+  if (adult) {
+    if (!P.up) b.poly([-5, -15 + y, 5, -15 + y, 6 + sway, -6 + y, -6 + sway, -6 + y], acc, (px, py) => 0.55 - px * 0.06 - (py + 15) * 0.02, { rim: false });
+    b.rect(-4, -15 + y, 8, 1, trimC, 3);
+    b.rect(-1, -8 + y, 2, 1, gold, 4);
+    if (!P.up) { b.rect(-6, -8 + y + P.armL, 2, 1, trimC, 2); b.rect(4, -8 + y + P.armR, 2, 1, trimC, 2); }
+    if (!robe) { b.rect(-4, -4 - P.liftL, 3, 1, trimC, 2); b.rect(1, -4 - P.liftR, 3, 1, trimC, 2); }
+    else b.rect(-6, -5, 12, 1, gold, 3);
+  }
+
+  // head (back view)
+  const hy = -18 + y;
+  b.rect(-1, hy + 3, 2, 1, skin, 1);
+  const hairBack = () => { b.ell(0, hy, 4, 4, hair); b.dot(-5, hy, skin, 2, 1); b.dot(4, hy, skin, 2, 1); };
+  switch (L.head) {
+    case 'hood':
+      b.ell(0, hy, 4.6, 4.4, main);
+      b.ell(0, hy - 1, 3.4, 3, main, { rim: false, bias: 0.2 });
+      b.poly([-2, hy - 3, 2, hy - 3, 0, hy - 6], main, 0.5);
+      b.line(-3, hy + 3, 3, hy + 3, acc, 2);
+      b.line(0, hy + 3, 0, hy - 2, acc, 2);
+      break;
+    case 'hat':
+      b.cyl(-3, hy - 1, 6, 4, hair, { bias: -0.2 });
+      b.ell(0, hy - 1.5, 6.5, 1.8, deep);
+      b.poly([-3.5, hy - 2, 3.5, hy - 2, 2, hy - 7, 4 + sway * 0.5, hy - 10, 0, hy - 7.5], main, 0.5);
+      break;
+    case 'horned':
+      b.ell(0, hy, 4.4, 4.2, heavy || L.body === 'gi' ? metal : main);
+      b.line(-4, hy - 1, -6, hy - 5, trimC, 3, 1);
+      b.line(4, hy - 1, 6, hy - 5, trimC, 3, 1);
+      b.dot(-6, hy - 6, trimC, 4, 1); b.dot(6, hy - 6, trimC, 4, 1);
+      break;
+    case 'plume':
+      b.ell(0, hy, 4.4, 4.2, metal);
+      b.cyl(-1, hy - 6, 2, 6, acc);
+      break;
+    case 'dragon':
+      b.ell(0, hy, 4.5, 4.3, main);
+      b.poly([-2, hy - 3, 2, hy - 3, 0, hy - 8], trimC, 0.6);
+      b.line(-4, hy - 1, -7, hy - 3, acc, 3, 1);
+      b.line(4, hy - 1, 7, hy - 3, acc, 3, 1);
+      b.rect(-4, hy + 1, 8, 1, metal, 2);
+      break;
+    case 'bandana':
+      hairBack();
+      b.rect(-4, hy - 1, 8, 2, acc, 2);
+      b.line(3, hy, 6, hy + 2 + sway, acc, 2, 1);
+      break;
+    case 'feather':
+      hairBack();
+      b.ell(0, hy - 2.5, 5.5, 1.6, main);
+      b.ell(0, hy - 3.5, 3.4, 1.8, main);
+      b.line(2, hy - 4, 6, hy - 9 - sway, acc, 3, 1);
+      break;
+    case 'straw':
+    case 'wide':
+      hairBack();
+      b.ell(0, hy - 2, 7, 1.8, L.head === 'wide' ? acc : main);
+      b.ell(0, hy - 3.5, 3.2, 2, L.head === 'wide' ? acc : main);
+      break;
+    case 'turban':
+      b.ell(0, hy, 4.6, 4.4, acc);
+      b.ell(0, hy - 2, 4, 2.4, acc, { bias: 0.2 });
+      b.dot(0, hy - 3, trimC, 4, 1);
+      break;
+    case 'mask':
+      b.ell(0, hy, 4.3, 4.2, main);
+      b.rect(-4, hy, 8, 1, acc, 2);
+      b.line(3, hy, 6, hy + 3 + sway, acc, 2, 1);
+      break;
+    case 'circlet':
+      hairBack();
+      b.ell(-2.5, hy - 3, 2, 1.8, hair, { rim: false, bias: 0.15 });
+      b.rect(-4, hy - 1, 8, 1, trimC, 3);
+      if (!heavy) b.line(-2, hy + 3, -3, hy + 7, hair, 2, 1);
+      break;
+    case 'crown':
+      hairBack();
+      b.rect(-4, hy - 2, 8, 1, trimC, 3);
+      for (const x of [-3, 0, 3]) b.rect(x, hy - 4, 1, 2, trimC, 4);
+      break;
+    default:
+      hairBack();
+  }
+  if (adult) {
+    // a crest / gem on the headgear marks the grown-up form
+    b.dot(0, hy - 5, gold, 4, 1);
+    b.dot(0, hy - 6, trimC, 4, 0);
+  }
+  return sprite(b);
+}
+
+/**
+ * [jobs] Build the body sprite for any job: 1.0 art for 0-3 once they dress as their job (GB-134:
+ * outfit.ts; the caster's top-tier cloak only exists in the look specs), look specs otherwise.
+ */
+function buildAny(job: number, p: number, dress: Dress = PLAIN, adult = false) {
+  if (adult || job >= 4) return buildJobHero(job, p, dress, adult);
+  const O = heroLook(job, dress);
+  if (O.idJob < 0 || (O.look.cape && !jobOf(job).look.cape)) return buildJobHero(job, p, dress);
+  return buildHero(job, p, O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak });
+}
+const jobKey = (job: number) => job >= 4 && job < JOBS.length ? job : ((job % 4) + 4) % 4;
+
+/** A white silhouette of a sprite, for the hit flash. */
+function whiteOf(s: Sprite): Sprite {
+  const c = document.createElement('canvas');
+  c.width = s.c.width;
+  c.height = s.c.height;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(s.c, 0, 0);
+  ctx.globalCompositeOperation = 'source-atop';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  return { c, ox: s.ox, oy: s.oy };
+}
+
+/**
+ * Hand position (weapon grip) for a pose: 0-3 walk frames, 4 cast, 5 attack, and the hi-res
+ * poses (hero-hd.ts POSE). res: the raster the body is drawn at (resOf); 1 = the classic 1x
+ * sprites, 2-3 hi-res. Left out, poses 0-5 keep their 1.0 grips.
+ */
+export function heroHand(p: number, adult = false, res = 0): readonly [number, number] {
+  if (res >= 2 || (res === 0 && p > 5)) return hdHand(p, adult);
+  const h = pose(legacyPose(p)).hand;
+  return adult ? [h[0], h[1] - ADULT_LIFT] : h;   // [jobs] grown-ups hold their weapon higher
+}
+
+/** Cap on cached hi-res hero frames (about 30 KB each at 3x): 4 heroes x ~30 poses x 2 rasters. */
+const HD_CAP = 320;
+const heroHdCache = new Map<string, Sprite>();
+function heroSprite(j: number, p: number, dress: Dress, adult: boolean, res: number, view: View = 'back') {
+  if (view !== 'back') return remember(heroHdCache, `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}|${view}`, HD_CAP, () => buildHeroHD(j, p, dress, adult, res, view));
+  if (res < 2) {
+    const lp = legacyPose(p);
+    return remember(heroCache, `${j}|${lp}|${dress.key}|${adult ? 1 : 0}`, 256, () => buildAny(j, lp, dress, adult));
+  }
+  return remember(heroHdCache, `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}`, HD_CAP, () => buildHeroHD(j, p, dress, adult, res));
+}
+
+/**
+ * Draw just the hero body (cached per job, pose, armour look, raster and flash). Weapons,
+ * shields and effects are layered on top by the caller (party.ts). The raster follows the
+ * transform: one sprite pixel per backing pixel at hero scale 1 (2x) and 1.5 (3x) on the 2x world
+ * canvas, the classic 1x sprites anywhere coarser.
+ */
+export function heroBody(ctx: Context, job: number, p: number, dress: Dress = PLAIN, flash = false, adult = false) {
+  const j = jobKey(job);   // [jobs]
+  const res = resOf(ctx);
+  const base = heroSprite(j, p, dress, adult, res);
+  blitAt(ctx, base, res);
+  if (flash) {
+    // Hit flash: a translucent white wash keeps the silhouette and outline readable.
+    ctx.globalAlpha = 0.7;
+    const key = `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}`;
+    blitAt(ctx, remember(heroFlashCache, key, 64, () => whiteOf(base)), res);
+    ctx.globalAlpha = 1;
+  }
+}
+const heroFlashCache = new Map<string, Sprite>();
+
+/** Walk frame (0-7 of the 8-frame cycle) at a walk phase: the 1.0 speed, 16 frames per unit. */
+export const walkFrame = (phase: number) => Math.floor(Math.max(0, phase) * 16) % 8;
+
+/** A job's finished outfit whatever the gear (NPCs, which have no gear rows): outfit.ts heroLook. */
+const JOB_OUTFIT: Dress = { ...PLAIN, key: 'job', full: true };
+/** dress: the hero's heroDress (GB-134: the party wears what their gear earns); left out, the job's full outfit (NPCs). */
+export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false, dress: Dress = JOB_OUTFIT) {
+  const j = jobKey(job);   // [jobs]
+  const res = resOf(ctx);
+  const hd = res >= 2;
+  let p: number;
+  if (attack > 0.04) p = hd ? (attack > 0.7 ? POSE.WIND : attack > 0.35 ? POSE.STRIKE : POSE.FOLLOW) : 5;
+  else if (cast > 0.04) p = 4;
+  else p = hd ? POSE.WALK + walkFrame(phase) : Math.floor(Math.max(0, phase) * 8) % 4;
+  const s = heroSprite(j, p, dress, adult, res);
   ctx.save();
   if (attack > 0) ctx.translate(0, -Math.round(Math.sin(Math.min(1, attack) * Math.PI) * 2));
-  blit(ctx, s);
-  const [hx, hy] = P.hand;
+  blitAt(ctx, s, res);
+  const [hx, hy] = heroHand(p, adult, res);
   if (gear) {
     let angle = 0;
-    if (p === 5) {
+    if (p === 5 || (hd && attack > 0.04)) {
       const a = Math.min(1, attack);
       if (a > 0.7) angle = -1.3 * (1 - a) / 0.3;
       else {
@@ -483,9 +587,9 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
     ctx.translate(hx, hy);
     ctx.rotate(angle);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(gear, -4.5, -13.5, 18, 18);
+    ctx.drawImage(hd ? gearHD(gear, res, 18) : gear, -4.5, -13.5, 18, 18);
     ctx.restore();
-    if (p === 5 && attack < 0.6 && attack > 0.15) {
+    if (p !== 4 && attack < 0.6 && attack > 0.15) {
       ctx.globalAlpha = 0.5;
       for (let i = 0; i < 6; i++) box(ctx, '#fff6d0', hx + 2 + i * 2, hy - 15 + i * i * 0.5, 2, 1);
       ctx.globalAlpha = 1;
@@ -506,23 +610,253 @@ export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanv
   ctx.restore();
 }
 
+// [jobs] Hand-held props drawn instead of the weapon icon (the gear row stays a dagger).
+export function drawProp(ctx: Context, kind: 'bow' | 'harp', x: number, y: number, glow: string, pull: number) {
+  if (kind === 'bow') {
+    for (let k = -7; k <= 7; k++) box(ctx, '#7c5038', x + 3 - Math.round(Math.abs(k) * Math.abs(k) / 16), y - 8 + k, 2, 1);
+    box(ctx, glow, x + 3, y - 15, 1, 1); box(ctx, glow, x + 3, y - 1, 1, 1);
+    const sx = x - Math.round(pull * 4);
+    box(ctx, '#e8e0d0', sx, y - 14, 1, 13);
+    if (pull > 0.1) box(ctx, '#d8c8a0', sx, y - 8, 7, 1);
+  } else {
+    box(ctx, ink, x - 1, y - 15, 9, 14);
+    box(ctx, '#c08a3c', x, y - 14, 2, 12);
+    box(ctx, '#e8b848', x, y - 14, 7, 2);
+    for (let k = 0; k < 3; k++) box(ctx, '#f4eee2', x + 2 + k * 2, y - 12, 1, 10 - k * 2);
+    box(ctx, glow, x + 6, y - 15, 1, 1);
+  }
+}
+
+/** GB-135: the sprite view and mirroring for a screen facing (left is the right profile mirrored). */
+export function viewOf(face: Facing): { view: View; flip: boolean } {
+  return face === 'up' ? { view: 'back', flip: false } : face === 'down' ? { view: 'front', flip: false } : { view: 'side', flip: face === 'left' };
+}
+/** Idle breath frame (0-3) at a clock (s): a slow rise and fall while standing. */
+export const breathFrame = (clock: number) => Math.floor(Math.max(0, clock) * 2.2) % 4;
+/** The pose a walker shows: a walk frame while it walks (phase), else an idle breath. */
+export const walkerPose = (phase: number | null, clock = 0) => phase === null ? POSE.IDLE + breathFrame(clock) : POSE.WALK + walkFrame(phase);
+
+/**
+ * GB-135: anyone walking about a town (party heroes, townsfolk, wayside folk), drawn from the side
+ * the camera sees: `face` from walk-facing.ts (facingFrom the movement). phase: the walk phase
+ * while walking (the 8-frame cycle), null standing (idle breathing at `clock`, keeping the facing).
+ * The weapon stays in the hero's right hand: in front from the front and the right, behind the
+ * body (on the far side) when walking left.
+ */
+export function walker(ctx: Context, job: number, face: Facing, phase: number | null, o: WalkerKit & { dress?: Dress; adult?: boolean; clock?: number; pose?: number } = {}) {
+  const j = jobKey(job), adult = !!o.adult, dress = o.dress ?? JOB_OUTFIT;
+  const res = Math.max(2, resOf(ctx));
+  const { view, flip } = viewOf(face);
+  const p = o.pose ?? walkerPose(phase, o.clock ?? 0);   // pose: any body pose (battle runs, the victory dance)
+  const s = heroSprite(j, p, dress, adult, res, view);
+  const bob = view === 'back' ? 0 : hdPose(p).bob;
+  // the weapon (or the job's bow / harp) in the right hand; mirror: blade pointing outward
+  const weapon = (at: [number, number], mirror: boolean) => {
+    if (!o.gear && !o.prop) return;
+    ctx.save();
+    ctx.translate(at[0], at[1]);
+    if (mirror && !o.prop) ctx.scale(-1, 1);   // a bow / harp is held string-out whichever way
+    ctx.imageSmoothingEnabled = false;
+    if (o.prop) drawProp(ctx, o.prop, -2, 6, '#fff6d0', 0);   // carried low, clear of the face
+    else ctx.drawImage(gearHD(o.gear!, res, 18), -4.5, -13.5, 18, 18);
+    ctx.restore();
+  };
+  // the shield: strapped to the left forearm (edge-on in profile), across the back walking away
+  const shield = (at: [number, number], squash: number) => {
+    if (!o.shield) return;
+    ctx.save();
+    ctx.translate(at[0], at[1]);
+    ctx.scale(squash, 1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(gearHD(o.shield, res, 16), -6, -6, 12, 12);
+    ctx.restore();
+  };
+  const top = adult ? -3 : 0;
+  ctx.save();
+  if (flip) ctx.scale(-1, 1);
+  if (view === 'side') {
+    // profile facing +x (mirrored for left): the near hand is the right one facing right, the left one facing left
+    const near = hdGrip(p, adult, 'side'), far = hdFarGrip(p, adult);
+    // GB-136: an arm raised overhead (the victory dance) is the near one in profile: facing left,
+    // the weapon goes up in it and the shield stays low behind, not held over the face
+    // (a bow or harp stays down in the far hand either way: raised, it would cross the face)
+    const raised = hdPose(p).hr[1] < -15, lowProp = raised && !!o.prop;
+    const swap = flip && raised && !o.prop;
+    if ((flip && !swap) || lowProp) weapon(far, false); else shield([far[0] + 1.5, far[1] + 1.5], 0.6);
+    if (lowProp && !flip) shield([far[0] + 1.5, far[1] + 1.5], 0.6);
+    blitAt(ctx, s, res);
+    if (flip && !swap) shield([near[0] + 0.5, near[1] + 1.5], 0.6); else if (!lowProp) weapon(near, false);
+  } else if (view === 'front') {
+    blitAt(ctx, s, res);
+    const off = hdOffGrip(p, adult);
+    shield([off[0] + 0.5, off[1] + 1], 1);                // the left arm is on screen-right
+    weapon(hdGrip(p, adult, 'front'), true);
+  } else {
+    blitAt(ctx, s, res);
+    shield([0, -7 + top + bob], 1);                        // slung across the back, below the head
+    weapon(hdGrip(p, adult, 'back'), false);
+  }
+  ctx.restore();
+}
+/** What a hero walks about with: the weapon icon (or the job's bow / harp) and a shield if one is equipped. */
+export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp' }
+/** Hero i's walking kit from its gear rows (weapon row 0, a shield on the armour row), the same as the overworld party. */
+export function heroKit(g: Game, i: number): WalkerKit {
+  const prop = jobOf(g.heroes[i].job).look.prop;
+  return {
+    gear: prop ? undefined : item(g, i * 3, g.gear[i * 3], false),
+    shield: gearType(g, i * 3 + 1) === 'shield' ? item(g, i * 3 + 1, g.gear[i * 3 + 1], false) : undefined,
+    prop,
+  };
+}
+/** The body sprites a walker uses for a facing (tests, proof sheets): 8 walk frames, the 4 idle breaths and the 2 cheers. */
+export function walkerSprites(job: number, face: Facing, res = 2, dress: Dress = JOB_OUTFIT, adult = false) {
+  const j = jobKey(job), { view, flip } = viewOf(face);
+  return {
+    flip,
+    walk: Array.from({ length: 8 }, (_, i) => heroSprite(j, POSE.WALK + i, dress, adult, res, view)),
+    idle: Array.from({ length: 4 }, (_, i) => heroSprite(j, POSE.IDLE + i, dress, adult, res, view)),
+    /** GB-136: the victory dance's arm-up poses (victory, cheer); built when asked for (the cache is capped). */
+    get cheer() { return [POSE.VICTORY, POSE.CHEER].map(p => heroSprite(j, p, dress, adult, res, view)); },
+    /** GB-137: sitting round the campfire (sit, warm hands, stretch, nod); built when asked for. */
+    get camp() { return [POSE.SIT, POSE.WARM, POSE.STRETCH, POSE.NOD].map(p => heroSprite(j, p, dress, adult, res, view)); },
+  };
+}
+
+/** Body bob (units, + down) of a pose: what a strapped shield and the cloak hem move with. */
+export function heroBob(p: number, res: number) {
+  return res >= 2 ? hdPose(p).bob - (hdPose(p).breath >= 2 ? 0.5 : 0) : p < 4 ? p & 1 : 0;
+}
+/** Off-hand position (shield arm, ring hand) of a hi-res pose. */
+export function heroOffHand(p: number, adult = false): readonly [number, number] { return hdOffHand(p, adult); }
+
+/**
+ * Swing smear: the classic one-frame motion arc a blade leaves in pixel art, a crescent around the
+ * grip from angle `from` to `to` (the party's weapon angles; 0 = the icon's up-right blade) between
+ * the blade's base and tip, in the weapon's metal and trail colours. Drawn at the grip at the
+ * context's raster, cached per quantized arc.
+ */
+const smearCache = new Map<string, Sprite>();
+export function smear(ctx: Context, hx: number, hy: number, from: number, to: number, colors: readonly string[], reach = 1) {
+  const res = resOf(ctx);
+  const q = (a: number) => Math.round(a * 10) / 10;
+  const a0 = q(Math.min(from, to)), a1 = q(Math.max(from, to));
+  if (a1 - a0 < 0.15) return;
+  const key = `${a0}|${a1}|${colors.join('')}|${reach}|${res}`;
+  const s = remember(smearCache, key, 48, () => {
+    const k = res, b = new Pix(40 * k, 40 * k, 20 * k, 20 * k, k);
+    const m = b.mat(colors.map(hexRgb));
+    // the weapon icon's blade runs up-right from the grip: angle a points along (cos(a - pi/4), sin(a - pi/4))
+    const r0 = 4.5 * reach, r1 = 12.5 * reach, n = Math.max(3, Math.ceil((a1 - a0) / 0.12));
+    const pts: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * i / n - Math.PI / 4;
+      pts.push(3 + Math.cos(a) * r1, -2 + Math.sin(a) * r1);
+    }
+    for (let i = n; i >= 0; i--) {
+      const u = i / n, a = a0 + (a1 - a0) * u - Math.PI / 4, r = r1 - (r1 - r0) * (0.25 + 0.75 * u);
+      pts.push(3 + Math.cos(a) * r, -2 + Math.sin(a) * r);
+    }
+    const lead = to >= from ? a1 : a0;
+    b.poly(pts, m, (x, y) => {
+      const a = Math.atan2(y + 2, x - 3) + Math.PI / 4, d = Math.hypot(x - 3, y + 2);
+      const near = 1 - Math.min(1, Math.abs(a - lead) / Math.max(0.3, a1 - a0));
+      return 0.15 + near * 0.8 + (d / r1 - 0.7) * 0.4;
+    }, { rim: false });
+    return { c: b.canvas(), ox: b.ox, oy: b.oy };
+  });
+  ctx.save();
+  ctx.translate(hx, hy);
+  blitAt(ctx, s, res);
+  ctx.restore();
+}
+
+/** Glint sweeping across any icon (hi-res or 24 px), clipped to its pixels; u runs 0..1. */
+let glintScratch: HTMLCanvasElement | null = null;
+export function glintHD(ctx: Context, img: HTMLCanvasElement, dx: number, dy: number, size: number, u: number, color: string, alpha: number) {
+  const n = img.width;
+  glintScratch ??= document.createElement('canvas');
+  if (glintScratch.width !== n) { glintScratch.width = glintScratch.height = n; }
+  const c = glintScratch.getContext('2d')!;
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, n, n);
+  c.drawImage(img, 0, 0);
+  c.globalCompositeOperation = 'source-atop';
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
+  const f = n / 24, band = (-8 + 40 * u) * f;
+  for (let yy = 0; yy < n; yy++) c.fillRect(Math.round(band - yy * 0.7), yy, Math.max(1, Math.round(3 * f)), 1);
+  c.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(glintScratch, dx, dy, size, size);
+}
+
+/** QA sprite sheet columns (.qa/sheet.ts): label and pose id. */
+export const SHEET_POSES: [string, number][] = [
+  ...Array.from({ length: 8 }, (_, i) => [`walk${i}`, POSE.WALK + i] as [string, number]),
+  ['idle0', POSE.IDLE], ['idle1', POSE.IDLE + 1], ['idle2', POSE.IDLE + 2],
+  ['wind', POSE.WIND], ['strike', POSE.STRIKE], ['follow', POSE.FOLLOW], ['thrust', POSE.THRUST], ['cast', POSE.CAST],
+  ['flinch', POSE.FLINCH], ['block', POSE.BLOCK], ['kneel', POSE.KNEEL], ['KO', POSE.KO], ['victory', POSE.VICTORY], ['cheer', POSE.CHEER],
+];
+/** QA: one sheet cell, hero h of g in pose p with its hi-res weapon and shield (no turn logic). */
+export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress: Dress, adult: boolean) {
+  const res = resOf(ctx);
+  const job = g.heroes[h].job;
+  const shield = gearType(g, h * 3 + 1) === 'shield' ? itemHD(g, h * 3 + 1, res) : null;
+  const angle = p === POSE.CAST ? -Math.PI / 4 : p === POSE.WIND ? -2 : p === POSE.STRIKE ? 0.2 : p === POSE.FOLLOW ? 1.9 : p === POSE.VICTORY || p === POSE.CHEER ? -0.8 : p === POSE.BLOCK ? 0.5 : p === POSE.KO ? 1.9 : 0;
+  heroBody(ctx, job, p, dress, false, adult);
+  if (shield && p !== POSE.KO) {
+    ctx.imageSmoothingEnabled = false;
+    if (p === POSE.BLOCK) ctx.drawImage(shield, -10, -27 - (adult ? 3 : 0), 16, 16);
+    else ctx.drawImage(shield, -16, -19 - (adult ? 3 : 0) + (p >= POSE.WALK ? hdPose(p).bob : 0), 16, 16);
+  }
+  if (jobOf(job).look.prop) return;
+  const [hx, hy] = heroHand(p, adult, res);
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(angle);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(itemHD(g, h * 3, res), -4, -12, 16, 16);
+  ctx.restore();
+}
+
 // ---------------------------------------------------------------- monsters
 
-export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost' }
+export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost';
+  /** t416u: the species (monsters/species.ts): its trait overlay and accent hue, and a rare's sparkle tell. */
+  species?: string; trait?: Trait; hue2?: number; shiny?: boolean;
+  /** Monster variety: a body plan of its own (monsters/bodies.ts) instead of its family's; unknown ids draw the family. */
+  body?: string }
 export const ARCHETYPES: string[] = [
   'Slime', 'Beetle', 'Wisp', 'Wolf', 'Mushroom', 'Bat', 'Serpent', 'Crab',
   'Imp', 'Golem', 'Treant', 'Crystal', 'Moth', 'Scorpion', 'Boar', 'Drake',
 ];
+/**
+ * What the player reads (t403u): ARCHETYPES stays the internal type (quests, weaknesses, analytics,
+ * kill events key on 'Wolf'); the wolf shows as a Shadow Wolf. Wild names drop the land adjective
+ * for it ("Shadow Wolf", not "Meadow Shadow Wolf").
+ */
+export const FOE_NAMES: string[] = ARCHETYPES.map(n => n === 'Wolf' ? 'Shadow Wolf' : n);
+export const foeName = (archetype: number) => FOE_NAMES[archetype] ?? 'Beast';
+export const wildName = (adj: string, archetype: number) => archetype === 3 ? foeName(3) : `${adj} ${foeName(archetype)}`;
+/** Wild beasts (t403u): they dissolve in a smoke-and-sparkle poof when beaten, no body left behind. */
+export const BEASTS: ReadonlySet<number> = new Set([1, 3, 5, 6, 7, 12, 13, 14, 15]);
 
 interface Mats { A: number; B: number; D: number; bone: number; eye: number; metal: number; white: number; red: number; dark: number; hue: number }
 type Draw = (b: Pix, M: Mats, f: number, r: () => number) => void;
 
 const BOB = [0, -1, -1, 0];
+const STEP = [0, 1, 0, 1];
+/** Frame value from a 4-frame table, tweened at fractional frames (hi-res monsters run 8 frames). */
+function wv(t: readonly number[], f: number) {
+  const i = Math.floor(f), u = f - i, a = t[((i % 4) + 4) % 4], b = t[(((i + 1) % 4) + 4) % 4];
+  return u ? a + (b - a) * u : a;
+}
 
 const MONSTERS: Draw[] = [
   // 0 Slime: a round gel with a floating nucleus
   (b, M, f, r) => {
-    const sq = [0, 1, 0, -1][f] * 0.8;
+    const sq = wv([0, 1, 0, -1], f) * 0.8;
     const rx = 9 + sq, ry = 7 - sq;
     b.ell(0, -ry, rx, ry, M.A, { bias: 0.05 });
     b.ell(1.5, -ry + 1.5, 3, 2.2, M.B, { rim: false, bias: -0.1 });
@@ -531,15 +865,15 @@ const MONSTERS: Draw[] = [
     b.rect(rx - 4, -1, 2, 1, M.A, 1);
     b.rect(-3, -ry - 1, 1, 2, M.dark, 0);
     b.rect(2, -ry - 1, 1, 2, M.dark, 0);
-    b.dot(-6, -ry - 3, M.white, 4, Math.max(2, Math.round(b.k * 1.4)));
+    b.dot(-6, -ry - 3, M.white, 4, Math.max(2, Math.round(b.k / b.ds * 1.4)));
     b.dot(-4, -ry - 4.5, M.white, 3);
     if (r() < 0.5) { b.dot(5, -ry + 2, M.B, 3); b.dot(-5, -2.5, M.B, 3); }
   },
   // 1 Beetle: domed carapace with a single tall horn
   (b, M, f, r) => {
-    const step = f % 2;
+    const step = wv(STEP, f);
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
-      b.line(s * 5, -4 - i * 1.5, s * (9.5 + (i === 1 ? 1.5 : 0)), (i === 1 && step ? -1 : 0), M.D, 1, 1.2);
+      b.line(s * 5, -4 - i * 1.5, s * (9.5 + (i === 1 ? 1.5 : 0)), (i === 1 ? -step : 0), M.D, 1, 1.2);
     }
     b.ell(0, -8, 10, 6.5, M.A);
     b.line(0, -14, 0, -7, M.A, 0);
@@ -555,8 +889,8 @@ const MONSTERS: Draw[] = [
   },
   // 2 Wisp: lantern-flame spirit with a trailing tail
   (b, M, f) => {
-    const cy = -12 + [0, -1, -2, -1][f];
-    const w = [0, 1, 0, -1][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
+    const w = wv([0, 1, 0, -1], f);
     b.poly([-4, cy + 6, -1 + w, cy + 10, 1, cy + 6], M.A, 0.3);
     b.poly([-6, cy, -5 - w, cy - 7, -2, cy - 3, 0 + w, cy - 12, 2, cy - 3, 5 - w, cy - 8, 6, cy], M.B, (x, y) => 0.95 - (y - cy) * -0.03 - x * 0.04);
     b.ell(0, cy, 6, 5.5, M.A, { bias: 0.15 });
@@ -567,27 +901,56 @@ const MONSTERS: Draw[] = [
     b.dot(7, cy - 9 + f, M.B, 3, 1);
     b.dot(2 - w, cy + 11, M.A, 3, 1);
   },
-  // 3 Wolf: lean prowler facing left
+  // 3 Shadow Wolf (t403u, Todd: "The wolf looks like a dog and I feel bad killing it"): a hunched
+  // night beast facing left in an attack crouch: charcoal-indigo hide, raised spiky hackles, a jagged
+  // tail, ears pinned back, red glowing eyes over bared white fangs, dark wisps rising off it.
   (b, M, f, r) => {
-    const st = f % 2;
-    b.limb(7, -10, 11, -15 - st, 1.4, M.A);
-    b.cyl(4, -6, 2, 6, M.D);
-    b.cyl(-5, -6, 2, 6 - st, M.D);
-    b.ell(1, -9, 7.5, 4.5, M.A);
-    b.cyl(6, -7, 2.5, 7 - st, M.A);
-    b.cyl(-3, -7, 2.5, 7 - (1 - st), M.A);
-    b.ell(-5, -11.5, 4, 4.2, r() < 0.5 ? M.B : M.D);
-    b.poly([-8, -15, -7, -19.5, -5, -15], M.A, 0.6);
-    b.poly([-5.5, -15, -4, -19, -3, -14.5], M.D, 0.3);
-    b.ell(-7, -13, 3.5, 3, M.A);
-    b.ell(-10, -11.5, 2.6, 1.7, M.A);
-    b.dot(-13, -12.5, M.dark, 0, 1);
-    b.dot(-8, -14, M.eye, 4);
-    b.dot(-10, -10, M.bone, 4, 1);
+    const st = wv(STEP, f), br = wv([0, 0.5, 1, 0.5], f);
+    // Wisps of shadow drifting up off its back.
+    for (let i = 0; i < 5; i++) {
+      const x = -9 + r() * 20, rise = ((f * 1.5 + i * 2.3) % 7);
+      b.dot(x, -18.5 - rise, M.B, rise < 3 ? 2 : 3, 1);
+    }
+    // Jagged tail, held stiff and low (no wag).
+    b.poly([8, -14, 12.5, -16.5, 12, -14.2, 15.5, -17.5, 14, -12.8, 16.5, -13, 11, -10.5], M.D, 0.35);
+    // Far legs.
+    b.cyl(6, -7.5, 2.4, 7.5 - st, M.D);
+    b.cyl(-5.5, -7.5, 2.4, 7.5 - (1 - st), M.D);
+    // Hunched body: hips high, chest low and forward.
+    b.ell(3, -11.5, 8, 4.8, M.A);
+    b.ell(-4, -10, 5.5, 5.2, M.A);
+    // Near legs, thick, with pale claws.
+    b.cyl(7.5, -8.5, 2.8, 8.5 - (1 - st), M.A);
+    b.cyl(-7, -8, 3, 8 - st, M.A);
+    for (const x of [-8.2, -6.6, 6.6, 8.2]) b.dot(x, -0.8, M.bone, 3, 1);
+    // Raised hackles: a ridge of spikes from the nape to the hips.
+    for (let i = 0; i < 7; i++) {
+      const x = -8 + i * 2.5, y = -14.2 - Math.sin(i / 6 * Math.PI) * 1.8;
+      const tall = (i === 1 || i === 2 ? 4.5 : i === 3 ? 4 : 3) + br * 0.4;
+      b.poly([x - 1.3, y + 2.2, x + 0.6, y - tall, x + 1.5, y + 2], M.B, 0.25);
+    }
+    // Head low and thrust forward; ears pinned flat back.
+    b.ell(-10.5, -10, 4.2, 3.6, M.A);
+    b.poly([-9.5, -12.6, -4.5, -16.2, -7, -11.6], M.B, 0.3);
+    // Snarling jaws: a long upper snout, the gaping mouth, the lower jaw dropped open.
+    b.poly([-12.5, -12.4, -19.5, -10.6, -19.5, -9.6, -12.5, -9], M.A, 0.5);
+    b.poly([-18.8, -9.6, -12.5, -9, -12.5, -6.6, -16.5, -5.8], M.red, 0.1);
+    b.poly([-12.5, -6.8, -17.5, -5.6, -17.2, -4.8, -12, -5.4], M.A, 0.3);
+    // Bared fangs: two long upper, two lower, bright white.
+    for (const [x, y0, y1] of [[-18.2, -9.8, -7.3], [-15.2, -9.4, -7.1], [-16.7, -5.4, -7.5], [-13.8, -5.8, -7.8]] as const) {
+      const top = Math.min(y0, y1), len = Math.abs(y1 - y0);
+      b.rect(x - 0.5, top, 1, len * 0.7, M.white, 3);
+      b.dot(x - 0.2, y1 > y0 ? y1 - 0.8 : y1, M.white, 4, 1);
+    }
+    b.dot(-19.6, -11.1, M.dark, 0, 1);
+    // Heavy brow over a glowing red eye.
+    b.poly([-13, -12.4, -8.6, -11.8, -9, -13.2], M.D, 0.2);
+    b.dot(-11.6, -11.4, M.red, 2, 2);
+    b.dot(-11.2, -11.2, M.eye, 4, 1);
   },
   // 4 Mushroom: cap walker on stubby feet
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.ell(-3, -1.5 - st, 2.5, 1.6, M.D);
     b.ell(3, -1.5 - (1 - st), 2.5, 1.6, M.D);
     b.limb(-4, -6, -7, -4 + st, 0.9, M.bone);
@@ -596,15 +959,15 @@ const MONSTERS: Draw[] = [
     b.rect(-2, -7, 1, 2, M.dark, 0);
     b.rect(1, -7, 1, 2, M.dark, 0);
     b.rect(-1, -4, 2, 1, M.dark, 0);
-    b.ell(0, -13 + BOB[f] * 0.5, 10, 5.5, M.A);
-    b.rect(-7, -9 + BOB[f] * 0.5, 14, 1, M.bone, 1);
+    b.ell(0, -13 + wv(BOB, f) * 0.5, 10, 5.5, M.A);
+    b.rect(-7, -9 + wv(BOB, f) * 0.5, 14, 1, M.bone, 1);
     const n = 3 + Math.floor(r() * 3);
     for (let i = 0; i < n; i++) b.ell(-6 + r() * 12, -16 + r() * 4, 1.4, 1.1, M.white, { rim: false, bias: 0.3 });
   },
   // 5 Bat: leathery flier
   (b, M, f) => {
-    const cy = -13 + [0, -1, -2, -1][f];
-    const tip = [-8, -3, 3, -3][f];
+    const cy = -13 + wv([0, -1, -2, -1], f);
+    const tip = wv([-8, -3, 3, -3], f);
     for (const s of [-1, 1]) {
       b.poly([s * 2, cy - 2, s * 12, cy + tip, s * 11, cy + tip + 5, s * 8.5, cy + 2, s * 6, cy + 4, s * 3.5, cy + 3],
         M.D, (x, y) => 0.55 - Math.abs(x) * 0.03 - (y - cy) * 0.04);
@@ -613,16 +976,22 @@ const MONSTERS: Draw[] = [
     b.ell(0, cy, 4, 4.5, M.A);
     b.poly([-3.5, cy - 2, -3, cy - 8, -1, cy - 3.5], M.A, 0.6);
     b.poly([0.5, cy - 3.5, 2.5, cy - 8, 3, cy - 2], M.A, 0.3);
-    b.dot(-2, cy - 1, M.eye, 4);
-    b.dot(1, cy - 1, M.eye, 4);
-    b.dot(-1, cy + 2, M.white, 3, 1);
-    b.dot(0, cy + 2, M.white, 3, 1);
+    // t403u: a monster, not a pet: hooked wing claws, angry brows over red eyes, long fangs.
+    for (const s of [-1, 1]) b.poly([s * 11.5, cy + tip - 0.5, s * 13.5, cy + tip - 2.5, s * 12.2, cy + tip + 1], M.bone, 0.7);
+    b.line(-3.2, cy - 2.6, -0.8, cy - 1.6, M.D, 0);
+    b.line(2.2, cy - 2.6, -0.2, cy - 1.6, M.D, 0);
+    b.dot(-2, cy - 1, M.red, 2, 2);
+    b.dot(1, cy - 1, M.red, 2, 2);
+    b.dot(-1.8, cy - 0.8, M.eye, 4, 1);
+    b.dot(1.2, cy - 0.8, M.eye, 4, 1);
+    b.poly([-1.8, cy + 1.6, -1.2, cy + 4, -0.7, cy + 1.6], M.white, 0.9);
+    b.poly([0.2, cy + 1.6, 0.7, cy + 4, 1.2, cy + 1.6], M.white, 0.9);
     b.dot(-2, cy + 4.5, M.D, 1, 1);
     b.dot(1, cy + 4.5, M.D, 1, 1);
   },
   // 6 Serpent: coiled with a raised head
   (b, M, f, r) => {
-    const hb = BOB[f];
+    const hb = wv(BOB, f);
     b.ell(0, -2.8, 9, 3, M.A);
     b.rect(-6, -1, 12, 1, M.B, 2);
     b.ell(1, -6, 7, 2.8, M.A);
@@ -638,7 +1007,7 @@ const MONSTERS: Draw[] = [
   },
   // 7 Crab: armoured shell with snapping claws
   (b, M, f) => {
-    const open = f % 2;
+    const open = wv(STEP, f);
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 5, -5 + i, s * (10 + i * 0.5), -(i === 1 ? open : 0), M.D, 1, 1.2);
     b.limb(-3, -10, -3, -14, 0.7, M.A);
     b.limb(2, -10, 2, -14, 0.7, M.A);
@@ -658,8 +1027,8 @@ const MONSTERS: Draw[] = [
   },
   // 8 Imp: small horned trickster with a spade tail
   (b, M, f) => {
-    const cy = BOB[f] - 1;
-    const fl = f % 2;
+    const cy = wv(BOB, f) - 1;
+    const fl = wv(STEP, f);
     for (const s of [-1, 1]) b.poly([s * 3, -10 + cy, s * 10, -16 + cy - fl * 2, s * 9, -10 + cy, s * 6, -8 + cy], M.D, 0.35);
     b.limb(3, -4 + cy, 8, -7 + cy, 0.6, M.D);
     b.limb(8, -7 + cy, 9, -11 + cy, 0.6, M.D);
@@ -681,7 +1050,7 @@ const MONSTERS: Draw[] = [
   },
   // 9 Golem: stacked stone with glowing runes
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.cyl(-6, -7, 4.5, 7 - st, M.D);
     b.cyl(1.5, -7, 4.5, 7 - (1 - st), M.D);
     b.ell(-10, -12 + st * 0.5, 3.2, 4.6, M.D);
@@ -702,7 +1071,7 @@ const MONSTERS: Draw[] = [
   },
   // 10 Treant: walking tree with branch arms
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.limb(-2, -4, -6, 0 - st, 1.1, M.D);
     b.limb(2, -4, 6, 0 - (1 - st), 1.1, M.D);
     b.limb(0, -4, 1, 0, 1, M.D);
@@ -727,7 +1096,7 @@ const MONSTERS: Draw[] = [
   },
   // 11 Crystal: faceted shardling with orbiting fragments
   (b, M, f, r) => {
-    const cy = -12 + [0, -1, -2, -1][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
     const tw = r() < 0.5 ? 1 : -1;
     const orbit = (front: boolean) => {
       for (let i = 0; i < 3; i++) {
@@ -751,8 +1120,8 @@ const MONSTERS: Draw[] = [
   },
   // 12 Moth: eyeball body on patterned wings
   (b, M, f) => {
-    const cy = -12 + [0, -1, -2, -1][f];
-    const up = [0, -3, 0, 3][f];
+    const cy = -12 + wv([0, -1, -2, -1], f);
+    const up = wv([0, -3, 0, 3], f);
     for (const s of [-1, 1]) {
       b.poly([s * 2, cy - 1, s * 11, cy - 9 + up, s * 12, cy - 2 + up * 0.5, s * 6, cy + 2], M.A, (x, y) => 0.6 - Math.abs(x) * 0.02 - (y - cy) * 0.03);
       b.poly([s * 2, cy + 1, s * 8, cy + 3 - up * 0.3, s * 6, cy + 8, s * 2, cy + 5], M.D, 0.35);
@@ -771,8 +1140,8 @@ const MONSTERS: Draw[] = [
   },
   // 13 Scorpion: segmented tail arched over its back
   (b, M, f) => {
-    const sw = [0, 0.5, 1, 0.5][f];
-    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 4, -4 + i * 0.5, s * (9 + i), -((i + f) % 2), M.D, 1, 1.1);
+    const sw = wv([0, 0.5, 1, 0.5], f);
+    for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.line(s * 4, -4 + i * 0.5, s * (9 + i), -wv(STEP, i + f), M.D, 1, 1.1);
     const seg: [number, number][] = [[2, -7], [4, -11], [4.5 + sw, -15], [3 + sw, -18.5], [0 + sw, -20.5]];
     seg.forEach(([x, y], i) => b.ell(x, y, 2.8 - i * 0.3, 2.3 - i * 0.2, M.A));
     b.poly([-1 + sw, -21.5, -4 + sw, -18, -1.5 + sw, -19], M.bone, 0.6);
@@ -788,7 +1157,7 @@ const MONSTERS: Draw[] = [
   },
   // 14 Boar: armoured charger facing left
   (b, M, f, r) => {
-    const st = f % 2;
+    const st = wv(STEP, f);
     b.cyl(5, -6, 2.5, 6 - st, M.D);
     b.cyl(-4, -6, 2.5, 6 - (1 - st), M.D);
     b.ell(1, -9, 8, 5.5, M.A);
@@ -796,7 +1165,8 @@ const MONSTERS: Draw[] = [
     b.line(-1, -14.5, -1, -10, M.metal, 1);
     b.line(3, -15, 3, -10, M.metal, 1);
     b.line(7, -14, 7, -10, M.metal, 1);
-    for (let i = 0; i < 4; i++) b.dot(-4 + i * 3, -16 + (i % 2) * 0.5, M.D, 1, 1);
+    // t403u: a war boar, not a pig: a crest of bristle spikes down the back.
+    for (let i = 0; i < 6; i++) b.poly([-6 + i * 2.4, -14.2, -5 + i * 2.4, -18 - (i % 2) * 1.2, -4 + i * 2.4, -14.2], M.D, 0.25);
     b.cyl(7, -6, 2.5, 6 - (1 - st), M.A);
     b.cyl(-2, -6, 2.5, 6 - st, M.A);
     b.ell(-7, -9.5, 4, 3.8, M.A);
@@ -804,14 +1174,18 @@ const MONSTERS: Draw[] = [
     b.ell(-10.5, -8, 2, 2, M.B);
     b.dot(-12, -8.5, M.dark, 0, 1);
     b.poly([-10, -6, -12, -9.5, -11, -6], M.bone, 0.8);
-    b.dot(-8, -11, M.red, 4);
+    // Big curved tusks and a glowing eye under a heavy brow.
+    b.poly([-10.4, -6.4, -12.6, -7.2, -14.2, -11.6, -13.4, -11.4, -12.2, -8.4, -10.4, -7.6], M.white, 0.9);
+    b.poly([-9.5, -12.2, -5.5, -11.6, -6, -12.8], M.D, 0.2);
+    b.dot(-8, -11, M.red, 2, 2);
+    b.dot(-7.8, -10.8, M.eye, 4, 1);
     b.dot(9.5, -11, M.D, 2, 1);
     if (r() < 0.5) b.dot(1, -12, M.B, 4);
   },
   // 15 Drake: small winged dragon facing left
   (b, M, f, r) => {
-    const fl = [0, -3, -5, -3][f];
-    const cy = BOB[f];
+    const fl = wv([0, -3, -5, -3], f);
+    const cy = wv(BOB, f);
     b.poly([3, -12 + cy, 10, -20 + cy + fl, 13, -15 + cy + fl * 0.5, 7, -10 + cy], M.D, 0.3);
     b.limb(6, -7 + cy, 10, -6 + cy, 1.4, M.A);
     b.limb(10, -6 + cy, 13, -9 + cy, 1, M.A);
@@ -835,10 +1209,13 @@ const MONSTERS: Draw[] = [
 
 const SIZE_K = { 1: 1, 2: 1.4, 3: 2 } as const;
 const monsterCache = new Map<string, Sprite>();
+/** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
+const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean): Sprite {
+function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0, bodyId?: string, act = 0): Sprite {
+  const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
-    const base = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|0`, 640, () => buildMonster(arch, hue, size, f, seed, false));
+    const base = remember(cache, monsterKey(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act), cap, () => buildMonster(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act));
     const c = document.createElement('canvas');
     c.width = base.c.width;
     c.height = base.c.height;
@@ -849,15 +1226,60 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     x.fillRect(0, 0, c.width, c.height);
     return { c, ox: base.ox, oy: base.oy };
   }
+  const body = bodyOf(bodyId);
+  if (body) return buildBody(body, hue, size, f, seed, res, trait, hue2, act);
+  // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
+  // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   const k = SIZE_K[size];
-  const W = Math.ceil(32 * k) + 4, H = Math.ceil(28 * k) + 6;
-  const b = new Pix(W, H, Math.floor(W / 2), H - 3, k);
+  // The Shadow Wolf's long snout and tail need a wider canvas (t403u).
+  const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil((28 + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
+  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  b.ds = res;
   const r = rng(seed * 7919 + arch * 131 + 17);
-  const M: Mats = {
+  // t403u: the Shadow Wolf's hide is charcoal-indigo whatever the land (the hue only tints it a
+  // little); it, the bats and the boars glare with red eyes.
+  // t416u: the other wolves (a species trait set) wear their own land's colours, still dark.
+  const shade = toward(hue, 255, trait ? 25 : 120), fur = trait ? [0.42, 0.44, 0.5, 0.3] : [0.24, 0.32, 0.3, 0.2];
+  const M: Mats = arch === 3 ? {
+    hue,
+    A: b.mat(ramp(shade, fur[0], fur[1])),
+    B: b.mat(ramp(shade, fur[2], fur[3])),
+    D: b.mat(rampHex('#06050c', '#110e1e', '#1f1a32', '#302a48')),
+    bone: b.mat(BONE),
+    eye: b.mat(EYES[1]),
+    metal: b.mat(METAL),
+    white: b.mat(WHITE),
+    red: b.mat(CRIMSON),
+    dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
+  } : {
     hue,
     A: b.mat(arch === 10 ? ramp(hue, 0.55, 0.46) : ramp(hue, 0.62, 0.52)),
     B: b.mat(arch === 9 ? ramp(hue, 0.9, 0.62) : ramp(toward(hue, 55, 30), 0.6, 0.64)),
     D: b.mat(arch === 9 ? ramp(hue, 0.12, 0.5) : arch === 10 ? BARK : ramp(toward(hue, 250, 20), 0.42, 0.36)),
+    bone: b.mat(BONE),
+    eye: b.mat(arch === 5 || arch === 14 ? EYES[1] : EYES[Math.floor(r() * EYES.length)]),
+    metal: b.mat(METAL),
+    white: b.mat(WHITE),
+    red: b.mat(CRIMSON),
+    dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
+  };
+  MONSTERS[arch](b, M, f, r);
+  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);   // t416u: the species' own look
+  return sprite(b);
+}
+
+/** Monster variety: a body plan's sprite (monsters/bodies.ts), with the species' accent and trait. */
+function buildBody(body: Body, hue: number, size: 1 | 2 | 3, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number): Sprite {
+  const k = SIZE_K[size] * (body.scale ?? 1);
+  const W = (Math.ceil((body.w ?? 32) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
+  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  b.ds = res;
+  const r = rng(seed * 7919 + hue * 131 + 29);
+  const M: BodyMats = {
+    A: b.mat(ramp(hue, 0.6, 0.52)),
+    B: b.mat(ramp(toward(hue, 55, 30), 0.5, 0.7)),
+    D: b.mat(ramp(toward(hue, 250, 20), 0.42, 0.34)),
+    G: b.mat(ramp(hue2, 0.85, 0.6)),
     bone: b.mat(BONE),
     eye: b.mat(EYES[Math.floor(r() * EYES.length)]),
     metal: b.mat(METAL),
@@ -865,20 +1287,52 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     red: b.mat(CRIMSON),
     dark: b.mat(rampHex('#100c18', '#241c30', '#3c3048', '#5c4c68')),
   };
-  MONSTERS[arch](b, M, f, r);
+  body.draw(b, M, f, act, r);
+  if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);
   return sprite(b);
 }
 
-export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean) {
+const monsterKey = (arch: number, hue: number, size: number, f: number, seed: number, flash: boolean, res: number, trait: Trait | undefined, hue2: number, body: string | undefined, act: number) =>
+  `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}|${res}|${trait ?? ''}|${hue2}|${body ?? ''}|${act}`;
+
+/** Monster poses (monster variety): standing still, on the move, an attack's wind-up and its strike. */
+export const ACT = { Idle: 0, Walk: 1, Windup: 2, Strike: 3 } as const;
+
+/**
+ * Draw a monster with its feet at the origin, facing left. `act` (ACT) picks the pose: body plans
+ * (monsters/bodies.ts) have their own idle, walk and attack frames; the classic family bodies keep
+ * their one cycle and squash and stretch into an attack.
+ */
+export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean, act = 0) {
   const arch = ((Math.floor(kind.archetype) % 16) + 16) % 16;
   const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
   const size = kind.size === 2 || kind.size === 3 ? kind.size : 1;
-  const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
-  const f = Math.floor(Math.max(0, phase) * fast) % 4;
+  const body = bodyOf(kind.body), bodyId = body ? kind.body : undefined;
+  const res = resOf(ctx);
   const seed = (kind.seed >>> 0) & 15;
-  const s = remember(monsterCache, `${arch}|${hue}|${size}|${f}|${seed}|${flash ? 1 : 0}`, 640,
-    () => buildMonster(arch, hue, size, f, seed, flash));
-  blit(ctx, s);
+  const trait = kind.trait, hue2 = trait || body ? Math.round((kind.hue2 ?? hue + 150) / 10) * 10 % 360 : 0;
+  let f: number, a = 0;
+  if (body) {
+    // Attack poses hold two frames (a flutter at most); idling runs slower than walking.
+    a = act >= 2 && act <= 3 ? act : act === 1 ? 1 : 0;
+    const fast = (body.fast ?? 5) * (a === 0 ? 0.6 : 1);
+    const t = Math.max(0, phase) * fast;
+    f = a >= 2 ? (Math.floor(t) % 2) * 2 : res > 1 ? (Math.floor(t * 2) % 8) / 2 : Math.floor(t) % 4;
+  } else {
+    const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
+    f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
+  }
+  const s = remember(res > 1 ? monsterHdCache : monsterCache, monsterKey(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a), res > 1 ? 240 : 640,
+    () => buildMonster(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a));
+  if (!body && act >= 2) {
+    // Classic bodies: gather (wide and low) for the wind-up, stretch tall into the strike.
+    ctx.save();
+    if (act === 2) ctx.scale(1.08, 0.92); else ctx.scale(0.93, 1.08);
+    blitAt(ctx, s, res);
+    ctx.restore();
+    return;
+  }
+  blitAt(ctx, s, res);
 }
 
 // ---------------------------------------------------------------- flora
@@ -1108,8 +1562,12 @@ export function rock(ctx: Context, biome: number, variation: number) {
       b.line(-1, 0, -1, -3, tuft, 2);
       b.line(0, 0, 1, -4, tuft, 3);
     } else {
+      // A flat slab. Its grass grows out beside it, not under it: tufts under each end read as four legs, and
+      // pale slabs on legs were the "sheep" in the meadows (Todd 2026-12-13). A crack and a chipped lump make it stone.
       b.ell(0, -1.5, 6, 1.8, st, { bias: 0.1 });
-      for (const x of [-5, -4, 4, 5]) b.line(x, 0, x + (x > 0 ? 1 : -1), -3, tuft, 2 + (x & 1));
+      b.ell(-2.5, -2.6, 2.6, 1.2, st, { bias: 0.3 });
+      b.line(1, -3, 3, -1, st, 1);
+      for (const x of [-8, -7, 7, 8]) b.line(x, 0, x + (x > 0 ? 1 : -1), -2 - (x & 1), tuft, 2 + (x & 1));
       if (bi === 5) b.dot(1, -2, b.mat(rampHex('#7c1c08', '#e04c10', '#ffa030', '#fff0a0')), 3, 1);
       if (bi === 8 || bi === 9) b.dot(-1, -2, b.mat(bi === 8 ? EYES[4] : EYES[2]), 4, 1);
     }
@@ -1132,9 +1590,11 @@ const CHEST_TIERS: [RGB[], RGB[]][] = [
 ];
 const chestCache = new Map<string, Sprite>();
 
-export function chest(ctx: Context, open = false, tier = 1) {
+/** `empty`: an opened chest already looted (no gold inside); it stays where it was (world.ts). */
+export function chest(ctx: Context, open = false, tier = 1, empty = false) {
   const t = clamp(Math.floor(tier) || 1, 1, 8) - 1;
-  const s = remember(chestCache, `${t}|${open}`, 32, () => {
+  empty &&= open;
+  const s = remember(chestCache, `${t}|${open}|${empty}`, 32, () => {
     const b = new Pix(28, 28, 14, 25);
     const body = b.mat(CHEST_TIERS[t][0]);
     const band = b.mat(CHEST_TIERS[t][1]);
@@ -1145,7 +1605,7 @@ export function chest(ctx: Context, open = false, tier = 1) {
       b.cyl(-8, -20, 2, 6, band);
       b.cyl(6, -20, 2, 6, band);
       b.rect(-9, -14, 18, 3, dark, 1);
-      for (let i = 0; i < 5; i++) b.dot(-7 + i * 3.2, -13 - (i % 2), gold, 3 + (i % 2), 2);
+      if (!empty) for (let i = 0; i < 5; i++) b.dot(-7 + i * 3.2, -13 - (i % 2), gold, 3 + (i % 2), 2);
     }
     b.cyl(-10, -10, 20, 10, body);
     b.line(-9, -6, 8, -6, body, 1);

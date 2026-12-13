@@ -14,9 +14,21 @@ android {
         applicationId "com.tbse.idlefantasy"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        // CI (.github/workflows/play-internal.yml) passes -PreleaseVersionCode/-PreleaseVersionName for Play internal uploads.
+        versionCode Integer.parseInt((project.findProperty("releaseVersionCode") ?: "3").toString())
+        // Pre-release versioning: the game is not in production on Play yet, so the name stays 0.0.x and
+        // each bump raises the patch (0.0.1 -> 0.0.2 -> ...). 1.0.0 is reserved for the production Play launch.
+        // Keep package.json "version" in step. versionCode is separate and must only ever go up
+        // (debug builds use minutes-since-epoch, see below), never lower it when the name changes.
+        versionName (project.findProperty("releaseVersionName") ?: "0.0.1").toString()
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // RELEASE: Firebase Analytics stays deactivated (no collection, no network) unless built with
+        // -Panalytics=on (do that only once the Play Data safety form and privacy policy cover it:
+        // docs/analytics-plan.md §Shipping). DEBUG (.debug): always on, into its own GA stream.
+        manifestPlaceholders = [analyticsDeactivated: (project.findProperty("analytics") == "on") ? "false" : "true"]
+        // Play Games Services stays off (SDK never initialised) unless built with -PplayGames=on, together with
+        // VITE_PLAY_GAMES=1 for the web layer (docs/play-games.md).
+        resValue "bool", "play_games_enabled", (project.findProperty("playGames") == "on") ? "true" : "false"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -34,6 +46,15 @@ android {
         }
     }
     buildTypes {
+        // Side-by-side dev install: com.tbse.idlefantasy.debug, "Idle Fantasy (dev)" (label in
+        // src/debug/res), signed with the default Android debug keystore. Play Billing does not
+        // work in this variant; the release applicationId and IAP product ids are unchanged.
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-dev"
+            // Analytics on for the side-by-side dev app (stream 1:599790673078:android:5ff5e88e256ff5b9e4da17).
+            manifestPlaceholders = [analyticsDeactivated: "false"]
+        }
         release {
             minifyEnabled true
             shrinkResources true
@@ -58,6 +79,12 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.android.billingclient:billing:9.1.0"
+    // Google Play in-app updates: the in-game Update pill (InAppUpdatePlugin.java, src/appUpdate.ts).
+    implementation "com.google.android.play:app-update:2.1.0"
+    // Firebase Analytics only (no Crashlytics / Perf / Ads). Config: app/google-services.json.
+    implementation platform("com.google.firebase:firebase-bom:35.2.0")
+    implementation "com.google.firebase:firebase-analytics"
+    implementation "com.google.android.gms:play-services-games-v2:22.1.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
@@ -72,5 +99,65 @@ try {
         apply plugin: 'com.google.gms.google-services'
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    logger.warn("google-services.json not found, google-services plugin not applied. Firebase Analytics will be a no-op.")
 }
+
+// Debug-only versioning: the dev phone may already hold a .debug build with a bumped versionCode
+// (e.g. 1.1.2/vc4 built from older code), and `adb install -r` refuses downgrades. So every debug
+// build gets a monotonically increasing versionCode = minutes since the Unix epoch (~29.6M in 2026,
+// far below the 2.1e9 limit), or -PdevVersionCode=<n>. versionName gets "+<git sha>" after "-dev".
+// Release / Play versionCode and versionName are untouched.
+def devVersionCode = project.hasProperty('devVersionCode') ?
+        (project.property('devVersionCode') as int) : (int) (System.currentTimeMillis() / 60000L)
+def devGitSha = ''
+try {
+    def p = new ProcessBuilder('git', 'rev-parse', '--short', 'HEAD').directory(rootDir).start()
+    if (p.waitFor() == 0) devGitSha = p.inputStream.text.trim()
+} catch (Exception ignored) { }
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(Math.max(devVersionCode, android.defaultConfig.versionCode ?: 0))
+            if (devGitSha) {
+                output.versionName.set("${android.defaultConfig.versionName}-dev+${devGitSha}".toString())
+            }
+        }
+    }
+}
+
+// Dev-build auto push: after every assembleDebug, hand the .debug APK (com.tbse.idlefantasy.debug)
+// to ~/bin/if-push-phone.sh, which installs + launches it on Todd's phone. Never fails the build:
+// if the script is missing or the phone/Mac is unreachable it only logs a warning.
+// Skip with -PskipPhonePush (or env IF_SKIP_PHONE_PUSH=1).
+def phonePushScript = new File(System.getProperty('user.home'), 'bin/if-push-phone.sh')
+tasks.register('pushDebugToPhone') {
+    group = 'install'
+    description = 'Push the debug APK to the dev phone via ~/bin/if-push-phone.sh (non-fatal).'
+    def apkFile = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
+    onlyIf { !project.hasProperty('skipPhonePush') && !System.getenv('IF_SKIP_PHONE_PUSH') }
+    doLast {
+        def apk = apkFile.get().asFile
+        if (!phonePushScript.canExecute()) {
+            logger.warn("pushDebugToPhone: ${phonePushScript} not found/executable; skipping phone push.")
+            return
+        }
+        if (!apk.exists()) {
+            logger.warn("pushDebugToPhone: ${apk} not found; skipping phone push.")
+            return
+        }
+        try {
+            def proc = new ProcessBuilder(phonePushScript.absolutePath, apk.absolutePath)
+                    .redirectErrorStream(true).start()
+            proc.inputStream.eachLine { logger.lifecycle("[if-push-phone] $it") }
+            if (!proc.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)) {
+                proc.destroyForcibly()
+                logger.warn('pushDebugToPhone: timed out; build is fine, phone NOT updated.')
+            } else if (proc.exitValue() != 0) {
+                logger.warn("pushDebugToPhone: if-push-phone.sh exited ${proc.exitValue()}; build is fine, phone NOT updated (see ~/if-push-phone.log).")
+            }
+        } catch (Exception e) {
+            logger.warn("pushDebugToPhone: ${e.message}; build is fine, phone NOT updated.")
+        }
+    }
+}
+tasks.matching { it.name == 'assembleDebug' }.configureEach { finalizedBy 'pushDebugToPhone' }

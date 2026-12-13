@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -8,6 +9,17 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+
+        <!-- Google Play Games Services v2 (ids in res/values/games_ids.xml, see docs/play-games.md). -->
+        <meta-data
+            android:name="com.google.android.gms.games.APP_ID"
+            android:value="@string/game_services_project_id" />
+        <!-- PGS auto-init provider removed: MainActivity calls PlayGamesPlugin.initialize(), which runs
+             PlayGamesSdk.initialize() only once games_ids.xml has a real project id (placeholder = no-op). -->
+        <provider
+            android:name="com.google.android.gms.games.provider.PlayGamesInitProvider"
+            android:authorities="${applicationId}.playgamesinitprovider"
+            tools:node="remove" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -25,6 +37,14 @@
 
         </activity>
 
+        <!-- Firebase Analytics privacy defaults: no Advertising ID, no ad personalization signals. -->
+        <!-- Off by default: Firebase never collects or sends unless the build sets -Panalytics=on. -->
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="${analyticsDeactivated}" />
+        <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
+        <meta-data android:name="google_analytics_default_allow_ad_personalization_signals" android:value="false" />
+        <meta-data android:name="google_analytics_default_allow_ad_user_data" android:value="false" />
+        <meta-data android:name="google_analytics_default_allow_ad_storage" android:value="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -36,5 +56,18 @@
         </provider>
     </application>
 
-    <!-- No permissions: the game is bundled in the APK and runs fully offline. -->
+    <!-- The game is bundled in the APK and runs fully offline. Network is used only for Google Play
+         Billing and anonymous Firebase Analytics (queued and sent when online). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Play Advertising ID declaration is "No": strip the AD_ID / ad-services permissions that the
+         Firebase measurement libraries would otherwise merge in. -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <!-- Local notifications (story legs: arrived / stuck / boss awaits / milestones), scheduled on the
+         device from the predicted travel time; no server or push service. POST_NOTIFICATIONS is asked
+         for on the first long leg, not at launch. Inexact alarms are enough (quiet hours shift them
+         anyway), so the plugin's exact-alarm permission is stripped. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>

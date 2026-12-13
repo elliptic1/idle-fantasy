@@ -2,7 +2,8 @@
 // Origin is the ground contact point; sprites draw upward (negative y). Original art.
 import { box, ink } from '../art';
 import { BIOMES } from '../palettes';
-import type { PoiKind } from './gen';
+import { WONDER_BY_PAL, type PoiKind, type WonderKind } from './gen';
+import { drawProcLandmark, type LandmarkSpec } from './landmarks';
 
 type Ctx = CanvasRenderingContext2D;
 const rgb = (c: number[], k = 0) => `rgb(${Math.max(0, Math.min(255, c[0] + k))},${Math.max(0, Math.min(255, c[1] + k))},${Math.max(0, Math.min(255, c[2] + k))})`;
@@ -53,8 +54,8 @@ export function boatFront(ctx: Ctx, clock: number, moving: boolean) {
   }
 }
 
-/** Sprite for a place of interest. */
-export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: number, seen: boolean) {
+/** Sprite for a place of interest. Chunk landmarks draw their procedural look when given its spec (t396u). */
+export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: number, seen: boolean, spec?: LandmarkSpec) {
   const b = BIOMES[palette];
   switch (kind) {
     case 'town':
@@ -87,6 +88,7 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       break;
     }
     case 'landmark': {
+      if (spec) { drawProcLandmark(ctx, spec, clock); break; }
       box(ctx, ink, -6, -32, 12, 32);
       box(ctx, '#a8a4b8', -5, -31, 10, 31);
       box(ctx, '#c8c4d8', -5, -31, 3, 31);
@@ -143,6 +145,228 @@ export function poiSprite(ctx: Ctx, kind: PoiKind, palette: number, clock: numbe
       box(ctx, '#ffe066', -2, -14, 4, 4);
       break;
     }
+    case 'wonder': {
+      const kind = WONDER_BY_PAL[palette];
+      box(ctx, '#00000038', -16, -2, 32, 4);
+      drawLandmark(ctx, kind, 0, 0, kind === 'peak' || kind === 'volcano' ? 46 : 56, palette, (c, k) => rgb(c, k), clock);
+      box(ctx, ink, -4, -9, 8, 9);
+      box(ctx, seen ? '#3a3048' : '#14101c', -3, -8, 6, 8);
+      break;
+    }
+    case 'tower': case 'volcano': {
+      // Catalog landmarks (world rev 7): drawn like the old wonders, with a dark doorway at the foot.
+      box(ctx, '#00000038', -16, -2, 32, 4);
+      drawLandmark(ctx, kind, 0, 0, kind === 'volcano' ? 46 : 56, palette, (c, k) => rgb(c, k), clock);
+      box(ctx, ink, -4, -9, 8, 9);
+      box(ctx, seen ? '#3a3048' : '#14101c', -3, -8, 6, 8);
+      break;
+    }
+    case 'cave': {
+      // A rock mound with a dark mouth.
+      const rock = rgb(materialRgb('rock', palette), 0), lite = rgb(materialRgb('rock', palette), 30);
+      box(ctx, ink, -17, -17, 34, 17);
+      box(ctx, rock, -16, -16, 32, 16);
+      box(ctx, ink, -12, -21, 24, 5);
+      box(ctx, rock, -11, -20, 22, 5);
+      box(ctx, lite, -11, -20, 22, 2);
+      box(ctx, '#0c0812', -6, -11, 12, 11);
+      box(ctx, '#0c0812', -4, -13, 8, 2);
+      box(ctx, lite, 8, -9, 4, 2); box(ctx, lite, -13, -6, 3, 2);
+      break;
+    }
+    case 'shrine': {
+      // A small open shrine: steps, two pillars, a roof and a glowing stone.
+      const stone = '#d8d4e8', shade = '#a8a4b8';
+      box(ctx, ink, -13, -3, 26, 3); box(ctx, shade, -12, -2, 24, 2);
+      for (const x of [-10, 6]) { box(ctx, ink, x - 1, -20, 6, 18); box(ctx, stone, x, -19, 4, 17); box(ctx, shade, x + 3, -19, 1, 17); }
+      box(ctx, ink, -14, -25, 28, 6); box(ctx, '#b8483c', -13, -24, 26, 4); box(ctx, '#d8685c', -13, -24, 26, 1);
+      const glow = 0.5 + 0.5 * Math.sin(clock * 3);
+      box(ctx, glow > 0.5 ? '#9ff0e0' : '#7ad8c8', -2, -10, 4, 6);
+      box(ctx, '#ffffff', -1, -9, 1, 2);
+      break;
+    }
+    case 'spring': {
+      // Fairy spring / oasis (springs.ts): a stone-rimmed pool; fairies bob over it (a palm in the desert).
+      const oasis = b.flora === 'cactus';
+      box(ctx, '#00000030', -20, -2, 40, 4);
+      box(ctx, ink, -18, -7, 36, 7); box(ctx, '#a8a4b8', -17, -6, 34, 5);
+      box(ctx, ink, -14, -6, 28, 4); box(ctx, '#3a8ad8', -13, -5, 26, 3);
+      const ripple = Math.floor(clock * 2) % 3;
+      box(ctx, '#9fe0ff', -9 + ripple * 4, -5, 5, 1); box(ctx, '#d8f4ff', 3 - ripple * 2, -4, 3, 1);
+      if (oasis) {
+        box(ctx, '#7a5432', 12, -24, 3, 18); box(ctx, '#5a3c26', 14, -24, 1, 18);
+        for (const [x, y, w] of [[4, -27, 10], [13, -28, 9], [8, -30, 10], [10, -25, 12]] as const) box(ctx, '#4a9a3c', x, y, w, 2);
+      }
+      for (let k = 0; k < (seen ? 3 : 2); k++) {
+        const t = clock * 1.3 + k * 2.1;
+        const x = Math.round(Math.sin(t) * 10) - 1, y = -14 - Math.round(Math.abs(Math.sin(t * 1.7)) * 8) - k * 3;
+        box(ctx, '#fff6c2', x, y, 2, 2);
+        if (Math.floor(clock * 6 + k) % 2) { box(ctx, '#ffe06688', x - 1, y, 1, 1); box(ctx, '#ffe06688', x + 2, y + 1, 1, 1); }
+      }
+      break;
+    }
+    case 'ruins': {
+      // Broken walls and a toppled tower.
+      const stone = '#a8a094', shade = '#7a7468';
+      for (const [x, w, h] of [[-20, 8, 22], [-6, 6, 14], [6, 9, 28]] as const) {
+        box(ctx, ink, x - 1, -h - 1, w + 2, h + 1);
+        box(ctx, stone, x, -h, w, h);
+        box(ctx, shade, x + w - 2, -h, 2, h);
+        box(ctx, ink, x + 2, -h - 3, 2, 2);
+      }
+      box(ctx, '#2a2438', 8, -20, 3, 5);
+      box(ctx, shade, -14, -3, 10, 3); box(ctx, stone, 15, -4, 8, 4);
+      box(ctx, '#5a8a3c', -19, -8, 3, 2); box(ctx, '#5a8a3c', 7, -12, 2, 3);
+      break;
+    }
+    case 'camp': {
+      // Castle camp (camps.ts): a squat watchtower with a pennant, two striped tents and a campfire.
+      // The pennant is red until the camp is a checkpoint, then green (like a castle's banner).
+      const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';
+      box(ctx, '#00000038', -24, -2, 48, 4);
+      // Tower (left of centre).
+      box(ctx, ink, -11, -33, 14, 33);
+      box(ctx, stone, -10, -32, 12, 32);
+      box(ctx, lite, -10, -32, 2, 32);
+      box(ctx, shade, 0, -32, 2, 32);
+      for (let k = 0; k < 12; k += 4) { box(ctx, ink, -11 + k, -37, 3, 4); box(ctx, stone, -10 + k, -36, 2, 3); }
+      box(ctx, '#2a2438', -5, -24, 2, 4);
+      box(ctx, '#2a1c14', -6, -9, 6, 9); box(ctx, '#5a3c26', -5, -8, 4, 8);
+      box(ctx, '#2a2a2a', -4, -50, 1, 13);
+      const wave = Math.floor(clock * 3) % 2, flag = seen ? '#9ff0c8' : '#d84a4a';
+      box(ctx, flag, -3, -50, 7, 4); box(ctx, flag, 4, -49 + wave, 2, 2);
+      // Tents (striped canvas over a dark doorway).
+      const tent = (x: number, w: number, h: number, a: string, b2: string) => {
+        for (let y = 0; y < h; y++) {
+          const half = Math.max(1, Math.round(w / 2 * (y + 1) / h));
+          box(ctx, ink, x - half - 1, -h + y, half * 2 + 2, 1);
+          box(ctx, y % 4 < 2 ? a : b2, x - half, -h + y, half * 2, 1);
+        }
+        box(ctx, '#2a1c14', x - 1, -Math.round(h * 0.55), 3, Math.round(h * 0.55));
+        box(ctx, '#5a3c26', x, -h - 3, 1, 3);
+      };
+      tent(14, 16, 14, '#f2ead2', '#c8463e');
+      tent(-20, 12, 11, '#f2ead2', '#4a78c8');
+      // Campfire in front, with a flicker.
+      const f = Math.floor(clock * 8) % 3;
+      box(ctx, '#5a3c26', 3, -2, 8, 2);
+      box(ctx, '#ff8a2a', 4, -6 - (f === 1 ? 1 : 0), 6, 4);
+      box(ctx, '#ffd040', 6, -7 - f, 2, 4);
+      box(ctx, '#fff6c2', 6, -4, 2, 1);
+      break;
+    }
+    case 'castle': {
+      // Curtain wall with a gate, two corner towers and a central keep with a banner.
+      const stone = '#b8b4c8', shade = '#8c889c', lite = '#d8d4e8';
+      for (const [x, w, h] of [[-22, 9, 30], [13, 9, 30], [-8, 16, 40]] as const) {
+        box(ctx, ink, x - 1, -h - 1, w + 2, h + 1);
+        box(ctx, stone, x, -h, w, h);
+        box(ctx, lite, x, -h, 2, h);
+        box(ctx, shade, x + w - 2, -h, 2, h);
+        for (let k = 0; k < w; k += 3) box(ctx, ink, x + k, -h - 3, 2, 3), box(ctx, stone, x + k, -h - 2, 2, 2);
+        box(ctx, '#2a2438', x + Math.floor(w / 2) - 1, -h + 6, 2, 4);
+      }
+      box(ctx, ink, -14, -17, 28, 17);
+      box(ctx, stone, -13, -16, 26, 16);
+      box(ctx, shade, -13, -16, 26, 2);
+      box(ctx, '#2a1c14', -4, -10, 8, 10);
+      box(ctx, '#5a3c26', -3, -9, 6, 9);
+      box(ctx, '#2a2a2a', 0, -52, 1, 12);
+      const wave = Math.floor(clock * 3) % 2;
+      box(ctx, seen ? '#9ff0c8' : '#d84a4a', 1, -52, 7, 4);
+      box(ctx, seen ? '#9ff0c8' : '#d84a4a', 8, -51 + wave, 2, 2);
+      break;
+    }
+  }
+}
+
+type Mat = 'trunk' | 'leaf' | 'stone' | 'rock' | 'snow' | 'lava' | 'crystal' | 'roof' | 'dark';
+/** Base colours of landmark materials; leaves and rock follow the biome. */
+export function materialRgb(m: Mat, palette: number): number[] {
+  const b = BIOMES[palette];
+  switch (m) {
+    case 'trunk': return [96, 66, 44];
+    case 'leaf': return b.turf.map(v => Math.round(v * 0.78));
+    case 'stone': return [206, 198, 178];
+    case 'rock': return [Math.round(b.path[0] * 0.45 + 62), Math.round(b.path[1] * 0.45 + 58), Math.round(b.path[2] * 0.45 + 66)];
+    case 'snow': return [240, 244, 255];
+    case 'lava': return [255, 122, 46];
+    case 'crystal': return [140, 226, 255];
+    case 'roof': return [122, 62, 74];
+    case 'dark': return [30, 24, 36];
+  }
+}
+
+/** Horizontal spans [left, right, material] of a landmark at height fraction k (0 base .. 1 top), in units of its height. */
+function landmarkSpans(kind: WonderKind | 'castle', k: number): [number, number, Mat][] {
+  switch (kind) {
+    case 'tree': {
+      const out: [number, number, Mat][] = [];
+      if (k < 0.5) out.push([-0.06 - (k < 0.08 ? 0.05 * (1 - k / 0.08) : 0), 0.06 + (k < 0.08 ? 0.05 * (1 - k / 0.08) : 0), 'trunk']);
+      const e = (k - 0.66) / 0.34;
+      if (Math.abs(e) <= 1) { const w = 0.34 * Math.sqrt(1 - e * e) * (1 + 0.08 * Math.sin(k * 40)); out.push([-w, w, 'leaf']); }
+      return out;
+    }
+    case 'obelisk': { const w = k > 0.9 ? 0.07 * (1 - k) / 0.1 : 0.04 + 0.06 * (1 - k); return [[-w, w, 'stone']]; }
+    case 'peak': { const w = 0.5 * (1 - k) * (1 + 0.1 * Math.sin(k * 23)); return [[-w, w, k > 0.62 ? 'snow' : 'rock']]; }
+    case 'volcano': {
+      if (k > 0.86) return [];
+      const w = 0.7 * (1 - k) + 0.1;
+      return k > 0.8 ? [[-w, -0.12, 'rock'], [-0.12, 0.12, 'lava'], [0.12, w, 'rock']] : [[-w, w, 'rock']];
+    }
+    case 'tower': {
+      if (k > 0.82) { const w = 0.15 * (1 - k) / 0.18; return [[-w, w, 'roof']]; }
+      return [[-0.1, 0.1, 'stone']];
+    }
+    case 'crystal': { const w = 0.02 + 0.22 * (k < 0.55 ? k / 0.55 : (1 - k) / 0.45); return [[-w, w, 'crystal']]; }
+    case 'castle': {
+      // Curtain wall, two corner towers with pointed roofs and a tall keep, crenellated, so the
+      // destination reads as a castle on the horizon (horizon.ts makes far landmarks bigger).
+      const out: [number, number, Mat][] = [];
+      const teeth = (l: number, r: number, n: number) => { const w = (r - l) / (2 * n - 1); for (let i = 0; i < n; i++) out.push([l + 2 * i * w, l + (2 * i + 1) * w, 'stone']); };
+      if (k < 0.4) out.push([-0.5, 0.5, 'stone']);
+      else if (k < 0.45) { teeth(-0.32, -0.15, 2); teeth(0.15, 0.32, 2); }
+      if (k >= 0.4 && k < 0.66) out.push([-0.5, -0.32, 'stone'], [0.32, 0.5, 'stone']);
+      else if (k >= 0.66 && k < 0.84) { const w = 0.11 * (0.84 - k) / 0.18; out.push([-0.41 - w, -0.41 + w, 'roof'], [0.41 - w, 0.41 + w, 'roof']); }
+      if (k >= 0.4 && k < 0.93) out.push([-0.15, 0.15, 'stone']);
+      else if (k >= 0.93) teeth(-0.15, 0.15, 3);
+      return out;
+    }
+  }
+}
+
+/**
+ * A wonder or castle drawn row by row at any pixel height, so it reads the same as a far silhouette and
+ * as a near sprite (design §3.2). `color(rgb, shade)` applies haze; origin is the base centre.
+ */
+export function drawLandmark(ctx: Ctx, kind: WonderKind | 'castle', x: number, yBase: number, hpx: number, palette: number, color: (c: number[], shade: number) => string, clock: number) {
+  const rows = Math.max(2, Math.round(hpx));
+  for (let r = 0; r < rows; r++) {
+    const k = (r + 0.5) / rows;
+    const y = Math.round(yBase) - r - 1;
+    for (const [l, rr, m] of landmarkSpans(kind, k)) {
+      const x0 = Math.round(x + l * hpx), x1 = Math.round(x + rr * hpx);
+      if (x1 <= x0) continue;
+      const base = materialRgb(m, palette);
+      const mid = Math.max(x0 + 1, Math.round((x0 + x1) / 2));
+      ctx.fillStyle = color(base, -22); ctx.fillRect(x0, y, mid - x0, 1);
+      ctx.fillStyle = color(base, 10); ctx.fillRect(mid, y, x1 - mid, 1);
+    }
+  }
+  if (kind === 'volcano' && hpx > 6) {
+    // Smoke drifting from the crater.
+    for (let i = 0; i < 4; i++) {
+      const t = (clock * 0.35 + i / 4) % 1;
+      const r = Math.max(1, Math.round(hpx * (0.05 + t * 0.1)));
+      ctx.fillStyle = color([150, 140, 146], 0);
+      ctx.globalAlpha = 0.7 * (1 - t);
+      ctx.fillRect(Math.round(x + t * hpx * 0.3) - r, Math.round(yBase - hpx * (0.86 + t * 0.5)) - r, r * 2, r * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (kind === 'tower' && hpx > 14) {
+    ctx.fillStyle = color([255, 224, 140], 0);
+    for (let k = 0.3; k < 0.8; k += 0.18) ctx.fillRect(Math.round(x) - 1, Math.round(yBase - hpx * k), 2, Math.max(1, Math.round(hpx * 0.04)));
   }
 }
 
@@ -202,4 +426,15 @@ export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, 
   const f = Math.floor(clock * 6) & 1;
   box(ctx, '#ffffffaa', Math.round(-22 * k) - f, -1, Math.round(10 * k), 1);
   box(ctx, '#ffffffaa', Math.round(12 * k) + f, -1, Math.round(10 * k), 1);
+}
+
+/** A clump of marsh reeds with cattail heads (marsh tiles). */
+export function reeds(ctx: Ctx, variation: number) {
+  const n = 3 + (variation % 3);
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * 2 + ((variation >>> (i * 3)) & 1);
+    const h = 6 + ((variation >>> (i * 2 + 5)) % 5);
+    box(ctx, i % 2 ? '#5f7a3a' : '#71913f', x, -h, 1, h);
+    if (i % 2 === 0) box(ctx, '#6b4426', x, -h - 1, 1, 3);
+  }
 }

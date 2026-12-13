@@ -1,6 +1,10 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { applyGrant, markGranted, type Game, type PurchaseGrant } from '../economy';
-import { PRODUCTS, productById, type Product } from './catalog';
+import { markGranted, type Game, type PurchaseGrant } from '../economy';
+import { applyQuote, emptyQuote, type PackQuote } from './packs';
+import { ALL_PRODUCT_IDS, gemProductById, productById, type GemProduct, type Product } from './catalog';
+import { earnGems, gemCount, gemsOf } from '../gems';
+import { packUnavailableMessage } from './gempacks';
+import { analytics } from '../analytics';
 
 // Bridge to the native IdleBilling plugin (android/app/src/main/java/.../BillingPlugin.java).
 // Rewards are granted only for purchases Play reports as PURCHASED. Tokens are recorded in the
@@ -31,17 +35,32 @@ export interface ShopEvents {
   error: (message: string) => void;
   changed: () => void;
   save: () => boolean;
+  /** A fresh quote for a product (used when a purchase arrives with no frozen quote, e.g. a restore on another device). */
+  quote: (p: Product) => PackQuote;
+  /** Purple Gems were granted (t378u). */
+  gems?: (p: GemProduct, n: number) => void;
 }
 
 export class Shop {
   state: ShopState = Capacitor.getPlatform() === 'android' ? 'connecting' : 'web';
   prices = new Map<string, string>();
+  /** Raw price for analytics (value + ISO currency). */
+  priceInfo = new Map<string, { micros: number; currency: string }>();
   pendingIds = new Set<string>();
+  /** The offers shown in the open shop (frozen when it opened). */
+  offers = new Map<string, PackQuote>();
   private busy = false;
+  private loggedPending = new Set<string>();
   private connecting = false;
   private listening = false;
 
   constructor(private readonly game: Game, private readonly events: ShopEvents) {}
+
+  /**
+   * Debug builds only (app id *.debug, or the Vite dev server; set by main.ts): gem packs get a
+   * local test purchase. Never true on the Play build (com.tbse.idlefantasy).
+   */
+  dev = false;
 
   /** True when real purchases are possible (native Android with Play Billing connected). */
   get available() { return this.state === 'ready'; }
@@ -56,17 +75,17 @@ export class Shop {
     try {
       if (!this.listening) {
         await IdleBilling.addListener('purchasesUpdated', e => {
-          if (e.canceled) this.events.canceled();
-          else if (e.error !== undefined) this.events.error(`Purchase failed (code ${e.error}).`);
+          if (e.canceled) { analytics.purchaseCancel(); this.events.canceled(); }
+          else if (e.error !== undefined) { analytics.purchaseError(e.error); this.events.error(`Purchase failed (code ${e.error}).`); }
           else void this.process(e.purchases ?? [], e.snapshot === true);
         });
         this.listening = true;
       }
       const c = await IdleBilling.connect();
       if (!c.available) { this.state = 'unavailable'; this.events.changed(); return; }
-      const { products } = await IdleBilling.queryProducts({ ids: PRODUCTS.map(p => p.id) });
+      const { products } = await IdleBilling.queryProducts({ ids: ALL_PRODUCT_IDS });
       this.prices.clear();
-      for (const p of products) this.prices.set(p.id, p.price);
+      for (const p of products) { this.prices.set(p.id, p.price); this.priceInfo.set(p.id, { micros: p.priceMicros, currency: p.currency }); }
       this.state = 'ready';
       this.events.changed();
       await this.restore();
@@ -84,14 +103,58 @@ export class Shop {
     try { await this.process((await IdleBilling.getPurchases()).purchases, true); } catch { /* retried on next connect */ }
   }
 
+  /** Freeze the offers for this shop visit (the numbers on the buttons). */
+  setOffers(list: PackQuote[]) {
+    this.offers = new Map(list.map(q => [q.id, q]));
+  }
+
+  /** Buy a Purple Gem pack (t378u): a fixed amount, nothing to freeze. */
+  async buyGems(id: string) {
+    const p = gemProductById(id);
+    if (!p || this.busy) return;
+    // Never silent (Todd, 2026-12-10: "I still can't buy gems."): say why the store can't sell it.
+    if (!this.available || !this.prices.has(id)) {
+      this.events.error(packUnavailableMessage(p, { state: this.state, price: this.prices.get(id) }));
+      return;
+    }
+    this.busy = true;
+    try {
+      analytics.selectItem(p, 'gems');
+      const r = await IdleBilling.purchase({ id });
+      if (!r.launched) { analytics.purchaseError(r.responseCode, id); this.events.error('The store could not start this purchase.'); }
+      else analytics.beginCheckout(p, this.priceInfo.get(id)?.micros, this.priceInfo.get(id)?.currency);
+    } catch {
+      this.events.error('The store is not available right now.');
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** DEV test purchase (debug builds only): grant a gem pack's gems locally. No Play, no charge. */
+  devGrantGems(id: string) {
+    const p = gemProductById(id);
+    if (!p || !this.dev) return false;
+    earnGems(this.game, p.gems, 'iap_dev');
+    if (!this.events.save()) { gemsOf(this.game).n -= p.gems; this.events.error('Progress could not be saved; try again.'); return false; }
+    this.events.gems?.(p, p.gems);
+    return true;
+  }
+
   async buy(id: string) {
     const p = productById(id);
     if (!p || !this.available || this.busy) return;
     if (!p.consumable && this.owned(id)) return;
+    // The amount shown is the amount granted: store the frozen offer before Play opens.
+    const offer = this.offers.get(id);
+    if (!offer || emptyQuote(offer)) return;
+    (this.game.iap.quotes ??= {})[id] = { ...offer, gear: offer.gear ? { ...offer.gear } : undefined };
+    if (!offer.gear) delete this.game.iap.quotes[id].gear;
+    if (!this.events.save()) { this.events.error('Progress could not be saved; try again.'); return; }
     this.busy = true;
     try {
       const r = await IdleBilling.purchase({ id });
-      if (!r.launched) this.events.error('The store could not start this purchase.');
+      if (!r.launched) { analytics.purchaseError(r.responseCode, id); this.events.error('The store could not start this purchase.'); }
+      else analytics.beginCheckout(p, this.priceInfo.get(id)?.micros, this.priceInfo.get(id)?.currency);
     } catch {
       this.events.error('The store is not available right now.');
     } finally {
@@ -105,9 +168,11 @@ export class Shop {
     if (snapshot) this.pendingIds.clear();
     for (const pu of list) {
       for (const id of pu.productIds) {
+        const gp = gemProductById(id);
+        if (gp) { await this.processGems(pu, gp); continue; }
         const product = productById(id);
         if (!product) continue;
-        if (pu.state === 'pending') { this.pendingIds.add(id); this.events.pending(product); continue; }
+        if (pu.state === 'pending') { if (!this.loggedPending.has(pu.token)) { this.loggedPending.add(pu.token); analytics.purchasePending(product); } this.pendingIds.add(id); this.events.pending(product); continue; }
         if (pu.state !== 'purchased') continue;
         this.pendingIds.delete(id);
         const before = structuredClone(g);
@@ -120,18 +185,53 @@ export class Shop {
           fresh = true;
         }
         if (!product.consumable && !g.iap.owned.includes(id)) g.iap.owned.push(id);
-        const result = fresh ? applyGrant(g, product.grant) : null;
+        // Exactly the frozen offer (even if the party changed since); a fresh quote only if none was stored.
+        let result: PurchaseGrant | null = null;
+        if (fresh) {
+          const q = g.iap.quotes?.[id] ?? this.events.quote(product);
+          result = applyQuote(g, q);
+          if (g.iap.quotes) delete g.iap.quotes[id];
+        }
         if (!this.events.save()) {
           Object.assign(g, before);
           this.events.error('Purchase will be retried when progress can be saved.');
           continue;
         }
-        if (result) this.events.granted(product, result);
+        if (result) {
+          const price = this.priceInfo.get(id);
+          analytics.gemPurchase(product, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency });
+          this.events.granted(product, result);
+        }
         try {
           await IdleBilling.finish({ token: pu.token, consume: product.consumable });
         } catch { /* retried via restore() on the next connect */ }
       }
     }
     this.events.changed();
+  }
+
+  /** A gem pack purchase: grant its gems once per token (recorded before finish), then consume it. */
+  private async processGems(pu: NativePurchase, p: GemProduct) {
+    const g = this.game;
+    if (pu.state === 'pending') { if (!this.loggedPending.has(pu.token)) { this.loggedPending.add(pu.token); analytics.purchasePending(p); } this.pendingIds.add(p.id); return; }
+    if (pu.state !== 'purchased') return;
+    this.pendingIds.delete(p.id);
+    gemsOf(g);   // so a failed save can roll the gem count back too
+    const before = structuredClone(g);
+    const fresh = markGranted(g, pu.token);
+    if (fresh) earnGems(g, p.gems * Math.max(1, Math.floor(pu.quantity || 1)), 'iap');
+    if (!this.events.save()) {
+      Object.assign(g, before);
+      this.events.error('Purchase will be retried when progress can be saved.');
+      return;
+    }
+    if (fresh) {
+      const n = p.gems * Math.max(1, Math.floor(pu.quantity || 1)), price = this.priceInfo.get(p.id);
+      analytics.gemPurchase(p, { transactionId: pu.orderId, priceMicros: price?.micros, currency: price?.currency, gems: n, balanceAfter: gemCount(g) });
+      this.events.gems?.(p, n);
+    }
+    try {
+      await IdleBilling.finish({ token: pu.token, consume: true });
+    } catch { /* retried via restore() on the next connect */ }
   }
 }

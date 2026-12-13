@@ -1,0 +1,294 @@
+name: Play internal testing
+
+# BATCHED Play builds (Todd 2026-12-13: "merge several things and then do one build"). Merges still land on
+# big-world one at a time through ~/bin/if-integrate.sh (typecheck + web build + related tests per merge),
+# but a push no longer builds. The AOSP machine's timer (~/bin/if-batch-build.sh, if-batch-build.timer)
+# dispatches this workflow once the integration queue is empty (or at most every ~45 min while merges keep
+# flowing) and only when big-world has commits newer than the last successful run. Run by hand:
+#   ~/bin/if-batch-build.sh --now      (or: gh workflow run play-internal.yml --ref big-world)
+#
+# One run = one batch: the FULL test suite (4 shards) and the signed release AAB build run in parallel; only if
+# every shard passes does the AAB go to the Google Play INTERNAL testing track (no review; never promotes to
+# closed/open/production). A failed run uploads nothing and is not "successful", so the next batch's What's new
+# and commit list still start from the last build that reached Play. The job summary lists the batch's commits.
+# versionCode = 1000 + run number, versionName = 0.0.<run number>.
+#
+# No `schedule:` trigger: GitHub only runs schedules from the default branch (main, the web/Pages branch,
+# which has no workflows), so a schedule here would never fire. The machine timer is the safety net.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: play-internal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read   # read-only: find the previous successful run's commit for the What's new notes
+
+jobs:
+  batch:
+    name: Batch (commits + What's new)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      prev: ${{ steps.range.outputs.prev }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, so the What's new notes can list every commit since the last Play build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The previous Play build: the head commit of the latest earlier SUCCESSFUL run of this workflow on big-world
+      # (a run only succeeds when its upload succeeded).
+      - name: Batch range
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?branch=big-world&status=success&per_page=50" \
+            --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | sort_by(.run_number) | last | .head_sha // empty" 2>/dev/null)
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+          echo "Previous Play build commit: ${prev:-none found} (this build: $GITHUB_SHA)"
+          mkdir -p batch
+          if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" "$GITHUB_SHA" 2>/dev/null; then
+            git log --no-merges --format='%h %s' "$prev..$GITHUB_SHA" > batch/commits.txt
+          else
+            git log --no-merges --format='%h %s' -1 "$GITHUB_SHA" > batch/commits.txt
+          fi
+          n=$(wc -l < batch/commits.txt)
+          {
+            echo "## Batch 0.0.$GITHUB_RUN_NUMBER (vc$((GITHUB_RUN_NUMBER + 1000)))"
+            echo
+            echo "big-world \`${GITHUB_SHA:0:7}\`, previous Play build \`${prev:0:7}\` — $n commit(s) in this batch (newest first):"
+            echo
+            sed -e 's/^/- /' batch/commits.txt
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      # What's new (Play release notes, en-US, <= 500 chars) from the batch's commits. A commit's
+      # "Player-note: ..." line wins, "Player-note: none" hides it (see AGENTS.md). Never fails the release.
+      - name: What's new (release notes)
+        run: |
+          set +e
+          node scripts/whatsnew.mjs --base "${{ steps.range.outputs.prev }}" --head "$GITHUB_SHA" --out whatsnew > /dev/null
+          if [ ! -s whatsnew/whatsnew-en-US ]; then
+            mkdir -p whatsnew && echo "Bug fixes and polish." > whatsnew/whatsnew-en-US
+          fi
+          echo "::group::What's new (0.0.$GITHUB_RUN_NUMBER)"
+          cat whatsnew/whatsnew-en-US; echo   # the file has no trailing newline
+          echo "::endgroup::"
+          { echo "### What's new"; echo; echo '```'; cat whatsnew/whatsnew-en-US; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whatsnew
+          path: |
+            whatsnew/whatsnew-en-US
+            batch/commits.txt
+          retention-days: 30
+
+  # The full suite, once per batch (per merge, if-integrate.sh runs only typecheck + build + related tests).
+  test:
+    name: Full test suite (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The game reads the wall clock (sky.ts: the local hour; weather.ts: the local day), and the suite is
+      # validated on the AOSP machine in this zone; UTC runners failed castle-entry at 06:30 UTC (probe 2026-12-13).
+      TZ: America/New_York
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Audio library for node-web-audio-api (music/rain/smooth-audio tests)
+        run: sudo apt-get install -y -qq libpipewire-0.3-0t64 >/dev/null || sudo apt-get install -y -qq libpipewire-0.3-0 >/dev/null
+      - run: npm ci
+      - name: Typecheck
+        if: matrix.shard == 1
+        run: npx tsc --noEmit
+      # Same rule as ~/bin/if-integrate.sh: a failing file is re-run alone once (timing tests under load and the
+      # wall-clock-dependent ones); it fails the batch only if it fails again.
+      - name: Tests (shard ${{ matrix.shard }}/4)
+        run: |
+          set +e
+          start=$(date +%s)
+          npx tsx --test --test-shard=${{ matrix.shard }}/4 tests/*.test.ts > test.log 2>&1
+          rc=$?
+          tail -n 12 test.log
+          secs=$(( $(date +%s) - start ))
+          failed=""; flaky=""; envfail=""
+          if [ "$rc" != 0 ]; then
+            files=$(grep -A60 '^not ok' test.log | grep -oE 'tests/[A-Za-z0-9_.-]+\.test\.ts' | sort -u)
+            [ -n "$files" ] || failed="(could not identify the failing file)"
+            for f in $files; do
+              if npx tsx --test "$f" > "rerun-$(basename "$f").log" 2>&1; then flaky="$flaky $f"
+              elif grep -qxF "$f" tests/ci-env-sensitive.txt; then envfail="$envfail $f"   # gated per merge on the AOSP machine
+              else failed="$failed $f"; fi
+            done
+          fi
+          {
+            echo "### Tests shard ${{ matrix.shard }}/4: $(grep -E '^# (pass|fail) ' test.log | tr '\n' ' ') in ${secs}s"
+            [ -n "$flaky" ] && echo "Passed when re-run alone (flaky):$flaky"
+            [ -n "$envfail" ] && echo "WARNING, not blocking (tests/ci-env-sensitive.txt, gated per merge on the AOSP machine):$envfail"
+            if [ -n "$failed" ]; then
+              echo; echo "**FAILED:**$failed"; echo; echo '```'
+              grep -E '^not ok' test.log | head -40
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$envfail" ] && echo "::warning::CI-env-sensitive test(s) failed (not blocking):$envfail"
+          if [ -n "$failed" ]; then
+            echo "::error::real test failure(s):$failed"
+            grep -B2 -A30 '^not ok' test.log | head -200
+            exit 1
+          fi
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-log-shard-${{ matrix.shard }}
+          path: |
+            test.log
+            rerun-*.log
+          retention-days: 14
+
+  build:
+    name: Build signed AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      artifact: ${{ steps.version.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compute version
+        id: version
+        run: |
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=0.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "artifact=idle-fantasy-0.0.$GITHUB_RUN_NUMBER-vc$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Web build and Capacitor sync
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Write upload keystore
+        env:
+          IF_KEYSTORE_B64: ${{ secrets.IF_KEYSTORE_B64 }}
+          IF_STORE_PASSWORD: ${{ secrets.IF_STORE_PASSWORD }}
+          IF_KEY_ALIAS: ${{ secrets.IF_KEY_ALIAS }}
+          IF_KEY_PASSWORD: ${{ secrets.IF_KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$IF_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/upload.jks"
+            echo "storePassword=$IF_STORE_PASSWORD"
+            echo "keyAlias=$IF_KEY_ALIAS"
+            echo "keyPassword=$IF_KEY_PASSWORD"
+          } > "$RUNNER_TEMP/upload.properties"
+
+      - name: Build signed release AAB
+        working-directory: android
+        env:
+          IDLEFANTASY_UPLOAD_PROPERTIES: ${{ runner.temp }}/upload.properties
+        # Up to 3 tries: Maven Central sometimes answers 429 Too Many Requests (run #34, 2026-12-13).
+        run: |
+          for try in 1 2 3; do
+            ./gradlew --no-daemon bundleRelease -PreleaseVersionCode=$VERSION_CODE -PreleaseVersionName=$VERSION_NAME && exit 0
+            echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
+  upload:
+    name: Upload to Play internal testing
+    needs: [batch, test, build]   # every test shard must pass: a failed batch uploads nothing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compute version
+        run: |
+          echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=0.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: aab
+      - uses: actions/download-artifact@v4
+        with:
+          name: whatsnew
+          path: notes
+      - name: Stage What's new
+        run: |
+          mkdir -p whatsnew
+          cp notes/whatsnew/whatsnew-en-US whatsnew/whatsnew-en-US
+          ls -l aab whatsnew
+
+      - name: Upload to Play internal testing
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.tbse.idlefantasy
+          releaseFiles: aab/app-release.aab
+          track: internal
+          status: completed
+          releaseName: ${{ env.VERSION_NAME }}
+          whatsNewDirectory: whatsnew
+
+      - name: Report Play track state (read-only, diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          BATCH_COMMITS_FILE: notes/batch/commits.txt
+        run: |
+          python3 -m pip install --quiet google-auth requests
+          python3 scripts/play-track-report.py
+
+  verdict:
+    name: Batch verdict
+    needs: [batch, test, build, upload]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summary
+        run: |
+          {
+            if [ "${{ needs.upload.result }}" = success ]; then
+              echo "## UPLOADED 0.0.$GITHUB_RUN_NUMBER to Play internal testing"
+            else
+              echo "## NOT UPLOADED: tests=${{ needs.test.result }} build=${{ needs.build.result }} upload=${{ needs.upload.result }}"
+              echo
+              echo "Nothing reached Play. One of the commits listed under \"Batch\" above broke it (failing tests are"
+              echo "listed per shard). Fix it through ~/bin/if-integrate.sh; the next batch starts from the last successful"
+              echo "build (${{ needs.batch.outputs.prev }}), so its notes and commit list include these commits again."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

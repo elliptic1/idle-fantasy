@@ -1,0 +1,16 @@
+/* Google Play Games block in Settings (src/games/settingsRow.ts), on the 16-bit kit. */
+.pg-row { display: grid; gap: calc(3 * var(--px)); padding: calc(3 * var(--px)); }
+.pg-head { display: flex; align-items: center; gap: calc(3 * var(--px)); }
+.pg-badge {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden;
+  border: var(--px) solid var(--ink); background: #1e5a3a; color: var(--xp); font: 700 var(--fs-l)/1 var(--font);
+}
+.pg-avatar { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.pg-who strong { display: block; color: var(--gold-hi); }
+.pg-who small, .pg-cloud small, .pg-offer small { display: block; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
+.pg-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: calc(3 * var(--px)); }
+.pg-row .px-btn--menu { text-align: center; padding-left: calc(5 * var(--px)); }
+.pg-row .px-btn--menu::before { display: none; }
+.pg-cloud { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); }
+.pg-cloud .px-btn { flex: none; }
+.pg-offer { display: grid; gap: calc(2 * var(--px)); padding-top: calc(2 * var(--px)); border-top: var(--px) dashed #ffffff55; }
