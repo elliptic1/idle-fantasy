@@ -1,6 +1,6 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
 import type { TownDay, TownRec } from './town-life';
-import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, WATER, type PoiKind } from './gen';
+import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, Tile, WATER, type PoiKind } from './gen';
 import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
 import type { ExploreState } from './exploremode';
 import type { VehicleId, Vehicles } from './water';
@@ -113,7 +113,8 @@ const dec = (s: string) => {
   } catch { return null; }
 };
 
-export interface CellInfo { seen: boolean; water: boolean; blocked: boolean; dread: boolean; palette: number }
+/** lava: a lava cell (recorded as water and blocked together, which no other tile is: older saves read the same). */
+export interface CellInfo { seen: boolean; water: boolean; blocked: boolean; dread: boolean; palette: number; lava: boolean }
 export interface TileSource { tileAt(p: V3): number; paletteAt(p: V3): number }
 
 export class Explorer {
@@ -204,7 +205,7 @@ export class Explorer {
         if (r[byte] & mask) continue;
         const tile = src.tileAt(q);
         r[byte] |= mask;
-        if (WATER[tile]) r[8 + byte] |= mask;
+        if (WATER[tile] || tile === Tile.Lava) r[8 + byte] |= mask;
         if (BLOCKED[tile]) r[16 + byte] |= mask;
         if (dread(this.seed, q) > 0.3) r[24 + byte] |= mask;
         fresh++;
@@ -235,7 +236,8 @@ export class Explorer {
     const b = ((j % CHUNK) >> 2) * 8 + ((i % CHUNK) >> 2);
     const byte = b >> 3, mask = 1 << (b & 7);
     if (!(r[byte] & mask)) return null;
-    return { seen: true, water: !!(r[8 + byte] & mask), blocked: !!(r[16 + byte] & mask), dread: !!(r[24 + byte] & mask), palette: r[32] };
+    const wet = !!(r[8 + byte] & mask), rock = !!(r[16 + byte] & mask);
+    return { seen: true, water: wet && !rock, blocked: rock, dread: !!(r[24 + byte] & mask), palette: r[32], lava: wet && rock };
   }
 
   /** Record a place in the journal (once). Returns true if it is new. */

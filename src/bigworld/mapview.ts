@@ -427,9 +427,9 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
       if (cell) {
         c.kind[o] = 3;
         const turf = (MAP_BIOME[cell.palette] ?? MAP_BIOME[0]) as unknown as number[];
-        col = cell.water ? (cell.palette === 5 ? BIOMES[5].water : SHALLOW) : cell.blocked ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(turf, 0.86) : turf);
+        col = cell.lava ? LAVA : cell.water ? SHALLOW : cell.blocked ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(turf, 0.86) : turf);
         if (cell.dread) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
-        if (cell.water) { c.anim[o] = 1; sea[o] = 1; }
+        if (cell.water) { c.anim[o] = 1; sea[o] = 1; } else if (cell.lava) c.anim[o] = 2;
         c.biome[o] = cell.palette;
         // Ordinary explored ground looks like the unexplored (the detail mode draws it); water, rock and dread stay as walked.
         if (field && !cell.water && !cell.blocked && !cell.dread) { c.kind[o] = 2; col = mul(mix(turf, fieldColor(fcls, turf, flift, falt, 1), fw), lit); }

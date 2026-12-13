@@ -94,7 +94,7 @@ export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint
     if ((y & 7) === 7) yield;
     for (let x = 0; x < w; x++) {
     const k = y * w + x, t = tiles[k];
-    if (t === Tile.Sea || t === Tile.River || CLEAR[t]) continue;
+    if (t === Tile.Sea || t === Tile.River || t === Tile.Lava || CLEAR[t]) continue;
     // Pass 5 (Todd: "all the tiny mountains at the top of the big one look stupid"): no peak sprite
     // per mountain tile any more; the massif is the heightfield's own shape, rock and snowcap.
     if (t === Tile.Mountain) continue;

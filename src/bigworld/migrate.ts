@@ -46,7 +46,7 @@ export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
  * on a tile that is now impassable (or in a small pocket ringed by new cliffs). Move it to the nearest
  * walkable tile that opens onto a wide area, facing on. Returns true if it moved. Never throws.
  */
-export function rescueParty(seed: number, w: WorldSave | undefined): boolean {
+export function rescueParty(seed: number, w: WorldSave | undefined, keepDest = false): boolean {
   if (!w || !Array.isArray(w.p) || w.inside) return false;
   try {
     const p = norm(w.p as V3), t = tileOf(p);
@@ -63,7 +63,7 @@ export function rescueParty(seed: number, w: WorldSave | undefined): boolean {
         w.p = q;
         w.f = tangent(q, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]);
         w.pole = undefined;
-        w.dest = undefined;
+        if (!keepDest) w.dest = undefined;
         return true;
       }
     }

@@ -823,6 +823,8 @@ export class World {
     if (this.chart.toChart(w.p) && angle(w.p, this.chart.anchor) * RADIUS < 8 && this.pole === w.pole) return;
     // The offline walk wrote fog/journal into the save: reload them before revealing more.
     this.explorer = new Explorer(this.game.seed, w);
+    // Its long coarse strides know no rivers or lava (baseTerrain): never left standing in either.
+    rescueParty(this.game.seed, w, true);
     this.jump(w.p, w.f);
   }
 
@@ -3958,6 +3960,59 @@ export class World {
     this.precip.draw(this.ctx, dt, w.precip, w.wet, w.storm ? 70 : 18, Math.abs(turn) < 40 ? turn : 0);
   }
 
+  private glowCanvas: HTMLCanvasElement | null = null;
+  private glowImg: ImageData | null = null;
+  /**
+   * Lava fields (2026-12-12): the night tint dims everything, but lava and glowing fissures give off
+   * light. Their pixels (Ground3D.emit) are added back over the tint, so lava glows in the dark and
+   * lights whatever stands in front of it. Nothing to do by day or with no lava in view.
+   */
+  private drawLavaGlow() {
+    const g3 = this.g3, a = Math.max(this.light.night, this.light.warm * 0.5) * (1 - this.stageK);
+    if (g3.emitN === 0 || a < 0.04) return;
+    if (!this.glowCanvas) {
+      this.glowCanvas = document.createElement('canvas');
+      this.glowCanvas.width = W; this.glowCanvas.height = H;
+      this.glowImg = this.glowCanvas.getContext('2d')!.createImageData(W, H);
+    }
+    const out = new Uint32Array(this.glowImg!.data.buffer), src = g3.px, e = g3.emit;
+    for (let k = 0; k < out.length; k++) {
+      const m = e[k];
+      if (!m) { out[k] = 0; continue; }
+      const c = src[k], s = m / 255;
+      out[k] = (255 << 24 | ((c >>> 16 & 255) * s) << 16 | ((c >>> 8 & 255) * s) << 8 | (c & 255) * s) >>> 0;
+    }
+    this.glowCanvas.getContext('2d')!.putImageData(this.glowImg!, 0, 0);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(1, a) * 0.85;
+    ctx.drawImage(this.glowCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  /** Sparks rising off lava (screen space, short-lived): spawned on glowing pixels of the ground. */
+  private embers: { x: number; y: number; vx: number; vy: number; t: number; life: number }[] = [];
+  private drawEmbers(dt: number, battle: boolean) {
+    const g3 = this.g3, e = g3.emit;
+    if (g3.emitN > 0 && !battle && this.embers.length < 48) {
+      for (let k = 0; k < 4; k++) {
+        const i = (Math.random() * W * H) | 0;
+        if (e[i] > 170) this.embers.push({ x: i % W, y: (i / W) | 0, vx: (Math.random() - 0.5) * 6, vy: -(7 + Math.random() * 14), t: 0, life: 0.6 + Math.random() * 1.2 });
+      }
+    }
+    if (!this.embers.length) return;
+    const ctx = this.ctx;
+    for (const q of this.embers) {
+      q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vx += Math.sin(q.t * 7 + q.y) * 10 * dt;
+      const u = q.t / q.life;
+      ctx.globalAlpha = Math.max(0, 1 - u * u);
+      box(ctx, u < 0.3 ? '#fff0a0' : u < 0.65 ? '#ffa030' : '#c8401c', Math.round(q.x), Math.round(q.y), 1, 1);
+    }
+    ctx.globalAlpha = 1;
+    this.embers = this.embers.filter(q => q.t < q.life);
+  }
+
   /** Per-biome light and fog from the smoothed ambient weights (all ten, so three-way corners stay smooth). */
   private drawLight() {
     const ctx = this.ctx;
@@ -4451,6 +4506,8 @@ export class World {
     this.drawWeather();
     this.drawPrecip(dt);
     this.drawLight();
+    this.drawLavaGlow();
+    this.drawEmbers(dt, !!b);
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
     drawFlash(ctx, W, H, this.weather.flash);
     if (!b && this.campScene.shown && !this.inside) this.drawCampStage();

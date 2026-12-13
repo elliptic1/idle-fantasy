@@ -7,7 +7,7 @@
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
-import { BLOCKED, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
+import { BIOME, BLOCKED, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
@@ -37,9 +37,16 @@ BIOMES.forEach(b => {
     mix(b.water, [40, 110, 170], 0.25),       // River
     mix(b.water, [236, 226, 180], 0.5),       // Ford
     [150, 104, 62],                           // Bridge
+    [255, 112, 28],                           // Lava
   );
 });
 export const COLOR_FLAT = Int16Array.from(COLORS.flat());
+/** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, cracks that glow, lava (2026-12-12). */
+const LAVA_PAL = BIOME.Lava;
+/** Rock for the ground texture's rock/scree blend: impassable tiles, but not lava (its banks are ash, not scree). */
+const ROCKY = Uint8Array.from(BLOCKED, (b, t) => t === Tile.Lava ? 0 : b);
+/** Lava's colour ramp by heat (0 dark crust red .. 1 yellow-white), 8 steps x RGB. */
+const LAVA_RAMP = [[96, 18, 10], [150, 30, 12], [200, 52, 14], [236, 86, 18], [255, 124, 26], [255, 166, 44], [255, 208, 92], [255, 238, 164]];
 
 /** Occlusion depth bins (tiles): geometric, 4 .. ~1300. */
 export const NB = 40;
@@ -168,6 +175,12 @@ export interface GroundInput {
 export class Ground3D {
   readonly img: ImageData;
   readonly px: Uint32Array;
+  /**
+   * Per pixel glow 0..255 of the last frame's near ground (lava, glowing fissures, lava banks): the
+   * World draws it again over the night tint so lava keeps glowing in the dark. emitN: pixels set.
+   */
+  readonly emit = new Uint8Array(VW * VH);
+  emitN = 0;
   private readonly q: V3 = [0, 0, 1];
   /** Per column: screen row of the highest terrain nearer than each depth bin. */
   readonly occ = new Float32Array(VW * NB);
@@ -303,7 +316,8 @@ export class Ground3D {
     this.det = fd.x * rd.y - fd.y * rd.x || 1;
     this.camX = pc.x - fd.x * c.dp; this.camY = pc.y - fd.y * c.dp;
     const camX = this.camX, camY = this.camY;
-    const px = this.px, occ = this.occ, skyRow = this.skyRow;
+    const px = this.px, occ = this.occ, skyRow = this.skyRow, emit = this.emit;
+    if (this.emitN) { emit.fill(0); this.emitN = 0; }
     const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, shade = chart.shade;
     const CF = COLOR_FLAT;
     const [st, sm, sh] = inp.sky, hz = inp.haze;
@@ -361,6 +375,8 @@ export class Ground3D {
       const idx = (y | 0) * WIN + (x | 0), t = tiles[idx];
       sK = 0;
       if (WATER[t] || t === Tile.River) return alt[idx] * 0.25;
+      // Lava lies a little below its banks, following the ground (no per-tile steps on a gentle slope).
+      if (t === Tile.Lava) return smoothAlt(alt, x, y) * 0.25 - 0.14;
       const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
       if (!CLIMB[t]) return smoothAlt(alt, x, y) * 0.25;
       sGx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) * 0.25; sGy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) * 0.25;
@@ -435,10 +451,10 @@ export class Ground3D {
       // Pass 6: the drawn path (Chart.path), about two tiles wide along the trail's centre line, not
       // every trail tile (those spread into broad patches at hairpins and crests).
       const roadF = (path[hk] * w0 + path[hk + 1] * w1 + path[hk + WIN] * w2 + path[hk + WIN + 1] * w3) / 255;
-      const rockF = BLOCKED[q0] * w0 + BLOCKED[q1] * w1 + BLOCKED[q2] * w2 + BLOCKED[q3] * w3;
+      const rockF = ROCKY[q0] * w0 + ROCKY[q1] * w1 + ROCKY[q2] * w2 + ROCKY[q3] * w3;
       const wx = cI[idx] + x - cx, wy = cJ[idx] + y - cy;
       const wob = (roadF > 0 && roadF < 1) || (rockF > 0 && rockF < 1) ? 0.09 * Math.sin(wx * 2.3 + wy * 1.1) + 0.07 * Math.sin(wy * 3.1 - wx * 0.7) : 0;
-      const onPath = !WATER[t0] && t0 !== Tile.River && t0 !== Tile.Bridge && roadF + wob > 0.5;
+      const onPath = !WATER[t0] && t0 !== Tile.River && t0 !== Tile.Bridge && t0 !== Tile.Lava && roadF + wob > 0.5;
       let t = t0;
       if (onPath) t = Tile.Road;
       else if (t0 === Tile.Road) {
@@ -450,7 +466,7 @@ export class Ground3D {
         if (q1 !== Tile.Road && w1 > bw) { bw = w1; t = q1; }
         if (q2 !== Tile.Road && w2 > bw) { bw = w2; t = q2; }
         if (q3 !== Tile.Road && w3 > bw) { bw = w3; t = q3; }
-        if (WATER[t] || t === Tile.River || t === Tile.Bridge) t = Tile.Ground;
+        if (WATER[t] || t === Tile.River || t === Tile.Bridge || t === Tile.Lava) t = Tile.Ground;
       }
       const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
       const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
@@ -464,7 +480,38 @@ export class Ground3D {
       const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
       let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
       let r = c0, g = c1, b = c2;
-      if (WATER[t] || t === Tile.River || t === Tile.Ford) {
+      tEmit = 0;
+      if (t === Tile.Lava) {
+        // Lava (2026-12-12): molten channels that drift and pulse between dark plates of crust, a
+        // cooled black lip along the banks and the odd bright bubble. World-anchored, so it flows
+        // the same way however the camera turns; it glows through the haze and the night (tEmit).
+        const fl = clock * 0.3;
+        const n1 = vnoise(wx * 0.5 + fl * 0.7, wy * 0.5 - fl * 0.45), n2 = vnoise(wx * 1.35 - fl * 1.1 + 9.3, wy * 1.35 + fl * 0.8 + 17.1);
+        const pulse = Math.sin(clock * 1.6 + wx * 0.23 + wy * 0.19);
+        let heat = n1 * 0.62 + n2 * 0.38 + pulse * 0.06;
+        // Banks: a cooling crust within ~0.3 tile of ground.
+        let eg = 1;
+        if (tiles[idx - 1] !== Tile.Lava && fx < eg) eg = fx;
+        if (tiles[idx + 1] !== Tile.Lava && 1 - fx < eg) eg = 1 - fx;
+        if (tiles[idx - WIN] !== Tile.Lava && fy < eg) eg = fy;
+        if (tiles[idx + WIN] !== Tile.Lava && 1 - fy < eg) eg = 1 - fy;
+        if (eg < 0.34) heat -= (0.34 - eg) * 1.4;
+        const crust = heat < 0.34 ? Math.min(1, (0.34 - heat) / 0.07) : 0;
+        const hv = Math.max(0, Math.min(0.999, (heat - 0.3) * 1.7)) * 7, i0 = hv | 0, u = hv - i0, ca = LAVA_RAMP[i0], cb = LAVA_RAMP[i0 < 7 ? i0 + 1 : 7];
+        r = ca[0] + (cb[0] - ca[0]) * u; g = ca[1] + (cb[1] - ca[1]) * u; b = ca[2] + (cb[2] - ca[2]) * u;
+        if (crust > 0) {
+          const cv = (n % 5) - 2 + (n % 23 === 0 ? 10 : 0);
+          r += (46 + cv - r) * crust; g += (30 + cv - g) * crust; b += (30 + cv - b) * crust;
+        }
+        if (d < 30 && crust < 0.5 && hash3(tid[idx] ^ ripple, su, sv) % 53 === 0) { r = 255; g = 236; b = 170; }   // a bubble
+        tEmit = Math.round(255 * (1 - crust) * (0.55 + 0.45 * Math.min(1, heat)));
+        fk *= 0.35;
+      } else if (t === Tile.Ford && palA[idx] === LAVA_PAL) {
+        // A ford of a lava river: stepping stones of cooled basalt with lava glowing between them.
+        const st = vnoise(wx * 2.2, wy * 2.2);
+        if (st > 0.47) { v = (n % 5) - 2 + (st > 0.62 ? 8 : 0); r = 58 + v; g = 50 + v; b = 50 + v; }
+        else { const k = 0.5 + 0.5 * Math.sin(clock * 2 + wx + wy); r = 236; g = 70 + 50 * k; b = 18; tEmit = 150; }
+      } else if (WATER[t] || t === Tile.River || t === Tile.Ford) {
         // Shimmer: world-anchored wave bands drifting with time, plus sparkles.
         const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;
         v = (n % 5) - 2 + (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
@@ -484,7 +531,7 @@ export class Ground3D {
       } else if (t === Tile.Marsh && n % 5 === 0) {
         const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;
         r = CF[iw] + 8; g = CF[iw + 1] + 8; b = CF[iw + 2] + 8;
-      } else if (t === Tile.Flowers && n % 7 === 0) {
+      } else if (t === Tile.Flowers && n % 7 === 0 && palA[idx] !== LAVA_PAL) {
         const k = n % 3; r = [250, 255, 240][k]; g = [230, 150, 240][k]; b = [120, 190, 255][k];
       } else {
         if (BLOCKED[t]) v *= 2;
@@ -595,16 +642,46 @@ export class Ground3D {
         v += hs | 0;
         r += v; g += v; b += v;
         tHs = BLOCKED[t] ? (hs | 0) * 0.6 : hs | 0;
+        if (palA[idx] === LAVA_PAL && !BLOCKED[t] && t !== Tile.Snow) {
+          // Volcanic ground (2026-12-12): ash and basalt split by fissures that glow (in patches, not
+          // everywhere), and ground warmed orange right beside lava.
+          let heat = 0;
+          if (tiles[idx - 1] === Tile.Lava) heat = 1 - fx;
+          if (tiles[idx + 1] === Tile.Lava && fx > heat) heat = fx;
+          if (tiles[idx - WIN] === Tile.Lava && 1 - fy > heat) heat = 1 - fy;
+          if (tiles[idx + WIN] === Tile.Lava && fy > heat) heat = fy;
+          if (heat > 0.3) {
+            const k = (heat - 0.3) / 0.7 * (0.75 + 0.25 * Math.sin(clock * 1.6 + wx * 0.23 + wy * 0.19));
+            r += (226 - r) * k * 0.55; g += (92 - g) * k * 0.4; b += (34 - b) * k * 0.4;
+            tEmit = Math.round(70 * k);
+          }
+          if (d < 40 && t !== Tile.Road && mixc[idx] < 160) {
+            // Fissures: the 0.5 contour of smooth noise (lines, not dots), wide enough to read from the
+            // chase camera, glowing in their middle; only where a broad patch field allows.
+            const cw = Math.abs(vnoise(wx * 0.19 + 3.7, wy * 0.19 - 1.9) - 0.5);
+            // A finer field breaks the lines into cracks with gaps, so they never read as lava streams.
+            if (cw < 0.042 && vnoise(wx * 0.06 + 11.3, wy * 0.06 + 5.1) > 0.5 && vnoise(wx * 0.5 - 7.1, wy * 0.5 + 2.3) > 0.38) {
+              if (cw < 0.02) {
+                const k = 0.72 + 0.28 * Math.sin(clock * 2.1 + wx * 0.4 - wy * 0.3), hot = 1 - cw / 0.02;
+                r = 210 + 45 * k * hot; g = 70 + 90 * k * hot; b = 22 + 30 * hot;
+                tEmit = Math.max(tEmit, Math.round((120 + 110 * hot) * k));
+                fk *= 0.5;
+              } else { r *= 0.5; g *= 0.45; b *= 0.45; }
+            }
+          }
+        }
       }
       // Haze with distance.
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
       // riser, snowfields, any terraced slope), and its height, palette and haze.
-      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0 || t === Tile.Road);
-      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = BLOCKED[t] === 1; tRoad = t === Tile.Road; tD = d; tWx = wx; tWy = wy;
+      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && t !== Tile.Lava && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0 || t === Tile.Road);
+      tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = ROCKY[t] === 1; tRoad = t === Tile.Road; tD = d; tWx = wx; tWy = wy;
       return pack(r, g, b);
     };
     let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0, tWx = 0, tWy = 0, tHs = 0;
+    /** The last texel's glow (0..255): lava, a glowing fissure, a lava bank (night glow pass). */
+    let tEmit = 0;
     /** The last texel's snow rule (line, jitter, floor) and snow colour, for the face painted below it. */
     let tSnow = false, tLine = 0, tJit = 0, tSnowMin = 0, tSr = 0, tSg = 0, tSb = 0;
     /** The last texel was a canopy impostor: its palette, light and tree (a tall span is a wall of leaves). */
@@ -672,6 +749,10 @@ export class Ground3D {
         const cc = row - y0 < lip ? col : face;
         px[o] = cc;
         for (let kk = 1; kk < step && sx + kk < VW; kk++) px[o + kk] = cc;
+      }
+      if (tEmit > 0 && !tLeaf) {
+        for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) for (let kk = 0; kk < step && sx + kk < VW; kk++) emit[o + kk] = tEmit;
+        this.emitN += y1 - y0;
       }
     };
     /** Darken (k < 1) or lighten (k > 1) the top pixel of the nearer surface: a ridge line. */

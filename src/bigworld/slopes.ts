@@ -10,7 +10,7 @@
 import { Tile } from './gen';
 
 /** Walkable land that terraces on a steep slope (by tile id). Trails (Road) never do: they are graded. */
-export const CLIMB = new Uint8Array(14);
+export const CLIMB = new Uint8Array(16);
 for (const t of [Tile.Ground, Tile.Forest, Tile.Flowers, Tile.Sand, Tile.Snow, Tile.Marsh]) CLIMB[t] = 1;
 
 /** Ledge height (tiles). */

@@ -47,7 +47,9 @@ export const BIOMES: Biome[] = [
   },
   {
     name: 'Ember Ruins',
-    turf: [88, 70, 70], path: [126, 92, 76], water: [220, 98, 42],
+    // Ash and basalt (2026-12-12, lava fields): the lava itself is Tile.Lava (ground3d.ts), so its
+    // water is a murky, ashen grey-green and never passes for lava.
+    turf: [74, 62, 62], path: [122, 92, 78], water: [82, 98, 92],
     sky: ['#26121e', '#7a2c28', '#e8783a'], ridge: ['#4c2a2e', '#2c1a1e'],
     flora: 'deadtree', fog: [152, 98, 82],
   },

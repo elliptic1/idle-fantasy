@@ -44,6 +44,9 @@ const LEAF: Record<string, RGB[]> = {
   glow: rampHex('#0c1430', '#1c2c54', '#2c4878', '#486ca0'),
   shard: rampHex('#28183c', '#48305c', '#6c4c80', '#9c7ca8'),
   saguaro: rampHex('#1c4c34', '#34784a', '#5ca85c', '#a0d888'),
+  // Bare, charred branches (lava fields, 2026-12-12): without it the far crowns of dead woods fell back to
+  // green oak leaves, a green treeline on the horizon of the ash plains.
+  dead: rampHex('#160e10', '#281a1a', '#3e2c28', '#5a4238'),
 };
 /** Leaf colour ramp (dark .. highlight) of a species, for canopy impostors seen far off (horizon.ts). */
 export const leafRamp = (sp: Species): RGB[] => LEAF[sp] ?? LEAF.oak;
