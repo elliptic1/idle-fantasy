@@ -40,7 +40,7 @@ Files:
 To regenerate: python3 docs/brand/app-icon-sword/b2/make_sword_b2.py; python3 docs/brand/app-icon-sword/b2/make_icons_b2.py;
 python3 tools/launcher-icon.py; python3 tools/dev-badge.py.
 
-## Concept S1: the splash screen as the icon (current launcher icon)
+## Concept S1: the splash screen as the icon (replaced by the big sword below)
 
 Todd: "I think the splash screen already figured out the icon." S1 is the new-game title/splash art, still
 with the bigger B2 hilt (the earlier ask: the hilt must be clearly visible). A sunrise variant (B3c) was tried
@@ -58,3 +58,26 @@ docs/brand/app-icon-sword); concept-S1-play-512.png, concept-S1-adaptive-foregro
 concept-S1-adaptive-background-432.png (sha256 e1cb57dd..., b72ad6f0..., 7362d8b5...);
 concept-S1-applied-preview.png from tools/launcher-icon.py. Then python3 tools/launcher-icon.py;
 python3 tools/dev-badge.py.
+
+## Big sword (current launcher icon)
+
+Todd (2026-12-12): S1 "lost its magic a little bit" once the hilt was added: the sword was small with a lot of
+dark blue/purple space around it; he wants "a big, powerful, magical sword". The big sword runs corner to corner
+on the diagonal (pommel lower-left, tip upper-right): 64.5dp long on the 108dp adaptive canvas, so pommel and tip
+just touch the 66dp safe circle (S1: 48.5dp, vertical). Wide icy blade with a dark rune channel of glowing runes
+and a white glint near the tip; short, thick gold crossguard with a red gem, maroon/red wrapped grip, gold pommel
+with a red gem; dark pixel outline. The foreground is only the sword (+ glint); the aura, light rays, sparks and
+the dark-indigo-to-blue radial glow are in the background layer (full 108dp), so the themed icon is a clean
+sword silhouette (its own monochrome layer, without the glint).
+
+Variants (big-sword/variant-{A,B,C}-*.png, same geometry): A pixel art on the S1 sword's 0.5dp pixel grid with a
+dithered glow, splash palette (chosen: reads as clearly as B at 48 px and stays in the game's pixel-art style);
+B the same sword drawn smooth/anti-aliased with soft bloom; C pixel art with violet/magenta magic.
+Furthest foreground pixel: 130.8 px of 132 (alpha > 8). The Play 512 uses a bigger scale (no safe zone there).
+
+Files: big-sword/make_big_sword.py (all variants; copies the chosen one to big-sword/concept-big-sword-*.png),
+big-sword/preview.py (concept-big-sword-preview.png and concept-big-sword-compare.png: the variants beside S1 at
+48/96/192 px, circle and squircle masks), concept-big-sword-applied-preview.png from tools/launcher-icon.py.
+To regenerate: python3 docs/brand/app-icon-sword/big-sword/make_big_sword.py; python3 docs/brand/app-icon-sword/big-sword/preview.py;
+python3 tools/launcher-icon.py; python3 tools/dev-badge.py. The Play Store listing icon (docs/play/icon-512.png) is
+unchanged; big-sword/concept-big-sword-play-512.png is ready for it.

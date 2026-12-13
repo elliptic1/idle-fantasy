@@ -41,7 +41,7 @@ for folder in sorted(MAIN.glob('mipmap-*dpi')):
     out = DEBUG / folder.name
     out.mkdir(parents=True, exist_ok=True)
     for name, (cx, cy, k) in {
-        # On the middle of the blade, so the hilt (crossguard, grip, pommel: icon concept B2) stays visible.
+        # On the middle of the blade, so the hilt (crossguard, grip, pommel) stays visible (big-sword icon: centre of the diagonal blade).
         'ic_launcher.png': (0.5, 0.44, 48),             # legacy square
         'ic_launcher_round.png': (0.5, 0.44, 48),
         'ic_launcher_foreground.png': (0.5, 0.47, 108),  # adaptive: inside the 66/108 safe zone
