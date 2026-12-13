@@ -91,7 +91,19 @@ export interface Shape {
   turnW: number; turnU: number; square: boolean;
   /** Cache key. */
   key: number;
+  /** Shape whose ranges decide which corridors carry a trail (keep zones: SHAPE's, so trails don't move). */
+  lines?: Shape;
+  /** Spurs to keep points up in a range (see Spur). */
+  spurs?: Spur[];
 }
+/**
+ * A spur (mountains-wide): a place, camp or spring that stands up in a range was reached by the LAYOUT
+ * switchback in its corridor; SHAPE's legs in that corridor climb at other heights, so a level path at
+ * the keep point's height h runs along the corridor (along u, on its contour) from it (u, v) to where a
+ * SHAPE leg passes that height, as wide as the trail.
+ */
+interface Spur { fam: number; k: number; u: number; v: number; h: number }
+const SPUR_V = 30, SPUR_PAD = 2.5;
 export const SHAPE: Shape = { r0: 0.72, span: 0.25, h: 38, summit: 22, knee: 50, a: 16, r: 15, half: 2.5, landing: 4, turnW: 1, turnU: 5, square: true, key: 1 };
 export const LAYOUT: Shape = { r0: 0.8, span: 0.17, h: 30, summit: 20, knee: Infinity, a: 10, r: 10, half: 1.45, landing: 2.5, turnW: 0, turnU: 5, square: false, key: 0 };
 /** Ridge field value where a range's flank begins, and the height it adds at its crest (tiles). */
@@ -219,6 +231,57 @@ function crestAcross(seed: number, face: number, i: number, j: number): [number,
 /** Centre-line samples per (seed, family, corridor, whole v, hemisphere): see lineSample. */
 const lineCache = new Map<string, number>();
 /**
+ * Keep zones (mountains-wide): round each place, camp, spring, lair and home the ranges keep their
+ * LAYOUT shape within KEEP_IN tiles and grow to SHAPE by KEEP_OUT, so the bigger flanks never swallow
+ * the ground a town or a camp stands on (they were placed on the LAYOUT ranges). Only the ranges'
+ * footprint and height blend; the trails keep SHAPE's width and carry where SHAPE's do.
+ */
+const KEEP_IN = 10, KEEP_OUT = 36;
+interface KeepNear { pts: V3[]; spurs: Spur[]; out: Shape }
+const keepNear = new Map<string, KeepNear>();
+const blendShape = (g: number, spurs: Spur[]): Shape => {
+  const m = (a: number, b: number) => a + (b - a) * g;
+  return { ...SHAPE, r0: m(LAYOUT.r0, SHAPE.r0), span: m(LAYOUT.span, SHAPE.span), h: m(LAYOUT.h, SHAPE.h), summit: m(LAYOUT.summit, SHAPE.summit), key: -1, lines: SHAPE, spurs: spurs.length ? spurs : undefined };
+};
+function keepPoints(seed: number, face: number, cx: number, cy: number): KeepNear {
+  const key = `${seed}:${face}:${cx}:${cy}`;
+  let got = keepNear.get(key);
+  if (got) return got;
+  const pc = tileCenter(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2), reach = (KEEP_OUT + CHUNK * 0.75 + 8) / RADIUS;
+  const all: V3[] = [planet(seed).spawn, ...keepClear(seed, face, cx * CHUNK, cy * CHUNK)];
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    if (x < 0 || y < 0 || x >= CHUNKS_PER_FACE || y >= CHUNKS_PER_FACE) continue;
+    for (const q of placesInChunk(seed, face, x, y)) all.push(q.p);
+    for (const q of campsInChunk(seed, face, x, y)) all.push(q.p);
+    for (const q of springsInChunk(seed, face, x, y)) all.push(q.p);
+  }
+  const pts = all.filter((q) => angle(pc, q) < reach), sea = planet(seed).seaLevel, sh0 = blendShape(0, []), spurs: Spur[] = [];
+  for (const q of pts) {
+    const t = tileOf(q), f = tileFields(seed, t.face, t.i, t.j);
+    if (!inRange(f, sea, LAYOUT)) continue;
+    const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, q, sh0), sh0);
+    const ax = trailAxis(seed), hemi = q[0] * ax[2][0] + q[1] * ax[2][1] + q[2] * ax[2][2] < 0 ? -1 : 1;
+    for (let fam = 0; fam < TRAIL_FAMILIES; fam++) {
+      const { k, u, v } = trailFrame(seed, q, fam);
+      if (Math.abs(u) <= SHAPE.a - SHAPE.landing && carries(seed, sea, fam, k, v, hemi, SHAPE)) spurs.push({ fam, k, u, v, h });
+    }
+  }
+  got = { pts, spurs, out: spurs.length ? blendShape(1, spurs) : SHAPE };
+  if (keepNear.size > 20000) keepNear.clear();
+  keepNear.set(key, got);
+  return got;
+}
+/** The range shape at tile (face, i, j): SHAPE, blending back to LAYOUT near a keep point. */
+export function shapeAt(seed: number, face: number, i: number, j: number): Shape {
+  const kn = keepPoints(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  if (!kn.pts.length) return SHAPE;
+  const p = tileCenter(face, i, j);
+  let d = Infinity;
+  for (const q of kn.pts) d = Math.min(d, angle(p, q) * RADIUS);
+  if (d >= KEEP_OUT) return kn.out;
+  return blendShape(band01((d - KEEP_IN) / (KEEP_OUT - KEEP_IN)), kn.spurs);
+}
+/**
  * Whether the corridor's centre line at along-distance v (whole tiles), on hemisphere `hemi` (+1 / -1
  * along the frame's third axis; each centre line is a circle crossing both), runs across a range there
  * (1) or not (0: off the ranges, or along the ridge).
@@ -257,6 +320,7 @@ function lineAt(seed: number, sea: number, fam: number, p0: V3, sh: Shape) {
 /** Whether family `fam` carries the trail in corridor k at along-distance v (either neighbouring whole v crossing a range). */
 const CARRY_REACH = 3;
 function carries(seed: number, sea: number, fam: number, k: number, v: number, hemi: number, sh: Shape = SHAPE) {
+  if (sh.lines) sh = sh.lines;
   // Pass 6: a few centre-line samples either way (the decision flickered off along a leg and cut it).
   const v0 = Math.floor(v);
   for (let d = -CARRY_REACH; d <= CARRY_REACH + 1; d++) if (lineSample(seed, sea, fam, k, v0 + d, hemi, sh)) return true;
@@ -325,6 +389,15 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
     }
     const g0 = grade < 0.2 ? 1.2 : Math.max(grade, 0.75);
     let best = Infinity, bh = NaN;
+    if (sh.spurs) for (const sp of sh.spurs) {
+      if (sp.fam !== fam || sp.k !== k || Math.abs(v - sp.v) > SPUR_V) continue;
+      // Where a leg passes the spur's height (u along the corridor), and the level path to it.
+      const x = sp.h - off, n = Math.floor(x / R), fr = x - n * R, us = (n & 1 ? R - fr : fr) * 2 * ua / R - ua;
+      const pad = Math.hypot(u - sp.u, v - sp.v) < SPUR_PAD;
+      if (!pad && (u < Math.min(sp.u, us) - 1 || u > Math.max(sp.u, us) + 1)) continue;
+      const d = pad ? 0 : Math.abs(h - sp.h) / (sq ? Math.max(grade < 0.2 ? 0.5 : 0.75, Math.hypot(gi, gj)) : g0);
+      if (d < best) { best = d; bh = sp.h; }
+    }
     const n0 = Math.floor((h - off) / R);
     for (let n = n0 - 2; n <= n0 + 1; n++) {
       const hc = off + n * R + (n & 1 ? R - phi : phi);
@@ -382,9 +455,10 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
 /** Terrain of tile (face, i, j) before any town or castle is stamped on it (structures.ts lays them out on this). */
 export function rawTileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
+  const sh = shapeAt(seed, face, i, j);   // before tileFields: a first look near a keep point samples other tiles
   const f = tileFields(seed, face, i, j);
-  const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel), gi = slopeGi, gj = slopeGj;
-  const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl, gi, gj)));
+  const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel, sh), gi = slopeGi, gj = slopeGj;
+  const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl, gi, gj, sh)));
   if (base === Tile.Sea || base === Tile.Shallows) return inMoat(seed, p) ? Tile.Lava : base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   const moist = f[4];
@@ -403,7 +477,7 @@ export function moltenSea(seed: number, p: V3, t: Tile): Tile {
 /** Terrain before water and altitude biomes (design §2.5.2): the long-range planner's coarse look at the land. */
 export function baseTerrain(seed: number, p: V3): Tile {
   const t = tileOf(p), pl = planet(seed);
-  return tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS);
+  return tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS, shapeAt(seed, t.face, t.i, t.j));
 }
 /**
  * baseTerrain on the LAYOUT ranges: where castles, wonders, lairs, places, camps and springs were placed
@@ -417,10 +491,10 @@ export function layoutTerrain(seed: number, p: V3): Tile {
 
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
-  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
-  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j)));
-  if (!inRange(f, sea)) return h;
-  const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj);
+  const sh = shapeAt(seed, face, i, j), f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j), sh), sh);
+  if (!inRange(f, sea, sh)) return h;
+  const sl = slopeOf(f, fdu, fdv, sea, sh), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj, sh);
   return th === th ? trailGround(h, th, sl) : h;
 }
 /**
@@ -428,16 +502,16 @@ export function altitudeAt(seed: number, face: number, i: number, j: number) {
  * mountainside there (grade, tiles per tile): world.ts holds the party to the path while it climbs.
  */
 export function mountainTrailAt(seed: number, face: number, i: number, j: number) {
-  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
-  if (!inRange(f, sea)) return { on: false, grade: 0 };
-  const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj);
+  const sh = shapeAt(seed, face, i, j), f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  if (!inRange(f, sea, sh)) return { on: false, grade: 0 };
+  const sl = slopeOf(f, fdu, fdv, sea, sh), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj, sh);
   return { on: th === th, grade: sl };
 }
 /** Natural mountainside at tile (face, i, j) before any trail regrade: height (tiles) and grade (tiles per tile), and whether it lies in a range. */
 export function naturalAt(seed: number, face: number, i: number, j: number) {
-  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
-  const grade = slopeOf(f, fdu, fdv, sea);
-  return { h: altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))), grade, range: inRange(f, sea) };
+  const sh = shapeAt(seed, face, i, j), f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  const grade = slopeOf(f, fdu, fdv, sea, sh);
+  return { h: altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j), sh), sh), grade, range: inRange(f, sea, sh) };
 }
 /**
  * Tile class (before water and altitude biomes, as baseTerrain) and altitude (tiles, as altitudeAt)
@@ -445,10 +519,10 @@ export function naturalAt(seed: number, face: number, i: number, j: number) {
  * crossing (route.ts) samples thousands of tiles this way, far cheaper than whole chunks.
  */
 export function walkSample(seed: number, face: number, i: number, j: number, out: { tile: number; alt: number }) {
-  const pl = planet(seed), sea = pl.seaLevel;
-  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), gi = slopeGi, gj = slopeGj, p = tileCenter(face, i, j);
-  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, p));
-  const th = inRange(f, sea) ? trailHeight(seed, sea, face, i, j, h, sl, gi, gj) : NaN;
+  const pl = planet(seed), sea = pl.seaLevel, sh = shapeAt(seed, face, i, j);
+  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea, sh), gi = slopeGi, gj = slopeGj, p = tileCenter(face, i, j);
+  const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, p, sh), sh);
+  const th = inRange(f, sea, sh) ? trailHeight(seed, sea, face, i, j, h, sl, gi, gj, sh) : NaN;
   out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
   out.alt = th === th ? trailGround(h, th, sl) : h;
   return out;
@@ -1313,11 +1387,12 @@ function poolOk(seed: number, face: number, pl: Pool) {
     const k = (j - j0) * w + (i - i0);
     if (done[k]) return true;
     done[k] = 1;
+    const sh = shapeAt(seed, face, i, j);
     const f = tileFields(seed, face, i, j);
     if (f[0] - sea < BEACH + 0.004) return false;
-    const sl = slopeOf(f, fdu, fdv, sea), gi = slopeGi, gj = slopeGj, rng = inRange(f, sea);
-    const hh = rng ? altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))) : altitudeOf(f[0], f[1], f[2], sea);
-    const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl, gi, gj) : NaN;
+    const sl = slopeOf(f, fdu, fdv, sea, sh), gi = slopeGi, gj = slopeGj, rng = inRange(f, sea, sh);
+    const hh = rng ? altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j), sh), sh) : altitudeOf(f[0], f[1], f[2], sea, 1, sh);
+    const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl, gi, gj, sh) : NaN;
     const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), ck = cy * 65536 + cx;
     let c = per.get(ck);
     if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
@@ -1495,6 +1570,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
   // The Molten Sea (ember-isle.ts): only chunks it can reach look at it tile by tile.
   const moat = nearMoat(seed, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), CHUNK);
   const wf = waterOf(seed, face, cx, cy), z = chunkZ(face, cx, cy), keep = keepClear(seed, face, i0, j0);
+  const keeps = keepPoints(seed, face, cx, cy).pts.length > 0;
   // Biome blend grid (used below for the colour mix), sampled first: its lava weights say whether
   // this chunk has any lava-region core (lavaCore reads the same grid points, shared through lavaW).
   const G = 5, STEP = CHUNK / (G - 1);
@@ -1529,9 +1605,10 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
         dv[k] = (b - a) / LATTICE;
       }
       const ds = nearSpawn ? angle(tileCenter(face, i0 + i, j0 + j), pl.spawn) * RADIUS : 1e9;
-      const sl = slopeOf(f, du, dv, pl.seaLevel), gi = slopeGi, gj = slopeGj;
-      const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j)) : 1);
-      const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl, gi, gj) : NaN;
+      const sh = keeps ? shapeAt(seed, face, i0 + i, j0 + j) : SHAPE;
+      const sl = slopeOf(f, du, dv, pl.seaLevel, sh), gi = slopeGi, gj = slopeGj;
+      const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j), sh) : 1, sh);
+      const th = inRange(f, pl.seaLevel, sh) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl, gi, gj, sh) : NaN;
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as E from '../src/economy';
-import { BLOCKED, CHUNK, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
+import { BLOCKED, CHUNK, generateChunk, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
 import { flood, TILE_COST } from '../src/bigworld/path';
 import { rescueParty, WORLD_GEN } from '../src/bigworld/migrate';
 import { angle, fromFace, RADIUS, tangent, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
@@ -56,10 +56,14 @@ function newWorld(seed: number) {
 function truth(seed: number, face: number, a: [number, number], b: [number, number], margin = 40) {
   const i0 = Math.min(a[0], b[0]) - margin, j0 = Math.min(a[1], b[1]) - margin;
   const S = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) + 2 * margin + 1;
-  const tiles = new Uint8Array(S * S), alt = new Uint8Array(S * S), o = { tile: 0, alt: 0 };
+  // The chunks as the world has them (rivers and lakes too: the walk goes round them).
+  const tiles = new Uint8Array(S * S), alt = new Uint8Array(S * S), chunks = new Map<string, ReturnType<typeof generateChunk>>();
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    walkSample(seed, face, i0 + x, j0 + y, o);
-    tiles[y * S + x] = o.tile; alt[y * S + x] = Math.max(0, Math.min(255, Math.round(o.alt * 4)));
+    const i = i0 + x, j = j0 + y, cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), k = `${cx},${cy}`;
+    let ch = chunks.get(k);
+    if (!ch) { ch = generateChunk(seed, face, cx, cy); chunks.set(k, ch); }
+    const o = (j - cy * CHUNK) * CHUNK + (i - cx * CHUNK);
+    tiles[y * S + x] = ch.tiles[o]; alt[y * S + x] = ch.alt[o];
   }
   const fl = flood(tiles, S, { x: b[0] - i0, y: b[1] - j0 }, S * S, alt, TILE_COST);
   return (p: V3) => { const t = tileOf(p), x = t.i - i0, y = t.j - j0; return x < 0 || y < 0 || x >= S || y >= S ? Infinity : fl.dist[y * S + x]; };
