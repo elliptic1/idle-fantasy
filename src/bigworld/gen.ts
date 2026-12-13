@@ -364,6 +364,12 @@ export function altitudeAt(seed: number, face: number, i: number, j: number) {
   const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl);
   return th === th ? trailGround(h, th, sl) : h;
 }
+/** Natural mountainside at tile (face, i, j) before any trail regrade: height (tiles) and grade (tiles per tile), and whether it lies in a range. */
+export function naturalAt(seed: number, face: number, i: number, j: number) {
+  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  const grade = slopeOf(f, fdu, fdv, sea);
+  return { h: altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))), grade, range: inRange(f, sea) };
+}
 /**
  * Tile class (before water and altitude biomes, as baseTerrain) and altitude (tiles, as altitudeAt)
  * of tile (face, i, j), in one pass over its fields: the long-range planner's tile-level check of a

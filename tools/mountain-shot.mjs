@@ -1,5 +1,6 @@
 // Mountainside close-ups in headless Chrome (the real World view): how slopes and cliff faces read.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/mountain-shot.mjs [outdir] [tag]
+//   env: SPOTS=seed:n,...  HOUR=12 (clear daylight)  ZOOM=1 (wide camera instead of the chase camera)
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -18,10 +19,11 @@ try {
   page.on('pageerror', e => console.error('page error:', e.message));
   page.on('console', m => console.log('page:', m.text()));
   for (const [seed, n] of (process.env.SPOTS ?? '7:0,7:2,11:0').split(',').map(s => s.split(':'))) {
-    await page.goto(`${url}tools/mountain-shot/world.html?seed=${seed}&n=${n}`, { waitUntil: 'commit', timeout: 240000 });
+    const extra = (process.env.HOUR ? `&hour=${process.env.HOUR}&weather=clear` : '') + (process.env.ZOOM ? `&zoom=${process.env.ZOOM}` : '');
+    await page.goto(`${url}tools/mountain-shot/world.html?seed=${seed}&n=${n}${extra}`, { waitUntil: 'commit', timeout: 240000 });
     await page.waitForFunction(() => window.done === true, null, { timeout: 240000 });
     const info = await page.evaluate(() => window.info);
-    const file = `${out}/${tag}-s${seed}-n${n}.png`;
+    const file = `${out}/${tag}-s${seed}-n${n}${process.env.ZOOM ? '-wide' : ''}.png`;
     await page.locator('#c').screenshot({ path: file });
     console.log(file, JSON.stringify(info));
   }

@@ -54,7 +54,11 @@ W.path = []; W.trail = [];
 step(150);
 // Hold still and look uphill.
 g.world!.p = s.p; g.world!.f = s.up; W.path = []; W.trail = [];
-step(2);
+W.talk = null; W.talker = null; W.chat = null;
+if (qs.has('zoom')) { W.zoomGoal = W.zoom = Number(qs.get('zoom')); }
+step(qs.has('zoom') ? 40 : 2);
+g.world!.p = s.p; g.world!.f = s.up; W.path = []; W.trail = []; W.talk = null;
+step(1);
 const S = 1, FW = 360, FH = 640;
 const c = document.getElementById('c') as HTMLCanvasElement;
 c.width = FW * S; c.height = FH * S;
