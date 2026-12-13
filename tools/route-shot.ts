@@ -40,7 +40,7 @@ for (let f = 0; f < MAXT * 30 && w.game.world.dest; f++) {
   w.update(1 / 30, 0);
   if (f % 10 === 0) walked.push(w.pos as V3);
   // The Map's dotted line, as it stands once the way is planned (or the straight line: no planned way).
-  if (!dotted && typeof w.routeAhead === 'function') { const r = w.routeAhead(); if (r) dotted = r; }
+  if (!dotted && typeof w.wayAhead === 'function') { const r = w.wayAhead(); if (r) dotted = r; }
   secs = f / 30;
 }
 const arrived = !w.game.world.dest;

@@ -1403,12 +1403,15 @@ export class World {
         // Slide along the obstacle: try small deflections, else turn in place.
         let moved = false;
         // A deflection far off screen-up turns the party to face it rather than sliding sideways.
+        // [mountain-wide] Not against a hairpin's turn on the spot (mountain path): the two cancelled
+        // out and the party stood there turning to and fro (seed 7, at the summit).
+        const way = !campHold && this.pathHold && this.seekSharp && !this.seekTarget ? Math.sign(turnBy) : 0;
         for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3]) {
           const f2 = turn(w.p, w.f, a), g2 = gateOf(f2);
           const n2 = walk(w.p, f2, step * g2);
           if (!stop(n2.p)) {
             if (g2 > 0) next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
-            else { w.f = turn(w.p, w.f, a * 0.15); next = { p: w.p, f: w.f }; }
+            else { if (!way || Math.sign(a) === way) w.f = turn(w.p, w.f, a * 0.15); next = { p: w.p, f: w.f }; }
             went = step * g2;
             moved = true;
             break;
