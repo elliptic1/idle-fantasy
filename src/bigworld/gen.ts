@@ -104,6 +104,13 @@ export interface Shape {
  */
 interface Spur { fam: number; k: number; u: number; v: number; h: number }
 const SPUR_V = 30, SPUR_PAD = 2.5;
+/**
+ * Near a spur the corridor carries its legs SPUR_CARRY tiles of v past where it would stop: a keep point
+ * at the edge of a carried stretch had the stop line slice the leg beside it to one tile, a diagonal
+ * stair past corners of rock no walk takes (seed 5: camp:21 shut in on its spur).
+ */
+const SPUR_CARRY = 8;
+const nearSpur = (sh: Shape, fam: number, k: number, v: number) => !!sh.spurs && sh.spurs.some((sp) => sp.fam === fam && sp.k === k && Math.abs(v - sp.v) <= SPUR_CARRY);
 export const SHAPE: Shape = { r0: 0.72, span: 0.25, h: 38, summit: 22, knee: 50, a: 16, r: 15, half: 2.5, landing: 4, turnW: 1, turnU: 5, square: true, key: 1 };
 export const LAYOUT: Shape = { r0: 0.8, span: 0.17, h: 30, summit: 20, knee: Infinity, a: 10, r: 10, half: 1.45, landing: 2.5, turnW: 0, turnU: 5, square: false, key: 0 };
 /** Ridge field value where a range's flank begins, and the height it adds at its crest (tiles). */
@@ -369,7 +376,7 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
   const p = tileCenter(face, i, j), ax = trailAxis(seed), hemi = p[0] * ax[2][0] + p[1] * ax[2][1] + p[2] * ax[2][2] < 0 ? -1 : 1;
   for (let fam = 0; fam < TRAIL_FAMILIES; fam++) {
     const { k, u, v } = trailFrame(seed, p, fam);
-    if (Math.abs(u) > sh.a + sh.half + sh.turnW || !carries(seed, sea, fam, k, v, hemi, sh)) continue;
+    if (Math.abs(u) > sh.a + sh.half + sh.turnW || !(carries(seed, sea, fam, k, v, hemi, sh) || nearSpur(sh, fam, k, v))) continue;
     const ua = sh.a - sh.landing, uc = u < -ua ? -ua : u > ua ? ua : u, R = sh.r;
     const phi = R * (uc + ua) / (2 * ua);
     const off = (ihash(seed ^ (0x7a11 + fam), k, 7) % 1000) / 1000 * 2 * R;
