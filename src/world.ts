@@ -158,6 +158,8 @@ const WANDER_CLIMB = 5;
 const CLIMB_GRADE = 0.9, CLIMB_OFF = 3, CLIMB_MAX = 300, CLIMB_REST = 30, CLIMB_FOE = 8;
 /** [mountain-wide] Bearing (rad) to the next path node past which, on a mountain path, the party slows to turn round first (a hairpin). */
 const HAIRPIN_A = 1.2;
+/** [mountains-wide] Path nodes nearer the party than this (tiles) are not aimed at (but for the last). */
+const AIM_MIN = 1.1;
 /** [mountains-wide] The straight way on is looked at this far (tiles, inside the long route's reach) for ranges; up and down more than RELIEF_MIN tiles plans the long route, at most every RELIEF_EVERY s. */
 const RELIEF_REACH = 220, RELIEF_MIN = 24, RELIEF_EVERY = 20;
 /** A chart route toward a point off the chart that climbs this many tiles asks for the long route (route.ts). */
@@ -2329,11 +2331,20 @@ export class World {
           // [mountain-wide] On a mountain path never aim back at a node behind the nearest one: round a
           // hairpin the sight lines flicker, and aiming back up the last leg had the party loop there.
           const from = this.pathHold ? this.nearestNode() : 0;
+          // Never the node the party stands on (or one within a tile of it) unless it is the last: aiming
+          // at its own cell, it circled there on the spot (mountains-wide: seed 7, 25 s spinning).
+          const far = (i: number) => i === this.path.length - 1 || angle(this.path[i], this.pos) * RADIUS > AIM_MIN;
           for (let i = this.path.length - 1; i >= from; i--) {
+            if (!far(i)) continue;
             const c = chart.toChart(this.path[i]);
             if (c && lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
           }
-          if (!this.aim && this.path.length > 1) this.aim = this.path[Math.min(this.path.length - 1, Math.max(1, from + 1))];
+          // None in clear sight: the next node on the way past the party's own (the planner found that step walkable).
+          if (!this.aim && this.path.length > 1) {
+            let i = Math.max(1, from);
+            while (i < this.path.length - 1 && !far(i)) i++;
+            this.aim = this.path[i];
+          }
         }
         if (this.aim) aim = this.aim;
       } else {

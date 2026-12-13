@@ -133,6 +133,8 @@ export interface TravelNote { at: number; text: string }
 /** Travel journal cap per absence. */
 export const JOURNAL_CAP = 30;
 const LANDS = ['the plains', 'the forests', 'the deserts', 'the swamps', 'the tundra', 'the lava fields', 'the coasts', 'the hills', 'the mountains', 'the Veil'];
+/** Coarse steps bent off the way that bring the destination no closer by SIDEWAYS_GAIN tiles before the party stops at the wall. */
+const SIDEWAYS_MAX = 8, SIDEWAYS_GAIN = 200;
 /** Tiles of coarse walking between chests found on the way, and how far off the path a small dungeon may be. */
 const CHEST_EVERY = 25_000;
 const SIDE_REACH = 2500;
@@ -536,6 +538,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   let lastTrail = 0, lastChest = 0, lastLand = biomeAt(seed, p, pl.spawn, pl.seaLevel);
   const lands = new Set<number>([lastLand]);
   let side = 1;
+  // Bends that bring the destination no closer (along the ring's wall, round and back): see below.
+  let bestLeft = Infinity, sideways = 0;
   /** Safe ground within 2.5 looks straight ahead, and every fight on the way survivable from full health. */
   const crossable = (dir: V3) => {
     const far = Math.min(LOOK * 2.5, angle(p, dest() ?? walk(p, dir, LOOK * 2.5).p) * RADIUS);
@@ -615,6 +619,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         }
       }
       const left = angle(p, to) * RADIUS;
+      // Walking along the wall of the distance ring (each bend sideways, the next one back as the ring
+      // curves) brings the destination no closer: that is the wall too, so the party stops there.
+      if (left < bestLeft - SIDEWAYS_GAIN) { bestLeft = left; sideways = 0; }
+      else if (dir !== ahead && ++sideways > SIDEWAYS_MAX) {
+        out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
+        stall(dt); continue;
+      }
       if (left <= dist && dir === ahead) {
         out.walked += Math.round(left);
         if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true));

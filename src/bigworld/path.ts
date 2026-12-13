@@ -98,6 +98,9 @@ export function astar(tiles: Uint8Array, size: number, start: Cell, goal: Cell, 
         // No corner cutting past blocked tiles.
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
+        // Nor past a wall of rock between two tiers (mountains-wide): the walk going corner to corner
+        // brushes both side cells, and a step it cannot take there left it circling its own cell.
+        if (dx && dy && (tooSteep(alt, i, y * size + nx, false) || tooSteep(alt, i, ny * size + x, false))) continue;
         const ng = g[i] + (dx && dy ? SQRT2 : 1) + (alt ? climbCost((alt[j] - alt[i]) / 4) : 0);
         if (ng < g[j]) { g[j] = ng; from[j] = i; push(ng + h(j), j); }
       }
@@ -185,6 +188,9 @@ export function flood(tiles: Uint8Array, size: number, start: Cell, maxNodes = s
         if (closed[j] || BLOCKED[tiles[j]]) continue;
         if (dx && dy && (BLOCKED[tiles[y * size + nx]] || BLOCKED[tiles[ny * size + x]])) continue;
         if (tooSteep(alt, i, j, !!(dx && dy))) continue;
+        // Nor past a wall of rock between two tiers (mountains-wide): the walk going corner to corner
+        // brushes both side cells, and a step it cannot take there left it circling its own cell.
+        if (dx && dy && (tooSteep(alt, i, y * size + nx, false) || tooSteep(alt, i, ny * size + x, false))) continue;
         // A trail cell off its drawn path (Chart.path, pass 6) costs as open ground: the party keeps to the path.
         const cj = path && tiles[j] === Tile.Road && !path[j] ? cost[Tile.Ground] : cost[tiles[j]];
         const nd = dist[i] + ((dx && dy ? SQRT2 : 1) + (ca ? climbCost((ca[j] - ca[i]) * cs) : 0)) * cj;
