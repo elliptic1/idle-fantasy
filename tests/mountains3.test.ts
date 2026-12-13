@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { BLOCKED, generateChunk, planet, SAFE_RADIUS, SLOPE_MAX, tileAt, WATER } from '../src/bigworld/gen';
+import { BLOCKED, generateChunk, planet, SAFE_RADIUS, SLOPE_MAX, Tile, tileAt, WATER } from '../src/bigworld/gen';
 import { rescueParty, WORLD_GEN } from '../src/bigworld/migrate';
 
 import { angle, RADIUS, tangent, tileCenter, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
@@ -28,8 +28,13 @@ test('walkable ground is never steeper than about SLOPE_MAX (the rest is cliff)'
     if (BLOCKED[t]) { cliffs++; continue; }
     if (WATER[t]) continue;
     walkable++;
-    // Central difference on the stored altitude (quarter tiles, rounded): allow for the rounding.
-    const g = Math.hypot(c.alt[k + 1] - c.alt[k - 1], c.alt[k + 32] - c.alt[k - 32]) / 8;
+    // The ground's own slope from the stored altitude (quarter tiles, rounded): allow for the rounding.
+    // Each axis takes the gentler side of the tile: a trail tile at the edge of its terrace (the wall
+    // down to the next tier, or the cut into the hillside) is flat on its own side (mountains-wide:
+    // wider switchbacks have more such edges; a central difference read the wall as the tile's slope).
+    const edge = [k, k + 1, k - 1, k + 32, k - 32].some(q => c.tiles[q] === Tile.Road);
+    const side = (a: number, b: number, c0: number) => edge ? Math.min(Math.abs(a - c0), Math.abs(c0 - b)) * 2 : Math.abs(a - b);
+    const g = Math.hypot(side(c.alt[k + 1], c.alt[k - 1], c.alt[k]), side(c.alt[k + 32], c.alt[k - 32], c.alt[k])) / 8;
     if (g > SLOPE_MAX + 0.5) steep++;
   }
   assert.ok(walkable > 5000 && cliffs > 0);

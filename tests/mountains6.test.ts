@@ -15,7 +15,8 @@ test('a broad patch of trail is drawn as a narrow path along its centre line', (
     let centre = 0, side = 0;
     for (let x = 0; x < WIN; x++) { const v = out[y * WIN + x]; if (v === 255) centre++; else if (v === PATH_SIDE) side++; }
     assert.ok(centre >= 1 && centre <= 2, `row ${y}: ${centre} centre cells`);
-    assert.ok(centre + side <= 4, `row ${y}: path ${centre + side} cells wide in a 12-wide patch`);
+    // Mountains-wide: two rows of full dirt either side of the centre line (about five across).
+    assert.ok(centre + side >= 4 && centre + side <= 6, `row ${y}: path ${centre + side} cells wide in a 12-wide patch`);
   }
   for (let k = 0; k < WIN * WIN; k++) if (out[k]) assert.equal(tiles[k], Tile.Road, 'only on the trail');
 });

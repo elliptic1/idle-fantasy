@@ -149,3 +149,27 @@ export function localReach(seed: number, p: V3, R = 40, trailAlt = 6) {
   }
   return { tiles, roads, rim };
 }
+
+/**
+ * The planner's route from tile (fi, fj) to (ti, tj) on face `face` (a window round both with `margin`
+ * tiles to spare) and the path's width along it: the walkable chord at each route cell up on the
+ * range (altitude >= high), widest of the cell and its neighbours along the route (a cell at a
+ * hairpin's inner corner has a short chord across the corner itself).
+ */
+export function routeWidth(seed: number, face: number, fi: number, fj: number, ti: number, tj: number, margin = 30, high = 12) {
+  const ci = Math.round((fi + ti) / 2), cj = Math.round((fj + tj) / 2);
+  const S = Math.max(Math.abs(fi - ti), Math.abs(fj - tj)) + 2 * margin;
+  const w = window(seed, face, ci, cj, S), { T, A } = w;
+  const r = planRoute(T, S, { x: fi - w.i0, y: fj - w.j0 }, { x: ti - w.i0 + 0.5, y: tj - w.j0 + 0.5 }, 0, true, S * S, w.Q);
+  if (r.kind !== 'goal') return { kind: r.kind, min: 0, cells: 0, top: 0 };
+  const cw = r.cells.map(p => chord(w, p.y * S + p.x));
+  let min = Infinity, cells = 0, top = 0;
+  r.cells.forEach((p, n) => {
+    const k = p.y * S + p.x;
+    top = Math.max(top, A[k]);
+    if (A[k] < high) return;
+    cells++;
+    min = Math.min(min, Math.max(cw[n], cw[n - 1] ?? 0, cw[n + 1] ?? 0));
+  });
+  return { kind: r.kind, min: +min.toFixed(2), cells, top: +top.toFixed(1) };
+}

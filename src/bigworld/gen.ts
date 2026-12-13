@@ -140,6 +140,14 @@ let slopeGi = 0, slopeGj = 0;
 export const TRAIL_SPACING = 64, TRAIL_A = 16, TRAIL_R = 15, TRAIL_HALF = 2.5;
 /** Each leg ends in a flat landing this long (tiles of u), where it meets the next leg at one height: the hairpin. */
 export const TRAIL_LANDING = 4;
+/**
+ * Mountains-wide: extra half-width at a hairpin. Near the landing the two legs of a turn run side by
+ * side and share the ground between them (each tile takes its nearer leg), so each would be about
+ * half as wide there; the band widens by TRAIL_TURN_W over the last TRAIL_TURN_U tiles of u before the
+ * landing, and the landing itself is that wide too: room to turn.
+ */
+export const TRAIL_TURN_W = 1, TRAIL_TURN_U = 5;
+const trailHalfAt = (au: number) => TRAIL_HALF + TRAIL_TURN_W * band01((au - (TRAIL_A - TRAIL_LANDING - TRAIL_TURN_U)) / TRAIL_TURN_U);
 /** Steepest walk along a trail (tiles per tile). */
 export const TRAIL_GRADE_MAX = TRAIL_R / (2 * (TRAIL_A - TRAIL_LANDING));
 const trailAxes = new Map<number, V3[]>();
@@ -276,7 +284,7 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
   const p = tileCenter(face, i, j), ax = trailAxis(seed), hemi = p[0] * ax[2][0] + p[1] * ax[2][1] + p[2] * ax[2][2] < 0 ? -1 : 1;
   for (let fam = 0; fam < TRAIL_FAMILIES; fam++) {
     const { k, u, v } = trailFrame(seed, p, fam);
-    if (Math.abs(u) > TRAIL_A + TRAIL_HALF || !carries(seed, sea, fam, k, v, hemi)) continue;
+    if (Math.abs(u) > TRAIL_A + TRAIL_HALF + TRAIL_TURN_W || !carries(seed, sea, fam, k, v, hemi)) continue;
     const ua = TRAIL_A - TRAIL_LANDING, uc = u < -ua ? -ua : u > ua ? ua : u;
     const phi = TRAIL_R * (uc + ua) / (2 * ua);
     const off = (ihash(seed ^ (0x7a11 + fam), k, 7) % 1000) / 1000 * 2 * TRAIL_R;
@@ -307,7 +315,7 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
     }
     // Each tile takes its nearest leg; the rise between two tiers close together is a step of rock no
     // walk climbs (the planners refuse steps over SLOPE_MAX: path.ts), not a tile of rock.
-    if (best >= TRAIL_HALF || bh < 1) return NaN;
+    if (best >= trailHalfAt(Math.abs(u)) || bh < 1) return NaN;
     return bh;
   }
   return NaN;

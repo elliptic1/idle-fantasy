@@ -453,6 +453,13 @@ function* trailPathSteps(tiles: Uint8Array, out: Uint8Array, W: number): Generat
     out[k] = 255;
     for (const j of [k - 1, k + 1, k - W, k + W]) if (j >= 0 && j < W * W && tiles[j] === Tile.Road && out[j] < PATH_SIDE) out[j] = PATH_SIDE;
   }
+  // Mountains-wide (Todd 2026-12-12: wider paths up the mountains): a second row of full dirt either
+  // side of the centre line where the trail is that wide, so the drawn path is about five tiles across.
+  for (let k = 0; k < W * W; k++) if (out[k] === PATH_SIDE) thin[k] = 2;
+  for (let k = 0; k < W * W; k++) {
+    if (thin[k] !== 2) continue;
+    for (const j of [k - 1, k + 1, k - W, k + W]) if (j >= 0 && j < W * W && tiles[j] === Tile.Road && out[j] < PATH_SIDE) out[j] = PATH_SIDE;
+  }
   // A soft outer edge (Todd 2026-12-12: the trail was a thin line the party spilled off): trail cells
   // next to the path's sides fade the dirt out into the ground (ground3d blends by this weight).
   for (let k = 0; k < W * W; k++) {
