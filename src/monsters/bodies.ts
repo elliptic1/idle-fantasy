@@ -404,37 +404,45 @@ export const BODIES: Record<string, Body> = {
     },
   },
 
-  // A molten elemental: a cracked rock torso glowing from within, a boulder head, fists that float apart from it.
+  // A living heap of stone: a hunched boulder torso split by glowing seams, a small head sunk between
+  // heavy shoulders, and great fists that float free of it; it raises one high and hammers it down.
   elemental: {
-    h: 32,
+    w: 36, h: 32,
     draw(b, M, f, act) {
-      const hov = cyc(f) * 0.8, lf = cyc(f, 0.5) * 0.9;
-      const lean = act === 3 ? -2 : 0;
-      // Floating rubble under it, and the glow it stands on.
-      b.ell(0, -1, 7, 1.4, M.G, { rim: false, bias: -0.1 });
-      for (const [x, y] of [[-4, -3.5], [3.5, -4.5], [0, -2.5]]) b.ell(x + lean * 0.3, y + hov * 0.5, 1.7, 1.3, M.D);
-      // Torso: broad shoulders, a narrow waist trailing into rubble.
-      const ty = -6 + hov;
-      b.poly([-9 + lean, ty - 15, 9 + lean, ty - 15, 6 + lean, ty - 6, 2 + lean * 0.5, ty, -2 + lean * 0.5, ty, -6 + lean, ty - 6], M.A,
-        (x, y) => 0.6 - x * 0.04 - (y - ty + 15) * 0.02);
-      // Glowing cracks.
-      b.line(-5 + lean, ty - 13, -1 + lean, ty - 8, M.G, 4, 0.6);
-      b.line(-1 + lean, ty - 8, -2 + lean, ty - 3, M.G, 3, 0.5);
-      b.line(4 + lean, ty - 13, 2 + lean, ty - 9, M.G, 4, 0.6);
-      b.line(2 + lean, ty - 9, 5 + lean, ty - 6, M.G, 3, 0.5);
-      b.ell(0 + lean, ty - 9, 1.6, 1.6, M.G, { rim: false, bias: 0.4 });
-      // Head: a boulder with two burning eyes.
-      b.ell(-0.5 + lean, ty - 18.5, 4, 3.4, M.A);
-      b.rect(-2.8 + lean, ty - 19, 1.4, 1, M.G, 4); b.rect(0.6 + lean, ty - 19, 1.4, 1, M.G, 4);
-      // Fists: floating, joined to the shoulders by a glowing seam.
-      const fists: [number, number][] = act === 2 ? [[-8, ty - 25], [11, ty - 9 + lf]] : act === 3 ? [[-15, ty - 4], [11, ty - 9]] : [[-12, ty - 8 + lf], [11.5, ty - 8 - lf]];
+      const hov = cyc(f) * 0.7, lf = cyc(f, 0.5) * 0.9;
+      const lean = act === 3 ? -2.5 : act === 2 ? 1 : 0;
+      // Rubble it hovers over, and the glow under it.
+      b.ell(0, -0.8, 8, 1.5, M.G, { rim: false, bias: -0.15 });
+      for (const [x, y, r2] of [[-5, -3, 1.8], [4.5, -3.6, 1.6], [0, -2.4, 1.3]]) b.ell(x + lean * 0.3, y + hov * 0.5, r2, r2 * 0.8, M.D);
+      const ty = -5 + hov;
+      // Shoulders and hips: a heap of boulders.
+      b.ell(0.5 + lean * 0.5, ty - 3, 4.5, 3.4, M.D);
+      b.ell(0 + lean, ty - 10, 8.2, 6.4, M.D, { bias: 0.08 });
+      b.ell(-6 + lean, ty - 14, 4.2, 3.6, M.D, { bias: 0.1 });
+      b.ell(6.5 + lean, ty - 13.5, 4.4, 3.8, M.D, { bias: 0.05 });
+      // Seams of glow between the stones.
+      b.line(-4 + lean, ty - 15, -1.5 + lean, ty - 10, M.G, 4, 0.7);
+      b.line(-1.5 + lean, ty - 10, -3 + lean, ty - 5, M.G, 3, 0.6);
+      b.line(-1.5 + lean, ty - 10, 3.5 + lean, ty - 8, M.G, 4, 0.6);
+      b.line(3.5 + lean, ty - 8, 5 + lean, ty - 4, M.G, 3, 0.5);
+      b.line(2.5 + lean, ty - 15, 3.5 + lean, ty - 8, M.G, 3, 0.5);
+      b.ell(-0.6 + lean, ty - 9.6, 1.8, 1.6, M.G, { rim: false, bias: 0.45 });
+      for (const [x, y] of [[-6.5, -15.5], [6, -15.5], [-5, -8], [4, -11.5]]) b.dot(x + lean, ty + y, M.A, 3, 1);
+      // Head: a small boulder sunk between the shoulders, a glowing brow slit.
+      const hx = -2.5 + lean * 1.3, hy = ty - 17.5;
+      b.ell(hx, hy, 3.4, 2.9, M.D, { bias: 0.1 });
+      b.rect(hx - 2.6, hy - 0.4, 4, 0.9, M.G, 4);
+      b.dot(hx - 2.4, hy - 0.4, M.white, 4, 1); b.dot(hx + 0.2, hy - 0.4, M.white, 4, 1);
+      // Fists: big, floating, a trail of embers back to the shoulder.
+      const fists: [number, number][] = act === 2 ? [[-6, ty - 27], [12.5, ty - 8 + lf]] : act === 3 ? [[-16, ty - 3], [12.5, ty - 9]] : [[-12.5, ty - 6 + lf], [12.5, ty - 7 - lf]];
       for (const [i, [x, y]] of fists.entries()) {
-        const sx = i ? 8 + lean : -8 + lean, sy = ty - 13;
+        const sx = i ? 8 + lean : -8 + lean, sy = ty - 14;
         for (let k = 1; k < 4; k++) b.dot(sx + (x - sx) * k / 4, sy + (y - sy) * k / 4, M.G, 4, 1);
-        b.ell(x, y, 3.4, 3, M.D);
-        b.ell(x - 0.5, y - 0.5, 2.2, 1.8, M.A, { rim: false, bias: 0.15 });
+        b.ell(x, y, 4, 3.5, M.D, { bias: 0.08 });
+        b.ell(x - 0.8, y - 0.8, 2.4, 1.6, M.A, { rim: false, bias: 0.05 });
+        b.line(x - 2.5, y + 0.6, x + 1, y + 1.6, M.G, 3, 0.5);
       }
-      if (act === 3) for (let k = 0; k < 5; k++) b.dot(-17 + k * 1.2, ty - 1 - (k % 3) * 1.6, M.G, 4, 1);
+      if (act === 3) for (let k = 0; k < 6; k++) b.dot(-19 + k * 1.3, ty + 1 - (k % 3) * 1.8, M.G, 4, 1);
     },
   },
 
@@ -450,9 +458,18 @@ export const BODIES: Record<string, Body> = {
       b.limb(9, by - 1, 13, by - 2 + sw * 0.4, 1.1, M.A);
       b.limb(13, by - 2 + sw * 0.4, 15 + sw * 0.4, by - 7, 1, M.A);
       b.limb(15 + sw * 0.4, by - 7, 13.5 + sw, by - 10, 0.9, M.D);
-      // Far legs.
-      b.cyl(7, by + 1, 2, 9 - crouch - st + pounce * 2, M.D);
-      if (!pounce) b.cyl(-5, by + 1, 2, 9 - crouch - (1 - st), M.D);
+      // Legs: jointed, with paws; the hind leg bends back at the hock.
+      const hind = (x: number, ph: number, m: number) => {
+        const fy = 0, kx = x + 1.6, ky = by + 4.5;
+        b.limb(x, by + 0.5, kx, ky, 1.3, m); b.limb(kx, ky, x - 0.6 + ph * 1.6, fy - 0.6, 0.85, m);
+        b.ell(x - 1 + ph * 1.6, -0.5, 1.4, 0.7, m);
+      };
+      const fore = (x: number, ph: number, m: number) => {
+        b.limb(x, by + 0.5, x - 0.4 + ph * 0.8, (by + 0.5) / 2 - 0.5, 1.1, m); b.limb(x - 0.4 + ph * 0.8, (by + 0.5) / 2 - 0.5, x - 0.8 + ph * 1.6, -0.6, 0.85, m);
+        b.ell(x - 1.4 + ph * 1.6, -0.5, 1.4, 0.7, m);
+      };
+      hind(7.5, st - 0.5, M.D);
+      if (!pounce) fore(-5, 0.5 - st, M.D);
       // Body: long and low, deep chest.
       b.ell(2 + lean, by, 8.5, 3.6, M.A);
       b.ell(-4.5 + lean, by - 0.2, 4.4, 4, M.A);
@@ -460,9 +477,9 @@ export const BODIES: Record<string, Body> = {
       // Spots or stripes in the accent.
       for (let k = 0; k < 5; k++) b.dot(-3 + k * 2.6 + lean, by - 2 + (k % 2) * 1.4, M.D, 1, 1);
       // Near legs (paws forward and claws out on the pounce).
-      b.cyl(9 + lean * 0.3, by + 1, 2.4, 9 - crouch - (1 - st) + pounce * 2, M.A);
+      hind(9.5 + lean * 0.3, 0.5 - st, M.A);
       if (pounce) { b.limb(-6 + lean, by, -14, by - 1, 1.2, M.A); b.limb(-5 + lean, by + 1, -13, by + 2.5, 1.2, M.A); for (const y of [-1.8, -0.6, 2, 3.2]) b.line(-14.5, by + y, -16, by + y + 0.5, M.bone, 4, 0.4); }
-      else b.cyl(-6.5, by + 1, 2.4, 9 - crouch - st, M.A);
+      else fore(-6.5, st - 0.5, M.A);
       // Head: round, with tall tufted ears, slit eyes.
       const hx = -10 + lean, hy = by - 3;
       b.ell(hx, hy, 3.8, 3.4, M.A);
@@ -513,52 +530,62 @@ export const BODIES: Record<string, Body> = {
     },
   },
 
-  // A mountain ram: a stocky woolly body on thin legs, great spiral horns; it rears back and butts.
+  // A mountain ram: a round woolly body on thin dark legs, a long face and great spiral horns; it
+  // rears back and butts.
   ram: {
     w: 34,
     draw(b, M, f, act) {
       const st = act === 1 ? wv(STEP, f) : 0;
-      const back = act === 2 ? 2.5 : act === 3 ? -3 : 0, low = act >= 2 ? 1.5 : 0;
-      b.cyl(6, -7, 1.6, 7 - st, M.D); b.cyl(-4 + back * 0.3, -7, 1.6, 7 - (1 - st), M.D);
-      // Woolly body: lumpy outline, curls of the light shade.
-      b.ell(2 + back * 0.3, -11, 8, 4.8, M.A);
-      for (let k = 0; k < 7; k++) b.ell(-4 + k * 2.2 + back * 0.3, -15 + (k % 2) * 0.8, 1.8, 1.4, M.A);
-      for (let k = 0; k < 8; k++) b.dot(-3 + (k % 4) * 3.2 + back * 0.3, -13 + Math.floor(k / 4) * 3, M.B, 4, 1);
-      b.poly([9.5, -13, 11.5, -12, 10, -10], M.A, 0.4);
-      b.cyl(8, -7, 1.8, 7 - (1 - st), M.A); b.cyl(-2 + back * 0.3, -7, 1.8, 7 - st, M.A);
-      for (const x of [-2, 8, 6, -4]) b.rect(x + (x < 0 ? back * 0.3 : 0), -1, 1.8, 1, M.dark, 1);
-      // Head: long face, a beard, the great curled horn.
-      const hx = -7.5 + back, hy = -13 + low;
-      b.limb(-4 + back * 0.6, -12, hx + 1, hy + 0.5, 1.6, M.A);
-      b.ell(hx, hy, 2.8, 2.6, M.B);
-      b.poly([hx - 1.5, hy - 1, hx - 5, hy + 1.5 + low * 0.3, hx - 4.4, hy + 2.6 + low * 0.3, hx - 0.5, hy + 2], M.B, 0.5);
-      b.poly([hx - 1, hy + 2.5, hx - 0.5, hy + 5, hx + 0.6, hy + 2.5], M.A, 0.4);
-      b.dot(hx - 1.4, hy - 0.6, M.eye, 4, 1); b.dot(hx - 1.6, hy - 0.8, M.dark, 0, 1);
-      // Horn: a spiral of shrinking bone limbs (it leads on the butt).
-      let px = hx + 0.5, py = hy - 2.4;
-      for (let k = 1; k <= 7; k++) {
-        const a = -Math.PI / 2 + k * 0.85, rad = 3.6 - k * 0.32;
-        const nx = hx + 1.5 + Math.cos(a) * rad * 1.2, ny = hy - 0.5 + Math.sin(a) * rad;
-        b.limb(px, py, nx, ny, 1.1 - k * 0.09, M.bone);
+      const back = act === 2 ? 2.5 : act === 3 ? -3 : 0, low = act === 2 ? 1 : act === 3 ? 2.5 : 0;
+      const bx = back * 0.3;
+      // Far legs.
+      b.limb(6 + bx, -7, 6.5 + bx, -1 + st * 0.5, 0.8, M.dark); b.limb(-3 + bx, -7, -3.5 + bx, -1 + (1 - st) * 0.5, 0.8, M.dark);
+      // Woolly body: a fleece of overlapping curls.
+      b.ell(2 + bx, -10.5, 8.2, 5.2, M.B);
+      for (let k = 0; k < 6; k++) b.ell(-4.5 + k * 2.6 + bx, -15 + (k % 2) * 0.6, 2.1, 1.7, M.B, { bias: 0.05 });
+      for (let k = 0; k < 4; k++) b.ell(-5.5 + k * 4.4 + bx, -6.2, 2, 1.5, M.B, { bias: -0.05 });
+      for (let k = 0; k < 9; k++) b.dot(-3 + (k % 3) * 3.6 + bx + (k > 2 && k < 6 ? 1.6 : 0), -13.5 + Math.floor(k / 3) * 2.6, M.A, 2, 1);
+      b.poly([9.5 + bx, -13, 11.8 + bx, -12.4, 10.2 + bx, -10], M.B, 0.4);
+      // Near legs: thin and dark, with hooves.
+      b.limb(8 + bx, -7, 8.5 + bx - st, 0 - 0.6, 0.9, M.D); b.limb(-1 + bx, -7, -1.5 + bx + st, -0.6, 0.9, M.D);
+      for (const x of [8.5 - st, -1.5 + st]) b.ell(x + bx, -0.5, 1.1, 0.6, M.dark);
+      // Head: a long grey-brown face, lowered to butt.
+      const hx = -7.5 + back, hy = -14 + low;
+      b.limb(-4 + bx, -12.5, hx + 1.5, hy + 0.5, 1.8, M.A);
+      b.ell(hx, hy, 2.8, 2.5, M.A);
+      b.poly([hx - 1.6, hy - 1.2, hx - 5.4, hy + 1.6, hx - 5, hy + 2.8, hx - 1, hy + 2], M.A, 0.55);
+      b.dot(hx - 5.1, hy + 1.8, M.dark, 0, 1);
+      b.poly([hx - 1.6, hy + 2.4, hx - 1.2, hy + 4.8, hx, hy + 2.4], M.A, 0.3);
+      b.dot(hx - 1.4, hy - 0.8, M.eye, 4, 1); b.dot(hx - 1.6, hy - 1, M.dark, 0, 1);
+      // Horn: a thick spiral curling back and down round the ear (it leads on the butt).
+      const cx2 = hx + 2.4, cy2 = hy - 0.4;
+      let px = hx - 0.4, py = hy - 2.2;
+      for (let k = 1; k <= 10; k++) {
+        const a = -Math.PI * 0.75 + k * 0.62, rad = 4.4 - k * 0.3;
+        const nx = cx2 + Math.cos(a) * rad, ny = cy2 + Math.sin(a) * rad;
+        b.limb(px, py, nx, ny, 1.35 - k * 0.08, M.bone);
         px = nx; py = ny;
       }
+      for (let k = 0; k < 4; k++) { const a = -Math.PI * 0.75 + (k * 2 + 1.5) * 0.62, rad = 4.4 - (k * 2 + 1.5) * 0.3; b.dot(cx2 + Math.cos(a) * rad, cy2 + Math.sin(a) * rad, M.bone, 1, 1); }
       if (act === 3) for (let k = 0; k < 4; k++) b.dot(hx - 6 - k * 0.6, hy - 3 + k * 2, M.white, 4, 1);
     },
   },
 
-  // A cloud of tiny glowing bugs that drifts and darts as one; it bunches up and stings.
+  // A cloud of glowing bugs that drifts and darts as one; it bunches up and stings.
   swarm: {
-    fast: 9, scale: 0.85,
+    fast: 8,
     draw(b, M, f, act) {
-      const n = 11, cy = -13 + cyc(f / 2) * 1.2;
+      const n = 12, cy = -13 + cyc(f / 2) * 1.2;
       const tight = act === 2 ? 0.45 : act === 3 ? 0.6 : 1, shift = act === 3 ? -9 : 0;
       for (let i = 0; i < n; i++) {
-        const a = i * 2.39996 + f * (0.4 + (i % 3) * 0.15) * (i % 2 ? 1 : -1);
-        const rad = (3 + (i * 37 % 7)) * tight;
-        const x = Math.cos(a) * rad * 1.3 + shift * (1 - i / n * 0.5), y = cy + Math.sin(a * 1.3) * rad * 0.8;
-        b.ell(x, y, 1.5, 1.5, M.G, { rim: false, bias: 0.3 });
-        b.dot(x + 0.5, y - 0.3, M.dark, 0, 1);
-        b.dot(x + 0.2, y - 1.2, M.white, 3, 1);
+        const a = i * 2.39996 + f * (0.35 + (i % 3) * 0.12) * (i % 2 ? 1 : -1);
+        const rad = (4 + (i * 5 % 7) * 1.2) * tight;
+        const x = Math.cos(a) * rad * 1.15 + shift * (1 - i / n * 0.5), y = cy + Math.sin(a * 0.7 + i * 1.9) * rad * 0.85;
+        if (i % 3 === 0) b.dot(x + 2.4, y + 0.8, M.G, 2, 1);   // a fading spark behind it
+        // A glowing tail, a dark head and a flick of wing.
+        b.ell(x + 0.5, y + 0.3, 1.9, 1.6, M.G, { rim: false, bias: 0.35 });
+        b.ell(x - 1.1, y - 0.3, 1, 0.9, M.dark, { rim: false });
+        b.ell(x - 0.2, y - 1.4 - (i + Math.floor(f)) % 2 * 0.4, 1.3, 0.6, M.white, { rim: false, bias: 0.2 });
       }
     },
   },
@@ -597,29 +624,30 @@ export const BODIES: Record<string, Body> = {
     },
   },
 
-  // A tiny winged fae: a wisp of a figure on four fluttering wings, trailing sparkles; it hurls a spark.
+  // A little winged fae: a wisp of a figure on four fluttering wings, trailing sparkles; it hurls a spark.
   fairy: {
-    fast: 10, scale: 0.8,
+    fast: 10,
     draw(b, M, f, act) {
-      const cy = -14 + cyc(f / 2) * 1.5, fl = Math.abs(cyc(f));
+      const cy = -15 + cyc(f / 2) * 1.5, fl = Math.abs(cyc(f));
       // Wings: two pairs, beating.
-      for (const [dx, dy, rx, ry] of [[3, -4, 4, 2.4], [3, 1, 3, 1.6]]) {
-        b.ell(dx + 1, cy + dy - fl * 1.5, rx, ry * (0.5 + fl * 0.6), M.white, { rim: false, bias: 0.25 });
-        b.ell(dx - 0.5, cy + dy - fl, rx * 0.8, ry * (0.45 + fl * 0.5), M.B, { rim: false, bias: 0.3 });
+      for (const [dx, dy, rx, ry] of [[4, -5, 5.5, 3.2], [4, 1.5, 4, 2.2]]) {
+        b.ell(dx + 1, cy + dy - fl * 2, rx, ry * (0.5 + fl * 0.6), M.white, { rim: false, bias: 0.25 });
+        b.ell(dx - 0.5, cy + dy - fl * 1.4, rx * 0.75, ry * (0.45 + fl * 0.5), M.B, { rim: false, bias: 0.3 });
       }
-      // Body: a little dress, legs, arms.
-      b.poly([-2, cy - 1, 1.5, cy - 1, 2.8, cy + 4, -3.2, cy + 4], M.A, 0.5);
-      b.line(-1, cy + 4, -1.4, cy + 6.5, M.B, 2, 0.5); b.line(0.8, cy + 4, 1.2, cy + 6, M.B, 2, 0.5);
-      const ax = act === 2 ? 0 : act === 3 ? -6 : -3, ay = act === 2 ? cy - 6 : act === 3 ? cy - 1 : cy + 2;
-      b.line(-1.5, cy, ax, ay, M.B, 2, 0.5);
-      b.line(1, cy, 3, cy + 2, M.B, 2, 0.5);
+      // Body: a petal dress, legs, arms.
+      b.poly([-2.6, cy - 1, 2, cy - 1, 3.8, cy + 5.5, 1, cy + 4.6, -1.2, cy + 5.8, -4.2, cy + 5.2], M.A, 0.5);
+      b.line(-1.2, cy + 5.5, -1.8, cy + 9, M.B, 2, 0.7); b.line(1, cy + 5, 1.6, cy + 8.4, M.B, 2, 0.7);
+      const ax = act === 2 ? 0 : act === 3 ? -8 : -4, ay = act === 2 ? cy - 8 : act === 3 ? cy - 1 : cy + 3;
+      b.line(-2, cy, ax, ay, M.B, 2, 0.7);
+      b.line(1.4, cy, 4, cy + 3, M.B, 2, 0.7);
       // Head and hair.
-      b.ell(-0.6, cy - 3.2, 2.2, 2.2, M.B);
-      b.poly([-2.6, cy - 4, -0.6, cy - 6.4, 2.4, cy - 4.6, 2.8, cy - 1, 1.2, cy - 3.6, -1, cy - 4.2], M.G, 0.6);
-      b.dot(-1.8, cy - 3, M.dark, 0, 1);
+      b.ell(-0.8, cy - 4.2, 3, 3, M.B);
+      b.poly([-3.6, cy - 5, -1, cy - 8.4, 3.2, cy - 6, 3.8, cy - 1, 1.6, cy - 4.6, -1.2, cy - 5.4], M.G, 0.6);
+      b.dot(-2.4, cy - 4, M.dark, 0, 1);
+      b.dot(-3, cy - 2.8, M.red, 3, 1);
       // Sparkle dust, and a spark in the hand on the attack.
-      for (let i = 0; i < 4; i++) b.dot(4 + i * 1.6, cy + 5 + ((f + i) % 4) * 1.4, M.G, 4, 1);
-      if (act >= 2) { b.ell(ax - 1, ay, act === 3 ? 1.8 : 1.3, act === 3 ? 1.8 : 1.3, M.G, { rim: false, bias: 0.45 }); if (act === 3) for (let i = 0; i < 3; i++) b.dot(ax - 4 - i * 2, ay + (i % 2 ? 1 : -1), M.G, 4, 1); }
+      for (let i = 0; i < 5; i++) b.dot(5 + i * 1.8, cy + 7 + ((f + i) % 4) * 1.6, M.G, 4, 1);
+      if (act >= 2) { b.ell(ax - 1, ay, act === 3 ? 2.2 : 1.6, act === 3 ? 2.2 : 1.6, M.G, { rim: false, bias: 0.45 }); if (act === 3) for (let i = 0; i < 3; i++) b.dot(ax - 5 - i * 2.4, ay + (i % 2 ? 1 : -1), M.G, 4, 1); }
     },
   },
 
@@ -751,33 +779,43 @@ export const BODIES: Record<string, Body> = {
     },
   },
 
-  // A soaring raptor with its wings spread: a pale head, a hooked bill; it stoops talons first.
+  // A soaring raptor: broad fingered wings that beat up and down, a pale head and hooked bill; it
+  // stoops with its talons thrown forward.
   eagle: {
-    w: 36, fast: 7,
+    w: 40, fast: 6,
     draw(b, M, f, act) {
-      const fl = act === 2 ? -1 : act === 3 ? 0.6 : cyc(f) * (act === 1 ? 1 : 0.7);
-      const cy = -15 + (act === 3 ? 3 : 0) - fl * 0.8, dive = act === 3 ? -3 : 0;
-      // Far wing.
-      b.poly([3 + dive, cy - 1, 9 + dive, cy - 6 - fl * 6, 15 + dive, cy - 8 - fl * 7, 13 + dive, cy - 4 - fl * 5, 10 + dive, cy - 1], M.D, 0.35);
+      // Wing beat: +1 fully up, -1 fully down; held up in the wind-up, swept back in the stoop.
+      const fl = act === 2 ? 1 : act === 3 ? 0.35 : act === 1 ? cyc(f) : cyc(f) * 0.6;
+      const cy = -16 + (act === 3 ? 3 : 0) + fl * 0.8, dive = act === 3 ? -3 : 0;
+      const wing = (m: number, root: number, span: number, lift: number) => {
+        // Root on the back, tip out and up (or down); the trailing edge back to the tail.
+        const tipx = root - span * 0.2, tipy = cy - 2 - lift * 11;
+        const midx = root - span * 0.1, midy = cy - 2 - lift * 6;
+        const sg = Math.sign(lift || 1);
+        b.poly([root + 2, cy - 1, midx, midy - 1.5 * sg, tipx - 1, tipy, tipx + 2.5, tipy + 1.4 * sg, tipx + 5, tipy + 2.4 * sg, midx + 9, midy + 2 * sg, root + 9, cy + 0.5], m,
+          (x2, y2) => 0.6 - (y2 - cy) * 0.015 + x2 * 0.01);
+        // Primaries: fingers splayed at the tip, coverts along the edge.
+        for (let k = 0; k < 4; k++) b.line(tipx + k * 1.5, tipy + k * 0.7 * sg, tipx - 1.6 + k * 1.3, tipy - 2 * sg + k * 0.5 * sg, m, 1, 0.7);
+        for (let k = 0; k < 3; k++) b.line(midx + 1 + k * 2.4, midy + 0.4 * sg, midx + 2.6 + k * 2.4, midy + 2.4 * sg, M.D, 1, 0.5);
+      };
+      wing(M.D, 4 + dive, 8, fl * 0.9 + 0.15);
       // Tail fan.
-      b.poly([6 + dive, cy, 12 + dive, cy + 2, 11 + dive, cy + 3.6, 6 + dive, cy + 2], M.B, 0.4);
+      b.poly([6 + dive, cy, 12.5 + dive, cy + 1.6, 12 + dive, cy + 3.6, 6 + dive, cy + 2], M.B, 0.4);
       // Body.
-      b.ell(1 + dive, cy, 6.5, 3.2, M.A);
+      b.ell(1 + dive, cy, 6.8, 3.4, M.A);
+      b.ell(0 + dive, cy + 1.4, 4.5, 1.6, M.B, { rim: false });
       // Talons: tucked, or thrown forward on the stoop.
-      const tx = act === 3 ? -6 + dive : 1 + dive, ty = act === 3 ? cy + 5 : cy + 3.5;
-      b.line(1 + dive, cy + 2, tx, ty, M.G, 1, 0.6);
-      for (const dx of [-1, 0, 1]) b.line(tx, ty, tx - 1 + dx, ty + 1.4, M.bone, 3, 0.4);
+      const tx = act === 3 ? -6 + dive : 1.5 + dive, ty = act === 3 ? cy + 5.5 : cy + 4;
+      b.line(1.5 + dive, cy + 2, tx, ty, M.G, 1, 0.7);
+      for (const dx of [-1, 0, 1]) b.line(tx, ty, tx - 1 + dx, ty + 1.6, M.bone, 3, 0.45);
       // Head and bill.
-      const hx = -5.5 + dive, hy = cy - 2;
-      b.ell(hx, hy, 3, 2.5, M.B);
-      b.poly([hx - 2.4, hy - 0.6, hx - 5.6, hy + 0.2, hx - 4.6, hy + 2.2, hx - 2.2, hy + 1.2], M.G, 0.65);
-      b.dot(hx - 0.8, hy - 0.8, M.dark, 0, 1);
-      b.line(hx - 1.8, hy - 1.6, hx + 0.4, hy - 1.3, M.D, 0);
-      // Near wing: big, with fingered primaries.
-      const wy = cy - 7 - fl * 7, wx = -4 + dive;
-      b.poly([4 + dive, cy - 1, -1 + dive, cy - 4 - fl * 3, wx - 4, wy, wx - 6, wy - 1, wx - 2, cy - 1 - fl * 2, 0 + dive, cy + 1.5], M.A,
-        (x) => 0.65 + x * 0.01);
-      for (let k = 0; k < 4; k++) b.line(wx - 3 + k * 1.4, wy + 0.4 + k * 0.8, wx - 6 + k * 1.2, wy - 1.6 + k * 0.6 - (fl > 0 ? 0 : 1), M.D, 1, 0.6);
+      const hx = -5.5 + dive, hy = cy - 2.2;
+      b.ell(hx, hy, 3.2, 2.7, M.white);
+      b.poly([hx - 2.4, hy - 0.8, hx - 6, hy + 0.2, hx - 5, hy + 2.4, hx - 2.2, hy + 1.2], M.G, 0.65);
+      b.dot(hx - 0.8, hy - 0.9, M.dark, 0, 1);
+      b.line(hx - 2, hy - 1.8, hx + 0.6, hy - 1.4, M.D, 0);
+      // Near wing.
+      wing(M.A, 1 + dive, 12, fl);
     },
   },
 
