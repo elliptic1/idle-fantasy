@@ -287,8 +287,17 @@ export interface Signals {
   place?: (a: Ambience) => void;
   /** Canvas-px position of the HUD element a treasure prize flies to ('gear' tab or 'gold' counter). */
   anchor?: (kind: 'gear' | 'gold') => { x: number; y: number } | null;
-  /** The prize landed there (e.g. pulse the tab). */
-  collected?: (kind: 'gear' | 'gold') => void;
+  /** The prize landed there (e.g. pulse the tab). `held`: the hold() token whose gold now shows. */
+  collected?: (kind: 'gear' | 'gold', held?: number) => void;
+  /**
+   * Todd 2026-12-12: chest gold is granted at once but the HUD shows it only when its coins land.
+   * hold() keeps `amount` out of the shown total and returns a token (heldCounter.ts); collected()
+   * lets it in with the pulse; touchHold() restarts its timeout when its reveal begins; unhold()
+   * lets it in at once (the reveal was cancelled).
+   */
+  hold?: (kind: 'gold', amount: number) => number;
+  touchHold?: (held: number) => void;
+  unhold?: (held: number) => void;
   /** t393u: a found item's reveal card (shown as the prize rises out of the chest). */
   itemCard?: (card: ItemCard) => void;
   /** t419u: the scout camera rose past bird's-eye: open the world map aligned with the view (main.ts). */
@@ -457,7 +466,9 @@ export class World {
   /** The look-around outside the hometown (bigworld/lookout.ts): the party stands still, the camera pans. */
   private lookout: Lookout | null = null;
   private readonly treasureReveal = new TreasureReveal();
-  private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }[] = [];
+  private revealQueue: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard; held?: number }[] = [];
+  /** The hold token of the reveal on screen (0: none): let in at once if the reveal is cancelled. */
+  private revealHeld = 0;
   private rewardFloats: Float[] = [];
   /** Clock of the last discovery reward (XP_MINUTES.findGap). */
   private lastFind = -1e9;
@@ -820,6 +831,9 @@ export class World {
     this.jobs.end(this.game); // [jobs]
     this.treasureReveal.cancel();
     this.opening = null;
+    // The cancelled reveals' gold shows at once (its coins will never land).
+    for (const t of [this.revealHeld, ...this.revealQueue.map(r => r.held ?? 0)]) if (t) this.signals.unhold?.(t);
+    this.revealHeld = 0;
     this.revealQueue = [];
     this.nextEnemy = this.clock + 2;
   }
@@ -3934,7 +3948,7 @@ export class World {
     // on the spot (economy.ts loot()). That is not news: no card, no banner, no "sold" text. A chest
     // still opens and shows its gold like any gold chest; a battle drop just ticks the gold counter.
     if (r.gold > 0) {
-      if (fromChest) this.reveal({ tier: chestTier, chestTier, reward: { kind: 'gold', text: `+${format(r.gold)} gold` }, to: 'gold', p: at });
+      if (fromChest) this.reveal({ tier: chestTier, chestTier, reward: { kind: 'gold', text: `+${format(r.gold)} gold` }, to: 'gold', p: at }, r.gold);
       else this.signals.collected?.('gold');
       return;
     }
@@ -3974,7 +3988,7 @@ export class World {
       // No XP in chests (Todd, 2026-12-10): more gold instead (CHEST_GOLD_BONUS).
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS));
       earnGold(g, gold, 'chest');
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: at }, gold);
       const gems0 = g.gems?.n ?? 0;
       this.gemChest();
       tele.chest(g, (g.gems?.n ?? 0) > gems0 ? 'gold_gem' : 'gold', gold, 'overworld');   // [analytics]
@@ -3982,21 +3996,29 @@ export class World {
     this.signals.save();
   }
 
-  /** Queue a treasure reveal (presentation only: the reward is already granted and saved). */
-  private reveal(r: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }) {
-    this.revealQueue.push(r);
+  /**
+   * Queue a treasure reveal (presentation only: the reward is already granted and saved).
+   * `gold`: the amount it adds, held off the HUD number until its coins land (signals.hold).
+   */
+  private reveal(r: { tier: number; chestTier: number; reward: TreasureReward; to: 'gear' | 'gold'; p: V3 | null; card?: ItemCard }, gold = 0) {
+    const held = gold > 0 ? this.signals.hold?.('gold', gold) ?? 0 : 0;
+    this.revealQueue.push({ ...r, held });
     if (!this.opening) this.nextReveal_();
   }
 
   /** Start the next queued reveal, or clear the opening when none is left. */
   private nextReveal_() {
     const r = this.revealQueue.shift();
+    this.revealHeld = 0;
     if (!r) { this.opening = null; return; }
     this.opening = { p: r.p, tier: r.chestTier };
+    const held = r.held ?? 0;
+    this.revealHeld = held;
+    if (held) this.signals.touchHold?.(held);
     this.treasureReveal.start({
       tier: r.tier, chestTier: r.chestTier, reward: r.reward, sound: this.signals.sound,
       target: () => this.signals.anchor?.(r.to) ?? null,
-      onDone: () => this.signals.collected?.(r.to),
+      onDone: () => { this.revealHeld = 0; this.signals.collected?.(r.to, held || undefined); },
       ...(r.card && this.signals.itemCard ? { card: true, onPrize: () => this.signals.itemCard?.(r.card!) } : {}),
     });
   }
@@ -6205,7 +6227,7 @@ export class World {
     else {
       const gold = liveGold(g, chestGold(g, CHEST_GOLD_BONUS * 0.8 * (1 + 0.25 * s.floor)));
       earnGold(g, gold, 'dungeon_chest');
-      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null });
+      this.reveal({ tier, chestTier: tier, reward: { kind: 'gold', text: `+${format(gold)} gold` }, to: 'gold', p: null }, gold);
       this.gemChest();
       tele.chest(g, 'gold', gold, 'dungeon');   // [analytics]
     }

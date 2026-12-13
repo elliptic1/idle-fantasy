@@ -89,6 +89,7 @@ import { armoryAt, armoryHintText, armoryStock } from './bigworld/armories';
 import { dedupePlaces, placeThreat, etaDH, placeLore, placeMark, placeServices, spotAt, spotId, spotName, visitedText, whyGo, type Reasons, type Spot } from './bigworld/atlas';
 import { current as questStep } from './quests/types';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
+import { HeldCounter } from './heldCounter';
 import './style.css';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -383,6 +384,7 @@ notice.addEventListener('pointerdown', e => { e.stopPropagation(); tickNotices(p
 // Timed on its own clock too, so a notice never outlives a paused or hidden frame loop.
 setInterval(() => tickNotices(), 250);
 
+const hudGold = new HeldCounter();
 const world = new World(canvas, game, {
   toast: showNotice,
   anchor: kind => {
@@ -403,7 +405,16 @@ const world = new World(canvas, game, {
     mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true;
     showMap(); setMapFull(true); mapEnter = 'pinch'; showMap();
   },
-  collected: kind => pulseStat(kind === 'gear' ? 'gear' : 'gold'),
+  // Todd 2026-12-12: a chest's gold shows on the HUD when its coins hit the gold box (the pulse), not
+  // when the chest opens. game.gold is already up (saves, offline and spending use it); only the
+  // number on the box waits (heldCounter.ts).
+  collected: (kind, held) => {
+    if (held) { hudGold.release(held, performance.now(), game.gold); showGold(); }
+    pulseStat(kind === 'gear' ? 'gear' : 'gold');
+  },
+  hold: (_kind, amount) => { const t = hudGold.hold(amount, performance.now()); showGold(); return t; },
+  touchHold: held => hudGold.touch(held, performance.now()),
+  unhold: held => { hudGold.drop(held); showGold(); },
   sound: sfx,
   music,
   save,
@@ -495,6 +506,12 @@ setJobsAnalytics(jobsSink(analytics));
 setLedgerSink((c, d, t, b) => analytics.onLedger(c, d, t, b));
 
 // ---- HUD --------------------------------------------------------------------
+/** The gold box's number: the real total minus chest gold whose coins are still flying (heldCounter.ts). */
+function showGold(now = performance.now()) {
+  hudGold.expire(now, game.gold);
+  const el = byId('gold'), text = format(hudGold.shown(game.gold, now));
+  if (el.textContent !== text) el.textContent = text;
+}
 /** A quiet "this went up": the counter (or tab) gives one short pulse instead of a text popup. */
 function pulseStat(id: string) {
   const el = byId(id).closest('.stat, .tab') ?? byId(id);
@@ -547,7 +564,7 @@ function hudDest() {
 function refreshHud() {
   analytics.tick(world.cameraMode);   // [analytics] playtime, rollups, snapshots (cheap; throttled inside)
   byId('xp').textContent = format(game.xp);
-  byId('gold').textContent = format(game.gold);
+  showGold();
   byId('gem-count').textContent = format(gemCount(game));
   // Todd 2026-12-11: no idle XP where the lands are far below the party (no level cap: the falloff).
   { const perMin = rates(game).xp * 60; byId('xp-rate').textContent = perMin > 0 ? `+${format(perMin)} XP/min` : 'No XP here'; }
@@ -2732,6 +2749,7 @@ function updateActivity() {
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     hiddenAt = Date.now();
+    hudGold.flush(); showGold();   // coins in flight: the box shows the real total on return
     analytics.appBackground();   // [analytics] session_end + rollups, before the app may be killed
   }
   save();
@@ -2775,7 +2793,7 @@ if (native) {
   void App.addListener('appStateChange', state => { if (state.isActive) void appUpdate.check('resume'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void appUpdate.check('resume'); });
 }
-window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); world.suspend(); if (active) save(); analytics.appBackground(); });
+window.addEventListener('pagehide', () => { audioLife.set('pagehide', true); hudGold.flush(); world.suspend(); if (active) save(); analytics.appBackground(); });
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
@@ -2870,6 +2888,7 @@ function frame(now: number) {
       showNotice({ title: 'Nice steering!', detail: 'Let go and the party keeps walking on its own, around the whole world.' });
     }
   }
+  if (hudGold.holding || hudGold.counting(now)) showGold(now);   // chest gold counting up at the pulse
   setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
   world.draw();
   canvas.classList.toggle('battle-zoom', world.fighting && panel === '');

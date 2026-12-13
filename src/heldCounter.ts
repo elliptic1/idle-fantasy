@@ -55,6 +55,9 @@ export class HeldCounter {
     return h.amount;
   }
 
+  /** Let one hold in at once, no count-up (its reveal was cancelled). */
+  drop(token: number) { this.holds.delete(token); }
+
   /** Let every hold in at once, no count-up (backgrounded, cancelled, skipped wholesale). */
   flush() {
     this.holds.clear();
