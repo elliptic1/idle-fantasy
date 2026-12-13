@@ -156,6 +156,8 @@ const WANDER_CLIMB = 5;
  * for CLIMB_REST s.
  */
 const CLIMB_GRADE = 0.9, CLIMB_OFF = 3, CLIMB_MAX = 300, CLIMB_REST = 30, CLIMB_FOE = 8;
+/** [mountain-wide] Bearing (rad) to the next path node past which, on a mountain path, the party slows to turn round first (a hairpin). */
+const HAIRPIN_A = 1.2;
 /** A chart route toward a point off the chart that climbs this many tiles asks for the long route (route.ts). */
 const CLIMB_LONG = 4;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -2172,6 +2174,12 @@ export class World {
   }
 
   /** [mountain-wide] Held to a mountain path (see CLIMB_GRADE): since when, last seen on the trail, and when it may hold again. */
+  /** Index of the path node nearest the party. */
+  private nearestNode() {
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < this.path.length; i++) { const d = angle(this.pos, this.path[i]); if (d < bd) { bd = d; best = i; } }
+    return best;
+  }
   private pathHold: { since: number; lastOn: number } | null = null;
   private climbAt = 0;
   private climbFree = 0;
@@ -2309,11 +2317,14 @@ export class World {
         if (stale || this.clock >= this.aimAt || !this.aim) {
           this.aimAt = this.clock + 0.2;
           this.aim = null;
-          for (let i = this.path.length - 1; i >= 0; i--) {
+          // [mountain-wide] On a mountain path never aim back at a node behind the nearest one: round a
+          // hairpin the sight lines flicker, and aiming back up the last leg had the party loop there.
+          const from = this.pathHold ? this.nearestNode() : 0;
+          for (let i = this.path.length - 1; i >= from; i--) {
             const c = chart.toChart(this.path[i]);
             if (c && lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) { this.aim = this.path[i]; break; }
           }
-          if (!this.aim && this.path.length > 1) this.aim = this.path[1];
+          if (!this.aim && this.path.length > 1) this.aim = this.path[Math.min(this.path.length - 1, Math.max(1, from + 1))];
         }
         if (this.aim) aim = this.aim;
       } else {
@@ -2331,7 +2342,13 @@ export class World {
       return s.turn;
     }
     if (Math.hypot(l.side, l.fwd) < 0.3) return 0;
-    return clamp(Math.atan2(l.side, l.fwd) * 2, -1, 1);
+    // [mountain-wide] A hairpin on a mountain path: turn round (nearly on the spot) before walking on,
+    // so the turning arc does not carry the party up the other leg.
+    const bearing = Math.atan2(l.side, l.fwd);
+    if (this.pathHold && aim !== target && Math.abs(bearing) > HAIRPIN_A) {
+      this.seekPace = clamp(1 - (Math.abs(bearing) - HAIRPIN_A) / 0.6, 0, 1); this.seekSharp = true;
+    }
+    return clamp(bearing * 2, -1, 1);
   }
 
   /** No blocked cell on the straight line from pc toward tc, as far as the chart's edge. */
