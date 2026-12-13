@@ -104,6 +104,19 @@ export function canSpawn(s: Species, c: SpawnCtx): boolean {
   if (r.minAlt !== undefined && c.alt < r.minAlt) return false;
   return true;
 }
+const NEAR_WORDS: Record<NearKind, string> = { sea: 'by the sea', lava: 'near the lava', forest: 'deep in the trees', sand: 'out on the open sand', snow: 'in the snow' };
+/** Where and when to look, for the bestiary ("Only at night, near the lava."), or '' for an everyday local. */
+export function ruleHint(s: Species): string {
+  const r = s.rule;
+  if (!r) return '';
+  const bits = [r.time === 'night' ? 'only at night' : r.time === 'day' ? 'only by day' : '',
+    r.water === 'shore' ? 'at sea or on the coast' : r.water === 'sea' ? 'only out at sea' : '',
+    r.near ? NEAR_WORDS[r.near] : '', r.minAlt !== undefined ? (r.minAlt >= 0.45 ? 'high on the mountains' : 'up in the mountains') : ''].filter(Boolean);
+  if (!bits.length) return '';
+  const t = bits.join(', ');
+  return t[0].toUpperCase() + t.slice(1) + '.';
+}
+
 /** Spawns whenever its home does: any time, no terrain or altitude need, fits in a group. */
 export const everyday = (s: Species) => !s.rule || (!s.rule.near && !s.rule.minAlt && !s.rule.solo && (s.rule.time ?? 'any') === 'any');
 
@@ -114,7 +127,7 @@ export const HOMES: Home[] = [
   ...REGIONS.map(r => ({ name: r.name, hint: r.lore })),
   { name: 'Highlands', hint: 'High ground and snowy peaks, in any land.' },
   { name: 'Riverbanks', hint: 'Rivers, lakes and marshes, in any land.' },
-  { name: 'Open Sea', hint: 'Out on the water, by boat.' },
+  { name: 'Open Sea', hint: 'Out on the water, by boat; a few come ashore on the coasts.' },
   { name: 'Mistveil Isle', hint: 'Sailors whisper of an isle hidden in the mist.', hidden: true },
 ];
 export const HOME_COUNT = HOMES.length;
@@ -302,7 +315,7 @@ const VARIETY: Species[] = [
   V('magma-brute', 'Magma Brute', 5, 9, 'elemental', 10, 30, { near: 'lava' }, 'Climbs out of the lava pools, still molten inside.', 'Molten Fist'),
   V('cinder-salamander', 'Cinder Salamander', 5, 15, 'lizard', 4, 40, { near: 'lava' }, 'Swims in lava like a newt in a pond.', 'Fire Bite', 'flame'),
   V('magmaw', 'Magmaw', 5, 6, 'worm', 2, 30, { near: 'lava', solo: true }, 'A worm that tunnels through cooling lava. The ground glows where it went.', 'Engulf', 'flame'),
-  V('ash-crawler', 'Ash Crawler', 5, 13, 'centipede', 20, 32, ANY, 'A centipede as long as a cart, black with soot and glowing at the joints.', 'Sting'),
+  V('ash-crawler', 'Ash Crawler', 5, 1, 'centipede', 20, 32, ANY, 'A centipede as long as a cart, black with soot and glowing at the joints.', 'Sting'),
   V('ember-toad', 'Ember Toad', 5, 0, 'hopper', 18, 50, { near: 'lava' }, 'Sits by the lava pools to keep warm, and spits sparks.', 'Tongue Lash'),
   V('cinder-shade', 'Cinder Shade', 5, 2, 'ghost', 16, 30, { time: 'night' }, 'The ghost of a burned city, glowing like an ember after dark.', 'Searing Touch'),
   // Mountains (the Highlands: high ground in any land).

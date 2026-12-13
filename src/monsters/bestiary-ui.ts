@@ -9,7 +9,7 @@ import type { EventBus } from '../bigworld/events';
 import { seaMonster } from '../bigworld/sprites';
 import { pixelButtonFor } from '../ui/pixel';
 import { bestiary, bookProgress, pageGems, pageProgress, BOOK_GEMS } from './bestiary';
-import { HOME, HOMES, SPECIES, speciesById, speciesOf, type Species } from './species';
+import { HOME, HOMES, ruleHint, SPECIES, speciesById, speciesOf, type Species } from './species';
 import { lookOf } from './spawn';
 import { ISLE_ID } from './isle';
 import { sparkle } from './sparkle';
@@ -46,7 +46,8 @@ export function speciesCanvas(s: Species, px: number, dark: boolean, clock = 0.2
   ctx.imageSmoothingEnabled = false;
   const look: MonsterLook = lookOf(s, 3, 1);
   // Feet near the bottom; 2 backing pixels per unit, scaled to fit a ~30-unit monster.
-  const k = (px * scale) / 34;
+  // Solo giants come at size 2 (1.4x): shrink them to fit the same card.
+  const k = (px * scale) / 34 / (look.size === 2 ? 1.4 : 1);
   ctx.setTransform(k, 0, 0, k, px * scale / 2, px * scale - 4 * k);
   if (look.special) seaMonster(ctx, look.special, 1, clock, false);
   else monster(ctx, look, clock, false);
@@ -87,7 +88,7 @@ export function showBestiary(h: BestiaryHost, page?: number) {
   const p = pageProgress(g, cur);
   const sub = el('div', 'bst-page');
   sub.append(el('strong', '', hidden ? '??? (somewhere out at sea)' : home.name),
-    el('small', '', `${hidden ? 'Sailors whisper of an isle hidden in the mist. Ask in port towns.' : home.hint} · ${p.seen}/${p.total}${st.paid.includes(cur) ? ' · complete!' : ''}`));
+    el('small', '', `${hidden ? 'Sailors whisper of an isle hidden in the mist. Ask in port towns.' : home.hint} · ${p.seen}/${p.total}${st.paid.includes(cur) && p.seen >= p.total ? ' · complete!' : ''}`));
   body.append(sub);
   const grid = el('div', 'bst-grid');
   for (const s of speciesOf(cur)) {
@@ -98,7 +99,8 @@ export function showBestiary(h: BestiaryHost, page?: number) {
     const tag = RANK[s.rank];
     info.append(el('strong', '', met ? s.name : '???'));
     if (tag) info.append(el('em', `bst-tag ${s.rank}`, tag));
-    info.append(el('small', '', met ? s.note : s.rank === 'boss' ? `Guards a lair in ${hidden ? 'a hidden place' : home.name}.` : s.rank === 'rare' ? `A rare sight in ${hidden ? 'a hidden place' : home.name}. Look for the sparkle.` : `Lives in ${hidden ? 'a hidden place' : home.name}.`));
+    info.append(el('small', '', met ? s.note : s.rank === 'boss' ? `Guards a lair in ${hidden ? 'a hidden place' : home.name}.` : s.rank === 'rare' ? `A rare sight in ${hidden ? 'a hidden place' : home.name}. Look for the sparkle.` : `Lives in ${hidden ? 'a hidden place' : home.name}.${ruleHint(s) ? ` ${ruleHint(s)}` : ''}`));
+    if (met && ruleHint(s)) info.append(el('small', 'bst-count', ruleHint(s)));
     if (met) info.append(el('small', 'bst-count', `Met ${st.seen[s.id]} · defeated ${won}`));
     card.append(info);
     grid.append(card);
@@ -127,7 +129,7 @@ class Banner {
     const words = el('div', 'bst-banner-words');
     const where = HOMES[s.home].hidden ? 'Found only on Mistveil Isle' : s.home === HOME.Highlands || s.home === HOME.Riverbanks || s.home === HOME.Sea ? `Lives in the ${HOMES[s.home].name}` : `Found only in ${HOMES[s.home].name}`;
     words.append(el('small', 'bst-banner-kicker', s.rank === 'rare' ? 'Rare monster!' : s.rank === 'boss' ? 'New boss!' : 'New monster!'),
-      el('strong', '', s.name), el('small', '', where));
+      el('strong', '', s.name), el('small', '', ruleHint(s) ? `${where} · ${ruleHint(s).replace(/\.$/, '')}` : where));
     n.append(speciesCanvas(s, 64, false), words);
     let done = false;
     const close = () => {

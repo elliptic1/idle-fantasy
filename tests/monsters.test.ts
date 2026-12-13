@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { REGIONS } from '../src/content';
 import { ARCHETYPES } from '../src/art';
-import { bossOf, HOME, HOME_COUNT, HOMES, localsOf, RARE_CHANCE, raresOf, spawnSpecies, SPECIES, speciesById, speciesOf, homeFamilies, type Trait } from '../src/monsters/species';
+import { bossOf, everydayOf, HOME, HOME_COUNT, HOMES, localsOf, RARE_CHANCE, raresOf, spawnSpecies, SPECIES, speciesById, speciesOf, homeFamilies, type Trait } from '../src/monsters/species';
 import { guardianLook, lookOf, memberOf, spawnHome, wildSpecies } from '../src/monsters/spawn';
 import { drawTrait } from '../src/monsters/traits';
 import { rosterTypes } from '../src/quests/generate';
@@ -11,9 +11,10 @@ import { Pix, ramp } from '../src/pix';
 
 const rolls = function* (n: number) { for (let i = 0; i < n; i++) yield [((i * 7919) % 10007) / 10007, ((i * 104729 + 13) % 10009) / 10009] as const; };
 
-test('rosters: every biome has 3-5 locals of its own, one rare and a named boss', () => {
+test('rosters: every biome has 3-5 classic locals of its own, one rare and a named boss', () => {
   for (let h = 0; h < REGIONS.length; h++) {
-    const locals = localsOf(h);
+    // The classic family-bodied locals (the variety pass adds body-plan species on top: monster-variety.test.ts).
+    const locals = localsOf(h).filter(s => !s.body);
     assert.ok(locals.length >= 3 && locals.length <= 5, `${HOMES[h].name}: ${locals.length} locals`);
     assert.equal(raresOf(h).length, 1, `${HOMES[h].name} rare`);
     assert.equal(bossOf(h)?.name, REGIONS[h].bossName, `${HOMES[h].name} boss`);
@@ -23,6 +24,7 @@ test('rosters: every biome has 3-5 locals of its own, one rare and a named boss'
     assert.equal(new Set(fams).size, fams.length);
     for (const f of fams) assert.ok(REGIONS[h].roster.includes(f), `${HOMES[h].name} family ${ARCHETYPES[f]}`);
     assert.deepEqual(rosterTypes(h), homeFamilies(h).map(f => ARCHETYPES[f]));
+    for (const f of REGIONS[h].roster.filter(f => locals.some(s => s.family === f))) assert.ok(homeFamilies(h).includes(f));
   }
   assert.ok(bossOf(HOME.Sea) && bossOf(HOME.Isle));
   assert.equal(localsOf(HOME.Isle).length, 4, 'the isle: four monsters found nowhere else');
@@ -33,11 +35,11 @@ test('rosters: no species lives in two places; ids and names are unique; looks a
   assert.equal(ids.size, SPECIES.length);
   assert.equal(names.size, SPECIES.length);
   for (const s of SPECIES) assert.ok(s.home >= 0 && s.home < HOME_COUNT && speciesById(s.id) === s);
-  const looks = SPECIES.filter(s => !s.special).map(s => `${s.family}|${Math.round(s.hue / 10)}|${s.trait ?? ''}`);
+  const looks = SPECIES.filter(s => !s.special).map(s => `${s.body ?? s.family}|${Math.round(s.hue / 10)}|${s.trait ?? ''}`);
   assert.equal(new Set(looks).size, looks.length, 'two species share a body, palette and trait');
-  // Same-family species in different homes differ by trait or by a clearly different hue.
+  // Species drawn with the same body differ by trait or by a clearly different hue.
   for (const a of SPECIES) for (const b of SPECIES) {
-    if (a === b || a.family !== b.family || a.special || b.special) continue;
+    if (a === b || (a.body ?? a.family) !== (b.body ?? b.family) || a.special || b.special) continue;
     const dh = Math.abs(((a.hue - b.hue + 540) % 360) - 180);
     assert.ok(a.trait !== b.trait || dh >= 30, `${a.name} vs ${b.name}`);
   }
@@ -55,7 +57,9 @@ test('spawn tables: each home only yields its own roster plus its rares, rares a
       got.add(s.id);
       n++; if (s.rank === 'rare') rare++;
     }
-    for (const s of localsOf(h)) assert.ok(got.has(s.id), `${HOMES[h].name}: ${s.name} never spawns`);
+    // Without a spawn context only the everyday locals come (the rule-bound ones need one: monster-variety.test.ts).
+    for (const s of everydayOf(h)) assert.ok(got.has(s.id), `${HOMES[h].name}: ${s.name} never spawns`);
+    for (const s of localsOf(h).filter(x => !everydayOf(h).includes(x))) assert.ok(!got.has(s.id), `${HOMES[h].name}: ${s.name} spawned without its conditions`);
     if (raresOf(h).length) assert.ok(Math.abs(rare / n - RARE_CHANCE) < 0.006, `${HOMES[h].name} rare share ${rare / n}`);
     else assert.equal(rare, 0);
   }
@@ -76,17 +80,17 @@ test('spawn: the terrain picks the home; fauna and elders map to the Highlands /
   assert.equal(r.species.id, 'golden-jelly');
   assert.ok(r.rare && r.look.shiny);
   const great = wildSpecies(0, { kind: 'biome' }, 0.9, 0, 9, 2);
-  // The same pick as the old roster roll: roll % 4 in Sunpetal Downs (Slime, Mushroom, Bat, Wolf).
-  assert.deepEqual([0, 1, 2, 3, 4].map(k => wildSpecies(0, { kind: 'biome' }, 0.9, k, 9, 1).look.archetype), [0, 4, 5, 3, 0]);
-  for (let h = 0; h < REGIONS.length; h++) for (let k = 0; k < 20; k++) {
-    const fam = wildSpecies(h, { kind: 'biome' }, 0.9, k, 9, 1).look.archetype;
-    if (h !== 9) assert.equal(fam, REGIONS[h].roster[k % REGIONS[h].roster.length], `${HOMES[h].name} roll ${k}`);
+  // Hashed rolls cover every everyday local of a land (the variety pass picks over the whole roll).
+  for (let h = 0; h < REGIONS.length; h++) {
+    const got = new Set<string>();
+    for (let k = 0; k < 400; k++) got.add(wildSpecies(h, { kind: 'biome' }, 0.9, Math.imul(k + 1, 2654435761) >>> 0, 9, 1).species.id);
+    for (const s of everydayOf(h)) assert.ok(got.has(s.id), `${HOMES[h].name}: ${s.name}`);
   }
   assert.ok(great.name.startsWith('Great ') && !great.look.shiny);
   // Group members are the home's locals, never a rare or a hand-drawn sea monster.
   for (let h = 0; h < HOME_COUNT; h++) for (let r2 = 0; r2 < 200; r2++) {
     const m = memberOf(h, r2 * 37, r2);
-    assert.ok(m && speciesById(m.look.species)!.home === h && !m.look.shiny && !m.look.special);
+    assert.ok(m && speciesById(m.look.species)!.home === h && !m.look.shiny && !m.look.special && !speciesById(m.look.species)!.rule?.solo);
   }
   // Lair bosses: the home's boss species (kill quests still read the family).
   const g = guardianLook(4, 7, false)!;

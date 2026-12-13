@@ -1,0 +1,121 @@
+// Monster variety in the world: boots the real game at phone size with the party in a desert, forest,
+// lava field, on a mountain, on a coast or at sea, at a forced hour, lets the real spawn tables roll
+// (re-rolling until one of the new species comes up), and saves the map view and its battle.
+//   PLAYWRIGHT=/path/to/node_modules/playwright node tools/monster-world-shot.mjs [outdir]
+//   SCENES=desert-day,lava-night,...  SEED=4242
+// Logs every species the spawn tables produced per scene (the rules at work: no night species by day).
+import { createServer } from 'vite';
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { createRequire } from 'node:module';
+const out = process.argv[2] ?? `${homedir()}/if-screenshots/monsters`;
+mkdirSync(out, { recursive: true });
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT ?? 'playwright');
+const server = await createServer({ root: new URL('..', import.meta.url).pathname, server: { port: 0, host: '127.0.0.1', fs: { strict: false } }, logLevel: 'error' });
+await server.listen();
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const ALL = {
+  'desert-day': { where: 'biome', palette: 2, hour: 13 }, 'desert-night': { where: 'biome', palette: 2, hour: 23 },
+  'forest-day': { where: 'biome', palette: 1, hour: 11 }, 'forest-night': { where: 'biome', palette: 1, hour: 22 },
+  'lava-day': { where: 'lava', palette: 5, hour: 13 }, 'lava-night': { where: 'lava', palette: 5, hour: 23 },
+  'mountains-day': { where: 'high', hour: 12 }, 'mountains-night': { where: 'high', hour: 23 },
+  'coast-night': { where: 'coast', hour: 23 }, 'coast-day': { where: 'coast', hour: 12 },
+  'sea-day': { where: 'sea', hour: 13 }, 'sea-night': { where: 'sea', hour: 23 },
+  'meadow-night': { where: 'biome', palette: 0, hour: 23 }, 'meadow-day': { where: 'biome', palette: 0, hour: 12 },
+};
+const names = (process.env.SCENES ?? Object.keys(ALL).join(',')).split(',');
+const seed = Number(process.env.SEED ?? 4242);
+try {
+  for (const name of names) {
+    const sc = ALL[name];
+    const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, hasTouch: true });
+    const page = await ctx.newPage();
+    page.on('pageerror', e => console.error('page error:', e.message));
+    await page.goto(`${url}?qa&hour=${sc.hour}&weather=clear`, { waitUntil: 'load', timeout: 240000 });
+    await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
+    const placed = await page.evaluate(async ([sc, seed]) => {
+      const G = await import('/src/bigworld/gen.ts');
+      const S = await import('/src/bigworld/sphere.ts');
+      const g = window.__idle.game;
+      g.introSeen = true; g.hometown = true; g.seed = seed; g.totalKills = Math.max(g.totalKills ?? 0, 400);
+      const pl = G.planet(seed);
+      const land = pl.regions.filter(r => !r.sea);
+      const scan = (p, fn, rad = 3) => {
+        const t = S.tileOf(p), cx = Math.floor(t.i / G.CHUNK), cy = Math.floor(t.j / G.CHUNK);
+        let best = null, bs = -Infinity;
+        for (let y = cy - rad; y <= cy + rad; y++) for (let x = cx - rad; x <= cx + rad; x++) {
+          const c = G.generateChunk(seed, t.face, x, y);
+          for (let k = 0; k < c.tiles.length; k++) {
+            const sc2 = fn(c, k);
+            if (sc2 > bs) { bs = sc2; best = S.tileCenter(t.face, x * G.CHUNK + (k % G.CHUNK), y * G.CHUNK + Math.floor(k / G.CHUNK)); }
+          }
+        }
+        return { p: best, score: bs };
+      };
+      let p, label;
+      if (sc.where === 'biome') { const r = land.find(r => r.palette === sc.palette && r.id > 3) ?? land.find(r => r.palette === sc.palette); p = G.nearestLand(seed, r.p, 400); label = r.name; }
+      else if (sc.where === 'lava') {
+        const r = land.find(r => r.palette === 5);
+        const c = G.nearestLand(seed, r.p, 400);
+        // Ground a few tiles from the nearest lava.
+        const lava = scan(c, (ch, k) => ch.tiles[k] === G.Tile.Lava ? 1 : 0).p ?? c;
+        p = scan(lava, (ch, k) => G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]] || ch.tiles[k] === G.Tile.Lava ? -1e9 : -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), lava) * S.RADIUS - 5), 1).p; label = r.name;
+      } else if (sc.where === 'high') {
+        let best = null;
+        for (const r of land.filter(r => r.palette === 8 || r.palette === 4 || r.palette === 7).slice(0, 8)) {
+          const q = scan(G.nearestLand(seed, r.p, 400), (ch, k) => G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]] ? -1 : ch.alt[k] / 4 / G.ALT_MAX, 2);
+          if (!best || q.score > best.score) best = { ...q, name: r.name };
+        }
+        p = best.p; label = `${best.name} alt ${best.score.toFixed(2)}`;
+      } else if (sc.where === 'coast' || sc.where === 'sea') {
+        const r = pl.regions.find(r => r.sea && r.id > 2);
+        const shore = G.nearestLand(seed, r.p, 600);
+        if (sc.where === 'coast') { p = scan(shore, (ch, k) => G.BLOCKED[ch.tiles[k]] || G.WATER[ch.tiles[k]] ? -1e9 : -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), shore) * S.RADIUS - 3), 1).p; label = 'coast'; }
+        else { p = scan(shore, (ch, k) => ch.tiles[k] === G.Tile.Sea ? -Math.abs(S.angle(S.tileCenter(ch.face, ch.cx * G.CHUNK + (k % G.CHUNK), ch.cy * G.CHUNK + Math.floor(k / G.CHUNK)), shore) * S.RADIUS - 25) : -1e9, 2).p; label = 'open sea'; }
+      }
+      const a = 0.7, ahead = G.offset(p, Math.cos(a) * 10, Math.sin(a) * 10);
+      g.world = { p, f: S.tangent(p, [ahead[0] - p[0], ahead[1] - p[1], ahead[2] - p[2]]), gen: 7, lmNames: 1 };
+      for (const h of g.heroes ?? []) h.level = Math.max(h.level ?? 1, 30);
+      window.__idle.save();
+      return label;
+    }, [sc, seed]);
+    await page.reload({ waitUntil: 'load', timeout: 240000 });
+    await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
+    await page.waitForTimeout(2500);
+    await page.mouse.click(206, 300);   // dismiss the title tap
+    await page.waitForTimeout(1500);
+    const seen = [];
+    let hit = null;
+    for (let i = 0; i < 90 && !hit; i++) {
+      const r = await page.evaluate(() => {
+        const w = window.__idle.world, e = w.enemy;
+        if (w.battle) return { battle: true };
+        if (!e) { w.nextEnemy = 0; return null; }
+        const out = { name: e.name, body: e.look.body ?? '', species: e.look.species, members: (e.group ?? []).map(m => m.look.species), night: w.light.night };
+        if (!e.look.body) { w.enemy = null; w.nextEnemy = 0; }
+        return out;
+      });
+      if (r && !r.battle) { seen.push(r.name); if (r.body) hit = r; }
+      if (r?.battle) await page.waitForTimeout(1500);
+      await page.waitForTimeout(hit ? 1200 : 350);
+    }
+    console.log(name, `(${placed})`, 'spawned:', [...new Set(seen)].join(', '));
+    if (!hit) { console.log(name, 'no new species came up'); await ctx.close(); continue; }
+    // Stop the party walking into it, so the map shot shows it standing there.
+    await page.evaluate(() => { const w = window.__idle.world; w.enemy.pick = { choice: 'ignore', why: 'trivial' }; });
+    await page.screenshot({ path: `${out}/world-${name}-map.png` });
+    // Then the fight: started by hand, caught a moment in (attacks show their wind-up and strike poses).
+    await page.evaluate(() => { const w = window.__idle.world; w.startBattle(w.enemy); w.enemy = null; });
+    await page.waitForTimeout(3500);
+    await page.screenshot({ path: `${out}/world-${name}-battle.png` });
+    await page.waitForTimeout(1600);
+    await page.screenshot({ path: `${out}/world-${name}-battle2.png` });
+    console.log(name, 'shot', JSON.stringify(hit));
+    await ctx.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
