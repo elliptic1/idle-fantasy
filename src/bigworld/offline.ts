@@ -3,7 +3,7 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, nearestLand, planet, structureAt, structsOfChunk, terrain, WATER } from './gen';
+import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
 import { STRUCT_KINDS } from './structures';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
@@ -237,10 +237,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   let fine = opts.coarse ? 0 : Math.min(maxTiles, exploring() ? EXPLORE_FINE_TILES : OFFLINE_MAX_TILES);
   /** In the coarse walk (after the tile-by-tile one). */
   let coarse = false;
+  const trailMemo = new Map<string, boolean>();
   const exploreEnv = (): ExploreEnv => ({
     seen: q => { const c = tileOf(q); return !!ex.cell(c.face, c.i, c.j); },
     // Not inside a town's or castle's walls (the walk below has no way to their gates; towns are visited, not charted).
-    passable: q => { const tt = chart.globalTile(q).tile; return !BLOCKED[tt] && !WATER[tt] && !inWalls(q); },
+    // [mountain-wide] A switchback up a range is a way over it, not ground to chart: the walk does not
+    // pick waypoints up there (a tier above is a long climb round) and it does not count against the area.
+    passable: q => { const tt = chart.globalTile(q).tile; if (BLOCKED[tt] || WATER[tt] || inWalls(q)) return false; if (tt !== Tile.Road) return true; const c = tileOf(q), k = `${c.face}|${c.i}|${c.j}`; let on = trailMemo.get(k); if (on === undefined) trailMemo.set(k, on = mountainTrailAt(seed, c.face, c.i, c.j).on); return !on; },
     rnd: () => (ihash(seed, cycle, out.walked) % 10007) / 10007,
   });
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;

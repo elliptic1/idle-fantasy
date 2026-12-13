@@ -74,9 +74,11 @@ const NF = 5; // fields per lattice point: elevation, ridge, pass, trail, moistu
 export const ALT_MAX = 60;
 /** Altitude in tiles above sea level from the lattice fields: plateaus from elevation, ranges from the ridge field. */
 /** Ridge field value where a range's flank begins, and the height it adds at its crest (tiles). */
-export const RANGE_R0 = 0.8, RANGE_H = 30;
+export const RANGE_R0 = 0.72, RANGE_H = 38;
+/** Ridge-field span of a range's flank, from RANGE_R0 up to where it reaches full height. */
+export const RANGE_SPAN = 0.25;
 /** Extra height (tiles) of a range's summit massif over its core (stored altitude caps at 63.75). */
-export const SUMMIT_H = 20;
+export const SUMMIT_H = 22;
 export function altitudeOf(e: number, ridge: number, pass: number, sea: number, keep = 1) {
   const lift = e - sea;
   if (lift <= 0) return 0;
@@ -85,14 +87,17 @@ export function altitudeOf(e: number, ridge: number, pass: number, sea: number, 
   // stood whole ranges up as walkable walls 80 tiles tall at its edge. Pass 4: flanks ~10 tiles wide
   // rising RANGE_H (was ~120 tiles in ~8, clamped at 64 when stored): still cliff at 2-4 tiles per
   // tile, but with room for switchback trails (trailHeight) from the foothills to the crest.
-  if (lift > 0.02 && pass > 0.42 && ridge > RANGE_R0) h += RANGE_H * band01((ridge - RANGE_R0) / 0.17) * band01((pass - 0.42) / 0.08) * band01((lift - 0.02) / 0.02);
+  if (lift > 0.02 && pass > 0.42 && ridge > RANGE_R0) h += RANGE_H * band01((ridge - RANGE_R0) / RANGE_SPAN) * band01((pass - 0.42) / 0.08) * band01((lift - 0.02) / 0.02);
   // Pass 5: the impassable core of a range (ridge > 0.9, pass > 0.5) rises into a summit massif above
   // the snow line, tallest where the pass field is high (peaks) and lower between (saddles), so a range
   // reads as one big mountain with its own snowcap rather than a carpet of peak sprites.
   // keep (summitKeep): 0 where a trail crosses the range, so it crosses at a saddle (pass 6).
   if (keep > 0 && lift > 0.025 && pass > 0.5 && ridge > 0.9) h += keep * SUMMIT_H * band01((ridge - 0.9) / 0.1) * band01((pass - 0.5) / 0.16);
-  return h;
+  // Mountains-wide: the tallest summits round off under the stored ceiling (63.75, quarter tiles in a
+  // byte) instead of being cut flat there.
+  return h > PEAK_KNEE ? PEAK_KNEE + PEAK_ROOM * Math.tanh((h - PEAK_KNEE) / PEAK_ROOM) : h;
 }
+const PEAK_KNEE = 50, PEAK_ROOM = 13.5;
 const band01 = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t); };
 
 /**
@@ -108,8 +113,11 @@ export function slopeOf(f: ArrayLike<number>, du: ArrayLike<number>, dv: ArrayLi
     return altitudeOf(o[0], o[1], o[2], sea);
   };
   const gx = at(fs1, 0.5, 0) - at(fs0, -0.5, 0), gy = at(fs1, 0, 0.5) - at(fs0, 0, -0.5);
+  slopeGi = gx; slopeGj = gy;
   return Math.hypot(gx, gy);
 }
+/** The gradient (along i, along j; tiles per tile) of the last slopeOf call: which way is uphill, for trailHeight. */
+let slopeGi = 0, slopeGj = 0;
 // ---- mountain trails (mountains pass 4) ---------------------------------------------------
 // Switchback trails cut into the ranges, a pure function of the seed and the place. The planet is
 // cut into corridors TRAIL_SPACING tiles apart across a fixed 3D axis (two families of corridors at
@@ -129,9 +137,9 @@ export function slopeOf(f: ArrayLike<number>, du: ArrayLike<number>, dv: ArrayLi
 // (world.ts updateRoom folds it to 2x2 on a mountain trail). Wider regrades the band's edges into steps
 // steeper than SLOPE_MAX (tests/mountains3, from 1.9) and reshapes the land the offline walk crosses
 // (tests/explore-mode, from 1.5).
-export const TRAIL_SPACING = 64, TRAIL_A = 10, TRAIL_R = 10, TRAIL_HALF = 1.45;
+export const TRAIL_SPACING = 64, TRAIL_A = 16, TRAIL_R = 15, TRAIL_HALF = 2.5;
 /** Each leg ends in a flat landing this long (tiles of u), where it meets the next leg at one height: the hairpin. */
-export const TRAIL_LANDING = 2.5;
+export const TRAIL_LANDING = 4;
 /** Steepest walk along a trail (tiles per tile). */
 export const TRAIL_GRADE_MAX = TRAIL_R / (2 * (TRAIL_A - TRAIL_LANDING));
 const trailAxes = new Map<number, V3[]>();
@@ -264,7 +272,7 @@ export function trailCorridor(seed: number, p: V3) {
  * Height (tiles) of the trail at tile (face, i, j), for a mountainside of natural height h and slope
  * `grade` there; NaN off the trail.
  */
-export function trailHeight(seed: number, sea: number, face: number, i: number, j: number, h: number, grade: number) {
+export function trailHeight(seed: number, sea: number, face: number, i: number, j: number, h: number, grade: number, gi = NaN, gj = NaN) {
   const p = tileCenter(face, i, j), ax = trailAxis(seed), hemi = p[0] * ax[2][0] + p[1] * ax[2][1] + p[2] * ax[2][2] < 0 ? -1 : 1;
   for (let fam = 0; fam < TRAIL_FAMILIES; fam++) {
     const { k, u, v } = trailFrame(seed, p, fam);
@@ -272,15 +280,28 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
     const ua = TRAIL_A - TRAIL_LANDING, uc = u < -ua ? -ua : u > ua ? ua : u;
     const phi = TRAIL_R * (uc + ua) / (2 * ua);
     const off = (ihash(seed ^ (0x7a11 + fam), k, 7) % 1000) / 1000 * 2 * TRAIL_R;
-    // Across the slope the band is TRAIL_HALF tiles each side; on near-flat ground (a rounded crest,
-    // a saddle) at least ~3 tiles of u wide, so the top legs meet over it. Pass 5: on moderate slopes
-    // the band no longer spreads into a wide blob (it was |dh| < 1.56 whatever the grade): about 2-4
-    // tiles wide, so a trail reads as a path of even width.
-    const g = grade < 0.2 ? 1.2 : Math.max(grade, 0.75);
+    // Across the slope the band is TRAIL_HALF tiles each side. Mountains-wide (Todd 2026-12-12: the
+    // paths still need to be wider): the distance is measured square to the leg itself, |h - hc| over
+    // the gradient of h - hc (the mountainside's own slope less the leg's climb along u), so a leg that
+    // runs aslant the slope (a corridor oblique to the range) is as wide as one along the contours (it
+    // was |h - hc| / grade: about 2.8 tiles square to a leg at 45 degrees). On near-flat ground (a
+    // rounded crest, a saddle) the gradient floor keeps the band to a few tiles of u, so the top legs
+    // meet over it without spreading into a blob.
+    const rise = Math.abs(u) < ua ? TRAIL_R / (2 * ua) : 0;
+    let ui = 0, uj = 0;
+    if (gi === gi && rise) {
+      const e = ax[fam], pi = tileCenter(face, i + 1, j), pj = tileCenter(face, i, j + 1);
+      ui = ((pi[0] - p[0]) * e[0] + (pi[1] - p[1]) * e[1] + (pi[2] - p[2]) * e[2]) * RADIUS;
+      uj = ((pj[0] - p[0]) * e[0] + (pj[1] - p[1]) * e[1] + (pj[2] - p[2]) * e[2]) * RADIUS;
+    }
+    const g0 = grade < 0.2 ? 1.2 : Math.max(grade, 0.75);
     let best = Infinity, bh = NaN;
     const n0 = Math.floor((h - off) / TRAIL_R);
     for (let n = n0 - 2; n <= n0 + 1; n++) {
       const hc = off + n * TRAIL_R + (n & 1 ? TRAIL_R - phi : phi);
+      // Gradient of h - hc for this leg (odd legs come back down u).
+      const s = n & 1 ? -rise : rise;
+      const g = gi === gi ? Math.max(grade < 0.2 ? 0.5 : 0.75, Math.hypot(gi - s * ui, gj - s * uj)) : g0;
       const d = Math.abs(h - hc) / g;
       if (d < best) { best = d; bh = hc; }
     }
@@ -333,8 +354,8 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
 export function rawTileAt(seed: number, face: number, i: number, j: number): Tile {
   const pl = planet(seed);
   const f = tileFields(seed, face, i, j);
-  const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel);
-  const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl)));
+  const p = tileCenter(face, i, j), ds = angle(p, pl.spawn) * RADIUS, sl = slopeOf(f, fdu, fdv, pl.seaLevel), gi = slopeGi, gj = slopeGj;
+  const base = classify(seed, pl.seaLevel, f, ds, i, j, sl, !Number.isNaN(trailAtFields(seed, pl.seaLevel, f, face, i, j, sl, gi, gj)));
   if (base === Tile.Sea || base === Tile.Shallows) return inMoat(seed, p) ? Tile.Lava : base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   const moist = f[4];
@@ -361,8 +382,18 @@ export function altitudeAt(seed: number, face: number, i: number, j: number) {
   const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
   const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j)));
   if (!inRange(f, sea)) return h;
-  const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl);
+  const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj);
   return th === th ? trailGround(h, th, sl) : h;
+}
+/**
+ * True where tile (face, i, j) is on a mountain trail (a switchback cut into a range), and the natural
+ * mountainside there (grade, tiles per tile): world.ts holds the party to the path while it climbs.
+ */
+export function mountainTrailAt(seed: number, face: number, i: number, j: number) {
+  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  if (!inRange(f, sea)) return { on: false, grade: 0 };
+  const sl = slopeOf(f, fdu, fdv, sea), th = trailAtFields(seed, sea, f, face, i, j, sl, slopeGi, slopeGj);
+  return { on: th === th, grade: sl };
 }
 /** Natural mountainside at tile (face, i, j) before any trail regrade: height (tiles) and grade (tiles per tile), and whether it lies in a range. */
 export function naturalAt(seed: number, face: number, i: number, j: number) {
@@ -377,17 +408,17 @@ export function naturalAt(seed: number, face: number, i: number, j: number) {
  */
 export function walkSample(seed: number, face: number, i: number, j: number, out: { tile: number; alt: number }) {
   const pl = planet(seed), sea = pl.seaLevel;
-  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), p = tileCenter(face, i, j);
+  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), gi = slopeGi, gj = slopeGj, p = tileCenter(face, i, j);
   const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, p));
-  const th = inRange(f, sea) ? trailHeight(seed, sea, face, i, j, h, sl) : NaN;
+  const th = inRange(f, sea) ? trailHeight(seed, sea, face, i, j, h, sl, gi, gj) : NaN;
   out.tile = classify(seed, sea, f, angle(p, pl.spawn) * RADIUS, i, j, sl, th === th);
   out.alt = th === th ? trailGround(h, th, sl) : h;
   return out;
 }
 /** Trail height for a tile with fields f at p (slope sl), NaN off the trail or outside the ranges. */
-function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: number, i: number, j: number, sl: number) {
+function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: number, i: number, j: number, sl: number, gi: number, gj: number) {
   if (!inRange(f, sea)) return NaN;
-  return trailHeight(seed, sea, face, i, j, altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))), sl);
+  return trailHeight(seed, sea, face, i, j, altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))), sl, gi, gj);
 }
 
 /**
@@ -429,8 +460,8 @@ function tileFields(seed: number, face: number, i: number, j: number) {
 const fdu = new Float32Array(NF), fdv = new Float32Array(NF);
 /** Fields of a tile and their slope class input: tileFields then slopeOf. */
 function tileClass(seed: number, sea: number, face: number, i: number, j: number, ds: number) {
-  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea);
-  const th = inRange(f, sea) ? trailAtFields(seed, sea, f, face, i, j, sl) : NaN;
+  const f = tileFields(seed, face, i, j), sl = slopeOf(f, fdu, fdv, sea), gi = slopeGi, gj = slopeGj;
+  const th = inRange(f, sea) ? trailAtFields(seed, sea, f, face, i, j, sl, gi, gj) : NaN;
   return classify(seed, sea, f, ds, i, j, sl, th === th);
 }
 
@@ -1246,9 +1277,9 @@ function poolOk(seed: number, face: number, pl: Pool) {
     done[k] = 1;
     const f = tileFields(seed, face, i, j);
     if (f[0] - sea < BEACH + 0.004) return false;
-    const sl = slopeOf(f, fdu, fdv, sea), rng = inRange(f, sea);
+    const sl = slopeOf(f, fdu, fdv, sea), gi = slopeGi, gj = slopeGj, rng = inRange(f, sea);
     const hh = rng ? altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j))) : altitudeOf(f[0], f[1], f[2], sea);
-    const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl) : NaN;
+    const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl, gi, gj) : NaN;
     const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), ck = cy * 65536 + cx;
     let c = per.get(ck);
     if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
@@ -1460,9 +1491,9 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
         dv[k] = (b - a) / LATTICE;
       }
       const ds = nearSpawn ? angle(tileCenter(face, i0 + i, j0 + j), pl.spawn) * RADIUS : 1e9;
-      const sl = slopeOf(f, du, dv, pl.seaLevel);
+      const sl = slopeOf(f, du, dv, pl.seaLevel), gi = slopeGi, gj = slopeGj;
       const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j)) : 1);
-      const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl) : NaN;
+      const th = inRange(f, pl.seaLevel) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl, gi, gj) : NaN;
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);

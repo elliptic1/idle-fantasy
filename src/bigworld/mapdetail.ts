@@ -6,7 +6,7 @@
 // trees, peaks, knolls, dunes and flowers stamped on a world-anchored grid so they never swim as you pan.
 // Pure (no DOM): mapview.ts feeds it the pixel buffers and a projector.
 import { fbm3, ihash, ridge3, u01 } from './noise';
-import { altitudeOf, elevation, hydroCell, hydroReady, HC, LAKE_ACC, RIVER_ACC, snowLine } from './gen';
+import { altitudeOf, RANGE_R0, elevation, hydroCell, hydroReady, HC, LAKE_ACC, RIVER_ACC, snowLine } from './gen';
 import { faceCoords, faceOf, fromFace, N, RADIUS, type V3 } from './sphere';
 
 /** Tiles per map pixel at a view: the planet radius over the pixels a radius spans. */
@@ -41,7 +41,7 @@ export function landClass(lift: number, f1: number, f2: number, f4: number, alt:
   const snow = alt > snowLine(z, f4);
   if (lift > 0.025 && f1 > 0.9 && f2 > 0.5) return snow ? K.SNOW : f1 > 0.935 ? K.PEAK : K.ROCK;
   if (snow) return K.SNOW;
-  if (lift > 0.02 && f2 > 0.42 && f1 > 0.8 && alt > 5) return K.HILL;
+  if (lift > 0.02 && f2 > 0.42 && f1 > RANGE_R0 && alt > 5) return K.HILL;
   if (f4 > 0.575) return K.FOREST;
   if (alt < 3 && f4 > 0.56) return K.MARSH;
   if (alt > 7) return K.HILL;

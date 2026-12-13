@@ -17,7 +17,7 @@ import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -147,6 +147,15 @@ const DETOUR_PATIENCE = 240;
 const LONG_MS = 3;
 /** Side trips (wander points) never lie more than this many tiles above the party. */
 const WANDER_CLIMB = 5;
+/**
+ * [mountain-wide] Mountain paths (Todd 2026-12-12: they walk up, a chest appears, they turn round for
+ * it): once on a switchback on a real mountainside (natural grade >= CLIMB_GRADE) the party keeps to
+ * the path, with no chests, wandering, chats or camp detours, until it has been off the trail for
+ * CLIMB_OFF s (the top or the bottom). Fights still happen (a foe close by on the way, one that gives
+ * chase, any tapped target); the stuck detector (level >= 2) or CLIMB_MAX s lets go, then not again
+ * for CLIMB_REST s.
+ */
+const CLIMB_GRADE = 0.9, CLIMB_OFF = 3, CLIMB_MAX = 300, CLIMB_REST = 30, CLIMB_FOE = 8;
 /** A chart route toward a point off the chart that climbs this many tiles asks for the long route (route.ts). */
 const CLIMB_LONG = 4;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -1426,7 +1435,7 @@ export class World {
     // Chests are where they belong (chestSites.ts, Todd 2026-12-13): beside landmarks, ruins, caves, lairs,
     // wrecks and the like, or now and then a stash by a cart, campfire, grave or fallen adventurer. Never
     // just out in the open any more.
-    if (!this.treasure && !this.battle && !this.travel && !this.opening && this.clock >= this.nextChest) {
+    if (!this.treasure && !this.battle && !this.travel && !this.opening && !this.pathHold && this.clock >= this.nextChest) {
       this.nextChest = this.clock + 0.5;
       this.treasure = this.findSiteChest();
     }
@@ -2094,8 +2103,8 @@ export class World {
         // Off to heal (vitals.ts needsCare): straight for the church, camp or spring.
         this.pole = norm(cross(this.pos, bearingTo(this.pos, hg.p)));
         this.game.world!.pole = this.pole;
-      } else if (idle && cd) {
-        // Detour to a camp: turn the intended circle toward it.
+      } else if (idle && cd && !this.pathHold) {
+        // Detour to a camp: turn the intended circle toward it (not while on a mountain path).
         const want = norm(cross(this.pos, bearingTo(this.pos, cd.p)));
         this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.7 + want[i] * 0.3) as V3);
         this.game.world!.pole = this.pole;
@@ -2126,23 +2135,25 @@ export class World {
     let meander = 0;
     const dest = this.game.world!.dest;
     if (idle) this.updateLong();
+    this.updateClimb();
     if (idle) {
       // [t399u] Only a group worth fighting (or one that caught the party) pulls it off its way;
       // a chaser it can outrun, or a group too dangerous to face, it turns away from.
-      const e = this.enemy;
-      const goal = this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure;
+      const e = this.enemy, climbing = !!this.pathHold;
+      const goal = this.climbGoal(this.treasure?.tapped && !e?.tapped ? this.treasure : e && this.worthFighting(e) ? e : this.treasure);
       // A group it will not fight (passed up, fled from or left behind) is walked round, never through.
       const shy = e && !e.swat && !this.worthFighting(e) && angle(e.p, this.pos) * RADIUS < 10 ? e : null;   // [level-gap] no stepping round a foe it swats
       const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
-      const folk = this.chat ? null : this.npcGoal();
+      const folk = this.chat || climbing ? null : this.npcGoal();
       if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
       else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
-      else if (this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
+      else if (!climbing && this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; label = 'long route waypoint'; }   // round a big range: the long route's next waypoint
       else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40 && !this.destParked(dest)) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
       else if (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course')) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
       else if (this.checkCourse(target, why), this.detourSide || this.bent) { this.wander = null; label += ' (detour)'; }
+      else if (climbing) { this.wander = null; label += ' (on the mountain path)'; }   // [mountain-wide] up or down the switchback, no side trips
       else {
         const w = this.wander;
         const reached = w && angle(this.pos, w.p) * RADIUS < 1.6;
@@ -2158,6 +2169,42 @@ export class World {
     }
     this.aimWhy = why;
     return this.steerToward(target, why) + meander;
+  }
+
+  /** [mountain-wide] Held to a mountain path (see CLIMB_GRADE): since when, last seen on the trail, and when it may hold again. */
+  private pathHold: { since: number; lastOn: number } | null = null;
+  private climbAt = 0;
+  private climbFree = 0;
+  /** Four times a second: is the party on a mountain path (climbing or coming down)? */
+  private updateClimb() {
+    if (this.clock < this.climbAt) return;
+    this.climbAt = this.clock + 0.25;
+    const free = !this.boat && !this.flight && !this.inside && !this.travel;
+    const t = tileOf(this.pos), m = free ? mountainTrailAt(this.game.seed, t.face, t.i, t.j) : { on: false, grade: 0 };
+    const c = this.pathHold;
+    if (c) {
+      if (m.on) c.lastOn = this.clock;
+      const why = !free ? 'left the ground' : this.clock - c.lastOn > CLIMB_OFF ? 'off the mountain path (top or bottom)' : this.stuckLevel >= 2 ? 'stuck: let go' : this.clock - c.since > CLIMB_MAX ? 'held too long: let go' : '';
+      if (!why) return;
+      this.pathHold = null;
+      this.nextChest = Math.max(this.nextChest, this.clock + 3);
+      if (why.endsWith('let go')) this.climbFree = this.clock + CLIMB_REST;
+      this.decide('climb', why);
+    } else if (m.on && m.grade >= CLIMB_GRADE && this.clock >= this.climbFree) {
+      this.pathHold = { since: this.clock, lastOn: this.clock };
+      this.wander = null;
+      if (this.treasure && !this.treasure.tapped) { this.treasure = null; this.nextChest = Math.max(this.nextChest, this.clock + 3); }
+      this.decide('climb', 'on a mountain path: no side trips until the top or the bottom');
+    }
+  }
+  /**
+   * The side goal the autopilot may take while on a mountain path: anything tapped; a foe only close by
+   * and about straight along the way (on the path, not up on the next tier); no untapped chest.
+   */
+  private climbGoal<T extends { p: V3; tapped?: boolean }>(goal: T | null): T | null {
+    if (!goal || !this.pathHold || goal.tapped) return goal;
+    if (goal === (this.treasure as unknown)) return null;
+    return angle(goal.p, this.pos) * RADIUS < CLIMB_FOE && this.reachable(goal.p, 1.3) ? goal : null;
   }
 
   /**
