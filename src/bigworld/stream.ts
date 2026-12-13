@@ -1,7 +1,7 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, CHUNK, chunkKey, generateChunk, NO_LEVEL, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
@@ -66,6 +66,8 @@ export class Chart {
   cJ!: Int32Array;
   /** Altitude × 4 per cell (design §2.5.2). */
   alt!: Uint8Array;
+  /** Water level × 4 of a lake cell (Chunk.wl, never above alt), NO_LEVEL elsewhere: where the water is drawn. */
+  wl!: Uint8Array;
   /**
    * Pass 6: the trail as drawn and preferred, 0..255 per cell. A trail's tiles can spread into broad
    * patches at hairpins and crests; this keeps a path about two tiles wide along their centre line
@@ -105,7 +107,7 @@ export class Chart {
     this.tiles = new Uint8Array(nn); this.biome = new Uint8Array(nn); this.palA = new Uint8Array(nn); this.palB = new Uint8Array(nn);
     this.mix = new Uint8Array(nn); this.tid = new Uint32Array(nn); this.props = new Uint8Array(nn); this.tsize = new Uint8Array(nn); this.tspec = new Uint8Array(nn);
     this.cFace = new Uint8Array(nn); this.cI = new Int32Array(nn); this.cJ = new Int32Array(nn);
-    this.alt = new Uint8Array(nn); this.path = new Uint8Array(nn); this.shade = new Int8Array(nn);
+    this.alt = new Uint8Array(nn); this.wl = new Uint8Array(nn); this.path = new Uint8Array(nn); this.shade = new Int8Array(nn);
   }
 
   /** Another chart over the same chunks (a different size or role). */
@@ -255,6 +257,7 @@ export class Chart {
         this.palB[d] = c.palB[s];
         this.mix[d] = c.mix[s];
         this.alt[d] = c.alt[s];
+        this.wl[d] = c.wl?.[s] ?? NO_LEVEL;   // hand-built chunks (tests) carry no levels
         this.tid[d] = ihash(fs, i, j);
         this.cFace[d] = face; this.cI[d] = i; this.cJ[d] = j;
       }
@@ -404,7 +407,7 @@ export class Chart {
 }
 
 /** Chart fields swapped in whole when a background build finishes (Chart.adopt). */
-const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'tspec', 'cFace', 'cI', 'cJ', 'alt', 'path', 'shade',
+const SWAP = ['tiles', 'biome', 'palA', 'palB', 'mix', 'tid', 'props', 'tsize', 'tspec', 'cFace', 'cI', 'cJ', 'alt', 'wl', 'path', 'shade',
   'pois', 'structs', 'anchor', 'face', 'ai', 'aj', 'ex', 'ey', 'g00', 'g01', 'g11', 'det', 'built'];
 
 /** Weight of a trail cell beside the path's centre line (path, 0..255), and of one beside that (the soft edge). */

@@ -1168,7 +1168,8 @@ export function hydroCell(seed: number, face: number, ci: number, cj: number): H
 
 interface WaterFeatures {
   rivers: { ax: number; ay: number; bx: number; by: number; w: number; ford: boolean }[];
-  lakes: { x: number; y: number; r: number }[];
+  /** lv: the lake's flat water level (tiles), the lowest ground of its basin. */
+  lakes: { x: number; y: number; r: number; lv: number }[];
   deltas: { x: number; y: number; r: number }[];
 }
 const waterCache = new Map<string, WaterFeatures>();
@@ -1186,7 +1187,12 @@ function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatu
     const c = hydroCell(seed, face, ci, cj);
     if (c.sea || c.alt < 0) continue;
     // Lakes fill depressions; their outflow continues as a river below.
-    if (c.basin && c.acc >= LAKE_ACC) out.lakes.push({ x: mid(ci), y: mid(cj), r: Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC)) });
+    if (c.basin && c.acc >= LAKE_ACC) {
+      const x = mid(ci), y = mid(cj), r = Math.min(14, 4 + 1.5 * Math.sqrt(c.acc - LAKE_ACC));
+      let lv = layoutAlt(seed, face, x, y);
+      for (let a = 0; a < 8; a++) lv = Math.min(lv, layoutAlt(seed, face, x + Math.cos(a * Math.PI / 4) * r * 0.8, y + Math.sin(a * Math.PI / 4) * r * 0.8));
+      out.lakes.push({ x, y, r, lv });
+    }
     if (c.acc < RIVER_ACC || !c.down) continue;
     const w = Math.min(4, 1 + 0.9 * Math.log2(c.acc / RIVER_ACC));
     const down = hydroCell(seed, face, c.down.ci, c.down.cj);
@@ -1197,6 +1203,25 @@ function waterOf(seed: number, face: number, cx: number, cy: number): WaterFeatu
   while (waterCache.size > 512) waterCache.delete(waterCache.keys().next().value!);
   return out;
 }
+
+/**
+ * Todd 2026-12-13: "water on the side of a mountain". Lakes were drawn at each tile's own ground height,
+ * so a lake sloped with the land and, where mountains-wide's bigger flanks reach out over a lake laid out on
+ * the LAYOUT ranges (hydroBlock), it was drawn up the mountainside. A lake has a level now (the lowest
+ * LAYOUT ground of its basin): it lies flat there (Chunk.wl, drawn by ground3d) and ends where the ground
+ * rises more than LAKE_BANK above it. Rivers still follow the ground (rapids and falls down a flank). The
+ * walk's altitudes (alt) are unchanged.
+ */
+const LAKE_BANK = 1.5;
+function layoutAlt(seed: number, face: number, x: number, y: number) {
+  const i = Math.max(0, Math.min(N - 1, Math.floor(x))), j = Math.max(0, Math.min(N - 1, Math.floor(y)));
+  const f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
+  return f[0] < sea ? 0 : altitudeOf(f[0], f[1], f[2], sea, 1, LAYOUT);
+}
+/** The water level (tiles) of the lake tile landform() last returned, NaN for any other tile. */
+let landWater = NaN;
+/** Chunk.wl where a tile has no water level of its own. */
+export const NO_LEVEL = 255;
 
 /** Planet latitude used for the snow line: the z of the chunk centre (constant per chunk, so tiles and chunks agree). */
 const chunkZ = (face: number, cx: number, cy: number) => fromFace(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2)[2];
@@ -1231,6 +1256,7 @@ export function keepClear(seed: number, face: number, i: number, j: number): V3[
  * rivers as open water), deltas, snow above the snow line and marsh on wet lowland.
  */
 function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, face: number, i: number, j: number, wf: WaterFeatures, z: number, keep: V3[]): Tile {
+  landWater = NaN;
   if (base === Tile.Sea || base === Tile.Shallows) return base;
   const alt = altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel);
   let clear = ds < 12;
@@ -1242,7 +1268,12 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
     const x = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
     for (const l of wf.lakes) {
       const r = l.r * (0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6));
-      if ((x - l.x) ** 2 + (y - l.y) ** 2 < r * r) return Tile.Shallows;
+      if ((x - l.x) ** 2 + (y - l.y) ** 2 < r * r) {
+        // The shore: ground more than LAKE_BANK above the water is dry land (a flank of the wider ranges
+        // rising out of the lake, Todd 2026-12-13), not water drawn up its side.
+        if (altitudeOf(f[0], f[1], f[2], planet(seed).seaLevel, 1, shapeAt(seed, face, i, j)) - l.lv > LAKE_BANK) continue;
+        landWater = l.lv; return Tile.Shallows;
+      }
     }
     for (const rv of wf.rivers) {
       const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, L2 = vx * vx + vy * vy;
@@ -1478,6 +1509,8 @@ export interface Chunk {
   palA: Uint8Array; palB: Uint8Array; mix: Uint8Array;
   /** Altitude per tile in quarter tiles (design §2.5.2). */
   alt: Uint8Array;
+  /** Water level of a lake tile in quarter tiles (never above alt), NO_LEVEL elsewhere: where ground3d draws the water. */
+  wl: Uint8Array;
   pois: Poi[];
 }
 export const chunkKey = (face: number, cx: number, cy: number) => `${face}:${cx}:${cy}`;
@@ -1580,7 +1613,7 @@ export function poiName(kind: PoiKind, h: number, region: Region) {
 }
 
 /** A chunk's raw terrain (tiles before any town or castle is stamped, altitude, the biome blend grid), cached. */
-interface ChunkTerrain { tiles: Uint8Array; alt: Uint8Array; gw: Map<number, number>[]; gn: Float32Array; water: number }
+interface ChunkTerrain { tiles: Uint8Array; alt: Uint8Array; wl: Uint8Array; gw: Map<number, number>[]; gn: Float32Array; water: number }
 const terrainCache = new Map<number, ChunkTerrain>();
 let terrainSeed = NaN;
 export function chunkTerrain(seed: number, face: number, cx: number, cy: number): ChunkTerrain {
@@ -1619,7 +1652,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
     lavaW.set((face * 131072 + (i0 + gi * STEP) / LAVA_G) * 131072 + (j0 + gj * STEP) / LAVA_G, lw);
     if (lw >= LAVA_CORE) lavaHere = true;
   }
-  const alt = new Uint8Array(CHUNK * CHUNK);
+  const alt = new Uint8Array(CHUNK * CHUNK), wl = new Uint8Array(CHUNK * CHUNK).fill(NO_LEVEL);
   const f = new Float32Array(NF), du = new Float32Array(NF), dv = new Float32Array(NF);
   let water = 0;
   for (let j = 0; j < CHUNK; j++) {
@@ -1640,14 +1673,17 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
       const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j), sh) : 1, sh);
       const th = inRange(f, pl.seaLevel, sh) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl, gi, gj, sh) : NaN;
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
+      const lw = landWater;
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
-      alt[j * CHUNK + i] = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));
+      const a4 = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));
+      alt[j * CHUNK + i] = a4;
+      if (lw === lw && t === Tile.Shallows) wl[j * CHUNK + i] = Math.min(a4, Math.max(0, Math.round(lw * 4)), NO_LEVEL - 1);
       tiles[j * CHUNK + i] = t;
       water += WATER[t];
     }
   }
-  const out: ChunkTerrain = { tiles, alt, gw, gn, water };
+  const out: ChunkTerrain = { tiles, alt, wl, gw, gn, water };
   if (terrainCache.size >= 160) terrainCache.delete(terrainCache.keys().next().value!);
   terrainCache.set(key, out);
   return out;
@@ -1656,7 +1692,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
 export function generateChunk(seed: number, face: number, cx: number, cy: number): Chunk {
   const pl = planet(seed);
   const raw = chunkTerrain(seed, face, cx, cy);
-  const tiles = raw.tiles.slice(), alt = raw.alt, gw = raw.gw, gn = raw.gn, water = raw.water;
+  const tiles = raw.tiles.slice(), alt = raw.alt, wl = raw.wl, gw = raw.gw, gn = raw.gn, water = raw.water;
   const biome = new Uint8Array(CHUNK * CHUNK);
   const i0 = cx * CHUNK, j0 = cy * CHUNK;
   const G = 5, STEP = CHUNK / (G - 1);
@@ -1760,7 +1796,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   for (const s of springsInChunk(seed, face, cx, cy)) pois.push({ id: s.id, kind: 'spring', p: s.p, name: s.name, region: s.region });
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
   pois.push(...islePois(seed, face, cx, cy, CHUNK));
-  return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, pois };
+  return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, wl, pois };
 }
 
 /** Nearest walkable land tile to p, searched in rings (used for spawns and placement). */

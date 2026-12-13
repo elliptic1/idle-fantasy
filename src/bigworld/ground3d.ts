@@ -7,7 +7,7 @@
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
-import { BIOME, BLOCKED, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
+import { BIOME, BLOCKED, NO_LEVEL, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
@@ -317,6 +317,9 @@ export class Ground3D {
     // Sprites stand on the ledges the renderer draws (slopes.ts), not on the smooth slope under them,
     // and on the same surface (groundAlt / smoothAlt).
     const cx = Math.min(WIN - 1, Math.max(0, Math.floor(x))), cy = Math.min(WIN - 1, Math.max(0, Math.floor(y)));
+    // On a lake: its water level, as drawn (a boat floats on the water, not on the ground under it).
+    const w = chart.wl[cy * WIN + cx];
+    if (w !== NO_LEVEL && WATER[chart.tiles[cy * WIN + cx]]) return w / 4;
     if (!CLIMB[chart.tiles[cy * WIN + cx]]) return smoothAlt(alt, x, y) / 4;
     const gx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) / 4, gy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) / 4;
     const grade = Math.hypot(gx, gy), h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, terraceK(grade)) / 4;
@@ -378,7 +381,7 @@ export class Ground3D {
     const camX = this.camX, camY = this.camY;
     const px = this.px, occ = this.occ, skyRow = this.skyRow, emit = this.emit;
     if (this.emitN) { emit.fill(0); this.emitN = 0; }
-    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, shade = chart.shade;
+    const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, wl = chart.wl, shade = chart.shade;
     const CF = COLOR_FLAT;
     const [st, sm, sh] = inp.sky, hz = inp.haze;
     const hr = hz[0], hg = hz[1], hb = hz[2];
@@ -434,7 +437,8 @@ export class Ground3D {
       const ux = x - 0.5 - hxi, uy = y - 0.5 - hyi, hk = hyi * WIN + hxi;
       const idx = (y | 0) * WIN + (x | 0), t = tiles[idx];
       sK = 0;
-      if (WATER[t] || t === Tile.River) return alt[idx] * 0.25;
+      // A lake at its level (gen.ts layoutAlt: flat, never up a mountainside); rivers and the sea at their own.
+      if (WATER[t] || t === Tile.River) return (wl[idx] !== NO_LEVEL ? wl[idx] : alt[idx]) * 0.25;
       // Lava lies a little below its banks, following the ground (no per-tile steps on a gentle slope).
       if (t === Tile.Lava) return smoothAlt(alt, x, y) * 0.25 - 0.14;
       const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
