@@ -20,20 +20,21 @@ const W = 460, H = 1024;
 try {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, hasTouch: true });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(600000);   // a loaded machine renders the WebGL world slowly
   page.on('pageerror', e => console.error('page error:', e.message));
-  await page.goto(url + '?qa&hour=13&weather=clear', { waitUntil: 'load', timeout: 240000 });
-  await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
+  await page.goto(url + '?qa&hour=13&weather=clear', { waitUntil: 'load', timeout: 900000 });
+  await page.waitForFunction(() => window.__idle, null, { timeout: 900000 });
   // A seasoned party with some Purple Gems (no danger halts, Hurry affordable).
   await page.evaluate(async () => {
     const E = await import('/src/economy.ts');
     const g = E.newGame(Date.now(), 7); g.introSeen = true; g.hometown = true; g.gems = { n: 60, starter: true };
     for (const h of g.heroes) h.level = 30;
-    localStorage.clear();
-    localStorage.setItem('idle-fantasy.v2', JSON.stringify(g));
+    // The running game saves over localStorage on unload: update the live game and save through it.
+    const live = window.__idle.game; Object.assign(live, g); window.__idle.save();
     localStorage.setItem('idle-fantasy.hints', JSON.stringify({ heroes: true, gear: true, map: true, world: true }));
   });
-  await page.reload({ waitUntil: 'load', timeout: 240000 });
-  await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
+  await page.reload({ waitUntil: 'load', timeout: 900000 });
+  await page.waitForFunction(() => window.__idle, null, { timeout: 900000 });
   await page.waitForTimeout(2500);
   await page.mouse.click(W / 2, 300);   // dismiss the title tap
   await page.evaluate(() => { const w = window.__idle.world; w.nextEnemy = 1e9; w.enemy = null; w.nextChest = 1e9; });
