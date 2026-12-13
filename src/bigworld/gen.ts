@@ -1790,6 +1790,29 @@ function stampOne(list: Structure[], face: number, i: number, j: number, t: numb
   return t as Tile;
 }
 const rawHooks = new Map<number, RawTerrain>();
+/**
+ * Mountains-wide: where a mountain trail comes down to level ground (its foot: a trail tile beside
+ * open ground within a step of it), within `tiles` of tile (face, i, j), one spot per foot (5 tiles
+ * apart). A walled place built over the foot of a trail keeps these open, as it does camps and
+ * springs: its wall leaves a gap there, so the place and the trail stay joined over open ground.
+ */
+function trailFeet(seed: number, face: number, i: number, j: number, tiles: number): V3[] {
+  const n = (CHUNKS_PER_FACE * CHUNK) | 0, R = Math.ceil(tiles), out: V3[] = [], got: [number, number][] = [];
+  const tile = (a: number, b: number) => chunkTerrain(seed, face, Math.floor(a / CHUNK), Math.floor(b / CHUNK)).tiles[(b % CHUNK) * CHUNK + a % CHUNK];
+  const alt = (a: number, b: number) => chunkTerrain(seed, face, Math.floor(a / CHUNK), Math.floor(b / CHUNK)).alt[(b % CHUNK) * CHUNK + a % CHUNK] / 4;
+  const trail = (a: number, b: number) => tile(a, b) === Tile.Road && mountainTrailAt(seed, face, a, b).on;
+  for (let b = Math.max(1, j - R); b <= Math.min(n - 2, j + R); b++) for (let a = Math.max(1, i - R); a <= Math.min(n - 2, i + R); a++) {
+    if ((a - i) * (a - i) + (b - j) * (b - j) > tiles * tiles || tile(a, b) !== Tile.Road) continue;
+    if (got.some(([x, y]) => Math.abs(x - a) < 5 && Math.abs(y - b) < 5) || !trail(a, b)) continue;
+    const h = alt(a, b);
+    for (const [da, db] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = a + da, y = b + db, u = tile(x, y);
+      if (BLOCKED[u] || WATER[u] || Math.abs(alt(x, y) - h) > 1 || trail(x, y)) continue;
+      got.push([a, b]); out.push(tileCenter(face, a, b)); break;
+    }
+  }
+  return out;
+}
 /** The raw terrain a structure is laid out on (before any stamping), for structures.ts. */
 export function rawTerrain(seed: number): RawTerrain {
   let r = rawHooks.get(seed);
@@ -1810,6 +1833,7 @@ export function rawTerrain(seed: number): RawTerrain {
           for (const c of campsInChunk(seed, t.face, cx, cy)) if (angle(c.p, p) * RADIUS < tiles) out.push(c.p);
           for (const s of springsInChunk(seed, t.face, cx, cy)) if (angle(s.p, p) * RADIUS < tiles) out.push(s.p);
         }
+        for (const q of trailFeet(seed, t.face, t.i, t.j, tiles)) out.push(q);
         return out;
       },
       palette: p => planet(seed).regions[regionAt(seed, p)]?.palette ?? 0,

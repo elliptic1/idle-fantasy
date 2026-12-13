@@ -91,8 +91,10 @@ test('without a steer the party goes for a chest beside it (the pull a steer mus
 
 test('after a steer the party keeps heading that way for 3 minutes of game time, a chest beside it all along; then the autopilot is back', () => {
   // Two open stretches (no range in the way for 3 minutes, so no long route: the run is the same on any machine).
+  // Both start on open ground away from the walled home town, so how the town is laid out (its gates,
+  // the gaps kept where a trail comes down) doesn't change which way the steer points.
   for (const [seed, s] of [[2, -1], [6, -1]]) {
-    const { g, w, W } = setup(seed);
+    const { g, w, W } = setup(seed, 1, true);
     drag(w, s, 0.5);
     assert.ok(w.steerHold, 'the steer holds');
     const n = W.pole as V3, p0 = W.pos as V3, chests = g.chests;
