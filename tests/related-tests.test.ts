@@ -72,3 +72,10 @@ test('smoke tests exist', async () => {
   const { existsSync } = await import('node:fs');
   for (const s of SMOKE) assert.ok(existsSync(new URL('../' + s, import.meta.url)), s);
 });
+
+test('CI-env-sensitive tests are smoke tests: they gate every merge on this machine', async () => {
+  const { envSensitive } = rt as any;
+  const list = envSensitive(new URL('..', import.meta.url).pathname);
+  assert.ok(list.includes('tests/mountain-crossing.test.ts'));
+  for (const f of list) assert.ok(SMOKE.includes(f), f);
+});

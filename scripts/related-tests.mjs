@@ -17,7 +17,19 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const SMOKE = ['tests/core.test.ts', 'tests/whatsnew.test.ts'];
+// Smoke tests run on every merge, plus the CI-env-sensitive ones (tests/ci-env-sensitive.txt): CI only warns on
+// those, so the per-merge check on this machine is where they gate.
+export function envSensitive(root = '.') {
+  try {
+    return readFileSync(join(root, 'tests/ci-env-sensitive.txt'), 'utf8')
+      .split('\n')
+      .map((l) => l.replace(/#.*/, '').trim())
+      .filter((l) => /^tests\/[^/]+\.test\.ts$/.test(l));
+  } catch {
+    return [];
+  }
+}
+export const SMOKE = ['tests/core.test.ts', 'tests/whatsnew.test.ts', ...envSensitive(fileURLToPath(new URL('..', import.meta.url)))];
 // Long simulation tests (a single test of 40 s up to 10+ min in the 2026-12-13 full runs on the AOSP machine):
 // per merge they run only when they directly import / name / are a changed file (1 hop), not through
 // longer import chains. The full suite in CI still runs them for every batch.

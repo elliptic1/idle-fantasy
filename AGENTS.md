@@ -34,6 +34,9 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   failing tests; fix it through `if-integrate.sh` like any change. The next batch starts from the last
   successful Play build, so nothing is skipped in the notes. A failed tip is retried once
   automatically (transient errors), then waits for a new commit (or `--now`).
+- `tests/ci-env-sensitive.txt` lists test files that read the real clock and fail on GitHub's fast
+  runners but pass here: CI only warns on them, and every merge runs them locally instead. Make such a
+  test deterministic and remove its line rather than adding more.
 - Dev (debug) builds no longer go to the phone by default (Todd plays the Play build); `--phone`
   opts in for a one-off.
 

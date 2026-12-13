@@ -127,23 +127,27 @@ jobs:
           rc=$?
           tail -n 12 test.log
           secs=$(( $(date +%s) - start ))
-          failed=""; flaky=""
+          failed=""; flaky=""; envfail=""
           if [ "$rc" != 0 ]; then
             files=$(grep -A60 '^not ok' test.log | grep -oE 'tests/[A-Za-z0-9_.-]+\.test\.ts' | sort -u)
             [ -n "$files" ] || failed="(could not identify the failing file)"
             for f in $files; do
-              if npx tsx --test "$f" > "rerun-$(basename "$f").log" 2>&1; then flaky="$flaky $f"; else failed="$failed $f"; fi
+              if npx tsx --test "$f" > "rerun-$(basename "$f").log" 2>&1; then flaky="$flaky $f"
+              elif grep -qxF "$f" tests/ci-env-sensitive.txt; then envfail="$envfail $f"   # gated per merge on the AOSP machine
+              else failed="$failed $f"; fi
             done
           fi
           {
             echo "### Tests shard ${{ matrix.shard }}/4: $(grep -E '^# (pass|fail) ' test.log | tr '\n' ' ') in ${secs}s"
             [ -n "$flaky" ] && echo "Passed when re-run alone (flaky):$flaky"
+            [ -n "$envfail" ] && echo "WARNING, not blocking (tests/ci-env-sensitive.txt, gated per merge on the AOSP machine):$envfail"
             if [ -n "$failed" ]; then
               echo; echo "**FAILED:**$failed"; echo; echo '```'
               grep -E '^not ok' test.log | head -40
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$envfail" ] && echo "::warning::CI-env-sensitive test(s) failed (not blocking):$envfail"
           if [ -n "$failed" ]; then
             echo "::error::real test failure(s):$failed"
             grep -B2 -A30 '^not ok' test.log | head -200
