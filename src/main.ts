@@ -24,6 +24,7 @@ import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
 import { splashOnResume } from './splash';
+import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
@@ -2578,6 +2579,20 @@ function hometownReveal(): HometownOpts['reveal'] {
 }
 
 function boot() {
+  // Relaunched by an in-game update (src/resumeAfterUpdate.ts): the flag is always consumed here; a
+  // fresh one skips the splash and the game simply continues from the save, as the start tap would.
+  const mode = bootMode(consumeResumeAfterUpdate(localStorage, Date.now()), game, hometownPending(game));
+  if (mode === 'resume') {
+    analytics.appOpen('cold');
+    // Sound settings first, then straight into the world theme (no title music under a splash that
+    // is not there). Autoplay normally works (the title theme relies on it); if the WebView holds
+    // the audio back, the first touch starts it (startAudio's one-shot pointerdown).
+    setMuted(game.muted);
+    setMusicEnabled(game.music);
+    analytics.log('splash_view', { ui_surface: 'update_resume', outcome: 'skipped', app_session_n: analytics.sessionNumber });
+    enterGame(false);
+    return;
+  }
   // The title theme starts now, under the splash, with no tap (settings first; see titleMusic.ts).
   startTitleMusic({ setMuted, setMusicEnabled, setMusic: music, initAudio }, game);
   analytics.screen('title');
@@ -2588,22 +2603,26 @@ function boot() {
   splashUp = true;   // the world is frozen until the tap (worldRuns)
   showTitle(root, {
     continuing: game.introSeen,
-    onStart: () => {
-      splashUp = false;
-      document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
-      startAudio();
-      sfx('select');
-      if (!game.introSeen) startPrologue();
-      else if (hometownPending(game)) startHometown();   // closed mid-opening: play it again
-      else startGame();
-    },
+    onStart: () => enterGame(true),
   });
 }
 
+/** Leave the (cold-start) title: the start tap, or straight away after an update relaunch. */
+function enterGame(tapped: boolean) {
+  splashUp = false;
+  document.documentElement.classList.remove('booting'); // index.html: the HUD stays hidden until the title is left
+  startAudio();
+  if (tapped) sfx('select');
+  if (!game.introSeen) startPrologue();
+  else if (hometownPending(game)) startHometown();   // closed mid-opening: play it again
+  else startGame();
+}
+
 /** Sound already started on the splash (boot); the start tap re-wakes it if the platform still
- *  held it back. */
+ *  held it back. With no splash (update relaunch) the first touch does that instead. */
 function startAudio() {
   initAudio();
+  document.addEventListener('pointerdown', () => { if (!document.hidden) initAudio(); }, { once: true, capture: true });
 }
 
 /** t420u: back after more than 5 minutes away, the splash shows again and waits for a tap; the
@@ -2778,6 +2797,9 @@ document.addEventListener('visibilitychange', () => {
 const appUpdate = new UpdateController({
   bridge: null,
   save: () => save(),
+  // Only an update started while playing (not from under the title splash) skips the next splash.
+  markResume: () => { if (!splashUp && game.introSeen) markResumeAfterUpdate(localStorage, Date.now()); },
+  clearResume: () => clearResumeAfterUpdate(localStorage),
   render: v => renderUpdatePill(v),
   log: (outcome, source) => { analytics.log('play_update', source ? { outcome, source } : { outcome }); },
   trace: line => console.info(line),   // WebView console -> logcat (tag Capacitor/Console)

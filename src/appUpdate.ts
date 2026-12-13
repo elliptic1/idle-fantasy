@@ -81,6 +81,10 @@ export interface UpdateDeps {
   bridge: UpdateBridge | null;
   /** Save the game now (synchronously). Called right before the app restarts to install. */
   save(): unknown;
+  /** The app is about to relaunch into the update: skip the splash on the next boot (resumeAfterUpdate.ts). */
+  markResume?(): void;
+  /** That relaunch is off (cancelled, failed, or Play never restarted): the next launch is normal. */
+  clearResume?(): void;
   /** Draw the pill. */
   render(v: UpdateView): void;
   log?(outcome: string, source?: string): void;
@@ -116,6 +120,8 @@ export class UpdateController {
   }
 
   private log(outcome: string, source?: string) { try { this.d.log?.(outcome, source); } catch { /* ignore */ } }
+  private markResume() { try { this.d.markResume?.(); } catch { /* the splash shows; harmless */ } }
+  private clearResume() { try { this.d.clearResume?.(); } catch { /* ignore */ } }
 
   async init() {
     const b = this.d.bridge;
@@ -217,10 +223,12 @@ export class UpdateController {
     const b = this.d.bridge!;
     this.flowType = 'immediate';
     this.log('immediate_fallback');
+    this.markResume();
     try { this.d.save(); } catch { /* still try the update */ }
     let r: StartResult;
     try { r = await b.startImmediate(); } catch { r = { ok: false }; }
     if (!(r.ok && r.started)) {
+      this.clearResume();
       this.log('start_failed', r.reason ?? 'immediate');
       this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
       this.set('hidden');
@@ -230,7 +238,7 @@ export class UpdateController {
   onFlowResult(r: FlowResult) {
     if (this.flowType === 'immediate') {
       // Immediate: OK means Play installs and restarts by itself.
-      if (r.result !== 'ok') { this.snoozeUntil = this.now() + CANCEL_SNOOZE_MS; this.set('available'); }
+      if (r.result !== 'ok') { this.clearResume(); this.snoozeUntil = this.now() + CANCEL_SNOOZE_MS; this.set('available'); }
       return;
     }
     if (this.phase !== 'starting' && this.phase !== 'downloading') return;
@@ -238,10 +246,12 @@ export class UpdateController {
       this.log('accepted');
       if (this.phase === 'starting') this.set('downloading', this.progress);
     } else if (r.result === 'canceled') {
+      this.clearResume();
       this.log('canceled');
       this.snoozeUntil = this.now() + CANCEL_SNOOZE_MS;
       this.set('hidden');
     } else {
+      this.clearResume();
       this.log('failed', 'flow');
       this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
       this.set('hidden');
@@ -267,6 +277,7 @@ export class UpdateController {
         break;
       case 'failed':
       case 'canceled':
+        this.clearResume();
         this.log(s.status, 'download');
         this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
         this.set('hidden');
@@ -280,17 +291,21 @@ export class UpdateController {
     if (!b || this.completing) return;
     this.completing = true;
     this.set('downloaded');
+    // Flag first, then save: the relaunch goes straight back into the game from this save.
+    this.markResume();
     try { this.d.save(); } catch { /* the periodic save still ran; continue */ }
     let r: { ok: boolean; reason?: string };
     try { r = await b.complete(); } catch { r = { ok: false, reason: 'error' }; }
     if (!r.ok) {
+      this.clearResume();
       this.log('install_failed', r.reason);
       this.completing = false;
       this.set('restart');
     } else {
       this.log('installing');
       // Play restarts the process; if it has not within a while, offer a Restart tap.
-      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.completing = false; this.set('restart'); } }, 20000);
+      // (The game is still running, so the flag is cleared; a Restart tap sets it again.)
+      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.clearResume(); this.completing = false; this.set('restart'); } }, 20000);
     }
   }
 }
