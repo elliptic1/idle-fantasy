@@ -27,6 +27,8 @@ await page.waitForTimeout(2600);
 await page.mouse.click(200, 400);
 await page.waitForTimeout(1500);
 
+// The world clock is stepped by hand below (and the machine may be slow): QA only, no timeout backstop.
+await page.evaluate(() => { window.__idle.hudGold.timeoutMs = 1e9; });
 // Open a gold chest just ahead of the party (gear chests are skipped: reset and try the next one).
 const info = await page.evaluate(() => {
   const { world: w, game: g } = window.__idle;
@@ -45,18 +47,34 @@ const info = await page.evaluate(() => {
 });
 if (!info) throw new Error('no gold chest in 40 tries');
 console.log('opened', JSON.stringify(info));
-const shot = async (name, at) => { await page.waitForTimeout(at); await page.screenshot({ path: `${out}/${name}.png` }); const t = await page.evaluate(() => document.getElementById('gold').textContent); console.log(name, 'HUD gold', t); return t; };
-const T = { open: await shot('1-chest-opens-hud-unchanged', 700) };
-T.hover = await shot('2-coins-hover-hud-unchanged', 900);
-T.fly = await shot('3-coins-fly-to-gold-box', 750);
-T.pulse = await shot('4-coins-hit-box-pulse-counting', 330);
-T.after = await shot('5-after-pulse-new-total', 900);
+// The world clock is frozen and stepped by hand to each beat of the reveal (treasure.ts: lid pops at
+// 0.6 s, the coins rise and hover, then fly in over the last 0.7 s of 2.8 s), so a slow machine still
+// gets the right frames. The HUD keeps running on its own (frame loop, wall-clock count-up).
+await page.evaluate(() => {
+  const w = window.__idle.world, orig = w.update.bind(w);
+  w.update = () => {};
+  window.__stepTo = t => { const r = w.treasureReveal; let n = 0; while (r.opts && r.t < t && n++ < 2000) orig(1 / 60, 0); };
+  window.__finish = () => { const r = w.treasureReveal; let n = 0; while (r.opts && n++ < 2000) orig(1 / 60, 0); };
+});
+const hudText = () => page.evaluate(() => document.getElementById('gold').textContent);
+const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+const snap = async (name, opts = {}) => { await frames(); const t = await hudText(); await page.screenshot({ path: `${out}/${name}.png`, timeout: 180000, ...opts }); console.log(name, 'HUD gold', t); return t; };
+const T = {};
+await page.evaluate(() => window.__stepTo(0.9)); T.open = await snap('1-chest-opens-hud-unchanged');
+await page.evaluate(() => window.__stepTo(1.9)); T.hover = await snap('2-coins-hover-hud-unchanged');
+await page.evaluate(() => window.__stepTo(2.35)); T.fly = await snap('3-coins-fly-to-gold-box');
+await page.evaluate(() => window.__stepTo(2.7)); T.fly2 = await snap('3b-coins-reach-gold-box');
+await page.evaluate(() => window.__finish()); T.pulse = await snap('4-coins-hit-box-pulse');
+await page.waitForTimeout(1200);
+T.after = await snap('5-after-pulse-new-total');
 const log = await page.evaluate(() => window.__goldLog.join('\n'));
 writeFileSync(`${out}/timeline.txt`, `chest ${info.text}; before: ${JSON.stringify(info.before)}; right after open: ${JSON.stringify(info.after)}\n${log}\n`);
-// Count-up close-up: frames of the HUD box around the pulse, from a second chest.
-await page.evaluate(() => { const { world: w } = window.__idle; for (let i = 0; i < 40; i++) { w.openChest(1, w.ahead(2, 0)); if (w.treasureReveal.opts?.reward.kind === 'gold') return; w.reset(); } });
+// Close-up of the gold box as a bigger chest's coins land: frames through the pulse and count-up.
+await page.evaluate(() => { const { world: w, game: g } = window.__idle; for (let i = 0; i < 40; i++) { w.openChest(6, w.ahead(2, 0)); if (w.treasureReveal.opts?.reward.kind === 'gold') return; w.reset(); } });
 const box = await page.evaluate(() => { const r = document.getElementById('gold').closest('.stat').getBoundingClientRect(); return { x: Math.max(0, r.left - 30), y: Math.max(0, r.top - 20), width: r.width + 60, height: r.height + 40 }; });
-await page.waitForTimeout(2350);
-for (let i = 0; i < 8; i++) { await page.screenshot({ path: `${out}/6-hud-frame-${i}.png`, clip: box }); await page.waitForTimeout(90); }
+await page.evaluate(() => window.__stepTo(3.4));
+await snap('6-hud-frame-0-before', { clip: box });
+await page.evaluate(() => window.__finish());
+for (let i = 1; i < 8; i++) await snap(`6-hud-frame-${i}`, { clip: box });
 console.log(JSON.stringify(T));
 await browser.close(); await server.close();

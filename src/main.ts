@@ -439,7 +439,7 @@ world.events.on('castle_visited', e => noteTown(game, e, world.pos));
   world.interiorHooks.questsDone = () => quests?.system.st.claimed ?? 0;
 }
 // Local QA hook (headless screenshots / perf): only with ?qa in the URL. Nothing leaves the device.
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, hudGold, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
