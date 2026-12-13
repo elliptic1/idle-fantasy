@@ -16,6 +16,27 @@ and pushes it to the phone (retrying). Exit 0 means merged AND installed; anythi
 done: read the message, fix, re-run. Never fast-forward `big-world` by hand outside this script.
 Log: `~/if-integrate-log.txt` (one line per run), details in `~/if-integrate-logs/`.
 
+## Commit messages: add a `Player-note:` line (Play "What's new", Todd 2026-12-12)
+
+Every push to `big-world` uploads to the Play internal track, and its "What's new" text is built
+from the commits since the previous Play build by `scripts/whatsnew.mjs` (500-character limit,
+English, one `• ` bullet per change). Give every commit a trailer line in its message body:
+
+```
+Lava fields have lava: lava pools and rivers in the lava biome; lava is impassable (Todd 2026-12-12)
+
+Player-note: The lava fields now have glowing lava pools and rivers
+```
+
+- Player-facing change: `Player-note: <one short sentence a player understands>` (no file names,
+  no jargon, about 80 characters at most). Several `Player-note:` lines make several bullets.
+- Not player-facing (tests, CI, refactors, tooling, docs): `Player-note: none`.
+- Without the line the script guesses from the subject (drops `chore:`/`test:`/`CI:`/`refactor:`/
+  `docs:`/merge commits, strips `(Todd ...)` and the text after `;`), which is often clumsy.
+- Try it: `node scripts/whatsnew.mjs --base origin/big-world --out /tmp/wn` prints the notes for
+  your commits. The CI log shows them under "What's new", and the "Report Play track state" step
+  prints the `releaseNotes` Play stored for each release.
+
 ## Dev builds go to Todd's phone
 
 After **every** dev (debug) build, agents must run:

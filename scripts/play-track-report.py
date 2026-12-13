@@ -31,6 +31,11 @@ try:
         print("track", t.get("track"))
         for r in t.get("releases", []):
             print("  release name=%r status=%s versionCodes=%s userFraction=%s" % (r.get("name"), r.get("status"), r.get("versionCodes"), r.get("userFraction")))
+            notes = r.get("releaseNotes") or []
+            if not notes:
+                print("    releaseNotes: (none)")
+            for n in notes:
+                print("    releaseNotes %s: %s" % (n.get("language"), json.dumps(n.get("text", ""), ensure_ascii=False)))
     st, b = call("GET", "/edits/%s/bundles" % eid)
     print("uploaded bundles:", st, sorted(int(x["versionCode"]) for x in b.get("bundles", [])) if st == 200 else b)
     for tr in ("internal", "alpha", "beta"):

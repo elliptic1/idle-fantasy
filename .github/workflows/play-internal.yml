@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read   # read-only: find the previous successful run's commit for the What's new notes
 
 jobs:
   release:
@@ -22,6 +23,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, so the What's new notes can list every commit since the last Play build
       - name: Compute version
         run: |
           echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
@@ -70,6 +73,26 @@ jobs:
           path: android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
 
+      # What's new (Play release notes, en-US, <= 500 chars) from the commits since the previous Play build:
+      # the head commit of the latest earlier successful run of this workflow on big-world. A commit's
+      # "Player-note: ..." line wins, "Player-note: none" hides it (see AGENTS.md). Never fails the release.
+      - name: What's new (release notes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?branch=big-world&status=success&per_page=50" \
+            --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | sort_by(.run_number) | last | .head_sha // empty" 2>/dev/null)
+          echo "Previous Play build commit: ${prev:-none found} (this build: $GITHUB_SHA)"
+          node scripts/whatsnew.mjs --base "$prev" --head "$GITHUB_SHA" --out whatsnew > /dev/null
+          if [ ! -s whatsnew/whatsnew-en-US ]; then
+            mkdir -p whatsnew && echo "Bug fixes and polish." > whatsnew/whatsnew-en-US
+          fi
+          echo "::group::What's new ($VERSION_NAME, vc$VERSION_CODE)"
+          cat whatsnew/whatsnew-en-US
+          echo "::endgroup::"
+          exit 0
+
       - name: Upload to Play internal testing
         uses: r0adkll/upload-google-play@v1
         with:
@@ -79,6 +102,7 @@ jobs:
           track: internal
           status: completed
           releaseName: ${{ env.VERSION_NAME }}
+          whatsNewDirectory: whatsnew
 
       - name: Report Play track state (read-only, diagnostic)
         if: always()
