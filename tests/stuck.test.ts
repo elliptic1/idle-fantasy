@@ -37,6 +37,7 @@ function setup(seed: number, fwd: number, side: number, open = false) {
   const W = w as unknown as Record<string, any>;
   W.dlog = new DecideLog(4000);
   W.nextChest = 1e9;
+  W.folk.update = () => {};   // [talk-zoom] about groups, chests and getting stuck: no folk to stop and talk to (the party now talks to everyone it meets, which moved the walk into the home town, where nothing spawns)
   for (let f = 0; f < 30 * 6; f++) { w.update(DT, 0); W.battle = null; }
   W.nextEnemy = 0; W.spawnWaits = 9;
   for (let f = 0; f < 30 * 40 && !W.enemy; f++) { w.update(DT, 0); W.battle = null; W.nextEnemy = W.enemy ? 1e9 : 0; W.spawnWaits = 9; }
@@ -52,7 +53,7 @@ const targetChanges = (W: Record<string, any>) => (W.dlog as DecideLog).entries(
 
 test('a chest right beside a passed-up group: the party gets the chest (or fights), no berth/chest flip-flop', () => {
   for (const seed of [7, 4242, 77]) for (const side of [0.3, -0.4]) {
-    const { w, W } = setup(seed, 6, side);
+    const { w, W } = setup(seed, 6, side, true);
     const e = W.enemy;
     // The chest one step past the group (the seed-7 stall: "berth Puffcap +1 (then chest)" <-> "chest").
     W.treasure = { p: W.ahead(7.2, side + 0.6), tier: 1 };
@@ -83,7 +84,7 @@ test('walking on past a passed-up group: a step-round is decided once and finish
 });
 
 test('stuck detector: no net progress escalates (replan, wider berth, then fight or walk on) and logs it', () => {
-  const { w, W } = setup(7, 4, 0.5);
+  const { w, W } = setup(7, 4, 0.5, true);
   // Pin the party where it stands, turning all the while (whatever holds it there, the detector must
   // notice: turning in place never counted for stalled()).
   W.steerToward = () => 1;

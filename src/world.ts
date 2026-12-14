@@ -77,7 +77,7 @@ import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlif
 import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as WildPose } from './bigworld/wildlife-draw';
 import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/layer';   // [lively] flowers, farms, folk at work
 import { actPose, drawHeld } from './bigworld/ambient/art';
-import { markTalked, npcDetour, NPC_CONE, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
+import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
@@ -621,8 +621,12 @@ export class World {
   private arrival: Arrival | null = null;
   /** [npc-talk] The party stopped to talk to someone: camera in on them, their line, camera out. */
   private chat: TalkScene | null = null;
-  /** [npc-talk] Who the party is walking over to, since when (s); folk it could not reach this session. */
-  private npcChase: { id: string; since: number } | null = null;
+  /** [npc-talk] Who the party is walking over to; seconds spent walking to each person (all chases add up, so two folk the goal flips between still run out); folk it could not reach this session. */
+  private npcChase: { id: string } | null = null;
+  private npcTried = new Map<string, number>();
+  private npcWalkAt = 0;
+  /** [talk-zoom] The person the party is stepping over to ahead of a chest or a fight (NPC_NEAR). */
+  private greeting: string | null = null;
   private npcUnreachable = new Set<string>();
   private arrivalAt: { x: number; y: number } | null = null;
   /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
@@ -2171,7 +2175,12 @@ export class World {
       if (parked && (this.longOn || this.detourSide || this.bent)) this.endDetour();
       const way = this.longOn && !parked ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
       const folk = this.chat || climbing ? null : this.npcGoal();
-      if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
+      // [talk-zoom] Someone right by the way is greeted before a chest or a fight it has not been told to go for
+      // (Todd 2026-12-13: "the person is turning towards them and watches them, but the party just walks away").
+      const greetFirst = folk && !goal?.tapped && angle(folk.p, this.pos) * RADIUS <= NPC_NEAR + (this.greeting === folk.id ? 3 : 0);   // a little give once on the way (they amble)
+      this.greeting = greetFirst ? folk.id : null;
+      if (greetFirst) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name} (on the way)`; }
+      else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
       else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
       else if (!climbing && this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
@@ -2823,18 +2832,36 @@ export class World {
 
   /**
    * [npc-talk] Someone not yet talked to within NPC_DETOUR tiles, for the autopilot to walk over to.
-   * One it has chased for 40 s without getting there (across a river, up a cliff) is left be this session.
-   * Not while a monster is near (the party deals with, or walks round, that first), and never turning
-   * back for someone already walked past (only folk within NPC_CONE of ahead, or the one it is going to).
+   * One it has spent NPC_GIVE_UP s walking to without getting there (across a river, up a cliff) is left be
+   * this session. Not while a monster is close or after the party (foeBusy: it deals with that first), and
+   * never turning back for someone already walked past (only folk within NPC_CONE of ahead, or the one it
+   * is going to). [talk-zoom] Everyone counts now, farmers and a town's gossips too (they were tap-only, and
+   * a monster anywhere within 24 tiles used to call off every talk: most folk were walked straight past).
    */
   private npcGoal() {
-    if (this.foeNear) { this.npcChase = null; return null; }   // never off to chat with monsters about
-    const ahead = (f: Folk) => { const l = this.local(f.p); return Math.abs(Math.atan2(l.side, l.fwd)) <= NPC_CONE; };
-    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, f => !!f.role || this.npcUnreachable.has(f.id) || (f.id !== this.npcChase?.id && !ahead(f)));   // [lively] farmers and gossips: tap to chat, no detour
+    if (this.foeBusy) { this.npcChase = null; return null; }   // never off to chat with a monster about
+    // [talk-zoom] Someone within NPC_BESIDE (watching the party, after a fight or another talk) is near enough to step back to.
+    const ahead = (f: Folk) => { const l = this.local(f.p); return Math.abs(Math.atan2(l.side, l.fwd)) <= NPC_CONE || Math.hypot(l.side, l.fwd) <= NPC_BESIDE; };
+    const n = npcDetour(this.game, this.folk.folk.values(), this.pos, f => this.npcUnreachable.has(f.id) || (f.id !== this.npcChase?.id && !ahead(f)));
     if (!n) { this.npcChase = null; return null; }
-    if (this.npcChase?.id !== n.id) this.npcChase = { id: n.id, since: this.clock };
-    else if (this.clock - this.npcChase.since > 40) { this.npcUnreachable.add(n.id); this.npcChase = null; return null; }
+    if (this.npcChase?.id !== n.id) this.npcWalkAt = this.clock;
+    this.npcChase = { id: n.id };
+    const t = (this.npcTried.get(n.id) ?? 0) + Math.min(0.5, Math.max(0, this.clock - this.npcWalkAt));
+    this.npcWalkAt = this.clock;
+    this.npcTried.set(n.id, t);
+    if (t > NPC_GIVE_UP) { this.npcUnreachable.add(n.id); this.npcChase = null; this.decide('npc', `could not reach ${n.name}: left be`); return null; }
     return n;
+  }
+
+  /**
+   * [talk-zoom] A monster that calls off a talk: one the player tapped, one chasing the party, one it means
+   * to fight within FOE_CLOSE tiles, or any right at hand. A passive group it passes up is no reason not to talk.
+   */
+  private get foeBusy() {
+    const e = this.enemy;
+    if (!e || e.left || e.swat) return false;
+    const d = angle(e.p, this.pos) * RADIUS;
+    return !!e.tapped || !!e.chase || d < FOE_CLOSE / 3 || (d < FOE_CLOSE && this.worthFighting(e));
   }
 
   /** [npc-talk] Start the talk scene on reaching someone new; step it; end it (the walk goes on). */
@@ -2849,9 +2876,9 @@ export class World {
       if (c.done) { this.chat = null; if (this.talker === c.id) { this.talk = null; this.talker = null; } }
       return;
     }
-    if (this.battle || this.travel || this.opening || this.arrival || this.foeNear || this.clock < this.manualUntil || this.hold) return;
+    if (this.battle || this.travel || this.opening || this.arrival || this.foeBusy || this.clock < this.manualUntil || this.hold) return;
     for (const n of this.folk.folk.values()) {
-      if (n.role || angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;   // [lively] farmers and gossips only talk when tapped
+      if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
       this.talkToNpc(n);
       const s = this.chat = new TalkScene(n.id);
       if (this.talk) this.talk.t = s.left;
@@ -3721,7 +3748,7 @@ export class World {
   private talkToNpc(n: Folk) {
     const g = this.game, w = g.world!;
     this.talker = n.id;
-    if (!n.role) markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again ([lively] extras never enter the save)
+    markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
     const rare = raresOf(familyOf(this.palette))[0]?.name;

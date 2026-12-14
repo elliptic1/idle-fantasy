@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, readSave } from '../src/economy';
-import { markTalked, npcDetour, NPC_DETOUR, talkedTo, TalkScene, TALK_OUT, TALK_SECS, TALK_ZOOM } from '../src/bigworld/npc-talk';
+import { markTalked, npcDetour, NPC_DETOUR, NPC_GIVE_UP, talkedTo, TalkScene, TALK_OUT, TALK_SECS, TALK_ZOOM } from '../src/bigworld/npc-talk';
 import { walk, norm, RADIUS, type V3 } from '../src/bigworld/sphere';
 
 const at = (tiles: number): V3 => walk(norm([1, 0, 0]), norm([0, 1, 0]), tiles).p;
@@ -93,4 +93,69 @@ test('in the world: the party walks over to a traveller off its line, zooms in w
   // Back beside them later: no second talk, no detour.
   const n = W.folk.get(id); n.p = W.ahead(1, 0);
   for (let f = 0; f < 60; f++) { w.update(1 / 30, 0); assert.equal(W.chat, null, 'never a second talk scene'); }
+});
+
+// ---- [talk-zoom] Todd, 2026-12-13: "a lot of times they'll just run past the person ... the person is
+// turning towards them and watches them, but the party just walks away". The cause: a monster anywhere
+// within 24 tiles (one nearly always is) called off every talk, and farmers and a town's gossips were never
+// walked to. Now only a close monster, a chase or a tapped foe does, everyone counts, and a person it
+// cannot reach is given up on after NPC_GIVE_UP s of trying (no circling).
+async function fresh(seed: number) {
+  const { World } = await import('../src/world');
+  const g = newGame(0, seed);
+  const w = new World({ width: 0, height: 0, getContext: () => stub } as never, g, new Proxy({}, { get: () => () => {} }) as never);
+  const W = w as any; W.nextEnemy = 1e9; W.nextChest = 1e9; W.manualUntil = 0;
+  for (const q of W.chart.pois) if (q.kind === 'lair') W.lairBlock.set(q.id, 1e12);
+  for (let i = 0; i < 3; i++) w.update(1 / 30, 0);
+  W.folk.folk.clear();
+  W.folk.update = () => {};
+  return { g, w, W };
+}
+
+test('talk-zoom: a passed-up monster 16 tiles off no longer stops the party talking to a farmer by the way', async () => {
+  const { g, w, W } = await fresh(7);
+  w.qaSpawn('npc');
+  const n = W.folk.get('qa#0'); n.role = 'farmer';   // farmers were tap-only before
+  w.qaSpawn('foe');   // a passive group the party ignores
+  const foeAt: V3 = W.ahead(2, 16);
+  let talked = false;
+  for (let f = 0; f < 30 * 30 && !talked; f++) {
+    if (W.enemy) W.enemy.p = foeAt;   // it stays where it is
+    w.update(1 / 30, 0);
+    talked = W.chat?.id === 'qa#0';
+  }
+  assert.ok(talked, 'the party walked over and talked');
+  assert.ok(talkedTo(g, 'qa#0'));
+});
+
+test('talk-zoom: a monster it means to fight, close by, still calls the talk off', async () => {
+  const { w, W } = await fresh(7);
+  w.qaSpawn('npc'); w.qaSpawn('foe');
+  W.enemy.pick = { choice: 'fight', why: 'test' };   // one it means to fight
+  for (let f = 0; f < 30 * 6; f++) {
+    if (W.enemy) W.enemy.p = W.ahead(5, 4);   // 6.4 tiles off, always
+    w.update(1 / 30, 0);
+    assert.notEqual(W.chat?.id, 'qa#0', 'no talk with a monster at hand');
+  }
+});
+
+test('talk-zoom: someone it cannot reach is given up on (no circling), and the walk goes on', async () => {
+  const { w, W } = await fresh(7);
+  w.qaSpawn('npc');
+  const n = W.folk.get('qa#0');
+  const { angle } = await import('../src/bigworld/sphere');
+  let chasing = 0, after = 0, moved = 0, gaveUp = -1;
+  for (let f = 0; f < 30 * 60; f++) {
+    n.p = W.ahead(3, 2.5);   // always a few steps off, like someone across a stream
+    const before: V3 = W.pos;
+    w.update(1 / 30, 0);
+    const on = W.npcChase?.id === 'qa#0';
+    if (on) chasing++;
+    if (gaveUp < 0 && W.npcUnreachable.has('qa#0')) gaveUp = f;
+    if (gaveUp >= 0) { if (on) after++; moved += angle(before, W.pos) * RADIUS; }
+    assert.equal(W.chat, null);
+  }
+  assert.ok(gaveUp > 0 && gaveUp / 30 <= NPC_GIVE_UP + 1, `gave up after ${(gaveUp / 30).toFixed(1)} s`);
+  assert.equal(after, 0, 'never chased again');
+  assert.ok(moved > 5, `walked on (${moved.toFixed(1)} tiles)`);
 });

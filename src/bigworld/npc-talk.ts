@@ -18,6 +18,17 @@ import { angle, RADIUS, type V3 } from './sphere';
 
 /** An NPC this close (tiles) and not yet talked to pulls the party over (= an untapped chest's pull). */
 export const NPC_DETOUR = 16;
+/**
+ * [talk-zoom] Someone this close (tiles) is greeted before an untapped chest or a fight on the way: the
+ * party was walking past folk who stopped and turned to watch it go by (Todd 2026-12-13).
+ */
+export const NPC_NEAR = 6;
+/** [talk-zoom] Someone this close (tiles) is walked back to even if just passed (they stand watching the party). */
+export const NPC_BESIDE = 4;
+/** [talk-zoom] A monster this close (tiles) calls off a talk (it used to be any within 24, nearly always). */
+export const FOE_CLOSE = 8;
+/** [talk-zoom] Seconds of walking to one person (all tries added up) before it is left be this session. */
+export const NPC_GIVE_UP = 25;
 /** Within this (tiles) of them the talk starts. */
 export const TALK_REACH = 1.7;
 /** Camera ease in, hold (reading time) and ease out, seconds. */
