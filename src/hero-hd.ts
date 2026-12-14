@@ -48,6 +48,9 @@ export const POSE = {
   VICTORY: 12, CHEER: 13, THRUST: 14, KNEEL: 15, IDLE: 16, WALK: 24,
   /** GB-137 campfire: sitting low by the fire, hands on the knees; hands out to the warmth; a stretch-and-yawn; a sleepy nod. */
   SIT: 32, WARM: 33, STRETCH: 34, NOD: 35,
+  /** Ship crew (bigworld/deck.ts): hands on the wheel (and a turn either way); hauling a line hand over
+   * hand (2 frames); trimming the sheet (2); a telescope or a sextant to the eye; paddling (4, seated). */
+  HELM: 36, HELM_L: 37, HELM_R: 38, HAUL: 39, TRIM: 41, SCOPE: 43, SEXTANT: 44, PADDLE: 45,
 } as const;
 
 /** The 1.0 pose (0-5) closest to any pose id, for the classic 1x sprites. */
@@ -56,7 +59,8 @@ export function legacyPose(p: number): number {
   if (p >= POSE.WALK && p < POSE.WALK + 8) return (p - POSE.WALK) >> 1;
   if (p >= POSE.IDLE && p < POSE.IDLE + 4) return 0;
   if (p === POSE.WIND || p === POSE.VICTORY || p === POSE.CHEER) return 4;
-  if (p === POSE.KO || (p >= POSE.SIT && p <= POSE.NOD)) return 0;
+  if (p === POSE.HAUL || p === POSE.HAUL + 1 || p === POSE.SCOPE) return 4;
+  if (p === POSE.KO || (p >= POSE.SIT && p <= POSE.PADDLE + 3)) return 0;
   return 5;
 }
 
@@ -164,6 +168,42 @@ function makePose(p: number): HdPose {
       if (p === POSE.STRETCH) { P.hl = [-5.4, -21]; P.hr = [5.4, -21.5]; P.hdy = -0.5; P.hairUp = 1; P.flare = 0.5; }
       if (p === POSE.NOD) { P.hdy = 1.5; P.hdx = 0.3; }
       break;
+    case POSE.HELM: case POSE.HELM_L: case POSE.HELM_R: {
+      // both hands forward on the spokes (reaching away from the camera), the wheel turned a little
+      const t = p === POSE.HELM_L ? -1 : p === POSE.HELM_R ? 1 : 0;
+      P.hl = [-4, -12 + t * 1.5]; P.hr = [4, -12 - t * 1.5]; P.farL = true; P.farR = true;
+      P.lean = t * 0.5; P.sway = -t * 0.5; P.hdx = t * 0.5;
+      break;
+    }
+    case POSE.HAUL: case POSE.HAUL + 1: {
+      // hand over hand up the line: one hand high, the other low, then swap; the body dips on the pull
+      const a = p === POSE.HAUL ? 1 : -1;
+      P.hl = [-1.5, a > 0 ? -21.5 : -15.5]; P.hr = [1.5, a > 0 ? -15.5 : -21.5]; P.farL = true; P.farR = true;
+      P.bob = a > 0 ? 0 : 0.5; P.sway = 0.5 * a; P.hairUp = a > 0 ? 1 : 0; P.hdy = -0.5;
+      break;
+    }
+    case POSE.TRIM: case POSE.TRIM + 1: {
+      // leaning back on the sheet, both fists together at the chest; the second frame takes in a hand
+      const a = p === POSE.TRIM ? 0 : 1;
+      P.hl = [-2.5, -13 - a * 2]; P.hr = [2.5, -11.5 + a]; P.farL = true; P.farR = true;
+      P.lean = -0.5; P.bob = 0.5 * a; P.fl = { x: -2.6, fwd: -0.6, lift: 0 }; P.fr = { x: 2.6, fwd: 0.6, lift: 0 };
+      break;
+    }
+    case POSE.SCOPE: case POSE.SEXTANT:
+      // an instrument to the eye: both hands up at the face, elbows out
+      P.hl = [-3, p === POSE.SCOPE ? -21 : -19.5]; P.hr = [3.5, p === POSE.SCOPE ? -22.5 : -20.5]; P.farL = true; P.farR = true;
+      P.hdy = -0.5; P.hairUp = 0.5;
+      break;
+    case POSE.PADDLE: case POSE.PADDLE + 1: case POSE.PADDLE + 2: case POSE.PADDLE + 3: {
+      // seated low (the campfire sit), the paddle stroke on the right: reach, pull, recover, lift
+      const k = p - POSE.PADDLE;
+      P.bob = 4; P.kneel = true; P.hdy = 0.5; P.sway = 0.5; P.hair = 0.3;
+      P.fl = { x: -2.4, fwd: 1.2, lift: 0 }; P.fr = { x: 2.6, fwd: 1.4, lift: 0 };
+      const top = [[-1, -17], [-2, -15], [-1.5, -14], [-0.5, -16.5]][k], low = [[5.5, -9], [6, -7], [5.5, -6.5], [5, -8.5]][k];
+      P.hl = top as [number, number]; P.hr = low as [number, number]; P.farL = k === 0; P.farR = k === 0;
+      P.lean = [0.5, 0, -0.5, 0][k]; P.hdx = [0.5, 0, -0.5, 0][k];
+      break;
+    }
     case POSE.KO:
       P.ko = true;
       P.hr = [6.5, -7]; P.hl = [-7, -6];

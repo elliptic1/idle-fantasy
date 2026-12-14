@@ -58,6 +58,7 @@ import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, 
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
+import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
@@ -574,6 +575,8 @@ export class World {
   private boat = false;
   private boatT = 0;
   private nextWave = 0;
+  /** The crew at work afloat (bigworld/deck.ts): the scene, eased each frame (bow yaw, lee side). */
+  private deck: DeckScene | null = null;
   /**
    * Water traversal (2026-12-11, water.ts): the walking chart read as water kinds (land, shallow, lake,
    * ocean) and as walking tiles (deep water the party may not enter yet is blocked), rebuilt with the
@@ -3167,6 +3170,7 @@ export class World {
     const wet = WATER[this.chart.tileAt(this.pos)] === 1 || under === WaterKind.Shallow;
     const want = !this.boat && wet && modeFor(under, true) === 'wade' ? this.depthAt(this.pos) : 0;
     this.wade += (want - this.wade) * Math.min(1, dt * 4);
+    if (this.boatT > 0) this.deckScene(dt); else this.deck = null;   // ashore: roles are read afresh next voyage
   }
 
   // ---- water traversal (2026-12-11): water kinds, gating, the airship and the makers -------------
@@ -4989,8 +4993,8 @@ export class World {
       } else if (this.boatT > 0.5) {
         // At sea (t373u): while a fight is staged the battle party stands in for the little crew, so
         // the boat and its riders fade out as the stage comes in and back in as it leaves.
-        const bs = proj(pc.x, pc.y);
-        if (bs) for (let i = 0; i < 4; i++) { const seat = boatPose(i); this.heroAt[i] = { x: bs.x + seat.x * hs, y: bs.y + seat.y * hs, d: bs.d }; }
+        const bs = proj(pc.x, pc.y), spots = crewSpots(this.deck ?? this.deckScene(0), this.deckSpots);
+        if (bs) for (let i = 0; i < 4; i++) this.heroAt[i] = { x: bs.x + spots[i].x * hs, y: bs.y + spots[i].y * hs, d: bs.d };
         const crew = 1 - sf;
         if (crew > 0.01) this.drawBoat(at, bs, hs, crew);
         // Just after a fight: the battle party eases back toward its seats and fades as the boat returns.
@@ -5625,8 +5629,9 @@ export class World {
       const r = norm(cross(u, p));
       const ai = Math.atan2(dot(fi, r), dot(fi, u));
       const a = camAim(Math.atan2(dot(b, r), dot(b, u)), ai);
-      // Afloat or aloft the vessel is drawn from behind only: the camera stays at its stern (the old law).
-      const vessel = this.boat || !!this.flight;
+      // Aloft the airship is drawn from behind only: the camera stays at its stern (the old law). Afloat
+      // the ship turns to its heading (deck.ts), so the view trails it through a turn like the walk.
+      const vessel = !!this.flight;
       let step: number;
       if (vessel) { step = camStep(a, dt); looseReset(this.loose); }
       else step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
@@ -5685,13 +5690,27 @@ export class World {
   private drawBoat(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number, alpha: number) {
     const ctx = this.ctx;
     at(bs, hs, () => {
-      // Boarding and stepping off ease the vessel in and out (boatT 0.5..1), sliding up from the water.
-      const k = clamp((this.boatT - 0.5) * 2, 0, 1);
-      ctx.globalAlpha = alpha * (0.35 + 0.65 * k);
-      ctx.translate(0, Math.round((1 - k) * 4));
-      this.drawVehicleSprite(this.vessel, this.moving, alpha);
+      // Boarding and stepping off (boatT 0.5..1): the vessel rises from the water and fades in, and the
+      // heroes hop between the waterline and their stations (deck.ts).
+      ctx.globalAlpha = alpha;
+      if (this.deck) drawDeck(ctx, this.deck);
       ctx.globalAlpha = 1;
     }, 0, true);
+  }
+
+  private deckSpots: { x: number; y: number }[] = [];
+  /** The deck scene, stepped with the update: the bow eased round to the heading (the view trails it), the sails to leeward of a steady east wind. */
+  private deckScene(dt: number): DeckScene {
+    const p = this.pos, g = this.game;
+    const d = this.deck ??= { g, kind: this.vessel, yaw: 0, turn: 0, lee: 1, clock: 0, moving: false, night: false, roles: crewRoles(g.heroes.map(h => h.job)), aboard: 0 };
+    const want = this.relToView(p, this.heading), toYaw = Number.isFinite(want) ? want : 0;
+    d.yaw += clamp((toYaw - d.yaw) * Math.min(1, dt * 5), -1.6 * dt, 1.6 * dt);
+    d.turn += (clamp(d.yaw * 2, -1, 1) - d.turn) * Math.min(1, dt * 4);
+    const east = tangent(p, cross([0, 0, 1], p)), wind = Number.isFinite(east[0]) ? Math.sin(this.relToView(p, east) - toYaw) : 0;
+    const side = Math.abs(wind) > 0.25 ? Math.sign(wind) : Math.sign(d.lee) || 1;
+    d.lee += clamp(side - d.lee, -dt * 1.2, dt * 1.2);
+    d.kind = this.vessel; d.g = g; d.clock = this.clock; d.moving = this.moving; d.night = this.light.night > 0.5; d.aboard = clamp((this.boatT - 0.5) * 2, 0, 1);
+    return d;
   }
 
   /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
