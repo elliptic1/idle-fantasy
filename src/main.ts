@@ -2401,6 +2401,7 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => game.battleMusic !== false ? 'Battle music: on' : 'Battle music: off', () => { game.battleMusic = game.battleMusic === false; setBattleMusic(game.battleMusic); sfx('select'); analytics.settingChange('battle_music', game.battleMusic); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
+    toggle(() => fpsOn ? 'FPS meter: on' : 'FPS meter: off', () => { fpsOn = !fpsOn; storage.setItem(FPS_KEY, fpsOn ? '1' : '0'); fpsSince = 0; sfx('select'); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); analytics.settingChange('spell_effects', vfxReduced() ? 'reduced' : 'full'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
     toggle(() => game.keepAwake !== false ? 'Keep screen on: on' : 'Keep screen on: off', () => { game.keepAwake = game.keepAwake === false; keepAwake.setEnabled(game.keepAwake); save(); sfx('select'); analytics.settingChange('keep_screen_on', game.keepAwake); }),
@@ -3039,11 +3040,29 @@ function syncHoldChip() {
   holdChip.style.setProperty('--frac', v.frac.toFixed(3));
   holdChip.style.setProperty('--rel', v.rel.toFixed(2));
 }
+// FPS readout (Todd 2026-12-14: "put a frames per second display in the top corner"): frames per
+// second over the last half second, the quality level (bigworld/quality.ts) and the draw distance in
+// tiles. Settings > FPS meter; on by default for now (internal builds).
+const FPS_KEY = 'idle-fantasy.fps';
+let fpsOn = storage.getItem(FPS_KEY) !== '0';
+const fpsEl = byId('fps');
+let fpsFrames = 0, fpsSince = 0;
+function tickFps(now: number) {
+  fpsFrames++;
+  if (now - fpsSince < 500) return;
+  const fps = Math.round(fpsFrames * 1000 / (now - fpsSince)), q = world.quality;
+  fpsFrames = 0; fpsSince = now;
+  fpsEl.hidden = !fpsOn;
+  if (!fpsOn) return;
+  fpsEl.textContent = world.interior ? `${fps} fps` : `${fps} fps · q${q.lvl} · ${Math.round(q.far / 10) * 10}`;
+  fpsEl.toggleAttribute('data-slow', fps < 50);
+}
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
   previous = now;
   if (!active) return;
+  const work0 = performance.now();
   // A new game's party waits at the world start (no walking, no fights, no XP, no world clock) until
   // the first story and the hometown opening are over; a replay of the opening holds it too. Every
   // game is held while the title splash is up (Todd: no gameplay until the splash is tapped).
@@ -3072,6 +3091,9 @@ function frame(now: number) {
   if (hudGold.holding || hudGold.counting(now)) showGold(now);   // chest gold counting up at the pulse
   setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
   world.draw();
+  // Adaptive quality runs on the frame's whole main-thread work (update + draw), not the clock.
+  world.tuneFrame(performance.now() - work0, now / 1000);
+  tickFps(now);
   canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
   if (playing && track !== 'camp') {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';

@@ -1037,6 +1037,8 @@ export interface SkyCell {
   h: number; water: boolean; mountain: boolean; forest: boolean; snow: boolean; palA: number; palB: number; mix: number;
   /** Grove cover 0..1 (flora.ts zones x biome richness), set by the Heightfield: the far canopy (horizon.ts). */
   grove?: number;
+  /** Heightfield frame the cell was computed on (far cells fade in from the sky, not pop in). */
+  born?: number;
 }
 const skyOne = new Float32Array(NF);
 /** Low-res heightfield cell (face, ci, cj): sampled at its lattice corner from the same fields as the tiles. */

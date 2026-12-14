@@ -54,8 +54,26 @@ const LAVA_RAMP = [[96, 18, 10], [150, 30, 12], [200, 52, 14], [236, 86, 18], [2
 /** Occlusion depth bins (tiles): geometric, 4 .. ~1300. */
 export const NB = 40;
 const BD = Float32Array.from({ length: NB }, (_, k) => 4 * Math.pow(1.16, k));
-/** Far-field view distance (tiles) at full quality. */
-export const FAR_MAX = 700;
+/**
+ * Far-field view distance (tiles) at full quality. Todd 2026-12-14 ("I can see we're approaching a
+ * mountain and it's not there, then all of a sudden it is there"): 700 -> 2000. Past ~700 tiles the far
+ * march costs little (its depth steps grow with distance; under 10% of the ground render at 2000).
+ */
+export const FAR_MAX = 2000;
+/** The last share of the far field fades into the sky, so ground entering view at the far edge melts in. */
+export const FAR_FADE = 0.3;
+/** Frames over which a newly computed far cell fades in from the sky (after a turn or a jump). */
+export const CELL_FADE = 20;
+/**
+ * Aerial perspective eases off toward full haze (k -> k (1 - HAZE_EASE k^2)): distant ranges keep a
+ * little of their own colour, so big mountains read as pale silhouettes from far away instead of
+ * vanishing into one flat haze colour.
+ */
+export const HAZE_EASE = 0.2;
+/** Largest far-march depth step (tiles): a peak 2000 tiles off is not skipped between samples. */
+const FAR_STEP_MAX = 40;
+/** Past this depth the far march leaves half the frame's heightfield budget to nearer cells. */
+const FAR_RESERVE_D = 700;
 
 const hash3 = (s: number, x: number, y: number) => {
   let v = (s ^ Math.imul(x, 0x45d9f3b) ^ Math.imul(y, 0x27d4eb2d)) >>> 0;
@@ -335,6 +353,22 @@ export class Ground3D {
     return Math.hypot(a[k + 1] - a[k - 1], a[k + WIN] - a[k - WIN]) / 8;
   }
 
+  /** Far samples the last frame found without their heightfield cells (walking on adds a few a frame; a jump, thousands). */
+  private hfMiss = 1e9;
+  /** Compute missing heightfield cells ring by ring (nearest first) along a fan of rays across the view. */
+  private prewarm(hf: Heightfield, c: Cam, p: V3, fw: V3, rt: V3, far: number) {
+    const q = this.q2, RAYS = 24;
+    for (let d = 90; d < far && hf.budget > 0; d += Math.max(12, d * 0.03)) {
+      for (let i = 0; i <= RAYS && hf.budget > 0; i++) {
+        const u = d - c.dp, L = ((i / RAYS) * VW - CX) / c.f * d, dist = Math.hypot(u, L);
+        const a = dist / RADIUS, cs = Math.cos(a), sn = Math.sin(a) / (dist || 1);
+        q[0] = p[0] * cs + (fw[0] * u + rt[0] * L) * sn;
+        q[1] = p[1] * cs + (fw[1] * u + rt[1] * L) * sn;
+        q[2] = p[2] * cs + (fw[2] * u + rt[2] * L) * sn;
+        hf.sample(q);
+      }
+    }
+  }
   /** Per column: the camera depth where the near field (the tile chart) stopped. */
   private readonly nearEnd = new Float32Array(VW);
   /** How far the detailed ground reaches in the column at screen x (props past it would float). */
@@ -391,6 +425,13 @@ export class Ground3D {
     const clock = inp.clock, ripple = Math.floor(clock * 3);
     const h0 = inp.h0, vz = c.vz, f = c.f, ch = c.h, hy = c.hy;
     const p = inp.p, fw = inp.fwd, rt = inp.right, hf = inp.hf;
+    // Heightfield budget the far march leaves to nearer cells (see FAR_RESERVE_D).
+    const farRes = Number.isFinite(hf.budget) ? Math.floor(hf.budget / 2) : 0;
+    /** A pixel blended toward the sky row behind it (k 0..1). */
+    const skyMix = (v: number, row: number, k: number) => {
+      const sv = skyRow[row];
+      return pack((v & 255) + ((sv & 255) - (v & 255)) * k, (v >>> 8 & 255) + ((sv >>> 8 & 255) - (v >>> 8 & 255)) * k, (v >>> 16 & 255) + ((sv >>> 16 & 255) - (v >>> 16 & 255)) * k);
+    };
 
     // Sky rows: top -> middle -> horizon colour, reaching the horizon a little below the flat line.
     const skyEnd = hy + 40;
@@ -890,6 +931,11 @@ export class Ground3D {
         if (w && lit > 0.05) { const m = (150 * lit) | 0; for (let kk = 0; kk < step && sx + kk < VW; kk++) emit[o + kk] = m; this.emitN++; }
       }
     };
+    // A cold heightfield (after a jump or a quick turn, the last frame had many cells missing): spend this
+    // frame's cell budget nearest first across the whole view, so the far field fills in evenly from
+    // near to far, not column by column from the left with a haze wall over the rest.
+    if (this.hfMiss > 64 && Number.isFinite(hf.budget)) this.prewarm(hf, c, p, fw, rt, inp.far);
+    this.hfMiss = 0;
     for (let sx = 0; sx < VW; sx += step) {
       const lx = (sx + step * 0.5 - CX) / f;
       // Chart step per tile of depth along this column.
@@ -1004,7 +1050,7 @@ export class Ground3D {
         continue;
       }
       if (ytop > 0) {
-        const far = inp.far, q = this.q, farK = inp.farStep ?? 1;
+        const far = inp.far, q = this.q, farK = inp.farStep ?? 1, fade0 = far * (1 - FAR_FADE), fadeW = far * FAR_FADE;
         let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d, litS = 0, lastCol = 0;
         /** Sample the heightfield at depth dd along this column (into q). */
         const sampleAt = (dd: number) => {
@@ -1013,7 +1059,9 @@ export class Ground3D {
           q[0] = p[0] * cs + (fw[0] * u + rt[0] * L) * sn;
           q[1] = p[1] * cs + (fw[1] * u + rt[1] * L) * sn;
           q[2] = p[2] * cs + (fw[2] * u + rt[2] * L) * sn;
-          return hf.sample(q);
+          const sm = hf.sample(q, dd > FAR_RESERVE_D ? farRes : 0);
+          if (!sm) this.hfMiss++;
+          return sm;
         };
         /** Draw a far sample if it rises above the silhouette; returns how many rows it raised. */
         const drawFar = (dd: number, h: number, sm: SkySample) => {
@@ -1025,9 +1073,16 @@ export class Ground3D {
           const ys = hy + f * (ch + drop(c, dd) - (h - h0) * vz - hc) / dd;
           const yi = ys < 0 ? 0 : Math.round(ys);
           if (yi >= ytop) return 0;
+          // Draw distance (2026-12-14): toward the far edge, and for a cell computed only a few frames
+          // ago, the sample melts into the sky behind it, so nothing pops into view.
+          let toSky = 0;
+          if (dd > fade0) { const t = Math.min(1, (dd - fade0) / fadeW); toSky = t * t * (3 - 2 * t); }
+          const age = hf.frame - sm.born;
+          // (Not near by: ground a few hundred tiles off fading from sky colour would read as a hole.)
+          if (age < CELL_FADE && dd > 350) toSky = Math.max(toSky, (1 - age / CELL_FADE) * Math.min(1, (dd - 350) / 350));
           // A ridge seen over a nearer one: a faint lit line along the nearer crest, so ranges read
           // as layers fading into the haze instead of one flat cut-out (t382u).
-          if (dd > dDrawn * 1.3 + 4) rim(sx, ytop, 1.22);
+          if (dd > dDrawn * 1.3 + 4) rim(sx, ytop, 1 + 0.22 * (1 - toSky));
           // Ground colour blended over the four surrounding cells (smoothstep weights, as the height).
           let c0 = 0, c1 = 0, c2 = 0, rock = 0;
           for (let i = 0; i < 4; i++) {
@@ -1072,7 +1127,7 @@ export class Ground3D {
             const a = rock * (dd >= 90 ? 0.68 : dd <= 10 ? 0.25 : 0.25 + (dd - 10) / 80 * 0.43);
             r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
           }
-          const k = 1 - Math.exp(-Math.max(0, dd - 16) / fogS);
+          const k0 = 1 - Math.exp(-Math.max(0, dd - 16) / fogS), k = k0 * (1 - HAZE_EASE * k0 * k0);
           r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
           const col = pack(r, g, b), span = ytop - yi;
           if (span > 4) {
@@ -1092,6 +1147,7 @@ export class Ground3D {
                 const sh = Math.min(0.8, below / Math.max(2, hc * rpt * 0.6)) * (1 - k);
                 cc = pack(r * kk2 + (UNDER[0] - r * kk2) * sh, g * kk2 + (UNDER[1] - g * kk2) * sh, b * kk2 + (UNDER[2] - b * kk2) * sh);
               }
+              if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
             }
@@ -1104,7 +1160,8 @@ export class Ground3D {
             const dr = lastCol ? (lastCol & 255) - r0 : 0, dg = lastCol ? (lastCol >>> 8 & 255) - g0 : 0, db = lastCol ? (lastCol >>> 16 & 255) - b0 : 0;
             for (let row = yi; row < ytop; row++) {
               const t = (row - yi) / span * 0.6;
-              const cc = row === yi ? pack(r0 * top, g0 * top, b0 * top) : pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
+              let cc = row === yi ? pack(r0 * top, g0 * top, b0 * top) : pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
+              if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
             }
@@ -1117,7 +1174,7 @@ export class Ground3D {
         while (d < far) {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const s = sampleAt(d) ?? (lastH < 0 ? { h: h0, c: null } : null);
-          const stepD = Math.max(1, d * 0.045 * farK);
+          const stepD = Math.max(1, Math.min(d * 0.045, FAR_STEP_MAX) * farK);
           if (s && !s.c) {
             // Far cells still loading: a hazy plain to the horizon rather than a gap of sky.
             const ys = hy + f * (ch + drop(c, d)) / d, yi = ys < 0 ? 0 : Math.round(ys);
@@ -1160,6 +1217,7 @@ export class Ground3D {
       }
     }
     this.smoothSkyline(step);
+    hf.frame++;
     if (step > 1) this.blendColumns(step);
     this.nearMax = nearMax;
     // ---- towns and castles past the blocks: the far pass ----

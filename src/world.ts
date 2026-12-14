@@ -29,7 +29,8 @@ import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
-import { Ground3D, FAR_MAX, type FarStruct } from './bigworld/ground3d';
+import { Ground3D, type FarStruct } from './bigworld/ground3d';
+import { newQuality, tuneQuality } from './bigworld/quality';
 import { peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
@@ -701,7 +702,7 @@ export class World {
   /** QA screenshots only: per-hero footstep trails in dungeons (null = off). */
   qaTrails: { x: number; y: number }[][] | null = null;
   private readonly heroAt: { x: number; y: number; d: number }[] = [];
-  private perf = { ema: 4, step: 1, far: FAR_MAX, at: 0 };
+  private perf = newQuality();
   private markList: SkyLandmark[] | null = null;
   private marksAt = -9;
   private marks: { lm: { p: V3; name: string }; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
@@ -4643,19 +4644,13 @@ export class World {
     return { rgb: mix(mix(skyHorizon, [196, 212, 236], 0.3), fog, 0.45), dist: 420 / (0.5 + fa * 3.2) };
   }
 
-  /** Adaptive quality: half-resolution columns and a shorter far field when frames run long. */
-  private tunePerf(ms: number) {
-    const q = this.perf;
-    q.ema += (ms - q.ema) * 0.08;
-    if (this.clock - q.at < 1.5) return;
-    // Ladder: full columns -> half -> far field 380 -> third-resolution columns; and back when fast.
-    if (q.ema > 7 && q.step === 1) { q.step = 2; q.at = this.clock; }
-    else if (q.ema > 7 && q.far > 380) { q.far = 380; q.at = this.clock; }
-    else if (q.ema > 7 && q.step === 2) { q.step = 3; q.at = this.clock; }
-    else if (q.ema < 2.4 && q.step === 3) { q.step = 2; q.at = this.clock; }
-    else if (q.ema < 2.4 && q.far < FAR_MAX) { q.far = FAR_MAX; q.at = this.clock; }
-    else if (q.ema < 2 && q.step === 2) { q.step = 1; q.at = this.clock; }
-  }
+  /**
+   * Adaptive quality (bigworld/quality.ts): main.ts reports each frame's main-thread work (update +
+   * draw, ms) at wall time `now` (s). Only the overworld view tunes it (interiors cost differently).
+   */
+  tuneFrame(ms: number, now: number) { if (!this.inside) tuneQuality(this.perf, ms, now); }
+  /** The quality level, columns per sample, draw distance and ground render time (the FPS readout). */
+  get quality(): { readonly lvl: number; readonly step: number; readonly far: number; readonly ground: number } { return this.perf; }
 
   /**
    * Pinch / wheel zoom: f > 1 pulls in. The default view is the close chase camera (0); pulling in
@@ -4747,12 +4742,16 @@ export class World {
     const haze = this.hazeOf(sky[2]);
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
-    this.hf.budget = sl > 0.05 ? 96 : 48;
+    // Far cells computed per frame (~10-20 us each on a phone): a 2000-tile view fills in about half a
+    // second after a turn or a jump, nearer cells first (ground3d.ts FAR_RESERVE_D), each fading in.
+    // A slow phone (quality level 3 and down) computes half as many per frame.
+    this.hf.budget = (sl > 0.05 ? 160 : 96) >> (this.perf.lvl >= 3 ? 1 : 0);
+    reach.far = Math.min(reach.far, 2600);   // the scout camera's extra reach, within the heightfield cache
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
     const lit = clamp(townLightLevel(this.light), 0, 1) * 0.85;
     g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right), propReach: this.propReach });
-    this.tunePerf(performance.now() - t0);
+    this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
     // The rainbow hangs opposite the sun in the world (rainbow.ts), so it is placed from the camera's

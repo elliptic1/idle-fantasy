@@ -110,6 +110,15 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 }
 .spot-cue::before { content: '\2726\00a0'; color: #fff1a8; }
 .spot-cue.show { animation: spot-cue 1.8s ease-out forwards; }
+/* FPS readout (Todd 2026-12-14): small, top-left, just under the HUD (the top-right holds Shop, the
+   gear and the zoom control); inside the safe area because the HUD it hangs from is. */
+.fps-meter {
+  position: absolute; top: calc(100% + 2 * var(--px)); left: calc(var(--sa-left) + var(--pad));
+  padding: 1px 4px; background: rgba(12, 14, 36, .55); color: #d8f0c8;
+  font: 700 10px/1.2 ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.fps-meter[data-slow] { color: #ffb070; }
+#game:has(#sheet[open]) .fps-meter { visibility: hidden; }
 @keyframes spot-cue { 0% { opacity: 0; } 12% { opacity: 1; } 65% { opacity: 1; } 100% { opacity: 0; } }
 .notice-dock {
   /* Clips the banner while it slides, so it looks like it rises out of (and sinks back into) the tab bar.

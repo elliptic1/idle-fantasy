@@ -45,37 +45,49 @@ export function pointAt(p: V3, up: V3, b: number, d: number): V3 {
 }
 
 /** A heightfield sample: height, nearest cell, and the four surrounding cells with their weights. */
-export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array }
+export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array; /** newest of the four cells' frames */ born: number }
 
-/** Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget. */
+/**
+ * Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget.
+ * `frame` counts rendered frames (Ground3D ticks it): a cell remembers the frame it was computed on, so
+ * the far field fades new cells in from the sky. Cells computed before the first frame count as old.
+ */
 export class Heightfield {
   private cells = new Map<number, SkyCell>();
   budget = Infinity;
-  constructor(readonly seed: number, readonly cap = 30000) {}
+  frame = 0;
+  // Draw distance (2026-12-14): a 2000-tile far field holds ~4-5k cells in view; room for turning round.
+  constructor(readonly seed: number, readonly cap = 60000) {}
 
-  cell(face: number, ci: number, cj: number): SkyCell | null {
+  /** A cell, computed now if the budget has more than `reserve` left (null while it waits). */
+  cell(face: number, ci: number, cj: number, reserve = 0): SkyCell | null {
     const max = N / SKY_CELL;
     ci = Math.max(0, Math.min(max, ci)); cj = Math.max(0, Math.min(max, cj));
     const key = (face * 1024 + ci) * 1024 + cj;
     const hit = this.cells.get(key);
     if (hit) return hit;
-    if (this.budget <= 0) return null;
+    if (this.budget <= reserve) return null;
     this.budget--;
     const c = skyCell(this.seed, face, ci, cj);
     c.grove = groveOf(this.seed, face, ci, cj, c);
+    c.born = this.frame > 0 ? this.frame : -1e9;
     this.cells.set(key, c);
     if (this.cells.size > this.cap) this.cells.delete(this.cells.keys().next().value!);
     return c;
   }
 
-  /** Bilinear height and the nearest cell's attributes at p (null while cells are still pending). */
-  sample(p: V3): SkySample | null {
+  /**
+   * Bilinear height and the nearest cell's attributes at p (null while cells are still pending).
+   * `reserve`: compute missing cells only while the frame's budget has more than this left (the far
+   * field keeps part of the budget for nearer cells).
+   */
+  sample(p: V3, reserve = 0): SkySample | null {
     const face = faceOf(p), F = FACES[face];
     const dn = p[0] * F.n[0] + p[1] * F.n[1] + p[2] * F.n[2];
     const fx = (Math.atan((p[0] * F.u[0] + p[1] * F.u[1] + p[2] * F.u[2]) / dn) * Q4 + 1) / 2 * N / SKY_CELL;
     const fy = (Math.atan((p[0] * F.v[0] + p[1] * F.v[1] + p[2] * F.v[2]) / dn) * Q4 + 1) / 2 * N / SKY_CELL;
     const ci = Math.floor(fx), cj = Math.floor(fy), u = fx - ci, v = fy - cj;
-    const a = this.cell(face, ci, cj), b = this.cell(face, ci + 1, cj), c = this.cell(face, ci, cj + 1), d = this.cell(face, ci + 1, cj + 1);
+    const a = this.cell(face, ci, cj, reserve), b = this.cell(face, ci + 1, cj, reserve), c = this.cell(face, ci, cj + 1, reserve), d = this.cell(face, ci + 1, cj + 1, reserve);
     if (!a || !b || !c || !d) return null;
     const out = this.out;
     // Smoothstep weights, not plain bilinear: a lone high cell rises as a rounded summit instead of
@@ -87,10 +99,11 @@ export class Heightfield {
     // The four cells and their weights, for colours that blend across cells instead of switching
     // at the nearest one (a hard switch painted ridges in vertical blocks, t382u).
     out.cells[0] = a; out.cells[1] = b; out.cells[2] = c; out.cells[3] = d;
+    out.born = Math.max(a.born ?? -1e9, b.born ?? -1e9, c.born ?? -1e9, d.born ?? -1e9);
     out.wt[0] = (1 - su) * (1 - sv); out.wt[1] = su * (1 - sv); out.wt[2] = (1 - su) * sv; out.wt[3] = su * sv;
     return out;
   }
-  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4) };
+  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4), born: -1e9 };
 
   get size() { return this.cells.size; }
 }
