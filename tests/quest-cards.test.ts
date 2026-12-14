@@ -15,7 +15,9 @@ test('short titles: source prefix dropped, at most 4 words, no dangling "of"/"th
   assert.equal(shortTitle('Daily: Sea Legs'), 'Sea Legs');
   assert.equal(shortTitle('Weekly: Over the Horizon'), 'Over the Horizon');
   assert.equal(shortTitle('Word from Brookmere'), 'Word from Brookmere');
-  assert.equal(shortTitle('Escort the pilgrim to the Shrine of Dawn'), 'Escort the pilgrim…');
+  assert.equal(shortTitle('Escort the pilgrim to the Shrine of Dawn'), 'Escort to Shrine…');
+  assert.equal(shortTitle('See the Pilgrim to the Needle Rock'), 'Escort to Needle Rock');
+  assert.equal(shortTitle('See the Pilgrim to the Old Waystone'), 'Escort to Old Waystone');
   assert.equal(shortTitle('The Keeper of the Last Old Lantern'), 'The Keeper…');
   for (const t of ['A B C D E F G', 'Daily: Pass the Gossip', 'The Barkwalker\'s Apology to the Wood']) {
     assert.ok(shortTitle(t).replace('…', '').split(/\s+/).length <= MAX_TITLE_WORDS, t);

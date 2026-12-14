@@ -28,7 +28,9 @@ const TAIL = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'at', 'fo
  * daily/weekly); a longer title keeps its first words and drops a dangling "of"/"the".
  */
 export function shortTitle(title: string, max = MAX_TITLE_WORDS): string {
-  const bare = title.replace(/^(daily|weekly|board|side|story)\s*:\s*/i, '').trim();
+  const bare = title.replace(/^(daily|weekly|board|side|story)\s*:\s*/i, '').trim()
+    // Escorts: keep the destination, the part that tells two of them apart ("See the Pilgrim…" twice, Todd 2026-12-14).
+    .replace(/^(?:see|escort) the pilgrim to (?:the )?/i, 'Escort to ');
   const words = bare.split(/\s+/).filter(Boolean);
   if (words.length <= max) return words.join(' ');
   const out = words.slice(0, max);
