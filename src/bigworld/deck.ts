@@ -14,7 +14,7 @@
 //
 // Cost (phones, perf.step 3): the hull, the rigging and the sails are cached pixel images per 5° of
 // yaw (and lee / trim for the sails), so a frame is a few drawImage calls, the wake and the four heroes.
-import { box, ink, walker, heroDress } from '../art';
+import { box, heroDress, heroKit, ink, walker } from '../art';
 import { hdFarGrip, hdGrip, POSE, type View } from '../hero-hd';
 import { JOB_IDS } from '../jobs/data';
 import { isPromoted } from '../jobs/state';
@@ -404,7 +404,7 @@ export function drawDeck(ctx: Ctx, s: DeckScene) {
         box(ctx, '#8a7050', lo[0] - 8, -2, 7, 2); box(ctx, '#d8c08a', lo[0] - 7, -2, 5, 1);
         rope(ctx, '#e8d4a0', [top.x - fx, top.y - fy, hi[0], hi[1], lo[0], lo[1], lo[0] - 4, -1]);
       }
-      walker(ctx, job, face, null, { dress: heroDress(g, i), adult, pose: p });
+      walker(ctx, job, face, null, { ...heroKit(g, i), dress: heroDress(g, i), adult, pose: p });   // gear stays on at the stations
       if (at && ship && role === 'sails') {
         // the mainsheet from the boom end down to the trimmer's fists and on to its block on deck
         const hn = hand(p, face, adult, true), be = pj(lee * Math.sin(beta) * BOOM, MAST.y - Math.cos(beta) * BOOM, SHIP.deck + MAST.tack), blk = pj(lee * 8, sp.y - 10, SHIP.deck);
