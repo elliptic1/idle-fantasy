@@ -26,6 +26,11 @@ g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () =>
 g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 g0.DOMMatrix ??= class { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0; };
 g0.OffscreenCanvas ??= class { constructor(public width: number, public height: number) {} getContext() { return stub; } };
+// The sim spends its chart-build budgets by performance.now(), so on a loaded machine the ground streamed in
+// late and the party found "no way up" to the test's chest (failed on the busy integration box, passed idle).
+// A fake clock that ticks 0.02 ms per read makes those budgets fixed amounts of work (as chest-loop.test.ts).
+let fakeMs = 0;
+performance.now = () => (fakeMs += 0.02);
 const { World } = await import('../src/world');
 const DT = 1 / 30;
 
