@@ -7,7 +7,7 @@ import type { Poi, Region } from '../src/bigworld/gen';
 import type { JournalEntry } from '../src/bigworld/explore';
 import { norm, type V3 } from '../src/bigworld/sphere';
 import type { QuestWorld } from '../src/quests/adapter';
-import { QuestSystem, loadQuestSave } from '../src/quests/engine';
+import { QuestSystem, loadQuestSave, questKey } from '../src/quests/engine';
 import { generateBoard, generateDailies, generateWeeklies, makeQuest, rosterTypes } from '../src/quests/generate';
 import { dayKey, msUntilNextDay, msUntilNextWeek, weekKey, zonedCalendar } from '../src/quests/calendar';
 import { MAIN, beat, beatId } from '../src/quests/story';
@@ -803,4 +803,18 @@ test('Go on another quest: the story walk steps aside; Stop on the story pauses 
   assert.equal(sys.go(story.id), true);
   sys.tick();
   assert.equal(dest?.story, true, 'Go resumes it');
+});
+
+test('board: an errand already active is not offered again (another day or town rolls the same one)', () => {
+  const { world, sys } = setup();
+  world.at = P(1, 0.0099, 0.2);
+  world.entries.push({ id: TOWN.townId, kind: 'town', name: 'Mossgate', region: 0, p: TOWN.p, at: 1 });
+  world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
+  const offer = sys.board()!.offers[0];
+  assert.ok(sys.accept(offer.id));
+  // The same errand again under another day's id (as tomorrow's board or a neighbour's could roll it).
+  const again = { ...structuredClone(offer), id: offer.id.replace(/:\d+:(\d+)$/, ':99999:$1') };
+  (sys as any).boardCache.offers.push(again);
+  assert.ok(!sys.board()!.offers.some(o => o.id === again.id), 'the duplicate errand is hidden');
+  assert.equal(questKey(again), questKey(offer));
 });

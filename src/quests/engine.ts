@@ -172,6 +172,10 @@ function sanitize(st: QuestSave, now: number): QuestSave {
   return st;
 }
 
+/** What a quest asks for (type and each step's target), so the same errand from two boards matches. */
+export const questKey = (q: Quest) =>
+  q.type + '|' + q.steps.map(o => [o.kind, o.targetId ?? '', o.regionId ?? '', o.monsterType ?? '', o.minDistance ?? ''].join(':')).join('/');
+
 export class QuestSystem {
   readonly st: QuestSave;
   private readonly eco: QuestEconomy;
@@ -628,7 +632,10 @@ export class QuestSystem {
     const key = `${b.townId}:${day}`;
     if (this.boardCache?.key !== key) this.boardCache = { key, offers: generateBoard(this.world, b, day) };
     const taken = new Set(this.st.taken);
-    const offers = this.boardCache.offers.filter(o => !taken.has(o.id) && !this.byId(o.id));
+    // Another day's board (or another town's) can roll the same errand again: hide offers that
+    // match a quest already active (same type and the same targets), so it can't be taken twice.
+    const active = new Set(this.st.quests.filter(q => q.state === 'active').map(questKey));
+    const offers = this.boardCache.offers.filter(o => !taken.has(o.id) && !this.byId(o.id) && !active.has(questKey(o)));
     const distance = Math.round(angle(this.world.pos(), b.p) * RADIUS);
     return { town: b, offers, distance, inRange: distance <= BOARD_RANGE, full: this.activeOf('board').length >= MAX_BOARD_ACTIVE };
   }
