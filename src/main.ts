@@ -21,6 +21,7 @@ import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { offlineWalk } from './bigworld/offline';
+import { talkAgo, talkLog } from './bigworld/talk-log';
 import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
@@ -2833,6 +2834,54 @@ canvas.addEventListener('pointermove', e => {
 });
 for (const name of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(name, e => { if (pinch.size === 2) world.scoutRelease(); pinch.delete(e.pointerId); pinchDist = 0; pinchMid = 0; });
 canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDefault(); world.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+
+// [talk-zoom] The top-right tools (Todd 2026-12-13). The talk log: who the party talked to, newest first.
+byId('talk-log').addEventListener('click', () => { sfx('select'); showTalkLog(); });
+// One-thumb zoom: press and drag up to pull out (on past the wide view into the scout camera, as a pinch
+// does), down to come in; the same zoomBy as a pinch, so the same range and the same saved zoom. A tap
+// switches near <-> wide (as a double tap on the world does).
+const zoomThumb = byId('zoom-thumb');
+/** Drag (px) for one doubling of the view: about 150 px covers low chase camera to wide. */
+const THUMB_PX = 60;
+let thumb: { id: number; y: number; moved: number } | null = null, thumbMoved = 0;
+zoomThumb.addEventListener('pointerdown', e => {
+  if (world.interior || thumb) return;
+  e.preventDefault();
+  try { zoomThumb.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
+  thumb = { id: e.pointerId, y: e.clientY, moved: 0 };
+  thumbMoved = 0;
+  zoomThumb.classList.add('held');
+});
+zoomThumb.addEventListener('pointermove', e => {
+  if (!thumb || e.pointerId !== thumb.id) return;
+  const dy = e.clientY - thumb.y;
+  thumb.y = e.clientY; thumb.moved += Math.abs(dy);
+  if (dy && thumb.moved > 4) world.zoomBy(Math.pow(2, dy / THUMB_PX), true);   // down (dy > 0) comes in
+});
+for (const name of ['pointerup', 'pointercancel'] as const) zoomThumb.addEventListener(name, e => {
+  if (!thumb || e.pointerId !== thumb.id) return;
+  thumbMoved = thumb.moved;
+  if (thumbMoved > 4) world.scoutRelease();   // the scout camera settles on a stop, as after a pinch
+  thumb = null;
+  zoomThumb.classList.remove('held');
+});
+zoomThumb.addEventListener('click', () => { if (thumbMoved <= 4 && !world.interior) world.toggleZoom(); thumbMoved = 0; });
+
+function showTalkLog() {
+  const m = PixelModal('Conversations', { className: 'talk-log' });
+  const list = talkLog(game), now = Date.now();
+  if (!list.length) { m.body.append(node('p', 'panel-meta', 'Nobody yet. The party stops to talk to the folk it meets, and what they said is kept here.')); return; }
+  const ol = node('ol', 'tl-list');
+  for (const e of list) {
+    const li = node('li', 'tl-item'), head = node('div', 'tl-head');
+    head.append(node('strong', 'tl-name', e.name));
+    if (e.kind && !e.name.toLowerCase().includes(e.kind.toLowerCase())) head.append(node('span', 'tl-kind', e.kind));
+    li.append(head, node('div', 'tl-meta', [e.where, talkAgo(e.at, now)].filter(Boolean).join(' · ')));
+    for (const l of e.lines) li.append(node('p', 'tl-line', l.who === e.name ? `“${l.text}”` : `${l.who}: “${l.text}”`));
+    ol.append(li);
+  }
+  m.body.append(ol);
+}
 canvas.addEventListener('pointerdown', e => {
   if (dragging || !e.isPrimary || pinch.size > 1) return;
   canvas.setPointerCapture(e.pointerId);
@@ -3089,6 +3138,7 @@ function frame(now: number) {
     world.update(dt, input);
     syncHoldChip();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
+    zoomThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
     measureWorldChrome();
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext(musicContextOf(world.ambience));

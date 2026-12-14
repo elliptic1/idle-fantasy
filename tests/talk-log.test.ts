@@ -1,0 +1,40 @@
+// talk-zoom (Todd 2026-12-13): the talk log keeps who said what, where and when, newest first, the last
+// TALK_LOG_MAX, in the save; lines from the same person in the same place soon after join one entry.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { newGame, readSave } from '../src/economy';
+import { logTalk, talkAgo, talkLog, TALK_JOIN_MS, TALK_LOG_MAX } from '../src/bigworld/talk-log';
+import { ICONS } from '../src/ui/icons';
+
+const say = (name: string, text: string, where = 'Sunpetal Downs') => ({ name, kind: 'Farmer', where, lines: [{ who: name, text }] });
+
+test('newest first, capped, kept in the save', () => {
+  const g = newGame(0, 3);
+  for (let i = 0; i < TALK_LOG_MAX + 7; i++) logTalk(g, say(`P${i}`, `line ${i}`), 1000 + i * TALK_JOIN_MS * 2);
+  const list = talkLog(g);
+  assert.equal(list.length, TALK_LOG_MAX);
+  assert.equal(list[0].name, `P${TALK_LOG_MAX + 6}`);
+  const back = readSave(JSON.stringify(g), 0);
+  assert.deepEqual(talkLog(back), list);
+});
+
+test('an exchange with one person joins one entry; another person or place starts a new one; blanks are dropped', () => {
+  const g = newGame(0, 4);
+  logTalk(g, say('Mira', 'Welcome!', 'Lanternfall'), 0);
+  logTalk(g, say('Mira', 'Stew is on.', 'Lanternfall'), 5000);
+  logTalk(g, say('Mira', 'Stew is on.', 'Lanternfall'), 6000);
+  assert.equal(talkLog(g).length, 1);
+  assert.deepEqual(talkLog(g)[0].lines.map(l => l.text), ['Welcome!', 'Stew is on.']);
+  logTalk(g, say('Mira', 'Hello again.', 'Lanternfall'), 6000 + TALK_JOIN_MS + 1);
+  logTalk(g, say('Ivo', '  '), 7000 + TALK_JOIN_MS);
+  assert.equal(talkLog(g).length, 2);
+});
+
+test('when: readable ages; the HUD icons are well-formed grids', () => {
+  const now = 10 * 86400_000;
+  assert.equal(talkAgo(now - 5000, now), 'just now');
+  assert.equal(talkAgo(now - 5 * 60_000, now), '5 min ago');
+  assert.equal(talkAgo(now - 3 * 3600_000, now), '3 h ago');
+  assert.equal(talkAgo(now - 86400_000, now), 'yesterday');
+  for (const k of ['talk', 'zoom'] as const) assert.ok(ICONS[k].every(r => r.length === ICONS[k][0].length), k);
+});

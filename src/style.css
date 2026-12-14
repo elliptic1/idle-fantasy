@@ -209,6 +209,31 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
 /* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
 #game:has(#sheet[open]) .spot-cue { visibility: hidden; }
+/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom): two small see-through tiles
+   in a column at the right edge, just under the Shop / gear row, the destination and the quest bar (they
+   follow the HUD's height). A wider, taller invisible touch area round each (::after). */
+.hud-tools {
+  position: absolute; top: calc(100% + 3 * var(--px)); right: calc(var(--sa-right) + var(--pad));
+  display: flex; flex-direction: column; gap: 12px; pointer-events: none;
+}
+.hud-tool {
+  pointer-events: auto; position: relative; display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  cursor: pointer; opacity: .55; transition: opacity .25s; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.hud-tool::after { content: ''; position: absolute; inset: -8px -8px -8px -14px; }
+.hud-tool[hidden] { display: none; }
+.hud-tool:active, .hud-tool.held, .hud-tool:focus-visible { opacity: 1; }
+.hud-tool.held { --win: var(--win-gold); border-image-source: var(--frame-gold); }
+#game:has(#sheet[open]) .hud-tools { visibility: hidden; }
+/* The talk log (a PixelModal): newest first, who and what, then where and when, then what was said. */
+.talk-log .tl-list { list-style: none; margin: 0; padding: 0; }
+.talk-log .tl-item { padding: calc(2 * var(--px)) 0 calc(3 * var(--px)); border-bottom: var(--px) solid rgba(255, 255, 255, .12); }
+.talk-log .tl-item:last-child { border-bottom: 0; }
+.talk-log .tl-head { display: flex; align-items: baseline; gap: calc(2 * var(--px)); min-width: 0; }
+.talk-log .tl-name { color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); overflow-wrap: anywhere; }
+.talk-log .tl-kind { color: var(--text-dim); font-size: var(--fs-xs, .75em); }
+.talk-log .tl-meta { color: var(--text-dim); font-size: var(--fs-xs, .75em); margin: 0 0 var(--px); }
+.talk-log .px-modal-body p.tl-line { margin: var(--px) 0 0; font-size: var(--fs-s); line-height: 1.35; }
 /* The full-screen map covers the page: toasts ride on top of it, between its controls. */
 #game[data-ov="map-full"] .notice-dock { position: fixed; z-index: 70; }
 #game[data-ov="map-full"] .bst-banner { z-index: 70; }

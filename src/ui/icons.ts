@@ -222,6 +222,35 @@ export const ICONS = {
     '..kkggggk.......',
     '....kkkk........',
   ],
+  /** [talk-zoom] The talk log button: a speech bubble. */
+  talk: [
+    '.kkkkkkkkkkkk.',
+    'kwwwwwwwwwwwwk',
+    'kwwwwwwwwwwwlk',
+    'kwwkkwkkwkkwlk',
+    'kwwkkwkkwkkwlk',
+    'kwwwwwwwwwwwlk',
+    'kwlllllllllllk',
+    '.kkkkllkkkkkk.',
+    '....klk.......',
+    '....kk........',
+  ],
+  /** [talk-zoom] The one-thumb zoom: a lens between an up and a down arrow (drag up or down). */
+  zoom: [
+    '....k....',
+    '...kwk...',
+    '..kwwwk..',
+    '.kkkwkkk.',
+    '..kkkkk..',
+    '.kccwcck.',
+    '.kcwwwck.',
+    '.kccwcck.',
+    '..kkkkk..',
+    '.kkkwkkk.',
+    '..kwwwk..',
+    '...kwk...',
+    '....k....',
+  ],
   /** Dialogue "more" caret. */
   more: [
     'kkkkkkk',

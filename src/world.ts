@@ -77,6 +77,7 @@ import { Wildlife, type Animal, type View as WildView } from './bigworld/wildlif
 import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as WildPose } from './bigworld/wildlife-draw';
 import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/layer';   // [lively] flowers, farms, folk at work
 import { actPose, drawHeld } from './bigworld/ambient/art';
+import { logTalk } from './bigworld/talk-log';
 import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
@@ -3753,19 +3754,26 @@ export class World {
     stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
     const rare = raresOf(familyOf(this.palette))[0]?.name;
     const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
-    const lines = wrap(line, 30, 7);
+    const lines = wrap(line, 30, 7), said = [line];
     let gift = false;
     if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {
       const gold = liveGold(g, chestGold(g, 0.4));
       earnGold(g, gold, 'npc_gift');
       w.npcGift = Date.now();
       gift = true;
-      lines.push(...wrap(giftLine(n.spec.kind, format(gold)), 30, 3));
+      said.push(giftLine(n.spec.kind, format(gold)));
+      lines.push(...wrap(said[1], 30, 3));
       this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: 0, x: 0, y: 0 });
       this.signals.sound('chest');
     } else this.signals.sound('select');
     this.talk = { name: n.name, lines, t: 4 + lines.length * 1.1, gift };
+    this.heard(n.name, n.spec.title, said);   // [talk-zoom] the talk log
     this.events.emit('npc_met', { castleId: 'road', role: 'villager', name: n.name });
+  }
+
+  /** [talk-zoom] Into the talk log (talk-log.ts): who said what, here (the town inside one, else the region), now. */
+  private heard(name: string, kind: string, said: string[]) {
+    logTalk(this.game, { name, kind: kind.charAt(0).toUpperCase() + kind.slice(1), where: this.inside?.plan.name ?? this.placeName ?? '', lines: said.map(text => ({ who: name, text })) });
   }
 
   /**
@@ -6019,7 +6027,7 @@ export class World {
     if (!npc || (i !== qv.contact && i !== qv.local && i !== qv.extra)) return false;
     if (!qv.talked.includes(i)) qv.talked.push(i);
     const h = hash(g.seed, hashId(s.plan.id), i * 7 + qv.talked.length);
-    const say = (line: string, t: number) => { s.bubble = { at: npc.at, lines: wrap(line, 27, 5), t }; s.wait = t; };
+    const say = (line: string, t: number) => { s.bubble = { at: npc.at, lines: wrap(line, 27, 5), t }; s.wait = t; this.heard(npc.name, npc.role, [line]); };
     this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name });
     if (i === qv.contact) {
       if (qv.done) { say('Safe roads, friends. Come back and tell me how it went!', 2.4); return true; }
@@ -6464,7 +6472,12 @@ export class World {
       } catch (err) { console.error('interior hook failed', err); }
       return { n, line };
     };
-    const say = (at: Cell, line: string, t = 3.2) => { if (line) s.bubble = { at, lines: wrap(line, 27, 5), t }; };
+    const say = (at: Cell, line: string, t = 3.2) => {
+      if (!line) return;
+      s.bubble = { at, lines: wrap(line, 27, 5), t };
+      const who = s.map.npcs.find(x => x.at === at || (x.at.x === at.x && x.at.y === at.y));
+      if (who) this.heard(who.name, who.role, [line]);   // [talk-zoom] the talk log (not the quest board)
+    };
     const day = DAY(), town = hashId(s.plan.id);
     switch (stop.kind) {
       case 'ruler': {
@@ -7334,7 +7347,7 @@ export class World {
   private audience(n: { name: string; at: Cell }, fallback: string) {
     const s = this.inside!, g = this.game, rec = this.townRec(), day = DAY(), tier = repTier(rec.rep);
     const title = castleTitle(tier, s.plan.name);
-    const say = (line: string, t = 3.4) => { s.bubble = { at: n.at, lines: wrap(line, 27, 5), t }; s.wait = t; };
+    const say = (line: string, t = 3.4) => { s.bubble = { at: n.at, lines: wrap(line, 27, 5), t }; s.wait = t; this.heard(n.name, 'ruler', [line]); };
     if (title && tier > (rec.tt ?? 0)) {
       rec.tt = tier;
       this.signals.sound('levelup');

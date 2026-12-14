@@ -169,6 +169,8 @@ img, canvas { image-rendering: pixelated; }
   background: center / 100% 100% no-repeat; image-rendering: pixelated; font-style: normal;
 }
 .px-icon--world { background-image: var(--icon-world); }
+.px-icon--talk { background-image: var(--icon-talk); width: calc(14 * var(--px)); height: calc(10 * var(--px)); }
+.px-icon--zoom { background-image: var(--icon-zoom); width: calc(9 * var(--px)); height: calc(13 * var(--px)); }
 .px-icon--heroes { background-image: var(--icon-heroes); }
 .px-icon--gear { background-image: var(--icon-gear); }
 .px-icon--map { background-image: var(--icon-map); }

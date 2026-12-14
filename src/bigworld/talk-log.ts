@@ -1,0 +1,50 @@
+// The talk log (Todd 2026-12-13: "The speech text isn't on screen long enough to read", and he does NOT
+// want it shown longer): every conversation, out on the road or in a town, is kept here so the World
+// screen's talk button can list them, newest first: who, where, when and what was said.
+// The last TALK_LOG_MAX are kept, in the save (module 'talkLog'). Pure: no DOM.
+import { moduleState, type Game } from '../economy';
+
+/** One line of a conversation: who said it (a name, or 'party') and what. */
+export interface TalkLine { who: string; text: string }
+export interface TalkEntry {
+  /** The person's name, and what they are (Farmer, innkeeper...). */
+  name: string; kind: string;
+  /** Where (the region out on the road, the town or castle inside one) and when (ms since epoch). */
+  where: string; at: number;
+  lines: TalkLine[];
+}
+
+export const TALK_LOG_MAX = 50;
+/** Lines from the same person, same place, this close together (ms) join one entry (an exchange). */
+export const TALK_JOIN_MS = 90_000;
+const LINES_MAX = 8;
+
+const state = (g: Game) => moduleState<{ list: TalkEntry[] }>(g, 'talkLog', 1, { list: [] });
+
+/** Conversations, newest first. */
+export const talkLog = (g: Game): readonly TalkEntry[] => state(g).list;
+
+/** Record what someone said (a repeat of the newest entry's person and place within TALK_JOIN_MS adds to it). */
+export function logTalk(g: Game, e: { name: string; kind: string; where: string; lines: TalkLine[] }, now = Date.now()) {
+  const lines = e.lines.map(l => ({ who: l.who, text: l.text.replace(/\s+/g, ' ').trim() })).filter(l => l.text);
+  if (!lines.length) return;
+  const list = state(g).list, top = list[0];
+  if (top && top.name === e.name && top.where === e.where && now - top.at < TALK_JOIN_MS) {
+    for (const l of lines) if (!top.lines.some(o => o.who === l.who && o.text === l.text)) top.lines.push(l);
+    if (top.lines.length > LINES_MAX) top.lines.splice(0, top.lines.length - LINES_MAX);
+    top.at = now;
+    return;
+  }
+  list.unshift({ name: e.name, kind: e.kind, where: e.where, at: now, lines: lines.slice(-LINES_MAX) });
+  if (list.length > TALK_LOG_MAX) list.length = TALK_LOG_MAX;
+}
+
+/** "just now", "5 min ago", "2 h ago", "3 days ago". */
+export function talkAgo(at: number, now = Date.now()) {
+  const s = Math.max(0, (now - at) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+}
