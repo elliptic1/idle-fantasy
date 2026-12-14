@@ -82,14 +82,17 @@ import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NP
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, foePain, earnGold, earnXp, encounterLevel, interval, loot,
+  attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, livePain, landGoldShare, earnGold, earnXp, encounterLevel, interval, loot,
   XP_MINUTES, xpGap, xpMinutes, xpMinutesHere, earnXpFrac, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
-/** t378u: Haste doubles live gold (chests, bosses) as well as XP, as its card says. */
-const liveGold = (g: Game, gold: number) => Math.round(gold * hasteMult(g, Date.now()));
+/**
+ * t378u: Haste doubles live gold (chests, bosses) as well as XP, as its card says. 2026-12-14: gold from lands
+ * the party has outgrown fades as their XP does (economy.landGoldShare), at least 1 coin.
+ */
+const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteMult(g, Date.now()) * landGoldShare(g)));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
@@ -2997,7 +3000,7 @@ export class World {
     };
     // `again`: a repeat visit (resting, praying) never runs out, so it fades in outgrown lands (xpMinutesHere).
     const burst = (minutes: number, goldSec = 0, again = false) => {
-      const xp = again ? xpMinutesHere(g, minutes) : xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec) : 0;
+      const xp = again ? xpMinutesHere(g, minutes) : xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
       earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
@@ -4090,7 +4093,7 @@ export class World {
    * round all standing actors (four heroes, then each foe as actor 4 + j) act once, fastest first;
    * one action resolves, party.ts animates it, and the next waits for it (turnsBusy). A round
    * stands for `roundSim` sim seconds of the old continuous fight, so heroes deal their DPS share
-   * of it (through the job AI), each foe turn drains the shared HP pool g.hp by economy.foePain, the jobs
+   * of it (through the job AI), each foe turn drains the shared HP pool g.hp by economy.livePain, the jobs
    * damage clamp and the status timers count sim seconds, and kill / XP / gold pacing is unchanged.
    */
   private fight(dt: number) {
@@ -4176,7 +4179,7 @@ export class World {
     const atk = attack(g, i) * b.roundSim * jb.speed() / interval(g, i);
     const lead = this.firstStanding();
     const m = b.foes[lead];   // [steal] the thief robs the foe in front: its own level, size and HP
-    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: stealGold(g, lvl, m?.look.size ?? b.foe.look.size), foeHp: m?.hp,
+    const r = jb.act(g, i, { atk, crit, roll, special, foeGold: stealGold(g, lvl, m?.look.size ?? b.foe.look.size) * landGoldShare(g), foeHp: m?.hp,
       foeIndex: lead, foeLevel: lvl, foeMemberHpFrac: m ? m.hp / Math.max(1, m.max) : b.hp / b.max }, b.hp / b.max);
     if (r.skip) return false;
     if (r.gold) earnGold(g, r.gold, 'steal');
@@ -4284,7 +4287,7 @@ export class World {
   }
 
   /**
-   * Foe j's turn (economy.foePain: attack vs party defence, ratio damage; fight() syncs the pool g.hp)
+   * Foe j's turn (economy.livePain: attack vs the party's armor, ratio damage; fight() syncs the pool g.hp)
    * (group members at combat.groupHitScale, a guardian's escorts at ADD_HIT; Ward / Drag scale it,
    * never below the jobs floor), and the job layer lands it on one hero (per-hero HP, Cover, KO).
    */
@@ -4298,7 +4301,7 @@ export class World {
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
     // Ordinary foes hit harder (economy.normalPain, Todd 2026-12-10); bosses keep their own calibration.
-    let pain = foePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw));
+    let pain = livePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw));
     // No one-shot from full HP unless the party is far underpowered (economy.ONE_SHOT_RATIO).
     const cap = powerRatio(partyPower(g), lvl) >= ONE_SHOT_RATIO ? ONE_SHOT_CAP : 1;
     if (guardian) {

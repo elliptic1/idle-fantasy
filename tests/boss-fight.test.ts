@@ -62,7 +62,10 @@ test('boss: one hit at even takes ~20-35% of a hero; the telegraphed blow ~40-50
   for (const name of ['Todd, armor caught up', 'mid game (renown 3, Lv 12)', 'early (renown 0, Lv 4)']) {
     const g = PARTIES[name](), hit = expectedFight(g, E.partyPower(g), 'boss').hit;
     assert.ok(hit >= 0.2 && hit <= 0.35, `${name}: boss hit ${(hit * 100).toFixed(1)}%`);
-    assert.ok(hit * E.BOSS_BIG >= 0.4 && hit * E.BOSS_BIG <= 0.5, `${name}: big ${(hit * E.BOSS_BIG * 100).toFixed(1)}%`);
+    // 2026-12-14: defence comes from armor (economy.livePain), so a party whose armor lags its weapon (the mid-game
+    // one: armor 16 vs weapon 20) takes a heavier blow, still well under the one-shot cap.
+    const lag = g.gear[1].level < g.gear[0].level || g.gear[1].tier < g.gear[0].tier;
+    assert.ok(hit * E.BOSS_BIG >= 0.4 && hit * E.BOSS_BIG <= (lag ? 0.6 : 0.5), `${name}: big ${(hit * E.BOSS_BIG * 100).toFixed(1)}%`);
     assert.ok(hit * E.BOSS_AOE * E.BOSS_ENRAGE < hit, 'area hit is weaker per hero');
   }
   // Attack is only a moderate share of the boss factor (most is HP).

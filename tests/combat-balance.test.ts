@@ -59,7 +59,9 @@ test('combat: hits to KO a fresh hero at even is ~2.5-4.5, fewer underpowered, m
   for (const name of BALANCED) {
     const [up, even, down] = [1.3, 1, 0.7].map(r => 1 / fight(name, r, 'normal').hit);
     // In the home lands a foe at the party's own level fights a little above it (economy.combatLevel).
-    const lo = E.homeShare(E.partyPower(PARTIES[name]())) > 0 ? 1.5 : 2.5;
+    // 2026-12-14: defence comes from armor (economy.livePain): armor lagging the weapon (mid game) is hit a little harder.
+    const g = PARTIES[name](), lag = g.gear[1].level < g.gear[0].level || g.gear[1].tier < g.gear[0].tier;
+    const lo = E.homeShare(E.partyPower(g)) > 0 ? 1.5 : lag ? 2 : 2.5;
     assert.ok(even >= lo && even <= 4.5, `${name}: ${even.toFixed(1)} hits to KO at even`);
     assert.ok(up > even && down < even, `${name}: hits follow power (${up.toFixed(1)} / ${down.toFixed(1)})`);
   }

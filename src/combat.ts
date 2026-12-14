@@ -13,7 +13,7 @@
 // for the animation (~0.8 s at 1x) before resolving the next, with a short pause between
 // rounds. One round stands for ROUND_SIM seconds of the old continuous fight, so a hero's
 // per-action damage is its old DPS share over that time and the economy's balance holds.
-import { attack, BOSS_TIME, combatLevel, eff, homeHp, normalPain, fightRounds, foePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpGap, xpMinutes, type Game } from './economy';
+import { attack, BOSS_TIME, combatLevel, eff, homeHp, normalPain, fightRounds, livePain, interval, monsterHp, monsterXp, partyDps, perk, XP_MINUTES, xpGap, xpMinutes, type Game } from './economy';
 import { ARMOR_CLASS_DAMAGE, jobOf } from './jobs/data';
 
 /** Nominal sim seconds per round (used for the no-one-shot HP floor). */
@@ -231,7 +231,7 @@ export function expectedFight(g: Game, level: number, kind: 'normal' | 'mini' | 
   const hp = groupHp(g, level, [size])[0] * (boss ? 1 : homeHp(raw));
   const rs = roundSim(g, hp, boss, BOSS_TIME, 1);
   const rounds = hp / (partyDps(g) * rs);
-  const pool = foePain(g, level, size) * (boss ? 1 : normalPain(raw));
+  const pool = livePain(g, level, size) * (boss ? 1 : normalPain(raw));
   const hit = g.heroes.reduce((t, h) => { const j = jobOf(h.job); return t + pool * 4 * ARMOR_CLASS_DAMAGE[j.armorClass] / j.hp; }, 0) / 4;
   return { rounds, hit, roundSim: rs, hp };
 }

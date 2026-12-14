@@ -63,11 +63,14 @@ function roam(seed: number, secs: number) {
 }
 
 test('chests: a waiting chest is solid: no hero walks through it, and the party still opens it from beside it', () => {
+  let opened = 0;
   for (const seed of [4242, 1, 7]) {
     const r = roam(seed, 120);
-    // Chests stand at places now (chestSites.ts, 2026-12-13): fewer of them in two minutes than the old roadside ones.
-    assert.ok(r.opened >= 1, 'seed ' + seed + ': the party opened chests (' + r.opened + ')');
+    // Chests stand at places now (chestSites.ts, 2026-12-13), and since 2026-12-14 only at places that keep
+    // treasure: two minutes may pass none on a seed, so the opening is counted over all three.
+    opened += r.opened;
     assert.equal(r.insideClosed, 0, 'seed ' + seed + ': hero feet never inside a closed chest');
     for (const d of r.openAt) assert.ok(d < 0 || d > CHEST_R, 'seed ' + seed + ': opened from beside the chest, not inside it (' + d.toFixed(2) + ')');
   }
+  assert.ok(opened >= 1, `the party opened chests (${opened})`);
 });

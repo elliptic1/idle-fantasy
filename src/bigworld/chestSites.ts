@@ -13,6 +13,14 @@
 // Both are fixed points of the world seed (the same place always has the same chest), opened once and
 // then empty for SITE_REFILL (g.world.siteChests remembers when). Site chests hold more than the old
 // roadside chests did (SITE_RICH): fewer chests, the same gold over a walk (tools/chest-sim.ts).
+//
+// 2026-12-14, fewer still (Todd: "treasure chests are for dungeons and castles and stuff, not just for being
+// out on the land"). tools/econ-sim.ts: a day-7 party walking its outgrown home lands opened ~55 overworld
+// chests an hour (52 of them beside landmarks), and on the sea a crate by every wreck and marvel, ~50 an hour;
+// chests were nearly half of all live gold. Now only places that keep treasure hold a chest outside: ruins,
+// dungeon and cave mouths, old towers, a guardian's camp (lair) and some wrecks. Landmarks, wonders, volcanoes,
+// islands and sea marvels hold none, and a stash in the wilds is a rare find (STASH_CHANCE). Dungeons and
+// castles keep their own chests inside.
 // Pure: no DOM, no World (world.ts spawns, draws and opens them).
 import { ihash } from './noise';
 import { angle, fromFace, N, RADIUS, tileOf, type V3 } from './sphere';
@@ -31,10 +39,11 @@ export type ChestSite =
 
 /**
  * Places that hold a chest outside, and how likely one is there (by place id). Everything not listed (towns,
- * ports, castles, camps, springs, shrines, shards) has none outside.
+ * ports, castles, camps, springs, shrines, shards, and since 2026-12-14 landmarks, wonders, volcanoes, islands
+ * and sea marvels) has none outside.
  */
 export const SITE_CHANCE: Partial<Record<PoiKind, number>> = {
-  landmark: 1, ruins: 1, cave: 1, dungeon: 1, tower: 1, volcano: 1, wonder: 1, lair: 1, island: 1, wreck: 1, marvel: 0.5,
+  ruins: 1, dungeon: 1, lair: 1, cave: 0.5, tower: 0.5, wreck: 0.35,
 };
 /**
  * Gold in a site chest, in old roadside chests (chestGold units before CHEST_GOLD_BONUS). Calibrated with
@@ -46,7 +55,7 @@ export const SITE_GEAR = 6;
 /** A stash in the wilds is a modest find: a traveller's purse, not a hoard. */
 export const STASH_RICH = 1.2;
 /** Lairs (a guardian's camp) and islands hold a little more. */
-const KIND_RICH: Partial<Record<PoiKind, number>> = { lair: 1.25, island: 1.1, wonder: 1.1 };
+const KIND_RICH: Partial<Record<PoiKind, number>> = { lair: 1.25, ruins: 1.1 };
 /** Tiles within which the party spots a site's chest and walks over to it (a chest-perk hero, further). */
 export const SITE_SPOT = 32;
 /** Seconds after a chest is opened before the party looks for the next one. */
@@ -54,9 +63,9 @@ export const SITE_BREATHER = 30;
 /** Tiles from the place's centre to its chest (beside the sprite, not under it). */
 export const SITE_GAP = 3;
 
-/** Stashes: one chance per STASH_CELL x STASH_CELL tiles of a cube face, STASH_CHANCE of them hold one. */
+/** Stashes: one chance per STASH_CELL x STASH_CELL tiles of a cube face, STASH_CHANCE of them hold one (a rare hidden cache: 0.2 before 2026-12-14). */
 export const STASH_CELL = 128;
-export const STASH_CHANCE = 0.2;
+export const STASH_CHANCE = 0.05;
 /** Prop beside its chest (tiles). */
 export const STASH_GAP = 1.6;
 

@@ -130,8 +130,10 @@ test('Todd 2026-12-10: a chest never pays XP, only gold (x CHEST_GOLD_BONUS) or 
     const before = g.goldTotal, n = shown.length;
     W.openChest(1, null);
     if (shown[n]?.reward.kind !== 'gold') continue;
-    assert.equal(g.goldTotal - before, E.chestGold(g, E.CHEST_GOLD_BONUS));
-    assert.equal(shown[n].reward.text, `+${E.format(E.chestGold(g, E.CHEST_GOLD_BONUS))} gold`);
+    // 2026-12-14: times the lands' gold share (economy.landGoldShare: outgrown lands pay a sliver).
+    const want = Math.max(1, Math.round(E.chestGold(g, E.CHEST_GOLD_BONUS) * E.landGoldShare(g)));
+    assert.equal(g.goldTotal - before, want);
+    assert.equal(shown[n].reward.text, `+${E.format(want)} gold`);
     break;
   }
 });

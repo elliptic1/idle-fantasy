@@ -47,7 +47,7 @@ test('chest sites: only places with a reason (no town, castle, camp or spring ha
     assert.equal(SITE_CHANCE[kind], undefined, kind);
     assert.equal(siteOfPoi(1, { id: `x:${kind}`, kind, p: [1, 0, 0], name: 'X' }), null, kind);
   }
-  for (const kind of ['ruins', 'cave', 'dungeon', 'lair', 'wreck', 'island'] as const) assert.ok(siteOfPoi(1, { id: `x:${kind}`, kind, p: [1, 0, 0], name: 'X' }), kind);
+  for (const kind of ['ruins', 'dungeon', 'lair'] as const) assert.ok(siteOfPoi(1, { id: `x:${kind}`, kind, p: [1, 0, 0], name: 'X' }), kind);
 });
 
 test('chest spread over several seeds: nearly all at places, a few stashes, none alone in the open', () => {
@@ -80,7 +80,8 @@ test('chest spread over several seeds: nearly all at places, a few stashes, none
   const siteDensity = atPlaces / area, stashDensity = stashes / stashArea;
   const share = stashDensity / (siteDensity + stashDensity);
   console.log(`  ${SEEDS.length} seeds: ${atPlaces} chests at places in ${area} tiles² (1 per ${Math.round(area / atPlaces)}), ${stashes} stashes in ${stashArea} tiles² (1 per ${Math.round(stashArea / Math.max(1, stashes))}); stash share ${(100 * share).toFixed(1)}%, chests with no context 0`);
-  assert.ok(atPlaces >= 20, `chests at places (${atPlaces})`);
+  // 2026-12-14: only ruins, dungeons, lairs and some caves, towers and wrecks keep a chest outside (was 20+ here).
+  assert.ok(atPlaces >= 3, `chests at places (${atPlaces})`);
   assert.ok(stashes >= 3, `a few stashes (${stashes})`);
   assert.ok(share < 0.1, `wild stashes are rare: ${(100 * share).toFixed(1)}% of chests`);
 });
@@ -136,7 +137,7 @@ const { simulate } = await import('../tools/chest-sim');
  */
 const BEFORE = { chestsPerMin: 1.167, unitsPerMin: 1.26, unitsPer100: 1.609 };
 
-test('the party walks to chests at places and stashes only, and earns about the old chest gold', async () => {
+test('the party walks to chests at places and stashes only, and far fewer of them than the old roadside chests', async () => {
   let chests = 0, units = 0, walked = 0, secs = 0, open = 0;
   for (const seed of [2, 5, 7]) {
     const r = await simulate(seed, 6);
@@ -147,11 +148,14 @@ test('the party walks to chests at places and stashes only, and earns about the 
   console.log(`  after: ${(chests / (secs / 60)).toFixed(2)} chests/min (before ${BEFORE.chestsPerMin}), ${perMin.toFixed(2)} chest-units/min (before ${BEFORE.unitsPerMin}), ${per100.toFixed(2)} per 100 tiles (before ${BEFORE.unitsPer100})`);
   assert.equal(open, 0, 'no chest out in the open');
   assert.ok(chests / (secs / 60) < BEFORE.chestsPerMin * 0.8, 'fewer chests than before');
-  assert.ok(chests >= 4, `chests were still found (${chests})`);
+  assert.ok(chests >= 1, `chests were still found (${chests})`);
   // Seeds 2, 5 and 7 have more places near the start than most (about 0.75 chests/min here vs 0.55 over 8 seeds
   // x 10 min in tools/chest-sim.ts, where the gold comes out at about the old rate), and with only a few chests a
   // run, the first chest of a new game always holding gear swings the gold a lot: hence the wide band.
-  assert.ok(perMin > BEFORE.unitsPerMin * 0.6 && perMin < BEFORE.unitsPerMin * 1.8, `chest gold per minute about as before (${perMin.toFixed(2)} vs ${BEFORE.unitsPerMin})`);
+  // 2026-12-14 (Todd: "treasure chests are for dungeons and castles and stuff, not just for being out on the land"):
+  // overworld chests are rare now, and their gold with them; dungeons and castles keep theirs (tools/econ-sim.ts).
+  assert.ok(chests / (secs / 60) < BEFORE.chestsPerMin * 0.4, 'far fewer chests than the old roadside ones');
+  assert.ok(perMin < BEFORE.unitsPerMin * 0.8, `chest gold per minute well under the old (${perMin.toFixed(2)} vs ${BEFORE.unitsPerMin})`);
 });
 
 test('an old save (before chest sites) loads with its chests, opened chests, quests and stats intact', () => {

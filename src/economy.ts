@@ -385,6 +385,44 @@ export function foePain(g: Game, level: number, size: number) {
   const guard = 1 - 0.08 * perk(g, 1);
   return HIT_EVEN / 4 * hitCurve(foeAttack(level) * SIZE_ATK[size], partyDefense(g)) * SIZE_HIT[size] * guard;
 }
+// ---- live threat (Todd 2026-12-14: "I'm fighting monsters that are on my level ... they're not doing
+// any damage to me at all") ------------------------------------------------------------------------
+// tools/econ-sim.ts measured why. foePain's defence is the party's power, which comes mostly from its
+// WEAPONS (partyDps), and hitCurve falls with the square of the attack/defence ratio: one level of power
+// over a foe cut its hits ~12x. Gear bought with chest gold runs power a level or more ahead of the hero
+// levels, and outgrown lands lift foes to power - 1.5 (encounterLevel), so the fights the party actually
+// has took 0-2% of its HP (the casual day-3 and day-7 saves; 130-195 fights an hour, none with a KO).
+// Live fights now use livePain:
+//  - defence comes from ARMOR: the party's power with each hero's armor row in place of its weapon
+//    (defensePower). Weapons kill faster, armor takes the hits; a party whose armor keeps pace with its
+//    weapons defends exactly as before, so even and harder fights (walls, bosses) are as they were;
+//  - below an even match, diminishing returns: each level of defence over the foe takes off less than the
+//    last, and never more than 1 - THREAT_FLOOR (threatCurve), so full gear helps a lot but a foe of the
+//    party's level is never free. Far weaker foes are swatted in passing anyway (level-gap.ts).
+// The offline walk, the fight-or-flee risk and the pacing sims keep foePain (their gentler numbers are
+// what tools/progress.ts and tools/story-sim.ts are calibrated on).
+/** The least share of an even match's hit a weaker foe still lands, however much stronger the party's armor. */
+export const THREAT_FLOOR = 0.35;
+/** How fast hits fall below an even match: x(ratio^THREAT_EXP) toward the floor (1 = in step with the ratio). */
+export const THREAT_EXP = 0.6;
+/** Hit size against defence: hitCurve at or above an even match, a gentler curve with a floor below it. */
+export function threatCurve(atk: number, def: number) {
+  const r = atk / Math.max(1e-9, def);
+  return r >= 1 ? hitCurve(atk, def) : THREAT_FLOOR + (1 - THREAT_FLOOR) * r ** THREAT_EXP;
+}
+/** The party's power with every hero's armor row standing in for its weapon row: its defence on the power scale. */
+export function defensePower(g: Game) {
+  const rows = g.gear.slice();
+  try {
+    for (let i = 0; i < g.heroes.length; i++) if (g.gear[i * 3 + 1]) g.gear[i * 3] = g.gear[i * 3 + 1];
+    return partyPower(g);
+  } finally { rows.forEach((r, k) => { g.gear[k] = r; }); }
+}
+/** Live share of the party HP pool one foe turn takes (world.ts foeAction, combat.expectedFight): foePain on armor. */
+export function livePain(g: Game, level: number, size: number) {
+  const guard = 1 - 0.08 * perk(g, 1);
+  return HIT_EVEN / 4 * threatCurve(foeAttack(level) * SIZE_ATK[size], 3.4 ** eff(defensePower(g))) * SIZE_HIT[size] * guard;
+}
 /** Rounds a fight of `fight` sim seconds takes: 2.2 at an even match (4 s; live kills land in round 2-3), x0.75 power of length. */
 export const PAR_ROUNDS = 2.2, EVEN_FIGHT = 4, ROUND_EXP = 0.75;
 export const fightRounds = (fight: number) => Math.max(1, PAR_ROUNDS * (Math.max(0, fight) / EVEN_FIGHT) ** ROUND_EXP);
@@ -637,6 +675,16 @@ export const xpMinutesHere = (g: Game, minutes: number) => {
   const share = landShare(g);
   return share > 0 ? Math.max(0, Math.round(xpMinutes(g, minutes) * share)) : 0;
 };
+/**
+ * Gold fades with the level gap as XP does (Todd 2026-12-14: "when I'm in an easy part of the map and I'm not
+ * getting experience anymore, I'm still getting gold"). Chest gold is sized by the next upgrade's price
+ * (goldUnit), so it never shrank in outgrown lands: back home, a day-7 party picked up ~150 upgrades' worth
+ * of gold an hour from chests and rares (tools/econ-sim.ts) while earning almost no XP. Every live gold
+ * source here (chests, dungeons, castles, rares, steals, the chests an absence passes) is scaled by the
+ * lands' XP share, down to GOLD_GAP_FLOOR: a chest far below the party still holds a few coins.
+ */
+export const GOLD_GAP_FLOOR = 0.1;
+export const landGoldShare = (g: Game) => Math.max(GOLD_GAP_FLOOR, landShare(g));
 /**
  * Quest XP in idle minutes (target 30-60 for a quest, up to 90 for the big story chapters). Quest
  * data keeps its old `xpMin` weights (2..45); this maps them onto the new range.
@@ -1072,7 +1120,7 @@ export function settleAbsence(g: Game, now: number) {
     const passed = Math.floor(elapsed / 1800) + (trip?.chests ?? 0);
     const n = Math.max(0, Math.min(OFFLINE_CHESTS - (a.chests ?? 0), passed));
     a.chests = (a.chests ?? 0) + n;
-    a.gold += Math.round(n * chestGold(g) * haste);   // Haste doubles the chests of its share too
+    a.gold += Math.round(n * chestGold(g) * haste * landGoldShare(g));   // Haste doubles the chests of its share too; outgrown lands' chests hold little
   };
   const trip = g.world ? offlineWalk(g, elapsed, now) : null;
   const tripNote = (a: Away) => {
