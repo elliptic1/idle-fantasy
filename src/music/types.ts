@@ -5,14 +5,22 @@
 import type { ModeName } from './theory';
 import type { InstId, DrumId } from './synth';
 
-export type ThemeId =
-  | 'title' | 'prologue' | 'camp'
+/** Overworld regions: each has a day theme (hand-written) plus derived night and battle versions
+ *  (src/music/variants.ts). */
+export type RegionId =
   | 'meadow' | 'forest' | 'desert' | 'swamp' | 'snow' | 'volcanic'
-  | 'shoals' | 'steppe' | 'crater' | 'veil'
-  | 'dread' | 'maelstrom' | 'ocean'
+  | 'shoals' | 'steppe' | 'crater' | 'veil' | 'ocean';
+export type VariantKind = 'night' | 'battle';
+
+export type BaseThemeId =
+  | 'title' | 'prologue' | 'camp'
+  | RegionId
+  | 'dread' | 'maelstrom'
   | 'town' | 'port' | 'dungeon'
   | 'battle' | 'seaBattle' | 'guardian' | 'seaGuardian'
   | 'rain' | 'airship';
+
+export type ThemeId = BaseThemeId | `${RegionId}Night` | `${RegionId}Battle`;
 
 export type Role = 'lead' | 'counter' | 'pad' | 'bass' | 'arp' | 'drums' | 'drone' | 'perc';
 

@@ -2,7 +2,7 @@
 // OfflineAudioContext constructor so the game bundle never imports a Node
 // dependency; node-web-audio-api supplies one in Node.
 
-import { MusicEngine } from './engine';
+import { MusicEngine, type TransitionKind } from './engine';
 import { buildOutput, MUSIC_LEVEL } from './mixer';
 import type { ThemeId } from './types';
 import { RainSound, type RainParams } from './rain';
@@ -19,7 +19,7 @@ export interface RenderOpts {
   offset?: number;
   energy?: number;
   /** Scripted context changes: at time t (s) switch to theme with a transition, or set energy. */
-  script?: Array<{ t: number; theme?: ThemeId; kind?: 'cut' | 'bar' | 'stinger' | 'resume'; energy?: number }>;
+  script?: Array<{ t: number; theme?: ThemeId; kind?: TransitionKind; energy?: number }>;
   /** Render the music bus at unity (no -18 dB level, no compressor), for headroom tests. */
   raw?: boolean;
 }

@@ -260,6 +260,6 @@ test('music: the flight theme plays while flying, crossfades straight in and out
   const down = d.update(base, 9);
   assert.equal(down.theme, 'meadow', 'back to the land on landing, at once');
   const fight = d.update({ ...base, inBattle: true }, 10);
-  assert.equal(fight.theme, 'battle', 'a fight right after landing gets battle music at once');
+  assert.equal(fight.theme, 'meadowBattle', 'a fight right after landing gets battle music at once');
   assert.equal(fight.transition, 'stinger');
 });

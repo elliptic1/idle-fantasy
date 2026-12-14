@@ -45,11 +45,61 @@ Each theme section below says how the motif appears.
 | Town Square | Towns | Bb ionian → F ionian → G dorian → C ionian | 4/4, swing, 108 bpm/quarter, ~124 s loop |
 | Harbour Town | Ports | C ionian → F ionian → C mixolydian → D ionian | 4/4, 104 bpm/quarter, ~129 s loop |
 | Below the Waystones (Dungeon) | Dungeon delves | D aeolian → D phrygian | 4/4, 72 bpm/quarter, ~133 s loop |
-| Steel and Courage (Battle) | Long or elite fights on land | E dorian → G harmonicMinor → F# dorian | 4/4, 152 bpm/quarter, ~69 s loop |
-| Leviathan Waters (Sea Battle) | Long fights with sea monsters | G dorian → C dorian → A dorian | 6/8, 300 bpm/eighth, ~62 s loop |
+| Steel and Courage (Battle) | Fights in dungeons, towns and the Dread (lands use their own battle version) | E dorian → G harmonicMinor → F# dorian | 4/4, 152 bpm/quarter, ~69 s loop |
+| Leviathan Waters (Sea Battle) | Fights in the Maelstrom (the open sea uses the ocean's battle version) | G dorian → C dorian → A dorian | 6/8, 300 bpm/eighth, ~62 s loop |
 | The Guardian Wakes (Boss) | Guardian (boss) fights | F harmonicMinor → Bb harmonicMinor → G harmonicMinor | 8/8 (3+3+2), 280 bpm/eighth, ~82 s loop |
 | The Deep One Rises (Sea Guardian) | Ocean guardians (great sea monsters) | C# phrygian → A ionian | 12/8, 252 bpm/eighth, ~114 s loop |
 | Over the Clouds (Airship) | Flying the airship | Eb lydian → G ionian → Eb ionian → F lydian | 4/4, 138 bpm/quarter, ~101 s loop |
+
+## Day, night and battle: one tune, three moods
+
+Every land (the ten biomes) and the open sea has one tune that you hear three ways:
+
+- **Day** is the theme as written above: bright, at its normal walking pace.
+- **Night** is the same melody and the same chord progression, slower (about 75% of the pace) and
+  one shade darker. The melody drops an octave onto soft instruments (flute or ocarina, warm pads, a
+  sub bass, harp and celesta instead of bright chip leads). The drums turn into brushes: a rim click,
+  a shaker, one soft kick a bar. There's more reverb, and half the arpeggio notes rest.
+- **Battle** is the same melody again, about 40% faster, with a fighting pulse: an eighth-note bass
+  with a run into each new chord, short brass stabs on the strong beats, hats in every gap of the
+  groove and a drum fill at the end of every section. Slow lands still fight at 132 beats a minute or
+  more, so Starfall, the Veilward Rim and Moonfen speed up more than the others.
+
+**How "darker" works.** Each mode is a set of seven notes. Lowering one of them by a half step gives
+the next darker mode with the same home note. At night every section moves one step down this
+ladder; in battle a land keeps its mode or tightens it:
+
+| Day mode | Night | Battle |
+| --- | --- | --- |
+| Lydian (raised 4th, floating) | Ionian (plain major) | Ionian |
+| Lydian dominant (Skyspire) | Mixolydian | Mixolydian |
+| Ionian (major) | Mixolydian (flat 7th, folk-like) | Ionian |
+| Mixolydian | Dorian (minor, with a hopeful 6th) | Mixolydian |
+| Dorian | Aeolian (natural minor) | Dorian |
+| Aeolian | Phrygian (flat 2nd, the darkest we use) | Harmonic minor (a major V that pulls home) |
+| Harmonic minor (Ember Ruins) | Aeolian (softer, no leading tone) | Harmonic minor |
+| Phrygian dominant (Amber Dunes) | Phrygian | Phrygian dominant |
+
+When the mode changes, melody notes move with the mode, and that's what makes the night version
+sound like the same tune in a different light. Chords that belonged to the old mode turn into the new
+mode's chords on the same step (Sunpetal's bright I–II–vi becomes I–ii–vi at night). Borrowed and
+passing chords keep their exact notes. Sections in a pentatonic or symmetric scale stay as they are.
+
+**Hand corrections** (`OVERRIDES` in `src/music/variants.ts`):
+
+- The sea fights to a shanty: the accordion keeps the ocean tune in battle, with brass on the swapped repeats.
+- Ember Ruins at night uses strings rather than a flute, so the glow stays warm.
+- Starfall at night puts its v7 in first inversion so the pad doesn't move in parallel fifths.
+
+Soft leads (Starfall's choir, Rimecrest's glass, Briarwood's flute) stay as they are at night; only bright ones change.
+
+**When each version plays.** The world reports how dark it is (0 = day, 1 = deep night). The night
+version takes over once it's past 0.6 and hands back to day below 0.35, so dusk and dawn never flicker
+between them. Day and night crossfade over about 2.5 s from the next bar line, and the new version
+picks up at the same bar of the tune. An ordinary or elite fight plays the battle version of the land
+you're in; at sea it's the ocean's. Guardians keep their own themes. Dungeons, towns and the Dread keep
+the shared battle themes because they have no land tune. The other two versions of a land compile a
+moment after its tune starts, so the first fight or nightfall never waits.
 
 ## Per-theme notes
 
@@ -491,6 +541,7 @@ Partial updates merge, and it's cheap to call every frame.
   - **Arrival.** The incoming theme arrives thin and fills in as `mix` moves toward 1.
   - **Flipping sides.** If the world flips `area` to the neighbour at the border and inverts the mix, the choice stays stable.
   - **Clearing.** Send `blend: null` to clear it. Without a blend, plain `area` changes use the 2.5 s settle described above.
+- **Day ↔ night** (`fade`): the same tune in its other version. From the next bar line the playing version fades out over 2.5 s while still playing, and the other fades in at the same bar of the form.
 - **Into battle** (`stinger`): an immediate diminished-seventh run on the new key's leading tone resolves to a V chord with a crash, and the battle theme enters right after it, about half a second later.
 - **Out of battle** (`resume`): the area theme comes back from the start of the section it was playing (remembered for 3 minutes) with a 1.6 s fade-in, JRPG-style.
 - **Danger / energy** (0..1) ramps two layers with a 1.4 s time constant, so there are no jumps. Layer 1 fades in from 0.25 to 0.55; it's usually busier percussion (`drumsHi`) and sometimes a doubling. Layer 2 fades in from 0.62 to 0.92; it's a theme-specific threat voice: a low drone, an octave doubling, a minor or diminished colour line, or tom ostinati.
@@ -500,8 +551,9 @@ Partial updates merge, and it's cheap to call every frame.
 
 - **Web:** run `npm run dev` and open `http://localhost:5173/?music-debug` (or add `#music`). The music lab shows:
   - a theme picker with Play/Stop, a danger slider and a border thin→full (presence) slider;
-  - a battle toggle (stinger in, resume out) and a Guardian button;
-  - buttons to transition to the selected theme by pivot, cut, stinger or resume;
+  - a **Version** picker (☀ Day / ☾ Night / ⚔ Battle) for every land and the sea. Changing it while a land plays moves there the way the game does: crossfade between day and night, stinger into battle, resume out of it;
+  - a battle toggle (stinger into the land's battle version, resume out) and a Guardian button;
+  - buttons to transition to the selected theme by pivot, cut, stinger, resume or crossfade;
   - a live readout of key/mode, tempo, meter, section and ops, chord symbol, bar, loop length, the last transition, mood and the leitmotif treatment.
 
   "Hand back to game" returns control to the director.
@@ -514,6 +566,7 @@ Partial updates merge, and it's cheap to call every frame.
 
 - `tests/music-theory.test.ts`: modes, Roman numerals (secondary, borrowed, N6, It/Fr/Ger6), voice leading, pivots, the leitmotif transforms and the token parser.
 - `tests/music-themes.test.ts`: every theme compiles with every bar adding up. It also checks loop length, note ranges, polyphony and that no parallel 5ths/8ves appear in the pad/bass voice-leading. Each theme must contain at least one secondary/borrowed/Neapolitan/aug-6 chord, a modulation, varied repeats, a danger layer, and a key/mode/meter signature of its own.
-- `tests/music-director.test.ts`: theme selection, battle hysteresis, border debounce, resume, and the border blend (thinning, handover at 0.6, hand-back below 0.4, the presence curve).
+- `tests/music-director.test.ts`: theme selection, battle hysteresis, border debounce, resume, and the border blend (thinning, handover at 0.6, hand-back below 0.4, the presence curve), night hysteresis and the day/night crossfade, and region battle versions.
+- `tests/music-variants.test.ts`: every land and the sea compiles in all three versions. Night is slower and never brighter in any section, battle is at least 30% faster, and all three share the form, the melody's rhythm and its contour. It also checks the parallel-mode rewrite of chords and melody.
 - `tests/music-render.test.ts`: an offline render of every theme must be audible, unclipped, and within ±3 dB of the median loudness. A full-chain render with stinger, resume and pivot transitions at maximum danger must not clip.
 - `tests/audio.test.ts`: the public API is a safe no-op without an AudioContext.

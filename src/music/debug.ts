@@ -3,7 +3,8 @@
 // so release players never see it. Plain DOM, no styles leak (scoped ids).
 
 import { musicLab } from '../audio';
-import { THEMES, THEME_IDS } from './themes';
+import { BASE_THEME_IDS, THEMES } from './themes';
+import { baseTheme, isRegion, variantId } from './variants';
 import type { ThemeId } from './types';
 import type { TransitionKind } from './engine';
 import { pushBack } from '../ui/backstack';
@@ -97,20 +98,40 @@ export function openMusicLab(): void {
     }
     sel.append(og);
   }
-  // Any theme not in a group (future additions).
-  for (const id of THEME_IDS) if (!GROUPS.some(([, ids]) => ids.includes(id))) {
+  // Any theme not in a group (future additions). Region night/battle versions use the Version picker.
+  for (const id of BASE_THEME_IDS) if (!GROUPS.some(([, ids]) => ids.includes(id))) {
     const o = document.createElement('option'); o.value = id; o.textContent = THEMES[id].title; sel.append(o);
   }
   sel.value = 'meadow';
 
+  // Lands and the ocean come in three versions of one tune (src/music/variants.ts).
+  const ver = document.createElement('select');
+  ver.setAttribute('aria-label', 'Version');
+  for (const [v, label] of [['day', '☀ Day'], ['night', '☾ Night'], ['battle', '⚔ Battle']]) {
+    const o = document.createElement('option'); o.value = v; o.textContent = label; ver.append(o);
+  }
+  ver.value = 'day';
+  let shownVer = 'day';
+
   let energy = 0;
   let battleFrom: ThemeId | null = null;
-  const cur = () => sel.value as ThemeId;
+  const cur = (): ThemeId => {
+    const id = sel.value as ThemeId;
+    return isRegion(id) && ver.value !== 'day' ? variantId(id, ver.value as 'night' | 'battle') : id;
+  };
+  // Switching version while a region plays moves to it the way the game would: a crossfade between
+  // day and night, a stinger into battle, a resume out of it.
+  ver.addEventListener('change', () => {
+    const was = shownVer;
+    shownVer = ver.value;
+    if (!musicLab.info()?.theme || !isRegion(sel.value)) return;
+    musicLab.transition(cur(), ver.value === 'battle' ? 'stinger' : was === 'battle' ? 'resume' : 'fade');
+  });
   const row1 = div('row');
-  row1.append(sel, btn('▶ Play', () => musicLab.audition(cur(), energy)), btn('■ Stop', () => musicLab.audition(null)));
+  row1.append(sel, ver, btn('▶ Play', () => musicLab.audition(cur(), energy)), btn('■ Stop', () => musicLab.audition(null)));
   const row2 = div('row');
   row2.append(document.createTextNode('Transition to selection:'));
-  for (const [label, kind] of [['pivot (bar)', 'bar'], ['cut', 'cut'], ['stinger', 'stinger'], ['resume', 'resume']] as Array<[string, TransitionKind]>) {
+  for (const [label, kind] of [['pivot (bar)', 'bar'], ['cut', 'cut'], ['stinger', 'stinger'], ['resume', 'resume'], ['crossfade', 'fade']] as Array<[string, TransitionKind]>) {
     row2.append(btn(label, () => musicLab.transition(cur(), kind)));
   }
   const row3 = div('row');
@@ -131,8 +152,9 @@ export function openMusicLab(): void {
     const info = musicLab.info();
     if (battleFrom === null) {
       battleFrom = (info?.theme ?? cur()) as ThemeId;
-      const sea = battleFrom === 'ocean' || battleFrom === 'maelstrom';
-      musicLab.transition(sea ? 'seaBattle' : 'battle', 'stinger');
+      // The region's own battle version, as in the game; the shared themes elsewhere.
+      const place = baseTheme(battleFrom);
+      musicLab.transition(isRegion(place) ? variantId(place, 'battle') : place === 'maelstrom' ? 'seaBattle' : 'battle', 'stinger');
       battle.textContent = '⚔ Battle: on';
     } else {
       musicLab.transition(battleFrom, 'resume');
@@ -143,7 +165,8 @@ export function openMusicLab(): void {
   const boss = btn('Guardian', () => {
     const from = (musicLab.info()?.theme ?? cur()) as ThemeId;
     battleFrom = battleFrom ?? from;
-    musicLab.transition(from === 'ocean' || from === 'maelstrom' ? 'seaGuardian' : 'guardian', 'stinger');
+    const place = baseTheme(from);
+    musicLab.transition(place === 'ocean' || place === 'maelstrom' ? 'seaGuardian' : 'guardian', 'stinger');
     battle.textContent = '⚔ Battle: on';
   });
   row4.append(battle, boss, btn('Hand back to game', () => { musicLab.release(); }));

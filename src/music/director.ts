@@ -5,6 +5,7 @@
 
 import type { ThemeId } from './types';
 import type { TransitionKind } from './engine';
+import { baseTheme, isRegion, splitVariant, variantId } from './variants';
 
 export type BattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian';
 
@@ -43,6 +44,9 @@ export interface MusicContext {
   weather?: 'clear' | 'rain';
   /** This rainy spell plays the soft rain theme instead of rain alone (audio.ts ducks the rest). */
   rainTheme?: boolean;
+  /** 0..1 how dark it is at the party (world.ts light.night): region themes play their night
+   *  version past NIGHT_ON and go back to day below NIGHT_OFF. */
+  night?: number;
 }
 
 export const DEFAULT_CONTEXT: MusicContext = {
@@ -94,12 +98,26 @@ export function exploreTheme(c: MusicContext): ThemeId {
   return areaTheme(c.biome ?? c.area);
 }
 
+/** Guardians keep their own themes; every other fight plays the battle version of the region's tune
+ *  (the ocean's at sea). Places without a region tune (dungeons, towns, Dread) use the shared ones. */
 export function battleTheme(c: MusicContext): ThemeId {
   const guardian = c.boss || c.battleKind === 'guardian' || c.battleKind === 'seaGuardian';
   const sea = c.atSea || c.battleKind === 'sea' || c.battleKind === 'seaGuardian';
   if (guardian) return sea ? 'seaGuardian' : 'guardian';
+  // Where the fight is, ignoring the rain and airship overlays.
+  const place = exploreTheme({ ...c, rainTheme: false, flying: false });
+  if (isRegion(place) && (!sea || place === 'ocean')) return variantId(place, 'battle');
   return sea ? 'seaBattle' : 'battle';
 }
+
+/** Any fight theme: the shared battle/guardian themes and every region's battle version. */
+export function isBattleTheme(id: ThemeId): boolean {
+  return BATTLE_THEMES.has(id) || splitVariant(id).kind === 'battle';
+}
+
+/** Night hysteresis on light.night (0 day .. 1 deep night): dusk and dawn never flap. */
+export const NIGHT_ON = 0.6;
+export const NIGHT_OFF = 0.35;
 
 export interface Decision {
   theme: ThemeId;
@@ -142,9 +160,14 @@ export class Director {
   private heldBattle: ThemeId | null = null;
   /** The exploration theme where the last fight happened: the hold only applies there. */
   private fightPlace: ThemeId | null = null;
+  /** Night version of the region themes (with hysteresis). */
+  private night = false;
 
   update(raw: MusicContext, now: number): Decision {
     const c = normalizeContext(raw);
+    const dark = c.night ?? 0;
+    if (!this.night && dark >= NIGHT_ON) this.night = true;
+    else if (this.night && dark <= NIGHT_OFF) this.night = false;
     const battling = c.scene === 'world' && c.inBattle;
     if (battling && this.battleSince === null) this.battleSince = now;
     if (!battling && this.battleSince !== null) { this.battleSince = null; this.battleEnded = now; }
@@ -178,18 +201,23 @@ export class Director {
       want = exploreTheme(c);
       if (this.inBattleTheme) kind = 'resume';
       const b = c.blend;
+      // The border hysteresis compares places, so a night version counts as its region.
+      const cur = this.current && !this.inBattleTheme ? baseTheme(this.current) : this.current;
       if (b && Number.isFinite(b.mix)) {
         const mix = Math.max(0, Math.min(1, b.mix));
         const home = want;
         const other = exploreTheme({ ...c, area: b.to, biome: undefined });
         if (other !== home) {
           blended = true;
-          if (this.current === home) want = mix >= BLEND_OUT ? other : home;
-          else if (this.current === other) want = mix <= BLEND_BACK ? home : other;
+          if (cur === home) want = mix >= BLEND_OUT ? other : home;
+          else if (cur === other) want = mix <= BLEND_BACK ? home : other;
           else want = mix >= 0.5 ? other : home;
           presence = presenceFor(mix);
         }
       }
+      if (this.night && isRegion(want)) want = variantId(want, 'night');
+      // Day <-> night in the same region: the same tune, crossfaded on a bar line.
+      if (!this.inBattleTheme && this.current && this.current !== want && baseTheme(this.current) === baseTheme(want)) kind = 'fade';
     }
 
     if (want === this.current) {
@@ -202,7 +230,7 @@ export class Director {
     // Entering/leaving towns, ports and interiors is a discrete event (no border to flicker on).
     // Taking off and landing are discrete too: the flight theme crossfades in and out at once.
     const discrete = INTERIORS.has(want) || (this.current !== null && INTERIORS.has(this.current)) || want === 'airship' || this.current === 'airship';
-    const immediate = blended || discrete || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(this.current);
+    const immediate = blended || discrete || c.scene !== 'world' || kind !== 'bar' || this.current === null || !BIOME_OR_PLACE.has(baseTheme(this.current));
     if (!immediate) {
       if (!this.pending || this.pending.theme !== want) this.pending = { theme: want, since: now };
       if (now - this.pending.since < AREA_SETTLE) {
@@ -211,7 +239,7 @@ export class Director {
     }
     this.pending = null;
     this.current = want;
-    this.inBattleTheme = BATTLE_THEMES.has(want);
+    this.inBattleTheme = isBattleTheme(want);
     return { theme: want, energy, transition: kind, presence };
   }
 }

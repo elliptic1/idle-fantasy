@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileTheme, parseForm } from '../src/music/compose.ts';
-import { THEMES, THEME_IDS } from '../src/music/themes/index.ts';
+import { BASE_THEME_IDS, THEMES, THEME_IDS } from '../src/music/themes/index.ts';
+import { splitVariant } from '../src/music/variants.ts';
 import { MODES, parallelPerfects } from '../src/music/theory.ts';
 import type { ThemeId } from '../src/music/types.ts';
 
 const BATTLE: ThemeId[] = ['battle', 'seaBattle', 'guardian', 'seaGuardian'];
-const SHORT: ThemeId[] = [...BATTLE, 'prologue', 'camp'];
+const SHORT: ThemeId[] = [...BATTLE, 'prologue', 'camp', ...THEME_IDS.filter(id => splitVariant(id).kind === 'battle')];
 
-test('all 25 themes are registered', () => {
-  assert.equal(THEME_IDS.length, 25);
+test('all 25 hand-written themes are registered, plus a night and a battle version of the 11 regions', () => {
+  assert.equal(BASE_THEME_IDS.length, 25);
+  assert.equal(THEME_IDS.length, 25 + 22);
   for (const id of THEME_IDS) assert.equal(THEMES[id].id, id);
 });
 
@@ -87,7 +89,7 @@ test('compilation is deterministic', () => {
 
 test('distinct identities: every land/place theme has its own key+mode or meter', () => {
   const sig = new Map<string, ThemeId>();
-  for (const id of THEME_IDS) {
+  for (const id of BASE_THEME_IDS) {
     const d = THEMES[id];
     const k = `${d.tonic} ${d.mode} ${d.meter.beats}/${d.meter.unit}`;
     assert.ok(!sig.has(k), `${id} duplicates ${sig.get(k)} (${k})`);

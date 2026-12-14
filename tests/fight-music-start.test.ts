@@ -57,7 +57,7 @@ test('director: an ordinary fight (normal kind, one small foe) requests battle m
     const d = new Director();
     d.update(world({ atSea: kind === 'sea' }), 0);
     const r = d.update(world({ inBattle: true, battleKind: kind, atSea: kind === 'sea' }), 0.016);
-    assert.equal(r.theme, kind === 'sea' ? 'seaBattle' : 'battle', kind);
+    assert.equal(r.theme, kind === 'sea' ? 'oceanBattle' : 'meadowBattle', kind);
     assert.equal(r.transition, 'stinger', `${kind}: stinger crossfade, not a wait for the next bar`);
   }
 });
@@ -70,7 +70,7 @@ test('director: a real world ambience (musicContextOf) for a normal foe goes str
   } as unknown as Parameters<typeof musicContextOf>[0];
   const d = new Director();
   d.update(musicContextOf({ ...amb, inBattle: false, battleKind: 'none' } as typeof amb) as unknown as MusicContext, 0);
-  assert.equal(d.update(musicContextOf(amb) as unknown as MusicContext, 0.02).theme, 'battle');
+  assert.equal(d.update(musicContextOf(amb) as unknown as MusicContext, 0.02).theme, 'meadowBattle');
 });
 
 test('director: back-to-back fights stay on the battle theme; only after the hold does exploration resume', () => {
@@ -84,10 +84,10 @@ test('director: back-to-back fights stay on the battle theme; only after the hol
   for (let t = 8; t < 9; t += 0.05) seq.push([t, false]);
   for (let t = 9; t < 11; t += 0.05) seq.push([t, true]);
   const themes = seq.map(([t, f]) => d.update(world({ inBattle: f }), t).theme);
-  assert.ok(themes.every(th => th === 'battle'), `switched away mid-chain: ${[...new Set(themes)]}`);
+  assert.ok(themes.every(th => th === 'meadowBattle'), `switched away mid-chain: ${[...new Set(themes)]}`);
   // The chain ends at t = 11: battle holds, then meadow resumes and stays.
-  assert.equal(d.update(world(), 11).theme, 'battle');
-  assert.equal(d.update(world(), 11 + BATTLE_HOLD - 0.1).theme, 'battle');
+  assert.equal(d.update(world(), 11).theme, 'meadowBattle');
+  assert.equal(d.update(world(), 11 + BATTLE_HOLD - 0.1).theme, 'meadowBattle');
   const back = d.update(world(), 11 + BATTLE_HOLD + 0.05);
   assert.equal(back.theme, 'meadow');
   assert.equal(back.transition, 'resume');
@@ -138,17 +138,17 @@ test('scheduler: the fight start reaches the engine within 0.5 s of audio time, 
   const start = c.currentTime;
   audio.setMusicContext({ inBattle: true });
   let t = start;
-  while (audio.musicLab.info()?.theme !== 'battle' && t < start + 2) { t += 0.05; c.currentTime = t; await sleep(55); }
-  assert.equal(audio.musicLab.info()?.theme, 'battle');
+  while (audio.musicLab.info()?.theme !== 'meadowBattle' && t < start + 2) { t += 0.05; c.currentTime = t; await sleep(55); }
+  assert.equal(audio.musicLab.info()?.theme, 'meadowBattle');
   assert.ok(t - start <= 0.5, `battle music after ${(t - start).toFixed(2)} s`);
   assert.match(audio.musicLab.info()!.transition, /stinger/, 'crossfaded in with the battle stinger');
   // A short fight ends; another starts 1.5 s later: no flap.
   c.currentTime = start + 3; audio.setMusicContext({ inBattle: false }); await sleep(60);
   c.currentTime = start + 4.5; audio.setMusicContext({ inBattle: true }); await sleep(60);
-  assert.equal(audio.musicLab.info()?.theme, 'battle');
+  assert.equal(audio.musicLab.info()?.theme, 'meadowBattle');
   // The last fight ends; exploration comes back after the hold.
   c.currentTime = start + 6; audio.setMusicContext({ inBattle: false }); await sleep(60);
-  assert.equal(audio.musicLab.info()?.theme, 'battle', 'held');
+  assert.equal(audio.musicLab.info()?.theme, 'meadowBattle', 'held');
   c.currentTime = start + 6 + BATTLE_HOLD + 0.2; await sleep(80);
   assert.equal(audio.musicLab.info()?.theme, 'meadow');
   } finally {

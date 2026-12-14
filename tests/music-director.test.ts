@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, presenceFor, BATTLE_HOLD, AREA_SETTLE, type MusicContext } from '../src/music/director.ts';
+import { Director, DEFAULT_CONTEXT, areaTheme, exploreTheme, battleTheme, isBattleTheme, presenceFor, BATTLE_HOLD, AREA_SETTLE, NIGHT_ON, NIGHT_OFF, type MusicContext } from '../src/music/director.ts';
 
 const ctx = (o: Partial<MusicContext>): MusicContext => ({ ...DEFAULT_CONTEXT, scene: 'world', ...o });
 
@@ -21,7 +21,12 @@ test('place and danger precedence', () => {
   assert.equal(exploreTheme(ctx({ atSea: true, dread: true })), 'maelstrom');
   assert.equal(exploreTheme(ctx({ atSea: true })), 'ocean');
   assert.equal(exploreTheme(ctx({ area: 0, biome: 'snow' })), 'snow');
-  assert.equal(battleTheme(ctx({ atSea: true })), 'seaBattle');
+  assert.equal(battleTheme(ctx({ atSea: true })), 'oceanBattle', 'sea fights: the ocean tune at a fighting pace');
+  assert.equal(battleTheme(ctx({ atSea: true, dread: true })), 'seaBattle', 'the Maelstrom has no region tune');
+  assert.equal(battleTheme(ctx({ area: 3 })), 'swampBattle');
+  assert.equal(battleTheme(ctx({ area: 3, inDungeon: true })), 'battle');
+  assert.equal(battleTheme(ctx({ area: 3, inTown: true })), 'battle');
+  assert.equal(battleTheme(ctx({ area: 3, weather: 'rain', rainTheme: true })), 'swampBattle', 'rain does not hide the region');
   assert.equal(battleTheme(ctx({ boss: true })), 'guardian');
   assert.equal(battleTheme(ctx({ atSea: true, battleKind: 'seaGuardian' })), 'seaGuardian');
 });
@@ -31,11 +36,11 @@ test('every fight switches to battle music at once with a stinger, and resumes t
   let r = d.update(ctx({ area: 1 }), 0);
   assert.equal(r.theme, 'forest');
   r = d.update(ctx({ area: 1, inBattle: true }), 1);
-  assert.equal(r.theme, 'battle');
+  assert.equal(r.theme, 'forestBattle', 'the forest tune, battle version');
   assert.equal(r.transition, 'stinger');
   assert.ok(r.energy >= 0.55);
   r = d.update(ctx({ area: 1 }), 20);
-  assert.equal(r.theme, 'battle', 'held just after the fight');
+  assert.equal(r.theme, 'forestBattle', 'held just after the fight');
   r = d.update(ctx({ area: 1 }), 20 + BATTLE_HOLD + 0.01);
   assert.equal(r.theme, 'forest');
   assert.equal(r.transition, 'resume');
@@ -137,4 +142,48 @@ test('big-world held-biome stream: world flips area at 0.6 and inverts mix; musi
   // Turn back: rises toward meadow, world flips back at 0.6 -> area meadow, mix 0.4 toward forest.
   for (const m of [0.2, 0.5, 0.59]) assert.equal(w(1, 0, m, t++), 'forest');
   assert.equal(w(0, 1, 0.4, t++), 'meadow');
+});
+
+test('night: region themes turn to their night version with hysteresis and a crossfade', () => {
+  const d = new Director();
+  assert.equal(d.update(ctx({ area: 0, night: 0 }), 0).theme, 'meadow');
+  // Dusk dithering around the middle never flips.
+  for (const [i, n] of [0.3, 0.5, 0.55, 0.45, NIGHT_ON - 0.01].entries()) assert.equal(d.update(ctx({ area: 0, night: n }), 1 + i).theme, 'meadow');
+  let r = d.update(ctx({ area: 0, night: NIGHT_ON }), 10);
+  assert.equal(r.theme, 'meadowNight');
+  assert.equal(r.transition, 'fade', 'same tune: a crossfade, no settle delay');
+  for (const [i, n] of [0.5, 0.4, NIGHT_OFF + 0.01, 0.55].entries()) assert.equal(d.update(ctx({ area: 0, night: n }), 11 + i).theme, 'meadowNight');
+  r = d.update(ctx({ area: 0, night: NIGHT_OFF }), 20);
+  assert.equal(r.theme, 'meadow');
+  assert.equal(r.transition, 'fade');
+});
+
+test('night: fights play the region battle version and resume the night version; borders and places behave', () => {
+  const d = new Director();
+  d.update(ctx({ area: 4, night: 1 }), 0);
+  assert.equal(d.update(ctx({ area: 4, night: 1 }), 0.1).theme, 'snowNight');
+  const f = d.update(ctx({ area: 4, night: 1, inBattle: true }), 1);
+  assert.equal(f.theme, 'snowBattle');
+  assert.equal(f.transition, 'stinger');
+  d.update(ctx({ area: 4, night: 1 }), 2);
+  const back = d.update(ctx({ area: 4, night: 1 }), 2.01 + BATTLE_HOLD);
+  assert.equal(back.theme, 'snowNight');
+  assert.equal(back.transition, 'resume');
+  // A border at night hands over between night versions, with the same 0.6 / 0.4 hysteresis.
+  const at = (mix: number, now: number) => d.update(ctx({ area: 4, night: 1, blend: { to: 'forest', mix } }), now).theme;
+  assert.equal(at(0.5, 20), 'snowNight');
+  assert.equal(at(0.61, 21), 'forestNight');
+  assert.equal(at(0.45, 22), 'forestNight');
+  assert.equal(at(0.39, 23), 'snowNight');
+  // Towns, the sea and the Dread have no night version.
+  assert.equal(d.update(ctx({ area: 4, night: 1, inTown: true }), 30).theme, 'town');
+  assert.equal(d.update(ctx({ atSea: true, night: 1 }), 31).theme, 'oceanNight');
+  d.update(ctx({ area: 4, night: 1, dread: true }), 40);
+  assert.equal(d.update(ctx({ area: 4, night: 1, dread: true }), 40 + AREA_SETTLE + 0.01).theme, 'dread');
+  // Area changes at night still settle first.
+  const e = new Director();
+  e.update(ctx({ area: 0, night: 1 }), 0);
+  assert.equal(e.update(ctx({ area: 1, night: 1 }), 1).theme, 'meadowNight');
+  assert.equal(e.update(ctx({ area: 1, night: 1 }), 1 + AREA_SETTLE + 0.01).theme, 'forestNight');
+  assert.ok(isBattleTheme('veilBattle') && isBattleTheme('guardian') && !isBattleTheme('veilNight'));
 });

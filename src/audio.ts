@@ -9,7 +9,8 @@
 
 import { buildOutput, MUSIC_LEVEL } from './music/mixer';
 import { MusicEngine, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
-import { Director, DEFAULT_CONTEXT, type MusicContext } from './music/director';
+import { Director, DEFAULT_CONTEXT, isBattleTheme, type MusicContext } from './music/director';
+import { splitVariant, variantId } from './music/variants';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
 import { QUIET, RainSound, type RainParams } from './music/rain';
@@ -235,7 +236,7 @@ function tick(): void {
     }
     if (Math.abs(presence - lastPresence) > 0.01) { lastPresence = presence; e.setPresence(presence); }
     if (Math.abs(energy - lastEnergy) > 0.01) { lastEnergy = energy; e.setEnergy(energy); }
-    if (e.theme !== theme) e.play(theme, e.theme ? kind : 'cut');
+    if (e.theme !== theme) { e.play(theme, e.theme ? kind : 'cut'); preloadSiblings(theme); }
     // Rain outdoors: the area music fades out under the rain (the rain theme and fights stay).
     const want = rainDucks(theme) ? 0 : 1;
     if (duck && want !== duckTo) {
@@ -247,14 +248,23 @@ function tick(): void {
   } catch { /* never let the timer throw */ }
 }
 
-const UNDUCKED = new Set<ThemeId>(['rain', 'airship', 'battle', 'seaBattle', 'guardian', 'seaGuardian', 'title', 'prologue', 'camp']);
+/** A region tune's other versions (its battle and day/night) compile a moment after it starts, off
+ *  the transition, so the first fight or nightfall there never waits on composition. */
+function preloadSiblings(theme: ThemeId): void {
+  const { region, kind } = splitVariant(theme);
+  if (!region || kind === 'battle') return;
+  const ids = [variantId(region, 'battle'), kind === 'night' ? region : variantId(region, 'night')];
+  try { setTimeout(() => preloadScores(ids), 1500); } catch { /* compiled on first play instead */ }
+}
+
+const UNDUCKED = new Set<ThemeId>(['rain', 'airship', 'title', 'prologue', 'camp']);
 /** After rain stops, birds and drips get this long before the area music crossfades back. */
 const MUSIC_BACK_AFTER = 9;
 function rainy(): boolean {
   return weather.precip === 'rain' && (weather.wet > 0.3 || weather.sinceRain < MUSIC_BACK_AFTER);
 }
 function rainDucks(theme: ThemeId): boolean {
-  return rainy() && !UNDUCKED.has(theme) && !audition;
+  return rainy() && !UNDUCKED.has(theme) && !isBattleTheme(theme) && !audition;
 }
 
 function ensureTimer(): void {

@@ -9,7 +9,11 @@ import { THEMES } from './themes';
 import { LEVELS } from './levels';
 import type { Role, Score, ThemeDef, ThemeId } from './types';
 
-export type TransitionKind = 'cut' | 'bar' | 'stinger' | 'resume';
+/** 'fade': the same tune in another version (day <-> night): a long crossfade from the next bar line,
+ *  the new version picking up at the same bar of the form. */
+export type TransitionKind = 'cut' | 'bar' | 'stinger' | 'resume' | 'fade';
+
+const FADE_SEC = 2.5;
 
 interface Chan {
   input: GainNode;
@@ -131,6 +135,26 @@ export class MusicEngine {
       const len = this.stinger(k, t);
       this.current = this.startPlayer(id, t + len, 0.15, null);
       this.lastTransition = 'stinger (dim7 → V run)';
+      return;
+    }
+    if (kind === 'fade') {
+      const sec = old.score.stepSec;
+      const spb = old.score.stepsPerBar;
+      const pos = Math.max(0, (now - old.start) / sec);
+      let bar = Math.ceil((pos + 0.01) / spb);
+      let tb = old.start + bar * spb * sec;
+      // Very slow bars: start now, from the bar already under way.
+      if (tb - now > 3) { bar = Math.floor(pos / spb); tb = now; }
+      tb = Math.max(tb, now + 0.05);
+      const to = getScore(id);
+      const bars = to.totalSteps / to.stepsPerBar;
+      const fromStep = (bar % bars) * to.stepsPerBar;
+      // The old version keeps playing under its fade (a true crossfade, not a gap), but stops adding
+      // notes before the tail so the two modes overlap only briefly.
+      this.fadeOut(old, tb, FADE_SEC);
+      old.stopAt = tb + FADE_SEC * 0.6;
+      this.current = this.startPlayer(id, tb, FADE_SEC, fromStep);
+      this.lastTransition = `crossfade at bar ${(bar % bars) + 1}`;
       return;
     }
     if (kind === 'resume') {

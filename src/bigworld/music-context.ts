@@ -25,6 +25,8 @@ export interface WorldMusicContext {
   battleKind: MusicBattleKind;
   boss: boolean;
   blend: { to: number; mix: number } | null;
+  /** 0..1 darkness (director.ts picks the night version of region themes). */
+  night: number;
 }
 
 export function musicContextOf(a: Ambience): WorldMusicContext {
@@ -42,5 +44,6 @@ export function musicContextOf(a: Ambience): WorldMusicContext {
     floor: a.interior?.floor ?? 0, depth: a.interior?.depth ?? 0, area: a.biome, biome: a.biome, danger: Math.round(danger * 100) / 100,
     atSea: a.atSea && !a.flying, inTown: a.inTown, port: a.port, inDungeon: a.inDungeon, dread: a.dread,
     inBattle: a.inBattle, flying: !!a.flying && !a.interior && !a.inCastle, battleKind, boss: a.boss, blend,
+    night: a.night ?? 0,
   };
 }

@@ -318,6 +318,8 @@ export interface Ambience {
   inBattle: boolean; battleKind: 'none' | 'normal' | 'dungeon' | 'guardian'; boss: boolean;
   /** Up in the airship (airship.ts): the flight theme plays. */
   flying: boolean;
+  /** 0..1 how dark it is (light.night): region music turns to its night version. */
+  night: number;
   /** Inside a castle, and the interior's theme, floor (0-based), depth and whether the boss is near (design §2.10). */
   inCastle: boolean; interior: { theme: string; floor: number; depth: number; boss: boolean } | null;
   /** Foe size (1 normal, 2 great, 3 guardian) when in battle. */
@@ -1826,6 +1828,7 @@ export class World {
       port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
       flying: !!this.flight && !this.inside,
+      night: Math.round(this.light.night * 100) / 100,
       foeSize: b?.foe.look.size ?? 0,
       inCastle: this.inside?.plan.kind === 'castle',
       interior: this.inside ? { theme: this.inside.plan.theme, floor: this.inside.floor, depth: this.inside.plan.floors, boss: this.inside.atBoss || b?.foe.interior === 'boss' } : null,
