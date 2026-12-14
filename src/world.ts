@@ -142,6 +142,8 @@ const PX_REF = 18, PROP_K = 1.25;
 /** The party's screen column; its feet stand on row PARTY_Y. */
 const VIEW_X = 90;
 const ZOOM_KEY = 'idle-fantasy.zoom';
+/** [talk-zoom] A slide along an obstacle needs at least this much of the walk gate (facing.ts walkGate). */
+const SLIDE_GATE = 0.05;
 /** Places that get floating labels up high (t419u). */
 const SCOUT_LABEL = new Set(['camp', 'town', 'port', 'castle', 'landmark', 'wonder', 'tower', 'volcano', 'shrine', 'ruins', 'dungeon', 'cave']);
 /** Seconds a detour may go without getting 8 tiles closer before trying the other way (t388u). */
@@ -1424,7 +1426,9 @@ export class World {
           const f2 = turn(w.p, w.f, a), g2 = gateOf(f2);
           const n2 = walk(w.p, f2, step * g2);
           if (!stop(n2.p)) {
-            if (g2 > 0) next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
+            // [talk-zoom] A deflection the body can barely walk (at the edge of the walk gate) is no slide: it
+            // only shuffled the party a hair (and on seed 4242 a hair backwards); turn toward it instead.
+            if (g2 > SLIDE_GATE) next = { p: n2.p, f: turn(n2.p, n2.f, -a * 0.85) };
             else { if (!way || Math.sign(a) === way) w.f = turn(w.p, w.f, a * 0.15); next = { p: w.p, f: w.f }; }
             went = step * g2;
             moved = true;
