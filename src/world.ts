@@ -5649,13 +5649,13 @@ export class World {
 
   /** Signed angle (rad, + = right) of heading f at p from the camera's screen-up. */
   private relToView(p: V3, f: V3) {
-    const u = tangent(p, this.camUp!), r = norm(cross(u, p));
+    const u = tangent(p, this.viewUp), r = norm(cross(u, p));   // camUp is null until the first draw (a resume at sea, headless sims)
     return Math.atan2(dot(f, r), dot(f, u));
   }
 
   /** Signed angle (rad, + = right) of heading f at p from the party's body facing. */
   private relToBody(p: V3, f: V3) {
-    const u = tangent(p, this.bodyUp ?? this.camUp!), r = norm(cross(u, p));
+    const u = tangent(p, this.bodyUp ?? this.viewUp), r = norm(cross(u, p));
     return Math.atan2(dot(f, r), dot(f, u));
   }
 
