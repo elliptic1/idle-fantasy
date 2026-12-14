@@ -7355,7 +7355,9 @@ export class World {
     // Streetlamp posts along the town streets (town-night.ts), under everyone walking by.
     if (s.plan.kind === 'town') {
       this.updateSky(0, 0);
+      ctx.save(); ctx.translate(ox, oy);   // town pixels, scrolled with the map art (posts swam with the camera)
       drawTownLampPosts(ctx, this.townLightsFor(s.map), townLightLevel(this.light));
+      ctx.restore();
     }
     const x0 = Math.floor(-ox / TILE) - 2, y0 = Math.floor(-oy / TILE) - 2;
     drawLive(ctx, m, s.plan.theme, ox, oy, this.clock, x0, y0, x0 + Math.ceil(W / Z / TILE) + 2, y0 + Math.ceil(H / Z / TILE) + 2);
