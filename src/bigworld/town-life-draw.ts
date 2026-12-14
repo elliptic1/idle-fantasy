@@ -3,7 +3,7 @@
 // every function is cheap and draws only what is on screen.
 import { avatar, box, ink } from '../art';
 import { drawTownsperson, LIFE_LOOK } from '../townsfolk';
-import type { Facing } from '../walk-facing';
+import { toCardinal, type Facing } from '../walk-facing';
 import { PIXEL_FONT } from '../ui/font';
 import type { Activity, ActivityResult, Folk } from './town-life';
 import { wrestleLean } from './town-life';
@@ -16,7 +16,8 @@ const HUES = ['#c84a3c', '#3c6cb8', '#d8a03c', '#6a4aa8', '#3c8a5a', '#c86a9a'];
  * four ways (townsfolk.ts / art.ts walker), `face` from their movement (walk-facing.ts facingFrom);
  * animals keep their left/right flip.
  */
-export function drawFolk(ctx: Ctx, p: Folk, clock: number, walking: boolean, face: Facing = p.dir < 0 ? 'left' : 'right') {
+export function drawFolk(ctx: Ctx, p: Folk, clock: number, walking: boolean, face8: Facing = p.dir < 0 ? 'left' : 'right') {
+  const face = toCardinal(face8);   // townsfolk walk four ways (the heroes eight)
   const t = clock, hue = HUES[p.hue % HUES.length];
   box(ctx, '#00000030', -5, -1, 10, 2);
   ctx.save();

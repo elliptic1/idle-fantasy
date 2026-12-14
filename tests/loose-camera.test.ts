@@ -123,34 +123,47 @@ test('loose camera: reset snaps behind the party; dt 0 changes nothing', () => {
   assert.ok(Math.abs(looseWatch(c).a) < 1e-12);
 });
 
-test('sprite facing: back within 45°, side to 135°, front past it (relative to the camera)', () => {
+test('sprite facing: back within 22.5°, 3/4 back to 67.5°, side to 112.5°, 3/4 front to 157.5°, front past it', () => {
   assert.equal(spriteFacing(0), 'up');
-  assert.equal(spriteFacing(30 * DEG), 'up');
+  assert.equal(spriteFacing(15 * DEG), 'up');
+  assert.equal(spriteFacing(45 * DEG), 'up-right');
+  assert.equal(spriteFacing(-45 * DEG), 'up-left');
   assert.equal(spriteFacing(90 * DEG), 'right');
   assert.equal(spriteFacing(-90 * DEG), 'left');
+  assert.equal(spriteFacing(135 * DEG), 'down-right');
+  assert.equal(spriteFacing(-135 * DEG), 'down-left');
   assert.equal(spriteFacing(170 * DEG), 'down');
   assert.equal(spriteFacing(-170 * DEG), 'down');
   assert.equal(spriteFacing(Math.PI), 'down');
   assert.equal(spriteFacing(2 * Math.PI + 90 * DEG), 'right', 'wraps');
 });
 
-test('sprite facing: hysteresis at the 45° and 135° boundaries, never across left/right', () => {
-  assert.equal(spriteFacing(50 * DEG, 'up'), 'up', 'held a little past 45°');
-  assert.equal(spriteFacing(45 * DEG + FACE_HYST + 1 * DEG, 'up'), 'right');
-  assert.equal(spriteFacing(40 * DEG, 'right'), 'right', 'held a little inside 45°');
-  assert.equal(spriteFacing(30 * DEG, 'right'), 'up');
-  assert.equal(spriteFacing(130 * DEG, 'down'), 'down');
-  assert.equal(spriteFacing(140 * DEG, 'right'), 'right');
-  assert.equal(spriteFacing(150 * DEG, 'right'), 'down');
-  assert.equal(spriteFacing(-60 * DEG, 'right'), 'left', 'never holds the wrong side');
-  // A heading sweeping round from behind to the front passes through the side view.
+test('sprite facing: hysteresis at the sector edges, never across left/right', () => {
+  assert.equal(spriteFacing(30 * DEG, 'up'), 'up', 'held a little past 22.5°');
+  assert.equal(spriteFacing(22.5 * DEG + FACE_HYST + 1 * DEG, 'up'), 'up-right');
+  assert.equal(spriteFacing(15 * DEG, 'up-right'), 'up-right', 'held a little inside 22.5°');
+  assert.equal(spriteFacing(10 * DEG, 'up-right'), 'up');
+  assert.equal(spriteFacing(75 * DEG, 'up-right'), 'up-right');
+  assert.equal(spriteFacing(60 * DEG, 'right'), 'right');
+  assert.equal(spriteFacing(150 * DEG, 'down'), 'down');
+  assert.equal(spriteFacing(165 * DEG, 'down-right'), 'down-right');
+  assert.equal(spriteFacing(-60 * DEG, 'right'), 'up-left', 'never holds the wrong side');
+  assert.equal(spriteFacing(-100 * DEG, 'right'), 'left');
+  // A heading sweeping round from behind to the front passes through every view on that side.
   let f: ReturnType<typeof spriteFacing> = 'up';
   const seen: string[] = [];
   for (let a = 0; a <= 180; a += 2) { f = spriteFacing(a * DEG, f); if (seen[seen.length - 1] !== f) seen.push(f); }
-  assert.deepEqual(seen, ['up', 'right', 'down']);
+  assert.deepEqual(seen, ['up', 'up-right', 'right', 'down-right', 'down']);
+  // A heading wobbling ±6° round a sector edge (45° ± 22.5°) does not flicker.
+  for (const edge of [22.5, 67.5, 112.5, 157.5]) {
+    let g: ReturnType<typeof spriteFacing> = spriteFacing(edge * DEG);
+    const s = new Set([g]);
+    for (let k = 0; k < 120; k++) { g = spriteFacing((edge + 6 * Math.sin(k * 0.9)) * DEG, g); s.add(g); }
+    assert.equal(s.size, 1, `at ${edge}°: ${[...s]}`);
+  }
 });
 
-test('sprite facing + loose camera: a party that turns round is seen side-on, then face on, then from behind again', () => {
+test('sprite facing + loose camera: a party that turns round is seen face on, then 3/4, side-on, 3/4 and from behind again', () => {
   const c = looseCam(), dt = 1 / 30;
   let cam = 0, f: ReturnType<typeof spriteFacing> = 'up';
   const seen: string[] = [];
@@ -160,5 +173,5 @@ test('sprite facing + loose camera: a party that turns round is seen side-on, th
     f = spriteFacing(wrap(body - cam), f);
     if (seen[seen.length - 1] !== f) seen.push(f);
   }
-  assert.deepEqual(seen, ['up', 'down', 'right', 'up']);
+  assert.deepEqual(seen, ['up', 'down', 'down-right', 'right', 'up-right', 'up']);
 });

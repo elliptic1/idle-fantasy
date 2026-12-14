@@ -163,8 +163,10 @@ test('overworld: the camera never whips round (autopilot, chests, foes, steering
       frames++;
       if (face === 'left' || face === 'right') sides++;
       if (face === 'down') fronts++;
-      if (Math.abs(rel) < 40 * DEG) assert.equal(face, 'up');
-      if (Math.abs(rel) > 140 * DEG) assert.equal(face, 'down');
+      // eight views (2026-12-14): the back within 22.5° (held to 32.5°), the front past 157.5°
+      if (Math.abs(rel) < 30 * DEG) assert.equal(face, 'up');
+      if (Math.abs(rel) > 160 * DEG) assert.equal(face, 'down');
+      if (Math.abs(rel) > 35 * DEG && Math.abs(rel) < 55 * DEG) assert.equal(face, rel > 0 ? 'up-right' : 'up-left');
     }
     assert.ok(worst <= MAX_RATE * 1.05 + 1e-6, `camera turned at most ${(worst / DEG).toFixed(0)}°/s (seed ${seed})`);
     assert.ok(frames > 30 * 40, `watched ${frames} frames`);

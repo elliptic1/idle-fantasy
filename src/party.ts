@@ -31,7 +31,7 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp, walker, heroKit } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp, walker, heroKit, ringGem } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -45,6 +45,7 @@ import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastSce
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
+import type { Facing } from './walk-facing';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -299,8 +300,9 @@ function runAct(i: number, wType: string): DanceFrame | null {
   const v = retVec[i], home = runFacing(v[0], v[1], true), side = runSide(i);
   if (retAge[i] < runBack()) {
     // GB-136b: a half turn from the foe to the camera goes through the hero's own side's profile
-    const st = shortestTurnSteps('up', home, side);
-    const face = st.length > 1 && retAge[i] < runBack() * TURN_OUT ? st[0] : home;
+    // (and the 3/4 views either side of it), never showing its back on the way home
+    const st = shortestTurnSteps('up', home, side), u = Math.max(0, retAge[i]) / (runBack() * TURN_OUT);
+    const face = st.length > 1 && u < 1 ? st[Math.min(st.length - 2, Math.floor(u * (st.length - 1)))] : home;
     return { face, pose: run, lift: 0, dx: 0 };
   }
   // home: turn back to the foe the short way (right of it counterclockwise, left clockwise)
@@ -955,10 +957,10 @@ export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, po
 /**
  * The overworld party seen from any side (Todd 2026-12-12, loose camera): `face` is how the hero sits
  * from the camera ('up' = from behind, the usual chase view; 'down' = facing us; 'left' / 'right' side-on,
- * the left view the right one mirrored). The back view, a victory dance and kneeling at a chest stay
+ * the left view the right one mirrored; the four corners the 3/4 views). The back view, a victory dance and kneeling at a chest stay
  * with drawHero; the other views draw the walker sprites (art.ts) with the same walk / idle frames.
  */
-export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: 'up' | 'down' | 'left' | 'right', clock: number) {
+export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: Facing, clock: number) {
   if (face === 'up' || victoryOn || i === reachHero || portraitP !== -1) { drawHero(ctx, g, i, null, clock); return; }
   const adult = isPromoted(g, i), dress = heroDress(g, i);
   const pose = idleOn[i] || clock === 0 ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : POSE.WALK + walkFrame(clock + i / 11);
@@ -1066,6 +1068,9 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
     } else ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
   }
+  // the ring (trinket row) on the off hand, as the walker shows it from every side (2026-12-14)
+  const gem = hd && !shieldImg ? ringGem(g, i) : null;
+  if (gem) { const [ox, oy] = heroOffHand(p, adult); box(ctx, gem, ox - 0.5, oy - 0.5, 1, 1); }
   if (dress.rank >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
     if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);

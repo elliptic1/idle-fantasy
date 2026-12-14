@@ -92,6 +92,17 @@ export class Pix {
     this.data = new Int16Array(w * h).fill(-1);
   }
 
+  /**
+   * Yaw for 3/4 views (hero-hd.ts): every x drawn is mapped to x * yc + z * ys, z being how far the
+   * part sits toward the figure's front (units; the builder sets it per part, `at` per point). Flat
+   * widths (rect, tex) narrow by yc; round things (ell, cyl, limb radii) keep their size. The
+   * default (1, 0) leaves every drawing exactly as it was.
+   */
+  yc = 1; ys = 0; z = 0;
+  private X(x: number) { return this.yc === 1 && this.ys === 0 ? x : x * this.yc + this.z * this.ys; }
+  /** x of a point at depth z (instead of the current part depth): for limbs whose ends sit at different depths. */
+  at(x: number, z: number) { return this.yc === 1 && this.ys === 0 ? x : x + (z - this.z) * this.ys / this.yc; }
+
   mat(r: RGB[]) {
     const i = this.pal.length / 5;
     this.pal.push(lineOf(r), r[0], r[1], r[2], r[3]);
@@ -146,7 +157,7 @@ export class Pix {
   }
 
   ell(cx: number, cy: number, rx: number, ry: number, m: number, o: Opt = {}) {
-    const k = this.k, X = cx * k, Y = cy * k, RX = Math.max(0.6, rx * k), RY = Math.max(0.6, ry * k);
+    const k = this.k, X = this.X(cx) * k, Y = cy * k, RX = Math.max(0.6, rx * k), RY = Math.max(0.6, ry * k);
     this.fill(X - RX, Y - RY, X + RX, Y + RY, (x, y) => {
       const nx = (x - X) / RX, ny = (y - Y) / RY, d = nx * nx + ny * ny;
       if (d > 1) return null;
@@ -155,6 +166,7 @@ export class Pix {
   }
 
   cyl(x: number, y: number, w: number, h: number, m: number, o: Opt = {}) {
+    if (this.yc !== 1 || this.ys !== 0) x = this.X(x + w / 2) - w / 2;
     const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
     const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
     this.fill(X0, Y0, X0 + W - 1, Y0 + H - 1, (px, py) => {
@@ -165,7 +177,8 @@ export class Pix {
   }
 
   poly(pts: number[], m: number, lum: Lum = 0.4, o: Opt = {}) {
-    const k = this.k, p = pts.map(v => v * k);
+    const k = this.k, p = pts.map((v, i) => (i & 1 ? v : this.X(v)) * k);
+    const yawed = this.yc !== 1 || this.ys !== 0, zs = this.z * this.ys, yc = this.yc;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < p.length; i += 2) {
       x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
@@ -178,13 +191,13 @@ export class Pix {
         if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
       }
       if (!inside) return null;
-      return typeof lum === 'number' ? lum : lum(x / k, y / k);
+      return typeof lum === 'number' ? lum : lum(yawed ? (x / k - zs) / yc : x / k, y / k);
     }, m, o);
   }
 
   rect(x: number, y: number, w: number, h: number, m: number, s: number) {
-    const k = this.k, X0 = Math.round(x * k), Y0 = Math.round(y * k);
-    const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+    const k = this.k, X0 = Math.round(this.X(x) * k), Y0 = Math.round(y * k);
+    const W = Math.max(1, Math.round(w * this.yc * k)), H = Math.max(1, Math.round(h * k));
     for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) this.put(X0 + xx + this.ox, Y0 + yy + this.oy, m * 5 + s);
   }
 
@@ -193,11 +206,12 @@ export class Pix {
 
   dot(x: number, y: number, m: number, s: number, size = 0) {
     const n = size ? Math.max(1, Math.round(size * this.ds)) : Math.max(1, Math.round(this.k * 0.8));
-    const X = Math.round(x * this.k), Y = Math.round(y * this.k);
+    const X = Math.round(this.X(x) * this.k), Y = Math.round(y * this.k);
     for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) this.put(X + xx + this.ox, Y + yy + this.oy, m * 5 + s);
   }
 
   line(x0: number, y0: number, x1: number, y1: number, m: number, s: number, t = 1) {
+    x0 = this.X(x0); x1 = this.X(x1);
     const k = this.k, T = Math.max(1, Math.round(t * k));
     const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * k) + 1;
     const off = Math.floor(T / 2);
@@ -217,7 +231,7 @@ export class Pix {
    * new shade, or -1 to leave it.
    */
   tex(x: number, y: number, w: number, h: number, only: number, fn: (px: number, py: number, s: number) => number) {
-    const k = this.k, X0 = Math.floor(x * k), Y0 = Math.floor(y * k), X1 = Math.ceil((x + w) * k), Y1 = Math.ceil((y + h) * k);
+    const k = this.k, X0 = Math.floor(this.X(x) * k), Y0 = Math.floor(y * k), X1 = Math.ceil((this.X(x) + w * this.yc) * k), Y1 = Math.ceil((y + h) * k);
     for (let py = Y0; py < Y1; py++) for (let px = X0; px < X1; px++) {
       const v = this.get(px + this.ox, py + this.oy);
       if (v < 0 || Math.floor(v / 5) !== only) continue;
@@ -228,13 +242,13 @@ export class Pix {
 
   /** Material index at a unit position (-1 empty). */
   matAt(x: number, y: number) {
-    const v = this.get(Math.floor(x * this.k) + this.ox, Math.floor(y * this.k) + this.oy);
+    const v = this.get(Math.floor(this.X(x) * this.k) + this.ox, Math.floor(y * this.k) + this.oy);
     return v < 0 ? -1 : Math.floor(v / 5);
   }
 
   /** A thick shaded limb from a to b (round-ish capsule). */
   limb(x0: number, y0: number, x1: number, y1: number, r: number, m: number, o: Opt = {}) {
-    const k = this.k, ax = x0 * k, ay = y0 * k, bx = x1 * k, by = y1 * k, R = Math.max(0.7, r * k);
+    const k = this.k, ax = this.X(x0) * k, ay = y0 * k, bx = this.X(x1) * k, by = y1 * k, R = Math.max(0.7, r * k);
     const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
     this.fill(Math.min(ax, bx) - R, Math.min(ay, by) - R, Math.max(ax, bx) + R, Math.max(ay, by) + R, (x, y) => {
       const t = clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);

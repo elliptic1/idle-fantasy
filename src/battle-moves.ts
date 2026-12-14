@@ -9,9 +9,9 @@
 //
 // Pure helpers (no canvas): which way a hero faces while it runs to the foe and back, and the
 // victory dance, a seeded random string of moves per hero per fight. party.ts draws them with the
-// four-direction walker (art.ts) and its gear.
+// eight-direction walker (art.ts) and its gear.
 
-import { facingFrom, type Facing } from './walk-facing';
+import { COMPASS, facingFrom, type Facing } from './walk-facing';
 import { POSE } from './hero-hd';
 
 // ---- the attack run ------------------------------------------------------------------------
@@ -41,36 +41,46 @@ export function runFacing(dSide: number, dFwd: number, back: boolean): Facing {
 // around way too far ... have each person, depending on where they're standing, make a better
 // decision about how to turn to face the monster again."
 //
-// Seen from above the four facings sit on a compass: up (back view, toward the foe) N, right E,
-// down (face to the camera) S, left W. A turn steps through neighbours, never the long way round.
+// Seen from above the eight facings sit on a compass: up (back view, toward the foe) N, up-right NE,
+// right E, down-right SE, down (face to the camera) S, and round through the left. A turn steps
+// through neighbours (45° each, the 3/4 views in between), never the long way round.
 
-/** The facings in clockwise order seen from above (N, E, S, W). */
-export const CLOCKWISE: readonly Facing[] = ['up', 'right', 'down', 'left'];
+/** The facings in clockwise order seen from above (N, NE, E, SE, S, SW, W, NW). */
+export const CLOCKWISE: readonly Facing[] = COMPASS;
+const idx = (f: Facing) => CLOCKWISE.indexOf(f);
+const at8 = (i: number) => CLOCKWISE[((i % 8) + 8) % 8];
 
 /**
- * The facings a hero shows turning from `from` to `to` by the shortest way: each one a quarter
- * turn from the last, ending on `to` (empty when already there). Quarter turns are one step;
- * a half turn is two, and which way it goes depends on where the hero stands: side > 0, right
- * of the foe / line centre, -1 left. Between front and back the hero turns through its own
- * side's profile ('right' on the right: back to the foe that is counterclockwise, the left-hand
- * heroes clockwise); between the two profiles it turns through the front view (face to the
- * camera) rather than its back.
+ * The facings a hero shows turning from `from` to `to` by the shortest way: each one 45° from the
+ * last, ending on `to` (empty when already there). A half turn (180°) goes the way that depends on
+ * where the hero stands: side > 0, right of the foe / line centre, -1 left. Between front and back
+ * the hero turns through its own side's profile ('right' on the right: back to the foe that is
+ * counterclockwise, the left-hand heroes clockwise); any other half turn goes round through the
+ * front view (face to the camera) rather than its back.
  */
 export function shortestTurnSteps(from: Facing, to: Facing, side: number): Facing[] {
-  const a = CLOCKWISE.indexOf(from), b = CLOCKWISE.indexOf(to);
-  const d = (b - a + 4) % 4;   // clockwise quarter turns needed
+  const a = idx(from), b = idx(to);
+  const d = (b - a + 8) % 8;   // clockwise 45° steps needed
   if (d === 0) return [];
-  if (d === 1) return [to];
-  if (d === 3) return [to];
-  const via: Facing = from === 'up' || from === 'down' ? (side < 0 ? 'left' : 'right') : 'down';
-  return [via, to];
+  let dir = d < 4 ? 1 : d > 4 ? -1 : 0;
+  if (!dir) {
+    if (from === 'up' || from === 'down') {
+      const via = side < 0 ? idx('left') : idx('right');
+      dir = (via - a + 8) % 8 < 4 ? 1 : -1;
+    } else {
+      // through the front: the way whose steps pass 'down' (S)
+      dir = (idx('down') - a + 8) % 8 < 4 ? 1 : -1;
+    }
+  }
+  const n = dir > 0 ? d : (8 - d) % 8 || 4;
+  return Array.from({ length: n }, (_, k) => at8(a + dir * (k + 1)));
 }
 
 /** +1 clockwise, -1 counterclockwise, 0 no turn: the way a turn from `from` through `steps` goes. */
 export function turnSense(from: Facing, steps: readonly Facing[]): number {
   if (!steps.length) return 0;
-  const d = (CLOCKWISE.indexOf(steps[0]) - CLOCKWISE.indexOf(from) + 4) % 4;
-  return d === 1 ? 1 : d === 3 ? -1 : 0;
+  const d = (idx(steps[0]) - idx(from) + 8) % 8;
+  return d >= 1 && d < 4 ? 1 : d > 4 ? -1 : 0;
 }
 
 /**
@@ -151,33 +161,49 @@ export function makeDance(seed: number, hero: number): DanceStep[] {
 /** Total length of a dance (s). */
 export const danceLength = (d: readonly DanceStep[]) => d.reduce((s, x) => s + x.dur, 0);
 
-const SPIN: readonly Facing[] = ['down', 'right', 'up', 'left', 'down'];
+/** The spin: all the way round through the eight facings, ending face-on (mirrored for side < 0). */
+const SPIN: readonly Facing[] = ['down', 'down-right', 'right', 'up-right', 'up', 'up-left', 'left', 'down-left', 'down'];
+const mirror = (f: Facing): Facing => f.endsWith('left') ? f.replace('left', 'right') as Facing : f.endsWith('right') ? f.replace('right', 'left') as Facing : f;
 const sideFace = (s: number): Facing => s < 0 ? 'left' : 'right';
+/** Half-turned to a side, still showing the face: the 3/4 front view. */
+const halfFace = (s: number): Facing => s < 0 ? 'down-left' : 'down-right';
 
-/** Seconds a dancer shows the in-between facing when the next move faces the opposite way. */
+/** Seconds a dancer spends on the in-between facing of a quarter turn into the next move (a half turn: twice it). */
 export const DANCE_TURN = 0.06;
 
 /**
  * The dance frame at t seconds in; past the end it holds a weapon-up pose facing the camera.
  * side: where the hero stands (-1 left, +1 right); from: its facing before the dance (its back
- * to the foe). A move that starts facing the opposite way from the last one opens with the
- * quarter-turn facing between them (shortestTurnSteps), so nobody flips 180° in one frame.
+ * to the foe). A move that starts facing another way from the last one opens with the facings
+ * between them (shortestTurnSteps, 45° apart), so nobody flips more than 45° in one frame.
  */
 export function danceAt(d: readonly DanceStep[], t: number, side = 1, from: Facing = 'up'): DanceFrame {
   let at = Math.max(0, t), prev = from;
   for (const st of d) {
     if (at < st.dur) {
-      const f = moveAt(st, at / st.dur, at);
-      if (at < DANCE_TURN) {
-        const steps = shortestTurnSteps(prev, f.face, side);
-        if (steps.length > 1) f.face = steps[0];
-      }
+      // the in-between facings (45° each) open the move: a quarter turn shows its 3/4 view for
+      // DANCE_TURN, a half turn its three for 2 x DANCE_TURN; the move itself plays in the time left
+      const w = Math.min(st.dur * 0.5, turnTime(prev, moveAt(st, 0, 0).face, side));
+      const f = moveAt(st, at < w ? 0 : (at - w) / (st.dur - w), at);
+      f.face = turnInto(prev, f.face, side, at, f.face, w);
       return f;
     }
     prev = moveAt(st, 1 - 1e-6, st.dur).face;
     at -= st.dur;
   }
-  return { face: 'down', pose: POSE.VICTORY, lift: 0, dx: 0 };
+  // done: turn on round to the camera the same way
+  return { face: turnInto(prev, 'down', side, at), pose: POSE.VICTORY, lift: 0, dx: 0 };
+}
+
+/** The facing `at` s into a turn from `prev` to `to`: its in-between facings first, then `after` (the move's own). */
+function turnInto(prev: Facing, to: Facing, side: number, at: number, after: Facing = to, win = turnTime(prev, to, side)): Facing {
+  const steps = shortestTurnSteps(prev, to, side), n = steps.length - 1;
+  return n > 0 && at < win ? steps[Math.min(n - 1, Math.floor(at / win * n))] : after;
+}
+/** Seconds the in-between facings of a turn take (0 for a single 45° step). */
+function turnTime(prev: Facing, to: Facing, side: number) {
+  const n = shortestTurnSteps(prev, to, side).length - 1;
+  return n > 0 ? DANCE_TURN * (n + 1) / 2 : 0;
 }
 
 function moveAt(st: DanceStep, u: number, t: number): DanceFrame {
@@ -189,13 +215,13 @@ function moveAt(st: DanceStep, u: number, t: number): DanceFrame {
       return { face: 'down', pose: u < 0.5 ? POSE.VICTORY : POSE.CHEER, lift: u > 0.35 && u < 0.65 ? 1 : 0, dx: 0 };
     case 'spin': {   // all the way round, ending face-on
       const k = Math.min(SPIN.length - 1, Math.floor(u * SPIN.length));
-      const face = st.side < 0 && (SPIN[k] === 'left' || SPIN[k] === 'right') ? (SPIN[k] === 'left' ? 'right' : 'left') : SPIN[k];
+      const face = st.side < 0 ? mirror(SPIN[k]) : SPIN[k];
       return { face, pose: POSE.CHEER, lift: Math.round(Math.sin(u * Math.PI) * 2), dx: 0 };
     }
-    case 'hop':   // two quick hops facing the camera (or a friend)
-      return { face: st.side < 0 ? 'down' : sideFace(st.side), pose: POSE.CHEER, lift: Math.round(Math.abs(Math.sin(u * Math.PI * 2)) * 7), dx: 0 };
+    case 'hop':   // two quick hops facing the camera, half turned to a friend (3/4 front)
+      return { face: st.side < 0 ? 'down' : halfFace(st.side), pose: POSE.CHEER, lift: Math.round(Math.abs(Math.sin(u * Math.PI * 2)) * 7), dx: 0 };
     case 'raise':   // weapon high, held
-      return { face: u < 0.2 ? sideFace(st.side) : 'down', pose: POSE.VICTORY, lift: u < 0.2 ? 0 : 1, dx: 0 };
+      return { face: u < 0.2 ? sideFace(st.side) : u < 0.4 ? halfFace(st.side) : 'down', pose: POSE.VICTORY, lift: u < 0.2 ? 0 : 1, dx: 0 };
     case 'five':   // to the nearest friend, lean in, hand up: slap
       return { face: sideFace(st.side), pose: u < 0.35 ? POSE.IDLE + 1 : POSE.CHEER, lift: u > 0.45 && u < 0.6 ? 2 : 0, dx: Math.round(st.side * 3 * Math.sin(u * Math.PI)) };
     case 'step':   // shuffle sideways and back, walking

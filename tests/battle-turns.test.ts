@@ -125,7 +125,7 @@ test('running out faces the foe; running home turns to the camera or side-on; th
     assert.ok(outRun.length && home.length, 'both runs happen');
     for (const f of outRun) assert.ok(f.faces.length && f.faces.every(x => x !== 'down'), `hero ${hero} runs out facing ${f.faces}`);
     for (const f of home) assert.ok(f.faces.length && f.faces.every(x => x !== 'up'), `hero ${hero} runs home facing ${f.faces} (not its back)`);
-    assert.ok(home.some(f => f.faces.includes('down')) || home.every(f => f.faces.some(x => x === 'left' || x === 'right')), 'front or profile on the way home');
+    assert.ok(home.some(f => f.faces.some(x => x.startsWith('down'))) || home.every(f => f.faces.some(x => x === 'left' || x === 'right')), 'front (or 3/4 front) or profile on the way home');
     const last = r.frames.at(-1)!;
     assert.equal(last.k, 0);
   }
@@ -133,8 +133,13 @@ test('running out faces the foe; running home turns to the camera or side-on; th
   assert.equal(M.runFacing(0.3, 1.2, false), 'up');
   assert.equal(M.runFacing(0.3, 1.2, true), 'down');
   // the outer ones cut across: side-on both ways
-  assert.equal(M.runFacing(1.2, 0.5, false), 'right');
-  assert.equal(M.runFacing(1.2, 0.5, true), 'left');
+  assert.equal(M.runFacing(1.2, 0.2, false), 'right');
+  assert.equal(M.runFacing(1.2, 0.2, true), 'left');
+  // 2026-12-14: a foe at a diagonal: the 3/4 back view running out, the 3/4 front coming home
+  assert.equal(M.runFacing(1.2, 0.5, false), 'up-right');
+  assert.equal(M.runFacing(1.2, 0.5, true), 'down-left');
+  assert.equal(M.runFacing(-1, 1, false), 'up-left');
+  assert.equal(M.runFacing(-1, 1, true), 'down-right');
 });
 
 test('dances differ fight to fight and hero to hero, turn the heroes round, and stay bounded', () => {
@@ -200,36 +205,42 @@ test('a won fight: party.ts draws each hero dancing with directional sprites, a 
 // too far ... have each person, depending on where they're standing, make a better decision about
 // how to turn to face the monster again."
 
-const CW = ['up', 'right', 'down', 'left'];
-/** Quarter turns between two facings (0, 1 or 2). */
-const qdist = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 4) % 4; return d === 3 ? 1 : d; };
-/** +1 clockwise / -1 counterclockwise for a quarter turn a -> b (seen from above). */
-const sense = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 4) % 4; return d === 1 ? 1 : d === 3 ? -1 : 0; };
+const CW = ['up', 'up-right', 'right', 'down-right', 'down', 'down-left', 'left', 'up-left'];
+/** 45° steps between two facings (0..4). */
+const qdist = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 8) % 8; return d > 4 ? 8 - d : d; };
+/** +1 clockwise / -1 counterclockwise for a 45° step a -> b (seen from above). */
+const sense = (a: string, b: string) => { const d = (CW.indexOf(b) - CW.indexOf(a) + 8) % 8; return d === 1 ? 1 : d === 7 ? -1 : 0; };
 
-test('shortestTurnSteps: always the fewest quarter turns, a half turn by the hero\'s own side', () => {
+test('shortestTurnSteps: always the fewest 45° steps, a half turn by the hero\'s own side', () => {
   for (const from of FACINGS) for (const to of FACINGS) for (const side of [-1, 1]) {
     const st = M.shortestTurnSteps(from, to, side);
     assert.equal(st.length, qdist(from, to), `${from}->${to} side ${side}: ${st}`);
     let at: string = from;
-    for (const f of st) { assert.equal(qdist(at, f), 1, `${from}->${to}: ${at}->${f} is a quarter turn`); at = f; }
+    for (const f of st) { assert.equal(qdist(at, f), 1, `${from}->${to}: ${at}->${f} is a 45° step`); at = f; }
     assert.equal(at, to);
+    // a half turn never goes round through the back view (except from the back itself)
+    if (st.length === 4 && from !== 'up' && to !== 'up') assert.ok(!st.includes('up'), `${from}->${to}: ${st}`);
   }
   // home from the camera: the right-hand heroes counterclockwise (via their right), the left clockwise
-  assert.deepEqual(M.shortestTurnSteps('down', 'up', 1), ['right', 'up']);
-  assert.deepEqual(M.shortestTurnSteps('down', 'up', -1), ['left', 'up']);
+  assert.deepEqual(M.shortestTurnSteps('down', 'up', 1), ['down-right', 'right', 'up-right', 'up']);
+  assert.deepEqual(M.shortestTurnSteps('down', 'up', -1), ['down-left', 'left', 'up-left', 'up']);
   assert.equal(M.turnSense('down', M.shortestTurnSteps('down', 'up', 1)), -1);
   assert.equal(M.turnSense('down', M.shortestTurnSteps('down', 'up', -1)), 1);
-  // already side-on: one step, whichever side it stands
+  // already side-on: a quarter turn through the 3/4 back view, whichever side it stands
   for (const side of [-1, 1]) {
-    assert.deepEqual(M.shortestTurnSteps('right', 'up', side), ['up']);
-    assert.deepEqual(M.shortestTurnSteps('left', 'up', side), ['up']);
+    assert.deepEqual(M.shortestTurnSteps('right', 'up', side), ['up-right', 'up']);
+    assert.deepEqual(M.shortestTurnSteps('left', 'up', side), ['up-left', 'up']);
+    assert.deepEqual(M.shortestTurnSteps('up-left', 'up', side), ['up']);
   }
   // profile to profile goes through the front, not the back
-  assert.deepEqual(M.shortestTurnSteps('left', 'right', 1), ['down', 'right']);
-  // turnFacingAt: holds `from` through a one-step turn, splits a half turn's time
-  assert.equal(M.turnFacingAt('right', 'up', 1, 0.5), 'right');
+  assert.deepEqual(M.shortestTurnSteps('left', 'right', 1), ['down-left', 'down', 'down-right', 'right']);
+  assert.deepEqual(M.shortestTurnSteps('up-left', 'down-right', 1), ['left', 'down-left', 'down', 'down-right']);
+  // turnFacingAt: holds `from` through a one-step turn, splits a longer turn's time
+  assert.equal(M.turnFacingAt('up-right', 'up', 1, 0.5), 'up-right');
+  assert.equal(M.turnFacingAt('right', 'up', 1, 0.5), 'up-right');
   assert.equal(M.turnFacingAt('down', 'up', 1, 0.5), 'right');
   assert.equal(M.turnFacingAt('down', 'up', -1, 0.5), 'left');
+  assert.equal(M.turnFacingAt('down', 'up', -1, 0.1), 'down-left');
   assert.equal(M.turnFacingAt('down', 'up', -1, 1), 'up');
 });
 
@@ -248,7 +259,7 @@ function turnFaces(g: E.Game, hero: number, b: any, target: number) {
   for (let k = 0; k < 240; k++) { clock += DT; P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop); }
   P.queueTurn(b, hero, 10, false, null, null, target);
   const sets = spritesOf(g, hero);
-  sideBodies.clear(); for (const c of sets.right) sideBodies.add(c);
+  sideBodies.clear(); for (const c of [...sets.right, ...sets['down-right'], ...sets['up-left']]) sideBodies.add(c);
   const seq: string[] = ['up'];
   let t = 0, turnEnd = false, side = 0;
   while (t < 2.5) {
@@ -256,8 +267,9 @@ function turnFaces(g: E.Game, hero: number, b: any, target: number) {
     P.partyFrame(clock, g, b); P.stepTurns(b, DT, noop);
     mirrored.clear();
     draw(g, hero, b, clock);
-    // left and right share the side sprites, mirrored: tell them apart by the mirror
-    const f = facingDrawn(sets).filter(x => x === 'left' ? mirrored.has(true) : x === 'right' ? mirrored.has(false) : true);
+    // left and right share the side sprites, mirrored (and so do down-left / down-right, up-left / up-right): tell them apart by the mirror
+    const mir: Record<string, boolean> = { left: true, right: false, 'down-left': true, 'down-right': false, 'up-left': false, 'up-right': true };
+    const f = facingDrawn(sets).filter(x => x in mir ? mirrored.has(mir[x]) : true);
     assert.ok(f.length <= 1, `one facing at a time (${f})`);
     const face = f[0] ?? 'up';
     if (face !== seq.at(-1)) seq.push(face);
@@ -279,7 +291,7 @@ test('every hero turns the short way through the real battle code: lone and grou
       const b = fight === 'lone' ? lone() : group();
       const { seq, side } = turnFaces(g, hero, b, target);
       const where = `${fight} tgt ${target} hero ${hero} jobs ${g.heroes.map(h => h.job)}: ${seq.join('>')}`;
-      // never a 180° flip in one frame: every change of facing is a quarter turn
+      // never a big flip in one frame: every change of facing is a 45° step
       for (let k = 1; k < seq.length; k++) assert.equal(qdist(seq[k - 1], seq[k]), 1, where);
       assert.equal(seq.at(-1), 'up', `${where}: ends back to the foe`);
       // the return turn: from the last facing that is not the back view to the back view, minimal
@@ -287,7 +299,7 @@ test('every hero turns the short way through the real battle code: lone and grou
       const ret = seq.slice(homeAt);
       assert.equal(ret.length - 1, qdist(ret[0], 'up'), `${where}: return turn is minimal`);
       // a half turn home goes the hero's way: right of the foe counterclockwise, left clockwise
-      if (ret.length === 3) assert.equal(sense(ret[0], ret[1]), side > 0 ? -1 : 1, where);
+      if (ret[0] === 'down' && ret.length === 5) assert.equal(sense(ret[0], ret[1]), side > 0 ? -1 : 1, where);
       checked++;
     }
   }
@@ -304,11 +316,15 @@ test('left and right heroes turn back to the foe opposite ways (lone fight)', ()
   };
   const senses = [0, 1, 2, 3].map(turnOf);
   assert.deepEqual(senses, [1, 1, -1, -1], `clockwise on the left, counterclockwise on the right (${senses})`);
-  // the far-right hero runs home side-on: one quarter turn back, not round through its left
+  // the far-right hero turns away from the foe through its right side, runs home (3/4 front), and
+  // turns back the same short way, never round through its left
   const { seq } = turnFaces(g, 3, lone(), 0);
-  assert.deepEqual(seq.slice(seq.indexOf('up', 1)), ['up', 'right', 'up'], `hero 3 strikes, runs home side-on, one quarter turn back (${seq.join('>')})`);
+  const after3 = seq.slice(seq.indexOf('up', 1));
+  assert.ok(after3.length >= 3 && after3.at(-1) === 'up' && after3.every(f => !f.includes('left')), `hero 3 strikes, runs home on its right, turns back (${seq.join('>')})`);
+  assert.ok(after3.some(f => f === 'right' || f.startsWith('down')), `hero 3 shows its side or front going home (${seq.join('>')})`);
   const s0 = turnFaces(g, 0, lone(), 0).seq;
-  assert.deepEqual(s0.slice(s0.indexOf('up', 1)), ['up', 'left', 'up'], `hero 0 mirrors it (${s0.join('>')})`);
+  const after0 = s0.slice(s0.indexOf('up', 1));
+  assert.deepEqual(after0, after3.map(f => f.replace('right', 'left')), `hero 0 mirrors it (${s0.join('>')})`);
 });
 
 test('the victory dance never flips 180° in one frame (spins still go all the way round)', () => {
@@ -325,9 +341,9 @@ test('the victory dance never flips 180° in one frame (spins still go all the w
     if (d.some(s => s.move === 'spin')) spins++;
   }
   assert.ok(spins > 20, 'spins were in the mix');
-  // a spin on its own still turns through all four facings
+  // a spin on its own still turns through all eight facings
   const spin = [{ move: 'spin' as const, dur: 0.4, side: 1 as const }];
   const faces = new Set<string>();
   for (let t = 0; t < 0.4; t += 0.004) faces.add(M.danceAt(spin, t, 1, 'down').face);
-  assert.equal(faces.size, 4);
+  assert.equal(faces.size, 8);
 });

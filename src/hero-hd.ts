@@ -192,8 +192,26 @@ export function hdPose(p: number): HdPose {
  * profile facing screen-right (walking right; walking left is the same sprite mirrored, with the
  * weapon carried on the far side: art.ts walker).
  */
-export type View = 'back' | 'front' | 'side';
-export const VIEWS: readonly View[] = ['back', 'front', 'side'];
+export type View = 'back' | 'front' | 'side' | 'front3' | 'back3';
+export const VIEWS: readonly View[] = ['back', 'front', 'side', 'front3', 'back3'];
+
+/**
+ * 2026-12-14 (Todd: "render the characters in eight directions ... including all the corners"): the
+ * 3/4 views. 'front3' faces the camera turned to screen-right (walking down-right; down-left is it
+ * mirrored), 'back3' walks away turned to screen-left (up-left; up-right mirrored: the back view's
+ * head already shows its left cheek). They are the front / back builds turned about the vertical axis:
+ * every part is drawn at x * c + z * s (pix.ts yaw), z being how far it sits toward the hero's front
+ * (face and chest forward, cape and the back of the head behind, feet and hands by their stride), the
+ * far arm goes behind the torso and the legs are layered by depth.
+ */
+export const YAW = { c: 0.8, s: 0.72 } as const;
+export function yawOf(view: View): { c: number; s: number } {
+  return view === 'front3' ? { c: YAW.c, s: YAW.s } : view === 'back3' ? { c: YAW.c, s: -YAW.s } : { c: 1, s: 0 };
+}
+/** Stride depth (units toward the hero's front) per unit of a foot's `fwd`. */
+export const FOOT_Z = 1.8;
+/** Depth of the hand on screen side `side` (-1 left, +1 right) in a pose: a walking arm swings against its leg. */
+export function handZ(P: HdPose, side: number) { return -(side < 0 ? P.fl : P.fr).fwd * 1.5; }
 
 const viewCache = new Map<string, HdPose>();
 /**
@@ -208,7 +226,10 @@ export function viewPose(p: number, view: View): HdPose {
   let v = viewCache.get(key);
   if (v) return v;
   const B = hdPose(p);
-  if (view === 'front') {
+  if (view === 'front3' || view === 'back3') {
+    // turned: front3 to screen-right, back3 to screen-left; either way the screen-right arm swings away
+    v = { ...(view === 'front3' ? viewPose(p, 'front') : B), farL: false, farR: true };
+  } else if (view === 'front') {
     v = { ...B, lean: -B.lean, hdx: -B.hdx, sway: -B.sway, hair: -B.hair,
       fl: { ...B.fr, x: -B.fr.x }, fr: { ...B.fl, x: -B.fl.x },
       hl: [-B.hr[0], B.hr[1]], hr: [-B.hl[0], B.hl[1]], farL: false, farR: false };
@@ -231,14 +252,24 @@ export function viewPose(p: number, view: View): HdPose {
  */
 export function hdGrip(p: number, adult = false, view: View = 'back'): [number, number] {
   if (view === 'back') return hdHand(p, adult);
+  if (view === 'front3' || view === 'back3') return hdHandAt(p, adult, view, view === 'front3' ? -1 : 1);
   const P = viewPose(p, view), h = view === 'front' ? P.hl : P.hr;
   return [h[0], h[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
 }
 /** The left (shield) hand for a view: back view screen-left, front view screen-right, side view the far hand. */
 export function hdOffGrip(p: number, adult = false, view: View = 'front'): [number, number] {
   if (view === 'side') return hdFarGrip(p, adult);
+  if (view === 'front3' || view === 'back3') return hdHandAt(p, adult, view, view === 'front3' ? 1 : -1);
   const P = viewPose(p, view), h = view === 'front' ? P.hr : P.hl;
   return [h[0], h[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
+}
+/**
+ * The hand on screen side `side` (-1 left, +1 right) of an unmirrored sprite, where the builder draws
+ * it (3/4 views: turned by the yaw, at its swing depth).
+ */
+export function hdHandAt(p: number, adult: boolean, view: View, side: -1 | 1): [number, number] {
+  const P = viewPose(p, view), h = side < 0 ? P.hl : P.hr, q = yawOf(view);
+  return [q.s ? h[0] * q.c + handZ(P, side) * q.s : h[0], h[1] - (adult ? ADULT : 0) - (P.breath >= 2 ? 0.5 : 0)];
 }
 /** Side view only: the far (left) hand, where a left-facing hero carries the weapon (mirrored). */
 export function hdFarGrip(p: number, adult = false): [number, number] {
@@ -296,12 +327,17 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const L: JobLook = O.look, job = O.idJob;
   dress = O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak };
   const P = viewPose(p, view);
-  const front = view === 'front';
+  const front = view === 'front' || view === 'front3';
+  const yaw = yawOf(view), turned = yaw.s !== 0;
   const look = Math.min(dress.rank, 6);
   const A = adult ? ADULT : 0;
   const b = new Pix(26 * k, (38 + A) * k, 13 * k, (35 + A) * k, k);
   const px = 1 / k;
   const old = job >= 0 && job <= 3;
+  // 3/4 views: the yaw (pix.ts); b.z is set per part below (0 = the body's middle)
+  b.yc = yaw.c; b.ys = yaw.s;
+  /** Depth of things on the chest (front) or the back (seen from behind), the face, the cape. */
+  const ZC = 2.2, ZF = 2.8, ZK = -2.6, ZS = front ? ZC : -ZC;
 
   // materials
   const main = b.mat(rampFrom(dress.dye?.main ?? L.main));
@@ -343,7 +379,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const arm = (side: -1 | 1) => {
     const sx = side * 4.5 + lx, sy = T + 1.2;
     const [hx0, hy0] = side < 0 ? P.hl : P.hr;
-    const hx = hx0, hy = hy0 + Y + br;
+    const hx = b.at(hx0, handZ(P, side)), hy = hy0 + Y + br;
     const mx = (sx + hx) / 2, my = (sy + hy) / 2;
     const len = Math.hypot(hx - sx, hy - sy) || 1;
     // elbow bends outward (away from the body centre)
@@ -387,7 +423,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   // ---- legs and boots
   const legTop = hipY;
   const drawLeg = (f: Foot, side: -1 | 1) => {
-    const fx = f.x + P.hip * 0.5;
+    const fx = b.at(f.x + P.hip * 0.5, turned ? f.fwd * FOOT_Z * 0.75 : 0);   // 3/4: the stride steps on the slant
     const fy = P.kneel && side < 0 ? 0 : (front ? f.fwd * 0.5 : -f.fwd * 0.6) - f.lift;
     if (robe) {
       // just the boot toes under the hem
@@ -420,7 +456,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     if (f.fwd < -0.3 && f.lift < 0.1) b.rect(fx - 1.2, fy - 1.1, 2.4, 0.5, dark, 2);     // heel and sole of the back foot
   };
   // the far (raised / forward) foot first
-  const order: [Foot, -1 | 1][] = P.fl.fwd > P.fr.fwd ? [[P.fl, -1], [P.fr, 1]] : [[P.fr, 1], [P.fl, -1]];
+  // (3/4 views: the one further from the camera first)
+  const depth = (f: Foot) => (front ? 1 : -1) * (f.fwd * FOOT_Z * yaw.c - f.x * yaw.s);
+  const order: [Foot, -1 | 1][] = (turned ? depth(P.fl) < depth(P.fr) : P.fl.fwd > P.fr.fwd) ? [[P.fl, -1], [P.fr, 1]] : [[P.fr, 1], [P.fl, -1]];
   for (const [f, s] of order) drawLeg(f, s);
 
   // ---- torso
@@ -446,7 +484,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.line(x0, y0 - 0.6, x1, y1 - 0.6, old ? gold : trim, 2, px * 2);
       if (look >= 1) b.line(x0, y0 - 1.6, x1, y1 - 1.6, metal, 3, px);
     }
+    b.z = ZS;
     b.line(lx - 0.5, T + 1, lx * 0.5 - 0.5 + sw * 0.3, Wt + 3, old ? deep : acc, 2, px * 2);
+    b.z = 0;
     // rope belt with a tassel
     b.rect(-4 + lx, Wt - 0.6, 8, 0.9, old ? gold : trim, 2);
     b.ell(-2.6 + lx, Wt - 0.1, 0.7, 0.6, old ? gold : trim);
@@ -460,6 +500,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.poly([-4 + lx * 0.6, Wt, 4 + lx * 0.6, Wt, 4.4 + P.sway * 0.2, Wt + 1.8, -4.4 + P.sway * 0.2, Wt + 1.8], gi ? main : torsoMat === leather ? deep : main, roundLum(0, 4.4, Wt, 3));
       for (const fx0 of [-2, 0.5, 3]) b.line(fx0 + lx * 0.6, Wt + 0.4, fx0 + P.sway * 0.3, Wt + 1.6, deep, 1, px);
     }
+    b.z = ZS;
     if (front) {
       // collar opening and a placket down the chest
       b.poly([-1.5 + lx, T - 0.1, 1.5 + lx, T - 0.1, lx, T + 2], skin, 0.5);
@@ -479,22 +520,28 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         for (const yy of [Wt - 2.8, Wt - 1.9]) b.line(-2.1 + lx * 0.7, yy, 2.1 + lx * 0.7, yy, metal2, 1, px);   // lames
         if (look >= 2) for (const x of [-1.7, 1.7]) b.dot(x + lx, T + 1.5, trim, 4, 1);
       } else if (style === 'chain' || style === 'scale') {
+        b.z = 0;
         const chain = style === 'chain';
         b.tex(-5, T, 10, Wt - T + 2, torsoMat, (gx, gy, s) => chain ? ((gx + gy) & 1 ? Math.max(1, s - 1) : s) : (gy % 3 === 0 ? Math.max(1, s - 1) : (gx + (gy / 3 | 0)) % 4 === 0 ? Math.min(4, s + 1) : s));
       } else if (style === 'padded' || job === 0) {
+        b.z = 0;
         b.tex(-5, T + 1, 10, Wt - T, torsoMat, (gx, gy, s) => ((gx + gy) % (3 * k) === 0 || (gx - gy) % (3 * k) === 0) ? Math.max(1, s - 1) : s);
       }
     }
+    b.z = ZS;
     if (job === 1) b.rect(-0.5 + lx, T, 1, Wt - T, gold, 2);                                // Knight's gold stripe
     if (job === 2) { b.line(-3 + lx, T + 0.6, 3 + lx * 0.6, Wt - 0.5, leather, 3, px * 2); b.line(-3 + lx, T + 0.6, 3 + lx * 0.6, Wt - 0.5, deep, 1, px); }   // baldric
     // belt with a side buckle (3/4 back view) and a pouch
+    b.z = 0;
     if (!robe) {
       const bm = L.sash ? acc : leather;
       b.rect(-4 + lx * 0.6, Wt - 0.7, 8, 1.1, bm, 2);
       b.rect(-4 + lx * 0.6, Wt - 0.7, 8, 0.5 * px * k, bm, 3);
       const bk = front ? -0.65 : 2.3;   // buckle: centred on the front, at the side seen from behind
+      if (front) b.z = ZC;
       b.rect(bk + lx * 0.6, Wt - 0.8, 1.3, 1.3, look >= 3 || adult ? gold : trim, 3);
       b.dot(bk + 0.5 + lx * 0.6, Wt - 0.3, dark, 1, 1);
+      b.z = 0;
       if (front) { if (L.sash) { b.ell(3 + lx * 0.6, Wt - 0.2, 0.9, 0.8, acc); b.limb(3 + lx * 0.6, Wt + 0.3, 3.6 - P.sway * 0.6, Wt + 3, 0.5, acc); } }
       else if (!L.sash) { b.ell(-3.3 + lx * 0.6, Wt + 0.7, 1, 0.9, leather); b.line(-4.1 + lx * 0.6, Wt + 0.3, -2.5 + lx * 0.6, Wt + 0.3, leather, 1, px); }
       else {
@@ -538,9 +585,13 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // seen from the front: the cape is behind (behindFront); the collar and clasps sit on the shoulders
     const body = cl ? b.mat(cl.body) : capeMat, lining = cl ? b.mat(cl.lining) : job === 0 ? acc : trim;
     for (const s of [-1, 1]) b.poly([s * 4.6 + lx, T - 0.6, s * 2.2 + lx, T - 0.4, s * 3.4 + lx, T + 1.4, s * 5.2 + lx, T + 1.8], cl ? lining : body, 0.5);
+    b.z = ZC * 0.6;
     for (const s of [-1, 1]) b.dot(s * 2.4 + lx - (s > 0 ? px : 0), T + 0.2, gold, 4, Math.max(1, Math.round(k * 0.6)));
+    b.z = ZC;
     if (look >= 1 && job !== 2 && !robe) emblem(lx, T + 3, torsoMat);
+    b.z = 0;
   } else if (hasCape) {
+    b.z = ZK;   // over the back: seen from behind turned, it swings to the near side
     const body = cl ? b.mat(cl.body) : capeMat, lining = cl ? b.mat(cl.lining) : job === 0 ? acc : trim;
     const w = cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2;
     const bot = Math.min(P.kneel ? -0.4 : -2, cl ? T + cl.len + (job === 2 ? 0 : 1) + (P.kneel ? 2 : 0) : T + 10.5 + (adult ? 1 : 0) + (P.kneel ? 2.5 : 0));
@@ -568,12 +619,15 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     for (const s of [-1, 1]) b.dot(s * 3.6 + lx - (s > 0 ? px : 0), T, gold, 4, Math.max(1, Math.round(k * 0.6)));
     // emblem in the armour's trim on the cape
     if (look >= 1 && job !== 2) emblem(lx * 0.6 + sw * 0.3, T + 3.6, body);
-  } else if (look >= 1 && job !== 2 && !robe) emblem(lx, T + 3, torsoMat);
+    b.z = 0;
+  } else if (look >= 1 && job !== 2 && !robe) { b.z = ZS; emblem(lx, T + 3, torsoMat); b.z = 0; }
   // tabard over a plate back at the top ranks (no cape)
   if (look >= 4 && !hasCape && !robe && !adult) {
+    b.z = ZS;
     b.poly([-2.6 + lx, T + 0.6, 2.6 + lx, T + 0.6, 2.8 + P.sway * 0.4, Wt + 2.6, -2.8 + P.sway * 0.4, Wt + 2.6], trim, (x, y) => 0.55 - x * 0.07 - (y - T) * 0.015, { rim: true });
     b.line(-2.8 + P.sway * 0.4, Wt + 2.4, 2.8 + P.sway * 0.4, Wt + 2.4, gold, 3, px);
     emblem(lx, T + 3.2, trim);
+    b.z = 0;
   }
 
   // ---- scarf
@@ -581,16 +635,20 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // wound round the neck, the ends hanging down the chest on the hero's right (screen-left)
     b.ell(lx, T - 0.3, 4, 1.6, acc);
     b.line(-3 + lx, T - 0.6, 3 + lx, T - 0.6, acc, 3, px);
+    b.z = ZC;
     b.limb(-1.6 + lx, T + 0.6, -2 + lx + P.sway * 0.3, T + 4.6, 0.65, acc);
     b.limb(-0.6 + lx, T + 0.6, -0.4 + lx + P.sway * 0.4, T + 3.8, 0.55, acc);
+    b.z = 0;
   } else if (L.scarf) {
     const sx = 2.6 + lx, sy = T + 0.3;
+    b.z = -1.5;
     b.limb(sx, sy, sx + 2.4 + P.hair * 0.8, sy + 1.6 - P.hairUp * 0.6, 0.75, acc);
     b.limb(sx + 2.4 + P.hair * 0.8, sy + 1.6 - P.hairUp * 0.6, sx + 4.6 + P.hair * 1.4, sy + 1.2 + Math.sin(ph * 2) * 0.6 - P.hairUp, 0.6, acc);
     b.limb(sx + 0.4, sy + 0.4, sx + 1.6 + P.hair * 0.6, sy + 3.6, 0.55, acc);
     b.ell(lx, T - 0.4, 4, 1.5, acc);
     b.line(-3 + lx, T - 0.4, 3 + lx, T - 0.4, acc, 3, px);
     b.ell(sx, sy, 0.95, 0.85, acc);
+    b.z = 0;
   }
 
   // ---- neck and head
@@ -618,6 +676,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   function hairMass(hx: number, hy: number, kind: Hair) {
     // nape fall (long hair / ponytail) behind the head, over the cape
+    const z0 = b.z;
+    b.z = -2.4;
     if (kind === 'long') {
       const sw = P.hair * 0.7, up = P.hairUp * 0.6;
       const pts = [hx - 3.7, hy, hx + 3.7, hy];
@@ -630,18 +690,24 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.limb(hx + 1.2 + sw * 0.6, hy + 4.5 - up * 0.5, hx + 1.6 + sw * 1.3, hy + 7 - up, 0.75, hair);
       b.dot(hx + 0.4, hy + 1.6, acc, 3, Math.max(1, Math.round(k * 0.7)));
     }
+    b.z = z0;
   }
 
   function hairCap(hx: number, hy: number, kind: Hair, cover = false) {
     // 3/4 back view: skin head, ear and cheek on the left, hair over the rest
     b.ell(hx - 0.2, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
     if (kind === 'none' && cover) return;
+    // back3 (turned further left): the hair cap slides back and the cheek forward, out to the silhouette
+    if (turned) b.z = -0.9;
     b.ell(hx + 0.55, hy - 0.6, 3.9, 3.8, hair);
+    b.z = 0;
     // ear, then the cheek line and an eyelash at the silhouette (3/4 back view)
     b.ell(hx - 3.75, hy + 0.9, 0.7, 1.05, skin, { bias: 0.1 });
     b.dot(hx - 3.75, hy + 0.9, skin, 1, 1);
+    if (turned) b.z = 1.6;
     b.line(hx - 3.3, hy + 2.2, hx - 2.2, hy + 3.4, skin, 2, px);
     b.dot(hx - 3.6, hy - 0.4, hair, 0, 1);
+    b.z = 0;
     // nape tufts
     for (const [x0, w] of [[-2.6, 1.2], [-0.8, 1.3], [1.1, 1.3], [2.8, 1]] as const) b.poly([hx + x0 - w, hy + 2.6, hx + x0 + w, hy + 2.6, hx + x0 + 0.2, hy + 4.1], hair, 0.2);
     // strands and sheen
@@ -837,15 +903,20 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals, a 2 px mouth 3 px below. */
   function face(cx: number, ey: number, gap: number, mouth = true, one = false) {
-    const ew = (k >= 3 ? 3 : 2) / k, eh = (k >= 3 ? 4 : 3) / k;
+    const ew = (k >= 3 ? 3 : 2) / k, eh = (k >= 3 ? 4 : 3) / k, z0 = b.z;
+    // 3/4 front: the face sits forward on the turned head; the far eye (screen-right) foreshortens
+    b.z = turned ? ZF : z0;
+    const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;
     if (one) b.rect(cx - ew / 2, ey - eh / 2, ew, eh, eye, 2);
-    else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, ew, eh, eye, 2);
-    if (mouth) b.rect(cx - (one ? 0.5 / k : 1 / k), ey + eh / 2 + 2 / k, (one ? 1 : 2) / k, 1 / k, skin, 1);
+    else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, wOf(s), eh, eye, 2);
+    if (mouth) b.rect(cx - (one ? 0.5 / k : 1 / k), ey + eh / 2 + 2 / k, (one ? 1 : 2) / k / b.yc, 1 / k, skin, 1);
+    b.z = z0;
   }
 
   /** Front view, drawn first: the cape and long hair behind the body, and anything streaming back from the head. */
   function behindFront() {
     const hk: Hair = HAIR[realJob] ?? 'short';
+    b.z = ZK;   // all of it hangs behind: turned, it shows beside the body on the side the back faces
     if (hasCape) {
       const body = cl ? b.mat(cl.body) : capeMat;
       const w = (cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2) + 0.4;
@@ -872,6 +943,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.limb(hx - 3.8, hy + y, hx - 5.6 - P.hair * 0.6, hy + y + 2.6 - P.hairUp, 0.5, acc);
     }
     if (L.head === 'turban') b.limb(hx - 2.6, hy + 2.6, hx - 3.4, hy + 6.2, 0.75, acc);
+    b.z = 0;
   }
 
   /** Front cap of hair over the skull, a fringe across the brow and side locks. */
@@ -881,7 +953,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     const cap: number[] = [];
     for (let i = 0; i <= 12; i++) { const a = Math.PI + i * Math.PI / 12; cap.push(hx + Math.cos(a) * 4.15, hy - 1.1 + Math.sin(a) * 3.1); }
     b.poly(cap, hair, (x, y) => 0.75 - (x - hx) * 0.07 - (y - hy + 4) * 0.06);
-    // fringe: uneven clumps over the forehead (never an even row of points)
+    // fringe: uneven clumps over the forehead (never an even row of points); 3/4: forward on the turned head
+    const z0 = b.z;
+    if (turned) b.z = 1.4;
     const fr = [-3.9, -2.2, -0.7, 0.8, 2.3, 3.9];
     for (let i = 0; i < fr.length - 1; i++) {
       const x0 = fr[i], x1 = fr[i + 1], d = [0.7, 1.1, 0.5, 0.9, 0.6][i];
@@ -890,6 +964,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // side locks framing the cheeks
     const lock = kind === 'long' ? 4.2 : kind === 'pony' ? 2.6 : 1.8;
     for (const s of [-1, 1]) b.poly([hx + s * 3.4, hy - 1.6, hx + s * 4.2, hy - 1.2, hx + s * 4.1 + P.hair * 0.2, hy - 0.8 + lock, hx + s * 3.5, hy - 1 + lock * 0.7], hair, s < 0 ? 0.5 : 0.25);
+    b.z = z0;
     b.line(hx - 1.2, hy - 3.8, hx - 2.2, hy - 1.8, hair, 1, px);
     b.line(hx + 1.4, hy - 3.6, hx + 1.7, hy - 1.8, hair, 1, px);
     for (let a = 3.7; a < 4.7; a += 0.12) b.dot(hx - 0.4 + Math.cos(a) * 2.6, hy - 1.9 + Math.sin(a) * 1.8, hair, 4, 1);
@@ -909,8 +984,10 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   /** Open-faced helm from the front: bowl, face opening, brow band and cheek guards. */
   function helmFront(hx: number, hy: number, m: number) {
     b.ell(hx, hy - 0.5, 4.5, 4.2, m);
+    if (turned) b.z = 1.2;   // 3/4: the face opening and cheek guards turn with the face
     b.ell(hx, hy + 1.2, 3.1, 2.9, skin, { bias: 0.1 });
     for (const s of [-1, 1]) b.poly([hx + s * 2.9, hy - 0.4, hx + s * 4.4, hy - 0.2, hx + s * 4.1, hy + 3.2, hx + s * 2.6, hy + 3.6], metal2, 0.45 - s * 0.1);
+    b.z = 0;
     b.rect(hx - 4.3, hy - 1.1, 8.6, 1, look >= 1 ? trim : m, 2);
     for (let x = -3; x <= 3; x += 2) b.dot(hx + x, hy - 0.9, look >= 1 ? trim : m, 4, 1);
     b.line(hx, hy - 4.6, hx, hy - 1.2, m, 4, px);
@@ -935,8 +1012,10 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.line(hx - 5.3 + P.sway * 0.3, hy + 5.1, hx + 5.3 + P.sway * 0.3, hy + 5.1, job === 2 ? deep : acc, 2, px * 2);
         b.ell(hx, hy - 0.2, 4.7, 4.6, main);
         b.poly([hx - 1.6, hy - 3.6, hx + 1.6, hy - 3.6, hx - 0.4 + sw * 0.3, hy - 6.2 - up * 0.3], main, 0.5);
+        if (turned) b.z = 1.2;
         b.ell(hx, hy + 1, 3.1, 2.9, skin, { bias: 0.05 });
         b.line(hx - 2.6, hy - 1.1, hx + 2.6, hy - 1.1, deep, 2, px);   // the hood's shadow over the brow
+        b.z = 0;
         eyes();
         if (look >= 3) b.dot(hx, hy - 4.6, trim, 4, Math.max(1, Math.round(k * 0.6)));
         break;
@@ -946,7 +1025,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.poly([hx - 3.6, hy - 2.2, hx + 3.6, hy - 2.2, hx + 2.2, hy - 7, hx + 4 + sw * 0.6, hy - 10.3 - up * 0.3, hx - 0.2, hy - 7.6], main, (x, y) => 0.6 - (x - hx) * 0.1 + (y - hy) * 0.005);
         b.line(hx - 1.2, hy - 2.7, hx + 0.4, hy - 7.2, deep, 1, px);
         b.rect(hx - 3.5, hy - 3.3, 7, 1, old ? gold : trim, 2);
+        if (turned) b.z = ZF;
         b.rect(hx - 0.6, hy - 3.4, 1.2, 1.2, gold, 4);
+        b.z = 0;
         break;
       case 'plume': {
         helmFront(hx, hy, metal);
@@ -1004,7 +1085,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       case 'mask':
         // head wrap with an eye slit; the mask hides the mouth
         b.ell(hx, hy, 4.35, 4.25, main);
+        if (turned) b.z = 1.2;
         b.ell(hx, hy + 0.5, 3.1, 1.25, skin, { rim: false });
+        b.z = 0;
         face(hx, hy + 0.5, 2.8, false);
         b.rect(hx - 3.8, hy + 1.6, 7.6, 1.2, acc, 2);
         b.line(hx, hy - 4, hx, hy - 1, deep, 1, px);
@@ -1012,13 +1095,17 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       case 'circlet':
         skull(); hairFront(hx, hy, hk === 'none' ? 'long' : hk); eyes();
         b.line(hx - 3.9, hy - 1.7, hx + 3.9, hy - 1.7, trim, 3, px * 2);
+        if (turned) b.z = ZF;
         b.dot(hx, hy - 1.9, look >= 5 ? crimson : trim, 4, Math.max(1, Math.round(k * 0.7)));
+        b.z = 0;
         break;
       case 'crown':
         skull(); hairFront(hx, hy, hk === 'none' ? 'long' : hk); eyes();
         b.rect(hx - 3.8, hy - 3, 7.6, 1.1, trim, 3);
         for (const x of [-3, -1, 1, 3]) b.poly([hx + x - 0.6, hy - 2.9, hx + x + 0.6, hy - 2.9, hx + x, hy - 4.8], trim, 0.7);
+        if (turned) b.z = ZF;
         b.dot(hx, hy - 2.6, crimson, 4, Math.max(1, Math.round(k * 0.6)));
+        b.z = 0;
         break;
       default:
         skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();

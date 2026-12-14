@@ -9,7 +9,7 @@ import { BIOMES } from './palettes';
 import type { Context, RGB } from './pix';
 import { buildGearHD, type GearKey } from './gear-hd';
 import { heroLook } from './outfit';
-import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, type Dress, type View } from './hero-hd';
+import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, yawOf, type Dress, type View } from './hero-hd';
 import type { Facing } from './walk-facing';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
@@ -521,8 +521,13 @@ export function heroHand(p: number, adult = false, res = 0): readonly [number, n
   return adult ? [h[0], h[1] - ADULT_LIFT] : h;   // [jobs] grown-ups hold their weapon higher
 }
 
-/** Cap on cached hi-res hero frames (about 30 KB each at 3x): 4 heroes x ~30 poses x 2 rasters. */
-const HD_CAP = 320;
+/**
+ * Cap on cached hi-res hero frames (15 KiB each at 2x, 35 KiB at 3x): 4 heroes x ~30 poses x 2 rasters.
+ * 2026-12-14: 480 (was 320): the eight facings use five views (the 3/4 ones built lazily, the first
+ * time a hero shows that corner), so a party walking every way needs 240 frames at one raster instead
+ * of 144, and the cache is first-in first-out. Worst case ~7 MiB at 2x.
+ */
+const HD_CAP = 480;
 const heroHdCache = new Map<string, Sprite>();
 function heroSprite(j: number, p: number, dress: Dress, adult: boolean, res: number, view: View = 'back') {
   if (view !== 'back') return remember(heroHdCache, `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}|${view}`, HD_CAP, () => buildHeroHD(j, p, dress, adult, res, view));
@@ -627,9 +632,22 @@ export function drawProp(ctx: Context, kind: 'bow' | 'harp', x: number, y: numbe
   }
 }
 
-/** GB-135: the sprite view and mirroring for a screen facing (left is the right profile mirrored). */
+/**
+ * GB-135: the sprite view and mirroring for a screen facing (left is the right profile mirrored).
+ * The corners (2026-12-14) are the 3/4 views: down-right the 'front3' build, down-left it mirrored;
+ * up-left the 'back3' build, up-right it mirrored (walker() keeps the weapon in the right hand).
+ */
 export function viewOf(face: Facing): { view: View; flip: boolean } {
-  return face === 'up' ? { view: 'back', flip: false } : face === 'down' ? { view: 'front', flip: false } : { view: 'side', flip: face === 'left' };
+  switch (face) {
+    case 'up': return { view: 'back', flip: false };
+    case 'down': return { view: 'front', flip: false };
+    case 'right': return { view: 'side', flip: false };
+    case 'left': return { view: 'side', flip: true };
+    case 'down-right': return { view: 'front3', flip: false };
+    case 'down-left': return { view: 'front3', flip: true };
+    case 'up-left': return { view: 'back3', flip: false };
+    case 'up-right': return { view: 'back3', flip: true };
+  }
 }
 /** Idle breath frame (0-3) at a clock (s): a slow rise and fall while standing. */
 export const breathFrame = (clock: number) => Math.floor(Math.max(0, clock) * 2.2) % 4;
@@ -649,7 +667,7 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   const { view, flip } = viewOf(face);
   const p = o.pose ?? walkerPose(phase, o.clock ?? 0);   // pose: any body pose (battle runs, the victory dance)
   const s = heroSprite(j, p, dress, adult, res, view);
-  const bob = view === 'back' ? 0 : hdPose(p).bob;
+  const bob = view === 'back' || view === 'back3' ? 0 : hdPose(p).bob;
   // the weapon (or the job's bow / harp) in the right hand; mirror: blade pointing outward
   const weapon = (at: [number, number], mirror: boolean) => {
     if (!o.gear && !o.prop) return;
@@ -671,6 +689,8 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     ctx.drawImage(gearHD(o.shield, res, 16), -6, -6, 12, 12);
     ctx.restore();
   };
+  // a ring (the trinket row's accessory): its gem on the left hand, where that hand is in view
+  const ring = (at: [number, number]) => { if (o.ring && !o.shield) box(ctx, o.ring, at[0] - 0.5, at[1] - 0.5, 1, 1); };
   const top = adult ? -3 : 0;
   ctx.save();
   if (flip) ctx.scale(-1, 1);
@@ -680,26 +700,52 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     // GB-136: an arm raised overhead (the victory dance) is the near one in profile: facing left,
     // the weapon goes up in it and the shield stays low behind, not held over the face
     // (a bow or harp stays down in the far hand either way: raised, it would cross the face)
+    // a bow is held in the near hand facing either way (an archer's bow hand is the left), so walking
+    // left it shows in front instead of vanishing behind the body (the big harp shows from behind)
     const raised = hdPose(p).hr[1] < -15, lowProp = raised && !!o.prop;
-    const swap = flip && raised && !o.prop;
-    if ((flip && !swap) || lowProp) weapon(far, false); else shield([far[0] + 1.5, far[1] + 1.5], 0.6);
-    if (lowProp && !flip) shield([far[0] + 1.5, far[1] + 1.5], 0.6);
+    const swap = flip && (raised || o.prop === 'bow') && !lowProp;
+    // the shield on the far arm sticks out behind the back (it used to hide wholly behind the body)
+    const farShield = () => shield([far[0] - 2.6, far[1] + 1.5], 0.6);
+    if ((flip && !swap) || lowProp) weapon(far, false); else farShield();
+    if (lowProp && !flip) farShield();
     blitAt(ctx, s, res);
-    if (flip && !swap) shield([near[0] + 0.5, near[1] + 1.5], 0.6); else if (!lowProp) weapon(near, false);
+    if (flip && !swap) { shield([near[0] + 0.5, near[1] + 1.5], 0.6); ring(near); } else if (!lowProp) weapon(near, false);
   } else if (view === 'front') {
     blitAt(ctx, s, res);
     const off = hdOffGrip(p, adult);
     shield([off[0] + 0.5, off[1] + 1], 1);                // the left arm is on screen-right
+    ring(off);
     weapon(hdGrip(p, adult, 'front'), true);
-  } else {
+  } else if (view === 'back') {
     blitAt(ctx, s, res);
     shield([0, -7 + top + bob], 1);                        // slung across the back, below the head
+    ring(hdOffHand(p, adult));
     weapon(hdGrip(p, adult, 'back'), false);
+  } else {
+    // 3/4 views: as built the screen-right arm is the far one (behind the body). front3 (down-right)
+    // holds the weapon in its near, screen-left hand; back3 (up-left) in its far, screen-right hand.
+    // Mirrored (down-left, up-right) the hero's hands swap sides, so the weapon goes in the other
+    // sprite hand and stays in the hero's right; an arm raised overhead (the victory dance) takes it.
+    const L = hdHandAt(p, adult, view, -1), R = hdHandAt(p, adult, view, 1);
+    let wSide: -1 | 1 = (view === 'front3') !== flip ? -1 : 1;
+    if (hdPose(p).hr[1] < -15 && !o.prop) wSide = view === 'front3' ? -1 : 1;
+    if (o.prop === 'bow') wSide = -1;   // the bow in the near hand, in view
+    const wAt = wSide < 0 ? L : R, offAt = wSide < 0 ? R : L, wFar = wSide > 0;
+    if (view === 'back3') {
+      if (wFar) weapon(wAt, wSide < 0);
+      blitAt(ctx, s, res);
+      shield([yawOf(view).s * -2.6, -7 + top + bob], 0.85);   // across the back, which turns toward the camera's side
+      if (wFar) ring(offAt); else weapon(wAt, wSide < 0);   // the off hand is the near one when the weapon is far
+    } else {
+      if (wFar) weapon(wAt, wSide < 0); else shield([offAt[0] + 0.5, offAt[1] + 1], 0.75);
+      blitAt(ctx, s, res);
+      if (wFar) { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); ring(offAt); } else weapon(wAt, wSide < 0);
+    }
   }
   ctx.restore();
 }
 /** What a hero walks about with: the weapon icon (or the job's bow / harp) and a shield if one is equipped. */
-export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp' }
+export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string }
 /** Hero i's walking kit from its gear rows (weapon row 0, a shield on the armour row), the same as the overworld party. */
 export function heroKit(g: Game, i: number): WalkerKit {
   const prop = jobOf(g.heroes[i].job).look.prop;
@@ -707,8 +753,16 @@ export function heroKit(g: Game, i: number): WalkerKit {
     gear: prop ? undefined : item(g, i * 3, g.gear[i * 3], false),
     shield: gearType(g, i * 3 + 1) === 'shield' ? item(g, i * 3 + 1, g.gear[i * 3 + 1], false) : undefined,
     prop,
+    ring: ringGem(g, i) ?? undefined,
   };
 }
+/** The gem colour of hero i's ring (its trinket row), or null when the trinket is a cloak. */
+export function ringGem(g: Game, i: number): string | null {
+  const ti = i * 3 + 2, row = g.gear[ti];
+  if (!row || gearType(g, ti) !== 'ring') return null;
+  return remember(ringCache, [g.seed, ti, row.level, row.tier].join('|'), 32, () => generate(`${g.seed}:${ti}`, 'ring', gearLevel(row), row.tier).palette.gem[2]);
+}
+const ringCache = new Map<string, string>();
 /** The body sprites a walker uses for a facing (tests, proof sheets): 8 walk frames, the 4 idle breaths and the 2 cheers. */
 export function walkerSprites(job: number, face: Facing, res = 2, dress: Dress = JOB_OUTFIT, adult = false) {
   const j = jobKey(job), { view, flip } = viewOf(face);

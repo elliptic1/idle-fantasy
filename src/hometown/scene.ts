@@ -7,7 +7,7 @@
 // when this was written); the look matches: camera closes in on the pair, a name tag and one line.
 import { box, ink, walker, type WalkerKit } from '../art';
 import type { Dress } from '../hero-hd';
-import { facingFrom, facingToward, type Facing } from '../walk-facing';
+import { cardinalFrom, cardinalToward, facingFrom, facingToward, type Facing } from '../walk-facing';
 import { jobs } from '../economy';
 import { pushBack } from '../ui/backstack';
 import {
@@ -458,13 +458,13 @@ export function heroFacing(i: number, t: number): Facing {
 /** A townsperson faces the camera, and turns to their hero once it has come over. */
 export function folkFacing(i: number, t: number): Facing {
   const p = FOLK_AT[i], h = heroAt(i, t);
-  return h.shown && dist(h.p, p) < 40 ? facingToward(p.x, p.y, h.p.x, h.p.y) : 'down';
+  return h.shown && dist(h.p, p) < 40 ? cardinalToward(p.x, p.y, h.p.x, h.p.y) : 'down';   // townsfolk: four ways
 }
 /** The smith turns to the nearest hero at the shop door. */
 function smithFacing(heroes: { p: { x: number; y: number }; shown: boolean }[]): Facing {
   let best: { x: number; y: number } | null = null;
   for (const h of heroes) if (h.shown && dist(h.p, SMITH_AT) < 50 && (!best || dist(h.p, SMITH_AT) < dist(best, SMITH_AT))) best = h.p;
-  return best ? facingToward(SMITH_AT.x, SMITH_AT.y, best.x, best.y) : 'down';
+  return best ? cardinalToward(SMITH_AT.x, SMITH_AT.y, best.x, best.y) : 'down';
 }
 
 export function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y: number; z: number }, t: number, amb: number, opts: HometownOpts) {
@@ -545,7 +545,7 @@ export function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y:
     if (s.work === 'play') {
       const a = amb * (1.4 + i * 0.13) + i * 2;
       x += Math.cos(a) * 9; y += Math.sin(a) * 4;
-      face = facingFrom(-Math.sin(a) * 9, Math.cos(a) * 4);
+      face = cardinalFrom(-Math.sin(a) * 9, Math.cos(a) * 4);
       phase = amb * 2;
     }
     const hoe = s.work === 'hoe' ? Math.max(0, Math.sin(amb * 2.2 + i * 1.7)) : 0;
@@ -561,7 +561,7 @@ export function drawTown(ctx: Ctx, town: HTMLCanvasElement, cam: { x: number; y:
   });
   WALKERS.forEach((w, i) => {
     const { p } = walkerAt(w, amb), q = walkerAt(w, amb + 0.1).p;
-    const face = facingFrom(q.x - p.x, q.y - p.y);
+    const face = cardinalFrom(q.x - p.x, q.y - p.y);
     const k = w.look === 'kid' ? K * 0.66 : K;
     at(p.x, p.y, k, false, () => { walker(ctx, w.job, face, amb * 1.1 + i / 7, { clock: amb }); folkHat(ctx, w.look, i + 3, face); });
   });

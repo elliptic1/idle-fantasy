@@ -33,7 +33,7 @@ const { NPC_LOOK } = await import('../src/townsfolk');
 const { FACINGS } = await import('../src/walk-facing');
 const signals = new Proxy({}, { get: () => noop }) as never;
 
-test('a town visit draws everyone with four-direction sprites', () => {
+test('a town visit draws everyone with directional sprites (heroes eight ways, townsfolk four)', () => {
   const g = E.newGame(0, 4242);
   for (const h of g.heroes) h.level = 40;
   const w = new World({ getContext: () => fakeCtx } as never, g, signals);
@@ -58,5 +58,5 @@ test('a town visit draws everyone with four-direction sprites', () => {
     }
   }
   assert.ok(seenLead.size >= 3, `the leader walks about the town facing several ways (${[...seenLead]})`);
-  assert.ok(seenLead.has('down') || seenLead.has('left') || seenLead.has('right'), 'not only from behind');
+  assert.ok([...seenLead].some(f => f !== 'up' && f !== 'up-left' && f !== 'up-right'), 'not only from behind');
 });

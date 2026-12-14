@@ -13,7 +13,7 @@ import { walker, walkerSprites } from './art';
 import { NPC_KINDS, type NpcKind } from './bigworld/fieldtap';
 import type { NpcRole } from './bigworld/interior';
 import type { Context } from './pix';
-import type { Facing } from './walk-facing';
+import { toCardinal, type Facing } from './walk-facing';
 
 export interface TownLook {
   /** Hero job whose finished outfit is the body (jobs/data.ts index). */
@@ -63,7 +63,9 @@ const VILLAGER_HATS = ['#b8483c', '#3c6cb8', '#c8a03c', '#6a4aa8'];
  * Draw a townsperson at the origin (feet), facing `face`. phase: walk phase while walking, null
  * standing (idle breathing at clock). tint: a seed for small per-person variety (villager caps).
  */
-export function drawTownsperson(ctx: Context, look: TownLook, face: Facing, phase: number | null, clock: number, tint = 0) {
+export function drawTownsperson(ctx: Context, look: TownLook, face0: Facing, phase: number | null, clock: number, tint = 0) {
+  // townsfolk keep the four cardinal views (their hats and aprons are drawn per side): a corner shows its profile
+  const face = toCardinal(face0);
   const side = face === 'left' || face === 'right', back = face === 'up';
   walker(ctx, look.job, face, phase, { clock: clock + tint * 0.37 });
   ctx.save();

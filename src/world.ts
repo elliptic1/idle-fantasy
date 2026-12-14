@@ -11,7 +11,7 @@ import { itemCard, type ItemCard } from './ui/lootCard';
 import { CampScene, CAMP_CLOSER, SEATS, TENTS, tentCount } from './camp-scene';
 import { campLayers } from './camp-draw';
 import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ACT, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
-import { FacingTracker, facingFrom, facingToward, type Facing } from './walk-facing';
+import { FacingTracker, cardinalFrom, cardinalToward, type Facing } from './walk-facing';
 import { drawTownsperson, FOLK_LOOK, NPC_LOOK } from './townsfolk';
 import { BIOMES } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
@@ -4938,10 +4938,11 @@ export class World {
       const walking = !!n.to, em = n.emote;
       // GB-135: four-way facing on screen: down the screen shows the face, up the screen the back.
       const ff = this.folkFace.get(n.id) ?? { f: 'down' as Facing, look: n.face };
-      if (walking) { const t = projQ(n.to!); if (t) ff.f = facingFrom(t.x - s.x, t.y - s.y, ff.f, 0.2); }
-      else if (this.talker === n.id && this.heroAt[0]) ff.f = facingToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);
-      else if (n.look && n.look === this.pos && this.heroAt[0]) ff.f = facingToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);   // [lively] turns to the party
-      else if (n.look) { const t = projQ(n.look); if (t) ff.f = facingToward(s.x, s.y, t.x, t.y, ff.f); }   // [lively] faces a chat partner
+      // (townsfolk keep the four cardinal views; the heroes walk eight ways)
+      if (walking) { const t = projQ(n.to!); if (t) ff.f = cardinalFrom(t.x - s.x, t.y - s.y, ff.f, 0.2); }
+      else if (this.talker === n.id && this.heroAt[0]) ff.f = cardinalToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);
+      else if (n.look && n.look === this.pos && this.heroAt[0]) ff.f = cardinalToward(s.x, s.y, this.heroAt[0].x, this.heroAt[0].y, ff.f);   // [lively] turns to the party
+      else if (n.look) { const t = projQ(n.look); if (t) ff.f = cardinalToward(s.x, s.y, t.x, t.y, ff.f); }   // [lively] faces a chat partner
       else if (n.face !== ff.look) ff.f = n.face < 0 ? 'left' : 'right';   // looking about while standing
       ff.look = n.face;
       this.folkFace.set(n.id, ff);
@@ -7387,7 +7388,7 @@ export class World {
       // Big castles hold dozens of people: only those in view are drawn.
       if (m.keep && !onView(n.at)) return;
       const talking = s.bubble && s.bubble.at.x === n.at.x && s.bubble.at.y === n.at.y;
-      const face: Facing = talking || Math.hypot(s.x - n.at.x, s.y - n.at.y) < NPC_TURN ? facingToward(n.at.x, n.at.y, s.x, s.y, 'down') : 'down';
+      const face: Facing = talking || Math.hypot(s.x - n.at.x, s.y - n.at.y) < NPC_TURN ? cardinalToward(n.at.x, n.at.y, s.x, s.y, 'down') : 'down';
       at(n.at.x, n.at.y, npcK, () => {
         if (n.act === 'spar' && !this.battle) {
           // Knights sparring: lunge and parry, facing each other, blades out.

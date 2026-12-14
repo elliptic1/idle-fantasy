@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 // Pix.canvas() draws through a 2D canvas: a stand-in that keeps the ImageData.
 (globalThis as any).document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => ({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: any) => { c.img = img; } }) }; return c; } };
 
-const { facingFrom, facingToward, FacingTracker, FACINGS } = await import('../src/walk-facing');
+const { facingFrom, facingToward, FacingTracker, FACINGS, CARDINALS, DIAGONALS, HOLD, cardinalFrom, toCardinal } = await import('../src/walk-facing');
 const { walkerSprites, viewOf, heroDress } = await import('../src/art');
-const { EYE_HEX, buildHeroHD, POSE, hdGrip, hdFarGrip } = await import('../src/hero-hd');
+const { EYE_HEX, buildHeroHD, POSE, hdGrip, hdFarGrip, hdOffGrip } = await import('../src/hero-hd');
 const { TOWN_LOOKS, NPC_LOOK, FOLK_LOOK, townsfolkFrames } = await import('../src/townsfolk');
 const { NPC_KINDS } = await import('../src/bigworld/fieldtap');
 const { castleOf, REGION_COUNT } = await import('../src/bigworld/gen');
@@ -25,7 +25,7 @@ const eyes = (s: S) => { let n = 0; const d = px(s); for (let i = 0; i < d.lengt
 
 // ---------------------------------------------------------------- (1) facing from the movement vector
 
-test('facing: the dominant axis of the movement wins (screen space, +y down)', () => {
+test('facing: the nearest of eight 45° sectors (screen space, +y down)', () => {
   assert.equal(facingFrom(1, 0), 'right');
   assert.equal(facingFrom(-1, 0), 'left');
   assert.equal(facingFrom(0, 1), 'down');
@@ -44,11 +44,48 @@ test('facing: standing still (a ~zero vector) keeps the last facing', () => {
   assert.equal(facingFrom(0, 0), 'down', 'nobody faced yet: face the camera');
 });
 
-test('facing: on a near-diagonal path the last facing holds if it fits (no flicker)', () => {
-  assert.equal(facingFrom(1, 0.95, 'down'), 'down');
-  assert.equal(facingFrom(1, 0.95, 'right'), 'right');
-  assert.equal(facingFrom(1, 0.95, 'up'), 'right', 'a facing that does not fit the path is dropped');
-  assert.equal(facingFrom(1, 0.5, 'down'), 'right', 'clearly more sideways: turn');
+test('facing: the corners (2026-12-14): a diagonal path shows the 3/4 view', () => {
+  assert.equal(facingFrom(1, 1), 'down-right');
+  assert.equal(facingFrom(-1, 1), 'down-left');
+  assert.equal(facingFrom(1, -1), 'up-right');
+  assert.equal(facingFrom(-1, -1), 'up-left');
+  assert.equal(facingFrom(1, 0.95, 'up'), 'down-right', 'a facing that does not fit the path is dropped');
+  assert.equal(facingFrom(1, 0.5, 'up'), 'down-right', '26.6° below the horizontal: the corner');
+  assert.equal(facingFrom(1, 0.3, 'up'), 'right', '16.7°: still the profile');
+});
+
+test('facing: hysteresis at the 22.5° sector edges (no flicker on a near-45° heading)', () => {
+  const at = (deg: number, last: any) => facingFrom(Math.sin(deg * Math.PI / 180), -Math.cos(deg * Math.PI / 180), last);
+  const hold = HOLD * 180 / Math.PI;
+  // held a little past the edge, either way, then let go
+  assert.equal(at(22.5 + hold - 1, 'up'), 'up');
+  assert.equal(at(22.5 + hold + 1, 'up'), 'up-right');
+  assert.equal(at(22.5 - hold + 1, 'up-right'), 'up-right');
+  assert.equal(at(22.5 - hold - 1, 'up-right'), 'up');
+  assert.equal(at(67.5 + hold - 1, 'up-right'), 'up-right');
+  assert.equal(at(67.5 - hold + 1, 'right'), 'right');
+  assert.equal(at(-112.5 - hold + 1, 'left'), 'left');
+  assert.equal(at(-112.5 - hold - 1, 'left'), 'down-left');
+  // a heading wobbling ±5° round 22.5° never flips back and forth
+  for (const start of FACINGS) {
+    let f = facingFrom(Math.sin(0.3927), -Math.cos(0.3927), start);
+    const seen = new Set([f]);
+    for (let k = 0; k < 200; k++) { const a = (22.5 + 5 * Math.sin(k * 0.7)) * Math.PI / 180; f = facingFrom(Math.sin(a), -Math.cos(a), f); seen.add(f); }
+    assert.equal(seen.size, 1, `from ${start}: ${[...seen]}`);
+  }
+  // a full sweep round visits all eight, each once, in compass order
+  let f: any = 'up';
+  const order: string[] = [f];
+  for (let d = 0; d <= 360; d += 2) { f = at(d, f); if (order.at(-1) !== f) order.push(f); }
+  assert.deepEqual(order, ['up', 'up-right', 'right', 'down-right', 'down', 'down-left', 'left', 'up-left', 'up']);
+});
+
+test('facing: townsfolk keep four ways (cardinalFrom / toCardinal)', () => {
+  assert.equal(cardinalFrom(1, 0.95, 'down'), 'down', 'near-diagonal: the last fitting cardinal holds');
+  assert.equal(cardinalFrom(1, 0.95, 'up'), 'right');
+  assert.equal(cardinalFrom(1, 0.5, 'down'), 'right');
+  for (const f of DIAGONALS) assert.ok(CARDINALS.includes(toCardinal(f)) && toCardinal(f) !== 'up' && toCardinal(f) !== 'down');
+  for (const f of CARDINALS) assert.equal(toCardinal(f), f);
 });
 
 test('facing toward: an NPC turns to whoever came to talk', () => {
@@ -80,6 +117,14 @@ test('views: up is the back, down the front, right the profile and left that pro
   assert.deepEqual(viewOf('down'), { view: 'front', flip: false });
   assert.deepEqual(viewOf('right'), { view: 'side', flip: false });
   assert.deepEqual(viewOf('left'), { view: 'side', flip: true });
+  // the corners: the 3/4 builds, down-left / up-right mirrored
+  assert.deepEqual(viewOf('down-right'), { view: 'front3', flip: false });
+  assert.deepEqual(viewOf('down-left'), { view: 'front3', flip: true });
+  assert.deepEqual(viewOf('up-left'), { view: 'back3', flip: false });
+  assert.deepEqual(viewOf('up-right'), { view: 'back3', flip: true });
+  // 3/4 front: the right hand is screen-left of the left hand; 3/4 back: screen-right of it
+  assert.ok(hdGrip(POSE.IDLE, false, 'front3')[0] < hdOffGrip(POSE.IDLE, false, 'front3')[0]);
+  assert.ok(hdGrip(POSE.IDLE, false, 'back3')[0] > hdOffGrip(POSE.IDLE, false, 'back3')[0]);
   // walking left carries the weapon on the far side: the two grips differ as the arms swing
   const p = POSE.WALK + 2;
   assert.notDeepEqual(hdGrip(p, false, 'side'), hdFarGrip(p));
@@ -87,8 +132,8 @@ test('views: up is the back, down the front, right the profile and left that pro
   assert.ok(hdGrip(POSE.IDLE, false, 'front')[0] < 0 && hdGrip(POSE.IDLE, false, 'back')[0] > 0);
 });
 
-/** All four directions: >= 2 distinct walk frames each, an idle pose, a face only where one shows. */
-function checkWalker(name: string, frames: (f: 'down' | 'left' | 'right' | 'up') => { walk: S[]; idle: S; flip: boolean }) {
+/** All eight directions: >= 2 distinct walk frames each, an idle pose, a face only where one shows. */
+function checkWalker(name: string, frames: (f: any) => { walk: S[]; idle: S; flip: boolean }) {
   const by = Object.fromEntries(FACINGS.map(f => [f, frames(f)])) as Record<string, { walk: S[]; idle: S; flip: boolean }>;
   for (const f of FACINGS) {
     const { walk, idle } = by[f];
@@ -105,6 +150,14 @@ function checkWalker(name: string, frames: (f: 'down' | 'left' | 'right' | 'up')
   assert.ok(eyes(by.down.idle) >= 8, `${name}: from the front, both eyes show (${eyes(by.down.idle)})`);
   assert.ok(eyes(by.right.idle) >= 4, `${name}: in profile, one eye shows (${eyes(by.right.idle)})`);
   for (const s of by.up.walk) assert.equal(eyes(s), 0, `${name}: no face from behind while walking either`);
+  // the corners: their own 3/4 builds (not a reused front, back or profile), the left ones mirrored
+  const dr = by['down-right'].idle, ul = by['up-left'].idle;
+  for (const o of ['down', 'up', 'right'] as const) assert.ok(!same(dr, by[o].idle) && !same(ul, by[o].idle), `${name}: the 3/4 views are not the ${o} view`);
+  assert.ok(!same(dr, ul), `${name}: 3/4 front and 3/4 back differ`);
+  assert.ok(by['down-left'].flip && by['up-right'].flip && !by['down-right'].flip && !by['up-left'].flip, `${name}: down-left / up-right mirror the corners`);
+  assert.ok(eyes(dr) >= 6 && eyes(dr) < eyes(by.down.idle), `${name}: 3/4 front: both eyes, the far one foreshortened (${eyes(dr)})`);
+  assert.equal(eyes(ul), 0, `${name}: 3/4 back: no face`);
+  for (const s of by['up-left'].walk) assert.equal(eyes(s), 0, `${name}: 3/4 back walking: no face`);
 }
 
 // ---------------------------------------------------------------- (2) every townsperson
@@ -130,7 +183,7 @@ test('townsfolk table: every NPC role in towns and castles and every wayside kin
   for (const k of NPC_KINDS) assert.ok(TOWN_LOOKS[`folk:${k.kind}`]);
 });
 
-test('every townsperson walks four ways: front, back, left, right, a walk cycle and an idle pose each', () => {
+test('every townsperson walks four ways (and has the 3/4 builds): front, back, left, right, a walk cycle and an idle pose each', () => {
   const ids = Object.keys(TOWN_LOOKS);
   assert.ok(ids.length >= Object.keys(NPC_LOOK).length + NPC_KINDS.length);
   for (const id of ids) checkWalker(id, f => townsfolkFrames(id, f, 2));
@@ -138,7 +191,7 @@ test('every townsperson walks four ways: front, back, left, right, a walk cycle 
 
 // ---------------------------------------------------------------- (3) heroes, every job, in their outfit
 
-test('heroes: every job walks four ways at the town raster and the low chase camera raster', () => {
+test('heroes: every job walks eight ways at the town raster and the low chase camera raster', () => {
   for (let job = 0; job < JOBS.length; job++) {
     for (const tier of [1, 8]) {
       const g = newGame();
@@ -158,7 +211,7 @@ test('heroes: the outfit (GB-134, armour tier) shows from every side', () => {
   for (let job = 0; job < JOBS.length; job++) {
     const dressAt = (tier: number) => { const g = newGame(); g.heroes[0].job = job; g.gear[1].tier = tier; g.gear[2].tier = tier; return heroDress(g, 0); };
     const lo = dressAt(1), hi = dressAt(8);
-    for (const v of ['back', 'front', 'side'] as const)
+    for (const v of ['back', 'front', 'side', 'front3', 'back3'] as const)
       assert.ok(!same(buildHeroHD(job, POSE.IDLE, lo, false, 2, v), buildHeroHD(job, POSE.IDLE, hi, false, 2, v)), `${JOBS[job].name} ${v}: top-tier outfit differs from the starting clothes`);
   }
 });
@@ -195,7 +248,7 @@ test('walker: the weapon and shield go where each facing shows them, and change 
   const sword = { id: 'sword' }, shield = { id: 'shield' }, axe = { id: 'axe' };
   const g = newGame(); g.heroes[0].job = 7;
   const dress = heroDress(g, 0);
-  const run = (f: 'down' | 'left' | 'right' | 'up', kit: Record<string, unknown>) => {
+  const run = (f: any, kit: Record<string, unknown>) => {
     const r = recorder();
     r.ctx.scale(2, 2);
     walker(r.ctx, 7, f, 0.2, { ...kit, dress, clock: 0 } as never);
@@ -209,8 +262,9 @@ test('walker: the weapon and shield go where each facing shows them, and change 
     assert.ok(other.some(d => d.img === axe) && !other.some(d => d.img === sword), `${f}: a different weapon shows`);
     const body = armed.findIndex(d => d.img !== sword && d.img !== shield);
     const iw = armed.findIndex(d => d.img === sword), is = armed.findIndex(d => d.img === shield);
-    if (f === 'left') { assert.ok(iw < body && is > body, 'walking left: weapon on the far side behind, shield on the near arm'); }
-    else if (f === 'right') { assert.ok(iw > body && is < body, 'walking right: weapon in front, shield on the far arm behind'); }
+    if (f === 'left' || f === 'down-left') { assert.ok(iw < body && is > body, `${f}: weapon on the far side behind, shield on the near arm`); }
+    else if (f === 'right' || f === 'down-right') { assert.ok(iw > body && is < body, `${f}: weapon in front, shield on the far arm behind`); }
+    else if (f === 'up-left') { assert.ok(iw < body && is > body, 'up-left: the weapon arm is the far one, the shield across the back'); }
     else assert.ok(iw > body && is > body, `${f}: both over the body`);
   }
   // front: the sword hand is screen-left of the shield arm; back: the shield is slung on the back, centred
@@ -218,6 +272,13 @@ test('walker: the weapon and shield go where each facing shows them, and change 
   assert.ok(fr.find(d => d.img === sword)!.x < fr.find(d => d.img === shield)!.x, 'from the front the sword is in the right hand (screen-left)');
   const bk = run('up', { gear: sword as never, shield: shield as never }), sb = bk.find(d => d.img === shield)!;
   assert.ok(Math.abs(sb.x + sb.w / 2) < 2, 'walking away the shield is across the back');
+  // 2026-12-14: the weapon stays in the hero's right hand in every corner, mirrored ones too: facing
+  // the camera it is screen-left of the shield, walking away screen-right of it
+  const cx = (d: { x: number; w: number }) => d.x + d.w / 2;
+  for (const f of ['down', 'down-right', 'down-left', 'up', 'up-right', 'up-left'] as const) {
+    const ds = run(f, { gear: sword as never, shield: shield as never }), w = cx(ds.find(d => d.img === sword)!), sh = cx(ds.find(d => d.img === shield)!);
+    assert.ok(f.startsWith('down') ? w < sh : w > sh, `${f}: sword ${w.toFixed(1)} vs shield ${sh.toFixed(1)}`);
+  }
   // armour tier: a different body sprite in every direction
   const lo = newGame(); lo.heroes[0].job = 7; lo.gear[1].tier = 1;
   const hi = newGame(); hi.heroes[0].job = 7; hi.gear[1].tier = 7;
