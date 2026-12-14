@@ -47,6 +47,10 @@ const fakeCtx: unknown = new Proxy({}, {
 const g0 = globalThis as unknown as { document?: unknown };
 g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+// The sim spends its chart-build budgets by performance.now(), so on a loaded machine the walk differed and
+// this test flaked (IDLE-3). A fake clock that ticks 0.02 ms per read makes the budgets fixed amounts of work.
+let fakeMs = 0;
+performance.now = () => (fakeMs += 0.02);
 const { World } = await import('../src/world');
 const signals = new Proxy({}, { get: () => noop }) as never;
 function makeWorld(seed = 4242) {
