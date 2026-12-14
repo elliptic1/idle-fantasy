@@ -49,7 +49,7 @@ test('weather rolls are deterministic and follow the climate', () => {
   assert.equal(forest.snow, 0);
   assert.ok(snowy.snow > 0.35 && snowy.snow === snowy.wet, 'Rimecrest snows');
   assert.ok(peak.snow > 0.18 && peak.snow === peak.wet, 'snow at altitude');
-  assert.equal(CLIMATE.length, 10);
+  assert.equal(CLIMATE.length, 15);   // one per look (palettes.ts BIOMES)
   // Different regions roll differently.
   let same = 0;
   for (let b = 0; b < 500; b++) if (!!rollWeather(42, 1, 1, b).precip === !!rollWeather(42, 2, 1, b).precip) same++;

@@ -19,10 +19,15 @@ import { GLOOM_R, pickSpecies, ROCK_TILE, speciesCode, WET_TILE } from './tree-s
 export const Prop = { None: 0, Tree: 1, Rock: 2, Reed: 3, Palm: 4, SnowRock: 5, Peak: 6 } as const;
 export type Prop = typeof Prop[keyof typeof Prop];
 
-/** Grove richness per biome palette (plains, forest, desert, swamp, tundra, lava, coast, hills, mountains, veil). */
-export const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75];
+/**
+ * Grove richness per biome palette (plains, forest, desert, swamp, tundra, lava, coast, hills, mountains,
+ * veil; climates 2026-12-14: jungle, red rock, canyons, snowy peaks, cold coast).
+ */
+export const FLORA_DENSITY = [1, 1.25, 0.45, 0.8, 0.9, 0.5, 0.7, 0.55, 0.6, 0.75, 1.2, 0.35, 0.4, 1.1, 0.7];
 /** Outcrop richness per biome palette. */
-export const ROCK_DENSITY = [0.55, 0.35, 0.85, 0.3, 0.9, 1, 0.5, 1, 1, 0.75];
+export const ROCK_DENSITY = [0.55, 0.35, 0.85, 0.3, 0.9, 1, 0.5, 1, 1, 0.75, 0.2, 1, 0.9, 0.95, 0.8];
+/** Least grove strength anywhere in a palette's land (the jungle is trees nearly wall to wall). */
+const FLORA_FLOOR = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.55, 0, 0, 0, 0];
 
 /** Zone noise scales (tiles): groves and outcrops are tens of tiles across. */
 const GROVE_SCALE = 21, ROCK_SCALE = 17;
@@ -117,6 +122,8 @@ export function* layoutPropsSteps(inp: FloraInput, out: Uint8Array, sizes?: Uint
     const rocky = ROCK_DENSITY[pa] + (ROCK_DENSITY[pb] - ROCK_DENSITY[pa]) * m;
     const z = zonesAt(inp.seed, inp.face[k], inp.i[k], inp.j[k], cache);
     let g = z.grove * Math.min(1.2, dens), r = z.rock * rocky;
+    const floor = FLORA_FLOOR[pa] + (FLORA_FLOOR[pb] - FLORA_FLOOR[pa]) * m;
+    if (floor > 0 && (t === Tile.Ground || t === Tile.Flowers)) g = Math.max(g, floor * (0.7 + 0.3 * z.grove));
     if (t === Tile.Forest) g = Math.max(g, 0.75 + 0.25 * z.grove);   // a forest is one big grove, densest in its heart
     const hh = ihash(inp.seed ^ 0x51ab, inp.i[k] + inp.face[k] * 8192, inp.j[k]);
     const u = (hh & 0xffff) / 65536;

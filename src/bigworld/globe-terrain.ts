@@ -3,7 +3,7 @@
 // the party has walked there. A lazy cube-map at several levels of detail: level 0 (32 cells per face
 // edge) is built up front, finer levels fill in a few thousand cells per frame where the view needs
 // them, and a pixel whose cell is not ready yet uses the coarser one. Pure: no DOM.
-import { biomeAt, coarseElevation, planet } from './gen';
+import { coarseElevation, mapLookAt, planet } from './gen';
 import { fromFace, N } from './sphere';
 
 /** Cells per face edge at level 0; level k has BASE << k. */
@@ -52,7 +52,7 @@ export class GlobeTerrain {
     const n = BASE << k, s = N / n;
     const p = fromFace(f, (i + 0.5) * s, (j + 0.5) * s);
     const e = coarseElevation(this.seed, p);
-    const v = biomeAt(this.seed, p, this.spawn, this.sea, e) * 16 + band(e - this.sea);
+    const v = mapLookAt(this.seed, p, this.spawn, this.sea, e) * 16 + band(e - this.sea);
     if (this.cells.size >= CAP) this.cells.clear();
     this.cells.set(this.key(k, f, i, j), v);
     return v;

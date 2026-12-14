@@ -13,7 +13,7 @@ import { campLayers } from './camp-draw';
 import { avatar, box, camp, chest, heroDress, ink, item, monster, rock, spellFx, tree, walker, heroKit, ACT, ARCHETYPES, foeName, wildName, type MonsterLook } from './art';
 import { FacingTracker, cardinalFrom, cardinalToward, type Facing } from './walk-facing';
 import { drawTownsperson, FOLK_LOOK, NPC_LOOK } from './townsfolk';
-import { BIOMES } from './palettes';
+import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
@@ -1268,7 +1268,7 @@ export class World {
     const reg = this.planet.regions[id];
     this.placeName = reg.name;
     this.palette = reg.palette;
-    if (!quiet) this.events.emit('region_entered', { regionId: id, name: reg.name, biome: reg.palette, sea: reg.sea, level: reg.level });
+    if (!quiet) this.events.emit('region_entered', { regionId: id, name: reg.name, biome: familyOf(reg.palette), sea: reg.sea, level: reg.level });
     if (!quiet) {
       this.signals.toast({ title: reg.name, detail: `${reg.sea ? 'Open sea' : 'New lands'} · Lv ${displayLevel(reg.level)}`, tone: 'region' });
       this.signals.region();
@@ -3119,7 +3119,7 @@ export class World {
         // [t416u] The area boss is its home's boss species (monsters/species.ts); the secret isle's lair holds the Sovereign.
         const isleBoss = q.id === ISLE_LAIR_ID;
         const sea = reg.sea && !isleBoss;
-        const home = isleBoss ? HOME.Isle : sea ? HOME.Sea : reg.palette;
+        const home = isleBoss ? HOME.Isle : sea ? HOME.Sea : familyOf(reg.palette);
         const look = guardianLook(home, q.region, sea)!;
         const bossName = isleBoss ? 'The Mistveil Sovereign' : reg.guardian;
         this.enemy = null;
@@ -3559,7 +3559,7 @@ export class World {
       this.spawnWaits = 0;
       // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
       const bl = this.chart.blendAt(p);
-      const pal = bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette;
+      const pal = familyOf(bl ? ((roll >>> 24) / 256 < bl.t ? bl.b : bl.a) : this.palette);   // climates: a look's monster family
       const boss = false;
       const sea = this.chart.water(p);
       // [groups] 1-6 monsters (foe-group.ts groupSize); the danger level stands in for 1.0's region.
@@ -3720,7 +3720,7 @@ export class World {
     if (!n.role) markTalked(g, n.id);   // [npc-talk] the party will not go out of its way for them again ([lively] extras never enter the save)
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
-    const rare = raresOf(this.palette)[0]?.name;
+    const rare = raresOf(familyOf(this.palette))[0]?.name;
     const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
     const lines = wrap(line, 30, 7);
     let gift = false;
@@ -3787,7 +3787,7 @@ export class World {
       return true;
     }
     if (kind === 'chest') { this.treasure = { p: this.ahead(6, 1.2), tier: 1 }; return true; }
-    const s = kind === 'rare' ? raresOf(this.palette)[0] ?? speciesById(GOLDEN_JELLY) : localsOf(this.palette)[0];
+    const s = kind === 'rare' ? raresOf(familyOf(this.palette))[0] ?? speciesById(GOLDEN_JELLY) : localsOf(familyOf(this.palette))[0];
     if (!s) return false;
     const look = { archetype: s.family, hue: s.hue, size: 2 as const, seed: 7, special: s.special, species: s.id, trait: s.trait, hue2: s.hue2, shiny: kind === 'rare' };
     this.enemy = { p: this.ahead(10, kind === 'rare' ? 0.4 : 3), look: kind === 'rare' ? look : { ...look, size: 1, shiny: false }, name: s.name, boss: false, level: g.level, rare: kind === 'rare',
@@ -4025,7 +4025,7 @@ export class World {
     // [jobs]
     this.jobs.begin(this.game, {
       boss: !!foe.boss, guardian: !!foe.guardian, size: foe.look.size, level: lvl, seed: foe.look.seed,
-      family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: this.palette, atSea: this.boat,
+      family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: familyOf(this.palette), atSea: this.boat,
     });
     setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
     if (foe.boss) this.signals.music('battle');
@@ -5837,16 +5837,16 @@ export class World {
     const s = this.inside!, c = s.plan.castle;
     if (s.plan.theme === 'haunted' && c) return `The Fallen ${c.title} ${c.ruler}`;
     if (s.plan.id === STARFORGE_ID) return STARFORGE_BOSS;
-    const info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
+    const info = REGIONS[familyOf(this.planet.regions[s.plan.region]?.palette ?? 0)];
     return `${foeName(info.boss)} of ${s.plan.name.replace(/^The /, 'the ')}`;
   }
 
   private bossLook(kind: 'mini' | 'boss'): MonsterLook {
-    const s = this.inside!, info = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0];
+    const s = this.inside!, info = REGIONS[familyOf(this.planet.regions[s.plan.region]?.palette ?? 0)];
     const h = hashId(s.plan.id);
     if (kind === 'boss') return { archetype: info.boss, hue: (info.hue[0] + 180) % 360, size: 3, seed: h };
     // [t416u] a dungeon's captains are locals of its land
-    const m = memberOf(this.planet.regions[s.plan.region]?.palette ?? 0, h, h ^ s.floor);
+    const m = memberOf(familyOf(this.planet.regions[s.plan.region]?.palette ?? 0), h, h ^ s.floor);
     return m ? { ...m.look, size: 2 } : { archetype: info.roster[0], hue: info.hue[0], size: 2, seed: h ^ s.floor };
   }
 
@@ -5860,7 +5860,7 @@ export class World {
   private planFor(q: PoiRef) {
     const g = this.game;
     const castle = q.kind === 'castle' || q.kind === 'ruins' ? placeById(g.seed, q.id)?.castle ?? castleOf(g.seed, q.region) : null;
-    return { castle, plan: planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), this.planet.regions[q.region]?.palette ?? this.palette, castle, placeById(g.seed, q.id)?.tier) };
+    return { castle, plan: planInterior(g.seed, q, danger(g.seed, q.p, this.planet.spawn), familyOf(this.planet.regions[q.region]?.palette ?? this.palette), castle, placeById(g.seed, q.id)?.tier) };
   }
 
   // ---- quest interiors (quest-visit.ts) ------------------------------------------------------
@@ -6606,7 +6606,7 @@ export class World {
   private cryptStart() {
     const s = this.inside!, g = this.game, life = s.life, cr = s.map.keep?.crypt;
     if (!life || !cr) { s.wait = 0.1; return; }
-    const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
+    const pal = familyOf(this.planet.regions[s.plan.region]?.palette ?? 0), info = REGIONS[pal];
     const fight = cryptFight(g.seed, s.plan.id, DAY() + Math.floor(s.time), partyLevel(g));
     const spots = cr.coffins.length ? cr.coffins : [cr.at];
     life.crypt = {
@@ -6959,7 +6959,7 @@ export class World {
 
   private interiorFight(kind: 'fight' | 'mini' | 'boss') {
     const s = this.inside!, g = this.game;
-    const pal = this.planet.regions[s.plan.region]?.palette ?? 0, info = REGIONS[pal];
+    const pal = familyOf(this.planet.regions[s.plan.region]?.palette ?? 0), info = REGIONS[pal];
     if (kind === 'fight') {
       const roll = hash(g.seed, this.spawnCount++, 71);
       // [t416u] dungeon fights are the land's own locals
@@ -7727,7 +7727,7 @@ export class World {
       box(ctx, '#ffffff', Math.min(cxp, px + pw - 16), py + 6 + c * 9, 14, 3); box(ctx, '#ffffff', Math.min(cxp + 3, px + pw - 10), py + 4 + c * 9, 8, 2);
     }
     // Far and near hills (seeded silhouettes), a road winding away.
-    const hue = REGIONS[this.planet.regions[s.plan.region]?.palette ?? 0]?.hue[0] ?? 110;
+    const hue = REGIONS[familyOf(this.planet.regions[s.plan.region]?.palette ?? 0)]?.hue[0] ?? 110;
     const far = `hsl(${hue}, 22%, 62%)`, nearC = `hsl(${hue}, 32%, 42%)`, nearer = `hsl(${hue}, 36%, 32%)`;
     for (let x = 0; x < pw; x += 2) {
       const hx = x + px;

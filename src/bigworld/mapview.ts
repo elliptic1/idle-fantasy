@@ -13,7 +13,7 @@ import { structVersion } from './structures';
 import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
 import { areaRing } from './exploremode';
-import { altitudeOf, planet, regionAt } from './gen';
+import { altitudeOf, climateLat, planet, regionAt } from './gen';
 import { fieldColor, fieldColorShared, fieldsAt, fieldWeight, K, landClass, NFLD, paintRoads, paintWater, settlement, stampSprites, tilesPerPx, vn2, type DetailTarget, type Projector } from './mapdetail';
 
 export const MAP_PX = 180;
@@ -274,7 +274,16 @@ export const MAP_BIOME: readonly (readonly [number, number, number])[] = [
   [156, 158, 104],  // 7 hills
   [132, 122, 116],  // 8 mountains
   [84, 66, 108],    // 9 the Veil
+  // Climates (2026-12-14).
+  [30, 104, 48],    // 10 jungle
+  [198, 104, 62],   // 11 red rock mesas
+  [204, 150, 98],   // 12 canyons
+  [92, 128, 104],   // 13 snowy peaks (pine slopes)
+  [128, 144, 134],  // 14 cold coast
 ];
+/** Names of the map's land colours (the Map key), MAP_BIOME order; null: not shown (the Veil is a mystery). */
+export const MAP_LANDS: readonly (string | null)[] = ['Meadows', 'Forest', 'Desert dunes', 'Swamp', 'Tundra and ice', 'Lava fields', 'Tropical coast', 'Hills',
+  'Crystal crater', null, 'Jungle', 'Red rock mesas', 'Canyons', 'Snowy peaks', 'Cold coast'];
 const SEA_DEEP = [20, 46, 98], SEA = [32, 82, 148], SHALLOW = [70, 140, 190], ICE = [206, 222, 236];
 const SNOW = [244, 246, 252], ROCK = [118, 110, 108], LAVA = [255, 112, 40];
 const FOAM = [196, 226, 238];
@@ -284,10 +293,11 @@ export function mapColor(v: number, h: number, textured: boolean): number[] {
   const biome = v >> 4, bnd = v & 15;
   if (bnd <= 2) {
     const c = bnd === 0 ? SEA_DEEP : bnd === 1 ? SEA : SHALLOW;
-    return biome === 4 ? mix(c, ICE, 0.55) : c;
+    // Polar ice; cold grey seas; tropical turquoise over the shallows.
+    return biome === 4 ? mix(c, ICE, 0.55) : biome === 14 ? mix(c, [96, 110, 124], 0.35) : biome === 6 && bnd === 2 ? mix(c, [72, 212, 204], 0.45) : c;
   }
   let c: number[] = (MAP_BIOME[biome] ?? MAP_BIOME[0]) as unknown as number[];
-  if (biome === 8 || (biome === 4 && bnd >= 7) || bnd >= 9) {
+  if (biome === 8 || biome === 13 || (biome === 4 && bnd >= 7) || bnd >= 9) {
     // Rock, then snow on the high peaks.
     c = bnd >= 11 ? SNOW : bnd === 10 ? mix(ROCK, SNOW, 0.5) : bnd === 9 ? mul(ROCK, 0.85) : biome === 4 ? mix(c, ROCK, 0.3) : mix(c, ROCK, 0.5);
   } else if (bnd >= 6) c = mix(c, ROCK, 0.08 * (bnd - 5));
@@ -298,6 +308,9 @@ export function mapColor(v: number, h: number, textured: boolean): number[] {
     case 1: return r < 4 ? mul(c, 0.8) : c;                     // tree clumps
     case 2: return r < 2 ? mul(c, 1.07) : c;                    // dunes
     case 3: return r < 3 ? mix(c, SHALLOW, 0.5) : c;            // pools
+    case 10: return r < 6 ? mul(c, 0.78) : c;                   // dense canopy
+    case 11: return r < 2 ? mul(c, 0.72) : c;                   // buttes
+    case 12: return r < 3 ? mul(c, 0.7) : r < 5 ? mul(c, 1.1) : c;  // canyon walls and rims
     case 0: return h % 97 === 0 ? mix(c, [246, 230, 140], 0.45) : c;  // a few flowers
     default: return r < 2 ? mul(c, 0.93) : c;
   }
@@ -423,7 +436,7 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
         for (let q = 0; q < NFLD; q++) fv[q] = (fgrid[g00 + q] * (1 - tx) + fgrid[g10 + q] * tx) * (1 - ty) + (fgrid[g01 + q] * (1 - tx) + fgrid[g11 + q] * tx) * ty;
         flift = fv[0] - seaLv;
         falt = altitudeOf(fv[0], fv[1], fv[2], seaLv);
-        fcls = landClass(flift, fv[1] + ridgeWiden, fv[2], fv[4], falt, p[2]);
+        fcls = landClass(flift, fv[1] + ridgeWiden, fv[2], fv[4], falt, climateLat(seed, p));
         c.road[o] = fv[3]; c.alt[o] = falt; c.cls[o] = fcls;
       }
       const h = c.h[o] = hash2(Math.floor(fc.a / N * tn), Math.floor(fc.b / N * tn), lvl);

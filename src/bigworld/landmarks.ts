@@ -17,7 +17,8 @@ export const ARCHETYPES: Archetype[] = ['ruined-tower', 'stone-arch', 'ancient-t
 
 /** Biome family per region palette (Sunpetal … Veilward, palettes.ts). */
 export type Family = 'plains' | 'forest' | 'mountains' | 'coast' | 'desert' | 'snow' | 'volcanic';
-export const FAMILY_BY_PAL: Family[] = ['plains', 'forest', 'desert', 'forest', 'snow', 'volcanic', 'coast', 'mountains', 'mountains', 'mountains'];
+export const FAMILY_BY_PAL: Family[] = ['plains', 'forest', 'desert', 'forest', 'snow', 'volcanic', 'coast', 'mountains', 'mountains', 'mountains',
+  'forest', 'desert', 'desert', 'mountains', 'coast'];   // climates (2026-12-14): jungle, red rock, canyons, peaks, cold coast
 /** The archetypes each biome family picks from (Todd's spec). */
 export const BY_FAMILY: Record<Family, Archetype[]> = {
   plains: ['ruined-tower', 'stone-arch'],

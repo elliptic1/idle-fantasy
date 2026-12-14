@@ -28,7 +28,7 @@ import { splashOnResume } from './splash';
 import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { chipText, coarsePlanner, drawRouteLine, drawRouteMarks, formatTiles, frameRoute, MapRoute, routeEta, shortEta, type RouteView } from './bigworld/maproute';
-import { MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { MAP_LANDS, MAP_BIOME, MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
@@ -1405,6 +1405,18 @@ function mapLegend() {
   item(x => { x.fillStyle = '#ffffff'; x.fillRect(5, 1, 1, 11); x.fillStyle = '#ffa040'; x.fillRect(6, 1, 5, 4); }, 'Your Walk there goal');
   item(x => { x.globalAlpha = 0.72; drawGlyph(x, 'town', 6, 6); x.globalAlpha = 1; beastDot(x, 1, 1); }, 'Monsters you have not met yet live around here (see the Bestiary)'); // [t416u]
   item(x => { x.fillStyle = '#e8ecf4'; x.fillRect(0, 0, 13, 13); drawSilhouette(x, 'castle', 6, 6, '#3c3854'); }, 'Clouds hide the lands you have not been to. Zoom in: something tall shows through');
+  // The lands by colour (climates, 2026-12-14).
+  const lands = node('div', 'map-legend-lands');
+  MAP_LANDS.forEach((name, b) => {
+    if (!name) return;
+    const chip = node('span', 'map-legend-land'), c = node('canvas', 'map-glyph');
+    c.width = c.height = 9;
+    const x = c.getContext('2d')!;
+    x.fillStyle = `rgb(${MAP_BIOME[b].join(',')})`; x.fillRect(0, 0, 9, 9);
+    chip.append(c, node('span', '', name));
+    lands.append(chip);
+  });
+  box.append(lands);
   box.append(button('Got it', 'buy', () => { mapUi(game).legend = true; legendOpen = false; save(); showMap(); }));
   return box;
 }

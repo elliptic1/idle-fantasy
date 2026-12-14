@@ -18,7 +18,7 @@ export const SPRITES = SHAPES.length * COLORS.length;
 export const MAX_FLOWERS = 6000;
 
 /** How flowery each palette's grass is (gen.ts BIOME order); 0: none (desert, lava fields). */
-export const FLOWER_DENSITY = [1, 0.55, 0, 0.35, 0.18, 0, 0.7, 0.85, 0.2, 0.5];
+export const FLOWER_DENSITY = [1, 0.55, 0, 0.35, 0.18, 0, 0.7, 0.85, 0.2, 0.5, 0.9, 0.08, 0.12, 0.6, 0.25];   // climates: jungle, red rock, canyons, peaks, cold coast
 
 /** Grassy tiles flowers grow on. */
 export const FLOWER_TILE = (t: number) => t === Tile.Ground || t === Tile.Flowers;

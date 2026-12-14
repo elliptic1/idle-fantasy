@@ -7,7 +7,7 @@
 // Each column also records an occlusion profile (the highest terrain nearer than each depth bin) so
 // sprites behind a ridge are clipped, and a depth buffer for tap picking.
 import { BIOMES } from '../palettes';
-import { BIOME, BLOCKED, NO_LEVEL, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
+import { BIOME, BLOCKED, climateLat, NO_LEVEL, snowLine as climateSnow, TILE_KINDS, Tile, WATER } from './gen';
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
@@ -24,16 +24,17 @@ const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(
 const COLORS: number[][] = [];
 BIOMES.forEach(b => {
   const grey = [118, 116, 128];
+  // Climates (2026-12-14): a palette may set its own rock, sand and sea (palettes.ts).
   COLORS.push(
     b.turf,                                   // Ground
     b.path,                                   // Road
-    mix(b.water, [236, 226, 180], 0.32),      // Shallows
-    mix(b.water, [10, 20, 60], 0.28),         // Sea
-    mix(b.path, grey, 0.62).map(v => v - 18), // Mountain
+    b.shallow ?? mix(b.water, [236, 226, 180], 0.32), // Shallows
+    b.deep ?? mix(b.water, [10, 20, 60], 0.28),       // Sea
+    b.rock ?? mix(b.path, grey, 0.62).map(v => v - 18), // Mountain
     b.turf.map(v => Math.round(v * 0.72)),    // Forest
     b.turf,                                   // Flowers
-    mix(b.path, [250, 240, 200], 0.4),        // Sand
-    mix(b.path, grey, 0.5).map(v => v - 34),  // Cliff
+    b.sand ?? mix(b.path, [250, 240, 200], 0.4),      // Sand
+    b.rock ? b.rock.map(v => v - 16) : mix(b.path, grey, 0.5).map(v => v - 34),  // Cliff
     mix([226, 236, 246], b.water, 0.08),      // Snow
     mix(b.turf, b.water, 0.42).map(v => Math.round(v * 0.82)), // Marsh
     mix(b.water, [40, 110, 170], 0.25),       // River
@@ -44,6 +45,10 @@ BIOMES.forEach(b => {
   );
 });
 export const COLOR_FLAT = Int16Array.from(COLORS.flat());
+/** Sandstone strata per palette (palettes.ts Biome.strata, flat RGB triples) and their count; 0: plain rock. */
+const STRATA = BIOMES.map(b => Int16Array.from((b.strata ?? []).flat())), STRATA_N = BIOMES.map(b => b.strata?.length ?? 0);
+/** Palettes whose water is frozen (polar ice). */
+const ICE = Uint8Array.from(BIOMES, b => b.ice ? 1 : 0);
 /** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, cracks that glow, lava (2026-12-12). */
 const LAVA_PAL = BIOME.Lava;
 /** Rock for the ground texture's rock/scree blend: impassable tiles, but not lava (its banks are ash, not scree). */
@@ -391,7 +396,7 @@ export class Ground3D {
     this.snowFor = chart.anchor;
     // No snowfield in the chart: the climate's snow line here (gen.snowLine), so a summit massif
     // still wears a snowcap on its rock (pass 5).
-    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(chart.anchor[2], 0.5) - 4;
+    this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(climateLat(chart.seed, chart.anchor), 0.5) - 4;
     return this.snowAlt;
   }
   private snowFor: unknown = null;
@@ -471,6 +476,9 @@ export class Ground3D {
       const a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
       v *= 1 - a * 0.55;
       let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
+      // Climates: sandstone in thick bands of its own colours (canyon walls, red rock buttes).
+      const sn = STRATA_N[pal];
+      if (sn) { const st = STRATA[pal], k = (((Math.floor(sb * 0.45) % sn) + sn) % sn) * 3; r = st[k] + v; g = st[k + 1] + v; b = st[k + 2] + v + 2 * down; }
       r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
       rR = r; rG = g; rB = b;
     };
@@ -619,6 +627,16 @@ export class Ground3D {
         const st = vnoise(wx * 2.2, wy * 2.2);
         if (st > 0.47) { v = (n % 5) - 2 + (st > 0.62 ? 8 : 0); r = 58 + v; g = 50 + v; b = 50 + v; }
         else { const k = 0.5 + 0.5 * Math.sin(clock * 2 + wx + wy); r = 236; g = 70 + 50 * k; b = 18; tEmit = 150; }
+      } else if (ICE[palA[idx]] && (t === Tile.Shallows || t === Tile.Sea)) {
+        // Polar ice (climates, 2026-12-14): frozen lakes and shallows, pack ice floes on the open sea,
+        // dark water between them. World-anchored and still.
+        const fl = vnoise(wx * 0.3 + 3.1, wy * 0.3 - 1.7) + (t === Tile.Shallows ? 0.4 : 0);
+        if (fl > 0.6) {
+          const is = (palA[idx] * TILE_KINDS + Tile.Shallows) * 3;
+          r = CF[is]; g = CF[is + 1]; b = CF[is + 2];
+          v = (n % 5) - 2 + (hash3(tid[idx] ^ 0x1ce, (wx * 3) | 0, (wy * 2) | 0) % 23 === 0 ? -18 : 0) + (fl < 0.64 ? -12 : 0);
+        } else v = (n % 5) - 2;
+        r += v; g += v; b += v;
       } else if (WATER[t] || t === Tile.River || t === Tile.Ford) {
         // Shimmer: world-anchored wave bands drifting with time, plus sparkles.
         const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;

@@ -3,7 +3,7 @@
 // is not the flat green slab it used to be.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { altitudeOf, hydroReady, offset, planet, Tile, tileAt } from '../src/bigworld/gen';
+import { altitudeOf, climateLat, hydroReady, offset, planet, Tile, tileAt } from '../src/bigworld/gen';
 import { faceCoords, faceOf, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
 import { Explorer } from '../src/bigworld/explore';
 import { GlobeTerrain } from '../src/bigworld/globe-terrain';
@@ -23,7 +23,7 @@ test('map detail: the fields give the classes the walking world has (forest, mou
   for (let i = 0; i < 1200; i++) {
     const d = rnd() * (i % 2 ? 60000 : 4000), a = rnd() * 6.28, p = offset(pl.spawn, Math.cos(a) * d, Math.sin(a) * d), t = tileOf(p), c = tileCenter(t.face, t.i, t.j);
     fieldsAt(SEED, c, f, 0);
-    const alt = altitudeOf(f[0], f[1], f[2], pl.seaLevel), cls = landClass(f[0] - pl.seaLevel, f[1], f[2], f[4], alt, c[2]);
+    const alt = altitudeOf(f[0], f[1], f[2], pl.seaLevel), cls = landClass(f[0] - pl.seaLevel, f[1], f[2], f[4], alt, climateLat(SEED, c));
     const real = tileAt(SEED, t.face, t.i, t.j);
     if (real === Tile.Forest) { forest++; if (cls === K.FOREST) forestHit++; }
     if (real === Tile.Mountain) { mount++; if (cls === K.PEAK || cls === K.ROCK || cls === K.SNOW) mountHit++; }

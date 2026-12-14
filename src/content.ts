@@ -73,4 +73,24 @@ export const ADJECTIVES = [
   ['Gale', 'Spire', 'Dusk', 'Cloud'],
   ['Prism', 'Star', 'Comet', 'Glint'],
   ['Veil', 'Hollow', 'Gloam', 'Aurora'],
+  // Climates (2026-12-14), by look (palettes.ts BIOMES 10..14).
+  ['Vine', 'Emerald', 'Orchid', 'Rain'],
+  ['Red', 'Rust', 'Sunset', 'Ochre'],
+  ['Sunscar', 'Echo', 'Deep', 'Stratum'],
+  ['Granite', 'Pine', 'Eagle', 'Highfrost'],
+  ['Gull', 'Slate', 'Seal', 'Kelp'],
+];
+
+/**
+ * The climate looks (Todd 2026-12-14: "make sure we have all the climates of the Earth"), palettes.ts
+ * BIOMES 10..14. Each is a variant of a 1.0 region (`family`, its REGIONS index): its lands keep that
+ * region's monsters, guardian, quests and dungeons, so `guardian` is that family's boss.
+ */
+export interface Clime { name: string; lore: string; family: number }
+export const CLIMES: Clime[] = [
+  { name: 'Emerald Jungle', lore: 'Giant trees, hanging vines and a warm green haze.', family: 1 },
+  { name: 'Redstone Mesas', lore: 'Red rock towers stand over the desert flats.', family: 2 },
+  { name: 'Sunscar Canyons', lore: 'A high, dry plateau split by canyons of banded stone.', family: 7 },
+  { name: 'Frostpeak Range', lore: 'Snowy summits above dark pine slopes.', family: 8 },
+  { name: 'Greyshingle Coast', lore: 'Cold grey beaches and a slate-coloured sea.', family: 6 },
 ];

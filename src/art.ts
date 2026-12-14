@@ -1406,6 +1406,26 @@ function pine(b: Pix, v: number, leaf: number, snow: number | null, trunk: numbe
 }
 
 const FLORA: Record<string, Flora> = {
+  // Jungle undergrowth (climates, 2026-12-14): a fern clump, a big-leaved plant, a heliconia in flower.
+  jungle(b, v, r) {
+    const leaf = b.mat(rampHex('#0c3c1c', '#1c6c2c', '#3ca448', '#8cdc6c')), stem = b.mat(rampHex('#143c1c', '#2c6430', '#4c8c3c', '#88bc5c'));
+    if (v === 0) {
+      for (let i = 0; i < 9; i++) {
+        const a = -Math.PI / 2 + (i - 4) * 0.36 + (r() - 0.5) * 0.15, len = 9 + r() * 5;
+        const mx = Math.cos(a) * len * 0.55, my = Math.sin(a) * len * 0.75, ex = Math.cos(a) * len, ey = Math.sin(a) * len * 0.45 + 1;
+        b.line(0, -1, mx, my, leaf, 2, 1.8); b.line(mx, my, ex, ey, leaf, 1, 1.2);
+      }
+      return;
+    }
+    if (v === 1) {
+      b.cyl(-0.8, -12, 1.6, 12, stem);
+      for (const [x, y, w, a] of [[-6, -13, 6, 0.15], [6, -15, 6, -0.15], [-4, -20, 5, 0], [5, -8, 5, 0.2]] as const) b.ell(x, y + a * 4, w, 2.4, leaf, { bias: a > 0 ? -0.1 : 0.1 });
+      return;
+    }
+    const red = b.mat(rampHex('#7c0c14', '#d0281c', '#ff7c2c', '#ffe080')), gold = b.mat(rampHex('#7c4c08', '#d0a01c', '#ffe050', '#fffcd0'));
+    for (const x of [-4, 0, 4]) { const h = 10 + r() * 8; b.line(x, 0, x + (r() - 0.5) * 2, -h, stem, 1); b.ell(x - 2.5, -h * 0.6, 3.5, 1.4, leaf); }
+    for (let i = 0; i < 5; i++) b.ell(-3 + r() * 6, -10 - r() * 8, 1.6, 1.1, i % 2 ? red : gold, { bias: 0.15 });
+  },
   round(b, v, r) {
     const bark = b.mat(BARK), leaf = b.mat(rampHex('#1c4c38', '#2e7a44', '#5cac4c', '#a8dc6c')), bloom = b.mat(v === 1 ? CRIMSON : rampHex('#a04c7c', '#e47ca8', '#ffb4cc', '#fff0f4'));
     if (v === 2) {
@@ -1593,6 +1613,12 @@ const ROCKS = [
   rampHex('#3c3058', '#645478', '#8c7c98', '#c4b4c0'),
   rampHex('#28183c', '#48305c', '#6c4c80', '#9c7ca8'),
   rampHex('#0c141c', '#1c2a38', '#304454', '#4c6474'),
+  // Climates (2026-12-14): mossy jungle stone, red sandstone, canyon strata, granite, grey shingle.
+  rampHex('#1c3424', '#34543c', '#5c7c54', '#94b07c'),
+  rampHex('#5c1c10', '#9c3c20', '#d0683c', '#f4a870'),
+  rampHex('#5c2c1c', '#a45c34', '#d8945c', '#f8dcac'),
+  rampHex('#3c4048', '#6c7078', '#a0a4ac', '#e0e4ec'),
+  rampHex('#383c40', '#5c6064', '#8c9094', '#c4c8c8'),
 ];
 const rockCache = new Map<string, Sprite>();
 

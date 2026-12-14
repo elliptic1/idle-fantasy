@@ -10,7 +10,8 @@ test('area mapping covers the ten biomes and names', () => {
   assert.equal(areaTheme('Amber Dunes'), 'desert');
   assert.equal(areaTheme('The Hollow Briars'), 'meadow'); // unknown words fall back
   assert.equal(areaTheme('Briarwood'), 'forest');
-  assert.equal(areaTheme(14), 'snow'); // wraps
+  assert.equal(areaTheme(13), 'snow'); // Frostpeak Range: the closest theme
+  assert.equal(areaTheme(19), 'snow'); // wraps
 });
 
 test('place and danger precedence', () => {

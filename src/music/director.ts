@@ -60,6 +60,8 @@ export const DEFAULT_CONTEXT: MusicContext = {
 /** 1.0 region / big-world biome palette order. */
 export const BIOME_THEMES: ThemeId[] = [
   'meadow', 'forest', 'desert', 'swamp', 'snow', 'volcanic', 'shoals', 'steppe', 'crater', 'veil',
+  // Climates (2026-12-14), the nearest theme until they have their own: jungle, red rock, canyons, snowy peaks, cold coast.
+  'forest', 'desert', 'steppe', 'snow', 'shoals',
 ];
 
 const ALIASES: Record<string, ThemeId> = {

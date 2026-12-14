@@ -20,16 +20,18 @@ import { Tile } from './gen';
 import { ihash, vnoise3 } from './noise';
 
 export type Species = 'oak' | 'birch' | 'fir' | 'snowfir' | 'willow' | 'cypress' | 'dead' | 'palm' | 'glow' | 'saguaro' | 'shard'
-  | 'maple' | 'autumn' | 'pine' | 'spruce' | 'snowspruce' | 'blossom' | 'twisted' | 'mangrove' | 'joshua' | 'ancient';
+  | 'maple' | 'autumn' | 'pine' | 'spruce' | 'snowspruce' | 'blossom' | 'twisted' | 'mangrove' | 'joshua' | 'ancient'
+  // Climates (2026-12-14): the jungle's giant emergent trees and its big-leaved understory.
+  | 'kapok' | 'banana';
 
 /** Every species, in a fixed order: Chart.tspec stores an index into this list (0 = none chosen). */
 export const SPECIES_LIST: readonly Species[] = ['oak', 'birch', 'fir', 'snowfir', 'willow', 'cypress', 'dead', 'palm', 'glow', 'saguaro', 'shard',
-  'maple', 'autumn', 'pine', 'spruce', 'snowspruce', 'blossom', 'twisted', 'mangrove', 'joshua', 'ancient'];
+  'maple', 'autumn', 'pine', 'spruce', 'snowspruce', 'blossom', 'twisted', 'mangrove', 'joshua', 'ancient', 'kapok', 'banana'];
 export const speciesCode = (sp: Species) => SPECIES_LIST.indexOf(sp) + 1;
 export const speciesOfCode = (c: number): Species | null => c > 0 && c <= SPECIES_LIST.length ? SPECIES_LIST[c - 1] : null;
 
 /** Biome palettes (palettes.ts BIOMES order). */
-const PAL = { Sunpetal: 0, Briarwood: 1, Dunes: 2, Moonfen: 3, Rimecrest: 4, Ember: 5, Coral: 6, Skyspire: 7, Starfall: 8, Veil: 9 } as const;
+const PAL = { Sunpetal: 0, Briarwood: 1, Dunes: 2, Moonfen: 3, Rimecrest: 4, Ember: 5, Coral: 6, Skyspire: 7, Starfall: 8, Veil: 9, Jungle: 10, RedRock: 11, Canyon: 12, Alpine: 13, ColdCoast: 14 } as const;
 
 /** Typical species mix per biome flora (palettes.ts Biome.flora): the battle backdrop ring and the far canopy colours. */
 export const SPECIES: Record<string, Species[]> = {
@@ -43,6 +45,7 @@ export const SPECIES: Record<string, Species[]> = {
   crystal: ['shard', 'fir', 'spruce'],
   veil: ['glow', 'glow', 'twisted'],
   cactus: ['saguaro', 'joshua'],
+  jungle: ['kapok', 'banana', 'kapok', 'palm', 'mangrove'],
 };
 
 /** A species from a biome's typical mix (the battle backdrop ring, which has no tile neighbourhood). */
@@ -118,7 +121,8 @@ export function pickSpecies(s: TreeSite): Species {
   // sands of biomes no palm would grow in (a snowy shore grows snow-capped conifers).
   if (s.prop === 'palm') {
     switch (s.pal) {
-      case PAL.Dunes: return s.water === 0 ? (hv < 0.6 ? 'saguaro' : 'joshua') : 'palm';
+      case PAL.Dunes: case PAL.RedRock: case PAL.Canyon: return s.water === 0 ? (hv < 0.6 ? 'saguaro' : 'joshua') : 'palm';
+      case PAL.Alpine: case PAL.ColdCoast: return hv < 0.5 ? 'spruce' : 'pine';
       case PAL.Rimecrest: return hv < 0.5 ? 'snowfir' : 'snowspruce';
       case PAL.Ember: return 'dead';
       case PAL.Veil: return 'glow';
@@ -170,6 +174,17 @@ export function pickSpecies(s: TreeSite): Species {
     case PAL.Skyspire: return pick(u, [['pine', 1.4], ['spruce', 1], ['cypress', 0.8], ['oak', highland ? 0.2 : 0.7]]);
     case PAL.Starfall: return pick(u, highland ? [['shard', 1], ['spruce', 1], ['fir', 0.6]] : [['shard', 1.4], ['fir', 0.8], ['spruce', 0.5]]);
     case PAL.Veil: return tidy ? 'glow' : pick(u, [['glow', 2.2], ['twisted', 0.7]]);
+    // Climates (2026-12-14). Jungle: giant kapoks over banana and palm understory, mangroves at the water.
+    case PAL.Jungle: {
+      if (s.water >= 3 && hv < 0.5) return 'mangrove';
+      return pick(u, s.size >= 2 ? [['kapok', 2.4], ['palm', 0.6], ['banana', 0.4]] : [['banana', 1.6], ['palm', 1], ['kapok', 0.8]]);
+    }
+    // Red rock and canyon country: saguaros and joshua trees, the odd juniper-like pine on the rim.
+    case PAL.RedRock: return wet ? 'cypress' : pick(u, [['saguaro', 1.6], ['joshua', 0.9], ['pine', 0.2]]);
+    case PAL.Canyon: return wet ? 'cypress' : pick(u, [['pine', 1], ['joshua', 1], ['saguaro', 0.5], ['cypress', 0.5]]);
+    // Snowy peaks: dark conifers on the slopes. Cold coasts: spruce and pine, birch on the flats.
+    case PAL.Alpine: return pick(u, [['spruce', 1.6], ['fir', 1.4], ['pine', 0.8]]);
+    case PAL.ColdCoast: return pick(u, [['spruce', 1.4], ['pine', 1.2], ['birch', 0.6]]);
     default: return pick(u, [['oak', 2], ['maple', 1], ['birch', 1]]);
   }
 }

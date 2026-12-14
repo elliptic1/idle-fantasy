@@ -2,6 +2,7 @@
 // Seed = hash(world seed | town id | day key) for boards and hash(world seed | 'daily'/'weekly' | key)
 // for dailies and weeklies, so the same save on the same day always sees the same quests.
 import { REGIONS } from '../content';
+import { familyOf } from '../palettes';
 import { ARCHETYPES } from '../art';
 import { homeFamilies } from '../monsters/species';
 import type { Poi } from '../bigworld/gen';
@@ -70,7 +71,7 @@ export function generateBoard(world: BoardWorld, town: BoardTown, day: number): 
   const level = world.levelAt(town.p);
   const tier = Math.max(0, Math.floor(level));
   const region = world.regions[town.regionId] ?? world.regions[0];
-  const roster = rosterTypes(region?.palette ?? 0);
+  const roster = rosterTypes(familyOf(region?.palette ?? 0));
   const near = world.poisNear(town.p, 2).filter(q => q.id !== town.townId);
   const sortNear = (list: Poi[]) => list.sort((a, b) => dot(b.p, town.p) - dot(a.p, town.p) || (a.id < b.id ? -1 : 1));
   const dungeons = sortNear(near.filter(q => q.kind === 'dungeon'));

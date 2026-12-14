@@ -41,6 +41,9 @@ const LEAF: Record<string, RGB[]> = {
   mangrove: rampHex('#0e3426', '#1a5434', '#36804a', '#6cb064'),
   joshua: rampHex('#2c3c24', '#4c6434', '#74904c', '#b4c47c'),
   ancient: rampHex('#0e3024', '#1c5432', '#3a8040', '#78b45c'),
+  // Climates (2026-12-14): the jungle's emergent giants and big-leaved understory.
+  kapok: rampHex('#0a3418', '#14602a', '#2c9a3c', '#7cd85c'),
+  banana: rampHex('#1c4c14', '#3c8424', '#6cc038', '#c4f070'),
 };
 /** Autumn crowns: orange, crimson and gold stands. */
 const AUTUMN = [LEAF_A('#5c1c14', '#b4441c', '#ec8a2c', '#ffd468'), LEAF_A('#4c0c18', '#9c1c24', '#dc4430', '#ffa070'), LEAF_A('#5c3c0c', '#a8701c', '#e4b030', '#fff08c')];
@@ -71,7 +74,7 @@ export function crownOf(sp: Species, h: number) {
   return h * (sp === 'cypress' ? 0.16 : sp === 'birch' ? 0.24 : sp === 'fir' || sp === 'snowfir' || sp === 'shard' ? 0.27
     : sp === 'spruce' || sp === 'snowspruce' ? 0.2 : sp === 'pine' ? 0.26 : sp === 'saguaro' ? 0.2 : sp === 'joshua' ? 0.3
     : sp === 'palm' ? 0.36 : sp === 'twisted' ? 0.32 : sp === 'mangrove' ? 0.42 : sp === 'maple' || sp === 'autumn' ? 0.36
-    : sp === 'blossom' ? 0.4 : sp === 'ancient' ? 0.44 : 0.38);
+    : sp === 'blossom' ? 0.4 : sp === 'ancient' ? 0.44 : sp === 'kapok' ? 0.5 : sp === 'banana' ? 0.42 : 0.38);
 }
 
 /** A cloud of overlapping leaf clumps: back ones darker, front ones lit (a broad canopy). */
@@ -292,6 +295,35 @@ function drawTree(b: Pix, sp: Species, h: number, r: () => number, tint = 0, loo
         const mx = sx * W * 0.45, my = -h * (y0 + y1) / 2 + h * 0.05, ex = sx * W * 0.7, ey = -h * y1;
         b.limb(0, -h * y0, mx, my, tw * 0.4, bark); b.limb(mx, my, ex, ey, tw * 0.34, bark);
         tuft(ex, ey);
+      }
+      break;
+    }
+    case 'kapok': {
+      // A jungle emergent: buttress roots, a tall straight trunk hung with vines, an umbrella of layered
+      // crowns with a lower tier beneath, and bright flowers in the leaves.
+      const leaf = leafOf('kapok'), deep = b.mat(tinted(LEAF.oakDeep, tint)), vine = b.mat(MOSS), flower = b.mat(r() < 0.5 ? CRIMSON : BLOOM);
+      const T = tw * 1.2;
+      for (const sx of [-1, 1]) { b.poly([sx * T * 2.2, 0, sx * T * 0.4, -h * 0.16, sx * T * 0.1, 0], bark, 0.25); }
+      b.cyl(-T / 2, -h * 0.72, T, h * 0.72, bark);
+      crown(b, -W * 0.5, -h * 0.5, W * 0.5, h * 0.12, deep, r, 4 + Math.round(h / 40));   // the lower tier
+      crown(b, W * 0.5, -h * 0.46, W * 0.48, h * 0.12, deep, r, 4 + Math.round(h / 40));
+      for (const sx of [-1, 1]) b.limb(0, -h * 0.66, sx * W * 0.7, -h * 0.8, Math.max(0.8, T * 0.3), bark);
+      crown(b, 0, -h * 0.84, W, h * 0.16, leaf, r, 10 + Math.round(h / 16));
+      for (let i = 0; i < 4 + h / 14; i++) {
+        const x = (r() - 0.5) * W * 1.6, top = -h * (0.78 + r() * 0.06), len = h * (0.18 + r() * 0.34);
+        b.line(x, top, x + (r() - 0.5) * 3, top + len, vine, 1, 1);
+      }
+      for (let i = 0; i < 3 + h / 18; i++) b.dot((r() - 0.5) * W * 1.7, -h * (0.8 + r() * 0.12), flower, 3 + (i & 1), 1);
+      break;
+    }
+    case 'banana': {
+      // Understory: a few soft stems and big, drooping paddle leaves.
+      const leaf = leafOf('banana');
+      for (const sx of [-0.25, 0.3]) b.limb(sx * W * 0.4, 0, sx * W * 0.6, -h * 0.55, Math.max(1, tw * 0.6), leaf);
+      for (let i = 0; i < 7; i++) {
+        const a = -Math.PI / 2 + (i - 3) * 0.5 + (r() - 0.5) * 0.2, len = W * (0.85 + r() * 0.3), ox = (i % 2 ? 0.3 : -0.25) * W * 0.6;
+        const ex = ox + Math.cos(a) * len, ey = -h * 0.55 + Math.sin(a) * len * 0.5 + h * 0.08;
+        b.line(ox, -h * 0.55, (ox + ex) / 2, (ey - h * 0.55) / 2 - h * 0.08, leaf, 3, 3); b.line((ox + ex) / 2, (ey - h * 0.55) / 2 - h * 0.08, ex, ey, leaf, 2, 2.4);
       }
       break;
     }

@@ -5,6 +5,7 @@
 import { moduleState, type Game } from '../economy';
 import { earnGems } from '../gems';
 import { HOME, HOME_COUNT, HOMES, localsOf, SPECIES, speciesById, speciesOf, type Species } from './species';
+import { familyOf } from '../palettes';
 
 export const BESTIARY_VERSION = 1;
 export interface BestiaryState {
@@ -102,21 +103,21 @@ export function winMonster(g: Game, id: string) {
  * counted separately (their lair is a marker of its own). For the Map's place-state legend.
  */
 export function undiscoveredMonsters(g: Game, region: { palette: number; sea: boolean }) {
-  const home = region.sea ? HOME.Sea : region.palette;
+  const home = region.sea ? HOME.Sea : familyOf(region.palette);
   const st = bestiary(g);
   return speciesOf(home).filter(s => s.rank !== 'boss' && !(st.seen[s.id] > 0)).length;
 }
 export const hasUndiscoveredMonsters = (g: Game, region: { palette: number; sea: boolean }) => undiscoveredMonsters(g, region) > 0;
 /** A region's guardian (boss) not yet met. */
 export function bossUnseen(g: Game, region: { palette: number; sea: boolean }) {
-  const boss = speciesOf(region.sea ? HOME.Sea : region.palette).find(s => s.rank === 'boss');
+  const boss = speciesOf(region.sea ? HOME.Sea : familyOf(region.palette)).find(s => s.rank === 'boss');
   return !!boss && !hasSeen(g, boss.id);
 }
 
 /** t391u Map: the monsters around a place (its region's page; the secret isle has its own).
  *  `unseen` counts locals and rares (not the guardian, which the lair itself shows). */
 export function placeMonsters(g: Game, region: { palette: number; sea: boolean }, placeId?: string) {
-  const home = placeId?.startsWith('isle:') ? HOME.Isle : region.sea ? HOME.Sea : region.palette;
+  const home = placeId?.startsWith('isle:') ? HOME.Isle : region.sea ? HOME.Sea : familyOf(region.palette);
   const st = bestiary(g), list = speciesOf(home).filter(s => s.rank !== 'boss');
   const met = list.filter(s => (st.seen[s.id] ?? 0) > 0).length;
   return { home, met, total: list.length, unseen: list.length - met };

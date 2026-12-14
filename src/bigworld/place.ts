@@ -1,5 +1,6 @@
 // Where to put a party on the planet: new games at spawn, v1 regions at a matching region.
 import { nearestLand, planet } from './gen';
+import { familyOf } from '../palettes';
 import { bearingTo, dot, tangent, type V3 } from './sphere';
 
 export interface Placement { p: V3; f: V3 }
@@ -12,7 +13,7 @@ export function placeForRegion(seed: number, r: number): Placement {
   let best = pl.regions[0], score = Infinity;
   for (const g of pl.regions) {
     if (g.sea) continue;
-    const s = Math.abs(g.level - r) + (g.palette === r ? 0 : 0.75) + (1 - dot(g.p, pl.spawn)) * 0.01;
+    const s = Math.abs(g.level - r) + (familyOf(g.palette) === r ? 0 : 0.75) + (1 - dot(g.p, pl.spawn)) * 0.01;
     if (s < score) { score = s; best = g; }
   }
   const p = nearestLand(seed, best.p);

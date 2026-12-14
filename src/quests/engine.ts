@@ -1,6 +1,7 @@
 // The quest engine (docs/quests-design.md). Pure game logic: no DOM. The UI and main.ts talk to it
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
 import { exploreDest } from '../bigworld/exploremode';
+import { familyOf } from '../palettes';
 import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { baseTerrain, danger, elevation, planet } from '../bigworld/gen';
@@ -253,7 +254,7 @@ export class QuestSystem {
   /** Badge on the Quests tab: something to claim or a story beat to read. */
   get badge() { return this.readyCount > 0 || this.unreadBeats > 0; }
   activeOf(source: Quest['source']) { return this.st.quests.filter(q => q.source === source); }
-  palette(regionId: number | undefined) { return regionId === undefined ? -1 : this.world.regions[regionId]?.palette ?? -1; }
+  palette(regionId: number | undefined) { const p = regionId === undefined ? undefined : this.world.regions[regionId]?.palette; return p === undefined ? -1 : familyOf(p); }
   get today() { return dayKey(this.clock(), this.cal); }
 
   /** Streak that still counts today (a missed day shows 0). */
@@ -749,7 +750,7 @@ export class QuestSystem {
     const here = this.world.pos();
     let best: { p: V3; d: number } | null = null;
     for (const g of this.world.regions) {
-      const ok = fam !== undefined ? g.palette === fam && !g.sea : o.kind === 'ocean' || o.kind === 'sea_kill' ? g.sea : false;
+      const ok = fam !== undefined ? familyOf(g.palette) === fam && !g.sea : o.kind === 'ocean' || o.kind === 'sea_kill' ? g.sea : false;
       if (!ok && !(o.regionId !== undefined && g.id === o.regionId)) continue;
       const d = dot(g.p, here);
       if (!best || d > best.d) best = { p: g.p, d };

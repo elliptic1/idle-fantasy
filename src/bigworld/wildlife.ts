@@ -22,6 +22,9 @@
 import { CHUNK, Tile, type PoiKind } from './gen';
 import { N } from './sphere';
 import { ihash3 } from './noise';
+import { BIOMES } from '../palettes';
+/** Biome palettes (palettes.ts BIOMES). */
+const PALETTES = BIOMES.length;
 
 // ---- terrain ------------------------------------------------------------------------------------
 
@@ -136,12 +139,14 @@ const unit = (h: number) => (h >>> 0) / 4294967296;
 const SALT = 0x5f17d;
 
 /** Palettes (gen.ts BIOME): 0 plains, 1 forest, 2 desert, 3 swamp, 4 tundra, 5 lava, 6 coast, 7 hills, 8 mountains, 9 veil. */
-const PASTURE = new Set([0, 1, 6, 7]);
-const WOODLAND = new Set([0, 1, 3, 4, 7]);
-const POND = new Set([0, 1, 3, 4, 6, 7, 9]);
-const SUNNY = new Set([0, 2, 5, 6, 7]);
-const SONG = new Set([0, 1, 3, 7, 9]);
-const GLOW = new Set([0, 1, 3, 7, 9]);
+// Climates (2026-12-14): jungle 10 (songbirds, fireflies, ponds), red rock 11 and canyons 12 (lizards),
+// snowy peaks 13 (deer in the pines), cold coast 14 (pasture, ponds).
+const PASTURE = new Set([0, 1, 6, 7, 14]);
+const WOODLAND = new Set([0, 1, 3, 4, 7, 10, 13]);
+const POND = new Set([0, 1, 3, 4, 6, 7, 9, 10, 13, 14]);
+const SUNNY = new Set([0, 2, 5, 6, 7, 11, 12]);
+const SONG = new Set([0, 1, 3, 7, 9, 10]);
+const GLOW = new Set([0, 1, 3, 7, 9, 10]);
 const TOWNISH = new Set<PoiKind>(['town', 'port', 'castle']);
 const GLOOMY = new Set<PoiKind>(['dungeon', 'lair', 'wreck']);
 
@@ -157,11 +162,11 @@ export function spawnsOf(seed: number, face: number, cx: number, cy: number, src
   const x0 = cx * CHUNK, y0 = cy * CHUNK;
   const tileK = (k: number) => chunk.tiles[k];
   // Tile tallies and the palette most of the chunk wears.
-  const pal = new Uint16Array(10);
+  const pal = new Uint16Array(PALETTES);
   let water = 0, sea = 0, forest = 0, open = 0, sand = 0;
   for (let k = 0; k < CHUNK * CHUNK; k++) {
     const t = tileK(k);
-    pal[chunk.biome[k] % 10]++;
+    pal[chunk.biome[k] % PALETTES]++;
     if (t === Tile.Sea) sea++;
     if (SWIM_OK[t]) water++;
     if (t === Tile.Forest) forest++;
@@ -169,7 +174,7 @@ export function spawnsOf(seed: number, face: number, cx: number, cy: number, src
     if (t === Tile.Ground || t === Tile.Flowers) open++;
   }
   let main = 0;
-  for (let b = 1; b < 10; b++) if (pal[b] > pal[main]) main = b;
+  for (let b = 1; b < PALETTES; b++) if (pal[b] > pal[main]) main = b;
   const at = (k: number) => ({ x: x0 + (k % CHUNK) + 0.5, y: y0 + Math.floor(k / CHUNK) + 0.5 });
   const near = (k: number, pred: (t: number) => boolean, rad: number) => {
     const i = k % CHUNK, j = Math.floor(k / CHUNK);
@@ -217,7 +222,7 @@ export function spawnsOf(seed: number, face: number, cx: number, cy: number, src
   }
   // Ponds and rivers inland: ducks, now and then a pair of swans.
   // A shore: open sea, or a beach (the sea's edge is shallows over sand; deep water lies further out).
-  const coast = sea > 8 || (sand > 60 && water > 60) || main === 6;
+  const coast = sea > 8 || (sand > 60 && water > 60) || main === 6 || main === 14;
   if (POND.has(main) && water > 6 && !coast && r() < 0.6) {
     const k = find(k => okWater(k) && !near(k, t => t === Tile.Sea, 3));
     if (k >= 0) { const swan = r() < 0.3; add(swan ? 'swan' : 'duck', k, swan ? 2 : 3 + Math.floor(r() * 3), 1.5); }

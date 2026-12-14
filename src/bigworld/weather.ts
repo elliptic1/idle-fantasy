@@ -32,6 +32,12 @@ export const CLIMATE: { wet: number; cloudy: number; snow?: boolean }[] = [
   { wet: 0.16, cloudy: 0.14 },              // Skyspire Steppe (snow up high)
   { wet: 0.1, cloudy: 0.12 },               // Starfall Crater
   { wet: 0.22, cloudy: 0.2 },               // Veilward Rim
+  // Climates (2026-12-14).
+  { wet: 0.55, cloudy: 0.25 },              // Emerald Jungle: tropical downpours
+  { wet: 0.04, cloudy: 0.06 },              // Redstone Mesas: dry, clear
+  { wet: 0.07, cloudy: 0.1 },               // Sunscar Canyons
+  { wet: 0.36, cloudy: 0.22, snow: true },  // Frostpeak Range: snow
+  { wet: 0.38, cloudy: 0.34 },              // Greyshingle Coast: grey and drizzly
 ];
 /** Ground altitude (tiles) above which rain falls as snow. */
 export const SNOW_LINE = 9;

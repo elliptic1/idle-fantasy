@@ -121,7 +121,7 @@ const RUMOUR_NEW = [
   'My cousin swears by {name}. {What}, out {dir}, {far}. Never been myself.',
   'Head {dir} past the {land} and ask for {name}. {far}, give or take.',
 ];
-const LAND = ['woods', 'hills', 'fields', 'river', 'moors', 'dunes', 'marshes', 'snowfields', 'cinders', 'cliffs'];
+const LAND = ['woods', 'hills', 'fields', 'river', 'moors', 'dunes', 'marshes', 'snowfields', 'cinders', 'cliffs', 'jungle', 'red rocks', 'canyons', 'high peaks', 'grey shores'];
 /** How far a place sounds, in days of walking. */
 export function farWords(days: number) {
   return days < 0.6 ? 'not half a day off' : days < 1.5 ? 'about a day\'s walk' : days < 4 ? `a few days\' walk` : days < 10 ? 'a good week away' : 'weeks and weeks away';

@@ -93,7 +93,9 @@ test('the snow line falls toward the poles and snow only lies above it', () => {
       assert.ok(c.alt[k] / 4 >= 40 - 16 - 3 - 0.5, 'snow sits high up, above the plateaus');
     }
   }
-  assert.ok(snowLine(1, 0) > 15, 'even at the poles the snow line is above the plateaus');
+  assert.ok(snowLine(0.75, 0) > 15, 'at temperate latitudes the snow line is above the plateaus');
+  // Climates (Todd 2026-12-14: "the Arctic tundra where everything is snow"): at the poles it is on the ground.
+  assert.ok(snowLine(1, 1) <= 0 && snowLine(-1, 1) <= 0, 'the polar lands lie under snow');
 });
 
 const input = (a: number, o: Partial<FaunaInput> = {}): FaunaInput => ({ a, snow: false, wet: 0, marsh: 0, ...o });

@@ -275,13 +275,13 @@ export function stampSprites(t: DetailTarget, seed: number, pr: Projector, tpp: 
     if (t.kind[o] < 2 || (t.flag[o] & (F_ROAD | F_WATER))) continue;
     let spr: string | null = null, shadow = true;
     switch (cls) {
-      case K.FOREST: if (r < 0.9) spr = bio === 4 || bio === 8 ? (big ? 'pineB' : 'pineS') : big ? 'treeB' : 'treeS'; break;
+      case K.FOREST: if (r < 0.9) spr = bio === 4 || bio === 8 || bio === 13 || bio === 14 ? (big ? 'pineB' : 'pineS') : big ? 'treeB' : 'treeS'; break;
       case K.HILL: if (r < 0.55) spr = big ? 'knollB' : 'knollS'; break;
       case K.PEAK: if (r < 0.95) spr = big ? 'peakB' : 'peakS'; break;
       case K.ROCK: if (r < 0.7) spr = big ? 'peakB' : 'peakS'; break;
       case K.MARSH: if (r < 0.5) { spr = 'reed'; shadow = false; } break;
-      case K.SAND: if (bio === 2 && r < 0.45) spr = r < 0.1 ? 'cactus' : 'duneS'; break;
-      case K.GROUND: if (bio === 2) { if (r < 0.4) spr = r < 0.06 ? 'cactus' : 'duneS'; } else if (r < 0.14) spr = 'tuft'; else if (r > 0.97) spr = 'rockS'; shadow = spr === 'rockS'; break;
+      case K.SAND: if ((bio === 2 || bio === 11 || bio === 12) && r < 0.45) spr = r < 0.1 ? 'cactus' : 'duneS'; break;
+      case K.GROUND: if (bio === 2 || bio === 11) { if (r < 0.4) spr = r < 0.06 ? 'cactus' : 'duneS'; } else if (r < 0.14) spr = 'tuft'; else if (r > 0.97) spr = 'rockS'; shadow = spr === 'rockS'; break;
       case K.MEADOW: if (r < 0.2) spr = 'tuft'; shadow = false; break;
       default: break;
     }

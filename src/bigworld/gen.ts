@@ -1,6 +1,7 @@
 // Deterministic procedural planet for Idle Fantasy 1.1 ("Big World", design rev 2).
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
+import { familyOf } from '../palettes';
 import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { springsInChunk } from './springs';
@@ -424,8 +425,16 @@ export function trailHeight(seed: number, sea: number, face: number, i: number, 
 /** The ground height of a trail tile: regraded fully on steep rock, blending to the natural height on gentle ground. */
 export const trailGround = (h: number, th: number, grade: number) => h + (th - h) * band01((grade - 0.5) / 0.5);
 
-/** Snow line (tiles) at planet latitude z (-1..1 along the axis), nudged by moisture: above the plateaus (≤15), so snow caps the ranges. */
-export const snowLine = (z: number, moist: number) => 40 - 16 * z * z + (moist - 0.5) * 6;
+/**
+ * Snow line (tiles) at climate latitude z (-1..1 along the climate axis, climateLat), nudged by moisture:
+ * above the plateaus (≤15) at most latitudes, so snow caps the ranges. Climates (Todd 2026-12-14: "the
+ * Arctic tundra where everything is snow"): toward the poles it comes down to the ground, so the polar
+ * lands lie under snow, with dark conifers only on the low ground at their edge.
+ */
+export const snowLine = (z: number, moist: number) => {
+  const t = Math.max(0, Math.min(1, (Math.abs(z) - 0.8) / 0.13));
+  return 40 - 16 * z * z + (moist - 0.5) * 6 - 46 * t * t * (3 - 2 * t);
+};
 function latticePoint(seed: number, face: number, li: number, lj: number, out: Float32Array, o: number) {
   const p = fromFace(face, li * LATTICE, lj * LATTICE);
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
@@ -469,8 +478,16 @@ export function rawTileAt(seed: number, face: number, i: number, j: number): Til
   if (base === Tile.Sea || base === Tile.Shallows) return inMoat(seed, p) ? Tile.Lava : base; // skip the hydrology (and its face flood) at sea
   const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK);
   const moist = f[4];
-  const t = landform(seed, base, f, ds, face, i, j, waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, i, j));
-  return moltenSea(seed, p, LAVA_FORM[t] && lavaCore(seed, face, i, j) ? volcanic(seed, t, moist, face, i, j) : t);
+  const t = landform(seed, base, f, ds, face, i, j, waterOf(seed, face, cx, cy), chunkZ(seed, face, cx, cy), keepClear(seed, face, i, j));
+  let u = LAVA_FORM[t] && lavaCore(seed, face, i, j) ? volcanic(seed, t, moist, face, i, j) : t;
+  if (!aridLow(aridAt(seed, face, i, j, relW))) {
+    const fc = Float32Array.from(tileFields(seed, face, i, j)), d3u = fdu[3], d3v = fdv[3];
+    const rng = inRange(fc, pl.seaLevel, sh), hh = altitudeOf(fc[0], fc[1], fc[2], pl.seaLevel, rng ? summitKeep(seed, pl.seaLevel, fc, p, sh) : 1, sh);
+    const th = rng ? trailHeight(seed, pl.seaLevel, face, i, j, hh, sl, gi, gj, sh) : NaN;
+    relief(seed, face, i, j, u, th === th ? trailGround(hh, th, sl) : hh, fc, d3u, d3v, pl.seaLevel, sh, true);
+    u = relT; relRan = true;
+  }
+  return moltenSea(seed, p, u);
 }
 
 /**
@@ -498,6 +515,14 @@ export function layoutTerrain(seed: number, p: V3): Tile {
 
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
+  const h = naturalAltitude(seed, face, i, j);
+  if (aridLow(aridAt(seed, face, i, j, relW))) return h;
+  relRan = false;
+  rawTileAt(seed, face, i, j);   // runs relief on the tile before it (sets relA) unless at sea
+  return relRan ? relA : h;
+}
+/** altitudeAt before the canyons and buttes. */
+function naturalAltitude(seed: number, face: number, i: number, j: number) {
   const sh = shapeAt(seed, face, i, j), f = tileFields(seed, face, i, j), sea = planet(seed).seaLevel;
   const h = altitudeOf(f[0], f[1], f[2], sea, summitKeep(seed, sea, f, tileCenter(face, i, j), sh), sh);
   if (!inRange(f, sea, sh)) return h;
@@ -671,10 +696,14 @@ export const displayLevel = (d: number) => Math.max(1, Math.min(LEVEL_MAX, level
 export const milestoneFoeLevel = (renown: number) => displayLevel(Math.max(0, renown - 0.5));
 
 // ---- climate biomes (design §11.2) ----------------------------------------------------------
-/** Palette ids by terrain biome (palettes.ts / content.ts REGIONS order). */
-export const BIOME = { Plains: 0, Forest: 1, Desert: 2, Swamp: 3, Tundra: 4, Lava: 5, Coast: 6, Hills: 7, Mountains: 8, Veil: 9 } as const;
-/** Walking speed by biome palette (deserts, swamps, snow and highlands are slow going). */
-export const PALETTE_SPEED = [1, 0.92, 0.85, 0.8, 0.85, 0.88, 1, 0.92, 0.85, 0.9];
+/**
+ * Palette ids by terrain biome (palettes.ts / content.ts REGIONS order). Climates (Todd 2026-12-14:
+ * "make sure we have all the climates of the Earth"): ids from Jungle on are looks of their own that
+ * refine a 1.0 biome (lookAt), each keeping that biome's monster family (palettes.ts FAMILY).
+ */
+export const BIOME = { Plains: 0, Forest: 1, Desert: 2, Swamp: 3, Tundra: 4, Lava: 5, Coast: 6, Hills: 7, Mountains: 8, Veil: 9, Jungle: 10, RedRock: 11, Canyon: 12, Alpine: 13, ColdCoast: 14 } as const;
+/** Walking speed by biome palette (deserts, swamps, snow, jungle and highlands are slow going). */
+export const PALETTE_SPEED = [1, 0.92, 0.85, 0.8, 0.85, 0.88, 1, 0.92, 0.85, 0.9, 0.8, 0.9, 0.9, 0.85, 0.96];
 /** Planet axis for latitude (climate): fixed per seed. */
 const axes = new Map<number, V3>();
 /**
@@ -696,16 +725,15 @@ export function climateAxis(seed: number, spawn?: V3): V3 {
   }
   return a;
 }
+/** Climate latitude at p: |sin| of the angle from the climate equator (0 equator .. 1 pole). */
+export const climateLat = (seed: number, p: V3) => Math.abs(dot(p, climateAxis(seed, planet(seed).spawn)));
 
-/**
- * Climate biome at p: latitude and altitude set the temperature, broad noise the moisture, a rare
- * ridged field the volcanic belts. Home is plains, and the lands around it lean mild and gentle
- * (blending out over ~40,000 tiles, with a noisy edge); the far side of the world is the Veil.
- */
-export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+/** The climate at p (biomeAt and lookAt): heat, moisture and lift after home's pull (w). */
+interface Climate { biome: number; heat: number; moist: number; lift: number; w: number }
+function climateAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): Climate {
   const theta = angle(p, spawn), d = theta * RADIUS;
-  if (d < 8000) return BIOME.Plains;
-  if (theta / Math.PI > 0.94) return BIOME.Veil;
+  if (d < 8000) return { biome: BIOME.Plains, heat: 0.55, moist: 0.42, lift: 0, w: 1 };
+  if (theta / Math.PI > 0.94) return { biome: BIOME.Veil, heat: 0.5, moist: 0.5, lift: 0, w: 0 };
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS, S = 40000;
   const e = elev ?? elevation(seed, p);
   // Home's pull: 1 near the start, 0 beyond ~48,000 tiles, the edge broken up by noise.
@@ -717,25 +745,110 @@ export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: numb
   let heat = 1.05 - 1.15 * Math.pow(lat, 1.6) + (fbm3(seed ^ 0x4ea7, x / S, y / S, z / S, 2) - 0.5) * 0.5 - Math.max(0, lift) * 2.2;
   let moist = fbm3(seed ^ 0x3015, x / (S * 0.8), y / (S * 0.8), z / (S * 0.8), 3);
   heat += (0.55 - heat) * w; moist += (0.42 - moist) * w * 0.8;
-  if (lift < 0) return heat < 0.08 ? BIOME.Tundra : BIOME.Coast;
+  const c = (biome: number): Climate => ({ biome, heat, moist, lift, w });
+  if (lift < 0) return c(heat < 0.08 ? BIOME.Tundra : BIOME.Coast);
   // Volcanic fields: ridged noise inside a few broad volcanic zones (patches, not thin lines).
   if (w < 0.05 && heat > 0.35) {
     const zone = fbm3(seed ^ 0x701d, x / 150000, y / 150000, z / 150000, 2);
-    if (zone > 0.64 && ridge3(seed ^ 0x701c, x / 30000, y / 30000, z / 30000) > 0.82 - (zone - 0.64) * 0.8) return BIOME.Lava;
+    if (zone > 0.64 && ridge3(seed ^ 0x701c, x / 30000, y / 30000, z / 30000) > 0.82 - (zone - 0.64) * 0.8) return c(BIOME.Lava);
   }
-  if (heat < 0.1) return BIOME.Tundra;
-  if (lift > 0.16) return BIOME.Mountains;
-  if (lift > 0.1) return BIOME.Hills;
-  if (lift < 0.012) return BIOME.Coast;
-  if (heat > 0.72 && moist < 0.45) return BIOME.Desert;
-  if (moist > 0.6 && lift < 0.05) return BIOME.Swamp;
-  if (moist > 0.5) return BIOME.Forest;
-  return BIOME.Plains;
+  if (heat < 0.1) return c(BIOME.Tundra);
+  if (lift > 0.16) return c(BIOME.Mountains);
+  if (lift > 0.1) return c(BIOME.Hills);
+  if (lift < 0.012) return c(BIOME.Coast);
+  if (heat > 0.72 && moist < 0.45) return c(BIOME.Desert);
+  if (moist > 0.6 && lift < 0.05) return c(BIOME.Swamp);
+  if (moist > 0.5) return c(BIOME.Forest);
+  return c(BIOME.Plains);
+}
+
+/**
+ * Climate biome at p: latitude and altitude set the temperature, broad noise the moisture, a rare
+ * ridged field the volcanic belts. Home is plains, and the lands around it lean mild and gentle
+ * (blending out over ~40,000 tiles, with a noisy edge); the far side of the world is the Veil.
+ * The ten 1.0 biomes, which the place catalog, springs and landings are laid out on (lookAt refines it).
+ */
+export function biomeAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+  return climateAt(seed, p, spawn, sea, elev).biome;
+}
+
+/**
+ * The look (palette) at p (climates, Todd 2026-12-14): biomeAt, refined where the climate calls for an
+ * Earth landscape of its own. Always a look of the same monster family as biomeAt (palettes.ts FAMILY),
+ * so monsters, guardians, quests and the place catalog are unchanged:
+ *   hot, wet forest -> tropical jungle; hot, wet swamp lowland -> jungle too;
+ *   desert -> red rock buttes and mesas where a broad zone noise says so, else the dunes;
+ *   hot, dry hills -> high plateau canyons; cold or temperate mountains -> snowy peaks and conifers;
+ *   cool coasts and seas -> grey shingle and slate water (warm ones stay tropical turquoise).
+ */
+export function lookAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+  return refine(seed, p, climateAt(seed, p, spawn, sea, elev));
+}
+const zoneNoise = (seed: number, salt: number, p: V3, scale: number) => fbm3(seed ^ salt, p[0] * RADIUS / scale, p[1] * RADIUS / scale, p[2] * RADIUS / scale, 2);
+function refine(seed: number, p: V3, c: Climate): number {
+  if (c.w > 0.5) return c.biome;   // the gentle lands round home keep the 1.0 looks
+  switch (c.biome) {
+    case BIOME.Forest: return c.heat > 0.72 ? BIOME.Jungle : BIOME.Forest;
+    case BIOME.Swamp: return c.heat > 0.86 ? BIOME.Jungle : BIOME.Swamp;
+    case BIOME.Desert: return c.lift > 0.055 || zoneNoise(seed, 0x2ed5, p, 60000) > 0.52 ? BIOME.RedRock : BIOME.Desert;
+    case BIOME.Hills: return c.heat > CANYON_HEAT && c.moist < 0.52 ? BIOME.Canyon : BIOME.Hills;
+    case BIOME.Mountains: return c.heat < 0.5 ? BIOME.Alpine : BIOME.Mountains;
+    case BIOME.Coast: return c.heat < 0.42 ? BIOME.ColdCoast : BIOME.Coast;
+    default: return c.biome;
+  }
+}
+const CANYON_HEAT = 0.42;
+
+/**
+ * A second look of a region (always monotony, Todd 2026-12-14: "it's always interesting everywhere"):
+ * patches some thousands of tiles across where the land turns to a neighbouring landscape of the same
+ * climate (groves in the meadows, clearings in the woods, mesas in the dunes, canyons in the hills...).
+ * -1: none (home, the lava fields, the Veil, the seas).
+ */
+function variantOf(seed: number, g: { id: number; p: V3; sea: boolean; palette: number }, c: Climate): number {
+  if (g.sea || c.w > 0.35) return -1;
+  const u = u01(ihash(seed ^ 0x5ab7, g.id, 3));
+  switch (g.palette) {
+    case BIOME.Plains: return c.heat > 0.7 && c.moist < 0.4 ? BIOME.Desert : BIOME.Forest;
+    case BIOME.Forest: return c.moist > 0.56 ? BIOME.Swamp : u < 0.5 ? BIOME.Plains : BIOME.Hills;
+    case BIOME.Desert: return u < 0.6 ? BIOME.RedRock : BIOME.Canyon;
+    case BIOME.Swamp: return c.heat > 0.65 ? BIOME.Jungle : BIOME.Forest;
+    case BIOME.Tundra: return u < 0.5 ? BIOME.Alpine : BIOME.ColdCoast;
+    case BIOME.Coast: return c.heat > 0.72 && c.moist > 0.45 ? BIOME.Jungle : BIOME.Plains;
+    case BIOME.Hills: return c.heat < 0.3 ? BIOME.Alpine : c.heat > 0.6 && c.moist < 0.5 ? BIOME.Canyon : u < 0.5 ? BIOME.Plains : BIOME.Forest;
+    case BIOME.Mountains: return BIOME.Alpine;
+    case BIOME.Jungle: return u < 0.5 ? BIOME.Swamp : BIOME.Coast;
+    case BIOME.RedRock: return u < 0.5 ? BIOME.Canyon : BIOME.Desert;
+    case BIOME.Canyon: return u < 0.6 ? BIOME.RedRock : BIOME.Desert;
+    case BIOME.Alpine: return u < 0.5 ? BIOME.Tundra : BIOME.Forest;
+    case BIOME.ColdCoast: return c.heat < 0.2 ? BIOME.Tundra : BIOME.Forest;
+    default: return -1;
+  }
+}
+/** The look at p for the Map (globe-terrain.ts): lookAt, or where a variant patch is strong the variant of the region there. */
+export function mapLookAt(seed: number, p: V3, spawn: V3, sea: number, elev?: number): number {
+  const look = lookAt(seed, p, spawn, sea, elev);
+  if (look === BIOME.Lava || look === BIOME.Veil || (elev ?? 1) < sea || variantWeight(seed, p, spawn) < 0.5) return look;
+  const v = planet(seed).regions[regionAt(seed, p)].variant ?? -1;
+  return v >= 0 ? v : look;
+}
+/** Variant patches: noise scale (tiles), and the band of the noise that fades them in. */
+const VARIANT_SCALE = 6500, VARIANT_LO = 0.5, VARIANT_HI = 0.57;
+/** Share (0..1) of a region's variant look at p: noise patches, none within ~10,000 tiles of home. */
+function variantWeight(seed: number, p: V3, spawn: V3) {
+  const d = angle(p, spawn) * RADIUS;
+  if (d < 9000) return 0;
+  const v = zoneNoise(seed, 0x7a71, p, VARIANT_SCALE);
+  const t = Math.max(0, Math.min(1, (v - VARIANT_LO) / (VARIANT_HI - VARIANT_LO))), near = Math.min(1, (d - 9000) / 5000);
+  return t * t * (3 - 2 * t) * near * near * (3 - 2 * near);
 }
 
 // ---- planet: spawn + regions ------------------------------------------------------------
 export interface Region {
+  /** palette: the region's look (palettes.ts BIOMES; its monster family is familyOf(palette)). */
   id: number; p: V3; level: number; sea: boolean; palette: number; name: string; guardian: string;
+  /** Climates: the look of its variant patches (variantWeight), -1 for none. */
+  variant?: number;
 }
 export interface Planet { seed: number; seaLevel: number; spawn: V3; regions: Region[]; buckets: Map<number, number[]>; lairs: Map<number, V3>; castles: Map<number, Castle | null>; wonders: Map<number, Wonder | null> }
 
@@ -809,6 +922,10 @@ const NOUNS = [
   ['Crest', 'Snowfield', 'Tundra', 'Peaks'], ['Ruins', 'Ashlands', 'Cinders', 'Scorch'],
   ['Shoals', 'Reefs', 'Strand', 'Tidelands'], ['Steppe', 'Spires', 'Heights', 'Plateau'],
   ['Crater', 'Starfield', 'Glimmer', 'Shardlands'], ['Rim', 'Veil', 'Hollows', 'Gloaming'],
+  // Climates (2026-12-14): jungle, red rock, canyons, snowy peaks, cold coast.
+  ['Jungle', 'Rainwood', 'Canopy', 'Junglewild'], ['Mesas', 'Buttes', 'Redlands', 'Monuments'],
+  ['Canyons', 'Gorge', 'Chasms', 'Breaks'], ['Range', 'Rockies', 'Summits', 'Divide'],
+  ['Shingle', 'Firths', 'Skerries', 'Greystrand'],
 ];
 const SYL = ['kesh', 'vor', 'lun', 'mar', 'tir', 'osk', 'hal', 'zen', 'rua', 'bel', 'dra', 'quen', 'ith', 'sol', 'ny', 'ar'];
 const SEA_WORDS = ['Sea', 'Deeps', 'Gulf', 'Expanse', 'Waters', 'Main', 'Sound', 'Abyss'];
@@ -852,7 +969,10 @@ export function planet(seed: number): Planet {
     g.level = g.id === first ? 0 : danger(seed, g.p, spawn);
     g.sea = g.id !== first && elevation(seed, g.p) < seaLevel;
     // Rev 7: the biome follows the climate, not the danger (design §11.2); danger only sets the level.
-    g.palette = g.id === first ? 0 : biomeAt(seed, g.p, spawn, seaLevel);
+    // Climates (2026-12-14): the look refines it (lookAt), the monster family stays biomeAt's.
+    const cl = g.id === first ? null : climateAt(seed, g.p, spawn, seaLevel);
+    g.palette = cl ? refine(seed, g.p, cl) : 0;
+    g.variant = cl ? variantOf(seed, g, cl) : -1;
     if (g.sea) {
       const sw = SEA_WORDS[(h >>> 6) % SEA_WORDS.length];
       g.name = (h >>> 9) % 3 === 0 ? `${word(h >>> 12)} ${sw}` : `The ${SEA_ADJ[(h >>> 12) % SEA_ADJ.length]} ${sw}`;
@@ -864,7 +984,7 @@ export function planet(seed: number): Planet {
         : lead === 0 ? `${word(h >>> 12)} ${noun}`
         : lead === 1 ? `The ${ADJECTIVES[g.palette][(h >>> 12) % 4]} ${noun}`
         : `${ADJECTIVES[g.palette][(h >>> 12) % 4]}${['wick', 'more', 'reach', 'mark'][(h >>> 15) % 4]} ${noun}`;
-      g.guardian = REGIONS[g.palette].bossName;
+      g.guardian = REGIONS[familyOf(g.palette)].bossName;
     }
   }
   const pl: Planet = { seed, seaLevel, spawn, regions, buckets: new Map(), lairs: new Map(), castles: new Map(), wonders: new Map() };
@@ -917,12 +1037,23 @@ export function regionBlend(seed: number, p: V3) {
   return { a, b, t: wb / (ws[0].w + wb) };
 }
 
-/** Biome palette weights at p (regions summed per palette), strongest first, normalised to sum 1. */
+/**
+ * Biome palette weights at p (regions summed per palette), strongest first, normalised to sum 1. A
+ * region's variant patches (climates, variantWeight) take their share of its weight.
+ */
 export function paletteBlend(seed: number, p: V3) {
   const pl = planet(seed);
   const m = new Map<number, number>();
-  let sum = 0;
-  for (const { id, w } of regionWeights(seed, p)) { const pal = pl.regions[id].palette; m.set(pal, (m.get(pal) ?? 0) + w); sum += w; }
+  let sum = 0, vw = -1;
+  for (const { id, w } of regionWeights(seed, p)) {
+    const g = pl.regions[id], pal = g.palette, alt = g.variant ?? -1;
+    if (alt >= 0) {
+      if (vw < 0) vw = variantWeight(seed, p, pl.spawn);
+      if (vw > 0) m.set(alt, (m.get(alt) ?? 0) + w * vw);
+      m.set(pal, (m.get(pal) ?? 0) + w * (1 - vw));
+    } else m.set(pal, (m.get(pal) ?? 0) + w);
+    sum += w;
+  }
   return [...m].map(([pal, w]) => ({ pal, w: w / sum })).sort((x, y) => y.w - x.w || x.pal - y.pal);
 }
 
@@ -992,7 +1123,7 @@ export function castleOf(seed: number, id: number): Castle | null {
 // ---- wonders and the skyline (design §3.2) --------------------------------------------------
 export type WonderKind = 'tree' | 'obelisk' | 'peak' | 'volcano' | 'tower' | 'crystal';
 /** Wonder kind per biome palette (Sunpetal … Veilward). */
-export const WONDER_BY_PAL: WonderKind[] = ['tree', 'tree', 'obelisk', 'tree', 'peak', 'volcano', 'obelisk', 'tower', 'crystal', 'tower'];
+export const WONDER_BY_PAL: WonderKind[] = ['tree', 'tree', 'obelisk', 'tree', 'peak', 'volcano', 'obelisk', 'tower', 'crystal', 'tower', 'tree', 'obelisk', 'obelisk', 'peak', 'tower'];
 /** Skyline height in tiles (exaggerated for silhouette). */
 export const WONDER_HEIGHT: Record<WonderKind | 'castle', number> = { tree: 48, obelisk: 44, peak: 72, volcano: 64, tower: 60, crystal: 42, castle: 30 };
 export interface Wonder { region: number; p: V3; kind: WonderKind; name: string }
@@ -1055,7 +1186,9 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   const mountain = lift > 0.025 && ridge > 0.9 && pass > 0.5;
   // The same altitude as the tiles (design §2.5.2), plus the forest canopy.
   let h = altitudeOf(e, ridge, pass, pl.seaLevel, summitKeep(seed, pl.seaLevel, skyOne, p));
-  const snow = h > snowLine(p[2], moist);
+  const cw = pb.find(b => b.pal === BIOME.Canyon)?.w ?? 0;
+  if (cw >= PLATEAU_W) h += canyonFar(seed, face, ci * SKY_CELL, cj * SKY_CELL, h, cw);
+  const snow = h > snowLine(climateLat(seed, p), moist);
   const forest = !mountain && !snow && moist > 0.575;
   if (forest) h += 4;
   return { h, water: false, mountain, forest, snow, palA, palB, mix };
@@ -1225,8 +1358,8 @@ let landWater = NaN;
 /** Chunk.wl where a tile has no water level of its own. */
 export const NO_LEVEL = 255;
 
-/** Planet latitude used for the snow line: the z of the chunk centre (constant per chunk, so tiles and chunks agree). */
-const chunkZ = (face: number, cx: number, cy: number) => fromFace(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2)[2];
+/** Climate latitude used for the snow line: climateLat at the chunk centre (constant per chunk, so tiles and chunks agree). */
+const chunkZ = (seed: number, face: number, cx: number, cy: number) => climateLat(seed, fromFace(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2));
 
 /** Smooth 2D value noise on face tile coordinates (river meanders). */
 function vn2(seed: number, x: number, y: number) {
@@ -1442,7 +1575,7 @@ function poolOk(seed: number, face: number, pl: Pool) {
     const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl, gi, gj, sh) : NaN;
     const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), ck = cy * 65536 + cx;
     let c = per.get(ck);
-    if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
+    if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(seed, face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
     const t = landform(seed, classify(seed, sea, f, 1e9, i, j, sl, th === th), f, 1e9, face, i, j, c[0], c[1], c[2]);
     if (!RING_OK[t]) return false;
     alt[k] = th === th ? trailGround(hh, th, sl) : hh;
@@ -1500,6 +1633,314 @@ export function lavaPoolAt(seed: number, face: number, i: number, j: number) {
   if (!lavaCore(seed, face, i, j)) return false;
   const pl = poolAt(seed, face, Math.floor(i / POOL_CELL), Math.floor(j / POOL_CELL));
   return !!pl && inPool(seed, pl, i + 0.5, j + 0.5);
+}
+
+// ---- climates: canyons and red rock (Todd 2026-12-14: "the Grand Canyon, the tall red rocks in Arizona") ----
+// Two landforms laid over the tiles after landform (like rivers and lava pools: in tileAt, altitudeAt and
+// generateChunk, never in baseTerrain / walkSample, which places, camps and springs are laid out on):
+//   canyons (the Sunscar Canyons look): the land is lifted into a plateau and cut by canyons along the
+//     contour lines of a slow noise, CANYON_H tiles each side of the middle line: stepped walls of banded
+//     rock (cliff where a step is steeper than SLOPE_MAX) between flat terraces, a sandy floor and a river.
+//     Crossings: along the lines of a second noise (every ~CROSS_SCALE tiles along a canyon) and wherever
+//     a road crosses, the walls give way to a smooth ramp down to a ford and up the far side (no steeper
+//     than RAMP_GRADE), so a walk is never cut off for long (as a river's fords). No canyon is cut into the
+//     ranges, lakes, or within reach of a place, camp, spring, lair or home (canyonKeeps).
+//   buttes (the Redstone Mesas look, a few in the canyons and dunes): towers of rock rising sheer from the
+//     flats, one candidate per BUTTE_CELL tiles: spires, buttes and broad flat-topped mesas. As lava pools,
+//     a butte is kept only where it can never cut anything off: its footprint is star-shaped (no pocket in
+//     it) and all ground within BUTTE_MARGIN of it is open, near-flat and walkable (no road, water or
+//     rock), away from every place. So any walk that met one goes round it.
+/** Grid (tiles) of the arid look weights (generateChunk's blend grid, as LAVA_G). */
+const ARID_G = 8;
+const aridW = new Map<number, Float32Array>();
+let aridSeed = NaN;
+function aridCaches(seed: number) {
+  if (seed !== aridSeed) { aridW.clear(); canyonLat.clear(); canyonKeepCache.clear(); butteCache.clear(); aridSeed = seed; }
+}
+/** Canyon, red rock and desert weights of a palette blend. */
+function aridOf(bl: Iterable<{ pal: number; w: number }>, out: Float32Array) {
+  out[0] = out[1] = out[2] = 0;
+  for (const b of bl) if (b.pal === BIOME.Canyon) out[0] = b.w; else if (b.pal === BIOME.RedRock) out[1] = b.w; else if (b.pal === BIOME.Desert) out[2] = b.w;
+  return out;
+}
+function aridGrid(seed: number, face: number, gi: number, gj: number) {
+  aridCaches(seed);
+  const key = (face * 131072 + gi) * 131072 + gj;
+  let v = aridW.get(key);
+  if (!v) {
+    v = aridOf(paletteBlend(seed, fromFace(face, gi * ARID_G, gj * ARID_G)), new Float32Array(3));
+    if (aridW.size >= 65536) aridW.clear();
+    aridW.set(key, v);
+  }
+  return v;
+}
+/** Canyon, red rock and desert look weights (0..1) at tile (face, i, j): bilinear over the grid. */
+export function aridAt(seed: number, face: number, i: number, j: number, out = new Float32Array(3)) {
+  const x = (i + 0.5) / ARID_G, y = (j + 0.5) / ARID_G, gi = Math.floor(x), gj = Math.floor(y), u = x - gi, v = y - gj;
+  const a = aridGrid(seed, face, gi, gj), b = aridGrid(seed, face, gi + 1, gj), c = aridGrid(seed, face, gi, gj + 1), d = aridGrid(seed, face, gi + 1, gj + 1);
+  for (let k = 0; k < 3; k++) out[k] = (a[k] * (1 - u) + b[k] * u) * (1 - v) + (c[k] * (1 - u) + d[k] * u) * v;
+  return out;
+}
+/** Canyon look weight that starts the plateau's lift, and that starts the canyons. */
+const PLATEAU_W = 0.2, CANYON_W = 0.5;
+/** Butte chance per cell by look weight: red rock, canyons, dunes. */
+const BUTTE_DENS = [0.18, 0.72, 0.1];
+const aridLow = (w: ArrayLike<number>) => w[0] < PLATEAU_W && w[0] * BUTTE_DENS[0] + w[1] * BUTTE_DENS[1] + w[2] * BUTTE_DENS[2] < 0.01;
+
+/** Canyon lines: noise scale of the canyons' middle lines and of the crossing lines (tiles). */
+const CANYON_SCALE = 460, CROSS_SCALE = 80;
+/** Half-width (tiles) of a canyon, its greatest depth and the lift of its plateau (tiles). */
+export const CANYON_H = 15, CANYON_D = 17, CANYON_UP = 12;
+/** A crossing's ramp: fully ramped within CROSS_CORE tiles of its line, back to the walls over CROSS_BLEND more. */
+const CROSS_CORE = 4, CROSS_BLEND = 4;
+/** The ramp runs from the floor (s = RAMP_S0) to past the rim (s = RAMP_S1): no steeper than CANYON_D / ((RAMP_S1 - RAMP_S0) CANYON_H). */
+const RAMP_S0 = 0.1, RAMP_S1 = 1.4;
+export const RAMP_GRADE = CANYON_D / ((RAMP_S1 - RAMP_S0) * CANYON_H);
+/** The stepped wall: depth share P at s (0 middle .. 1 rim): floor, a wall, a terrace, a wall, a terrace, a wall. */
+const STEP_S = [0, 0.26, 0.34, 0.58, 0.65, 0.86, 0.94], STEP_P = [1, 1, 0.64, 0.58, 0.3, 0.25, 0];
+function stepProfile(s: number) {
+  if (s >= STEP_S[STEP_S.length - 1]) return 0;
+  for (let k = 1; k < STEP_S.length; k++) if (s < STEP_S[k]) return STEP_P[k - 1] + (STEP_P[k] - STEP_P[k - 1]) * (s - STEP_S[k - 1]) / (STEP_S[k] - STEP_S[k - 1]);
+  return 0;
+}
+const rampProfile = (s: number) => Math.max(0, Math.min(1, (RAMP_S1 - s) / (RAMP_S1 - RAMP_S0)));
+const canyonLat = new Map<number, Float32Array>();
+/** Canyon and crossing noise at lattice point (li, lj) of a face (cached). */
+function canyonLattice(seed: number, face: number, li: number, lj: number) {
+  const key = (face * 262144 + li) * 262144 + lj;
+  let v = canyonLat.get(key);
+  if (!v) {
+    const p = fromFace(face, li * LATTICE, lj * LATTICE), x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
+    v = Float32Array.of(fbm3(seed ^ 0xca70, x / CANYON_SCALE, y / CANYON_SCALE, z / CANYON_SCALE, 2), fbm3(seed ^ 0xca71, x / CROSS_SCALE, y / CROSS_SCALE, z / CROSS_SCALE, 2));
+    if (canyonLat.size >= 32768) canyonLat.clear();
+    canyonLat.set(key, v);
+  }
+  return v;
+}
+/** The last canyonDepth: s (0 middle .. 1 rim) and the crossing share (0 walls .. 1 ramp). */
+let cyS = 0, cyK = 0;
+/**
+ * Depth (tiles) of the canyon cut at tile (face, i, j), at most `dmax` deep; roadK (0..1) forces a ramp
+ * where a road crosses. Distances from the lines are the noise's offset from 0.5 over its gradient (tiles).
+ */
+function canyonDepth(seed: number, face: number, i: number, j: number, dmax: number, roadK: number) {
+  const li = Math.floor(i / LATTICE), lj = Math.floor(j / LATTICE);
+  const A = canyonLattice(seed, face, li, lj), B = canyonLattice(seed, face, li + 1, lj), C = canyonLattice(seed, face, li, lj + 1), D = canyonLattice(seed, face, li + 1, lj + 1);
+  const u = (i + 0.5 - li * LATTICE) / LATTICE, v = (j + 0.5 - lj * LATTICE) / LATTICE;
+  const dist = (k: number) => {
+    const val = (A[k] * (1 - u) + B[k] * u) * (1 - v) + (C[k] * (1 - u) + D[k] * u) * v;
+    const gu = ((B[k] - A[k]) * (1 - v) + (D[k] - C[k]) * v) / LATTICE, gv = ((C[k] - A[k]) * (1 - u) + (D[k] - B[k]) * u) / LATTICE;
+    return Math.abs(val - 0.5) / Math.max(1e-5, Math.hypot(gu, gv));
+  };
+  const s = dist(0) / CANYON_H;
+  cyS = s; cyK = 0;
+  if (s >= RAMP_S1) return 0;
+  const kx = Math.max(roadK, 1 - band01((dist(1) - CROSS_CORE) / CROSS_BLEND)), ps = stepProfile(s);
+  cyK = kx;
+  return dmax * (ps + (rampProfile(s) - ps) * kx);
+}
+/** Places, camps, springs, lairs and home near a chunk, with the radius (tiles) a canyon keeps from each. */
+const canyonKeepCache = new Map<number, [V3, number][]>();
+const KEEP_FADE = 16;
+function canyonKeeps(seed: number, face: number, cx: number, cy: number) {
+  aridCaches(seed);
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  let out = canyonKeepCache.get(key);
+  if (out) return out;
+  out = [];
+  const pc = tileCenter(face, cx * CHUNK + CHUNK / 2, cy * CHUNK + CHUNK / 2), list = out;
+  const add = (q: V3, r: number) => { if (angle(pc, q) * RADIUS < r + KEEP_FADE + CHUNK) list.push([q, r]); };
+  add(planet(seed).spawn, 40);
+  for (const q of keepClear(seed, face, cx * CHUNK, cy * CHUNK)) add(q, 24);
+  for (let y = cy - 3; y <= cy + 3; y++) for (let x = cx - 3; x <= cx + 3; x++) {
+    if (x < 0 || y < 0 || x >= CHUNKS_PER_FACE || y >= CHUNKS_PER_FACE) continue;
+    // A walled place's layout reaches past its walls (structures.ts): its whole raster stays uncut.
+    for (const q of placesInChunk(seed, face, x, y)) add(q.p, STRUCT_KINDS.has(q.kind) ? structExt(q) + 32 : 24);
+    if (Math.abs(x - cx) > 2 || Math.abs(y - cy) > 2) continue;
+    for (const q of campsInChunk(seed, face, x, y)) add(q.p, 24);
+    for (const q of springsInChunk(seed, face, x, y)) add(q.p, 24);
+  }
+  if (canyonKeepCache.size >= 4096) canyonKeepCache.clear();
+  canyonKeepCache.set(key, out);
+  return out;
+}
+/** 0 within a keep radius of a place (canyonKeeps), 1 from KEEP_FADE tiles beyond it. */
+function keepFade(seed: number, face: number, i: number, j: number) {
+  const ks = canyonKeeps(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  if (!ks.length) return 1;
+  const p = tileCenter(face, i, j);
+  let d = Infinity;
+  for (const [q, r] of ks) d = Math.min(d, angle(p, q) * RADIUS - r);
+  return band01(d / KEEP_FADE);
+}
+
+/** relief()'s result: the tile, its altitude (tiles) and the plateau's lift there (lakes lie that much higher). */
+let relT: Tile = Tile.Ground, relA = 0, relUp = 0, relRan = false;
+const relW = new Float32Array(3);
+/**
+ * Canyons and buttes over tile (face, i, j) of type t (after landform) and altitude h (trails regraded),
+ * fields f (d3u, d3v: the road field's per-tile derivatives), range shape sh. `buttes`: also stand the
+ * buttes (false while a butte checks its own ground). Sets relT, relA, relUp.
+ */
+function relief(seed: number, face: number, i: number, j: number, t: Tile, h: number, f: ArrayLike<number>, d3u: number, d3v: number, sea: number, sh: Shape, buttes: boolean) {
+  const w = aridAt(seed, face, i, j, relW), w0 = w[0], w1 = w[1], w2 = w[2], f3 = f[3], ranged = inRange(f, sea, sh);
+  let rt = t, ra = h, up = 0;
+  // Red rock and canyon country is dry: no closed forest (its few trees are flora.ts props).
+  if (rt === Tile.Forest && w0 + w1 > 0.45) rt = Tile.Ground;
+  if (w0 >= PLATEAU_W) {
+    // The high plateau: lifted with the canyon look's weight (less on the high ranges, under the ceiling).
+    up = CANYON_UP * band01((w0 - PLATEAU_W) / 0.5) * (1 - band01((h - 30) / 25));
+    ra = h + up;
+    const strength = w0 > CANYON_W && !WATER[t] && !ranged ? band01((w0 - CANYON_W) / 0.3) * (1 - band01((h - 11) / 5)) : 0;
+    const dmax = strength > 0 ? Math.min(CANYON_D, h + up - 1.5) * strength * keepFade(seed, face, i, j) : 0;
+    if (dmax > 0.5) {
+      const roadK = 1 - band01((Math.abs(f3 - 0.5) / Math.max(1e-5, Math.hypot(d3u, d3v)) - 3) / 4);
+      const ex = canyonDepth(seed, face, i + 1, j, dmax, roadK) - canyonDepth(seed, face, i - 1, j, dmax, roadK);
+      const ey = canyonDepth(seed, face, i, j + 1, dmax, roadK) - canyonDepth(seed, face, i, j - 1, dmax, roadK);
+      const dc = canyonDepth(seed, face, i, j, dmax, roadK), s = cyS, kx = cyK;
+      if (dc > 0) {
+        ra = h + up - dc;
+        if (t === Tile.River || t === Tile.Ford || t === Tile.Bridge) { /* a river runs on down the walls */ }
+        else if (Math.hypot(ex, ey) / 2 > SLOPE_MAX) rt = Tile.Cliff;
+        else if (s < 0.05 && dmax > 4) rt = t === Tile.Road ? Tile.Bridge : kx > 0.5 ? Tile.Ford : Tile.River;
+        else if (t !== Tile.Road && dc > 2) rt = s < STEP_S[1] ? Tile.Sand : Tile.Ground;
+      }
+    }
+  }
+  if (buttes && !aridLow(w) && !BLOCKED[rt] && !WATER[rt]) {
+    const b = butteAt(seed, face, i, j, w0 * BUTTE_DENS[0] + w1 * BUTTE_DENS[1] + w2 * BUTTE_DENS[2]);
+    if (b && inButte(seed, b, i + 0.5, j + 0.5)) { rt = Tile.Cliff; ra = b.top; }
+  }
+  relT = rt; relA = ra; relUp = up;
+}
+
+/** Butte candidates: one per BUTTE_CELL x BUTTE_CELL tiles of face coordinates. */
+export const BUTTE_CELL = 36;
+/** Open, near-flat, walkable ground kept all round a butte (tiles), and its steepest step there. */
+export const BUTTE_MARGIN = 3;
+const BUTTE_FLAT = 0.9;
+/** No butte within this many tiles of a place, camp, spring or lair. */
+const BUTTE_PLACE_CLEAR = 30;
+/** Ground a butte's ring may hold: open walkable land (sand too: the desert flats). */
+const BUTTE_RING = new Uint8Array(TILE_KINDS);
+for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Marsh, Tile.Snow, Tile.Sand]) BUTTE_RING[t] = 1;
+interface Butte { x: number; y: number; r: number; ext: number; h: number; salt: number; top: number }
+const butteCache = new Map<number, Butte | null>();
+/** The kept butte of tile (face, i, j)'s cell, or null; `dens` the chance a cell holds one (its look). */
+function butteAt(seed: number, face: number, i: number, j: number, dens: number): Butte | null {
+  aridCaches(seed);
+  const ci = Math.floor(i / BUTTE_CELL), cj = Math.floor(j / BUTTE_CELL), key = (face * 40000 + ci) * 40000 + cj;
+  const hit = butteCache.get(key);
+  if (hit !== undefined) return hit;
+  // The chance is the look's at the cell's middle (not at this tile), so every tile of a cell agrees.
+  const mid = aridAt(seed, face, ci * BUTTE_CELL + BUTTE_CELL / 2, cj * BUTTE_CELL + BUTTE_CELL / 2, new Float32Array(3));
+  void dens;
+  const d = mid[0] * BUTTE_DENS[0] + mid[1] * BUTTE_DENS[1] + mid[2] * BUTTE_DENS[2];
+  let b = butteShape(seed, face, ci, cj, d);
+  if (b) { const top = butteTop(seed, face, b); b = top === top ? { ...b, top } : null; }
+  if (butteCache.size >= 16384) butteCache.clear();
+  butteCache.set(key, b);
+  return b;
+}
+/** Cell (ci, cj)'s candidate: a spire, a butte or a mesa, or null. */
+function butteShape(seed: number, face: number, ci: number, cj: number, dens: number): Butte | null {
+  const h = ihash(seed ^ 0xb077e, face * 40000 + ci, cj);
+  if (u01(h) >= dens) return null;
+  const kind = u01(ihash(h, 3, 9)), a = u01(ihash(h, 5, 1)), b = u01(ihash(h, 7, 2));
+  // Spires and hoodoos: thin and tall; buttes; mesas: broad, flat-topped and lower.
+  const r = kind < 0.3 ? 1.1 + a * 0.9 : kind < 0.72 ? 2.6 + a * 2 : 5 + a * 4;
+  const ht = kind < 0.3 ? 11 + b * 11 : kind < 0.72 ? 10 + b * 10 : 7 + b * 7;
+  // Extent at most BUTTE_CELL / 2 - 6: with the middle's jitter of 3 a butte stays 3 tiles inside its cell.
+  const x = ci * BUTTE_CELL + BUTTE_CELL / 2 + (u01(ihash(h, 11, 4)) - 0.5) * 6, y = cj * BUTTE_CELL + BUTTE_CELL / 2 + (u01(ihash(h, 13, 6)) - 0.5) * 6;
+  return { x, y, r, ext: r * 1.15 + 0.75, h: ht, salt: h & 0xffffff, top: 0 };
+}
+/** Is face point (px, py) inside butte b? Star-shaped: the radius varies with the direction only, so no pocket. */
+function inButte(seed: number, b: Butte, px: number, py: number) {
+  const dx = px - b.x, dy = py - b.y, d2 = dx * dx + dy * dy;
+  if (d2 > b.ext * b.ext) return false;
+  const d = Math.sqrt(d2) || 1;
+  const rr = b.r * (0.85 + 0.3 * vn2(seed ^ b.salt, dx / d * 1.4 + 50, dy / d * 1.4 + 50));
+  return d2 < rr * rr;
+}
+/** Tile and altitude of a tile before any butte (relief without buttes), for a butte's checks. */
+let ptT: Tile = Tile.Ground, ptA = 0;
+function preTile(seed: number, face: number, i: number, j: number, per: Map<number, [WaterFeatures, number, V3[]]>) {
+  const pl = planet(seed), sea = pl.seaLevel;
+  const sh = shapeAt(seed, face, i, j);
+  const f = tileFields(seed, face, i, j), d3u = fdu[3], d3v = fdv[3];
+  const sl = slopeOf(f, fdu, fdv, sea, sh), gi = slopeGi, gj = slopeGj, rng = inRange(f, sea, sh), p = tileCenter(face, i, j);
+  const hh = altitudeOf(f[0], f[1], f[2], sea, rng ? summitKeep(seed, sea, f, p, sh) : 1, sh);
+  const th = rng ? trailHeight(seed, sea, face, i, j, hh, sl, gi, gj, sh) : NaN;
+  const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), ck = cy * 65536 + cx;
+  let c = per.get(ck);
+  if (!c) { c = [waterOf(seed, face, cx, cy), chunkZ(seed, face, cx, cy), keepClear(seed, face, cx * CHUNK, cy * CHUNK)]; per.set(ck, c); }
+  const ds = angle(p, pl.spawn) * RADIUS;
+  const t = landform(seed, classify(seed, sea, f, ds, i, j, sl, th === th), f, ds, face, i, j, c[0], c[1], c[2]);
+  relief(seed, face, i, j, t, th === th ? trailGround(hh, th, sl) : hh, f, d3u, d3v, sea, sh, false);
+  ptT = relT; ptA = relA;
+}
+/**
+ * The flat top (tiles) of butte b if it is kept (see the section comment), else NaN: no place, camp,
+ * spring or lair near, and every tile of its box within its extent plus BUTTE_MARGIN open, walkable and
+ * near-flat ground.
+ */
+function butteTop(seed: number, face: number, b: Butte) {
+  const R = b.ext + BUTTE_MARGIN;
+  const i0 = Math.floor(b.x - R), i1 = Math.floor(b.x + R), j0 = Math.floor(b.y - R), j1 = Math.floor(b.y + R);
+  if (i0 < 1 || j0 < 1 || i1 > N - 2 || j1 > N - 2) return NaN;
+  const mi = Math.floor(b.x), mj = Math.floor(b.y), pc = tileCenter(face, mi, mj);
+  const clear = (b.ext + BUTTE_PLACE_CLEAR) / RADIUS, wall = Math.max(clear, (b.ext + BUTTE_MARGIN + STRUCT_REACH) / RADIUS);
+  const reach = Math.max(b.ext + BUTTE_PLACE_CLEAR, b.ext + BUTTE_MARGIN + STRUCT_REACH) + 2;
+  for (let cy = Math.floor((b.y - reach) / CHUNK); cy <= Math.floor((b.y + reach) / CHUNK); cy++) {
+    for (let cx = Math.floor((b.x - reach) / CHUNK); cx <= Math.floor((b.x + reach) / CHUNK); cx++) {
+      for (const q of placesInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < (STRUCT_KINDS.has(q.kind) ? wall : clear)) return NaN;
+      for (const q of campsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return NaN;
+      for (const q of springsInChunk(seed, face, cx, cy)) if (angle(pc, q.p) < clear) return NaN;
+    }
+  }
+  for (const q of keepClear(seed, face, mi, mj)) if (angle(pc, q) < clear) return NaN;
+  if (angle(pc, planet(seed).spawn) * RADIUS < 60) return NaN;
+  const w = i1 - i0 + 1, hgt = j1 - j0 + 1, alt = new Float32Array(w * hgt), done = new Uint8Array(w * hgt);
+  const per = new Map<number, [WaterFeatures, number, V3[]]>(), R2 = (R + 1) * (R + 1);
+  let top = 0;
+  const look = (i: number, j: number) => {
+    const k = (j - j0) * w + (i - i0);
+    if (done[k]) return true;
+    done[k] = 1;
+    preTile(seed, face, i, j, per);
+    if (!BUTTE_RING[ptT]) return false;
+    alt[k] = ptA;
+    if (inButte(seed, b, i + 0.5, j + 0.5)) top = Math.max(top, ptA);
+    return true;
+  };
+  // A few probe tiles first, so most refused candidates stop early.
+  if (!look(mi, mj)) return NaN;
+  for (let a = 0; a < 12; a++) if (!look(Math.floor(b.x + Math.cos(a * Math.PI / 6) * R), Math.floor(b.y + Math.sin(a * Math.PI / 6) * R))) return NaN;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const dx = i + 0.5 - b.x, dy = j + 0.5 - b.y;
+    if (dx * dx + dy * dy <= R2 && !look(i, j)) return NaN;
+  }
+  for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) {
+    const k = y * w + x;
+    if (!done[k]) continue;
+    if (x > 0 && done[k - 1] && Math.abs(alt[k] - alt[k - 1]) > BUTTE_FLAT) return NaN;
+    if (y > 0 && done[k - w] && Math.abs(alt[k] - alt[k - w]) > BUTTE_FLAT) return NaN;
+  }
+  return Math.min(63, top + b.h);
+}
+/** Is tile (face, i, j) part of a butte (red rock), for tests and tools? */
+export function butteTileAt(seed: number, face: number, i: number, j: number) {
+  const w = aridAt(seed, face, i, j);
+  if (aridLow(w)) return false;
+  const b = butteAt(seed, face, i, j, 0);
+  return !!b && inButte(seed, b, i + 0.5, j + 0.5);
+}
+/** Canyon cut (tiles) of the stepped walls at p: the far field (skyCell), without crossings or keep zones. */
+function canyonFar(seed: number, face: number, i: number, j: number, h: number, w0: number) {
+  const up = w0 >= PLATEAU_W ? CANYON_UP * band01((w0 - PLATEAU_W) / 0.5) * (1 - band01((h - 30) / 25)) : 0;
+  if (w0 <= CANYON_W || h > 16) return up;
+  const dmax = Math.min(CANYON_D, h + up - 1.5) * band01((w0 - CANYON_W) / 0.3) * (1 - band01((h - 11) / 5));
+  return dmax > 0.5 ? up - canyonDepth(seed, face, i, j, dmax, 0) : up;
 }
 
 // ---- chunks ------------------------------------------------------------------------------
@@ -1634,14 +2075,14 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
   const nearSpawn = angle(tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), pl.spawn) * RADIUS < 90;
   // The Molten Sea (ember-isle.ts): only chunks it can reach look at it tile by tile.
   const moat = nearMoat(seed, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2), CHUNK);
-  const wf = waterOf(seed, face, cx, cy), z = chunkZ(face, cx, cy), keep = keepClear(seed, face, i0, j0);
+  const wf = waterOf(seed, face, cx, cy), z = chunkZ(seed, face, cx, cy), keep = keepClear(seed, face, i0, j0);
   const keeps = keepPoints(seed, face, cx, cy).pts.length > 0;
   // Biome blend grid (used below for the colour mix), sampled first: its lava weights say whether
   // this chunk has any lava-region core (lavaCore reads the same grid points, shared through lavaW).
   const G = 5, STEP = CHUNK / (G - 1);
   const gw: Map<number, number>[] = [];
   const gn = new Float32Array(G * G);
-  let lavaHere = false;
+  let lavaHere = false, aridHere = false;
   lavaCaches(seed);
   for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
     const q = fromFace(face, i0 + gi * STEP, j0 + gj * STEP);
@@ -1650,6 +2091,13 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
     gw.push(m);
     gn[gj * G + gi] = fbm3(seed ^ 0xb1e4d, q[0] * RADIUS / 40, q[1] * RADIUS / 40, q[2] * RADIUS / 40, 2);
     const lw = m.get(BIOME.Lava) ?? 0;
+    if ((i0 + gi * STEP) % ARID_G === 0 && (j0 + gj * STEP) % ARID_G === 0) {
+      aridCaches(seed);
+      const av = aridOf(paletteBlend(seed, q), new Float32Array(3));
+      if (!aridLow(av)) aridHere = true;
+      if (aridW.size >= 65536) aridW.clear();
+      aridW.set((face * 131072 + (i0 + gi * STEP) / ARID_G) * 131072 + (j0 + gj * STEP) / ARID_G, av);
+    }
     if (lavaW.size >= 65536) lavaW.clear();
     lavaW.set((face * 131072 + (i0 + gi * STEP) / LAVA_G) * 131072 + (j0 + gj * STEP) / LAVA_G, lw);
     if (lw >= LAVA_CORE) lavaHere = true;
@@ -1675,10 +2123,15 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
       const h = altitudeOf(f[0], f[1], f[2], pl.seaLevel, f[1] > 0.9 ? summitKeep(seed, pl.seaLevel, f, tileCenter(face, i0 + i, j0 + j), sh) : 1, sh);
       const th = inRange(f, pl.seaLevel, sh) ? trailHeight(seed, pl.seaLevel, face, i0 + i, j0 + j, h, sl, gi, gj, sh) : NaN;
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
-      const lw = landWater;
+      let lw = landWater;
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
+      let ground = th === th ? trailGround(h, th, sl) : h;
+      if (aridHere && !aridLow(aridAt(seed, face, i0 + i, j0 + j, relW))) {
+        relief(seed, face, i0 + i, j0 + j, t, ground, f, du[3], dv[3], pl.seaLevel, sh, true);
+        t = relT; ground = relA; if (lw === lw) lw += relUp;
+      }
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
-      const a4 = Math.min(255, Math.round((th === th ? trailGround(h, th, sl) : h) * 4));
+      const a4 = Math.max(0, Math.min(255, Math.round(ground * 4)));
       alt[j * CHUNK + i] = a4;
       if (lw === lw && t === Tile.Shallows) wl[j * CHUNK + i] = Math.min(a4, Math.max(0, Math.round(lw * 4)), NO_LEVEL - 1);
       tiles[j * CHUNK + i] = t;
@@ -1877,7 +2330,7 @@ export function rawTerrain(seed: number): RawTerrain {
         for (const q of trailFeet(seed, t.face, t.i, t.j, tiles)) out.push(q);
         return out;
       },
-      palette: p => planet(seed).regions[regionAt(seed, p)]?.palette ?? 0,
+      palette: p => familyOf(planet(seed).regions[regionAt(seed, p)]?.palette ?? 0),   // climates: towns keep their family's colours and layout
     };
     if (rawHooks.size > 8) rawHooks.clear();
     rawHooks.set(seed, r);
