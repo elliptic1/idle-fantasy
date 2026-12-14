@@ -187,3 +187,29 @@ test('night: fights play the region battle version and resume the night version;
   assert.equal(e.update(ctx({ area: 1, night: 1 }), 1 + AREA_SETTLE + 0.01).theme, 'forestNight');
   assert.ok(isBattleTheme('veilBattle') && isBattleTheme('guardian') && !isBattleTheme('veilNight'));
 });
+
+test('battle music off: fights keep the area tune (day or night), guardians too, with no switch at all', () => {
+  const d = new Director();
+  const calm = { battleMusic: false };
+  assert.equal(d.update(ctx({ area: 2, ...calm }), 0).theme, 'desert');
+  for (const [i, o] of ([{ inBattle: true }, { inBattle: true, battleKind: 'elite' }, { inBattle: true, boss: true, battleKind: 'guardian' }] as Partial<MusicContext>[]).entries()) {
+    const r = d.update(ctx({ area: 2, ...calm, ...o }), 1 + i);
+    assert.equal(r.theme, 'desert', JSON.stringify(o));
+    assert.equal(r.energy, 0, 'no battle energy boost');
+  }
+  // Just after a fight: no hold, nothing to resume.
+  assert.equal(d.update(ctx({ area: 2, ...calm }), 5).theme, 'desert');
+  // At night the night version plays through; at sea the ocean's.
+  assert.equal(d.update(ctx({ area: 2, night: 1, ...calm }), 6).theme, 'desertNight');
+  assert.equal(d.update(ctx({ area: 2, night: 1, inBattle: true, ...calm }), 7).theme, 'desertNight');
+  const s = new Director();
+  s.update(ctx({ atSea: true, ...calm }), 0);
+  assert.equal(s.update(ctx({ atSea: true, inBattle: true, battleKind: 'seaGuardian', ...calm }), 1).theme, 'ocean');
+  // Turned back on mid-fight: battle music starts; off again mid-fight: the area tune resumes.
+  const t = new Director();
+  t.update(ctx({ area: 0 }), 0);
+  assert.equal(t.update(ctx({ area: 0, inBattle: true, battleMusic: true }), 1).theme, 'meadowBattle');
+  const off = t.update(ctx({ area: 0, inBattle: true, battleMusic: false }), 2);
+  assert.equal(off.theme, 'meadow');
+  assert.equal(off.transition, 'resume');
+});

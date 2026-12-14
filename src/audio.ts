@@ -549,6 +549,11 @@ export function setMusicContext(next: Partial<MusicContext>): void {
   } catch { /* ignore */ }
 }
 
+/** Settings → Battle music. Off keeps the area's tune playing through fights (see Director). */
+export function setBattleMusic(on: boolean): void {
+  state.battleMusic = on;
+}
+
 /** Weather at the party, every frame (t390u): drives the rain ambience and lets the music give way
  *  to it. null = no weather (title, prologue). Respects mute (it plays through the master bus). */
 export function setWeatherAudio(w: (RainParams & { rainTheme?: boolean }) | null): void {

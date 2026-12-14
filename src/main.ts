@@ -11,7 +11,7 @@ import {
   SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { initAudio, musicLabAllowed, openMusicLab, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
+import { initAudio, musicLabAllowed, openMusicLab, setBattleMusic, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
@@ -2399,6 +2399,7 @@ function showSettings() {
   body.append(
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
+    toggle(() => game.battleMusic !== false ? 'Battle music: on' : 'Battle music: off', () => { game.battleMusic = game.battleMusic === false; setBattleMusic(game.battleMusic); sfx('select'); analytics.settingChange('battle_music', game.battleMusic); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); analytics.settingChange('spell_effects', vfxReduced() ? 'reduced' : 'full'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
@@ -2702,6 +2703,7 @@ async function boot() {
     // the audio back, the first touch starts it (startAudio's one-shot pointerdown).
     setMuted(game.muted);
     setMusicEnabled(game.music);
+    setBattleMusic(game.battleMusic !== false);
     analytics.log('splash_view', { ui_surface: 'update_resume', outcome: 'skipped', app_session_n: analytics.sessionNumber });
     enterGame(false);
     return;

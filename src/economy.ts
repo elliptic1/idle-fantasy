@@ -114,6 +114,8 @@ export interface Game {
   dragged?: boolean;
   /** Settings "Keep screen on" (Todd, 2026-12-11: an idle game left running): default on. */
   keepAwake?: boolean;
+  /** Settings → Battle music (undefined = on): off keeps the area's music playing through fights. */
+  battleMusic?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
   econ?: number;
   /**

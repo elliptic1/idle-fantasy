@@ -47,6 +47,9 @@ export interface MusicContext {
   /** 0..1 how dark it is at the party (world.ts light.night): region themes play their night
    *  version past NIGHT_ON and go back to day below NIGHT_OFF. */
   night?: number;
+  /** Settings → Battle music (default on). Off: no battle or guardian themes at all; the area's tune
+   *  (day or night version) simply keeps playing through every fight, at its calm energy. */
+  battleMusic?: boolean;
 }
 
 export const DEFAULT_CONTEXT: MusicContext = {
@@ -168,14 +171,16 @@ export class Director {
     const dark = c.night ?? 0;
     if (!this.night && dark >= NIGHT_ON) this.night = true;
     else if (this.night && dark <= NIGHT_OFF) this.night = false;
-    const battling = c.scene === 'world' && c.inBattle;
+    // Battle music off (Todd 2026-12-14: "the normal music is nice and puts me to sleep"): a fight is
+    // not a music event at all, so nothing switches, stings or gets louder.
+    const battling = c.scene === 'world' && c.inBattle && c.battleMusic !== false;
     if (battling && this.battleSince === null) this.battleSince = now;
     if (!battling && this.battleSince !== null) { this.battleSince = null; this.battleEnded = now; }
     if (battling) this.battleEnded = null;
     if (battling) this.fightPlace = exploreTheme(c);
     // A fight that just ended keeps the battle theme for BATTLE_HOLD, as long as the party is still
     // where it fought (a scene or place change, e.g. leaving a dungeon after its boss, is not held).
-    const holding = !battling && c.scene === 'world' && this.inBattleTheme && this.battleEnded !== null
+    const holding = !battling && c.scene === 'world' && c.battleMusic !== false && this.inBattleTheme && this.battleEnded !== null
       && now >= this.battleEnded && now - this.battleEnded < BATTLE_HOLD && exploreTheme(c) === this.fightPlace;
     const guardian = battling && (c.boss || c.battleKind === 'guardian' || c.battleKind === 'seaGuardian');
     const fight = battling && this.battleSince !== null && now - this.battleSince >= BATTLE_THEME_AFTER;
