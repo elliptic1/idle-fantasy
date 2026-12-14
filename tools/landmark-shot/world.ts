@@ -63,7 +63,8 @@ for (const d of ds) {
     step(1);
     if (W.inside) W.leaveInterior?.(undefined, true);
   }
-  if (W.perf && !qs.get('perf')) W.perf.step = 1;
+  // &pstep=N: the adaptive column step to draw at (a struggling phone runs 3); default full columns.
+  if (W.perf && !qs.get('perf')) { W.perf.step = Number(qs.get('pstep') ?? 1); W.tuneFrame = () => {}; }
   // &mode=0|1|2: towns and castles off / far pass only / normal (Ground3D.structMode).
   W.g3.structMode = Number(qs.get('mode') ?? 2);
   // &warm=N (default 2): the game fills the far heightfield a budget of cells per drawn frame, so a
@@ -82,12 +83,13 @@ for (const d of ds) {
     const inp = W.g3.input;
     for (const m of [0, 2, 0, 2]) {
       W.g3.structMode = m;
-      const ts: number[] = [], fs: number[] = [];
-      for (let k = 0; k < nb; k++) { const a = performance.now(); W.g3.render(inp); ts.push(performance.now() - a); fs.push(W.g3.farMs); }
+      const ts: number[] = [], fs: number[] = [], hs: number[] = [];
+      for (let k = 0; k < nb; k++) { const a = performance.now(); W.g3.render({ ...inp, step: Number(qs.get('pstep') ?? 1) }); ts.push(performance.now() - a); fs.push(W.g3.farMs); hs.push(W.g3.hiMs ?? 0); }
       // The fastest run: the machine's other load only ever adds time.
-      ts.sort((a, b) => a - b); fs.sort((a, b) => a - b);
+      ts.sort((a, b) => a - b); fs.sort((a, b) => a - b); hs.sort((a, b) => a - b);
       bench['m' + m] = Math.min(bench['m' + m] ?? 1e9, +ts[0].toFixed(2));
       if (m) bench.far = Math.min(bench.far ?? 1e9, +fs[0].toFixed(2));
+      if (m) bench.hi = Math.min(bench.hi ?? 1e9, +hs[0].toFixed(2));
     }
     W.g3.structMode = Number(qs.get('mode') ?? 2);
   }

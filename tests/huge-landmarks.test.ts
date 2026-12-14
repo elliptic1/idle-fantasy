@@ -220,3 +220,50 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
   const near = rows(g3.nearMax - 20), near2 = rows(g3.nearMax - 40);
   assert.ok(near2.h > near.h, 'still growing at true size');
 });
+
+test('near a town: walls and roofs drawn in the hi-res layer, sprites behind them clipped by its profile, walls over the party see-through', async () => {
+  // Todd 2026-12-13: "give all the towns and castles a lot more detail so it's not pixelated. Also, make
+  // sure it's not clipping properly". The near field's towns are ray-cast at twice the ground's
+  // resolution (ground3d.ts nearStructs) whatever the column step.
+  const g0 = globalThis as unknown as { ImageData?: unknown };
+  g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+  const { Ground3D, HI_Q, HW, HH } = await import('../src/bigworld/ground3d');
+  const { Chart } = await import('../src/bigworld/stream');
+  const { structureStep } = await import('../src/bigworld/gen');
+  const { tangent, sub } = await import('../src/bigworld/sphere');
+  const seed = 7, all = placesOf(seed), town = all.find(q => q.name === 'Cindergate')!, from = all.find(q => q.name === 'Frostwatch')!.p;
+  // 12 tiles out from the town's middle toward Frostwatch, facing it: the party walks in among the houses.
+  const a = angle(town.p, from), t = 12 / RADIUS / a, s0 = Math.sin((1 - t) * a) / Math.sin(a), s1 = Math.sin(t * a) / Math.sin(a);
+  const q0: V3 = [town.p[0] * s0 + from[0] * s1, town.p[1] * s0 + from[1] * s1, town.p[2] * s0 + from[2] * s1];
+  const l = Math.hypot(...q0), p: V3 = [q0[0] / l, q0[1] / l, q0[2] / l];
+  for (const q of all) if (STRUCT_KINDS.has(q.kind) && angle(q.p, p) * RADIUS < 200) structureStep(seed, q, 1e9);
+  const up = tangent(p, sub(town.p, p));
+  const right: V3 = [up[1] * p[2] - up[2] * p[1], up[2] * p[0] - up[0] * p[2], up[0] * p[1] - up[1] * p[0]];
+  const chart = new Chart(seed);
+  chart.rebuild(p);
+  const g3 = new Ground3D(new (g0.ImageData as never as { new(d: Uint8ClampedArray, w: number, h: number): ImageData })(new Uint8ClampedArray(180 * 320 * 4), 180, 320));
+  const pc = chart.toChart(p)!, h0 = g3.altAt(chart, pc.x, pc.y);
+  const ghost = { x: 90, y: 242, rx: 34, ry: 30, d: CLOSE.dp + 0.6 };
+  const inp = { cam: CLOSE, chart, hf: { budget: 0, sample: () => null }, p, fwd: up, right, h0, sky: [[120, 160, 220], [150, 190, 230], [190, 210, 235]], haze: [190, 210, 235], fog: 300, clock: 0, step: 1, far: 300, lit: 0, ghost } as never as Parameters<typeof g3.render>[0];
+  for (const step of [1, 3]) {
+    g3.render({ ...inp, step });
+    assert.ok(g3.voxel.size > 0, 'the town stands in the near field');
+    let n = 0;
+    for (let X = 0; X < HW; X++) {
+      // The column's topmost structure pixel, in either layer.
+      let top = -1;
+      for (let Y = 0; Y < HH && top < 0; Y++) if (g3.hiPx[Y * HW + X] || g3.frontPx[Y * HW + X]) top = Y;
+      if (top < 0) continue;
+      n++;
+      // A sprite far behind is clipped at (or above) that row: nothing shows through a house.
+      if (X % HI_Q === 0) assert.ok(g3.occAt(X / HI_Q, 1e6) <= top / HI_Q + 1, `column ${X}: clipped at ${g3.occAt(X / HI_Q, 1e6)}, wall top ${top / HI_Q}`);
+    }
+    assert.ok(n > HW / 3, `step ${step}: houses across ${n} of ${HW} hi-res columns`);
+    // Nothing nearer than the nearest wall is clipped by it.
+    assert.equal(g3.occAt(90, 0.5), 320);
+    // Up close every pixel row of a wall is its own: far more distinct colours than the 180-wide march gave.
+    const cols = new Set<number>();
+    for (let k = 0; k < g3.hiPx.length; k++) if (g3.hiPx[k]) cols.add(g3.hiPx[k]);
+    assert.ok(cols.size > 400, `step ${step}: ${cols.size} distinct colours`);
+  }
+});

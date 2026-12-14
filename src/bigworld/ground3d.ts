@@ -17,7 +17,7 @@ import { Prop } from './flora';
 import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
-import { enterElem, faceRGB, ray, rgbOut, structTop, topOut, topRGB, type Elem, type Structure } from './structures';
+import { enterElem, faceAt, faceBegin, faceRGB, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -79,6 +79,10 @@ export const HAZE_EASE = 0.2;
 const FAR_STEP_MAX = 40;
 /** Past this depth the far march leaves half the frame's heightfield budget to nearer cells. */
 const FAR_RESERVE_D = 700;
+/** The near structures' layer: HI_Q x the ground's resolution (projection.ts BASE, the canvas's backing scale). */
+export const HI_Q = 2, HW = VW * HI_Q, HH = VH * HI_Q;
+/** Structure occlusion profile entries per hi-res column; near march depth steps kept per column. */
+const SPM = 48, KM = 512;
 
 const hash3 = (s: number, x: number, y: number) => {
   let v = (s ^ Math.imul(x, 0x45d9f3b) ^ Math.imul(y, 0x27d4eb2d)) >>> 0;
@@ -226,6 +230,12 @@ export interface GroundInput {
   /** Towns and castles beyond the chart (the World's catalog places), drawn by the far pass. */
   farStructs?: FarStruct[];  /** Tree sprite reach (horizon.ts propFade, world.ts sprite budget): impostors take over where sprites fade. */
   propReach?: number;
+  /**
+   * The party's see-through ellipse (logical px: centre, radii) and its camera depth: a town's or
+   * castle's walls nearer than the party and over it go to the faint front layer (lane.ts: things
+   * between the camera and the party turn see-through over them).
+   */
+  ghost?: { x: number; y: number; rx: number; ry: number; d: number } | null;
 }
 
 /**
@@ -269,6 +279,34 @@ export class Ground3D {
   private readonly q: V3 = [0, 0, 1];
   /** Per column: screen row of the highest terrain nearer than each depth bin. */
   readonly occ = new Float32Array(VW * NB);
+  /**
+   * Towns and castles in the near field (Todd 2026-12-13: "give all the towns and castles a lot more
+   * detail so it's not pixelated"): ray-cast per column of a layer HI_Q times the ground's resolution
+   * (the hi-res sprites' own scale), whatever the adaptive column step, instead of in the 180-wide
+   * march where up close a stone course or a roof row was a block of pixels (three wide on a phone).
+   * hiPx is the layer (RGBA, 0 = not covered, the ground shows); frontPx the part between the camera
+   * and the party inside its see-through ellipse (GroundInput.ghost), which the World draws faint just
+   * behind the heroes. hiBox / frontBox: the rows and columns written this frame (empty when x1 <= x0).
+   */
+  readonly hiPx = new Uint32Array(HW * HH);
+  readonly frontPx = new Uint32Array(HW * HH);
+  readonly hiBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  readonly frontBox = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  /** Milliseconds the hi-res structure layer took this frame (perf). */
+  hiMs = 0;
+  // Per hi-res column: the structures' occlusion profile, (camera depth, logical row) pairs nearest
+  // first, rows falling: sprites are clipped by it exactly, not by the coarse depth bins.
+  private spT = new Float32Array(HW * SPM);
+  private spY = new Float32Array(HW * SPM);
+  private spN = new Uint8Array(HW);
+  private spOn = false;
+  // Per marched column, the near march's top row before each depth step (the terrain in front of a
+  // structure sample), the steps marched and the final top.
+  private gTop = new Int16Array(VW * KM);
+  private gN = new Int16Array(VW);
+  private gEnd = new Int16Array(VW);
+  /** Ground pixels the march filled as a near structure this frame (the hi-res layer paints them). */
+  private sMask = new Uint8Array(VW * VH);
   /** Camera ground point in chart coordinates and the chart axes (per tile forward / right). */
   camX = 0; camY = 0; fx = 0; fy = 1; rx = 1; ry = 0;
   det = 1;
@@ -403,12 +441,49 @@ export class Ground3D {
   private snowAlt = NaN;
 
   /** Screen row of the highest terrain nearer than camera depth d in the column at screen x. */
-  occAt(x: number, d: number) {
-    const s = this.step;
-    const col = Math.min(VW - s, Math.max(0, Math.floor(x / s) * s));
+  occAt(x: number, d: number) { return this.occCol(x, d, this.occBin(d)); }
+  /** The depth bin occAt reads for camera depth d (-1: nearer than every bin). */
+  private occBin(d: number) {
     let k = 0;
     while (k < NB - 1 && BD[k + 1] <= d) k++;
-    return BD[k] <= d ? this.occ[col * NB + k] : VH;
+    return BD[k] <= d ? k : -1;
+  }
+  private occCol(x: number, d: number, k: number) {
+    const s = this.step;
+    const col = Math.min(VW - s, Math.max(0, Math.floor(x / s) * s));
+    let o = k >= 0 ? this.occ[col * NB + k] : VH;
+    if (this.spOn) {
+      const X0 = Math.max(0, Math.min(HW - HI_Q, Math.floor(x) * HI_Q));
+      for (let X = X0; X < X0 + HI_Q; X++) {
+        for (let i = 0, n = this.spN[X], b = X * SPM; i < n && this.spT[b + i] <= d; i++) if (this.spY[b + i] < o) o = this.spY[b + i];
+      }
+    }
+    return o;
+  }
+
+  /**
+   * Clip ctx to what stands nearer than camera depth d across screen columns x0..x1 (logical px),
+   * column by column: a sprite half behind a house corner shows its other half (one row for the
+   * whole sprite cut it straight across). False when nothing there is in front (no clip set).
+   */
+  clipOcc(ctx: CanvasRenderingContext2D, x0: number, x1: number, d: number) {
+    const a = Math.max(0, Math.floor(x0)), b = Math.min(VW - 1, Math.ceil(x1)), k = this.occBin(d);
+    if (b < a) return false;
+    let any = false;
+    const ys: number[] = [];
+    for (let x = a; x <= b; x++) { const y = Math.ceil(Math.min(VH, this.occCol(x, d, k))); ys.push(y); if (y < VH) any = true; }
+    if (!any) return false;
+    ctx.beginPath();
+    for (let x = a, i = 0; x <= b;) {
+      let e = x + 1;
+      while (e <= b && ys[e - a] === ys[i]) e++;
+      ctx.rect(x, 0, e - x, ys[i]);
+      i = e - a; x = e;
+    }
+    // Left and right of the columns: open (the sprite's drawn width is not exact).
+    ctx.rect(-VW, 0, VW + a, VH); ctx.rect(b + 1, 0, VW * 2, VH);
+    ctx.clip();
+    return true;
   }
 
   render(inp: GroundInput) {
@@ -900,54 +975,38 @@ export class Ground3D {
     // ---- towns and castles (structures.ts): real blocks in the march ----
     const nearMax = kD[kN - 1];
     const act = this.activeStructs(chart, c, nearMax);
-    const nAct = act.length;
+    // The march only stands them in the way (a flat fill, sMask): the hi-res layer draws them
+    // (nearStructs). Those nearer than the party in the see-through ellipse's columns are left out,
+    // so the ground behind them is there to see.
+    const nAct = act.length, gTop = this.gTop, sMask = this.sMask;
+    sMask.fill(0);
+    const ghost = inp.ghost, gD = ghost ? ghost.d : -1, gX0 = ghost ? ghost.x - ghost.rx * 1.27 - step : 0, gX1 = ghost ? ghost.x + ghost.rx * 1.27 + 1 : 0;
+    let gSkip = false;
     if (nAct) this.bucketColumns(c, step);
     const colStart = this.colStart, colList = this.colList;
     const evD = this.evD, evK = this.evK, evT = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
     const lit = inp.lit ?? 0;
     /** Struct hit by the last sTop call: active index and element (or -1). */
-    let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0;
-    /** Top (altitude units, as heightAt) of the structures at chart point (x, y), or -1e9; sets sS / sE. */
-    const sTop = (x: number, y: number) => {
+    let sS = -1, sE = -1;
+    /** Top (altitude units, as heightAt) of the structures at chart point (x, y), depth d, or -1e9; sets sS / sE. */
+    const sTop = (x: number, y: number, d: number) => {
       sS = -1; sE = -1;
       let best = -1e9;
+      if (gSkip && d < gD) return best;
       for (let a = 0; a < nAct; a++) {
         const st = act[a], u = x - st.ox, v = y - st.oy, ex = st.s.ext + 0.5;
         if (u < -ex || u > ex || v < -ex || v > ex) continue;
         const e = structTop(st.s, u, v);
         if (e < 0) continue;
         const el = st.s.elems[e], H = el.base + topOut.h * ivz;
-        if (H > best) { best = H; sS = a; sE = e; sU = u; sV = v; sTopT = topOut.h; }
+        if (H > best) { best = H; sS = a; sE = e; }
       }
       return best;
     };
-    /** Detail of structure patterns at depth d (pixels per tile): windows and joints fade out far away. */
-    const sDetail = (d: number) => { const k = (f / d - 1.6) / 3.5; return k <= 0 ? 0 : k >= 1 ? 1 : k; };
-    /** The top of the structure found by sTop (roof, walkway) as a texel: shaded, in the haze. */
-    const sTexel = (d: number, fk: number) => {
-      const st = act[sS].s, el = st.elems[sE];
-      structTop(st, sU, sV);   // restores hit (part, normal) for this point
-      topRGB(st, el, sU, sV, sDetail(d));
-      let r = rgbOut[0], g = rgbOut[1], b = rgbOut[2];
-      if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
-      tFace = false; tLeaf = false; tEmit = 0; tSnow = false; tRoad = false; tRock = false; tFk = fk; tD = d;
-      return pack(r, g, b);
-    };
-    /** A wall face from its top row down (rows y0..y1): coursed stone, timber and windows, a door. */
-    const paintFace = (sx: number, y0: number, y1: number, d: number, fk: number, ev: number, el: Elem, st: Structure, topT: number) => {
-      const ppt = f / d, det = sDetail(d), nx = evNx[ev], ny = evNy[ev], fu = evFu[ev], fh = evFh[ev];
-      for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) {
-        const hT = topT - (row - y0 + 0.5) / ppt;
-        const w = faceRGB(st, el, nx, ny, fu, fh, hT < 0 ? 0 : hT, det);
-        let r = rgbOut[0], g = rgbOut[1], b = rgbOut[2];
-        if (hT < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
-        if (w && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
-        if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
-        const cc = pack(r, g, b);
-        px[o] = cc;
-        for (let kk = 1; kk < step && sx + kk < VW; kk++) px[o + kk] = cc;
-        if (w && lit > 0.05) { const m = (150 * lit) | 0; for (let kk = 0; kk < step && sx + kk < VW; kk++) emit[o + kk] = m; this.emitN++; }
-      }
+    /** A structure's span in this column (rows y0..y1): a flat fill under the hi-res layer, marked in sMask. */
+    const paintS = (sx: number, y0: number, y1: number) => {
+      const t = act[sS].s.rgb, w = act[sS].s.elems[sE].wall * 3, cc = pack(t[w], t[w + 1], t[w + 2]);
+      for (let row = y0, o = y0 * VW + sx; row < y1; row++, o += VW) for (let kk = 0; kk < step && sx + kk < VW; kk++) { px[o + kk] = cc; sMask[o + kk] = 1; }
     };
     // A cold heightfield (after a jump or a quick turn, the last frame had many cells missing): spend this
     // frame's cell budget nearest first across the whole view, so the far field fills in evenly from
@@ -959,6 +1018,9 @@ export class Ground3D {
       // Chart step per tile of depth along this column.
       const ax = fd.x + rd.x * lx, ay = fd.y + rd.y * lx;
       let ytop = VH, bin = 0, d = kD[0], k = 0;
+      // The ground's own top (structures left out): what stands in front of a structure (nearStructs) and the sprites' bins.
+      let gy = VH;
+      gSkip = !!ghost && sx >= gX0 && sx <= gX1;
       // ---- near field: the tile chart ----
       // A sample that rises well above the last one is a slope facing the camera. Filling its whole
       // span with one texel painted hillsides as flat wedges with stair-stepped edges (t382u), so such
@@ -972,6 +1034,7 @@ export class Ground3D {
         for (let m = colStart[sx], m1 = colStart[sx + 1]; m < m1 && nEv < 255; m++) {
           const pk = colList[m], a = pk >>> 16, st = act[a], el = st.s.elems[pk & 0xffff];
           if (!enterElem(el, camX - st.ox, camY - st.oy, ax, ay)) continue;
+          if (gSkip && ray.t < gD) continue;
           if (ray.t > kD[0] && ray.t < nearMax) { evD[nEv] = ray.t; evK[nEv] = pk; evT[nEv] = 0; evNx[nEv] = ray.nx; evNy[nEv] = ray.ny; evFu[nEv] = ray.fu; evFh[nEv] = ray.fh; nEv++; }
           if (ray.peak === ray.peak && ray.peak > kD[0] && ray.peak < nearMax && nEv < 255) { evD[nEv] = ray.peak; evK[nEv] = pk; evT[nEv] = 1; nEv++; }
         }
@@ -988,19 +1051,21 @@ export class Ground3D {
         const x = camX + ax * dd, y = camY + ay * dd;
         if (x < 1 || y < 1 || x >= WIN - 2 || y >= WIN - 2) return;
         let hh = heightAt(x, y) + canopy(x, y, dd);
-        const hs = sTop(x, y), isS = hs > hh;
+        const yb = hy + f * (ch + drop(c, dd) + h0 * vz) / dd, yg = yb - f * hh * vz / dd;
+        if (yg < gy) gy = yg < 0 ? 0 : (yg + 0.5) | 0;
+        const hs = sTop(x, y, dd), isS = hs > hh;
         if (isS) hh = hs;
-        const ys = hy + f * (ch + drop(c, dd) + h0 * vz - hh * vz) / dd;
+        const ys = yb - f * hh * vz / dd;
         const yi = ys < 0 ? 0 : (ys + 0.5) | 0;
         if (yi >= ytop) return;
         const fk = dd > 16 ? 1 - Math.exp(-(dd - 16) / fogS) : 0;
-        if (isS && ev >= 0 && evT[ev] === 0 && (evK[ev] >>> 16) === sS && (evK[ev] & 0xffff) === sE) {
-          const st = act[sS].s;
-          paintFace(sx, yi, ytop, dd, fk, ev, st.elems[sE], st, sTopT);
-        } else paint(sx, yi, ytop, isS ? sTexel(dd, fk) : texel(x, y, dd, dd < 22 ? 8 : dd < 36 ? 4 : 2, fk), f * vz / dd);
+        if (isS) paintS(sx, yi, ytop);
+        else paint(sx, yi, ytop, texel(x, y, dd, dd < 22 ? 8 : dd < 36 ? 4 : 2, fk), f * vz / dd);
         ytop = yi; dLast = dd;
+        void ev;
       };
       for (; k < kN; k++) {
+        gTop[sx * KM + k] = nAct ? gy : ytop;
         d = kD[k];
         // Structure events before this sample: the ground just in front, then the face (or roof) itself.
         while (ei < nEv && evD[ei] < d) {
@@ -1015,9 +1080,13 @@ export class Ground3D {
         const x = camX + ax * d, y = camY + ay * d;
         if (x < 1 || y < 1 || x >= WIN - 2 || y >= WIN - 2) break;
         const kb = kBin[k];
-        while (bin < kb) { occ[sx * NB + bin] = ytop; bin++; }
+        while (bin < kb) { occ[sx * NB + bin] = nAct ? gy : ytop; bin++; }
         let hgt = heightAt(x, y) + canopy(x, y, d), hgtS = false;
-        if (nAct) { const hs = sTop(x, y); if (hs > hgt) { hgt = hs; hgtS = true; } }
+        if (nAct) {
+          const yg = kBase[k] - hgt * kScale[k];
+          if (yg < gy) gy = yg < 0 ? 0 : (yg + 0.5) | 0;
+          const hs = sTop(x, y, d); if (hs > hgt) { hgt = hs; hgtS = true; }
+        }
         const ys = kBase[k] - hgt * kScale[k];
         const yi = ys < 0 ? 0 : (ys + 0.5) | 0;
         const span = ytop - yi;
@@ -1034,13 +1103,18 @@ export class Ground3D {
             const dj = j === n ? d : d0 + (d - d0) * j / n;
             const xj = camX + ax * dj, yj = camY + ay * dj;
             let hj = j === n ? hgt : heightAt(xj, yj) + canopy(xj, yj, dj), sj = j === n && hgtS;
-            if (nAct && j < n) { const hs = sTop(xj, yj); if (hs > hj) { hj = hs; sj = true; } }
-            else if (sj) sTop(xj, yj);
+            if (nAct && j < n) {
+              const yg = hy + f * (ch + drop(c, dj) + h0 * vz - hj * vz) / dj;
+              if (yg < gy) gy = yg < 0 ? 0 : (yg + 0.5) | 0;
+              const hs = sTop(xj, yj, dj); if (hs > hj) { hj = hs; sj = true; }
+            }
+            else if (sj) sTop(xj, yj, dj);
             const ysj = j === n ? ys : hy + f * (ch + drop(c, dj) + h0 * vz - hj * vz) / dj;
             const yij = ysj < 0 ? 0 : (ysj + 0.5) | 0;
             if (yij >= ytop) continue;
             if (dLast >= 0 && dj - dLast > gap) rim(sx, ytop, 0.8);
-            paint(sx, yij, ytop, sj ? sTexel(dj, fk0 + (fk1 - fk0) * j / n) : texel(xj, yj, dj, res, fk0 + (fk1 - fk0) * j / n), f * vz / dj);
+            if (sj) paintS(sx, yij, ytop);
+            else paint(sx, yij, ytop, texel(xj, yj, dj, res, fk0 + (fk1 - fk0) * j / n), f * vz / dj);
             raised = Math.max(raised, ytop - yij);
             ytop = yij; dLast = dj;
             if (ytop <= 0) break;
@@ -1048,8 +1122,8 @@ export class Ground3D {
           steep = raised - kFlat[k] / n >= 2;
         } else if (span > 0) {
           if (dLast >= 0 && d - dLast > gap) rim(sx, ytop, 0.8);
-          if (hgtS) sTop(x, y);
-          paint(sx, yi, ytop, hgtS ? sTexel(d, kFog[k]) : texel(x, y, d, kRes[k], kFog[k]), f * vz / d);
+          if (hgtS) paintS(sx, yi, ytop);
+          else paint(sx, yi, ytop, texel(x, y, d, kRes[k], kFog[k]), f * vz / d);
           ytop = yi; dLast = d;
           steep = false;
         } else steep = false;
@@ -1057,6 +1131,7 @@ export class Ground3D {
       }
       if (k >= kN) d = kD[kN - 1];
       this.nearTop[sx] = ytop;
+      this.gN[sx] = k; this.gEnd[sx] = nAct ? gy : ytop;
       for (let kk = 0; kk < step && sx + kk < VW; kk++) this.nearEnd[sx + kk] = d;
       // ---- far field: the low-res heightfield, out to the horizon ----
       // At half horizontal resolution: an odd column takes the far rows from the column to its left.
@@ -1242,7 +1317,8 @@ export class Ground3D {
     const t0 = performance.now();
     const far: FarStruct[] = [];
     this.farBoxes.length = 0;
-    if (this.structMode === 0) { this.farMs = 0; return; }
+    this.spOn = false;
+    if (this.structMode === 0) { this.farMs = 0; this.clearHi(); return; }
     for (const cs of chart.structs ?? []) {
       if (this.voxel.has(cs.s.id)) continue;
       const cc = this.toCam(cs.ox, cs.oy);
@@ -1253,6 +1329,9 @@ export class Ground3D {
     far.sort((a, b) => b.cd - a.cd);
     for (const fs of far) this.farStruct(fs, c, h0, fogS, lit, nearMax, hr, hg, hb);
     this.farMs = performance.now() - t0;
+    const t1 = performance.now();
+    this.nearStructs(c, h0, fogS, lit, hr, hg, hb, inp.ghost ?? null);
+    this.hiMs = performance.now() - t1;
   }
 
   /**
@@ -1381,6 +1460,245 @@ export class Ground3D {
       if (yb > by1) by1 = Math.min(VH, yb);
     }
     if (bx1 >= bx0) this.farBoxes.push({ id: s.id, x0: bx0, x1: bx1, y0: by0, y1: Math.max(by0 + 1, by1), d: fs.cd });
+  }
+
+  /** Clear last frame's hi-res layers (only the box written) and the structure occlusion profile. */
+  private clearHi() {
+    for (const [px, b] of [[this.hiPx, this.hiBox], [this.frontPx, this.frontBox]] as const) {
+      if (b.x1 > b.x0) for (let y = b.y0; y < b.y1; y++) px.fill(0, y * HW + b.x0, y * HW + b.x1);
+      b.x0 = HW; b.y0 = HH; b.x1 = 0; b.y1 = 0;
+    }
+    this.spN.fill(0);
+  }
+
+  /**
+   * The near field's towns and castles (activeStructs) into the hi-res layer: per hi-res column, the
+   * ray's entries into walls and its ridges and apexes (events), then samples a hi-res row or so
+   * apart over roofs and wall tops, front to back. Hidden under the near march's ground in front of
+   * them (its top row per depth step, gTop), over the ground behind (the layer covers it). Each
+   * column keeps its occlusion profile for the sprites (occAt).
+   */
+  private nearStructs(c: Cam, h0: number, fogS: number, lit: number, hr: number, hg: number, hb: number, ghost: GroundInput['ghost']) {
+    this.clearHi();
+    const act = this.act, nAct = act.length;
+    if (!nAct) return;
+    this.spOn = true;
+    this.bucketColumns(c, 1);
+    const colStart = this.colStart, colList = this.colList;
+    const f = c.f, vz = c.vz, ch = c.h, hy = c.hy, ivz = 1 / vz, step = this.step;
+    // Adaptive quality: a struggling device draws every 2nd or 3rd hi-res column (still finer than the
+    // march's), and at the last rung shades every 2nd row.
+    const hs = step < 3 ? step : 3, rs = step < 3 ? 1 : 2;
+    const camX = this.camX, camY = this.camY, fx = this.fx, fy = this.fy, rx = this.rx, ry = this.ry;
+    const kD = this.kD, kN = this.kN, gTop = this.gTop, gN = this.gN, gEnd = this.gEnd;
+    const hiPx = this.hiPx, frontPx = this.frontPx, hbx = this.hiBox, fbx = this.frontBox, emit = this.emit, px = this.px;
+    const spT = this.spT, spY = this.spY, spN = this.spN;
+    const evD = this.evD, evK = this.evK, evT = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
+    const nearMax = kD[kN - 1], t00 = kD[0];
+    // The highest top of any of them (rows above it are clear past where the column's top already is).
+    let topRel = -1e9;
+    for (const st of act) for (const el of st.s.elems) topRel = Math.max(topRel, (el.base - h0) * vz + el.h + el.rh + 1);
+    // The see-through ellipse, in hi-res px.
+    const gX = ghost ? ghost.x * HI_Q : 0, gY = ghost ? ghost.y * HI_Q : 0, gRX = ghost ? ghost.rx * HI_Q : 1, gRY = ghost ? ghost.ry * HI_Q : 1, gD = ghost ? ghost.d : -1;
+    /** Inside the see-through ellipse, with an ordered-dither edge (pixel art, no soft blur). */
+    const ghostAt = (X: number, row: number) => {
+      const ex = (X + 0.5 - gX) / gRX, ey = (row + 0.5 - gY) / gRY, e = ex * ex + ey * ey;
+      if (e < 1) return true;
+      if (e >= 1.6) return false;
+      return (e - 1) / 0.6 * 16 < BAYER4[(row & 3) << 2 | (X & 3)] + 0.5;
+    };
+    // Per column state shared by the helpers.
+    let X = 0, col = 0, ax = 0, ay = 0, ytop = HH, ghostCol = false, gb = 0, gn = 0, ge = 0, j = -1, nP = 0, lastRow = VH + 1;
+    let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0;
+    /** Rows (logical) the near march's ground covers in front of depth t in this column. */
+    const terr = (t: number) => {
+      while (j >= 0 && kD[j] > t) j--;
+      while (j + 1 < kN && kD[j + 1] <= t) j++;
+      return j < 0 ? VH : j + 1 < gn ? gTop[gb + j + 1] : ge;
+    };
+    /** The structure top under depth t of this column: sets sS / sE / sU / sV / sTopT, pYs / pFoot (logical rows); its hi-res row. */
+    const probe = (t: number) => {
+      const x = camX + ax * t, y = camY + ay * t;
+      sS = -1;
+      if (x < 1 || y < 1 || x >= WIN - 2 || y >= WIN - 2) return HH + 1;
+      let best = -1e9;
+      for (let a = 0; a < nAct; a++) {
+        const st = act[a], u = x - st.ox, v = y - st.oy, ex = st.s.ext + 0.5;
+        if (u < -ex || u > ex || v < -ex || v > ex) continue;
+        const e = structTop(st.s, u, v);
+        if (e < 0) continue;
+        const el = st.s.elems[e], H = el.base + topOut.h * ivz;
+        if (H > best) { best = H; sS = a; sE = e; sU = u; sV = v; sTopT = topOut.h; }
+      }
+      if (sS < 0) return HH + 1;
+      const el = act[sS].s.elems[sE], dr = drop(c, t), base = (el.base - h0) * vz;
+      pYs = hy + f * (ch + dr - base - sTopT) / t;
+      pFoot = hy + f * (ch + dr - base) / t;
+      const yi = Math.round(pYs * HI_Q);
+      return yi < 0 ? 0 : yi;
+    };
+    /** Paint the probed sample at depth t (hi-res top row yi), down to its foot or what is drawn in front; ev: its event, or -1. */
+    const paint = (t: number, yi: number, ev: number) => {
+      const l0 = terr(t) * HI_Q, lim = ytop < l0 ? ytop : l0;
+      if (yi >= lim) { if (yi < ytop) ytop = yi; return; }
+      let yf = Math.round(pFoot * HI_Q);
+      if (yf > lim) yf = lim;
+      const st = act[sS].s, el = st.elems[sE];
+      const ppt = f / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5, pph = ppt * HI_Q, ys = pYs * HI_Q;
+      const fk = t > 16 ? 1 - Math.exp(-(t - 16) / fogS) : 0;
+      const face = ev >= 0 && evT[ev] === 0 && evK[ev] === (sS << 16 | sE);
+      let tr = 0, tg = 0, tb = 0;
+      if (face) faceBegin(st, el, evNx[ev], evNy[ev], evFu[ev], evFh[ev], det, pph);
+      else {
+        if (nAct > 1) structTop(st, sU, sV);   // restores hit (part, normal) for this point
+        topRGB(st, el, sU, sV, det, pph);
+        tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2];
+      }
+      const gh = ghostCol && t < gD, span = yf - yi;
+      let cc = 0, w = 0;
+      for (let row = yi, o = yi * HW + X; row < yf; row++, o += HW) {
+        if (rs === 1 || row === yi || (row & 1) === 0) {
+        let r: number, g: number, b: number;
+        w = 0;
+        if (face) {
+          const h = sTopT - (row + 0.5 - ys) / pph;
+          w = faceAt(h < 0 ? 0 : h);
+          r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
+          if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
+          if (w && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+        } else {
+          const k = span > 6 ? 1 - 0.12 * (row - yi) / span : 1;
+          r = tr * k; g = tg * k; b = tb * k;
+        }
+        if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+        cc = pack(r, g, b);
+        }
+        if (gh && ghostAt(X, row)) {
+          frontPx[o] = cc;
+          for (let kk = 1; kk < hs; kk++) frontPx[o + kk] = cc;
+          if (X < fbx.x0) fbx.x0 = X; if (X + hs > fbx.x1) fbx.x1 = X + hs; if (row < fbx.y0) fbx.y0 = row; if (row >= fbx.y1) fbx.y1 = row + 1;
+        } else { hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
+        if (w && lit > 0.05) {
+          // The night glow pass (world.ts drawLavaGlow) reads the ground buffer: the lit pane goes there too.
+          const lo = (row / HI_Q | 0) * VW + col, m = (150 * lit * (1 - fk)) | 0;
+          if (emit[lo] < m) { emit[lo] = m; px[lo] = cc; this.emitN++; }
+        }
+      }
+      if (span > 0) {
+        if (X < hbx.x0) hbx.x0 = X; if (X + hs > hbx.x1) hbx.x1 = X + hs; if (yi < hbx.y0) hbx.y0 = yi; if (yf > hbx.y1) hbx.y1 = yf;
+      }
+      if (yi < ytop) ytop = yi;
+      // Occlusion profile for the sprites.
+      const yl = ytop / HI_Q;
+      if (yl < lastRow - 0.25) {
+        const sb = X * SPM;
+        if (nP < SPM) { spT[sb + nP] = t; spY[sb + nP] = yl; nP++; } else spY[sb + nP - 1] = yl;
+        lastRow = yl;
+      }
+    };
+    for (X = 0; X < HW; X += hs) {
+      col = X / HI_Q | 0;
+      const lx = ((X + hs * 0.5) / HI_Q - CX) / f;
+      ax = fx + rx * lx; ay = fy + ry * lx;
+      // Where the ray enters each element (a wall face), and crosses a ridge or an apex.
+      let nEv = 0, inside = false;
+      for (let m = colStart[col], m1 = colStart[col + 1]; m < m1 && nEv < 254; m++) {
+        const pk = colList[m], st = act[pk >>> 16], el = st.s.elems[pk & 0xffff];
+        if (!enterElem(el, camX - st.ox, camY - st.oy, ax, ay)) continue;
+        if (ray.t <= t00) inside = true;
+        else if (ray.t < nearMax) { evD[nEv] = ray.t; evK[nEv] = pk; evT[nEv] = 0; evNx[nEv] = ray.nx; evNy[nEv] = ray.ny; evFu[nEv] = ray.fu; evFh[nEv] = ray.fh; nEv++; }
+        if (ray.peak === ray.peak && ray.peak > t00 && ray.peak < nearMax) { evD[nEv] = ray.peak; evK[nEv] = pk; evT[nEv] = 1; nEv++; }
+      }
+      if (!nEv && !inside) continue;
+      for (let i = 1; i < nEv; i++) {
+        const dv = evD[i], kv = evK[i], tv = evT[i], nx = evNx[i], ny = evNy[i], fu = evFu[i], fh = evFh[i];
+        let q = i - 1;
+        while (q >= 0 && evD[q] > dv) { evD[q + 1] = evD[q]; evK[q + 1] = evK[q]; evT[q + 1] = evT[q]; evNx[q + 1] = evNx[q]; evNy[q + 1] = evNy[q]; evFu[q + 1] = evFu[q]; evFh[q + 1] = evFh[q]; q--; }
+        evD[q + 1] = dv; evK[q + 1] = kv; evT[q + 1] = tv; evNx[q + 1] = nx; evNy[q + 1] = ny; evFu[q + 1] = fu; evFh[q + 1] = fh;
+      }
+      const mc = Math.min(VW - step, (col / step | 0) * step);
+      gb = mc * KM; gn = gN[mc]; ge = gEnd[mc]; j = -1;
+      ytop = HH; nP = 0; lastRow = VH + 1;
+      ghostCol = gD > 0 && Math.abs(X + 0.5 - gX) < gRX * 1.27 + 1;
+      if (inside) {
+        // The ray starts inside a footprint (the camera stands in a wall or house): its cut is a face toward the camera, not its roof colour down to the ground.
+        const yi = probe(t00);
+        if (sS >= 0) {
+          const l = Math.hypot(ax, ay);
+          evK[255] = sS << 16 | sE; evT[255] = 0; evNx[255] = -ax / l; evNy[255] = -ay / l; evFu[255] = lx * t00; evFh[255] = 1e3;
+          paint(t00, yi, 255);
+        }
+      }
+      let t = inside ? t00 : evD[0], tPrev = t, ei = 0, hid = 0, ks = 1.2;
+      for (let guard = 0; guard < 3000; guard++) {
+        // Events up to here: an entry is drawn just inside its face, a ridge on it.
+        while (ei < nEv && evD[ei] <= t) {
+          const te = evT[ei] === 0 ? evD[ei] + 0.02 : evD[ei], yi = probe(te);
+          if (sS >= 0) paint(te, yi, ei);
+          if (te > tPrev) tPrev = te;
+          ei++;
+        }
+        if (ytop <= 0) break;
+        const yi = probe(t);
+        if (sS < 0) {
+          // A street or a yard: on to the next element.
+          if (ei >= nEv) break;
+          t = evD[ei];
+          continue;
+        }
+        // A rise of more than a couple of rows between samples: halve the step (merlons, a cone's flank).
+        if (yi < ytop - 3 && t - tPrev > 0.004) { ks *= 0.5; t = tPrev + (t - tPrev) * 0.5; continue; }
+        const was = ytop;
+        paint(t, yi, -1);
+        tPrev = t;
+        // Nothing farther along can rise above what is drawn: done with this column.
+        if (ytop <= 0 || ytop / HI_Q <= hy + f * (ch + drop(c, t) - topRel) / t || t > nearMax) break;
+        // About a hi-res row of ground per step; hidden stretches stride on.
+        const base = t / (Math.max(2, Math.abs(pYs - hy)) * HI_Q);
+        if (yi >= was) {
+          // Hidden: no point of this element (its tallest, merlons included) can show above the drawn
+          // top before depth tUp (the curve's drop only grows with depth), nor any other before the next entry.
+          const el = act[sS].s.elems[sE], yT = ytop / HI_Q;
+          const tUp = yT > hy + 0.5 ? f * (ch + drop(c, t) - (el.base - h0) * vz - el.h - el.rh - 0.9) / (yT - hy) : Infinity;
+          const tn = ei < nEv ? evD[ei] : Infinity, to = tUp < tn ? tUp : tn;
+          hid = hid ? hid * 1.8 : base * 2;
+          if (to === Infinity) break;
+          t = tUp > t + 0.004 ? Math.max(t + 0.004, to) : t + Math.max(0.004, Math.min(0.25, hid));
+          if (t - tPrev > base * 2) tPrev = t - base * 2;   // refine only near where it emerges
+          continue;
+        }
+        hid = 0;
+        // Steer the step toward about one and a half hi-res rows per sample (a roof facing the camera climbs faster than the ground).
+        const rows = was - yi;
+        ks *= rows < 1 ? 1.4 : rows > 2 ? 0.7 : 1;
+        ks = ks < 0.1 ? 0.1 : ks > 3 ? 3 : ks;
+        t += Math.max(0.004, Math.min(0.25, base * ks));
+      }
+      spN[X] = nP;
+      for (let kk = 1; kk < hs; kk++) { spN[X + kk] = nP; spT.copyWithin((X + kk) * SPM, X * SPM, X * SPM + nP); spY.copyWithin((X + kk) * SPM, X * SPM, X * SPM + nP); }
+    }
+    // Just past a silhouette the march (a column or three wide) stood a structure where no hi-res ray
+    // met one: those pixels take the ground or sky beside them in the row, never the march's flat fill.
+    const sMask = this.sMask;
+    for (let y = 0; y < VH; y++) {
+      const ro = y * VW;
+      for (let x = 0; x < VW; x++) {
+        if (!sMask[ro + x]) continue;
+        for (let dy = 0; dy < HI_Q; dy++) for (let dx = 0; dx < HI_Q; dx++) {
+          const Y = y * HI_Q + dy, X = x * HI_Q + dx, o = Y * HW + X;
+          if (hiPx[o] || frontPx[o]) continue;
+          // The nearer side first (the sub-pixel's own half), up to a few columns away.
+          let cc = px[ro + x];
+          for (let r = 1; r <= 6; r++) {
+            const a = dx < HI_Q / 2 ? x - r : x + r, b = dx < HI_Q / 2 ? x + r : x - r;
+            if (a >= 0 && a < VW && !sMask[ro + a]) { cc = px[ro + a]; break; }
+            if (b >= 0 && b < VW && !sMask[ro + b]) { cc = px[ro + b]; break; }
+          }
+          hiPx[o] = cc;
+          if (X < hbx.x0) hbx.x0 = X; if (X >= hbx.x1) hbx.x1 = X + 1; if (Y < hbx.y0) hbx.y0 = Y; if (Y >= hbx.y1) hbx.y1 = Y + 1;
+        }
+      }
+    }
   }
 
   /**

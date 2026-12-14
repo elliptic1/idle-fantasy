@@ -29,7 +29,7 @@ import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
-import { Ground3D, type FarStruct } from './bigworld/ground3d';
+import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
 import { newQuality, tuneQuality } from './bigworld/quality';
 import { peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
@@ -4556,6 +4556,22 @@ export class World {
     this.precip.draw(this.ctx, dt, w.precip, w.wet, w.storm ? 70 : 18, Math.abs(turn) < 40 ? turn : 0);
   }
 
+  private hiLayers: ({ c: HTMLCanvasElement; img: ImageData } | null)[] = [null, null];
+  /** Blit the written box of one of the ground's hi-res layers (ground3d.ts nearStructs) over the canvas, 1:1 with its backing pixels. */
+  private blitHi(which: number, px: Uint32Array, b: { x0: number; y0: number; x1: number; y1: number }, alpha: number) {
+    if (b.x1 <= b.x0 || b.y1 <= b.y0) return;
+    let l = this.hiLayers[which];
+    if (!l) {
+      const c = document.createElement('canvas');
+      c.width = HW; c.height = HH;
+      l = this.hiLayers[which] = { c, img: new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer), HW, HH) };
+    }
+    const w = b.x1 - b.x0, h = b.y1 - b.y0;
+    l.c.getContext('2d')!.putImageData(l.img, 0, 0, b.x0, b.y0, w, h);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(l.c, b.x0, b.y0, w, h, b.x0 / HI_Q, b.y0 / HI_Q, w / HI_Q, h / HI_Q);
+    this.ctx.globalAlpha = 1;
+  }
   private glowCanvas: HTMLCanvasElement | null = null;
   private glowImg: ImageData | null = null;
   /**
@@ -4754,7 +4770,10 @@ export class World {
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
     const lit = clamp(townLightLevel(this.light), 0, 1) * 0.85;
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right), propReach: this.propReach });
+    // Town and castle walls between the camera and the party turn see-through over the heroes (as trees do).
+    const hsG = Math.max(0.6, cam.heroScale), pyG = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
+    const ghost = this.battle || this.scout.up ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG, ry: 30 * hsG, d: cam.dp + 0.6 };
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
     this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -4765,6 +4784,8 @@ export class World {
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
     // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
     drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, this.clock, x => g3.occAt(x, 1e6), { az: viewAz, f: cam.f, hy: cam.hy, cx: CX }, this.sun);
+    // Near towns and castles: the hi-res layer over the ground (and over the sun and moon behind them).
+    this.blitHi(0, g3.hiPx, g3.hiBox, 1);
     // How far the view has turned (radians, unwrapped, + = right), for the near-air particles.
     if (this.lastViewAz !== null) this.skyYaw += bearingStep(this.lastViewAz, viewAz) * Math.PI / 180;
     this.lastViewAz = viewAz;
@@ -4787,7 +4808,8 @@ export class World {
       if (occ < s.y - 90 * k) return;
       objs.push({ d: s.d - bias, draw: () => {
         ctx.save();
-        if (occ < s.y) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
+        // Clipped column by column by what stands in front (a house corner cuts it where it stands).
+        if (!free) g3.clipOcc(ctx, s.x - 28 * k, s.x + 28 * k, s.d - 0.6);
         ctx.translate(Math.round(s.x), Math.round(s.y));
         if (k !== 1) ctx.scale(k, k);
         render();
@@ -5106,6 +5128,9 @@ export class World {
       }
       if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
     }
+    // Town and castle walls between the camera and the party, faint round them (the see-through ellipse,
+    // ground3d.ts nearStructs): drawn just behind the heroes, so they stay in full view.
+    if (g3.frontBox.x1 > g3.frontBox.x0) objs.push({ d: cam.dp + 1.2, draw: () => this.blitHi(1, g3.frontPx, g3.frontBox, 0.35) });
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
     // Dust puffs and pebbles from the heroes' feet while they climb.
     if (this.grit.length) {
@@ -8071,11 +8096,10 @@ export class World {
           const w = spr.c.width * ks, hh = spr.c.height * ks;
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
           const dx = Math.round(x - spr.ox * ks), dy = Math.round(y - spr.oy * ks);
-          if (occ < y) {
-            ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip();
-            ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
-            ctx.restore();
-          } else ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+          ctx.save();
+          g3.clipOcc(ctx, dx, dx + w, c.d - 0.6);
+          ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+          ctx.restore();
           ctx.globalAlpha = 1;
         } });
       }

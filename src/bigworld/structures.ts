@@ -284,53 +284,168 @@ const SUNX = -0.6, SUNY = -0.8;
 export const rgbOut = [0, 0, 0];
 /** Pseudo-random 0..1 per integer cell. */
 const cellRnd = (h: number, a: number, b: number) => (ihash(h, a, b) & 1023) / 1023;
+/** cellRnd with a one-entry memo per call site (the hi-res layer asks for the same block row after row). */
+const memo = new Float64Array(12);
+const cellMemo = (slot: number, h: number, a: number, b: number) => {
+  const m = slot * 4;
+  if (memo[m] !== h || memo[m + 1] !== a || memo[m + 2] !== b) { memo[m] = h; memo[m + 1] = a; memo[m + 2] = b; memo[m + 3] = (ihash(h, a, b) & 1023) / 1023; }
+  return memo[m + 3];
+};
+
+/**
+ * How much of the close-up detail shows at `ppx` screen pixels per tile (the hi-res layer passes its
+ * own scale; 0 = none): mortar a pixel wide, bevelled blocks, grain, window frames, timber braces,
+ * staggered roof tiles. Far off (a few pixels per tile) none of it, so nothing shimmers.
+ */
+const fineOf = (ppx: number) => ppx <= 8 ? 0 : ppx >= 18 ? 1 : (ppx - 8) / 10;
 
 /**
  * Colour of a wall face of e (into rgbOut): normal (nx, ny), face coordinate fu (half extent fh),
- * height hT (true tiles above e.base). `detail` 0..1: windows, joints and courses fade out far away.
- * Returns 1 for a window pane (lit at night).
+ * height hT (true tiles above e.base). `detail` 0..1: windows, joints and courses fade out far away;
+ * `ppx` the screen pixels per tile there (the close-up detail, fineOf). Returns 1 for a window pane
+ * (lit at night).
  */
-export function faceRGB(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, hT: number, detail: number): number {
-  const t = s.rgb;
-  let c = e.wall, k = 1, win = 0;
-  const lit = nx * SUNX + ny * SUNY;
-  k = 0.7 + 0.36 * (lit > 0 ? lit : lit * 0.4);
+export function faceRGB(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, hT: number, detail: number, ppx = 0): number {
+  faceBegin(s, e, nx, ny, fu, fh, detail, ppx);
+  return faceAt(hT);
+}
+
+// One column of a face (faceBegin), then each of its rows (faceAt): what stays the same down the
+// column is worked out once (the hi-res layer shades every pixel row of every wall).
+let fT: Structure["rgb"] = null as never, fE: Elem = null as never;
+let fFine = 0, fPx1 = 0, fDet = 0, fK0 = 1, fFu = 0, fH = 0, fHs = 0;
+// Stone: the block column in even and odd courses, mortar sizes, shading factors, the grain column, the slit column.
+let fBx0 = 0, fFx0 = 0, fBx1 = 0, fFx1 = 0, fMh = 0.16, fMw = 0.09, fVar = 0, fMortH = 1, fMortW = 1, fGx = 0, fSlit = 0;
+// House: where the column falls on the face (corner post, window, door, studs and braces).
+let fEdge = 0, fCx = 0, fAfu = 0, fDoorCol = false, fWinCol = false, fInnerX = false, fTw = 0, fStud = false, fBl = -1, fPlinthJ = false, fPlank = false, fHandle = false;
+// Logs.
+let fLogK = 1;
+
+/** Start one column of e's face (normal nx, ny; face coordinate fu of half extent fh), for faceAt. */
+export function faceBegin(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, detail: number, ppx = 0) {
+  fT = s.rgb; fE = e; fDet = detail; fFu = fu; fH = e.h; fHs = e.hs;
+  fFine = fineOf(ppx) * detail; fPx1 = ppx > 0 ? 1 / ppx : 0;
+  const lit = nx * SUNX + ny * SUNY, fine = fFine, px1 = fPx1;
+  fK0 = 0.7 + 0.36 * (lit > 0 ? lit : lit * 0.4);
+  if (e.pat === W_STONE) {
+    const x0 = (fu + 80) / 1.1, x1 = (fu + 80 + 0.55) / 1.1;
+    fBx0 = Math.floor(x0); fFx0 = x0 - fBx0; fBx1 = Math.floor(x1); fFx1 = x1 - fBx1;
+    fMh = fine > 0 ? Math.min(0.16, Math.max(0.05, 2.2 * px1)) : 0.16;
+    fMw = fine > 0 ? Math.min(0.09, Math.max(0.03, px1)) : 0.09;
+    fVar = (0.1 + 0.08 * fine) * detail;
+    fMortH = 1 - (0.16 + 0.08 * fine) * detail; fMortW = 1 - (0.12 + 0.08 * fine) * detail;
+    fGx = Math.floor((fu + 80) * 12);
+    fSlit = 0;
+    if (e.roof !== WALLTOP && detail > 0.3 && e.h > 5) {
+      const sx = (fu + 80) / 3.1 - Math.floor((fu + 80) / 3.1);
+      fSlit = sx > 0.44 && sx < 0.56 ? 1 : fine > 0 && sx > 0.405 && sx < 0.595 ? 2 : 0;
+    }
+  } else if (e.pat === W_HOUSE) {
+    fAfu = fu < 0 ? -fu : fu; fEdge = fh - fAfu;
+    const wx = (fu + fh) / 1.15;
+    fCx = wx - Math.floor(wx);
+    fDoorCol = e.side !== 0 && detail > 0.2 && fAfu < 0.38 && sideIs(e, nx, ny);
+    fWinCol = detail > 0.25 && fEdge > 0.45 && fCx > 0.3 && fCx < 0.7;
+    fInnerX = fCx > 0.34 && fCx < 0.66 && (fine === 0 || Math.abs(fCx - 0.5) > 0.6 * px1 + 0.012);
+    fTw = Math.max(0.045, 1.2 * px1);
+    fStud = fCx < fTw / 1.15 || fCx > 1 - fTw / 1.15;
+    fBl = fCx < 0.3 ? fCx / 0.3 : fCx > 0.7 ? (1 - fCx) / 0.3 : -1;
+    if (fine > 0) {
+      const q = (fu + 80) / 0.16;
+      fPlank = q - Math.floor(q) < 1.2 * px1 / 0.16;
+      fHandle = fu > 0.17 && fu < 0.17 + 2 * px1 + 0.02;
+      fGx = Math.floor((fu + 80) * 10);
+    }
+    const q0 = (fu + 80) / 0.42, q1 = (fu + 80.2) / 0.42, jw = 1.4 * px1 / 0.42;
+    fPlinthJ = q0 - Math.floor(q0) < jw; fBx0 = q1 - Math.floor(q1) < jw ? 1 : 0;
+    fBx1 = Math.floor((fu + 80) * 3);
+  } else if (e.pat === W_WOOD) {
+    const x = (fu + 80) / 0.45, lx = x - Math.floor(x);
+    fLogK = lx < 0.18 ? 0.78 : 1 + (cellRnd(e.hs, Math.floor(x), 3) - 0.5) * 0.12;
+    if (fine > 0 && lx >= 0.18) fLogK *= 1 + (Math.sin((lx - 0.18) / 0.82 * Math.PI) - 0.6) * 0.18 * fine;
+  }
+}
+
+/** The colour of the faceBegin column at height hT (true tiles above its base) into rgbOut; 1 for a window pane. */
+export function faceAt(hT: number): number {
+  const t = fT, e = fE, fine = fFine, px1 = fPx1, detail = fDet;
+  let c = e.wall, k = fK0, win = 0;
   if (e.pat === W_STONE) {
     // Coursed stone: 0.5-tile courses, mortar lines, staggered joints, a lighter coping and a plinth.
-    const sb = hT * 2, band = Math.floor(sb), fr = sb - band;
-    const x = (fu + 80 + (band & 1) * 0.55) / 1.1, bx = Math.floor(x), fx = x - bx;
-    let m = 1 + (cellRnd(e.hs, band, bx) - 0.5) * 0.1 * detail;
-    if (fr < 0.16) m *= 1 - 0.16 * detail;
-    else if (fx < 0.09) m *= 1 - 0.12 * detail;
-    if (hT > e.h - 0.3 && hT <= e.h + 0.05) m *= 1.08;
+    // Up close the mortar is about a pixel wide and each block is bevelled (lit top edge, shaded
+    // foot and right side), with grain and the odd weathered block (more of them low down).
+    const sb = hT * 2, band = Math.floor(sb), fr = sb - band, odd = band & 1;
+    const bx = odd ? fBx1 : fBx0, fx = odd ? fFx1 : fFx0;
+    const rv = cellMemo(0, fHs, band, bx);
+    let m = 1 + (rv - 0.5) * fVar;
+    if (fr < fMh) m *= fMortH;
+    else if (fx < fMw) m *= fMortW;
+    else if (fine > 0) {
+      if (fr > 1 - 2.4 * px1) m *= 1 + 0.08 * fine;
+      else if (fr < fMh + 2.2 * px1) m *= 1 - 0.07 * fine;
+      else if (fx > 1 - 1.6 * px1) m *= 1 - 0.06 * fine;
+      m *= 1 + (cellMemo(1, fHs ^ 0x9e37, fGx, Math.floor(hT * 12)) - 0.5) * 0.04 * fine;
+      if (rv < (hT < 1.6 ? 0.16 : 0.06)) m *= 1 - 0.1 * fine;
+    }
+    if (hT > fH - 0.3 && hT <= fH + 0.05) m *= 1.08;
     if (hT < 0.6) m *= 0.9;
     k *= m;
-    // Arrow slits on towers and keeps; a gate's dark arch is the street itself.
-    if (e.roof !== WALLTOP && detail > 0.3 && e.h > 5) {
-      const step = 3.1, sx = (fu + 80) / step - Math.floor((fu + 80) / step);
+    // Arrow slits on towers and keeps (a dressed-stone frame round each up close); a gate's dark arch is the street itself.
+    if (fSlit && hT > 2 && hT < fH - 1) {
       const ry = hT / 4.2 - Math.floor(hT / 4.2);
-      if (sx > 0.44 && sx < 0.56 && ry > 0.45 && ry < 0.72 && hT > 2 && hT < e.h - 1) { rgbOut[0] = 30; rgbOut[1] = 26; rgbOut[2] = 36; return 0; }
+      if (fSlit === 1 && ry > 0.45 && ry < 0.72) { rgbOut[0] = 30; rgbOut[1] = 26; rgbOut[2] = 36; return 0; }
+      if (fine > 0 && ry > 0.41 && ry < 0.76) k *= 1 + 0.12 * fine;
     }
   } else if (e.pat === W_HOUSE) {
     // Plaster between timber: floor beams, corner posts, a stone plinth, windows each storey, a door.
-    const floorH = 1.25, fl = Math.floor(hT / floorH), fy = hT - fl * floorH;
-    const edge = fh - (fu < 0 ? -fu : fu);
-    if (hT < 0.28) c = C_STONE;
-    else if (edge < 0.16 * (0.5 + detail * 0.5) || (fy < 0.1 && hT < e.h) || (hT > e.h - 0.14 && hT <= e.h)) c = C_TIMBER;
-    else if (e.side !== 0 && detail > 0.2 && (fu < 0 ? -fu : fu) < 0.38 && hT < 1.25 && sideIs(e, nx, ny)) c = C_DOOR;
-    else if (detail > 0.25 && hT < e.h - 0.2) {
-      const wx = (fu + fh) / 1.15, cx = wx - Math.floor(wx);
-      if (fy > 0.45 && fy < 0.98 && cx > 0.32 && cx < 0.68 && edge > 0.45) { c = C_GLASS; win = 1; k = 0.85 + 0.15 * k; }
+    // Up close the frame is half-timbered (studs between the windows, a sill rail and braces under
+    // it), windows have frames, mullions and a stone sill, the door planks and a frame.
+    const floorH = 1.25, fl = Math.floor(hT / floorH), fy = hT - fl * floorH, cx = fCx;
+    if (hT < 0.28) {
+      c = C_STONE;
+      if (fine > 0 && ((hT < 0.14 ? fBx0 : fPlinthJ) || Math.abs(hT - 0.14) < 0.6 * px1)) k *= 1 - 0.12 * fine;
     }
-    if (c === C_TIMBER && hT > e.h) c = e.wall;
+    else if (fEdge < 0.16 * (0.5 + detail * 0.5) || (fy < 0.1 && hT < fH) || (hT > fH - 0.14 && hT <= fH)) c = C_TIMBER;
+    else if (fDoorCol && hT < 1.25) {
+      if (fine > 0 && (fAfu > 0.32 || hT > 1.16)) c = C_TIMBER;
+      else {
+        c = C_DOOR;
+        if (fine > 0) {
+          if (fPlank) k *= 1 - 0.18 * fine;
+          if (fHandle && hT > 0.52 && hT < 0.6) { c = C_LIGHT; k *= 0.75; }
+        }
+      }
+    }
+    else if (fWinCol && hT < fH - 0.2 && fy > 0.42 && fy < 1.0) {
+      // A window: the pane (lit at night), with a frame, mullions and a sill up close.
+      const inner = fInnerX && fy > 0.47 && fy < 0.96;
+      if (inner && (fine === 0 || Math.abs(fy - 0.715) > 0.6 * px1 + 0.012)) {
+        c = C_GLASS; win = 1; k = 0.85 + 0.15 * k;
+        // A glint across the upper pane by day.
+        if (fine > 0) { const gl = (cx - 0.34) * 1.6 + (0.96 - fy); if (gl > 0.16 && gl < 0.24) k *= 1 + 0.35 * fine; }
+      } else if (fine > 0 && fy < 0.47) { c = C_STONE_TOP; k *= 1.05; }
+      else if (fine > 0) c = C_WOOD;
+      else if (fy > 0.45 && fy < 0.98 && cx > 0.32 && cx < 0.68) { c = C_GLASS; win = 1; k = 0.85 + 0.15 * k; }
+    } else if (fine > 0.05 && detail > 0.25 && hT < fH - 0.14 && fEdge > 0.3) {
+      // Half-timbering between the windows.
+      const tw = fTw;
+      const rail = fy > 0.34 && fy < 0.34 + tw;
+      const brace = fBl >= 0 && fy < 0.34 && Math.abs(fBl - fy / 0.34) < tw / 0.3 * 0.8;
+      if (fStud || rail || brace) c = C_TIMBER;
+    }
+    if (c === C_TIMBER && hT > fH) c = e.wall;
+    if (fine > 0 && c === e.wall) {
+      k *= 1 + (cellMemo(1, fHs ^ 0x2b1, fGx, Math.floor(hT * 10)) - 0.5) * 0.03 * fine;
+      if (fy < 0.3 && fl === 0) k *= 1 - 0.05 * fine;
+    }
+    if (fine > 0 && c === C_TIMBER) k *= 1 + (cellMemo(2, fHs ^ 0x77, fBx1, Math.floor(hT * 14)) - 0.5) * 0.1 * fine;
   } else if (e.pat === W_WOOD) {
-    // Upright logs.
-    const x = (fu + 80) / 0.45, lx = x - Math.floor(x);
-    k *= lx < 0.18 ? 0.78 : 1 + (cellRnd(e.hs, Math.floor(x), 3) - 0.5) * 0.12;
+    // Upright logs, rounded up close.
+    k *= fLogK;
   } else if (e.pat === W_LIGHT) {
     // A lighthouse: red and white bands, a lit lamp room on top.
     const band = Math.floor(hT / 1.6);
-    if (hT > e.h - 1.2) { c = C_GLASS; win = 1; k = 1.2; }
+    if (hT > fH - 1.2) { c = C_GLASS; win = 1; k = 1.2; }
     else c = band & 1 ? C_BANNER : C_LIGHT;
   }
   if (c === C_GLASS && win) { rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k + 8; return 1; }
@@ -341,22 +456,41 @@ const sideIs = (e: Elem, nx: number, ny: number) => (-nx * e.ay + ny * e.ax) * e
 
 /**
  * Colour of the top of e at (u, v) (into rgbOut), after structTop / elemTop set hit: roofs shaded by
- * the side they face with shingle rows; flat tops and walkways in lighter stone.
+ * the side they face with shingle rows; flat tops and walkways in lighter stone. Up close (`ppx`
+ * screen pixels per tile, fineOf) roof tiles are staggered with joints, each its own shade, the
+ * eaves darker, the walkways flagged.
  */
-export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: number) {
-  const t = s.rgb;
+export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: number, ppx = 0) {
+  const t = s.rgb, fine = fineOf(ppx) * detail, px1 = ppx > 0 ? 1 / ppx : 0;
   if (hit.part === 1) {
     const c = e.roofc, lit = hit.nx * SUNX + hit.ny * SUNY;
     let k = 0.84 + 0.3 * lit;
-    const row = hit.slope * (e.shape === CYL ? e.r : e.hw) / 0.36;
-    if (row - Math.floor(row) < 0.2) k *= 1 - 0.14 * detail;
+    const ext = e.shape === CYL ? e.r : e.hw;
+    const row = hit.slope * ext / 0.36, ri = Math.floor(row), rf = row - ri;
+    if (rf < 0.2) k *= 1 - 0.14 * detail;
+    if (fine > 0) {
+      // Along the facet (across the slope): round a cone, the arc at this radius.
+      const du = u - e.cx, dv = v - e.cy;
+      const along = e.shape === CYL ? Math.atan2(dv, du) * e.r * Math.max(0.2, hit.slope) : -du * hit.ny + dv * hit.nx;
+      const tc = (along + 80) / 0.26 + (ri & 1) * 0.5, ti = Math.floor(tc), tf = tc - ti;
+      const tv = cellRnd(e.hs ^ 0x51, ri, ti);
+      if (tf < Math.max(0.05, 1.1 * px1 / 0.26)) k *= 1 - 0.13 * fine;
+      // Each tile a touch its own shade, lit toward its lower lip (the row above shades its head).
+      k *= 1 + ((tv - 0.5) * 0.06 + (rf - 0.5) * 0.08) * fine;
+      if (tv < 0.03) k *= 1 - 0.1 * fine;
+      if (hit.slope > 0.96) k *= 1 - 0.16 * fine;   // the eave's edge
+    }
     if (hit.slope < 0.06) k *= 1.1;   // the ridge / apex catches the light
     rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
     return;
   }
   const c = e.pat === W_WOOD ? C_WOOD : e.pat === W_HOUSE ? e.roofc : C_STONE_TOP;
   const n = (ihash(e.hs, Math.floor(u * 2) | 0, Math.floor(v * 2) | 0) & 15) / 15;
-  const k = 0.96 + (n - 0.5) * 0.1 * detail;
+  let k = 0.96 + (n - 0.5) * (0.1 + 0.06 * fine) * detail;
+  if (fine > 0 && c === C_STONE_TOP) {
+    const fu2 = u * 2 - Math.floor(u * 2), fv2 = v * 2 - Math.floor(v * 2), jw = Math.max(0.05, 2 * px1);
+    if (fu2 < jw || fv2 < jw) k *= 1 - 0.12 * fine;
+  }
   rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
 }
 
