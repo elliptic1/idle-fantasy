@@ -606,6 +606,7 @@ export const WORLD_EVENT_MAP: Record<string, Mapper> = {
   castle_visited: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'castle', outcome: e.first === true ? 'first' : 'repeat', zone: w.zone, level: w.level }); },
   dungeon_entered: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'dungeon', landmark_id: M.slugify(str(e.theme)), outcome: 'enter', amount: typeof e.floors === 'number' ? e.floors : undefined, zone: w.zone, level: w.level }); },
   dungeon_cleared: (a, e) => { const w = a.where(); a.log('place_visit', { source: 'dungeon', landmark_id: M.slugify(str(e.theme)), outcome: 'cleared', zone: w.zone, level: w.level }); },
+  party_unstuck: (a, e) => { const w = a.where(); a.log('party_unstuck', { duration_s: typeof e.secs === 'number' ? e.secs : 0, amount: typeof e.hop === 'number' ? e.hop : undefined, zone: w.zone, level: w.level, party_level: w.party_level }); },
   wreck_cleared: a => { const w = a.where(); a.log('place_visit', { source: 'wreck', outcome: 'cleared', zone: w.zone, level: w.level }); },
   npc_met: (a, e) => { const w = a.where(); a.log('npc_talk', { npc_id: M.slugify(str(e.role)) || 'npc', source: e.castleId === 'road' ? 'field' : 'interior', zone: w.zone, level: w.level }); },
   monster_seen: (a, e) => { if (e.first === true) a.log('bestiary_new', { enemy_id: M.slugify(str(e.id)), zone: a.where().zone, outcome: str(e.rank) }); },

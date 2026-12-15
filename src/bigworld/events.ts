@@ -16,6 +16,8 @@ export interface WorldEvents {
   wreck_cleared: { id: string; name: string; regionId: number };
   boss_defeated: { id: string; name: string; regionId: number; sea: boolean; level: number; dungeon?: string };
   ocean_crossed: { distance: number };
+  /** Stuck-party safety net (world.ts checkUnstuck): stuck `secs` s, warped `hop` tiles from `from` to `to`. */
+  party_unstuck: { secs: number; hop: number; regionId: number; from: [number, number, number]; to: [number, number, number] };
   /** A maker gave the party a vehicle (bigworld/vehicle-quests.ts): the canoe, ship or airship. */
   vehicle_unlocked: { id: 'canoe' | 'ship' | 'airship'; town: string };
   /**
