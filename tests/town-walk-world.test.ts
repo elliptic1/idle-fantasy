@@ -42,19 +42,19 @@ test('a town visit draws everyone with directional sprites (heroes eight ways, t
   const views = (job: number, dress?: never) => Object.fromEntries(FACINGS.map(f => [f, [2, 3].flatMap(r => { const s = walkerSprites(job, f, r, dress); return [...s.walk, ...s.idle].map(x => x.c); })]));
   const seenLead = new Set<string>();
   for (let i = 0; i < 600 && W.inside; i++) {
+    const lead = views(g.heroes[0].job, heroDress(g, 0) as never);
+    // the sprite cache is first-in first-out: build the townsfolk views before the frame draws, so
+    // building them cannot evict the very sprites the frame just drew (eight hero facings fill it fast)
+    const folk = i === 40 ? (W.inside.map.npcs as { role: keyof typeof NPC_LOOK }[]).map(n => ({ role: n.role, v: views(NPC_LOOK[n.role].job) })) : [];
+    const villager = i === 40 ? views(NPC_LOOK.villager.job) : null;
     drawn.clear();
     w.update(1 / 20, 0);
     w.draw();
-    const lead = views(g.heroes[0].job, heroDress(g, 0) as never);
     for (const f of FACINGS) if (lead[f].some(c => drawn.has(c))) seenLead.add(f);
     if (i === 40) {
       // the townsfolk, standing about: drawn from the front (or turned to the party), never only from behind
-      for (const n of W.inside.map.npcs as { role: keyof typeof NPC_LOOK }[]) {
-        const v = views(NPC_LOOK[n.role].job);
-        assert.ok(FACINGS.some(f => v[f].some(c => drawn.has(c))), `${n.role} is drawn by the directional renderer`);
-      }
-      const v = views(NPC_LOOK.villager.job);
-      assert.ok(v.down.some(c => drawn.has(c)), 'townsfolk face the camera');
+      for (const { role, v } of folk) assert.ok(FACINGS.some(f => v[f].some(c => drawn.has(c))), `${role} is drawn by the directional renderer`);
+      assert.ok(villager!.down.some(c => drawn.has(c)), 'townsfolk face the camera');
     }
   }
   assert.ok(seenLead.size >= 3, `the leader walks about the town facing several ways (${[...seenLead]})`);
