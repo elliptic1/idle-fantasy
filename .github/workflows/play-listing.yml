@@ -1,0 +1,21 @@
+# Replace the Play store listing's phone screenshots with play-assets/screenshots/*.png (manual).
+name: Play listing screenshots
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Upload into an edit and discard it (nothing changes on Play)
+        type: boolean
+        default: false
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload phone screenshots
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: |
+          python3 -m pip install --quiet google-auth requests
+          python3 scripts/play-listing-screenshots.py

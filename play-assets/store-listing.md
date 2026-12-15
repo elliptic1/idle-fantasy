@@ -23,7 +23,7 @@ A US Play search for “Idle Fantasy” on December 6, 2026 returned similar nam
 - [App icon](icon-512.png) · 512 × 512, 32-bit PNG, full bleed
 - [Feature graphic](feature-graphic-1024x500.png) · 1024 × 500, 24-bit PNG, no alpha
 - [Icon comparisons](../icon-options/contact-sheet.png) · three variants at 96 and 48 px with launcher masks
-- Phone screenshots: `play-assets/screenshots/01-title.png` … `09-chest-loot.png`, 1080 × 1920. They were captured from the commit `19a27b3` web build at phone size. `04-shop.png` shows the web build's "Unavailable" shop state; recapture it on Android once the in-app products exist in Play Console, or leave it out.
+- Phone screenshots: `play-assets/screenshots/01-battle.png` … `08-quests.png`, 1080 × 2160 (Play). The App Store set is `play-assets/screenshots-ios/`, 1320 × 2868 (6.9" iPhone). Each has a caption over a shot of the real game (battle, world map, town, map close-up, heroes, night, gear, quests). Remake them with `tools/store-shots.mjs`. Upload the Play set with the **Play listing screenshots** workflow (`.github/workflows/play-listing.yml`).
 
 ## Claims to confirm before release
 
