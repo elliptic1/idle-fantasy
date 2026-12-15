@@ -54,9 +54,10 @@ import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty
 import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
-import { allowed, AIR_SPEED, classifyWater, flyToward, has, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
+import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
+import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
@@ -199,6 +200,10 @@ const campGround = (x: number, y: number) => { const q = campPx(x, y); return gr
 const campTents = () => TENTS.slice(0, tentCount(4));
 /** Interiors (design §2.10): walk speed in tiles/s, entry/stairs pauses, boss-door patience, counter wait. */
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
+/** [ports] The sea in the way of the walk this long (s) with no SEA_GAIN tiles nearer its goal: sail instead (seaInWay). */
+const SEA_PATIENCE = 30, SEA_GAIN = 20;
+/** [ports] Near the ship's harbour but no nearer for this long (s): its boat rows in and the party boards. */
+const DOCK_STALL = 20;
 /**
  * Todd 2026-12-13 (idle-friendly bosses): at "Tap to face <boss>" the fight starts on its own after
  * this many seconds without a tap. After a lost boss fight (out of rounds) it waits for a tap again
@@ -607,6 +612,17 @@ export class World {
    *  landing has been checked on the live chart. */
   private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean } | null = null;
   private nextFlyCheck = 0;
+  /**
+   * Ships and ports (ports.ts, Todd 2026-12-15): the sea trip planned for the current destination and
+   * where the ship lies; the destination the walk found the sea in the way of, with its tries (ports.ts
+   * seaOpts: sail anyway, the ship to the party, ashore by the destination); and the sea met on foot
+   * without getting any closer (seaInWay waits SEA_PATIENCE s of that).
+   */
+  private sea: { key: string; plan: SeaPlan } | null = null;
+  private sailForce: SeaTries | null = null;
+  private seaHit: { id: string; t: number; best: number } | null = null;
+  /** Seconds the live voyage has been held up by the coast (sail: then it sails straight on). */
+  private sailHeld = 0;
   /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
   private trip: { key: string; plan: Trip } | null = null;
   /** A maker's talk and the vehicle reveal (vehicle-quests.ts), played in their town. */
@@ -864,7 +880,8 @@ export class World {
     game.world!.pole = this.pole;
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    this.boat = this.deepUnder();
+    this.syncShip();
+    this.boat = this.aboard || (this.deepUnder() && this.kindAt(this.pos) !== WaterKind.Ocean);
     this.boatT = this.boat ? 1 : 0;
     const fl = game.world!.flight;
     if (fl && valid(fl.to)) {
@@ -993,7 +1010,11 @@ export class World {
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    this.boat = this.deepUnder(p); this.boatT = this.boat ? 1 : 0;
+    // [ports] Fast travel at sea: the crew sails the ship back to the harbour it set out from.
+    const wv = this.game.world!;
+    if (wv.voyage) { wv.ship = { ...wv.voyage.from }; wv.voyage = undefined; this.waterKey = ''; }
+    this.sea = null; this.seaHit = null; this.dockNear = null;
+    this.boat = this.deepUnder(p) && this.kindAt(p) !== WaterKind.Ocean; this.boatT = this.boat ? 1 : 0;
     // Fast travel mid-flight: the airship sets down at its landing and waits there.
     if (this.flight) this.game.world!.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, this.game.world!.vehicles, false) ?? p };
     this.flight = null; this.game.world!.flight = undefined;
@@ -1323,6 +1344,7 @@ export class World {
     this.updateArrival(dt);
     this.updateChat(dt);
     if (!w.vehicles?.m) this.migrateVehicles();
+    this.syncShip();
     if (this.vscene) this.updateVehicleScene(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
     this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat || !!this.vscene, steering: !!steer });
@@ -1395,6 +1417,7 @@ export class World {
 
     this.moving = false;
     if (this.flight) this.updateFlight(dt);
+    else if (this.aboard) { if (!this.battle && !this.opening && !this.vscene && this.clock >= this.pauseUntil) this.sail(dt); }
     else if (!this.battle && !this.resting && !this.opening && !this.vscene && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
@@ -2023,6 +2046,22 @@ export class World {
         return;
       }
     }
+    // [ports] Across the water (ports.ts): walk to where the ship is docked, board, sail to the harbour by
+    // the destination and walk in from there.
+    const sea = this.flight ? null : this.seaTrip(d);
+    if (sea) {
+      const at = harbourAt(this.game.seed, sea.board).p, toShip = angle(p, at) * RADIUS;
+      if (toShip <= AT_DOCK * 2 || this.dockStalled(sea.board.id, toShip)) {
+        if (this.canBoard()) this.setSail(d, sea); else this.bias = at;
+        return;
+      }
+      if (toShip < 40) this.bias = at;
+      if (idle) {
+        const want = norm(cross(p, bearingTo(p, at)));
+        if (dot(want, this.pole) < 0.9995) { this.pole = norm([0, 1, 2].map(i => this.pole[i] * 0.8 + want[i] * 0.2) as V3); w.pole = this.pole; }
+      }
+      return;
+    }
     // A boss door (the story's dungeon step): walk straight in; the dungeon takes it from here.
     if (d.hold && there) { this.enterDest(d.id); return; }
     // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).
@@ -2138,6 +2177,8 @@ export class World {
   }
 
   private autopilot(idle: boolean) {
+    // [ports] Under sail the voyage keeps the course (sail): no detours, chests or walks to steer for.
+    if (this.aboard) { if (this.clock >= this.nextDangerCheck) { this.nextDangerCheck = this.clock + 1; this.power = partyPower(this.game); } return 0; }
     if (this.clock >= this.nextDangerCheck) {
       this.nextDangerCheck = this.clock + 1;
       this.power = partyPower(this.game);
@@ -2476,7 +2517,7 @@ export class World {
   private checkStuck(idle: boolean) {
     const w = this.game.world!, d = w.dest;
     const atDest = !!d && Array.isArray(d.p) && (angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle) || this.destParked(d));
-    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
+    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight && !this.aboard
       && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
     // A pause (a look round, a talk) restarts the windows; only a real change of scene starts over.
     // Not looked at for a while (a fight, a drag, a scene: the autopilot was not running): start afresh.
@@ -2765,7 +2806,7 @@ export class World {
     const w = this.game.world!, d = w.dest, p = this.pos;
     // Holding a steered heading: the long route goes the held way (to a tapped place, or along the circle).
     // (A trip that flies walks to the parked airship first: that walk's goal is the ship, not d.)
-    const goal = this.hold ? this.hold.to ?? null : d && Array.isArray(d.p) ? this.shipGoal(d as { id: string; p: V3 }) ?? d.p : null;
+    const goal = this.hold ? this.hold.to ?? null : d && Array.isArray(d.p) ? this.shipGoal(d as { id: string; p: V3 }) ?? this.seaGoal(d as { id: string; p: V3 }) ?? d.p : null;
     const L = this.longRoute ??= new LongRoute(this.game.seed);
     if (L.state !== 'idle') {
       const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
@@ -2824,6 +2865,8 @@ export class World {
 
   /** [mountains-wide] The way the walk is planned to take, from the party on (the long route ahead), or null when it walks straight on: the Map's dotted line and the ETA. */
   wayAhead(): V3[] | null {
+    const v = this.game.world!.voyage;
+    if (v) return [this.pos, ...v.route];   // [ports] under sail: the voyage's course to its harbour
     const L = this.longRoute;
     return this.longOn && L && L.path.length ? [this.pos, ...L.ahead(this.pos)] : null;
   }
@@ -3197,14 +3240,28 @@ export class World {
    * off into the shallows on the far side. The wading depth eases with the ground under the party.
    */
   private updateBoat(dt: number) {
-    const deep = (k: WaterKind) => k === WaterKind.Lake || k === WaterKind.Ocean;
+    // [ports] The ship is boarded at its harbour only (setSail) and left at the next (dockShip): at sea
+    // means aboard it. Without a voyage the open sea is no boat's: the canoe takes lakes as before.
+    const aboard = this.aboard, free = this.freeSea, w = this.game.world!;
+    const deep = (k: WaterKind) => k === WaterKind.Lake || (k === WaterKind.Ocean && (aboard || free));
     const under = this.kindAt(this.pos), a1 = this.kindAt(this.ahead(1.5)), a2 = this.kindAt(this.ahead(2.5));
     const v = this.game.world!.vehicles;
-    if (!this.boat && (deep(under) || (this.moving && deep(a1) && deep(a2) && allowed(a1, v) && allowed(a2, v)))) {
+    if (aboard && (!this.boat || this.vessel !== 'ship')) {
+      if (!this.boat) this.signals.sound('embark');
+      this.boat = true; this.vessel = 'ship';
+    } else if (this.boat && this.vessel === 'ship' && !aboard && !free && under === WaterKind.Ocean) {
+      // Sailing free and the destination changed out at sea: the ship sails on to a harbour.
+      const got = settleShip(this.game.seed, this.pos, true, w.dest && Array.isArray(w.dest.p) ? w.dest.p : undefined);
+      if (got && 'voyage' in got) { w.voyage = got.voyage; w.ship = undefined; this.waterKey = ''; }
+    } else if (!this.boat && (deep(under) || (this.moving && deep(a1) && deep(a2) && allowed(a1, v, aboard || free) && allowed(a2, v, aboard || free)))) {
       this.boat = true;
       this.vessel = vesselFor(deep(under) ? under : a1) ?? 'ship';
       this.signals.sound('embark');
+    } else if (aboard) {
+      // Under sail: aboard until the ship docks (dockShip), whatever the water under the hull.
     } else if (this.boat && !deep(under) && !deep(a1) && !deep(a2)) {
+      // Sailing free: the ship stays where the party steps ashore.
+      if (free && this.vessel === 'ship') { w.ship = { h: 'anchor', p: this.pos }; this.sea = null; }
       this.boat = false;
       this.signals.sound('land');
       if (this.seaTiles >= 1) this.events.emit('ocean_crossed', { distance: Math.round(this.seaTiles) });
@@ -3231,11 +3288,11 @@ export class World {
   /** Water kinds and walking tiles of the walking chart (rebuilt with it, or when a vehicle is unlocked). */
   private waterNow(): { map: WaterMap; walk: Uint8Array } {
     const wc = this.walkChart, v = this.game.world!.vehicles;
-    const key = `${wc.face}:${wc.ai}:${wc.aj}:${v?.canoe ?? 0}${v?.ship ?? 0}`;
+    const key = `${wc.face}:${wc.ai}:${wc.aj}:${v?.canoe ?? 0}${v?.ship ?? 0}${this.afloatOk ? 1 : 0}`;
     if (key !== this.waterKey || !this.waterMap || !this.walkBuf) {
       const seed = this.game.seed, sea = this.planet.seaLevel, n = PLAN_WIN;
       this.waterMap = classifyWater(wc.tiles, n, i => elevation(seed, wc.fromChart(i % n + 0.5, Math.floor(i / n) + 0.5)) < sea, this.waterMap ?? undefined);
-      this.walkBuf = walkTiles(wc.tiles, this.waterMap, v, this.walkBuf ?? undefined);
+      this.walkBuf = walkTiles(wc.tiles, this.waterMap, v, this.walkBuf ?? undefined, this.afloatOk);
       this.waterKey = key;
     }
     return { map: this.waterMap, walk: this.walkBuf };
@@ -3255,8 +3312,14 @@ export class World {
   /** Deep water at p that the party has no vessel for yet. */
   private gated(p: V3) {
     const k = this.kindAt(p);
-    return (k === WaterKind.Lake || k === WaterKind.Ocean) && !allowed(k, this.game.world!.vehicles);
+    return (k === WaterKind.Lake || k === WaterKind.Ocean) && !allowed(k, this.game.world!.vehicles, this.afloatOk);
   }
+  /** [ports] Aboard the ship, at sea (a voyage under way). */
+  get aboard() { return !!this.game.world!.voyage; }
+  /** [ports] The last resort for this destination (ports.ts SEA_TRIES): the ship shadows the party and takes it across wherever it meets the sea. */
+  private get freeSea() { const d = this.game.world!.dest, f = this.sailForce; return !!d && !!f && f.id === d.id && freeSail(f); }
+  /** May the party be out on the open sea now: aboard, or sailing free. */
+  private get afloatOk() { return this.aboard || this.freeSea; }
   private deepUnder(p = this.pos) { const k = this.kindAt(p); return k === WaterKind.Lake || k === WaterKind.Ocean; }
   /** How the party travels right now. */
   get travelMode(): Mode { return this.flight ? 'air' : this.boat ? this.vessel : this.wade > 0.05 ? 'wade' : 'foot'; }
@@ -3264,6 +3327,8 @@ export class World {
   /** Once per stretch of shore: why the party will not go on (it needs the canoe or the ship). */
   private noteGate(q: V3) {
     const k = this.kindAt(q), id = k === WaterKind.Lake ? 'canoe' : 'ship';
+    // [ports] The party has a ship, docked somewhere: the sea in the way sends it back to the ship.
+    if (id === 'ship' && has(this.game.world!.vehicles, 'ship')) { this.seaInWay(); return; }
     if (this.gateNoted === id) return;
     this.gateNoted = id;
     if (id === 'ship') { this.noteBlock('ship', q, 'The open sea', 'The party cannot cross the open sea without a ship.'); return; }
@@ -3321,6 +3386,179 @@ export class World {
     const chapter = Number(q?.story?.chapter) || 0, done = q?.story?.done === true;
     w.vehicles = migrateVehicles(this.game.seed, w.vehicles, { chapter, done, pos: this.pos, under: this.kindAt(this.pos) });
     this.waterKey = '';
+  }
+
+  // ---- ships and ports (ports.ts, Todd 2026-12-15) ------------------------------------------------
+
+  /**
+   * The ship's berth, kept in step with what the party has: none before the ship is given; once given
+   * (the shipwright's reveal, or an old save that has it) it docks at the harbour nearest the party on its
+   * own landmass; an old save out at sea in the free boat of old sails on to the nearest harbour.
+   */
+  private syncShip() {
+    const w = this.game.world!, seed = this.game.seed;
+    if (!has(w.vehicles, 'ship')) { w.ship = undefined; w.voyage = undefined; return; }
+    if (w.voyage || (w.ship && Array.isArray(w.ship.p) && w.ship.p.length === 3 && w.ship.p.every(Number.isFinite))) return;
+    const d = w.dest, got = settleShip(seed, this.pos, this.kindAt(this.pos) === WaterKind.Ocean && !this.flight && !this.inside, d && Array.isArray(d.p) ? d.p : undefined);
+    if (!got) return;
+    this.sea = null; this.waterKey = '';
+    if ('voyage' in got) { w.voyage = got.voyage; this.decide('sea', `an old save at sea: sail on to ${got.voyage.name}`); return; }
+    w.ship = got.ship;
+    const h = harbourOf(seed, got.ship);
+    this.decide('sea', `the ship docks at ${h?.name ?? 'a harbour'}`);
+    this.signals.toast({ title: 'The ship is docked', detail: `The party's ship waits at ${h?.name ?? 'the nearest harbour'}. It sails only from where it is docked: across the sea the party walks back to it.`, tone: 'region' });
+  }
+
+  /** The harbour the ship is docked at (null: no ship yet, or at sea). */
+  private dockedShip(): Harbour | null {
+    const w = this.game.world!;
+    if (!has(w.vehicles, 'ship') || w.voyage || !w.ship) return null;
+    const key = `${w.ship.h}|${w.ship.p.join()}`;
+    if (this.berthOf?.key !== key) this.berthOf = { key, h: harbourOf(this.game.seed, w.ship) };
+    return this.berthOf.h;
+  }
+  private berthOf: { key: string; h: Harbour | null } | null = null;
+
+  /**
+   * The sea trip to d (ports.ts planSea), planned once per destination, berth and try; null when the
+   * party walks. A ship the party cannot walk to (another landmass) is sent round to the harbour it boards at.
+   */
+  private seaTrip(d: { id: string; p: V3; name?: string }): Extract<SeaPlan, { sail: true }> | null {
+    const w = this.game.world!, seed = this.game.seed, ship = this.dockedShip();
+    if (!ship || !w.ship || this.freeSea) return null;
+    const f = this.sailForce?.id === d.id ? this.sailForce : null;
+    const key = () => `${d.id}|${d.p.map(x => x.toFixed(7))}|${w.ship!.h}|${w.ship!.p.map(x => x.toFixed(7))}|${f?.tries ?? 0}`;
+    if (this.sea?.key !== key()) {
+      const plan = planSea(seed, this.pos, d.p, ship, seaOpts(seed, f, d.p));
+      if (plan.sail && plan.moved) {
+        w.ship = berth(seed, plan.board);
+        const here = plan.board.id === 'anchor';
+        this.decide('sea', `the ship lay out of reach at ${ship.name}: it comes ${here ? 'to an anchorage off the party\'s shore' : `round to ${plan.board.name}`}`);
+        this.signals.toast(here
+          ? { title: 'The ship comes to you', detail: 'No way on foot to the ship: it sails round and anchors off this shore.', tone: 'region' }
+          : { title: 'The ship comes round', detail: `The party cannot walk to where the ship lay, so the harbourmaster sends for it: it waits at ${plan.board.name}.`, tone: 'region' });
+      }
+      this.sea = { key: key(), plan };
+      if (plan.sail) {
+        const walkTo = Math.round(angle(this.pos, harbourAt(seed, plan.board).p) * RADIUS);
+        this.decide('sea', `to ${d.name ?? d.id} by sea: walk ${walkTo} tiles to the ship at ${plan.board.name}, sail ${Math.round(routeTiles(harbourAt(seed, plan.board).p, plan.route))} tiles to ${plan.land.name}`);
+        if (walkTo > 20) this.signals.toast({ title: 'To the ship', detail: `${d.name ?? 'The destination'} lies across the water. The party walks ${walkTo} tiles to the ship at ${plan.board.name}, then sails to ${plan.land.name}.`, tone: 'region' });
+      } else this.decide('sea', `to ${d.name ?? d.id}: ${plan.why}`);
+    }
+    const pl = this.sea.plan;
+    return pl.sail ? pl : null;
+  }
+  /** Where the walk to d goes first when the way there is by sea: the ship's harbour, else null. */
+  private seaGoal(d: { id: string; p: V3 }): V3 | null {
+    if (this.flight || this.aboard) return null;
+    const t = this.seaTrip(d);
+    return t ? harbourAt(this.game.seed, t.board).p : null;
+  }
+  /** Near the ship's harbour (within 30 tiles) and no closer for DOCK_STALL s: the ship's boat rows in for the party. */
+  private dockNear: { id: string; best: number; t: number } | null = null;
+  private dockStalled(id: string, left: number) {
+    if (left > 30) { this.dockNear = null; return false; }
+    const n = this.dockNear;
+    if (!n || n.id !== id || left < n.best - 1 || this.battle || this.chat || this.resting) { this.dockNear = { id, best: Math.min(left, n?.id === id ? n.best : Infinity), t: this.clock }; return false; }
+    return this.clock - n.t > DOCK_STALL;
+  }
+
+  /** Board at the ship's harbour and set sail (ports.ts voyageOf). */
+  private setSail(d: { name: string }, plan: Extract<SeaPlan, { sail: true }>) {
+    const w = this.game.world!;
+    w.voyage = voyageOf(this.game.seed, plan);
+    w.ship = undefined;
+    this.sea = null; this.seaHit = null; this.dockNear = null; this.sailHeld = 0;
+    this.enemy = null; this.treasure = null; this.path = []; this.wander = null; this.endDetour();
+    this.resting = false; this.waterKey = '';
+    this.boat = true; this.vessel = 'ship'; this.boatT = 0;
+    this.signals.sound('embark');
+    const sea = Math.round(routeTiles(w.p, w.voyage.route));
+    this.decide('sea', `boarded at ${plan.board.name}: sail ${sea} tiles to ${plan.land.name}`);
+    this.signals.toast({ title: 'All aboard', detail: `The ship sails from ${plan.board.name} to ${plan.land.name} (about ${sea} tiles of sea), on the way to ${d.name}.`, tone: 'region' });
+    this.signals.save();
+  }
+
+  /**
+   * Under sail: along the voyage's waypoints, round any coast on the way (the grid behind the route is
+   * coarse); held up by the coast for a while, it sails straight on (ports.ts sailOn), so a voyage
+   * always gets in. At the far harbour the ship docks.
+   */
+  private sail(dt: number) {
+    const w = this.game.world!, v = w.voyage!;
+    while (v.route.length > 1 && angle(w.p, v.route[0]) * RADIUS < 2) v.route.shift();
+    const target = v.route[0] ?? v.to.p;
+    if (v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
+    const step = SPEED * SHIP_SPEED * dt;
+    const f = tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]);
+    let next = walk(w.p, f, Math.min(step, angle(w.p, target) * RADIUS));
+    // Keep off the land between the harbours (at either end the ship comes in to the dock).
+    const ends = angle(w.p, v.from.p) * RADIUS < 12 || angle(w.p, v.to.p) * RADIUS < 12;
+    const dry = (q: V3) => !WATER[this.chart.tileAt(q)];
+    if (!ends && this.sailHeld < 6 && dry(next.p)) {
+      this.sailHeld += dt;
+      const round = [0.5, -0.5, 1, -1, 1.5, -1.5].map(a => walk(w.p, turn(w.p, f, a), step)).find(n => !dry(n.p));
+      if (!round) return;   // boxed in: a few seconds of this and it sails straight on
+      next = round;
+    } else if (this.sailHeld >= 6) {
+      // Sailing straight on past the coast that held it up: until it is out over open water again.
+      if (!dry(next.p)) this.sailHeld = Math.max(0, this.sailHeld - dt * 0.5);
+      if (this.sailHeld > 6 && !dry(w.p)) this.sailHeld = 0;
+    } else this.sailHeld = Math.max(0, this.sailHeld - dt * 0.25);
+    w.p = next.p; w.f = next.f;
+    this.game.distance += step * 4;
+    this.moving = true;
+    this.pole = norm(cross(w.p, w.f)); w.pole = this.pole;
+  }
+  /** In at the far harbour: the party goes ashore and the ship stays docked there until it walks back to it. */
+  private dockShip() {
+    const w = this.game.world!, v = w.voyage!, d = w.dest;
+    w.ship = { ...v.to };
+    w.voyage = undefined;
+    w.p = v.to.p;
+    this.sea = null; this.seaHit = null; this.sailHeld = 0; this.waterKey = ''; this.path = []; this.endDetour();
+    const walkIn = d && Array.isArray(d.p) ? Math.round(angle(w.p, d.p) * RADIUS) : 0;
+    if (d && this.sailForce?.id === d.id) dockedAt(this.sailForce, walkIn);
+    this.decide('sea', `docked at ${v.name}`);
+    this.signals.toast({ title: `Docked at ${v.name}`, detail: `The ship ties up here and waits for the party.${walkIn > 8 ? ` On foot to ${d!.name}: ${walkIn} tiles.` : ''}`, tone: 'region' });
+    this.signals.save();
+  }
+
+  /**
+   * The open sea stops the walk (noteGate) and the party has a ship. Met for SEA_PATIENCE s without
+   * getting SEA_GAIN tiles nearer its goal: the walk cannot get round it, so the party sails. On the way
+   * to the ship, the ship comes to an anchorage at the party's shore. On foot to the destination, the
+   * first time it sails from harbour to harbour, the second time it lands at an anchorage right by the
+   * destination, and after that the walk stops as near as it can (noWay): never a loop.
+   */
+  private seaInWay() {
+    const w = this.game.world!, d = w.dest;
+    if (!d || !Array.isArray(d.p) || this.aboard || this.flight) return;
+    const goal = this.seaGoal(d) ?? d.p, left = angle(this.pos, goal) * RADIUS, h = this.seaHit;
+    if (!h || h.id !== d.id) { this.seaHit = { id: d.id, t: this.clock, best: left }; return; }
+    if (left < h.best - SEA_GAIN) { h.best = left; h.t = this.clock; return; }
+    if (this.clock - h.t < SEA_PATIENCE) return;
+    this.seaHit = null;
+    const f = this.sailForce?.id === d.id ? this.sailForce : (this.sailForce = { id: d.id, tries: 0, best: angle(this.pos, d.p) * RADIUS });
+    if (!nextSeaTry(this.game.seed, f, this.pos, d.p)) { this.decide('sea', `the sea is in the way to ${d.name} and every way by ship is tried`); this.noWay(); return; }
+    this.sea = null; this.waterKey = '';
+    if (freeSail(f)) {
+      this.decide('sea', `the sea is in the way to ${d.name} and no harbour route works: the ship shadows the party along the coast`);
+      this.signals.toast({ title: 'The ship follows the coast', detail: `No harbour route to ${d.name}: the ship keeps by the party and takes it across wherever it meets the sea.`, tone: 'region' });
+      return;
+    }
+    const t = this.seaTrip(d);
+    this.decide('sea', `the sea is in the way to ${d.name} (try ${f.tries}): ${t ? `sail from ${t.board.name} to ${t.land.name}` : 'no way by ship this time'}`);
+  }
+
+  /** Where the docked ship lies (its mooring off the harbour) for drawing, cached per berth. */
+  private berthAt: { key: string; p: V3 | null } | null = null;
+  private berthDraw(): V3 | null {
+    const s = this.game.world!.ship;
+    if (!s || this.aboard) return null;
+    const key = `${s.h}|${s.p.join()}`;
+    if (this.berthAt?.key !== key) { const h = harbourOf(this.game.seed, s); this.berthAt = { key, p: h ? harbourAt(this.game.seed, h).moor : null }; }
+    return this.berthAt.p;
   }
 
   /** Where the airship is parked (null: not the party's yet, or flying). An old save's is parked where the party stands. */
@@ -5112,6 +5350,13 @@ export class World {
         at(ps, k, () => airshipShadow(ctx, 0.15), 0.3);
         at(ps, k, () => { ctx.translate(0, -10); airshipBack(ctx, this.clock); airshipFront(ctx, this.clock); });
       }
+    }
+
+    // [ports] The docked ship: it lies off its harbour until the party walks back and boards.
+    const berth = !this.inside ? this.berthDraw() : null;
+    if (berth && angle(berth, p) * RADIUS < 60) {
+      const ps = projQ(berth);
+      if (ps) at(ps, ps.k * 0.9, () => { shipBack(ctx, this.clock, false); shipFront(ctx, this.clock, false); });
     }
 
     // The party: four abreast in a loose V (never single file), squeezing into a 2x2 in narrow passes.

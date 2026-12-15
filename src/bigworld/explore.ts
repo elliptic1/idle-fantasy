@@ -1,4 +1,5 @@
 // Fog of war, journal and found-places bookkeeping (design §5). Pure data: no DOM.
+import type { ShipSave, VoyageSave } from './ports';
 import type { TownDay, TownRec } from './town-life';
 import { BLOCKED, CHUNK, chunkKey, dread, offset, REGION_COUNT, regionAt, Tile, WATER, type PoiKind } from './gen';
 import { angle, fromFace, RADIUS, tileOf, type V3 } from './sphere';
@@ -82,6 +83,12 @@ export interface WorldSave {
   /** Where the airship is parked (airship.ts): it stays there until the party walks back and boards.
    *  Absent while it flies, and before it is given. */
   airship?: { p: V3 };
+  /** Where the ship is docked (ports.ts, 2026-12-15): a harbour id (or 'anchor') and its dock spot. It stays
+   *  there until the party walks back and boards. Absent while at sea, and before it is given (an old save
+   *  that has it is docked at the harbour nearest the party on its first open). */
+  ship?: ShipSave;
+  /** At sea in the ship: the harbour it set out from, the one it sails to and the waypoints left, so a reload sails on. */
+  voyage?: VoyageSave;
 }
 /** Town life (town-life.ts TownRec): reputation, activities, secrets, the tavern, castle titles and errands. */
 export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;

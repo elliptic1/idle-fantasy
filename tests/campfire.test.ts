@@ -197,12 +197,16 @@ test('no campfire in the airship: the rest waits for the landing', async () => {
 
 test('no campfire aboard the canoe or ship: a rest under way stops, and is made ashore', async () => {
   const { WaterKind } = await import('../src/bigworld/water');
+  const { walk } = await import('../src/bigworld/sphere');
   const { g, w } = world();
   const W = w as unknown as Record<string, any>;
   startRest(g, w);
   assert.equal(w.resting_, true, 'resting on land');
   g.world!.vehicles = { m: 1, canoe: 1, ship: 1 };
   W.kindAt = () => WaterKind.Ocean;   // out on the open sea
+  // [ports] Aboard the ship means a voyage under way (it is boarded only where it is docked).
+  const far = walk(g.world!.p, g.world!.f, 5000).p;
+  g.world!.voyage = { from: { h: 'test', p: g.world!.p }, to: { h: 'test2', p: far }, name: 'Testport', route: [far] };
   g.hp = 0.2;
   for (let k = 0; k < 200; k++) {
     w.update(DT, 0);
@@ -213,6 +217,7 @@ test('no campfire aboard the canoe or ship: a rest under way stops, and is made 
   assert.equal(w.camp_.shown, false, 'the campfire scene is gone at sea');
   // Ashore again, still worn: the rest is made on land.
   delete W.kindAt;
+  g.world!.voyage = undefined;
   g.hp = 0.2;
   let n = 0;
   while (!w.resting_ && n < 60) { w.update(DT, 0); n++; }

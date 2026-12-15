@@ -53,6 +53,8 @@ export interface GlobeScene {
   spot?: V3;
   /** Where the airship is parked (airship.ts): a little red balloon. */
   airship?: V3;
+  /** Where the ship is docked (ports.ts): a little sailing ship. */
+  ship?: V3;
   /** Animation clock (seconds) for waves, lava and the selection pulse. */
   time: number;
   /** 2026-12-10: the cloud layer over the lands not yet visited (updated by the caller). */
@@ -715,6 +717,15 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#d4584e'; ctx.fillRect(x - 4, y - 8, 9, 4);
     ctx.fillStyle = '#ffd34d'; ctx.fillRect(x - 4, y - 6, 9, 1);
     ctx.fillStyle = '#8a5a30'; ctx.fillRect(x - 2, y - 2, 5, 1);
+  }
+  // The docked ship (ports.ts): a little hull under a white sail.
+  const sp = s.ship && projectGlobe(v, s.ship);
+  if (sp) {
+    const x = Math.round(sp.x), y = Math.round(sp.y);
+    ctx.fillStyle = '#10121e'; ctx.fillRect(x - 6, y - 10, 13, 12);
+    ctx.fillStyle = '#f2ead8'; ctx.fillRect(x - 1, y - 9, 5, 6);
+    ctx.fillStyle = '#6e4a2e'; ctx.fillRect(x - 2, y - 9, 1, 7); ctx.fillRect(x - 5, y - 2, 11, 3);
+    ctx.fillStyle = '#4aa8d8'; ctx.fillRect(x - 5, y + 1, 11, 1);
   }
   // The Walk there goal: a flag (t384u).
   const goal = !s.route && s.dest && projectGlobe(v, s.dest);
