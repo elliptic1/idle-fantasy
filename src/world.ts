@@ -2526,7 +2526,7 @@ export class World {
   private checkStuck(idle: boolean) {
     const w = this.game.world!, d = w.dest;
     const atDest = !!d && Array.isArray(d.p) && (angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle) || this.destParked(d));
-    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight && !this.aboard
+    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
       && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
     // A pause (a look round, a talk) restarts the windows; only a real change of scene starts over.
     // Not looked at for a while (a fight, a drag, a scene: the autopilot was not running): start afresh.
