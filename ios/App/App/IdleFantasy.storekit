@@ -1,0 +1,147 @@
+{
+  "identifier": "8E1F3C2A",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "6760000001",
+      "localizations": [
+        {
+          "description": "Half a day, mostly gold",
+          "displayName": "Gold Sack",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gold.sack",
+      "referenceName": "Gold Sack",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "6760000002",
+      "localizations": [
+        {
+          "description": "A day, mostly gold",
+          "displayName": "Gold Chest",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gold.chest",
+      "referenceName": "Gold Chest",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6760000003",
+      "localizations": [
+        {
+          "description": "Three days, mostly gold",
+          "displayName": "Gold Vault",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gold.vault",
+      "referenceName": "Gold Vault",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "6760000004",
+      "localizations": [
+        {
+          "description": "Half a day, mostly XP",
+          "displayName": "XP Scroll",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.xp.scroll",
+      "referenceName": "XP Scroll",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "6760000005",
+      "localizations": [
+        {
+          "description": "A day, mostly XP",
+          "displayName": "XP Tome",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.xp.tome",
+      "referenceName": "XP Tome",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6760000006",
+      "localizations": [
+        {
+          "description": "Three days, mostly XP",
+          "displayName": "XP Grimoire",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.xp.grimoire",
+      "referenceName": "XP Grimoire",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "6760000007",
+      "localizations": [
+        {
+          "description": "A day of gold and XP, plus a gear item",
+          "displayName": "Hero Pack",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.timeskip.4h",
+      "referenceName": "Hero Pack",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6760000008",
+      "localizations": [
+        {
+          "description": "One time: a week of gold and XP, plus a gear item",
+          "displayName": "Starter Bundle",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.bundle.starter",
+      "referenceName": "Starter Bundle",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  },
+  "appPolicies": {
+    "eula": "",
+    "policies": [
+      {
+        "locale": "en_US",
+        "policyText": "",
+        "policyURL": ""
+      }
+    ]
+  }
+}
