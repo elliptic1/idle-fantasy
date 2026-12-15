@@ -267,7 +267,7 @@ Todd's feedback, first on 1.0 and again on the old level-based dev build: area c
 **Transitions that are not borders.** None of these may cut or fade to black:
 - **Interiors (§2.10, §2.11).** Entering, leaving and taking stairs freeze the last frame and dissolve it into the new view over 0.7 s. There is no iris and no title card. The place name arrives as a toast, and the dungeon's floor shows in the HUD label.
 - **Fast travel.** The party walks out for 1.2 s, the view dissolves into the arrival (party 6 tiles before the town, already walking in), and a toast names the town.
-- **Guardian and dungeon-boss wins.** A 1.5 s victory beat follows: the foe fades and the party walks on from where it stands.
+- **Guardian and dungeon-boss wins.** A 3.5 s victory beat (the heroes' victory dances) follows: the foe fades and the party walks on from where it stands.
 - **A wipe (§4.5).** The heroes fall and the view dims to at most 45%, never black. Then the view dissolves to the party getting up at camp.
 - Offline and timeskip are unaffected (no rendering).
 

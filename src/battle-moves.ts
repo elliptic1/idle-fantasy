@@ -108,11 +108,18 @@ export interface DanceStep { move: DanceMove; dur: number; side: -1 | 1 }
 export interface DanceFrame { face: Facing; pose: number; lift: number; dx: number }
 
 /**
- * A dance is at least this long (s): the longest victory beat (a guardian's 1.5 s plus the 0.7 s
- * world.ts holds the cheer on afterwards), so a dance never runs out mid-victory. Moves last
- * 0.3-0.46 s, so a normal win (0.45 + 0.7 s) shows three or four of them.
+ * A boss's victory beat (s): the foe fades and the four heroes dance before the payout (world.ts
+ * won()). Todd 2026-12-15: long enough to watch all four dances (was 1.5 s). Normal wins stay 0.45 s.
  */
-export const DANCE_MIN = 2.3;
+export const BOSS_VICTORY = 3.5;
+/** After the payout world.ts holds the cheer on this long (s) on the map. */
+export const VICTORY_HOLD = 0.7;
+/**
+ * A dance is at least this long (s): the longest victory beat (a boss's BOSS_VICTORY plus the
+ * VICTORY_HOLD afterwards), so a dance never runs out mid-victory. Moves last 0.3-0.46 s, so a
+ * normal win (0.45 + 0.7 s) shows three or four of them.
+ */
+export const DANCE_MIN = BOSS_VICTORY + VICTORY_HOLD;
 export const MOVE_MIN = 0.3, MOVE_MAX = 0.46;
 /** Upper bound on a dance's length (tests). */
 export const DANCE_MAX = DANCE_MIN + MOVE_MAX;

@@ -172,6 +172,17 @@ test('dances differ fight to fight and hero to hero, turn the heroes round, and 
   assert.deepEqual(M.makeDance(77, 2), M.makeDance(77, 2));
 });
 
+test('a boss win lasts long enough to watch the dances, and every dance outlasts it', () => {
+  // Todd 2026-12-15: the boss victory beat was 1.5 s, too short to see all four dances
+  assert.ok(M.BOSS_VICTORY >= 3.5, `boss beat ${M.BOSS_VICTORY}`);
+  assert.ok(M.DANCE_MIN >= M.BOSS_VICTORY + M.VICTORY_HOLD, 'no dance runs out before the cheer ends');
+  for (let fight = 0; fight < 20; fight++) for (let hero = 0; hero < 4; hero++) {
+    const d = M.makeDance(M.danceSeed(fight, hero), hero);
+    // the hero is still dancing (not in the held end pose) right up to the end of the boss cheer
+    assert.ok(M.danceLength(d) >= M.BOSS_VICTORY + M.VICTORY_HOLD);
+  }
+});
+
 test('a won fight: party.ts draws each hero dancing with directional sprites, a new dance next fight', () => {
   const g = E.newGame(0, 4242);
   P.setDanceFight(1000);

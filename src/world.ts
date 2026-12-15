@@ -1,3 +1,4 @@
+import { BOSS_VICTORY, VICTORY_HOLD } from './battle-moves';
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { HOLD_ARRIVE, holdView, newHold, STEER_MIN_TURN, tickHold, type HoldView, type SteerHold } from './bigworld/steerhold';
@@ -190,7 +191,6 @@ export function hash(seed: number, x: number, z: number) {
 const TRAVEL_OUT = 0.5, TRAVEL_IN = 0.8;
 /** Defeat sequence (design §4.5): heroes fall and fade, the screen dims, they reappear at camp. */
 const FALL = 1.4, DIM = 0.6, RISE = 0.8;
-const VICTORY_BEAT = 1.5;
 /** GB-137: where the campfire stands on the stage (canvas px), a little ahead of the party's feet. */
 const CAMP_AT = stageFeet(0, 0.9);
 /** Campfire scene points (fire sprite units at the stage hero scale) in canvas px / stage ground units. */
@@ -4188,7 +4188,7 @@ export class World {
 
   /** The last foe fell: a short beat (longer for bosses), then the payout. */
   private won(b: Battle) {
-    b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
+    b.done = b.foe.boss ? BOSS_VICTORY : 0.45;
     if (b.foe.boss) this.signals.sound('victory');
   }
 
@@ -4413,7 +4413,7 @@ export class World {
       return;
     }
     if (!won) return;
-    if (!b.swat && (!this.inside || this.inside.squad)) this.victoryT = 0.7;
+    if (!b.swat && (!this.inside || this.inside.squad)) this.victoryT = VICTORY_HOLD;
     // Every member counts as a kill (quests, achievements); the battle counts once for renown.
     for (const m of b.foes) {
       const type = m.look.special ?? ARCHETYPES[m.look.archetype] ?? 'Beast';
@@ -5913,7 +5913,7 @@ export class World {
     spellUnder(ctx, W, H);
     const objs: { y: number; draw: () => void }[] = [];
     const grp = b.foes.length > 1;
-    const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
+    const beat = b.foe.boss && b.done > 0 ? b.done / BOSS_VICTORY : 1;
     b.foes.forEach((m, j) => {
       if (!foeVisible(b, j)) return;
       const to = stageFeet(m.side, m.fwd);
