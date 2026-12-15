@@ -14,3 +14,5 @@
 .pg-cloud { display: flex; align-items: center; justify-content: space-between; gap: calc(3 * var(--px)); }
 .pg-cloud .px-btn { flex: none; }
 .pg-offer { display: grid; gap: calc(2 * var(--px)); padding-top: calc(2 * var(--px)); border-top: var(--px) dashed #ffffff55; }
+.pg-choice { display: grid; gap: calc(2 * var(--px)); margin-top: calc(3 * var(--px)); }
+.pg-choice small { display: block; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }

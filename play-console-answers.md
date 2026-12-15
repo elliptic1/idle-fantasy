@@ -71,6 +71,21 @@ What actually happens:
 
 Todd should confirm these answers against current guidance before submitting: [Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
 
+#### Changes for builds with Google Play Games (sign-in, achievements, cloud saves)
+
+From the build where `play-internal.yml` passes `VITE_PLAY_GAMES=1` and `-PplayGames=on`, the app uses the Play Games Services v2 SDK. Google's list of what it collects: [Play Games Services data disclosure](https://developer.android.com/games/pgs/data-collection). It collects the player's gamer identity (gamertag, avatar), SDK analytics and diagnostics automatically, and, as this game uses it, achievements, leaderboard scores and the saved game (the whole save: progress, party position, levels, gear). Update the form **before** the first such build reaches testers:
+
+| Field | Before | With Play Games |
+| --- | --- | --- |
+| Data collected | App interactions; Device or other IDs; Purchase history | Add **Personal info → User IDs** (Play Games player ID and gamertag), purpose **App functionality** (and Account management). Add **App activity → Other actions** (saved game progress, achievements, scores), purpose **App functionality**. Change **App info and performance → Diagnostics** from none to collected, purpose **Analytics** (the PGS SDK's own diagnostics). |
+| Data shared | None | **None** (Google runs Play Games as a service provider; the game reads only the signed-in player's own data). |
+| Required or optional? | Optional | The new types are **Optional**: the game works fully signed out and offline. |
+| Is data encrypted in transit? | Yes | Yes (Play Games uses HTTPS). |
+| Account creation | No accounts | Keep **No accounts**: the game has no accounts of its own; the Play Games profile belongs to the player's Google account. Todd to confirm (choosing "OAuth" would require an account-deletion URL). |
+| Data deletion request | Local storage | Add: players can delete their Play Games data for this game, cloud save included, from their Play Games profile settings or Google Account. |
+
+Also: the "no cloud-save SDKs" line under What actually happens no longer holds, and `docs/privacy.html` needs a paragraph on Google Play Games (gamertag, achievements, scores and the cloud save stored in the player's Play Games account, deleted from the Play Games profile).
+
 ### 2a. In-app products (create in Play Console → Monetize → Products → In-app products)
 
 All eight are one-time ("managed") products. Prices were approved by Todd. Grants scale with the player's current region, go into the XP and gold pools (nothing is auto-spent), and never unlock regions or bypass the offline cap and region gates. There are no loot boxes and no randomized paid rewards, and the game can be completed without paying.
