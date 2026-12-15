@@ -9,7 +9,7 @@ import { placesOf } from './places';
 import { ensureCamps } from './camps';
 import { cleanTownLife } from './town-life';
 import { migrateApproach } from './exploremode';
-import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
+import { angle, N, norm, RADIUS, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
 
@@ -71,6 +71,44 @@ export function rescueParty(seed: number, w: WorldSave | undefined, keepDest = f
   } catch (err) { console.error('could not rescue the party from a cliff', err); }
   return false;
 }
+
+/**
+ * Stuck-party safety net (world.ts checkUnstuck): a dry, walkable tile minR..maxR tiles from `p` that
+ * opens onto a wide walkable area (openArea, the same steps the route planner takes: no pocket in
+ * cliffs, no ledge it cannot climb down from), so the walk and the planner carry on from there.
+ * Prefers the half of the ring facing `prefer` (the way to the destination, or sideways), and the
+ * nearest such tile; falls back to any direction. Null if there is none. Never throws.
+ */
+export function unstuckSpot(seed: number, p: V3, prefer: V3, minR: number, maxR: number): V3 | null {
+  try {
+    const t = tileOf(norm(p));
+    for (const half of [true, false]) {
+      // Rings are in tile indices, which run up to ~1.4x denser than surface tiles near a face's corners: measure each.
+      for (let r = Math.floor(minR * 0.7); r <= Math.ceil(maxR * 1.45); r++) {
+        const ring: { i: number; j: number; q: V3; s: number }[] = [];
+        for (let k = 0; k < 8 * r; k++) {
+          const a = k / (8 * r) * Math.PI * 2, i = Math.round(t.i + Math.cos(a) * r), j = Math.round(t.j + Math.sin(a) * r);
+          if (i < 0 || j < 0 || i >= N || j >= N) continue;
+          const q = tileCenter(t.face, i, j), d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], far = angle(p, q) * RADIUS;
+          if (far < minR || far > maxR) continue;
+          const len = Math.hypot(d[0], d[1], d[2]) || 1;
+          const s = (d[0] * prefer[0] + d[1] * prefer[1] + d[2] * prefer[2]) / len;
+          if (half && s < 0) continue;
+          ring.push({ i, j, q, s });
+        }
+        ring.sort((a, b) => b.s - a.s);
+        for (const c of ring) {
+          const u = tileAt(seed, t.face, c.i, c.j);
+          if (BLOCKED[u] || WATER[u] || !openArea(seed, t.face, c.i, c.j, UNSTUCK_OPEN)) continue;
+          return c.q;
+        }
+      }
+    }
+  } catch (err) { console.error('could not find a spot to unstick the party', err); }
+  return null;
+}
+/** unstuckSpot: walkable tiles the landing must open onto (2.5x a cliff rescue's: room to walk on, not a ledge). */
+const UNSTUCK_OPEN = 400;
 
 /**
  * A walkable tile from which at least `need` walkable tiles can be reached (not a pocket in cliffs).
