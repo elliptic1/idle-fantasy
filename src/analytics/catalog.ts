@@ -119,6 +119,7 @@ export const EVENT_CATALOG = {
   place_visit: { trigger: 'Town / port / castle / dungeon visited (source = kind, outcome first | repeat | cleared)', req: ['source'], opt: ['landmark_id', 'outcome', 'zone', 'amount', 'level'] },
   npc_talk: { trigger: 'Player talks to an NPC (npc_id = role)', req: ['npc_id'], opt: ['source', 'zone', 'level'], perMinute: 10 },
   fast_travel: { trigger: 'Warp / fast travel (source town | port | camp)', req: ['source'], opt: ['zone', 'amount', 'level'] },
+  party_unstuck: { trigger: 'Stuck-party safety net warped the party aside (duration_s = free walking time stuck, amount = tiles hopped)', req: ['duration_s'], opt: ['zone', 'amount', 'level', 'party_level'], critical: true },
 
   // ---- quests --------------------------------------------------------------------------
   quest_start: { trigger: 'Quest accepted', req: ['quest_id'], opt: QUEST, critical: true },

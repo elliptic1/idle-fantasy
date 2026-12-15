@@ -112,6 +112,8 @@ function keepouts(seed: number): Keepout[] {
 /** The walk-only approaches (dungeons, caves, towers, ruins, volcanoes, lairs: WALK_IN; the Starforge:
  *  STORY_WALK), without the towns' small no-landing discs. Gem travel (gemtravel.ts) lands outside them. */
 export const walkOnlyZones = (seed: number): Keepout[] => keepouts(seed).filter(k => !k.town);
+/** The place p stands in (inside a town's, port's, castle's or shrine's walls), if any. */
+export const inPlace = (seed: number, p: V3) => keepouts(seed).find(k => k.town && angle(k.p, p) * RADIUS < k.r) ?? null;
 
 /** Why the airship may not land at p (null: it may). `near` limits the place checks (a planner's list). */
 export function landingVeto(seed: number, p: V3, near?: Keepout[]): string | null {

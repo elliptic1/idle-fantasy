@@ -50,7 +50,7 @@ import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, spriteFacing, walkGate } from './bigworld/facing';
 import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { CLIMB, G1 } from './bigworld/slopes';
-import { mountainLanding, rescueParty } from './bigworld/migrate';
+import { mountainLanding, rescueParty, unstuckSpot } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
@@ -296,6 +296,22 @@ export const SHOVE_LEVEL = 5;
 export const SHOVE_TILES = 10, SHOVE_SECS = 6;
 /** Dead ends (noteDeadEnd): a route back to where the last began counts within this long (s) of it; kept off this long (s). */
 export const DEAD_END_LAP = 300, DEAD_END_SECS = 20 * 60;
+/**
+ * Stuck-party safety net (checkUnstuck, Todd 2026-12-15): the player cannot steer the party out of a
+ * dead end, so a party that stays within UNSTUCK_RADIUS tiles of one spot for UNSTUCK_SECS seconds of
+ * free walking is warped UNSTUCK_HOP_MIN..UNSTUCK_HOP_MAX tiles aside to open ground and walks on.
+ * - Only free walking time counts (the stuck detector's own test, walkFree): fights, towns and
+ *   interiors, shops, chests, chats, cutscenes, rests, vehicles, travel, a held stop at the destination,
+ *   the player steering, and a paused or backgrounded game (no update, no clock) add nothing.
+ * - 180 s: the stuck detector (checkStuck) escalates every STUCK_WINDOW (10 s) and has tried replans,
+ *   the other side, fighting through and dropping every side goal many times over by then; the longest
+ *   deliberate outdoor waits (a boss door, a shop counter) are 60-90 s and are not free walking anyway.
+ * - 12 tiles: even the slowest ground (TILE_SPEED 0.45 x SPEED 2.25, ~1 tile/s) covers ~180 tiles in
+ *   that time, and a switchback climb or a step round a group drifts well past 12 tiles long before;
+ *   circling on a path or pushing at a range a few tiles across stays inside it.
+ * - The hop clears the stuck circle (12 + 4) and looks up to 60 tiles out for open ground.
+ */
+export const UNSTUCK_SECS = 180, UNSTUCK_RADIUS = 12, UNSTUCK_HOP_MIN = 16, UNSTUCK_HOP_MAX = 60;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean, act = 0) {
@@ -2241,6 +2257,7 @@ export class World {
       if (this.inside) return 0;
       if (!this.hold) this.steerToDest(idle);
       this.checkStuck(idle || !!this.hold);
+      this.checkUnstuck(idle);   // (a held heading is the player steering: no walking time)
       const cd = this.campDetour, hg = this.healGoal;
       if (idle && hg) {
         // Off to heal (vitals.ts needsCare): straight for the church, camp or spring.
@@ -2601,10 +2618,7 @@ export class World {
    * danger and the party is not off to heal, else walk on through it); then drop every side goal.
    */
   private checkStuck(idle: boolean) {
-    const w = this.game.world!, d = w.dest;
-    const atDest = !!d && Array.isArray(d.p) && (angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle) || this.destParked(d));
-    const free = idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
-      && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
+    const free = this.walkFree(idle);
     // A pause (a look round, a talk) restarts the windows; only a real change of scene starts over.
     // Not looked at for a while (a fight, a drag, a scene: the autopilot was not running): start afresh.
     const gap = this.clock - this.stuckSeen > 2.5;
@@ -2631,6 +2645,55 @@ export class World {
       return;
     }
     this.escalateStuck(++this.stuckLevel, net, STUCK_WINDOW);
+  }
+
+  /** Free to walk on its own: no fight, scene, stop, chat, rest or held stop at the destination (checkStuck, checkUnstuck). */
+  private walkFree(idle: boolean) {
+    const d = this.game.world!.dest;
+    const atDest = !!d && Array.isArray(d.p) && (angle(d.p, this.pos) * RADIUS < 6 && (!!d.hold || d.id === 'explore:rest' || !!d.armory || !!d.vehicle) || this.destParked(d));
+    return idle && !this.battle && !this.resting && !this.opening && !this.vscene && !this.arrival && !this.chat && !this.flight
+      && !this.travel && !this.lookout && !this.inside && !this.defeat && this.clock >= this.pauseUntil && !atDest;
+  }
+
+  /** Stuck-party safety net: where the party's circle is centred, free walking seconds spent in it, and when it was last looked at. */
+  private unstuck: { p: V3; secs: number; seen: number } | null = null;
+
+  /**
+   * Stuck-party safety net (UNSTUCK_SECS): the stuck detector only re-plans, and when that never gets
+   * the party out (a range it cannot pass, a loop on a path) the game is over, as the player cannot
+   * steer it out. Leaving the circle by any means (walking, a fight's chase, a warp) starts it afresh.
+   */
+  private checkUnstuck(idle: boolean) {
+    const u = this.unstuck;
+    // Leaving the circle, or a long break from walking (a town visit, a rest: real progress), starts afresh.
+    if (!u || angle(u.p, this.pos) * RADIUS > UNSTUCK_RADIUS || this.clock - u.seen > 30) { this.unstuck = { p: this.pos, secs: 0, seen: this.clock }; return; }
+    // Called about once a second; a longer gap (paused, a scene) is not walking time.
+    const dt = Math.min(this.clock - u.seen, 2);
+    u.seen = this.clock;
+    if (!this.walkFree(idle)) return;
+    u.secs += dt;
+    if (u.secs >= UNSTUCK_SECS) this.warpUnstuck(u.p, u.secs);
+  }
+
+  /** Warp a stuck party aside to open ground it can walk on from; log it (decision log, analytics). */
+  private warpUnstuck(centre: V3, secs: number) {
+    const w = this.game.world!, d = w.dest, from = this.pos;
+    const to = d && Array.isArray(d.p) ? d.p : this.healGoal?.p;
+    // The way on if there is one (often round the far side of what blocked it), else sideways.
+    const prefer = to && angle(to, from) * RADIUS > 1 ? bearingTo(from, to) : rightOf(from, w.f);
+    const land = unstuckSpot(this.game.seed, from, prefer, UNSTUCK_HOP_MIN, UNSTUCK_HOP_MAX);
+    this.unstuck = { p: this.pos, secs: 0, seen: this.clock };
+    if (!land) { this.decide('unstuck', `stuck ${Math.round(secs)} s within ${UNSTUCK_RADIUS} tiles, but no open ground within ${UNSTUCK_HOP_MAX} tiles`); return; }
+    const hop = angle(from, land) * RADIUS;
+    const fmt = (p: V3) => p.map(v => v.toFixed(5)).join(',');
+    this.decide('unstuck', `stuck ${Math.round(secs)} s within ${UNSTUCK_RADIUS} tiles of ${fmt(centre)}: warped ${hop.toFixed(1)} tiles from ${fmt(from)} to ${fmt(land)}`);
+    console.warn(`[unstuck] party stuck ${Math.round(secs)} s at ${fmt(from)} (region ${this.region}); warped ${hop.toFixed(1)} tiles to ${fmt(land)}`);
+    if (this.longOn) { this.longRoute?.cancel(); this.longOn = false; this.wantLong = -1; }
+    this.endDetour(); this.campDetour = null; this.seekTarget = null;
+    this.stuckLevel = 0; this.stuckRef = this.stuckLong = null;
+    this.jump(land, to && angle(to, land) * RADIUS > 1 ? bearingTo(land, to) : tangent(land, w.f));
+    this.unstuck = { p: this.pos, secs: 0, seen: this.clock };
+    this.events.emit('party_unstuck', { secs: Math.round(secs), hop: Math.round(hop), regionId: this.region, from, to: land });
   }
 
   private escalateStuck(level: number, net: number, secs: number) {

@@ -156,6 +156,7 @@ catalog entry are dropped at runtime. GA4 also collects `first_open`, `session_s
 | `place_visit` | Town / port / castle / dungeon visited (source = kind, outcome first / repeat / cleared) | **source**, landmark_id, outcome, zone, amount, level |  |
 | `npc_talk` | Player talks to an NPC (npc_id = role) | **npc_id**, source, zone, level | ≤10/min |
 | `fast_travel` | Warp / fast travel (source town / port / camp) | **source**, zone, amount, level |  |
+| `party_unstuck` | Stuck-party safety net warped the party aside (duration_s = free walking time stuck, amount = tiles hopped) | **duration_s**, zone, amount, level, party_level | critical |
 | `quest_start` | Quest accepted | **quest_id**, source, level, party_level, zone | critical |
 | `quest_objective_start` | A quest objective becomes current | **quest_id**, **objective_id**, source, level, party_level, zone |  |
 | `quest_objective_complete` | A quest objective completed | **quest_id**, **objective_id**, source, level, party_level, zone, duration_s |  |
