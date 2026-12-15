@@ -1325,7 +1325,7 @@ export class World {
     if (!w.vehicles?.m) this.migrateVehicles();
     if (this.vscene) this.updateVehicleScene(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
-    this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat, steering: !!steer });
+    this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat || !!this.vscene, steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
     if (this.lookout) { this.updateLookout(dt); return; }
     if (this.clock >= this.nextRegionCheck) {
@@ -3458,7 +3458,7 @@ export class World {
     const town = townName ?? vehicleQuest(this.game.seed, id).town.name, m = makerLines(id, town);
     this.vscene = { id, town, lines: m.lines, line: 0, t: 0, phase: 'talk', reveal: m.reveal, detail: m.detail };
     this.enemy = null; this.path = [];
-    this.scout.set('walk');
+    this.scout.dropFor();
     this.signals.sound('select');
   }
   private updateVehicleScene(dt: number) {
@@ -3829,7 +3829,7 @@ export class World {
       if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
       this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
       this.endHold(`tapped ${e.name}`);
-      if (this.scout.up) this.scout.set('walk');   // tapped from up high: come down and watch the charge
+      if (this.scout.up) this.scout.dropFor();   // tapped from up high: come down and watch the charge, then back up
       this.signals.sound('select');
       return true;
     }

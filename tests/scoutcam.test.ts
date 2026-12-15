@@ -1,8 +1,8 @@
 // t419u: the scout camera. Pinch out (or a two-finger drag up) climbs walking -> hilltop -> bird's-eye
-// -> the map; the map zoomed back in returns to bird's-eye; idle up high or a fight brings it down.
+// -> the map; the map zoomed back in returns to bird's-eye; a fight brings it down, and after it, back up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE_RETURN, layoutLabels, ScoutCam, scoutCamera, scoutReach } from '../src/bigworld/scoutcam';
+import { RESUME_WAIT, layoutLabels, ScoutCam, scoutCamera, scoutReach } from '../src/bigworld/scoutcam';
 import { CLOSE, PARTY_Y, rowAt } from '../src/bigworld/view3d';
 
 const run = (s: ScoutCam, secs: number, o: { battle?: boolean } = {}) => { for (let t = 0; t < secs; t += 1 / 30) s.step(1 / 30, o); };
@@ -43,37 +43,30 @@ test('a small nudge settles back on the nearest stop; the wheel settles on its o
   assert.equal(s.level, 1);
 });
 
-test('idle up high eases back to walking after ~8 s; steering keeps it up', () => {
+test('Todd 2026-12-15: up high it stays up; a fight, arrival or chat brings it down, then back to where it was', () => {
   const s = new ScoutCam();
   s.set('bird', true);
-  run(s, IDLE_RETURN - 1);
+  run(s, 60);
+  assert.equal(s.stop, 'bird', 'no drifting down on its own');
+  run(s, 3, { battle: true });
+  assert.equal(s.stop, 'walk');
+  run(s, 3);
+  assert.equal(s.stop, 'bird', 'back up once it is over');
+  // Tapped a foe from up high: down to watch the charge, kept down through the fight, then back up.
+  s.dropFor(); run(s, 2);
+  assert.equal(s.stop, 'walk');
+  run(s, 4, { battle: true }); run(s, 0.5);
   assert.equal(s.goal, 2);
-  run(s, 3);
-  assert.equal(s.goal, 0);
-  run(s, 3);
-  assert.equal(s.stop, 'walk');
+  // A drop for something that never came: back up after RESUME_WAIT.
   const t = new ScoutCam();
-  t.set('hill', true);
-  for (let k = 0; k < 30 * 20; k++) t.step(1 / 30, { steering: true } as never);
-  assert.equal(t.stop, 'hill');
-  // A tap on the ground counts as activity.
+  t.set('hill', true); t.dropFor(); run(t, 2);
+  assert.equal(t.stop, 'walk');
+  run(t, RESUME_WAIT);
+  assert.equal(t.goal, 1);
+  // The player pinching in meanwhile is their choice: no going back up.
   const u = new ScoutCam();
-  u.set('hill', true);
-  run(u, 6); u.touch(); run(u, 6);
-  assert.equal(u.goal, 1);
-});
-
-test('a battle auto-returns the camera to walking (and cancels a map handoff)', () => {
-  const s = new ScoutCam();
-  s.set('bird', true);
-  run(s, 0.5, { battle: true });
-  assert.equal(s.goal, 0);
-  run(s, 2);
-  assert.equal(s.stop, 'walk');
-  s.nudge(3); s.release();
-  s.step(1 / 30, { battle: true });
-  run(s, 2);
-  assert.equal(s.takeMap(), false);
+  u.set('bird', true); run(u, 1, { battle: true }); u.nudge(-0.2); u.release(); run(u, 3);
+  assert.equal(u.stop, 'walk');
 });
 
 test('the climb: hilltop ~4x higher and looking farther, bird\'s-eye high at ~45°, the party stays at its row', () => {

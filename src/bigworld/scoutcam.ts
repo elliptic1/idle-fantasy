@@ -1,16 +1,18 @@
 // Scout camera (t419u): from the walking view the player can rise into the air to look ahead. A pinch
 // out (or a two-finger drag up) eases the same 3D view through three stops: walking, hilltop (about 4x
 // higher, looking out toward the horizon) and bird's-eye (high, ~45°, far draw distance). Pulling past
-// bird's-eye hands over to the world map; zooming the map back in returns here. Idle for ~8 s, or a
-// fight starting, eases back down to walking. Pure state and camera math; world.ts draws it.
+// bird's-eye hands over to the world map; zooming the map back in returns here. A fight, an arrival or a
+// chat brings it down to walking, and once that is over it goes back up to where the player had it (Todd
+// 2026-12-15: "when it's done you should zoom back out to where I was"); it no longer drifts down on its
+// own. Pure state and camera math; world.ts draws it.
 import { camOf, type Cam } from './view3d';
 import { MapHandoff } from './maphandoff';
 
 export type ScoutStop = 'walk' | 'hill' | 'bird' | 'map';
 /** Levels of the stops (continuous in between): walk 0, hill 1, bird 2, the map handoff 3. */
 export const LEVEL: Record<ScoutStop, number> = { walk: 0, hill: 1, bird: 2, map: 3 };
-/** Seconds without input up high before the camera eases back to walking. */
-export const IDLE_RETURN = 8;
+/** A drop for something that never came (a tapped foe that fled): back up after this many seconds. */
+export const RESUME_WAIT = 6;
 /** Seconds after the last wheel step before the camera settles on the nearest stop. */
 const SETTLE = 0.35;
 /** Pinch factor to level: a pinch that halves the finger spread climbs about one stop. */
@@ -29,6 +31,10 @@ export class ScoutCam {
   private quiet = 0;
   private held = false;
   private mapAsk = false;
+  /** Where the player had the camera before something brought it down (0: nothing to go back to). */
+  private resume = 0;
+  private resumeT = 0;
+  private busySeen = false;
   /** Seconds input is ignored after coming back from the map (the rest of that pinch or wheel). */
   private lock = 0;
   /** The world <-> full-screen map switch: thresholds, hysteresis and cooldown (maphandoff.ts). */
@@ -46,7 +52,7 @@ export class ScoutCam {
   nudge(delta: number, held = true) {
     if (this.lock > 0) return;
     this.goal = Math.max(0, Math.min(LEVEL.map, this.goal + delta));
-    this.idle = 0; this.quiet = 0; this.held = held;
+    this.idle = 0; this.quiet = 0; this.held = held; this.resume = 0;   // the player's own choice now
   }
   /** A pinch spread change, as the chase zoom reads it (`f` < 1 fingers together = pull out = climb). */
   pinch(f: number) { if (f > 0) this.nudge(-Math.log2(f) * PER_OCTAVE); }
@@ -56,6 +62,12 @@ export class ScoutCam {
   set(stop: ScoutStop, instant = false) {
     this.goal = LEVEL[stop]; this.idle = 0; this.held = false;
     if (instant) this.level = this.goal;
+  }
+
+  /** Down to walking for something the player should watch (a charge, a scene); back up once it is over. */
+  dropFor() {
+    if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.bird, this.goal))); this.resumeT = 0; this.busySeen = false; }
+    this.set('walk');
   }
 
   private settle() {
@@ -69,13 +81,17 @@ export class ScoutCam {
    */
   step(dt: number, o: { battle?: boolean; steering?: boolean } = {}) {
     this.lock = Math.max(0, this.lock - dt);
-    if (o.battle && this.goal > 0) { this.goal = 0; this.mapAsk = false; this.held = false; }
+    if (o.battle) {
+      if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.bird, this.goal))); this.goal = 0; this.mapAsk = false; this.held = false; }
+      this.busySeen = true; this.resumeT = 0;
+    } else if (this.resume > 0 && (this.busySeen || (this.resumeT += dt) >= RESUME_WAIT)) {
+      this.goal = this.resume; this.resume = 0; this.busySeen = false; this.idle = 0;
+    }
     if (!this.held) {
       this.quiet += dt;
       if (this.quiet >= SETTLE && this.goal !== Math.round(this.goal) && this.goal < LEVEL.map) this.settle();
     }
     if (this.level >= 0.5 && !this.held && !o.steering && !this.mapAsk) this.idle += dt; else this.idle = 0;
-    if (this.idle >= IDLE_RETURN && this.goal > 0) { this.goal = 0; this.idle = 0; }
     const k = Math.min(1, dt * 3.2);
     this.level += (this.goal - this.level) * k;
     if (Math.abs(this.goal - this.level) < 0.004) this.level = this.goal;
@@ -93,7 +109,7 @@ export class ScoutCam {
   /** Back from the map (zoomed in past its closest view): bird's-eye. */
   fromMap() { this.set('bird', true); this.mapAsk = false; this.lock = 0.8; this.handoff.closed(); }
   /** The map opened (or is leaving by any path but the pinch back in): straight to walking, no easing. */
-  leaveMap() { this.set('walk', true); this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; this.handoff.opened(); }
+  leaveMap() { this.set('walk', true); this.resume = 0; this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; this.handoff.opened(); }
 
   /** Activity up high (a tap on the ground, a label) keeps the camera up. */
   touch() { this.idle = 0; }
