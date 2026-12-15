@@ -11,6 +11,7 @@ import { buildGearHD, type GearKey } from './gear-hd';
 import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, yawOf, type Dress, type View } from './hero-hd';
 import type { Facing } from './walk-facing';
+import { drawLantern, drawStaffLight, lightKindOf, type LightKind } from './lights';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
@@ -677,6 +678,7 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     ctx.imageSmoothingEnabled = false;
     if (o.prop) drawProp(ctx, o.prop, -2, 6, '#fff6d0', 0);   // carried low, clear of the face
     else ctx.drawImage(gearHD(o.gear!, res, 18), -4.5, -13.5, 18, 18);
+    if (o.light === 'staff' && !o.prop) drawStaffLight(ctx, 11, -11, o.clock ?? 0);   // [lights] the staff's head burns after dark
     ctx.restore();
   };
   // the shield: strapped to the left forearm (edge-on in profile), across the back walking away
@@ -691,6 +693,8 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   };
   // a ring (the trinket row's accessory): its gem on the left hand, where that hand is in view
   const ring = (at: [number, number]) => { if (o.ring && !o.shield) box(ctx, o.ring, at[0] - 0.5, at[1] - 0.5, 1, 1); };
+  // [lights] a lantern hanging from the off hand after dark (the magicians light their staffs instead)
+  const lantern = (at: [number, number]) => { if (o.light === 'lantern') drawLantern(ctx, at[0], at[1] + 1, o.clock ?? 0); };
   const top = adult ? -3 : 0;
   ctx.save();
   if (flip) ctx.scale(-1, 1);
@@ -708,18 +712,22 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     const farShield = () => shield([far[0] - 2.6, far[1] + 1.5], 0.6);
     if ((flip && !swap) || lowProp) weapon(far, false); else farShield();
     if (lowProp && !flip) farShield();
+    if (!flip) lantern(far);   // the off hand is the far one facing right: behind the body
     blitAt(ctx, s, res);
     if (flip && !swap) { shield([near[0] + 0.5, near[1] + 1.5], 0.6); ring(near); } else if (!lowProp) weapon(near, false);
+    if (flip) lantern(near);
   } else if (view === 'front') {
     blitAt(ctx, s, res);
     const off = hdOffGrip(p, adult);
     shield([off[0] + 0.5, off[1] + 1], 1);                // the left arm is on screen-right
     ring(off);
+    lantern(off);
     weapon(hdGrip(p, adult, 'front'), true);
   } else if (view === 'back') {
     blitAt(ctx, s, res);
     shield([0, -7 + top + bob], 1);                        // slung across the back, below the head
     ring(hdOffHand(p, adult));
+    lantern(hdOffHand(p, adult));
     weapon(hdGrip(p, adult, 'back'), false);
   } else {
     // 3/4 views: as built the screen-right arm is the far one (behind the body). front3 (down-right)
@@ -735,17 +743,17 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
       if (wFar) weapon(wAt, wSide < 0);
       blitAt(ctx, s, res);
       shield([yawOf(view).s * -2.6, -7 + top + bob], 0.85);   // across the back, which turns toward the camera's side
-      if (wFar) ring(offAt); else weapon(wAt, wSide < 0);   // the off hand is the near one when the weapon is far
+      if (wFar) { ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);   // the off hand is the near one when the weapon is far
     } else {
-      if (wFar) weapon(wAt, wSide < 0); else shield([offAt[0] + 0.5, offAt[1] + 1], 0.75);
+      if (wFar) weapon(wAt, wSide < 0); else { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); lantern(offAt); }
       blitAt(ctx, s, res);
-      if (wFar) { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); ring(offAt); } else weapon(wAt, wSide < 0);
+      if (wFar) { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);
     }
   }
   ctx.restore();
 }
 /** What a hero walks about with: the weapon icon (or the job's bow / harp) and a shield if one is equipped. */
-export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string }
+export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string; /** [lights] what the hero lights after dark (lights.ts). */ light?: LightKind }
 /** Hero i's walking kit from its gear rows (weapon row 0, a shield on the armour row), the same as the overworld party. */
 export function heroKit(g: Game, i: number): WalkerKit {
   const prop = jobOf(g.heroes[i].job).look.prop;
@@ -754,6 +762,7 @@ export function heroKit(g: Game, i: number): WalkerKit {
     shield: gearType(g, i * 3 + 1) === 'shield' ? item(g, i * 3 + 1, g.gear[i * 3 + 1], false) : undefined,
     prop,
     ring: ringGem(g, i) ?? undefined,
+    light: lightKindOf(g.heroes[i].job),
   };
 }
 /** The gem colour of hero i's ring (its trinket row), or null when the trinket is a cloak. */

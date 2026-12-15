@@ -1,0 +1,205 @@
+// Cast shadows and the party's light (Todd 2026-12-14: "Make sure the shadows are accurate with regard
+// to the trees, all the people, everything on the map, everything on the land, the rocks, and animals").
+//
+// One light casts at a time: the sun by day, the party's lanterns and staffs after dark. Every standing
+// sprite (trees, rocks, peaks, reeds, landmarks, chests, monsters, townsfolk, wildlife, the heroes)
+// throws its silhouette onto the ground: from the sun, all one way, long at sunrise and sunset and short
+// at noon; from the party's lights, away from the party, longer the farther out it stands, fading at the
+// edge of the light. Shadows are drawn on the ground, under every sprite, into one layer, so two
+// overlapping shadows do not darken twice.
+//
+// Ground space is the camera's: lat (tiles to the right) and d (tiles ahead, depth). The party stands at
+// lat 0, d = cam.dp.
+import { colAt, pxAt, rowAt, type Cam } from './view3d';
+import type { LightKind } from '../lights';
+
+/** How far the party's lights reach (tiles): ground lit and shadows cast within it. */
+export const LAMP_REACH = 7;
+/** Sun shadows are drawn this far ahead of the camera (tiles); they fade out over the last FADE. */
+export const SUN_REACH = 34, SUN_FADE = 8;
+
+export interface Light {
+  kind: 'sun' | 'lamp';
+  /** Overall shadow darkness 0..1. */
+  a: number;
+  /** Sun: the ground direction shadows fall (unit, camera ground space) and their length per height. */
+  ul: number; ud: number; len: number;
+}
+
+/**
+ * Which light casts this frame and how strongly. `sunElev` / `sunAz` in degrees, `camBearing` the
+ * compass bearing of the camera's forward (degrees), `cloud` 0..1, `party` the party's lights 0..1.
+ */
+export function castingLight(sunElev: number, sunAz: number, camBearing: number, cloud: number, party: number): Light | null {
+  const sunA = 0.34 * Math.max(0, Math.min(1, sunElev / 8)) * (1 - 0.85 * cloud);
+  const lampA = 0.75 * party;
+  if (Math.max(sunA, lampA) < 0.03) return null;
+  if (lampA >= sunA) return { kind: 'lamp', a: lampA, ul: 0, ud: 0, len: 0 };
+  // Toward the sun on the ground (lat, d); the shadow falls the other way.
+  const rel = (sunAz - camBearing) * Math.PI / 180;
+  const len = Math.min(2.6, Math.max(0.35, 1 / Math.tan(Math.max(4, sunElev) * Math.PI / 180)));
+  return { kind: 'sun', a: sunA, ul: -Math.sin(rel), ud: -Math.cos(rel), len };
+}
+
+/**
+ * The shadow of a caster with its feet at camera ground (lat, d): the ground direction it falls, its
+ * length per unit of height, and its darkness 0..1 (before the light's own), or null for none.
+ */
+export function shadowOf(L: Light, cam: Cam, lat: number, d: number): { ul: number; ud: number; len: number; a: number } | null {
+  if (L.kind === 'sun') {
+    if (d > cam.dp + SUN_REACH || d < 0.8) return null;
+    const a = Math.min(1, (cam.dp + SUN_REACH - d) / SUN_FADE);
+    return a > 0.02 ? { ul: L.ul, ud: L.ud, len: L.len, a } : null;
+  }
+  const dl = lat, dd = d - cam.dp, r = Math.hypot(dl, dd);
+  if (r > LAMP_REACH || r < 0.5) return null;
+  // A lantern held at about a third of a person's height: the farther out, the longer the shadow.
+  const len = Math.min(3.2, 0.45 + r / 2.2);
+  const a = Math.min(1, (LAMP_REACH - r) / 2.5);
+  return { ul: dl / r, ud: dd / r, len, a };
+}
+
+/**
+ * The canvas transform (a, b, c, d, e, f, logical px) that lays a sprite drawn with its feet at the
+ * origin flat on the ground as its shadow: its width stays across the screen, its height runs along
+ * the ground direction (ul, ud), `len` tiles per tile of height. `x, y` the feet on screen, `k` the
+ * sprite's scale, `dd` its depth.
+ */
+export function shadowMatrix(cam: Cam, x: number, y: number, dd: number, k: number, s: { ul: number; ud: number; len: number }): [number, number, number, number, number, number] {
+  const e = 0.5, lat = (x - colAt(cam, dd, 0)) * dd / cam.f;
+  // One tile along the ground direction, on screen.
+  const x1 = colAt(cam, dd + s.ud * e, lat + s.ul * e), y1 = rowAt(cam, dd + s.ud * e) - rowAt(cam, dd);
+  const vx = (x1 - x) / e, vy = y1 / e;
+  // One sprite pixel of height is k / pxAt tiles tall.
+  const t = k / pxAt(cam, dd) * s.len;
+  return [k, 0, -vx * t, -vy * t, x, y];
+}
+
+/** Camera ground lateral offset (tiles) of a screen x at depth d. */
+export const latAt = (cam: Cam, x: number, d: number) => (x - colAt(cam, d, 0)) * d / cam.f;
+
+export interface Caster {
+  x: number; y: number; d: number; k: number;
+  /** Draw the sprite's silhouette with its feet at the origin (any colour: the layer flattens it to shadow). */
+  draw: (ctx: CanvasRenderingContext2D) => void;
+  /** Clip by the terrain in front (false for sprites that are never hidden: the party). */
+  clip: boolean;
+  /** One of the party (holds the light: casts no shadow from it). */
+  party?: boolean;
+}
+
+/** The colour the ground goes in shadow (a cool dark, multiplied by the night tint later). */
+const SHADOW_RGB = '12,16,34';
+
+/**
+ * Draw every caster's shadow into `layer` (cleared here) and lay it over the ground on `ctx`.
+ * `clipOcc` clips a column range to what is in front at a depth (ground3d.ts).
+ */
+export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement, base: number, cam: Cam, L: Light, casters: Caster[],
+  clipOcc: (c: CanvasRenderingContext2D, x0: number, x1: number, d: number) => void) {
+  const sx = layer.getContext('2d')!;
+  sx.setTransform(1, 0, 0, 1, 0, 0);
+  sx.globalCompositeOperation = 'source-over';
+  sx.clearRect(0, 0, layer.width, layer.height);
+  let n = 0;
+  for (const c of casters) {
+    if (c.party && L.kind === 'lamp') continue;
+    const lat = latAt(cam, c.x, c.d);
+    const s = shadowOf(L, cam, lat, c.d);
+    if (!s) continue;
+    const m = shadowMatrix(cam, c.x, c.y, c.d, c.k, s);
+    sx.save();
+    sx.setTransform(base, 0, 0, base, 0, 0);
+    if (c.clip) {
+      // The shadow reaches sideways as far as a tall tree's would (128 sprite px of height).
+      const reach = Math.abs(m[2]) * 128 + 40 * c.k;
+      // A shadow falling toward the camera lies on nearer ground: clip at its nearest point, not the feet.
+      const near = Math.min(0, s.ud) * s.len * 100 * c.k / pxAt(cam, c.d);
+      clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near);
+    }
+    sx.globalAlpha = s.a;
+    sx.transform(...m);
+    sx.imageSmoothingEnabled = false;
+    c.draw(sx);
+    sx.restore();
+    n++;
+  }
+  if (!n) return 0;
+  // Every pixel drawn becomes shadow, keeping its alpha (so one sprite's overlapping parts and two
+  // overlapping shadows never darken twice past the strongest).
+  sx.setTransform(1, 0, 0, 1, 0, 0);
+  sx.globalCompositeOperation = 'source-in';
+  sx.globalAlpha = 1;
+  sx.fillStyle = `rgb(${SHADOW_RGB})`;
+  sx.fillRect(0, 0, layer.width, layer.height);
+  sx.globalCompositeOperation = 'source-over';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = L.a;
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+  return n;
+}
+
+/**
+ * The night light map: the scene's tint everywhere, the party's lights adding back toward full colour
+ * round each lantern and staff (and a beam ahead from a staff), for the multiply pass. `tint` 0..255
+ * rgb, `lights` the lights on screen (logical px), `feetY` the party's feet row, `pxTile` screen px per
+ * tile at the party, `beam` the ground points ahead of the party a staff's light reaches (screen px).
+ */
+export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number, tint: number[], level: number,
+  lights: { x: number; y: number; kind: LightKind }[], feetY: number, pxTile: number, beam: { x: number; y: number }[] | null) {
+  lx.setTransform(1, 0, 0, 1, 0, 0);
+  lx.globalCompositeOperation = 'source-over';
+  lx.globalAlpha = 1;
+  lx.fillStyle = `rgb(${tint.join(',')})`;
+  lx.fillRect(0, 0, w, h);
+  if (level <= 0 || !lights.length) return;
+  lx.globalCompositeOperation = 'lighter';
+  // Warm lamplight: adds back most of what the night took (a little less blue).
+  const add = (k: number) => `rgba(${Math.round((255 - tint[0]) * k)},${Math.round((255 - tint[1]) * k * 0.86)},${Math.round((255 - tint[2]) * k * 0.6)},1)`;
+  // The pool on the ground round the party (each light adds a share; perspective flattens it).
+  const n = lights.length, cx = lights.reduce((t, l) => t + l.x, 0) / n;
+  const pool = (x: number, y: number, r: number, k: number) => {
+    lx.save();
+    lx.translate(x, y);
+    lx.scale(1, 0.55);
+    const g = lx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, add(k));
+    g.addColorStop(0.5, add(k * 0.7));
+    g.addColorStop(1, add(0));
+    lx.fillStyle = g;
+    lx.fillRect(-r, -r, 2 * r, 2 * r);
+    lx.restore();
+  };
+  pool(cx, feetY, LAMP_REACH * pxTile * 1.3, 0.9 * level);
+  // Each light's own glow where it hangs (lights up the carrier and those beside it).
+  for (const l of lights) {
+    const r = (l.kind === 'staff' ? 2.2 : 1.6) * pxTile;
+    const g = lx.createRadialGradient(l.x, l.y, 0, l.x, l.y, r);
+    g.addColorStop(0, add(0.6 * level));
+    g.addColorStop(1, add(0));
+    lx.fillStyle = g;
+    lx.fillRect(l.x - r, l.y - r, 2 * r, 2 * r);
+  }
+  // A staff's light shoots ahead: a cone along the ground in front of the party.
+  if (beam && beam.length >= 3) {
+    const s = lights.find(l => l.kind === 'staff');
+    if (!s) { lx.globalCompositeOperation = 'source-over'; return; }
+    const far = beam[Math.floor(beam.length / 2)];
+    const g = lx.createLinearGradient(s.x, feetY, far.x, far.y);
+    g.addColorStop(0, add(0.85 * level));
+    g.addColorStop(0.6, add(0.5 * level));
+    g.addColorStop(1, add(0));
+    lx.fillStyle = g;
+    lx.beginPath();
+    lx.moveTo(s.x, feetY);
+    for (const q of beam) lx.lineTo(q.x, q.y);
+    lx.closePath();
+    lx.fill();
+  }
+  lx.globalCompositeOperation = 'source-over';
+}
+
+/** The party's lights 0..1 for the darkness (out at dusk, full by night). */
+export const partyLightLevel = (night: number, warm: number) => Math.max(0, Math.min(1, (night - 0.12) / 0.4 + warm * 0.25));

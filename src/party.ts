@@ -1,3 +1,4 @@
+import { drawLantern, drawStaffLight, lightKindOf } from './lights';
 import { logical } from './projection';
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
 //
@@ -1071,6 +1072,9 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   // the ring (trinket row) on the off hand, as the walker shows it from every side (2026-12-14)
   const gem = hd && !shieldImg ? ringGem(g, i) : null;
   if (gem) { const [ox, oy] = heroOffHand(p, adult); box(ctx, gem, ox - 0.5, oy - 0.5, 1, 1); }
+  // [lights] a lantern in the off hand after dark (the magicians light their staffs instead)
+  const light = lightKindOf(job);
+  if (light === 'lantern' && !blocking) { const [ox, oy] = hd ? heroOffHand(p, adult) : [-9, -13]; drawLantern(ctx, ox, oy + 1, clock); }
   if (dress.rank >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
     if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);
@@ -1146,6 +1150,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     ctx.rotate(angle);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(weaponImg, -4, -12, 16, 16);   // 16 local: a 32 / 48 px hi-res raster (1:1 at hero scale 1 / 1.5), or the 24 px icon
+    if (light === 'staff') drawStaffLight(ctx, 10, -10, clock);   // [lights] the staff's head burns after dark
     ctx.restore();
   } else if (prop) {
     // [jobs] bow / harp in hand; the bowstring pulls back during the shot

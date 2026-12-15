@@ -78,6 +78,8 @@ import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as W
 import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/layer';   // [lively] flowers, farms, folk at work
 import { actPose, drawHeld } from './bigworld/ambient/art';
 import { logTalk } from './bigworld/talk-log';
+import { castingLight, drawLightMap, drawShadows, partyLightLevel, type Caster, type Light as ShadowLight } from './bigworld/shadows';
+import { litPoints, setPartyLights } from './lights';
 import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
@@ -801,6 +803,13 @@ export class World {
   private precipTurn = 0;
   /** The camera's total turn (radians, + = right) and last compass bearing: the sky and air follow it. */
   private skyYaw = 0;
+  /** [shadows] This frame's casting light (sun or the party's lights), the sprites that cast, the shadow layer. */
+  private shadowLight: ShadowLight | null = null;
+  private casters: Caster[] = [];
+  private shadowLayer: HTMLCanvasElement | null = null;
+  /** [lights] The party's lanterns and staffs 0..1, the light map canvas, and a staff's beam ahead (screen points). */
+  private partyLv = 0;
+  private lightMap: HTMLCanvasElement | null = null;
   private lastViewAz: number | null = null;
   /** Held biome for the music blend: hands over at mix 0.6, back below 0.4 (design §2.8). */
   private musicBiome = -1;
@@ -1687,7 +1696,7 @@ export class World {
    * The KO sled on the overworld (sled.ts): behind the rearmost one or two haulers (the party walks up
    * the screen, so behind is nearer the camera), roped to their hands.
    */
-  private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
+  private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void,
     haul: { x: number; y: number; d: number; k: number }[], riders: number[], anchor: { x: number; y: number; d: number } | null = null) {
     const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2), down = { x: 0, y: 1 };
     const k0 = rear[0].k, x0 = anchor ? anchor.x : rear.reduce((t, h) => t + h.x, 0) / rear.length, y0 = anchor ? anchor.y : rear[0].y + SLED_GAP * k0;
@@ -4704,8 +4713,16 @@ export class World {
     const tr = tintMul(t.map(v => Math.round(v / sum)), this.skyTint), fr = tintMul(f.map(v => Math.round(v / sum)), this.skyTint);
     fa /= sum;
     ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = `rgb(${tr.join(',')})`;
-    ctx.fillRect(0, 0, W, H);
+    if (this.partyLv > 0 && litPoints.length && this.heroAt[0]) {
+      // [lights] After dark the party's lanterns and staffs light the ground round them (and ahead).
+      this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
+      const cam = this.camera, feetY = this.heroAt.reduce((t, h) => t + (h?.y ?? 0), 0) / this.heroAt.filter(Boolean).length;
+      drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, litPoints, feetY, pxAt(cam, cam.dp), this.staffBeam(cam));
+      ctx.drawImage(this.lightMap, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = `rgb(${tr.join(',')})`;
+      ctx.fillRect(0, 0, W, H);
+    }
     ctx.globalCompositeOperation = 'source-over';
     // A light veil of the region's fog low on the screen (the distance haze is in the ground itself).
     const g = ctx.createLinearGradient(0, H - 70, 0, H);
@@ -4713,6 +4730,20 @@ export class World {
     g.addColorStop(1, `rgba(${fr.join(',')},${(fa * 0.6).toFixed(3)})`);
     ctx.fillStyle = g;
     ctx.fillRect(0, H - 70, W, 70);
+  }
+
+  /** [lights] The ground a staff's light shoots across ahead of the party (screen points, a fan), or null. */
+  private staffBeam(cam: Cam) {
+    if (!litPoints.some(l => l.kind === 'staff')) return null;
+    const b = this.bodyRel;
+    if (Math.cos(b) < 0.2) return null;   // walking toward the camera: the beam is behind the party
+    const pts: { x: number; y: number }[] = [];
+    for (let j = -2; j <= 2; j++) {
+      const a = b + j * 0.14, r = 9;
+      const d = cam.dp + r * Math.cos(a), lat = r * Math.sin(a);
+      pts.push({ x: colAt(cam, d, lat), y: rowAt(cam, d, 0) });
+    }
+    return pts;
   }
 
   /** Region-tinted haze colour and strength from the ambient biome weights. */
@@ -4857,6 +4888,11 @@ export class World {
     this.lastViewAz = viewAz;
     if (this.skyDebug) this.drawSkyDebug(viewAz, bowA, cam.f);
     this.lamps.length = 0;
+    // [shadows] This frame's casting light: the sun by day, the party's lanterns and staffs after dark.
+    this.casters.length = 0;
+    this.partyLv = this.inside ? 0 : partyLightLevel(this.light.night, this.light.warm);
+    this.shadowLight = castingLight(this.sun.elev, this.sun.az, viewAz, this.weather.cloud, this.partyLv);
+    setPartyLights(this.partyLv, true);
 
     const objs: { d: number; draw: () => void }[] = [];
     /** Screen spot of a chart point standing on the ground (`lift` tiles above it). */
@@ -4868,10 +4904,12 @@ export class World {
     };
     const projQ = (q: V3) => { const c = chart.toChart(q); return c ? proj(c.x, c.y) : null; };
     /** Queue a billboard at a spot, scaled by `k`; clipped by nearer terrain unless `free`. */
-    const at = (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias = 0, free = false) => {
+    // [shadows] `cast` draws the sprite's silhouette (feet at the origin) for its shadow (bigworld/shadows.ts).
+    const at = (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias = 0, free = false, cast?: (c: CanvasRenderingContext2D) => void, party = false) => {
       if (!s || s.x < -48 || s.x > W + 48 || s.y < -4 || s.y > H + 80) return;
       const occ = free ? H : g3.occAt(s.x, s.d - 0.6);
       if (occ < s.y - 90 * k) return;
+      if (cast && this.shadowLight) this.casters.push({ x: s.x, y: s.y, d: s.d, k, draw: cast, clip: !free, party });
       objs.push({ d: s.d - bias, draw: () => {
         ctx.save();
         // Clipped column by column by what stands in front (a house corner cuts it where it stands).
@@ -4920,7 +4958,7 @@ export class World {
           const m = ctx.getTransform();   // lit windows after the night tint (t389u)
           for (const [wx, wy] of TOWN_WINDOWS) this.lamps.push({ x: (m.e + m.a * wx) / BASE, y: (m.f + m.d * wy) / BASE, k: m.a / BASE });
         }
-      });
+      }, 0, false, c => { c.globalAlpha *= la; poiSprite(c, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec); });
     }
     const sf = this.stageK;
     // [fieldtap] What can be tapped this frame: rings at the feet, small tags, a hop when tapped.
@@ -4963,12 +5001,12 @@ export class World {
           }
           for (let j = g0.length - 1; j >= 0; j--) {
             const m = g0[j], fm = this.foeMap[j];
-            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false, moving)));
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, m.look, this.clock + j * 0.37, false, moving); });
           }
         } else {
           const k = s.k * (e.look.size === 1 ? 0.85 : 1);
           this.foeMap = [{ x: s.x, y: s.y, k }];
-          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)));
+          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, e.look, this.clock, false, moving); });
         }
       }
     }
@@ -4976,12 +5014,12 @@ export class World {
     for (const st of this.stashes) {
       if (st.kind !== 'stash') continue;
       const s = projQ(st.propP);
-      if (s && s.x > -32 && s.x < W + 32) at(s, s.k * 1.1, () => stashProp(ctx, st.prop, this.clock));
+      if (s && s.x > -32 && s.x < W + 32) at(s, s.k * 1.1, () => stashProp(ctx, st.prop, this.clock), 0, false, x => stashProp(x, st.prop, this.clock));
     }
     // Opened chests stay where they were, open and empty: scenery (no glint, marker, ring or tap).
     for (const c of openChestsShown(g, this.opening?.p)) {   // the reveal draws the one opening now
       const s = projQ(c.p);
-      if (s && s.x > -24 && s.x < W + 24) at(s, s.k * 0.9, () => { ctx.save(); ctx.globalAlpha *= openChestAlpha(c); chest(ctx, true, c.tier, true); ctx.restore(); });
+      if (s && s.x > -24 && s.x < W + 24) at(s, s.k * 0.9, () => { ctx.save(); ctx.globalAlpha *= openChestAlpha(c); chest(ctx, true, c.tier, true); ctx.restore(); }, 0, false, x => { x.globalAlpha *= openChestAlpha(c); chest(x, true, c.tier, true); });
     }
     if (this.opening?.p) { const o = this.opening; at(projQ(o.p!), cam.heroScale * 0.9, () => this.treasureReveal.drawChest(ctx, o.tier)); }
     if (this.treasure) {
@@ -5009,7 +5047,7 @@ export class World {
         box(ctx, '#ffd75a', -2, y + 1, 5, 1);
         box(ctx, '#fff1a8', -1, y + 2, 3, 1);
         box(ctx, '#fff6c2', 0, y + 3, 1, 1);
-      });
+      }, 0, false, x => chest(x, false, t.tier));
     }
 
     // [fieldtap] Wayside folk: ambling about their homes, turning, an emote now and then; a ring and a tag when near.
@@ -5051,6 +5089,11 @@ export class World {
           ctx.font = `bold 8px ${PIXEL_FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = em.e === '\u2665' ? '#d04060' : '#2a2438';
           ctx.fillText(em.e, 0.5, y + 8);
         }
+      }, 0, false, c => {
+        const pose = actPose(n.act, this.clock, n.n & 7);
+        c.translate(0, -Math.round(pose.dy)); c.scale(1, pose.sy);
+        drawTownsperson(c, FOLK_LOOK[n.spec.kind] ?? { job: n.spec.job, hat: n.spec.hat }, ff.f, walking ? this.clock * 1.6 + (n.n & 3) * 0.25 : null, this.clock, n.n);
+        if (n.act || n.carry) drawHeld(c, n.act, n.carry, ff.f === 'right' ? 1 : ff.f === 'left' ? -1 : 0, this.clock + (n.n & 7) * 0.13);
       });
     }
 
@@ -5183,7 +5226,7 @@ export class World {
             drawHeroFacing(ctx, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
             if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
-          }, 0, true);
+          }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroFacing(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true);
         }
         if (sled && sled.riders.length && haul.length) {
           // The sled rides where the crew put it (chart point behind the pullers), moved as the pullers' own screen spots were (arrival, after a fight).
@@ -5192,11 +5235,18 @@ export class World {
           this.drawSledBehind(at, haul, sled.riders, anchor);
         }
       }
-      if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx));
+      if (this.resting && !this.campScene.shown) at(projQ(walk(p, right, 1.6).p), cam.heroScale, () => camp(ctx), 0, false, c => camp(c));
     }
     // Town and castle walls between the camera and the party, faint round them (the see-through ellipse,
     // ground3d.ts nearStructs): drawn just behind the heroes, so they stay in full view.
     if (g3.frontBox.x1 > g3.frontBox.x0) objs.push({ d: cam.dp + 1.2, draw: () => this.blitHi(1, g3.frontPx, g3.frontBox, 0.35) });
+    // [shadows] every standing sprite's shadow on the ground, under them all (not recording the lights: the party is drawn again for its own shadow)
+    if (this.shadowLight && this.casters.length) {
+      setPartyLights(this.partyLv, false);
+      this.shadowLayer ??= Object.assign(document.createElement('canvas'), { width: W * BASE, height: H * BASE });
+      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d) => g3.clipOcc(c, a, z, d));
+    }
+    setPartyLights(this.partyLv, true);
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
     // Dust puffs and pebbles from the heroes' feet while they climb.
     if (this.grit.length) {
@@ -5238,6 +5288,7 @@ export class World {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
+    setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
     if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
     this.drawHp();
     this.drawTalk();
@@ -5253,7 +5304,7 @@ export class World {
    * the other standing things, so terrain clips them and the night tint dims them. Fireflies are drawn
    * after the tint (they glow). Reduced motion: they stand still; struggling frames: half as many drawn.
    */
-  private drawWild(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void,
+  private drawWild(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void,
     proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number; k: number } | null, cam: Cam, dt: number, up: V3, sf: number) {
     this.wildGlows = 0;
     if (sf > 0.98 || this.travel || !this.game.world) return;
@@ -5300,7 +5351,7 @@ export class World {
         if (a.dir < 0) ctx.scale(-1, 1);
         ctx.drawImage(spr, -WILD_OX, -WILD_OY + hop);
         ctx.globalAlpha = 1;
-      }, 0, airborne);
+      }, 0, airborne, airborne ? undefined : c => { c.globalAlpha *= op; if (a.dir < 0) c.scale(-1, 1); c.drawImage(spr, -WILD_OX, -WILD_OY + hop); });
     }
   }
 
@@ -5444,6 +5495,8 @@ export class World {
       const hz = 1 - Math.exp(-Math.max(0, cd - 16) / 420);
       this.marks.push({ lm: q, d: cd, box: { x: x - Math.max(4, 16 * k), y: yb - Math.max(6, 34 * k), w: Math.max(8, 32 * k), h: Math.max(6, 34 * k) } });
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: q.name, x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2 });
+      const kk = Math.max(0.16, k);
+      if (this.shadowLight) this.casters.push({ x, y: yb, d: cd, k: kk, clip: true, draw: c => poiSprite(c, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id), this.lmSpec(q)) });
       objs.push({ d: cd, draw: () => {
         ctx.save();
         if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
@@ -5778,7 +5831,7 @@ export class World {
    * arc (a lone foe) or the low line (a group). Everything sorts by feet so nothing hides another.
    */
   /** The boat with the little crew in it (overworld at sea), at `alpha` (faded out while a fight is staged). */
-  private drawBoat(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number, alpha: number) {
+  private drawBoat(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number, alpha: number) {
     const ctx = this.ctx;
     at(bs, hs, () => {
       // Boarding and stepping off (boatT 0.5..1): the vessel rises from the water and fades in, and the
@@ -5805,7 +5858,7 @@ export class World {
   }
 
   /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
-  private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number) {
+  private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number) {
     const fl = this.flight!, ctx = this.ctx;
     at(bs ? { ...bs, d: bs.d + 0.2 } : null, hs, () => airshipShadow(ctx, fl.alt), 0, true);
     at(bs, hs, () => {
@@ -8008,6 +8061,7 @@ export class World {
       if (x + spr.w * k < 0 || x - spr.w * k > W || y < 0 || y - spr.h * k > H) continue;
       const occ = g3.occAt(x, cc.d - 0.6);
       if (occ < y - spr.h * k) continue;
+      if (this.shadowLight) this.casters.push({ x, y, d: cc.d, k, clip: true, draw: cx => { cx.globalAlpha *= alpha; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
       objs.push({ d: cc.d, draw: () => {
         ctx.globalAlpha = alpha;
         const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
@@ -8163,6 +8217,7 @@ export class World {
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
         n++;
+        if (this.shadowLight) this.casters.push({ x, y, d: c.d, k: ks, clip: true, draw: cx => { cx.globalAlpha *= la; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
         objs.push({ d: c.d, draw: () => {
           const w = spr.c.width * ks, hh = spr.c.height * ks;
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
