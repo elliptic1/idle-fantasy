@@ -2,7 +2,7 @@
 
 ## Finishing a task: ship it with `~/bin/if-integrate.sh` (mandatory)
 
-Work that is committed in a worktree but never reaches `big-world` is lost work
+Work that is committed in a worktree but never reaches `main` is lost work
 (audit 2026-12-10: finished branches sat unmerged for hours; threads raced each other's test runs).
 When your task is done, commit on your branch in your own worktree and run, as its own user unit:
 
@@ -12,17 +12,17 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
 
 **Merges are one at a time; Play builds are batched (Todd 2026-12-13).**
 
-- `if-integrate.sh` takes a machine-wide lock (one integration at a time), rebases onto `big-world`,
+- `if-integrate.sh` takes a machine-wide lock (one integration at a time), rebases onto `main`,
   runs the per-merge checks: `npx tsc --noEmit`, a web build (`vite build` to a temp dir) and the
   tests RELATED to your change (`scripts/related-tests.mjs`: changed tests, tests within 2 import
   hops of a changed file, long simulation tests only when 1 hop away, tests that name a changed
   file, smoke tests; the full suite when package/tsconfig/vite config change or most tests are
-  related; `--full` forces it). Then it fast-forwards `big-world` and pushes it to GitHub. Exit 0 means
+  related; `--full` forces it). Then it fast-forwards `main` and pushes it to GitHub. Exit 0 means
   merged and pushed; anything else is not done: read the message, fix, re-run. Never fast-forward
-  `big-world` by hand outside this script. Log: `~/if-integrate-log.txt`, details in `~/if-integrate-logs/`.
+  `main` by hand outside this script. Log: `~/if-integrate-log.txt`, details in `~/if-integrate-logs/`.
 - A push does **not** build. `~/bin/if-batch-build.sh` (systemd `--user` timer `if-batch-build.timer`,
   every 5 min, the only automatic dispatcher) starts `.github/workflows/play-internal.yml` once the
-  integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `big-world` has
+  integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `main` has
   commits newer than the last successful Play build. While merges keep flowing it still builds at
   most every ~45 min. One run = one batch: the FULL test suite (4 shards), the signed AAB, and only
   if every shard passes, the upload to the Play **internal** track as `0.0.<run number>`.
@@ -62,7 +62,7 @@ Player-note: The lava fields now have glowing lava pools and rivers
 - With no `Player-note:` anywhere the script guesses from the subjects (skips `chore:`/`test:`/
   `CI:`/`refactor:`/`docs:`/merge commits, commits touching only tools/, tests/, scripts/, docs,
   screenshots or CI, and subjects naming code like `HeldCounter: ...`), which is often clumsy.
-- Try it: `node scripts/whatsnew.mjs --base origin/big-world --out /tmp/wn` prints the notes for
+- Try it: `node scripts/whatsnew.mjs --base origin/main --out /tmp/wn` prints the notes for
   your commits. The run summary and the CI log show them under "What's new", and the "Report Play
   track state" step prints the batch's commits and the `releaseNotes` Play stored for each release.
 

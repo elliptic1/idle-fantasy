@@ -1,11 +1,11 @@
 name: Play internal testing
 
 # BATCHED Play builds (Todd 2026-12-13: "merge several things and then do one build"). Merges still land on
-# big-world one at a time through ~/bin/if-integrate.sh (typecheck + web build + related tests per merge),
+# main one at a time through ~/bin/if-integrate.sh (typecheck + web build + related tests per merge),
 # but a push no longer builds. The AOSP machine's timer (~/bin/if-batch-build.sh, if-batch-build.timer)
 # dispatches this workflow once the integration queue is empty (or at most every ~45 min while merges keep
-# flowing) and only when big-world has commits newer than the last successful run. Run by hand:
-#   ~/bin/if-batch-build.sh --now      (or: gh workflow run play-internal.yml --ref big-world)
+# flowing) and only when main has commits newer than the last successful run. Run by hand:
+#   ~/bin/if-batch-build.sh --now      (or: gh workflow run play-internal.yml --ref main)
 #
 # One run = one batch: the FULL test suite (4 shards) and the signed release AAB build run in parallel; only if
 # every shard passes does the AAB go to the Google Play INTERNAL testing track (no review; never promotes to
@@ -13,8 +13,8 @@ name: Play internal testing
 # and commit list still start from the last build that reached Play. The job summary lists the batch's commits.
 # versionCode = 1000 + run number, versionName = 0.0.<run number>.
 #
-# No `schedule:` trigger: GitHub only runs schedules from the default branch (main, the web/Pages branch,
-# which has no workflows), so a schedule here would never fire. The machine timer is the safety net.
+# One branch (2026-12-14): main is both the dev branch and the GitHub Pages branch (/docs, published by hand).
+# No `schedule:` trigger: the machine timer dispatches builds.
 on:
   workflow_dispatch:
 
@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: 22
 
-      # The previous Play build: the head commit of the latest earlier SUCCESSFUL run of this workflow on big-world
+      # The previous Play build: the head commit of the latest earlier SUCCESSFUL run of this workflow on main
       # (a run only succeeds when its upload succeeded).
       - name: Batch range
         id: range
@@ -49,7 +49,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?branch=big-world&status=success&per_page=50" \
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/play-internal.yml/runs?status=success&per_page=50" \
             --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | sort_by(.run_number) | last | .head_sha // empty" 2>/dev/null)
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
           echo "Previous Play build commit: ${prev:-none found} (this build: $GITHUB_SHA)"
@@ -63,7 +63,7 @@ jobs:
           {
             echo "## Batch 0.0.$GITHUB_RUN_NUMBER (vc$((GITHUB_RUN_NUMBER + 1000)))"
             echo
-            echo "big-world \`${GITHUB_SHA:0:7}\`, previous Play build \`${prev:0:7}\` — $n commit(s) in this batch (newest first):"
+            echo "main \`${GITHUB_SHA:0:7}\`, previous Play build \`${prev:0:7}\` — $n commit(s) in this batch (newest first):"
             echo
             sed -e 's/^/- /' batch/commits.txt
             echo
