@@ -25,7 +25,9 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `main` has
   commits newer than the last successful Play build. While merges keep flowing it still builds at
   most every ~45 min. One run = one batch: the FULL test suite (4 shards), the signed AAB, and only
-  if every shard passes, the upload to the Play **internal** track as `0.0.<run number>`.
+  if every shard passes, the upload to the Play **internal** track as `<package.json version>.<run number>` (e.g. `1.1.0.65`).
+  One version for every store: package.json `version`, the iOS `MARKETING_VERSION` and the Android fallback
+  `versionName` must match (tests/version-aligned.test.ts); bump all three to the next version once a store release ships.
 - Batch status: `~/bin/if-batch-build.sh --status` (tip, last Play build, unbuilt commits, queue,
   what it will do). Log: `~/if-integrate-logs/batch-build.log`. Force a build now:
   `~/bin/if-batch-build.sh --now`. The run's summary page lists the batch's commits and the What's new text.
