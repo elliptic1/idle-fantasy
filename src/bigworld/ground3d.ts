@@ -713,9 +713,13 @@ export class Ground3D {
         } else v = (n % 5) - 2;
         r += v; g += v; b += v;
       } else if (WATER[t] || t === Tile.River || t === Tile.Ford) {
-        // Shimmer: world-anchored wave bands drifting with time, plus sparkles.
+        // Shimmer: world-anchored wave bands drifting with time, plus sparkles. The bands are ~0.45 tile
+        // apart: once a screen pixel spans more ground than that (fp, tiles per row, d² / f h), sampling
+        // them made moiré stripes that crawled across the far sea (Todd 2026-12-15), so they fade out
+        // between 0.08 and 0.2 tile per pixel and the far water keeps only its gentle texel noise.
+        const fp = d * d / (f * ch), wk = fp < 0.08 ? 1 : fp > 0.2 ? 0 : (0.2 - fp) / 0.12;
         const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;
-        v = (n % 5) - 2 + (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
+        v = (n % 5) - 2 + wk * (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
         if (d < 30 && hash3(tid[idx] ^ ripple, su, sv) % 31 === 0) v += 44;
         r += v; g += v; b += v;
         // Foam where water meets land.
