@@ -81,7 +81,7 @@ test('offline banking tapers: 2 h at full rate, then 0.4, at most 4.4 h of credi
   assert.equal(E.effectiveSeconds(48 * 3600), E.effectiveSeconds(8 * 3600));
 });
 
-test('discovering a landmark pays ~30 idle minutes (first time), shown in its popup', () => {
+test('discovering a landmark pays ~30 idle minutes (first time, by the lands\' level gap), shown in its popup', () => {
   const g = save(7);
   const { w, W } = world(g);
   W.nextEnemy = 1e9; W.nextChest = 1e9;
@@ -90,11 +90,11 @@ test('discovering a landmark pays ~30 idle minutes (first time), shown in its po
   const any = W.chart.pois[0];
   const poi = near ?? { ...any, id: 'test:landmark', kind: 'landmark', name: 'The Test Stone', p: w.pos };
   assert.ok(poi && !W.explorer.known(poi.id), 'an undiscovered landmark');
-  const want = E.xpMinutes(g, E.XP_MINUTES.first), xp0 = g.xpTotal;
+  const want = E.xpMinutesHere(g, E.XP_MINUTES.first), xp0 = g.xpTotal;
   toasts.length = 0;
   W.discover(poi, Date.now());
   assert.equal(g.xpTotal - xp0, want);
-  assert.ok(want > 300, `a day-7 landmark is worth hundreds of XP (${want}), not 16`);
+  assert.ok(want > 250, `a day-7 landmark in its own lands is worth hundreds of XP (${want}), not 16`);
   const shown = W.arrival ? W.arrival.reward : toasts.map(t => t.detail).join(' ');
   assert.match(shown, new RegExp(`\\+${E.format(want).replace(/[.,]/g, '.')} XP`), shown);
   // A second visit pays nothing more.

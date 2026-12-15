@@ -107,11 +107,12 @@ test('offline and idle earnings use the same falloff (and so do time skips)', ()
   assert.equal(E.applyGrant(skip, { skipHours: 4, xpHours: 4 }).xp, 0);
 });
 
-test('no back doors in easy lands: repeatable rewards fade, Hurry stops at the plateau, first finds stay', () => {
+test('no back doors in easy lands: finds fade, Hurry stops at the plateau', () => {
   const g = party(20, 0.5);
   assert.equal(E.landShare(g), 0);
   assert.equal(E.xpMinutesHere(g, E.XP_MINUTES.rest), 0, 'resting / praying again, wander finds, town games, errands');
-  assert.ok(E.xpMinutes(g, E.XP_MINUTES.first) > 0, 'a first landmark visit (finite) still pays');
+  // Todd 2026-12-15: a landmark in lands the party has far outgrown is no feat; it pays like the monsters there.
+  assert.equal(E.xpMinutesHere(g, E.XP_MINUTES.first), 0, 'a first landmark visit in outgrown lands');
   const lv = party(8, 0.5);
   assert.ok(E.xpMinutesHere(lv, E.XP_MINUTES.rest) > 0 && E.xpMinutesHere(lv, E.XP_MINUTES.rest) < E.xpMinutes(lv, E.XP_MINUTES.rest));
   // Plateau here: where the lands pay under 5%.

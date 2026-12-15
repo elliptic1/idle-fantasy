@@ -664,7 +664,7 @@ export function partyLevelCost(g: Game) {
 export const ONE_OFF_CAP = 0.5;
 export const capOneOff = (g: Game, xp: number) => atLevelCap(g) ? 0 : Math.max(0, Math.min(xp, Math.ceil(ONE_OFF_CAP * partyLevelCost(g))));
 /** `minutes` of the current idle rate as a whole XP reward (at least 1, at most ONE_OFF_CAP of a party level). */
-// (Minutes of the rate before the level gap: first finds and story quests are not foes; fights apply xpGap in combat.fightXp.)
+// (Minutes of the rate before the level gap: callers apply it (xpMinutesHere for finds, xpGap in combat.fightXp); story quests pay it whole.)
 export const xpMinutes = (g: Game, minutes: number) => capOneOff(g, Math.max(1, Math.ceil(baseXpPerMin(g) * minutes)));
 /**
  * A repeatable reward (a wander find, resting at a known town or shrine, town games, errands) in

@@ -3013,9 +3013,12 @@ export class World {
       this.lastFind = this.clock;
       return minutes * k;
     };
-    // `again`: a repeat visit (resting, praying) never runs out, so it fades in outgrown lands (xpMinutesHere).
+    // XP fades with the lands' level gap (xpMinutesHere), first finds too (Todd 2026-12-15: "if it's so easy
+    // for you to survive because you're so much more powerful than the monsters, then you shouldn't really
+    // get that much experience points for finding the landmarks"). `again`: a repeat visit (resting,
+    // praying) pays its gold faded too.
     const burst = (minutes: number, goldSec = 0, again = false) => {
-      const xp = again ? xpMinutesHere(g, minutes) : xpMinutes(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
+      const xp = xpMinutesHere(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
       earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
       if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
