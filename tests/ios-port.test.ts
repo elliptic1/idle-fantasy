@@ -108,13 +108,13 @@ test('gem pack wording: Google Play by default (Android unchanged), the App Stor
   } finally { setPackStore('play'); }
 });
 
-test('Xcode project: com.tbse.idlefantasy 1.0.0 (4), team CTKW36F3GP, iPhone only, portrait, opaque 1024 icon', () => {
+test('Xcode project: com.tbse.idlefantasy 1.1.0 (5), team CTKW36F3GP, iPhone only, portrait, opaque 1024 icon', () => {
   const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
   const appCfgs = pbx.split('buildSettings = {').filter(b => /PRODUCT_BUNDLE_IDENTIFIER = com\.tbse\.idlefantasy;/.test(b));
   assert.equal(appCfgs.length, 2, 'Debug + Release');
   for (const b of appCfgs) {
-    assert.match(b, /MARKETING_VERSION = 1\.0\.0;/);
-    assert.match(b, /CURRENT_PROJECT_VERSION = 4;/);
+    assert.match(b, /MARKETING_VERSION = 1\.1\.0;/);
+    assert.match(b, /CURRENT_PROJECT_VERSION = 5;/);
     assert.match(b, /DEVELOPMENT_TEAM = CTKW36F3GP;/);
     assert.match(b, /TARGETED_DEVICE_FAMILY = 1;/);
   }

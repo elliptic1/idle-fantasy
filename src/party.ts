@@ -961,6 +961,12 @@ export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, po
  * the left view the right one mirrored; the four corners the 3/4 views). The back view, a victory dance and kneeling at a chest stay
  * with drawHero; the other views draw the walker sprites (art.ts) with the same walk / idle frames.
  */
+let shadowPass = false;
+/** drawHeroFacing for the shadow layer (bigworld/shadows.ts): the body only, no HP bar. */
+export function drawHeroShadow(ctx: Ctx, g: Game, i: number, face: Facing, clock: number) {
+  shadowPass = true;
+  try { drawHeroFacing(ctx, g, i, face, clock); } finally { shadowPass = false; }
+}
 export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: Facing, clock: number) {
   if (face === 'up' || victoryOn || i === reachHero || portraitP !== -1) { drawHero(ctx, g, i, null, clock); return; }
   const adult = isPromoted(g, i), dress = heroDress(g, i);
@@ -1324,6 +1330,7 @@ function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean,
 
 /** Small HP bar under a hero's feet (shown in battle, and while walking until healed). */
 function hpBar(ctx: Ctx, f: number) {
+  if (shadowPass) return;   // a hero's shadow is the hero, not the bar under its feet
   box(ctx, ink, -7, 2, 14, 4);
   box(ctx, '#4a2430', -6, 3, 12, 2);
   const w = Math.ceil(12 * clamp(f, 0, 1));

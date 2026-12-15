@@ -105,7 +105,7 @@ import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensu
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
-  boatPose, drawHero, drawHeroFacing, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
+  boatPose, drawHero, drawHeroFacing, drawHeroShadow, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
   spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
@@ -5229,7 +5229,7 @@ export class World {
             drawHeroFacing(ctx, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
             if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
-          }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroFacing(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true);
+          }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true);
         }
         if (sled && sled.riders.length && haul.length) {
           // The sled rides where the crew put it (chart point behind the pullers), moved as the pullers' own screen spots were (arrival, after a fight).

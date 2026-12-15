@@ -26,6 +26,7 @@ const api: Record<string, unknown> = {
 const fakeCtx: unknown = new Proxy(api, { get: (t, k: string) => k in t ? t[k] : noop, set: () => true });
 const g0 = globalThis as unknown as { document?: unknown; ImageData?: unknown };
 g0.document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => new Proxy({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: unknown) => { c.img = img; } }, { get: (t: any, k: string) => k in t ? t[k] : k === 'getTransform' ? () => ({ a: 1, b: 0, c: 0, d: 1 }) : k === 'measureText' ? () => ({ width: 10 }) : k === 'createRadialGradient' || k === 'createLinearGradient' ? () => ({ addColorStop: noop }) : noop }) }; return c; } };
+(g0 as any).DOMMatrix ??= class { a: number; b: number; c: number; d: number; e: number; f: number; constructor(m: number[] = [1, 0, 0, 1, 0, 0]) { [this.a, this.b, this.c, this.d, this.e, this.f] = m; } };
 g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 const { World } = await import('../src/world');
 const { walkerSprites, heroDress } = await import('../src/art');
