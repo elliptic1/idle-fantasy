@@ -1556,7 +1556,7 @@ function showMap() {
       const rv = routeView(), info = `${formatTiles(routeInfo.tiles)} · ${shortEta(routeInfo.eta)}`;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, way: world.wayAhead(), time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, way: world.wayAhead(), time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p, ship: game.world?.ship?.p,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
         sled: game.vitals?.ko.filter(Boolean).length ?? 0,
         route: {
@@ -1981,7 +1981,7 @@ function spotTapCard(s: Spot) {
   card.append(head, node('small', '', hidden ? (s.water ? 'Glimpsed through a gap in the clouds' : 'Shrouded in cloud') : s.regionName || 'Uncharted lands'),
     node('small', '', here ? 'You are here' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, s.p, 32, partyLevel(game)))} on foot`));
   if (s.snapped) card.append(node('small', 'map-note', s.water ? 'Open water: the party makes for the nearest shore.' : 'No way up there: the party goes as close as it can.'));
-  if (s.sails) card.append(node('small', 'map-note', game.world?.vehicles?.ship || game.world?.vehicles?.airship ? 'Crosses the sea: the ship (or the airship) from the coast.' : 'Across the sea: the party needs a ship first (main quest).'));
+  if (s.sails) card.append(node('small', 'map-note', game.world?.vehicles?.ship || game.world?.vehicles?.airship ? 'Crosses the sea: the party walks to where the ship is docked and sails from there (or takes the airship).' : 'Across the sea: the party needs a ship first (main quest).'));
   card.append(...threatLines(s.p, s.danger));
   card.append(spotActions(() => walkThere(spotId(s.p), hidden ? 'Unexplored lands' : spotName(s), s.p), s.p, here));
   return card;

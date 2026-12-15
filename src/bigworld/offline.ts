@@ -6,14 +6,15 @@
 import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
 import { STRUCT_KINDS } from './structures';
 import { LongRoute } from './route';
-import { AIR_SPEED, allowed, crossesOcean, flyToward, has, waterKindAt } from './water';
+import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
+import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
 import { interiorProgress } from './explore';
 import { ihash } from './noise';
-import { IDLE_PACE, paceAt } from './travel';
+import { IDLE_PACE, paceAt, SEA_SPEED } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
@@ -123,6 +124,8 @@ export interface WalkResult {
   journal?: TravelNote[];
   /** The airship (airship.ts): tiles flown (also counted in `walked`), and flights taken. */
   flown?: number; flights?: number;
+  /** The ship (ports.ts): tiles sailed (also counted in `walked`), and voyages set out on. */
+  sailed?: number; voyages?: number;
   /** KO and healing (vitals.ts): heroes knocked out, revivals by source, potions drunk, gold paid and lost. */
   care?: CareStats;
   /** Share of the run's hero-time spent KO'd (KO'd heroes earn no XP). */
@@ -229,11 +232,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   // ocean) is a wall to the walk, as it is live; the airship flies far walks.
   // A save not yet looked at by the vehicle migration (vehicle-quests.ts, on the next open) keeps the
   // free boat of old for this walk, so an old voyage is never cut short at sea.
+  // [ports] The ship sails only from where it is docked: on foot the open sea is a wall even with it.
   const veh = w.vehicles, gating = !!veh?.m;
   const gatedAt = (q: V3) => {
     const t = chart.globalTile(q).tile;
-    if (!gating || !WATER[t] || veh?.ship) return false;
-    return !allowed(waterKindAt(seed, q, x => chart.globalTile(x).tile, x => elevation(seed, x)), veh);
+    if (!gating || !WATER[t]) return false;
+    return !allowed(waterKindAt(seed, q, x => chart.globalTile(x).tile, x => elevation(seed, x)), veh, !!w.voyage || free());
   };
   // Simulated wall-clock time of the current cycle (the run ends at `now`).
   const at = () => now - Math.max(0, seconds - t) * 1000;
@@ -330,6 +334,58 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     out.flights = (out.flights ?? 0) + 1;
     const walkIn = Math.round(angle(tr.land!, dest()!) * RADIUS);
     note(`Took the airship toward ${w.dest!.name}${walkIn > 8 ? `; no clear ground right by it, so it sets down ${walkIn} tiles out` : ''}.`);
+  };
+  // [ports] The ship (ports.ts), planned as live play plans it: walk to where it is docked, board, sail
+  // to the harbour by the destination (no fights at sea in this walk, as in the air), dock it there and
+  // walk in. A ship the party cannot walk to is sent round; the sea met on the walk climbs the tries
+  // (ports.ts seaOpts: sail anyway, the ship to the party, ashore by the destination, then free sailing).
+  if (gating && has(veh, 'ship') && !w.ship && !w.voyage) {
+    const got = settleShip(seed, p, waterKindAt(seed, p, x => chart.globalTile(x).tile, x => elevation(seed, x)) === WaterKind.Ocean, dest() ?? undefined);
+    if (got && 'voyage' in got) w.voyage = got.voyage; else if (got) w.ship = got.ship;
+  }
+  let seaKey = '', seaPlan: SeaPlan | null = null, tries: SeaTries | null = null;
+  /** The last resort for this destination (ports.ts SEA_TRIES): the old free boat, the ship left where the party steps ashore. */
+  function free() { return !!tries && !!w.dest && tries.id === w.dest.id && freeSail(tries); }
+  const seaTrip = (): { plan: Extract<SeaPlan, { sail: true }>; at: V3 } | null => {
+    const to = dest();
+    if (!to || !gating || !has(veh, 'ship') || !w.ship || w.voyage || w.flight || free()) return null;
+    const t = tries?.id === w.dest!.id ? tries : null;
+    const key = () => `${w.dest!.id}|${w.ship!.h}|${w.ship!.p.join()}|${t?.tries ?? 0}`;
+    if (key() !== seaKey) {
+      seaPlan = planSea(seed, p, to, harbourOf(seed, w.ship), seaOpts(seed, t, to));
+      if (seaPlan.sail && seaPlan.moved) { w.ship = berth(seed, seaPlan.board); note(seaPlan.board.id === 'anchor' ? 'The ship came round to the party\'s shore.' : `The ship was sent round to ${seaPlan.board.name}.`); }
+      seaKey = key();
+    }
+    return seaPlan!.sail ? { plan: seaPlan!, at: harbourAt(seed, seaPlan!.board).p } : null;
+  };
+  /** The sea in the way of the walk: the next try (ports.ts seaOpts); false once they have run out. */
+  const seaInWay = (): boolean => {
+    const to = dest();
+    if (!to || !gating || !has(veh, 'ship')) return false;
+    const t = tries?.id === w.dest!.id ? tries : (tries = { id: w.dest!.id, tries: 0, best: angle(p, to) * RADIUS });
+    if (!nextSeaTry(seed, t, p, to)) return false;
+    seaKey = '';
+    return true;
+  };
+  const boardSea = (st: { plan: Extract<SeaPlan, { sail: true }>; at: V3 }) => {
+    p = st.at;
+    w.voyage = voyageOf(seed, st.plan);
+    w.ship = undefined;
+    out.voyages = (out.voyages ?? 0) + 1;
+    note(`Boarded the ship at ${st.plan.board.name}, bound for ${st.plan.land.name} (about ${Math.round(routeTiles(p, st.plan.route))} tiles of sea).`);
+  };
+  /** One stretch of sailing (no fights); true once docked (the ship stays at that harbour). */
+  const sailOff = (tiles: number) => {
+    const v = w.voyage!, left = routeTiles(p, v.route), r = sailOn(v, p, tiles);
+    const d = r.docked ? left : tiles;
+    p = r.p; if (r.f) f = r.f;
+    out.sailed = (out.sailed ?? 0) + d; out.walked += d;
+    if (!r.docked) return false;
+    w.ship = { ...v.to }; w.voyage = undefined;
+    const to = dest();
+    if (to && tries?.id === w.dest!.id) dockedAt(tries, angle(p, to) * RADIUS);
+    note(`The ship docked at ${v.name}.`);
+    return true;
   };
   /** One stretch of flight (no fights); true once it has set down (parked where it landed). */
   const fly = (tiles: number) => {
@@ -431,26 +487,27 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
 
-  while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight) {
+  while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight && !w.voyage) {
     // Parked at the destination (a boss door, a town): the party camps there, safe, until you come.
     if (parked) break;
     cycle++; sinceWipe++;
     // Walk (until the tile cap), steering like the live autopilot.
     if (!stuck && !parked && out.walked < fine) {
-      for (let s = 0; s < CYCLE_TILES && out.walked < fine && !parked && !w.flight; s++) {
+      for (let s = 0; s < CYCLE_TILES && out.walked < fine && !parked && !w.flight && !w.voyage; s++) {
         if ((out.walked + s) % 10 === 0 || ((out.walked + s) % 2 === 0 && exploring())) {
           const camp = w.camp;
           if ((out.walked + s) % 200 === 0) farm = farming(w, power, at());
-          const tr = airTrip(), to = tr ? tr.ship! : dest();
+          const tr = airTrip(), st = tr ? null : seaTrip(), to = tr ? tr.ship! : st ? st.at : dest();
           if (farm && camp && angle(p, camp) * RADIUS > FARM_RADIUS) f = bearingTo(p, camp);
           else if (to && !farm) {
             if (tr && angle(p, to) * RADIUS <= AT_SHIP) { board(tr); break; }
+            if (st && angle(p, to) * RADIUS <= AT_DOCK * 2) { boardSea(st); break; }
             // At the shore of the Molten Sea (ember-isle.ts) with the destination across it and no airship trip: the walk ends here.
             if (!tr && onForgeIsle(seed, p) !== onForgeIsle(seed, to) && Math.abs(isleDistance(seed, p) - (ISLE_R + MOAT_OUT) / 2) < MOAT_W / 2 + SHORE_LOOK) {
               out.halted = `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`;
               out.blocked = 'airship'; stuck = true; stalledAt(p); break;
             }
-            if (!tr && angle(p, to) * RADIUS < shortBy()) { stopShort(p, to); break; }
+            if (!tr && !st && angle(p, to) * RADIUS < shortBy()) { stopShort(p, to); break; }
             if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3) || atWalls(p)) { arrive(p); continue; }
             // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after three times the
             // straight way, give it up and take the next from here.
@@ -458,7 +515,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
               if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 3 + 60; }
               if (legWalked > legBudget) { arrive(p); continue; }
             }
-            const aim = tr || exploring() ? to : roundAim(to, out.walked + s);
+            const aim = tr || st || exploring() ? to : roundAim(to, out.walked + s);
             const ahead = tangent(p, [aim[0] - p[0], aim[1] - p[1], aim[2] - p[2]]);
             if (danger(seed, walk(p, ahead, 30).p, pl.spawn) <= limit()) f = ahead;
             else if (!out.halted) out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
@@ -487,6 +544,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
           if (!ok) {
             // Exploring, boxed in on the way to a waypoint: give it up and take the next from here.
             if (exploring() && boxed > 20) { boxed = 0; arrive(p); continue; }
+            // [ports] Boxed in by the open sea with a ship to hand: sail instead.
+            if (boxed > 20 && gatedAt(walk(p, f, 1).p) && seaInWay()) { boxed = 0; break; }
             f = turn(p, f, Math.PI * 0.75 + (out.walked % 3) * 0.3); stuck = ++boxed > 40; if (stuck) break; continue;
           }
         }
@@ -595,6 +654,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     t += dt;
     // In the air: no fights, AIR_SPEED, round the storms, then park on the landing.
     if (w.flight) { fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt)); continue; }   // no HP back in the air either (FF rules, vitals.ts)
+    if (w.voyage) { sailOff(Math.min(maxTiles - out.walked, IDLE_PACE * SEA_SPEED * dt)); continue; }   // [ports] under sail
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
     const hit = fightDamage(g, L, 1);
@@ -614,7 +674,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (koCount(g)) { const r = church(g); care.church += r.revived.length; care.churchGold += r.paid; }
     farm = farming(w, power, at());
     // Walking to the parked airship (airship.ts) when the trip flies from there.
-    const tr = airTrip(), camp = w.camp, to = tr ? tr.ship! : dest();
+    const tr = airTrip(), st = tr ? null : seaTrip(), camp = w.camp, to = tr ? tr.ship! : st ? st.at : dest();
     if (farm && camp) {
       // Farming: stay around the camp until power grows or the retry time passes.
       if (angle(p, camp) * RADIUS > FARM_RADIUS) { p = camp; f = tangent(p, f); }
@@ -622,6 +682,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       continue;
     }
     if (tr && angle(p, tr.ship!) * RADIUS <= Math.max(AT_SHIP, 60)) { board(tr); continue; }
+    if (st && angle(p, st.at) * RADIUS <= 60) { boardSea(st); continue; }
     const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
     // The Molten Sea round the Starforge's isle (ember-isle.ts) is a wall to every walk (the airship flies it, above).
@@ -629,7 +690,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     // and there the walk stops (no going round: there is no way round); one beyond it is walked round.
     const across = !!to && onForgeIsle(seed, p) !== onForgeIsle(seed, to);
     const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, across ? dist + SHORE_LOOK : Math.min(LOOK, dist)).p);
-    const dry = (dir: V3) => unmolten(dir) && (!gating || !!veh?.ship || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist)).p, 400));
+    // (Looking no farther than the goal: the ship's dock is at the water's edge.)
+    const dry = (dir: V3) => unmolten(dir) && (!gating || free() || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist, to ? Math.max(1, angle(p, to) * RADIUS - 60) : Infinity)).p, 400));
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
     // top (Dread pockets) are walked through where every fight is still winnable. Free walking
@@ -642,9 +704,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     };
     let dir: V3 | null = null;
     if (to) {
-      const short = tr ? 0 : shortBy();
+      const short = tr || st ? 0 : shortBy();
       if (angle(p, to) * RADIUS < short) { stopShort(p, to); continue; }
-      if (!short && angle(p, to) * RADIUS < 60) { if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true)); continue; }
+      if (!short && angle(p, to) * RADIUS < 60) { if (tr) board(tr); else if (st) boardSea(st); else arrive(nearestLand(seed, to, 60, true)); continue; }
       const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
       if (safe(ahead)) dir = ahead;
       else {
@@ -653,12 +715,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         if (!across || unmolten(ahead)) for (const a of [0.5, -0.5, 1, -1, 1.57 * side, -1.57 * side]) { const d = turn(p, ahead, a); if (safe(d)) { dir = d; if (Math.abs(a) > 1.2) side = Math.sign(a); break; } }
         // A narrow pocket with safe ground beyond: cross it if the party survives its worst fights.
         if (!dir && crossable(ahead) && dry(ahead)) dir = ahead;
+        // [ports] The sea in the way and the party has a ship: sail (or have the ship come here) instead.
+        if (!dir && unmolten(ahead) && !dry(ahead) && seaInWay()) continue;
         if (!dir) {
           out.halted = dry(ahead) ? `the way to ${w.dest!.name} is too dangerous for now`
             : !unmolten(ahead) ? `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`
+            : has(veh, 'ship') ? `the sea lies between the party and ${w.dest!.name}, and no ship's way round it`
             : `the sea lies between the party and ${w.dest!.name}: it needs a ship`;
           // The block the party met (world.ts issues the vehicle's quest from it on the next open).
-          if (!dry(ahead)) out.blocked = !unmolten(ahead) ? 'airship' : 'ship';
+          if (!dry(ahead) && (!unmolten(ahead) || !has(veh, 'ship'))) out.blocked = !unmolten(ahead) ? 'airship' : 'ship';
           stall(dt); continue;
         }
       }
@@ -678,7 +743,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       }
       if (left <= dist && dir === ahead) {
         out.walked += Math.round(left);
-        if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true));
+        if (tr) board(tr); else if (st) boardSea(st); else arrive(nearestLand(seed, to, 60, true));
         addTrail(w, p);
         continue;
       }
@@ -693,6 +758,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const from = p;
     const n = walk(p, dir, dist);
     p = n.p; f = n.f;
+    if (free() && oceanAt(seed, from) && !oceanAt(seed, p)) w.ship = { h: 'anchor', p };   // [ports] sailing free: the ship stays where it put in
     if (BLOCKED[baseTerrain(seed, p)]) { p = nearestLand(seed, p, 80, true); f = tangent(p, f); }
     out.walked += Math.round(dist);
     // On the way (design §12.4): towns, ports and castles passed close by are found (and tell of

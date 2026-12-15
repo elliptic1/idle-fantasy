@@ -39,10 +39,14 @@ export interface Vehicles { canoe?: 1; ship?: 1; airship?: 1; m?: 1 }
 
 export const has = (v: Vehicles | undefined, id: VehicleId) => !!v?.[id];
 
-/** May the party be on water of this kind (on foot or afloat; not flying)? */
-export function allowed(kind: WaterKind, v: Vehicles | undefined): boolean {
+/**
+ * May the party be on water of this kind (on foot or afloat; not flying)? `aboard` (ports.ts, Todd
+ * 2026-12-15): the ship is boarded only where it is docked, so the open sea is a wall to a party on foot
+ * even once it has the ship; pass whether the party is aboard it (default: yes, the old rule).
+ */
+export function allowed(kind: WaterKind, v: Vehicles | undefined, aboard = true): boolean {
   if (kind === WaterKind.Lake) return !!(v?.canoe || v?.ship);
-  if (kind === WaterKind.Ocean) return !!v?.ship;
+  if (kind === WaterKind.Ocean) return !!v?.ship && aboard;
   return true;
 }
 
@@ -147,13 +151,13 @@ export function classifyWater(tiles: Uint8Array, size: number, isSea: (i: number
  * may not enter becomes Cliff (blocked), deep water it may cross becomes Sea (afloat), wading water
  * stays Shallows (slow, WALK_COST). Flying needs no tiles.
  */
-export function walkTiles(tiles: Uint8Array, w: WaterMap, v: Vehicles | undefined, out?: Uint8Array): Uint8Array {
+export function walkTiles(tiles: Uint8Array, w: WaterMap, v: Vehicles | undefined, out?: Uint8Array, aboard = true): Uint8Array {
   const n = tiles.length, o = out?.length === n ? out : new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const t = tiles[i], k = w.kind[i];
     if (!WATER[t]) o[i] = t;
     else if (k === WaterKind.Shallow) o[i] = Tile.Shallows;
-    else o[i] = allowed(k as WaterKind, v) ? Tile.Sea : Tile.Cliff;
+    else o[i] = allowed(k as WaterKind, v, aboard) ? Tile.Sea : Tile.Cliff;
   }
   return o;
 }
