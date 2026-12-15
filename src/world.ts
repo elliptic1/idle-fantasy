@@ -3786,7 +3786,7 @@ export class World {
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
     const rare = raresOf(familyOf(this.palette))[0]?.name;
-    const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
+    const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, home: placeById(g.seed, n.id.split('#')[0])?.name, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
     const lines = wrap(line, 30, 7), said = [line];
     let gift = false;
     if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {

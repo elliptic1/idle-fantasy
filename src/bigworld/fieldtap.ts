@@ -11,6 +11,7 @@
 //
 // Pure helpers (hit testing, the engage rule, travellers' lines and gifts, a rare's bounty) live
 // here so they can be tested without a canvas; the draw helpers take a context.
+import { firstName, folkLine, type FolkContext } from './folk-lines';
 import { ihash } from './noise';
 
 export type TapKind = 'foe' | 'rare' | 'npc' | 'chest';
@@ -117,73 +118,22 @@ export const NPC_KINDS: readonly NpcSpec[] = [
   { kind: 'bard', title: 'Bard', job: 3, hat: '#b8483c' },
   { kind: 'scout', title: 'Ranger', job: 1, hat: '#4a6a3a' },
 ];
-const FIRST = ['Ada', 'Bram', 'Cora', 'Dell', 'Edda', 'Finn', 'Greta', 'Hal', 'Ivo', 'Juna', 'Kit', 'Lark', 'Mabel', 'Ned', 'Orla', 'Pip', 'Rook', 'Sela', 'Tam', 'Wren'];
 
 /** A traveller met on the road: kind and name from a seed. */
 export function npcOf(seed: number, n: number) {
   const h = ihash(seed ^ 0x3a7, n, 17);
   const spec = NPC_KINDS[h % NPC_KINDS.length];
-  return { spec, name: `${FIRST[(h >>> 8) % FIRST.length]} the ${spec.title}` };
+  return { spec, name: `${firstName(h >>> 8)} the ${spec.title}` };
 }
 
-export interface RoadContext {
-  /** The region the party is in. */
-  area: string;
-  /** Where the party is walking to, if anywhere. */
-  dest?: string;
-  /** The nearest town and its compass direction, if one is near. */
-  town?: { name: string; dir: string };
-  /** A rare in the region (its name), for a hint. */
-  rare?: string;
+export interface RoadContext extends FolkContext {
   /** The party's danger level. */
   level: number;
 }
 
-const GREET: Record<NpcKind, string[]> = {
-  traveller: ['Fine day for the road, heroes.', 'Long way from home, the four of you?'],
-  farmer: ['Mind the turnips!', 'Out here since dawn. The crows are winning.'],
-  pilgrim: ['Peace on your road, travellers.', 'The stars led me here. They are bad at directions.'],
-  merchant: ['Wares? Sold out, sorry. Tips are free.', 'Heading for market. My cart is somewhere behind me.'],
-  bard: ['Ho! Heroes! I shall write a song about you. Something with lutes.', 'Stand still, I am composing your ballad.'],
-  scout: ['Quiet steps out here. The wild is listening.', 'I keep watch on these roads. You four look capable.'],
-};
-const HINTS = [
-  'Tip: tap a monster and your party will charge it, even one they meant to walk past.',
-  'Tip: tap a treasure chest and the party will go fetch it.',
-  'Tip: tap folk like me to chat. Some of us hand out a little something.',
-  'Tip: drag sideways on the field to steer, or tap the far hills to head that way.',
-  'Tip: hurt? The party rests by itself. Or let them wander near a town.',
-];
-const PLACE = [
-  '{town} is just {dir} of here. Warm beds, and the bread is nearly fresh.',
-  'If you want a roof tonight, {town} lies {dir}.',
-];
-const DEST = [
-  'Bound for {dest}? Keep on and you will get there. Roads are like that.',
-  '{dest}! I hear it is worth the walk.',
-];
-const RARE = [
-  'Seen a {rare} round here? A golden blob in a crown! Tap it quick, before it hops off. They drop gold, heaps of it.',
-  'Watch for sparkles in {area}. That is a {rare}: rare, rich, and shy. Charge it the moment you see it.',
-];
-const AREA = [
-  '{area} is calm, mostly. Mostly.',
-  'The monsters in {area} are getting bolder. Or I am getting older.',
-];
-
-const fill = (s: string, v: Record<string, string>) => s.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
-
-/** What a wayside traveller says (a greeting and one useful line), varied by seed, traveller and visit. */
+/** What a wayside traveller says: their own stories (folk-lines.ts), now and then local news, varied by visit. */
 export function npcLine(seed: number, n: number, kind: NpcKind, ctx: RoadContext, visit = 0): string {
-  const h = ihash(seed ^ 0x5eed, n, visit);
-  const greet = GREET[kind][h % GREET[kind].length];
-  const v: Record<string, string> = { area: ctx.area, dest: ctx.dest ?? '', town: ctx.town?.name ?? '', dir: ctx.town?.dir ?? '', rare: ctx.rare ?? '' };
-  const opts: string[] = [];
-  if (ctx.rare) opts.push(RARE[(h >>> 5) % RARE.length], RARE[(h >>> 7) % RARE.length]);
-  if (ctx.town) opts.push(PLACE[(h >>> 9) % PLACE.length]);
-  if (ctx.dest) opts.push(DEST[(h >>> 11) % DEST.length]);
-  opts.push(HINTS[(h >>> 13) % HINTS.length], HINTS[(h >>> 15) % HINTS.length], AREA[(h >>> 17) % AREA.length]);
-  return `${greet} ${fill(opts[(h >>> 19) % opts.length], v)}`;
+  return folkLine(seed, n, kind, firstName(ihash(seed ^ 0x3a7, n, 17) >>> 8), ctx, visit);
 }
 
 /** At least this long (ms) between two gifts from travellers. */

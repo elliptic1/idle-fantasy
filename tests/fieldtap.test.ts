@@ -87,7 +87,7 @@ test('a rare hops away if left too long, unless it was tapped', () => {
   assert.equal(rareFlees(RARE_FLEE_S + 60, true), false);
 });
 
-test('travellers: names, varied lines with hints, gifts on a cooldown', () => {
+test('travellers: names, their own lines, gifts on a cooldown', () => {
   const seen = new Set<string>();
   for (let n = 1; n <= 40; n++) {
     const who = npcOf(1234, n);
@@ -98,11 +98,10 @@ test('travellers: names, varied lines with hints, gifts on a cooldown', () => {
     assert.ok(!/\{\w+\}/.test(line), `no unfilled slot: ${line}`);
     seen.add(line);
   }
-  assert.ok(seen.size > 20, 'lines vary');
-  // Somebody mentions the rare, and the tip about tapping shows up.
-  const all = [...seen].join(' ');
-  assert.match(all, /Golden Jelly/);
-  assert.match(all, /[Tt]ap/);
+  assert.equal(seen.size, 40, 'everyone says something different');
+  // Each has their own story (folk-lines.ts); local news (the rare, a town) comes on a later chat.
+  const later = Array.from({ length: 40 }, (_, n) => npcLine(1234, n + 1, npcOf(1234, n + 1).spec.kind, { area: 'Soltir Meadows', town: { name: 'Brookmere', dir: 'east' }, rare: 'Golden Jelly', level: 17 }, 2)).join(' ');
+  assert.match(later, /Golden Jelly|Brookmere/);
   // Without context, lines still read (no dangling place names).
   const bare = npcLine(9, 3, 'farmer', { area: 'Briarwood', level: 3 });
   assert.ok(!/\{|undefined/.test(bare));
