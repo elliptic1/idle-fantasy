@@ -3118,6 +3118,7 @@ function tickFps(now: number) {
   fpsEl.textContent = world.interior ? `${fps} fps` : `${fps} fps · q${q.lvl} · ${Math.round(q.far / 10) * 10}`;
   fpsEl.toggleAttribute('data-slow', fps < 50);
 }
+let drawFailed = false;
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
@@ -3152,7 +3153,17 @@ function frame(now: number) {
   }
   if (hudGold.holding || hudGold.counting(now)) showGold(now);   // chest gold counting up at the pulse
   setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
-  world.draw();
+  // A draw that throws must not freeze the picture for good while the walk goes on (Todd 2026-12-14: a
+  // missing biome light threw every frame): the next frame starts from a clean canvas state, and the
+  // first few causes go to analytics so the next one is found without a phone attached.
+  try {
+    if (drawFailed) canvas.getContext('2d')?.reset?.();
+    world.draw();
+    drawFailed = false;
+  } catch (err) {
+    if (!drawFailed) { console.error('draw failed', err); analytics.error(`draw_${(err as Error)?.message ?? err}`, 'world'); }
+    drawFailed = true;
+  }
   // Adaptive quality runs on the frame's whole main-thread work (update + draw), not the clock.
   world.tuneFrame(performance.now() - work0, now / 1000);
   tickFps(now);

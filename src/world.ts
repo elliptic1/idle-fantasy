@@ -301,6 +301,10 @@ const WEATHER: { color: string; fall: number; drift: number; size: number; twink
   { color: '#c8a8ff', fall: -4, drift: 3, size: 1, twinkle: true }, // Veilward: motes
 ];
 const WEATHER_COUNT = 22;
+// The climate looks (palettes.ts, 2026-12-14: Emerald Jungle ...) borrow their old biome family's light and
+// weather: a raw LIGHT[i] there was undefined and threw in every overworld draw (Todd: "frozen image, still hear them walking").
+const lightOf = (pal: number) => LIGHT[pal] ?? LIGHT[familyOf(pal)];
+const weatherOf = (pal: number) => WEATHER[pal] ?? WEATHER[familyOf(pal)];
 /** Per-biome light (multiply tint) and edge fog (design §2.8 rev 4); blended by the ambient weights. */
 const LIGHT: { tint: number[]; fog: number[]; fogA: number }[] = [
   { tint: [255, 252, 244], fog: [226, 240, 228], fogA: 0.10 }, // Sunpetal: clear morning
@@ -4674,8 +4678,9 @@ export class World {
     const t = [0, 0, 0], f = [0, 0, 0];
     this.amb.forEach((w, i) => {
       if (w <= 0) return;
-      sum += w; fa += LIGHT[i].fogA * w;
-      for (let k = 0; k < 3; k++) { t[k] += LIGHT[i].tint[k] * w; f[k] += LIGHT[i].fog[k] * w; }
+      const L = lightOf(i);
+      sum += w; fa += L.fogA * w;
+      for (let k = 0; k < 3; k++) { t[k] += L.tint[k] * w; f[k] += L.fog[k] * w; }
     });
     if (sum <= 0) { sum = 1; t.fill(255); }
     const tr = tintMul(t.map(v => Math.round(v / sum)), this.skyTint), fr = tintMul(f.map(v => Math.round(v / sum)), this.skyTint);
@@ -4698,8 +4703,9 @@ export class World {
     const f = [0, 0, 0];
     this.amb.forEach((w, i) => {
       if (w <= 0) return;
-      sum += w; fa += LIGHT[i].fogA * w;
-      for (let k = 0; k < 3; k++) f[k] += LIGHT[i].fog[k] * w;
+      const L = lightOf(i);
+      sum += w; fa += L.fogA * w;
+      for (let k = 0; k < 3; k++) f[k] += L.fog[k] * w;
     });
     const fog = sum > 0 ? f.map(v => v / sum) : [200, 210, 230];
     fa = sum > 0 ? fa / sum : 0.2;
@@ -7917,7 +7923,7 @@ export class World {
     const parts: [number, number][] = [[amb.a, 1 - amb.k], [amb.b, amb.k]];
     for (const [pal, w] of parts) {
       if (w < 0.03) continue;
-      const wx = WEATHER[pal];
+      const wx = weatherOf(pal);
       const n = Math.round(WEATHER_COUNT * w * (1 - this.weather.wet * 0.8));
       for (let i = 0; i < n; i++) {
         const h = hash(pal * 131, i, 9);
