@@ -11,7 +11,9 @@ name: Play internal testing
 # every shard passes does the AAB go to the Google Play INTERNAL testing track (no review; never promotes to
 # closed/open/production). A failed run uploads nothing and is not "successful", so the next batch's What's new
 # and commit list still start from the last build that reached Play. The job summary lists the batch's commits.
-# versionCode = 1000 + run number, versionName = 0.0.<run number>.
+# versionCode = 1000 + run number, versionName = <package.json version>.<run number> (e.g. 1.1.0.65): the same
+# x.y.z as the iOS MARKETING_VERSION (tests/version-aligned.test.ts), with the run number on the end so every
+# internal build reads newer than the store release it leads up to.
 #
 # One branch (2026-12-14): main is both the dev branch and the GitHub Pages branch (/docs, published by hand).
 # No `schedule:` trigger: the machine timer dispatches builds.
@@ -61,7 +63,7 @@ jobs:
           fi
           n=$(wc -l < batch/commits.txt)
           {
-            echo "## Batch 0.0.$GITHUB_RUN_NUMBER (vc$((GITHUB_RUN_NUMBER + 1000)))"
+            echo "## Batch $(node -p "require('./package.json').version").$GITHUB_RUN_NUMBER (vc$((GITHUB_RUN_NUMBER + 1000)))"
             echo
             echo "main \`${GITHUB_SHA:0:7}\`, previous Play build \`${prev:0:7}\` — $n commit(s) in this batch (newest first):"
             echo
@@ -79,7 +81,7 @@ jobs:
           if [ ! -s whatsnew/whatsnew-en-US ]; then
             mkdir -p whatsnew && echo "Bug fixes and polish." > whatsnew/whatsnew-en-US
           fi
-          echo "::group::What's new (0.0.$GITHUB_RUN_NUMBER)"
+          echo "::group::What's new ($(node -p "require('./package.json').version").$GITHUB_RUN_NUMBER)"
           cat whatsnew/whatsnew-en-US; echo   # the file has no trailing newline
           echo "::endgroup::"
           { echo "### What's new"; echo; echo '```'; cat whatsnew/whatsnew-en-US; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -169,14 +171,17 @@ jobs:
     timeout-minutes: 40
     outputs:
       artifact: ${{ steps.version.outputs.artifact }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Compute version
         id: version
         run: |
           echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=0.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          echo "artifact=idle-fantasy-0.0.$GITHUB_RUN_NUMBER-vc$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_OUTPUT"
+          VERSION_NAME=$(node -p "require('./package.json').version").$GITHUB_RUN_NUMBER
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "artifact=idle-fantasy-$VERSION_NAME-vc$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -240,7 +245,7 @@ jobs:
       - name: Compute version
         run: |
           echo "VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=0.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${{ needs.build.outputs.version }}" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
@@ -286,7 +291,7 @@ jobs:
         run: |
           {
             if [ "${{ needs.upload.result }}" = success ]; then
-              echo "## UPLOADED 0.0.$GITHUB_RUN_NUMBER to Play internal testing"
+              echo "## UPLOADED ${{ needs.build.outputs.version }} to Play internal testing"
             else
               echo "## NOT UPLOADED: tests=${{ needs.test.result }} build=${{ needs.build.result }} upload=${{ needs.upload.result }}"
               echo
