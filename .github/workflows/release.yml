@@ -6,12 +6,11 @@ name: Release
 #   2. android: the play-internal.yml build (same keystore secrets, analytics + Play Games flags), signed AAB kept
 #      as an artifact until the submit job.
 #   3. ios: archive + upload to App Store Connect (cloud signing with the API key). Uploading is not submitting.
-#   4. submit: version X goes to Google Play production (100%, r0adkll/upload-google-play as before) and App Store
-#      review together, back to back in this one job (scripts/store-submit.py prepare / send around the Play upload).
-#      Todd 2026-12-16: both stores are submitted at the same time, from the same merge, in this one workflow run;
-#      only the review times differ. No store is ever submitted alone.
-#   5. sync (hourly): if the canonical version's run failed (a build broke, or Apple couldn't take it while
-#      reviewing another version), re-run its failed jobs: same version, both stores together again.
+#   4. submit: version X goes to Google Play production (100%, r0adkll/upload-google-play as before) once both
+#      builds succeeded. Its iOS build waits in App Store Connect for the daily App Store batch.
+#   5. sync (hourly): if the canonical version's run failed (a build broke), re-run its failed jobs; then the
+#      App Store queue (scripts/apple-queue.py, Todd 2026-12-16): the uploaded builds go to Apple review at most
+#      once a day, as one batch, and only after Apple approved the previous batch.
 # Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
 on:
   push:
@@ -111,7 +110,7 @@ jobs:
             echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
           done
           exit 1
-      - uses: actions/upload-artifact@v4   # submitted by the submit job, together with iOS
+      - uses: actions/upload-artifact@v4   # sent to Play by the submit job once iOS built too
         with:
           name: aab
           path: android/app/build/outputs/bundle/release/app-release.aab
@@ -182,8 +181,8 @@ jobs:
           [ -f "$RUNNER_TEMP/certs.json" ] || exit 0
           "$RUNNER_TEMP/py/bin/python" scripts/ci-dev-cert.py revoke "$RUNNER_TEMP/certs.json"
 
-  # The one place either store gets a submission: Play and the App Store, seconds apart, after both builds
-  # are ready (scripts/store-submit.py). If either build failed, or Apple can't take it now, neither store gets it.
+  # Google Play gets the version once both builds are ready (if either failed, the sync re-runs it). The App Store
+  # gets it from the daily queue in the sync job.
   submit:
     needs: [version, android, ios]
     runs-on: ubuntu-latest
@@ -207,15 +206,10 @@ jobs:
         with:
           name: whatsnew
           path: whatsnew
-      # The three steps below run back to back: Apple readied first (anything it could refuse), then the same
-      # Play Action play-internal.yml always used, then Apple sent. If prepare fails, neither store gets anything.
-      - name: App Store - get the version ready (not sent yet)
+      - name: Still the canonical version, and Play doesn't have a newer one
         id: prep
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           python3 -m pip install --quiet pyjwt cryptography requests google-auth
           python3 scripts/store-submit.py prepare --version ${{ needs.version.outputs.version }} --out "$GITHUB_OUTPUT"
@@ -230,14 +224,6 @@ jobs:
           status: completed
           releaseName: ${{ needs.version.outputs.version }}
           whatsNewDirectory: whatsnew
-      - name: App Store - submit for review (released automatically when approved)
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          echo "Google Play submitted at $(date -u +%H:%M:%S) UTC"
-          python3 scripts/store-submit.py send --version ${{ needs.version.outputs.version }} --sid "${{ steps.prep.outputs.ios_sid }}"
       - name: Play track state (diagnostic)
         if: always()
         continue-on-error: true
@@ -262,7 +248,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Canonical version submitted to both stores
+      - name: Canonical version's Release run succeeded (re-run if not)
         env:
           GH_TOKEN: ${{ github.token }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -272,3 +258,11 @@ jobs:
         run: |
           python3 -m pip install --quiet pyjwt cryptography requests google-auth
           python3 scripts/store-sync.py
+      - name: App Store queue (one batch a day, after the last one was approved)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: python3 scripts/apple-queue.py

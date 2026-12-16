@@ -1,6 +1,6 @@
 # Releasing Idle Fantasy
 
-Every change that lands on `main` goes to players on both stores. There are no manual steps, no testers and no staged rollout.
+Every change that lands on `main` goes to players on both stores. Google Play gets each version right away; the App Store gets the day's versions together, once a day. There are no manual steps, no testers and no staged rollout.
 
 ## Version numbers
 
@@ -19,31 +19,31 @@ Every change that lands on `main` goes to players on both stores. There are no m
    - builds the iOS app with Xcode on a Mac runner and uploads it to App Store Connect using the App Store Connect API key.
 
    Uploading isn't submitting. Neither store has been asked to review anything yet.
-4. **Submit both, together.** One final job in the same workflow run submits the same version to both stores, back to back:
-   1. `scripts/store-submit.py prepare` gets the App Store side ready (details under "Apple" below), but doesn't send it yet.
-   2. The same Google Play Action as before (`r0adkll/upload-google-play`) sends the release to production at 100%, which also submits it for Google's review.
-   3. `scripts/store-submit.py send` sends the App Store review submission right after, set to release automatically when approved.
-5. If merges arrive during a release, they wait and go out together as the next version.
+4. **Submit to Google Play.** Once both builds succeed, the same Google Play Action as before (`r0adkll/upload-google-play`) sends the release to production at 100%, which also submits it for Google's review. `scripts/store-submit.py prepare` first checks that it is still the newest version and that Play doesn't already have a newer one.
+5. **App Store: the daily batch.** The iOS build waits in App Store Connect. Every hour `scripts/apple-queue.py` (in the Release workflow's hourly sync job) decides whether to send the waiting builds to Apple. It sends the newest one, with a "What's new" covering every change since the version iPhone players have, when all of these are true:
+   - Apple approved the last batch: nothing is waiting for review, in review or waiting to be released.
+   - The daily send time, **8 pm New York**, has passed since the last batch was sent. So a batch goes out at 8 pm, or, if Apple was still reviewing the last one at 8 pm, in the first hourly check after Apple approves it. Never more than one batch a day.
+   - No Release run is building right now (its build joins the batch an hour later).
 
-## Same version, submitted to both stores at the same time
+   Otherwise the builds keep collecting. Run `python3 scripts/apple-queue.py --dry-run` (with the `ASC_*` variables set) to see what it would do and why; each hourly run's summary says the same.
+6. If merges arrive during a release, they wait and go out together as the next version.
 
-The newest `vX.Y.Z` git tag is the **canonical version**. Every release submits that version to Google Play and the App Store in the same step of the same run, triggered by the same merge. After that, only the review times differ.
+## Same version on both stores
 
-How the pipeline enforces it:
+The newest `vX.Y.Z` git tag is the **canonical version**. Both builds of a version have the same number and code.
 
 - **One place picks the number.** Only the first step of the Release workflow picks a version (`scripts/next-version.mjs`) and tags it. Both builds get that version and build number. Numbers only go up.
-- **One place submits.** The `submit` job in `.github/workflows/release.yml` is the only code that submits to either store, and both platforms run in that one workflow run. It runs only after **both** builds succeed, and it does Play and Apple back to back. If either build fails, neither store gets anything.
-- **Apple is checked first.** Anything Apple could refuse happens before Google gets the release. If Apple can't take it now, nothing is submitted to either store, and the run turns red.
-- **Retries keep them together.** Every hour, `scripts/store-sync.py` checks the canonical version's run. If it failed, it re-runs the failed jobs with the same version and build number, so both stores are submitted together again. It gives up after about a day (24 tries), and by then the next merge usually brings a new version anyway. A store that already has the version is skipped on a retry. Nothing ever submits an older version over a newer one.
-- **Every version goes to both stores.** No number is submitted to only one store. A version replaced by a newer one before it was approved never reaches players on either store, and the newer one goes out on both.
+- **Both builds or nothing.** Google Play gets a version only after **both** builds succeed, so every version Play has is also waiting for the App Store.
+- **Retries.** Every hour, `scripts/store-sync.py` checks the canonical version's run. If it failed, it re-runs the failed jobs with the same version and build number. It gives up after about a day (24 tries), and by then the next merge usually brings a new version anyway. Nothing ever submits an older version over a newer one.
+- **iPhone players skip versions.** The App Store gets only the newest version of each day's batch, which contains all the earlier ones. Its number matches the Play version with the same code.
 
 ## Review timing
 
 Neither store publishes instantly. Both review every production update.
 
 - **Google Play:** an update to an app that is already published is usually reviewed within a few hours, and sometimes takes a day or more. New permissions, a changed Data safety form or a policy flag can make it take longer. If a newer release arrives while one is still in review, Google reviews the newer one instead.
-- **Apple:** a review usually takes about a day. **Apple allows only one version in review at a time.** To submit the new version alongside Play, the pipeline withdraws any older version that is still waiting for review and turns it into the new version. **Cost: every merge sends iOS to the back of Apple's queue.** If merges come more often than Apple finishes a review (roughly daily), iOS players won't get updates until there's a quiet day. If Apple has already started reviewing, or is releasing an approved version, and won't let it be withdrawn, nothing is submitted to either store until that finishes. The hourly sync then submits both.
-- **Rejections:** if either store rejects a version, fix what the reviewer flagged in a normal change. The next merge submits a new version to both stores.
+- **Apple:** a review usually takes about a day, and Apple reviews one version at a time. That's why iOS updates go in one batch a day and never replace a batch Apple is still reviewing: each batch keeps its place in Apple's queue.
+- **Rejections:** if either store rejects a version, fix what the reviewer flagged in a normal change. Play gets the fix at once. A rejection holds the App Store queue until a newer build exists; the fix then goes out as the next batch.
 
 ## Where to look
 

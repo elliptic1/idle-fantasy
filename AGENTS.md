@@ -3,7 +3,7 @@
 ## Every change ships to both stores. Finishing a task = pushing it to `main` (mandatory)
 
 **Todd 2026-12-16: every change he asks for goes to Google Play and the App Store as its own patch
-version.** A task is not done until its commit is on `origin/main` and its Release run has started.
+version** (the App Store in that day's batch). A task is not done until its commit is on `origin/main` and its Release run has started.
 Don't stop at "tests pass", don't leave the change uncommitted, and don't ask Todd whether to commit or
 push. That is never his job. (Audit 2026-12-16: 7 finished changes never shipped. Threads left them
 uncommitted in the shared checkout, or committed them locally and never pushed, "so as not to sweep up
@@ -30,9 +30,10 @@ gets its own version. The only way to hold a change back is when Todd says so: t
 What happens after the push (RELEASING.md):
 
 - **Every push to `main` is a production release on both stores.** `.github/workflows/release.yml`
-  tags the next patch (`v1.1.2`, `v1.1.3`...), builds Android and iOS, and its `submit` job sends that
-  same version to Google Play production and App Store review back to back. Never submit to one store
-  alone and never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION`
+  tags the next patch (`v1.1.2`, `v1.1.3`...), builds Android and iOS, sends Google Play production that
+  version at once, and uploads the iOS build to App Store Connect. The App Store gets the uploaded builds
+  as one batch at most once a day, after Apple approved the previous batch (`scripts/apple-queue.py`,
+  hourly; Todd 2026-12-16). Don't submit to either store by hand and never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION`
   = Android fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to
   bump minor/major. The hourly `scripts/store-sync.py` re-runs a failed release for the same version.
 - No CI tests gate the release, so `main` must always be shippable: the checks in `ship.sh` /

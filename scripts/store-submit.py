@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
-"""Apple's half of submitting one version to both stores together (release.yml, job "submit").
+"""Submitting one version: Google Play right away, the App Store through its daily queue.
 
-  python3 scripts/store-submit.py prepare --version 1.1.4 --out "$GITHUB_OUTPUT"   # writes ios_sid=... play=yes|no
-  (the job then uploads to Google Play production with r0adkll/upload-google-play, the Play Action this
-   project has always used)
-  python3 scripts/store-submit.py send --version 1.1.4 --sid <ios_sid>
+  python3 scripts/store-submit.py prepare --version 1.1.4 --out "$GITHUB_OUTPUT"   # writes play=yes|no
+  (release.yml's submit job then uploads to Google Play production with r0adkll/upload-google-play)
 
-Todd 2026-12-16: the same version goes to both stores at the same time, from the same merge, in one workflow
-run; only review times differ. The submit job runs prepare, then the Play upload, then send, back to back.
-  prepare: everything Apple could refuse, before either store gets anything:
-     - is this still the canonical version (newest tag), and does neither store have a newer one?
-     - wait for the uploaded iOS build to finish processing;
-     - Apple reviews one version at a time, so an older version still waiting for or in review is
-       withdrawn (its review submission is cancelled) and moved to this version and build;
-     - set What's new and put it in a review submission that is not sent yet.
-     If Apple won't take it now (it refuses to withdraw a version mid-review, or it is releasing one), exit 1:
-     neither store gets anything, and the hourly sync (scripts/store-sync.py) re-runs the whole run.
-  send: send that App Store review submission (seconds after the Play upload).
-Re-runnable: a store that already has this version is skipped (play=no, empty ios_sid).
+Todd 2026-12-16: every version goes to Google Play as soon as it is built. iOS builds are uploaded to App Store
+Connect by every run too, but they collect there and go to Apple at most once a day, as one batch, and only after
+Apple approved the last one: scripts/apple-queue.py (hourly) sends them with ios_prepare / ios_send below.
+  prepare: is this still the canonical version (newest tag), and does Play not have a newer one?
+  ios_prepare: wait for the build to process; put the version, its build and What's new (everything since the
+     live version) in a review submission that is not sent yet. Refuses (NotNow) while Apple is releasing one.
+  ios_send: send it (released automatically when approved).
+Re-runnable: a store that already has this version is skipped (play=no).
 Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, PLAY_SERVICE_ACCOUNT_JSON. Needs pyjwt, cryptography, requests, google-auth.
 """
 import argparse, json, os, subprocess, sys, time
@@ -107,28 +101,6 @@ def ios_notes(live, version):
         return 'Bug fixes and polish.'
 
 
-def withdraw(aid, older):
-    """Cancel the review submission holding an older version, and wait until that version is editable again."""
-    name = older['attributes']['versionString']
-    subs = call('GET', f'reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&limit=20')['data']
-    live_subs = [s for s in subs if s['attributes']['state'] in ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES')]
-    if not live_subs:
-        raise NotNow(f'iOS {name} is {st(older)} with no review submission to withdraw')
-    for s in live_subs:
-        try:
-            call('PATCH', f'reviewSubmissions/{s["id"]}', {'data': {'type': 'reviewSubmissions', 'id': s['id'],
-                                                                    'attributes': {'canceled': True}}})
-        except RuntimeError as e:
-            raise NotNow(f'Apple would not withdraw iOS {name} ({st(older)}): {e}')
-    print(f'withdrew iOS {name} from review ({st(older)}) to replace it with this version')
-    for _ in range(30):
-        v = next(x for x in ios_versions(aid) if x['id'] == older['id'])
-        if st(v) in EDITABLE:
-            return v
-        time.sleep(10)
-    raise NotNow(f'iOS {name} did not leave review after withdrawing it')
-
-
 def ios_prepare(version):
     """Get `version` ready to send for review. Returns (submission id, version) or None if already submitted."""
     aid = app_id()
@@ -145,12 +117,9 @@ def ios_prepare(version):
         raise NotNow(f'iOS build {version} has not finished processing')
 
     flight = [v for v in versions if st(v) in IN_FLIGHT]
-    target = None
-    for v in flight:
-        if st(v) in ('PENDING_APPLE_RELEASE', 'PROCESSING_FOR_APP_STORE', 'ACCEPTED', 'PENDING_DEVELOPER_RELEASE'):
-            raise NotNow(f'iOS {v["attributes"]["versionString"]} is approved and being released ({st(v)})')
-        target = withdraw(aid, v)
-    editable = [target] if target else [v for v in versions if st(v) in EDITABLE]
+    if flight:
+        raise NotNow(f'iOS {flight[0]["attributes"]["versionString"]} is {st(flight[0])}')
+    editable = [v for v in versions if st(v) in EDITABLE]
     attrs = {'versionString': version, 'releaseType': 'AFTER_APPROVAL'}
     if editable:
         vid = editable[0]['id']
@@ -226,31 +195,22 @@ def play_production_versions(s=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('step', choices=['prepare', 'send'])
+    ap.add_argument('step', choices=['prepare'])
     ap.add_argument('--version', required=True)
-    ap.add_argument('--sid', default='')
-    ap.add_argument('--out', default='/dev/stdout', help='prepare: file to append ios_sid= and play= to')
+    ap.add_argument('--out', default='/dev/stdout', help='file to append play= to')
     a = ap.parse_args()
-    if a.step == 'send':
-        if a.sid:
-            ios_send(a.sid, a.version)
-        return
 
     tags = subprocess.run(['git', 'tag', '-l', 'v*'], capture_output=True, text=True).stdout.split()
     newest = max((t[1:] for t in tags if t.count('.') == 2 and t[1:].replace('.', '').isdigit()), key=vt)
     if vt(newest) > vt(a.version):
-        sys.exit(f'{a.version} is no longer the canonical version ({newest} is): not submitting it to either store')
+        sys.exit(f'{a.version} is no longer the canonical version ({newest} is): not submitting it')
     play = play_production_versions()
     if any(vt(x) > vt(a.version) for x in play):
         sys.exit(f'Google Play already has a newer version ({", ".join(play)}): not submitting {a.version}')
-    try:
-        sid = ios_prepare(a.version)
-    except NotNow as e:
-        print(f'::error::Not submitted to either store: {e}. The hourly sync re-runs this run.')
-        sys.exit(1)
-    print(f'Google Play {"already has " + a.version if a.version in play else "gets " + a.version + " next"}')
+    print(f'Google Play {"already has " + a.version if a.version in play else "gets " + a.version + " now"}; '
+          'the App Store gets it in the next daily batch (scripts/apple-queue.py)')
     with open(a.out, 'a') as f:
-        f.write(f'ios_sid={sid or ""}\nplay={"no" if a.version in play else "yes"}\n')
+        f.write(f'play={"no" if a.version in play else "yes"}\n')
 
 
 if __name__ == '__main__':

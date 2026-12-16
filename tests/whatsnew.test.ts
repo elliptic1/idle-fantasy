@@ -292,20 +292,23 @@ test('a long bullet that does not fit is skipped, the shorter ones after it stil
   assert.deepEqual(notes.split('\n'), ['• ' + 'A'.repeat(60), '• ' + 'C'.repeat(60), '• And more.']);
 });
 
-test('every push to main submits one version to both stores together, no test gate', () => {
+test('every push to main: Google Play at once, the App Store in a daily batch, no test gate', () => {
   const yml = read('.github/workflows/release.yml');
   const on = yml.slice(yml.indexOf('\non:'), yml.indexOf('\nconcurrency:'));
   assert.match(on, /push:\s*\n\s*branches: \[main\]/);
   assert.match(yml, /cancel-in-progress:\s*false/);
   assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
-  // Same version submitted to both stores together: one submit job, after both builds, is the only place either store gets it.
+  // Play gets a version only after both builds succeeded, after the canonical check.
   assert.match(yml, /submit:\n\s*needs: \[version, android, ios\]/);
-  // ...back to back in that job: Apple readied, the Play Action uploads to production, Apple sent.
   const sub = yml.slice(yml.indexOf('\n  submit:'), yml.indexOf('\n  sync:'));
-  const [prep, play, send] = ['store-submit.py prepare', 'r0adkll/upload-google-play', 'store-submit.py send'].map((x) => sub.indexOf(x));
-  assert.ok(prep > 0 && play > prep && send > play, 'prepare, Play upload, send, in that order');
-  assert.equal((yml.match(/uses: r0adkll\/upload-google-play|store-submit\.py send --/g) || []).length, 2, 'no store is submitted anywhere else');
+  const [prep, play] = ['store-submit.py prepare', 'r0adkll/upload-google-play'].map((x) => sub.indexOf(x));
+  assert.ok(prep > 0 && play > prep, 'canonical check, then the Play upload');
   assert.match(sub, /track: production/);
-  assert.match(yml, /scripts\/store-sync\.py/);
+  assert.equal((yml.match(/uses: r0adkll\/upload-google-play/g) || []).length, 1, 'Play is submitted in one place');
+  // The App Store: only the hourly queue sends for review (Todd 2026-12-16: once a day, after the last batch was approved).
+  const sync = yml.slice(yml.indexOf('\n  sync:'));
+  assert.match(sync, /scripts\/store-sync\.py/);
+  assert.match(sync, /python3 scripts\/apple-queue\.py/);
+  assert.equal((yml.match(/apple-queue\.py/g) || []).length, 2, 'the App Store is submitted in one place');
   assert.equal((yml.match(/node scripts\/next-version\.mjs/g) || []).length, 1, 'one place decides the version');
 });

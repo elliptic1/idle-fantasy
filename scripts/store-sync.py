@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Hourly (release.yml): make sure the canonical version (the newest vX.Y.Z tag) was submitted to both stores.
+"""Hourly (release.yml): make sure the canonical version's (the newest vX.Y.Z tag) Release run succeeded.
 
   python3 scripts/store-sync.py
 
-Both stores get a version in one step of its own Release run (scripts/store-submit.py), never one store
-alone. If that run failed (a build broke, or Apple couldn't take a submission while it reviews another
-version), this re-runs its failed jobs: same version, same build number, both stores submitted together
-again. At most MAX_ATTEMPTS runs (about a day of hourly tries), then the run stays red for a person, and the
+A Release run builds both apps, sends Google Play the version and uploads the iOS build for the App Store's
+daily batch (scripts/apple-queue.py runs right after this). If that run failed (a build broke), this re-runs
+its failed jobs: same version, same build number. At most MAX_ATTEMPTS runs (about a day of hourly tries), then the run stays red for a person, and the
 next merge brings a new canonical version anyway.
 Writes a canonical / Play / App Store table to the job summary.
 Env: GH_TOKEN, PLAY_SERVICE_ACCOUNT_JSON, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8.
@@ -40,7 +39,7 @@ def main():
     stuck = False
     if run and run['status'] == 'completed' and run['conclusion'] != 'success':
         if run['attempt'] < MAX_ATTEMPTS:
-            print(f'{v} was not submitted to both stores: re-running the failed jobs of run {run["databaseId"]}')
+            print(f'{v} Release run failed: re-running the failed jobs of run {run["databaseId"]}')
             sh('gh', 'run', 'rerun', str(run['databaseId']), '--failed')
         else:
             stuck = True
@@ -50,7 +49,7 @@ def main():
         if stuck:
             f.write(f'\n**{v} was not submitted after {MAX_ATTEMPTS} attempts.** Check the run, or merge a fix.\n')
     if stuck:
-        print(f'::error::{v} not submitted to both stores after {MAX_ATTEMPTS} attempts')
+        print(f'::error::{v} Release run still failing after {MAX_ATTEMPTS} attempts')
         sys.exit(1)
 
 
