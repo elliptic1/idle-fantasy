@@ -280,7 +280,8 @@ test('landmarks: no two of the same name within a couple of minutes\' walk', () 
       if (lm[a].name === lm[b].name && angle(lm[a].p, lm[b].p) * RADIUS < 130) close++;
   }
   // Before the fix there were dozens of such pairs (12 names, a landmark in ~1 land chunk in 5).
-  assert.ok(total > 60, `${total} landmarks`);
+  // Since 2026-12-16 about one per 4 x 4 chunks (gen.ts landmarkKept): ~32 over these 507 chunks.
+  assert.ok(total > 20, `${total} landmarks`);
   assert.ok(close <= 2, `${close} same-name pairs under 130 tiles apart`);
 });
 

@@ -1,7 +1,7 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, NO_LEVEL, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
@@ -85,6 +85,7 @@ export class Chart {
   ex: V3 = [1, 0, 0]; ey: V3 = [0, 1, 0];
   private g00 = 1; private g01 = 0; private g11 = 1; private det = 1;
   private cache = new Map<string, Chunk>();
+  private pins = lmPins.n;
   private built = false;
   /** The next chart, being built a slice per update (it shares the chunk cache), then swapped in. */
   private back: Chart | null = null;
@@ -151,6 +152,11 @@ export class Chart {
    * call from BG_START and swaps it in whole, finishing it at once past BG_NOW.
    */
   update(p: V3, budgetMs = BUILD_MS) {
+    // A landmark was pinned (an old quest's target, gen.ts pinLandmarks): chunks made before then lack it.
+    if (this.pins !== lmPins.n) {
+      this.pins = lmPins.n;
+      if (!this.owner) { this.cache.clear(); if (this.offset(p) !== Infinity) { this.rebuild(p); return; } }
+    }
     let off = this.offset(p);
     if (!this.background) {
       if (off > RECENTER) { this.rebuild(p); return; }

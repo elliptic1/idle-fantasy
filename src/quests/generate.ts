@@ -75,7 +75,8 @@ export function generateBoard(world: BoardWorld, town: BoardTown, day: number): 
   const near = world.poisNear(town.p, 2).filter(q => q.id !== town.townId);
   const sortNear = (list: Poi[]) => list.sort((a, b) => dot(b.p, town.p) - dot(a.p, town.p) || (a.id < b.id ? -1 : 1));
   const dungeons = sortNear(near.filter(q => q.kind === 'dungeon'));
-  const sights = sortNear(near.filter(q => q.kind === 'landmark' || q.kind === 'island' || q.kind === 'marvel'));
+  // Landmarks are sparse since 2026-12-16 (gen.ts landmarkKept): sights are looked for farther out.
+  const sights = sortNear(world.poisNear(town.p, 3).filter(q => q.kind === 'landmark' || q.kind === 'island' || q.kind === 'marvel'));
   const towns = sortNear(near.filter(q => q.kind === 'town' || q.kind === 'port'));
   // A wreck's chest opens once (wreck_cleared fires only then), so never offer one already found.
   const wrecks = sortNear(near.filter(q => q.kind === 'wreck' && !world.isKnown?.(q.id)));

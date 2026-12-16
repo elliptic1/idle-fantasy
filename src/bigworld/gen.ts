@@ -2204,7 +2204,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     if ((h >>> 20) % 1000 < 125) want.push('marvel');
   } else {
     // Rev 7: towns, dungeons and castles come from the place catalog (places.ts), not every chunk.
-    if ((h >>> 20) % 1000 < 200) want.push('landmark');
+    if ((h >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) want.push('landmark');
   }
   if (ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8) want.unshift('shard');
   const placed: { i: number; j: number }[] = [];
@@ -2252,6 +2252,40 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).
   pois.push(...islePois(seed, face, cx, cy, CHUNK));
   return { face, cx, cy, tiles, biome, palA, palB, mix: mixArr, alt, wl, pois };
+}
+
+/**
+ * Landmarks thinned (Todd 2026-12-16: "we could do with less of them ... if we did less of them but
+ * made them more elaborate, that would be a better experience"; quiet walks are part of the game): of
+ * the chunks whose roll gives a landmark (a fifth of them), one per LM_BLOCK x LM_BLOCK block of chunks
+ * keeps it, about one every 128 tiles instead of every 70. The survivors keep their ids and names.
+ * A landmark an accepted quest still points at stays (pinLandmarks).
+ */
+export const LM_BLOCK = 4;
+const lmRoll = (seed: number, face: number, cx: number, cy: number) => (ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy) >>> 20) % 1000 < 200;
+const lmPinned = new Set<string>();
+/** Bumped when pins change: cached chunks made before then are stale (stream.ts). */
+export const lmPins = { n: 0 };
+/** Keep the landmarks with these poi ids (face:cx:cy:k) whatever the thinning says. */
+export function pinLandmarks(ids: Iterable<string>) {
+  let added = false;
+  for (const id of ids) {
+    const m = /^(\d+):(\d+):(\d+):\d+$/.exec(id);
+    if (m && !lmPinned.has(`${m[1]}:${m[2]}:${m[3]}`)) { lmPinned.add(`${m[1]}:${m[2]}:${m[3]}`); added = true; }
+  }
+  if (added) lmPins.n++;
+}
+/** Whether chunk (face, cx, cy) keeps its landmark roll: the lowest of its block's rolled chunks, or pinned. */
+export function landmarkKept(seed: number, face: number, cx: number, cy: number) {
+  if (lmPinned.size && lmPinned.has(`${face}:${cx}:${cy}`)) return true;
+  const bx = cx - cx % LM_BLOCK, by = cy - cy % LM_BLOCK;
+  let best = Infinity, bi = -1, bj = -1;
+  for (let j = by; j < by + LM_BLOCK && j < CHUNKS_PER_FACE; j++) for (let i = bx; i < bx + LM_BLOCK && i < CHUNKS_PER_FACE; i++) {
+    if (!lmRoll(seed, face, i, j)) continue;
+    const v = ihash(seed ^ 0x1a4d, face * CHUNKS_PER_FACE + i, j) >>> 0;
+    if (v < best) { best = v; bi = i; bj = j; }
+  }
+  return bi === cx && bj === cy;
 }
 
 /** Nearest walkable land tile to p, searched in rings (used for spawns and placement). */

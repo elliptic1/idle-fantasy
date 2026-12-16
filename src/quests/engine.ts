@@ -4,7 +4,7 @@ import { exploreDest } from '../bigworld/exploremode';
 import { familyOf } from '../palettes';
 import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
-import { baseTerrain, danger, elevation, planet } from '../bigworld/gen';
+import { baseTerrain, danger, elevation, pinLandmarks, planet } from '../bigworld/gen';
 import { waterKindAt } from '../bigworld/water';
 import { placeById } from '../bigworld/places';
 import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
@@ -81,7 +81,10 @@ export function loadQuestSave(game: Game, now: number): QuestSave {
   const st = moduleState<QuestSave>(game, 'quests', QUEST_SAVE_VERSION, defaultSave(now), migrateQuestSave);
   // First install: an away summary from before quests existed is never credited.
   if (fresh && game.pending) st.off = { kills: Math.floor(game.pending.kills) || 0, walked: Math.floor(game.pending.walked ?? 0) || 0 };
-  return sanitize(st, now);
+  const out = sanitize(st, now);
+  // Landmarks were thinned (gen.ts landmarkKept): one an unfinished quest points at stays in the world.
+  pinLandmarks(out.quests.filter(q => q.state !== 'claimed').flatMap(q => q.steps).flatMap(o => o.kind === 'landmark' && o.targetId ? [o.targetId] : []));
+  return out;
 }
 
 /** Migrations from older quest-save versions (v1 is the first; future versions add cases here). */
