@@ -65,14 +65,33 @@ export function shadowOf(L: Light, cam: Cam, lat: number, d: number): { ul: numb
  * the ground direction (ul, ud), `len` tiles per tile of height. `x, y` the feet on screen, `k` the
  * sprite's scale, `dd` its depth.
  */
-export function shadowMatrix(cam: Cam, x: number, y: number, dd: number, k: number, s: { ul: number; ud: number; len: number }): [number, number, number, number, number, number] {
-  const e = 0.5, lat = (x - colAt(cam, dd, 0)) * dd / cam.f;
-  // One tile along the ground direction, on screen.
-  const x1 = colAt(cam, dd + s.ud * e, lat + s.ul * e), y1 = rowAt(cam, dd + s.ud * e) - rowAt(cam, dd);
-  const vx = (x1 - x) / e, vy = y1 / e;
+export function shadowMatrix(cam: Cam, x: number, y: number, dd: number, k: number, s: { ul: number; ud: number; len: number }, ref = SHADOW_REF): [number, number, number, number, number, number] {
+  const lat = (x - colAt(cam, dd, 0)) * dd / cam.f;
   // One sprite pixel of height is k / pxAt tiles tall.
   const t = k / pxAt(cam, dd) * s.len;
+  // One tile along the ground direction, on screen, averaged over a `ref`-px sprite's whole shadow (a
+  // straight line from the feet to where its top really lands): the slope at the feet alone ran a long
+  // shadow falling away from the camera past the horizon, a grey pillar up the sky (Todd 2026-12-16).
+  const e = Math.max(0.5, Math.min(ref * t, s.ud < 0 ? (dd - 0.5) / -s.ud : Infinity));
+  const x1 = colAt(cam, dd + s.ud * e, lat + s.ul * e), y1 = rowAt(cam, dd + s.ud * e) - rowAt(cam, dd);
+  const vx = (x1 - x) / e, vy = y1 / e;
   return [k, 0, -vx * t, -vy * t, x, y];
+}
+
+/** Sprite height (px) the shadow's perspective is fitted to: a tree's crown (TREE_ART is 30..100). */
+export const SHADOW_REF = 64;
+/** The tallest sprite casting (px): a shadow never reaches past where one this tall would really end. */
+const SHADOW_MAX = 128;
+
+/**
+ * The highest screen row a shadow cast at (y, dd) can reach: the true row where a SHADOW_MAX-px sprite's
+ * shadow ends on level ground. -Infinity when it falls toward the camera or sideways (no limit needed).
+ */
+export function shadowTop(cam: Cam, y: number, dd: number, k: number, s: { ud: number; len: number }) {
+  if (s.ud <= 0) return -Infinity;
+  const end = dd + s.ud * SHADOW_MAX * k / pxAt(cam, dd) * s.len;
+  // The feet's ground, carried out to the end's depth (ignores the planet's drop: a little high, safe).
+  return cam.hy + (y - cam.hy) * dd / end;
 }
 
 /** Camera ground lateral offset (tiles) of a screen x at depth d. */
@@ -92,6 +111,8 @@ export interface Caster {
 
 /** The colour the ground goes in shadow (a cool dark, multiplied by the night tint later). */
 const SHADOW_RGB = '12,16,34';
+/** Far enough past the screen's edges (logical px) for a clip rect to cover it all. */
+const W_PAD = 4096;
 
 /**
  * Draw every caster's shadow into `layer` (cleared here) and lay it over the ground on `ctx`.
@@ -121,6 +142,8 @@ export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElem
       const bottom = c.y + Math.max(-128 * m[3], 8 * Math.abs(m[3])) + 2;
       clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near, c.keep, c.d - 0.6, bottom);
     }
+    const top = shadowTop(cam, c.y, c.d, c.k, s);
+    if (top > -Infinity) { sx.beginPath(); sx.rect(-W_PAD, top, 4 * W_PAD, 4 * W_PAD); sx.clip(); }
     sx.globalAlpha = s.a;
     sx.transform(...m);
     sx.imageSmoothingEnabled = false;

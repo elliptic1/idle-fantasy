@@ -57,3 +57,19 @@ test('a shadow lies on the ground, its top where the light sends it', () => {
   // Falling right: the top lands to the right.
   assert.ok(shadowMatrix(cam, x, y, d, 1, { ul: 1, ud: 0, len: 1 })[2] < 0);
 });
+
+test('a long shadow falling away never climbs past where it really ends (no grey pillar in the sky)', async () => {
+  const { shadowTop } = await import('../src/bigworld/shadows');
+  const cam = CLOSE, s = { ul: 0, ud: 1, len: 2.6 };   // low sun behind the camera
+  for (const d of [cam.dp - 2, cam.dp, cam.dp + 4, cam.dp + 20]) {
+    const x = colAt(cam, d, 0), y = rowAt(cam, d, 0), k = 1;
+    const m = shadowMatrix(cam, x, y, d, k, s);
+    // The top of a 64-px crown lands below the horizon, near where it really falls.
+    const L = 64 * k / (cam.f / d) * s.len, top = y - 64 * m[3];
+    assert.ok(top > cam.hy, `d=${d}: top ${top} above horizon ${cam.hy}`);
+    assert.ok(Math.abs(top - rowAt(cam, d + L, 0)) < 8, `d=${d}: lands at ${top}, ground there ${rowAt(cam, d + L, 0)}`);
+    // Taller sprites are clipped below the horizon.
+    assert.ok(shadowTop(cam, y, d, k, s) > cam.hy);
+  }
+  assert.equal(shadowTop(cam, 100, cam.dp, 1, { ud: -1, len: 2 }), -Infinity);
+});
