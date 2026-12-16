@@ -34,7 +34,7 @@ elif cmd == 'revoke':
     before = set(json.load(open(path)))
     for c in certs():
         a = c['attributes']
-        if c['id'] not in before and a['certificateType'] == 'DEVELOPMENT' and a['name'] == 'Created via API':
+        if c['id'] not in before and a['certificateType'] == 'DEVELOPMENT' and a.get('displayName') == 'Created via API':
             call('DELETE', f"/v1/certificates/{c['id']}")
             print('revoked this run\'s development certificate', c['id'])
 else:
