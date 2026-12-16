@@ -180,6 +180,9 @@ function sanitize(st: QuestSave, now: number): QuestSave {
 export const questKey = (q: Quest) =>
   q.type + '|' + q.steps.map(o => [o.kind, o.targetId ?? '', o.regionId ?? '', o.monsterType ?? '', o.minDistance ?? ''].join(':')).join('/');
 
+/** How many danger levels the party's lands may pass a board quest's tier before it drops (dropOutgrown). */
+export const STALE_GAP = 3;
+
 export class QuestSystem {
   readonly st: QuestSave;
   private readonly eco: QuestEconomy;
@@ -236,6 +239,7 @@ export class QuestSystem {
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
     this.offerSide(this.world.region());
     this.syncOffline();
+    this.dropOutgrown();
     this.lastPos = this.world.pos();
     this.presence();
     this.retrack();
@@ -666,6 +670,26 @@ export class QuestSystem {
     return true;
   }
 
+  /**
+   * Board quests the party has far outgrown drop on their own (Todd 2026-12-16: an old "escort the
+   * pilgrim" errand from the starting lands sat in the tracker for days). A quest drops once the lands
+   * the party stands in are STALE_GAP danger levels past the quest's own (~10+ hero levels), so one
+   * taken while revisiting home, or one whose next stop lies in the party's own lands, is kept. Story, side, daily and weekly quests never drop.
+   */
+  dropOutgrown() {
+    const board = this.st.quests.filter(q => q.source === 'board' && q.state === 'active');
+    if (!board.length) return 0;
+    const here = this.tierHere();
+    let n = 0;
+    for (const q of board) {
+      const at = current(q)?.p, tier = Math.max(q.tier, at ? Math.floor(this.world.levelAt(at)) : 0);
+      if (here - tier < STALE_GAP || !this.abandon(q.id)) continue;
+      n++;
+      this.notify({ title: 'Quest dropped', detail: `${q.title} · your party has outgrown it` });
+    }
+    return n;
+  }
+
   // ---- progress ---------------------------------------------------------------------------
   private matches(o: Objective, s: Signal) {
     if (o.kind !== s.kind) return false;
@@ -978,6 +1002,7 @@ export class QuestSystem {
   /** Called a few times a second while playing: rollover, travel, presence and bias. */
   tick() {
     this.rollover();
+    this.dropOutgrown();
     // The away summary was collected: the next absence starts from zero.
     if (!this.game.pending && (this.st.off.kills || this.st.off.walked)) this.st.off = { kills: 0, walked: 0 };
     const pos = this.world.pos();

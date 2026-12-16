@@ -818,3 +818,24 @@ test('board: an errand already active is not offered again (another day or town 
   assert.ok(!sys.board()!.offers.some(o => o.id === again.id), 'the duplicate errand is hidden');
   assert.equal(questKey(again), questKey(offer));
 });
+
+test('board: a quest the party has far outgrown drops on its own; one taken back home stays', () => {
+  const { world, sys, notes } = setup();
+  world.at = P(1, 0.0099, 0.2);
+  world.entries.push({ id: TOWN.townId, kind: 'town', name: 'Mossgate', region: 0, p: TOWN.p, at: 1 });
+  world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
+  const id = sys.board()!.offers[0].id;
+  assert.ok(sys.accept(id));
+  assert.equal(sys.byId(id)!.tier, 1);
+  world.at = P(0, 1, 0);       // far off; the quest's own places stay at its old level
+  const here = (lv: number) => { world.levelAt = p => p === world.at ? lv : 1.4; };
+  here(3.9);                   // two levels on: still kept
+  sys.tick();
+  assert.ok(sys.byId(id), 'a modest gap keeps the quest');
+  here(4.2);                   // three levels on: dropped, with a note, and the tracker moves on
+  sys.tick();
+  assert.equal(sys.byId(id), undefined);
+  assert.ok(notes.includes('Quest dropped'));
+  assert.notEqual(sys.st.tracked, id);
+  assert.ok(sys.byId('main:1'), 'the story quest never drops');
+});
