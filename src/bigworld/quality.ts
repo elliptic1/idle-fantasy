@@ -1,18 +1,20 @@
 // Adaptive render quality for the overworld (Todd 2026-12-14: "use the processing power of an
 // up-to-date Android or iPhone"). The ladder runs on the whole frame's main-thread work (update + draw,
 // measured by main.ts), against a 60 fps budget, with hysteresis so it never flickers between levels.
-// Distance goes first and smoothly (the far march is cheap, and the far edge melts into the sky), then
-// half columns, then third columns.
+// Columns go first (half, then third: each saves about a third of the frame), distance only on the last
+// rung (Todd 2026-12-16: "I'm in a forest but I can still see the horizon, and trees are being drawn
+// near the horizon"). Measured at 4x CPU throttle in a forest: 2000 -> 700 tiles saved 0-2 ms, half
+// columns ~10 ms, so cutting distance first pulled the horizon in for nothing.
 import { FAR_MAX } from './ground3d';
 
 /** Quality levels, best first: columns per sample (1 full, 2 half, 3 third) and far-field distance (tiles). */
 export const LADDER: readonly { step: number; far: number }[] = [
-  { step: 1, far: FAR_MAX }, { step: 1, far: 1400 }, { step: 2, far: 1400 }, { step: 2, far: 1000 }, { step: 3, far: 1000 }, { step: 3, far: 700 },
+  { step: 1, far: FAR_MAX }, { step: 2, far: FAR_MAX }, { step: 3, far: FAR_MAX }, { step: 3, far: 1400 },
 ];
 /** Frame work (ms, smoothed) above which quality steps down, and below which it may step back up. */
 export const FRAME_HI = 14, FRAME_LO = 9;
-/** The level a session starts on (half columns), climbing within seconds on a fast phone. */
-export const START = 2;
+/** The level a session starts on (half columns, full distance), climbing within seconds on a fast phone. */
+export const START = 1;
 /** How fast the far distance follows its level (tiles per second): the view's edge recedes, never cuts. */
 const FAR_EASE = 500;
 

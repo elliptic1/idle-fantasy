@@ -30,7 +30,7 @@ import { placeForRegion } from './bigworld/place';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
-import { newQuality, tuneQuality } from './bigworld/quality';
+import { LADDER, newQuality, tuneQuality } from './bigworld/quality';
 import { peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
@@ -4878,8 +4878,9 @@ export class World {
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
     // Far cells computed per frame (~10-20 us each on a phone): a 2000-tile view fills in about half a
     // second after a turn or a jump, nearer cells first (ground3d.ts FAR_RESERVE_D), each fading in.
-    // A slow phone (quality level 3 and down) computes half as many per frame.
-    this.hf.budget = (sl > 0.05 ? 160 : 96) >> (this.perf.lvl >= 3 ? 1 : 0);
+    // Only the slowest phones (the last quality rung) compute half as many per frame: a short budget
+    // leaves far forest filling in at the horizon as the party walks.
+    this.hf.budget = (sl > 0.05 ? 160 : 96) >> (this.perf.lvl >= LADDER.length - 1 ? 1 : 0);
     reach.far = Math.min(reach.far, 2600);   // the scout camera's extra reach, within the heightfield cache
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
@@ -5261,7 +5262,7 @@ export class World {
     if (this.shadowLight && this.casters.length) {
       setPartyLights(this.partyLv, false);
       this.shadowLayer ??= Object.assign(document.createElement('canvas'), { width: W * BASE, height: H * BASE });
-      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d, keep, dS) => g3.clipOcc(c, a, z, d, keep, dS));
+      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d, keep, dS, bottom) => g3.clipOcc(c, a, z, d, keep, dS, bottom));
     }
     setPartyLights(this.partyLv, true);
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
@@ -8255,7 +8256,7 @@ export class World {
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
           const dx = Math.round(x - spr.ox * ks), dy = Math.round(y - spr.oy * ks);
           ctx.save();
-          g3.clipOcc(ctx, dx, dx + w, c.d - 0.6);
+          g3.clipOcc(ctx, dx, dx + w, c.d - 0.6, null, c.d - 0.6, dy + hh);
           ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
           ctx.restore();
           ctx.globalAlpha = 1;

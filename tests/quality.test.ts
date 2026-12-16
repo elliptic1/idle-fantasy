@@ -48,3 +48,10 @@ test('no flicker: a level that is too slow is not retried right away', () => {
   assert.ok(changes <= 10, `${changes} level changes in two minutes`);
   assert.ok(q.lvl >= 1);
 });
+
+test('columns go before distance: the horizon stays put on every rung but the last', () => {
+  // Cutting distance saved 0-2 ms in a forest, half columns ~10 ms (Todd 2026-12-16: clear horizon in a forest).
+  LADDER.slice(0, -1).forEach((l, i) => assert.equal(l.far, FAR_MAX, `rung ${i}`));
+  assert.ok(LADDER.at(-1)!.far >= 1400);
+  assert.equal(LADDER[START].far, FAR_MAX);
+});

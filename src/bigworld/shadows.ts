@@ -98,7 +98,7 @@ const SHADOW_RGB = '12,16,34';
  * `clipOcc` clips a column range to what is in front at a depth (ground3d.ts).
  */
 export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement, base: number, cam: Cam, L: Light, casters: Caster[],
-  clipOcc: (c: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep: Caster['keep'], dS: number) => void) {
+  clipOcc: (c: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep: Caster['keep'], dS: number, bottom: number) => void) {
   const sx = layer.getContext('2d')!;
   sx.setTransform(1, 0, 0, 1, 0, 0);
   sx.globalCompositeOperation = 'source-over';
@@ -117,7 +117,9 @@ export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElem
       const reach = Math.abs(m[2]) * 128 + 40 * c.k;
       // A shadow falling toward the camera lies on nearer ground: clip at its nearest point, not the feet.
       const near = Math.min(0, s.ud) * s.len * 100 * c.k / pxAt(cam, c.d);
-      clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near, c.keep, c.d - 0.6);
+      // The shadow's lowest row: sprite rows (feet at 0, up to 128 px tall, ~8 below) through the shear.
+      const bottom = c.y + Math.max(-128 * m[3], 8 * Math.abs(m[3])) + 2;
+      clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near, c.keep, c.d - 0.6, bottom);
     }
     sx.globalAlpha = s.a;
     sx.transform(...m);

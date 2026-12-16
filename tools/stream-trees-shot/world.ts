@@ -56,4 +56,5 @@ for (let k = 0; k < 41; k++) { const t1 = performance.now(); w.draw(); times.pus
 times.sort((a, b) => a - b);
 out.drawImage(wc, 0, 0, FW, FH);
 (window as any).info = { props: W.propN, reach: W.propReach === undefined ? null : +W.propReach.toFixed(2), stop, turn: qs.get('turn') ?? 0, drawMs: +times[20].toFixed(1), level: w.scout.level, tile: tileOf(p) };
+(window as any).W = W;
 (window as unknown as { done: boolean }).done = true;

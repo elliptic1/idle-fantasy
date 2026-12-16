@@ -469,13 +469,15 @@ export class Ground3D {
    * keep: an ellipse left open whatever stands in front (the see-through ellipse round the party).
    * dS: the depth towns and castles are read at (default d; a shadow falling toward the camera reads the
    * terrain from its nearest point but walls from its caster's feet: it cannot pass a wall in front).
+   * bottom: the lowest row the caller draws (logical px). Nothing in front reaching above it: no clip,
+   * which is most trees on open ground (a clip per sprite was the forest's biggest frame cost).
    */
-  clipOcc(ctx: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep?: { x: number; y: number; rx: number; ry: number } | null, dS = d) {
+  clipOcc(ctx: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep?: { x: number; y: number; rx: number; ry: number } | null, dS = d, bottom = VH) {
     const a = Math.max(0, Math.floor(x0)), b = Math.min(VW - 1, Math.ceil(x1)), k = this.occBin(d);
     if (b < a) return false;
     let any = false;
     const ys: number[] = [];
-    for (let x = a; x <= b; x++) { const y = Math.ceil(Math.min(VH, this.occCol(x, d, k, dS))); ys.push(y); if (y < VH) any = true; }
+    for (let x = a; x <= b; x++) { const y = Math.ceil(Math.min(VH, this.occCol(x, d, k, dS))); ys.push(y); if (y < VH && y < bottom) any = true; }
     if (!any) return false;
     ctx.beginPath();
     for (let x = a, i = 0; x <= b;) {
