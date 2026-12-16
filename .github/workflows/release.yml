@@ -3,13 +3,13 @@ name: Release
 # Every push to main ships to PRODUCTION on both stores (Todd 2026-12-16: no testing phase, no testers,
 # no staged rollout). See RELEASING.md.
 #   1. version: next patch (scripts/next-version.mjs), tag vX.Y.Z, What's new from the commits since the last tag.
-#   2. android: signed AAB -> Google Play production track, 100%, sent for Google's review.
-#   3. ios: archive + upload to App Store Connect (cloud signing with the API key).
-#   4. ios-submit: submit that build for App Store review, released automatically when approved.
-#   5. sync (hourly): one version on both stores. The canonical version is the newest vX.Y.Z tag; each store
-#      only ever gets that number. A store behind it gets it as soon as it can: failed jobs are re-run with the
-#      same version (scripts/store-sync.py), and the iOS build is submitted once Apple's current review ends.
-# A failed or delayed platform never stops the other from shipping the same version.
+#   2. android: signed AAB (kept as an artifact, not uploaded yet).
+#   3. ios: archive + upload to App Store Connect (cloud signing with the API key). Uploading is not submitting.
+#   4. submit: version X goes to Google Play production (100%) and App Store review together, seconds apart,
+#      in this one job (scripts/store-submit.py). Todd 2026-12-16: both stores are submitted at the same time,
+#      from the same merge; only the review times differ. No store is ever submitted alone.
+#   5. sync (hourly): if the canonical version's run failed (a build broke, or Apple couldn't take it while
+#      reviewing another version), re-run its failed jobs: same version, both stores together again.
 # Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
 on:
   push:
@@ -109,28 +109,11 @@ jobs:
             echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
           done
           exit 1
-      - uses: actions/download-artifact@v4
+      - uses: actions/upload-artifact@v4   # submitted by the submit job, together with iOS
         with:
-          name: whatsnew
-          path: whatsnew
-      - name: Upload to Google Play production
-        uses: r0adkll/upload-google-play@v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: com.tbse.idlefantasy
-          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
-          track: production
-          status: completed
-          releaseName: ${{ env.VERSION_NAME }}
-          whatsNewDirectory: whatsnew
-      - name: Play track state (diagnostic)
-        if: always()
-        continue-on-error: true
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          python3 -m pip install --quiet google-auth requests
-          python3 scripts/play-track-report.py
+          name: aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
 
   ios:
     needs: version
@@ -181,13 +164,14 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}"
 
-  ios-submit:
-    needs: [version, ios]
-    if: needs.ios.result == 'success'
+  # The one place either store gets a submission: Play and the App Store, seconds apart, after both builds
+  # are ready (scripts/store-submit.py). If either build failed, or Apple can't take it now, neither store gets it.
+  submit:
+    needs: [version, android, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 75
     concurrency:
-      group: asc-submit
+      group: store-submit
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -197,14 +181,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Submit for App Store review
+      - uses: actions/download-artifact@v4
+        with:
+          name: aab
+          path: aab
+      - uses: actions/download-artifact@v4
+        with:
+          name: whatsnew
+          path: whatsnew
+      - name: Submit to Google Play and the App Store together
         env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          python3 -m pip install --quiet pyjwt cryptography requests
-          python3 scripts/asc-release.py --version ${{ needs.version.outputs.version }}
+          python3 -m pip install --quiet pyjwt cryptography requests google-auth
+          python3 scripts/store-submit.py --version ${{ needs.version.outputs.version }} --code ${{ needs.version.outputs.code }} \
+            --aab aab/app-release.aab --notes whatsnew/whatsnew-en-US
+      - name: Play track state (diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: python3 scripts/play-track-report.py
 
   sync:
     if: github.event_name == 'schedule'
@@ -212,9 +212,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      actions: write   # re-run a failed store job of the canonical version's run
+      actions: write   # re-run the canonical version's failed Release run
     concurrency:
-      group: asc-submit
+      group: store-submit
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -223,7 +223,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Both stores on the canonical version
+      - name: Canonical version submitted to both stores
         env:
           GH_TOKEN: ${{ github.token }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}

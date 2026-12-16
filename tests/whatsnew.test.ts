@@ -250,12 +250,12 @@ test('real range 0.0.29: only the update-relaunch Player-note', () => {
   assert.equal(buildNotes(range), '• After you tap Update while playing, the game comes straight back with no tap-to-start screen');
 });
 
-test('the release workflow generates the notes before the upload and passes whatsNewDirectory', () => {
+test('the release workflow generates the notes before the submit step and passes them on', () => {
   const yml = read('.github/workflows/release.yml');
   const gen = yml.indexOf('scripts/whatsnew.mjs');
-  const upload = yml.indexOf('r0adkll/upload-google-play');
-  assert.ok(gen > 0 && upload > gen, 'notes step before upload');
-  assert.match(yml, /whatsNewDirectory:\s*whatsnew\b/);
+  const submit = yml.indexOf('scripts/store-submit.py --version');
+  assert.ok(gen > 0 && submit > gen, 'notes step before submit');
+  assert.match(yml, /--notes whatsnew\/whatsnew-en-US/);
   assert.match(yml, /fetch-depth:\s*0/);
   assert.match(read('scripts/play-track-report.py'), /releaseNotes/);
 });
@@ -292,15 +292,16 @@ test('a long bullet that does not fit is skipped, the shorter ones after it stil
   assert.deepEqual(notes.split('\n'), ['• ' + 'A'.repeat(60), '• ' + 'C'.repeat(60), '• And more.']);
 });
 
-test('every push to main releases to production on both stores, no test gate', () => {
+test('every push to main submits one version to both stores together, no test gate', () => {
   const yml = read('.github/workflows/release.yml');
   const on = yml.slice(yml.indexOf('\non:'), yml.indexOf('\nconcurrency:'));
   assert.match(on, /push:\s*\n\s*branches: \[main\]/);
   assert.match(yml, /cancel-in-progress:\s*false/);
   assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
-  assert.match(yml, /scripts\/asc-release\.py/);
-  // One version on both stores: each store only gets the canonical version, and the hourly sync catches a lagging store up to it.
+  // Same version submitted to both stores together: one submit job, after both builds, is the only place either store gets it.
+  assert.match(yml, /submit:\n\s*needs: \[version, android, ios\]/);
+  assert.equal((yml.match(/scripts\/store-submit\.py --version/g) || []).length, 1, 'one submit step for both stores');
+  assert.doesNotMatch(yml, /upload-google-play|asc-release/, 'no store is submitted on its own');
   assert.match(yml, /scripts\/store-sync\.py/);
-  assert.match(yml, /asc-release\.py --version \$\{\{ needs\.version\.outputs\.version \}\}/);
   assert.equal((yml.match(/node scripts\/next-version\.mjs/g) || []).length, 1, 'one place decides the version');
 });

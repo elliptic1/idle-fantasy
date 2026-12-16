@@ -8,3 +8,4 @@ dist/
 *upload.properties
 keystore.properties
 dist-dev/
+__pycache__/
