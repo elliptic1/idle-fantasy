@@ -1781,7 +1781,8 @@ function walkThere(id: string, name: string, p: V3) {
 }
 /** The World Map's "Full screen" button (2026-12-10). */
 function fullButton() {
-  const b = button('⛶', 'buy map-full-btn', () => { setMapFull(true); mapReveal = true; showMap(); });
+  const b = button('', 'buy map-full-btn', () => { setMapFull(true); mapReveal = true; showMap(); });
+  b.append(PixelIcon('world'));   // 2026-12-16 (Todd): a little globe, not the ⛶ glyph
   b.setAttribute('aria-label', 'Full screen map');
   b.title = 'Full screen';
   return b;
@@ -1794,9 +1795,9 @@ function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: 
     b.setAttribute('aria-label', aria); b.title = aria;
     return b;
   };
-  // Shrink back to the World Map panel (2026-12-11, Todd: "shrink it down to the normal world map screen").
-  const exit = fab('World Map', 'Shrink to the World Map screen', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
-  exit.prepend(PixelIcon('map'));
+  // Shrink back to the World Map panel. 2026-12-16 (Todd): a big X, not a "World Map" label (you're already looking at it).
+  const exit = fab('', 'Close full screen map', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
+  exit.append(PixelIcon('close'));
   // The compass needle points north on screen (where +z is, seen from the view's centre).
   const north = fab('N', 'North up', act.north, 'map-fab-north');
   const e = cross(view.u, view.c), nz: V3 = [0, 0, 1];

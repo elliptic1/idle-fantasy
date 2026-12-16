@@ -903,7 +903,8 @@ strong.tappable:hover { color: var(--gold-hi); }
    head, the HUD and the nav bar are covered); controls float inside the safe area; the place card
    sits at the bottom (portrait) or bottom-left (landscape), clear of the centre where a picked
    place is flown to. */
-.map-full-btn { min-width: 2.4em; }
+.map-full-btn { min-width: 2.4em; display: inline-flex; align-items: center; justify-content: center; }
+.map-full-btn .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
 body.map-full #sheet[data-panel="map"] {
   position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; max-width: none; max-height: none;
   margin: 0; border: 0; border-image: none; box-shadow: none; background: #0e101e;
@@ -936,9 +937,10 @@ body.map-full .map-stage .map-tap { position: absolute; z-index: 4; left: max(10
 }
 /* 2026-12-11: pinch out of the world into the full-screen map and back. The globe zooms out into
    place on the way in; pinching in past its closest view swells and fades it over the world (bird's-
-   eye underneath), then the sheet closes. The "World Map" button shrinks full screen to the panel. */
+   eye underneath), then the sheet closes. The X button shrinks full screen to the panel. */
 .map-fab-exit { gap: calc(2 * var(--px)); padding: 0 calc(3 * var(--px)); }
-.map-fab-exit .px-icon { flex: none; }
+.map-fab-exit { min-width: 52px; min-height: 52px; }
+.map-fab-exit .px-icon { flex: none; width: calc(10 * var(--px)); height: calc(10 * var(--px)); }
 .map-zoom-in .globe { animation: map-zoom-in .34s cubic-bezier(.2, .7, .3, 1); }
 @keyframes map-zoom-in { from { transform: scale(1.45); opacity: .15; } }
 body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opacity .28s ease-in; }
