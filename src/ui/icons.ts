@@ -222,18 +222,22 @@ export const ICONS = {
     '..kkggggk.......',
     '....kkkk........',
   ],
-  /** [talk-zoom] The talk log button: a speech bubble. */
-  talk: [
-    '.kkkkkkkkkkkk.',
-    'kwwwwwwwwwwwwk',
-    'kwwwwwwwwwwwlk',
-    'kwwkkwkkwkkwlk',
-    'kwwkkwkkwkkwlk',
-    'kwwwwwwwwwwwlk',
-    'kwlllllllllllk',
-    '.kkkkllkkkkkk.',
-    '....klk.......',
-    '....kk........',
+  /** The journal button (talk log, finds, trips while away; Todd 2026-12-15): a leather book with a gold title plate and a red ribbon. */
+  journal: [
+    '.kkkkkkkkkk.',
+    'kNnnnnnnnnnk',
+    'kNnyyyyyyynk',
+    'kNnysssssynk',
+    'kNnysSSSsynk',
+    'kNnysssssynk',
+    'kNnyyyyyyynk',
+    'kNnnnnnnnnnk',
+    'kNnnnnnnnnnk',
+    'kNnnnnnnnnnk',
+    'kNkkkkkkkkkk',
+    'kNwwwwwwwwlk',
+    '.kkkkkkkrkk.',
+    '........rr..',
   ],
   /** [talk-zoom] The one-thumb zoom: a lens between an up and a down arrow (drag up or down). */
   zoom: [

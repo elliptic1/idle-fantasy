@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, readSave } from '../src/economy';
-import { logTalk, talkAgo, talkLog, TALK_JOIN_MS, TALK_LOG_MAX } from '../src/bigworld/talk-log';
+import { logNote, logTalk, talkAgo, talkLog, TALK_JOIN_MS, TALK_LOG_MAX } from '../src/bigworld/talk-log';
 import { ICONS } from '../src/ui/icons';
 
 const say = (name: string, text: string, where = 'Sunpetal Downs') => ({ name, kind: 'Farmer', where, lines: [{ who: name, text }] });
@@ -36,5 +36,17 @@ test('when: readable ages; the HUD icons are well-formed grids', () => {
   assert.equal(talkAgo(now - 5 * 60_000, now), '5 min ago');
   assert.equal(talkAgo(now - 3 * 3600_000, now), '3 h ago');
   assert.equal(talkAgo(now - 86400_000, now), 'yesterday');
-  for (const k of ['talk', 'zoom'] as const) assert.ok(ICONS[k].every(r => r.length === ICONS[k][0].length), k);
+  for (const k of ['journal', 'zoom'] as const) assert.ok(ICONS[k].every(r => r.length === ICONS[k][0].length), k);
+});
+
+test('journal notes are their own entries, never joined to a conversation, and survive a save', () => {
+  const g = newGame(0, 3);
+  logTalk(g, say('Mira', 'Welcome!', 'Lanternfall'), 0);
+  logNote(g, { name: 'While you were away', kind: '', where: 'Lanternfall', lines: ['Away 2h.', '  ', 'Found  Brookmere.'] }, 1000);
+  logNote(g, { name: 'While you were away', kind: '', where: 'Lanternfall', lines: ['Away 1h.'] }, 2000);
+  const list = talkLog(g);
+  assert.equal(list.length, 3);
+  assert.deepEqual(list[1].lines, [{ who: '', text: 'Away 2h.' }, { who: '', text: 'Found Brookmere.' }]);
+  assert.equal(list[2].name, 'Mira');
+  assert.deepEqual(talkLog(readSave(JSON.stringify(g), 0)), list);
 });

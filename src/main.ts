@@ -21,7 +21,7 @@ import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { offlineWalk } from './bigworld/offline';
-import { talkAgo, talkLog } from './bigworld/talk-log';
+import { logNote, talkAgo, talkLog } from './bigworld/talk-log';
 import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
@@ -85,7 +85,6 @@ import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { GEM_TRAVEL, gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
 import { tilesAway } from './ui/mapTap';
 import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
-import { foundSummary } from './ui/away';
 import { NoticeQueue } from './notices';
 import { installOverlayHost } from './ui/overlayHost';
 import { canvasToScreen, type Rect } from './ui/overlayLayout';
@@ -439,6 +438,16 @@ if (worldMigrated || game.world?.relaid) {
 world.events.on('town_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
 world.events.on('port_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
 world.events.on('castle_visited', () => checkStarterGems());
+// Todd 2026-12-15: the talk log is the journal: firsts and big moments go in it as notes.
+const jot = (name: string, line: string) => logNote(game, { name, kind: '', where: world.placeName, lines: [line] });
+world.events.on('town_arrived', e => { if (e.first) jot(e.name, 'Found a new town.'); });
+world.events.on('port_arrived', e => { if (e.first) jot(e.name, 'Found a new port.'); });
+world.events.on('castle_visited', e => { if (e.first) jot(e.name, `Visited the castle of ${e.ruler}.`); });
+world.events.on('landmark_reached', e => jot(e.name, e.kind === 'island' ? 'Reached an island.' : 'Reached a landmark.'));
+world.events.on('dungeon_cleared', e => jot(e.name, 'Cleared the dungeon.'));
+world.events.on('boss_defeated', e => { if (!e.dungeon) jot(e.name, 'Defeated the boss.'); });   // a dungeon's boss: dungeon_cleared says it
+world.events.on('shard_found', e => jot(e.name, 'Found a shard.'));
+world.events.on('vehicle_unlocked', e => jot(e.town, `Got the ${e.id}.`));
 // [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
 world.events.on('castle_visited', e => noteTown(game, e, world.pos));
 {
@@ -459,7 +468,7 @@ function canvasBars(): { bar: Rect; leave: Rect } | null {
   return { bar: canvasToScreen(r.bar, box), leave: canvasToScreen(r.leave, box) };
 }
 overlay.setCanvasBlockers(() => { const b = canvasBars(); return b ? [{ name: 'town-bar', rect: b.bar }] : []; });
-if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, hudGold, showAway: () => showAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES, barRect: () => canvasBars()?.bar ?? null, leaveRect: () => canvasBars()?.leave ?? null };
+if (new URLSearchParams(location.search).has('qa')) (window as unknown as { __idle: unknown }).__idle = { world, game, hudGold, collectAway: () => collectAway(), placesOf, showNotice, showCard, showSheet, content: () => content, save, tickNotices, tickCards, overlay, PixelModal, species: SPECIES, barRect: () => canvasBars()?.bar ?? null, leaveRect: () => canvasBars()?.leave ?? null };
 
 const shop = new Shop(game, {
   granted: (p, r) => {
@@ -2484,104 +2493,58 @@ function showSettings() {
 }
 
 // ---- While you were away -----------------------------------------------------------
-function showAway() {
+/**
+ * Todd 2026-12-15: no "While you were away" window over the party any more (everyone pressed Collect
+ * anyway). The rewards are collected at once and a short banner under the counters shows what came in;
+ * the gold number waits for it (heldCounter.ts) and the counters pulse when it fades.
+ */
+/** The trip, as the old window told it, into the journal (the talk-log button). */
+function journalAway(p: NonNullable<typeof game.pending>) {
+  const lines = [`Away ${duration(p.seconds)}: ${xpFloatText(game, p.xp, format)}, +${format(p.gold)} G, ${format(p.kills)} foes defeated.`];
+  if (p.walked) lines.push(`Walked ${p.walked.toLocaleString('en-US')} tiles.`);
+  if (p.passed?.length) lines.push(`Passed ${p.passed.join(', ')}.`);
+  const dest = game.world?.dest;
+  if (p.arrived && dest?.hold && dest.armory && dest.name === p.arrived) lines.push(`Reached ${p.arrived}: tier ${dest.armory} gear waits at the armory.`);
+  else if (p.arrived && dest?.hold && dest.name === p.arrived) lines.push(`Reached ${p.arrived}: the boss waits behind the door.`);
+  else if (p.arrived) lines.push(`Arrived at ${p.arrived}.`);
+  else if (p.halted) lines.push(`Stopped: ${p.halted}.`);
+  if (p.stuck) lines.push(`Stuck near ${p.stuck}: upgrade to push on.`);
+  if (p.found?.length) lines.push(`Found ${p.found.join(', ')}.`);
+  if (p.loot.length) lines.push(`Treasure: ${p.loot.length} item${p.loot.length > 1 ? 's' : ''}.`);
+  if (p.wipes) lines.push(`Defeated ${p.wipes} time${p.wipes > 1 ? 's' : ''}, regrouped at camp.`);
+  for (const j of p.journal ?? []) lines.push(j.text);
+  logNote(game, { name: 'While you were away', kind: '', where: world.placeName, lines });
+}
+
+function collectAway() {
   const p = game.pending;
   if (!p) return;
-  showSheet('away', 'While you were away');
-  music('camp');
-  const body = node('div', 'offline');
-  const scene = node('canvas');
-  scene.width = 80;
-  scene.height = 37;
-  const ctx = scene.getContext('2d')!;
-  ctx.save();
-  ctx.translate(16, 6);
-  camp(ctx);
-  ctx.restore();
-  for (let i = 0; i < 4; i++) {
-    ctx.save();
-    ctx.translate(i < 2 ? 9 + i * 13 : 58 + (i - 2) * 13, i % 2 ? 36 : 33);
-    ctx.scale(0.8, 0.8);
-    avatar(ctx, game.heroes[i].job, 0, undefined, 0, 0, isPromoted(game, i), heroDress(game, i));
-    ctx.restore();
+  journalAway(p);
+  const found = collect(game) ?? [];
+  analytics.idleReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, loot: p.loot.length, capped: p.capped });
+  save();
+  music('overworld');
+  // Todd (2026-12-11): spares sold for gold are not news; only new or better gear gets a card.
+  const kept = found.filter(f => f.stashed || f.equipped);
+  if (kept.length) {
+    const items: ItemCard[] = kept.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
+      f.stashed ? 'Equip it in Gear' : 'Equipped'));
+    showCard(kept.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
   }
-  const lines = node('div', 'away-lines');
-  const line = (label: string, value: string, cls = '') => {
-    const d = node('div', `away-line ${cls}`);
-    const v = node('strong', '', value);
-    d.append(node('span', '', label), v);
-    lines.append(d);
-    return v;
-  };
-  line('Experience', xpFloatText(game, p.xp, format), 'xp');
-  line('Gold', `+${format(p.gold)} G`, 'gold');
-  line('Foes defeated', format(p.kills));
-  line('Explored', `${world.placeName} · Lv ${displayLevel(p.level)}`);
-  if (p.walked) line('Walked on', `${p.walked.toLocaleString('en-US')} tiles`);
-  if (p.passed?.length) line('Passed', p.passed.join(' · '), 'found');
-  const dest = game.world?.dest;
-  if (p.arrived && dest?.hold && dest.armory && dest.name === p.arrived) line('Armory', `${p.arrived} · Tier ${dest.armory} gear: the party waits for you to shop`, 'found');
-  else if (p.arrived && dest?.hold && dest.name === p.arrived) line('Boss awaits', `${p.arrived} · the party waits at the door`, 'found');
-  else if (p.arrived) line('Arrived at', p.arrived, 'found');
-  else if (p.halted) line('Stopped', p.halted);
-  if (p.stuck) line('Stuck near', `${p.stuck} · upgrade to push on`, 'wipes');
-  if (p.found?.length) {
-    // Big World runs can find many places: show three, the rest behind a tap (a scrolling list).
-    const f = foundSummary(p.found);
-    const v = line('Found', f.shown, 'found');
-    if (f.more) {
-      const more = button(`+${f.more} more`, 'chip away-more', () => {
-        const list = node('ul', 'away-found');
-        for (const n of f.rest) list.append(node('li', '', n));
-        more.replaceWith(list);
-      });
-      more.setAttribute('aria-label', `Show ${f.more} more places found`);
-      v.append(' ', more);
-    }
-  }
-  if (p.loot.length) line('Treasure found', `${p.loot.length} item${p.loot.length > 1 ? 's' : ''}`);
-  if (p.wipes) line('Defeated', `${p.wipes} time${p.wipes > 1 ? 's' : ''} · regrouped at camp`, 'wipes');
-  if (world.needsUpgrades && !p.stuck) line('Your heroes', 'need upgrades to push farther', 'wipes');
-  if (p.journal?.length) {
-    // Travel journal (design §12.4): the road in short notes, newest last, behind a tap when long.
-    const notes = p.journal.map(j => j.text);
-    const list = node('ul', 'away-found away-journal');
-    for (const n of notes.slice(-3)) list.append(node('li', '', n));
-    const v = line('On the road', '', 'journal');
-    v.replaceWith(list);
-    if (notes.length > 3) {
-      const more = button(`+${notes.length - 3} earlier`, 'chip away-more', () => {
-        list.replaceChildren(...notes.map(n => node('li', '', n)));
-        more.remove();
-      });
-      more.setAttribute('aria-label', `Show ${notes.length - 3} earlier travel notes`);
-      list.after(more);
-    }
-  }
-  const note = p.effective < p.seconds - 60
-    ? `Away ${duration(p.seconds)} · counted as ${duration(p.effective)} of travel${p.capped ? ' (limit reached)' : ''}.`
-    : `Away ${duration(p.seconds)}.`;
-  const go = button('Collect', 'gold-button collect', () => {
-    const found = collect(game) ?? [];
-    analytics.idleReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, loot: p.loot.length, capped: p.capped });
-    sfx('coin');
-    save();
-    sheet.close();
-    music('overworld');
-    // t393u: what the party found while away is one summary card, not a chain of popups.
-    // Todd (2026-12-11): spares sold for gold are not news; only new or better gear gets a card.
-    const kept = found.filter(f => f.stashed || f.equipped);
-    if (kept.length) {
-      const items: ItemCard[] = kept.map(f => itemCard(game, f.slot, f.tier, gearName(f.slot, { ...game.gear[f.slot], tier: f.tier }),
-        f.stashed ? 'Equip it in Gear' : 'Equipped'));
-      showCard(kept.length === 1 ? items[0] : summarize(items, 'Treasure found while away'));
-      if (kept.length < found.length) pulseStat('gold');
-    } else { pulseStat('xp'); if (p.gold > 0 || found.length) pulseStat('gold'); }   // Todd: no "Pools refilled" text, just the counters
-    refreshHud();
-  });
-  body.append(scene, node('p', 'panel-meta', note), lines, node('p', 'panel-meta', 'Added to your pools, ready to spend.'), go);
-  content.append(body);
-  go.focus();
+  const held = p.gold > 0 ? hudGold.hold(p.gold, performance.now()) : 0;
+  const banner = node('div', 'away-float');
+  banner.setAttribute('role', 'status');
+  banner.append(node('span', 'away-float-when', `Away ${duration(p.seconds)}`), node('span', 'away-float-xp', xpFloatText(game, p.xp, format)));
+  if (p.gold > 0) banner.append(node('span', 'away-float-gold', `+${format(p.gold)} G`));
+  document.querySelector('.hud')!.append(banner);
+  if (p.gold > 0) sfx('coin');
+  refreshHud();
+  banner.addEventListener('animationend', () => {
+    banner.remove();
+    if (held) { hudGold.release(held, performance.now(), game.gold); showGold(); }
+    pulseStat('xp');
+    if (p.gold > 0 || found.length) pulseStat('gold');
+  }, { once: true });
 }
 
 // ---- intro flow ---------------------------------------------------------------------
@@ -2606,10 +2569,10 @@ function warmMapInBackground() {
 function startGame() {
   playing = true;
   warmMapInBackground();
-  music(game.pending ? 'camp' : 'overworld');
+  music('overworld');
   refreshHud();
   analytics.screen('world');
-  if (game.pending) showAway();
+  if (game.pending) collectAway();
 }
 
 function startPrologue() {
@@ -2764,7 +2727,7 @@ async function boot() {
   analytics.appOpen('cold');   // [analytics] app session 1 of this launch (resumes: updateActivity)
   analytics.log('splash_view', { ui_surface: 'cold_start', outcome: 'tap', app_session_n: analytics.sessionNumber });
   // The splash waits for a genuine tap (src/splash.ts); only then does the game, and with it the
-  // "While you were away" summary (startGame -> showAway), appear.
+  // "While you were away" summary (startGame -> collectAway), appear.
   splashUp = true;   // the world is frozen until the tap (worldRuns)
   showTitle(root, {
     continuing: game.introSeen,
@@ -2806,7 +2769,7 @@ function resumeSplash() {
     onStart: () => {
       splashUp = false;
       playing = wasPlaying;
-      if (playing && game.pending) showAway();
+      if (playing && game.pending) collectAway();
     },
   });
 }
@@ -2904,16 +2867,16 @@ for (const name of ['pointerup', 'pointercancel'] as const) zoomThumb.addEventLi
 zoomThumb.addEventListener('click', () => { if (thumbMoved <= 4 && !world.interior) world.toggleZoom(); thumbMoved = 0; });
 
 function showTalkLog() {
-  const m = PixelModal('Conversations', { className: 'talk-log' });
+  const m = PixelModal('Journal', { className: 'talk-log' });
   const list = talkLog(game), now = Date.now();
-  if (!list.length) { m.body.append(node('p', 'panel-meta', 'Nobody yet. The party stops to talk to the folk it meets, and what they said is kept here.')); return; }
+  if (!list.length) { m.body.append(node('p', 'panel-meta', 'Nothing yet. What the party finds, what folk tell it and what happens while you are away is kept here.')); return; }
   const ol = node('ol', 'tl-list');
   for (const e of list) {
     const li = node('li', 'tl-item'), head = node('div', 'tl-head');
     head.append(node('strong', 'tl-name', e.name));
     if (e.kind && !e.name.toLowerCase().includes(e.kind.toLowerCase())) head.append(node('span', 'tl-kind', e.kind));
     li.append(head, node('div', 'tl-meta', [e.where, talkAgo(e.at, now)].filter(Boolean).join(' · ')));
-    for (const l of e.lines) li.append(node('p', 'tl-line', l.who === e.name ? `“${l.text}”` : `${l.who}: “${l.text}”`));
+    for (const l of e.lines) li.append(node('p', 'tl-line', !l.who ? l.text : l.who === e.name ? `“${l.text}”` : `${l.who}: “${l.text}”`));
     ol.append(li);
   }
   m.body.append(ol);
@@ -2975,7 +2938,7 @@ function updateActivity() {
     previous = performance.now();
     // Behind a splash (resumeSplash cleared `playing`; or the cold-start title is still up) the
     // summary waits for the start tap; with no splash it shows right away.
-    if (playing && !splashUp && game.pending) showAway();
+    if (playing && !splashUp && game.pending) collectAway();
   } else {
     keys.clear();
     steer = 0;

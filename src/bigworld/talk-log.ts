@@ -1,10 +1,12 @@
-// The talk log (Todd 2026-12-13: "The speech text isn't on screen long enough to read", and he does NOT
-// want it shown longer): every conversation, out on the road or in a town, is kept here so the World
+// The talk log (Todd 2026-12-13: "The speech text isn't on screen long enough to read"; since 2026-12-15
+// each logged bubble stays up 2 s more (world.ts TALK_LINGER), then flies into the talk button): every conversation, out on the road or in a town, is kept here so the World
 // screen's talk button can list them, newest first: who, where, when and what was said.
+// Todd 2026-12-15: it is the party's journal now: what was found, and each "while you were away" trip,
+// sit in the same list as notes (lines with no speaker, `who: ''`).
 // The last TALK_LOG_MAX are kept, in the save (module 'talkLog'). Pure: no DOM.
 import { moduleState, type Game } from '../economy';
 
-/** One line of a conversation: who said it (a name, or 'party') and what. */
+/** One line of a conversation: who said it (a name, or 'party'; '' for a journal note) and what. */
 export interface TalkLine { who: string; text: string }
 export interface TalkEntry {
   /** The person's name, and what they are (Farmer, innkeeper...). */
@@ -14,10 +16,10 @@ export interface TalkEntry {
   lines: TalkLine[];
 }
 
-export const TALK_LOG_MAX = 50;
+export const TALK_LOG_MAX = 100;
 /** Lines from the same person, same place, this close together (ms) join one entry (an exchange). */
 export const TALK_JOIN_MS = 90_000;
-const LINES_MAX = 8;
+const LINES_MAX = 8, NOTE_LINES_MAX = 40;
 
 const state = (g: Game) => moduleState<{ list: TalkEntry[] }>(g, 'talkLog', 1, { list: [] });
 
@@ -36,6 +38,14 @@ export function logTalk(g: Game, e: { name: string; kind: string; where: string;
     return;
   }
   list.unshift({ name: e.name, kind: e.kind, where: e.where, at: now, lines: lines.slice(-LINES_MAX) });
+  if (list.length > TALK_LOG_MAX) list.length = TALK_LOG_MAX;
+}
+
+/** A journal note (a find, a trip while away): its own entry, never joined to a conversation. */
+export function logNote(g: Game, e: { name: string; kind: string; where: string; lines: string[] }, now = Date.now()) {
+  const lines = e.lines.map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, NOTE_LINES_MAX).map(text => ({ who: '', text }));
+  const list = state(g).list;
+  list.unshift({ name: e.name, kind: e.kind, where: e.where, at: now, lines });
   if (list.length > TALK_LOG_MAX) list.length = TALK_LOG_MAX;
 }
 

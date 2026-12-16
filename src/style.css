@@ -1020,3 +1020,22 @@ body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .2
 body.map-full .map-stage .map-route-chip { position: absolute; z-index: 3; margin: 0; width: auto; max-width: 420px;
   top: calc(max(10px, env(safe-area-inset-top)) + 54px); left: max(10px, env(safe-area-inset-left));
   right: calc(max(10px, env(safe-area-inset-right)) + 66px); }
+
+/* Back from away (main.ts collectAway, Todd 2026-12-15): what came in floats up under the counters, then the counters pulse. */
+.away-float {
+  position: absolute; left: 50%; top: calc(100% + 2 * var(--px)); z-index: 5; translate: -50% 0; pointer-events: none;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 calc(3 * var(--px)); width: max-content; max-width: 92vw;
+  padding: calc(1.5 * var(--px)) calc(3 * var(--px)); background: #10121ee0; border: var(--px) solid var(--gold);
+  font: 700 var(--fs-m)/1.2 var(--font); white-space: nowrap; animation: away-float 3.2s cubic-bezier(.2, .9, .3, 1) both;
+}
+.away-float-when { flex-basis: 100%; text-align: center; font-size: var(--fs-xs); color: var(--text-dim); }
+.away-float-xp { color: #b9a8ff; }
+.away-float-gold { color: var(--gold-hi); }
+@keyframes away-float {
+  0% { opacity: 0; transform: translateY(10px) scale(.7); }
+  12% { opacity: 1; transform: translateY(0) scale(1.1); }
+  20% { transform: scale(1); }
+  80% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-18px) scale(.85); }
+}
+@media (prefers-reduced-motion: reduce) { .away-float { animation: hv-calm 3.2s linear both; } }

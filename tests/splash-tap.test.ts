@@ -110,17 +110,17 @@ test('the title screen leaves only through the gate: no auto-advance timer, no t
 test('the "While you were away" summary comes only after the start tap', () => {
   const main = read('src/main.ts');
   assert.doesNotMatch(main, /\bauto: /, 'no caller asks the splash to leave by itself');
-  // Cold start: startGame (which calls showAway) runs only from the title's onStart.
+  // Cold start: startGame (which calls collectAway) runs only from the title's onStart.
   const boot = main.slice(main.indexOf('function boot()'), main.indexOf('function startAudio'));
   assert.ok(boot.indexOf('onStart:') < boot.indexOf('startGame()'));
   const startGame = main.slice(main.indexOf('function startGame'), main.indexOf('function startGame') + 1500);
-  assert.match(startGame, /if \(game\.pending\) showAway\(\)/);
+  assert.match(startGame, /if \(game\.pending\) collectAway\(\)/);
   // Resume: the splash clears `playing`; the summary is shown from its onStart, i.e. after the tap.
   const resume = main.slice(main.indexOf('function resumeSplash'), main.indexOf('// ---- input'));
   assert.ok(resume.indexOf('playing = false') < resume.indexOf('showTitle('));
-  assert.match(resume.slice(resume.indexOf('onStart')), /if \(playing && game\.pending\) showAway\(\)/);
+  assert.match(resume.slice(resume.indexOf('onStart')), /if \(playing && game\.pending\) collectAway\(\)/);
   // updateActivity credits offline time as before but never shows the summary over a splash.
   const act = main.slice(main.indexOf('function updateActivity'), main.indexOf('function syncNotifications'));
   assert.ok(act.indexOf('resumeSplash()') < act.indexOf('settleAway(game'), 'offline credit still computed on resume');
-  assert.match(act, /if \(playing && !splashUp && game\.pending\) showAway\(\)/);
+  assert.match(act, /if \(playing && !splashUp && game\.pending\) collectAway\(\)/);
 });
