@@ -1498,10 +1498,14 @@ export class Ground3D {
     const hiPx = this.hiPx, frontPx = this.frontPx, hbx = this.hiBox, fbx = this.frontBox, emit = this.emit, px = this.px;
     const spT = this.spT, spY = this.spY, spN = this.spN;
     const evD = this.evD, evK = this.evK, evT = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
-    const nearMax = kD[kN - 1], t00 = kD[0];
+    const nearMax = kD[kN - 1];
     // The highest top of any of them (rows above it are clear past where the column's top already is).
     let topRel = -1e9;
     for (const st of act) for (const el of st.s.elems) topRel = Math.max(topRel, (el.base - h0) * vz + el.h + el.rh + 1);
+    // Rays start where the tallest of them can first show above the screen's bottom, not where the ground
+    // does (kD[0]): a castle wall between the camera and the party rises into view from nearer than the
+    // ground, and starting at kD[0] sliced it off there (Todd 2026-12-16: "the camera slices them").
+    const t00 = Math.min(kD[0], Math.max(0.4, f * (ch - topRel) / (VH - hy)));
     // The see-through ellipse, in hi-res px.
     const gX = ghost ? ghost.x * HI_Q : 0, gY = ghost ? ghost.y * HI_Q : 0, gRX = ghost ? ghost.rx * HI_Q : 1, gRY = ghost ? ghost.ry * HI_Q : 1, gD = ghost ? ghost.d : -1;
     /** Inside the see-through ellipse, with an ordered-dither edge (pixel art, no soft blur). */
@@ -1645,6 +1649,11 @@ export class Ground3D {
         if (ytop <= 0) break;
         const yi = probe(t);
         if (sS < 0) {
+          // Short of a sample already drawn (the loop starts on the first face's plane, which can round to
+          // just outside the footprint while its entry sample, drawn a little inside, hit): step past it.
+          // Ending the column here left a wall's walk and far parapet undrawn in every other column, the
+          // ground showing through in stripes (2026-12-16).
+          if (t < tPrev) { t = tPrev + 0.004; continue; }
           // A street or a yard: on to the next element.
           if (ei >= nEv) break;
           t = evD[ei];

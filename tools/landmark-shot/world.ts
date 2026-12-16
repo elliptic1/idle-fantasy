@@ -1,6 +1,6 @@
 // Towns and castles from far away and up close in the real World view (huge landmarks, Todd 2026-12-12):
 // the party stands `d` tiles from a place on the line toward home, facing it; one frame per distance.
-//   ?seed=7&place=Castle%20Dawnhold&d=700,300,120,40&zoom=0&scout=0  (also &weather=clear&hour=14)
+//   ?seed=7&place=Castle%20Dawnhold&d=700,300,120,40&zoom=0&scout=0  (also &weather=clear&hour=14; &away=1 faces away)
 // Frames go to window.shots (data URLs) with per-frame info in window.info.
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
@@ -51,7 +51,8 @@ const c = document.getElementById('c') as HTMLCanvasElement;
 c.width = FW; c.height = FH;
 const out = c.getContext('2d')!;
 for (const d of ds) {
-  const p = toward(d), f = tangent(p, sub(place.p, p));
+  // &away=1: face away from the place (it stands between the camera and the party).
+  const p = toward(d), f = tangent(p, qs.get('away') ? sub(p, place.p) : sub(place.p, p));
   // The game lays far towns out a chunk per drawn frame; this tool draws once per shot, so lay out those in sight now.
   if (!qs.get('lazy')) for (const q of all) if (STRUCT_KINDS.has(q.kind) && angle(q.p, p) * RADIUS < 950) structureStep(seed, q, 1e9);
   w.jump(p, f);
