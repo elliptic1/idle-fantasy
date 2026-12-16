@@ -100,6 +100,20 @@ test('A* walks around a wall and falls back to the best partial path', async () 
   assert.ok(partial.at(-1)!.x === 15, 'best partial node is next to the wall');
 });
 
+test('a sight line from dry ground to dry ground never cuts across water; into or out of it, it may', async () => {
+  const { lineClear } = await import('../src/bigworld/path');
+  const { Tile } = await import('../src/bigworld/gen');
+  const S = 16;
+  for (const water of [Tile.Shallows, Tile.Sea]) {
+    const tiles = new Uint8Array(S * S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (x > 4 && x < 10 && y > 4 && y < 10) tiles[y * S + x] = water; // a bay
+    assert.equal(lineClear(tiles, S, 2.5, 7.5, 12.5, 7.5), false, 'across the bay');
+    assert.equal(lineClear(tiles, S, 2.5, 2.5, 12.5, 2.5), true, 'along the beach');
+    assert.equal(lineClear(tiles, S, 2.5, 7.5, 7.5, 7.5), true, 'into the water');
+    assert.equal(lineClear(tiles, S, 7.5, 7.5, 12.5, 7.5), true, 'out of the water');
+  }
+});
+
 test('fog of war reveals, round-trips through the save and respects caps', async () => {
   const { Explorer, FOG_CAP, JOURNAL_CAP, SHARD_CAP } = await import('../src/bigworld/explore');
   const seed = 31337;
