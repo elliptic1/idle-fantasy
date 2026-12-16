@@ -1122,7 +1122,7 @@ export function settleAbsence(g: Game, now: number) {
     a.chests = (a.chests ?? 0) + n;
     a.gold += Math.round(n * chestGold(g) * haste * landGoldShare(g));   // Haste doubles the chests of its share too; outgrown lands' chests hold little
   };
-  const trip = g.world ? offlineWalk(g, elapsed, now) : null;
+  const trip = g.world ? offlineWalk(g, elapsed, now, Infinity, { approach: true }) : null;
   const tripNote = (a: Away) => {
     a.walked = walkedBefore + (trip?.walked ?? 0);
     a.found = [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40);

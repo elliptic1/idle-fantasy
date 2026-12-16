@@ -20,6 +20,7 @@ import { Chart } from './stream';
 import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
+import { SPEED } from './seek';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
 import {
   BIG_CHANCE, encounterLevel, fightDamage, fightSeconds, partyLevel, partyPower, rates, retreatLevel, TRAVEL, type Game,
@@ -143,6 +144,13 @@ const CHEST_EVERY = 25_000;
 const SIDE_REACH = 2500;
 /** Rumours heard in towns passed, at most this many per absence. */
 const RUMOURS_AWAY = 3;
+/**
+ * Todd 2026-12-16: time away never reaches the last stop of a walk (a town, a castle, a boss door).
+ * The party waits about APPROACH_SECS of live walking (seek.ts SPEED) outside its walls, so after the
+ * start tap you watch it come into view, walk up and go in. opts.approach: the real absence only.
+ */
+export const APPROACH_SECS = 15;
+const APPROACH_TILES = Math.round(APPROACH_SECS * SPEED);
 
 /** Add p to the save's trail if it is far enough from the last point. */
 export function addTrail(w: WorldSave, p: V3) {
@@ -159,7 +167,7 @@ export function addTrail(w: WorldSave, p: V3) {
  * rest at the real idle pace (travel.ts), toward the "Walk there" destination if one is set. The
  * whole walk stops at `maxTiles`; after that the party keeps fighting where it stands.
  */
-export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = Infinity, opts: { seek?: boolean; coarse?: boolean; park?: boolean } = {}): WalkResult {
+export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = Infinity, opts: { seek?: boolean; coarse?: boolean; park?: boolean; approach?: boolean } = {}): WalkResult {
   const w = g.world!;
   const out: WalkResult = { walked: 0, found: [], cells: 0, wipes: 0, level: g.level, farm: false };
   if (!w || seconds <= 0) return out;
@@ -278,9 +286,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   let legWalked = 0, legKey = '', legBudget = 0;
   /** At the walls of the destination town or castle: arrived (this walk has no A* to its gate; live play walks in). */
   const wallsOf = new Map<string, { p: V3; R: number } | null>();
-  const atWalls = (q: V3) => {
-    const id = w.dest?.id;
-    if (!id) return false;
+  const wallsFor = (id: string) => {
     let s = wallsOf.get(id);
     if (s === undefined) {
       const pl0 = placeById(seed, id);
@@ -288,7 +294,21 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       s = st ? { p: st.p, R: st.R } : null;
       wallsOf.set(id, s);
     }
+    return s;
+  };
+  const atWalls = (q: V3) => {
+    const s = w.dest?.id ? wallsFor(w.dest.id) : null;
     return !!s && angle(q, s.p) * RADIUS < s.R + 3;
+  };
+  /** opts.approach: tiles from the last stop's centre where the walk waits (APPROACH_TILES outside its walls), else 0. */
+  const shortBy = () => {
+    const d = w.dest;
+    if (!opts.approach || !d || d.then?.length || d.id === EXPLORE_GO || d.id.startsWith('explore:')) return 0;
+    return (wallsFor(d.id)?.R ?? 0) + APPROACH_TILES;
+  };
+  const stopShort = (q: V3, to: V3) => {
+    p = q; f = bearingTo(q, to); parked = true;
+    if (out.walked) note(`${w.dest!.name} is in sight. The party waits to walk the last stretch with you.`);
   };
   // The airship (airship.ts), planned as live play plans it: walk to where it is parked, board, fly
   // (no fights up there), set down on clear ground near the destination, park it and walk in.
@@ -430,6 +450,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
               out.halted = `${MOAT_NAME} lies between the party and ${w.dest!.name}: only the airship crosses it`;
               out.blocked = 'airship'; stuck = true; stalledAt(p); break;
             }
+            if (!tr && angle(p, to) * RADIUS < shortBy()) { stopShort(p, to); break; }
             if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3) || atWalls(p)) { arrive(p); continue; }
             // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after three times the
             // straight way, give it up and take the next from here.
@@ -621,7 +642,9 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     };
     let dir: V3 | null = null;
     if (to) {
-      if (angle(p, to) * RADIUS < 60) { if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true)); continue; }
+      const short = tr ? 0 : shortBy();
+      if (angle(p, to) * RADIUS < short) { stopShort(p, to); continue; }
+      if (!short && angle(p, to) * RADIUS < 60) { if (tr) board(tr); else arrive(nearestLand(seed, to, 60, true)); continue; }
       const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
       if (safe(ahead)) dir = ahead;
       else {
@@ -646,6 +669,12 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       else if (dir !== ahead && ++sideways > SIDEWAYS_MAX) {
         out.halted = `the way to ${w.dest!.name} is too dangerous for now`;
         stall(dt); continue;
+      }
+      if (short && left <= dist + short && dir === ahead) {
+        out.walked += Math.round(left - short);
+        stopShort(nearestLand(seed, walk(to, bearingTo(to, p), short).p, 60, true), to);
+        addTrail(w, p);
+        continue;
       }
       if (left <= dist && dir === ahead) {
         out.walked += Math.round(left);
