@@ -1,44 +1,47 @@
 # Agent notes for Idle Fantasy
 
-## Finishing a task: ship it with `~/bin/if-integrate.sh` (mandatory)
+## Every change ships to both stores. Finishing a task = pushing it to `main` (mandatory)
 
-Work that is committed in a worktree but never reaches `main` is lost work
-(audit 2026-12-10: finished branches sat unmerged for hours; threads raced each other's test runs).
-When your task is done, commit on your branch in your own worktree and run, as its own user unit:
+**Todd 2026-12-16: every change he asks for goes to Google Play and the App Store as its own patch
+version.** A task is not done until its commit is on `origin/main` and its Release run has started.
+Don't stop at "tests pass", don't leave the change uncommitted, and don't ask Todd whether to commit or
+push. That is never his job. (Audit 2026-12-16: 7 finished changes never shipped. Threads left them
+uncommitted in the shared checkout, or committed them locally and never pushed, "so as not to sweep up
+another thread's work".)
 
-```
-systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktree> --no-phone
-```
+How to finish, on any machine (Mac or Linux):
 
-**Merges are one at a time; every merge to `main` ships to both stores (Todd 2026-12-16).**
+1. **Work in your own worktree from `origin/main`**, not in the shared `~/workspace/idle-fantasy`
+   checkout. Other threads edit that checkout at the same time. If you already edited it, copy only
+   your own hunks into a fresh worktree (`git worktree add -b <slug> <dir> origin/main`, then
+   `git diff -- <your files> | git -C <dir> apply`). Leave the other threads' edits where they are.
+2. **Commit only your change**, one change per commit, with a `Player-note:` line (below).
+3. **Ship it:** `scripts/ship.sh <your-worktree>`. It rebases onto `origin/main`, typechecks, runs the
+   tests, waits for a running Release to finish (pushes made while a release runs are folded into one
+   version, so yours would lose its own number), then pushes to `main`. Exit 0 means shipped. Anything
+   else means not shipped: fix it and run it again.
+   On the Linux box, `systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <worktree> --no-phone`
+   does the same with a machine-wide lock. Use either one, but use one.
+4. **Report** the commit hash, and the version once the run tags it (`git fetch --tags; git tag --points-at <sha>`).
 
-- `if-integrate.sh` takes a machine-wide lock (one integration at a time), rebases onto `main`,
-  runs the per-merge checks: `npx tsc --noEmit`, a web build (`vite build` to a temp dir) and the
-  tests RELATED to your change (`scripts/related-tests.mjs`: changed tests, tests within 2 import
-  hops of a changed file, long simulation tests only when 1 hop away, tests that name a changed
-  file, smoke tests; the full suite when package/tsconfig/vite config change or most tests are
-  related; `--full` forces it). Then it fast-forwards `main` and pushes it to GitHub. Exit 0 means
-  merged and pushed; anything else is not done: read the message, fix, re-run. Never fast-forward
-  `main` by hand outside this script. Log: `~/if-integrate-log.txt`, details in `~/if-integrate-logs/`.
-- **Every push to `main` is a production release on both stores** (Todd 2026-12-16, RELEASING.md):
-  `.github/workflows/release.yml` tags the next patch (`v1.1.2`, `v1.1.3`...), builds, and sends it to
-  Google Play production and App Store review. No CI tests gate it; only a broken build stops it. So
-  `main` must always be shippable: if-integrate's checks are the last ones before players get it.
-  Never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION` = Android
-  fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to bump
-  minor/major (e.g. 1.2.0). The old batch builds (play-internal.yml, `if-batch-build.timer`) and the
-  Play internal track are retired.
-- One version, submitted to both stores at the same time: the newest `vX.Y.Z` tag is the canonical
-  version. Only the `submit` job of release.yml submits, after both builds: App Store readied, the Play
-  Action uploads to production, App Store sent, back to back. Never submit to one store alone. The hourly `scripts/store-sync.py` re-runs a failed
-  canonical run (RELEASING.md).
-- PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then
-  release. Open a **draft** PR to hold something back.
+Two changes you were asked for in one thread are two commits. Ship them one after the other so each
+gets its own version. The only way to hold a change back is when Todd says so: then open a **draft** PR.
+
+What happens after the push (RELEASING.md):
+
+- **Every push to `main` is a production release on both stores.** `.github/workflows/release.yml`
+  tags the next patch (`v1.1.2`, `v1.1.3`...), builds Android and iOS, and its `submit` job sends that
+  same version to Google Play production and App Store review back to back. Never submit to one store
+  alone and never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION`
+  = Android fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to
+  bump minor/major. The hourly `scripts/store-sync.py` re-runs a failed release for the same version.
+- No CI tests gate the release, so `main` must always be shippable: the checks in `ship.sh` /
+  `if-integrate.sh` are the last ones before players get the change.
+- PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then release.
 - `tests/ci-env-sensitive.txt` lists test files that read the real clock and fail on GitHub's fast
-  runners but pass here: CI only warns on them, and every merge runs them locally instead. Make such a
-  test deterministic and remove its line rather than adding more.
-- Dev (debug) builds no longer go to the phone by default (Todd plays the Play build); `--phone`
-  opts in for a one-off.
+  runners but pass here. CI only warns on them, and every ship runs them locally. Make such a test
+  deterministic and remove its line rather than adding more.
+- Dev (debug) builds don't go to the phone by default (Todd plays the store build). `--phone` opts in.
 
 ## Commit messages: add a `Player-note:` line (Play "What's new", Todd 2026-12-12)
 

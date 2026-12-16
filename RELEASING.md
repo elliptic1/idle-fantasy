@@ -12,7 +12,7 @@ Every change that lands on `main` goes to players on both stores. There are no m
 
 ## What happens on each merge
 
-1. **Merge.** A pull request to `main` merges as soon as it opens (`.github/workflows/auto-merge.yml`). There are no approvals or checks to wait on. Make it a **draft** to hold it back. Pushes straight to `main` (for example from `if-integrate.sh`) count too.
+1. **Merge.** A pull request to `main` merges as soon as it opens (`.github/workflows/auto-merge.yml`). There are no approvals or checks to wait on. Make it a **draft** to hold it back. Pushes straight to `main` count too: agents ship each change with `scripts/ship.sh` (or `if-integrate.sh` on the Linux box), one change per release.
 2. **Version.** The Release workflow (`.github/workflows/release.yml`) picks the next version, tags the commit and writes the "What's new" text from the commits' `Player-note:` lines.
 3. **Build both.** In parallel, the workflow:
    - builds the signed Android app with the same GitHub Actions build that `play-internal.yml` used (same signing secrets, analytics and Play Games switches);
