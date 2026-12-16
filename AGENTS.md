@@ -25,8 +25,7 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `main` has
   commits newer than the last successful Play build. While merges keep flowing it still builds at
   most every ~45 min. One run = one batch: the FULL test suite (4 shards), the signed AAB, and only
-  if every shard passes, the upload to the Play **internal** track named with the bare package.json version (e.g. `1.1.1`, Todd 2026-12-15:
-  every store and track shows the same version); builds of one version differ only by versionCode (1000 + run).
+  if every shard passes, the upload to the Play **internal** track as `<package.json version>.<run number>` (e.g. `1.1.0.65`).
   One version for every store: package.json `version`, the iOS `MARKETING_VERSION` and the Android fallback
   `versionName` must match (tests/version-aligned.test.ts); bump all three to the next version once a store release ships.
   Both stores ship the SAME version with the same notes; fixes bump the patch (1.1.1, 1.1.2...). Play production:

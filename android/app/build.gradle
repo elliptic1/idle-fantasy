@@ -17,8 +17,8 @@ android {
         // CI (.github/workflows/play-internal.yml) passes -PreleaseVersionCode/-PreleaseVersionName for Play internal uploads.
         versionCode Integer.parseInt((project.findProperty("releaseVersionCode") ?: "3").toString())
         // One version for every store: package.json "version" = iOS MARKETING_VERSION = this fallback
-        // (tests/version-aligned.test.ts). Play internal and production builds use it as is
-        // (play-internal.yml); builds differ by versionCode only. Bump all three after a store release ships.
+        // (tests/version-aligned.test.ts). Play internal builds append the run number (1.1.0.65), so they read
+        // newer than the store release they lead up to. Bump all three after a store release ships.
         // versionCode is separate and must only ever go up (debug builds use minutes-since-epoch, see below).
         versionName (project.findProperty("releaseVersionName") ?: "1.1.1").toString()
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
