@@ -1,5 +1,5 @@
 // One version for every store (Todd 2026-12-15): package.json "version", the iOS MARKETING_VERSION and the
-// Android fallback versionName match; Play internal builds are "<that>.<run number>", production releases the bare version (play-internal.yml).
+// Android fallback versionName match; Play internal and production builds are both named exactly that (play-internal.yml).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,5 +14,5 @@ test('package.json, iOS and Android share one version', () => {
   assert.equal(read('android/app/build.gradle').match(/releaseVersionName"\) \?: "([\d.]+)"/)?.[1], v, 'Android versionName');
   const wf = read('.github/workflows/play-internal.yml');
   assert.match(wf, /VERSION_NAME=\$\(node -p "require\('\.\/package\.json'\)\.version"\)\n/);
-  assert.match(wf, /\[ "\$PRODUCTION" = true \] \|\| VERSION_NAME=\$VERSION_NAME\.\$GITHUB_RUN_NUMBER/, 'internal builds get .<run>; production is the bare version');
+  assert.doesNotMatch(wf, /VERSION_NAME=\$VERSION_NAME\./, 'internal builds use the bare version too, no .<run> suffix');
 });
