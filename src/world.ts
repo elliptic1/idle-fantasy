@@ -4912,7 +4912,7 @@ export class World {
       if (!s || s.x < -48 || s.x > W + 48 || s.y < -4 || s.y > H + 80) return;
       const occ = free ? H : g3.occAt(s.x, s.d - 0.6);
       if (occ < s.y - 90 * k) return;
-      if (cast && this.shadowLight) this.casters.push({ x: s.x, y: s.y, d: s.d, k, draw: cast, clip: !free, party });
+      if (cast && this.shadowLight) this.casters.push({ x: s.x, y: s.y, d: s.d, k, draw: cast, clip: !free || party, party, keep: party ? ghost : null });
       objs.push({ d: s.d - bias, draw: () => {
         ctx.save();
         // Clipped column by column by what stands in front (a house corner cuts it where it stands).
@@ -5247,7 +5247,7 @@ export class World {
     if (this.shadowLight && this.casters.length) {
       setPartyLights(this.partyLv, false);
       this.shadowLayer ??= Object.assign(document.createElement('canvas'), { width: W * BASE, height: H * BASE });
-      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d) => g3.clipOcc(c, a, z, d));
+      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d, keep, dS) => g3.clipOcc(c, a, z, d, keep, dS));
     }
     setPartyLights(this.partyLv, true);
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());

@@ -82,10 +82,12 @@ export interface Caster {
   x: number; y: number; d: number; k: number;
   /** Draw the sprite's silhouette with its feet at the origin (any colour: the layer flattens it to shadow). */
   draw: (ctx: CanvasRenderingContext2D) => void;
-  /** Clip by the terrain in front (false for sprites that are never hidden: the party). */
+  /** Clip by the terrain in front. The party's sprites are never hidden, but their shadows are (a wall in front covers them, keep aside). */
   clip: boolean;
   /** One of the party (holds the light: casts no shadow from it). */
   party?: boolean;
+  /** Left open by the clip (the see-through ellipse round the party: its shadow shows there through a wall). */
+  keep?: { x: number; y: number; rx: number; ry: number } | null;
 }
 
 /** The colour the ground goes in shadow (a cool dark, multiplied by the night tint later). */
@@ -96,7 +98,7 @@ const SHADOW_RGB = '12,16,34';
  * `clipOcc` clips a column range to what is in front at a depth (ground3d.ts).
  */
 export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement, base: number, cam: Cam, L: Light, casters: Caster[],
-  clipOcc: (c: CanvasRenderingContext2D, x0: number, x1: number, d: number) => void) {
+  clipOcc: (c: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep: Caster['keep'], dS: number) => void) {
   const sx = layer.getContext('2d')!;
   sx.setTransform(1, 0, 0, 1, 0, 0);
   sx.globalCompositeOperation = 'source-over';
@@ -115,7 +117,7 @@ export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElem
       const reach = Math.abs(m[2]) * 128 + 40 * c.k;
       // A shadow falling toward the camera lies on nearer ground: clip at its nearest point, not the feet.
       const near = Math.min(0, s.ud) * s.len * 100 * c.k / pxAt(cam, c.d);
-      clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near);
+      clipOcc(sx, c.x - reach, c.x + reach, c.d - 0.6 + near, c.keep, c.d - 0.6);
     }
     sx.globalAlpha = s.a;
     sx.transform(...m);

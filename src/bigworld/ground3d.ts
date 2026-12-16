@@ -448,14 +448,15 @@ export class Ground3D {
     while (k < NB - 1 && BD[k + 1] <= d) k++;
     return BD[k] <= d ? k : -1;
   }
-  private occCol(x: number, d: number, k: number) {
+  /** dS: the depth the towns and castles are read at (default d). */
+  private occCol(x: number, d: number, k: number, dS = d) {
     const s = this.step;
     const col = Math.min(VW - s, Math.max(0, Math.floor(x / s) * s));
     let o = k >= 0 ? this.occ[col * NB + k] : VH;
     if (this.spOn) {
       const X0 = Math.max(0, Math.min(HW - HI_Q, Math.floor(x) * HI_Q));
       for (let X = X0; X < X0 + HI_Q; X++) {
-        for (let i = 0, n = this.spN[X], b = X * SPM; i < n && this.spT[b + i] <= d; i++) if (this.spY[b + i] < o) o = this.spY[b + i];
+        for (let i = 0, n = this.spN[X], b = X * SPM; i < n && this.spT[b + i] <= dS; i++) if (this.spY[b + i] < o) o = this.spY[b + i];
       }
     }
     return o;
@@ -465,13 +466,16 @@ export class Ground3D {
    * Clip ctx to what stands nearer than camera depth d across screen columns x0..x1 (logical px),
    * column by column: a sprite half behind a house corner shows its other half (one row for the
    * whole sprite cut it straight across). False when nothing there is in front (no clip set).
+   * keep: an ellipse left open whatever stands in front (the see-through ellipse round the party).
+   * dS: the depth towns and castles are read at (default d; a shadow falling toward the camera reads the
+   * terrain from its nearest point but walls from its caster's feet: it cannot pass a wall in front).
    */
-  clipOcc(ctx: CanvasRenderingContext2D, x0: number, x1: number, d: number) {
+  clipOcc(ctx: CanvasRenderingContext2D, x0: number, x1: number, d: number, keep?: { x: number; y: number; rx: number; ry: number } | null, dS = d) {
     const a = Math.max(0, Math.floor(x0)), b = Math.min(VW - 1, Math.ceil(x1)), k = this.occBin(d);
     if (b < a) return false;
     let any = false;
     const ys: number[] = [];
-    for (let x = a; x <= b; x++) { const y = Math.ceil(Math.min(VH, this.occCol(x, d, k))); ys.push(y); if (y < VH) any = true; }
+    for (let x = a; x <= b; x++) { const y = Math.ceil(Math.min(VH, this.occCol(x, d, k, dS))); ys.push(y); if (y < VH) any = true; }
     if (!any) return false;
     ctx.beginPath();
     for (let x = a, i = 0; x <= b;) {
@@ -482,6 +486,7 @@ export class Ground3D {
     }
     // Left and right of the columns: open (the sprite's drawn width is not exact).
     ctx.rect(-VW, 0, VW + a, VH); ctx.rect(b + 1, 0, VW * 2, VH);
+    if (keep) { ctx.moveTo(keep.x + keep.rx, keep.y); ctx.ellipse(keep.x, keep.y, keep.rx, keep.ry, 0, 0, Math.PI * 2); }
     ctx.clip();
     return true;
   }
@@ -1506,6 +1511,9 @@ export class Ground3D {
     // does (kD[0]): a castle wall between the camera and the party rises into view from nearer than the
     // ground, and starting at kD[0] sliced it off there (Todd 2026-12-16: "the camera slices them").
     const t00 = Math.min(kD[0], Math.max(0.4, f * (ch - topRel) / (VH - hy)));
+    // Nearer than tF (a share of the way to the party) they go faint (the front layer) and hide nothing:
+    // a tower roof beside the lens would otherwise fill half the screen. Their own top is fTop.
+    const tF = 0.3 * c.dp;
     // The see-through ellipse, in hi-res px.
     const gX = ghost ? ghost.x * HI_Q : 0, gY = ghost ? ghost.y * HI_Q : 0, gRX = ghost ? ghost.rx * HI_Q : 1, gRY = ghost ? ghost.ry * HI_Q : 1, gD = ghost ? ghost.d : -1;
     /** Inside the see-through ellipse, with an ordered-dither edge (pixel art, no soft blur). */
@@ -1516,7 +1524,7 @@ export class Ground3D {
       return (e - 1) / 0.6 * 16 < BAYER4[(row & 3) << 2 | (X & 3)] + 0.5;
     };
     // Per column state shared by the helpers.
-    let X = 0, col = 0, ax = 0, ay = 0, ytop = HH, ghostCol = false, gb = 0, gn = 0, ge = 0, j = -1, nP = 0, lastRow = VH + 1;
+    let X = 0, col = 0, ax = 0, ay = 0, ytop = HH, fTop = HH, ghostCol = false, gb = 0, gn = 0, ge = 0, j = -1, nP = 0, lastRow = VH + 1;
     let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0;
     /** Rows (logical) the near march's ground covers in front of depth t in this column. */
     const terr = (t: number) => {
@@ -1547,8 +1555,9 @@ export class Ground3D {
     };
     /** Paint the probed sample at depth t (hi-res top row yi), down to its foot or what is drawn in front; ev: its event, or -1. */
     const paint = (t: number, yi: number, ev: number) => {
-      const l0 = terr(t) * HI_Q, lim = ytop < l0 ? ytop : l0;
-      if (yi >= lim) { if (yi < ytop) ytop = yi; return; }
+      const faint = t < tF, top0 = faint ? fTop : ytop;
+      const l0 = terr(t) * HI_Q, lim = top0 < l0 ? top0 : l0;
+      if (yi >= lim) { if (faint) { if (yi < fTop) fTop = yi; } else if (yi < ytop) ytop = yi; return; }
       let yf = Math.round(pFoot * HI_Q);
       if (yf > lim) yf = lim;
       const st = act[sS].s, el = st.elems[sE];
@@ -1562,7 +1571,7 @@ export class Ground3D {
         topRGB(st, el, sU, sV, det, pph);
         tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2];
       }
-      const gh = ghostCol && t < gD, span = yf - yi;
+      const gh = faint || (ghostCol && t < gD), span = yf - yi;
       let cc = 0, w = 0;
       for (let row = yi, o = yi * HW + X; row < yf; row++, o += HW) {
         if (rs === 1 || row === yi || (row & 1) === 0) {
@@ -1581,7 +1590,7 @@ export class Ground3D {
         if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
         cc = pack(r, g, b);
         }
-        if (gh && ghostAt(X, row)) {
+        if (gh && (faint || ghostAt(X, row))) {
           frontPx[o] = cc;
           for (let kk = 1; kk < hs; kk++) frontPx[o + kk] = cc;
           if (X < fbx.x0) fbx.x0 = X; if (X + hs > fbx.x1) fbx.x1 = X + hs; if (row < fbx.y0) fbx.y0 = row; if (row >= fbx.y1) fbx.y1 = row + 1;
@@ -1592,6 +1601,7 @@ export class Ground3D {
           if (emit[lo] < m) { emit[lo] = m; px[lo] = cc; this.emitN++; }
         }
       }
+      if (faint) { if (yi < fTop) fTop = yi; return; }
       if (span > 0) {
         if (X < hbx.x0) hbx.x0 = X; if (X + hs > hbx.x1) hbx.x1 = X + hs; if (yi < hbx.y0) hbx.y0 = yi; if (yf > hbx.y1) hbx.y1 = yf;
       }
@@ -1626,7 +1636,7 @@ export class Ground3D {
       }
       const mc = Math.min(VW - step, (col / step | 0) * step);
       gb = mc * KM; gn = gN[mc]; ge = gEnd[mc]; j = -1;
-      ytop = HH; nP = 0; lastRow = VH + 1;
+      ytop = HH; fTop = HH; nP = 0; lastRow = VH + 1;
       ghostCol = gD > 0 && Math.abs(X + 0.5 - gX) < gRX * 1.27 + 1;
       if (inside) {
         // The ray starts inside a footprint (the camera stands in a wall or house): its cut is a face toward the camera, not its roof colour down to the ground.
@@ -1660,8 +1670,9 @@ export class Ground3D {
           continue;
         }
         // A rise of more than a couple of rows between samples: halve the step (merlons, a cone's flank).
-        if (yi < ytop - 3 && t - tPrev > 0.004) { ks *= 0.5; t = tPrev + (t - tPrev) * 0.5; continue; }
-        const was = ytop;
+        const cur = t < tF ? fTop : ytop;
+        if (yi < cur - 3 && t - tPrev > 0.004) { ks *= 0.5; t = tPrev + (t - tPrev) * 0.5; continue; }
+        const was = cur;
         paint(t, yi, -1);
         tPrev = t;
         // Nothing farther along can rise above what is drawn: done with this column.
@@ -1671,9 +1682,9 @@ export class Ground3D {
         if (yi >= was) {
           // Hidden: no point of this element (its tallest, merlons included) can show above the drawn
           // top before depth tUp (the curve's drop only grows with depth), nor any other before the next entry.
-          const el = act[sS].s.elems[sE], yT = ytop / HI_Q;
+          const el = act[sS].s.elems[sE], yT = was / HI_Q;
           const tUp = yT > hy + 0.5 ? f * (ch + drop(c, t) - (el.base - h0) * vz - el.h - el.rh - 0.9) / (yT - hy) : Infinity;
-          const tn = ei < nEv ? evD[ei] : Infinity, to = tUp < tn ? tUp : tn;
+          const tn = Math.min(ei < nEv ? evD[ei] : Infinity, t < tF ? tF : Infinity), to = tUp < tn ? tUp : tn;   // hidden behind the faint layer: not past tF
           hid = hid ? hid * 1.8 : base * 2;
           if (to === Infinity) break;
           t = tUp > t + 0.004 ? Math.max(t + 0.004, to) : t + Math.max(0.004, Math.min(0.25, hid));
