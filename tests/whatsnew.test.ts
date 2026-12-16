@@ -250,17 +250,13 @@ test('real range 0.0.29: only the update-relaunch Player-note', () => {
   assert.equal(buildNotes(range), '• After you tap Update while playing, the game comes straight back with no tap-to-start screen');
 });
 
-test('the Play workflow generates the notes before the upload and passes whatsNewDirectory', () => {
-  const yml = read('.github/workflows/play-internal.yml');
+test('the release workflow generates the notes before the upload and passes whatsNewDirectory', () => {
+  const yml = read('.github/workflows/release.yml');
   const gen = yml.indexOf('scripts/whatsnew.mjs');
   const upload = yml.indexOf('r0adkll/upload-google-play');
   assert.ok(gen > 0 && upload > gen, 'notes step before upload');
   assert.match(yml, /whatsNewDirectory:\s*whatsnew\b/);
-  // The notes file has no trailing newline: the log group must still close on its own line.
-  assert.match(yml, /cat whatsnew\/whatsnew-en-US; echo/);
   assert.match(yml, /fetch-depth:\s*0/);
-  assert.match(yml, /actions:\s*read/);
-  assert.match(yml, /contents:\s*read/);
   assert.match(read('scripts/play-track-report.py'), /releaseNotes/);
 });
 
@@ -296,15 +292,11 @@ test('a long bullet that does not fit is skipped, the shorter ones after it stil
   assert.deepEqual(notes.split('\n'), ['• ' + 'A'.repeat(60), '• ' + 'C'.repeat(60), '• And more.']);
 });
 
-test('play-internal is batched: dispatch only, full suite gates the upload, the summary lists the batch', () => {
-  const yml = read('.github/workflows/play-internal.yml');
+test('every push to main releases to production on both stores, no test gate', () => {
+  const yml = read('.github/workflows/release.yml');
   const on = yml.slice(yml.indexOf('\non:'), yml.indexOf('\nconcurrency:'));
-  assert.match(on, /workflow_dispatch/);
-  assert.doesNotMatch(on, /\bpush:/, 'a push to big-world must not build');
+  assert.match(on, /push:\s*\n\s*branches: \[main\]/);
   assert.match(yml, /cancel-in-progress:\s*false/);
-  assert.match(yml, /needs:\s*\[batch, test, build\]/, 'upload waits for every test shard and the build');
-  assert.match(yml, /--test-shard=/);
-  assert.match(yml, /status=success/, 'the previous Play build is the last SUCCESSFUL run');
-  assert.match(yml, /GITHUB_STEP_SUMMARY/);
-  assert.match(yml, /batch\/commits\.txt/);
+  assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
+  assert.match(yml, /scripts\/asc-release\.py/);
 });

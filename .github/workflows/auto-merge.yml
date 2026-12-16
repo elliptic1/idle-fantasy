@@ -1,0 +1,27 @@
+name: Auto-merge PRs
+
+# Todd 2026-12-16: PRs are for a record, not a gate. Every non-draft PR from a branch of this repo merges
+# as soon as it opens (or is marked ready), then the Release workflow ships it. Keep a PR as a draft to hold it.
+# Fork PRs are never merged: they get a read-only token here, and merging one would release it to production.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write   # start release.yml: a merge made with GITHUB_TOKEN fires no push event
+
+jobs:
+  merge:
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - run: |
+          gh pr merge "$PR" --merge
+          gh workflow run release.yml --ref main

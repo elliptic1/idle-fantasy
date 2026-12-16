@@ -10,7 +10,7 @@ When your task is done, commit on your branch in your own worktree and run, as i
 systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktree> --no-phone
 ```
 
-**Merges are one at a time; Play builds are batched (Todd 2026-12-13).**
+**Merges are one at a time; every merge to `main` ships to both stores (Todd 2026-12-16).**
 
 - `if-integrate.sh` takes a machine-wide lock (one integration at a time), rebases onto `main`,
   runs the per-merge checks: `npx tsc --noEmit`, a web build (`vite build` to a temp dir) and the
@@ -20,25 +20,16 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   related; `--full` forces it). Then it fast-forwards `main` and pushes it to GitHub. Exit 0 means
   merged and pushed; anything else is not done: read the message, fix, re-run. Never fast-forward
   `main` by hand outside this script. Log: `~/if-integrate-log.txt`, details in `~/if-integrate-logs/`.
-- A push does **not** build. `~/bin/if-batch-build.sh` (systemd `--user` timer `if-batch-build.timer`,
-  every 5 min, the only automatic dispatcher) starts `.github/workflows/play-internal.yml` once the
-  integration queue is empty (no `if-integrate-*` unit, nothing on the lock) and `main` has
-  commits newer than the last successful Play build. While merges keep flowing it still builds at
-  most every ~45 min. One run = one batch: the FULL test suite (4 shards), the signed AAB, and only
-  if every shard passes, the upload to the Play **internal** track as `<package.json version>.<run number>` (e.g. `1.1.0.65`).
-  One version for every store: package.json `version`, the iOS `MARKETING_VERSION` and the Android fallback
-  `versionName` must match (tests/version-aligned.test.ts); bump all three to the next version once a store release ships.
-  Both stores ship the SAME version with the same notes; fixes bump the patch (1.1.1, 1.1.2...). Play production:
-  `gh workflow run play-internal.yml --ref main -f production=true -f release_notes="..."` (versionName = the bare
-  package.json version, goes to Play review). iOS: archive + upload with that MARKETING_VERSION, submit in App Store Connect.
-- Batch status: `~/bin/if-batch-build.sh --status` (tip, last Play build, unbuilt commits, queue,
-  what it will do). Log: `~/if-integrate-logs/batch-build.log`. Force a build now:
-  `~/bin/if-batch-build.sh --now`. The run's summary page lists the batch's commits and the What's new text.
-- Tradeoff: per merge only related tests run, so a merge can break an unrelated test without being
-  stopped. The batch run then fails, nothing uploads, its summary names the batch's commits and the
-  failing tests; fix it through `if-integrate.sh` like any change. The next batch starts from the last
-  successful Play build, so nothing is skipped in the notes. A failed tip is retried once
-  automatically (transient errors), then waits for a new commit (or `--now`).
+- **Every push to `main` is a production release on both stores** (Todd 2026-12-16, RELEASING.md):
+  `.github/workflows/release.yml` tags the next patch (`v1.1.2`, `v1.1.3`...), builds, and sends it to
+  Google Play production and App Store review. No CI tests gate it; only a broken build stops it. So
+  `main` must always be shippable: if-integrate's checks are the last ones before players get it.
+  Never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION` = Android
+  fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to bump
+  minor/major (e.g. 1.2.0). The old batch builds (play-internal.yml, `if-batch-build.timer`) and the
+  Play internal track are retired.
+- PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then
+  release. Open a **draft** PR to hold something back.
 - `tests/ci-env-sensitive.txt` lists test files that read the real clock and fail on GitHub's fast
   runners but pass here: CI only warns on them, and every merge runs them locally instead. Make such a
   test deterministic and remove its line rather than adding more.
@@ -47,8 +38,8 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
 
 ## Commit messages: add a `Player-note:` line (Play "What's new", Todd 2026-12-12)
 
-Every batched Play build uploads to the Play internal track, and its "What's new" text is built
-from all the commits since the previous Play build (the whole batch) by `scripts/whatsnew.mjs`
+Every release's "What's new" (Play and App Store) is built from the commits since the previous
+release tag by `scripts/whatsnew.mjs`
 (500-character limit, English, one `• ` bullet per change: duplicates dropped, newest first, notes
 over 140 characters shortened, whole bullets only, the rest summed up as "• And more."). Give every commit a trailer line in its message body:
 
@@ -61,15 +52,15 @@ Player-note: The lava fields now have glowing lava pools and rivers
 - Player-facing change: `Player-note: <one short sentence a player understands>` (no file names,
   no jargon, about 80 characters at most). Several `Player-note:` lines make several bullets.
 - Not player-facing (tests, CI, refactors, tooling, docs): `Player-note: none`.
-- If any commit since the last Play build has a `Player-note:` line (even `none`), the notes are
+- If any commit since the last release has a `Player-note:` line (even `none`), the notes are
   made of `Player-note:` lines only, so one line per feature is enough: put it on the feature's
   last commit (or an empty `git commit --allow-empty` "Release notes for ..." commit).
 - With no `Player-note:` anywhere the script guesses from the subjects (skips `chore:`/`test:`/
   `CI:`/`refactor:`/`docs:`/merge commits, commits touching only tools/, tests/, scripts/, docs,
   screenshots or CI, and subjects naming code like `HeldCounter: ...`), which is often clumsy.
 - Try it: `node scripts/whatsnew.mjs --base origin/main --out /tmp/wn` prints the notes for
-  your commits. The run summary and the CI log show them under "What's new", and the "Report Play
-  track state" step prints the batch's commits and the `releaseNotes` Play stored for each release.
+  your commits. The Release run summary shows them, and the "Play track state" step prints the
+  `releaseNotes` Play stored for each release.
 
 ## Dev builds go to Todd's phone
 

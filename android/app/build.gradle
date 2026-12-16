@@ -14,7 +14,7 @@ android {
         applicationId "com.tbse.idlefantasy"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // CI (.github/workflows/play-internal.yml) passes -PreleaseVersionCode/-PreleaseVersionName for Play internal uploads.
+        // CI (.github/workflows/release.yml) passes -PreleaseVersionCode/-PreleaseVersionName for every store release.
         versionCode Integer.parseInt((project.findProperty("releaseVersionCode") ?: "3").toString())
         // One version for every store: package.json "version" = iOS MARKETING_VERSION = this fallback
         // (tests/version-aligned.test.ts). Play internal builds append the run number (1.1.0.65), so they read

@@ -1,0 +1,206 @@
+name: Release
+
+# Every push to main ships to PRODUCTION on both stores (Todd 2026-12-16: no testing phase, no testers,
+# no staged rollout). See RELEASING.md.
+#   1. version: next patch (scripts/next-version.mjs), tag vX.Y.Z, What's new from the commits since the last tag.
+#   2. android: signed AAB -> Google Play production track, 100%, sent for Google's review.
+#   3. ios: archive + upload to App Store Connect (cloud signing with the API key).
+#   4. ios-submit: submit that build for App Store review, released automatically when approved.
+#      Hourly too: Apple reviews one version at a time, so a build uploaded while another version is in
+#      review goes in when that one finishes (scripts/asc-release.py).
+# A failed platform job does not stop the other. "Re-run failed jobs" retries with the same version/build number.
+# Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:   # auto-merge.yml starts this after merging a PR (merges made with GITHUB_TOKEN fire no push event)
+  schedule:
+    - cron: '23 * * * *'   # iOS catch-up only
+
+concurrency:
+  group: release-${{ github.event_name == 'schedule' && 'ios-catchup' || 'main' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # push the vX.Y.Z tag
+
+jobs:
+  version:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      code: ${{ steps.v.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags + history for the notes
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Next version and tag
+        id: v
+        run: |
+          eval "$(node scripts/next-version.mjs | tee -a "$GITHUB_OUTPUT")"
+          if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            git tag "v$version" HEAD && git push origin "v$version"
+          fi
+          node scripts/whatsnew.mjs --base "$prev" --head HEAD --out whatsnew > /dev/null || true
+          [ -s whatsnew/whatsnew-en-US ] || printf 'Bug fixes and polish.' > whatsnew/whatsnew-en-US
+          { echo "## Releasing $version (build $code) from \`$(git rev-parse --short HEAD)\`"; echo; echo '```';
+            cat whatsnew/whatsnew-en-US; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whatsnew
+          path: whatsnew/whatsnew-en-US
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION_NAME: ${{ needs.version.outputs.version }}
+      VERSION_CODE: ${{ needs.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Web build and Capacitor sync
+        # Analytics (Todd 2026-12-13) and Google Play Games (2026-12-15, docs/play-games.md) are on in the Play build;
+        # both also need their gradle flag below.
+        env:
+          VITE_ANALYTICS: '1'
+          VITE_PLAY_GAMES: '1'
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+      - name: Write upload keystore
+        env:
+          IF_KEYSTORE_B64: ${{ secrets.IF_KEYSTORE_B64 }}
+          IF_STORE_PASSWORD: ${{ secrets.IF_STORE_PASSWORD }}
+          IF_KEY_ALIAS: ${{ secrets.IF_KEY_ALIAS }}
+          IF_KEY_PASSWORD: ${{ secrets.IF_KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$IF_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/upload.jks" "$IF_STORE_PASSWORD" "$IF_KEY_ALIAS" "$IF_KEY_PASSWORD" > "$RUNNER_TEMP/upload.properties"
+      - name: Build signed release AAB
+        working-directory: android
+        env:
+          IDLEFANTASY_UPLOAD_PROPERTIES: ${{ runner.temp }}/upload.properties
+        # Up to 3 tries: Maven Central sometimes answers 429 Too Many Requests.
+        run: |
+          for try in 1 2 3; do
+            ./gradlew --no-daemon bundleRelease -Panalytics=on -PplayGames=on \
+              -PreleaseVersionCode=$VERSION_CODE -PreleaseVersionName=$VERSION_NAME && exit 0
+            echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: whatsnew
+          path: whatsnew
+      - name: Upload to Google Play production
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.tbse.idlefantasy
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: production
+          status: completed
+          releaseName: ${{ env.VERSION_NAME }}
+          whatsNewDirectory: whatsnew
+      - name: Play track state (diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m pip install --quiet google-auth requests
+          python3 scripts/play-track-report.py
+
+  ios:
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Web build and Capacitor sync
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>CTKW36F3GP</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+      - name: Archive and upload to App Store Connect
+        run: |
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
+                -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            MARKETING_VERSION=${{ needs.version.outputs.version }} CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }} \
+            "${AUTH[@]}" archive | tail -n 150
+          test "${PIPESTATUS[0]}" = 0
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}"
+
+  ios-submit:
+    needs: [version, ios]
+    if: always() && (github.event_name == 'schedule' || needs.ios.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    concurrency:
+      group: asc-submit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0   # tags + history for the iOS What's new
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Submit for App Store review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          python3 -m pip install --quiet pyjwt cryptography requests
+          python3 scripts/asc-release.py ${{ needs.version.outputs.version && format('--version {0}', needs.version.outputs.version) || '' }}
