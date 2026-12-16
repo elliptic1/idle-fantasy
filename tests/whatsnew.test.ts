@@ -253,9 +253,9 @@ test('real range 0.0.29: only the update-relaunch Player-note', () => {
 test('the release workflow generates the notes before the submit step and passes them on', () => {
   const yml = read('.github/workflows/release.yml');
   const gen = yml.indexOf('scripts/whatsnew.mjs');
-  const submit = yml.indexOf('scripts/store-submit.py --version');
+  const submit = yml.indexOf('store-submit.py prepare --version');
   assert.ok(gen > 0 && submit > gen, 'notes step before submit');
-  assert.match(yml, /--notes whatsnew\/whatsnew-en-US/);
+  assert.match(yml, /whatsNewDirectory:\s*whatsnew\b/);
   assert.match(yml, /fetch-depth:\s*0/);
   assert.match(read('scripts/play-track-report.py'), /releaseNotes/);
 });
@@ -300,8 +300,12 @@ test('every push to main submits one version to both stores together, no test ga
   assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
   // Same version submitted to both stores together: one submit job, after both builds, is the only place either store gets it.
   assert.match(yml, /submit:\n\s*needs: \[version, android, ios\]/);
-  assert.equal((yml.match(/scripts\/store-submit\.py --version/g) || []).length, 1, 'one submit step for both stores');
-  assert.doesNotMatch(yml, /upload-google-play|asc-release/, 'no store is submitted on its own');
+  // ...back to back in that job: Apple readied, the Play Action uploads to production, Apple sent.
+  const sub = yml.slice(yml.indexOf('\n  submit:'), yml.indexOf('\n  sync:'));
+  const [prep, play, send] = ['store-submit.py prepare', 'r0adkll/upload-google-play', 'store-submit.py send'].map((x) => sub.indexOf(x));
+  assert.ok(prep > 0 && play > prep && send > play, 'prepare, Play upload, send, in that order');
+  assert.equal((yml.match(/uses: r0adkll\/upload-google-play|store-submit\.py send --/g) || []).length, 2, 'no store is submitted anywhere else');
+  assert.match(sub, /track: production/);
   assert.match(yml, /scripts\/store-sync\.py/);
   assert.equal((yml.match(/node scripts\/next-version\.mjs/g) || []).length, 1, 'one place decides the version');
 });

@@ -14,11 +14,15 @@ Every change that lands on `main` goes to players on both stores. There are no m
 
 1. **Merge.** A pull request to `main` merges as soon as it opens (`.github/workflows/auto-merge.yml`). There are no approvals or checks to wait on. Make it a **draft** to hold it back. Pushes straight to `main` (for example from `if-integrate.sh`) count too.
 2. **Version.** The Release workflow (`.github/workflows/release.yml`) picks the next version, tags the commit and writes the "What's new" text from the commits' `Player-note:` lines.
-3. **Build both.** In parallel, it builds the signed Android app and builds and uploads the iOS app to App Store Connect. Uploading is not submitting. Neither store has been asked to review anything yet.
-4. **Submit both, together.** One final step (`scripts/store-submit.py`) submits the same version to both stores, seconds apart:
-   1. It gets the App Store side ready (details under "Apple" below), but doesn't send it yet.
-   2. It sends the release to Google Play production at 100%, which also submits it for Google's review.
-   3. Seconds later, it sends the App Store review submission, set to release automatically when approved.
+3. **Build both.** In parallel, the workflow:
+   - builds the signed Android app with the same GitHub Actions build that `play-internal.yml` used (same signing secrets, analytics and Play Games switches);
+   - builds the iOS app with Xcode on a Mac runner and uploads it to App Store Connect using the App Store Connect API key.
+
+   Uploading isn't submitting. Neither store has been asked to review anything yet.
+4. **Submit both, together.** One final job in the same workflow run submits the same version to both stores, back to back:
+   1. `scripts/store-submit.py prepare` gets the App Store side ready (details under "Apple" below), but doesn't send it yet.
+   2. The same Google Play Action as before (`r0adkll/upload-google-play`) sends the release to production at 100%, which also submits it for Google's review.
+   3. `scripts/store-submit.py send` sends the App Store review submission right after, set to release automatically when approved.
 5. If merges arrive during a release, they wait and go out together as the next version.
 
 ## Same version, submitted to both stores at the same time
@@ -28,7 +32,7 @@ The newest `vX.Y.Z` git tag is the **canonical version**. Every release submits 
 How the pipeline enforces it:
 
 - **One place picks the number.** Only the first step of the Release workflow picks a version (`scripts/next-version.mjs`) and tags it. Both builds get that version and build number. Numbers only go up.
-- **One place submits.** The `submit` job is the only code that submits to either store. It runs only after **both** builds succeed, and it does Play and Apple back to back. If either build fails, neither store gets anything.
+- **One place submits.** The `submit` job in `.github/workflows/release.yml` is the only code that submits to either store, and both platforms run in that one workflow run. It runs only after **both** builds succeed, and it does Play and Apple back to back. If either build fails, neither store gets anything.
 - **Apple is checked first.** Anything Apple could refuse happens before Google gets the release. If Apple can't take it now, nothing is submitted to either store, and the run turns red.
 - **Retries keep them together.** Every hour, `scripts/store-sync.py` checks the canonical version's run. If it failed, it re-runs the failed jobs with the same version and build number, so both stores are submitted together again. It gives up after about a day (24 tries), and by then the next merge usually brings a new version anyway. A store that already has the version is skipped on a retry. Nothing ever submits an older version over a newer one.
 - **Every version goes to both stores.** No number is submitted to only one store. A version replaced by a newer one before it was approved never reaches players on either store, and the newer one goes out on both.

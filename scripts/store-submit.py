@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Submit one version to Google Play and the App Store together, in one step of one Release run.
+"""Apple's half of submitting one version to both stores together (release.yml, job "submit").
 
-  python3 scripts/store-submit.py --version 1.1.4 --code 1010004 --aab app-release.aab --notes whatsnew/whatsnew-en-US
+  python3 scripts/store-submit.py prepare --version 1.1.4 --out "$GITHUB_OUTPUT"   # writes ios_sid=... play=yes|no
+  (the job then uploads to Google Play production with r0adkll/upload-google-play, the Play Action this
+   project has always used)
+  python3 scripts/store-submit.py send --version 1.1.4 --sid <ios_sid>
 
-Todd 2026-12-16: the same version is submitted to both stores at the same time, from the same merge.
-Review times differ after that. Order:
-  1. App Store prep, the slow and refusable part, done before either store gets anything:
+Todd 2026-12-16: the same version goes to both stores at the same time, from the same merge, in one workflow
+run; only review times differ. The submit job runs prepare, then the Play upload, then send, back to back.
+  prepare: everything Apple could refuse, before either store gets anything:
+     - is this still the canonical version (newest tag), and does neither store have a newer one?
      - wait for the uploaded iOS build to finish processing;
      - Apple reviews one version at a time, so an older version still waiting for or in review is
-       withdrawn (its review submission is cancelled) and the version is moved to this number and build;
-     - set What's new and add it to a review submission that is not sent yet.
-     If Apple won't take it now (it refuses to withdraw a version mid-review, or a version is being
-     released), neither store gets anything and the script exits 1. The hourly sync re-runs this step.
-  2. Google Play: upload the AAB to production at 100% and commit, which sends it for review.
-  3. App Store: send the review submission, seconds after Play.
-Re-runnable: a store that already has this version is left alone.
-Env: PLAY_SERVICE_ACCOUNT_JSON, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8. Needs pyjwt, cryptography, requests, google-auth.
+       withdrawn (its review submission is cancelled) and moved to this version and build;
+     - set What's new and put it in a review submission that is not sent yet.
+     If Apple won't take it now (it refuses to withdraw a version mid-review, or it is releasing one), exit 1:
+     neither store gets anything, and the hourly sync (scripts/store-sync.py) re-runs the whole run.
+  send: send that App Store review submission (seconds after the Play upload).
+Re-runnable: a store that already has this version is skipped (play=no, empty ios_sid).
+Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, PLAY_SERVICE_ACCOUNT_JSON. Needs pyjwt, cryptography, requests, google-auth.
 """
 import argparse, json, os, subprocess, sys, time
 from datetime import datetime, timezone
@@ -176,6 +179,7 @@ def ios_prepare(version):
 
 
 def ios_send(sid, version):
+    """Send the review submission prepare made."""
     # A new version copies the previous screenshots, which can still be processing for a few minutes.
     for attempt in range(10):
         try:
@@ -220,47 +224,33 @@ def play_production_versions(s=None):
     return [r.get('name', '') for r in rel if r.get('name', '').count('.') == 2 and r['name'].replace('.', '').isdigit()]
 
 
-def play_submit(version, code, aab, notes):
-    s = play_session()
-    have_v = play_production_versions(s)
-    if version in have_v:
-        print(f'Google Play already has {version}')
-        return
-    if any(vt(x) > vt(version) for x in have_v):
-        raise SystemExit(f'Google Play already has a newer version ({", ".join(have_v)}): not submitting {version}')
-    eid = play_check(s.post(PLAY + '/edits', json={}))['id']
-    have = {int(b['versionCode']) for b in play_check(s.get(f'{PLAY}/edits/{eid}/bundles')).get('bundles', [])}
-    if code not in have:
-        with open(aab, 'rb') as f:
-            play_check(s.post(f'{PLAY_UP}/edits/{eid}/bundles?uploadType=media', data=f,
-                              headers={'Content-Type': 'application/octet-stream'}, timeout=900))
-    play_check(s.put(f'{PLAY}/edits/{eid}/tracks/production', json={'track': 'production', 'releases': [{
-        'name': version, 'versionCodes': [str(code)], 'status': 'completed',
-        'releaseNotes': [{'language': 'en-US', 'text': notes}]}]}))
-    play_check(s.post(f'{PLAY}/edits/{eid}:commit'))
-    print(f'{stamp()} Google Play: submitted {version} (versionCode {code}) to production, 100%, sent for review')
-
-
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('step', choices=['prepare', 'send'])
     ap.add_argument('--version', required=True)
-    ap.add_argument('--code', type=int, required=True)
-    ap.add_argument('--aab', required=True)
-    ap.add_argument('--notes', required=True)
+    ap.add_argument('--sid', default='')
+    ap.add_argument('--out', default='/dev/stdout', help='prepare: file to append ios_sid= and play= to')
     a = ap.parse_args()
-    notes = open(a.notes).read().strip() or 'Bug fixes and polish.'
+    if a.step == 'send':
+        if a.sid:
+            ios_send(a.sid, a.version)
+        return
+
     tags = subprocess.run(['git', 'tag', '-l', 'v*'], capture_output=True, text=True).stdout.split()
     newest = max((t[1:] for t in tags if t.count('.') == 2 and t[1:].replace('.', '').isdigit()), key=vt)
     if vt(newest) > vt(a.version):
         sys.exit(f'{a.version} is no longer the canonical version ({newest} is): not submitting it to either store')
+    play = play_production_versions()
+    if any(vt(x) > vt(a.version) for x in play):
+        sys.exit(f'Google Play already has a newer version ({", ".join(play)}): not submitting {a.version}')
     try:
-        sid = ios_prepare(a.version)            # 1. everything Apple could refuse, before either store gets anything
+        sid = ios_prepare(a.version)
     except NotNow as e:
-        print(f'::error::Not submitted to either store: {e}. The hourly sync re-runs this step.')
+        print(f'::error::Not submitted to either store: {e}. The hourly sync re-runs this run.')
         sys.exit(1)
-    play_submit(a.version, a.code, a.aab, notes)  # 2. Google Play
-    if sid:
-        ios_send(sid, a.version)                  # 3. App Store, seconds later
+    print(f'Google Play {"already has " + a.version if a.version in play else "gets " + a.version + " next"}')
+    with open(a.out, 'a') as f:
+        f.write(f'ios_sid={sid or ""}\nplay={"no" if a.version in play else "yes"}\n')
 
 
 if __name__ == '__main__':

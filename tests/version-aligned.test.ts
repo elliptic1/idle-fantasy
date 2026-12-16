@@ -17,5 +17,5 @@ test('package.json, iOS and Android share one version', () => {
   assert.match(wf, /node scripts\/next-version\.mjs/);
   assert.match(wf, /-PreleaseVersionCode=\$VERSION_CODE -PreleaseVersionName=\$VERSION_NAME/, 'Android gets the release version');
   assert.match(wf, /MARKETING_VERSION=\$\{\{ needs\.version\.outputs\.version \}\} CURRENT_PROJECT_VERSION=\$\{\{ needs\.version\.outputs\.code \}\}/, 'iOS gets the same version');
-  assert.match(read('scripts/store-submit.py'), /tracks\/production/);
+  assert.match(wf, /track: production/);
 });

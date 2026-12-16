@@ -29,8 +29,8 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   minor/major (e.g. 1.2.0). The old batch builds (play-internal.yml, `if-batch-build.timer`) and the
   Play internal track are retired.
 - One version, submitted to both stores at the same time: the newest `vX.Y.Z` tag is the canonical
-  version. Only the `submit` job (`scripts/store-submit.py`, after both builds) submits, to Play and the App
-  Store back to back. Never submit to one store alone. The hourly `scripts/store-sync.py` re-runs a failed
+  version. Only the `submit` job of release.yml submits, after both builds: App Store readied, the Play
+  Action uploads to production, App Store sent, back to back. Never submit to one store alone. The hourly `scripts/store-sync.py` re-runs a failed
   canonical run (RELEASING.md).
 - PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then
   release. Open a **draft** PR to hold something back.

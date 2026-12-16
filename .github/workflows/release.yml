@@ -3,11 +3,13 @@ name: Release
 # Every push to main ships to PRODUCTION on both stores (Todd 2026-12-16: no testing phase, no testers,
 # no staged rollout). See RELEASING.md.
 #   1. version: next patch (scripts/next-version.mjs), tag vX.Y.Z, What's new from the commits since the last tag.
-#   2. android: signed AAB (kept as an artifact, not uploaded yet).
+#   2. android: the play-internal.yml build (same keystore secrets, analytics + Play Games flags), signed AAB kept
+#      as an artifact until the submit job.
 #   3. ios: archive + upload to App Store Connect (cloud signing with the API key). Uploading is not submitting.
-#   4. submit: version X goes to Google Play production (100%) and App Store review together, seconds apart,
-#      in this one job (scripts/store-submit.py). Todd 2026-12-16: both stores are submitted at the same time,
-#      from the same merge; only the review times differ. No store is ever submitted alone.
+#   4. submit: version X goes to Google Play production (100%, r0adkll/upload-google-play as before) and App Store
+#      review together, back to back in this one job (scripts/store-submit.py prepare / send around the Play upload).
+#      Todd 2026-12-16: both stores are submitted at the same time, from the same merge, in this one workflow run;
+#      only the review times differ. No store is ever submitted alone.
 #   5. sync (hourly): if the canonical version's run failed (a build broke, or Apple couldn't take it while
 #      reviewing another version), re-run its failed jobs: same version, both stores together again.
 # Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
@@ -189,7 +191,10 @@ jobs:
         with:
           name: whatsnew
           path: whatsnew
-      - name: Submit to Google Play and the App Store together
+      # The three steps below run back to back: Apple readied first (anything it could refuse), then the same
+      # Play Action play-internal.yml always used, then Apple sent. If prepare fails, neither store gets anything.
+      - name: App Store - get the version ready (not sent yet)
+        id: prep
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -197,8 +202,26 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           python3 -m pip install --quiet pyjwt cryptography requests google-auth
-          python3 scripts/store-submit.py --version ${{ needs.version.outputs.version }} --code ${{ needs.version.outputs.code }} \
-            --aab aab/app-release.aab --notes whatsnew/whatsnew-en-US
+          python3 scripts/store-submit.py prepare --version ${{ needs.version.outputs.version }} --out "$GITHUB_OUTPUT"
+      - name: Google Play - submit to production (100%)
+        if: steps.prep.outputs.play == 'yes'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.tbse.idlefantasy
+          releaseFiles: aab/app-release.aab
+          track: production
+          status: completed
+          releaseName: ${{ needs.version.outputs.version }}
+          whatsNewDirectory: whatsnew
+      - name: App Store - submit for review (released automatically when approved)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          echo "Google Play submitted at $(date -u +%H:%M:%S) UTC"
+          python3 scripts/store-submit.py send --version ${{ needs.version.outputs.version }} --sid "${{ steps.prep.outputs.ios_sid }}"
       - name: Play track state (diagnostic)
         if: always()
         continue-on-error: true
