@@ -299,4 +299,8 @@ test('every push to main releases to production on both stores, no test gate', (
   assert.match(yml, /cancel-in-progress:\s*false/);
   assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
   assert.match(yml, /scripts\/asc-release\.py/);
+  // One version on both stores: each store only gets the canonical version, and the hourly sync catches a lagging store up to it.
+  assert.match(yml, /scripts\/store-sync\.py/);
+  assert.match(yml, /asc-release\.py --version \$\{\{ needs\.version\.outputs\.version \}\}/);
+  assert.equal((yml.match(/node scripts\/next-version\.mjs/g) || []).length, 1, 'one place decides the version');
 });

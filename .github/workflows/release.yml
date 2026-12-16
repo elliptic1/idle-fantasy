@@ -6,19 +6,20 @@ name: Release
 #   2. android: signed AAB -> Google Play production track, 100%, sent for Google's review.
 #   3. ios: archive + upload to App Store Connect (cloud signing with the API key).
 #   4. ios-submit: submit that build for App Store review, released automatically when approved.
-#      Hourly too: Apple reviews one version at a time, so a build uploaded while another version is in
-#      review goes in when that one finishes (scripts/asc-release.py).
-# A failed platform job does not stop the other. "Re-run failed jobs" retries with the same version/build number.
+#   5. sync (hourly): one version on both stores. The canonical version is the newest vX.Y.Z tag; each store
+#      only ever gets that number. A store behind it gets it as soon as it can: failed jobs are re-run with the
+#      same version (scripts/store-sync.py), and the iOS build is submitted once Apple's current review ends.
+# A failed or delayed platform never stops the other from shipping the same version.
 # Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
 on:
   push:
     branches: [main]
   workflow_dispatch:   # auto-merge.yml starts this after merging a PR (merges made with GITHUB_TOKEN fire no push event)
   schedule:
-    - cron: '23 * * * *'   # iOS catch-up only
+    - cron: '23 * * * *'   # sync only
 
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'ios-catchup' || 'main' }}
+  group: release-${{ github.event_name == 'schedule' && 'sync' || 'main' }}
   cancel-in-progress: false
 
 permissions:
@@ -182,7 +183,7 @@ jobs:
 
   ios-submit:
     needs: [version, ios]
-    if: always() && (github.event_name == 'schedule' || needs.ios.result == 'success')
+    if: needs.ios.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     concurrency:
@@ -203,4 +204,32 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           python3 -m pip install --quiet pyjwt cryptography requests
-          python3 scripts/asc-release.py ${{ needs.version.outputs.version && format('--version {0}', needs.version.outputs.version) || '' }}
+          python3 scripts/asc-release.py --version ${{ needs.version.outputs.version }}
+
+  sync:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write   # re-run a failed store job of the canonical version's run
+    concurrency:
+      group: asc-submit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags: the canonical version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Both stores on the canonical version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          python3 -m pip install --quiet pyjwt cryptography requests google-auth
+          python3 scripts/store-sync.py

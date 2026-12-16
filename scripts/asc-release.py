@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Submit the newest uploaded iOS build for App Store review, released automatically once Apple approves it.
+"""Submit the canonical version's iOS build for App Store review, released automatically once Apple approves it.
 
-  python3 scripts/asc-release.py [--version 1.1.2]
+  python3 scripts/asc-release.py --version 1.1.2
 
-Run by release.yml after each upload (with --version: waits for that build to finish processing) and
-hourly (no --version: the newest processed build). Safe to run any time; it does nothing when there is
-nothing newer to send.
+--version is always the canonical version (the newest vX.Y.Z tag, RELEASING.md): release.yml passes it after
+each upload, scripts/store-sync.py hourly. Only that version's build is ever submitted, never "the newest
+build", so the App Store can only show a number Play also gets. Safe to run any time; it does nothing when
+there is nothing to send.
 
 Apple reviews one version at a time. While a version is waiting for or in review, this leaves the new
 build uploaded and exits; the hourly run submits the newest build after Apple finishes. Cancelling a
@@ -45,13 +46,12 @@ def call(method, path, body=None, ok=(200, 201, 204)):
     return r.json() if r.content else {}
 
 
-def find_build(aid, version):
-    """(build, version string) of the newest VALID build, or of `version` (waits up to 45 min for processing)."""
+def find_build(aid, version, wait=True):
+    """(build, version) of `version`'s newest VALID build; with wait, up to 45 min for processing."""
     deadline = time.time() + 45 * 60
     while True:
-        q = f'builds?filter[app]={aid}&sort=-uploadedDate&limit=10&include=preReleaseVersion'
-        if version:
-            q += f'&filter[preReleaseVersion.version]={version}'
+        q = (f'builds?filter[app]={aid}&sort=-uploadedDate&limit=10&include=preReleaseVersion'
+             f'&filter[preReleaseVersion.version]={version}')
         res = call('GET', q)
         pre = {p['id']: p['attributes']['version'] for p in res.get('included', []) if p['type'] == 'preReleaseVersions'}
         for b in res['data']:
@@ -61,7 +61,7 @@ def find_build(aid, version):
                 return b, v
             if version and state in ('FAILED', 'INVALID'):
                 raise RuntimeError(f'build {v} ({b["attributes"]["version"]}) is {state}')
-        if not version or time.time() > deadline:
+        if not wait or time.time() > deadline:
             return None, None
         print(f'waiting for build {version} to finish processing...')
         time.sleep(60)
@@ -83,7 +83,8 @@ def notes_for(base, version):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--version', default='')
+    ap.add_argument('--version', required=True, help='the canonical version (newest vX.Y.Z tag)')
+    ap.add_argument('--no-wait', action='store_true', help='do not wait for the build to finish processing')
     a = ap.parse_args()
 
     aid = call('GET', f'apps?filter[bundleId]={BUNDLE}')['data'][0]['id']
@@ -101,9 +102,9 @@ def main():
               f'The newest build goes in once that finishes (hourly check).')
         return
 
-    build, ver = find_build(aid, a.version)
+    build, ver = find_build(aid, a.version, wait=not a.no_wait)
     if not build:
-        print('no processed build found')
+        print(f'no processed iOS build of {a.version} yet')
         return
     if vt(ver) <= vt(cur_s):
         print(f'newest build {ver} is not newer than {cur_s}: nothing to submit')

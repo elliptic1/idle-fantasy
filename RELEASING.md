@@ -18,13 +18,28 @@ Every change that lands on `main` goes to players on both stores. There are no m
 4. **App Store.** It builds and uploads to App Store Connect, then submits for review with "release automatically after approval".
 5. If merges arrive during a release, they wait and go out together as the next version. If one store's job fails, the other still ships. In GitHub Actions, click "Re-run failed jobs" to retry with the same version.
 
+## One version number on both stores
+
+The newest `vX.Y.Z` git tag is the **canonical version**: the one version both stores are heading to. Each number always means the same code on both stores.
+
+How the pipeline enforces it:
+
+- **One place decides the number.** Only the Release workflow's first step picks a version (`scripts/next-version.mjs`) and tags it. The Play job and the App Store job both receive that version and build number. Neither works one out for itself. Numbers only go up.
+- **Stores only get the canonical version.** The App Store step (`scripts/asc-release.py --version X`) submits that exact version's build, never "the newest build". Play gets it in the same run.
+- **A slow or failed store catches up to the same number.** Every hour, `scripts/store-sync.py` compares the canonical version with what Play production and the App Store have.
+  - If one store's job failed, it re-runs that job with the same version and build number, up to 3 attempts.
+  - If Apple is busy reviewing an older version, it submits the canonical build as soon as that review ends.
+  - The other store never waits for it.
+  - The run's summary shows a table: canonical, Play, App Store. A red sync run means a store failed 3 times and needs a look, or a new merge.
+- **A lagging store may skip numbers, but never shows a different line.** Suppose Play ships 1.1.3 and then 1.1.4 while Apple is still reviewing 1.1.2. When that review ends, iOS goes straight to 1.1.4, the canonical version, so both stores end on the same number. iOS never ships its own numbering, and it never gets a version Play won't also have. The skip is forced by the stores. Apple reviews one version at a time, so shipping every patch on iOS would fall further behind with every merge. Google also replaces a release that is still in review when a newer one arrives.
+
 ## Review timing
 
 Neither store publishes instantly. Both review every production update.
 
 - **Google Play:** an update to an app that is already published is usually reviewed within a few hours, and sometimes takes a day or more. New permissions, a changed Data safety form or a policy flag can make it take longer. Players get it once it's approved.
-- **Apple:** a review usually takes about a day, and occasionally longer. **Apple reviews one version at a time.** While a version is waiting for or in review, new builds are still uploaded, and a check that runs every hour submits the newest one once the current review finishes. So iOS can skip numbers. For example, Play gets 1.1.2, 1.1.3 and 1.1.4 while iOS goes straight from 1.1.2 to 1.1.4. Each number still means the same code on both stores. We don't swap a waiting review for each new build, because that would send the app to the back of Apple's queue every time.
-- **Rejections:** if either store rejects a version, the next merge goes out anyway. On iOS the hourly check submits the newest build. Fix whatever the reviewer flagged in a normal change.
+- **Apple:** a review usually takes about a day, and occasionally longer. **Apple reviews one version at a time.** New builds still upload during a review. The hourly sync submits the canonical version when the current review ends (see above). We don't swap each new build into a waiting review, because that would send the app to the back of Apple's queue every time.
+- **Rejections:** if either store rejects a version, the next merge goes out anyway. On iOS the hourly sync submits the canonical build. Fix whatever the reviewer flagged in a normal change.
 
 ## Where to look
 

@@ -28,6 +28,8 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to bump
   minor/major (e.g. 1.2.0). The old batch builds (play-internal.yml, `if-batch-build.timer`) and the
   Play internal track are retired.
+- One version on both stores: the newest `vX.Y.Z` tag is the canonical version, and each store only ever
+  gets that number. The hourly sync (`scripts/store-sync.py`) catches a lagging store up to it (RELEASING.md).
 - PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then
   release. Open a **draft** PR to hold something back.
 - `tests/ci-env-sensitive.txt` lists test files that read the real clock and fail on GitHub's fast
