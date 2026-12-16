@@ -6,7 +6,7 @@ import { REGIONS, SPELLS } from '../src/content';
 import { ACHIEVEMENTS, BIOMES, LEADERBOARDS, SCORE_THROTTLE_MS, achievementResource, leaderboardResource } from '../src/games/gamesConfig';
 import { buildSnapshot, currentStreak, dayKey, detectTransitions, progressMetric } from '../src/games/snapshot';
 import { evaluate, flush, hasQueued, loadState, markPlayed, newState, type Sender } from '../src/games/evaluator';
-import { compareSaves, decideSync, decodeEnvelope, encodeEnvelope, hash } from '../src/games/cloud';
+import { compareSaves, decodeEnvelope, encodeEnvelope, hash } from '../src/games/cloud';
 
 function recorder(online = true) {
   const sent = { unlock: [] as string[], steps: [] as [string, number][], scores: [] as [string, number][] };
@@ -197,15 +197,10 @@ test('progress metric: monotonic over play, region dominates, safe integer', () 
   assert.ok(Number.isSafeInteger(progressMetric(rich)));
 });
 
-test('cloud: higher progress wins, ties go to the newer save, local never loses a tie', () => {
+test('cloud: higher progress wins, ties go to the newer save (native Saved Games conflict rule)', () => {
   assert.equal(compareSaves({ progress: 2, modified: 1 }, { progress: 1, modified: 9 }), 1);
   assert.equal(compareSaves({ progress: 1, modified: 5 }, { progress: 1, modified: 4 }), 1);
   assert.equal(compareSaves({ progress: 1, modified: 4 }, { progress: 1, modified: 4 }), 0);
-  assert.equal(decideSync({ progress: 5, modified: 1 }, null), 'upload');
-  assert.equal(decideSync({ progress: 5, modified: 1 }, { progress: 4, modified: 99 }), 'upload');
-  assert.equal(decideSync({ progress: 4, modified: 1 }, { progress: 5, modified: 0 }), 'offer-cloud');
-  assert.equal(decideSync({ progress: 5, modified: 1 }, { progress: 5, modified: 2 }), 'offer-cloud');
-  assert.equal(decideSync({ progress: 5, modified: 2 }, { progress: 5, modified: 2 }), 'in-sync');
 });
 
 test('cloud: envelope round-trips a real save compressed and readable by readSave', async () => {

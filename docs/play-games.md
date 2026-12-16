@@ -35,7 +35,7 @@ No other game code calls into this module. Most achievements are **derived from 
 
 - **Sign-in.** v2 signs the player in automatically at launch and shows only Play's small "Welcome back" banner. There is no blocking prompt. If the automatic attempt fails or the player declines, Settings › Google Play Games shows a **Sign in to Google Play Games** button, which calls `signIn()`.
 - **Never blocks.** Every native call resolves with `{signedIn:false}` or `{ok:false}` on failure. A native watchdog resolves after 30 s, and the JS side has its own timeout too. Nothing awaits Play Games on the game's main path.
-- **Off by default (build flags).** Play Games needs two switches: gradle `-PplayGames=on`, which sets the `play_games_enabled` bool resource, and `VITE_PLAY_GAMES=1` for the web layer (settings row and service start). Without both, nothing initializes, even though the real project id (804494729152, Cloud project idle-fantasy-517001) is now in games_ids.xml.
+- **Off by default (build flags).** Play Games needs two switches: gradle `-PplayGames=on`, which sets the `play_games_enabled` bool resource, and `VITE_PLAY_GAMES=1` for the web layer (settings row and service start). Without both, nothing initializes. The Play build (`.github/workflows/play-internal.yml`) sets both since 2026-12-15; local and debug builds stay off unless you pass them. Project id 804494729152 (Cloud project idle-fantasy-517001) is in games_ids.xml.
 - **Unconfigured builds.** While the flag is off or `game_services_project_id` is a placeholder (not numeric), `PlayGamesPlugin.isConfigured()` is false. `PlayGamesSdk.initialize` is never called, the plugin logs once (`PlayGames: Play Games not configured`), and all calls return `reason:"unconfigured"`. An achievement or leaderboard whose id is still a placeholder returns `reason:"unknown-id"` and stays queued locally.
 - **Idempotent achievements.** Unlocked keys are remembered in localStorage `idle-fantasy.games`. Play is called only until it confirms. Incremental achievements use `setStepsImmediate`, which is idempotent.
 - **Offline queue.** Unlocks and scores made offline or signed out stay queued. They are flushed when sign-in succeeds, on resume, and on every tick while signed in.
@@ -130,12 +130,15 @@ Derived without hooks:
 - **Progress metric** (`progressMetric()` in `snapshot.ts`), monotonic during play:
   `progress = farthest × 1e10 + floor(log10(1 + xpTotal + goldTotal) × 1e8)`.
   The region or danger reached dominates, and lifetime earnings break ties. It is also sent as the snapshot's `progressValue`.
-- **Rule**: higher progress wins, and ties go to the newer modification time (`compareSaves`). The native Saved Games conflict resolution (`RESOLUTION_POLICY_MANUAL` → `PlayGamesPlugin.prefer`) uses the same rule.
+- **Rule** (Todd 2026-12-15: keep the furthest-along save, ask when that is ambiguous; `resolveSaves`/`planSync` in `cloud.ts`, tests in `tests/cloud-save.test.ts`). The two saves are compared on three counts: `farthest` (highest danger level beaten, `renown` on save v4), total party level, and lifetime XP + gold.
+  - No cloud save: upload. This is how an existing local save moves up on first sign-in.
+  - One save is at least as far on every count and ahead on one: it wins without asking. If that is the cloud save, it loads automatically: this device's save is copied to localStorage `idle-fantasy.v2.cloud-backup`, the game reloads, and a toast says "Cloud save loaded". A reinstall or a new device therefore picks up the same journey.
+  - Equal on every count: the newer save wins.
+  - Each is ahead on something: a "Two saves found" window asks which journey to keep (Settings › Google Play Games offers the same choice if it was closed). Keeping this device's save copies the cloud one to `idle-fantasy.v2.cloud-replaced` before overwriting it. Nothing uploads until the player chooses.
+  - A cloud save this version can't read (newer envelope or newer save) is never overwritten.
+- The cloud carries the whole save string, so every save field travels, including fields added later (for example a ship location).
+- The native Saved Games conflict resolution (two devices writing the same snapshot, `RESOLUTION_POLICY_MANUAL` → `PlayGamesPlugin.prefer`) still uses the snapshot `progressValue` (`progressMetric()`), ties to the newer one.
 - **When it syncs**: after sign-in, on app resume (at most once a minute), and on **Sync now**. None of these block the UI.
-  - Local ahead (or no cloud save): upload.
-  - Cloud ahead: show a non-blocking toast ("Cloud save found … Load it in Settings › Google Play Games"). Settings then shows **Load cloud save**, which needs a second tap to confirm.
-  - Loading copies the current local save to localStorage `idle-fantasy.v2.cloud-backup` first, then applies the cloud save and reloads.
-  - A cloud save written by a newer game version (one that `readSave()` can't read) is refused with a message.
 - **Autosave**: every 3 minutes while signed in and the save changed, and when the app goes to the background. It never overwrites a cloud save with more progress, and it only uploads after the cloud slot has been read this session.
 
 ## Hooks to wire after the Big World merge
@@ -201,7 +204,7 @@ Steps (do **not** publish to production):
 4. Achievements and Leaderboards open Play's UIs. Scores appear within about 60 s.
 5. Cloud save:
    - Play for a few minutes, or tap Sync now. "last synced just now" should appear.
-   - Clear app data and relaunch: the "Cloud save found" toast appears. Load it in Settings, and progress returns.
+   - Clear app data (or reinstall) and relaunch: after the automatic sign-in the game reloads by itself and shows "Cloud save loaded", with your progress back.
    - The old save is kept at `idle-fantasy.v2.cloud-backup`.
 6. Offline: enable airplane mode and earn an achievement. It stays queued. Reconnect and resume the app; it is sent.
 7. Unconfigured or emulator builds: logcat shows `PlayGames: Play Games not configured` once, and the game behaves normally.

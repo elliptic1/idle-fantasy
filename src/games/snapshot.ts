@@ -48,8 +48,9 @@ export function buildSnapshot(game: unknown, extra: Counters = { counters: {}, b
     shards: Math.max(num(c.shards), typeof g.shards === 'number' ? g.shards : arr(g.shards).length),
     spellsKnown,
     streakDays: num(c.streakDays),
-    // 1.0: region number (1-based). Big World: highest danger level reached (event counter / save field).
-    farthest: Math.max(unlocked + 1, num(c.farthest), num(g.maxLevel), num(g.world?.maxLevel), 0),
+    // 1.0: region number (1-based). Big World (save v4): `renown`, the highest danger level beaten
+    // (economy.ts Game.renown), or an event counter / save field.
+    farthest: Math.max(unlocked + 1, num(c.farthest), num(g.maxLevel), num(g.world?.maxLevel), Math.floor(num(g.renown)), 0),
   };
   return { ...stats, biomes: [...biomes].sort((x, y) => x - y) };
 }
@@ -65,6 +66,13 @@ export function progressMetric(game: unknown): number {
   const farthest = buildSnapshot(g).farthest;
   const earned = Math.max(0, num(g.xpTotal)) + Math.max(0, num(g.goldTotal));
   return farthest * 1e10 + Math.floor(Math.log10(1 + earned) * 1e8);
+}
+
+/** The counts resolveSaves() (cloud.ts) compares, read from a save object. `modified` is the save's stamp. */
+export function saveStats(game: unknown): { farthest: number; partyLevel: number; earned: number; modified: number } {
+  const g = (game && typeof game === 'object' ? game : {}) as Loose;
+  const s = buildSnapshot(g);
+  return { farthest: s.farthest, partyLevel: s.partyLevel, earned: Math.max(0, num(g.xpTotal)) + Math.max(0, num(g.goldTotal)), modified: num(g.stamp) };
 }
 
 /** Transitions between two consecutive saves that count as game events (no hooks needed). */

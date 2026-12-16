@@ -4,6 +4,8 @@
 // unchanged format and versioning), gzip-compressed and base64-encoded when CompressionStream exists
 // (Android WebView / Chrome 80+, Node 18+), raw otherwise. Saves are a few KB; Play's limit is 3 MB.
 
+import { saveStats } from './snapshot';
+
 export interface Envelope { v: 1; progress: number; savedAt: number; enc: 'gzip' | 'raw'; data: string }
 export interface SaveMeta { progress: number; modified: number }
 
@@ -20,11 +22,54 @@ export function compareSaves(a: SaveMeta, b: SaveMeta): number {
   return 0;
 }
 
-/** Decide what to do after reading the cloud slot. Never picks the cloud when local is ahead or equal. */
-export function decideSync(local: SaveMeta, cloud: SaveMeta | null): 'upload' | 'offer-cloud' | 'in-sync' {
+/** What a save has achieved, for deciding which of two saves is further along. */
+export interface SaveStats { farthest: number; partyLevel: number; earned: number; modified: number }
+export type Verdict = 'upload' | 'load-cloud' | 'in-sync' | 'ask';
+
+/**
+ * Decide what to do after reading the cloud slot (Todd 2026-12-15: keep the furthest-along save, ask the
+ * player when that is ambiguous).
+ * - No cloud save: upload (first sign-in moves the local save up).
+ * - One save is at least as far on every count (region reached, total party level, lifetime XP + gold) and
+ *   ahead on one: that save wins without asking (upload, or load the cloud save).
+ * - Equal on every count: the newer save wins; identical saves are in sync.
+ * - Each ahead on something (e.g. one reached a later region, the other has higher levels): ask.
+ */
+export function resolveSaves(local: SaveStats, cloud: SaveStats | null): Verdict {
   if (!cloud) return 'upload';
-  const c = compareSaves(local, cloud);
-  return c > 0 ? 'upload' : c < 0 ? 'offer-cloud' : 'in-sync';
+  const keys = ['farthest', 'partyLevel', 'earned'] as const;
+  const ahead = keys.filter(k => local[k] > cloud[k]).length;
+  const behind = keys.filter(k => local[k] < cloud[k]).length;
+  if (ahead && behind) return 'ask';
+  if (ahead) return 'upload';
+  if (behind) return 'load-cloud';
+  return local.modified > cloud.modified ? 'upload' : local.modified < cloud.modified ? 'load-cloud' : 'in-sync';
+}
+
+export interface SyncPlan {
+  verdict: Verdict | 'refuse';
+  local: SaveStats;
+  cloud: SaveStats | null;
+  /** Why the cloud slot cannot be used (verdict 'refuse'): it must not be overwritten either. */
+  reason?: 'newer-version' | 'unreadable';
+}
+
+/**
+ * The whole decision after reading the cloud slot, from this device's live save object and raw save string
+ * plus what loadGame returned (`found`, and the decoded envelope or null). Pure, so tests cover it.
+ * The cloud carries the entire save string, so every save field (including ones added later) travels with it.
+ */
+export function planSync(localGame: unknown, localRaw: string | null, found: boolean,
+  env: { save: string } | null): SyncPlan {
+  const local = saveStats(localGame);
+  if (found && !env) return { verdict: 'refuse', local, cloud: null, reason: 'newer-version' };
+  if (!env) return { verdict: 'upload', local, cloud: null };
+  let cloudGame: unknown = null;
+  try { cloudGame = JSON.parse(env.save); } catch { /* below */ }
+  if (!cloudGame || typeof cloudGame !== 'object') return { verdict: 'refuse', local, cloud: null, reason: 'unreadable' };
+  const cloud = saveStats(cloudGame);
+  if (env.save === localRaw) return { verdict: 'in-sync', local, cloud };
+  return { verdict: resolveSaves(local, cloud), local, cloud };
 }
 
 function toBase64(bytes: Uint8Array) {

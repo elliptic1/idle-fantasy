@@ -1,7 +1,7 @@
 import { App } from '@capacitor/app';
 import { readSave, SAVE_KEY } from '../economy';
 import { CLOUD_AUTOSAVE_MS } from './gamesConfig';
-import { decideSync, decodeEnvelope, encodeEnvelope, hash } from './cloud';
+import { decodeEnvelope, encodeEnvelope, hash, planSync, type SaveStats } from './cloud';
 import { evaluate, flush, hasQueued, loadState, markPlayed, type GamesState } from './evaluator';
 import { gamesAvailable, PlayGames, type PlayerInfo, type SignInResult } from './plugin';
 import { buildSnapshot, detectTransitions, progressMetric } from './snapshot';
@@ -24,7 +24,14 @@ export interface GamesHost {
   toast: (n: GamesToast) => void;
 }
 
-export interface CloudOffer { save: string; progress: number; modified: number; device: string }
+/**
+ * A cloud save that differs from this device's. `ambiguous`: each save is ahead on something, so the player
+ * chooses (cloud.ts resolveSaves); otherwise the cloud save is further along and loads by itself.
+ */
+export interface CloudOffer {
+  save: string; progress: number; modified: number; device: string;
+  ambiguous: boolean; local: SaveStats; cloud: SaveStats;
+}
 export interface GamesStatus {
   available: boolean;
   signedIn: boolean;
@@ -37,6 +44,10 @@ export interface GamesStatus {
 
 const STATE_KEY = 'idle-fantasy.games';
 const BACKUP_KEY = `${SAVE_KEY}.cloud-backup`;
+/** The cloud save a player chose to replace with this device's (kept so nothing is ever thrown away). */
+const REPLACED_KEY = `${SAVE_KEY}.cloud-replaced`;
+/** Set just before the reload that applies a cloud save, so the next boot can say so. */
+const LOADED_KEY = `${STATE_KEY}.loaded`;
 const TICK_MS = 5_000;
 const RESUME_SYNC_MS = 60_000;
 
@@ -54,6 +65,7 @@ class GamesServices {
   private applying = false;
   private offerToasted = '';
   private listeners = new Set<() => void>();
+  private ask?: (offer: CloudOffer) => void;
   readonly status: GamesStatus = {
     available: gamesAvailable, signedIn: false, reason: gamesAvailable ? 'checking' : 'web', busy: false,
     cloud: { state: 'idle', lastSyncAt: this.state.cloud.lastSyncAt },
@@ -66,6 +78,11 @@ class GamesServices {
     this.prev = this.copy(host.game);
     setInterval(() => this.tick(), TICK_MS);
     setTimeout(() => this.tick(), 1500);
+    const loaded = storageGet(LOADED_KEY);
+    if (loaded) {
+      try { localStorage.removeItem(LOADED_KEY); } catch { /* ignore */ }
+      host.toast({ title: 'Cloud save loaded', detail: `Picked up your journey from ${loaded}.`, tone: 'region' });
+    }
     if (!gamesAvailable) return;
     void PlayGames.onSignInChanged(e => void this.onAuth(e));
     void PlayGames.isSignedIn().then(r => this.onAuth(r));
@@ -74,6 +91,9 @@ class GamesServices {
       else void this.upload('background');
     });
   }
+
+  /** The UI that asks the player which save to keep (settingsRow.ts registers a modal window). */
+  onAsk(fn: (offer: CloudOffer) => void) { this.ask = fn; }
 
   /** Subscribe to status changes (settings row). Returns an unsubscribe function. */
   subscribe(fn: () => void) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
@@ -155,12 +175,28 @@ class GamesServices {
       this.persist();
       if (!this.host.save()) { this.applying = false; return false; }
       this.status.cloud.offer = undefined;
+      storageSet(LOADED_KEY, offer.device);
       setTimeout(() => location.reload(), 50);
       return true;
     } catch {
       this.host.toast({ title: 'Cloud save', detail: 'That save could not be read.' });
       return false;
     }
+  }
+
+  /**
+   * The player chose this device's save over an ambiguous cloud save: keep the cloud copy in localStorage
+   * `idle-fantasy.v2.cloud-replaced`, then upload this device's save over it.
+   */
+  async keepLocal() {
+    const offer = this.status.cloud.offer;
+    if (!offer || !this.host) return;
+    storageSet(REPLACED_KEY, JSON.stringify({ at: Date.now(), device: offer.device, save: offer.save }));
+    this.status.cloud.offer = undefined;
+    this.state.cloud.cloudProgress = -1;
+    this.persist();
+    this.emit();
+    await this.upload('keep-local', true);
   }
 
   // ---- internals ------------------------------------------------------------------------------
@@ -242,31 +278,44 @@ class GamesServices {
     if (!r.ok) { this.setCloud({ state: 'error', message: 'Cloud save unavailable right now.' }); return; }
     this.cloudChecked = true;
     const env = r.found && r.data ? await decodeEnvelope(r.data) : null;
-    const g = this.host.game as Record<string, any>;
-    const local = { progress: progressMetric(g), modified: Number(g.stamp) || 0 };
-    const cloud = env ? { progress: Math.max(env.progress, r.progressValue ?? 0), modified: env.savedAt || r.modified || 0 } : null;
-    this.state.cloud.cloudProgress = cloud?.progress ?? -1;
-    this.state.cloud.cloudModified = cloud?.modified ?? 0;
+    const plan = planSync(this.host.game, storageGet(SAVE_KEY), !!r.found, env);
+    if (plan.verdict === 'refuse') {
+      // A cloud save this version cannot read (e.g. written by a newer version): never overwrite it.
+      this.cloudChecked = false;
+      this.setCloud({ state: 'error', message: plan.reason === 'newer-version' ? 'The cloud save is from a newer version. Update the game to use it.' : 'The cloud save could not be read.' });
+      return;
+    }
+    this.state.cloud.cloudProgress = env ? Math.max(env.progress, r.progressValue ?? 0) : -1;
+    this.state.cloud.cloudModified = env ? env.savedAt || r.modified || 0 : 0;
     this.persist();
-    const decision = decideSync(local, cloud);
-    if (decision === 'offer-cloud' && env && env.save !== storageGet(SAVE_KEY)) {
-      const offer: CloudOffer = { save: env.save, progress: cloud!.progress, modified: cloud!.modified, device: r.device || 'another device' };
+    const { verdict, local, cloud } = plan;
+    if ((verdict === 'load-cloud' || verdict === 'ask') && env && cloud) {
+      const offer: CloudOffer = {
+        save: env.save, progress: this.state.cloud.cloudProgress, modified: cloud.modified, device: r.device || 'another device',
+        ambiguous: verdict === 'ask', local, cloud,
+      };
       this.setCloud({ state: 'idle', offer });
+      // Clearly further along: load it (this device's save is backed up first) and restart from it.
+      if (verdict === 'load-cloud') { this.applyCloudOffer(); return; }
       const id = `${offer.progress}:${offer.modified}`;
       if (this.offerToasted !== id) {
         this.offerToasted = id;
-        this.host.toast({ title: 'Cloud save found', detail: `Further along, from ${offer.device}. Load it in Settings › Google Play Games.`, tone: 'region' });
+        if (this.ask) this.ask(offer);
+        else this.host.toast({ title: 'Two saves found', detail: 'Choose which journey to keep in Settings › Google Play Games.', tone: 'region' });
       }
       return;
     }
     this.state.cloud.lastSyncAt = now;
+    if (verdict === 'upload') this.state.cloud.cloudProgress = -1; // this device's save is the one to keep
     this.persist();
     this.setCloud({ state: 'idle', offer: undefined, lastSyncAt: now });
-    if (decision === 'upload') await this.upload('sync', true);
+    if (verdict === 'upload') await this.upload('sync', true);
   }
 
   private async upload(why: string, force = false) {
     if (!this.host || !this.status.signedIn || !this.cloudChecked || this.uploading || this.applying) return;
+    // While the player still has to choose between two saves (or a cloud save is loading), upload nothing.
+    if (this.status.cloud.offer) return;
     if (why !== 'background') this.host.save();
     const raw = storageGet(SAVE_KEY);
     if (!raw) return;

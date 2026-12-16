@@ -1,5 +1,6 @@
-import { gamesServices } from './service';
-import { pixelButtonFor } from '../ui/pixel';
+import { gamesServices, type CloudOffer } from './service';
+import type { SaveStats } from './cloud';
+import { PixelModal, pixelButtonFor } from '../ui/pixel';
 import './games.css';
 
 // Self-contained "Google Play Games" block for the Settings sheet. Mount with one line:
@@ -27,6 +28,27 @@ function ago(ms: number) {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return new Date(ms).toLocaleDateString();
 }
+
+/** One line per save for the "which journey?" choice. */
+export function describeSave(s: SaveStats) {
+  return `Region ${s.farthest} · Party Lv ${s.partyLevel} · ${Math.floor(s.earned).toLocaleString()} XP+gold earned · played ${ago(s.modified)}`;
+}
+
+/** Two saves, each ahead on something: let the player pick (a modal window, queued behind any other). */
+function askCloudChoice(offer: CloudOffer) {
+  const m = PixelModal('Two saves found');
+  const pick = (label: string, detail: string, onClick: () => void) => {
+    const wrap = el('div', 'pg-choice');
+    wrap.append(el('small', '', detail), btn(label, 'primary', () => { m.close(); onClick(); }));
+    return wrap;
+  };
+  m.body.append(
+    el('p', '', 'Your Google Play Games account has a different journey than this device. Which one do you want to keep? The other is kept as a backup on this device.'),
+    pick('Keep this device’s journey', describeSave(offer.local), () => void gamesServices.keepLocal()),
+    pick('Load the cloud journey', `${describeSave(offer.cloud)} (from ${offer.device})`, () => gamesServices.applyCloudOffer()),
+  );
+}
+gamesServices.onAsk(askCloudChoice);
 
 export function playGamesRow(): HTMLElement {
   const box = el('section', 'pg-row px-panel px-panel--dark');
@@ -75,7 +97,10 @@ export function playGamesRow(): HTMLElement {
       parts.push(cloud);
       if (s.signedIn && c.offer) {
         const offer = el('div', 'pg-offer');
-        offer.append(el('small', '', `A further-along save from ${c.offer.device} (${ago(c.offer.modified)}) is in the cloud. Loading it replaces this device’s progress; a backup of this device’s save is kept.`));
+        offer.append(el('small', '', c.offer.ambiguous
+          ? `Two journeys: this device (${describeSave(c.offer.local)}) and the cloud (${describeSave(c.offer.cloud)}, from ${c.offer.device}). Choose one to keep; the other is backed up on this device.`
+          : `A further-along save from ${c.offer.device} (${ago(c.offer.modified)}) is in the cloud. Loading it replaces this device’s progress; a backup of this device’s save is kept.`));
+        if (c.offer.ambiguous) offer.append(btn('Keep this device’s journey', '', () => void gamesServices.keepLocal()));
         offer.append(btn(confirmLoad ? 'Tap again to load the cloud save' : 'Load cloud save', confirmLoad ? 'primary' : '', () => {
           if (!confirmLoad) { confirmLoad = true; render(); return; }
           gamesServices.applyCloudOffer();
