@@ -228,6 +228,8 @@ const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'w
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
+/** Seconds a logged speech bubble stays up past its usual time, before it flies into the talk-log button (Todd 2026-12-15). */
+export const TALK_LINGER = 2;
 /** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
 const BUBBLE_TOP = 74;
 /** t381u: seconds the party waits at an armory counter (longer while the shop sheet is open, up to this). */
@@ -368,6 +370,8 @@ export interface Signals {
   itemCard?: (card: ItemCard) => void;
   /** t419u: the scout camera rose past bird's-eye: open the world map aligned with the view (main.ts). */
   scoutMap?: () => void;
+  /** A logged speech bubble ran out (or was tapped away): it flies into the talk-log button from here (logical canvas px). */
+  talked?: (rect: { x: number; y: number; w: number; h: number }) => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
   armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean; /** Town reputation discount (0..0.12). */ discount?: number }) => void;
 }
@@ -414,7 +418,7 @@ interface Inside {
   stop: number; wait: number; offer: Offer | null;
   poi: PoiRef; entry: { p: V3; f: V3 };
   /** Towns: the stop being visited counts toward the route; linger; a tapped NPC to talk to next; speech bubble; time inside. */
-  advance: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number } | null; time: number;
+  advance: boolean; talkTo: number | null; bubble: { at: Cell; lines: string[]; t: number; logged?: boolean } | null; time: number;
   cam: { ox: number; oy: number };
   /** Towns and castles: the three companions off on their own agendas; the walk back to the gate when leaving. */
   mates: Mate[] | null; regroup: { why?: Notice; t: number } | null;
@@ -554,7 +558,12 @@ export class World {
   private readonly townFace = new FacingTracker();
   /** GB-135: wayside folk facings (screen space), and the left/right look each had last frame. */
   private readonly folkFace = new Map<string, { f: Facing; look: number }>();
-  private talk: { name: string; lines: string[]; t: number; gift: boolean } | null = null;
+  private talk: { name: string; lines: string[]; t: number; gift: boolean; logged?: boolean } | null = null;
+  /** Where the speech bubble was last drawn (logical px) and when (performance.now()), for its flight into the talk log. */
+  private saidRect: { x: number; y: number; w: number; h: number } | null = null;
+  private said: { logged?: boolean } | null = null;
+  private saidIn: Inside | null = null;
+  private saidAt = 0;
   private battle: Battle | null = null;
   /** A chest (or a battle drop) being opened on screen; the reward is already granted (see reveal()). */
   private opening: { p: V3 | null; tier: number } | null = null;
@@ -2896,7 +2905,8 @@ export class World {
       const n = this.folk.get(c.id);
       if (n) { n.to = null; n.pause = Math.max(n.pause, 1); }   // they stand and talk
       if (this.talk && this.talker === c.id) this.talk.t = Math.max(this.talk.t, Math.min(0.4, c.left));
-      if (c.done) { this.chat = null; if (this.talker === c.id) { this.talk = null; this.talker = null; } }
+      // A logged line stays up TALK_LINGER more seconds (updateRoad ends it and flies it to the log).
+      if (c.done) { this.chat = null; if (this.talker === c.id && !this.talk?.logged) { this.talk = null; this.talker = null; } }
       return;
     }
     if (this.battle || this.travel || this.opening || this.arrival || this.foeBusy || this.clock < this.manualUntil || this.hold) return;
@@ -2904,7 +2914,7 @@ export class World {
       if (angle(n.p, this.pos) * RADIUS > TALK_REACH || talkedTo(this.game, n.id)) continue;
       this.talkToNpc(n);
       const s = this.chat = new TalkScene(n.id);
-      if (this.talk) this.talk.t = s.left;
+      if (this.talk) this.talk.t = s.left + (this.talk.logged ? TALK_LINGER : 0);
       this.pauseUntil = Math.max(this.pauseUntil, this.clock + s.left);
       this.npcChase = null;
       return;
@@ -3806,6 +3816,9 @@ export class World {
 
   /** [talk-zoom] Into the talk log (talk-log.ts): who said what, here (the town inside one, else the region), now. */
   private heard(name: string, kind: string, said: string[]) {
+    // Todd 2026-12-15: what people say stays TALK_LINGER s longer, then flies into the talk-log button.
+    const b = this.inside ? this.inside.bubble : this.talk;
+    if (b && !b.logged) { b.logged = true; b.t += TALK_LINGER; }
     logTalk(this.game, { name, kind: kind.charAt(0).toUpperCase() + kind.slice(1), where: this.inside?.plan.name ?? this.placeName ?? '', lines: said.map(text => ({ who: name, text })) });
   }
 
@@ -4582,6 +4595,7 @@ export class World {
    * the map never spins when the party turns.
    */
   draw() {
+    this.flyToLog();
     if (this.inside) this.drawInside(); else this.drawWorld();
     const d = this.dissolve;
     if (d) {
@@ -5358,6 +5372,19 @@ export class World {
     }
   }
 
+  /**
+   * Once a frame, before drawing: a logged bubble drawn last frame that is gone now (ran out, tapped
+   * away, or someone else spoke) flies into the talk-log button (main.ts), copied off the canvas
+   * while last frame is still on it.
+   */
+  private flyToLog() {
+    const said = this.said, now = this.inside ? this.inside.bubble : this.talk;
+    if (!said || said === now) return;
+    // Not across a change of scene (into or out of a town): the canvas no longer shows the bubble there.
+    if (said.logged && this.saidRect && this.saidIn === this.inside && !this.dissolve && performance.now() - this.saidAt < 250) this.signals.talked?.(this.saidRect);
+    this.said = null; this.saidRect = null;
+  }
+
   /** [fieldtap] Where the traveller's head is on screen this frame (for the speech bubble). */
   private npcAt: { x: number; y: number } | null = null;
 
@@ -5367,11 +5394,12 @@ export class World {
     if (!t || this.battle) return;
     const ctx = this.ctx, lines = [t.name, ...t.lines];
     ctx.save();
-    ctx.globalAlpha = clamp(t.t / 0.4, 0, 1);
+    ctx.globalAlpha = t.logged ? 1 : clamp(t.t / 0.4, 0, 1);
     ctx.font = `bold 7px ${PIXEL_FONT}`;
     const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
     const ax = Math.round(this.npcAt?.x ?? VIEW_X), ay = Math.round(this.npcAt?.y ?? 150);
     const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(ay - bh - 4, 46, PARTY_Y - bh - 40);
+    this.said = t; this.saidRect = { x: bx - 1, y: by - 1, w: bw + 2, h: bh + 2 }; this.saidAt = performance.now(); this.saidIn = this.inside;
     box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
     box(ctx, '#fbf8ef', bx, by, bw, bh);
     if (this.npcAt && ay > by + bh) {
@@ -7727,6 +7755,7 @@ export class World {
         const above = ay - bh - 4 >= BUBBLE_TOP;
         const feet = Math.round((oy + (bl.at.y + 1) * TILE + 3) * Z);
         const bx = clamp(ax - Math.round(bw / 2), 4, W - 4 - bw), by = clamp(above ? ay - bh - 4 : feet + 4, BUBBLE_TOP, BAR.y - bh - 8);
+        this.said = bl; this.saidRect = { x: bx - 1, y: by - 1, w: bw + 2, h: bh + 2 }; this.saidAt = performance.now(); this.saidIn = this.inside;
         box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
         box(ctx, '#fbf8ef', bx, by, bw, bh);
         const tx = clamp(ax, bx + 3, bx + bw - 3);

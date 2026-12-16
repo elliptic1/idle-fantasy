@@ -224,6 +224,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .hud-tool[hidden] { display: none; }
 .hud-tool:active, .hud-tool.held, .hud-tool:focus-visible { opacity: 1; }
 .hud-tool.held { --win: var(--win-gold); border-image-source: var(--frame-gold); }
+.hud-tool.got { opacity: 1; animation: talk-got .45s ease-out; }
+@keyframes talk-got { 30% { transform: scale(1.25); } }
+.talk-fly { position: fixed; z-index: 50; pointer-events: none; image-rendering: pixelated; transform-origin: center; }
 #game:has(#sheet[open]) .hud-tools { visibility: hidden; }
 /* The talk log (a PixelModal): newest first, who and what, then where and when, then what was said. */
 .talk-log .tl-list { list-style: none; margin: 0; padding: 0; }

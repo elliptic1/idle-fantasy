@@ -402,6 +402,8 @@ const world = new World(canvas, game, {
     return { x: (r.left + r.width / 2 - c.left) / c.width * 180, y: (r.top + r.height / 2 - c.top) / c.height * 320 };
   },
   itemCard: c => showCard(c),
+  // Todd 2026-12-15: a spoken line, once read, flies into the talk-log button (the bubble's own pixels).
+  talked: r => flyToTalkLog(r),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
   // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
   // 2026-12-11 (Todd): it opens straight into the full-screen map (the panel first, so Back shrinks
@@ -533,6 +535,26 @@ function showGold(now = performance.now()) {
   if (el.textContent !== text) el.textContent = text;
 }
 /** A quiet "this went up": the counter (or tab) gives one short pulse instead of a text popup. */
+/** Copy the speech bubble off the canvas and send it, shrinking, into the talk-log button; the button then pulses. */
+function flyToTalkLog(r: { x: number; y: number; w: number; h: number }) {
+  const btn = byId('talk-log'), c = canvas.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  if (!c.width || !b.width || btn.closest('[hidden]') || getComputedStyle(btn).visibility === 'hidden') return;
+  const sx = canvas.width / 180, sy = canvas.height / 320, kx = c.width / 180, ky = c.height / 320;
+  const img = document.createElement('canvas');
+  img.width = Math.round(r.w * sx); img.height = Math.round(r.h * sy);
+  img.getContext('2d')!.drawImage(canvas, Math.round(r.x * sx), Math.round(r.y * sy), img.width, img.height, 0, 0, img.width, img.height);
+  const x = c.left + r.x * kx, y = c.top + r.y * ky, w = r.w * kx, h = r.h * ky;
+  img.className = 'talk-fly';
+  Object.assign(img.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  document.body.append(img);
+  const dx = b.left + b.width / 2 - (x + w / 2), dy = b.top + b.height / 2 - (y + h / 2), k = Math.min(1, b.width / w);
+  const anim = img.animate([
+    { transform: 'none', opacity: 1 },
+    { transform: `translate(${dx * 0.15}px, ${dy * 0.15 - 6}px) scale(.85)`, opacity: 1, offset: 0.25 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${k})`, opacity: 0.2 },
+  ], { duration: reducedMotion.matches ? 1 : 520, easing: 'cubic-bezier(.5,0,.75,.4)' });
+  anim.onfinish = () => { img.remove(); btn.classList.remove('got'); void btn.offsetWidth; btn.classList.add('got'); setTimeout(() => btn.classList.remove('got'), 450); };
+}
 function pulseStat(id: string) {
   const el = byId(id).closest('.stat, .tab') ?? byId(id);
   el.classList.remove('got');
