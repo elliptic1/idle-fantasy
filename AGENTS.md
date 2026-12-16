@@ -28,6 +28,9 @@ systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <your-worktr
   if every shard passes, the upload to the Play **internal** track as `<package.json version>.<run number>` (e.g. `1.1.0.65`).
   One version for every store: package.json `version`, the iOS `MARKETING_VERSION` and the Android fallback
   `versionName` must match (tests/version-aligned.test.ts); bump all three to the next version once a store release ships.
+  Both stores ship the SAME version with the same notes; fixes bump the patch (1.1.1, 1.1.2...). Play production:
+  `gh workflow run play-internal.yml --ref main -f production=true -f release_notes="..."` (versionName = the bare
+  package.json version, goes to Play review). iOS: archive + upload with that MARKETING_VERSION, submit in App Store Connect.
 - Batch status: `~/bin/if-batch-build.sh --status` (tip, last Play build, unbuilt commits, queue,
   what it will do). Log: `~/if-integrate-logs/batch-build.log`. Force a build now:
   `~/bin/if-batch-build.sh --now`. The run's summary page lists the batch's commits and the What's new text.

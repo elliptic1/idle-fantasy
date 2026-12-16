@@ -20,7 +20,7 @@ android {
         // (tests/version-aligned.test.ts). Play internal builds append the run number (1.1.0.65), so they read
         // newer than the store release they lead up to. Bump all three after a store release ships.
         // versionCode is separate and must only ever go up (debug builds use minutes-since-epoch, see below).
-        versionName (project.findProperty("releaseVersionName") ?: "1.1.0").toString()
+        versionName (project.findProperty("releaseVersionName") ?: "1.1.1").toString()
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // RELEASE: Firebase Analytics stays deactivated (no collection, no network) unless built with
         // -Panalytics=on (do that only once the Play Data safety form and privacy policy cover it:

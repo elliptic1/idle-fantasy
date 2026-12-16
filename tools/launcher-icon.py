@@ -9,6 +9,7 @@ and concept-big-sword-play-512.png (made by docs/brand/app-icon-sword/big-sword/
   android/app/src/main/res/mipmap-<dpi>/ic_launcher_{foreground,background,monochrome}.png  (108dp)
   android/app/src/main/res/mipmap-<dpi>/ic_launcher{,_round}.png                          (48dp legacy)
   public/icon-512.png, public/icon-192.png, public/apple-touch-icon.png
+  ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png (1024, opaque)
   docs/brand/app-icon-sword/big-sword/concept-big-sword-applied-preview.png (circle + squircle masks, 512 icon)
 Then run tools/dev-badge.py so the debug build keeps its DEV badge on the new icon.
 """
@@ -77,6 +78,10 @@ for d, k in DPI.items():
 play.convert('RGB').save(ROOT / 'public/icon-512.png')
 play.resize((192, 192), Image.LANCZOS).convert('RGB').save(ROOT / 'public/icon-192.png')
 play.resize((180, 180), Image.LANCZOS).convert('RGB').save(ROOT / 'public/apple-touch-icon.png')
+# iOS App Store / home-screen icon: the full-bleed Play art at exactly 2x (nearest keeps the pixels square),
+# opaque RGB; iOS applies its own rounded mask.
+play.resize((1024, 1024), Image.NEAREST).convert('RGB').save(
+    ROOT / 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png')
 
 # Preview: adaptive composite under circle and squircle masks at 192/96/48, plus the 512 icon.
 def squircle(im: Image.Image) -> Image.Image:

@@ -6,10 +6,10 @@ Same web game as Android; `ios/` is the Capacitor 8 iOS shell (SPM, no CocoaPods
     npm ci && npm run build && npx cap sync ios
     open ios/App/App.xcodeproj   # scheme "App", iPhone simulator
 
-- Bundle ID com.tbse.idlefantasy, team CTKW36F3GP, version 1.1.0 (5) (first App Store release was 1.0.0 (4)). iPhone only (portrait), runs on iPad in iPhone mode.
+- Bundle ID com.tbse.idlefantasy, team CTKW36F3GP, version 1.1.1 (6) (first App Store release was 1.0.0 (4)). iPhone only (portrait), runs on iPad in iPhone mode.
 - Safe areas: index.html uses viewport-fit=cover and src/ui/theme.css pads with env(safe-area-inset-*).
 - Audio: WebAudio in WKWebView; AppDelegate sets AVAudioSession .ambient (mixes with music, follows the silent switch).
-- Icon: Assets.xcassets/AppIcon (concept B sword, the current Android/Play icon, regenerated at 1024² from docs/brand/app-icon-sword/make_icons.py with k=6; opaque RGB, no alpha). Launch screen: Splash image on #20232e.
+- Icon: Assets.xcassets/AppIcon (the big diagonal sword, same as the Android launcher and Play listing icon; written by tools/launcher-icon.py as the Play 512 art at exactly 2x; opaque RGB, no alpha). Launch screen: Splash image on #20232e.
 
 ## Purchases
 - One JS bridge, two native backends, chosen by platform:
