@@ -52,6 +52,8 @@
     <footer class="controls">
       <!-- Steering hold (src/bigworld/steerhold.ts): the held heading and its time left; tap to let go. -->
       <button id="steer-hold" class="steer-hold px-panel px-panel--dark" type="button" hidden data-overlay="avoid" aria-label="Holding the steered heading. Tap to let the party roam."><span class="sh-arrow" aria-hidden="true">➜</span><span class="sh-label">Heading north</span><em class="sh-time">3:00</em><span class="sh-x" aria-hidden="true">✕</span><i class="sh-bar" aria-hidden="true"></i></button>
+      <!-- Todd 2026-12-16: standing in a town, port or castle, a clear way inside (World.door). -->
+      <button id="town-door" class="steer-hold town-door px-panel px-panel--gold" type="button" hidden data-overlay="avoid"><span class="sh-arrow" aria-hidden="true">🚪</span><span class="td-label">Enter</span></button>
       <div class="steer px-panel px-panel--dark" aria-hidden="true"><span>←</span><span id="control-label">Drag to turn · the party walks on its own</span><span>→</span></div>
       <div id="hint" class="hint px-panel px-panel--gold" role="status" hidden></div>
       <nav aria-label="Expedition" class="tabs px-panel">

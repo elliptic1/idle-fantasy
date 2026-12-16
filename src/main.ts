@@ -3101,6 +3101,18 @@ function syncHoldChip() {
   holdChip.style.setProperty('--frac', v.frac.toFixed(3));
   holdChip.style.setProperty('--rel', v.rel.toFixed(2));
 }
+// Todd 2026-12-16: in a town, port or castle on the overworld, "Enter <name>" takes the party inside
+// (after Leave, or on arrival before the party walks in by itself).
+const doorBtn = byId('town-door') as HTMLButtonElement;
+const doorLabel = doorBtn.querySelector<HTMLElement>('.td-label')!;
+doorBtn.addEventListener('click', () => { if (world.enterDoor()) { sfx('select'); save(); } syncDoor(); });
+function syncDoor() {
+  const d = playing && !sheet.open ? world.door : null;
+  if (doorBtn.hidden !== !d) { doorBtn.hidden = !d; chromeAt = -1e9; }
+  if (!d) return;
+  const text = `Enter ${d.name}`;
+  if (doorLabel.textContent !== text) { doorLabel.textContent = text; doorBtn.setAttribute('aria-label', `${text}: go inside`); }
+}
 // FPS readout (Todd 2026-12-14: "put a frames per second display in the top corner"): frames per
 // second over the last half second, the quality level (bigworld/quality.ts) and the draw distance in
 // tiles. Settings > FPS meter; on by default for now (internal builds).
@@ -3138,6 +3150,7 @@ function frame(now: number) {
     if (input && !game.dragged) { game.dragged = true; save(); }
     world.update(dt, input);
     syncHoldChip();
+    syncDoor();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
     zoomThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
     measureWorldChrome();

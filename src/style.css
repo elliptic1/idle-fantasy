@@ -279,6 +279,13 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:not([data-panel="world"]) .steer-hold { visibility: hidden; }
 /* The chip takes the hint's own slot just above the tab bar (a hidden hint still holds its row). */
 #game:has(#steer-hold:not([hidden])) .steer { display: none; }
+/* The Enter button (World.door) takes the same slot and pulses gently so a way back in is easy to see. */
+.town-door { opacity: 1; animation: door-glow 1.6s steps(2) infinite; }
+.town-door .sh-arrow { transform: none; }
+@keyframes door-glow { 50% { filter: brightness(1.18); } }
+@media (prefers-reduced-motion: reduce) { .town-door { animation: none; } }
+#game:not([data-panel="world"]) .town-door { visibility: hidden; }
+#game:has(#town-door:not([hidden])) .steer { display: none; }
 
 /* PixelTabBar: one window holding the tabs; the open page gets a gold highlight box. */
 /* Every tab is the same fixed grid (icon row, one-line label row) with no text autosizing in the bar

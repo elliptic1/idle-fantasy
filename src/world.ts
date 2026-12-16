@@ -846,6 +846,8 @@ export class World {
   private namedPlace = '';
   private blend = { a: 0, b: 0, t: 0 };
   private inTown = false;
+  /** The town, port or castle the party stands in on the overworld (checkRegion), for the Enter button. */
+  private townHere: ChartPoi | null = null;
   private inPort = false;
   private inDread = false;
   private placeKey = '';
@@ -1308,6 +1310,7 @@ export class World {
     const town = this.walkChart.pois.find(q => (q.kind === 'town' || q.kind === 'port' || (q.kind === 'castle' && !castleOf(this.game.seed, q.region)?.ruined)) && (angle(q.p, this.pos) * RADIUS < 7 || this.withinWalls(this.pos, q.id)));
     // Passing over a town in the airship is not being in it (the flight theme keeps playing).
     this.inTown = !!town && !this.flight;
+    this.townHere = this.inTown ? town! : null;
     this.inPort = !this.flight && town?.kind === 'port';
     // Castle camps within a day or so of walking are heard of (on the Map as rumours) until reached.
     for (const c of campsNear(this.game.seed, this.pos, CAMP_HEAR)) this.explorer.addRumour(c.id);
@@ -6332,6 +6335,9 @@ export class World {
    */
   questGate(id: string): boolean {
     if (this.clock < this.fastGateUntil) return false;
+    return this.hasInterior(id);
+  }
+  private hasInterior(id: string): boolean {
     let has = this.gateMemo.get(id);
     if (has === undefined) {
       const q = this.poiById(id);
@@ -6340,6 +6346,24 @@ export class World {
       this.gateMemo.set(id, has);
     }
     return has;
+  }
+
+  /**
+   * Todd 2026-12-16: standing in a town, port or castle on the overworld (just arrived, or just walked
+   * out with Leave), a clear way back inside: main.ts shows "Enter <name>" above the tabs while this is set.
+   */
+  get door(): { id: string; name: string } | null {
+    const q = this.townHere;
+    if (!q || this.inside || this.battle || this.travel || this.defeat || this.flight || this.boat || this.vscene || this.opening || this.resting) return null;
+    return this.hasInterior(q.id) ? { id: q.id, name: q.name } : null;
+  }
+
+  /** The Enter button: walk in now (no wait for the next visit). */
+  enterDoor(): boolean {
+    const q = this.door && this.townHere;
+    if (!q || !this.enterInterior(q)) return false;
+    this.lastTownVisit = this.clock;
+    return true;
   }
   /** Whether a place has an interior never changes: remembered per id (no chunk regeneration per tick). */
   private gateMemo = new Map<string, boolean>();
