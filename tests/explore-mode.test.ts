@@ -122,7 +122,25 @@ test('offline: an explore walk charts the area, then the party rests there', () 
   assert.ok(w.explore, 'still in explore mode');
   assert.ok(w.explore!.done, `area finished (${w.explore!.n} legs, walked ${out.walked})`);
   assert.ok((w.explore!.pct ?? 0) >= 85, `charted ${w.explore!.pct}%`);
-  assert.equal(w.dest?.id, 'explore:rest');
+  assert.equal(w.dest, undefined, 'no walk to go back to: the quests steer when the game opens');
   assert.ok(angle(w.p, st.c) * RADIUS < st.r + 40, 'stayed in the area');
   assert.ok(out.cells > 100, 'lifted the fog');
 });
+
+// Todd 2026-12-16: "walk to an area, explore it, then continue on a quest", with the screen off.
+test('offline: once the area is explored the party walks on to the quest place it was heading for', () => {
+  const g = E.newGame(0, 5);
+  g.world ??= freshWorld(g.seed);
+  const w = g.world!;
+  const st = mkExplore(w.p, 'Testlands', 0);
+  const quest = { id: 'quest:place', name: 'Questford', p: walkFrom(w.p, 120), story: true };
+  st.after = quest;
+  w.explore = st;
+  w.dest = { id: 'explore:0', name: st.name, p: w.p };
+  const out = offlineWalk(g, 12 * 3600, Date.now());
+  assert.ok(w.explore!.done, `area finished (${w.explore!.n} legs, walked ${out.walked})`);
+  const there = angle(w.p, quest.p) * RADIUS;
+  assert.ok(w.dest?.id === 'quest:place' || there < 6, `on toward the quest place (dest ${w.dest?.id}, ${there.toFixed(0)} tiles off)`);
+  assert.ok(angle(w.p, st.c) * RADIUS > st.r || there < 6, 'left the explored area for the quest');
+});
+const walkFrom = (p: V3, tiles: number): V3 => walk(p, tangent(p, [0, 0, 1]), tiles).p;

@@ -52,7 +52,7 @@ import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
 import { stashProp } from './bigworld/stash-art';
-import { advanceExplore, coverage, EXPLORE_GO, newExplore, type ExploreEnv } from './bigworld/exploremode';
+import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
@@ -1151,7 +1151,9 @@ export class World {
   exploreArea(c: V3) {
     const w = this.game.world!, reg = regionAt(this.game.seed, c);
     const name = this.planet.regions[reg]?.name || 'the wilds';
+    const before = w.dest && !w.dest.id.startsWith('explore') && w.dest.id !== EXPLORE_GO ? w.dest : undefined;
     w.explore = newExplore(c, name, reg);
+    if (before) w.explore.after = structuredClone(before);
     w.dest = undefined;
     this.noWayFor = '';
     this.exploreNext(true);
@@ -1161,7 +1163,7 @@ export class World {
       // offline road); exploring starts where it ends (exploremode.ts EXPLORE_GO).
       const first = w.dest as { id: string } | undefined;   // set by exploreNext (TS narrowed it to undefined above)
       if (far && first?.id === `explore:${w.explore.n}`) first.id = EXPLORE_GO;
-      this.signals.toast({ title: `Exploring ${name}`, detail: `${far ? 'The party heads there, then roams' : 'The party roams'} the area until most of it is charted, and rests there. It keeps going while you are away. Drag to stop.`, tone: 'region' });
+      this.signals.toast({ title: `Exploring ${name}`, detail: `${far ? 'The party heads there, then roams' : 'The party roams'} the area until most of it is charted, then carries on with its quest. It keeps going while you are away. Drag to stop.`, tone: 'region' });
     }
   }
   /** The area being explored (or just explored, while the party rests there), if any. */
@@ -1190,13 +1192,17 @@ export class World {
     if (!st) return;
     const q = advanceExplore(st, this.pos, first ? null : w.f, this.exploreEnv(), Date.now());
     if (q) { this.setDestination({ id: `explore:${st.n}`, name: st.name, p: q }); this.path = []; return; }
-    this.restExplore();
     this.payExplore();
+    this.leaveExplored();
   }
-  /** Explored: stay in the area (a quiet destination at its heart keeps the story walk aside). */
-  private restExplore() {
+  /** Explored and paid: on to the walk the party was on before (exploreDone), or the quests' next place. */
+  private leaveExplored() {
     const w = this.game.world!, st = w.explore;
-    if (st?.done) w.dest = { id: 'explore:rest', name: st.name, p: st.c };
+    if (!st?.done) return;
+    if (!w.dest || w.dest.id.startsWith('explore') || w.dest.id === EXPLORE_GO) exploreDone(w);
+    w.explore = undefined;
+    this.path = []; this.wander = null;
+    this.decide('dest', `explored ${st.name}: ${w.dest ? `on to ${w.dest.name}` : 'on with the quests'}`);
   }
   /** The reward for an explored area, once (live; an area finished while away is paid on return). */
   private payExplore() {
@@ -1373,7 +1379,7 @@ export class World {
       this.checkGapHint();
       // Explore mode: an area finished while away is paid now; a resting party keeps its spot.
       const st = w.explore;
-      if (st?.done) { if (!st.paid) this.payExplore(); if (!w.dest) this.restExplore(); }
+      if (st?.done) { if (!st.paid) this.payExplore(); this.leaveExplored(); }
       else if (st && !w.dest) this.exploreNext();
     }
     this.updateAmbient(dt);

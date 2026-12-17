@@ -18,7 +18,7 @@ import { IDLE_PACE, paceAt, SEA_SPEED } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
-import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, type ExploreEnv } from './exploremode';
+import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, exploreDone, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { SPEED } from './seek';
@@ -419,7 +419,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       note(`Reached ${st.name}: the party starts exploring.`);
       const nx = st.done ? null : advanceExplore(st, q, f, exploreEnv(), now);
       if (nx) w.dest = { id: `explore:${st.n}`, name: st.name, p: nx };
-      else { w.dest = { id: 'explore:rest', name: st.name, p: st.c }; parked = true; return; }
+      else { exploreDone(w); if (!w.dest) parked = true; return; }   // already charted: straight on
       // Hurry's Arrive now stops here; on the long (coarse) road the rest is explored when you come
       // back (explore mode never takes the coarse walk); on foot it explores tile by tile from here.
       if (opts.park || coarse) parked = true;
@@ -427,15 +427,17 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       return;
     }
     if (d.id.startsWith('explore:') && w.explore) {
-      // Explore mode: on to the next waypoint; once the area is mostly charted, rest there.
+      // Explore mode: on to the next waypoint; once the area is mostly charted, on to the walk the
+      // party was on before (the main story's next place: exploreDone). The reward is paid live.
       const st = w.explore;
+      p = q;
       if (d.id !== 'explore:rest' && !st.done) {
         const nx = advanceExplore(st, q, f, exploreEnv(), now);
-        if (nx) { w.dest = { id: `explore:${st.n}`, name: st.name, p: nx }; p = q; return; }
-        note(`Explored ${st.name}: ${st.pct ?? 85}% charted. The party rests there.`);
+        if (nx) { w.dest = { id: `explore:${st.n}`, name: st.name, p: nx }; return; }
       }
-      w.dest = { id: 'explore:rest', name: st.name, p: st.c };
-      out.arrived = st.name; parked = true; p = q;
+      exploreDone(w);
+      note(`Explored ${st.name}: ${st.pct ?? 85}% charted.${w.dest ? ` On toward ${w.dest.name}.` : ''}`);
+      if (!w.dest) { out.arrived = st.name; parked = true; }
       return;
     }
     if (d.hold) {

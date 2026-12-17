@@ -194,23 +194,20 @@ test('escalated past every re-plan: the party is shoved along a fixed heading an
   }
 });
 
-// Todd 2026-12-16 (screenshot: "Explored The Grey Main · resting", the party walking round and round).
-// Resting at an explored area's heart, the last stretch aimed at the heart itself; never standing
-// still, the party circled it (and the stuck detector is off there). Near the heart it now roams.
-test('resting in an explored area: the party roams near the heart instead of circling it', async () => {
-  const { REST_ROAM } = await import('../src/world');
-  for (const seed of [7, 11, 4242]) {
+// Todd 2026-12-16: "after an area is explored they should go off to the next quest location instead of
+// staying in the area". Live: the reward is paid, exploring ends and the walk from before takes over.
+test('explored live: the party leaves for the walk it was on before exploring', () => {
+  for (const seed of [7, 11]) {
     const { w, W, g } = setup(seed, 40, 0, true);
     W.enemy = null;
-    const c = W.pos as V3;
-    g.world!.explore = { c, r: 30, name: 'Test Downs', n: 9, done: 1, paid: 1 } as never;
+    const c = W.pos as V3, quest = { id: 'quest:place', name: 'Questford', p: W.ahead(60, 0) as V3, story: true };
+    g.world!.explore = { c, r: 30, name: 'Test Downs', region: 0, n: 9, way: [], done: 1, after: quest } as never;
     g.world!.dest = { id: 'explore:rest', name: 'Test Downs', p: c };
-    let far = 0;
-    for (let f = 0; f < 30 * 40; f++) { w.update(DT, 0); W.battle = null; far = Math.max(far, angle(c, W.pos) * RADIUS); }
-    const log = (W.dlog as DecideLog).entries().filter(x => x.kind === 'target').map(x => x.msg);
-    const back = log.filter(m => /last stretch to Test Downs/.test(m)).length;
-    assert.ok(back <= 10, `seed ${seed}: turned back to the heart ${back} times in 40 s (flip-flopping at the edge)\n${log.join('\n')}`);
-    assert.ok(far > 4, `seed ${seed}: stayed within ${far.toFixed(1)} tiles of the heart (circling it)`);
-    assert.ok(far < REST_ROAM + 25, `seed ${seed}: roamed ${far.toFixed(1)} tiles away`);
+    for (let f = 0; f < 30 * 2; f++) { w.update(DT, 0); W.battle = null; }
+    assert.equal(g.world!.explore, undefined, `seed ${seed}: exploring ended`);
+    assert.equal(g.world!.dest?.id, 'quest:place', `seed ${seed}: on to the quest place`);
+    const d0 = angle(W.pos, quest.p) * RADIUS;
+    for (let f = 0; f < 30 * 15; f++) { w.update(DT, 0); W.battle = null; }
+    assert.ok(angle(W.pos, quest.p) * RADIUS < d0 - 5, `seed ${seed}: walking toward it`);
   }
 });

@@ -29,6 +29,22 @@ export interface ExploreState {
   done?: number; paid?: 1;
   /** Share seen when it finished. */
   pct?: number;
+  /**
+   * Todd 2026-12-16: "after an area is explored they should go off to the next quest location", live
+   * and offline. The walk the party was on when exploring began (the main story's chained walk, a Walk
+   * there), taken up again when the area is done (exploreDone).
+   */
+  after?: import('./explore').WorldSave['dest'];
+}
+
+/**
+ * The area is explored: back to the walk the party was on before (`after`), or none, for the quests to
+ * steer (live; quests/engine.ts steerStory). The state stays until the reward is paid (world.ts).
+ */
+export function exploreDone(w: { dest?: ExploreState['after']; explore?: ExploreState }) {
+  const st = w.explore;
+  w.dest = st?.after ? structuredClone(st.after) : undefined;
+  if (st) st.after = undefined;
 }
 
 export interface ExploreEnv {
