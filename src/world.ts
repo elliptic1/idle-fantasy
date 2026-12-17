@@ -1,3 +1,8 @@
+import { canopyLight } from './dimensional/air';
+import { lighting, fallback, debugLight } from './dimensional/mode';
+import { litSprite } from './dimensional/sprite';
+import { monsterRig, type Actor, type Rig } from './dimensional/rig';
+import { castScene, shadowSwing } from './party';
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { HOLD_ARRIVE, holdView, newHold, STEER_MIN_TURN, tickHold, type HoldView, type SteerHold } from './bigworld/steerhold';
@@ -1758,7 +1763,7 @@ export class World {
    * The KO sled on the overworld (sled.ts): behind the rearmost one or two haulers (the party walks up
    * the screen, so behind is nearer the camera), roped to their hands.
    */
-  private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void,
+  private drawSledBehind(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean, rig?: Rig) => void,
     haul: { x: number; y: number; d: number; k: number }[], riders: number[], anchor: { x: number; y: number; d: number } | null = null) {
     const ctx = this.ctx, g = this.game, rear = haul.slice().sort((a, c) => c.y - a.y).slice(0, 2), down = { x: 0, y: 1 };
     const k0 = rear[0].k, x0 = anchor ? anchor.x : rear.reduce((t, h) => t + h.x, 0) / rear.length, y0 = anchor ? anchor.y : rear[0].y + SLED_GAP * k0;
@@ -5306,9 +5311,10 @@ export class World {
     // [shadows] This frame's casting light: the sun by day, the party's lanterns and staffs after dark.
     this.casters.length = 0;
     this.partyLv = this.inside ? 0 : partyLightLevel(this.light.night, this.light.warm);
-    this.shadowLight = castingLight(this.sun.elev, this.sun.az, viewAz, this.weather.cloud, this.partyLv);
+    this.shadowLight = debugLight() ?? castingLight(this.sun.elev, this.sun.az, viewAz, this.weather.cloud, this.partyLv);
     setPartyLights(this.partyLv, true);
 
+    const enhanced = lighting();
     const objs: { d: number; draw: () => void }[] = [];
     /** Screen spot of a chart point standing on the ground (`lift` tiles above it). */
     const proj = (cx: number, cy: number, lift = 0) => {
@@ -5320,11 +5326,11 @@ export class World {
     const projQ = (q: V3) => { const c = chart.toChart(q); return c ? proj(c.x, c.y) : null; };
     /** Queue a billboard at a spot, scaled by `k`; clipped by nearer terrain unless `free`. */
     // [shadows] `cast` draws the sprite's silhouette (feet at the origin) for its shadow (bigworld/shadows.ts).
-    const at = (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias = 0, free = false, cast?: (c: CanvasRenderingContext2D) => void, party = false) => {
+    const at = (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias = 0, free = false, cast?: (c: CanvasRenderingContext2D) => void, party = false, rig?: Rig) => {
       if (!s || s.x < -48 || s.x > W + 48 || s.y < -4 || s.y > H + 80) return;
       const occ = free ? H : g3.occAt(s.x, s.d - 0.6);
       if (occ < s.y - 90 * k) return;
-      if (cast && this.shadowLight) this.casters.push({ x: s.x, y: s.y, d: s.d, k, draw: cast, clip: !free || party, party, keep: party ? ghost : null });
+      if (cast && this.shadowLight) this.casters.push({ x: s.x, y: s.y, d: s.d, k, rig, draw: cast, clip: !free || party, party, keep: party ? ghost : null });
       objs.push({ d: s.d - bias, draw: () => {
         ctx.save();
         // Clipped column by column by what stands in front (a house corner cuts it where it stands).
@@ -5418,12 +5424,12 @@ export class World {
           }
           for (let j = g0.length - 1; j >= 0; j--) {
             const m = g0[j], fm = this.foeMap[j];
-            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, m.look, this.clock + j * 0.37, false, moving); });
+            at({ d: s.d + (m.fwd - g0[0].fwd) * 0.8, x: fm.x, y: fm.y }, fm.k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, m.look, this.clock + j * 0.37, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, m.look, this.clock + j * 0.37, false, moving); }, false, monsterRig(m.look,this.clock));
           }
         } else {
           const k = s.k * (e.look.size === 1 ? 0.85 : 1);
           this.foeMap = [{ x: s.x, y: s.y, k }];
-          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, e.look, this.clock, false, moving); });
+          at(s, k * hopK(e.rare ? 'rare' : 'foe'), fade(() => foe(ctx, e.look, this.clock, false, moving)), 0, false, c => { c.globalAlpha *= 1 - sf; foe(c, e.look, this.clock, false, moving); }, false, monsterRig(e.look,this.clock));
         }
       }
     }
@@ -5647,10 +5653,13 @@ export class World {
             // Wading (water.ts): the water line cuts the heroes off at the knees or the waist.
             const wl = this.wade > 0.03 && !fall && !hop ? waterLine(this.wade) : 0;
             if (wl) { ctx.save(); ctx.beginPath(); ctx.rect(-40, -90, 80, 90 - wl); ctx.clip(); }
-            drawHeroFacing(ctx, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
+            const paint = (c: CanvasRenderingContext2D) => drawHeroFacing(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
+            if (lighting() && this.shadowLight) litSprite(ctx, this.shadowLight, g.heroes[i].job, paint);
+            else paint(ctx);
             if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
-          }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true);
+          }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true,
+            { body: 'hero', job: g.heroes[i].job, height: 36, yaw: -beta, stride: still ? 0 : Math.sin(Math.floor((this.walkT+i*.031+i/11)*16)*Math.PI/4) });
         }
         if (sled && sled.riders.length && haul.length) {
           // The sled rides where the crew put it (chart point behind the pullers), moved as the pullers' own screen spots were (arrival, after a fight).
@@ -5665,13 +5674,24 @@ export class World {
     // ground3d.ts nearStructs): drawn just behind the heroes, so they stay in full view.
     if (g3.frontBox.x1 > g3.frontBox.x0) objs.push({ d: cam.dp + 1.2, draw: () => this.blitHi(1, g3.frontPx, g3.frontBox, 0.35) });
     // [shadows] every standing sprite's shadow on the ground, under them all (not recording the lights: the party is drawn again for its own shadow)
-    if (this.shadowLight && this.casters.length) {
+    if (this.shadowLight && (this.casters.length || enhanced)) {
       setPartyLights(this.partyLv, false);
-      this.shadowLayer ??= Object.assign(document.createElement('canvas'), { width: W * BASE, height: H * BASE });
-      drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d, keep, dS, bottom) => g3.clipOcc(c, a, z, d, keep, dS, bottom));
+      const renderer = enhanced;
+      let shaded = false;
+      if (renderer) try {
+        renderer.draw(ctx, { field: { g: g3, chart, cam, h0, structures: !hideStructures, cloud: this.weather.cloud, rain: this.weather.precip==='snow' ? -this.weather.wet : this.weather.wet },
+          actors: this.casters, light: this.shadowLight, clock: this.clock, quality: this.perf.lvl });
+        shaded = true;
+      } catch (err) { fallback(err); }
+      if (!shaded) {
+        this.shadowLayer ??= Object.assign(document.createElement('canvas'), { width: W * BASE, height: H * BASE });
+        drawShadows(ctx, this.shadowLayer, BASE, cam, this.shadowLight, this.casters, (c, a, z, d, keep, dS, bottom) => g3.clipOcc(c, a, z, d, keep, dS, bottom));
+      }
     }
     setPartyLights(this.partyLv, true);
     objs.sort((a, c) => c.d - a.d).forEach(o => o.draw());
+    if (this.shadowLight && this.perf.lvl<2 && lighting() && !WILD_STILL() && !b && !this.scout.up)
+      canopyLight(ctx,this.casters,this.shadowLight,cam.dp,this.clock,this.weather.cloud);
     // Dust puffs and pebbles from the heroes' feet while they climb.
     if (this.grit.length) {
       for (const q of this.grit) {
@@ -5728,7 +5748,7 @@ export class World {
    * the other standing things, so terrain clips them and the night tint dims them. Fireflies are drawn
    * after the tint (they glow). Reduced motion: they stand still; struggling frames: half as many drawn.
    */
-  private drawWild(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void,
+  private drawWild(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean, rig?: Rig) => void,
     proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number; k: number } | null, cam: Cam, dt: number, up: V3, sf: number) {
     this.wildGlows = 0;
     if (sf > 0.98 || this.travel || !this.game.world) return;
@@ -5775,7 +5795,8 @@ export class World {
         if (a.dir < 0) ctx.scale(-1, 1);
         ctx.drawImage(spr, -WILD_OX, -WILD_OY + hop);
         ctx.globalAlpha = 1;
-      }, 0, airborne, airborne ? undefined : c => { c.globalAlpha *= op; if (a.dir < 0) c.scale(-1, 1); c.drawImage(spr, -WILD_OX, -WILD_OY + hop); });
+      }, 0, airborne, airborne ? undefined : c => { c.globalAlpha *= op; if (a.dir < 0) c.scale(-1, 1); c.drawImage(spr, -WILD_OX, -WILD_OY + hop); }, false,
+        { body: 'beast', height: sw, width: sw*1.6, yaw: a.dir*Math.PI/2, stride: Math.sin(this.clock*9) });
     }
   }
 
@@ -6345,6 +6366,10 @@ export class World {
     // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
     // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
     partyFrame(this.clock, g, b);
+    const gpu = lighting(), actors: Actor[] = [];
+    const spell = gpu ? castScene(W,H) : null;
+    const light: ShadowLight = spell || this.inside ? { kind:'lamp', ul:0, ud:0, len:0, a:.46 }
+      : this.shadowLight ?? { kind:'sun', ul:.8, ud:.6, len:.72, a:.3 };
     spellUnder(ctx, W, H);
     const objs: { y: number; draw: () => void }[] = [];
     const grp = b.foes.length > 1;
@@ -6356,6 +6381,7 @@ export class World {
       const from = this.foeFrom?.[j] ?? { x: to.x, y: to.y - 26, k: 0.55 };
       const at = k >= 1 ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
       const fk = k >= 1 ? 1 : from.k + (1 - from.k) * k;
+      if (gpu && foeStanding(b,j)) actors.push({ ...at, k:fk, rig:monsterRig(m.look,this.clock) });
       objs.push({ y: at.y, draw: () => {
         const up = foeStanding(b, j), size = m.look.size;
         ctx.save();
@@ -6366,7 +6392,8 @@ export class World {
         ctx.save();
         foePose(ctx, b, j);   // its lunge, the recoil when struck, and its knockout
         if (j === 0) ctx.globalAlpha *= beat;
-        foe(ctx, m.look, this.clock + j * 0.37, false, foeAct(b, j));   // no white flash: recoil + sparks instead
+        if (gpu && lighting()) litSprite(ctx,light,-1,c=>foe(c,m.look,this.clock+j*.37,false,foeAct(b,j)));
+        else foe(ctx, m.look, this.clock + j * 0.37, false, foeAct(b, j));   // no white flash: recoil + sparks instead
         foeHits(ctx, b, j);
         ctx.restore();
         if (up) {
@@ -6387,17 +6414,30 @@ export class World {
       const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
       const k0 = this.inside ? 1 : this.camera.heroScale;
       const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
+      if (gpu) actors.push({ ...at, k:hk, rig:{ body:'hero', height:36, job:g.heroes[i].job, swing:shadowSwing(i) } });
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       objs.push({ y: at.y + 0.01 * i, draw: () => {
         ctx.save();
         ctx.translate(at.x, at.y);
         box(ctx, '#00000038', -9, -1, 18, 3);
         ctx.scale(hk, hk);
-        drawHero(ctx, g, i, b, this.clock);
+        if (gpu && lighting()) litSprite(ctx,light,g.heroes[i].job,c => drawHero(c,g,i,b,this.clock));
+        else drawHero(ctx, g, i, b, this.clock);
         ctx.restore();
       } });
     }
+    if (gpu) try {
+      gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:this.perf.lvl, lamp:spell?.ground ?? {x:90,y:225} });
+    } catch (err) { fallback(err); }
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+    if (spell) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = .24*Math.sin(Math.PI*clamp(spell.t,0,1));
+      const glow = ctx.createRadialGradient(spell.target.x,spell.target.y,0,spell.target.x,spell.target.y,72);
+      glow.addColorStop(0,spell.plan.aura.color); glow.addColorStop(1,'transparent');
+      ctx.fillStyle = glow; ctx.fillRect(0,0,W,H); ctx.restore();
+    }
     spellOver(ctx, W, H);
     drawShots(ctx);
     spellZoom(ctx, W, H);
@@ -8109,6 +8149,40 @@ export class World {
       });
     }
     if (this.resting) at(s.x + 1, s.y, 0.5, () => camp(ctx));
+    const gpu = lighting();
+    if (gpu && !bt) {
+      const actors: Actor[] = [], tile = TILE*Z;
+      const screen = (x:number,y:number) => ({ x:(ox+(x+.5)*TILE)*Z, y:(oy+(y+1)*TILE)*Z });
+      for (let y=Math.max(0,y0);y<Math.min(m.h,vy1);y++) for (let x=Math.max(0,x0);x<Math.min(m.w,vx1);x++) {
+        const t = m.tiles[y*m.w+x];
+        if (t !== T.Wall && t !== T.BWall && t !== T.Pillar && t !== T.Tree && t !== T.Hedge) continue;
+        actors.push({ ...screen(x,y-.5), k:tile, rig:{ body:t===T.Tree ? 'tree':'box', width:1, height:t===T.Hedge ? .5 : 1.2 } });
+      }
+      const heroes = sq?.w ?? (s.mates ? [lead,...s.mates] : [lead,...s.trail.slice(1,4)]);
+      heroes.forEach((a,i) => { if (a) actors.push({ ...screen(a.x,a.y), k:heroK*Z, party:true,
+        rig:{ body:'hero', job:g.heroes[i].job, height:34, stride:this.moving ? Math.sin(this.clock*12+i) : 0 } }); });
+      for (const n of m.npcs) if (onView(n.at)) actors.push({ ...screen(n.at.x,n.at.y), k:npcK*Z, rig:{body:'hero',height:32} });
+      const light: ShadowLight = s.plan.kind==='town' && this.light.day>.4
+        ? castingLight(this.sun.elev,this.sun.az,0,this.weather.cloud,0) ?? {kind:'sun',a:.23,ul:.6,ud:.8,len:.6}
+        : {kind:'lamp',a:.45,ul:0,ud:0,len:0};
+      ctx.save(); ctx.scale(1/Z,1/Z);
+      const lamp = screen(lead.x,lead.y);
+      let nearest = 78;
+      const consider = (x:number,y:number) => {
+        const d = Math.hypot(x-90,y-200);
+        if (d<nearest) { nearest=d; lamp.x=x; lamp.y=y; }
+      };
+      if (s.plan.kind==='town') for (const l of this.townLightsFor(m)) {
+        if (l.kind==='street') consider((ox+l.x)*Z,(oy+l.y)*Z);
+      }
+      else if (life) for (const t of life.decor) if (t.kind==='torch') {
+        const at = screen(t.at.x,t.at.y);
+        consider(at.x,at.y);
+      }
+      try { gpu.draw(ctx,{ actors,light,clock:this.clock,quality:this.perf.lvl,lamp }); }
+      catch (err) { fallback(err); }
+      ctx.restore();
+    }
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
     if (life && !this.battle) {
       // Chimney smoke over the houses, sparks in the sparring ring, and the little emotes over NPCs and folk.
@@ -8521,7 +8595,7 @@ export class World {
       if (x + spr.w * k < 0 || x - spr.w * k > W || y < 0 || y - spr.h * k > H) continue;
       const occ = g3.occAt(x, cc.d - 0.6);
       if (occ < y - spr.h * k) continue;
-      if (this.shadowLight) this.casters.push({ x, y, d: cc.d, k, clip: true, draw: cx => { cx.globalAlpha *= alpha; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
+      if (this.shadowLight) this.casters.push({ x, y, d: cc.d, k, rig: { body: 'tree', height: spr.h, width: spr.w }, clip: true, draw: cx => { cx.globalAlpha *= alpha; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
       objs.push({ d: cc.d, draw: () => {
         ctx.globalAlpha = alpha;
         const dx = Math.round(x - spr.ox * k), dy = Math.round(y - spr.oy * k);
@@ -8592,6 +8666,7 @@ export class World {
   propN = 0;
 
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
+    const enhanced = lighting();
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
     // Trees stand on every side of the party (Todd 2026-12-13: "It looks like no trees are ever drawn
     // that are behind me"): no cut at the party's depth any more (up high, t419u, everything nearer
@@ -8677,14 +8752,26 @@ export class World {
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
         n++;
-        if (this.shadowLight) this.casters.push({ x, y, d: c.d, k: ks, clip: true, draw: cx => { cx.globalAlpha *= la; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
+        if (this.shadowLight) this.casters.push({ x, y, d: c.d, k: ks, rig: !enhanced ? undefined : prop === Prop.Tree || prop === Prop.Palm
+          ? { body: 'tree', height: size ? top : 24, width: size ? half*2 : 17 }
+          : { body: 'rock', height: prop === Prop.Peak ? 27 : 10, width: 15 }, clip: true, draw: cx => { cx.globalAlpha *= la; cx.drawImage(spr.c, -spr.ox, -spr.oy); } });
         objs.push({ d: c.d, draw: () => {
           const w = spr.c.width * ks, hh = spr.c.height * ks;
           ctx.globalAlpha = (xray ? (size > 1 ? 0.3 : 0.4) : 1) * la;
           const dx = Math.round(x - spr.ox * ks), dy = Math.round(y - spr.oy * ks);
           ctx.save();
           g3.clipOcc(ctx, dx, dx + w, c.d - 0.6, null, c.d - 0.6, dy + hh);
-          ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
+          if (size && enhanced && hh>28 && this.perf.lvl<2 && !WILD_STILL()) {
+            // Keep the trunk rooted while wind moves the two crown layers.
+            const sway = Math.round(Math.sin(this.clock*1.6+(h&15))*Math.min(2,hh/44));
+            let prev = 0;
+            for (const end of [.32,.63,1]) {
+              const y0 = Math.round(hh*prev), y1 = Math.round(hh*end);
+              const a = Math.round(spr.c.height*prev), b = Math.round(spr.c.height*end);
+              ctx.drawImage(spr.c,0,a,spr.c.width,b-a,dx+(prev===0?sway:prev<.6?Math.round(sway*.5):0),dy+y0,Math.round(w),y1-y0);
+              prev = end;
+            }
+          } else ctx.drawImage(spr.c, dx, dy, Math.max(1, Math.round(w)), Math.max(1, Math.round(hh)));
           ctx.restore();
           ctx.globalAlpha = 1;
         } });
