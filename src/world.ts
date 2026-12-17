@@ -5280,10 +5280,12 @@ export class World {
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
     const lit = clamp(townLightLevel(this.light), 0, 1) * 0.85;
+    // Keep the field clear until the heroes have walked back from their battle spots.
+    const hideStructures = staged || this.stageT > 0;
     // Town and castle walls between the camera and the party turn see-through over the heroes (as trees do).
     const hsG = Math.max(0.6, cam.heroScale), pyG = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
-    const ghost = this.battle || this.scout.up ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG, ry: 30 * hsG, d: cam.dp + 0.6 };
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, farStructs: this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
+    const ghost = hideStructures || this.scout.up ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG, ry: 30 * hsG, d: cam.dp + 0.6 };
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
     this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -5339,16 +5341,18 @@ export class World {
     if (!this.scout.up) {
       const lv = this.livelyView ??= { ctx, g3, cam, chart, h0, W, H, pxRef: PX_REF, propK: PROP_K, clock: 0 };
       lv.cam = cam; lv.chart = chart; lv.h0 = h0; lv.clock = this.clock;
-      this.lively.begin(lv); this.lively.drawGround(lv, pc); this.lively.queue(lv, objs, pc);
+      this.lively.begin(lv); this.lively.drawGround(lv, pc);
+      if (!hideStructures) this.lively.queue(lv, objs, pc);
     }
     if (this.ring?.trees.length && this.stageK > 0.01) this.drawRing(objs, cam, h0);
-    this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
+    if (hideStructures) this.marks = [];
+    else this.queueLandmarks(objs, cam, p, up, h0, haze.rgb);
 
     const arr = this.arrival, labels: { name: string; x: number; y: number; a: number }[] = [];
     this.scoutCands = [];
     this.arrivalAt = null;
     let arrC: { x: number; y: number } | null = null;
-    for (const poi of chart.pois) {
+    if (!hideStructures) for (const poi of chart.pois) {
       const s = proj(poi.cx, poi.cy);
       if (!s || s.d > cam.dp + 50) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;

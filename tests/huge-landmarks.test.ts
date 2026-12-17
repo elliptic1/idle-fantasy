@@ -207,6 +207,22 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
     }
     return { h: y1 - y0 + 1, w: x1 - x0 + 1, top: y0 };
   };
+  // Enter a fight next to a castle with another on the horizon, then resume travel.
+  g3.render(base);
+  const clear = g3.px.slice();
+  chart.structs.push({ s, ox: chart.n / 2, oy: chart.n / 2 });
+  const scene = { ...base, farStructs: [{ s: { ...s, id: 'distant' }, ox: 0, oy: -700, fwx: 0, fwy: 1, rtx: 1, rty: 0, cd: 700, lat: 0 }] };
+  g3.render(scene);
+  assert.ok(g3.voxel.has(s.id));
+  assert.ok(g3.hiBox.x1 > g3.hiBox.x0);
+  g3.render({ ...scene, hideStructures: true });
+  assert.deepEqual(g3.px, clear);
+  assert.equal(g3.voxel.size, 0);
+  assert.equal(g3.farBoxes.length, 0);
+  for (const box of [g3.hiBox, g3.frontBox]) assert.ok(box.x1 <= box.x0);
+  g3.render(scene);
+  assert.ok(g3.hiBox.x1 > g3.hiBox.x0);
+  chart.structs.pop();
   const far = rows(700);
   assert.ok(far.h >= 18, `drawn ${far.h} px tall at 700 tiles`);
   assert.ok(far.w >= 30, `drawn ${far.w} px wide at 700 tiles`);

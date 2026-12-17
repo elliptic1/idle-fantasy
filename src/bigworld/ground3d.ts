@@ -227,6 +227,8 @@ export interface GroundInput {
   farStep?: number;
   /** Lamp light 0..1 (dusk and night): town windows glow (huge landmarks). */
   lit?: number;
+  /** Omit buildings and their occlusion for this frame, including structures on the chart. */
+  hideStructures?: boolean;
   /** Towns and castles beyond the chart (the World's catalog places), drawn by the far pass. */
   farStructs?: FarStruct[];  /** Tree sprite reach (horizon.ts propFade, world.ts sprite budget): impostors take over where sprites fade. */
   propReach?: number;
@@ -985,7 +987,8 @@ export class Ground3D {
     const kFlat = this.kFlat, kD = this.kD, kBase = this.kBase, kScale = this.kScale, kRes = this.kRes, kBin = this.kBin, kN = this.kN;
     // ---- towns and castles (structures.ts): real blocks in the march ----
     const nearMax = kD[kN - 1];
-    const act = this.activeStructs(chart, c, nearMax);
+    const structMode = inp.hideStructures ? 0 : this.structMode;
+    const act = this.activeStructs(chart, structMode, nearMax);
     // The march only stands them in the way (a flat fill, sMask): the hi-res layer draws them
     // (nearStructs). Those nearer than the party in the see-through ellipse's columns are left out,
     // so the ground behind them is there to see.
@@ -1329,7 +1332,7 @@ export class Ground3D {
     const far: FarStruct[] = [];
     this.farBoxes.length = 0;
     this.spOn = false;
-    if (this.structMode === 0) { this.farMs = 0; this.clearHi(); return; }
+    if (structMode === 0) { this.farMs = this.hiMs = 0; this.clearHi(); return; }
     for (const cs of chart.structs ?? []) {
       if (this.voxel.has(cs.s.id)) continue;
       const cc = this.toCam(cs.ox, cs.oy);
@@ -1731,11 +1734,11 @@ export class Ground3D {
    * Towns and castles drawn as blocks this frame: on the chart's face, wholly inside the chart and in
    * front of the near field's end (the World draws the rest as far impostors). Fills this.voxel.
    */
-  private activeStructs(chart: Chart, c: Cam, nearMax: number) {
+  private activeStructs(chart: Chart, structMode: number, nearMax: number) {
     const act = this.act;
     act.length = 0;
     this.voxel.clear();
-    if (this.structMode < 2) return act;
+    if (structMode < 2) return act;
     for (const cs of chart.structs ?? []) {
       const e = cs.s.ext + 0.5;
       if (cs.ox - e < 2 || cs.oy - e < 2 || cs.ox + e > WIN - 3 || cs.oy + e > WIN - 3) continue;
@@ -1750,7 +1753,6 @@ export class Ground3D {
       act.push(cs);
       this.voxel.add(cs.s.id);
     }
-    void c;
     return act;
   }
 
