@@ -202,6 +202,8 @@ const campTents = () => TENTS.slice(0, tentCount(4));
 const IN_SPEED = 4, IN_FADE = 0.6, STAIRS = 0.5, BOSS_WAIT = 60;
 /** [ports] The sea in the way of the walk this long (s) with no SEA_GAIN tiles nearer its goal: sail instead (seaInWay). */
 const SEA_PATIENCE = 30, SEA_GAIN = 20;
+/** [ports] On foot to a place across the water (acrossOnFoot): this long (s of free walking) no ACROSS_GAIN tiles nearer: the next sea try. */
+const ACROSS_PATIENCE = 120, ACROSS_GAIN = 30;
 /** [ports] Near the ship's harbour but no nearer for this long (s): its boat rows in and the party boards. */
 const DOCK_STALL = 20;
 /**
@@ -287,6 +289,8 @@ export const REST_ROAM = 12;
 export const SHOVE_LEVEL = 5;
 /** A shove: walk to a point this many tiles out on a fixed heading, for at most this long (s). */
 export const SHOVE_TILES = 10, SHOVE_SECS = 6;
+/** Dead ends (noteDeadEnd): a route back to where the last began counts within this long (s) of it; kept off this long (s). */
+export const DEAD_END_LAP = 300, DEAD_END_SECS = 20 * 60;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean, act = 0) {
@@ -640,6 +644,8 @@ export class World {
   private sea: { key: string; plan: SeaPlan } | null = null;
   private sailForce: SeaTries | null = null;
   private seaHit: { id: string; t: number; best: number } | null = null;
+  /** Across the water on foot (acrossOnFoot): the destination, the nearest the party got, and free seconds since. */
+  private across: { id: string; best: number; secs: number } | null = null;
   /** Seconds the live voyage has been held up by the coast (sail: then it sails straight on). */
   private sailHeld = 0;
   /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
@@ -687,6 +693,10 @@ export class World {
   private aimAt = 0;
   /** Long-range route (t388u): built a little each frame once a detour starts; followed while on. */
   private longRoute: LongRoute | null = null;
+  /** The last long route: where it started and ended, and when (deadEnds). */
+  private lastLong: { from: V3; tail: V3[]; t: number; back?: boolean } | null = null;
+  /** Dead ends found on the way to `goal` (a long route that only led back): later plans keep off them (points, AVOID_R round each). */
+  private deadEnds: { goal: V3; p: V3; until: number }[] = [];
   private longOn = false;
   private longBest = Infinity;
   /** Until when the course wants the long route (route.ts): the chart route climbs into a range. */
@@ -2091,6 +2101,7 @@ export class World {
       }
       return;
     }
+    this.acrossOnFoot(d, left, idle);
     // A boss door (the story's dungeon step): walk straight in; the dungeon takes it from here.
     if (d.hold && there) { this.enterDest(d.id); return; }
     // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).
@@ -2890,10 +2901,11 @@ export class World {
     if (L.state === 'building' && L.step(LONG_MS)) {
       this.longOn = true; this.longBest = Infinity; this.longSince = this.clock;
       this.decide('long', `long route ${L.plan?.kind}, ${L.fine ? 'checked tile by tile' : 'coarse'}${L.tries > 1 ? ` (${L.tries} tries)` : ''}, ${L.remaining(p).toFixed(0)} tiles`);
+      this.noteDeadEnd(L);
     }
     if (this.longOn) {
       const left = L.remaining(p);
-      if (L.offRoute(p) > 40) { L.request(p, L.goal!, this.detourSide); this.longOn = false; return; }
+      if (L.offRoute(p) > 40) { L.request(p, L.goal!, this.detourSide, false, this.avoidFor(L.goal!)); this.longOn = false; return; }
       if (left < this.longBest - 8) { this.longBest = left; this.longSince = this.clock; }
       if (left < 24 || this.clock - this.longSince > DETOUR_PATIENCE) {
         // Near the end: the chart planner takes it from here (a goal with no way to it says so).
@@ -2907,16 +2919,50 @@ export class World {
       }
       return;
     }
-    if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') L.request(p, goal ?? this.intendedPoint(300), this.detourSide, !!goal);
+    if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') { const to = goal ?? this.intendedPoint(300); L.request(p, to, this.detourSide, !!goal, this.avoidFor(to)); }
     else if (L.state === 'idle' && goal && !this.hold && this.clock >= this.reliefFree) {
       // [mountains-wide] The way on climbs a range: plan the long route now, round it unless the pass is quicker.
       const climbs = this.reliefAhead(goal);
       this.reliefFree = this.clock + (climbs ? RELIEF_EVERY : 5);
       if (climbs) {
-        L.request(p, goal, 0, true);
+        L.request(p, goal, 0, true, this.avoidFor(goal));
         this.decide('long', 'the way on climbs a range: plan the long route (round it unless the pass is quicker)');
       }
     }
+  }
+
+  /**
+   * Todd 2026-12-17: "walking in circles around the same spot again". The long route only sees 480 tiles
+   * round the party. From A its best way on was an exit at B; at B the way on was shut and its best plan
+   * led back to A, whose plan led to B again: laps of ~200 tiles, ~100 s each, walking all the time (the
+   * stuck detector saw progress). A route that takes the party more than halfway back to where the last
+   * one started, a good way off, means the last one's end is a dead end: later routes to the same goal
+   * keep off it (DEAD_END_SECS). The way back itself is never taken for a dead end in turn.
+   */
+  private noteDeadEnd(L: LongRoute) {
+    const prev = this.lastLong, end = L.path[L.path.length - 1], from = L.path[0];
+    if (!end || !from) return;
+    // The last third of the way (sampled every ~20 tiles): the stretch into a dead end, should it be one.
+    const tail: V3[] = [];
+    for (let i = L.path.length - 1, last: V3 | null = null; i >= L.path.length * 2 / 3; i--) {
+      if (!last || angle(last, L.path[i]) * RADIUS >= 20) { last = L.path[i]; tail.push(last); }
+    }
+    this.lastLong = { from, tail, t: this.clock };
+    const now = Date.now();
+    this.deadEnds = this.deadEnds.filter(x => x.until > now);
+    if (!prev || prev.back || L.plan?.kind === 'goal' || !L.goal || this.clock - prev.t > DEAD_END_LAP) return;
+    const came = angle(prev.from, from) * RADIUS;
+    if (came < 80 || angle(end, prev.from) * RADIUS > came / 2) return;
+    this.lastLong.back = true;
+    // The stretch the last route took into it, and where the party turned back (no way on from here).
+    for (const q of [...prev.tail, from]) this.deadEnds.push({ goal: L.goal, p: q, until: now + DEAD_END_SECS * 1000 });
+    while (this.deadEnds.length > 48) this.deadEnds.shift();
+    this.decide('long', `the way back leads where the last route started: its end is a dead end, kept off from now on (${this.deadEnds.length})`);
+  }
+  /** Dead ends on the way to `goal` (noteDeadEnd). */
+  private avoidFor(goal: V3) {
+    const now = Date.now();
+    return this.deadEnds.filter(x => x.until > now && angle(x.goal, goal) * RADIUS < 40).map(x => x.p);
   }
 
   /**
@@ -3634,6 +3680,11 @@ export class World {
     if (left < h.best - SEA_GAIN) { h.best = left; h.t = this.clock; return; }
     if (this.clock - h.t < SEA_PATIENCE) return;
     this.seaHit = null;
+    this.nextSeaWay(d);
+  }
+
+  /** The next try of the sea ladder (ports.ts nextSeaTry) for d; out of tries: as near as it gets (noWay). */
+  private nextSeaWay(d: NonNullable<WorldSave['dest']>) {
     const f = this.sailForce?.id === d.id ? this.sailForce : (this.sailForce = { id: d.id, tries: 0, best: angle(this.pos, d.p) * RADIUS });
     if (!nextSeaTry(this.game.seed, f, this.pos, d.p)) { this.decide('sea', `the sea is in the way to ${d.name} and every way by ship is tried`); this.noWay(); return; }
     this.sea = null; this.waterKey = '';
@@ -3644,6 +3695,27 @@ export class World {
     }
     const t = this.seaTrip(d);
     this.decide('sea', `the sea is in the way to ${d.name} (try ${f.tries}): ${t ? `sail from ${t.board.name} to ${t.land.name}` : 'no way by ship this time'}`);
+  }
+
+  /**
+   * Todd 2026-12-17: "walking in circles around the same spot again". The destination lies on another
+   * landmass and planSea found no harbour route, so the party walks; but the coast walk keeps to the beach
+   * (path.ts), so the open sea never stops it (seaInWay) and the sea ladder never climbs: it walks the
+   * coast to and fro for good. Once a second on foot (steerToDest): ACROSS_PATIENCE s of free walking
+   * without getting ACROSS_GAIN tiles nearer climbs the ladder as meeting the sea does.
+   */
+  private acrossOnFoot(d: NonNullable<WorldSave['dest']>, left: number, idle: boolean) {
+    const seed = this.game.seed;
+    if (!this.dockedShip() || this.aboard || this.flight || !seaGridReady(seed)) { this.across = null; return; }
+    const lp = landOf(seed, this.pos), ld = landOf(seed, d.p);
+    if (lp < 0 || ld < 0 || lp === ld) { this.across = null; return; }
+    const a = this.across?.id === d.id ? this.across : (this.across = { id: d.id, best: left, secs: 0 });
+    if (left < a.best - ACROSS_GAIN) { a.best = left; a.secs = 0; return; }
+    if (!idle || this.battle || this.resting || this.chat || this.inside || this.opening || this.vscene || this.clock < this.pauseUntil) return;
+    if (++a.secs < ACROSS_PATIENCE) return;
+    a.secs = 0; a.best = left;
+    this.decide('sea', `on foot to ${d.name} across the water: no ${ACROSS_GAIN} tiles nearer in ${ACROSS_PATIENCE} s`);
+    this.nextSeaWay(d);
   }
 
   /** Where the docked ship lies (its mooring off the harbour) for drawing, cached per berth. */

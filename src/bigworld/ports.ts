@@ -428,13 +428,18 @@ export function planSea(seed: number, from: V3, to: V3, ship: Harbour | null, o:
   if (!board && !o.boardAt) {
     // The harbour (of the CANDIDATES nearest the party) whose trip is shortest: the walk to it plus what
     // is left from where it lands.
-    const cands = all.filter(mine).map(h => [h, angle(at(h), from)] as const).sort((a, b) => a[1] - b[1]).slice(0, CANDIDATES);
-    let bs = Infinity;
-    for (const [h, dh] of cands) {
-      const l = landingFor(h);
-      if (!l) continue;
-      const sc = dh + angle(at(l), to);
-      if (sc < bs) { bs = sc; board = h; land = l; }
+    const all1 = all.filter(mine).map(h => [h, angle(at(h), from)] as const).sort((a, b) => a[1] - b[1]);
+    // None of the nearest on a sea that reaches a landing (a great landmass whose nearest docks are on an
+    // inland sea): any harbour on the landmass that does (Todd 2026-12-17: the party walked the coast for good).
+    for (const cands of [all1.slice(0, CANDIDATES), all1.slice(CANDIDATES)]) {
+      let bs = Infinity;
+      for (const [h, dh] of cands) {
+        const l = landingFor(h);
+        if (!l) continue;
+        const sc = dh + angle(at(l), to);
+        if (sc < bs) { bs = sc; board = h; land = l; }
+      }
+      if (board) break;
     }
   }
   if (!board || !land) return { sail: false, why: board ? 'no harbour across the water' : 'no harbour on this landmass' };

@@ -40,6 +40,8 @@ export const FINE = LONG * CELL;
 const BAND_HIGH = 14, BAND_LOW = 7;
 /** Coarse routes tried before the crossing pass gives up (each blocks the cells where the last stalled). */
 const TRIES = 10;
+/** A dead end to avoid (request's `avoid`): ground within this many tiles of it is rock to the plan, except near the start. */
+export const AVOID_R = 30;
 const UNSAMPLED = 255;
 
 export type LongState = 'idle' | 'building' | 'ready';
@@ -68,6 +70,7 @@ export class LongRoute {
   private from: V3 = [0, 0, 1];
   private at = 0;
   private final = false;
+  private avoid: V3[] = [];
   // The crossing pass: a tile-aligned grid (like a stream.ts Chart) FINE tiles across round `from`.
   private fTile: Uint8Array | null = null;
   private fAlt: Uint8Array | null = null;
@@ -93,9 +96,13 @@ export class LongRoute {
     this.fineSample = fineSample !== undefined ? fineSample : sample ? null : (face, i, j, out) => walkSample(seed, face, i, j, out);
   }
 
-  /** Start a coarse plan from `from` toward `to`, keeping to `side`; `final`: `to` is a real destination (see planRoute). */
-  request(from: V3, to: V3, side = 0, final = false) {
+  /**
+   * Start a coarse plan from `from` toward `to`, keeping to `side`; `final`: `to` is a real destination (see planRoute).
+   * `avoid`: dead ends found on the way (world.ts updateLong): the plan keeps AVOID_R tiles off each.
+   */
+  request(from: V3, to: V3, side = 0, final = false, avoid: V3[] = []) {
     this.final = final;
+    this.avoid = avoid.filter(a => angle(a, from) * RADIUS > AVOID_R + 6);
     this.anchor = from;
     const ref: V3 = Math.abs(from[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     this.e1 = norm(cross(ref, from));
@@ -146,6 +153,10 @@ export class LongRoute {
       if (++done >= cells || ((done & 7) === 0 && performance.now() - t0 > budgetMs)) return false;
     }
     if (!this.refining) {
+      for (const a of this.avoid) for (let k = 0; k < n; k++) {
+        const x = k % LONG, y = (k - x) / LONG;
+        if (angle(this.point(x, y), a) * RADIUS < AVOID_R) this.tiles[k] = Tile.Mountain;
+      }
       this.planCoarse();
       if (!this.fineSample || !this.path.length) return this.finish();
       this.startFine();
@@ -267,6 +278,13 @@ export class LongRoute {
     const tile = this.fTile!, alt = this.fAlt!;
     const walk = new Uint8Array(tile.length);
     for (let k = 0; k < tile.length; k++) walk[k] = tile[k] === UNSAMPLED ? Tile.Mountain : tile[k];
+    for (const a of this.avoid) {
+      const c = this.fineCell(a);
+      if (!c) continue;
+      for (let y = Math.max(0, Math.floor(c.y - AVOID_R)); y <= Math.min(FINE - 1, Math.ceil(c.y + AVOID_R)); y++)
+        for (let x = Math.max(0, Math.floor(c.x - AVOID_R)); x <= Math.min(FINE - 1, Math.ceil(c.x + AVOID_R)); x++)
+          if ((x + 0.5 - c.x) ** 2 + (y + 0.5 - c.y) ** 2 < AVOID_R * AVOID_R) walk[y * FINE + x] = Tile.Mountain;
+    }
     const s = this.fineCell(this.from)!;
     const start: Cell = { x: Math.max(0, Math.min(FINE - 1, Math.floor(s.x))), y: Math.max(0, Math.min(FINE - 1, Math.floor(s.y))) };
     const fl = flood(walk, FINE, start, FINE * FINE, alt, TILE_COST);
