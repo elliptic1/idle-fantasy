@@ -27,6 +27,7 @@ import type { ChannelDef, Meter, RegionId, SectionDef, ThemeDef, ThemeId, Varian
 
 export const REGION_IDS: readonly RegionId[] = [
   'meadow', 'forest', 'desert', 'swamp', 'snow', 'volcanic', 'shoals', 'steppe', 'crater', 'veil', 'ocean',
+  'homeland', 'wildmarch', 'oldkingdoms', 'fallen', 'strange', 'lastdark', 'isles',
 ];
 const REGIONS = new Set<string>(REGION_IDS);
 

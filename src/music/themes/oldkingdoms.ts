@@ -1,0 +1,80 @@
+import { hero } from '../leitmotif';
+import type { ThemeDef } from '../types';
+
+// The Old Kingdoms (Lv 21-32): A Dorian, noble and a little wistful. Dorian is the gentlest of the
+// minor modes: its raised 6th (F#) makes the major IV that keeps hope in the tune. B rises to the
+// halls of F major (V/V on the way home); C is a chant in D Dorian over a held drone.
+const theme: ThemeDef = {
+  id: 'oldkingdoms',
+  title: 'The Old Kingdoms',
+  tonic: 'A',
+  mode: 'dorian',
+  bpm: 92,
+  meter: { beats: 4, unit: 4, steps: 2 },
+  verb: 0.32,
+  echo: 0.16,
+  mood: 'Ancient and proud: worn roads between the ruins of old crowns',
+  motif: 'The leitmotif in Dorian (A), its rising fifth lifting under the major IV; augmented into a chant in D Dorian (C).',
+  channels: [
+    { role: 'lead', inst: 'strings', vol: 0.75, pan: 0.15, octave: 4, alt: 'brass' },
+    { role: 'counter', inst: 'flute', vol: 0.45, pan: -0.25, octave: 5 },
+    { role: 'pad', inst: 'choir', vol: 0.55, voices: 3, octave: 4 },
+    { role: 'bass', inst: 'bass', vol: 0.85 },
+    { role: 'arp', inst: 'harp', vol: 0.34, pan: -0.4, octave: 4 },
+    { role: 'drone', inst: 'drone', vol: 0.4, octave: 2 },
+    { role: 'drums', inst: 'tri', vol: 0.45 },
+    { role: 'drums', inst: 'tri', vol: 0.32, layer: 1 },
+    { role: 'perc', inst: 'pulse12', vol: 0.22, layer: 2, id: 'pulse', octave: 4, pan: 0.3 },
+  ],
+  sections: {
+    intro: {
+      bars: 2,
+      chords: 'i | IV',
+      bass: 'R:6 5:2',
+      arp: '0 1 2 1^ 0 1 2 1^',
+      drums: 'T.......',
+    },
+    A: {
+      bars: 8,
+      chords: 'i | IV | VII | i | III | IV | ii v | i',
+      lead: hero() + ' | 4:2 2:2 7,:2 2:2 | 1:6 r:2 | 3:2 5:2 7:2 5:2 | 6:3 5:1 4:2 6:2 | 2:2 4:2 5:2 7,:2 | 1:6 r:2',
+      counter: 'guide',
+      bass: 'R:4 5:2 8:2',
+      arp: '0 1 2 1^ 0 1 2 1^',
+      drums: 'T...s...T.T.s...',
+      fill: 'T.s.T.ss',
+      drumsHi: 'h.h.h.hh',
+      extra: { pulse: '1:2 5:2 1:2 5:2' },
+    },
+    B: {
+      tonic: 'F',
+      mode: 'ionian',
+      bars: 8,
+      chords: 'I | V | vi | IV | I | ii | V/V | V',
+      lead: "5:4 1':2 7:1 6:1 | 7:2 5:2 2':4 | 1':3 6:1 4:2 3:2 | 4:6 r:2 | 3:2 5:2 1':2 3':2 | 2':3 1':1 4:2 6:2 | #4:4 2:4 | 5:6 r:2",
+      counter: 'sixths',
+      bass: 'R:2 5:2 8:2 5:2',
+      arp: '0 2 1 2 0^ 2 1 2',
+      drums: 'T...s.c.T...s...',
+      fill: 'T.T.ssss',
+      drumsHi: 'hhhhhhhh',
+      extra: { pulse: '1:2 3:2 5:2 3:2' },
+    },
+    C: {
+      tonic: 'D',
+      bars: 8,
+      chords: 'i | IV | i | VII | III | IV | i v | i',
+      lead: '1:4 3:2 4:2 | 5:4 6:4 | 5:2 4:2 3:4 | 2:4 1:4 | 3:2 5:2 7:4 | 6:6 5:2 | 4:2 3:2 2:2 5,:2 | 1:8',
+      drone: '1:8',
+      bass: 'R:8',
+      pad: 'x:8',
+      arp: '0:2 1:2 2:2 1:2',
+      drums: 'T.......',
+      fill: 'T...T.T.',
+      drumsHi: 'p...p...',
+      extra: { pulse: '1:4 5:4' },
+    },
+  },
+  form: 'intro A B A:thirds C A:orn,canon B:swap C:sixths A:oct',
+};
+export default theme;

@@ -8,7 +8,7 @@
 // is unavailable (Node tests, very old browsers) and none of them throw.
 
 import { buildOutput, MUSIC_LEVEL } from './music/mixer';
-import { MusicEngine, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
+import { MusicEngine, getScore, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
 import { Director, DEFAULT_CONTEXT, isBattleTheme, type MusicContext } from './music/director';
 import { splitVariant, variantId } from './music/variants';
 import { noteToMidi } from './music/theory';
@@ -75,7 +75,8 @@ const TICK_MS = 50;
 const MAX_SFX_VOICES = 24;
 
 const state: MusicContext = { ...DEFAULT_CONTEXT };
-const director = new Director();
+// One loop of the tune playing: the land and biome themes take turns a whole loop each.
+const director = new Director(id => { const s = getScore(id); return s.totalSteps * s.stepSec; });
 let lastEnergy = -1;
 let lastPresence = 1;
 /** Audition override from the music lab (debug only). */

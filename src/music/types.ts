@@ -9,7 +9,9 @@ import type { InstId, DrumId } from './synth';
  *  (src/music/variants.ts). */
 export type RegionId =
   | 'meadow' | 'forest' | 'desert' | 'swamp' | 'snow' | 'volcanic'
-  | 'shoals' | 'steppe' | 'crater' | 'veil' | 'ocean';
+  | 'shoals' | 'steppe' | 'crater' | 'veil' | 'ocean'
+  // The lands (Todd 2026-12-17): one walking theme per band of the world, plus the isles.
+  | 'homeland' | 'wildmarch' | 'oldkingdoms' | 'fallen' | 'strange' | 'lastdark' | 'isles';
 export type VariantKind = 'night' | 'battle';
 
 export type BaseThemeId =

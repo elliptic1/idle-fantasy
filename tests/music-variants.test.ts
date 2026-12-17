@@ -47,7 +47,7 @@ for (const r of REGION_IDS) {
       }
       assert.ok(brightness(modeOf(sn.sections[i].key)) <= brightness(modeOf(s.key)), `${s.name}: night ${sn.sections[i].key} brighter than ${s.key}`);
     });
-    assert.ok(brightness(night.mode) < brightness(day.mode) || day.mode === 'phrygian', `${day.mode} → ${night.mode} is darker`);
+    assert.ok(brightness(night.mode) < brightness(day.mode) || day.mode === 'phrygian' || day.mode === 'locrian', `${day.mode} → ${night.mode} is darker`);
     // Recognisably the same melody: same rhythm, and the same contour (each step moves the same way
     // by at most a semitone's difference: only the mode's colour notes change).
     const ld = leadNotes(sd, leadCh(r)), ln = leadNotes(sn, leadCh(r, 'night')), lb = leadNotes(sb, leadCh(r, 'battle'));

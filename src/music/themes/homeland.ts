@@ -1,0 +1,92 @@
+import { hero } from '../leitmotif';
+import type { ThemeDef } from '../types';
+
+// The Homeward Road (Lv 1-10, the lands round home): A major, an easy walking tune that takes turns
+// with the biome themes so the home country never loops one short tune (Todd 2026-12-17).
+// A: the leitmotif plain, then sequenced up a third. B: the subdominant (D), with a borrowed iv.
+// C: the relative minor (F#), a short reflective turn. D: bVI and bVII from the parallel minor.
+const theme: ThemeDef = {
+  id: 'homeland',
+  title: 'The Homeward Road',
+  tonic: 'A',
+  mode: 'ionian',
+  bpm: 100,
+  meter: { beats: 4, unit: 4, steps: 2 },
+  verb: 0.22,
+  echo: 0.12,
+  mood: 'Warm and unhurried: the road out of the home valleys',
+  motif: 'Plain (A), sequenced up a third over iii; answered in the subdominant (B) and quoted under bVI-bVII (D).',
+  channels: [
+    { role: 'lead', inst: 'flute', vol: 0.8, pan: 0.15, octave: 5, alt: 'pulse25' },
+    { role: 'counter', inst: 'pluck', vol: 0.5, pan: -0.3, octave: 4 },
+    { role: 'pad', inst: 'pad', vol: 0.65, voices: 3, octave: 4 },
+    { role: 'bass', inst: 'pickbass', vol: 0.85 },
+    { role: 'arp', inst: 'harp', vol: 0.32, pan: -0.4, octave: 4 },
+    { role: 'drums', inst: 'tri', vol: 0.45 },
+    { role: 'drums', inst: 'tri', vol: 0.32, layer: 1 },
+    { role: 'perc', inst: 'marimba', vol: 0.36, layer: 2, id: 'drive', octave: 3, pan: 0.3 },
+  ],
+  sections: {
+    intro: {
+      bars: 2,
+      chords: 'I | IV',
+      bass: 'R:4 5:4',
+      arp: '0 1 2 1 0^ 2 1 2',
+      drums: 'k...p.p.',
+    },
+    A: {
+      bars: 8,
+      chords: 'I | IV | vi | V | I | iii | IV V | I',
+      lead: hero() + ' | 3:2 4:2 5:3 3:1 | 2:6 5,:2 | ' + hero({ start: 2 }) + ' | 6:2 4:2 5:2 7,:2 | 1:6 r:2',
+      counter: 'guide',
+      bass: 'R:2 5:2 8:2 5:2',
+      arp: '0 1 2 1 0^ 2 1 2',
+      drums: 'k.p.s.p.k.pks.p.',
+      fill: 'k.s.s.ss',
+      drumsHi: 'h.hhh.hh',
+      extra: { drive: '1:2 5:2 1:2 5:2' },
+    },
+    B: {
+      tonic: 'D',
+      bars: 8,
+      chords: 'I | vi | ii | V | IV | iv | I V/V | V7',
+      lead: "5:4 3:2 4:2 | 6:4 5:4 | 4:2 3:2 2:2 4:2 | 2:6 r:2 | 1':2 7:2 6:2 4:2 | b6:4 5:4 | 3:2 5:2 2:2 #4:2 | 5:6 r:2",
+      counter: 'thirds',
+      bass: 'R:3 5:1 8:2 5:2',
+      arp: '0 2 1 2 0^ 2 1 2',
+      drums: 'k.p.s.p.',
+      fill: 'k.s.ssss',
+      drumsHi: 'hhhhhhhh',
+      extra: { drive: '1:3 5:3 1:2' },
+    },
+    C: {
+      tonic: 'F#',
+      mode: 'aeolian',
+      bars: 8,
+      chords: 'i | VI | III | VII | iv | i | VI V | i',
+      lead: '1:3 2:1 3:2 5:2 | 6:4 5:2 3:2 | 3:4 5:2 3:2 | 2:6 r:2 | 4:3 3:1 4:2 6:2 | 5:4 3:4 | 3:2 4:2 #7,:2 2:2 | 1:6 r:2',
+      counter: 'sixths',
+      bass: 'R:4 5:4',
+      pad: 'x:4 x:4',
+      arp: '0 1 2 1',
+      drums: 'k...s...',
+      fill: 'k.s.s.s.',
+      drumsHi: 'p.p.p.p.',
+      extra: { drive: '1:4 5:4' },
+    },
+    D: {
+      bars: 8,
+      chords: 'I | bVII | IV | I | bVI | bVII | IV V7 | I',
+      lead: '5:2 6:2 5:2 3:2 | 4:4 2:4 | 1:2 2:2 3:2 4:2 | 5:6 r:2 | b6:2 5:2 b3:2 1:2 | b7:4 4:4 | 1:2 6,:2 2:2 7,:2 | 1:6 r:2',
+      counter: 'guide',
+      bass: 'R:2 5:2 8:2 A:2',
+      arp: '0 1 2 1 0^ 2 1 2',
+      drums: 'k.p.s.pkk.p.s.p.',
+      fill: 's.s.ssss',
+      drumsHi: 'h.h.h.hh',
+      extra: { drive: '1:2 5:2 1:2 5:2' },
+    },
+  },
+  form: 'intro A A:thirds B A:orn C B:swap D A:up2,prep,canon',
+};
+export default theme;

@@ -1,0 +1,82 @@
+import { hero } from '../leitmotif';
+import type { ThemeDef } from '../types';
+
+// The Fallen Reaches (Lv 33-44): F Aeolian, slow and heavy, lands where the old kingdoms fell.
+// A: the leitmotif inverted (it falls instead of rising), a borrowed major V at the cadence.
+// B: a memory in the relative major (Ab) with V/V. C: the dominant minor, Neapolitan (N6) and V7.
+const theme: ThemeDef = {
+  id: 'fallen',
+  title: 'The Fallen Reaches',
+  tonic: 'F',
+  mode: 'aeolian',
+  bpm: 80,
+  meter: { beats: 4, unit: 4, steps: 2 },
+  verb: 0.38,
+  echo: 0.2,
+  mood: 'Somber and vast: grey roads through fallen lands',
+  motif: 'Inverted: the call to adventure turned into a falling fourth (A); remembered upright in Ab major (B).',
+  channels: [
+    { role: 'lead', inst: 'strings', vol: 0.75, pan: 0.1, octave: 4, alt: 'reed' },
+    { role: 'counter', inst: 'glass', vol: 0.4, pan: -0.3, octave: 5 },
+    { role: 'pad', inst: 'warmpad', vol: 0.7, voices: 3, octave: 4 },
+    { role: 'bass', inst: 'subbass', vol: 0.85 },
+    { role: 'arp', inst: 'harp', vol: 0.3, pan: -0.4, octave: 4 },
+    { role: 'drone', inst: 'drone', vol: 0.4, octave: 2 },
+    { role: 'drums', inst: 'tri', vol: 0.42 },
+    { role: 'drums', inst: 'tri', vol: 0.3, layer: 1 },
+    { role: 'perc', inst: 'pulse12', vol: 0.2, layer: 2, id: 'pulse', octave: 4, pan: 0.3 },
+  ],
+  sections: {
+    intro: {
+      bars: 2,
+      chords: 'i | VI',
+      bass: 'R:8',
+      drone: '1:8',
+      arp: '0 1 2 1^ 2 1 0 1',
+      drums: 'T.......',
+    },
+    A: {
+      bars: 8,
+      chords: 'i | v | VI | III | iv | VII | iv V | i',
+      lead: hero({ invert: true }) + " | 6:4 5:2 3:2 | 5:6 r:2 | 4:2 6:2 1':4 | 7:4 5:2 4:2 | 6:2 4:2 2:2 #7,:2 | 1:6 r:2",
+      counter: 'guide',
+      bass: 'R:4 5:4',
+      arp: '0 1 2 1^ 2 1 0 1',
+      drums: 'T.......w.......',
+      fill: 'T...T.T.',
+      drumsHi: 'k...k.k.',
+      extra: { pulse: '1:2 5:2 1:2 5:2' },
+    },
+    B: {
+      tonic: 'Ab',
+      mode: 'ionian',
+      bars: 8,
+      chords: 'I | iii | IV | I | vi | ii | V/V | V',
+      lead: "3:3 2:1 1:2 5,:2 | 3:4 5:4 | 6:3 5:1 4:4 | 3:6 r:2 | 6:2 1':2 3':4 | 2':3 1':1 6:4 | #4:4 2:4 | 5:6 r:2",
+      counter: 'thirds',
+      bass: 'R:2 5:2 8:2 5:2',
+      arp: '0 2 1 2 0^ 2 1 2',
+      drums: 'T...j...',
+      fill: 'T.T.T...',
+      drumsHi: 'k.p.k.p.',
+      extra: { pulse: '1:2 3:2 5:2 3:2' },
+    },
+    C: {
+      tonic: 'C',
+      bars: 8,
+      chords: 'i | VI | iv | V | i | N6 | V7 | i',
+      lead: "5:4 3:2 1:2 | 3:4 6:4 | 4:2 6:2 1':2 6:2 | 5:4 #7:4 | 1':4 5:4 | b2':4 6:4 | #7:4 4:4 | 1:8",
+      counter: 'sixths',
+      drone: '1:8',
+      bass: 'R:4 5:4',
+      pad: 'x:8',
+      arp: '0:2 1:2 2:2 1:2',
+      drums: 'T.......',
+      fill: 'g.......',
+      drumsHi: 'k...k...',
+      extra: { pulse: '1:4 5:4' },
+    },
+  },
+  form: 'intro A A:thirds B A:orn C B:swap A:canon,oct',
+};
+export default theme;

@@ -8,6 +8,8 @@ import type { TransitionKind } from './engine';
 import { baseTheme, isRegion, splitVariant, variantId } from './variants';
 
 export type BattleKind = 'normal' | 'elite' | 'sea' | 'guardian' | 'seaGuardian';
+/** The lands (bigworld/music-context.ts landFor): each has a walking theme of its own. */
+export type LandId = 'homeland' | 'wildmarch' | 'oldkingdoms' | 'fallen' | 'strange' | 'lastdark' | 'isles';
 
 export interface MusicContext {
   /** Which screen is up. 'world' = exploring. */
@@ -50,6 +52,11 @@ export interface MusicContext {
   /** Settings → Battle music (default on). Off: no battle or guardian themes at all; the area's tune
    *  (day or night version) simply keeps playing through every fight, at its calm energy. */
   battleMusic?: boolean;
+  /** The land the party walks in (Todd 2026-12-17). Out walking, its theme and the biome's take turns,
+   *  one whole loop each; the Last Dark plays only its own. */
+  land?: LandId | null;
+  /** Set by the Director: the land's theme has the turn (not the biome's). */
+  landTurn?: boolean;
 }
 
 export const DEFAULT_CONTEXT: MusicContext = {
@@ -100,6 +107,7 @@ export function exploreTheme(c: MusicContext): ThemeId {
   if (c.inTown) return c.port ? 'port' : 'town';
   if (c.dread) return c.atSea ? 'maelstrom' : 'dread';
   if (c.atSea) return 'ocean';
+  if (c.land && (c.land === 'lastdark' || c.landTurn)) return c.land;
   return areaTheme(c.biome ?? c.area);
 }
 
@@ -167,9 +175,24 @@ export class Director {
   private fightPlace: ThemeId | null = null;
   /** Night version of the region themes (with hysteresis). */
   private night = false;
+  /** Land/biome turns: the land's theme has the turn, the walking tune whose loop is being counted,
+   *  and how long it has played (fights and towns pause the count, they do not reset it). */
+  private landTurn = false;
+  private land: LandId | null = null;
+  private walkBase: ThemeId | null = null;
+  private walked = 0;
+  private lastNow: number | null = null;
+
+  /** `loopSec`: one loop of a theme in seconds (audio.ts: the compiled score); the default never rotates. */
+  constructor(private readonly loopSec: (id: ThemeId) => number = () => Infinity) {}
 
   update(raw: MusicContext, now: number): Decision {
-    const c = normalizeContext(raw);
+    const dt = this.lastNow === null ? 0 : Math.max(0, Math.min(1, now - this.lastNow));
+    this.lastNow = now;
+    const land = raw.land ?? null;
+    // A new land announces itself: its own theme takes the next turn.
+    if (land !== this.land) { this.land = land; this.landTurn = !!land; this.walked = 0; }
+    const c = { ...normalizeContext(raw), landTurn: this.landTurn };
     const dark = c.night ?? 0;
     if (!this.night && dark >= NIGHT_ON) this.night = true;
     else if (this.night && dark <= NIGHT_OFF) this.night = false;
@@ -229,6 +252,7 @@ export class Director {
 
     if (want === this.current) {
       this.pending = null;
+      this.countTurn(c, want, dt);
       return { theme: want, energy, transition: kind, presence };
     }
     // Area changes settle before switching; scene changes, battles and
@@ -249,10 +273,21 @@ export class Director {
     this.inBattleTheme = isBattleTheme(want);
     return { theme: want, energy, transition: kind, presence };
   }
+  /** Count the walking tune's playing time; after one whole loop the other of land/biome gets the turn. */
+  private countTurn(c: MusicContext, playing: ThemeId, dt: number): void {
+    if (c.scene !== 'world' || isBattleTheme(playing)) return;
+    // Only where the land and the biome would play different tunes (not at sea, in town, in the Last Dark...).
+    if (exploreTheme({ ...c, landTurn: true }) === exploreTheme({ ...c, landTurn: false })) return;
+    const base = baseTheme(playing);
+    if (base !== this.walkBase) { this.walkBase = base; this.walked = 0; }
+    this.walked += dt;
+    if (this.walked >= this.loopSec(playing)) { this.landTurn = !this.landTurn; this.walked = 0; }
+  }
 }
 
 const BATTLE_THEMES = new Set<ThemeId>(['battle', 'seaBattle', 'guardian', 'seaGuardian']);
-const BIOME_OR_PLACE = new Set<ThemeId>([...BIOME_THEMES, 'ocean', 'dread', 'maelstrom', 'town', 'port', 'dungeon']);
+const LAND_THEMES: ThemeId[] = ['homeland', 'wildmarch', 'oldkingdoms', 'fallen', 'strange', 'lastdark', 'isles'];
+const BIOME_OR_PLACE = new Set<ThemeId>([...BIOME_THEMES, ...LAND_THEMES, 'ocean', 'dread', 'maelstrom', 'town', 'port', 'dungeon']);
 
 const INTERIORS = new Set<ThemeId>(['town', 'port', 'dungeon']);
 const SCENES = new Set(['title', 'prologue', 'camp', 'world']);

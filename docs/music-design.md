@@ -101,6 +101,28 @@ you're in; at sea it's the ocean's. Guardians keep their own themes. Dungeons, t
 the shared battle themes because they have no land tune. The other two versions of a land compile a
 moment after its tune starts, so the first fight or nightfall never waits.
 
+## The lands: a walking theme per band of the world (Todd 2026-12-17)
+
+The world is one great continent and a scatter of islands, so its "continents" for music are bands of
+monster level from home (Lv 1) to the far side (Lv 60), each with its own walking theme, darker the
+farther out (`bigworld/music-context.ts` `landFor`):
+
+| Land | Levels | Key and mode | Feel |
+|---|---|---|---|
+| The Homeward Road (`homeland`) | 1-10 | A Ionian, 4/4 | warm, unhurried |
+| The Wildmarch (`wildmarch`) | 11-20 | C Mixolydian, 6/8 jig | bold, rustic (flat 7th) |
+| The Old Kingdoms (`oldkingdoms`) | 21-32 | A Dorian, 4/4 | noble, wistful (major IV) |
+| The Fallen Reaches (`fallen`) | 33-44 | F Aeolian, 4/4 | somber, vast |
+| The Strange Lands (`strange`) | 45-54 | F# Phrygian, 5/4 | uncanny (flat 2nd) |
+| The Last Dark (`lastdark`) | 55-60 | G Locrian, 4/4 | ominous (diminished tonic) |
+| The Sunlit Isles (`isles`) | any island short of the Last Dark | D Lydian, 6/8 | bright (raised 4th) |
+
+Out walking, the land's theme and the biome's theme take turns, one whole loop each (`Director`
+`countTurn`; fights, towns and rain pause the count). A new land announces itself with its own theme
+first. The Last Dark plays only its own theme. Each land theme has night and battle versions like
+every region theme. Islands are told apart with the sea grid (`ports.ts` `landOf`), counted once the
+grid exists (the first sea trip builds it).
+
 ## Per-theme notes
 
 ### Title — "Idle Fantasy"

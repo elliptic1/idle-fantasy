@@ -158,6 +158,8 @@ export function seaGrid(seed: number): SeaGrid {
 }
 
 export const harbours = (seed: number) => seaGrid(seed).harbours;
+/** The sea grid is already built (music asks landOf only then, never paying for the build itself). */
+export const seaGridReady = (seed: number) => grids.has(seed);
 export const harbourById = (seed: number, id: string) => seaGrid(seed).byId.get(id);
 
 /** Landmass under p (a coast point whose cell reads as sea takes its nearest land cell's), or -1. */

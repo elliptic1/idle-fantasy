@@ -1,0 +1,78 @@
+import type { ThemeDef } from '../types';
+
+// The Strange Lands (Lv 45-54): F# Phrygian in a lopsided 5/4. The flat 2nd (G over F#) makes it
+// sound foreign and uneasy. B jumps a tritone to C Phrygian; its bII there (Db = C#) is the dominant
+// of F#, so it walks straight back home. C is sparse, over a drone, with a borrowed V7.
+const theme: ThemeDef = {
+  id: 'strange',
+  title: 'The Strange Lands',
+  tonic: 'F#',
+  mode: 'phrygian',
+  bpm: 116,
+  meter: { beats: 5, unit: 4, steps: 2, groups: [3, 2] },
+  verb: 0.34,
+  echo: 0.24,
+  mood: 'Uncanny and foreign: crooked paths in a lopsided five',
+  motif: 'The leitmotif head bent by the Phrygian b2 and stretched over five beats (A); answered a tritone away (B).',
+  channels: [
+    { role: 'lead', inst: 'koto', vol: 0.8, pan: 0.15, octave: 4, alt: 'ocarina' },
+    { role: 'counter', inst: 'glass', vol: 0.42, pan: -0.3, octave: 5 },
+    { role: 'pad', inst: 'warmpad', vol: 0.6, voices: 3, octave: 4 },
+    { role: 'bass', inst: 'fmbass', vol: 0.8 },
+    { role: 'arp', inst: 'marimba', vol: 0.34, pan: -0.4, octave: 4 },
+    { role: 'drone', inst: 'drone', vol: 0.45, octave: 2 },
+    { role: 'drums', inst: 'tri', vol: 0.45 },
+    { role: 'drums', inst: 'tri', vol: 0.32, layer: 1 },
+    { role: 'perc', inst: 'pulse12', vol: 0.2, layer: 2, id: 'pulse', octave: 4, pan: 0.3 },
+  ],
+  sections: {
+    intro: {
+      bars: 2,
+      chords: 'i | II',
+      bass: 'R:6 5:4',
+      drone: '1:10',
+      arp: '0 1 2 1 0^ 2 1 0 1 2',
+      drums: 'n..n.n.n..',
+    },
+    A: {
+      bars: 8,
+      chords: 'i | II | vii | i | VI | II | iv:5 II:5 | i',
+      lead: "1:3 5:2 4:1 3:1 4:3 | 2:3 4:2 6:2 4:3 | 7,:3 2:2 4:2 2:3 | 1:6 r:4 | 6:3 1':2 3':2 1':3 | 2':3 6:2 4:2 2:3 | 4:3 6:2 4:3 2:2 | 1:10",
+      counter: 'guide',
+      bass: 'R:3 5:3 8:2 5:2',
+      arp: '0 1 2 1 0^ 2 1 0 1 2',
+      drums: 'k.n.s.n.n.',
+      fill: 'k.s.s.ssss',
+      drumsHi: 'h.hh.hh.hh',
+      extra: { pulse: '1:3 b2:2 1:3 b2:2' },
+    },
+    B: {
+      tonic: 'C',
+      bars: 8,
+      chords: 'i | II | iv | II | VI | vii | II | II',
+      lead: "5:3 3:2 2:2 1:3 | 2:4 4:3 6:3 | 4:3 6:2 5:2 4:3 | 2:6 r:4 | 6:3 1':2 3':2 1':3 | 7:4 2':3 4':3 | 2':4 6:3 4:3 | 2:10",
+      counter: 'thirds',
+      bass: 'R:3 5:2 8:3 5:2',
+      arp: '0 2 1 0^ 2 1 0 2 1 2',
+      drums: 'k..n.s.n.n',
+      fill: 'k.k.s.ssss',
+      drumsHi: 'p.pp.pp.pp',
+      extra: { pulse: '1:3 5:2 1:3 5:2' },
+    },
+    C: {
+      bars: 8,
+      chords: 'i | i | II | II | vii | vii | V7 | i',
+      lead: '2:4 1:6 | r:10 | 4:4 2:6 | r:10 | 4:3 5:3 7:4 | 5:10 | 4:3 5:7 | 1:10',
+      drone: '1:10',
+      bass: 'R:10',
+      pad: 'x:10',
+      arp: '0:2 1:3 2:2 1:3',
+      drums: 'g.........',
+      fill: 'n.n.n.n.n.',
+      drumsHi: 'k.........',
+      extra: { pulse: '1:5 b2:5' },
+    },
+  },
+  form: 'intro A A:orn B A:thirds C B:swap A:canon',
+};
+export default theme;

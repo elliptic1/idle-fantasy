@@ -9,9 +9,9 @@ import type { ThemeId } from '../src/music/types.ts';
 const BATTLE: ThemeId[] = ['battle', 'seaBattle', 'guardian', 'seaGuardian'];
 const SHORT: ThemeId[] = [...BATTLE, 'prologue', 'camp', ...THEME_IDS.filter(id => splitVariant(id).kind === 'battle')];
 
-test('all 25 hand-written themes are registered, plus a night and a battle version of the 11 regions', () => {
-  assert.equal(BASE_THEME_IDS.length, 25);
-  assert.equal(THEME_IDS.length, 25 + 22);
+test('all 32 hand-written themes are registered, plus a night and a battle version of the 18 regions', () => {
+  assert.equal(BASE_THEME_IDS.length, 32);
+  assert.equal(THEME_IDS.length, 32 + 36);
   for (const id of THEME_IDS) assert.equal(THEMES[id].id, id);
 });
 

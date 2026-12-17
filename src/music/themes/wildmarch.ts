@@ -1,0 +1,76 @@
+import type { ThemeDef } from '../types';
+
+// The Wildmarch (Lv 11-20): C Mixolydian, a jig in 6/8. The flat 7th (Bb) gives the open, folk
+// swagger of the frontier. A quotes the leitmotif's head in jig rhythm. B turns to the relative
+// A minor; C climbs through a secondary dominant (V/ii) and a borrowed bIII, home on a borrowed V7.
+const theme: ThemeDef = {
+  id: 'wildmarch',
+  title: 'The Wildmarch',
+  tonic: 'C',
+  mode: 'mixolydian',
+  bpm: 192,
+  meter: { beats: 6, unit: 8, steps: 1, groups: [3, 3] },
+  verb: 0.18,
+  echo: 0.1,
+  mood: 'Bold and rustic: a frontier jig with a flat seventh',
+  motif: 'Head of the leitmotif in jig rhythm (A); its rising fifth answered a step lower in A minor (B); the turn sung over V/ii (C).',
+  channels: [
+    { role: 'lead', inst: 'reed', vol: 0.75, pan: 0.15, octave: 5, alt: 'accordion' },
+    { role: 'counter', inst: 'pluck', vol: 0.5, pan: -0.3, octave: 4 },
+    { role: 'pad', inst: 'strings', vol: 0.5, voices: 3, octave: 4 },
+    { role: 'bass', inst: 'pickbass', vol: 0.85 },
+    { role: 'arp', inst: 'koto', vol: 0.3, pan: -0.4, octave: 4 },
+    { role: 'drums', inst: 'tri', vol: 0.5 },
+    { role: 'drums', inst: 'tri', vol: 0.34, layer: 1 },
+    { role: 'perc', inst: 'marimba', vol: 0.34, layer: 2, id: 'drive', octave: 3, pan: 0.3 },
+  ],
+  sections: {
+    intro: {
+      bars: 2,
+      chords: 'I | VII',
+      bass: 'R:3 5:3',
+      arp: '0 1 2 0^ 2 1',
+      drums: 'k.bs.b',
+    },
+    A: {
+      bars: 8,
+      chords: 'I | IV | VII | I | vi | v | IV VII | I',
+      lead: "1:2 5:1 4:1 3:1 4:1 | 5:3 6:1 5:2 | 4:2 2:1 7,:2 2:1 | 3:2 1:1 5,:3 | 6:2 5:1 6:1 1':2 | 7:3 5:3 | 6:2 4:1 4:2 2:1 | 1:6",
+      counter: 'guide',
+      bass: 'R:2 5:1 8:2 5:1',
+      arp: '0 1 2 0^ 2 1',
+      drums: 'k.bs.b',
+      fill: 'k.ssss',
+      drumsHi: 'hhhhhh',
+      extra: { drive: '1:3 5:3' },
+    },
+    B: {
+      tonic: 'A',
+      mode: 'aeolian',
+      bars: 8,
+      chords: 'i | VI | VII | i | iv | i | VI VII | VII',
+      lead: "5:2 4:1 3:2 1:1 | 3:3 2:1 3:2 | 4:2 5:1 4:2 2:1 | 1:3 r:3 | 4:2 6:1 1':2 6:1 | 5:3 3:3 | 1:2 3:1 2:2 7,:1 | 2:3 7,:3",
+      counter: 'thirds',
+      bass: 'R:3 5:3',
+      arp: '0 2 1 0^ 2 1',
+      drums: 'k..s..',
+      fill: 'k.s.ss',
+      drumsHi: 'p.pp.p',
+      extra: { drive: '1:2 5:1 1:2 5:1' },
+    },
+    C: {
+      bars: 8,
+      chords: 'I | vi | V/ii | ii | IV | bIII | VII | V7',
+      lead: "5:2 1':1 5:2 3:1 | 6:3 5:2 3:1 | 6:2 3:1 #1:3 | 2:3 4:2 6:1 | 1':3 6:3 | b3':2 7:1 5:3 | 4:2 2:1 4:3 | 2:3 #7,:3",
+      counter: 'sixths',
+      bass: 'R:2 5:1 8:2 A:1',
+      arp: '0 1 2 1 0^ 2',
+      drums: 'k.bs.bk.ss.b',
+      fill: 'ssssss',
+      drumsHi: 'hhohho',
+      extra: { drive: '1:3 5:3' },
+    },
+  },
+  form: 'intro A A:orn B A:thirds C B:swap A:canon C:up2,prep A',
+};
+export default theme;

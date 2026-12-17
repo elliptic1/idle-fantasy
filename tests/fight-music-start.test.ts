@@ -70,7 +70,7 @@ test('director: a real world ambience (musicContextOf) for a normal foe goes str
   } as unknown as Parameters<typeof musicContextOf>[0];
   const d = new Director();
   d.update(musicContextOf({ ...amb, inBattle: false, battleKind: 'none' } as typeof amb) as unknown as MusicContext, 0);
-  assert.equal(d.update(musicContextOf(amb) as unknown as MusicContext, 0.02).theme, 'meadowBattle');
+  assert.equal(d.update(musicContextOf(amb) as unknown as MusicContext, 0.02).theme, 'homelandBattle', 'a new land plays its own tune first, and its fight version');
 });
 
 test('director: back-to-back fights stay on the battle theme; only after the hold does exploration resume', () => {

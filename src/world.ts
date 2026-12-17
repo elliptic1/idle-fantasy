@@ -57,7 +57,7 @@ import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
-import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
+import { AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
 import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
@@ -341,6 +341,8 @@ export interface Ambience {
   mix: number;
   /** 0..1 toward the neighbour region (0.5 on the border). */
   regionMix: number;
+  /** Monster level of the ground here (1 at home .. 60 at the far side) and whether it is an island: the land's music. */
+  level: number; island: boolean;
   danger: number; power: number; atSea: boolean; inTown: boolean; port: boolean; inDungeon: boolean; dread: boolean;
   inBattle: boolean; battleKind: 'none' | 'normal' | 'dungeon' | 'guardian'; boss: boolean;
   /** Up in the airship (airship.ts): the flight theme plays. */
@@ -803,6 +805,8 @@ export class World {
   region = -1;
   placeName = '';
   placeLevel = 0;
+  /** On a landmass other than home's (the Sunlit Isles music). */
+  private island = false;
   palette = 0;
   /** World events for optional modules (quests); see bigworld/events.ts. */
   readonly events = new EventBus();
@@ -1326,6 +1330,10 @@ export class World {
     this.checkCampDetour();
     this.inDread = dread(this.game.seed, this.pos) > 0.3;
     this.placeLevel = danger(this.game.seed, this.pos, this.planet.spawn);
+    // ponytail: islands count only once the sea grid exists (built by the first sea trip, which is how
+    // islands are reached); before that every shore reads as the home continent.
+    const seed = this.game.seed;
+    this.island = !this.boat && seaGridReady(seed) && (() => { const l = landOf(seed, this.pos); return l >= 0 && l !== landOf(seed, this.planet.spawn); })();
     this.power = partyPower(this.game);
     this.game.level = encounterLevel(this.placeLevel, this.power);
     this.game.land = this.placeLevel;   // XP is measured against the lands' own level (economy.xpFoeLevel)
@@ -1899,7 +1907,7 @@ export class World {
     const b = this.battle;
     return {
       region: this.region, neighbor: other, biome: this.musicBiome < 0 ? this.palette : this.musicBiome, neighborBiome: this.musicBiome < 0 ? this.palette : this.musicOther,
-      mix: Math.round(this.musicMix * 1000) / 1000, regionMix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, power: this.power, atSea: this.boat && !this.inside, inTown: (this.inTown && !this.flight) || this.inside?.plan.kind === 'town',
+      mix: Math.round(this.musicMix * 1000) / 1000, regionMix: Math.round(mix * 1000) / 1000, danger: this.placeLevel, level: displayLevel(this.placeLevel), island: this.island, power: this.power, atSea: this.boat && !this.inside, inTown: (this.inTown && !this.flight) || this.inside?.plan.kind === 'town',
       port: this.inside ? this.inside.plan.theme === 'port' : this.inPort, inDungeon: this.inside?.plan.kind === 'dungeon', dread: this.inDread,
       inBattle: !!b, battleKind: !b ? 'none' : b.foe.guardian ? 'guardian' : b.foe.interior ? 'dungeon' : 'normal', boss: !!b?.foe.boss,
       flying: !!this.flight && !this.inside,

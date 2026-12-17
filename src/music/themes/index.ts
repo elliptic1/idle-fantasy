@@ -26,9 +26,17 @@ import guardian from './guardian';
 import seaGuardian from './seaGuardian';
 import rain from './rain';
 import airship from './airship';
+import homeland from './homeland';
+import wildmarch from './wildmarch';
+import oldkingdoms from './oldkingdoms';
+import fallen from './fallen';
+import strange from './strange';
+import lastdark from './lastdark';
+import isles from './isles';
 
 const BASE: Record<BaseThemeId, ThemeDef> = {
   title, prologue, camp, meadow, forest, desert, swamp, snow, volcanic, shoals, steppe, crater, veil, dread, maelstrom, ocean, town, port, dungeon, battle, seaBattle, guardian, seaGuardian, rain, airship,
+  homeland, wildmarch, oldkingdoms, fallen, strange, lastdark, isles,
 };
 /** The hand-written themes. */
 export const BASE_THEME_IDS = Object.keys(BASE) as BaseThemeId[];
