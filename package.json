@@ -16,12 +16,10 @@
     "@capacitor/ios": "^8.6.3",
     "@capacitor/local-notifications": "8.3.1",
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
-    "@fontsource/pixelify-sans": "^5.3.1",
-    "three": "^0.187.0"
+    "@fontsource/pixelify-sans": "^5.3.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
-    "@types/three": "^0.187.0",
     "node-web-audio-api": "^2.3.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

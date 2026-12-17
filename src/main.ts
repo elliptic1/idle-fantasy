@@ -1,4 +1,3 @@
-import { batterySaver, cycleGraphics, graphicsLabel, cycleLight } from './dimensional/mode';
 import { Capacitor } from '@capacitor/core';
 import { xpHereInfo, xpFloatText } from './xphint';
 import { paintFrontPortrait } from './hero-front';
@@ -2461,7 +2460,6 @@ function showSettings() {
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => game.battleMusic !== false ? 'Battle music: on' : 'Battle music: off', () => { game.battleMusic = game.battleMusic === false; setBattleMusic(game.battleMusic); sfx('select'); analytics.settingChange('battle_music', game.battleMusic); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
-    toggle(graphicsLabel, cycleGraphics),
     toggle(() => fpsOn ? 'FPS meter: on' : 'FPS meter: off', () => { fpsOn = !fpsOn; storage.setItem(FPS_KEY, fpsOn ? '1' : '0'); fpsSince = 0; sfx('select'); }),
     toggle(() => vfxReduced() ? 'Spell effects: reduced' : 'Spell effects: full', () => { setVfxReduced(!vfxReduced()); sfx('select'); analytics.settingChange('spell_effects', vfxReduced() ? 'reduced' : 'full'); }),
     // t381u: optional idle helper, off by default: buy affordable stock when the party visits an armory.
@@ -2490,7 +2488,7 @@ function showSettings() {
   privacy.rel = 'noopener noreferrer';
   body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy ' + appVersionLabel + ' · free to play, no ads, no accounts. Optional purchases on Android only.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
-  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button), button('Rotate sun', 'nav-action', () => showNotice({ title: cycleLight(), detail: 'Enhanced 3D lighting preview' }))); });
+  void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button)); });
   content.append(body);
   close.focus();
 }
@@ -3132,7 +3130,7 @@ function tickFps(now: number) {
   fpsEl.textContent = world.interior ? `${fps} fps` : `${fps} fps · q${q.lvl} · ${Math.round(q.far / 10) * 10}`;
   fpsEl.toggleAttribute('data-slow', fps < 50);
 }
-let drawFailed = false, lastPaint = -Infinity;
+let drawFailed = false;
 function frame(now: number) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - previous) / 1000));
@@ -3171,8 +3169,6 @@ function frame(now: number) {
   // A draw that throws must not freeze the picture for good while the walk goes on (Todd 2026-12-14: a
   // missing biome light threw every frame): the next frame starts from a clean canvas state, and the
   // first few causes go to analytics so the next one is found without a phone attached.
-  if (batterySaver() && now - lastPaint < 31) return;
-  lastPaint = now;
   try {
     if (drawFailed) canvas.getContext('2d')?.reset?.();
     world.draw();
