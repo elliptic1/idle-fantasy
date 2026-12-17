@@ -508,6 +508,8 @@ interface Battle {
   bossTurn: number; bossLast: BossMove | null; enraged: boolean;
 }
 
+const validVector = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
+
 export class World {
   readonly ctx: Context;
   readonly planet: Planet;
@@ -879,8 +881,7 @@ export class World {
     this.hf = new Heightfield(game.seed);
     try { this.zoomGoal = this.zoom = clamp(Number(localStorage.getItem(ZOOM_KEY) ?? 0) || 0, ZOOM_CHASE, 1); } catch { /* private mode */ }
     const w = game.world;
-    const valid = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.hypot(...(v as number[])) > 0.5;
-    if (!w || !valid(w.p) || !valid(w.f)) {
+    if (!w || !validVector(w.p) || !validVector(w.f)) {
       const at = placeForRegion(game.seed, Math.round(game.legacy?.region ?? 0));
       game.world = { p: at.p, f: at.f };
     } else {
@@ -893,19 +894,11 @@ export class World {
     // t381u: every armory the party knows of is on the Map (rumoured if not reached yet).
     for (let t = 1; t <= armoryState(game).known; t++) { const a = armoryOf(game.seed, t); if (a) this.explorer.addRumour(a.place.id); }
     const pole = game.world!.pole;
-    this.pole = valid(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
+    this.pole = validVector(pole) ? norm(pole!) : norm(cross(this.pos, this.heading));
     game.world!.pole = this.pole;
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    this.syncShip();
-    this.boat = this.aboard || (this.deepUnder() && this.kindAt(this.pos) !== WaterKind.Ocean);
-    this.boatT = this.boat ? 1 : 0;
-    const fl = game.world!.flight;
-    if (fl && valid(fl.to)) {
-      const land = valid(fl.land) ? norm(fl.land!) : undefined, route = Array.isArray(fl.route) ? fl.route.filter(valid).map(q => norm(q)) : [];
-      this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1, land, route: land && route.length ? route : land ? [land] : [] };
-    } else game.world!.flight = undefined;
-    if (game.world!.airship && !valid(game.world!.airship.p)) game.world!.airship = undefined;
+    this.restoreTravel();
     this.checkRegion(true);
     // Closed the app inside an interior: resume at the start of that floor.
     const inside = game.world!.inside;
@@ -1011,11 +1004,15 @@ export class World {
     this.explorer = new Explorer(this.game.seed, w);
     // Its long coarse strides know no rivers or lava (baseTerrain): never left standing in either.
     rescueParty(this.game.seed, w, true);
-    this.jump(w.p, w.f);
+    this.relocate(w.p, w.f, true);
   }
 
   /** Teleport (fast travel / v1 map). Keeps fog, journal and found places. */
   jump(p: V3, f: V3) {
+    this.relocate(p, f, false);
+  }
+
+  private relocate(p: V3, f: V3, resume: boolean) {
     const w = this.game.world!;
     w.p = p; w.f = tangent(p, f);
     this.camUp = w.f;   // land facing the way on (no turn-in-place after a warp or a doorway)
@@ -1027,14 +1024,14 @@ export class World {
     if (this.inside) { this.inside = null; this.game.world!.inside = undefined; }
     this.chart.rebuild(this.chartFocus());
     this.walkChart.rebuild(this.chartFocus());
-    // [ports] Fast travel at sea: the crew sails the ship back to the harbour it set out from.
-    const wv = this.game.world!;
-    if (wv.voyage) { wv.ship = { ...wv.voyage.from }; wv.voyage = undefined; this.waterKey = ''; }
     this.sea = null; this.seaHit = null; this.dockNear = null;
-    this.boat = this.deepUnder(p) && this.kindAt(p) !== WaterKind.Ocean; this.boatT = this.boat ? 1 : 0;
-    // Fast travel mid-flight: the airship sets down at its landing and waits there.
-    if (this.flight) this.game.world!.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, this.game.world!.vehicles, false) ?? p };
-    this.flight = null; this.game.world!.flight = undefined;
+    // Only a teleport abandons a crossing. Offline travel already saved the remaining route.
+    if (!resume) {
+      if (w.voyage) { w.ship = { ...w.voyage.from }; w.voyage = undefined; this.waterKey = ''; }
+      if (this.flight) w.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, w.vehicles, false) ?? p };
+      w.flight = undefined;
+    }
+    this.restoreTravel();
     this.sidestep.reset(); this.haulRig.release(); this.shove = null;
     this.reset();
     this.checkRegion(true);
@@ -3391,7 +3388,24 @@ export class World {
   private get freeSea() { const d = this.game.world!.dest, f = this.sailForce; return !!d && !!f && f.id === d.id && freeSail(f); }
   /** May the party be out on the open sea now: aboard, or sailing free. */
   private get afloatOk() { return this.aboard || this.freeSea; }
-  private deepUnder(p = this.pos) { const k = this.kindAt(p); return k === WaterKind.Lake || k === WaterKind.Ocean; }
+  /** Set the first frame from the saved position, before any boarding or wading animation. */
+  private restoreTravel() {
+    const game = this.game;
+    this.flight = null;
+    const fl = game.world!.flight;
+    if (fl && validVector(fl.to)) {
+      const land = validVector(fl.land) ? norm(fl.land!) : undefined, route = Array.isArray(fl.route) ? fl.route.filter(validVector).map(q => norm(q)) : [];
+      this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1, land, route: land && route.length ? route : land ? [land] : [] };
+    } else game.world!.flight = undefined;
+    if (game.world!.airship && !validVector(game.world!.airship.p)) game.world!.airship = undefined;
+    this.syncShip(true);
+    const under = this.kindAt(this.pos);
+    this.boat = !this.flight && (this.aboard || under === WaterKind.Lake);
+    this.vessel = this.aboard ? 'ship' : vesselFor(under) ?? 'ship';
+    this.boatT = this.boat ? 1 : 0;
+    this.deck = null;
+    this.wade = !this.flight && !this.boat && under === WaterKind.Shallow ? this.depthAt(this.pos) : 0;
+  }
   /** How the party travels right now. */
   get travelMode(): Mode { return this.flight ? 'air' : this.boat ? this.vessel : this.wade > 0.05 ? 'wade' : 'foot'; }
   get vehicles() { return this.game.world!.vehicles ?? {}; }
@@ -3466,14 +3480,16 @@ export class World {
    * (the shipwright's reveal, or an old save that has it) it docks at the harbour nearest the party on its
    * own landmass; an old save out at sea in the free boat of old sails on to the nearest harbour.
    */
-  private syncShip() {
+  private syncShip(restoring = false) {
     const w = this.game.world!, seed = this.game.seed;
     if (!has(w.vehicles, 'ship')) { w.ship = undefined; w.voyage = undefined; return; }
-    if (w.voyage || (w.ship && Array.isArray(w.ship.p) && w.ship.p.length === 3 && w.ship.p.every(Number.isFinite))) return;
+    if (w.voyage) return;
+    // Older resumes could return the ship to port while leaving the party in open water.
+    if (w.ship && validVector(w.ship.p) && (!restoring || this.flight || w.inside || this.kindAt(this.pos) !== WaterKind.Ocean)) return;
     const d = w.dest, got = settleShip(seed, this.pos, this.kindAt(this.pos) === WaterKind.Ocean && !this.flight && !this.inside, d && Array.isArray(d.p) ? d.p : undefined);
     if (!got) return;
     this.sea = null; this.waterKey = '';
-    if ('voyage' in got) { w.voyage = got.voyage; this.decide('sea', `an old save at sea: sail on to ${got.voyage.name}`); return; }
+    if ('voyage' in got) { w.ship = undefined; w.voyage = got.voyage; this.decide('sea', `an old save at sea: sail on to ${got.voyage.name}`); return; }
     w.ship = got.ship;
     const h = harbourOf(seed, got.ship);
     this.decide('sea', `the ship docks at ${h?.name ?? 'a harbour'}`);

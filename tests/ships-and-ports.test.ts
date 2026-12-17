@@ -257,3 +257,47 @@ test('live: an old save with the ship but no berth docks it at the nearest harbo
   const goal = W.seaGoal(g.world!.dest) as V3 | null;
   assert.ok(goal && tiles(goal, harbourAt(SEED, h).p) < 1, 'the walk goes to the ship first');
 });
+
+test('resume during an offline crossing shows the ship immediately and keeps the remaining route', async () => {
+  const { a, A, B } = fixture();
+  const g = game(A, walk(B, tangent(A, B), 40).p);
+  g.world!.ship = { h: a.id, p: A };
+  const { w, W } = await live(g);
+  offlineWalk(g, 3600, 1e12, 600, { coarse: true });
+  const voyage = g.world!.voyage;
+  assert.ok(voyage);
+  w.resync();
+  assert.equal(w.travelMode, 'ship');
+  assert.equal(W.boatT, 1);
+  assert.equal(g.world!.voyage, voyage);
+  assert.equal(g.world!.ship, undefined);
+  w.jump(A, tangent(A, B));
+  assert.equal(g.world!.voyage, undefined);
+  assert.deepEqual(g.world!.ship, voyage.from);
+});
+
+test('reopening a stranded save reunites the party with its docked ship', async () => {
+  const { a, A, B } = fixture();
+  const mid = walk(A, tangent(A, B), 20).p;
+  const g = game(mid, B);
+  g.world!.ship = { h: a.id, p: A };
+  const { w } = await live(g);
+  assert.equal(w.kindAt(mid), WaterKind.Ocean);
+  assert.equal(w.travelMode, 'ship');
+  assert.ok(g.world!.voyage);
+  assert.equal(g.world!.ship, undefined);
+});
+
+test('opening in the shallows shows wading depth before the first update', async () => {
+  const { a, A, B } = fixture();
+  const g = game(A, B);
+  g.world!.ship = { h: a.id, p: A };
+  const { w } = await live(g);
+  const shore = Array.from({ length: 40 }, (_, i) => walk(A, tangent(A, B), i / 2).p)
+    .find(p => w.kindAt(p) === WaterKind.Shallow);
+  assert.ok(shore);
+  g.world!.p = shore;
+  const reopened = await live(g);
+  assert.equal(reopened.w.travelMode, 'wade');
+  assert.equal(g.world!.ship?.h, a.id);
+});
