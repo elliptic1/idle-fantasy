@@ -281,6 +281,8 @@ export const STUCK_LONG = 45, STUCK_LONG_NET = 8;
  * fixed tile count mistook for progress; going round in circles never reaches this share.
  */
 export const STUCK_EFFICIENCY = 0.15;
+/** Resting in an explored area: within this many tiles of its heart the party roams freely. */
+export const REST_ROAM = 12;
 /** From this escalation level on (after replan, other side, the group in the way, side goals dropped), shove. */
 export const SHOVE_LEVEL = 5;
 /** A shove: walk to a point this many tiles out on a fixed heading, for at most this long (s). */
@@ -2272,7 +2274,9 @@ export class World {
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
       else if (!climbing && this.campDetour && angle(this.campDetour.p, this.pos) * RADIUS < 40) { target = this.campDetour.p; why = 'goal'; this.wander = null; label = `camp ${this.campDetour.name}`; }   // the last stretch to the camp
       else if (way) { target = way; why = 'route'; this.wander = null; label = 'long route waypoint'; }   // round a big range: the long route's next waypoint
-      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40 && !this.destParked(dest)) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
+      // Resting in an explored area (Todd 2026-12-16): near its heart the party roams (wander, below)
+      // rather than aim at the heart itself, which, never standing still, it only ever circled.
+      else if (dest && Array.isArray(dest.p) && angle(dest.p, this.pos) * RADIUS < 40 && !this.destParked(dest) && !this.restRoaming(dest)) { target = dest.p; label = `last stretch to ${dest.name}`; }   // the last stretch: route right to it
       else if (!parked && (this.detourSide || this.bent || (this.path.length && this.pathFor === 'course'))) { this.wander = null; label += ' (detour)'; }   // walking round a range: no side trips until the way on is open
       else if (!parked && (this.checkCourse(target, why), this.detourSide || this.bent)) { this.wander = null; label += ' (detour)'; }
       else if (climbing) { this.wander = null; label += ' (on the mountain path)'; }   // [mountain-wide] up or down the switchback, no side trips
@@ -2522,6 +2526,16 @@ export class World {
   /** The long window (STUCK_LONG): back and forth between two goals, a few tiles each way, gets nowhere either. */
   private stuckLong: { p: V3; t: number } | null = null;
   private stuckLevel = 0;
+  /** Resting in an explored area: walking back to its heart (out past REST_ROAM, until within a third of it). */
+  private restBack = false;
+  /** Resting in an explored area and free to roam near its heart (not walking back to it): see REST_ROAM. */
+  private restRoaming(d: NonNullable<WorldSave['dest']>) {
+    if (d.id !== 'explore:rest' || !Array.isArray(d.p)) return false;
+    const left = angle(d.p, this.pos) * RADIUS;
+    if (left > REST_ROAM) { if (!this.restBack) this.wander = null; this.restBack = true; }
+    else if (left < REST_ROAM / 3) this.restBack = false;
+    return !this.restBack;
+  }
   /** Escalated past every re-plan and still circling: walk one fixed heading for a few seconds (shove). */
   private shove: { q: V3; until: number } | null = null;
   /** Shoves so far (each tries the next heading round, so a dead end is not tried twice in a row). */

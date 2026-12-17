@@ -193,3 +193,24 @@ test('escalated past every re-plan: the party is shoved along a fixed heading an
     assert.ok(angle(W.shove.q, first) * RADIUS > 3, `seed ${seed}: the next shove tries another heading`);
   }
 });
+
+// Todd 2026-12-16 (screenshot: "Explored The Grey Main · resting", the party walking round and round).
+// Resting at an explored area's heart, the last stretch aimed at the heart itself; never standing
+// still, the party circled it (and the stuck detector is off there). Near the heart it now roams.
+test('resting in an explored area: the party roams near the heart instead of circling it', async () => {
+  const { REST_ROAM } = await import('../src/world');
+  for (const seed of [7, 11, 4242]) {
+    const { w, W, g } = setup(seed, 40, 0, true);
+    W.enemy = null;
+    const c = W.pos as V3;
+    g.world!.explore = { c, r: 30, name: 'Test Downs', n: 9, done: 1, paid: 1 } as never;
+    g.world!.dest = { id: 'explore:rest', name: 'Test Downs', p: c };
+    let far = 0;
+    for (let f = 0; f < 30 * 40; f++) { w.update(DT, 0); W.battle = null; far = Math.max(far, angle(c, W.pos) * RADIUS); }
+    const log = (W.dlog as DecideLog).entries().filter(x => x.kind === 'target').map(x => x.msg);
+    const back = log.filter(m => /last stretch to Test Downs/.test(m)).length;
+    assert.ok(back <= 10, `seed ${seed}: turned back to the heart ${back} times in 40 s (flip-flopping at the edge)\n${log.join('\n')}`);
+    assert.ok(far > 4, `seed ${seed}: stayed within ${far.toFixed(1)} tiles of the heart (circling it)`);
+    assert.ok(far < REST_ROAM + 25, `seed ${seed}: roamed ${far.toFixed(1)} tiles away`);
+  }
+});
