@@ -46,6 +46,18 @@ def release_running():
     return any(r['event'] != 'schedule' and r['status'] != 'completed' for r in runs)
 
 
+def main_release_succeeded(ver):
+    """True if v<ver>'s release.yml run on main succeeded (so we never pick a develop build)."""
+    try:
+        sha = subprocess.run(['git', 'rev-list', '-n1', f'v{ver}'], capture_output=True, text=True, check=True).stdout.strip()
+        runs = json.loads(subprocess.run(['gh', 'run', 'list', '--workflow', 'release.yml', '--branch', 'main',
+                                          '--commit', sha, '--limit', '10', '--json', 'event,status,conclusion'],
+                                         capture_output=True, text=True, check=True).stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return True
+    return any(r['event'] != 'schedule' and r['status'] == 'completed' and r['conclusion'] == 'success' for r in runs)
+
+
 def decide(now=None):
     """Returns (version to send or None, reason)."""
     now = now or datetime.now(timezone.utc)
@@ -68,8 +80,13 @@ def decide(now=None):
         return None, f'::warning::Apple rejected iOS {floor}: holding the queue until a fix is merged (see App Store Connect)'
     pick = None
     for ver in queued:
-        states = [b['attributes']['processingState'] for b in sub.call(
-            'GET', f'builds?filter[app]={aid}&sort=-uploadedDate&limit=5&filter[preReleaseVersion.version]={ver}')['data']]
+        if not main_release_succeeded(ver):
+            continue
+        min_build = sub.tag_build_code(ver)
+        builds = sub.call(
+            'GET', f'builds?filter[app]={aid}&sort=-uploadedDate&limit=20&filter[preReleaseVersion.version]={ver}')['data']
+        states = [b['attributes']['processingState'] for b in builds
+                  if min_build is None or (b['attributes'].get('version', '').isdigit() and int(b['attributes']['version']) >= min_build)]
         if 'VALID' in states:
             pick = ver
             break
@@ -100,7 +117,7 @@ def main():
         f.write(f'\n**App Store queue:** {why.removeprefix("::warning::")}\n')
     if ver and not a.dry_run:
         try:
-            sid = sub.ios_prepare(ver)
+            sid = sub.ios_prepare(ver, min_build=sub.tag_build_code(ver))
         except sub.NotNow as e:
             print(f'not sent, trying again next hour: {e}')
             return

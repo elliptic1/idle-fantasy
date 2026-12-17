@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// The store version for a release (release.yml). One version on both stores; every merge to main bumps the patch.
+// The store version for a release (release.yml).
 //   - HEAD already has a vX.Y.Z tag (a re-run): that version again.
 //   - else: the newest vX.Y.Z tag with patch + 1, or package.json "version" when that is higher
 //     (edit package.json to 1.2.0 / 2.0.0 to bump minor / major).
-// Build number (Android versionCode = iOS CFBundleVersion) = major*1e6 + minor*1e4 + patch, e.g. 1.1.2 -> 1010002:
-// derived from the version, so it only goes up and never depends on a workflow's run counter.
-// Prints GitHub output lines: version=1.1.2  code=1010002  prev=v1.1.1
+// Build number (Android versionCode = iOS CFBundleVersion):
+//   - With --run <n> (or GITHUB_RUN_NUMBER in release.yml): 10_000_000 + n, so every develop and main
+//     build gets a strictly increasing code above all earlier store builds without colliding.
+//   - Without a run number: major*1e6 + minor*1e4 + patch.
+// Prints GitHub output lines: version=1.1.2  code=10000036  prev=v1.1.1
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +16,12 @@ const parse = (s) => s.replace(/^v/, '').split('.').map(Number);
 const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const SEMVER = /^v\d+\.\d+\.\d+$/;
 
-export const buildNumber = (v) => { const [M, m, p] = parse(v); return M * 1_000_000 + m * 10_000 + p; };
+export const buildNumber = (v, run = 0) => {
+  const n = Number(run);
+  if (Number.isFinite(n) && n > 0) return 10_000_000 + n;
+  const [M, m, p] = parse(v);
+  return M * 1_000_000 + m * 10_000 + p;
+};
 
 /** floor: package.json version; tags: every tag; headTags: tags on HEAD. Returns { version, prev }. */
 export function nextVersion(floor, tags, headTags = []) {
@@ -29,7 +36,9 @@ export function nextVersion(floor, tags, headTags = []) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).split('\n').filter(Boolean);
+  const runIdx = process.argv.indexOf('--run');
+  const run = runIdx >= 0 ? process.argv[runIdx + 1] : process.env.GITHUB_RUN_NUMBER;
   const floor = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const { version, prev } = nextVersion(floor, git('tag', '-l', 'v*'), git('tag', '--points-at', 'HEAD'));
-  console.log(`version=${version}\ncode=${buildNumber(version)}\nprev=${prev}`);
+  console.log(`version=${version}\ncode=${buildNumber(version, run)}\nprev=${prev}`);
 }

@@ -14,7 +14,7 @@ Apple approved the last one: scripts/apple-queue.py (hourly) sends them with ios
 Re-runnable: a store that already has this version is skipped (play=no).
 Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, PLAY_SERVICE_ACCOUNT_JSON. Needs pyjwt, cryptography, requests, google-auth.
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
 
 import jwt, requests
@@ -69,21 +69,61 @@ def st(v):
     return v['attributes']['appStoreState']
 
 
-def find_build(aid, version, wait=True):
-    """`version`'s newest VALID build; with wait, up to 45 min for processing."""
-    deadline = time.time() + 45 * 60
+def tag_build_code(version):
+    """Build number recorded on annotated tag v<version> ('build:<n>'), or None for legacy tags."""
+    out = subprocess.run(['git', 'tag', '-l', '--format=%(contents)', f'v{version}'],
+                         capture_output=True, text=True).stdout
+    m = re.search(r'\bbuild:(\d+)\b', out)
+    return int(m.group(1)) if m else None
+
+
+def find_build(aid, version, wait=True, min_build=None, exact_build=None, timeout_min=45):
+    """`version`'s newest VALID build matching optional build-number filter."""
+    deadline = time.time() + timeout_min * 60
     while True:
-        res = call('GET', f'builds?filter[app]={aid}&sort=-uploadedDate&limit=10&filter[preReleaseVersion.version]={version}')
+        qs = f'builds?filter[app]={aid}&sort=-uploadedDate&limit=20&filter[preReleaseVersion.version]={version}'
+        if exact_build is not None:
+            qs += f'&filter[version]={exact_build}'
+        res = call('GET', qs)
         for b in res['data']:
+            bv = b['attributes'].get('version', '')
+            if min_build is not None and (not bv.isdigit() or int(bv) < min_build):
+                continue
             s = b['attributes']['processingState']
             if s == 'VALID':
                 return b
             if s in ('FAILED', 'INVALID'):
-                raise RuntimeError(f'iOS build {version} ({b["attributes"]["version"]}) is {s}')
+                raise RuntimeError(f'iOS build {version} ({bv}) is {s}')
         if not wait or time.time() > deadline:
             return None
         print('waiting for the iOS build to finish processing...')
         time.sleep(60)
+
+
+def testflight_distribute(version, build_code, notes_file=None):
+    """Wait for a develop build to process, set TestFlight 'What to Test', and attach to internal groups."""
+    aid = app_id()
+    build = find_build(aid, version, wait=True, exact_build=str(build_code), timeout_min=30)
+    if not build:
+        raise RuntimeError(f'TestFlight build {version} ({build_code}) did not finish processing in time')
+    bid = build['id']
+    if notes_file and os.path.exists(notes_file):
+        notes = open(notes_file, encoding='utf-8').read().strip() or 'Internal testing build.'
+        locs = call('GET', f'builds/{bid}/betaBuildLocalizations')['data']
+        en = [l for l in locs if l['attributes'].get('locale') == 'en-US']
+        if en:
+            call('PATCH', f'betaBuildLocalizations/{en[0]["id"]}', {'data': {
+                'type': 'betaBuildLocalizations', 'id': en[0]['id'], 'attributes': {'whatsNew': notes}}})
+        else:
+            call('POST', 'betaBuildLocalizations', {'data': {
+                'type': 'betaBuildLocalizations', 'attributes': {'locale': 'en-US', 'whatsNew': notes},
+                'relationships': {'build': {'data': {'type': 'builds', 'id': bid}}}}})
+    groups = call('GET', f'apps/{aid}/betaGroups?filter[isInternalGroup]=true&limit=50')['data']
+    for g in groups:
+        if not g['attributes'].get('hasAccessToAllBuilds', False):
+            call('POST', f'betaGroups/{g["id"]}/relationships/builds',
+                 {'data': [{'type': 'builds', 'id': bid}]}, ok=(200, 204, 409))
+    print(f'TestFlight internal build {version} ({build_code}) ready ({len(groups)} internal group(s))')
 
 
 def ios_notes(live, version):
@@ -101,7 +141,7 @@ def ios_notes(live, version):
         return 'Bug fixes and polish.'
 
 
-def ios_prepare(version):
+def ios_prepare(version, min_build=None):
     """Get `version` ready to send for review. Returns (submission id, version) or None if already submitted."""
     aid = app_id()
     versions = ios_versions(aid)
@@ -112,7 +152,7 @@ def ios_prepare(version):
     newer = [v for v in versions if st(v) in IN_FLIGHT | LIVE and vt(v['attributes']['versionString']) > vt(version)]
     if newer:
         raise SystemExit(f'App Store already has a newer version {newer[0]["attributes"]["versionString"]}: not submitting {version}')
-    build = find_build(aid, version)
+    build = find_build(aid, version, min_build=min_build)
     if not build:
         raise NotNow(f'iOS build {version} has not finished processing')
 
@@ -195,10 +235,18 @@ def play_production_versions(s=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('step', choices=['prepare'])
+    ap.add_argument('step', choices=['prepare', 'testflight'])
     ap.add_argument('--version', required=True)
+    ap.add_argument('--build', help='build number for testflight')
+    ap.add_argument('--notes', help='path to What to Test file for testflight')
     ap.add_argument('--out', default='/dev/stdout', help='file to append play= to')
     a = ap.parse_args()
+
+    if a.step == 'testflight':
+        if not a.build:
+            sys.exit('--build is required for testflight')
+        testflight_distribute(a.version, a.build, a.notes)
+        return
 
     tags = subprocess.run(['git', 'tag', '-l', 'v*'], capture_output=True, text=True).stdout.split()
     newest = max((t[1:] for t in tags if t.count('.') == 2 and t[1:].replace('.', '').isdigit()), key=vt)

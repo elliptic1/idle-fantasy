@@ -292,19 +292,24 @@ test('a long bullet that does not fit is skipped, the shorter ones after it stil
   assert.deepEqual(notes.split('\n'), ['• ' + 'A'.repeat(60), '• ' + 'C'.repeat(60), '• And more.']);
 });
 
-test('every push to main: Google Play at once, the App Store in a daily batch, no test gate', () => {
+test('develop goes to internal testing; main goes to Google Play and the App Store daily batch, no test gate', () => {
   const yml = read('.github/workflows/release.yml');
   const on = yml.slice(yml.indexOf('\non:'), yml.indexOf('\nconcurrency:'));
-  assert.match(on, /push:\s*\n\s*branches: \[main\]/);
+  assert.match(on, /push:\s*\n\s*branches: \[main, develop\]/);
   assert.match(yml, /cancel-in-progress:\s*false/);
   assert.doesNotMatch(yml, /--test-shard=|npm test|tsx --test/, 'no test gate');
-  // Play gets a version only after both builds succeeded, after the canonical check.
+  // Internal testing: develop uploads Android to Play internal track and sets TestFlight notes/groups.
+  const internalSub = yml.slice(yml.indexOf('\n  submit_internal:'), yml.indexOf('\n  # Production:'));
+  assert.match(internalSub, /channel == 'internal'/);
+  assert.match(internalSub, /track: internal/);
+  // Play production gets a version only after both builds succeeded, after the canonical check.
   assert.match(yml, /submit:\n\s*needs: \[version, android, ios\]/);
   const sub = yml.slice(yml.indexOf('\n  submit:'), yml.indexOf('\n  sync:'));
+  assert.match(sub, /channel == 'production'/);
   const [prep, play] = ['store-submit.py prepare', 'r0adkll/upload-google-play'].map((x) => sub.indexOf(x));
   assert.ok(prep > 0 && play > prep, 'canonical check, then the Play upload');
   assert.match(sub, /track: production/);
-  assert.equal((yml.match(/uses: r0adkll\/upload-google-play/g) || []).length, 1, 'Play is submitted in one place');
+  assert.equal((yml.match(/uses: r0adkll\/upload-google-play/g) || []).length, 2, 'one internal and one production Play upload');
   // The App Store: only the hourly queue sends for review (Todd 2026-12-16: once a day, after the last batch was approved).
   const sync = yml.slice(yml.indexOf('\n  sync:'));
   assert.match(sync, /scripts\/store-sync\.py/);

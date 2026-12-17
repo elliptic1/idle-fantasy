@@ -1,30 +1,32 @@
 name: Release
 
-# Every push to main ships to PRODUCTION on both stores (Todd 2026-12-16: no testing phase, no testers,
-# no staged rollout). See RELEASING.md.
-#   1. version: next patch (scripts/next-version.mjs), tag vX.Y.Z, What's new from the commits since the last tag.
-#   2. android: the play-internal.yml build (same keystore secrets, analytics + Play Games flags), signed AAB kept
-#      as an artifact until the submit job.
-#   3. ios: archive + upload to App Store Connect (cloud signing with the API key). Uploading is not submitting.
-#   4. submit: version X goes to Google Play production (100%, r0adkll/upload-google-play as before) once both
-#      builds succeeded. Its iOS build waits in App Store Connect for the daily App Store batch.
-#   5. sync (hourly): if the canonical version's run failed (a build broke), re-run its failed jobs; then the
-#      App Store queue (scripts/apple-queue.py, Todd 2026-12-16): the uploaded builds go to Apple review at most
-#      once a day, as one batch, and only after Apple approved the previous batch.
-# Pushes that land while a release runs collapse into one queued run for the newest main (it carries all of them).
+# Two-branch delivery:
+#   - develop -> internal testing (Google Play internal track + Apple TestFlight)
+#   - main    -> production (Google Play production + App Store Connect daily batch)
+# See RELEASING.md.
+#
+#   1. version: next patch (scripts/next-version.mjs) and monotonic build code across both branches.
+#      Only main creates and pushes a canonical vX.Y.Z tag.
+#   2. android: signed release AAB with analytics and Play Games enabled.
+#   3. ios: archive + upload to App Store Connect (TestFlight internal testers on develop;
+#      waits in App Store Connect on main for the daily App Store batch).
+#   4. submit_internal (develop): uploads the AAB to Google Play internal track right away.
+#   5. submit (main): uploads the AAB to Google Play production (100%) once both builds succeed.
+#   6. sync (hourly on main): retries any failed canonical main Release run and submits the daily
+#      App Store batch (scripts/apple-queue.py).
 on:
   push:
-    branches: [main]
-  workflow_dispatch:   # auto-merge.yml starts this after merging a PR (merges made with GITHUB_TOKEN fire no push event)
+    branches: [main, develop]
+  workflow_dispatch:   # auto-merge.yml dispatches this after merging a PR (GITHUB_TOKEN fires no push event)
   schedule:
-    - cron: '23 * * * *'   # sync only
+    - cron: '23 * * * *'   # sync only (runs on main)
 
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'sync' || 'main' }}
+  group: release-${{ github.event_name == 'schedule' && 'sync' || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
-  contents: write   # push the vX.Y.Z tag
+  contents: write   # push the vX.Y.Z tag on main
 
 jobs:
   version:
@@ -32,25 +34,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      channel: ${{ steps.v.outputs.channel }}
       version: ${{ steps.v.outputs.version }}
       code: ${{ steps.v.outputs.code }}
+      ref: ${{ steps.v.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # tags + history for the notes
+          fetch-depth: 0   # tags + history for version calculation and What's new
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Next version and tag
+      - name: Next version and channel
         id: v
         run: |
-          eval "$(node scripts/next-version.mjs | tee -a "$GITHUB_OUTPUT")"
-          if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            git tag "v$version" HEAD && git push origin "v$version"
+          case "${GITHUB_REF_NAME}" in
+            main)    channel=production ;;
+            develop) channel=internal ;;
+            *) echo "Refusing to release from branch '$GITHUB_REF_NAME' (expected main or develop)" >&2; exit 1 ;;
+          esac
+          eval "$(node scripts/next-version.mjs --run "$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT")"
+          if [ "$channel" = production ]; then
+            if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git tag -a "v$version" -m "build:$code" HEAD && git push origin "v$version"
+            fi
+            ref="v$version"
+          else
+            ref="$GITHUB_SHA"
           fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
           node scripts/whatsnew.mjs --base "$prev" --head HEAD --out whatsnew > /dev/null || true
           [ -s whatsnew/whatsnew-en-US ] || printf 'Bug fixes and polish.' > whatsnew/whatsnew-en-US
-          { echo "## Releasing $version (build $code) from \`$(git rev-parse --short HEAD)\`"; echo; echo '```';
+          label=$([ "$channel" = production ] && echo "Releasing $version to stores" || echo "Internal testing $version (develop)")
+          { echo "## $label (build $code) from \`$(git rev-parse --short HEAD)\`"; echo; echo '```';
             cat whatsnew/whatsnew-en-US; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -67,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v${{ needs.version.outputs.version }}
+          ref: ${{ needs.version.outputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -78,8 +97,6 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Web build and Capacitor sync
-        # Analytics (Todd 2026-12-13) and Google Play Games (2026-12-15, docs/play-games.md) are on in the Play build;
-        # both also need their gradle flag below.
         env:
           VITE_ANALYTICS: '1'
           VITE_PLAY_GAMES: '1'
@@ -102,7 +119,6 @@ jobs:
         working-directory: android
         env:
           IDLEFANTASY_UPLOAD_PROPERTIES: ${{ runner.temp }}/upload.properties
-        # Up to 3 tries: Maven Central sometimes answers 429 Too Many Requests.
         run: |
           for try in 1 2 3; do
             ./gradlew --no-daemon bundleRelease -Panalytics=on -PplayGames=on \
@@ -110,7 +126,7 @@ jobs:
             echo "::warning::gradle bundleRelease failed (try $try of 3)"; sleep $((try * 60))
           done
           exit 1
-      - uses: actions/upload-artifact@v4   # sent to Play by the submit job once iOS built too
+      - uses: actions/upload-artifact@v4
         with:
           name: aab
           path: android/app/build/outputs/bundle/release/app-release.aab
@@ -126,7 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v${{ needs.version.outputs.version }}
+          ref: ${{ needs.version.outputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -153,13 +169,11 @@ jobs:
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
           PLIST
-      # Cloud signing makes a throwaway development certificate each run; Apple caps them (~10). Note what
-      # exists now so the last step can revoke this run's one (scripts/ci-dev-cert.py, 2026-12-16).
       - name: Note existing certificates
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
-          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyjwt cryptography
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyjwt cryptography requests
           "$RUNNER_TEMP/py/bin/python" scripts/ci-dev-cert.py snapshot "$RUNNER_TEMP/certs.json"
       - name: Archive and upload to App Store Connect
         run: |
@@ -180,11 +194,66 @@ jobs:
         run: |
           [ -f "$RUNNER_TEMP/certs.json" ] || exit 0
           "$RUNNER_TEMP/py/bin/python" scripts/ci-dev-cert.py revoke "$RUNNER_TEMP/certs.json"
+      - uses: actions/download-artifact@v4
+        if: needs.version.outputs.channel == 'internal'
+        with:
+          name: whatsnew
+          path: whatsnew
+      - name: TestFlight internal testing notes and group distribution
+        if: needs.version.outputs.channel == 'internal'
+        continue-on-error: true
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          "$RUNNER_TEMP/py/bin/python" scripts/store-submit.py testflight \
+            --version ${{ needs.version.outputs.version }} \
+            --build ${{ needs.version.outputs.code }} \
+            --notes whatsnew/whatsnew-en-US
 
-  # Google Play gets the version once both builds are ready (if either failed, the sync re-runs it). The App Store
-  # gets it from the daily queue in the sync job.
+  submit_internal:
+    name: Google Play internal testing
+    needs: [version, android]
+    if: needs.version.outputs.channel == 'internal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: store-submit-internal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: aab
+          path: aab
+      - uses: actions/download-artifact@v4
+        with:
+          name: whatsnew
+          path: whatsnew
+      - name: Google Play - upload to internal testing
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.tbse.idlefantasy
+          releaseFiles: aab/app-release.aab
+          track: internal
+          status: completed
+          releaseName: ${{ needs.version.outputs.version }}
+          whatsNewDirectory: whatsnew
+      - name: Play track state (diagnostic)
+        if: always()
+        continue-on-error: true
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 -m pip install --quiet requests google-auth
+          python3 scripts/play-track-report.py
+
+  # Production: Google Play gets the version once both builds are ready. The App Store gets it from the daily queue.
   submit:
     needs: [version, android, ios]
+    if: needs.version.outputs.channel == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     concurrency:

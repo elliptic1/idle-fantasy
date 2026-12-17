@@ -30,8 +30,9 @@ def main():
     ios_s = ', '.join(f'{x["attributes"]["versionString"]} ({sub.st(x)})' for x in ios[:2]) or '-'
 
     sha = sh('git', 'rev-list', '-n1', f'v{v}')
-    runs = [r for r in json.loads(sh('gh', 'run', 'list', '--workflow', 'release.yml', '--commit', sha, '--limit', '20',
-                                     '--json', 'databaseId,event,status,conclusion,attempt')) if r['event'] != 'schedule']
+    runs = [r for r in json.loads(sh('gh', 'run', 'list', '--workflow', 'release.yml', '--branch', 'main', '--commit', sha,
+                                     '--limit', '20', '--json', 'databaseId,event,status,conclusion,attempt,headBranch'))
+            if r['event'] != 'schedule' and r.get('headBranch') == 'main']
     run = runs[0] if runs else None
     state = 'no Release run found' if not run else f'run {run["databaseId"]} {run["status"]} {run["conclusion"] or ""} (attempt {run["attempt"]})'
     print(f'canonical {v} | {state} | Play production {play} | App Store {ios_s}')

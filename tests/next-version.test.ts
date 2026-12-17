@@ -1,4 +1,4 @@
-// scripts/next-version.mjs: every merge to main = patch + 1 over the newest vX.Y.Z tag (release.yml).
+// scripts/next-version.mjs: next patch + 1 over newest vX.Y.Z tag, plus monotonic build number across develop and main.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore plain .mjs
@@ -12,8 +12,11 @@ test('patch + 1 over the newest tag; package.json bumps minor/major; re-runs reu
   assert.deepEqual(nextVersion('1.1.1', []), { version: '1.1.1', prev: '' });
 });
 
-test('build number only goes up with the version and is above every build already on the stores', () => {
+test('build number only goes up across develop and main runs and is above earlier store builds', () => {
   assert.equal(buildNumber('1.1.2'), 1010002);
+  assert.equal(buildNumber('1.1.32', 36), 10000036);
+  assert.ok(buildNumber('1.1.32', 36) > 1010031, 'above existing Play/iOS build 1010031');
+  assert.ok(buildNumber('1.1.32', 37) > buildNumber('1.1.32', 36));
   assert.ok(buildNumber('1.1.2') > 1069, 'Play versionCode 1069 (1.1.1) and iOS build 6 are taken');
   assert.ok(buildNumber('1.2.0') > buildNumber('1.1.9999'));
   assert.ok(buildNumber('2.0.0') > buildNumber('1.99.9999'));
