@@ -159,6 +159,7 @@ export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElem
   sx.globalAlpha = 1;
   sx.fillStyle = `rgb(${SHADOW_RGB})`;
   sx.fillRect(0, 0, layer.width, layer.height);
+  if (L.kind === 'lamp') lampFade(sx, base, cam);
   sx.globalCompositeOperation = 'source-over';
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -230,3 +231,36 @@ export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number,
 
 /** The party's lights 0..1 for the darkness (out at dusk, full by night). */
 export const partyLightLevel = (night: number, warm: number) => Math.max(0, Math.min(1, (night - 0.12) / 0.4 + warm * 0.25));
+
+/** Lamp shadows fade out from this share of LAMP_REACH to nothing at LAMP_FADE_END of it. */
+export const LAMP_FADE_START = 0.6, LAMP_FADE_END = 1.15;
+
+/**
+ * Lamp shadows end where the lantern light does: a tall tree's shadow from a light held low runs on for
+ * twenty tiles, long dark streaks radiating across the unlit night ground (Todd 2026-12-17). Fades the
+ * shadow layer to nothing round the party's spot on the ground, by its true size on screen ahead of the
+ * party and behind it (perspective squashes the far half).
+ */
+function lampFade(sx: CanvasRenderingContext2D, base: number, cam: Cam) {
+  const R = LAMP_REACH * LAMP_FADE_END, x = colAt(cam, cam.dp, 0), y = rowAt(cam, cam.dp);
+  const rx = R * pxAt(cam, cam.dp);
+  const ryFar = y - rowAt(cam, cam.dp + R);
+  const ryNear = cam.dp - R > 0.5 ? rowAt(cam, cam.dp - R) - y : 4096;
+  sx.globalCompositeOperation = 'destination-in';
+  for (const [ry, top] of [[ryFar, true], [ryNear, false]] as const) {
+    sx.save();
+    sx.setTransform(base, 0, 0, base, 0, 0);
+    sx.beginPath();
+    sx.rect(-4096, top ? -4096 : y, 8192, 4096);
+    sx.clip();
+    sx.translate(x, y);
+    sx.scale(1, Math.max(1, ry) / rx);
+    const g = sx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(LAMP_FADE_START / LAMP_FADE_END, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    sx.fillStyle = g;
+    sx.fillRect(-rx * 4, -rx * 4, rx * 8, rx * 8);
+    sx.restore();
+  }
+}
