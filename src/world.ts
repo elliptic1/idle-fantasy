@@ -281,6 +281,10 @@ export const STUCK_LONG = 45, STUCK_LONG_NET = 8;
  * fixed tile count mistook for progress; going round in circles never reaches this share.
  */
 export const STUCK_EFFICIENCY = 0.15;
+/** From this escalation level on (after replan, other side, the group in the way, side goals dropped), shove. */
+export const SHOVE_LEVEL = 5;
+/** A shove: walk to a point this many tiles out on a fixed heading, for at most this long (s). */
+export const SHOVE_TILES = 10, SHOVE_SECS = 6;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean, act = 0) {
@@ -1029,7 +1033,7 @@ export class World {
     // Fast travel mid-flight: the airship sets down at its landing and waits there.
     if (this.flight) this.game.world!.airship = { p: this.flight.land ?? parkNear(this.game.seed, this.pos, this.game.world!.vehicles, false) ?? p };
     this.flight = null; this.game.world!.flight = undefined;
-    this.sidestep.reset(); this.haulRig.release();
+    this.sidestep.reset(); this.haulRig.release(); this.shove = null;
     this.reset();
     this.checkRegion(true);
     this.ambSnap = true;
@@ -2217,6 +2221,13 @@ export class World {
         this.game.world!.pole = this.pole;
       }
     }
+    const sh = this.shove;
+    if (sh && (this.hold || this.clock >= sh.until || angle(sh.q, this.pos) * RADIUS < 1.6)) this.shove = null;
+    else if (sh) {
+      this.wander = null;
+      this.decideNote('target', 'target', 'shove: fixed heading');
+      return this.steerToward(sh.q, 'goal');
+    }
     const hold = this.hold;
     if (hold) {
       // Steering hold (steerhold.ts): keep to the steered great circle (nothing else bends it meanwhile:
@@ -2511,6 +2522,10 @@ export class World {
   /** The long window (STUCK_LONG): back and forth between two goals, a few tiles each way, gets nowhere either. */
   private stuckLong: { p: V3; t: number } | null = null;
   private stuckLevel = 0;
+  /** Escalated past every re-plan and still circling: walk one fixed heading for a few seconds (shove). */
+  private shove: { q: V3; until: number } | null = null;
+  /** Shoves so far (each tries the next heading round, so a dead end is not tried twice in a row). */
+  private shoves = 0;
   private stuckSeen = -1;
   /** Ground covered (tiles, summed per frame) since each stuck window began, and the last frame's position. */
   private stuckWalk = 0;
@@ -2620,7 +2635,30 @@ export class World {
     if (to) { this.pole = norm(cross(this.pos, bearingTo(this.pos, to))); w.pole = this.pole; }
     else { this.pole = norm(cross(this.pos, turn(this.pos, w.f, Math.PI / 2))); w.pole = this.pole; }
     this.decide('escalate', `${why}; ${level}: drop side goals, head ${to ? `straight for ${d?.name ?? this.healGoal?.name}` : 'off at a right angle'}`);
+    if (level >= SHOVE_LEVEL) this.startShove();
     if (level >= 6) this.stuckLevel = 3;
+  }
+
+  /**
+   * Todd 2026-12-16: "just spinning around in a circle"; "if we can detect a cycle or two then we just
+   * point them in a direction for a few seconds". Every re-plan above has been tried and the party still
+   * gets nowhere: pick a heading, sideways to the way it wants to go first, one it can walk nearly straight
+   * along (reachable), and walk to a point SHOVE_TILES out on it for up to SHOVE_SECS, ignoring every goal.
+   */
+  private startShove() {
+    const d = this.game.world!.dest, to = d && Array.isArray(d.p) ? d.p : this.healGoal?.p;
+    const base = to ? bearingTo(this.pos, to) : this.game.world!.f;
+    const turns = [90, -90, 135, -135, 45, -45, 180, 0];
+    const k0 = this.shoves++;
+    let pick: V3 | null = null, deg = 0;
+    for (let k = 0; k < turns.length && !pick; k++) {
+      const a = turns[(k0 + k) % turns.length], q = walk(this.pos, turn(this.pos, base, a * Math.PI / 180), SHOVE_TILES).p;
+      if (this.reachable(q, 1.5)) { pick = q; deg = a; }
+    }
+    if (!pick) { deg = turns[k0 % turns.length]; pick = walk(this.pos, turn(this.pos, base, deg * Math.PI / 180), SHOVE_TILES).p; }
+    this.shove = { q: pick, until: this.clock + SHOVE_SECS };
+    this.path = []; this.aim = null;
+    this.decide('escalate', `still circling: walk ${deg} deg off the way on for ${SHOVE_SECS} s (shove ${this.shoves})`);
   }
 
   /** Walking (not paused, fighting or resting) for a while, yet barely moved: pressed against something. */
@@ -3691,7 +3729,7 @@ export class World {
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       this.scout.set('walk');
-      this.sidestep.reset(); this.haulRig.release();
+      this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
       this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });

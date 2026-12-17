@@ -23,7 +23,7 @@ const fakeCtx: unknown = new Proxy({}, {
 const g0 = globalThis as unknown as { document?: unknown };
 g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
-const { World, STUCK_WINDOW } = await import('../src/world');
+const { World, STUCK_WINDOW, SHOVE_LEVEL, SHOVE_SECS } = await import('../src/world');
 const signals = new Proxy({}, { get: () => noop }) as never;
 const DT = 1 / 30;
 
@@ -169,5 +169,27 @@ test('the sim stalls of seeds 7 and 11 (a passed-up group on the party\'s spot):
       far = Math.max(far, angle(p0, W.pos) * RADIUS);
     }
     assert.ok(far > 15 || fought, `seed ${c.seed}: got only ${far.toFixed(1)} tiles from the stall spot in 60 s\n${(W.dlog as DecideLog).toText()}`);
+  }
+});
+
+// Todd 2026-12-16: "just spinning around in a circle". Past every re-plan the party walks one fixed
+// heading (a shove) for a few seconds, and gets somewhere, and the next shove tries another heading.
+test('escalated past every re-plan: the party is shoved along a fixed heading and gets clear', () => {
+  for (const seed of [7, 11, 4242]) {
+    const { w, W } = setup(seed, 40, 0, true);
+    W.enemy = null;
+    const p0 = W.pos as V3;
+    W.stuckLevel = SHOVE_LEVEL - 1;
+    W.escalateStuck(++W.stuckLevel, 0, STUCK_WINDOW);
+    const sh = W.shove;
+    assert.ok(sh, `seed ${seed}: a shove started`);
+    const first = sh.q as V3;
+    for (let f = 0; f < 30 * SHOVE_SECS; f++) { w.update(DT, 0); W.battle = null; }
+    const moved = angle(p0, W.pos) * RADIUS;
+    assert.ok(moved > 4, `seed ${seed}: moved only ${moved.toFixed(1)} tiles during the shove\n${(W.dlog as DecideLog).toText()}`);
+    for (let f = 0; f < 30; f++) { w.update(DT, 0); W.battle = null; }
+    assert.equal(W.shove, null, `seed ${seed}: the shove ended`);
+    W.escalateStuck(SHOVE_LEVEL, 0, STUCK_WINDOW);
+    assert.ok(angle(W.shove.q, first) * RADIUS > 3, `seed ${seed}: the next shove tries another heading`);
   }
 });
