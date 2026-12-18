@@ -98,6 +98,7 @@ export function shadowTop(cam: Cam, y: number, dd: number, k: number, s: { ud: n
 export const latAt = (cam: Cam, x: number, d: number) => (x - colAt(cam, d, 0)) * d / cam.f;
 
 export interface Caster {
+  rig?: import("../dimensional/rig").Rig;
   x: number; y: number; d: number; k: number;
   /** Draw the sprite's silhouette with its feet at the origin (any colour: the layer flattens it to shadow). */
   draw: (ctx: CanvasRenderingContext2D) => void;
