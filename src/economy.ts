@@ -744,25 +744,25 @@ export function canLevel(g: Game, i: number) {
   return !!h && h.level < levelCap(g) && g.xp >= levelCost(h.level);
 }
 
-export function levelUp(g: Game, i: number) {
+export function levelUp(g: Game, i: number, report = ledger) {
   if (!canLevel(g, i)) return false;
   const h = g.heroes[i];
   const cost = levelCost(h.level);
   g.xp -= cost;
-  ledger('xp', -cost, 'hero_level', g.xp);
+  report('xp', -cost, 'hero_level', g.xp);
   h.level++;
   return true;
 }
 
 /** Spend the XP pool, always buying the cheapest available level. Returns levels bought. */
-export function levelAll(g: Game) {
+export function levelAll(g: Game, report = ledger) {
   let bought = 0;
   for (;;) {
     let best = -1;
     g.heroes.forEach((h, i) => {
       if (canLevel(g, i) && (best < 0 || h.level < g.heroes[best].level)) best = i;
     });
-    if (best < 0 || !levelUp(g, best)) return bought;
+    if (best < 0 || !levelUp(g, best, report)) return bought;
     bought++;
   }
 }
@@ -827,23 +827,23 @@ export function buyAt(g: Game, i: number, tier: number, discount = 0) {
 /** Some armory the party has walked into stocks the next tier of row i (any of them: the sims and price yardsticks). */
 export const armoryHas = (g: Game, i: number) => !!g.gear[i] && g.gear[i].tier < MAX_TIER && g.gear[i].tier + 1 <= armoryVisited(g);
 export const canBuyTier = (g: Game, i: number) => armoryHas(g, i) && g.gold >= tierPrice(i, g.gear[i]);
-export function buyTier(g: Game, i: number) {
+export function buyTier(g: Game, i: number, report = ledger) {
   if (!canBuyTier(g, i)) return false;
   const row = g.gear[i];
   const price = tierPrice(i, row);
   g.gold -= price;
-  ledger('gold', -price, 'armory', g.gold);
+  report('gold', -price, 'armory', g.gold);
   row.tier++;
   if (g.stash && g.stash[i] <= row.tier) g.stash[i] = 0;
   return true;
 }
 /** Buy every affordable Armory tier, cheapest first. Returns tiers bought. */
-export function buyTiers(g: Game) {
+export function buyTiers(g: Game, report = ledger) {
   let n = 0;
   for (;;) {
     let best = -1;
     g.gear.forEach((r, i) => { if (canBuyTier(g, i) && (best < 0 || tierPrice(i, r) < tierPrice(best, g.gear[best]))) best = i; });
-    if (best < 0 || !buyTier(g, best)) return n;
+    if (best < 0 || !buyTier(g, best, report)) return n;
     n++;
   }
 }
@@ -856,11 +856,11 @@ export function canUpgrade(g: Game, i: number) {
   return !!row && row.level < rowCap(g, i) && g.gold >= upgradeCost(i, row);
 }
 
-export function upgrade(g: Game, i: number) {
+export function upgrade(g: Game, i: number, report = ledger) {
   if (!canUpgrade(g, i)) return false;
   const cost = upgradeCost(i, g.gear[i]);
   g.gold -= cost;
-  ledger('gold', -cost, 'gear_upgrade', g.gold);
+  report('gold', -cost, 'gear_upgrade', g.gold);
   g.gear[i].level++;
   return true;
 }
@@ -886,9 +886,9 @@ export function bestUpgrade(g: Game) {
 }
 
 /** Spend the gold pool on the best-value upgrades. Returns upgrades bought. */
-export function upgradeBest(g: Game) {
+export function upgradeBest(g: Game, report = ledger) {
   let bought = 0;
-  for (let best = bestUpgrade(g); best >= 0 && upgrade(g, best); best = bestUpgrade(g)) bought++;
+  for (let best = bestUpgrade(g); best >= 0 && upgrade(g, best, report); best = bestUpgrade(g)) bought++;
   return bought;
 }
 

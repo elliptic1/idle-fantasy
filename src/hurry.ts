@@ -1,16 +1,15 @@
-// Hurry (Todd, 2026-12-10): spend Purple Gems to skip travel time on a "Walk there" journey. The
-// party covers the skipped time with the same walk as time away (offline.ts: fights, rests, walls,
-// chained story stops), and the skipped time pays what it would have: the idle XP rate for every
-// second skipped (early game capped like time away) plus a chest per hour on the road (at most HURRY_CHESTS). Prices: gems.ts hurryGems.
-// Pure: no DOM. The caller (main.ts) shows a confirm step with the quote, then calls applyHurry.
 import { mountainLanding, rescueParty } from './bigworld/migrate';
-import { bearingTo } from './bigworld/sphere';
+// Hurry uses the offline walk for travel. Rewards are quoted separately so a party
+// spending its savings and the skip together still has room to grow at the next stop.
+import { danger, displayLevel, levelOf, planet } from './bigworld/gen';
+import { angle, bearingTo, RADIUS, walk } from './bigworld/sphere';
+import { landGapOf } from './bigworld/level-gap';
 import { offlineWalk } from './bigworld/offline';
 import { etaSeconds } from './bigworld/travel';
-import { awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
+import { buyTiers, equipFound, levelAll, partyPower, stashed, upgradeBest, awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
 import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
 
-/** Chests paid per hour skipped, and at most this many per Hurry (a day's worth). */
+/** At most one chest per rounded hour skipped, up to a day. */
 export const HURRY_CHESTS = 24;
 /** "Arrive now" walks up to this much longer than the ETA (the ETA is a terrain estimate). */
 const ARRIVE_SLACK = 1.5;
@@ -34,23 +33,73 @@ export function hurryEta(g: Game) {
   return etaSeconds(g.seed, w.p, d.p, 12, partyLevel(g));
 }
 
-/**
- * What skipping `secs` of travel pays: idle XP for every second (early game at most awayCap, like time
- * away, so the opening is still played), one chest of gold per hour (1..HURRY_CHESTS).
- */
-export function hurryRewards(g: Game, secs: number) {
+/** Estimate the landing for a partial skip along the same arc as the ETA. */
+function landingDanger(g: Game, secs: number, eta: number) {
+  const w = g.world, to = w?.dest?.p;
+  if (!w || !to) return undefined;
+  const p = secs >= eta ? to : walk(w.p, bearingTo(w.p, to), angle(w.p, to) * RADIUS * secs / eta).p;
+  return danger(g.seed, p, planet(g.seed).spawn);
+}
+
+// A quote must never emit analytics for hypothetical purchases.
+const silent = () => {};
+/** Level all and Upgrade best on a private copy, with and without buying available tiers first.
+ * The map rates 1..4 levels behind as Fair. Also check hero levels independently, since those
+ * decide whether a wild encounter is walked past even when the party has poor equipment. */
+function fits(g: Game, land: number, xp: number, gold: number) {
+  const sim = { ...g, heroes: g.heroes.map(h => ({ ...h })), gear: g.gear.map(r => ({ ...r })),
+    stash: g.stash?.slice(), xp: g.xp + xp, gold: g.gold + gold };
+  const target = displayLevel(land) - 3;
+  for (const i of stashed(sim)) equipFound(sim, i);
+  if (levelOf(partyPower(sim)) > target) return false;
+  levelAll(sim, silent);
+  if (landGapOf(sim, land) > -1 || levelOf(partyPower(sim)) > target) return false;
+  const shop = { ...sim, gear: sim.gear.map(r => ({ ...r })) };
+  if (buyTiers(shop, silent)) {
+    upgradeBest(shop, silent);
+    if (levelOf(partyPower(shop)) > target) return false;
+  }
+  upgradeBest(sim, silent);
+  return levelOf(partyPower(sim)) <= target;
+}
+
+/** Time and the departure plateau set the maximum. Reduce both currencies together until
+ * spending the quote fits the destination. Repeated skips count all unspent rewards. */
+export function hurryRewards(g: Game, secs: number, eta = hurryEta(g)) {
   const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
-  // No hero level cap (Todd 2026-12-11): the XP is bounded by the lands' plateau (economy.plateauLevel)
-  // less what is already banked, so gems never level a party far past what its lands still teach.
-  const xp = Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw);
-  return { xp: Math.min(xp, Math.max(0, Math.floor(xpToPlateau(g) - g.xp))), gold: chests * chestGold(g), chests };
+  const xp = Math.min(Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw),
+    Math.max(0, Math.floor(xpToPlateau(g) - g.xp)));
+  const perChest = chestGold(g);
+  const quote = (share: number) => {
+    const n = Math.floor(chests * share);
+    return { xp: Math.floor(xp * share), gold: n * perChest, chests: n };
+  };
+  const land = landingDanger(g, secs, eta);
+  if (land === undefined || fits(g, land, xp, chests * perChest)) return quote(1);
+  if (!fits(g, land, 0, 0)) return quote(0);
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2, q = quote(mid);
+    if (fits(g, land, q.xp, q.gold)) lo = mid;
+    else hi = mid;
+  }
+  // Hero levels can hit their limit while equipment is still weak. Keep any
+  // remaining whole chests that fit, so low gear can catch up independently.
+  const reward = quote(lo);
+  let max = chests;
+  while (reward.chests < max) {
+    const n = Math.ceil((reward.chests + max) / 2);
+    if (fits(g, land, reward.xp, n * perChest)) reward.chests = n;
+    else max = n - 1;
+  }
+  return { ...reward, gold: reward.chests * perChest };
 }
 
 /** The Hurry menu for the current journey, frozen (empty when there is none, or it is an hour or less). */
 export function hurryQuotes(g: Game, eta = hurryEta(g)): HurryQuote[] {
   const d = g.world?.dest;
   if (!d) return [];
-  return hurryOptions(eta).map(o => ({ ...o, destId: d.id, dest: d.name, eta, ...hurryRewards(g, o.secs) }));
+  return hurryOptions(eta).map(o => ({ ...o, destId: d.id, dest: d.name, eta, ...hurryRewards(g, o.secs, eta) }));
 }
 
 /** The confirm step's copy: the exact gem cost, the time saved and what the party gets. */
@@ -60,7 +109,7 @@ export function hurryConfirmText(q: HurryQuote, fmt: (n: number) => string, dh: 
     detail: q.kind === 'arrive'
       ? `The party arrives at ${q.dest} now, ${dh(q.eta)} early.`
       : `The party walks on ${dh(q.secs)} toward ${q.dest} (${dh(Math.max(0, q.eta - q.secs))} left after).`,
-    gain: `On the way: +${fmt(q.xp)} XP and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'}).`,
+    gain: !q.xp && !q.gold ? 'Travel only. No bonus XP or gold for this area.' : `On the way: +${fmt(q.xp)} XP and +${fmt(q.gold)} gold (${q.chests} chest${q.chests === 1 ? '' : 's'}).`,
   };
 }
 

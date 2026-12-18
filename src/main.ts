@@ -2261,7 +2261,7 @@ function hurrySpendRow() {
   const ic = node('span', 'shop-icon timeskip'); ic.append(PixelIcon('hourglass'));
   const info = node('div', 'row-info');
   info.append(node('strong', '', d && qs.length ? `Hurry to ${d.name}` : 'Hurry'),
-    node('small', '', qs.length ? `${etaDH(eta)} left · ${qs.map(q => q.label.toLowerCase()).join(' or ')}, and keep what the road pays` : 'Skip the walk on a journey over an hour long: pick a place on the Map and Walk there.'));
+    node('small', '', qs.length ? `${etaDH(eta)} left · ${qs.map(q => q.label.toLowerCase()).join(' or ')}` : 'Skip the walk on a journey over an hour long: pick a place on the Map and Walk there.'));
   const b = button('', 'buy shop-buy gem-buy', () => { sfx('select'); showHurry(); });
   if (qs.length) b.append(document.createTextNode('from '), gemPrice(Math.min(...qs.map(q => q.gems))));
   else b.append(document.createTextNode('No trip'));
@@ -2314,7 +2314,7 @@ function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
     return;
   }
   const eta = hurryFrozen[0].eta;
-  content.append(node('p', 'panel-meta shop-intro', `Walking to ${d.name} · ${etaDH(eta)} left. Hurry moves the party along the way and pays what the skipped time would have: XP, plus a chest of gold per hour.`));
+  content.append(node('p', 'panel-meta shop-intro', `Walking to ${d.name} · ${etaDH(eta)} left. Hurry skips travel time. Bonus XP and gold depend on the area ahead, your party and your savings.`));
   if (blocked) content.append(node('p', 'panel-meta cc-status', blocked));
   if (pick) {
     const t = hurryConfirmText(pick, format, etaDH);
@@ -2350,7 +2350,7 @@ function showHurry(pick: HurryQuote | null = null, refreeze = !pick) {
     const ic = node('span', 'shop-icon timeskip'); ic.append(PixelIcon('hourglass'));
     const info = node('div', 'row-info');
     info.append(node('strong', '', q.label), node('small', '', q.kind === 'arrive' ? `Be at ${q.dest} now (${etaDH(q.eta)} sooner)` : `${etaDH(q.secs)} closer to ${q.dest}`),
-      node('small', 'shop-now', `+${format(q.xp)} XP · +${format(q.gold)} gold`));
+      node('small', 'shop-now', !q.xp && !q.gold ? 'Travel only · no XP or gold' : `+${format(q.xp)} XP · +${format(q.gold)} gold`));
     // Short of gems: a "Need N more" hint, and the tap points at "+ Get more gems" (nothing is spent).
     const need = hurryNeedText(gemCount(game), q);
     if (need) { row.classList.add('hurry-short'); info.append(node('small', 'hurry-need', need)); }

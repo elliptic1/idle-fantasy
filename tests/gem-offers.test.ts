@@ -163,17 +163,16 @@ test('Hurry quote: frozen offers with the exact XP and gold, and the confirm cop
   assert.equal(skip.secs, 4 * 3600);
   assert.equal(skip.dest, t.name);
   assert.deepEqual({ xp: skip.xp, gold: skip.gold, chests: skip.chests }, hurryRewards(g, skip.secs));
-  assert.equal(skip.chests, 4);
-  assert.equal(skip.gold, 4 * E.chestGold(g));
-  assert.equal(skip.xp, Math.floor(4 * 3600 * E.rates(g).xp));
-  assert.equal(hurryRewards(g, 30 * 86400).chests, HURRY_CHESTS);
+  // This level-60 party already outclasses the area. The price buys travel alone.
+  assert.deepEqual([skip.xp, skip.gold, skip.chests], [0, 0, 0]);
+  assert.equal(hurryRewards({ ...g, world: undefined }, 30 * 86400).chests, HURRY_CHESTS);
   // Early game (renown < 3) the XP is capped like time away, so gems never skip the opening.
   const fresh = E.newGame(0, 7);
   assert.equal(hurryRewards(fresh, 86400).xp, Math.floor(E.awayCap(fresh) * E.rates(fresh).xp));
   const c = hurryConfirmText(qs[1], E.format, etaDH);
   assert.equal(c.title, `Arrive now: ${qs[1].gems} Purple Gems`);
   assert.match(c.detail, new RegExp(`arrives at ${t.name}`));
-  assert.match(c.gain, /XP and \+[\d,.K]+ gold/);
+  assert.match(c.gain, /Travel only/);
   // No journey, or a short one: nothing to offer.
   const near = journey(5 * 60, 50 * 60);
   assert.deepEqual(hurryQuotes(near.g), []);
