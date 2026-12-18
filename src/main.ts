@@ -12,7 +12,7 @@ import {
   SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { initAudio, musicLabAllowed, openMusicLab, setBattleMusic, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
+import { classChangeFanfare, initAudio, musicLabAllowed, openMusicLab, setBattleMusic, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
@@ -76,7 +76,7 @@ import { afterLevelUp, classChange, noteTown, refreshUnlocks, sageLine } from '.
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
-import { playClassChange } from './jobs/cutscene';
+import { playClassChange, setClassChangeFanfare } from './jobs/cutscene';
 import { setVfxReduced, vfxReduced } from './jobs/vfx/settings';
 /** [jobs] dev tools (spell gallery): dev builds, or ?vfx for QA. */
 const DEV_TOOLS = !!(import.meta as any).env?.DEV || location.search.includes('vfx');
@@ -150,6 +150,7 @@ const keepAwake = createKeepAwake(keepAwakeBridge(), game.keepAwake !== false, a
 let appVersionLabel = native ? 'v…' : 'web build';
 if (native) void App.getInfo().then(i => { appVersionLabel = 'v' + i.version + ' (build ' + i.build + ')'; }).catch(() => { appVersionLabel = 'version unknown'; });
 installDecideLog(native ? App.getInfo().then(i => `${i.id} ${i.version}`).catch(() => 'app') : 'web');
+setClassChangeFanfare(classChangeFanfare);
 let classScene: Promise<void> | null = null;   // [class change] cutscene on screen
 let playing = false;           // false while title/prologue overlays are up
 let townScene = false;         // the hometown opening is on screen: the world waits (no walking, no XP)

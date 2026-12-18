@@ -7,6 +7,8 @@
 // it keeps the SFX. Every public function is a safe no-op when AudioContext
 // is unavailable (Node tests, very old browsers) and none of them throw.
 
+import { ClassFanfare } from './music/classFanfare';
+import type { FanfareCue } from './jobs/cutscene';
 import { buildOutput, MUSIC_LEVEL } from './music/mixer';
 import { MusicEngine, getScore, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
 import { Director, DEFAULT_CONTEXT, isBattleTheme, type MusicContext } from './music/director';
@@ -44,6 +46,7 @@ let master: GainNode | null = null;
 let musicBus: GainNode | null = null;
 let sfxBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
+let fanfare: ClassFanfare | null = null;
 let engine: MusicEngine | null = null;
 /** Rain ambience (t390u) and the gain that lets the area music give way to it. */
 let rain: RainSound | null = null;
@@ -102,8 +105,11 @@ function buildGraph(c: Ctx): void {
   musicBus = out.musicBus;
   sfxBus = out.sfxBus;
   duck = c.createGain();
-  duck.connect(out.musicBus);
+  const backing = c.createGain();
+  duck.connect(backing);
+  backing.connect(out.musicBus);
   engine = new MusicEngine(c, duck, { verb: out.musicVerb, echo: out.musicEcho });
+  fanfare = new ClassFanfare(engine.res, out.musicBus, backing);
   rain = new RainSound(c, out.master, Math.random, workerStems());
 
   noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
@@ -564,6 +570,13 @@ export function setWeatherAudio(w: (RainParams & { rainTheme?: boolean }) | null
     state.rainTheme = !!w?.rainTheme;
     rain?.set(weather);
   } catch { /* ignore */ }
+}
+
+/** Return false to keep the original sound cues when music is disabled. */
+export function classChangeFanfare(cue: FanfareCue): boolean {
+  if (!fanfare || !musicAudible() || background || !running()) return false;
+  fanfare.cue(cue);
+  return true;
 }
 
 export function sfx(name: Sfx): void {

@@ -90,7 +90,7 @@ function parseKeyName(name: string): Key {
 
 export class MusicEngine {
   readonly ctx: BaseAudioContext;
-  private res: SynthRes;
+  readonly res: SynthRes;
   private dest: AudioNode;
   private verbSend: GainNode | null;
   private echoSend: GainNode | null;

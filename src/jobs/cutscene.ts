@@ -8,11 +8,11 @@ import { jobOf, withArticle } from './data';
 import { PixelPanel } from '../ui/pixel';
 
 export type FanfareCue = 'start' | 'hero' | 'finale';
-type Fanfare = (cue: FanfareCue, hero?: number) => void;
+type Fanfare = (cue: FanfareCue, hero?: number) => boolean | void;
 
 let fanfare: Fanfare | null = null;
 /**
- * Hook for the music-themes branch: replace the built-in sfx cues with a real fanfare. The hook is
+ * Return false to fall back to the built-in sound effect for this cue. The hook is
  * called with 'start' (scene begins), 'hero' (each hero grows up) and 'finale' (all done).
  */
 export function setClassChangeFanfare(fn: Fanfare | null) { fanfare = fn; }
@@ -47,7 +47,7 @@ export function playClassChange(g: Game, who: number[], sound: (name: 'levelup' 
     ctx.imageSmoothingEnabled = false;
 
     const cue = (c: FanfareCue, hero?: number) => {
-      if (fanfare) { try { fanfare(c, hero); return; } catch (err) { console.error('class change fanfare failed', err); } }
+      if (fanfare) { try { if (fanfare(c, hero) !== false) return; } catch (err) { console.error('class change fanfare failed', err); } }
       sound(c === 'start' ? 'spell' : c === 'hero' ? 'levelup' : 'victory');
     };
     const order = who.length ? who : [0, 1, 2, 3];
