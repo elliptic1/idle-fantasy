@@ -1,7 +1,10 @@
-// npx tsx tools/hurry-sim.ts [seed] [old]
+// npx tsx tools/hurry-sim.ts [seed] [old|offline] [hours away per stop]
 // Economy replay, not a navigation test. Assume travel gates and boss fights cleared.
 // Between distant stops, model five-minute sessions fighting at the frontier until
-// the destination is Fair. Then spend the arrival quote, and claim each story reward.
+// the destination is Fair. Offline runs use the real absence settlement and report
+// distance left. Assume the player finishes any remaining travel before the next leg
+// without crediting extra income for it. Include each story cash and XP reward.
+import { angle, RADIUS } from '../src/bigworld/sphere';
 import * as E from '../src/economy';
 import { freshWorld } from '../src/bigworld/migrate';
 import { danger, planet, levelAt } from '../src/bigworld/gen';
@@ -12,7 +15,7 @@ import { economyAdapter } from '../src/quests/adapter';
 import { hurryQuotes, hurryRewards } from '../src/hurry';
 import { landGapOf } from '../src/bigworld/level-gap';
 
-export function simulateHurry(seed: number, old = false) {
+export function simulateHurry(seed: number, old = false, offlineHours?: number) {
   const g = E.newGame(0, seed);
   const w = g.world = freshWorld(seed);
   const rows = [];
@@ -39,17 +42,28 @@ export function simulateHurry(seed: number, old = false) {
         E.buyTiers(g);
         E.upgradeBest(g);
       }
-      const offer = hurryQuotes(g).at(-1);
-      const q = old && offer ? hurryRewards({ ...g, world: undefined }, offer.secs) : offer;
       const before = levelAt(E.partyPower(g));
+      let q: { xp: number; gold: number } | undefined;
+      let left: number | undefined;
+      if (offlineHours) {
+        E.settleAbsence(g, g.stamp + offlineHours * 3600000);
+        left = Math.round(angle(w.p, p.p) * RADIUS);
+        const xp = g.xp, gold = g.gold;
+        E.collect(g);
+        for (const i of E.stashed(g)) E.equipFound(g, i);
+        q = { xp: g.xp - xp, gold: g.gold - gold };
+      } else {
+        const offer = hurryQuotes(g).at(-1);
+        q = old && offer ? hurryRewards({ ...g, world: undefined }, offer.secs) : offer;
+        g.xp += q?.xp ?? 0;
+        g.gold += q?.gold ?? 0;
+      }
       w.p = p.p;
       g.land = d;
       g.level = E.encounterLevel(d, E.partyPower(g));
-      g.xp += q?.xp ?? 0;
-      g.gold += q?.gold ?? 0;
       const levels = E.levelAll(g), tiers = E.buyTiers(g), upgrades = E.upgradeBest(g);
       const { level, party, label } = placeThreat(d, E.partyPower(g));
-      rows.push({ quest: quest.n, stop: p.name, level, sessions, before: +before.toFixed(1),
+      rows.push({ ...(left === undefined ? {} : { left }), quest: quest.n, stop: p.name, level, sessions, before: +before.toFixed(1),
         xp: q?.xp, gold: q?.gold, levels, tiers, upgrades, party, label, gap: +landGapOf(g, d).toFixed(1) });
       E.recordKill(g, g.level);
     }
@@ -61,4 +75,5 @@ export function simulateHurry(seed: number, old = false) {
   }
   return rows;
 }
-if (process.argv[1]?.endsWith('hurry-sim.ts')) console.table(simulateHurry(Number(process.argv[2] ?? 7), process.argv[3] === 'old'));
+if (process.argv[1]?.endsWith('hurry-sim.ts')) console.table(simulateHurry(Number(process.argv[2] ?? 7), process.argv[3] === 'old',
+  process.argv[3] === 'offline' ? Number(process.argv[4] ?? 24) : undefined));

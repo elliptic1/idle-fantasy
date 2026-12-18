@@ -9,7 +9,8 @@ import { JOURNAL_CAP, offlineWalk, type TravelNote } from './bigworld/offline';
 import { STALL_RATE } from './bigworld/pacing';
 import { migrateWorld, rescueParty } from './bigworld/migrate';
 import { ensureCamps } from './bigworld/camps';
-import { levelAt } from './bigworld/gen';
+import { danger, displayLevel, levelAt, levelOf, planet } from './bigworld/gen';
+import { exploreDest } from './bigworld/exploremode';
 // [jobs] job table, per-hero job milestones and the v3 -> v4 save migration (docs/jobs-design.md)
 import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, NEW_PARTY } from './jobs/data';
 import { isPromoted, jobRank, sanitizeJobsState } from './jobs/state';
@@ -958,6 +959,13 @@ export function gearLevel(row: Row) {
  * `equip`, used for paid grants). Otherwise it is salvaged for gold.
  */
 export function loot(g: Game, slot: number, tier: number, equip = false) {
+  const result = storeLoot(g, slot, tier, equip);
+  if (result.gold) earnGold(g, result.gold, 'salvage');
+  return result;
+}
+
+/** Resolve a find without crediting salvage during an upgrade projection. */
+function storeLoot(g: Game, slot: number, tier: number, equip = false) {
   const row = g.gear[slot];
   if (tier > row.tier) {
     if (equip) {
@@ -969,7 +977,6 @@ export function loot(g: Game, slot: number, tier: number, equip = false) {
     if (tier > g.stash[slot]) { g.stash[slot] = tier; return { equipped: false, stashed: true, gold: 0 }; }
   }
   const gold = Math.ceil(monsterGold(g, g.level, 1) * 4 * tier);
-  earnGold(g, gold, 'salvage');
   return { equipped: false, stashed: false, gold };
 }
 
@@ -1100,6 +1107,90 @@ export function markGranted(g: Game, token: string) {
   return true;
 }
 
+interface TravelBudget { power: number; heroes: number }
+// A quote must never emit analytics for hypothetical purchases.
+const silent = () => {};
+/** Level all and Upgrade best on a private copy, with and without buying available tiers first.
+ * The map rates 1..4 levels behind as Fair. Also check hero levels independently, since those
+ * decide whether a wild encounter is walked past even when the party has poor equipment. */
+function fitsTravelBudget(g: Game, target: TravelBudget, xp: number, gold: number) {
+  const sim = { ...g, heroes: g.heroes.map(h => ({ ...h })), gear: g.gear.map(r => ({ ...r })),
+    stash: g.stash?.slice(), xp: g.xp + xp, gold: g.gold + gold };
+  for (const i of stashed(sim)) equipFound(sim, i);
+  if (levelOf(partyPower(sim)) > target.power) return false;
+  levelAll(sim, silent);
+  if (partyLevel(sim) > target.heroes || levelOf(partyPower(sim)) > target.power) return false;
+  const shop = { ...sim, gear: sim.gear.map(r => ({ ...r })) };
+  if (buyTiers(shop, silent)) {
+    upgradeBest(shop, silent);
+    if (levelOf(partyPower(shop)) > target.power) return false;
+  }
+  upgradeBest(sim, silent);
+  return levelOf(partyPower(sim)) <= target.power;
+}
+
+/** Use whole chests for Hurry and individual coins for offline rewards. Never
+ * increase the earned amount. Only the new payout is scaled, never savings. */
+export function travelRewards(g: Game, land: number | undefined, xp: number, units: number, unitGold: number) {
+  if (land === undefined) return { xp, units };
+  return fitRewards(g, travelBudget(land), xp, units, unitGold);
+}
+
+function travelBudget(land: number): TravelBudget {
+  return { power: displayLevel(land) - 3, heroes: foeLevel(land) - 1 };
+}
+
+function fitRewards(g: Game, target: TravelBudget, xp: number, units: number, unitGold: number) {
+  const fits = (x: number, gold: number) => fitsTravelBudget(g, target, x, gold);
+  const quote = (share: number) => {
+    const n = Math.floor(units * share);
+    return { xp: Math.floor(xp * share), units: n };
+  };
+  if (fits(xp, units * unitGold)) return quote(1);
+  if (!fits(0, 0)) return quote(0);
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2, q = quote(mid);
+    if (fits(q.xp, q.units * unitGold)) lo = mid;
+    else hi = mid;
+  }
+  // Hero levels can hit their limit while equipment is still weak. Keep any
+  // remaining whole units that fit, so low gear can catch up independently.
+  const reward = quote(lo);
+  let max = units;
+  while (reward.units < max) {
+    const n = Math.ceil((reward.units + max) / 2);
+    if (fits(reward.xp, n * unitGold)) reward.units = n;
+    else max = n - 1;
+  }
+  return reward;
+}
+
+/** Include existing pending rewards and the proceeds of salvaging duplicate drops.
+ * A newly found item counts at its equipped strength. Never retract a prior find. */
+function balanceAway(g: Game, a: Away, prior: Away | null, land: number) {
+  // If already closer than three levels (including the level-one tutorial),
+  // allow progress within the current rating without widening the lead.
+  const target = travelBudget(land);
+  target.power = Math.max(target.power, levelOf(partyPower(g)));
+  target.heroes = Math.max(target.heroes, partyLevel(g));
+  const sim = { ...g, xp: g.xp + (prior?.xp ?? 0), gold: g.gold + (prior?.gold ?? 0), stash: g.stash?.slice() };
+  const kept: Away['loot'] = [];
+  for (const item of a.loot) {
+    const next = { ...sim, stash: sim.stash?.slice() };
+    next.gold += storeLoot(next, item.slot, item.tier).gold;
+    if (kept.length >= (prior?.loot.length ?? 0) && !fitsTravelBudget(next, target, 0, 0)) continue;
+    sim.stash = next.stash;
+    sim.gold = next.gold;
+    kept.push(item);
+  }
+  const xp = prior?.xp ?? 0, gold = prior?.gold ?? 0;
+  const reward = fitRewards(sim, target, a.xp - xp, a.gold - gold, 1);
+  a.xp = xp + reward.xp;
+  a.gold = gold + reward.units;
+  a.loot = kept;
+}
+
 export function settleAbsence(g: Game, now: number) {
   const elapsed = (now - g.stamp) / 1000;
   // t378u: the part of this absence covered by Haste pays HASTE.mult x.
@@ -1122,8 +1213,19 @@ export function settleAbsence(g: Game, now: number) {
     a.chests = (a.chests ?? 0) + n;
     a.gold += Math.round(n * chestGold(g) * haste * landGoldShare(g));   // Haste doubles the chests of its share too; outgrown lands' chests hold little
   };
+  const start = g.world?.inside ? undefined : g.world?.dest;
   const trip = g.world ? offlineWalk(g, elapsed, now, Infinity, { approach: true }) : null;
-  const tripNote = (a: Away) => {
+  // A chained story walk can pass the original destination. The last approach
+  // keeps its destination until the player walks through the gates in person.
+  const stop = g.world?.dest ?? start;
+  const finish = (a: Away) => {
+    const previous = prior && { ...prior };
+    payChests(a);
+    // Let a party stuck at a power wall farm its way through, even if the
+    // destination is easier than the obstacle. Free roaming is unchanged.
+    if (start && stop && !exploreDest(start.id) && !exploreDest(stop.id) && !trip?.stuck) {
+      balanceAway(g, a, previous, danger(g.seed, stop.p, planet(g.seed).spawn));
+    }
     a.walked = walkedBefore + (trip?.walked ?? 0);
     a.found = [...(prior?.found ?? []), ...(trip?.found ?? [])].slice(0, 40);
     a.wipes = (prior?.wipes ?? 0) + (trip?.wipes ?? 0);
@@ -1139,7 +1241,7 @@ export function settleAbsence(g: Game, now: number) {
     a.stalled = (prior?.stalled ?? 0) + (trip?.stalled ?? 0);
   };
   if (eff <= 0) {
-    if (prior) { prior.seconds = totalAway; prior.capped = true; payChests(prior); tripNote(prior); }
+    if (prior) { prior.seconds = totalAway; prior.capped = true; finish(prior); }
     return;
   }
   // Stalled time (beaten back, farming the last safe zone, held at a wall) pays at STALL_RATE;
@@ -1159,8 +1261,7 @@ export function settleAbsence(g: Game, now: number) {
     loot: lootFound, level: g.level, capped: totalAway >= MAX_AWAY_HOURS * 3600 || (prior?.effective ?? 0) + eff >= awayCap(g),
     chests: prior?.chests ?? 0,
   };
-  payChests(g.pending);
-  tripNote(g.pending);
+  finish(g.pending);
 }
 
 /** Add the away rewards to the pools (nothing is spent) and equip any upgrades found. */
