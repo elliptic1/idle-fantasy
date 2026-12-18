@@ -1662,7 +1662,7 @@ export function boatFront(ctx: Ctx, clock: number, moving: boolean) {
 }
 
 // ---- [jobs] spell casts (docs §14) ------------------------------------------------------------
-function castScene(W: number, H: number): CastScene | null {
+export function castScene(W: number, H: number): CastScene | null {
   if (!cast || !scene || scene !== battleRef || !cur.active || cur.kind !== 0) return null;
   const h = cur.hero;
   const allies: P[] = [];
@@ -1716,3 +1716,6 @@ export function rushCast(): boolean {
   rush = 2.5;
   return true;
 }
+
+/** Match the active turn without advancing animation during the shadow pass. */
+export function shadowSwing(i: number) { return outNow(i) ? Math.sin(Math.PI * Math.min(1, Math.max(0, (cur.t - .25) / .55))) : 0; }

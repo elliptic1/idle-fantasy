@@ -17,9 +17,18 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, hasTouch: true });
 const page = await ctx.newPage();
 page.on('pageerror', e => console.error('page error:', e.message));
+if (process.env.ENHANCED) await page.addInitScript(() => localStorage.setItem('idle-fantasy.graphics','enhanced'));
 await page.goto(url + '?qa', { timeout: 180000 });
 await page.waitForFunction(() => window.__idle, null, { timeout: 120000 });
 await page.evaluate(() => { const g = window.__idle.game; g.introSeen = true; g.hometown = true; window.__idle.save(); });
+if (process.env.SEED) await page.evaluate(async seed => {
+  const g = window.__idle.game, G = await import('/src/bigworld/gen.ts'), S = await import('/src/bigworld/sphere.ts');
+  const p = G.nearestLand(seed,G.planet(seed).regions[54].p,400), q = G.offset(p,10,0);
+  g.seed = seed; g.dragged = true;
+  g.world = {p,f:S.tangent(p,q.map((v,i)=>v-p[i])),gen:7,lmNames:1};
+  localStorage.setItem('idle-fantasy.weather-debug',JSON.stringify({kind:'clear',hour:12}));
+  window.__idle.save();
+},Number(process.env.SEED));
 await page.reload({ timeout: 180000 });
 await page.waitForFunction(() => window.__idle, null, { timeout: 120000 });
 await page.waitForTimeout(2600);
@@ -51,6 +60,7 @@ const log = await page.evaluate(secs => new Promise(done => {
   };
   requestAnimationFrame(tick);
 }), secs);
+if (process.env.ENHANCED && !await page.evaluate(async () => !!(await import('/src/dimensional/mode.ts')).lighting())) throw Error('Enhanced graphics unavailable');
 for (const r of log) console.log(JSON.stringify(r));
 await page.screenshot({ path: `${out}/${tag}.png` });
 writeFileSync(`${out}/${tag}.json`, JSON.stringify(log));
