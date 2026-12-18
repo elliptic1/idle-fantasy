@@ -21,5 +21,5 @@ test('package.json, iOS and Android share one version and two-branch release tra
   assert.match(wf, /track: internal/);
   assert.match(wf, /track: production/);
   const am = read('.github/workflows/auto-merge.yml');
-  assert.match(am, /base\.ref == 'develop'/);
+  assert.match(am, /base\.ref == 'main'/);
 });
