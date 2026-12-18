@@ -6093,6 +6093,9 @@ export class World {
     if (ov > 0 && dest) {
       // Dotted path: dots every few tiles along the way, marching toward the destination. [mountains-wide]
       // Along the planned way (the long route, round a range unless the pass is quicker), then straight on.
+      // The route is painted after the party. Leave the airborne sprite clear of dots.
+      const ship = this.flight && spotOf(p);
+      const shipY = ship && this.flight ? ship.y - Math.round(10 + this.flight.alt * 60) * cam.heroScale : 0;
       const way = [...(this.wayAhead() ?? [p]), dest.p];
       const gap = Math.max(1.5, cam.dp / 14), off = (this.clock * 3) % gap;
       ctx.globalAlpha = 0.9 * ov;
@@ -6107,6 +6110,8 @@ export class World {
         if (!q) break;
         const s = spotOf(q);
         if (!s || s.y < 40 || s.y > H || s.x < 0 || s.x > W) continue;
+        if (ship && Math.abs(s.x - ship.x) <= 77 * cam.heroScale + 3 &&
+            s.y >= shipY - 115 * cam.heroScale - 3 && s.y <= shipY + 6 * cam.heroScale + 3) continue;
         const r = s.d < cam.dp + 30 ? 2 : 1;
         box(ctx, ink, Math.round(s.x) - r, Math.round(s.y) - r, r * 2 + 1, r * 2 + 1);
         box(ctx, '#ffe066', Math.round(s.x) - r + 1, Math.round(s.y) - r + 1, r * 2 - 1, r * 2 - 1);
@@ -6138,7 +6143,8 @@ export class World {
       ctx.strokeStyle = '#fff6c2'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.ellipse(CX, PARTY_Y - 1, r * 1.6, r * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = k;
-      const by = PARTY_Y - 30 * cam.heroScale - 16 - Math.round(pulse * 2);
+      const markerHeight = this.flight ? 125 + this.flight.alt * 60 : 30;
+      const by = PARTY_Y - markerHeight * cam.heroScale - 16 - Math.round(pulse * 2);
       box(ctx, ink, CX - 4, by - 1, 9, 6); box(ctx, '#ffe066', CX - 3, by, 7, 4);
       box(ctx, ink, CX - 2, by + 5, 5, 2); box(ctx, '#ffe066', CX - 1, by + 4, 3, 2);
       ctx.globalAlpha = 1;
