@@ -118,7 +118,8 @@ def testflight_distribute(version, build_code, notes_file=None):
             call('POST', 'betaBuildLocalizations', {'data': {
                 'type': 'betaBuildLocalizations', 'attributes': {'locale': 'en-US', 'whatsNew': notes},
                 'relationships': {'build': {'data': {'type': 'builds', 'id': bid}}}}})
-    groups = call('GET', f'apps/{aid}/betaGroups?filter[isInternalGroup]=true&limit=50')['data']
+    groups = [g for g in call('GET', f'apps/{aid}/betaGroups?limit=50')['data']
+              if g['attributes'].get('isInternalGroup')]
     for g in groups:
         if not g['attributes'].get('hasAccessToAllBuilds', False):
             call('POST', f'betaGroups/{g["id"]}/relationships/builds',
