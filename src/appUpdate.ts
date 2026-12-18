@@ -30,6 +30,7 @@ export interface UpdateBridge {
   check(): Promise<UpdateCheck>;
   startFlexible(): Promise<StartResult>;
   startImmediate(): Promise<StartResult>;
+  openStore?(): Promise<{ ok: boolean }>;
   complete(): Promise<{ ok: boolean; reason?: string }>;
   addListener(event: 'state', cb: (s: InstallState) => void): Promise<unknown> | unknown;
   addListener(event: 'flowResult', cb: (r: FlowResult) => void): Promise<unknown> | unknown;
@@ -43,7 +44,7 @@ export interface UpdateBridge {
   takeResume?(): Promise<{ ok: boolean; at?: number; versionCode?: number }>;
 }
 
-export type UpdatePhase = 'hidden' | 'available' | 'starting' | 'downloading' | 'downloaded' | 'installing' | 'restart';
+export type UpdatePhase = 'hidden' | 'available' | 'starting' | 'downloading' | 'downloaded' | 'installing' | 'store';
 
 export interface UpdateView { phase: UpdatePhase; label: string; progress: number | null; tappable: boolean }
 
@@ -55,7 +56,7 @@ export const CHECK_TIMEOUT_MS = 15 * 1000;
 export const RESUME_MIN_GAP_MS = 30 * 1000;
 /** A canceled Play dialog hides the pill this long before it offers the update again. */
 export const CANCEL_SNOOZE_MS = 30 * 60 * 1000;
-/** Play has not restarted the app this long after completeUpdate(): offer a Restart tap. */
+/** Play has not restarted the app this long after completeUpdate(): offer the Play listing. */
 export const RESTART_OFFER_MS = 20_000;
 /** The longest the durable resume flag write may hold up the install. */
 export const MARK_TIMEOUT_MS = 1500;
@@ -68,21 +69,21 @@ export function viewFor(phase: UpdatePhase, progress: number | null): UpdateView
     case 'available': return { phase, label: 'Update', progress: null, tappable: true };
     case 'starting': return { phase, label: 'Update…', progress: null, tappable: false };
     case 'downloading': return { phase, label: progress === null ? 'Downloading…' : 'Downloading ' + Math.floor(progress * 100) + '%', progress, tappable: false };
-    case 'downloaded': return { phase, label: 'Restarting…', progress: 1, tappable: false };
+    case 'downloaded': return { phase, label: 'Installing…', progress: 1, tappable: false };
     case 'installing': return { phase, label: 'Installing…', progress: 1, tappable: false };
-    case 'restart': return { phase, label: 'Restart', progress: 1, tappable: true };
+    case 'store': return { phase, label: 'Open Play Store', progress: 1, tappable: true };
     default: return { phase: 'hidden', label: '', progress: null, tappable: false };
   }
 }
 
-export type CheckDecision = 'available' | 'downloaded' | 'downloading' | 'none';
+export type CheckDecision = 'installing' | 'available' | 'downloaded' | 'downloading' | 'none';
 
 /** Interpret a Play check. Pure. */
 export function decideFromCheck(c: UpdateCheck | null | undefined): CheckDecision {
   if (!c || !c.ok) return 'none';
+  if (c.installStatus === 'installing') return 'installing';
   if (c.installStatus === 'downloaded') return 'downloaded';
   if (c.availability === 'in_progress') {
-    if (c.installStatus === 'installing') return 'downloaded';
     return 'downloading';
   }
   if (c.availability === 'available' && (c.flexibleAllowed || c.immediateAllowed)) return 'available';
@@ -100,6 +101,7 @@ export interface UpdateDeps {
   markResume?(): void | Promise<unknown>;
   /** That relaunch is off (cancelled, failed, or Play never restarted): the next launch is normal. */
   clearResume?(): void;
+  notice?(detail: string): void;
   /** Draw the pill. */
   render(v: UpdateView): void;
   log?(outcome: string, source?: string): void;
@@ -114,6 +116,7 @@ export class UpdateController {
   private snoozeUntil = 0;
   private lastCheck = -Infinity;
   private shownLogged = false;
+  private installTimer?: ReturnType<typeof setTimeout>;
   private completing = false;
   private flowType: 'flexible' | 'immediate' | null = null;
   private readonly now: () => number;
@@ -170,6 +173,13 @@ export class UpdateController {
     this.trace(why, c, error, d);
     if (error) this.log('check_failed', error.slice(0, 80));
     else if (this.checks === 1 || d !== 'none') this.log('check_' + d, why);
+    if (this.phase === 'store') {
+      if (c?.ok && (c.installStatus === 'installed' || (c.availability === 'none' && d === 'none'))) this.set('hidden');
+      else if (d === 'available') this.set('available');
+      return;
+    }
+    if (this.completing || this.installTimer !== undefined) return;
+    if (d === 'installing') { this.onInstallState({ status: 'installing' }); return; }
     if (d === 'downloaded') {
       // A flexible download finished earlier (e.g. the app was closed before it restarted).
       this.log('downloaded', 'check');
@@ -183,13 +193,13 @@ export class UpdateController {
     if (this.phase === 'downloading') return;   // a check racing the download: leave it alone
     if (d === 'available') {
       if (t < this.snoozeUntil) return;
-      if (this.phase !== 'available' && this.phase !== 'restart') {
+      if (this.phase !== 'available') {
         this.set('available');
         if (!this.shownLogged) { this.shownLogged = true; this.log('available', why); }
       }
       return;
     }
-    if (this.phase !== 'hidden' && this.phase !== 'restart') this.set('hidden');
+    if (this.phase !== 'hidden') this.set('hidden');
   }
 
   private trace(why: string, c: UpdateCheck | null, error: string | undefined, d: CheckDecision) {
@@ -216,7 +226,16 @@ export class UpdateController {
 
   /** The pill was tapped. */
   async tap() {
-    if (this.phase === 'restart') { this.log('restart_tapped'); await this.install(); return; }
+    if (this.phase === 'store') {
+      this.log('store_tapped');
+      try { this.d.save(); } catch { /* periodic save */ }
+      this.lastCheck = -Infinity;
+      try {
+        if (this.d.bridge?.openStore && (await withTimeout(this.d.bridge.openStore(), CHECK_TIMEOUT_MS)).ok) return;
+      } catch { /* show manual instructions below */ }
+      this.d.notice?.('Open Google Play and search for Idle Fantasy to check the update.');
+      return;
+    }
     if (this.phase !== 'available') return;
     const b = this.d.bridge;
     if (!b) return;
@@ -290,42 +309,64 @@ export class UpdateController {
         void this.install();
         break;
       case 'installing':
-        this.set('installing');
+        if (this.phase !== 'store') {
+          this.set('installing');
+          this.watchInstall();
+        }
+        break;
+      case 'installed':
+        this.stopInstall();
+        this.set('hidden');
         break;
       case 'failed':
       case 'canceled':
+        this.stopInstall();
         this.clearResume();
         this.log(s.status, 'download');
         this.snoozeUntil = this.now() + FAIL_SNOOZE_MS;
-        this.set('hidden');
+        if (s.status === 'failed') this.offerStore();
+        else this.set('hidden');
         break;
     }
+  }
+
+  private stopInstall() {
+    clearTimeout(this.installTimer);
+    this.installTimer = undefined;
+    this.completing = false;
+  }
+
+  private offerStore() {
+    this.stopInstall();
+    this.set('store');
+    this.d.notice?.('Check Google Play to finish the update.');
   }
 
   /** Save, then ask Play to install the downloaded update and relaunch. */
   async install() {
     const b = this.d.bridge;
-    if (!b || this.completing) return;
+    if (!b || this.completing || this.installTimer !== undefined || this.phase === 'store') return;
     this.completing = true;
     this.set('downloaded');
     // Flag first (on disk: awaited), then save: the relaunch goes straight back into the game from this save.
     await this.markResume();
     try { this.d.save(); } catch { /* the periodic save still ran; continue */ }
+    if (!this.completing) return;
+    this.watchInstall();
+    const timer = this.installTimer;
     let r: { ok: boolean; reason?: string };
     try { r = await b.complete(); } catch { r = { ok: false, reason: 'error' }; }
+    if (timer !== this.installTimer) return;
     if (!r.ok) {
       this.clearResume();
       this.log('install_failed', r.reason);
-      this.completing = false;
-      this.set('restart');
-    } else {
-      this.log('installing');
-      // Play restarts the process; if it has not within a while, offer a Restart tap. The flag is
-      // KEPT: Play can take longer than this to install and then kill and relaunch the app (clearing
-      // it here was one reason the 0.0.29 -> 0.0.30 update still showed the splash). It goes stale
-      // on its own (RESUME_WINDOW_MS) and every boot consumes it.
-      setTimeout(() => { if (this.phase === 'downloaded' || this.phase === 'installing') { this.completing = false; this.set('restart'); } }, RESTART_OFFER_MS);
-    }
+      this.offerStore();
+    } else this.log('installing');
+  }
+
+  // Start before complete() settles. Play may never answer or may relaunch late, so keep the resume flag.
+  private watchInstall() {
+    this.installTimer ??= setTimeout(() => this.offerStore(), RESTART_OFFER_MS);
   }
 }
 
@@ -371,7 +412,7 @@ export function mountUpdatePill(game: HTMLElement, onTap: () => void): (v: Updat
     el.querySelector('.app-update-label')!.textContent = v.label;
     el.style.setProperty('--update-progress', v.progress === null ? '0' : String(v.progress));
     el.setAttribute('aria-label', v.phase === 'available' ? 'Update: download the new version and restart the game'
-      : v.phase === 'restart' ? 'Restart to finish the update' : v.label);
+      : v.phase === 'store' ? 'Open Google Play to check the update' : v.label);
   };
 }
 
@@ -388,6 +429,7 @@ export function wrapPlugin(p: UpdateBridge): UpdateBridge {
     check: () => p.check(),
     startFlexible: () => p.startFlexible(),
     startImmediate: () => p.startImmediate(),
+    openStore: () => p.openStore!(),
     complete: () => p.complete(),
     addListener: ((event: string, cb: (x: never) => void) => p.addListener(event as 'state', cb as (s: InstallState) => void)) as UpdateBridge['addListener'],
     setResume: o => p.setResume!(o),

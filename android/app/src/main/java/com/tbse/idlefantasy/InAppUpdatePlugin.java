@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 
@@ -262,6 +263,25 @@ public class InAppUpdatePlugin extends Plugin {
             o.put("reason", t.getClass().getSimpleName());
         }
         call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openStore(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) { call.resolve(fail("no_activity")); return; }
+        Uri listing = Uri.parse("https://play.google.com/store/apps/details?id=" + activity.getPackageName());
+        try {
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, listing).setPackage("com.android.vending"));
+            } catch (android.content.ActivityNotFoundException missing) {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, listing));
+            }
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            call.resolve(result);
+        } catch (RuntimeException e) {
+            call.resolve(fail(e.getClass().getSimpleName()));
+        }
     }
 
     /** Install a downloaded flexible update and restart the app. Save the game BEFORE calling this. */

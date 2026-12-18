@@ -3007,6 +3007,7 @@ document.addEventListener('visibilitychange', () => {
 // In-game Update pill (Todd 2026-12-12): Play in-app updates. Checks on launch, on every return to
 // the front, and every 12 min while in front; nothing shows unless Play has a newer version.
 const appUpdate = new UpdateController({
+  notice: detail => showNotice({ title: 'Game update', detail }),
   bridge: null,
   save: () => save(),
   // Only an update started while playing (not from under the title splash) skips the next splash.

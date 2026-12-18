@@ -128,7 +128,7 @@ test('install that fails: the flag is cleared (the game keeps running, the next 
   await c.install();
   assert.deepEqual(order, ['mark', 'save', 'complete', 'clear']);
   assert.equal(flag(), null);
-  assert.equal(c.phase, 'restart');
+  assert.equal(c.phase, 'store');
 });
 
 test('flexible update cancelled or failed in Play: the flag is cleared', async () => {

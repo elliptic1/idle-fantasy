@@ -20,6 +20,7 @@ class FakeBridge implements UpdateBridge {
   async check() { this.calls.push('check'); return this.checkResult; }
   async startFlexible() { this.calls.push('flexible'); return this.flexResult; }
   async startImmediate() { this.calls.push('immediate'); return this.immResult; }
+  async openStore() { this.calls.push('store'); return { ok: true }; }
   async complete() { this.calls.push('complete'); return this.completeResult; }
   addListener(event: string, cb: any) { if (event === 'state') this.stateCb = cb; else this.flowCb = cb; }
 }
@@ -54,11 +55,11 @@ test('decideFromCheck: only a real Play answer with an allowed update offers it'
   assert.equal(decideFromCheck({ ok: true, availability: 'none', installStatus: 'downloaded' }), 'downloaded');
 });
 
-test('pill labels: Update, download %, restart', () => {
+test('pill labels: Update, download %, store', () => {
   assert.equal(viewFor('available', null).label, 'Update');
   assert.equal(viewFor('downloading', 0.426).label, 'Downloading 42%');
   assert.equal(viewFor('downloading', null).label, 'Downloading…');
-  assert.equal(viewFor('restart', 1).tappable, true);
+  assert.equal(viewFor('store', 1).tappable, true);
   assert.equal(viewFor('downloading', 0.5).tappable, false);
   assert.ok(CHECK_EVERY_MS >= 10 * 60 * 1000 && CHECK_EVERY_MS <= 15 * 60 * 1000, 'checks every 10-15 min');
 });
@@ -131,7 +132,7 @@ test('a download that finished while the app was away installs on the next check
   assert.deepEqual(s.order, ['save', 'complete']);
 });
 
-test('install failure offers a Restart tap that saves and retries', async () => {
+test('install failure offers the store and saves before leaving', async () => {
   const s = setup();
   s.b.checkResult = AVAILABLE;
   s.b.completeResult = { ok: false, reason: 'x' };
@@ -139,10 +140,38 @@ test('install failure offers a Restart tap that saves and retries', async () => 
   await s.c.tap();
   s.b.stateCb!({ status: 'downloaded' });
   await new Promise(r => setTimeout(r, 0));
-  assert.equal(s.c.phase, 'restart');
-  s.b.completeResult = { ok: true };
+  assert.equal(s.c.phase, 'store');
+  assert.equal(s.c.view.label, 'Open Play Store');
   await s.c.tap();
   assert.equal(s.saves(), 2);
+  assert.deepEqual(s.b.calls.slice(-2), ['complete', 'store']);
+  s.b.checkResult = { ok: true, availability: 'none' };
+  await s.c.check('resume');
+  assert.equal(s.c.phase, 'hidden');
+});
+
+test('a hung install offers the store, then a late installed event clears it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup();
+  s.b.complete = () => new Promise(() => {});
+  void s.c.install();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(20_000);
+  assert.equal(s.c.phase, 'store');
+  s.c.onInstallState({ status: 'installed' });
+  assert.equal(s.c.phase, 'hidden');
+});
+
+test('an installation already underway is never submitted twice', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = setup();
+  s.b.checkResult = { ok: true, availability: 'in_progress', installStatus: 'installing' };
+  await s.c.init();
+  assert.equal(s.c.phase, 'installing');
+  assert.deepEqual(s.b.calls, ['check']);
+  s.c.onInstallState({ status: 'installed' });
+  t.mock.timers.tick(20_000);
+  assert.equal(s.c.phase, 'hidden');
 });
 
 test('wiring: plugin registered, dependency added, pill styled clear of toolbar and travel row, checks on resume and timer', () => {
