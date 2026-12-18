@@ -425,7 +425,7 @@ const world = new World(canvas, game, {
   hold: (_kind, amount) => { const t = hudGold.hold(amount, performance.now()); showGold(); return t; },
   touchHold: held => hudGold.touch(held, performance.now()),
   unhold: held => { hudGold.drop(held); showGold(); },
-  sound: sfx,
+  sound: name => sfx(name, !!game.peacefulView && !world.interior),
   music,
   save,
   region: () => { refreshHud(); if (panel === 'map') showMap(); },
@@ -2843,6 +2843,16 @@ byId('talk-log').addEventListener('click', () => { sfx('select'); showTalkLog();
 // does), down to come in; the same zoomBy as a pinch, so the same range and the same saved zoom. A tap
 // switches near <-> wide (as a double tap on the world does).
 const zoomThumb = byId('zoom-thumb');
+const peacefulView = byId('peaceful-view');
+peacefulView.setAttribute('aria-pressed', String(!!game.peacefulView));
+peacefulView.addEventListener('click', () => {
+  game.peacefulView = !game.peacefulView;
+  peacefulView.setAttribute('aria-pressed', String(game.peacefulView));
+  save();
+  showNotice(game.peacefulView
+    ? { title: 'Peaceful view on', detail: 'Your zoom stays put during encounters. Drag the zoom button up to float higher.' }
+    : { title: 'Peaceful view off', detail: 'The camera will move in for encounters again.' });
+});
 /** Drag (px) for one doubling of the view: about 150 px covers low chase camera to wide. */
 const THUMB_PX = 60;
 let thumb: { id: number; y: number; moved: number } | null = null, thumbMoved = 0;
@@ -3155,10 +3165,10 @@ function frame(now: number) {
     syncHoldChip();
     syncDoor();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
-    zoomThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
+    peacefulView.hidden = zoomThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
     measureWorldChrome();
     // Biome crossfades (design §2.8) through the music director.
-    if (playing) setMusicContext(musicContextOf(world.ambience));
+    if (playing) setMusicContext({ ...musicContextOf(world.ambience), peacefulView: world.peacefulView });
     setWeatherAudio(playing ? world.weatherAudio : null);   // t390u rain ambience
     if (input && (world.explorer.save.tutorial ?? 0) < 1 && (taught += dt) > 1.2) {
       world.explorer.save.tutorial = 1;
@@ -3183,7 +3193,7 @@ function frame(now: number) {
   // Adaptive quality runs on the frame's whole main-thread work (update + draw), not the clock.
   world.tuneFrame(performance.now() - work0, now / 1000);
   tickFps(now);
-  canvas.classList.toggle('battle-zoom', world.fighting && panel === '');
+  canvas.classList.toggle('battle-zoom', world.fighting && !world.peacefulView && panel === '');
   if (playing && track !== 'camp') {
     const want: Track = world.status.boss && world.fighting ? 'battle' : 'overworld';
     if (want !== track) music(want);

@@ -40,9 +40,14 @@
       <div id="fps" class="fps-meter" aria-hidden="true" hidden></div>
       <!-- talk-zoom (Todd 2026-12-13): a small cluster under the top-right buttons. The talk log, and a
            one-thumb zoom (press and drag up to see more, down to come closer; tap: near <-> wide). -->
-      <div class="hud-tools">
+      <div class="hud-tools" data-overlay="avoid">
         <button id="talk-log" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Journal: what the party found and heard"><i class="px-icon px-icon--journal" aria-hidden="true"></i></button>
         <button id="zoom-thumb" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Zoom: drag up to see more, down to come closer. Tap to switch between near and wide."><i class="px-icon px-icon--zoom" aria-hidden="true"></i></button>
+        <button id="peaceful-view" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Peaceful view" aria-pressed="false" title="Keep your zoom and hear battles in the distance">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
+            <path fill="currentColor" d="M8 2H5v2H3v3H2v6h2v3h3v2h7v-2h3v-3h1v-2h-3v2h-5v-2H8V9H6V5h2zM15 2h-2v2h-2v2h2v2h2V6h2V4h-2z"/>
+          </svg>
+        </button>
       </div>
     </header>
     <div id="encounter" class="encounter px-panel" hidden></div>

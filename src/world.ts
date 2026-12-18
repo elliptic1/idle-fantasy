@@ -969,6 +969,7 @@ export class World {
     return { label: '', battle: false, boss: false, timer: 0 };
   }
 
+  get peacefulView() { return !!this.game.peacefulView && !this.inside; }
   get fighting() { return !!this.battle; }
   /** [analytics] Where the party is (cross-player zone key: analytics/metrics.zoneKey). */
   get analyticsWhere() {
@@ -1391,7 +1392,7 @@ export class World {
     this.syncShip();
     if (this.vscene) this.updateVehicleScene(dt);
     // Scout camera (t419u): a fight brings it down; past bird's-eye it asks main.ts for the map.
-    this.scout.step(dt, { battle: !!this.battle || !!this.arrival || !!this.chat || !!this.vscene, steering: !!steer });
+    this.scout.step(dt, { battle: !this.peacefulView && (!!this.battle || !!this.arrival || !!this.chat || !!this.vscene), steering: !!steer });
     if (this.scout.takeMap()) this.signals.scoutMap?.();
     if (this.lookout) { this.updateLookout(dt); return; }
     if (this.clock >= this.nextRegionCheck) {
@@ -3860,7 +3861,7 @@ export class World {
       w.airship = { p: land };
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
-      this.scout.set('walk');
+      if (!this.peacefulView) this.scout.set('walk');
       this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
@@ -3869,7 +3870,7 @@ export class World {
       return;
     }
     // Up high the camera rises with the ship (the hilltop stop), and comes back down to land.
-    if (fl.alt > 0.25 && this.scout.goal < 1) this.scout.set('hill');
+    if (!this.peacefulView && fl.alt > 0.25 && this.scout.goal < 1) this.scout.set('hill');
     this.scout.touch();
   }
 
@@ -3879,7 +3880,7 @@ export class World {
     const town = townName ?? vehicleQuest(this.game.seed, id).town.name, m = makerLines(id, town);
     this.vscene = { id, town, lines: m.lines, line: 0, t: 0, phase: 'talk', reveal: m.reveal, detail: m.detail };
     this.enemy = null; this.path = [];
-    this.scout.dropFor();
+    if (!this.peacefulView) this.scout.dropFor();
     this.signals.sound('select');
   }
   private updateVehicleScene(dt: number) {
@@ -4253,7 +4254,7 @@ export class World {
       if (!was) this.heroFloats.push({ text: hit.kind === 'rare' ? 'After it!' : 'Charge!', color: '#ffb36b', age: 0, x: 0, y: -12 });
       this.manualUntil = 0;   // the party takes the lead again (no drag heading holding it)
       this.endHold(`tapped ${e.name}`);
-      if (this.scout.up) this.scout.dropFor();   // tapped from up high: come down and watch the charge, then back up
+      if (!this.peacefulView && this.scout.up) this.scout.dropFor();   // tapped from up high: come down and watch the charge, then back up
       this.signals.sound('select');
       return true;
     }
@@ -5230,6 +5231,7 @@ export class World {
 
   /** The camera this frame (the battle ease-in is applied by the caller). */
   get camera(): Cam {
+    if (this.peacefulView) return this.scout.camera(camAt(this.zoom));
     const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.inside ? 1 : 1 + (CAMP_CLOSER - 1) * this.campScene.k) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
     return this.inside ? walk : this.scout.camera(walk);
   }
@@ -5247,15 +5249,15 @@ export class World {
     const dt = clamp(this.clock - this.drawClock, 0, 0.1);
     this.drawClock = this.clock;
     // The low chase camera (zoom < 0) is for walking: fights, arrivals and interiors ease back to the close view.
-    const zoomTo = this.battle || this.arrival || this.inside ? Math.max(0, this.zoomGoal) : this.zoomGoal;
+    const zoomTo = !this.peacefulView && (this.battle || this.arrival || this.inside) ? Math.max(0, this.zoomGoal) : this.zoomGoal;
     this.zoom += (zoomTo - this.zoom) * Math.min(1, dt * 6);
     // A fight on the map (design §3.3): no cut; the camera eases in while the party and foes take
     // their battle spots, then eases back out as the party walks on.
-    const staged = !!this.battle && !this.inside;
+    const staged = !!this.battle && !this.inside && !this.peacefulView;
     this.stageT = clamp(this.stageT + (staged ? dt / STAGE_IN : -dt / STAGE_OUT), 0, 1);
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
     // GB-137: the campfire rest clears its ground like a fight does (props round it fade, ones in front thin out)
-    const camped = !staged && !this.inside && this.campScene.on;
+    const camped = !this.peacefulView && !staged && !this.inside && this.campScene.on;
     this.laneT = laneStep(this.laneT, dt, staged || camped);
     if (camped) this.lane = laneBox(campTents().map(t => campPx(t.x, t.y)), SEATS.map(t => campPx(t.x, t.y)), false);
     else if (staged) {
@@ -5394,7 +5396,7 @@ export class World {
         }
       }, 0, false, c => { c.globalAlpha *= la; poiSprite(c, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec); });
     }
-    const sf = this.stageK;
+    const sf = this.peacefulView ? 0 : this.stageK;
     // [fieldtap] What can be tapped this frame: rings at the feet, small tags, a hop when tapped.
     this.tapBoxes = [];
     const tags: { text: string; x: number; y: number; color: string; a: number }[] = [];
@@ -5567,7 +5569,7 @@ export class World {
         // the boat and its riders fade out as the stage comes in and back in as it leaves.
         const bs = proj(pc.x, pc.y), spots = crewSpots(this.deck ?? this.deckScene(0), this.deckSpots);
         if (bs) for (let i = 0; i < 4; i++) this.heroAt[i] = { x: bs.x + spots[i].x * hs, y: bs.y + spots[i].y * hs, d: bs.d };
-        const crew = 1 - sf;
+        const crew = b && this.peacefulView ? 0 : 1 - sf;
         if (crew > 0.01) this.drawBoat(at, bs, hs, crew);
         // Just after a fight: the battle party eases back toward its seats and fades as the boat returns.
         if (!b && sf > 0.01 && bs) for (let i = 3; i >= 0; i--) {
@@ -5738,13 +5740,23 @@ export class World {
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
     for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night); }   // after the tint: they glow
     drawFlash(ctx, W, H, this.weather.flash);
+    // Keep stage coordinates local to the party, including projectiles and spell effects.
+    const distant = this.peacefulView && (b || this.campScene.shown);
+    if (distant) {
+      ctx.save();
+      ctx.translate(CX, rowAt(cam, cam.dp, 0));
+      const scale = cam.heroScale / HERO_SCALE;
+      ctx.scale(scale, scale);
+      ctx.translate(-CX, -stageFeet(0, 0).y);
+    }
     if (!b && this.campScene.shown && !this.inside) this.drawCampStage();
     if (b) {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
+    if (distant) ctx.restore();
     setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
-    if (arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
+    if (!this.peacefulView && arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
     this.drawHp();
     this.drawTalk();
     this.drawVehicleScene();
@@ -5832,6 +5844,17 @@ export class World {
     const t = this.talk;
     if (!t || this.battle) return;
     const ctx = this.ctx, lines = [t.name, ...t.lines];
+    if (this.peacefulView) {
+      // A small speech bubble at the speaker. The full exchange remains in the journal.
+      if (this.npcAt) {
+        const x = Math.round(this.npcAt.x), y = Math.round(this.npcAt.y);
+        box(ctx, ink, x - 5, y - 7, 11, 7);
+        box(ctx, '#fbf8ef', x - 4, y - 6, 9, 5);
+        box(ctx, '#fbf8ef', x - 1, y - 1, 2, 2);
+        for (const dx of [-2, 0, 2]) box(ctx, ink, x + dx, y - 4, 1, 1);
+      }
+      return;
+    }
     ctx.save();
     ctx.globalAlpha = t.logged ? 1 : clamp(t.t / 0.4, 0, 1);
     ctx.font = `bold 7px ${PIXEL_FONT}`;
@@ -6344,9 +6367,9 @@ export class World {
    */
   private drawCampStage() {
     const ctx = this.ctx, sc = this.campScene, k = sc.k;
-    const hs0 = this.camera.heroScale, z = hs0 + (HERO_SCALE - hs0) * k;
+    const hs0 = this.peacefulView ? HERO_SCALE : this.camera.heroScale, z = hs0 + (HERO_SCALE - hs0) * k;
     const from = (i: number) => {
-      const a = this.heroAt[i];
+      const a = this.peacefulView ? null : this.heroAt[i];
       return a ? { x: (a.x - CAMP_AT.x) / z, y: (a.y - CAMP_AT.y) / z } : { x: (i - 1.5) * 14, y: 20 };
     };
     const layers = campLayers(ctx, this.game, sc, this.clock, from).sort((a, c) => a.y - c.y);
@@ -6364,7 +6387,7 @@ export class World {
     // On the overworld the fight plays out right on the map (design §3.3): no dim, no floor; heroes
     // and foes ease from their map spots to their battle spots as the camera comes in.
     const seamless = !this.inside || !!this.inside.squad;
-    const k = seamless ? this.stageK : 1;
+    const k = seamless && !this.peacefulView ? this.stageK : 1;
     if (!seamless) {
       ctx.globalAlpha = 0.62;
       box(ctx, '#05040a', 0, 0, W, H);
@@ -6377,7 +6400,7 @@ export class World {
     // [jobs] FF3 presentation on the stage (party.ts): half-circle formation, turn queue, step-outs,
     // fanned numbers, and the procedural spell casts (rune, dim, effect, zoom; docs §14).
     partyFrame(this.clock, g, b);
-    const gpu = lighting(), actors: Actor[] = [];
+    const gpu = this.peacefulView ? null : lighting(), actors: Actor[] = [];
     const spell = gpu ? castScene(W,H) : null;
     const light: ShadowLight = spell || this.inside ? { kind:'lamp', ul:0, ud:0, len:0, a:.46 }
       : this.shadowLight ?? { kind:'sun', ul:.8, ud:.6, len:.72, a:.3 };
@@ -6451,7 +6474,7 @@ export class World {
     }
     spellOver(ctx, W, H);
     drawShots(ctx);
-    spellZoom(ctx, W, H);
+    if (!this.peacefulView) spellZoom(ctx, W, H);
   }
 
   // ---- castles and dungeons (design §2.10) ------------------------------------------------

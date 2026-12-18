@@ -142,3 +142,23 @@ test('a wipe at a wall: the party wakes at camp (too strong there); only a tenth
   assert.equal(g.gold, 900, 'a tenth of the carried gold');
   assert.ok((g.hp ?? 0) > 0, 'the party is back on its feet');
 });
+
+test('peaceful view keeps the chosen height while a real fight runs and pays out', () => {
+  const { w, W, g } = makeWorld();
+  g.peacefulView = true;
+  w.scout.set('bird', true);
+  const before = w.camera, kills = g.totalKills;
+  W.startBattle({ p: w.ahead(2, 0), look: { archetype: 2, hue: 120, size: 1, seed: 99 }, name: 'Imp', boss: false, level: 3 });
+  assert.ok(w.fighting);
+  for (let i = 0; i < 1800 && w.fighting; i++) {
+    w.update(DT, 0);
+    assert.deepEqual(w.camera, before);
+  }
+  assert.ok(!w.fighting && g.totalKills > kills);
+  w.scout.set('walk', true);
+  const walk = w.camera;
+  W.stageK = 1;
+  assert.deepEqual(w.camera, walk);
+  g.peacefulView = false;
+  assert.notDeepEqual(w.camera, walk);
+});

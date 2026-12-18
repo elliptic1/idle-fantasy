@@ -156,6 +156,16 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   pointer-events: auto; cursor: pointer; animation: px-pop .25s steps(4);
   box-shadow: 0 0 0 var(--px) var(--rar), 0 0 calc(10 * var(--px)) calc(2 * var(--px)) color-mix(in srgb, var(--rar) 70%, transparent);
 }
+/* On the world, leave the HUD tools their own column, including the thumb hit area. */
+#game[data-ov="world"] { --tool-space: calc(50px + var(--sa-right)); }
+#game[data-ov="world"] .loot-card {
+  right: calc(var(--pad) + var(--tool-space));
+  max-width: calc(100% - 2 * var(--pad) - var(--tool-space));
+}
+#game[data-ov="world"] .bst-banner {
+  left: calc(50% - var(--tool-space) / 2);
+  max-width: calc(100% - 2 * var(--pad) - var(--tool-space));
+}
 .loot-card[hidden] { display: none; }
 .loot-card > * { position: relative; }
 .loot-glow {
@@ -209,7 +219,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
 /* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
 #game:has(#sheet[open]) .spot-cue { visibility: hidden; }
-/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom): two small see-through tiles
+/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view): three small see-through tiles
    in a column at the right edge, just under the Shop / gear row, the destination and the quest bar (they
    follow the HUD's height). A wider, taller invisible touch area round each (::after). */
 .hud-tools {
@@ -223,7 +233,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .hud-tool::after { content: ''; position: absolute; inset: -8px -8px -8px -14px; }
 .hud-tool[hidden] { display: none; }
 .hud-tool:active, .hud-tool.held, .hud-tool:focus-visible { opacity: 1; }
-.hud-tool.held { --win: var(--win-gold); border-image-source: var(--frame-gold); }
+#peaceful-view { color: #e5edff; }
+#peaceful-view[aria-pressed="true"] { opacity: 1; color: #ffe38b; }
+#peaceful-view[aria-pressed="true"], .hud-tool.held { --win: var(--win-gold); border-image-source: var(--frame-gold); }
 .hud-tool.got { opacity: 1; animation: talk-got .45s ease-out; }
 @keyframes talk-got { 30% { transform: scale(1.25); } }
 .talk-fly { position: fixed; z-index: 50; pointer-events: none; image-rendering: pixelated; transform-origin: center; }

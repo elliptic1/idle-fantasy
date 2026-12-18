@@ -194,10 +194,12 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
 
       // ---- the item reveal card -------------------------------------------------------------
       const popupsHeld = holdsPopups(surface);
+      // Cards and banners have a narrower column beside the HUD tools on the world.
+      const popupBlockers = floaters.filter(f => surface !== 'world' || !f.el.matches('.hud-tools')).map(f => f.rect);
       const cardOn = !card.hidden;
       setHeld(card, cardOn && popupsHeld);
       if (cardOn && !popupsHeld) {
-        const blockers = [...floaters.map(f => f.rect), ...paintedNow.map(p => p.rect)];
+        const blockers = [...popupBlockers, ...paintedNow.map(p => p.rect)];
         if (controls) blockers.push({ left: frame.left, right: frame.right, top: controls.top, bottom: controls.bottom });
         if (toastRect) blockers.push(toastRect);
         const h = Math.ceil(card.getBoundingClientRect().height);
@@ -211,7 +213,7 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
       // ---- monster banners --------------------------------------------------------------------
       for (const b of root.querySelectorAll<HTMLElement>('.bst-banner')) {
         if (holdsPopups(surface) && surface !== 'sheet') { setHeld(b, true); continue; }
-        const blockers = [...floaters.map(f => f.rect), ...paintedNow.map(p => p.rect)];
+        const blockers = [...popupBlockers, ...paintedNow.map(p => p.rect)];
         if (surface === 'sheet') { const r = visibleRect(sheet); if (r) blockers.push(r); }
         else if (controls) blockers.push(controls);
         if (cardNow) blockers.push(cardNow);

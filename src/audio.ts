@@ -11,7 +11,7 @@ import { ClassFanfare } from './music/classFanfare';
 import type { FanfareCue } from './jobs/cutscene';
 import { buildOutput, MUSIC_LEVEL } from './music/mixer';
 import { MusicEngine, getScore, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
-import { Director, DEFAULT_CONTEXT, isBattleTheme, type MusicContext } from './music/director';
+import { Director, DEFAULT_CONTEXT, battleTheme, isBattleTheme, type MusicContext } from './music/director';
 import { splitVariant, variantId } from './music/variants';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
@@ -48,6 +48,8 @@ let sfxBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let fanfare: ClassFanfare | null = null;
 let engine: MusicEngine | null = null;
+let distantBattle: MusicEngine | null = null;
+let distantSfx: GainNode | null = null;
 /** Rain ambience (t390u) and the gain that lets the area music give way to it. */
 let rain: RainSound | null = null;
 let duck: GainNode | null = null;
@@ -104,6 +106,10 @@ function buildGraph(c: Ctx): void {
   master = out.master;
   musicBus = out.musicBus;
   sfxBus = out.sfxBus;
+  distantSfx = c.createGain();
+  distantSfx.gain.value = 0.12;
+  distantSfx.connect(sfxBus);
+  distantBattle = null;
   duck = c.createGain();
   const backing = c.createGain();
   duck.connect(backing);
@@ -220,7 +226,20 @@ function tick(): void {
     if (background) { holdSilent(); return; }
     if (c.state !== 'running') return;
     rain?.schedule(c.currentTime + LOOKAHEAD);
-    if (!musicAudible()) {
+    const audible = musicAudible();
+    // A dry, quiet layer under the uninterrupted area score. No shared effect
+    // sends or battle stinger, and no hold between fights.
+    if (audible && !audition && state.peacefulView && state.scene === 'world' && state.inBattle && state.battleMusic !== false && musicBus) {
+      if (!distantBattle) {
+        const far = c.createGain();
+        far.gain.value = 0.05;
+        far.connect(musicBus);
+        distantBattle = new MusicEngine(c, far);
+      }
+      distantBattle.play(battleTheme(state), 'cut');
+    } else if (distantBattle?.theme) distantBattle.stop(0.65);
+    distantBattle?.schedule(c.currentTime + LOOKAHEAD);
+    if (!audible) {
       if (e.theme) e.stop(0.5);
       e.schedule(c.currentTime + LOOKAHEAD);
       return;
@@ -579,14 +598,14 @@ export function classChangeFanfare(cue: FanfareCue): boolean {
   return true;
 }
 
-export function sfx(name: Sfx): void {
+export function sfx(name: Sfx, distant = false): void {
   try {
     if (muted || !ctx || !sfxBus || !running()) return;
     const now = ctx.currentTime;
     const last = lastSfx[name];
     if (last !== undefined && now - last < 0.04 && now >= last) return;
     lastSfx[name] = now;
-    playSfx(ctx, sfxBus, name);
+    playSfx(ctx, distant && distantSfx ? distantSfx : sfxBus, name);
   } catch { /* ignore */ }
 }
 
@@ -639,6 +658,7 @@ export const musicLab = {
   setPresence(p: number): void { try { engine?.setPresence(p); } catch { /* ignore */ } },
   /** Give control back to the game's director. */
   release(): void { audition = null; },
+  distantTheme(): ThemeId | null { return distantBattle?.theme ?? null; },
   info(): EngineInfo | null { return engine ? engine.info() : null; },
   context(): MusicContext { return { ...state }; },
 };

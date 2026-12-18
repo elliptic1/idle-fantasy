@@ -134,6 +134,17 @@ test('scheduler: the fight start reaches the engine within 0.5 s of audio time, 
   c.currentTime = 10;
   await sleep(120);
   assert.equal(audio.musicLab.info()?.theme, 'meadow');
+  // Peaceful encounters layer a second player under the same area tune.
+  audio.setMusicContext({ peacefulView: true, inBattle: true });
+  audio.setMusic('battle');
+  assert.equal(audio.musicLab.info()?.theme, 'meadow');
+  assert.equal(audio.musicLab.distantTheme(), 'guardian');
+  audio.setBattleMusic(false);
+  audio.setMusic('battle');
+  assert.equal(audio.musicLab.distantTheme(), null);
+  audio.setBattleMusic(true);
+  audio.setMusic('overworld');
+  audio.setMusicContext({ peacefulView: false });
   // The encounter begins.
   const start = c.currentTime;
   audio.setMusicContext({ inBattle: true });
