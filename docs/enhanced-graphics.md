@@ -1,6 +1,6 @@
 # Enhanced graphics
 
-In Settings, **Graphics** cycles through Classic, Enhanced 3D and Battery saver. The preference stays on the device. Classic is the default. Battery saver uses Classic and limits painting to roughly 30 frames per second. A failed GPU initialization, shader failure or context loss switches drawing back to Classic and allows a retry.
+Enhanced 3D is how the game always draws (Todd 2026-12-18); there is no Graphics setting or Battery saver any more. A failed GPU initialization, shader failure or context loss switches drawing back to the classic canvas for the rest of the session.
 
 ## Rendering
 
@@ -15,10 +15,9 @@ Set PLAYWRIGHT to the installed Playwright package. Run from the project root.
 ```sh
 node tools/dimensional-check.mjs
 ENHANCED=1 QUALITY=0 HOURS=8,12,18,23 node tools/light-shot.mjs
-SEED=4242 SECS=30 node tools/live-perf.mjs /tmp/forest classic
 ENHANCED=1 SEED=4242 SECS=30 node tools/live-perf.mjs /tmp/forest enhanced
 ```
 
 The GPU check measures a knight's shadow against an empty floor at eight angles, verifies lamp falloff and simulates context loss. The forest benchmark starts in region 54 and uses the game loop, so encounters and travel can diverge. The debug settings under `?music-debug` let you change the time, weather and sun direction.
 
-Before changing the default, compare sustained frame times and battery use on Android and iOS during a 30-minute walk. Include a forest, castle approach, dungeon, combat, a water crossing and background/resume. Check that gear, spells and taps stay aligned while zooming.
+Compare sustained frame times and battery use on Android and iOS during a 30-minute walk. Include a forest, castle approach, dungeon, combat, a water crossing and background/resume. Check that gear, spells and taps stay aligned while zooming.

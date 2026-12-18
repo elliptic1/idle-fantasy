@@ -84,8 +84,7 @@ try {
     if (pixels < 50) throw Error('missing lamp shadow');
     renderer.dispose();
     const mode = await import('/src/dimensional/mode.ts');
-    if (mode.lighting()) throw Error('Classic must start without WebGL');
-    mode.cycleGraphics();
+    mode.lighting();
     for (let i = 0; !mode.lighting() && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     const gpu = mode.lighting();
     if (!gpu) throw Error('Enhanced did not start');
@@ -95,12 +94,7 @@ try {
     } catch (err) {
       mode.fallback(err);
     }
-    if (mode.lighting() || !mode.graphicsLabel().includes('Classic')) throw Error('Context loss fallback failed');
-    mode.cycleGraphics();
-    mode.cycleGraphics();
-    if (!mode.batterySaver()) throw Error('Battery saver selection failed');
-    mode.cycleGraphics();
-    if (mode.graphicsLabel() !== 'Graphics: Classic') throw Error('Classic selection failed');
+    if (mode.lighting()) throw Error('Context loss fallback failed');
     return rows;
   });
   console.log(result);

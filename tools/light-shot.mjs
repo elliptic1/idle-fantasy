@@ -18,7 +18,7 @@ try {
     const page = await ctx.newPage();
     page.on('pageerror', e => console.error('page error:', e.message));
     page.on('console', m => { if (m.type() === 'error' || m.text().includes('Enhanced graphics')) console.error('console:', m.text()); });
-    if (process.env.ENHANCED) await page.addInitScript(() => localStorage.setItem('idle-fantasy.graphics','enhanced'));
+    
     await page.goto(url + '?qa&hour=' + hour + '&weather=clear', { waitUntil: 'load', timeout: 240000 });
     await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
     await page.evaluate(() => { const g = window.__idle.game; g.introSeen = true; window.__idle.save(); });

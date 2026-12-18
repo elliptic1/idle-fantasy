@@ -17,7 +17,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, hasTouch: true });
 const page = await ctx.newPage();
 page.on('pageerror', e => console.error('page error:', e.message));
-if (process.env.ENHANCED) await page.addInitScript(() => localStorage.setItem('idle-fantasy.graphics','enhanced'));
+
 await page.goto(url + '?qa', { timeout: 180000 });
 await page.waitForFunction(() => window.__idle, null, { timeout: 120000 });
 await page.evaluate(() => { const g = window.__idle.game; g.introSeen = true; g.hometown = true; window.__idle.save(); });
