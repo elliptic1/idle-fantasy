@@ -1,5 +1,5 @@
 import { drawLantern, drawStaffLight, lightKindOf } from './lights';
-import { logical } from './projection';
+import { baseOf, logical } from './projection';
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
 //
 // Presentation only. world.ts runs the battle in rounds (combat.ts: speed order, damage) and
@@ -42,7 +42,7 @@ import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
 import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
-import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
+import { castFocus, drawDistantOver, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
@@ -1682,9 +1682,11 @@ export function spellUnder(ctx: Ctx, W: number, H: number) {
 }
 
 /** Over the sprites: the generated effect, light shafts and the impact flash. */
-export function spellOver(ctx: Ctx, W: number, H: number) {
+export function spellOver(ctx: Ctx, W: number, H: number, distant = false) {
   const s = castScene(W, H);
-  if (s) drawOver(ctx, s);
+  if (!s) return;
+  if (distant) drawDistantOver(ctx, s, baseOf(ctx));
+  else drawOver(ctx, s);
 }
 
 let zoomCanvas: HTMLCanvasElement | null = null;

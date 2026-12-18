@@ -5,7 +5,7 @@ import { JOBS, JOB_INDEX, MAGIC_JOB_IDS, isSpell } from '../src/jobs/data';
 import {
   vfxPlan, vfxForAbility, vfxForSkill, familyOf, VFX_FAMILIES, VFX_CAP, VFX_CAP_REDUCED, VFX_LEVEL_MAX, VFX_ZOOM_MAX, type SpellPlan, type VfxFamily,
 } from '../src/jobs/vfx/gen';
-import { drawOver, drawUnder, lastOps, lastOpsWanted, OP_BUDGET, OP_BUDGET_REDUCED, zoomOf, type CastScene, type Ctx2D } from '../src/jobs/vfx/render';
+import { drawDistantOver, drawOver, drawUnder, lastOps, lastOpsWanted, OP_BUDGET, OP_BUDGET_REDUCED, zoomOf, type CastScene, type Ctx2D } from '../src/jobs/vfx/render';
 import { JobBattle } from '../src/jobs/battle';
 
 const allSpells = () => JOBS.flatMap(j => [...j.abilities, ...j.adv.abilities]).filter(isSpell);
@@ -144,4 +144,32 @@ test('vfx renderer: identical frames for identical input, pixel-snapped, within 
   const r = recorder(); drawUnder(r.ctx, sceneFor(p, 0.6)); drawOver(r.ctx, sceneFor(p, 0.6));
   assert.ok(r.calls.length > 50);
   assert.ok(zoomOf(p, 0.7) > zoomOf(p, 0.55) && zoomOf(p, 1) < 1.001 && zoomOf(p, 0.2) === 1);
+});
+
+test('Peaceful View: holy columns and lightning reach the screen edge and hit the projected foe', () => {
+  for (const family of ['holy', 'lightning'] as const) for (const scale of [0.2, 0.28, 0.6]) {
+    const plan = vfxPlan({ id: family, family, level: 1, seed: 12 });
+    const base = 2;
+    const stage = { a: base * scale, d: base * scale, e: base * (90 - 90 * scale), f: base * (256 - 248 * scale) };
+    let m = stage;
+    const marks: { x: number; y: number; bottom: number }[] = [];
+    const ctx = {
+      fillStyle: '', globalAlpha: 1, getTransform: () => m,
+      save() {}, restore() { m = stage; },
+      setTransform(a: number, _b: number, _c: number, d: number, e: number, f: number) { m = { a, d, e, f }; },
+      fillRect(x: number, y: number, _w: number, h: number) {
+        marks.push({ x: (m.a * x + m.e) / base, y: (m.d * y + m.f) / base, bottom: (m.d * (y + h) + m.f) / base });
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const s = sceneFor(plan, 0.65);
+    s.target = { x: 97, y: 256 - 90 * scale };
+    s.ground = { x: 97, y: 256 - 70 * scale };
+    drawUnder(ctx, s);
+    marks.length = 0;
+    drawDistantOver(ctx, s, base);
+    assert.equal(m, stage);
+    assert.ok(marks.some(p => p.y === 0), family);
+    const hit = family === 'holy' ? s.ground : s.target;
+    assert.ok(marks.some(p => Math.abs(p.x - hit.x) <= 2 && Math.abs(p.bottom - hit.y) <= 3), family);
+  }
 });

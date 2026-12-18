@@ -165,12 +165,25 @@ export function drawScorch(ctx: Ctx2D, p: SpellPlan, at: P, age: number) {
 }
 
 // ---- over the sprites: shafts, emitters, impact flash -----------------------------------------------
-export function drawOver(ctx: Ctx2D, s: CastScene) {
+/** Sprite anchors are already in screen pixels. Keep sky strikes in that space,
+ * then map the impact and nearby particles back into the miniature battle. */
+export function drawDistantOver(ctx: CanvasRenderingContext2D, s: CastScene, base: number) {
+  const m = ctx.getTransform();
+  ctx.save();
+  ctx.setTransform(base, 0, 0, base, 0, 0);
+  drawOver(ctx, s, 'sky');
+  ctx.restore();
+  lastFill = ''; // restore also restored the previous fill style
+  const local = (p: P) => ({ x: (p.x * base - m.e) / m.a, y: (p.y * base - m.f) / m.d });
+  drawOver(ctx, { ...s, target: local(s.target), ground: local(s.ground), allies: s.allies.map(local) }, 'local');
+}
+
+export function drawOver(ctx: Ctx2D, s: CastScene, pass: 'all' | 'sky' | 'local' = 'all') {
   const p = s.plan;
   const fx = fxTime(s.t);
   if (fx <= 0 || fx >= 1) return;
   // light shafts from the sky onto the target
-  if (p.shafts) {
+  if (pass !== 'local' && p.shafts) {
     const a = Math.sin(Math.PI * fx);
     for (let k = 0; k < p.shafts; k++) {
       const h = hash32(p.seed, k, 9);
@@ -180,7 +193,11 @@ export function drawOver(ctx: Ctx2D, s: CastScene) {
     }
     ctx.globalAlpha = 1;
   }
-  for (let ei = 0; ei < p.emitters.length; ei++) drawEmitter(ctx, s, p.emitters[ei], fx);
+  for (const e of p.emitters) {
+    const sky = e.origin === 'sky' && (e.prim === 'bolt' || e.prim === 'column');
+    if (pass === 'all' || sky === (pass === 'sky')) drawEmitter(ctx, s, e, fx);
+  }
+  if (pass === 'sky') return;
   // impact flash: a quick bright ring on the target(s)
   const iu = (s.t - PHASE.impact) / 0.1;
   if (iu >= 0 && iu < 1) {

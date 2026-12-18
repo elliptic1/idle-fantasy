@@ -6472,7 +6472,7 @@ export class World {
       glow.addColorStop(0,spell.plan.aura.color); glow.addColorStop(1,'transparent');
       ctx.fillStyle = glow; ctx.fillRect(0,0,W,H); ctx.restore();
     }
-    spellOver(ctx, W, H);
+    spellOver(ctx, W, H, this.peacefulView);
     drawShots(ctx);
     if (!this.peacefulView) spellZoom(ctx, W, H);
   }
