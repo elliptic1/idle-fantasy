@@ -1,8 +1,9 @@
 // Class change celebration (docs/jobs-design.md §12): the four heroes stand in a row as kids; one by
-// one a pillar of light comes down, the hero grows up inside it and a banner names the new class.
+// one they step into the spotlight and grow up as a banner names the new class.
 // DOM + canvas only; the rules live in progression.ts. Tap to skip ahead / continue.
-import { avatar, heroDress } from '../art';
+import { heroDress, heroKit, POSE, walker } from '../art';
 import { heroNames, type Game } from '../economy';
+import { isPromoted } from './state';
 import { jobOf, withArticle } from './data';
 import { PixelPanel } from '../ui/pixel';
 
@@ -12,12 +13,12 @@ type Fanfare = (cue: FanfareCue, hero?: number) => void;
 let fanfare: Fanfare | null = null;
 /**
  * Hook for the music-themes branch: replace the built-in sfx cues with a real fanfare. The hook is
- * called with 'start' (pillars begin), 'hero' (each hero grows up) and 'finale' (all done).
+ * called with 'start' (scene begins), 'hero' (each hero grows up) and 'finale' (all done).
  */
 export function setClassChangeFanfare(fn: Fanfare | null) { fanfare = fn; }
 
-const W = 160, H = 120;
-const PER = 1.6;        // seconds per hero
+const W = 480, H = 360;
+const PER = 2;        // seconds per hero
 const LEAD = 0.8;       // intro before the first pillar
 
 /**
@@ -78,50 +79,89 @@ export function playClassChange(g: Game, who: number[], sound: (name: 'levelup' 
       if (!(done && t > total + 30)) raf = requestAnimationFrame(frame);
     };
 
+    const party = g.heroes.map(({ job }, i) => ({
+      job, dress: heroDress(g, i), kit: heroKit(g, i), at: grownAt(i),
+    }));
+    const ease = (v: number) => {
+      const u = Math.max(0, Math.min(1, v));
+      return u * u * (3 - 2 * u);
+    };
+
     const draw = (time: number) => {
-      // night sky
       const sky = ctx.createLinearGradient(0, 0, 0, H);
-      sky.addColorStop(0, '#0a0c24'); sky.addColorStop(1, '#2a2048');
-      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
-      for (let s = 0; s < 40; s++) {
-        const x = (s * 37) % W, y = (s * 53) % 70;
-        ctx.fillStyle = (Math.floor(time * 3 + s) % 7) ? '#8088c0' : '#ffffff';
-        ctx.fillRect(x, y, 1, 1);
+      sky.addColorStop(0, '#090b29');
+      sky.addColorStop(0.78, '#534586');
+      sky.addColorStop(1, '#181638');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, H);
+      for (let s = 0; s < 90; s++) {
+        const x = (s * 137) % W, y = (s * 53 + s * s * 13) % 277;
+        ctx.fillStyle = Math.sin(time * 3 + s) > 0.8 ? '#fff6d0' : '#888ccd';
+        ctx.fillRect(x, y, 2, 2);
       }
-      ctx.fillStyle = '#1c2a1c'; ctx.fillRect(0, 92, W, H - 92);
-      ctx.fillStyle = '#2c3e26'; ctx.fillRect(0, 92, W, 2);
-      for (let i = 0; i < 4; i++) {
-        const x = 26 + i * 36, y = 100;
-        const at = grownAt(i);
-        const start = at - PER * 0.55;
-        const local = at < 0 ? -1 : time - start;
-        // pillar of light: grows down, glows, fades
-        if (local >= 0 && local < PER * 1.1) {
-          const grow = Math.min(1, local / 0.35);
-          const fade = local > PER * 0.75 ? Math.max(0, 1 - (local - PER * 0.75) / (PER * 0.35)) : 1;
-          const w = 10 + Math.sin(time * 18) * 1.5;
-          ctx.globalAlpha = 0.75 * fade;
-          const pg = ctx.createLinearGradient(x - w, 0, x + w, 0);
-          pg.addColorStop(0, 'rgba(255,240,180,0)'); pg.addColorStop(0.5, '#fff6d0'); pg.addColorStop(1, 'rgba(255,240,180,0)');
-          ctx.fillStyle = pg;
-          ctx.fillRect(x - w, 0, w * 2, y * grow + 2);
-          ctx.globalAlpha = fade;
-          for (let s = 0; s < 6; s++) {   // rising sparkles
-            const sy = y - ((local * 40 + s * 17) % 60);
-            ctx.fillStyle = s % 2 ? '#ffe9a0' : '#ffffff';
-            ctx.fillRect(Math.round(x - 6 + ((s * 5) % 12)), Math.round(sy), 1, 1);
-          }
-          ctx.globalAlpha = 1;
+
+      const active = order[Math.floor((time - LEAD) / PER)];
+      const finale = ease((time - LEAD - order.length * PER) / 0.5);
+      if (finale) {
+        ctx.fillStyle = '#ffdb78';
+        for (let s = 0; s < 32; s++) {
+          const x = (s * 101) % W, y = (s * 61 + time * 38) % H;
+          const size = Math.round(finale * (3 + 2 * Math.sin(time * 5 + s)));
+          ctx.fillRect(x - size, Math.round(y), size * 2, 2);
+          ctx.fillRect(x - 1, Math.round(y) - size, 2, size * 2);
         }
-        const adult = at >= 0 && time >= at;
-        const growing = local >= PER * 0.4 && local < PER * 0.55;
+      }
+      const drawHero = (i: number) => {
+        const { job, dress, kit, at } = party[i];
+        const age = time - at;
+        const adult = at < 0 ? isPromoted(g, i) : age >= 0;
+        // Lift one hero out of the lineup, then settle back before the next cue.
+        const focus = active === i ? ease((age + PER * 0.55) / 0.55) * ease((PER * 0.45 - age) / 0.45) : 0;
+        const x0 = 80 + 112 * i;
+        const x = Math.round(x0 + (W / 2 - x0) * focus);
+        const y = Math.round(334 - 108 * focus - 76 * finale);
+        ctx.fillStyle = '#110f3099';
+        ctx.beginPath();
+        ctx.ellipse(x0, 334 - 76 * finale, adult ? 48 : 32, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (focus) {
+          ctx.save();
+          ctx.globalAlpha = focus;
+          ctx.translate(x, y - 78);
+          const halo = ctx.createRadialGradient(0, 0, 10, 0, 0, 152);
+          halo.addColorStop(0, '#fff5c4');
+          halo.addColorStop(0.5, '#ffb76688');
+          halo.addColorStop(1, '#ffc57400');
+          ctx.fillStyle = halo;
+          ctx.fillRect(-152, -152, 304, 304);
+          ctx.rotate(time * 0.4);
+          for (let r = 0; r < 16; r++) {
+            ctx.rotate(Math.PI / 8);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(144, -10);
+            ctx.lineTo(144, 10);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        const burst = focus * ease((age + 0.24) / 0.34);
+        const scale = (adult ? 4.2 : 3) + focus * 1.2 + burst * (1 + 0.2 * (1 - ease((age - 0.1) / 0.2)));
         ctx.save();
         ctx.translate(x, y);
-        if (growing) { const s = 1 + (local - PER * 0.4) / (PER * 0.15) * 0.12; ctx.scale(1, s); }
-        if (growing && Math.floor(time * 24) % 2) ctx.globalAlpha = 0.5;
-        avatar(ctx, g.heroes[i].job, adult ? time * 0.5 : 0, undefined, 0, local >= 0 && local < PER * 0.55 ? 1 : 0, adult, heroDress(g, i));
+        ctx.scale(scale, scale);
+        const cheering = finale > 0 && time < total + 0.7;
+        // The upright harp covers the eyes, as does a bow held overhead.
+        walker(ctx, job, 'down', null, {
+          ...kit, light: undefined, dress, adult, clock: time + i,
+          prop: cheering || kit.prop === 'harp' ? undefined : kit.prop,
+          pose: cheering ? POSE.VICTORY : undefined,
+        });
         ctx.restore();
-      }
+      };
+      party.forEach((_, i) => { if (i !== active) drawHero(i); });
+      if (active !== undefined) drawHero(active);
     };
 
     const finish = () => {
