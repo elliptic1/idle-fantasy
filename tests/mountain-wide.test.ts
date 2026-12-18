@@ -7,7 +7,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as E from '../src/economy';
-import { BLOCKED, CHUNK, generateChunk, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
+import { applyHurry, hurryQuotes } from '../src/hurry';
+import { earnGems, gemCount } from '../src/gems';
+import { placesOf } from '../src/bigworld/places';
+import { naturalAt, BLOCKED, CHUNK, generateChunk, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
 import { flood, TILE_COST } from '../src/bigworld/path';
 import { rescueParty, WORLD_GEN } from '../src/bigworld/migrate';
 import { angle, fromFace, RADIUS, tangent, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
@@ -204,4 +207,43 @@ test('an old save with the party where the mountains now stand loads onto open g
   for (let k = 0; k < 60; k++) w.update(1 / 30, 0);   // and the world runs from there
   assert.ok(!w.chart.blocked(w.pos), 'not inside rock');
   void CHUNK;
+});
+
+test('four-hour Hurry and a stalled older save both resume off the mountain with the same goal', () => {
+  const seed = 7, { w } = newWorld(seed), g = w.game as E.Game;
+  for (const h of g.heroes) h.level = 60;
+  g.gear.forEach(r => { r.level = 120; r.tier = 6; });
+  const { id, name, p } = placesOf(seed).find(q => q.id === 'pl:19')!;
+  const dest = { id, name, p };
+  g.world!.dest = dest;
+  earnGems(g, 100);
+  const [skip] = hurryQuotes(g);
+  assert.equal(skip.secs, 14400);
+  const balance = gemCount(g);
+  const check = () => {
+    const { face, i, j } = tileOf(w.pos);
+    assert.equal(naturalAt(seed, face, i, j).range, false);
+    for (let x = i - 2; x <= i + 2; x++) for (let y = j - 2; y <= j + 2; y++) {
+      const u = tileAt(seed, face, x, y);
+      assert.ok(!BLOCKED[u] && !WATER[u]);
+    }
+    assert.equal(g.world!.dest?.id, id);
+    assert.equal(gemCount(g), balance - skip.gems);
+  };
+  assert.ok(applyHurry(g, skip, 1e12).ok);
+  w.resync();
+  check();
+  // This walk used to finish here, even after the usual resync rescue.
+  const old = tileCenter(1, 103206, 441361);
+  w.jump(old, tangent(old, p));
+  g.world!.dest = dest;
+  assert.equal(rescueParty(seed, g.world, true), false);
+  w.escalateStuck(4, 0, 10);
+  check();
+  const start = w.pos;
+  for (let frame = 0; frame < 30 * 15; frame++) {
+    w.nextEnemy = w.nextChest = 1e12;
+    w.update(1 / 30, 0);
+  }
+  assert.ok(angle(start, w.pos) * RADIUS > 3, 'the live party walks on');
 });

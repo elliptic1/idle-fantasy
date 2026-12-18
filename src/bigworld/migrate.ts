@@ -4,12 +4,14 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { altitudeAt, BLOCKED, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER } from './gen';
+import { altitudeAt, BLOCKED, naturalAt, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER } from './gen';
 import { placesOf } from './places';
 import { ensureCamps } from './camps';
 import { cleanTownLife } from './town-life';
 import { migrateApproach } from './exploremode';
-import { N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
+import { crossesOcean } from './water';
+import { crossesMoat } from './ember-isle';
+import { bearingTo, turn, walk, N, norm, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
 
@@ -73,11 +75,42 @@ export function rescueParty(seed: number, w: WorldSave | undefined, keepDest = f
 }
 
 /**
+ * A switchback or summit can have hundreds of connected tiles but no room to
+ * resume a formation. Keep normal climbs intact. Only use this after a paid
+ * skip or repeated stalls on a range. Search in world space across face seams.
+ */
+export function mountainLanding(seed: number, w: WorldSave): V3 | null {
+  const p = w.p, t = tileOf(p);
+  if (!w.dest || w.flight || w.voyage || w.inside || !naturalAt(seed, t.face, t.i, t.j).range) return p;
+  const forward = bearingTo(p, w.dest.p);
+  for (let r = 3; r <= 240; r += 3) {
+    for (let k = 0; k < 16; k++) {
+      const q = walk(p, turn(p, forward, Math.PI * k / 8), r).p;
+      const { face, i, j } = tileOf(q);
+      if (i < 2 || j < 2 || i >= N - 2 || j >= N - 2 || naturalAt(seed, face, i, j).range) continue;
+      const h = altitudeAt(seed, face, i, j);
+      let clear = true;
+      for (let x = i - 2; clear && x <= i + 2; x++) for (let y = j - 2; y <= j + 2; y++) {
+        const u = tileAt(seed, face, x, y);
+        if (BLOCKED[u] || WATER[u] || Math.abs(altitudeAt(seed, face, x, y) - h) > SLOPE_MAX) {
+          clear = false;
+          break;
+        }
+      }
+      const centre = tileCenter(face, i, j);
+      if (clear && !crossesMoat(seed, p, centre) && !crossesOcean(seed, p, centre, 2) && openArea(seed, face, i, j, true)) return centre;
+    }
+  }
+  return null;
+}
+
+/**
  * A walkable tile from which at least `need` walkable tiles can be reached (not a pocket in cliffs).
  * Pass 4: a step higher than SLOPE_MAX (the wall between two tiers of a switchback trail) is no way
  * through either, as for the route planner (path.ts tooSteep).
  */
-function openArea(seed: number, face: number, i0: number, j0: number, need = 160) {
+function openArea(seed: number, face: number, i0: number, j0: number, dry = false) {
+  const need = 160;
   const seen = new Map<number, number>([[j0 * N + i0, altitudeAt(seed, face, i0, j0)]]), q = [[i0, j0]];
   const wall = SLOPE_MAX + 0.25;
   while (q.length && seen.size < need) {
@@ -86,7 +119,7 @@ function openArea(seed: number, face: number, i0: number, j0: number, need = 160
       const a = i + di, b = j + dj, key = b * N + a;
       if (a < 0 || b < 0 || a >= N || b >= N || seen.has(key)) continue;
       const u = tileAt(seed, face, a, b);
-      if (BLOCKED[u]) continue;
+      if (BLOCKED[u] || (dry && WATER[u])) continue;
       const ha = altitudeAt(seed, face, a, b);
       if (Math.abs(ha - h) > wall) continue;
       seen.set(key, ha); q.push([a, b]);

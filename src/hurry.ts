@@ -3,6 +3,8 @@
 // chained story stops), and the skipped time pays what it would have: the idle XP rate for every
 // second skipped (early game capped like time away) plus a chest per hour on the road (at most HURRY_CHESTS). Prices: gems.ts hurryGems.
 // Pure: no DOM. The caller (main.ts) shows a confirm step with the quote, then calls applyHurry.
+import { mountainLanding, rescueParty } from './bigworld/migrate';
+import { bearingTo } from './bigworld/sphere';
 import { offlineWalk } from './bigworld/offline';
 import { etaSeconds } from './bigworld/travel';
 import { awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
@@ -87,6 +89,17 @@ export function applyHurry(g: Game, q: HurryQuote, now: number): HurryResult {
   if (q.kind === 'arrive' && !arrived) return { ok: false, reason: r.halted ? `Not now: ${r.halted}.` : `The party cannot reach ${q.dest} yet.` };
   // A skip that runs into a wall (danger ahead) or gets nowhere is refused: no paying to stand still.
   if (!arrived && (r.halted || r.stuck || r.walked < 1)) return { ok: false, reason: r.halted ? `Not now: ${r.halted}. Grow stronger first.` : 'The party cannot get any further right now.' };
+  // Validate the actual landing (including the normal resync correction) before charging.
+  if (!arrived && cw.dest && !cw.flight && !cw.voyage) {
+    rescueParty(c.seed, cw, true);
+    const land = mountainLanding(c.seed, cw);
+    if (!land) return { ok: false, reason: 'No safe ground to resume the journey here. Try again further along.' };
+    if (land !== cw.p) {
+      cw.p = land;
+      cw.f = bearingTo(land, cw.dest.p);
+      cw.pole = undefined;
+    }
+  }
   if (then?.length && arrived) {
     const [next, ...rest] = then;
     cw.dest = { ...next, ...(d.story ? { story: true } : {}), ...(rest.length ? { then: rest } : {}) };

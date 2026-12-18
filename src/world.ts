@@ -50,7 +50,7 @@ import { backdropRing, isWooded, woodsAt } from './bigworld/backdrop';
 import { camAim, camStep, spriteFacing, walkGate } from './bigworld/facing';
 import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { CLIMB, G1 } from './bigworld/slopes';
-import { rescueParty } from './bigworld/migrate';
+import { mountainLanding, rescueParty } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
@@ -2670,6 +2670,17 @@ export class World {
       this.endHold(`no way on ${dir}`);
       this.signals.toast({ title: `No way on ${dir}`, detail: 'The party found no way through, and explores on its own again.' });
       return;
+    }
+    // Older skips may already have stranded a party on a switchback.
+    if (level === 4 && w.dest && !this.boat) {
+      const land = mountainLanding(this.game.seed, w);
+      if (land && land !== w.p) {
+        this.relocate(land, bearingTo(land, w.dest.p), true);
+        this.stuckRef = this.stuckLong = this.stuckPrev = null;
+        this.stuckLevel = 0;
+        this.decide('escalate', 'Resumed the journey on open ground off the mountain');
+        return;
+      }
     }
     const d = w.dest;
     const to = d && Array.isArray(d.p) ? d.p : this.healGoal?.p;
