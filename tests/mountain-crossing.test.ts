@@ -184,3 +184,20 @@ test('a chest up on a ledge the party cannot reach is left, not walked under up 
   assert.equal(onLedge, 0, 'and the party never climbed the wall to it');
   assert.ok(w.clock < 20, `within ${w.clock.toFixed(1)} s`);
 });
+
+test('a broad ridge with no usable crossing sends the party around its end', () => {
+  // The coarse samples miss a sheer step spanning many cells. Every apparent
+  // crossing fails, but there is level ground round the east end.
+  const L = new LongRoute(seed, () => Tile.Ground, undefined, (face, i, j, out) => {
+    out.tile = Tile.Ground;
+    out.alt = face === FACE && i <= CI + 55 && j >= CJ + 30 && j <= CJ + 40 ? 8 : 0;
+  });
+  L.request(at(0, 0), at(0, 100), 0, true);
+  while (!L.step(50)) { /* build */ }
+  assert.equal(L.plan!.kind, 'goal');
+  assert.ok(L.path.some(p => tileOf(p).i > CI + 55));
+  for (const p of L.path) {
+    const { i, j } = tileOf(p);
+    assert.ok(i > CI + 55 || j < CJ + 30 || j > CJ + 40);
+  }
+});

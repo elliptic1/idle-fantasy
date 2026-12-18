@@ -40,6 +40,9 @@ export const FINE = LONG * CELL;
 const BAND_HIGH = 14, BAND_LOW = 7;
 /** Coarse routes tried before the crossing pass gives up (each blocks the cells where the last stalled). */
 const TRIES = 10;
+// One last tile search around a failed crossing, wide enough to see beyond
+// the local chart on either side. Sampling still shares the frame budget.
+const FLANK_RADIUS = 72;
 /** A dead end to avoid (request's `avoid`): ground within this many tiles of it is rock to the plan, except near the start. */
 export const AVOID_R = 30;
 const UNSAMPLED = 255;
@@ -81,6 +84,7 @@ export class LongRoute {
   private queue: number[] = [];
   private qAt = 0;
   private refining = false;
+  private widened = false;
   private readonly one = { tile: 0, alt: 0 };
 
   /** sample(p): terrain under p. baseTerrain (~0.06 ms) by default: mountains, no rivers. */
@@ -192,7 +196,7 @@ export class LongRoute {
 
   /** Set up the tile grid round `from` (tile-aligned on from's face, as stream.ts Chart) and queue the band along the route. */
   private startFine() {
-    this.refining = true;
+    this.refining = true; this.widened = false;
     const nn = FINE * FINE;
     if (!this.fTile) { this.fTile = new Uint8Array(nn); this.fAlt = new Uint8Array(nn); }
     this.fTile.fill(UNSAMPLED);
@@ -232,20 +236,22 @@ export class LongRoute {
     return false;
   }
 
+  private queueDisk(fx: number, fy: number, r: number, mark?: Uint8Array) {
+    const x0 = Math.max(0, Math.floor(fx - r)), x1 = Math.min(FINE - 1, Math.ceil(fx + r));
+    const y0 = Math.max(0, Math.floor(fy - r)), y1 = Math.min(FINE - 1, Math.ceil(fy + r));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const k = y * FINE + x;
+      if (mark?.[k] || (x - fx) ** 2 + (y - fy) ** 2 > r * r) continue;
+      if (mark) mark[k] = 1;
+      if (this.fTile![k] === UNSAMPLED) this.queue.push(k);
+    }
+  }
+
   /** Queue every not yet sampled fine cell within the band along the current coarse route. */
   private queueBand() {
-    const cells = this.plan!.cells, tile = this.fTile!;
+    const cells = this.plan!.cells;
     const mark = new Uint8Array(FINE * FINE);
-    const disk = (fx: number, fy: number, r: number) => {
-      const x0 = Math.max(0, Math.floor(fx - r)), x1 = Math.min(FINE - 1, Math.ceil(fx + r));
-      const y0 = Math.max(0, Math.floor(fy - r)), y1 = Math.min(FINE - 1, Math.ceil(fy + r));
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        const k = y * FINE + x;
-        if (mark[k] || (x - fx) * (x - fx) + (y - fy) * (y - fy) > r * r) continue;
-        mark[k] = 1;
-        if (tile[k] === UNSAMPLED) this.queue.push(k);
-      }
-    };
+    const disk = (x: number, y: number, r: number) => this.queueDisk(x, y, r, mark);
     let prev: { x: number; y: number } | null = null, prevR = BAND_LOW;
     for (let n = 0; n < this.path.length; n++) {
       const c = this.fineCell(this.path[n]);
@@ -330,6 +336,15 @@ export class LongRoute {
       if (!(fl.dist[k] < Infinity)) continue;
       const x = k % FINE, y = (k - x) / FINE, d = Math.hypot(x - goal.x, y - goal.y) + fl.dist[k] * 1e-3;
       if (d < bd) { bd = d; best = k; }
+    }
+    // Repeated coarse guesses can all cross the same sheer ledge. Their narrow
+    // bands never sample the walk around its end. Join the two sides with a
+    // wider search before handing the party a dead end. Keep the original
+    // endpoint so the next flood must still reach the far side.
+    if (!this.widened && end) {
+      this.widened = true;
+      this.queueDisk(best % FINE, Math.floor(best / FINE), FLANK_RADIUS);
+      if (this.qAt < this.queue.length) return false;
     }
     this.adoptFine(fl, best);
     this.plan = { cells: this.plan!.cells, kind: 'nearest', turn: 0 };
