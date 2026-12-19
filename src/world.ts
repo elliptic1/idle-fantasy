@@ -1407,6 +1407,11 @@ export class World {
     this.updateAmbient(dt);
     this.updateTravel(dt);
 
+    const stop = w.dest?.stop;
+    if (stop && !this.flight && !steer && this.canBoard() && (stop.seconds -= dt) <= 0) {
+      if (!this.returnToAirship()) this.setDestination(stop.onward);
+    }
+
     let turnBy = 0;
     if (!steer) { this.steerHeld = 0; this.steerNoted = false; }
     // Steering hold: counts down in game time, paused while the party is held up (a fight, a chest
@@ -1429,7 +1434,7 @@ export class World {
       // quest would set it again every tick, and each cancel used to queue another toast): the
       // player steers, and the story walk picks up again once they let go. A walk the player chose
       // on the Map ends, with one short note per drag.
-      if (w.dest && !w.dest.story && (this.steerHeld += dt) > 1.2) {
+      if (w.dest && !w.dest.stop && !w.dest.story && (this.steerHeld += dt) > 1.2) {
         const exploring = !!w.explore;
         this.clearDestination();
         if (!this.steerNoted) this.signals.toast({ title: 'Heading changed', detail: exploring ? 'Exploring stopped. Pick a spot on the Map to explore again.' : 'Walk there stopped. Pick a place on the Map to set off again.' });
@@ -2050,6 +2055,7 @@ export class World {
   /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
+    if (d?.stop) return;  // wander until the stop timer calls the party back
     if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) { this.nearGoal = null; return; }
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     // Arrived (Todd 2026-12-13): at the place, or as close as the ground lets the party get (no closer
@@ -2562,6 +2568,7 @@ export class World {
   private restBack = false;
   /** Resting in an explored area and free to roam near its heart (not walking back to it): see REST_ROAM. */
   private restRoaming(d: NonNullable<WorldSave['dest']>) {
+    if (d.stop) return true;  // the timer, not distance from the landing, ends this walk
     if (d.id !== 'explore:rest' || !Array.isArray(d.p)) return false;
     const left = angle(d.p, this.pos) * RADIUS;
     if (left > REST_ROAM) { if (!this.restBack) this.wander = null; this.restBack = true; }
@@ -3778,11 +3785,22 @@ export class World {
     const t = this.tripTo(d, ship);
     return t.fly && t.land ? ship : null;
   }
+  private airshipStop(p: V3, name: string) {
+    const w = this.game.world!, fl = this.flight!;
+    const onward = w.dest?.stop?.onward ?? w.explore?.after ?? w.dest
+      ?? { id: spotId(fl.to), name: fl.name, p: fl.to };
+    w.explore = undefined;
+    w.dest = { id: 'airship-stop', name, p, stop: { seconds: 45, onward } };
+    if (fl.phase !== 2) this.reroute(p, name);
+    else w.dest.p = fl.land ?? this.pos;  // already descending onto confirmed ground
+    this.signals.toast({ title: 'Stopping to explore', detail: 'The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.' });
+  }
+
   /** Resume a flight if possible. With no long journey, fly on to a nearby place. */
   private returnToAirship(): boolean {
     const w = this.game.world!, ship = this.parkedShip();
     if (!ship) return false;
-    const onward = w.explore ? w.explore.after : w.dest;
+    const onward = w.dest?.stop?.onward ?? (w.explore ? w.explore.after : w.dest);
     const next = onward && this.tripTo(onward, ship).fly ? onward
       : placesOf(this.game.seed).filter(q => angle(q.p, ship) * RADIUS > 200)
         .sort((a, b) => angle(a.p, ship) - angle(b.p, ship))
@@ -3791,7 +3809,13 @@ export class World {
     this.endHold('returning to the airship');
     this.manualUntil = 0;
     this.enemy = null; this.treasure = null; this.endDetour();
-    this.setDestination(next === onward ? onward : { id: next.id, name: next.name, p: next.p });
+    if (next === onward) this.setDestination(onward);
+    else {
+      // If the interruption left only a short walk, keep that errand after the flight.
+      const then = onward ? [{ id: onward.id, name: onward.name, p: onward.p, hold: onward.hold,
+        vehicle: onward.vehicle, armory: onward.armory }, ...onward.then ?? []] : undefined;
+      this.setDestination({ id: next.id, name: next.name, p: next.p, then });
+    }
     this.steerToDest(true);
     if (!this.flight) this.signals.toast({ title: 'Back to the airship', detail: `The party will board and fly to ${next.name}.`, tone: 'region' });
     return true;
@@ -3882,13 +3906,14 @@ export class World {
       const land = fl.land!;
       this.flight = null; w.flight = undefined;
       w.airship = { p: land };
+      if (d?.stop) d.p = land;
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       if (!this.peacefulView) this.scout.set('walk');
       this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
-      this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
+      if (!d?.stop) this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
       this.signals.save();
       return;
     }
@@ -6094,7 +6119,8 @@ export class World {
     if (!q) return false;
     const spot = spotAt(this.game.seed, q, this.pos);
     if (!spot) return false;
-    this.walkTo(spotId(spot.p), spotName(spot), spot.p);
+    if (this.flight) this.airshipStop(spot.p, spotName(spot));
+    else this.walkTo(spotId(spot.p), spotName(spot), spot.p);
     this.signals.sound('select');
     return true;
   }
@@ -6220,7 +6246,8 @@ export class World {
     const name = t >= 0
       ? (WATER[t] ? 'the water' : t === Tile.Mountain || t === Tile.Cliff || t === Tile.Snow ? 'the peaks' : t === Tile.Forest ? 'the forest' : t === Tile.Road ? 'the road' : 'over there')
       : c?.water ? 'the coast' : c?.mountain ? 'the peaks' : c?.forest ? 'the forest' : 'the far lands';
-    this.headToward(q, name, false, {});
+    if (this.flight) this.airshipStop(q, name);
+    else this.headToward(q, name, !!this.game.world!.dest?.stop, {});
     return true;
   }
 

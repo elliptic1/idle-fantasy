@@ -278,3 +278,41 @@ test('tapping the parked balloon from a walk boards and flies even without a des
   assert.ok(save.flight);
   assert.ok(!save.airship);
 });
+
+test('ground tap in flight pauses for a walk, then boards for the original route', () => {
+  const { g, w, W } = liveWorld();
+  const save = g.world!;
+  save.vehicles = { ...ALL };
+  const land = parkNear(g.seed, save.p, ALL)!;
+  const far = parkNear(g.seed, walk(land, tangent(land, save.f), 1800).p, ALL)!;
+  const onward = { id: 'far', name: 'Far Meadow', p: far, then: [{ id: 'home', name: 'Home', p: save.p }] };
+  save.dest = onward;
+  save.p = land;
+  W.takeOff(far, onward.name, far, [far]);
+  W.nextEnemy = 1e9;
+  W.g3.pick = () => ({ d: W.camera.dp + 5, lat: 0, x: 1, y: 1 });
+  assert.ok(w.tap(100, 95));
+  assert.deepEqual(save.dest?.stop?.onward, onward);
+  for (let i = 0; i < 400 && save.flight; i++) w.update(0.25, 0);
+  assert.ok(save.airship);
+  for (let i = 0; i < 120; i++) w.update(0.25, 0);
+  assert.ok(save.airship && save.dest?.stop);
+  for (let i = 0; i < 600 && !save.flight; i++) w.update(0.25, 0);
+  assert.ok(save.flight);
+  assert.deepEqual(save.dest, onward);
+});
+
+test('offline: a saved ground stop counts down once before resuming the same flight', () => {
+  const g = E.newGame(0, 7);
+  const save = g.world = freshWorld(g.seed);
+  save.vehicles = { ...ALL };
+  const far = placesOf(g.seed).find(q => tiles(save.p, q.p) > 50000 && planTrip(g.seed, save.p, q.p, save.p, ALL).fly)!;
+  const onward = { id: far.id, name: far.name, p: far.p };
+  save.airship = { p: save.p };
+  save.dest = { id: 'airship-stop', name: 'Meadow', p: save.p, stop: { seconds: 45, onward } };
+  offlineWalk(g, 20, 1e12, Infinity, { coarse: true });
+  assert.equal(save.dest?.stop?.seconds, 25);
+  offlineWalk(g, 90, 1e12, Infinity, { coarse: true });
+  assert.deepEqual(save.dest, onward);
+  assert.ok(save.flight);
+});

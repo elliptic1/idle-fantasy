@@ -489,6 +489,16 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
 
+  // Spend only the remaining stop time ashore, then let the normal trip planner board.
+  const finishStop = () => {
+    const stop = w.dest?.stop;
+    if (!stop || w.flight) return;
+    const elapsed = Math.min(stop.seconds, seconds - t);
+    t += elapsed;
+    stop.seconds -= elapsed;
+    if (stop.seconds <= 0) w.dest = stop.onward;
+  };
+  finishStop();
   while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight && !w.voyage) {
     // Parked at the destination (a boss door, a town): the party camps there, safe, until you come.
     if (parked) break;
@@ -652,10 +662,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   };
   const stall = (dt: number) => { out.stalled = (out.stalled ?? 0) + dt; stalledAt(p); };
   while (t < seconds && out.walked < maxTiles && !stuck && !parked) {
-    const dt = Math.min(COARSE_DT, seconds - t);
+    // A short descent must not consume a whole half-hour step before the stop starts.
+    const approach = w.dest?.stop && w.flight?.land && (w.flight.route?.length ?? 0) <= 1
+      ? Math.max(1, angle(p, w.flight.land) * RADIUS / (IDLE_PACE * AIR_SPEED)) : Infinity;
+    const dt = Math.min(COARSE_DT, seconds - t, approach);
     t += dt;
     // In the air: no fights, AIR_SPEED, round the storms, then park on the landing.
-    if (w.flight) { fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt)); continue; }   // no HP back in the air either (FF rules, vitals.ts)
+    if (w.flight) { if (fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt))) finishStop(); continue; }   // no HP back in the air either (FF rules, vitals.ts)
     if (w.voyage) { sailOff(Math.min(maxTiles - out.walked, IDLE_PACE * SEA_SPEED * dt)); continue; }   // [ports] under sail
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
