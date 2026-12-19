@@ -65,7 +65,7 @@ import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pl
 import { AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
-import { airshipBack, airshipFront, airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
+import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
 import { castleLine, castleTour, castleVisitMax, cryptFight, CRYPT_GOLD, CRYPT_XP_MIN, openSecret, rulerLine, towerLine } from './bigworld/castle-gen';
@@ -1531,7 +1531,7 @@ export class World {
         if (!this.trail.length || angle(this.trail[0], w.p) * RADIUS > 0.45) { this.trail.unshift(w.p); this.trail.length = Math.min(this.trail.length, 8); }
       }
     }
-    if (!this.flight) this.updateBoat(dt);
+    if (this.flight) this.deckScene(dt); else this.updateBoat(dt);
     this.recover(dt);
     if (this.clock >= this.nextReveal) {
       this.nextReveal = this.clock + 0.5;
@@ -3942,7 +3942,7 @@ export class World {
       }
       ctx.save();
       ctx.translate(cx, cy + (s.id === 'airship' ? 40 : 10) - Math.round((1 - k) * 20));
-      const sc = s.id === 'canoe' ? 1.6 : s.id === 'ship' ? 1.05 : 1.0;
+      const sc = s.id === 'canoe' ? 1.6 : s.id === 'ship' ? 1.05 : 0.6;
       ctx.scale(sc, sc);
       if (s.id !== 'airship') { box(ctx, '#3c78b0', -80, -1, 160, 8); box(ctx, '#bfe6ff', -80, -1, 160, 1); }
       this.drawVehicleSprite(s.id, true, 0);
@@ -3996,7 +3996,7 @@ export class World {
     void alpha;
     if (id === 'canoe') { canoeBack(ctx, this.clock); crew(3, true); canoeFront(ctx, this.clock, moving, [0, 1, 2, 3].map(i => boatPose(i).x)); }
     else if (id === 'ship') { shipBack(ctx, this.clock, moving); crew(-10, false); shipFront(ctx, this.clock, moving); }
-    else { airshipBack(ctx, this.clock); crew(-10, false); airshipFront(ctx, this.clock); }
+    else drawDeck(ctx, this.displayAirship(0.9 + 0.35 * Math.sin(this.clock)));
   }
 
   /**
@@ -5541,9 +5541,9 @@ export class World {
     if (parked && angle(parked, p) * RADIUS < 60) {
       const ps = projQ(parked);
       if (ps) {
-        const k = ps.k * 0.9;
+        const k = ps.k * 0.72;
         at(ps, k, () => airshipShadow(ctx, 0.15), 0.3);
-        at(ps, k, () => { ctx.translate(0, -10); airshipBack(ctx, this.clock); airshipFront(ctx, this.clock); });
+        at(ps, k, () => { ctx.translate(0, -30); drawDeck(ctx, this.displayAirship(1.1), false); });
       }
     }
 
@@ -5562,7 +5562,6 @@ export class World {
       const hs = cam.heroScale;
       if (this.flight) {
         const bs = proj(pc.x, pc.y);
-        if (bs) for (let i = 0; i < 4; i++) { const seat = boatPose(i); this.heroAt[i] = { x: bs.x + seat.x * hs, y: bs.y + (seat.y - 10 - 10 - this.flight.alt * 60) * hs, d: bs.d }; }
         this.drawAirship(at, bs, hs);
       } else if (this.boatT > 0.5) {
         // At sea (t373u): while a fight is staged the battle party stands in for the little crew, so
@@ -6090,12 +6089,13 @@ export class World {
       return { d: cd, x: colAt(cam, cd, lat), y: rowAt(cam, cd, gh - h0) };
     };
     const dest = this.game.world!.dest;
+    const { lift, scale } = this.airFrame(cam.heroScale);
     if (ov > 0 && dest) {
       // Dotted path: dots every few tiles along the way, marching toward the destination. [mountains-wide]
       // Along the planned way (the long route, round a range unless the pass is quicker), then straight on.
       // The route is painted after the party. Leave the airborne sprite clear of dots.
       const ship = this.flight && spotOf(p);
-      const shipY = ship && this.flight ? ship.y - Math.round(10 + this.flight.alt * 60) * cam.heroScale : 0;
+      const shipY = ship ? ship.y - lift * scale : 0;
       const way = [...(this.wayAhead() ?? [p]), dest.p];
       const gap = Math.max(1.5, cam.dp / 14), off = (this.clock * 3) % gap;
       ctx.globalAlpha = 0.9 * ov;
@@ -6110,8 +6110,8 @@ export class World {
         if (!q) break;
         const s = spotOf(q);
         if (!s || s.y < 40 || s.y > H || s.x < 0 || s.x > W) continue;
-        if (ship && Math.abs(s.x - ship.x) <= 77 * cam.heroScale + 3 &&
-            s.y >= shipY - 115 * cam.heroScale - 3 && s.y <= shipY + 6 * cam.heroScale + 3) continue;
+        if (ship && Math.abs(s.x - ship.x) <= 125 * scale + 3 &&
+            s.y >= shipY - 212 * scale - 3 && s.y <= shipY + 42 * scale + 3) continue;
         const r = s.d < cam.dp + 30 ? 2 : 1;
         box(ctx, ink, Math.round(s.x) - r, Math.round(s.y) - r, r * 2 + 1, r * 2 + 1);
         box(ctx, '#ffe066', Math.round(s.x) - r + 1, Math.round(s.y) - r + 1, r * 2 - 1, r * 2 - 1);
@@ -6143,8 +6143,8 @@ export class World {
       ctx.strokeStyle = '#fff6c2'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.ellipse(CX, PARTY_Y - 1, r * 1.6, r * 0.6, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = k;
-      const markerHeight = this.flight ? 125 + this.flight.alt * 60 : 30;
-      const by = PARTY_Y - markerHeight * cam.heroScale - 16 - Math.round(pulse * 2);
+      const markerHeight = this.flight ? (212 + lift) * scale : 30 * cam.heroScale;
+      const by = PARTY_Y - markerHeight - 16 - Math.round(pulse * 2);
       box(ctx, ink, CX - 4, by - 1, 9, 6); box(ctx, '#ffe066', CX - 3, by, 7, 4);
       box(ctx, ink, CX - 2, by + 5, 5, 2); box(ctx, '#ffe066', CX - 1, by + 4, 3, 2);
       ctx.globalAlpha = 1;
@@ -6272,12 +6272,8 @@ export class World {
       const r = norm(cross(u, p));
       const ai = Math.atan2(dot(fi, r), dot(fi, u));
       const a = camAim(Math.atan2(dot(b, r), dot(b, u)), ai);
-      // Aloft the airship is drawn from behind only: the camera stays at its stern (the old law). Afloat
-      // the ship turns to its heading (deck.ts), so the view trails it through a turn like the walk.
-      const vessel = !!this.flight;
-      let step: number;
-      if (vessel) { step = camStep(a, dt); looseReset(this.loose); }
-      else step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
+      // Both vessels turn within the view while the chase camera catches up.
+      const step = looseStep(this.loose, a, dt, this.clock - this.steerAt < 0.6);
       u = rot(u, r, step);
     } else this.loose.v = 0;   // a fight, a rest or a defeat: the view holds still, and starts again from rest
     this.camUp = u;
@@ -6347,6 +6343,15 @@ export class World {
     const p = this.pos, g = this.game;
     const d = this.deck ??= { g, kind: this.vessel, yaw: 0, turn: 0, lee: 1, clock: 0, moving: false, night: false, roles: crewRoles(g.heroes.map(h => h.job)), aboard: 0 };
     const want = this.relToView(p, this.heading), toYaw = Number.isFinite(want) ? want : 0;
+    if (this.flight) {
+      // Take the short turn even when a waypoint crosses the camera's ±π seam.
+      const delta = toYaw - d.yaw;
+      d.yaw += clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 8), -3 * dt, 3 * dt);
+      d.yaw = Math.atan2(Math.sin(d.yaw), Math.cos(d.yaw));
+      d.kind = 'airship'; d.clock = this.clock; d.moving = this.moving; d.night = this.light.night > 0.5;
+      d.aboard = 1; d.lee = 1; d.turn = Math.sin(delta);
+      return d;
+    }
     d.yaw += clamp((toYaw - d.yaw) * Math.min(1, dt * 5), -1.6 * dt, 1.6 * dt);
     d.turn += (clamp(d.yaw * 2, -1, 1) - d.turn) * Math.min(1, dt * 4);
     const east = tangent(p, cross([0, 0, 1], p)), wind = Number.isFinite(east[0]) ? Math.sin(this.relToView(p, east) - toYaw) : 0;
@@ -6356,13 +6361,29 @@ export class World {
     return d;
   }
 
+  private displayAirship(yaw: number): DeckScene {
+    return { g: this.game, kind: 'airship', yaw, turn: 0, lee: 1, clock: this.clock, moving: false,
+      night: this.light.night > 0.5, roles: crewRoles(this.game.heroes.map(h => h.job)), aboard: 1 };
+  }
+
+  // Leave room below the HUD for the full balloon at the closest zoom.
+  private airFrame(hs: number) {
+    const lift = Math.round(35 + (this.flight?.alt ?? 0) * 46);
+    return { lift, scale: Math.min(hs * 1.14, (PARTY_Y - 58) / (lift + 212)) };
+  }
+
   /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
   private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number) {
     const fl = this.flight!, ctx = this.ctx;
-    at(bs ? { ...bs, d: bs.d + 0.2 } : null, hs, () => airshipShadow(ctx, fl.alt), 0, true);
-    at(bs, hs, () => {
-      ctx.translate(0, -Math.round(10 + fl.alt * 60));
-      this.drawVehicleSprite('airship', this.moving);
+    const { lift, scale } = this.airFrame(hs);
+    const scene = this.deck ?? this.deckScene(0), spots = crewSpots(scene, this.deckSpots);
+    if (bs) for (let i = 0; i < 4; i++) {
+      this.heroAt[i] = { x: bs.x + spots[i].x * scale, y: bs.y + (spots[i].y - lift) * scale, d: bs.d };
+    }
+    at(bs ? { ...bs, d: bs.d + 0.2 } : null, scale, () => airshipShadow(ctx, fl.alt), 0, true);
+    at(bs, scale, () => {
+      ctx.translate(0, -lift);
+      drawDeck(ctx, scene);
     }, 0, true);
   }
 

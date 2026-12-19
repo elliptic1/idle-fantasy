@@ -266,9 +266,89 @@ function jib(ctx: Ctx, lee: number) {
 }
 
 // ---- the crew ----------------------------------------------------------------------------------------
+// The balloon is an ellipsoid in the same ship coordinates as the deck. Intersect a
+// ray per pixel on cache misses so the bands and compass badges wrap around the silk.
+const LIFT = 138;
+function envelope(ctx: Ctx) {
+  const { c, s } = V;
+  const silk = ['#601c37', '#972337', '#c33436', '#ed5340', '#ff9261'];
+  const cream = ['#904b45', '#c37850', '#e8a963', '#ffdf98', '#fff5cb'];
+  const gold = ['#85422a', '#b86630', '#e69939', '#ffd35c', '#fff3ab'];
+  const rx = 56, ry = 96, rz = 38;
+  // For screen coordinates (u,v), depth t gives (x,y,z) = (cu-st,su+ct,-v-Kt).
+  const a = (s / rx) ** 2 + (c / ry) ** 2 + (K / rz) ** 2;
+  for (let v = -72; v <= 72; v++) {
+    let start = -97, prev = '';
+    for (let u = -97; u <= 97; u++) {
+      const b = c * s * u * (1 / ry ** 2 - 1 / rx ** 2) + v * K / rz ** 2;
+      const disc = b * b - a * ((c * u / rx) ** 2 + (s * u / ry) ** 2 + (v / rz) ** 2 - 1);
+      let color = '';
+      if (disc >= 0) {
+        const t = (-b - Math.sqrt(disc)) / a;
+        const x = c * u - s * t, y = s * u + c * t, z = -v - K * t;
+        const nx = x / rx ** 2, ny = y / ry ** 2, nz = z / rz ** 2;
+        const light = (0.85 * nz - 0.5 * (c * nx + s * ny)) / Math.hypot(nx, ny, nz);
+        const shade = Math.max(0, Math.min(4, Math.floor(2 + 2.7 * light)));
+        const r = Math.abs(y), seam = Math.min(Math.abs(r - 32), Math.abs(r - 57), Math.abs(r - 78));
+        const ramp = Math.abs(z) < 2 || seam < 1.2 || r > 92 ? gold : r > 57 && r < 78 ? cream : silk;
+        color = ramp[shade];
+        const dx = Math.abs(r > 50 ? x : y), dz = Math.abs(z - 12), radius = dx * dx + dz * dz;
+        if (radius < 19 ** 2) {
+          color = radius > 17 ** 2 ? ink : radius > 14 ** 2 ? gold[shade] : '#253661';
+          if (Math.max(dx, dz) + Math.min(dx, dz) * 2.4 < 14) color = z > 12 ? '#fff4ac' : '#ffbc43';
+          if (radius < 10) color = '#65f7ff';
+        }
+        if (disc < a * 0.035) color = ink;
+      }
+      if (color !== prev) {
+        if (prev) box(ctx, prev, start, v - LIFT, u - start, 1);
+        start = u; prev = color;
+      }
+    }
+  }
+}
+
+function airframe(ctx: Ctx) {
+  hull(ctx, SHIP, true);
+  for (const side of [-1, 1]) {
+    // Swept stern vanes and twin engine booms.
+    const fin = [[side * 16, -58], [side * 58, -96], [side * 60, -108], [side * 12, -87]];
+    outlined(ctx, '#33538b', pts(fin, LIFT));
+    const tip = pj(side * 60, -108, LIFT), tx = tip.x, ty = tip.y;
+    const root = pj(side * 12, -87, LIFT);
+    line(ctx, '#ffcf54', tx, ty, root.x, root.y);
+    const p = pj(side * 20, -42, 12), px = p.x, py = p.y;
+    const hub = pj(side * 42, -56, 12);
+    for (let i = -3; i <= 3; i++) line(ctx, Math.abs(i) === 3 ? ink : i < 0 ? '#be8343' : '#67384a', px, py + i, hub.x, hub.y + i);
+    for (const y of [-40, 33]) {
+      const base = pj(side * (y < 0 ? 25 : 21), y, SHIP.rail), bx = base.x, by = base.y;
+      const top = pj(side * 32, y * 1.4, LIFT);
+      line(ctx, ink, bx, by, top.x, top.y);
+      line(ctx, '#ac7647', bx + 1, by, top.x + 1, top.y);
+      box(ctx, ink, bx - 3, by - 4, 6, 6);
+      box(ctx, '#ffcc59', bx - 2, by - 3, 4, 4);
+    }
+  }
+  envelope(ctx);
+}
+
+function propellers(ctx: Ctx, clock: number) {
+  for (const side of [-1, 1]) {
+    const p = pj(side * 42, -56, 12), x = p.x, y = p.y;
+    for (let i = 0; i < 3; i++) {
+      const angle = side * clock * 12 + i * 2 * Math.PI / 3;
+      const blade = pj(side * 42 + 17 * Math.cos(angle), -56, 12 + 17 * Math.sin(angle));
+      for (let j = -2; j <= 2; j++) line(ctx, Math.abs(j) === 2 ? ink : '#adcde5', x + j, y, blade.x + j, blade.y);
+    }
+    box(ctx, ink, x - 5, y - 5, 10, 10);
+    box(ctx, '#cc7936', x - 4, y - 4, 8, 8);
+    box(ctx, '#ffe286', x - 3, y - 3, 5, 4);
+  }
+}
+
 export interface DeckScene {
   g: Game;
-  kind: Vessel;
+  kind: Vessel | 'airship';
   /** Bow's angle from the view's up (rad, + = right). */
   yaw: number;
   /** How hard the course is turning (-1 port .. +1 starboard): the helm and the wheel follow it. */
@@ -284,7 +364,7 @@ export interface DeckScene {
 }
 interface Spot { x: number; y: number; face: number; z: number }
 const spotOut: Spot = { x: 0, y: 0, face: 0, z: 0 };
-function spotOf(kind: Vessel, role: Role, lee: number, clock: number): Spot {
+function spotOf(kind: Vessel | 'airship', role: Role, lee: number, clock: number): Spot {
   const o = spotOut;
   if (kind === 'canoe') {
     o.z = CANOE.deck - 3; o.face = 0;
@@ -294,6 +374,13 @@ function spotOf(kind: Vessel, role: Role, lee: number, clock: number): Spot {
     return o;
   }
   o.z = SHIP.deck;
+  if (kind === 'airship') {
+    o.face = 0;
+    if (role === 'helm') { o.x = 0; o.y = -36; }
+    else if (role === 'nav') { o.x = -6; o.y = 33; }
+    else { o.x = role === 'ropes' ? -17 : 17; o.y = role === 'ropes' ? 6 : -9; o.face = Math.sign(o.x) * 1.2; }
+    return o;
+  }
   if (role === 'helm') { o.x = 0; o.y = -44; o.face = 0; }
   else if (role === 'nav') { o.x = -lee * 7; o.y = 46; o.face = Math.sin(clock * 0.4) * 0.12; }
   else if (role === 'ropes') { o.x = lee * 6; o.y = 4; o.face = -lee * Math.PI / 2; }
@@ -304,7 +391,7 @@ function spotOf(kind: Vessel, role: Role, lee: number, clock: number): Spot {
 const seatX = (i: number) => (i - 1.5) * 13;
 const lastFace: Facing[] = ['up', 'up', 'up', 'up'];
 
-function poseOf(kind: Vessel, role: Role, s: DeckScene, i: number): number {
+function poseOf(kind: Vessel | 'airship', role: Role, s: DeckScene, i: number): number {
   const t = s.clock + i * 0.37;
   if (kind === 'canoe') {
     if (role === 'helm') return POSE.PADDLE + (Math.abs(s.turn) > 0.1 ? (Math.floor(t * 4) % 2 ? 1 : 2) : 1);
@@ -345,19 +432,25 @@ function hand(p: number, f: Facing, adult: boolean, near: boolean): [number, num
 }
 
 /** The vessel with its crew at work, at the current origin (the waterline under the party). */
-export function drawDeck(ctx: Ctx, s: DeckScene) {
+export function drawDeck(ctx: Ctx, s: DeckScene, occupied = true) {
   setView(s);
-  const ship = s.kind === 'ship', h = ship ? SHIP : CANOE, g = s.g, yb = Math.round(s.yaw / YAW_STEP);
+  const air = s.kind === 'airship', ship = s.kind !== 'canoe', h = ship ? SHIP : CANOE, g = s.g, yb = Math.round(s.yaw / YAW_STEP);
   const lee = Math.round(s.lee * 6) / 6, bob = Math.round(Math.sin(s.clock * (ship ? 1.7 : 2.6)) * (ship ? 1.2 : 0.8));
   const a0 = ctx.globalAlpha, rise = ease(Math.min(1, s.aboard * 1.6)), va = a0 * (0.35 + 0.65 * rise);
   ctx.save();
   ctx.translate(0, bob + Math.round((1 - rise) * 5));
   ctx.globalAlpha = va;
-  wake(ctx, h, s.clock, s.moving && s.aboard > 0.9);
-  cached(ctx, `hull|${s.kind}|${yb}|${s.night ? 1 : 0}`, -90, -70, 180, 110, c => hull(c, h, s.night));
+  if (air) {
+    cached(ctx, `air|${yb}`, -128, -228, 256, 276, airframe);
+    propellers(ctx, s.clock);
+  } else {
+    wake(ctx, h, s.clock, s.moving && s.aboard > 0.9);
+    cached(ctx, `hull|${s.kind}|${yb}|${s.night ? 1 : 0}`, -90, -70, 180, 110, c => hull(c, h, s.night));
+  }
+  if (!occupied) { ctx.restore(); return; }
   const items: { d: number; draw: () => void }[] = [];
   const trim = Math.floor((s.clock + 0.37 * s.roles.indexOf('sails')) * 1.3) & 1, beta = 0.62 - trim * 0.05;
-  if (ship) {
+  if (ship && !air) {
     items.push({ d: pj(0, MAST.y, 0).d, draw: () => {
       ctx.globalAlpha = va;
       cached(ctx, `mast|${yb}`, -90, -150, 180, 150, mast);
@@ -400,14 +493,14 @@ export function drawDeck(ctx: Ctx, s: DeckScene) {
       ctx.translate(Math.round(fx), Math.round(fy));
       if (at && ship && role === 'ropes') {
         // the halyard from the masthead block down through both fists, the slack coiled on deck
-        const top = pj(0, MAST.y, SHIP.deck + MAST.top - 10), hi = hand(p, face, adult, p === POSE.HAUL + 1), lo = hand(p, face, adult, p === POSE.HAUL);
+        const top = air ? pj(-26, 6, LIFT - 40) : pj(0, MAST.y, SHIP.deck + MAST.top - 10), hi = hand(p, face, adult, p === POSE.HAUL + 1), lo = hand(p, face, adult, p === POSE.HAUL);
         box(ctx, '#8a7050', lo[0] - 8, -2, 7, 2); box(ctx, '#d8c08a', lo[0] - 7, -2, 5, 1);
         rope(ctx, '#e8d4a0', [top.x - fx, top.y - fy, hi[0], hi[1], lo[0], lo[1], lo[0] - 4, -1]);
       }
       walker(ctx, job, face, null, { ...heroKit(g, i), dress: heroDress(g, i), adult, pose: p });   // gear stays on at the stations
       if (at && ship && role === 'sails') {
         // the mainsheet from the boom end down to the trimmer's fists and on to its block on deck
-        const hn = hand(p, face, adult, true), be = pj(lee * Math.sin(beta) * BOOM, MAST.y - Math.cos(beta) * BOOM, SHIP.deck + MAST.tack), blk = pj(lee * 8, sp.y - 10, SHIP.deck);
+        const hn = hand(p, face, adult, true), be = air ? pj(26, -9, LIFT - 40) : pj(lee * Math.sin(beta) * BOOM, MAST.y - Math.cos(beta) * BOOM, SHIP.deck + MAST.tack), blk = pj(lee * 8, sp.y - 10, SHIP.deck);
         rope(ctx, '#e8d4a0', [be.x - fx, be.y - fy + 1, hn[0], hn[1], blk.x - fx, blk.y - fy]);
       }
       if (at && ship && role === 'nav') {
