@@ -36,7 +36,7 @@ import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReve
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
-import { etaSeconds, etaVia, formatEta } from './bigworld/travel';
+import { airshipEta, etaSeconds, etaVia, formatEta } from './bigworld/travel';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
@@ -584,14 +584,21 @@ function setReady(id: string, name: string, text: string | null) {
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** t384u: the Walk there goal and its ETA under the HUD (ETA refreshed every few seconds). */
-let destEta = { id: '', at: 0, secs: 0, text: '' };
+let destEta = { id: '', at: 0, secs: 0, text: '', flying: false };
 function hudDest() {
   // Not while inside the place itself, nor parked by a dungeon it cannot go back into yet (world.travelDest).
   const el = byId('dest'), d = world.travelDest;
   el.hidden = !d;
   if (!d) { byId('hurry').hidden = true; return; }
   const now = performance.now();
-  if (destEta.id !== d.id || now - destEta.at > 5000) { const secs = etaVia(game.seed, world.wayAhead(), world.pos, d.p, 12, partyLevel(game)); destEta = { id: d.id, at: now, secs, text: etaDH(secs) }; }
+  const flight = game.world?.flight;
+  const flying = !!flight?.land && angle(flight.to, d.p) <= 1e-7;
+  if (destEta.id !== d.id || destEta.flying !== flying || now - destEta.at > 5000) {
+    const level = partyLevel(game);
+    const secs = airshipEta(game.seed, world.pos, d.p, flight, 12, level)
+      ?? etaVia(game.seed, world.wayAhead(), world.pos, d.p, 12, level);
+    destEta = { id: d.id, at: now, secs, text: etaDH(secs), flying };
+  }
   // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
   const hb = byId('hurry');
   // Explore mode: the chip names the area, not a waypoint (and there is nothing to hurry to).
@@ -609,11 +616,12 @@ function hudDest() {
   // (quests/cards.ts trackerRepeatsDest); data-name is what it compares.
   const text = `\u2192 ${d.name} · ${destEta.text}`;
   el.dataset.name = d.name; el.querySelector('i')!.hidden = true;
-  if (el.dataset.text !== text) {
+  if (el.dataset.text !== text || el.dataset.flying !== String(flying)) {
+    el.dataset.flying = String(flying);
     el.dataset.text = text;
     el.querySelector('span')!.textContent = `\u2192 ${d.name}`;
     el.querySelector('.dest-eta')!.textContent = ` · ${destEta.text}`;
-    el.setAttribute('aria-label', `Walking to ${d.name}, about ${destEta.text} away. Open the Map.`); }
+    el.setAttribute('aria-label', `${flying ? 'Flying' : 'Walking'} to ${d.name}, about ${destEta.text} away. Open the Map.`); }
 }
 function refreshHud() {
   analytics.tick(world.cameraMode);   // [analytics] playtime, rollups, snapshots (cheap; throttled inside)
@@ -1550,7 +1558,10 @@ function showMap() {
       route.update(world.pos, rd, world.routeAhead, 3);
       if (rd && (routeInfo.id !== rd.id || now - routeInfo.at > 500)) {
         const t = route.remaining(world.pos), straight = angle(world.pos, rd.p) * RADIUS;
-        routeInfo = { at: now, id: rd.id, tiles: t, eta: routeEta(etaSeconds(game.seed, world.pos, rd.p, 32, partyLevel(game)), t, straight) };
+        const level = partyLevel(game);
+        const eta = airshipEta(game.seed, world.pos, rd.p, game.world?.flight, 32, level)
+          ?? routeEta(etaSeconds(game.seed, world.pos, rd.p, 32, level), t, straight);
+        routeInfo = { at: now, id: rd.id, tiles: t, eta };
         const text = chipText(rd, t, routeInfo.eta);
         if (chip.textContent !== text) chip.textContent = text;
       }
@@ -1692,10 +1703,13 @@ function showMap() {
     d.append(info, button('Stop', 'buy', () => { world.stopExplore(); save(); showMap(); }));
     content.append(d);
   } else if (dest) {
-    const left = etaSeconds(game.seed, world.pos, dest.p, 32, partyLevel(game));
+    const level = partyLevel(game);
+    const flightEta = airshipEta(game.seed, world.pos, dest.p, game.world?.flight, 32, level);
+    const left = flightEta ?? etaSeconds(game.seed, world.pos, dest.p, 32, level);
+    const mode = flightEta === undefined ? 'Walking' : 'Flying';
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');
-    info.append(node('strong', '', xp && dest.id === EXPLORE_GO ? `Walking to ${dest.name} to explore it` : `Walking to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
+    info.append(node('strong', '', xp && dest.id === EXPLORE_GO ? `${mode} to ${dest.name} to explore it` : `${mode} to ${dest.name}`), node('small', '', `${formatEta(left)} at idle pace · the party keeps going while you are away`));
     // Hurry beside Stop on a journey over an hour (same menu and confirm step as the travel bar).
     if (left > HURRY.minSecs) d.append(info, hurryButton('buy hurry-btn'), button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
     else d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));

@@ -2,6 +2,9 @@
 // time on average (walking, fights and rests included), a little slower in deserts, swamps, snow and
 // highlands, faster on the open sea once it has a ship. The ETA on the Map and the offline walk use
 // the same numbers, so "~19 days" is what it really takes.
+import { flightPath, pathTiles } from './airship';
+import type { WorldSave } from './explore';
+import { AIR_SPEED } from './water';
 import { altitudeAt, biomeAt, coarseElevation, danger, PALETTE_SPEED, planet } from './gen';
 import { slopeCost } from './path';
 import { foeLevel } from '../economy';
@@ -41,6 +44,14 @@ export function etaSeconds(seed: number, a: V3, b: V3, maxSamples = 32, lv?: num
     t += d / n / (IDLE_PACE * paceAt(seed, mid, lv));
   }
   return t;
+}
+
+/** Remaining time at idle pace for an airship already headed toward this destination. */
+export function airshipEta(seed: number, from: V3, to: V3, flight: WorldSave['flight'], maxSamples = 32, lv?: number) {
+  if (!flight?.land || angle(flight.to, to) > 1e-7) return undefined;
+  // Steering clears the saved waypoints. Estimate the route autopilot will take when it resumes.
+  const route = flight.route?.length ? flight.route : flightPath(seed, from, flight.land);
+  return pathTiles(from, route) / (IDLE_PACE * AIR_SPEED) + etaSeconds(seed, flight.land, to, maxSamples, lv);
 }
 
 /** "~19 days", "~5 h", "~40 min": a rough, readable ETA. */

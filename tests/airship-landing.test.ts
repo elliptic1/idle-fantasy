@@ -12,7 +12,9 @@ import {
   AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, NEVER_BIOMES, parkNear, pathTiles, planTrip, STORM_MARGIN, stormAt, storms,
   STORY_WALK, TOWN_CLEAR, WALK_IN,
 } from '../src/bigworld/airship';
-import { FLY_MIN, type Vehicles } from '../src/bigworld/water';
+import { airshipEta, etaSeconds, IDLE_PACE } from '../src/bigworld/travel';
+import { hurryEta } from '../src/hurry';
+import { AIR_SPEED, FLY_MIN, type Vehicles } from '../src/bigworld/water';
 import { musicContextOf } from '../src/bigworld/music-context';
 import { Director } from '../src/music/director';
 
@@ -135,6 +137,32 @@ test('planner: no airship, a short walk, or the airship parked out of the way al
   assert.equal(t2.legs[0].mode, 'walk');
   assert.ok(tiles(t2.legs[0].to, parked) < 1e-6, 'walk to where it is parked');
   assert.equal(t2.legs[1].mode, 'fly');
+});
+
+test('airship ETA uses the remaining flight waypoints and the walk from the landing', () => {
+  const seed = 7, g = E.newGame(0, seed);
+  const w = g.world = freshWorld(seed);
+  const from = w.p;
+  const land = walk(from, w.f, 30_000).p;
+  const to = walk(from, w.f, 31_000).p;
+  const detour = walk(from, tangent(from, [0, 0, 1]), -15_000).p;
+  w.dest = { id: 'quest-stop', name: 'Quest stop', p: to };
+  w.flight = { to, name: w.dest.name, land, route: [detour, land] };
+  const level = E.partyLevel(g);
+  const walkIn = etaSeconds(seed, land, to, 12, level);
+  const cruise = IDLE_PACE * AIR_SPEED;
+  const expected = (tiles(from, detour) + tiles(detour, land)) / cruise + walkIn;
+  assert.equal(hurryEta(g), expected);
+  assert.equal(airshipEta(seed, land, to, { ...w.flight, route: [land] }, 12, level), walkIn);
+
+  // The autopilot replans after steering and saved flights can omit their route.
+  delete w.flight.route;
+  const replanned = flightPath(seed, from, land);
+  assert.equal(hurryEta(g), pathTiles(from, replanned) / cruise + walkIn);
+
+  // A destination change can precede the flight reroute by a frame.
+  w.dest.p = detour;
+  assert.equal(hurryEta(g), etaSeconds(seed, from, detour, 12, level));
 });
 
 test('offline: the same trip (walk to the airship, fly with no fights, park, walk in); the parked airship is saved', () => {
