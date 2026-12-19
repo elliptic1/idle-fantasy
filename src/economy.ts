@@ -1217,8 +1217,7 @@ export function settleAbsence(g: Game, now: number) {
   };
   const start = g.world?.inside ? undefined : g.world?.dest;
   const trip = g.world ? offlineWalk(g, elapsed, now, Infinity, { approach: true }) : null;
-  // A chained story walk can pass the original destination. The last approach
-  // keeps its destination until the player walks through the gates in person.
+  // Keep the current stop for live play, including intermediate story visits.
   const stop = g.world?.dest ?? start;
   const finish = (a: Away) => {
     const previous = prior && { ...prior };

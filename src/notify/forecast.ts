@@ -36,9 +36,17 @@ export function forecast(g: Game, now: number, days = FORECAST_DAYS): ForecastEv
   let stuck = false;
   for (let t = 0; t < days * 86400; t += STEP) {
     const at = now + (t + STEP) * 1000;
-    const r = offlineWalk(c, STEP, now + t * 1000, Infinity, { coarse: true });
-    for (const name of r.passed ?? []) out.push({ at, kind: 'arrive', place: name });
+    const r = offlineWalk(c, STEP, now + t * 1000, Infinity, { coarse: true, approach: true });
     const d = w.dest;
+    if (d && r.approachAfter !== undefined) {
+      // Don't re-announce a stop the player is already walking into on resume.
+      if (t + r.approachAfter < 1) break;
+      // Keep short walks outside the planner's one-minute cutoff.
+      const when = now + Math.max(61, Math.ceil(t + r.approachAfter)) * 1000;
+      const boss = d.hold && !d.armory && !d.vehicle;
+      out.push({ at: when, kind: boss ? 'boss' : 'arrive', place: d.name });
+      break;
+    }
     if (r.arrived) {
       // Parked at a boss door (a held destination) or at the end of the walk.
       if (d?.hold && d.name === r.arrived) { out.push({ at, kind: 'boss', place: r.arrived }); break; }

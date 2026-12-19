@@ -2995,7 +2995,7 @@ function catchUpDungeonOnStart() {
   if (!world.inDungeon || hometownPending(game)) return;
   const used = world.catchUpInterior(away);
   quests?.system.tick();
-  if (!world.inDungeon && away - used > 60) { offlineWalk(game, away - used, Date.now()); world.resync(); }
+  if (!world.inDungeon && away - used > 60) { offlineWalk(game, away - used, Date.now(), Infinity, { approach: true }); world.resync(); }
   save();
 }
 

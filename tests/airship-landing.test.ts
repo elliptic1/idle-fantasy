@@ -163,6 +163,22 @@ test('offline: the same trip (walk to the airship, fly with no fights, park, wal
   assert.deepEqual(back.world.airship.p, at);
 });
 
+test('offline: even a flight aimed at the gate leaves the quest approach for live play', () => {
+  const seed = 7, home = homeOf(seed);
+  const g = E.newGame(0, seed);
+  g.world = freshWorld(seed);
+  const w = g.world;
+  w.vehicles = { ...ALL };
+  w.p = walk(home.p, tangent(home.p, [0, 1, 0]), 2000).p;
+  w.flight = { to: home.p, name: home.name, land: home.p, route: [home.p] };
+  w.dest = { id: home.id, name: home.name, p: home.p, story: true };
+  const r = offlineWalk(g, 86400, 1e12, Infinity, { coarse: true, approach: true });
+  assert.ok(tiles(w.airship!.p, home.p) >= 68);
+  assert.ok(tiles(w.p, home.p) >= 67);
+  assert.ok(r.approachAfter !== undefined);
+  assert.equal(w.dest?.id, home.id);
+});
+
 test('offline: no fights in the air (a party far too weak for the land below flies over it unharmed)', () => {
   const seed = 7, home = homeOf(seed).p;
   const g = E.newGame(0, seed);

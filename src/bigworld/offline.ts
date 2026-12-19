@@ -103,6 +103,8 @@ export interface WalkResult {
   land?: number;
   /** "Walk there": the destination reached during the run, or why the party stopped short of it. */
   arrived?: string; halted?: string;
+  /** Seconds elapsed before the party paused for the live approach. */
+  approachAfter?: number;
   /** The vehicle the walk was stopped for (the sea without a ship, the Molten Sea): its quest comes on the next open. */
   blocked?: 'ship' | 'airship';
   /** Chained stops reached on the way (main story "walk on to …"). */
@@ -148,11 +150,11 @@ const SIDE_REACH = 2500;
 /** Rumours heard in towns passed, at most this many per absence. */
 const RUMOURS_AWAY = 3;
 /**
- * Todd 2026-12-16: time away never reaches the last stop of a walk (a town, a castle, a boss door).
+ * Time away pauses before each stop of a walk (a town, a castle, a boss door).
  * The party waits about APPROACH_SECS of live walking (seek.ts SPEED) outside its walls, so after the
- * start tap you watch it come into view, walk up and go in. opts.approach: the real absence only.
+ * start tap you watch it come into view, walk up and go in. opts.approach: real absences and their notification forecasts.
  */
-export const APPROACH_SECS = 15;
+export const APPROACH_SECS = 30;
 const APPROACH_TILES = Math.round(APPROACH_SECS * SPEED);
 
 /** Add p to the save's trail if it is far enough from the last point. */
@@ -304,13 +306,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const s = w.dest?.id ? wallsFor(w.dest.id) : null;
     return !!s && angle(q, s.p) * RADIUS < s.R + 3;
   };
-  /** opts.approach: tiles from the last stop's centre where the walk waits (APPROACH_TILES outside its walls), else 0. */
+  /** opts.approach: tiles from the current stop's centre where the walk waits (APPROACH_TILES outside its walls), else 0. */
   const shortBy = () => {
     const d = w.dest;
-    if (!opts.approach || !d || d.then?.length || d.id === EXPLORE_GO || d.id.startsWith('explore:')) return 0;
+    if (!opts.approach || !d || d.stop || d.id === EXPLORE_GO || d.id.startsWith('explore:')) return 0;
     return (wallsFor(d.id)?.R ?? 0) + APPROACH_TILES;
   };
-  const stopShort = (q: V3, to: V3) => {
+  const stopShort = (q: V3, to: V3, elapsed = t) => {
+    out.approachAfter = elapsed;
     p = q; f = bearingTo(q, to); parked = true;
     if (out.walked) note(`${w.dest!.name} is in sight. The party waits to walk the last stretch with you.`);
   };
@@ -394,6 +397,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (!fl.land || !Array.isArray(fl.land)) {
       fl.land = bestLanding(seed, fl.to, veh)?.p ?? parkNear(seed, p, veh) ?? p;
       fl.route = flightPath(seed, p, fl.land);
+    }
+    // A flight already in progress may have picked a landing right at the gate.
+    const minWalk = shortBy();
+    if (minWalk && angle(fl.land, fl.to) * RADIUS < minWalk) {
+      const outside = bestLanding(seed, fl.to, veh, { minWalk });
+      if (outside) {
+        fl.land = outside.p;
+        fl.route = flightPath(seed, p, fl.land);
+      }
     }
     const route = fl.route?.length ? fl.route : flightPath(seed, p, fl.land);
     let left = tiles;
@@ -587,6 +599,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         }
       }
     }
+    // Once waiting, a fight or a detour for healing must not move the party away.
+    if (out.approachAfter !== undefined) break;
     // [level-gap] In lands the party has far outgrown the walk is faster (level-gap.ts), as it is live.
     const D0 = danger(seed, p, pl.spawn), quick = travelSpeed(landGapOf(g, D0));
     t += TRAVEL / quick;
@@ -720,7 +734,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     let dir: V3 | null = null;
     if (to) {
       const short = tr || st ? 0 : shortBy();
-      if (angle(p, to) * RADIUS < short) { stopShort(p, to); continue; }
+      if (angle(p, to) * RADIUS < short) { stopShort(p, to, t - dt); continue; }
       if (!short && angle(p, to) * RADIUS < 60) { if (tr) board(tr); else if (st) boardSea(st); else arrive(nearestLand(seed, to, 60, true)); continue; }
       const ahead = tangent(p, [to[0] - p[0], to[1] - p[1], to[2] - p[2]]);
       if (safe(ahead)) dir = ahead;
@@ -752,7 +766,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       }
       if (short && left <= dist + short && dir === ahead) {
         out.walked += Math.round(left - short);
-        stopShort(nearestLand(seed, walk(to, bearingTo(to, p), short).p, 60, true), to);
+        stopShort(nearestLand(seed, walk(to, bearingTo(to, p), short).p, 60, true), to, t - dt + dt * (left - short) / dist);
         addTrail(w, p);
         continue;
       }

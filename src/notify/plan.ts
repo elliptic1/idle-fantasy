@@ -47,8 +47,8 @@ export function afterQuiet(ms: number, s: Pick<NotifySettings, 'quietFrom' | 'qu
 
 function text(e: ForecastEvent): { title: string; body: string } {
   switch (e.kind) {
-    case 'arrive': return { title: `Your party reached ${e.place}`, body: 'Open Idle Fantasy to see what they found on the way.' };
-    case 'boss': return { title: `Boss awaits at ${e.place}`, body: 'Your party waits safely at the door. Bosses need you there.' };
+    case 'arrive': return { title: `Your party is about to reach ${e.place}`, body: 'Open Idle Fantasy to walk the last stretch with them.' };
+    case 'boss': return { title: `Your party is about to reach ${e.place}`, body: 'Walk the last stretch with them and face the boss.' };
     case 'stuck': return { title: `Your party is stuck near ${e.place}`, body: 'Monsters too strong. Level up or upgrade gear.' };
     case 'milestone': return { title: `${Math.round((e.pct ?? 0) * 100)}% of the way to ${e.place}`, body: 'The long road goes on. Check in to spend what they have earned.' };
   }

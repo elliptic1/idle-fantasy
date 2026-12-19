@@ -153,7 +153,7 @@ test('notifications: quiet hours 10pm-8am move to 8am; priority, one per id, a s
   assert.ok(plan.length <= MAX_PLANNED);
   assert.deepEqual(plan.map(p => p.kind), ['milestone', 'boss', 'milestone', 'milestone']);
   assert.equal(plan[1].at, at(8, 8));
-  assert.equal(plan[1].title, 'Boss awaits at Gloomspire');
+  assert.equal(plan[1].title, 'Your party is about to reach Gloomspire');
   assert.equal(plan[0].title, '25% of the way to Gloomspire');
   assert.equal(new Set(plan.map(p => p.id)).size, plan.length, 'distinct ids');
   assert.equal(plan[0].id, NOTIFY_IDS.milestone);
@@ -163,7 +163,7 @@ test('notifications: quiet hours 10pm-8am move to 8am; priority, one per id, a s
   const one = planNotifications([{ at: at(7, 13), kind: 'stuck', place: 'Old Fen' }], DEFAULT_NOTIFY, now, EST);
   assert.equal(one[0].title, 'Your party is stuck near Old Fen');
   assert.match(one[0].body, /upgrade/);
-  assert.equal(planNotifications([{ at: at(7, 13), kind: 'arrive', place: 'Brookmere' }], DEFAULT_NOTIFY, now, EST)[0].title, 'Your party reached Brookmere');
+  assert.equal(planNotifications([{ at: at(7, 13), kind: 'arrive', place: 'Brookmere' }], DEFAULT_NOTIFY, now, EST)[0].title, 'Your party is about to reach Brookmere');
 });
 
 test('notification forecast: the same walk run ahead predicts leg milestones and the boss door, without touching the save', () => {

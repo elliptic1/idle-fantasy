@@ -168,6 +168,8 @@ export const MOAT_WALL = 1e4;
 
 export interface Landing { p: V3; walk: number; tiles: number }
 export interface LandingOpts {
+  /** Leave this much of the approach for the party to walk. */
+  minWalk?: number;
   /** Check the pick on the full terrain (rivers and all): the offline walk and tests. The live walk
    *  checks it on its own chart as it comes in (cheaper: the chart is built there anyway). */
   exact?: boolean;
@@ -232,6 +234,7 @@ function searchLanding(seed: number, to: V3, v: Vehicles | undefined, o: Landing
   const pl = planet(seed), found: Landing[] = [];
   let inner = 0, outer = 0;
   for (const { r, n } of rings) {
+    if (r < (o.minWalk ?? 0)) continue;
     // Nothing further out can leave less walking than the best so far (walkCost >= 0.75 x tiles).
     if (found.length && r * 0.75 > Math.min(...found.map(x => x.walk))) break;
     for (let k = 0; k < n; k++) {
