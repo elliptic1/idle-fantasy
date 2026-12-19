@@ -775,6 +775,7 @@ export class World {
   private readonly heroAt: { x: number; y: number; d: number }[] = [];
   private perf = newQuality();
   private markList: SkyLandmark[] | null = null;
+  private parkedHit?: { x: number; y: number; k: number };
   private marksAt = -9;
   private marks: { lm: { p: V3; name: string }; d: number; box: { x: number; y: number; w: number; h: number } }[] = [];
   private farPlaces: ChartPoi[] | null = null;
@@ -2296,7 +2297,10 @@ export class World {
       // (Todd 2026-12-13: "the person is turning towards them and watches them, but the party just walks away").
       const greetFirst = folk && !goal?.tapped && angle(folk.p, this.pos) * RADIUS <= NPC_NEAR + (this.greeting === folk.id ? 3 : 0);   // a little give once on the way (they amble)
       this.greeting = greetFirst ? folk.id : null;
-      if (greetFirst) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name} (on the way)`; }
+      const ship = dest && !this.healGoal && !this.campDetour && this.game.world!.airship
+        && angle(this.pos, this.game.world!.airship.p) * RADIUS < 40 && this.shipGoal(dest);
+      if (ship && !goal?.tapped) { target = ship; why = 'goal'; this.seekTarget = ship; this.wander = null; label = 'board airship'; }
+      else if (greetFirst) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name} (on the way)`; }
       else if (goal && pullsParty(goal as { tapped?: boolean }, angle(goal.p, this.pos) * RADIUS)) { target = goal.p; why = 'goal'; this.seekTarget = goal.p; label = goal === this.treasure ? 'chest' : `fight ${(goal as Target).name}`; }
       else if (this.healGoal && angle(this.healGoal.p, this.pos) * RADIUS < 40) { target = this.healGoal.p; why = 'goal'; this.wander = null; label = `heal at ${this.healGoal.name}`; }   // the last stretch to the healer
       else if (folk) { target = folk.p; why = 'goal'; this.seekTarget = folk.p; this.wander = null; label = `talk to ${folk.name}`; }   // [npc-talk] go and say hello
@@ -3774,6 +3778,25 @@ export class World {
     const t = this.tripTo(d, ship);
     return t.fly && t.land ? ship : null;
   }
+  /** Resume a flight if possible. With no long journey, fly on to a nearby place. */
+  private returnToAirship(): boolean {
+    const w = this.game.world!, ship = this.parkedShip();
+    if (!ship) return false;
+    const onward = w.explore ? w.explore.after : w.dest;
+    const next = onward && this.tripTo(onward, ship).fly ? onward
+      : placesOf(this.game.seed).filter(q => angle(q.p, ship) * RADIUS > 200)
+        .sort((a, b) => angle(a.p, ship) - angle(b.p, ship))
+        .find(q => planTrip(this.game.seed, this.pos, q.p, ship, w.vehicles, false).fly);
+    if (!next) return false;
+    this.endHold('returning to the airship');
+    this.manualUntil = 0;
+    this.enemy = null; this.treasure = null; this.endDetour();
+    this.setDestination(next === onward ? onward : { id: next.id, name: next.name, p: next.p });
+    this.steerToDest(true);
+    if (!this.flight) this.signals.toast({ title: 'Back to the airship', detail: `The party will board and fly to ${next.name}.`, tone: 'region' });
+    return true;
+  }
+
   /** Boarding: at the parked airship, nothing else going on. */
   private canBoard() {
     return !this.battle && !this.inside && !this.travel && !this.opening && !this.vscene && !this.defeat && !this.boat && !this.resting;
@@ -5537,13 +5560,17 @@ export class World {
     this.drawWild(at, proj, cam, dt, up, sf);
 
     // The parked airship (airship.ts): it waits on the clear ground where it last set down.
+    this.parkedHit = undefined;
     const parked = !this.flight && !this.inside ? this.game.world!.airship?.p : undefined;
     if (parked && angle(parked, p) * RADIUS < 60) {
       const ps = projQ(parked);
       if (ps) {
         const k = ps.k * 0.72;
         at(ps, k, () => airshipShadow(ctx, 0.15), 0.3);
-        at(ps, k, () => { ctx.translate(0, -30); drawDeck(ctx, this.displayAirship(1.1), false); });
+        at(ps, k, () => {
+          this.parkedHit = { x: ps.x, y: ps.y, k };
+          ctx.translate(0, -30); drawDeck(ctx, this.displayAirship(1.1), false);
+        });
       }
     }
 
@@ -6159,6 +6186,14 @@ export class World {
   /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
   private tapView(x: number, y: number, cssPerUnit = 2): boolean {
     if (this.defeat || this.battle || this.travel) return false;
+    const hitShip = this.parkedHit;
+    if (hitShip && !this.flight && this.game.world!.airship && has(this.game.world!.vehicles, 'airship')) {
+      const { k } = hitShip, dx = Math.abs(x - hitShip.x), h = hitShip.y - y;
+      const pad = 12 / cssPerUnit;
+      const balloon = Math.hypot(dx / (94 * k + pad), (h - 168 * k) / (53 * k + pad)) <= 1;
+      const hull = dx <= 78 * k + pad && h >= -10 * k - pad && h <= 123 * k + pad;
+      if (balloon || hull) return this.returnToAirship();
+    }
     // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
     if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
     const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);

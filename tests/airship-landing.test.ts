@@ -263,3 +263,18 @@ test('music: the flight theme plays while flying, crossfades straight in and out
   assert.equal(fight.theme, 'meadowBattle', 'a fight right after landing gets battle music at once');
   assert.equal(fight.transition, 'stinger');
 });
+
+test('tapping the parked balloon from a walk boards and flies even without a destination', () => {
+  const { g, w, W } = liveWorld();
+  const save = g.world!;
+  save.vehicles = { ...ALL };
+  save.airship = { p: walk(save.p, save.f, 12).p };
+  W.parkedHit = { x: 90, y: 180, k: 0.5 };
+  W.nextEnemy = 1e9;
+  w.headToward(save.airship.p, 'the hills', false, {});
+  assert.ok(w.tap(90, 96));
+  assert.ok(!W.hold);
+  for (let i = 0; i < 500 && !save.flight; i++) w.update(0.25, 0);
+  assert.ok(save.flight);
+  assert.ok(!save.airship);
+});
