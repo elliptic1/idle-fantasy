@@ -395,7 +395,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       fl.land = bestLanding(seed, fl.to, veh)?.p ?? parkNear(seed, p, veh) ?? p;
       fl.route = flightPath(seed, p, fl.land);
     }
-    const route = fl.route?.length ? fl.route : [fl.land];
+    const route = fl.route?.length ? fl.route : flightPath(seed, p, fl.land);
     let left = tiles;
     while (left > 1e-6 && route.length) {
       const q = route[0], d = angle(p, q) * RADIUS;

@@ -61,7 +61,7 @@ import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type Exp
 import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
-import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, type Trip } from './bigworld/airship';
+import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
 import { AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
@@ -638,7 +638,7 @@ export class World {
   /** The airship in the air: where to, the phase (0 lift-off, 1 cruise, 2 landing), height 0..1, the
    *  landing (clear ground, airship.ts), the waypoints still ahead (round the storms) and whether the
    *  landing has been checked on the live chart. */
-  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean } | null = null;
+  private flight: { to: V3; name: string; phase: 0 | 1 | 2; alt: number; land?: V3; route: V3[]; checked?: boolean; idle?: boolean; manual?: boolean; viewReady?: boolean; zoom?: number } | null = null;
   private nextFlyCheck = 0;
   /**
    * Ships and ports (ports.ts, Todd 2026-12-15): the sea trip planned for the current destination and
@@ -1425,7 +1425,7 @@ export class World {
         else if (!tickHold(hold, dt, !!this.battle || !!this.opening || this.resting || this.campScene.shown)) this.endHold('the held heading ran out');
       }
     }
-    if (steer) {
+    if (steer && !this.flight) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
       this.steerAt = this.clock;
@@ -1442,7 +1442,7 @@ export class World {
       }
       this.path = [];
       this.endDetour();
-    } else if (!this.battle) {
+    } else if (!this.battle && !this.flight) {
       this.seekPace = 1; this.seekSharp = false; this.seekTarget = null;
       const s = this.autopilot(this.clock >= this.manualUntil && !this.hold);
       // Close to a chest or foe the turn may be sharper (seek.ts), so the party never circles it.
@@ -1455,9 +1455,9 @@ export class World {
     // drag turned it too; the chase camera then swung round while the camp stayed fixed on screen.
     const campHold = !this.inside && this.campScene.shown;
     if (turnBy && !campHold) w.f = turn(w.p, w.f, turnBy);
-    if (steer && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
+    if (steer && !this.flight && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
     // A drag that really turns the party is a steer: it holds that heading (a new steer replaces the old).
-    if (steer) {
+    if (steer && !this.flight) {
       const was = this.dragTurn;
       this.dragTurn += Math.abs(turnBy);
       if (!campHold && this.dragTurn >= STEER_MIN_TURN) {
@@ -1467,7 +1467,7 @@ export class World {
     } else this.dragTurn = 0;
 
     this.moving = false;
-    if (this.flight) this.updateFlight(dt);
+    if (this.flight) this.updateFlight(dt, steer);
     else if (this.aboard) { if (!this.battle && !this.opening && !this.vscene && this.clock >= this.pauseUntil) this.sail(dt); }
     else if (!this.battle && !this.resting && !this.opening && !this.vscene && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
@@ -3477,7 +3477,7 @@ export class World {
     const fl = game.world!.flight;
     if (fl && validVector(fl.to)) {
       const land = validVector(fl.land) ? norm(fl.land!) : undefined, route = Array.isArray(fl.route) ? fl.route.filter(validVector).map(q => norm(q)) : [];
-      this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1, land, route: land && route.length ? route : land ? [land] : [] };
+      this.flight = { to: norm(fl.to), name: String(fl.name ?? ''), phase: 1, alt: 1, land, route: land ? (route.length ? route : flightPath(game.seed, this.pos, land)) : [] };
     } else game.world!.flight = undefined;
     if (game.world!.airship && !validVector(game.world!.airship.p)) game.world!.airship = undefined;
     this.syncShip(true);
@@ -3791,6 +3791,7 @@ export class World {
       ?? { id: spotId(fl.to), name: fl.name, p: fl.to };
     w.explore = undefined;
     w.dest = { id: 'airship-stop', name, p, stop: { seconds: 45, onward } };
+    fl.manual = false;
     if (fl.phase !== 2) this.reroute(p, name);
     else w.dest.p = fl.land ?? this.pos;  // already descending onto confirmed ground
     this.signals.toast({ title: 'Stopping to explore', detail: 'The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.' });
@@ -3873,14 +3874,48 @@ export class World {
    * The airship: lift off, cruise toward the landing (round the storms, airship.ts), set down on the
    * clear ground there and park. The party walks the rest.
    */
-  private updateFlight(dt: number) {
+  private updateFlight(dt: number, steer: number) {
     const fl = this.flight!, w = this.game.world!, d = w.dest;
+    if (!fl.viewReady) {
+      fl.viewReady = true;
+      if (!this.peacefulView && this.scout.goal < 1) this.scout.set('hill');
+    }
+    this.scout.touch();
+    if (fl.phase === 0 && (fl.alt = Math.min(1, fl.alt + dt / 2.2)) >= 1) fl.phase = 1;
+    // Give a swipe the same grace period as walking, then replan from the new position.
+    if (fl.phase < 2 && steer) {
+      fl.manual = true;
+      if (w.flight) w.flight.route = undefined;  // rebuild from the steered position on reload
+      this.manualUntil = this.clock + IDLE_AUTOPILOT;
+      w.f = turn(w.p, w.f, steer * TURN_RATE * dt);
+    }
+    if (fl.manual && this.clock < this.manualUntil) {
+      if (fl.alt > 0.3) {
+        const speed = SPEED * AIR_SPEED * fl.alt;
+        const step = speed * dt;
+        const next = walk(w.p, w.f, step);
+        if (!stormAt(this.game.seed, next.p)) {
+          w.p = next.p; w.f = next.f;
+          this.game.distance += step * 4;
+          this.moving = true;
+        }
+      }
+      this.pole = norm(cross(w.p, w.f)); w.pole = this.pole;
+      return;
+    }
+    if (fl.manual) {
+      fl.manual = false;
+      if (fl.land) {
+        fl.route = flightPath(this.game.seed, this.pos, fl.land);
+        if (w.flight) w.flight.route = fl.route;
+        fl.checked = false;
+      }
+    }
     if (fl.phase < 2) {
       if (!d) { if (!fl.idle) { fl.idle = true; this.reroute(this.pos, fl.name); } }
       else if (Array.isArray(d.p) && angle(d.p, fl.to) > 1e-7) this.reroute(d.p, d.name);
       if (!fl.land) { this.reroute(fl.to, fl.name); if (!fl.land) fl.land = parkNear(this.game.seed, this.pos, w.vehicles) ?? this.pos; fl.route = [fl.land]; }
     }
-    if (fl.phase === 0 && (fl.alt = Math.min(1, fl.alt + dt / 2.2)) >= 1) fl.phase = 1;
     // Passed a waypoint (round a storm): on to the next.
     while (fl.route.length > 1 && angle(this.pos, fl.route[0]) * RADIUS < 2) { fl.route.shift(); if (w.flight) w.flight.route = fl.route; }
     const target = fl.route[0] ?? fl.land!, left = angle(this.pos, target) * RADIUS;
@@ -3917,9 +3952,6 @@ export class World {
       this.signals.save();
       return;
     }
-    // Up high the camera rises with the ship (the hilltop stop), and comes back down to land.
-    if (!this.peacefulView && fl.alt > 0.25 && this.scout.goal < 1) this.scout.set('hill');
-    this.scout.touch();
   }
 
   private startVehicleScene(id: VehicleId, townName?: string) {
@@ -5251,6 +5283,16 @@ export class World {
    * past it drops to the low camera behind the party's backs (down to ZOOM_CHASE, 2026-12-11).
    */
   zoomBy(f: number, held = false) {
+    if (this.flight && f > 0) {
+      let delta = Math.log2(f);
+      if (this.scout.goal > 0 || (delta < 0 && (this.flight.zoom ?? this.zoomGoal) >= 0.999)) {
+        const scoutDelta = delta > 0 ? Math.min(delta, this.scout.goal) : delta;
+        this.scout.nudge(-scoutDelta, held);
+        delta -= scoutDelta;
+      }
+      if (delta) this.flight.zoom = clamp((this.flight.zoom ?? this.zoomGoal) - delta * 0.8, ZOOM_CHASE, 1);
+      return;
+    }
     // t419u: past the widest chase view a pull-out climbs into the scout camera, and back down first.
     if (!this.inside && f > 0 && ((f < 1 && this.zoomGoal >= 0.999) || (f > 1 && this.scout.goal > 0))) {
       this.scout.nudge(-Math.log2(f), held);
@@ -5262,8 +5304,9 @@ export class World {
   /** Double tap: close <-> wide (from the low chase camera, back to close). */
   toggleZoom() {
     if (this.scout.up) { this.scout.set('walk'); return; }
-    const to = this.zoomGoal > 0.5 || this.zoomGoal < -0.05 ? 0 : 1;
-    this.zoomBy(Math.pow(2, (this.zoomGoal - to) / 0.8));
+    const from = this.flight?.zoom ?? this.zoomGoal;
+    const to = from > 0.5 || from < -0.05 ? 0 : 1;
+    this.zoomBy(Math.pow(2, (from - to) / 0.8));
   }
   /** Two-finger drag (logical px, up negative) climbs or descends the scout camera (t419u). */
   scoutDrag(dy: number) { if (!this.inside) this.scout.nudge(-dy / 110); }
@@ -5297,7 +5340,7 @@ export class World {
     const dt = clamp(this.clock - this.drawClock, 0, 0.1);
     this.drawClock = this.clock;
     // The low chase camera (zoom < 0) is for walking: fights, arrivals and interiors ease back to the close view.
-    const zoomTo = !this.peacefulView && (this.battle || this.arrival || this.inside) ? Math.max(0, this.zoomGoal) : this.zoomGoal;
+    const zoomTo = this.flight?.zoom ?? (!this.peacefulView && (this.battle || this.arrival || this.inside) ? Math.max(0, this.zoomGoal) : this.zoomGoal);
     this.zoom += (zoomTo - this.zoom) * Math.min(1, dt * 6);
     // A fight on the map (design §3.3): no cut; the camera eases in while the party and foes take
     // their battle spots, then eases back out as the party walks on.
@@ -6428,21 +6471,24 @@ export class World {
       night: this.light.night > 0.5, roles: crewRoles(this.game.heroes.map(h => h.job)), aboard: 1 };
   }
 
-  // Leave room below the HUD for the full balloon at the closest zoom.
+  // Keep the full balloon in view until the player zooms in on the deck.
   private airFrame(hs: number) {
     const lift = Math.round(35 + (this.flight?.alt ?? 0) * 46);
-    return { lift, scale: Math.min(hs * 1.14, (PARTY_Y - 58) / (lift + 212)) };
+    const overview = Math.min(hs * 1.14, (PARTY_Y - 58) / (lift + 212));
+    // Below the close chase view, frame the deck and let the balloon extend above it.
+    const close = clamp(-this.zoom, 0, 1) * (1 - clamp(this.scout.level, 0, 1));
+    return { lift, scale: overview + (1.24 - overview) * close, shadowScale: overview };
   }
 
   /** The airship in flight: its shadow on the ground under it, and the ship lifted by its height. */
   private drawAirship(at: (s: { d: number; x: number; y: number } | null, k: number, render: () => void, bias?: number, free?: boolean, cast?: (c: CanvasRenderingContext2D) => void, party?: boolean) => void, bs: { d: number; x: number; y: number } | null, hs: number) {
     const fl = this.flight!, ctx = this.ctx;
-    const { lift, scale } = this.airFrame(hs);
+    const { lift, scale, shadowScale } = this.airFrame(hs);
     const scene = this.deck ?? this.deckScene(0), spots = crewSpots(scene, this.deckSpots);
     if (bs) for (let i = 0; i < 4; i++) {
       this.heroAt[i] = { x: bs.x + spots[i].x * scale, y: bs.y + (spots[i].y - lift) * scale, d: bs.d };
     }
-    at(bs ? { ...bs, d: bs.d + 0.2 } : null, scale, () => airshipShadow(ctx, fl.alt), 0, true);
+    at(bs ? { ...bs, d: bs.d + 0.2 } : null, shadowScale, () => airshipShadow(ctx, fl.alt), 0, true);
     at(bs, scale, () => {
       ctx.translate(0, -lift);
       drawDeck(ctx, scene);

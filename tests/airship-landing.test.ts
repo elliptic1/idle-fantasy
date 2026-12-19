@@ -18,7 +18,14 @@ import { Director } from '../src/music/director';
 
 const noop = () => {};
 const fakeCtx: unknown = new Proxy({}, {
-  get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop,
+  get: (_t, k) => {
+    if (k === 'createImageData') return (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
+    if (k === 'measureText') return (text: string) => ({ width: text.length * 4 });
+    if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: noop });
+    if (k === 'getTransform') return () => ({ a: 1, b: 0, c: 0, d: 1 });
+    if (k === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+    return noop;
+  },
   set: () => true,
 });
 const g0 = globalThis as unknown as { document?: unknown };
@@ -315,4 +322,45 @@ test('offline: a saved ground stop counts down once before resuming the same fli
   offlineWalk(g, 90, 1e12, Infinity, { coarse: true });
   assert.deepEqual(save.dest, onward);
   assert.ok(save.flight);
+});
+
+test('airship steering changes course and keeps the destination for the autopilot', () => {
+  const { g, w, W } = liveWorld();
+  const save = g.world!, start = save.p, forward = save.f;
+  const to = walk(start, forward, 1800).p;
+  save.dest = { id: 'far', name: 'Far Meadow', p: to };
+  W.takeOff(to, 'Far Meadow', to, [to]);
+  W.flight.alt = 1;
+  W.flight.phase = 1;
+
+  w.update(0.25, 1);
+  assert.ok(angle(w.heading, forward) > 0.1, 'the cruise route does not overwrite the swipe');
+  const steered = w.heading;
+  w.update(0.25, 0);
+  assert.ok(angle(w.heading, steered) < 0.001, 'keeps the new heading after release');
+  for (let i = 0; i < 25; i++) w.update(0.25, 0);
+  assert.equal(W.flight.manual, false);
+  assert.equal(save.dest.id, 'far');
+  assert.ok(save.flight?.route?.length);
+});
+
+test('zooming in during flight brings the crew closer and stays below scout view', () => {
+  const { g, w, W } = liveWorld();
+  const to = walk(w.pos, w.heading, 1800).p;
+  g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
+  W.takeOff(to, 'Far Meadow', to, [to]);
+  w.update(0.25, 0);
+  assert.equal(W.scout.goal, 1);
+  const farScale = W.airFrame(0.42).scale;
+
+  w.zoomBy(8, true);
+  w.scoutRelease();
+  for (let i = 0; i < 10; i++) w.update(0.25, 0);
+  w.draw();
+  assert.equal(W.scout.goal, 0);
+  assert.ok(W.airFrame(w.camera.heroScale).scale >= farScale * 2);
+  for (const hero of W.heroAt) {
+    assert.ok(hero.x > 12 && hero.x < 168 && hero.y > 80 && hero.y < 290, 'crew stays inside the close view');
+  }
+  assert.equal(w.zoomLevel, 0, 'airship zoom leaves the walking preference alone');
 });
