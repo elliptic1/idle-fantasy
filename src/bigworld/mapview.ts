@@ -55,6 +55,8 @@ export interface GlobeScene {
   airship?: V3;
   /** Where the ship is docked (ports.ts): a little sailing ship. */
   ship?: V3;
+  /** The airship or ship picked on the Map (2026-12-20): ringed like a selected place. */
+  vehicle?: V3;
   /** Animation clock (seconds) for waves, lava and the selection pulse. */
   time: number;
   /** 2026-12-10: the cloud layer over the lands not yet visited (updated by the caller). */
@@ -734,6 +736,12 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     ctx.fillStyle = '#10121e'; ctx.fillRect(x - 1, y - 10, 3, 11); ctx.fillRect(x + 1, y - 11, 6, 6);
     ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y - 10, 1, 10);
     ctx.fillStyle = '#ffa040'; ctx.fillRect(x + 1, y - 10, 5, 4);
+  }
+  const vp = s.vehicle && projectGlobe(v, s.vehicle);
+  if (vp) {
+    const r = 10 + Math.round((Math.sin(s.time * 6) + 1) * 1.5);
+    pixelRing(ctx, vp.x, vp.y - 4, r, '#ffffff');
+    pixelRing(ctx, vp.x, vp.y - 4, r + 1, '#10121e');
   }
   const sel = shown.find(o => o.m.id === s.selected);
   if (sel) {

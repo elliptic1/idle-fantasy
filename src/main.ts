@@ -1384,6 +1384,17 @@ function globeMarkers(entries: MapEntry[], zoom: number, sights: MapEntry[] = []
 }
 /** t385u: a tapped spot on the globe (not a place), kept while the Map is reopened. */
 let mapSpot: Spot | null = null;
+/** 2026-12-20 (Todd: "I don't know where my airship is"): the parked airship or docked ship, picked on the Map. */
+type MapVehicle = 'airship' | 'ship';
+let mapVehicle: MapVehicle | null = null;
+const VEHICLE_TEXT = { airship: { title: 'Your airship', dest: 'The airship', lies: 'Parked' }, ship: { title: 'Your ship', dest: 'The ship', lies: 'Docked' } } as const;
+/** Where a vehicle waits for the party (null: not owned yet, or the party is in it). */
+function vehicleAt(v: MapVehicle): V3 | null {
+  const w = game.world;
+  if (v === 'airship') return w?.airship?.p ?? null;
+  return w?.ship && !w.voyage ? w.ship.p : null;
+}
+const mapVehicles = () => (['airship', 'ship'] as const).flatMap(v => { const p = vehicleAt(v); return p ? [{ v, p }] : []; });
 /** Picked from the list below the globe: scroll the globe (and its card) back into view. */
 let mapReveal = false;
 /** Which edge of the globe the tapped-spot card sits on (kept between redraws so it does not jump). */
@@ -1569,7 +1580,7 @@ function showMap() {
       const rv = routeView(), info = `${formatTiles(routeInfo.tiles)} · ${shortEta(routeInfo.eta)}`;
       renderGlobe(ctx, img, view, {
         explorer: ex, terrain, party, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
-        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, way: world.wayAhead(), time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p, ship: game.world?.ship?.p,
+        markers, selected: mapSelected, trail: game.world?.trail, dest: dest?.id === 'explore:rest' ? undefined : dest?.p, way: world.wayAhead(), time: now / 1000, spot: mapSpot?.asked, airship: game.world?.airship?.p, ship: game.world?.ship?.p, vehicle: !mapSelected && mapVehicle ? vehicleAt(mapVehicle) ?? undefined : undefined,
         fog, glow, regions: regionNames, explore: xp ? { c: xp.c, r: xp.r, done: !!xp.done } : undefined,
         sled: game.vitals?.ko.filter(Boolean).length ?? 0,
         route: {
@@ -1631,6 +1642,11 @@ function showMap() {
       // A place (or a crowd of them: zoom in on it), else any spot of land or sea (t385u).
       let hit = null as ReturnType<typeof clusterMarkers>[number] | null, bd = 7 * Math.max(1, Math.min(2, view.zoom / 96));
       for (const o of clusterMarkers(view, markers, mapSelected)) { const d = Math.hypot(o.sp.x - x, o.sp.y - y); if (d < bd) { bd = d; hit = o; } }
+      // The airship and ship glyphs sit just above their spot and are drawn over the places: they win.
+      let car = null as ReturnType<typeof mapVehicles>[number] | null, cd = bd + 2;
+      for (const o of mapVehicles()) { const sp = projectGlobe(view, o.p); const d = sp ? Math.hypot(sp.x - x, sp.y - 4 - y) : Infinity; if (d < cd) { cd = d; car = o; } }
+      mapVehicle = car?.v ?? null;
+      if (car) { mapSelected = undefined; mapSpot = null; if (mapFull) pendingFly = car.p; showMap(); return; }
       if (hit && hit.n > 1) { flyTo(hit.m.p, Math.min(ZOOM_MAX, view.zoom * 3)); return; }
       if (hit) { mapSelected = hit.m.id; mapSpot = null; if (mapFull) pendingFly = hit.m.p; }
       else {
@@ -1668,7 +1684,8 @@ function showMap() {
   const stage = node('div', 'map-stage');
   stage.append(canvas);
   const sel = entries.find(j => j.id === mapSelected) ?? sights.find(j => j.id === mapSelected);
-  const tap = sel ? placeTapCard(sel) : mapSpot ? spotTapCard(mapSpot) : null;
+  const carAt = !sel && mapVehicle ? vehicleAt(mapVehicle) : null;
+  const tap = sel ? placeTapCard(sel) : carAt ? vehicleTapCard(mapVehicle!, carAt) : mapSpot ? spotTapCard(mapSpot) : null;
   if (tap) stage.append(tap);
   if (pendingFly) { flyTo(pendingFly); pendingFly = null; }   // the camera glides to what was picked
   if (mapFull) {
@@ -1720,6 +1737,7 @@ function showMap() {
   // repeating the name line or the travel buttons that are already on the globe card.
   if (sel) { const more = placeDetails(sel); if (more) content.append(more); }
 
+  for (const { v, p } of mapVehicles()) content.append(vehicleRow(v, p));
   const chips = node('div', 'map-filters');
   for (const [name] of FILTERS) chips.append(button(name, `chip${name === mapFilter ? ' on' : ''}`, () => { mapFilter = name; showMap(); }));
   content.append(chips);
@@ -1790,6 +1808,7 @@ function walkThere(id: string, name: string, p: V3) {
   quests?.system.setAutopilot(false); // [quests] an explicit Walk there wins over Head toward quest
   world.walkTo(id, name, p);
   analytics.mapAction('walk_set');   // [analytics]
+  mapVehicle = null;
   if (native && etaSeconds(game.seed, world.pos, p, 32, partyLevel(game)) > 3600) void askNotifications(game, 99).then(() => rescheduleNotifications(game));
   else if (native) void rescheduleNotifications(game);
   mapSpot = null;
@@ -1824,6 +1843,8 @@ function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: 
     north,
     fab('Party', 'Fly to the party', act.party),
     fab('Home', 'Fly home', act.home),
+    ...mapVehicles().map(({ v, p }) => fab(v === 'airship' ? 'Airship' : 'Ship', `Fly to ${VEHICLE_TEXT[v].title.toLowerCase()}`,
+      () => { mapVehicle = v; mapSelected = undefined; mapSpot = null; pendingFly = p; mapSearch = null; showMap(); })),
     fab('+', 'Zoom in', () => act.zoom(2)),
     fab('−', 'Zoom out', () => act.zoom(0.5)),
   );
@@ -1880,7 +1901,7 @@ function spotActions(go: () => void, p: V3, here: boolean) {
 }
 /** The close button on a globe card: clears the selection and the pin. */
 function tapClose() {
-  const x = button('', 'map-tap-x', () => { mapSelected = undefined; mapSpot = null; showMap(); });
+  const x = button('', 'map-tap-x', () => { mapSelected = undefined; mapSpot = null; mapVehicle = null; showMap(); });
   x.prepend(PixelIcon('close'));
   x.setAttribute('aria-label', 'Close');
   return x;
@@ -1911,6 +1932,43 @@ function placeTapCard(j: MapEntry) {
   if (back) row.append(freeWarpButton(back.name));
   card.append(row);
   return card;
+}
+/** The card for the parked airship or docked ship: where it is, how far, and Walk there. */
+function vehicleTapCard(v: MapVehicle, p: V3) {
+  const card = node('div', 'map-tap px-panel');
+  const head = node('div', 'map-card-head');
+  head.append(node('strong', '', VEHICLE_TEXT[v].title), tapClose());
+  card.append(head, ...vehicleLines(v, p));
+  const row = node('div', 'map-card-actions');
+  row.append(vehicleWalk(v, p));
+  card.append(row);
+  return card;
+}
+function vehicleLines(v: MapVehicle, p: V3) {
+  const tiles = angle(world.pos, p) * RADIUS, reg = world.planet.regions[spotAt(game.seed, p)?.region ?? -1]?.name;
+  const going = game.world?.dest?.id === spotId(p);
+  return [node('small', '', `${VEHICLE_TEXT[v].lies}${reg ? ` in ${reg}` : ''}`),
+    node('small', '', tiles < 3 ? 'Right beside the party' : `${tilesAway(tiles)} · ${etaDH(etaSeconds(game.seed, world.pos, p, 32, partyLevel(game)))} on foot${going ? ' · on the way' : ''}`)];
+}
+function vehicleWalk(v: MapVehicle, p: V3) {
+  const b = travelButton('walk', () => walkThere(spotId(p), VEHICLE_TEXT[v].dest, p));
+  b.disabled = angle(world.pos, p) * RADIUS < 3 || game.world?.dest?.id === spotId(p);
+  return b;
+}
+/** The airship / ship row above the place list: a tap shows it on the globe. */
+function vehicleRow(v: MapVehicle, p: V3) {
+  const row = node('div', 'map-row');
+  const info = node('div', 'row-info');
+  info.append(node('strong', '', VEHICLE_TEXT[v].title), ...vehicleLines(v, p));
+  const b = vehicleWalk(v, p);
+  row.append(info, b);
+  row.addEventListener('click', e => {
+    if (b.contains(e.target as Node)) return;
+    mapVehicle = v; mapSelected = undefined; mapSpot = null; mapReveal = true;
+    if (mapView) { centreGlobe(mapView, p); mapFollow = false; }
+    showMap();
+  });
+  return row;
 }
 /** 2026-12-10: a place under the clouds: tappable, but it keeps its secrets until the party gets there. */
 function shroudTapCard(j: MapEntry) {
