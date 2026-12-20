@@ -32,6 +32,7 @@ const fakeCtx: unknown = new Proxy({}, {
 });
 const g0 = globalThis as unknown as { document?: unknown };
 g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
+(globalThis as unknown as { DOMMatrix?: unknown }).DOMMatrix ??= class { a: number; b: number; c: number; d: number; e: number; f: number; constructor(m: number[] = [1, 0, 0, 1, 0, 0]) { [this.a, this.b, this.c, this.d, this.e, this.f] = m; } };
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 const { World } = await import('../src/world');
 const { offlineWalk } = await import('../src/bigworld/offline');
