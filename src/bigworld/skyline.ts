@@ -45,7 +45,7 @@ export function pointAt(p: V3, up: V3, b: number, d: number): V3 {
 }
 
 /** A heightfield sample: height, nearest cell, and the four surrounding cells with their weights. */
-export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array; /** newest of the four cells' frames */ born: number }
+export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array; /** face grid position in tiles (world-anchored) */ x: number; y: number; /** newest of the four cells' frames */ born: number }
 
 /**
  * Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget.
@@ -90,6 +90,7 @@ export class Heightfield {
     const a = this.cell(face, ci, cj, reserve), b = this.cell(face, ci + 1, cj, reserve), c = this.cell(face, ci, cj + 1, reserve), d = this.cell(face, ci + 1, cj + 1, reserve);
     if (!a || !b || !c || !d) return null;
     const out = this.out;
+    out.x = fx * SKY_CELL; out.y = fy * SKY_CELL;
     // Smoothstep weights, not plain bilinear: a lone high cell rises as a rounded summit instead of
     // a four-sided pyramid, so far ridges read as hills rather than saw teeth (t382u). Heights at the
     // cell centres are unchanged.
@@ -103,7 +104,7 @@ export class Heightfield {
     out.wt[0] = (1 - su) * (1 - sv); out.wt[1] = su * (1 - sv); out.wt[2] = (1 - su) * sv; out.wt[3] = su * sv;
     return out;
   }
-  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4), born: -1e9 };
+  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4), x: 0, y: 0, born: -1e9 };
 
   get size() { return this.cells.size; }
 }

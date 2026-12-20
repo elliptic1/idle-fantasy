@@ -1,44 +1,45 @@
 # Agent notes for Idle Fantasy
 
-## Every change ships to both stores. Finishing a task = pushing it to `main` (mandatory)
+## Every change goes to internal testing on `develop` first; `main` ships to the stores
 
-**Todd 2026-12-16: every change he asks for goes to Google Play and the App Store as its own patch
-version** (the App Store in that day's batch). A task is not done until its commit is on `origin/main` and its Release run has started.
-Don't stop at "tests pass", don't leave the change uncommitted, and don't ask Todd whether to commit or
-push. That is never his job. (Audit 2026-12-16: 7 finished changes never shipped. Threads left them
-uncommitted in the shared checkout, or committed them locally and never pushed, "so as not to sweep up
-another thread's work".)
+**Todd 2026-12-20 ("send changes to internal testing first"): every change he asks for lands on `develop` so he can test it in internal testing (Google Play internal track + TestFlight) before it ships to the public stores.** A normal task is not done until its commit is on `origin/develop` and its internal testing Release run has started. Do **not** push changes straight to `main` unless Todd explicitly asks to release to the Play Store and App Store.
 
-How to finish, on any machine (Mac or Linux):
+How to finish a task, on any machine (Mac or Linux):
 
-1. **Work in your own worktree from `origin/main`**, not in the shared `~/workspace/idle-fantasy`
+1. **Work in your own worktree from `origin/develop`**, not in the shared `~/workspace/idle-fantasy`
    checkout. Other threads edit that checkout at the same time. If you already edited it, copy only
-   your own hunks into a fresh worktree (`git worktree add -b <slug> <dir> origin/main`, then
+   your own hunks into a fresh worktree (`git worktree add -b <slug> <dir> origin/develop`, then
    `git diff -- <your files> | git -C <dir> apply`). Leave the other threads' edits where they are.
 2. **Commit only your change**, one change per commit, with a `Player-note:` line (below).
-3. **Ship it:** `scripts/ship.sh <your-worktree>`. It rebases onto `origin/main`, typechecks, runs the
-   tests, waits for a running Release to finish (pushes made while a release runs are folded into one
-   version, so yours would lose its own number), then pushes to `main`. Exit 0 means shipped. Anything
-   else means not shipped: fix it and run it again.
-   On the Linux box, `systemd-run --user --unit=if-integrate-<slug> ~/bin/if-integrate.sh <worktree> --no-phone`
-   does the same with a machine-wide lock. Use either one, but use one.
-4. **Report** the commit hash, and the version once the run tags it (`git fetch --tags; git tag --points-at <sha>`).
+3. **Ship to internal testing (`develop`):** `scripts/ship.sh <your-worktree>`. It rebases onto
+   `origin/develop`, typechecks, runs the tests, then pushes to `develop` (which builds and uploads
+   to Google Play's `internal` track and App Store Connect / TestFlight). Exit 0 means pushed and
+   queued. Anything else means not shipped: fix it and run it again.
+   Use it on the Linux box too (`~/bin/if-integrate.sh` pushed to `main` and is retired).
+4. **Promote to stores (`main`) only when Todd asks:** run `scripts/promote.sh <your-worktree>`, which
+   releases everything on `develop`. Tell him first what else is on it (`git log origin/main..origin/develop`). Report the commit hash and the tagged `vX.Y.Z`
+   version (`git fetch --tags; git tag --points-at <sha>`).
 
-Two changes you were asked for in one thread are two commits. Ship them one after the other so each
-gets its own version. The only way to hold a change back is when Todd says so: then open a **draft** PR.
+The only way to hold a change back from internal testing is when Todd says so: then open a **draft** PR against `develop`.
 
-What happens after the push (RELEASING.md):
+What happens after pushing (RELEASING.md):
 
+- **Every push to `develop` builds internal testing.** `.github/workflows/release.yml` picks the
+  upcoming `version` and a monotonic build number (`10_000_000 + run_number`) without tagging `vX.Y.Z`,
+  uploads Android to Google Play `internal` track, and uploads iOS to App Store Connect (TestFlight
+  internal testing).
+- **`main` refuses to release a commit that isn't on `develop`** (release.yml, first step), so nothing skips internal testing.
 - **Every push to `main` is a production release on both stores.** `.github/workflows/release.yml`
   tags the next patch (`v1.1.2`, `v1.1.3`...), builds Android and iOS, sends Google Play production that
   version at once, and uploads the iOS build to App Store Connect. The App Store gets the uploaded builds
   as one batch at most once a day, after Apple approved the previous batch (`scripts/apple-queue.py`,
   hourly; Todd 2026-12-16). Don't submit to either store by hand and never bump versions by hand for a patch. package.json `version` (= iOS `MARKETING_VERSION`
   = Android fallback `versionName`, tests/version-aligned.test.ts) is only the floor: raise all three to
-  bump minor/major. The hourly `scripts/store-sync.py` re-runs a failed release for the same version.
-- No CI tests gate the release, so `main` must always be shippable: the checks in `ship.sh` /
-  `if-integrate.sh` are the last ones before players get the change.
-- PRs to `main` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`) and then release.
+  bump minor/major. The hourly `scripts/store-sync.py` re-runs a failed `main` release for the same version.
+- No CI tests gate the release, so `develop` and `main` must always be shippable: the checks in
+  `ship.sh` / `promote.sh` are the last ones before testers or players get the change.
+- Non-draft PRs to `develop` merge themselves as soon as they open (`.github/workflows/auto-merge.yml`)
+  and trigger internal testing. PRs to `main` do **not** auto-merge.
 - `tests/ci-env-sensitive.txt` lists test files that read the real clock and fail on GitHub's fast
   runners but pass here. CI only warns on them, and every ship runs them locally. Make such a test
   deterministic and remove its line rather than adding more.

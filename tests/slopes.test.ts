@@ -29,10 +29,10 @@ test('terraces: only steep ground, fading in with the grade', () => {
   assert.equal(terraceK(0), 0);
   assert.equal(terraceK(G0), 0);
   assert.equal(terraceK(G1), 1);
-  assert.equal(ledgeHeight(13.37, 0.2), 13.37, 'gentle ground is untouched');
+  assert.equal(ledgeHeight(13.37, terraceK(0.2)), 13.37, 'gentle ground is untouched');
   assert.ok(terraceK((G0 + G1) / 2) > 0.3 && terraceK((G0 + G1) / 2) < 0.7);
   // The wobble shifts the ledges but keeps them on the slope.
-  for (let h = 0; h < 20; h += 0.37) assert.ok(Math.abs(ledgeHeight(h, 5, ledgeWobble(h * 3, h)) - h) <= STEP + 1e-9);
+  for (let h = 0; h < 20; h += 0.37) assert.ok(Math.abs(ledgeHeight(h, 1, ledgeWobble(h * 3, h)) - h) <= STEP + 1e-9);
 });
 
 test('climbable ground terraces; graded trails, impassable mountains and cliffs never do', () => {

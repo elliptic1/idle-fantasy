@@ -47,11 +47,32 @@ export function terraced(h: number) {
  */
 export const ledgeWobble = (gx: number, gy: number) => 0.6 * Math.sin(gx * 0.41 + gy * 0.13) + 0.45 * Math.sin(gy * 0.33 - gx * 0.07);
 
-/** Height drawn for a walkable point at smooth height h on a slope of `grade` (wobble from ledgeWobble). */
-export const ledgeHeight = (h: number, grade: number, wobble = 0) => {
-  const k = terraceK(grade);
-  return k > 0 ? h + (terraced(h + wobble) - wobble - h) * k : h;
-};
+/** Height drawn for a point at smooth height h where the slope terraces by k (terraceField; wobble from ledgeWobble). */
+export const ledgeHeight = (h: number, k: number, wobble = 0) => k > 0 ? h + (terraced(h + wobble) - wobble - h) * k : h;
+
+/**
+ * How strongly the ground terraces at each cell corner of an n x n chart (corner (x, y) is the one cells
+ * (x-1, y-1) and (x, y) share), 0 wherever any of its four cells is not CLIMB. Read between corners
+ * (terraceAt) it is continuous, and 0 all over a trail, cliff or water cell, so the ledges fade out before
+ * they meet one. (Todd 2026-12-20, "mountains are glitching and the characters are going up and down":
+ * strength taken from the slope at the point itself jumped at every cell line and stopped dead at a
+ * trail's edge, so the ground had height steps of up to a tile that the party hopped over.)
+ */
+export function terraceField(tiles: ArrayLike<number>, alt: ArrayLike<number>, n: number, out: Float32Array) {
+  out.fill(0);
+  for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) {
+    const d = y * n + x, c = d - 1, b = d - n, a = b - 1;
+    if (!CLIMB[tiles[a]] || !CLIMB[tiles[b]] || !CLIMB[tiles[c]] || !CLIMB[tiles[d]]) continue;
+    out[d] = terraceK(Math.hypot(alt[b] - alt[a] + alt[d] - alt[c], alt[c] - alt[a] + alt[d] - alt[b]) / 8);
+  }
+  return out;
+}
+
+/** The terrace strength (terraceField) at chart point (x, y), at least 0 and less than n - 1 each way. */
+export function terraceAt(field: Float32Array, n: number, x: number, y: number) {
+  const cx = x | 0, cy = y | 0, u = x - cx, v = y - cy, i = cy * n + cx;
+  return (field[i] * (1 - u) + field[i + 1] * u) * (1 - v) + (field[i + n] * (1 - u) + field[i + n + 1] * u) * v;
+}
 
 /** Snow cover (0..1) at height h (tiles) for a snow line at `line`; `jit` is ±1 noise. */
 export function snowCover(h: number, line: number, jit: number) {

@@ -12,7 +12,7 @@ import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
-import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TREAD } from './slopes';
+import { ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceAt, terraceField, TREAD } from './slopes';
 import { Prop } from './flora';
 import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
@@ -119,11 +119,41 @@ const FAR_MIX: Int32Array[] = BIOMES.map(b => Int32Array.from(SPECIES[b.flora] ?
 const IMPOSTOR_H = 0.55;
 /** Deep shade under and between crowns (the sides of impostor crowns sink into it). */
 const UNDER = [26, 44, 30];
-/** World-anchored far species patches (about 11 tiles across, like the near patches) per unit of sphere. */
-const PATCH_K = RADIUS / 11;
-
-/** World-anchored far crown cells (about 2.4 tiles across), and the canopy height that is full leaf colour. */
-const CROWN_K = RADIUS / 2.4, FAR_CANOPY_REF = 2.2;
+/**
+ * World-anchored far species patches and crown lumps (tiles across). The far march samples a column every few
+ * tiles, up to FAR_STEP_MAX; one colour per sample hit or missed stands at random as the party walked, so
+ * trees on far hills blinked on and off (Todd 2026-12-20). Each pixel now takes its leaves from its own spot
+ * on the ground, and both sizes grow with what a pixel (or, for height, a sample) covers: farLod.
+ */
+const PATCH = 11, LUMP = 3;
+/** The canopy height that is full leaf colour. */
+const FAR_CANOPY_REF = 2.2;
+/** Level of detail (0 = full detail, +1 = twice the size) that keeps `size` tiles at least `n` samples `gap` tiles apart. */
+export const farLod = (size: number, gap: number, n: number) => Math.max(0, Math.log2(gap * n / size));
+/** The far canopy's leaf colour at a world spot (face tiles), for a pixel covering `fp` tiles: written to `leaf`. */
+const leaf = [0, 0, 0];
+function farLeaf(x: number, y: number, fp: number, mix: Int32Array) {
+  // Crown light: lumps of lit and shaded treetops.
+  const c = farLod(LUMP, fp, 1.5), cl = c | 0, cz = 1 / (LUMP * (1 << cl)), b0 = vnoise(x * cz, y * cz);
+  const lump = Math.max(0, Math.min(1, (b0 + (vnoise(x * cz / 2, y * cz / 2) - b0) * (c - cl) - 0.5) * 1.8 + 0.5)), lt = LEAF_LO + (0.05 + 0.9 * lump) * LEAF_SPAN, i0 = lt | 0, u = lt - i0;
+  // Species by patch, as near by: stands of green, pink, red and gold with wandering, one pixel soft edges.
+  const l = farLod(PATCH, fp, 4), l0 = l | 0;
+  leaf[0] = leaf[1] = leaf[2] = 0;
+  for (let lv = l0; lv <= l0 + 1; lv++) {
+    const wl = lv === l0 ? 1 - (l - l0) : l - l0;
+    if (wl <= 0) continue;
+    const size = PATCH * (1 << lv), z = 1 / size;
+    const px = x * z + (vnoise(x * z * 1.7, y * z * 1.7) - 0.5) * 1.2, py = y * z + (vnoise(y * z * 1.7 + 31, x * z * 1.7) - 0.5) * 1.2;
+    const ix = Math.floor(px), iy = Math.floor(py), sharp = Math.max(1, size / fp);
+    const ex = Math.max(0, Math.min(1, (px - ix - 0.5) * sharp + 0.5)), ey = Math.max(0, Math.min(1, (py - iy - 0.5) * sharp + 0.5));
+    for (let j = 0; j < 4; j++) {
+      const w = wl * (j & 1 ? ex : 1 - ex) * (j & 2 ? ey : 1 - ey);
+      if (w <= 0) continue;
+      const a = mix[(hash3(0x5ec7 + lv, ix + (j & 1), iy + (j >> 1)) >>> 8) % mix.length] + i0 * 3;
+      for (let ch = 0; ch < 3; ch++) leaf[ch] += (CANOPY[a + ch] + (CANOPY[a + ch + 3] - CANOPY[a + ch]) * u) * w;
+    }
+  }
+}
 /** Canopy impostor light on the leaf ramp (0 dark .. 3 highlight): shaded crowns, lit tops short of the highlight. */
 const LEAF_LO = 0.35, LEAF_SPAN = 1.55;
 /** Crown top (tiles) and radius per tree size class, for the impostor domes. */
@@ -207,6 +237,9 @@ function groundAlt(alt: ArrayLike<number>, x: number, y: number, a0: number, a1:
   const w = 1 - k * 4;
   return w <= 0 ? hb : hb + (smoothAlt(alt, x, y) - hb) * w * w;
 }
+
+/** How fast the drawn snow line moves to a new chart's (tiles of height per second). */
+const SNOW_DRIFT = 0.4;
 
 export interface GroundInput {
   cam: Cam;
@@ -385,12 +418,24 @@ export class Ground3D {
     // On a lake: its water level, as drawn (a boat floats on the water, not on the ground under it).
     const w = chart.wl[cy * WIN + cx];
     if (w !== NO_LEVEL && WATER[chart.tiles[cy * WIN + cx]]) return w / 4;
-    if (!CLIMB[chart.tiles[cy * WIN + cx]]) return smoothAlt(alt, x, y) / 4;
-    const gx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) / 4, gy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) / 4;
-    const grade = Math.hypot(gx, gy), h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, terraceK(grade)) / 4;
+    const K = terraceAt(this.terraces(chart), WIN, Math.min(WIN - 1.001, Math.max(0, x)), Math.min(WIN - 1.001, Math.max(0, y)));
+    if (K <= 0) return smoothAlt(alt, x, y) / 4;
+    const h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, K) / 4;
     const ci = cy * WIN + cx;
-    return ledgeHeight(h, grade, ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
+    return ledgeHeight(h, K, ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
   }
+
+  /** The chart's terrace strengths (slopes.ts terraceField), worked out once per chart. */
+  private terraces(chart: Chart) {
+    if (this.terrFor !== chart.alt || this.terrAnchor !== chart.anchor) {
+      terraceField(chart.tiles, chart.alt, WIN, this.terr);
+      this.terrFor = chart.alt; this.terrAnchor = chart.anchor;
+    }
+    return this.terr;
+  }
+  private readonly terr = new Float32Array(WIN * WIN);
+  private terrFor: unknown = null;
+  private terrAnchor: unknown = null;
 
   /** Steepness (tiles of rise per tile) of the chart ground around a point. */
   gradeAt(chart: Chart, x: number, y: number) {
@@ -439,6 +484,21 @@ export class Ground3D {
     this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(climateLat(chart.seed, chart.anchor), 0.5) - 4;
     return this.snowAlt;
   }
+  /**
+   * The snow line as drawn: each chart averages its own snow edges, so as the party walked on and the next
+   * chart came in, the line moved 4 to 12 tiles in one frame and whole mountainsides flashed between white
+   * and grey (Todd 2026-12-20). It drifts to the new line instead; after a jump or a break it is there at once.
+   */
+  private snowDrawn(chart: Chart, clock: number) {
+    const to = this.snowLine(chart), dt = clock - this.snowT, a = chart.anchor, b = this.snowAt;
+    const far = !b || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * RADIUS > WIN / 2;
+    this.snowT = clock; this.snowAt = a;
+    this.snowNow = far || !(dt >= 0 && dt < 2) ? to : this.snowNow + Math.max(-SNOW_DRIFT * dt, Math.min(SNOW_DRIFT * dt, to - this.snowNow));
+    return this.snowNow;
+  }
+  private snowNow = NaN;
+  private snowT = NaN;
+  private snowAt: V3 | null = null;
   private snowFor: unknown = null;
   private snowAlt = NaN;
 
@@ -534,11 +594,12 @@ export class Ground3D {
 
     this.tables(c, h0, fogS);
     const kFog = this.kFog;
-    const snowAlt = this.snowLine(chart);
+    const snowAlt = this.snowDrawn(chart, clock);
     const cI = chart.cI, cJ = chart.cJ, path = chart.path;
-    // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and the
-    // slope's gradient (tiles per tile, chart axes). Read by texel right after it samples the height.
-    let sK = 0, sRaw = 0, sGx = 0, sGy = 0, sWob = 0;
+    // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and
+    // ledge wobble. Read by texel right after it samples the height.
+    let sK = 0, sRaw = 0, sWob = 0;
+    const terr = this.terraces(chart);
     // Bare rock (mountain and cliff tops, faces, a trail's cut): one colour rule for the top texels and
     // the tall faces, so a close face and the rock just above it never part into a lighter tan band.
     // Horizontal strata by height with a shadowed crevice under each layer and the odd deep recess;
@@ -576,16 +637,12 @@ export class Ground3D {
       if (WATER[t] || t === Tile.River) return (wl[idx] !== NO_LEVEL ? wl[idx] : alt[idx]) * 0.25;
       // Lava lies a little below its banks, following the ground (no per-tile steps on a gentle slope).
       if (t === Tile.Lava) return smoothAlt(alt, x, y) * 0.25 - 0.14;
-      const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
-      if (!CLIMB[t]) return smoothAlt(alt, x, y) * 0.25;
-      sGx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) * 0.25; sGy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) * 0.25;
-      const grade = Math.hypot(sGx, sGy);
-      sK = terraceK(grade);
-      const h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, sK) * 0.25;
+      sK = terraceAt(terr, WIN, x, y);
+      if (sK <= 0) { sK = 0; return smoothAlt(alt, x, y) * 0.25; }
+      const h = groundAlt(alt, x, y, alt[hk], alt[hk + 1], alt[hk + WIN], alt[hk + WIN + 1], ux, uy, sK) * 0.25;
       sRaw = h;
-      if (sK <= 0) return h;
       sWob = ledgeWobble(cI[idx] + x - (x | 0), cJ[idx] + y - (y | 0));
-      return ledgeHeight(h, grade, sWob);
+      return ledgeHeight(h, sK, sWob);
     };
     // Canopy impostors (horizon.ts): past the sprite range, each laid-out tree is a crown dome in the
     // ground itself, where its sprite stood, so groves reach the chart's edge at no sprite cost.
@@ -1159,6 +1216,8 @@ export class Ground3D {
       if (ytop > 0) {
         const far = inp.far, q = this.q, farK = inp.farStep ?? 1, fade0 = far * (1 - FAR_FADE), fadeW = far * FAR_FADE;
         let lastH = -1, stepPrev = 1, rising = false, dDrawn = dLast > 0 ? dLast : d, litS = 0, lastCol = 0;
+        // The sample before: its spot (face tiles), screen row and light. Before the first, a little nearer.
+        let pvX = NaN, pvY = NaN, pvS = ytop, pvL = 0;
         /** Sample the heightfield at depth dd along this column (into q). */
         const sampleAt = (dd: number) => {
           const u = dd - c.dp, L = lx * dd, dist = Math.hypot(u, L);
@@ -1173,13 +1232,18 @@ export class Ground3D {
         /** Draw a far sample if it rises above the silhouette; returns how many rows it raised. */
         const drawFar = (dd: number, h: number, sm: SkySample) => {
           // Far canopy (horizon.ts): a lumpy treeline wherever groves grow, crowns world-anchored.
+          const gapD = Math.max(1, Math.min(dd * 0.045, FAR_STEP_MAX) * farK);
           let cov = 0;
           for (let i = 0; i < 4; i++) cov += sm.wt[i] * (sm.cells[i].grove ?? 0);
-          const bump = cov > 0.08 ? (hash3(hash3(0x7ee5, (q[0] * CROWN_K) | 0, (q[1] * CROWN_K) | 0), (q[2] * CROWN_K) | 0, 0) & 255) / 255 : 0;
+          let bump = 0.5;
+          if (cov > 0.08) {
+            const l = farLod(LUMP, gapD, 2), l0 = l | 0, z = 1 / (LUMP * (1 << l0)), b0 = vnoise(sm.x * z, sm.y * z);
+            bump = b0 + (vnoise(sm.x * z / 2, sm.y * z / 2) - b0) * (l - l0);
+          }
           const hc = cov > 0.08 ? farCanopy(cov, bump) : 0;
           const ys = hy + f * (ch + drop(c, dd) - (h - h0) * vz - hc) / dd;
           const yi = ys < 0 ? 0 : Math.round(ys);
-          if (yi >= ytop) return 0;
+          if (yi >= ytop) { pvX = sm.x; pvY = sm.y; pvS = ys; return 0; }
           // Draw distance (2026-12-14): toward the far edge, and for a cell computed only a few frames
           // ago, the sample melts into the sky behind it, so nothing pops into view.
           let toSky = 0;
@@ -1200,26 +1264,6 @@ export class Ground3D {
             const ia = (cell.palA * TILE_KINDS + t) * 3, ib = (cell.palB * TILE_KINDS + t) * 3, m = cell.mix;
             c0 += (CF[ia] + (CF[ib] - CF[ia]) * m) * w; c1 += (CF[ia + 1] + (CF[ib + 1] - CF[ia + 1]) * m) * w; c2 += (CF[ia + 2] + (CF[ib + 2] - CF[ia + 2]) * m) * w;
           }
-          if (hc > 0) {
-            // Treetops: the biome's leaf colours, lit crowns brighter, over the ground colour.
-            // Same light range as the near impostors (LEAF_LO..), so the chart's edge doesn't show.
-            // Crowns take a species from the biome's mix by patch (world-anchored, about 11 tiles across,
-            // noise-warped edges), so far forests read as stands of green, pink, red and gold. Close to the
-            // chart's edge a few crowns take their own pick; farther out, where a column's samples are many
-            // tiles apart, one-off crowns would draw lone single-column streaks of colour.
-            // Todd 2026-12-13: fewer one-off crowns, and only near the chart, so far stands aren't sprinkled
-            // with lone pink and orange specks. A crown cell (2.4 tiles) is smaller than the far march's depth
-            // step, so its light varies only a little round the mean: a full-range light per cell drew the
-            // far forest as light and dark bricks.
-            // Patch edges wander (noise-warped), so stands are blobs, not grid-aligned boxes.
-            const wq = (vnoise(q[1] * PATCH_K * 0.45, q[2] * PATCH_K * 0.45) - 0.5) * 1.6;
-            const mixL = FAR_MIX[sm.c.palA], hq = hash3(0x5ec7, (q[0] * PATCH_K + wq) | 0, ((q[1] * PATCH_K - wq) | 0) ^ Math.imul((q[2] * PATCH_K + wq) | 0, 0x9e3779b1));
-            const hc2 = hash3(0x1eaf, (q[0] * CROWN_K) | 0, ((q[1] * CROWN_K) | 0) ^ Math.imul((q[2] * CROWN_K) | 0, 0x85ebca6b));
-            const o = mixL[((hc2 & 255) < (dd < 80 ? 236 : 256) ? hq >>> 8 : hc2 >>> 8) % mixL.length], lt = LEAF_LO + (0.55 + 0.3 * (bump - 0.5)) * LEAF_SPAN * 0.85, i0 = lt | 0, u = lt - i0, a = o + i0 * 3, kc = Math.min(1, hc / FAR_CANOPY_REF);
-            c0 += (CANOPY[a] + (CANOPY[a + 3] - CANOPY[a]) * u - c0) * kc;
-            c1 += (CANOPY[a + 1] + (CANOPY[a + 4] - CANOPY[a + 1]) * u - c1) * kc;
-            c2 += (CANOPY[a + 2] + (CANOPY[a + 5] - CANOPY[a + 2]) * u - c2) * kc;
-          }
           // Light from the slope toward the camera: rising ground is lit, the far side of a ridge never shows.
           // Smoothed along the column (pass 6): a per-sample slope lit each far sample as a flat facet.
           const lit0 = lastH < 0 ? 0 : Math.max(-10, Math.min(12, (h - lastH) * 1.3));
@@ -1228,6 +1272,19 @@ export class Ground3D {
           // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
           const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
           const nn = n * (1 - rock * 0.75) * fade;
+          const kc = Math.min(1, hc / FAR_CANOPY_REF), mixL = FAR_MIX[sm.c.palA];
+          // Where the rows under this sample lie on the ground: between it and the sample before it (unless a cube face's edge parts them).
+          const sx0 = sm.x, sy0 = sm.y, same = Math.abs(pvX - sx0) + Math.abs(pvY - sy0) < 200, dx = same ? pvX - sx0 : 0, dy = same ? pvY - sy0 : 0;
+          const gapY = Math.max(1, pvS - ys), fp = Math.max(step * dd / f, Math.hypot(dx, dy) / gapY * 0.5);
+          /** Treetops on one row: the biome's leaf colours over the ground colour, lit and hazed as the ground. */
+          const leafAt = (row: number, m: number) => {
+            const t = Math.max(0, Math.min(1, (row + 0.5 - ys) / gapY));
+            farLeaf(sx0 + dx * t, sy0 + dy * t, fp, mixL);
+            const l = lit + (pvL - lit) * t;
+            let lr = c0 + (leaf[0] - c0) * kc + l, lg = c1 + (leaf[1] - c1) * kc + l, lb = c2 + (leaf[2] - c2) * kc + l;
+            lr = (lr + (hr - lr) * k) * m; lg = (lg + (hg - lg) * k) * m; lb = (lb + (hb - lb) * k) * m;
+            leaf[0] = lr; leaf[1] = lg; leaf[2] = lb;
+          };
           let r = c0 + lit + nn, g = c1 + lit + nn, b = c2 + lit + nn;
           // Aerial perspective on distant rock (as rockAt near by): cooler and lighter with distance.
           if (rock > 0) {
@@ -1241,18 +1298,21 @@ export class Ground3D {
             // A tall rise (the first far sample behind the near field's edge, or a near face): shade it
             // as a face, lit along its top and darkening down, not one flat block of colour.
             // Strata by height (world-anchored, so neighbouring columns line up: no vertical stripes).
-            const rpt = f * vz / dd;
+            // The dark under a grove's crowns is only seen near by: on far hills it came and went in specks.
+            const rpt = f * vz / dd, under = Math.max(0, Math.min(1, (400 - dd) / 200)), face = 0.2 * Math.min(1, (span - 4) / 8);
             for (let row = yi; row < ytop; row++) {
               const sb = (h - (row - yi) / rpt) * 1.2, band = Math.floor(sb), t2 = (row - yi) / span;
               // Strata with a shadowed crevice under each layer on rock, fading into the haze.
-              const kk2 = row === yi ? 1.08 : 1 - 0.2 * t2 - ((band & 1 ? 0.03 : 0) + (rock > 0.5 && sb - band < 0.12 && band % 3 === 0 ? 0.05 : 0)) * (1 - k) * fade;
-              let cc = pack(r * kk2, g * kk2, b * (kk2 + 0.03 * t2));
+              const kk2 = row === yi ? 1.08 : 1 - face * t2 - ((band & 1 ? 0.03 : 0) + (rock > 0.5 && sb - band < 0.12 && band % 3 === 0 ? 0.05 : 0)) * (1 - k) * fade;
+              let cr = r * kk2, cg = g * kk2, cb = b * (kk2 + 0.03 * t2);
+              if (hc > 0) { leafAt(row, kk2); cr = leaf[0]; cg = leaf[1]; cb = leaf[2]; }
+              let cc = pack(cr, cg, cb);
               // A grove's edge: leaf colour on its canopy rows only, then the shade under the crowns
               // (hazed as the rest), so a stand of autumn maples is a red cap, not a red column.
-              const below = hc > 0 ? (row - yi) - hc * rpt * 0.6 : 0;
+              const below = hc > 0 && under > 0 ? (row - yi) - hc * rpt * 0.6 : 0;
               if (below > 0) {
-                const sh = Math.min(0.8, below / Math.max(2, hc * rpt * 0.6)) * (1 - k);
-                cc = pack(r * kk2 + (UNDER[0] - r * kk2) * sh, g * kk2 + (UNDER[1] - g * kk2) * sh, b * kk2 + (UNDER[2] - b * kk2) * sh);
+                const sh = Math.min(0.8, below / Math.max(2, hc * rpt * 0.6)) * (1 - k) * under;
+                cc = pack(cr + (UNDER[0] - cr) * sh, cg + (UNDER[1] - cg) * sh, cb + (UNDER[2] - cb) * sh);
               }
               if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
@@ -1260,14 +1320,15 @@ export class Ground3D {
             }
           } else {
             // Todd 2026-12-13 ("the trees look really good up close, but then they're all pixelated in the
-            // back"): a few rows of one far sample shade from its own colour at the top (crown tops a
-            // touch lit) down into the colour of the sample below it, so the far forest is soft layered
-            // treetops, not a stack of flat bricks, one per depth sample.
-            const r0 = col & 255, g0 = col >>> 8 & 255, b0 = col >>> 16 & 255, top = hc > 0 ? 1.06 : 1;
+            // back"): a few rows of one far sample shade from its own colour at the top down into the colour
+            // of the sample below it (treetops by their own spot: leafAt), not a stack of flat bricks.
+            const r0 = col & 255, g0 = col >>> 8 & 255, b0 = col >>> 16 & 255;
             const dr = lastCol ? (lastCol & 255) - r0 : 0, dg = lastCol ? (lastCol >>> 8 & 255) - g0 : 0, db = lastCol ? (lastCol >>> 16 & 255) - b0 : 0;
             for (let row = yi; row < ytop; row++) {
               const t = (row - yi) / span * 0.6;
-              let cc = row === yi ? pack(r0 * top, g0 * top, b0 * top) : pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
+              let cc: number;
+              if (hc > 0) { leafAt(row, 1); cc = pack(leaf[0], leaf[1], leaf[2]); }
+              else cc = pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
               if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
@@ -1275,9 +1336,12 @@ export class Ground3D {
           }
           lastCol = col;
           const raised = ytop - yi;
+          pvX = sx0; pvY = sy0; pvS = ys; pvL = lit;
           ytop = yi; dDrawn = dd;
           return raised;
         };
+        const s0 = sampleAt(d - 4);
+        if (s0) { pvX = s0.x; pvY = s0.y; }
         while (d < far) {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const s = sampleAt(d) ?? (lastH < 0 ? { h: h0, c: null } : null);
