@@ -13,6 +13,11 @@ import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
 
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.google.android.gms.games.PlayersClient;
+import java.util.ArrayList;
+import java.util.Arrays;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -47,6 +52,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PlayGamesPlugin extends Plugin {
 
     private static final String TAG = "PlayGames";
+    // The slot may have changed on another device since the JS conflict check.
+    private volatile byte[] lastRead;
     private static final String EVENT = "signInChanged";
     private static final String SNAPSHOT_NAME = "idle-fantasy-main";
     private static final long TIMEOUT_MS = 30_000;
@@ -193,8 +200,8 @@ public class PlayGamesPlugin extends Plugin {
             PlayGames.getGamesSignInClient(getActivity()).isAuthenticated().addOnCompleteListener(t -> {
                 boolean s = authenticated(t);
                 lastSignedIn = s;
-                JSObject o = s ? signedIn() : notSignedIn("signed-out");
-                once.resolve(o);
+                if (s) loadPlayer(p -> once.resolve(p == null ? notSignedIn("player-unavailable") : withPlayer(signedIn(), p)));
+                else once.resolve(notSignedIn("signed-out"));
             });
         } catch (Throwable t) {
             once.resolve(notSignedIn("error"));
@@ -359,6 +366,33 @@ public class PlayGamesPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void showFriends(PluginCall call) {
+        if (!ready()) { call.resolve(ok(false, unavailableReason())); return; }
+        try {
+            PlayGames.getPlayersClient(getActivity()).getPlayerSearchIntent().addOnCompleteListener(task -> {
+                if (!task.isSuccessful()) { call.resolve(ok(false, "search-unavailable")); return; }
+                try { startActivityForResult(call, task.getResult(), "playerSelected"); }
+                catch (Exception e) { call.resolve(ok(false, "search-unavailable")); }
+            });
+        } catch (Exception e) { call.resolve(ok(false, "search-unavailable")); }
+    }
+
+    @ActivityCallback
+    private void playerSelected(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null) {
+            call.resolve(ok(true, null));
+            return;
+        }
+        try {
+            ArrayList<Player> players = data.getParcelableArrayListExtra(PlayersClient.EXTRA_PLAYER_SEARCH_RESULTS);
+            if (players == null || players.isEmpty()) { call.resolve(ok(true, null)); return; }
+            showIntent(call, PlayGames.getPlayersClient(getActivity()).getCompareProfileIntent(players.get(0)));
+        } catch (Exception e) { call.resolve(ok(false, "profile-unavailable")); }
+    }
+
+    @PluginMethod
     public void showAchievements(PluginCall call) {
         if (!ready()) { call.resolve(ok(false, unavailableReason())); return; }
         try { showIntent(call, PlayGames.getAchievementsClient(getActivity()).getAchievementsIntent()); }
@@ -428,6 +462,7 @@ public class PlayGamesPlugin extends Plugin {
                     byte[] bytes = snap.getSnapshotContents().readFully();
                     SnapshotMetadata m = snap.getMetadata();
                     JSObject o = ok(true, null);
+                    lastRead = bytes == null ? new byte[0] : bytes;
                     boolean found = bytes != null && bytes.length > 0;
                     o.put("found", found);
                     if (found) {
@@ -463,6 +498,12 @@ public class PlayGamesPlugin extends Plugin {
             openSnapshot(client, (snap, err) -> {
                 if (snap == null) { once.resolve(ok(false, err)); return; }
                 try {
+                    byte[] current = snap.getSnapshotContents().readFully();
+                    if (!Arrays.equals(lastRead, current == null ? new byte[0] : current)) {
+                        client.discardAndClose(snap);
+                        once.resolve(ok(false, "cloud-changed"));
+                        return;
+                    }
                     byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
                     client.getMaxDataSize().addOnCompleteListener(size -> {
                         try {
@@ -477,7 +518,10 @@ public class PlayGamesPlugin extends Plugin {
                                 .setProgressValue(progress);
                             if (played != null && played > 0) change.setPlayedTimeMillis(played.longValue());
                             client.commitAndClose(snap, change.build())
-                                .addOnCompleteListener(t -> once.resolve(ok(t.isSuccessful(), t.isSuccessful() ? null : "commit-error")));
+                                .addOnCompleteListener(t -> {
+                                    if (t.isSuccessful()) lastRead = bytes;
+                                    once.resolve(ok(t.isSuccessful(), t.isSuccessful() ? null : "commit-error"));
+                                });
                         } catch (Throwable e) {
                             try { client.discardAndClose(snap); } catch (Throwable ignored) { }
                             once.resolve(ok(false, "write-error"));

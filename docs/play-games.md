@@ -6,12 +6,20 @@ Release builds enable the shared game services module on both platforms. The sto
 
 The Game Center plugin in `ios/App/App/GameCenterPlugin.swift` uses GameKit authentication, native dashboards and best scores. App Store Connect identifiers use `com.tbse.idlefantasy.` followed by the Android resource name. Incremental progress uses the step total in `gamesConfig.ts`.
 
-The iCloud key-value store holds the compressed save under a per-Game-Center-player key. It requires iCloud sign-in. Writes are asynchronous and the local save remains playable offline. Saves of 1,000,000 bytes or more are refused. Test handoff between devices with the same Game Center and iCloud accounts. Check the achievements and boards in the Game Center sandbox before submitting them for review with the production version.
+The iCloud key-value store holds the compressed save under a per-Game-Center-player key. It requires iCloud sign-in. Writes are asynchronous and the local save remains playable offline. Saves of 1,000,000 bytes or more are refused. Test handoff between devices with the same Game Center and iCloud accounts. Check achievements and rankings through TestFlight. Apple uses a shared Game Center environment, so friends may see test scores. The production queue enables Game Center on the app version and includes pending versions of the catalog items in App Review. Internal uploads do not submit anything for review.
+
+Settings opens Game Center’s dashboard, friends, achievements and individual leaderboards. The profile image comes from GameKit.
 
 ## Android
 
 Idle Fantasy uses Play Games Services v2 for **achievements**, **leaderboards** and **cloud save** (Saved Games).
 It is optional and never in the way. The game works fully offline, signed out, on the web build, and in builds where Play Games hasn't been configured yet.
+
+Settings opens Google’s player search and compares profiles when a player is selected. The app does not import the friends list. Android compares the current snapshot with the last read before writing. A concurrent change triggers another read and conflict check.
+
+## Switching accounts
+
+Both platforms pause cloud sync and score reporting when the platform player changes. The player may return to the previous account or explicitly choose to use the local journey with the new account. Each account has its own achievement queue and submission history. The game still has one active local journey.
 
 ## How it fits together
 

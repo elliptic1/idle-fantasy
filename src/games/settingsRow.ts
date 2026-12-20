@@ -1,4 +1,5 @@
-import { serviceName } from './plugin';
+import { LEADERBOARDS } from './gamesConfig';
+import { platform, serviceName } from './plugin';
 import { gamesServices, type CloudOffer } from './service';
 import type { SaveStats } from './cloud';
 import { PixelModal, pixelButtonFor } from '../ui/pixel';
@@ -45,8 +46,8 @@ function askCloudChoice(offer: CloudOffer) {
   };
   m.body.append(
     el('p', '', 'Your cloud save differs from this device. Which journey do you want to keep? The other is kept as a backup on this device.'),
-    pick('Keep this device’s journey', describeSave(offer.local), () => void gamesServices.keepLocal()),
-    pick('Load the cloud journey', `${describeSave(offer.cloud)} (from ${offer.device})`, () => gamesServices.applyCloudOffer()),
+    pick('Keep this device’s journey', describeSave(offer.local), () => { if (gamesServices.status.cloud.offer === offer) void gamesServices.keepLocal(); }),
+    pick('Load the cloud journey', `${describeSave(offer.cloud)} (from ${offer.device})`, () => { if (gamesServices.status.cloud.offer === offer) gamesServices.applyCloudOffer(); }),
   );
 }
 gamesServices.onAsk(askCloudChoice);
@@ -54,7 +55,8 @@ gamesServices.onAsk(askCloudChoice);
 export function playGamesRow(): HTMLElement {
   const box = el('section', 'pg-row px-panel px-panel--dark');
   box.setAttribute('aria-label', serviceName);
-  let confirmLoad = false;
+  let confirmLoad: CloudOffer | undefined;
+  let boardsOpen = false;
 
   const render = () => {
     const s = gamesServices.status;
@@ -81,12 +83,26 @@ export function playGamesRow(): HTMLElement {
     if (s.available && !s.signedIn && s.reason !== 'unconfigured' && s.reason !== 'game-center-settings') {
       parts.push(btn(s.busy ? 'Signing in…' : 'Sign in to ' + serviceName, 'primary pg-signin', () => void gamesServices.signIn(), s.busy || s.reason === 'checking'));
     }
-    if (s.available) {
+    if (s.accountChanged && s.player) {
+      const { name, id } = s.player;
+      parts.push(el('small', '', 'Account changed. Sync and score sharing are paused. Switch back or use this journey with ' + name + '.'),
+        btn('Use this account', 'primary', () => gamesServices.confirmAccount(id)));
+    } else if (s.available) {
       const grid = el('div', 'pg-buttons');
       grid.append(
         btn('Achievements', '', () => gamesServices.showAchievements(), !s.signedIn),
-        btn('Leaderboards', '', () => gamesServices.showLeaderboards(), !s.signedIn),
+        btn(boardsOpen ? 'Hide rankings' : 'Leaderboards', '', () => { boardsOpen = !boardsOpen; render(); }, !s.signedIn),
       );
+      if (s.signedIn) {
+        grid.append(btn(platform === 'ios' ? 'Friends' : 'Find players', '', () => gamesServices.showFriends()));
+        if (platform === 'ios') grid.append(btn('Dashboard', '', () => gamesServices.showDashboard()));
+        if (boardsOpen) {
+          grid.append(btn('All rankings', 'pg-wide', () => gamesServices.showLeaderboards()));
+          for (const board of LEADERBOARDS) {
+            grid.append(btn(board.name, 'pg-wide', () => gamesServices.showLeaderboards(board.key)));
+          }
+        }
+      }
       parts.push(grid);
       const cloud = el('div', 'pg-cloud');
       const c = s.cloud;
@@ -98,13 +114,15 @@ export function playGamesRow(): HTMLElement {
       if (s.signedIn) cloud.append(btn('Sync now', 'small pg-sync', () => void gamesServices.syncNow(), c.state === 'syncing'));
       parts.push(cloud);
       if (s.signedIn && c.offer) {
+        const choice = c.offer;
         const offer = el('div', 'pg-offer');
         offer.append(el('small', '', c.offer.ambiguous
           ? `Two journeys: this device (${describeSave(c.offer.local)}) and the cloud (${describeSave(c.offer.cloud)}, from ${c.offer.device}). Choose one to keep; the other is backed up on this device.`
           : `A further-along save from ${c.offer.device} (${ago(c.offer.modified)}) is in the cloud. Loading it replaces this device’s progress; a backup of this device’s save is kept.`));
-        if (c.offer.ambiguous) offer.append(btn('Keep this device’s journey', '', () => void gamesServices.keepLocal()));
-        offer.append(btn(confirmLoad ? 'Tap again to load the cloud save' : 'Load cloud save', confirmLoad ? 'primary' : '', () => {
-          if (!confirmLoad) { confirmLoad = true; render(); return; }
+        if (c.offer.ambiguous) offer.append(btn('Keep this device’s journey', '', () => { if (gamesServices.status.cloud.offer === choice) void gamesServices.keepLocal(); }));
+        offer.append(btn(confirmLoad === choice ? 'Tap again to load the cloud save' : 'Load cloud save', confirmLoad === choice ? 'primary' : '', () => {
+          if (gamesServices.status.cloud.offer !== choice) return;
+          if (confirmLoad !== choice) { confirmLoad = choice; render(); return; }
           gamesServices.applyCloudOffer();
         }));
         parts.push(offer);

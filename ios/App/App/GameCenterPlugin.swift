@@ -9,11 +9,12 @@ public final class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin, GKGameCenterCo
     public let jsName = "GameCenter"
     public let pluginMethods = [
         "isSignedIn", "signIn", "getPlayer", "unlockAchievement", "setAchievementSteps",
-        "submitScore", "showAchievements", "showLeaderboards", "showLeaderboard", "loadGame", "saveGame"
+        "submitScore", "showFriends", "showDashboard", "showAchievements", "showLeaderboards", "showLeaderboard", "loadGame", "saveGame"
     ].compactMap { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let player = GKLocalPlayer.local
     private let store = NSUbiquitousKeyValueStore.default
+    private var avatar: String?
     private var login: UIViewController?
     private var started = false
     private var checking = false
@@ -39,7 +40,9 @@ public final class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin, GKGameCenterCo
     private var status: [String: Any] {
         var info: [String: Any] = ["available": true, "signedIn": player.isAuthenticated]
         if player.isAuthenticated {
-            info["player"] = ["id": player.gamePlayerID, "name": player.displayName]
+            var profile = ["id": player.gamePlayerID, "name": player.displayName]
+            profile["avatar"] = avatar
+            info["player"] = profile
         } else if checking {
             info["reason"] = "checking"
         } else if login == nil && started {
@@ -58,7 +61,18 @@ public final class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin, GKGameCenterCo
                     guard let self else { return }
                     self.checking = false
                     self.login = controller
+                    self.avatar = nil
                     self.notifyListeners("signInChanged", data: self.status)
+                    guard self.player.isAuthenticated else { return }
+                    let id = self.player.gamePlayerID
+                    self.player.loadPhoto(for: .small) { [weak self] photo, _ in
+                        guard let bytes = photo?.pngData() else { return }
+                        DispatchQueue.main.async {
+                            guard let self, self.player.isAuthenticated, self.player.gamePlayerID == id else { return }
+                            self.avatar = "data:image/png;base64," + bytes.base64EncodedString()
+                            self.notifyListeners("signInChanged", data: self.status)
+                        }
+                    }
                 }
             }
             call.resolve(self.status)
@@ -112,6 +126,8 @@ public final class GameCenterPlugin: CAPPlugin, CAPBridgedPlugin, GKGameCenterCo
             call.resolve(["ok": true])
         }
     }
+    @objc func showDashboard(_ call: CAPPluginCall) { show(call, state: .dashboard) }
+    @objc func showFriends(_ call: CAPPluginCall) { show(call, state: .localPlayerFriendsList) }
     @objc func showAchievements(_ call: CAPPluginCall) { show(call, state: .achievements) }
     @objc func showLeaderboards(_ call: CAPPluginCall) { show(call, state: .leaderboards) }
     @objc func showLeaderboard(_ call: CAPPluginCall) { show(call, state: .leaderboards, key: call.getString("key")) }

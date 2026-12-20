@@ -19,6 +19,8 @@ interface PlayGamesPlugin {
   incrementAchievement(o: { key: string; steps: number }): Promise<Ok>;
   setAchievementSteps(o: { key: string; steps: number; total?: number }): Promise<Ok>;
   submitScore(o: { key: string; score: number }): Promise<Ok>;
+  showDashboard(): Promise<Ok>;
+  showFriends(): Promise<Ok>;
   showAchievements(): Promise<Ok>;
   showLeaderboards(): Promise<Ok>;
   showLeaderboard(o: { key: string }): Promise<Ok>;
@@ -28,7 +30,7 @@ interface PlayGamesPlugin {
   addListener(event: 'signInChanged', fn: (e: SignInResult) => void): Promise<PluginListenerHandle>;
 }
 
-const platform = Capacitor.getPlatform();
+export const platform = Capacitor.getPlatform();
 const pluginName = platform === 'ios' ? 'GameCenter' : 'PlayGames';
 export const serviceName = platform === 'ios' ? 'Game Center' : 'Google Play Games';
 export const gamesAvailable = (platform === 'ios' || platform === 'android') && Capacitor.isPluginAvailable(pluginName);
@@ -62,6 +64,8 @@ export const PlayGames = {
   incrementAchievement: (key: string, steps: number) => call(() => Native.incrementAchievement({ key, steps }), fail('unavailable')),
   setAchievementSteps: (key: string, steps: number) => call(() => Native.setAchievementSteps({ key, steps, total: ACHIEVEMENTS.find(a => a.key === key)?.steps }), fail('unavailable')),
   submitScore: (key: string, score: number) => call(() => Native.submitScore({ key, score }), fail('unavailable')),
+  showDashboard: () => call(() => Native.showDashboard(), fail('unavailable')),
+  showFriends: () => call(() => Native.showFriends(), fail('unavailable'), 120_000),
   showAchievements: () => call(() => Native.showAchievements(), fail('unavailable')),
   showLeaderboards: () => call(() => Native.showLeaderboards(), fail('unavailable')),
   showLeaderboard: (key: string) => call(() => Native.showLeaderboard({ key }), fail('unavailable')),

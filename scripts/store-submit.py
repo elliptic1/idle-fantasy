@@ -14,8 +14,9 @@ Apple approved the last one: scripts/apple-queue.py (hourly) sends them with ios
 Re-runnable: a store that already has this version is skipped (play=no).
 Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, PLAY_SERVICE_ACCOUNT_JSON. Needs pyjwt, cryptography, requests, google-auth.
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, csv, json, os, re, subprocess, sys, time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import jwt, requests
 
@@ -142,6 +143,49 @@ def ios_notes(live, version):
         return 'Bug fixes and polish.'
 
 
+def game_center_items(aid):
+    """Only review resources in this game's shipped catalog, never unrelated drafts."""
+    detail = call('GET', f'apps/{aid}/gameCenterDetail')['data']
+    for kind in ('Achievement', 'Leaderboard'):
+        catalog = Path(__file__).resolve().parents[1] / 'docs' / 'play-games' / (kind.lower() + 's.csv')
+        with catalog.open(encoding='utf-8') as rows:
+            expected = {BUNDLE + '.' + row['resource_name'] for row in csv.DictReader(rows)}
+        path = f"gameCenterDetails/{detail['id']}/gameCenter{kind}sV2?limit=100&include=versions&limit[versions]=50"
+        result = call('GET', path)
+        versions = {v['id']: v for v in result.get('included', [])}
+        for item in result['data']:
+            if item['attributes']['vendorIdentifier'] not in expected or item['attributes']['archived']:
+                continue
+            for ref in item['relationships']['versions']['data']:
+                if versions[ref['id']]['attributes']['state'] == 'PREPARE_FOR_SUBMISSION':
+                    yield 'gameCenter' + kind + 'Version', ref
+
+
+def prepare_game_center(aid, vid, sid):
+    """Run only in the production App Store queue, after the app joins the review."""
+    gc = call('GET', f'appStoreVersions/{vid}/gameCenterAppVersion')['data']
+    if not gc:
+        gc = call('POST', 'gameCenterAppVersions', {'data': {
+            'type': 'gameCenterAppVersions', 'relationships': {
+                'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': vid}}}}})['data']
+    if not gc['attributes']['enabled']:
+        call('PATCH', 'gameCenterAppVersions/' + gc['id'], {'data': {
+            'type': gc['type'], 'id': gc['id'], 'attributes': {'enabled': True}}})
+    pending = list(game_center_items(aid))
+    if not pending:
+        return
+    included = 'gameCenterAchievementVersion,gameCenterLeaderboardVersion'
+    existing = call('GET', f'reviewSubmissions/{sid}/items?limit=200&include={included}')
+    attached = {v['id'] for v in existing.get('included', [])}
+    for key, ref in pending:
+        if ref['id'] in attached:
+            continue
+        call('POST', 'reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
+            'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': sid}},
+            key: {'data': {'type': ref['type'], 'id': ref['id']}}}}})
+    print(f'Game Center review prepared for {len(pending)} catalog items')
+
+
 def ios_prepare(version, min_build=None):
     """Get `version` ready to send for review. Returns (submission id, version) or None if already submitted."""
     aid = app_id()
@@ -184,6 +228,7 @@ def ios_prepare(version, min_build=None):
     call('POST', 'reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
         'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': sid}},
         'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': vid}}}}}, ok=(201, 409))
+    prepare_game_center(aid, vid, sid)
     print(f'App Store {version} (build {build["attributes"]["version"]}) is ready to send')
     return sid
 

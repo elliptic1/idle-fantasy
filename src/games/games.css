@@ -16,3 +16,6 @@
 .pg-offer { display: grid; gap: calc(2 * var(--px)); padding-top: calc(2 * var(--px)); border-top: var(--px) dashed #ffffff55; }
 .pg-choice { display: grid; gap: calc(2 * var(--px)); margin-top: calc(3 * var(--px)); }
 .pg-choice small { display: block; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.35; }
+.pg-buttons .pg-wide, .pg-buttons > :nth-child(3):last-child { grid-column: 1 / -1; }
+.pg-buttons > * { min-width: 0; }
+.pg-who { min-width: 0; overflow-wrap: anywhere; }
