@@ -2472,6 +2472,11 @@ function showSettings() {
   };
   if (native) body.append(...updateRows());   // version, build and the last Play update answer sit at the top
   body.append(
+    button('Share Idle Fantasy ↗', 'nav-action', () => {
+      const url = 'https://toddbsmith.com/idle-fantasy/';
+      if (native) window.location.assign(url);
+      else window.open(url, '_blank', 'noopener,noreferrer');
+    }),
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => game.battleMusic !== false ? 'Battle music: on' : 'Battle music: off', () => { game.battleMusic = game.battleMusic === false; setBattleMusic(game.battleMusic); sfx('select'); analytics.settingChange('battle_music', game.battleMusic); }),
