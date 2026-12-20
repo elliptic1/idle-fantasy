@@ -11,6 +11,7 @@ import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
 import { castleIn, placesInChunk, placesInRegion } from './places';
 import { inMoat, nearMoat } from './ember-isle';
+import { landmarkSpec } from './landmarks';
 import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure } from './structures';
 
 export const CHUNK = 32;
@@ -467,6 +468,12 @@ const one = new Float32Array(4 * NF);
 export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const t = rawTileAt(seed, face, i, j);
   const list = structsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  return list.length ? stampOne(list, face, i, j, t) : t;
+}
+/** Terrain of tile (face, i, j) with the catalog's towns and castles stamped but not the landmarks (whose spots it decides). */
+function catalogTileAt(seed: number, face: number, i: number, j: number): Tile {
+  const t = rawTileAt(seed, face, i, j);
+  const list = catalogStructsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
   return list.length ? stampOne(list, face, i, j, t) : t;
 }
 /** Terrain of tile (face, i, j) before any town or castle is stamped on it (structures.ts lays them out on this). */
@@ -1998,7 +2005,7 @@ function landmarkCandidate(seed: number, face: number, cx: number, cy: number) {
   let base = landmarkBase(ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16));
   for (let attempt = 0; attempt < 10; attempt++) {
     const ph = ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16 + attempt);
-    const i = cx * CHUNK + 3 + ph % 26, j = cy * CHUNK + 3 + (ph >>> 8) % 26, t = tileAt(seed, face, i, j);
+    const i = cx * CHUNK + 3 + ph % 26, j = cy * CHUNK + 3 + (ph >>> 8) % 26, t = catalogTileAt(seed, face, i, j);
     if (BLOCKED[t] || WATER[t] === 1 || angle(tileCenter(face, i, j), spawn) * RADIUS < 14) continue;
     base = landmarkBase(ph); break;
   }
@@ -2145,6 +2152,57 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
   return out;
 }
 
+/**
+ * The chunk's own places, picked from its tiles (`tile`: local i, j, with the towns and castles stamped,
+ * not the landmarks) and its raw water count: shared by generateChunk and landmarkOfChunk, so a landmark
+ * is built exactly where the chunk puts it.
+ */
+function chunkPicks(seed: number, face: number, cx: number, cy: number, tile: (i: number, j: number) => number, water: number): Poi[] {
+  const pois: Poi[] = [];
+  const sea = water > CHUNK * CHUNK / 2;
+  const pl = planet(seed), i0 = cx * CHUNK, j0 = cy * CHUNK;
+  const h = ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy);
+  const want: PoiKind[] = [];
+  if (sea) {
+    if (h % 1000 < 83) want.push('island');
+    if ((h >>> 10) % 1000 < 100) want.push('wreck');
+    if ((h >>> 20) % 1000 < 125) want.push('marvel');
+  } else {
+    // Rev 7: towns, dungeons and castles come from the place catalog (places.ts), not every chunk.
+    if ((h >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) want.push('landmark');
+  }
+  if (ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8) want.unshift('shard');
+  const placed: { i: number; j: number }[] = [];
+  want.slice(0, 2).forEach((kind, k) => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const ph = ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16 + attempt);
+      const i = 3 + ph % 26, j = 3 + (ph >>> 8) % 26;
+      const t = tile(i, j);
+      if (BLOCKED[t]) continue;
+      const wet = WATER[t] === 1;
+      if ((kind === 'wreck' || kind === 'marvel') !== wet && kind !== 'shard') continue;
+      if (kind === 'island' && wet) continue;
+      if (placed.some(q => Math.abs(q.i - i) + Math.abs(q.j - j) < 10)) continue;
+      const p = tileCenter(face, i0 + i, j0 + j);
+      if (angle(p, pl.spawn) * RADIUS < 14) continue;
+      let real = kind;
+      if (kind === 'town') {
+        // Coastal towns are ports.
+        for (let a = 0; a < 8; a++) {
+          const ii = i + Math.round(Math.cos(a * Math.PI / 4) * 3), jj = j + Math.round(Math.sin(a * Math.PI / 4) * 3);
+          if (ii >= 0 && jj >= 0 && ii < CHUNK && jj < CHUNK && WATER[tile(ii, jj)]) { real = 'port'; break; }
+        }
+      }
+      const region = regionAt(seed, p);
+      placed.push({ i, j });
+      const name = real === 'landmark' ? landmarkName(seed, face, cx, cy, k, landmarkBase(ph)) : poiName(real, ph >>> 3, pl.regions[region]);
+      pois.push({ id: `${face}:${cx}:${cy}:${k}`, kind: real, p, name, region });
+      break;
+    }
+  });
+  return pois;
+}
+
 export function generateChunk(seed: number, face: number, cx: number, cy: number): Chunk {
   const pl = planet(seed);
   const raw = chunkTerrain(seed, face, cx, cy);
@@ -2153,7 +2211,7 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   const i0 = cx * CHUNK, j0 = cy * CHUNK;
   const G = 5, STEP = CHUNK / (G - 1);
   // Towns and castles standing on this chunk (structures.ts): walls and buildings, streets, cleared ground.
-  const structs = structsOfChunk(seed, face, cx, cy);
+  const structs = catalogStructsOfChunk(seed, face, cx, cy);
   if (structs.length) for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) tiles[j * CHUNK + i] = stampOne(structs, face, i0 + i, j0 + j, tiles[j * CHUNK + i]);
   // Biome blend (design §2.8 rev 4): palette weights and a 40-tile noise field sampled every 8 tiles
   // on the global lattice and interpolated per tile. The two strongest palettes give the colour mix,
@@ -2195,47 +2253,12 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
     biome[k] = tHi > 0.35 + jitter * 0.3 ? hi : lo;
   }
 
-  const pois: Poi[] = [];
-  const sea = water > CHUNK * CHUNK / 2;
-  const h = ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy);
-  const want: PoiKind[] = [];
-  if (sea) {
-    if (h % 1000 < 83) want.push('island');
-    if ((h >>> 10) % 1000 < 100) want.push('wreck');
-    if ((h >>> 20) % 1000 < 125) want.push('marvel');
-  } else {
-    // Rev 7: towns, dungeons and castles come from the place catalog (places.ts), not every chunk.
-    if ((h >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) want.push('landmark');
-  }
-  if (ihash(seed ^ 0x5a5d, face * CHUNKS_PER_FACE + cx, cy) % 1000 < 8) want.unshift('shard');
-  const placed: { i: number; j: number }[] = [];
-  want.slice(0, 2).forEach((kind, k) => {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const ph = ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16 + attempt);
-      const i = 3 + ph % 26, j = 3 + (ph >>> 8) % 26;
-      const t = tiles[j * CHUNK + i];
-      if (BLOCKED[t]) continue;
-      const wet = WATER[t] === 1;
-      if ((kind === 'wreck' || kind === 'marvel') !== wet && kind !== 'shard') continue;
-      if (kind === 'island' && wet) continue;
-      if (placed.some(q => Math.abs(q.i - i) + Math.abs(q.j - j) < 10)) continue;
-      const p = tileCenter(face, i0 + i, j0 + j);
-      if (angle(p, pl.spawn) * RADIUS < 14) continue;
-      let real = kind;
-      if (kind === 'town') {
-        // Coastal towns are ports.
-        for (let a = 0; a < 8; a++) {
-          const ii = i + Math.round(Math.cos(a * Math.PI / 4) * 3), jj = j + Math.round(Math.sin(a * Math.PI / 4) * 3);
-          if (ii >= 0 && jj >= 0 && ii < CHUNK && jj < CHUNK && WATER[tiles[jj * CHUNK + ii]]) { real = 'port'; break; }
-        }
-      }
-      const region = regionAt(seed, p);
-      placed.push({ i, j });
-      const name = real === 'landmark' ? landmarkName(seed, face, cx, cy, k, landmarkBase(ph)) : poiName(real, ph >>> 3, pl.regions[region]);
-      pois.push({ id: `${face}:${cx}:${cy}:${k}`, kind: real, p, name, region });
-      break;
-    }
-  });
+  // The chunk's own places (a landmark, a shard; at sea an island, a wreck, a marvel), picked from its
+  // tiles with the towns and castles stamped but not the landmarks (whose spots are these picks).
+  const pois: Poi[] = chunkPicks(seed, face, cx, cy, (i, j) => tiles[j * CHUNK + i], water);
+  // The landmarks standing on this chunk (3D, landmark3d.ts), stamped over the rest.
+  const lms = landmarkStructsOfChunk(seed, face, cx, cy);
+  if (lms.length) for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) tiles[j * CHUNK + i] = stampOne(lms, face, i0 + i, j0 + j, tiles[j * CHUNK + i]);
   // Guardian lairs whose tile falls in this chunk.
   for (const id of candidates(pl, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2))) {
     const l = lairOf(seed, id);
@@ -2376,11 +2399,98 @@ export function rawTerrain(seed: number): RawTerrain {
   }
   return r;
 }
-const chunkStructs = new Map<number, Structure[]>();
-let chunkStructSeed = NaN;
-/** Structures whose raster reaches chunk (face, cx, cy): towns, ports, castles and ruins of the catalog. */
+const chunkStructs = new Map<number, Structure[]>(), catStructs = new Map<number, Structure[]>(), lmStructs = new Map<number, Structure[]>();
+const lmOfChunk = new Map<number, Poi | null>();
+let chunkStructSeed = NaN, chunkStructPins = -1;
+/** Drop the cached lists when the seed or the landmark pins change (a pin can bring a landmark back). */
+function structCaches(seed: number) {
+  if (seed !== chunkStructSeed || lmPins.n !== chunkStructPins) {
+    chunkStructs.clear(); catStructs.clear(); lmStructs.clear(); lmOfChunk.clear();
+    chunkStructSeed = seed; chunkStructPins = lmPins.n;
+  }
+}
+/** Structures whose raster reaches chunk (face, cx, cy): the catalog's towns, ports, castles and ruins, and the landmarks. */
 export function structsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
-  if (seed !== chunkStructSeed) { chunkStructs.clear(); chunkStructSeed = seed; }
+  structCaches(seed);
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  let list = chunkStructs.get(key);
+  if (list) return list;
+  const cat = catalogStructsOfChunk(seed, face, cx, cy), lm = landmarkStructsOfChunk(seed, face, cx, cy);
+  list = lm.length ? [...cat, ...lm] : cat;
+  if (chunkStructs.size > 4096) chunkStructs.clear();
+  chunkStructs.set(key, list);
+  return list;
+}
+/**
+ * The landmark chunk (face, cx, cy) holds (its spot picked as generateChunk does, from the tiles with the
+ * catalog's structures stamped), or null.
+ */
+export function landmarkOfChunk(seed: number, face: number, cx: number, cy: number): Poi | null {
+  structCaches(seed);
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  const hit = lmOfChunk.get(key);
+  if (hit !== undefined) return hit;
+  let out: Poi | null = null;
+  // Most chunks have none: the roll and the thinning first, before any terrain.
+  if ((ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy) >>> 20) % 1000 < 200 && landmarkKept(seed, face, cx, cy)) {
+    const raw = chunkTerrain(seed, face, cx, cy), cat = catalogStructsOfChunk(seed, face, cx, cy), i0 = cx * CHUNK, j0 = cy * CHUNK;
+    const tile = (i: number, j: number) => { const t = raw.tiles[j * CHUNK + i]; return cat.length ? stampOne(cat, face, i0 + i, j0 + j, t) : t; };
+    out = chunkPicks(seed, face, cx, cy, tile, raw.water).find(q => q.kind === 'landmark') ?? null;
+  }
+  if (lmOfChunk.size > 8192) lmOfChunk.clear();
+  lmOfChunk.set(key, out);
+  return out;
+}
+/** The 3D landmarks (structures.ts, landmark3d.ts) whose raster reaches chunk (face, cx, cy). */
+export function landmarkStructsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
+  structCaches(seed);
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
+  let list = lmStructs.get(key);
+  if (list) return list;
+  list = [];
+  const pl = planet(seed), i0 = cx * CHUNK, j0 = cy * CHUNK;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+    const x = cx + di, y = cy + dj;
+    if (x < 0 || y < 0 || x >= CHUNKS_PER_FACE || y >= CHUNKS_PER_FACE) continue;
+    const q = landmarkOfChunk(seed, face, x, y);
+    if (!q) continue;
+    const reg = pl.regions[q.region];
+    const s = structureOf(seed, { id: q.id, kind: 'landmark', name: q.name, p: q.p, look: landmarkSpec(seed, q.id, q.name, reg?.palette ?? 0, reg?.name ?? '') }, lmTerrain(seed));
+    if (!s) continue;
+    if (s.i + s.ext < i0 || s.i - s.ext >= i0 + CHUNK || s.j + s.ext < j0 || s.j - s.ext >= j0 + CHUNK) continue;
+    list.push(s);
+  }
+  if (lmStructs.size > 4096) lmStructs.clear();
+  lmStructs.set(key, list);
+  return list;
+}
+const lmHooks = new Map<number, RawTerrain>();
+/**
+ * The raw terrain a landmark is laid out on: as the towns', but the ground of the catalog's towns and
+ * castles (their walls, streets and yards) and the rims of lava pools (kept open: pools never cut a walk
+ * off) are taken.
+ */
+function lmTerrain(seed: number): RawTerrain {
+  let r = lmHooks.get(seed);
+  if (!r) {
+    const m = POOL_MARGIN - 0.5;
+    r = {
+      ...rawTerrain(seed),
+      taken: (face, i, j) => {
+        for (const s of catalogStructsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK))) if (codeAt(s, face, i, j)) return true;
+        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (dx * dx + dy * dy <= m * m && lavaPoolAt(seed, face, i + dx, j + dy)) return true;
+        return false;
+      },
+    };
+    if (lmHooks.size > 8) lmHooks.clear();
+    lmHooks.set(seed, r);
+  }
+  return r;
+}
+/** Structures of the catalog (towns, ports, castles and ruins) whose raster reaches chunk (face, cx, cy). */
+function catalogStructsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
+  structCaches(seed);
+  const chunkStructs = catStructs;
   const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
   let list = chunkStructs.get(key);
   if (list) return list;

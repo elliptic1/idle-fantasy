@@ -286,7 +286,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   /** Inside the walls of a town or castle (structures.ts). */
   const inWalls = (q: V3) => {
     const t = tileOf(q);
-    return structsOfChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)).some(s => angle(q, s.p) * RADIUS < s.R + 1.5);
+    return structsOfChunk(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)).some(s => s.kind !== 'landmark' && angle(q, s.p) * RADIUS < s.R + 1.5);
   };
   /** Explore mode: tiles walked toward the current waypoint, and the most it may take (else it is given up). */
   let legWalked = 0, legKey = '', legBudget = 0;

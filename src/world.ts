@@ -36,7 +36,7 @@ import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster }
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
 import { LADDER, newQuality, tuneQuality } from './bigworld/quality';
-import { peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
+import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
@@ -125,7 +125,7 @@ import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
-import { castleWalls, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
+import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
@@ -2428,8 +2428,11 @@ export class World {
       if (d < 3 || d > 45 || a > 1.9 || recent(q.p) || astray(q.p)) continue;
       const known = this.explorer.known(q.id);
       if (danger(seed, q.p, this.planet.spawn) > limit) continue;
-      if (!this.reachable(q.p, 1.8)) continue;
-      offer(q.p, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
+      // A 3D landmark's middle is solid monument: go to its edge on the party's side (inside its discovery reach).
+      const lm3 = q.kind === 'landmark' ? peekStructure(seed, q.id) : null, k = lm3 ? Math.min(1, (lm3.R + 1.2) / d) : 0;
+      const qp = k ? norm([q.p[0] + (p[0] - q.p[0]) * k, q.p[1] + (p[1] - q.p[1]) * k, q.p[2] + (p[2] - q.p[2]) * k] as V3) : q.p;
+      if (!this.reachable(qp, 1.8)) continue;
+      offer(qp, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
     }
     for (let k = 0; k < 28; k++) {
       const h = hash(seed, n * 64 + k, 43);
@@ -3255,7 +3258,9 @@ export class World {
       // Just arrived where it was sent but held off by a fight there: anywhere in the town's own
       // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
       const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH : PLACE_REACH;
-      if (Math.hypot(l.side, l.fwd) > reach) continue;
+      // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
+      const foot = q.kind === 'landmark' ? peekStructure(this.game.seed, q.id)?.R ?? 0 : 0;
+      if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
@@ -4157,7 +4162,7 @@ export class World {
    */
   private withinWalls(p: V3, id?: string) {
     for (const { s } of this.chart.structs ?? []) {
-      if (id ? s.id !== id : s.kind === 'ruins') continue;
+      if (id ? s.id !== id : s.kind === 'ruins' || s.kind === 'landmark') continue;
       if (angle(s.p, p) * RADIUS < s.R + 1) return true;
     }
     return false;
@@ -5541,12 +5546,20 @@ export class World {
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
       const spec = this.lmSpec(poi);
       const here = arr?.id === poi.id;
-      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (here ? arr!.scale : 1);
-      if (here) { arrC = { x: poi.cx, y: poi.cy }; this.arrivalAt = { x: s.x, y: s.y - ((spec?.h ?? 32) + 8) * pk - 4 }; }
+      // A 3D landmark (landmark3d.ts): labels go over its real top; it does not grow on arrival (only sprites did),
+      // and the party gathers in front of it, not in its middle.
+      const lm3 = poi.kind === 'landmark' ? peekStructure(g.seed, poi.id) : null;
+      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (here && !lm3 ? arr!.scale : 1);
+      const lmH = lm3 ? lm3.top / PLACE_PX : spec?.h ?? 32;
+      if (here) {
+        const back = lm3 ? lm3.R + 1.6 : 0;
+        arrC = { x: poi.cx - g3.fx * back, y: poi.cy - g3.fy * back };
+        this.arrivalAt = { x: s.x, y: s.y - (lmH + 8) * pk - 4 };
+      }
       // Up high (t419u): towns and landmarks get floating labels.
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
       // Landmarks already visited wear a small name label when near (t400u).
-      if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - spec.h * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
+      if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - lmH * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
       const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
       const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
@@ -8878,9 +8891,19 @@ export class World {
     // solid base as drawn (landmarkFeet / placeFeet), across the picture, i.e. along the camera's right.
     for (const q of chart.pois) {
       if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
+      if (q.kind === 'landmark' && peekStructure(this.game.seed, q.id)) continue;   // 3D: its solid tiles, below
       placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
       // A castle without a laid-out structure keeps its old ring of wall footprints; the others are walls in the tiles.
       if (q.kind === 'castle' && !peekStructure(this.game.seed, q.id)) castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);
+    }
+    // 3D landmarks (landmark3d.ts): every solid tile of the stones, trunks and pillars near the party, so
+    // a hero off the walked line still steps round them (the walked line keeps off them as walls).
+    for (const { s, ox, oy } of chart.structs ?? []) {
+      if (s.kind !== 'landmark') continue;
+      const S = 2 * s.ext + 1;
+      for (let y = Math.max(0, Math.floor(pc.y - oy - R) + s.ext); y <= Math.min(S - 1, Math.ceil(pc.y - oy + R) + s.ext); y++)
+        for (let x = Math.max(0, Math.floor(pc.x - ox - R) + s.ext); x <= Math.min(S - 1, Math.ceil(pc.x - ox + R) + s.ext); x++)
+          if (s.code[y * S + x] === CODE_SOLID) out.push({ x: ox + x - s.ext, y: oy + y - s.ext, r: 0.62 });
     }
     // Treasure chests (Todd, 2026-12-12: "Sometimes after they open a treasure chest, they'll just walk
     // right through it. Can you make them walk around it?"). Chests were never footprints, so the heroes

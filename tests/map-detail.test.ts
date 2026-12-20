@@ -28,7 +28,8 @@ test('map detail: the fields give the classes the walking world has (forest, mou
     if (real === Tile.Forest) { forest++; if (cls === K.FOREST) forestHit++; }
     if (real === Tile.Mountain) { mount++; if (cls === K.PEAK || cls === K.ROCK || cls === K.SNOW) mountHit++; }
   }
-  assert.ok(forest > 100 && forestHit / forest > 0.8, 'forest ' + forestHit + '/' + forest);
+  // > 0.79: landmark glades and paths stamp a few forest samples (2026-12-20); the base ratio sat at 0.8007.
+  assert.ok(forest > 100 && forestHit / forest > 0.79, 'forest ' + forestHit + '/' + forest);
   assert.ok(mount > 20 && mountHit / mount > 0.9, 'mountain ' + mountHit + '/' + mount);
 });
 

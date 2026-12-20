@@ -4,7 +4,9 @@
 // Frames go to window.shots (data URLs) with per-frame info in window.info.
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
-import { planet, structureStep } from '../../src/bigworld/gen';
+import { CHUNK, CHUNKS_PER_FACE, landmarkOfChunk, planet, structureStep } from '../../src/bigworld/gen';
+import { specOfPoi } from '../../src/bigworld/landmarks';
+import { tileOf } from '../../src/bigworld/sphere';
 import { STRUCT_KINDS } from '../../src/bigworld/structures';
 import { placesOf, homeOf } from '../../src/bigworld/places';
 import { angle, RADIUS, tangent, sub, type V3 } from '../../src/bigworld/sphere';
@@ -25,7 +27,40 @@ const step = (n: number) => { for (let k = 0; k < n; k++) { quiet(); w.update(DT
 for (let k = 0; k < 4000 && (W.battle || W.inside || k < 30); k++) { step(1); if (W.inside) W.leaveInterior?.(undefined, true); }
 const all = placesOf(seed);
 const name = qs.get('place') ?? 'Castle Dawnhold';
-const place = all.find(q => q.name === name) ?? all.find(q => q.id === name) ?? all.find(q => q.kind === 'castle')!;
+/**
+ * &lm=<archetype>|any (&lmi=k: the k-th nearest): a 3D chunk landmark of that archetype (landmark3d.ts),
+ * searched outward from home.
+ */
+const lmPlace = (() => {
+  const want = qs.get('lm');
+  if (!want) return null;
+  const t = tileOf(homeOf(seed).p ?? planet(seed).spawn), cx0 = Math.floor(t.i / CHUNK), cy0 = Math.floor(t.j / CHUNK);
+  let skip = Number(qs.get('lmi') ?? 0);
+  for (let r = 0; r < 40; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const cx = cx0 + dx, cy = cy0 + dy;
+    if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) continue;
+    const q = landmarkOfChunk(seed, t.face, cx, cy);
+    if (!q) continue;
+    const sp = specOfPoi(seed, q);
+    if (want !== 'any' && sp.archetype !== want) continue;
+    if (skip-- > 0) continue;
+    console.log(`landmark ${q.name} (${sp.archetype}) ${q.id}`);
+    return { ...q, kind: 'landmark', n: 0, arch: sp.archetype } as never as typeof all[number] & { arch: string };
+  }
+  // None near home (a coast's, the mountains' or the lava's own): any face, a sparse sweep.
+  for (let face = 0; face < 6; face++) for (let cy = 1; cy < CHUNKS_PER_FACE; cy += 5) for (let cx = 1; cx < CHUNKS_PER_FACE; cx += 5) {
+    const q = landmarkOfChunk(seed, face, cx, cy);
+    if (!q) continue;
+    const sp = specOfPoi(seed, q);
+    if (want !== 'any' && sp.archetype !== want) continue;
+    if (skip-- > 0) continue;
+    console.log(`landmark ${q.name} (${sp.archetype}) ${q.id}`);
+    return { ...q, kind: 'landmark', n: 0, arch: sp.archetype } as never as typeof all[number] & { arch: string };
+  }
+  return null;
+})();
+const place = lmPlace ?? all.find(q => q.name === name) ?? all.find(q => q.id === name) ?? all.find(q => q.kind === 'castle')!;
 const from0 = qs.get('from') ? all.find(q => q.name === qs.get('from'))!.p : homeOf(seed).p ?? planet(seed).spawn;
 /** &bear=deg: approach along a line turned that far round the place from the line toward `from`. */
 const from = ((): V3 => {
@@ -96,7 +131,7 @@ for (const d of ds) {
   }
   out.drawImage(wc, 0, 0, FW, FH);
   shots.push(c.toDataURL('image/png'));
-  info.push({ d, place: place.name, kind: place.kind, ms: +ms.toFixed(1), at: angle(g.world!.p, place.p) * RADIUS | 0, perfStep: W.perf?.step, bench, farMs: +(W.g3.farMs ?? 0).toFixed(2), far: (W.g3.farBoxes ?? []).map((b: any) => `${b.id}:${b.x0}-${b.x1}/${b.y0}-${b.y1}@${b.d | 0}`), voxel: [...(W.g3.voxel ?? [])] });
+  info.push({ d, place: place.name, kind: place.kind, arch: (place as { arch?: string }).arch, ms: +ms.toFixed(1), at: angle(g.world!.p, place.p) * RADIUS | 0, perfStep: W.perf?.step, bench, farMs: +(W.g3.farMs ?? 0).toFixed(2), far: (W.g3.farBoxes ?? []).map((b: any) => `${b.id}:${b.x0}-${b.x1}/${b.y0}-${b.y1}@${b.d | 0}`), voxel: [...(W.g3.voxel ?? [])] });
 }
 (window as any).shots = shots;
 (window as any).info = info;

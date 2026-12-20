@@ -17,7 +17,7 @@ import { Prop } from './flora';
 import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
-import { enterElem, faceAt, faceBegin, faceRGB, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
+import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -342,6 +342,8 @@ export class Ground3D {
   private gEnd = new Int16Array(VW);
   /** Ground pixels the march filled as a near structure this frame (the hi-res layer paints them). */
   private sMask = new Uint8Array(VW * VH);
+  /** Rows of a far structure's column already drawn (by parts hanging over open ground, drawn first). */
+  private colMask = new Uint8Array(VH);
   /** Camera ground point in chart coordinates and the chart axes (per tile forward / right). */
   camX = 0; camY = 0; fx = 0; fy = 1; rx = 1; ry = 0;
   det = 1;
@@ -1100,7 +1102,8 @@ export class Ground3D {
       for (let a = 0; a < nAct; a++) {
         const st = act[a], u = x - st.ox, v = y - st.oy, ex = st.s.ext + 0.5;
         if (u < -ex || u > ex || v < -ex || v > ex) continue;
-        const e = structTop(st.s, u, v);
+        // (What hangs over open ground is the hi-res layer's alone: here the ground under it shows.)
+        const e = structTop(st.s, u, v, Infinity, st.s.lifted);
         if (e < 0) continue;
         const el = st.s.elems[e], H = el.base + topOut.h * ivz;
         if (H > best) { best = H; sS = a; sE = e; }
@@ -1464,7 +1467,7 @@ export class Ground3D {
     }
     if (x1 < 0 || x0 >= VW) return;
     x0 = Math.max(0, x0); x1 = Math.min(VW - 1, x1);
-    const px = this.px, occ = this.occ, emit = this.emit, top = this.top, step = this.step;
+    const px = this.px, occ = this.occ, emit = this.emit, top = this.top, step = this.step, colMask = this.colMask;
     const ox = fs.ox * iB, oy = fs.oy * iB, alt0 = s.alt0;
     const base0 = (alt0 - h0) * vz, ch = c.h, hy = c.hy;
     const evT = this.evD, evE = this.evK, evN = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
@@ -1509,18 +1512,23 @@ export class Ground3D {
         while (bin < NB - 1 && BD[bin + 1] <= t) bin++;
         return BD[bin] <= t ? occ[ob + bin] : VH;
       };
+      const lifted = s.lifted;
+      if (lifted) colMask.fill(0);
       const sample = (t: number, ev: number) => {
         const u = ox + dx * t, v = oy + dy * t;
-        const e = structTop(s, u, v);
+        // Top down through what stands here: a part hanging over open ground (an arch's span, a crown of
+        // leaves), then what is under it, until one that stands on the ground.
+        for (let cap = Infinity, layer = 0; layer < 4; layer++) {
+        const e = structTop(s, u, v, cap);
         if (e < 0) return;
-        const el = elems[e], hT = topOut.h, dr = drop(c, t);
+        const el = elems[e], hT = topOut.h, dr = drop(c, t), up = el.z0 > 0;
         const rel = base0 + B * ((el.base - alt0) * vz + hT);
         const ys = hy + f * (ch + dr - rel) / t;
         const yi = ys < 0 ? 0 : Math.round(ys);
         const lim = Math.min(ytop, occAtT(t));
-        if (yi >= lim) { if (yi < ytop) ytop = yi; return; }
-        // Foot: the element's base, a little lower so it never floats over far ground drawn lower.
-        const yf = Math.min(lim, Math.round(hy + f * (ch + dr - base0 - B * (el.base - alt0) * vz + (t > nearMax ? 1.5 * B : 0)) / t));
+        if (yi >= lim) { if (!up && yi < ytop) ytop = yi; return; }
+        // Foot: the element's base (its underside when it hangs), a little lower so it never floats over far ground drawn lower.
+        const yf = Math.min(lim, Math.round(hy + f * (ch + dr - base0 - B * ((el.base - alt0) * vz + el.z0) + (t > nearMax && !up ? 1.5 * B : 0)) / t));
         const ppt = f * B / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5;
         const fk0 = t > 16 ? 1 - Math.exp(-(t - 16) / fogS) : 0;
         // Held back past the near field (as the old landmark silhouettes were), so a far castle still reads through the haze.
@@ -1530,13 +1538,15 @@ export class Ground3D {
         if (!face) { topRGB(s, el, u, v, det); tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2]; }
         const span = Math.max(1, yf - yi);
         for (let row = yi, o = yi * VW + sx; row < yf; row++, o += VW) {
+          if (lifted) { if (colMask[row]) continue; colMask[row] = 1; }
           let r: number, g: number, b: number, w = 0;
           if (face) {
             const h = hT - (row - yi + 0.5) / ppt;
             w = faceRGB(s, el, evNx[ev], evNy[ev], evFu[ev], evFh[ev], h < 0 ? 0 : h, det);
             r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
             if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
-            if (w && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+            if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+            else if (w === 2) { const q = 0.12 + 0.3 * lit; r += (255 - r) * q; g += (255 - g) * q; b += (255 - b) * q; }
           } else {
             const k = span > 3 ? 1 - 0.16 * (row - yi) / span : 1;
             r = tr * k; g = tg * k; b = tb * k;
@@ -1545,8 +1555,11 @@ export class Ground3D {
           px[o] = pack(r, g, b);
           if (w && lit > 0.05) { emit[o] = (150 * lit * (1 - fk)) | 0; this.emitN++; }
         }
+        if (up) { cap = liftAbs(el); continue; }
         if (yi < ytop) ytop = yi;
         if (tFirst < 0) tFirst = t;
+        return;
+        }
       };
       const t0 = Math.max(tIn, evT[0] - 0.05), topRel = base0 + B * s.top;
       let ei = 0;
@@ -1628,6 +1641,10 @@ export class Ground3D {
     // Per column state shared by the helpers.
     let X = 0, col = 0, ax = 0, ay = 0, ytop = HH, fTop = HH, ghostCol = false, gb = 0, gn = 0, ge = 0, j = -1, nP = 0, lastRow = VH + 1;
     let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0;
+    /** Some structure here has parts hanging over open ground: every write keeps off pixels already drawn. */
+    const chk = act.some(st => st.s.lifted);
+    /** The top row of the last hanging part drawn in this column (its samples step by their own rise, not ytop's). */
+    let lastUp = HH;
     /** Rows (logical) the near march's ground covers in front of depth t in this column. */
     const terr = (t: number) => {
       while (j >= 0 && kD[j] > t) j--;
@@ -1649,20 +1666,31 @@ export class Ground3D {
         if (H > best) { best = H; sS = a; sE = e; sU = u; sV = v; sTopT = topOut.h; }
       }
       if (sS < 0) return HH + 1;
+      return probed(t);
+    };
+    /** Screen rows of the probed sample (sS / sE / sTopT) at depth t: pYs, pFoot (its underside when it hangs); its hi-res top row. */
+    const probed = (t: number) => {
       const el = act[sS].s.elems[sE], dr = drop(c, t), base = (el.base - h0) * vz;
       pYs = hy + f * (ch + dr - base - sTopT) / t;
-      pFoot = hy + f * (ch + dr - base) / t;
+      pFoot = hy + f * (ch + dr - base - el.z0) / t;
       const yi = Math.round(pYs * HI_Q);
       return yi < 0 ? 0 : yi;
+    };
+    /** The next layer down in structure a at the probed point: under a part hanging over open ground. */
+    const probeBelow = (a: number, t: number, cap: number) => {
+      const e = structTop(act[a].s, sU, sV, cap);
+      if (e < 0) { sS = -1; return HH + 1; }
+      sS = a; sE = e; sTopT = topOut.h;
+      return probed(t);
     };
     /** Paint the probed sample at depth t (hi-res top row yi), down to its foot or what is drawn in front; ev: its event, or -1. */
     const paint = (t: number, yi: number, ev: number) => {
       const faint = t < tF, top0 = faint ? fTop : ytop;
       const l0 = terr(t) * HI_Q, lim = top0 < l0 ? top0 : l0;
-      if (yi >= lim) { if (faint) { if (yi < fTop) fTop = yi; } else if (yi < ytop) ytop = yi; return; }
+      const st = act[sS].s, el = st.elems[sE], up = el.z0 > 0;
+      if (yi >= lim) { if (up) return; if (faint) { if (yi < fTop) fTop = yi; } else if (yi < ytop) ytop = yi; return; }
       let yf = Math.round(pFoot * HI_Q);
       if (yf > lim) yf = lim;
-      const st = act[sS].s, el = st.elems[sE];
       const ppt = f / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5, pph = ppt * HI_Q, ys = pYs * HI_Q;
       const fk = t > 16 ? 1 - Math.exp(-(t - 16) / fogS) : 0;
       const face = ev >= 0 && evT[ev] === 0 && evK[ev] === (sS << 16 | sE);
@@ -1684,7 +1712,8 @@ export class Ground3D {
           w = faceAt(h < 0 ? 0 : h);
           r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
           if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
-          if (w && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+          if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+          else if (w === 2) { const q = 0.12 + 0.3 * lit; r += (255 - r) * q; g += (255 - g) * q; b += (255 - b) * q; }
         } else {
           const k = span > 6 ? 1 - 0.12 * (row - yi) / span : 1;
           r = tr * k; g = tg * k; b = tb * k;
@@ -1692,21 +1721,31 @@ export class Ground3D {
         if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
         cc = pack(r, g, b);
         }
+        // (A part hanging over open ground is drawn first: what is under it, or behind it, keeps off it.)
         if (gh && (faint || ghostAt(X, row))) {
+          if (chk && frontPx[o]) continue;
           frontPx[o] = cc;
           for (let kk = 1; kk < hs; kk++) frontPx[o + kk] = cc;
           if (X < fbx.x0) fbx.x0 = X; if (X + hs > fbx.x1) fbx.x1 = X + hs; if (row < fbx.y0) fbx.y0 = row; if (row >= fbx.y1) fbx.y1 = row + 1;
-        } else { hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
+        } else { if (chk && hiPx[o]) continue; hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
         if (w && lit > 0.05) {
           // The night glow pass (world.ts drawLavaGlow) reads the ground buffer: the lit pane goes there too.
           const lo = (row / HI_Q | 0) * VW + col, m = (150 * lit * (1 - fk)) | 0;
           if (emit[lo] < m) { emit[lo] = m; px[lo] = cc; this.emitN++; }
         }
       }
-      if (faint) { if (yi < fTop) fTop = yi; return; }
       if (span > 0) {
         if (X < hbx.x0) hbx.x0 = X; if (X + hs > hbx.x1) hbx.x1 = X + hs; if (yi < hbx.y0) hbx.y0 = yi; if (yf > hbx.y1) hbx.y1 = yf;
       }
+      if (up) {
+        // It hangs: nothing behind is hidden by it below its underside. Then the layer under it.
+        lastUp = yi;
+        const a = sS, yb = probeBelow(a, t, liftAbs(el));
+        if (sS >= 0) paint(t, yb, ev);
+        sS = a;
+        return;
+      }
+      if (faint) { if (yi < fTop) fTop = yi; return; }
       if (yi < ytop) ytop = yi;
       // Occlusion profile for the sprites.
       const yl = ytop / HI_Q;
@@ -1738,7 +1777,7 @@ export class Ground3D {
       }
       const mc = Math.min(VW - step, (col / step | 0) * step);
       gb = mc * KM; gn = gN[mc]; ge = gEnd[mc]; j = -1;
-      ytop = HH; fTop = HH; nP = 0; lastRow = VH + 1;
+      ytop = HH; fTop = HH; nP = 0; lastRow = VH + 1; lastUp = HH;
       ghostCol = gD > 0 && Math.abs(X + 0.5 - gX) < gRX * 1.27 + 1;
       if (inside) {
         // The ray starts inside a footprint (the camera stands in a wall or house): its cut is a face toward the camera, not its roof colour down to the ground.
@@ -1772,7 +1811,9 @@ export class Ground3D {
           continue;
         }
         // A rise of more than a couple of rows between samples: halve the step (merlons, a cone's flank).
-        const cur = t < tF ? fTop : ytop;
+        // (A part hanging over open ground hides nothing below it: its samples go by its own last row.)
+        const upHere = act[sS].s.elems[sE].z0 > 0;
+        const cur = t < tF ? fTop : upHere ? lastUp : ytop;
         if (yi < cur - 3 && t - tPrev > 0.004) { ks *= 0.5; t = tPrev + (t - tPrev) * 0.5; continue; }
         const was = cur;
         paint(t, yi, -1);
@@ -1781,7 +1822,7 @@ export class Ground3D {
         if (ytop <= 0 || ytop / HI_Q <= hy + f * (ch + drop(c, t) - topRel) / t || t > nearMax) break;
         // About a hi-res row of ground per step; hidden stretches stride on.
         const base = t / (Math.max(2, Math.abs(pYs - hy)) * HI_Q);
-        if (yi >= was) {
+        if (yi >= was && !upHere) {
           // Hidden: no point of this element (its tallest, merlons included) can show above the drawn
           // top before depth tUp (the curve's drop only grows with depth), nor any other before the next entry.
           const el = act[sS].s.elems[sE], yT = was / HI_Q;

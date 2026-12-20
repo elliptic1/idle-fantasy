@@ -18,9 +18,12 @@
 // (ground3d.ts farStruct, out to the horizon) and the World Map (map-structs.ts), so all three agree.
 import { ihash, u01 } from './noise';
 import { N, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
+import { BIOMES } from '../palettes';
+import { buildLandmark, type LmKit } from './landmark3d';
+import type { LandmarkSpec } from './landmarks';
 
-export type StructKind = 'town' | 'port' | 'castle' | 'ruins';
-export const STRUCT_KINDS: ReadonlySet<string> = new Set(['town', 'port', 'castle', 'ruins']);
+export type StructKind = 'town' | 'port' | 'castle' | 'ruins' | 'landmark';
+export const STRUCT_KINDS: ReadonlySet<string> = new Set(['town', 'port', 'castle', 'ruins', 'landmark']);
 
 /** Element shapes. */
 export const BOX = 0, CYL = 1;
@@ -28,6 +31,12 @@ export const BOX = 0, CYL = 1;
 export const FLAT = 0, GABLE = 1, HIP = 2, PYRAMID = 3, CONE = 4, CRENEL = 5, WALLTOP = 6, DOME = 7, RUIN = 8, SPIKES = 9;
 /** Wall face patterns. */
 export const W_STONE = 0, W_HOUSE = 1, W_WOOD = 2, W_LIGHT = 3;
+/**
+ * Landmark materials (Todd 2026-12-20: every landmark 3D and unique): bark, leaves, crystal or ice,
+ * rough rock, dressed stone (no arrow slits), dressed stone with glowing runes, a glowing body (fire,
+ * an orb), still water, basalt with glowing lava cracks, a great door (dwarven gate).
+ */
+export const W_BARK = 4, W_LEAF = 5, W_CRYSTAL = 6, W_ROCK = 7, W_ASHLAR = 8, W_GLYPH = 9, W_GLOW = 10, W_WATER = 11, W_BASALT = 12, W_GATE = 13;
 
 /** One solid of a structure: a box (any orientation) or an upright cylinder, with a roof. */
 export interface Elem {
@@ -51,6 +60,14 @@ export interface Elem {
   bound: number;
   /** Seed for small per-element variation. */
   hs: number;
+  /**
+   * Height (true tiles above base) of its underside: 0 stands on the ground; above 0 it hangs over open
+   * ground (an arch's span, a tree's crown, a shrine roof on its pillars), drawn over what is below it
+   * and walked under (never stamped solid).
+   */
+  z0: number;
+  /** Walked on or under, never stamped solid (steps, a platform, a pool, a lifted part). */
+  open: boolean;
 }
 
 export interface Gate { u: number; v: number; dx: number; dy: number }
@@ -76,13 +93,17 @@ export interface Structure {
   ruined: boolean;
   /** Castles: growth tier (0 early, 1 mid, 2 late: CASTLE_TIERS), curtain rings, and the style of the outside. */
   castleTier?: number; rings?: number; style?: string;
+  /** Has elements hanging over open ground (z0 > 0): the renderers draw a stack per point. */
+  lifted: boolean;
+  /** Moss over its stone (0..1, landmarks). */
+  moss: number;
 }
 
 /** Raster codes: nothing, a solid (impassable), a street (road / bridge), clear ground (no trees). */
 export const CODE_NONE = 0, CODE_SOLID = 1, CODE_STREET = 2, CODE_YARD = 3;
 
 /** Wall radius per kind / tier (tiles): a hamlet is ~26 tiles across, a town ~42, a city ~54, a castle ~46. */
-export const STRUCT_R: Record<string, number> = { hamlet: 15, town: 21, city: 27, castle: 27, ruins: 17 };   // castle: the grandest tier (CASTLE_TIERS)
+export const STRUCT_R: Record<string, number> = { hamlet: 15, town: 21, city: 27, castle: 27, ruins: 17, landmark: 6 };   // castle: the grandest tier (CASTLE_TIERS)
 /** The largest raster half size: anything farther than this from a place's tile is never stamped. */
 export const MAX_EXT = 34;
 
@@ -100,17 +121,28 @@ export interface RawTerrain {
   palette(p: V3): number;
   /** A castle's region level (hero level scale) and style (castle-gen.ts castleStyle): its tier and look. */
   castle?(q: StructPlace): { level: number; style: string };
+  /**
+   * Ground a landmark leaves alone (another place's streets and walls, a lava pool's rim): nothing of it
+   * is stamped there and its outlying pieces keep off it.
+   */
+  taken?(face: number, i: number, j: number): boolean;
 }
 
-export interface StructPlace { id: string; kind: string; tier?: string; name: string; p: V3; n?: number; region?: number }
+export interface StructPlace {
+  id: string; kind: string; tier?: string; name: string; p: V3; n?: number; region?: number;
+  /** A landmark's look (landmarks.ts): what its 3D layout is built from (landmark3d.ts). */
+  look?: LandmarkSpec;
+}
 
 const rnd = (h: number, k: number) => u01(ihash(h, k, 0x5717));
 
 // ---- colours ------------------------------------------------------------------------------------
 /** Colour slots of a structure's table. */
-const C_STONE = 0, C_STONE_TOP = 1, C_PLASTER = 2, C_PLASTER2 = 3, C_PLASTER3 = 4, C_TIMBER = 5,
+export const C_STONE = 0, C_STONE_TOP = 1, C_PLASTER = 2, C_PLASTER2 = 3, C_PLASTER3 = 4, C_TIMBER = 5,
   C_ROOF = 6, C_ROOF2 = 7, C_ROOF3 = 8, C_TOWER_ROOF = 9, C_WOOD = 10, C_GLASS = 11, C_DOOR = 12, C_LIGHT = 13, C_BANNER = 14, C_SLIT = 15;
-const SLOTS = 16;
+/** Landmark slots: leaves, bark, crystal (or ice), glow, rock, gold, water, a statue's figure, snow. */
+export const C_LEAF = 16, C_BARK = 17, C_CRYSTAL = 18, C_GLOW = 19, C_ROCK = 20, C_GOLD = 21, C_WATER = 22, C_FIG = 23, C_SNOW = 24, C_MOSS = 25;
+const SLOTS = 26;
 type RGB = [number, number, number];
 /** Per biome palette (palettes.ts order): stone, plaster, roofs and tower roofs. */
 const LOOK: { stone: RGB; plaster: RGB; roofs: RGB[]; tower: RGB }[] = [
@@ -228,7 +260,12 @@ function ruinNoise(e: Elem, a: number, b: number) {
 
 /** Highest element at local point (u, v) of structure s: its index (or -1); the height is in topH (absolute: base + top, true tiles above base). */
 export const topOut = { e: -1, h: 0, abs: 0 };
-export function structTop(s: Structure, u: number, v: number): number {
+/**
+ * `cap`: only elements whose top lies below this absolute height (the underside of a lifted element above,
+ * as liftAbs gives it: the next layer down). `solid`: leave out lifted elements (the coarse march, which
+ * only stands structures in the way; the hi-res layer draws what hangs over open ground).
+ */
+export function structTop(s: Structure, u: number, v: number, cap = Infinity, solid = false): number {
   const ext = s.ext, x = Math.round(u) + ext, y = Math.round(v) + ext, S = 2 * ext + 1;
   topOut.e = -1;
   if (x < 0 || y < 0 || x >= S || y >= S) return -1;
@@ -237,11 +274,13 @@ export function structTop(s: Structure, u: number, v: number): number {
   let best = -1, bestAbs = -1e9, part = 0, nx = 0, ny = 0, slope = 0;
   for (let k = a; k < b; k++) {
     const e = s.elems[s.list[k]];
+    if (solid && e.z0 > 0) continue;
     const t = elemTop(e, u, v);
     if (t < 0) continue;
     // Elements stand at their own ground levels: compare absolute tops (terrain altitude is drawn at vz,
     // heights are true; a fixed 0.42 keeps the order the renderer draws).
     const abs = e.base * 0.42 + t;
+    if (abs >= cap) continue;
     if (abs > bestAbs) { bestAbs = abs; best = s.list[k]; topOut.h = t; part = hit.part; nx = hit.nx; ny = hit.ny; slope = hit.slope; }
   }
   if (best < 0) return -1;
@@ -249,6 +288,8 @@ export function structTop(s: Structure, u: number, v: number): number {
   topOut.e = best; topOut.abs = bestAbs;
   return best;
 }
+/** The underside of element e as structTop's `cap` (the next layer down lies below it). */
+export const liftAbs = (e: Elem) => e.base * 0.42 + e.z0;
 
 /**
  * Where a line (o + t d, local tiles) enters element e: t, the face normal (nx, ny), the face
@@ -346,10 +387,13 @@ let fBx0 = 0, fFx0 = 0, fBx1 = 0, fFx1 = 0, fMh = 0.16, fMw = 0.09, fVar = 0, fM
 let fEdge = 0, fCx = 0, fAfu = 0, fDoorCol = false, fWinCol = false, fInnerX = false, fTw = 0, fStud = false, fBl = -1, fPlinthJ = false, fPlank = false, fHandle = false;
 // Logs.
 let fLogK = 1;
+// Landmarks: moss over stone, the face's half extent, a gate's front face.
+let fMoss = 0, fFh = 1, fFront = false;
 
 /** Start one column of e's face (normal nx, ny; face coordinate fu of half extent fh), for faceAt. */
 export function faceBegin(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, detail: number, ppx = 0) {
-  fT = s.rgb; fE = e; fDet = detail; fFu = fu; fH = e.h; fHs = e.hs;
+  fT = s.rgb; fE = e; fDet = detail; fFu = fu; fH = e.h; fHs = e.hs; fMoss = s.moss; fFh = fh;
+  fFront = e.side !== 0 && sideIs(e, nx, ny);
   fFine = fineOf(ppx) * detail; fPx1 = ppx > 0 ? 1 / ppx : 0;
   const lit = nx * SUNX + ny * SUNY, fine = fFine, px1 = fPx1;
   fK0 = 0.7 + 0.36 * (lit > 0 ? lit : lit * 0.4);
@@ -473,12 +517,122 @@ export function faceAt(hT: number): number {
     const band = Math.floor(hT / 1.6);
     if (hT > fH - 1.2) { c = C_GLASS; win = 1; k = 1.2; }
     else c = band & 1 ? C_BANNER : C_LIGHT;
+  } else {
+    const r = lmFace(hT);
+    if (r >= 0) return r;
+    c = lmC; k *= lmK; win = lmW;
+  }
+  // Moss gathers low on a landmark's old stone (patches, thicker toward the ground).
+  if (fMoss > 0 && (c === C_STONE || c === C_FIG) && detail > 0.15) {
+    const low = 1 - Math.min(1, hT / Math.max(2.2, fH * 0.55));
+    if (cellMemo(2, fHs ^ 0x3a5, Math.floor((fFu + 80) * 2.6), Math.floor(hT * 2.6)) < fMoss * low * 0.85) c = C_MOSS;
   }
   if (c === C_GLASS && win) { rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k + 8; return 1; }
   rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
   return win;
 }
 const sideIs = (e: Elem, nx: number, ny: number) => (-nx * e.ay + ny * e.ax) * e.side > 0.7;
+
+/** lmFace's colour slot, shade and window / glow flag (or it writes rgbOut itself and returns >= 0). */
+let lmC = 0, lmK = 1, lmW = 0;
+const frac = (x: number) => x - Math.floor(x);
+/**
+ * A landmark material at height hT of the faceBegin column: sets lmC / lmK / lmW and returns -1, or
+ * writes rgbOut and returns the window flag. Glowing parts (runes, fire, crystal veins, lava cracks,
+ * fruit) return 2: lit by their own light at night, never the warm window tint.
+ */
+function lmFace(hT: number): number {
+  const e = fE, fine = fFine, detail = fDet, fu = fFu + 80;
+  lmK = 1; lmW = 0; lmC = e.wall;
+  switch (e.pat) {
+    case W_BARK: {
+      // Deep vertical furrows that wander a little, ridges between them, knots.
+      const x = (fu + Math.sin(hT * 1.3 + fHs % 7) * 0.12) / 0.34, gx = Math.floor(x), fx = x - gx;
+      lmK = fx < 0.22 ? 0.66 : 0.9 + (cellMemo(0, fHs, gx, Math.floor(hT * 1.6)) - 0.5) * 0.24 * (0.4 + detail);
+      if (fine > 0 && fx > 0.22 && fx < 0.32) lmK *= 1 + 0.12 * fine;
+      if (hT < 0.5) lmK *= 0.85;
+      break;
+    }
+    case W_LEAF: {
+      // Clumps of leaves: lit tops, shaded hollows, darker underneath; fruit or lanterns that glow.
+      const cx = Math.floor(fu * 2.3), cy = Math.floor(hT * 2.3), rv = cellMemo(0, fHs, cx, cy);
+      const fy = frac(hT * 2.3);
+      lmK = 0.74 + 0.36 * rv + (fy > 0.6 ? 0.08 : fy < 0.2 ? -0.08 : 0);
+      if (hT - e.z0 < 0.55 && e.z0 > 0) lmK *= 0.72;
+      if (e.side === 1 && detail > 0.3 && rv > 0.955 && cellMemo(1, fHs ^ 0x77, cx, cy) > 0.5) { lmC = C_GLOW; lmK = 1.05; lmW = 2; }
+      break;
+    }
+    case W_CRYSTAL: {
+      // Facets: alternate lit and shaded bands with bright edges, lighter toward the tip, a glint here and
+      // there, and veins of light inside. side 2: something dark frozen deep inside.
+      const x = fu / 0.78, gx = Math.floor(x), fx = x - gx;
+      lmK = (gx & 1 ? 1.16 : 0.84) * (0.82 + 0.34 * Math.min(1, hT / Math.max(1, fH)));
+      if (fx < 0.07) lmK *= 1.32;
+      if (detail > 0.3 && cellMemo(0, fHs, gx, Math.floor(hT * 3)) > 0.975) { rgbOut[0] = 250; rgbOut[1] = 252; rgbOut[2] = 255; return 0; }
+      if (e.side === 2 && Math.abs(fFu) < fFh * 0.4 && hT > fH * 0.32 && hT < fH * 0.62) {
+        const k = 0.35 + 0.25 * Math.abs((hT - fH * 0.47) / (fH * 0.15));
+        lmK *= k;
+      } else if (detail > 0.2 && Math.abs(fx - 0.5) < 0.07 && cellMemo(1, fHs ^ 0x1d, gx, Math.floor(hT * 1.2)) < 0.35) { lmK *= 1.25; lmW = 2; }
+      break;
+    }
+    case W_ROCK: case W_BASALT: {
+      // Rough rock: blotches, ledges, cracks. Basalt: lava glowing in its cracks.
+      const rv = cellMemo(0, fHs, Math.floor(fu * 1.3), Math.floor(hT * 1.3));
+      lmK = 0.76 + 0.36 * rv;
+      if (frac(hT * 0.9 + rv * 0.3) < 0.1) lmK *= 0.8;
+      if (fine > 0) lmK *= 1 + (cellMemo(1, fHs ^ 0x55, Math.floor(fu * 6), Math.floor(hT * 6)) - 0.5) * 0.12 * fine;
+      if (e.pat === W_BASALT && detail > 0.2) {
+        const w = Math.abs(frac(fu / 1.4 + 0.3 * Math.sin(hT * 2.7 + (fHs & 15))) - 0.5);
+        if (w < 0.035 + 0.02 * fine && cellMemo(2, fHs ^ 0x6b, Math.floor(fu / 1.4), Math.floor(hT * 0.8)) < 0.6) { lmC = C_GLOW; lmK = 0.85 + 0.3 * rv; lmW = 2; }
+      }
+      break;
+    }
+    case W_ASHLAR: case W_GLYPH: case W_GATE: {
+      if (e.pat === W_GATE && fFront) {
+        // A great double door with iron-gold bands, and a lintel of glowing runes above it.
+        const dHalf = Math.max(1, e.hl - 1.6), dH = Math.max(2, e.h - 2.4), afu = Math.abs(fFu);
+        if (afu < dHalf && hT < dH) {
+          lmC = C_DOOR;
+          lmK = afu < 0.08 ? 0.5 : frac(fu / 0.45) < 0.1 ? 0.8 : 1;
+          if (frac(hT / 1.15) < 0.12) { lmC = C_GOLD; lmK = 0.9; }
+          if (hT > dH - 0.25) { lmC = C_STONE; lmK = 0.7; }
+          return -1;
+        }
+        if (afu < dHalf + 0.3 && hT > dH + 0.35 && hT < dH + 0.95) {
+          const rv = cellMemo(0, fHs, Math.floor(fu / 0.5), 3);
+          if (rv < 0.5 && frac(fu / 0.5) > 0.2 && frac(fu / 0.5) < 0.8) { lmC = C_GLOW; lmK = 1; lmW = 2; return -1; }
+        }
+      }
+      // Dressed stone: tall courses, long blocks, fine joints.
+      const band = Math.floor(hT / 0.9), fr = hT / 0.9 - band, x = (fu + (band & 1) * 0.8) / 1.6, bx = Math.floor(x), fx = x - bx;
+      const rv = cellMemo(0, fHs, band, bx);
+      lmK = 1 + (rv - 0.5) * 0.12 * detail;
+      if (fr < 0.06 + 0.04 * (1 - fine) || fx < 0.035) lmK *= 1 - 0.13 * detail;
+      if (hT < 0.5) lmK *= 0.88;
+      if (e.pat === W_GLYPH && detail > 0.25 && hT > 0.9 && hT < fH - 0.6) {
+        // Carved runes down the face, a column of them, some lit.
+        const gx = Math.floor(fu / 0.55), gy = Math.floor(hT / 0.55), fx2 = frac(fu / 0.55), fy2 = frac(hT / 0.55);
+        if (Math.abs(fFu) < Math.max(0.35, fFh * 0.45) && fx2 > 0.22 && fx2 < 0.78 && fy2 > 0.2 && fy2 < 0.8 && cellMemo(1, fHs ^ 0x2c, gx, gy) < 0.42) {
+          const lit = cellMemo(2, fHs ^ 0x91, gx, gy) < 0.7;
+          if (lit) { lmC = C_GLOW; lmK = 1; lmW = 2; } else lmK *= 0.62;
+        }
+      }
+      break;
+    }
+    case W_GLOW: {
+      // Fire, an orb, a lantern: hottest low down, flickering bands.
+      const k = Math.max(0, Math.min(1, (hT - e.z0) / Math.max(0.5, fH - e.z0)));
+      lmK = 1.15 - 0.3 * k + (cellMemo(0, fHs, Math.floor(fu * 3), Math.floor(hT * 3)) - 0.5) * 0.16;
+      lmW = 2;
+      break;
+    }
+    case W_WATER: {
+      lmK = 0.86 + 0.14 * Math.sin(fu * 3.1 + hT * 2);
+      break;
+    }
+  }
+  return -1;
+}
 
 /**
  * Colour of the top of e at (u, v) (into rgbOut), after structTop / elemTop set hit: roofs shaded by
@@ -488,6 +642,23 @@ const sideIs = (e: Elem, nx: number, ny: number) => (-nx * e.ay + ny * e.ax) * e
  */
 export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: number, ppx = 0) {
   const t = s.rgb, fine = fineOf(ppx) * detail, px1 = ppx > 0 ? 1 / ppx : 0;
+  if (e.pat >= W_BARK && e.pat !== W_ASHLAR && e.pat !== W_GLYPH && e.pat !== W_GATE) {
+    // Landmark tops: leafy crowns, crystal tips, rough rock, glowing fire, water, cut wood.
+    const lit = hit.part === 1 ? hit.nx * SUNX + hit.ny * SUNY : 0.3;
+    const n = (ihash(e.hs, Math.floor(u * 2.6) | 0, Math.floor(v * 2.6) | 0) & 255) / 255;
+    let c = e.pat === W_LEAF ? C_LEAF : e.pat === W_CRYSTAL ? C_CRYSTAL : e.pat === W_GLOW ? C_GLOW : e.pat === W_WATER ? C_WATER : e.wall, k = 1;
+    switch (e.pat) {
+      case W_LEAF: k = (0.8 + 0.3 * lit) * (0.8 + 0.34 * n) * (1.06 - 0.12 * hit.slope); if (e.side === 1 && detail > 0.3 && n > 0.97) { c = C_GLOW; k = 1.05; } break;
+      case W_CRYSTAL: k = 1.02 + 0.3 * lit + (n > 0.93 ? 0.3 : 0); break;
+      case W_GLOW: k = 1.1 + 0.15 * n; break;
+      case W_WATER: k = 0.9 + 0.12 * Math.sin(u * 2.3 + v * 1.7) + (n > 0.94 ? 0.35 : 0); break;
+      case W_BARK: { const rr = Math.hypot(u - e.cx, v - e.cy); k = 0.86 + 0.14 * Math.sin(rr * 9) ; c = e.wall; break; }
+      default: k = (0.82 + 0.3 * lit) * (0.82 + 0.3 * n);
+        if (e.pat === W_BASALT && n > 0.9 && detail > 0.2) { c = C_GLOW; k = 0.9; }
+    }
+    rgbOut[0] = t[c * 3] * k; rgbOut[1] = t[c * 3 + 1] * k; rgbOut[2] = t[c * 3 + 2] * k;
+    return;
+  }
   if (hit.part === 1) {
     const c = e.roofc, lit = hit.nx * SUNX + hit.ny * SUNY;
     let k = 0.84 + 0.3 * lit;
@@ -529,7 +700,7 @@ const building = new Set<string>();
 
 /** The structure of a place (cached per seed and id), or null for kinds that have none. */
 export function structureOf(seed: number, q: StructPlace, raw: RawTerrain): Structure | null {
-  if (!STRUCT_KINDS.has(q.kind)) return null;
+  if (!STRUCT_KINDS.has(q.kind) || (q.kind === 'landmark' && !q.look)) return null;
   if (seed !== cacheSeed) { cache.clear(); cacheSeed = seed; }
   const hitc = cache.get(q.id);
   if (hitc !== undefined) return hitc;
@@ -551,14 +722,19 @@ export function peekStructure(seed: number, id: string): Structure | null | unde
 }
 /** Half-size (tiles) of a place's raster, known before it is laid out. */
 export function structExt(q: { kind: string; tier?: string }) {
+  if (q.kind === 'landmark') return LM_EXT;
   const tier = q.kind === 'castle' ? 'castle' : q.kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
   return Math.min(MAX_EXT, Math.ceil((STRUCT_R[tier] ?? 15) + 7));
 }
+/** Raster half size of a landmark (tiles): its outlying stones, shards and lanterns stay within it. */
+export const LM_EXT = 13;
 
 interface Ctx {
   seed: number; q: StructPlace; raw: RawTerrain; face: number; i0: number; j0: number; ext: number; S: number;
   tiles: Int16Array; alts: Float32Array; keep: { u: number; v: number; r?: number }[];
   elems: Elem[]; code: Uint8Array; h: number;
+  /** A landmark's solid reach from its spot (tiles). */
+  lmR: number;
 }
 
 function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
@@ -566,7 +742,8 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   // The place's tile (face, i, j) from its point.
   const t = tileOfPoint(p);
   const kind = q.kind as StructKind;
-  const tier = kind === 'castle' ? 'castle' : kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
+  const lm = kind === 'landmark' && !!q.look;
+  const tier = kind === 'castle' ? 'castle' : kind === 'ruins' ? 'ruins' : lm ? 'landmark' : q.tier ?? 'town';
   // A castle grows with its region's level (CASTLE_TIERS): a bigger wall, more rings and towers, a higher keep.
   const info = kind === 'castle' ? raw.castle?.(q) : undefined;
   const ctier = info ? castleTierOf(info.level) : 0;
@@ -576,11 +753,12 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   const h = ihash(seed ^ 0x57c7, q.n ?? hashStr(q.id), 0x1d);
   // Against a mountain or a shore the walls would ring half rock: the layout's middle moves (up to
   // SHIFT_K R) toward the open ground, the place's own spot staying open inside the walls.
-  let sh = openShift(raw, t.face, t.i, t.j, R);
+  // (A landmark stands on its own spot: it is what the party walks up to.)
+  let sh = lm ? { du: 0, dv: 0 } : openShift(raw, t.face, t.i, t.j, R);
   // A new game starts just outside the home town: its walls keep SPAWN_CLEAR tiles off that spot, the
   // middle moving away from it if need be (still within SHIFT_K R, so the place stays inside the walls).
   const st = raw.spawn ? tileOf(raw.spawn) : null;
-  if (st && st.face === t.face && Math.hypot(st.i - t.i, st.j - t.j) < R + ext) {
+  if (!lm && st && st.face === t.face && Math.hypot(st.i - t.i, st.j - t.j) < R + ext) {
     const lim = Math.floor(R * SHIFT_K);
     const away = (du: number, dv: number) => {
       const su = st.i - (t.i + du), sv = st.j - (t.j + dv), d = Math.hypot(su, sv), need = R + SPAWN_CLEAR + 1.5 - d;
@@ -596,12 +774,12 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   }
   const c: Ctx = {
     seed, q, raw, face: t.face, i0: t.i + sh.du, j0: t.j + sh.dv, ext, S,
-    tiles: new Int16Array(S * S).fill(-1), alts: new Float32Array(S * S).fill(NaN), keep: [], elems: [], code: new Uint8Array(S * S), h,
+    tiles: new Int16Array(S * S).fill(-1), alts: new Float32Array(S * S).fill(NaN), keep: [], elems: [], code: new Uint8Array(S * S), h, lmR: 0,
   };
   // The place's own spot: an open square where the party arrives (and where it stands on the map).
   // (A castle's spot is its courtyard, the keep behind it: only a small patch, as for a shifted one.)
   if (kind === 'castle' || kind === 'ruins') { if (sh.du || sh.dv) c.keep.push({ u: -sh.du, v: -sh.dv }); }
-  else c.keep.push({ u: -sh.du, v: -sh.dv, r: PLACE_CLEAR });
+  else if (!lm) c.keep.push({ u: -sh.du, v: -sh.dv, r: PLACE_CLEAR });
   if (st && st.face === t.face) {
     const su = st.i - c.i0, sv = st.j - c.j0;
     if (Math.abs(su) <= ext + SPAWN_CLEAR && Math.abs(sv) <= ext + SPAWN_CLEAR) c.keep.push({ u: su, v: sv, r: SPAWN_CLEAR });
@@ -613,10 +791,11 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   }
   const pal = raw.palette(p);
   const ruined = kind === 'ruins';
-  if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined, ctier, info?.style ?? 'stone');
+  if (lm) landmarkLayout(c, q.look!);
+  else if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined, ctier, info?.style ?? 'stone');
   else townLayout(c, R, tier, kind === 'port');
   // Raster: per cell the elements that may cover it, and the stamp codes.
-  const codeBase = c.code.slice(), spot = (-sh.dv + ext) * S + (-sh.du + ext);
+  const codeBase = c.code.slice(), spot = lm ? -1 : (-sh.dv + ext) * S + (-sh.du + ext);
   let start = new Int32Array(0), list = new Int32Array(0);
   for (let round = 0; ; round++) {
     const lists: number[][] = Array.from({ length: S * S }, () => []);
@@ -636,7 +815,7 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
     c.code.set(codeBase);
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const k = y * S + x;
-      for (let m = start[k]; m < start[k + 1]; m++) if (covers(c.elems[list[m]], x - ext, y - ext, 0.2)) { c.code[k] = CODE_SOLID; break; }
+      for (let m = start[k]; m < start[k + 1]; m++) { const e = c.elems[list[m]]; if (!e.open && covers(e, x - ext, y - ext, 0.2)) { c.code[k] = CODE_SOLID; break; } }
     }
     // The place's own spot must be reachable from outside. If the buildings have shut it in (a pass
     // between mountains, a shelf off the street), take down those round its pocket and try again.
@@ -649,19 +828,23 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
         const m = ny * S + nx;
-        for (let a = start[m]; a < start[m + 1]; a++) if (covers(c.elems[list[a]], nx - ext, ny - ext, 0.2)) drop.add(list[a]);
+        for (let a = start[m]; a < start[m + 1]; a++) if (!c.elems[list[a]].open && covers(c.elems[list[a]], nx - ext, ny - ext, 0.2)) drop.add(list[a]);
       }
     }
     if (!drop.size) break;
     c.elems = c.elems.filter((_, k) => !drop.has(k));
   }
+  // A landmark stamps nothing on ground that is not its own.
+  if (c.raw.taken) for (let k = 0; k < S * S; k++) if (c.code[k] && c.raw.taken(c.face, c.i0 + k % S - ext, c.j0 + Math.floor(k / S) - ext)) c.code[k] = CODE_NONE;
   let top = 0;
   const a0 = altAt(c, 0, 0);
   for (const e of c.elems) top = Math.max(top, (e.base - a0) * 0.42 + e.h + e.rh);
   const gates = (c as unknown as { gates?: Gate[] }).gates ?? [];
   return {
     id: q.id, kind, tier, name: q.name, face: t.face, i: c.i0, j: c.j0, p: tileCenter(t.face, c.i0, c.j0),
-    alt0: altAt(c, 0, 0), pal, R, ext, elems: c.elems, start, list, code: c.code, gates, top, rgb: colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), ruined,
+    alt0: altAt(c, 0, 0), pal, R: q.look ? c.lmR : R, ext, elems: c.elems, start, list, code: c.code, gates, top,
+    rgb: q.look ? landmarkColours(q.look) : colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), ruined,
+    lifted: c.elems.some(e => e.z0 > 0), moss: q.look?.moss ?? 0,
     ...(kind === 'castle' ? { castleTier: ctier, rings: ctier ? 2 : 1, style: info?.style ?? 'stone' } : {}),
   };
 }
@@ -725,7 +908,7 @@ function altAt(c: Ctx, u: number, v: number) {
   if (c.alts[k] !== c.alts[k]) c.alts[k] = Math.round(c.raw.alt(c.face, i, j) * 4) / 4;
   return c.alts[k];
 }
-const walkable = (c: Ctx, u: number, v: number) => { const t = rawTile(c, u, v); return t >= 0 && c.raw.walkable(t); };
+const walkable = (c: Ctx, u: number, v: number) => { const t = rawTile(c, u, v); return t >= 0 && c.raw.walkable(t) && !(c.raw.taken && c.raw.taken(c.face, c.i0 + u, c.j0 + v)); };
 
 /** Does element e cover the tile centre (u, v), its footprint grown by `pad`? */
 function covers(e: Elem, u: number, v: number, pad: number) {
@@ -764,10 +947,10 @@ function place(c: Ctx, e: Elem, steep: number, force = false): boolean {
 
 function box(cx: number, cy: number, ax: number, ay: number, hl: number, hw: number, h: number, roof: number, rh: number, wall: number, roofc: number, pat: number, hs: number, side = 0): Elem {
   const l = Math.hypot(ax, ay) || 1;
-  return { shape: BOX, cx, cy, ax: ax / l, ay: ay / l, hl, hw, r: 0, base: 0, h, rh, roof, wall, roofc, pat, side, bound: Math.hypot(hl, hw), hs };
+  return { shape: BOX, cx, cy, ax: ax / l, ay: ay / l, hl, hw, r: 0, base: 0, h, rh, roof, wall, roofc, pat, side, bound: Math.hypot(hl, hw), hs, z0: 0, open: false };
 }
 function cyl(cx: number, cy: number, r: number, h: number, roof: number, rh: number, wall: number, roofc: number, pat: number, hs: number): Elem {
-  return { shape: CYL, cx, cy, ax: 1, ay: 0, hl: r, hw: r, r, base: 0, h, rh, roof, wall, roofc, pat, side: 0, bound: r, hs };
+  return { shape: CYL, cx, cy, ax: 1, ay: 0, hl: r, hw: r, r, base: 0, h, rh, roof, wall, roofc, pat, side: 0, bound: r, hs, z0: 0, open: false };
 }
 
 /** Mark a street (a segment, half width hw) in the raster, out past the walls; a plaza is a disc. */
@@ -1161,6 +1344,68 @@ function wallPiece(c: Ctx, x0: number, y0: number, x1: number, y1: number, wallH
     wallPiece(c, x0, y0, hx, hy, wallH, thick, ruined, ihash(hs, 1, 0x3a1));
     wallPiece(c, hx, hy, x1, y1, wallH, thick, ruined, ihash(hs, 2, 0x3a1));
   }
+}
+
+// ---- landmarks (Todd 2026-12-20: "I want each landmark to be 3D and to be generated so that it's unique") ----
+/**
+ * A landmark's layout: landmark3d.ts builds it from its look. Core pieces always stand, on one common
+ * ground level (the lowest under them, so an arch's span meets both its pillars); outlying pieces only
+ * on open, walkable ground clear of other places' spots, each on its own ground.
+ */
+function landmarkLayout(c: Ctx, look: LandmarkSpec) {
+  const core: Elem[] = [];
+  const kit: LmKit = {
+    box: (cx, cy, ax, ay, hl, hw, h, roof, rh, wall, roofc, pat, side = 0) => box(cx, cy, ax, ay, hl, hw, h, roof, rh, wall, roofc, pat, ihash(c.h, core.length + c.elems.length, 0x1a3), side),
+    cyl: (cx, cy, r, h, roof, rh, wall, roofc, pat) => cyl(cx, cy, r, h, roof, rh, wall, roofc, pat, ihash(c.h, core.length + c.elems.length, 0x1a4)),
+    core: e => { core.push(e); },
+    decor: (e, steep = 2.5) => place(c, e, steep),
+    street: (x0, y0, x1, y1, hw) => street(c, x0, y0, x1, y1, hw),
+    clear: r => disc(c, 0, 0, r, CODE_YARD),
+    walkable: (u, v) => walkable(c, Math.round(u), Math.round(v)),
+  };
+  buildLandmark(kit, look);
+  // The common ground: the lowest under the pieces that stand on it.
+  let lo = Infinity;
+  for (const e of core) {
+    if (e.z0 > 0) continue;
+    const b = Math.ceil(e.bound) + 1;
+    for (let v = Math.floor(e.cy) - b; v <= Math.ceil(e.cy) + b; v++) for (let u = Math.floor(e.cx) - b; u <= Math.ceil(e.cx) + b; u++) {
+      if (Math.abs(u) > c.ext || Math.abs(v) > c.ext || !covers(e, u, v, 0.2)) continue;
+      const a = altAt(c, u, v);
+      if (a < lo) lo = a;
+    }
+  }
+  if (lo === Infinity) lo = altAt(c, 0, 0);
+  let R = 1;
+  for (const e of core) {
+    e.base = lo;
+    c.elems.push(e);
+    if (!e.open && e.z0 <= 0) R = Math.max(R, Math.hypot(e.cx, e.cy) + (e.shape === CYL ? e.r : Math.min(e.hl, e.hw)));
+  }
+  c.lmR = Math.min(R, LM_EXT - 2);
+}
+
+/** A landmark's colour table (same slots as the towns'), from its look. */
+function landmarkColours(s: LandmarkSpec): Float32Array {
+  const t = new Float32Array(SLOTS * 3), b = BIOMES[s.palette] ?? BIOMES[0];
+  const set = (k: number, c: number[]) => { t[k * 3] = c[0]; t[k * 3 + 1] = c[1]; t[k * 3 + 2] = c[2]; };
+  const sc = (c: number[], k: number, add = 0) => c.map(v => Math.max(0, Math.min(255, v * k + add)));
+  const a = s.accent, glow = s.glowK > 0 ? s.glow : [255, 214, 110];
+  set(C_STONE, s.stone); set(C_STONE_TOP, sc(s.stone, 1.08));
+  set(C_PLASTER, [236, 228, 210]); set(C_PLASTER2, [226, 214, 190]); set(C_PLASTER3, [220, 220, 214]); set(C_TIMBER, [92, 62, 42]);
+  set(C_ROOF, a); set(C_ROOF2, [150, 84, 62]); set(C_ROOF3, sc(a, 0.8)); set(C_TOWER_ROOF, a);
+  set(C_WOOD, [128, 92, 58]); set(C_GLASS, glow); set(C_DOOR, [74, 54, 42]); set(C_LIGHT, [238, 232, 220]); set(C_BANNER, a);
+  set(C_LEAF, s.archetype === 'ancient-tree' ? a : s.archetype === 'sunken-shrine' ? [52, 118, 92] : [72, 132, 70]);
+  set(C_BARK, [92 + s.variant * 7, 66 + s.variant * 2, 46]);
+  set(C_CRYSTAL, a);
+  set(C_GLOW, glow);
+  set(C_ROCK, s.archetype === 'smoking-altar' ? [64, 54, 62] : b.rock ?? b.path.map(v => Math.round(v * 0.45 + 60)));
+  set(C_GOLD, [218, 180, 74]);
+  set(C_WATER, b.shallow ?? b.water);
+  set(C_FIG, s.variant % 2 && s.archetype === 'statue' ? [104, 150, 128] : sc(s.stone, 0.92, 10));
+  set(C_SNOW, [236, 242, 252]);
+  set(C_MOSS, s.family === 'forest' ? [74, 122, 58] : [96, 128, 70]);
+  return t;
 }
 
 // ---- stamping -------------------------------------------------------------------------------------
