@@ -74,13 +74,15 @@ export interface Structure {
   top: number;
   rgb: Float32Array;
   ruined: boolean;
+  /** Castles: growth tier (0 early, 1 mid, 2 late: CASTLE_TIERS), curtain rings, and the style of the outside. */
+  castleTier?: number; rings?: number; style?: string;
 }
 
 /** Raster codes: nothing, a solid (impassable), a street (road / bridge), clear ground (no trees). */
 export const CODE_NONE = 0, CODE_SOLID = 1, CODE_STREET = 2, CODE_YARD = 3;
 
 /** Wall radius per kind / tier (tiles): a hamlet is ~26 tiles across, a town ~42, a city ~54, a castle ~46. */
-export const STRUCT_R: Record<string, number> = { hamlet: 15, town: 21, city: 27, castle: 22, ruins: 17 };
+export const STRUCT_R: Record<string, number> = { hamlet: 15, town: 21, city: 27, castle: 27, ruins: 17 };   // castle: the grandest tier (CASTLE_TIERS)
 /** The largest raster half size: anything farther than this from a place's tile is never stamped. */
 export const MAX_EXT = 34;
 
@@ -96,6 +98,8 @@ export interface RawTerrain {
   /** Where a new game starts (the home town is laid out clear of it, the walls well off). */
   spawn?: V3;
   palette(p: V3): number;
+  /** A castle's region level (hero level scale) and style (castle-gen.ts castleStyle): its tier and look. */
+  castle?(q: StructPlace): { level: number; style: string };
 }
 
 export interface StructPlace { id: string; kind: string; tier?: string; name: string; p: V3; n?: number; region?: number }
@@ -105,8 +109,8 @@ const rnd = (h: number, k: number) => u01(ihash(h, k, 0x5717));
 // ---- colours ------------------------------------------------------------------------------------
 /** Colour slots of a structure's table. */
 const C_STONE = 0, C_STONE_TOP = 1, C_PLASTER = 2, C_PLASTER2 = 3, C_PLASTER3 = 4, C_TIMBER = 5,
-  C_ROOF = 6, C_ROOF2 = 7, C_ROOF3 = 8, C_TOWER_ROOF = 9, C_WOOD = 10, C_GLASS = 11, C_DOOR = 12, C_LIGHT = 13, C_BANNER = 14;
-const SLOTS = 15;
+  C_ROOF = 6, C_ROOF2 = 7, C_ROOF3 = 8, C_TOWER_ROOF = 9, C_WOOD = 10, C_GLASS = 11, C_DOOR = 12, C_LIGHT = 13, C_BANNER = 14, C_SLIT = 15;
+const SLOTS = 16;
 type RGB = [number, number, number];
 /** Per biome palette (palettes.ts order): stone, plaster, roofs and tower roofs. */
 const LOOK: { stone: RGB; plaster: RGB; roofs: RGB[]; tower: RGB }[] = [
@@ -121,8 +125,29 @@ const LOOK: { stone: RGB; plaster: RGB; roofs: RGB[]; tower: RGB }[] = [
   /* Starfall */       { stone: [150, 140, 160], plaster: [220, 212, 226], roofs: [[96, 80, 140], [70, 94, 140], [140, 90, 120]], tower: [110, 80, 170] },
   /* Veilward */       { stone: [132, 138, 150], plaster: [206, 210, 214], roofs: [[70, 90, 110], [100, 84, 120], [60, 104, 96]], tower: [90, 70, 130] },
 ];
-function colourTable(pal: number, ruined: boolean): Float32Array {
-  const L = LOOK[pal] ?? LOOK[0], t = new Float32Array(SLOTS * 3);
+/**
+ * Castle outsides (Todd 2026-12-20, IDLE-45): per style the stone and tower-roof colours, whether the towers are
+ * domed, and how slim and how high their roofs run. Stone and 'stone' style take the biome palette's own colours.
+ */
+const STYLE_LOOK: Record<string, { stone?: RGB; tower?: RGB; dome?: boolean; slim: number; spire: number }> = {
+  stone: { slim: 1, spire: 1 },
+  sand: { stone: [214, 184, 136], tower: [70, 142, 178], dome: true, slim: 1.05, spire: 0.8 },
+  ice: { stone: [186, 204, 224], tower: [112, 164, 222], slim: 0.95, spire: 1.25 },
+  elven: { stone: [226, 222, 198], tower: [68, 152, 96], slim: 0.8, spire: 1.5 },
+  dark: { stone: [88, 80, 96], tower: [112, 40, 74], slim: 1, spire: 1.2 },
+  sea: { stone: [232, 230, 220], tower: [52, 118, 186], dome: true, slim: 1, spire: 0.8 },
+};
+const DARK_STONE: RGB = [22, 20, 28];
+const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+function colourTable(pal: number, ruined: boolean, ctier = 0, style = ''): Float32Array {
+  const L0 = LOOK[pal] ?? LOOK[0], t = new Float32Array(SLOTS * 3);
+  // A castle takes its style's stone and roofs; the later tiers darken them (the dark style a step sooner), the last to near black.
+  const sl = STYLE_LOOK[style];
+  const night = ctier >= 2 ? 0.8 : ctier === 1 && style === 'dark' ? 0.5 : 0;
+  const L = !sl ? L0 : {
+    ...L0, stone: mix(sl.stone ?? L0.stone, DARK_STONE, night), tower: mix(sl.tower ?? L0.tower, DARK_STONE, night * 0.55),
+    roofs: night ? L0.roofs.map(r => mix(r, DARK_STONE, night * 0.7)) : L0.roofs,
+  };
   const set = (k: number, c: number[]) => { t[k * 3] = c[0]; t[k * 3 + 1] = c[1]; t[k * 3 + 2] = c[2]; };
   const moss = (c: RGB): RGB => ruined ? [c[0] * 0.78 + 16, c[1] * 0.8 + 22, c[2] * 0.74 + 8] : c;
   set(C_STONE, moss(L.stone));
@@ -138,6 +163,7 @@ function colourTable(pal: number, ruined: boolean): Float32Array {
   set(C_DOOR, [90, 58, 36]);
   set(C_LIGHT, [236, 232, 222]);
   set(C_BANNER, [200, 48, 52]);
+  set(C_SLIT, ctier >= 2 ? [232, 56, 36] : [30, 26, 36]);   // the last castles' windows are lit red
   return t;
 }
 
@@ -393,7 +419,7 @@ export function faceAt(hT: number): number {
     // Arrow slits on towers and keeps (a dressed-stone frame round each up close); a gate's dark arch is the street itself.
     if (fSlit && hT > 2 && hT < fH - 1) {
       const ry = hT / 4.2 - Math.floor(hT / 4.2);
-      if (fSlit === 1 && ry > 0.45 && ry < 0.72) { rgbOut[0] = 30; rgbOut[1] = 26; rgbOut[2] = 36; return 0; }
+      if (fSlit === 1 && ry > 0.45 && ry < 0.72) { rgbOut[0] = t[C_SLIT * 3]; rgbOut[1] = t[C_SLIT * 3 + 1]; rgbOut[2] = t[C_SLIT * 3 + 2]; return t[C_SLIT * 3] > 120 ? 1 : 0; }
       if (fine > 0 && ry > 0.41 && ry < 0.76) k *= 1 + 0.12 * fine;
     }
   } else if (e.pat === W_HOUSE) {
@@ -541,7 +567,10 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   const t = tileOfPoint(p);
   const kind = q.kind as StructKind;
   const tier = kind === 'castle' ? 'castle' : kind === 'ruins' ? 'ruins' : q.tier ?? 'town';
-  const R = STRUCT_R[tier] ?? 15;
+  // A castle grows with its region's level (CASTLE_TIERS): a bigger wall, more rings and towers, a higher keep.
+  const info = kind === 'castle' ? raw.castle?.(q) : undefined;
+  const ctier = info ? castleTierOf(info.level) : 0;
+  const R = kind === 'castle' ? CASTLE_TIERS[ctier].R : STRUCT_R[tier] ?? 15;
   const ext = structExt(q);
   const S = 2 * ext + 1;
   const h = ihash(seed ^ 0x57c7, q.n ?? hashStr(q.id), 0x1d);
@@ -584,7 +613,7 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   }
   const pal = raw.palette(p);
   const ruined = kind === 'ruins';
-  if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined);
+  if (kind === 'castle' || kind === 'ruins') castleLayout(c, R, ruined, ctier, info?.style ?? 'stone');
   else townLayout(c, R, tier, kind === 'port');
   // Raster: per cell the elements that may cover it, and the stamp codes.
   const codeBase = c.code.slice(), spot = (-sh.dv + ext) * S + (-sh.du + ext);
@@ -632,7 +661,8 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   const gates = (c as unknown as { gates?: Gate[] }).gates ?? [];
   return {
     id: q.id, kind, tier, name: q.name, face: t.face, i: c.i0, j: c.j0, p: tileCenter(t.face, c.i0, c.j0),
-    alt0: altAt(c, 0, 0), pal, R, ext, elems: c.elems, start, list, code: c.code, gates, top, rgb: colourTable(pal, ruined), ruined,
+    alt0: altAt(c, 0, 0), pal, R, ext, elems: c.elems, start, list, code: c.code, gates, top, rgb: colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), ruined,
+    ...(kind === 'castle' ? { castleTier: ctier, rings: ctier ? 2 : 1, style: info?.style ?? 'stone' } : {}),
   };
 }
 
@@ -921,8 +951,22 @@ function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
   disc(c, 0, 0, R + 3.5, CODE_YARD);
 }
 
-function castleLayout(c: Ctx, R: number, ruined: boolean) {
-  const h = c.h;
+/**
+ * Castle growth (IDLE-45): tier 0 (region level < 20) one curtain wall, a gatehouse and a keep; tier 1 (< 40) a bigger
+ * wall that follows the land in shorter steps, a second ring round the keep, square towers along the wall and a
+ * higher keep; tier 2 huge, with tall spires, a forecourt before the gate and (castles of any style) black stone.
+ * One general rule for every castle: the numbers per tier, not per place.
+ */
+export const CASTLE_TIER_AT = [20, 40];
+export const castleTierOf = (level: number) => level >= CASTLE_TIER_AT[1] ? 2 : level >= CASTLE_TIER_AT[0] ? 1 : 0;
+export const CASTLE_TIERS = [
+  { R: 20, nv: 8, split: 3, wallH: 7, tr: 2.7, th: 11.5, trh: 4.2, gh: 13, kh: 14, khs: 5.4, kt: 1.75, kth: 18, ktrh: 3.8, gt: 3.0, gth: 23, gtrh: 7.5 },
+  { R: 24, nv: 8, split: 5, wallH: 8, tr: 3.0, th: 14, trh: 5.5, gh: 16, kh: 18, khs: 5.6, kt: 1.9, kth: 23, ktrh: 5.2, gt: 3.2, gth: 30, gtrh: 9.5 },
+  { R: 27, nv: 12, split: 5, wallH: 9, tr: 3.2, th: 17, trh: 8, gh: 20, kh: 22, khs: 5.8, kt: 2.0, kth: 28, ktrh: 9, gt: 3.4, gth: 33, gtrh: 12 },
+];
+
+function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone') {
+  const h = c.h, T = CASTLE_TIERS[ct], look = STYLE_LOOK[style] ?? STYLE_LOOK.stone;
   // The gate faces the most open approach (a road counts double).
   const scored = DIRS.map(([dx, dy], k) => ({ dx, dy, s: gateScore(c, dx, dy, R) + (k === h % 4 ? 0.5 : 0) })).sort((a, b) => b.s - a.s);
   const g0 = scored[0];
@@ -933,66 +977,100 @@ function castleLayout(c: Ctx, R: number, ruined: boolean) {
   street(c, 0, 0, gx * (R + 7), gy * (R + 7), 2.1);
   disc(c, 0, 0, 3.2, CODE_STREET, true);
   const k = (x: number) => ruined ? x * (0.5 + 0.4 * rnd(h, Math.round(x * 17))) : x;
-  const wallH = ruined ? 4.2 : 7, thick = 2.3;
-  // Curtain wall: an octagon with a flat side to the gate.
-  const nv = 8, rot = Math.atan2(gy, gx) + Math.PI / nv;
-  const pts: [number, number][] = [];
-  for (let m = 0; m < nv; m++) { const a = rot + m / nv * Math.PI * 2; pts.push([Math.cos(a) * R / Math.cos(Math.PI / nv) * 0.98, Math.sin(a) * R / Math.cos(Math.PI / nv) * 0.98]); }
+  const wallH = ruined ? 4.2 : T.wallH, thick = 2.3;
+  // Tower roofs by style: pointed (higher or lower) or domed; slim towers for the elves.
+  const roofOf = () => ruined ? RUIN : look.dome ? DOME : CONE;
+  const rhOf = (r: number, rh: number) => look.dome ? r * 1.15 : rh * look.spire;
+  const tower = (u: number, v: number, r: number, hh: number, rh: number, hs: number, steep = 4.5, force = false) =>
+    place(c, cyl(u, v, r * look.slim, k(hh), roofOf(), rhOf(r, rh), C_STONE, C_TOWER_ROOF, W_STONE, hs), steep, force)
+    || (ct > 0 && place(c, cyl(u, v, r * look.slim, k(hh), roofOf(), rhOf(r, rh), C_STONE, C_TOWER_ROOF, W_STONE, hs), steep * 1.8, force));
   const inGate = (u: number, v: number) => u * gx + v * gy > 0 && Math.abs(u * px + v * py) < gateHalf + thick * 0.5;
-  pts.forEach(([ax, ay], m) => {
-    const [bx, by] = pts[(m + 1) % nv];
-    for (let s = 0; s < 3; s++) {
-      if (ruined && rnd(h, m * 3 + s + 400) < 0.3) continue;
-      const t0 = s / 3, t1 = (s + 1) / 3;
-      const x0 = ax + (bx - ax) * t0, y0 = ay + (by - ay) * t0, x1 = ax + (bx - ax) * t1, y1 = ay + (by - ay) * t1;
-      // Cut the gate gap out of the piece that holds it.
-      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-      if (inGate(mx, my) || inGate(x0, y0) || inGate(x1, y1)) {
-        const parts: [number, number, number, number][] = [];
-        const n = 40;
-        let run = -1;
-        for (let q = 0; q <= n; q++) {
-          const u = x0 + (x1 - x0) * q / n, v = y0 + (y1 - y0) * q / n, open = q === n || inGate(u, v);
-          if (!open && run < 0) run = q;
-          if (open && run >= 0) { const e2 = q === n && !inGate(u, v) ? q : q - 1; if (e2 > run) parts.push([x0 + (x1 - x0) * run / n, y0 + (y1 - y0) * run / n, x0 + (x1 - x0) * e2 / n, y0 + (y1 - y0) * e2 / n]); run = -1; }
+  /** A ring of walls (flat side to the gate, the gate gap cut out), its vertices returned; round (ox, oy). */
+  const ring = (ox: number, oy: number, Rr: number, nv: number, split: number, hh: number, hs0: number) => {
+    const rot = Math.atan2(gy, gx) + Math.PI / nv, pts: [number, number][] = [];
+    for (let m = 0; m < nv; m++) { const a = rot + m / nv * Math.PI * 2; pts.push([ox + Math.cos(a) * Rr / Math.cos(Math.PI / nv) * 0.98, oy + Math.sin(a) * Rr / Math.cos(Math.PI / nv) * 0.98]); }
+    pts.forEach(([ax, ay], m) => {
+      const [bx, by] = pts[(m + 1) % nv];
+      for (let s = 0; s < split; s++) {
+        if (ruined && rnd(h, m * 3 + s + 400) < 0.3) continue;
+        const t0 = s / split, t1 = (s + 1) / split;
+        const x0 = ax + (bx - ax) * t0, y0 = ay + (by - ay) * t0, x1 = ax + (bx - ax) * t1, y1 = ay + (by - ay) * t1;
+        // Cut the gate gap out of the piece that holds it.
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        if (inGate(mx, my) || inGate(x0, y0) || inGate(x1, y1)) {
+          const parts: [number, number, number, number][] = [];
+          const n = 40;
+          let run = -1;
+          for (let q = 0; q <= n; q++) {
+            const u = x0 + (x1 - x0) * q / n, v = y0 + (y1 - y0) * q / n, open = q === n || inGate(u, v);
+            if (!open && run < 0) run = q;
+            if (open && run >= 0) { const e2 = q === n && !inGate(u, v) ? q : q - 1; if (e2 > run) parts.push([x0 + (x1 - x0) * run / n, y0 + (y1 - y0) * run / n, x0 + (x1 - x0) * e2 / n, y0 + (y1 - y0) * e2 / n]); run = -1; }
+          }
+          for (const [ua, va, ub, vb] of parts) wallPiece(c, ua, va, ub, vb, k(hh), thick, ruined, ihash(h, m, s + hs0 + 60));
+          continue;
         }
-        for (const [ua, va, ub, vb] of parts) wallPiece(c, ua, va, ub, vb, k(wallH), thick, ruined, ihash(h, m, s + 60));
-        continue;
+        wallPiece(c, x0, y0, x1, y1, k(hh), thick, ruined, ihash(h, m, s + hs0));
       }
-      wallPiece(c, x0, y0, x1, y1, k(wallH), thick, ruined, ihash(h, m, s));
-    }
-  });
+    });
+    return pts;
+  };
+  // Curtain wall: a polygon with a flat side to the gate (more, shorter pieces on the later tiers, so it steps with the land).
+  const pts = ring(0, 0, R, T.nv, T.split, wallH, 0);
+  const nv = T.nv;
   // Great round towers at the corners.
   pts.forEach(([u, v], m) => {
-    const cone = !ruined && m % 2 === 0;
-    place(c, cyl(u, v, 2.7, k(11.5), ruined ? RUIN : cone ? CONE : CRENEL, 4.2, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, m, 300)), 4.5);
+    const cone = !ruined && (ct > 0 || m % 2 === 0);
+    const e = cyl(u, v, T.tr * look.slim, k(T.th), ruined ? RUIN : cone ? roofOf() : CRENEL, cone ? rhOf(T.tr, T.trh) : T.trh, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, m, 300));
+    if (!place(c, e, 4.5) && ct > 0) place(c, e, 8);
+  });
+  // Square towers along the wall's middle (mid and late castles), but not on the gate's side.
+  if (ct > 0 && !ruined) pts.forEach(([ax, ay], m) => {
+    const [bx, by] = pts[(m + 1) % nv], mx = (ax + bx) / 2, my = (ay + by) / 2;
+    if (mx * gx + my * gy > R * 0.7) return;
+    place(c, box(mx, my, bx - ax, by - ay, 1.8, 1.8, T.wallH + 3.5 + ct, ct > 1 ? PYRAMID : CRENEL, ct > 1 ? 4.5 + ct : 0, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, m, 340)), 4.5);
   });
   // The gatehouse: two tall towers either side of the gate.
   const gr = R * 0.99;
   for (const s of [-1, 1]) {
     const across = gateHalf + 2.5;
-    place(c, cyl(gx * gr + px * across * s, gy * gr + py * across * s, 2.5, k(13), ruined ? RUIN : CONE, 4.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, s, 333)), 4.5);
+    place(c, cyl(gx * gr + px * across * s, gy * gr + py * across * s, 2.5 * look.slim, k(T.gh), roofOf(), rhOf(2.5, 4.8 + ct * 2), C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, s, 333)), 4.5);
+  }
+  // A forecourt before the gate (the last castles): two walls running out from the gatehouse, the road between.
+  if (ct > 1) for (const s of [-1, 1]) {
+    const lat = gateHalf + 4.3, mid = R + 3.4;
+    place(c, box(gx * mid + px * lat * s, gy * mid + py * lat * s, gx, gy, 2.3, 0.8, wallH - 1, WALLTOP, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, s, 350), s), 4);
+  }
+  // The inner ring (mid and late): a second wall, set back toward the keep, round the keep and the courtyard, the gate in line.
+  const back = 3, Ri = R * 0.69;
+  if (ct > 0 && !ruined) {
+    const ip = ring(-gx * back, -gy * back, Ri, ct > 1 ? 10 : 8, 3, wallH + 1.5, 100);
+    ip.forEach(([u, v], m) => tower(u, v, T.tr * 0.7, T.th - 1.5, T.trh * 0.8, ihash(h, m, 360)));
   }
   // The keep behind the courtyard: a square tower house, corner turrets and the great tower.
   // It stands where the ground allows: straight back from the gate if it can, else nearer the middle or
   // to one side, a little smaller, on rougher ground; a castle always has its keep.
-  let kcx = 0, kcy = 0, khs = 5.4, kept = false;
+  let kcx = 0, kcy = 0, khs = T.khs, kept = false;
   // (Its front stays 2.5 tiles or more behind the middle, where the party comes in.)
-  for (const [kd, side, hs, steep] of [[9.4, 0, 5.4, 4.5], [8, 0, 5.4, 4.5], [8, 5, 5, 4.5], [8, -5, 5, 4.5], [8, 0, 4.6, 6.5], [8, 6, 4.4, 6.5],
-    [8, -6, 4.4, 6.5], [6.5, 0, 4, 8], [8, 0, 4.4, 10], [6.5, 7, 4, 10], [6.5, -7, 4, 10]] as const) {
+  const kd0 = ct ? 9.8 : 9.4;
+  const kold = [[kd0, 0, 5.4, 4.5], [8, 0, 5.4, 4.5], [8, 5, 5, 4.5], [8, -5, 5, 4.5], [8, 0, 4.6, 6.5], [8, 6, 4.4, 6.5], [8, -6, 4.4, 6.5], [6.5, 0, 4, 8], [8, 0, 4.4, 10], [6.5, 7, 4, 10], [6.5, -7, 4, 10]];
+  const kcand = ct ? [[kd0, 0, T.khs, 4.5], [kd0 - 1.2, 0, T.khs - 0.5, 4.5], [kd0 - 1.2, 0, T.khs - 1, 6.5], ...kold.slice(2)] : kold;
+  for (const [kd, side, hs, steep] of kcand) {
     kcx = -gx * kd + px * side; kcy = -gy * kd + py * side; khs = hs;
-    if (place(c, box(kcx, kcy, gx, gy, khs, khs, k(14), ruined ? RUIN : CRENEL, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, 7, 700)), steep, true)) { kept = true; break; }
+    if (place(c, box(kcx, kcy, gx, gy, khs, khs, k(T.kh), ruined ? RUIN : CRENEL, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, 7, 700)), steep, true)) { kept = true; break; }
   }
   if (kept) {
+    const sc = khs / T.khs;
     for (const [sa, sb] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const u = kcx + gx * khs * sa + px * khs * sb, v = kcy + gy * khs * sa + py * khs * sb;
-      place(c, cyl(u, v, 1.75, k(18), ruined ? RUIN : CONE, 3.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, sa * 2 + sb, 710)), 6, true);
+      tower(u, v, T.kt, T.kth, T.ktrh, ihash(h, sa * 2 + sb, 710), 6, true);
     }
-    place(c, cyl(kcx - gx * 1.2, kcy - gy * 1.2, 3.0, k(23), ruined ? RUIN : CONE, 7.5, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 0, 720)), 8, true);
+    tower(kcx - gx * 1.2, kcy - gy * 1.2, T.gt * Math.max(0.85, sc), T.gth, T.gtrh, ihash(h, 0, 720), 8, true);
   }
   // Halls along the inner walls either side of the courtyard.
+  // With an inner ring (tier 1+) they stand in the ward between the two walls, clear of both.
+  const hallOff = ct > 0 && !ruined ? (R * 0.69 + 1 + R - thick) / 2 : R - thick - 3.4;
   for (const s of [-1, 1]) for (const f of [0.15, -0.35]) {
-    const u = px * s * (R - thick - 3.4) + gx * R * f, v = py * s * (R - thick - 3.4) + gy * R * f;
+    const u = px * s * hallOff + gx * R * f, v = py * s * hallOff + gy * R * f;
     place(c, box(u, v, gx, gy, 3.6, 1.8, k(4.4), ruined ? RUIN : GABLE, 2.2, C_STONE, C_ROOF, W_STONE, ihash(h, s, Math.round(f * 100) + 800)), 2);
   }
   disc(c, 0, 0, R + 4, CODE_YARD);
@@ -1077,7 +1155,12 @@ function wallPiece(c: Ctx, x0: number, y0: number, x1: number, y1: number, wallH
   if (len < 0.8) return;
   const e = box(mx, my, x1 - x0, y1 - y0, len / 2 + 0.4, thick / 2, wallH, ruined ? RUIN : WALLTOP, 0, C_STONE, C_STONE_TOP, W_STONE, hs);
   e.side = (-mx * e.ay + my * e.ax) >= 0 ? 1 : -1;
-  place(c, e, 4);
+  // Where the land is too steep for one piece, two shorter ones, each at its own height: the wall follows the land.
+  if (!place(c, e, 4) && len > 2.6) {
+    const hx = (x0 + x1) / 2, hy = (y0 + y1) / 2;
+    wallPiece(c, x0, y0, hx, hy, wallH, thick, ruined, ihash(hs, 1, 0x3a1));
+    wallPiece(c, hx, hy, x1, y1, wallH, thick, ruined, ihash(hs, 2, 0x3a1));
+  }
 }
 
 // ---- stamping -------------------------------------------------------------------------------------

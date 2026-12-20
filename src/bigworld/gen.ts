@@ -2,6 +2,7 @@
 // Everything is a pure function of (worldSeed, point on the sphere).
 import { ADJECTIVES, REGIONS } from '../content';
 import { familyOf } from '../palettes';
+import { castleStyle } from './castle-gen';
 import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { springsInChunk } from './springs';
@@ -2365,6 +2366,10 @@ export function rawTerrain(seed: number): RawTerrain {
         return out;
       },
       palette: p => familyOf(planet(seed).regions[regionAt(seed, p)]?.palette ?? 0),   // climates: towns keep their family's colours and layout
+      castle: q => {   // a castle grows with its region's level and shows its style outside as well as in (structures.ts CASTLE_TIERS)
+        const reg = planet(seed).regions[regionAt(seed, q.p)];
+        return { level: reg ? levelOf(reg.level) : 0, style: castleStyle(seed, q.id, familyOf(reg?.palette ?? 0)) };
+      },
     };
     if (rawHooks.size > 8) rawHooks.clear();
     rawHooks.set(seed, r);
