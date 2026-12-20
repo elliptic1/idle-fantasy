@@ -2273,6 +2273,9 @@ export class World {
       this.pole = hold.pole; this.game.world!.pole = this.pole;
       this.wander = null;
       this.updateLong();
+      // On a mountain path as the autopilot is (hairpins turned on the spot, never aiming back down the last
+      // leg): without it a held heading walked up and down the same switchback (Todd 2026-12-20).
+      this.updateClimb();
       const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
       const target = way ?? this.intendedPoint(40);
       const v = holdView(hold, this.pos);
@@ -2504,6 +2507,9 @@ export class World {
           if (!this.aim && near >= 0) this.aim = this.path[near];
           // None in clear sight: the next node on the way past the party's own (the planner found that step walkable).
           if (!this.aim && this.path.length > 1) {
+            // It slid off its route (a corner of steep steps): plan again from here within half a second, not
+            // after the usual 3 s of pressing at a wall (Todd 2026-12-20: to and fro on a mountainside).
+            if (this.pathHold) this.pathAt = Math.min(this.pathAt, this.clock - (this.detourSide ? 1.5 : 2.5));
             let i = Math.max(1, from);
             while (i < this.path.length - 1 && !far(i)) i++;
             this.aim = this.path[i];
@@ -2928,6 +2934,9 @@ export class World {
     }
     if (L.state === 'building' && L.step(LONG_MS)) {
       this.longOn = true; this.longBest = Infinity; this.longSince = this.clock;
+      // Turning back onto a route just worked out is not being stuck: it used to count as no progress, which
+      // dropped the route, and the party walked the wrong way again, over and over (Todd 2026-12-20).
+      this.stuckRef = { p, t: this.clock }; this.stuckWalk = 0;
       this.decide('long', `long route ${L.plan?.kind}, ${L.fine ? 'checked tile by tile' : 'coarse'}${L.tries > 1 ? ` (${L.tries} tries)` : ''}, ${L.remaining(p).toFixed(0)} tiles`);
       this.noteDeadEnd(L);
     }

@@ -12,7 +12,7 @@ import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
-import { CLIMB, ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceK, TREAD } from './slopes';
+import { ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceAt, terraceField, TREAD } from './slopes';
 import { Prop } from './flora';
 import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
@@ -238,6 +238,9 @@ function groundAlt(alt: ArrayLike<number>, x: number, y: number, a0: number, a1:
   return w <= 0 ? hb : hb + (smoothAlt(alt, x, y) - hb) * w * w;
 }
 
+/** How fast the drawn snow line moves to a new chart's (tiles of height per second). */
+const SNOW_DRIFT = 0.4;
+
 export interface GroundInput {
   cam: Cam;
   chart: Chart;
@@ -415,12 +418,24 @@ export class Ground3D {
     // On a lake: its water level, as drawn (a boat floats on the water, not on the ground under it).
     const w = chart.wl[cy * WIN + cx];
     if (w !== NO_LEVEL && WATER[chart.tiles[cy * WIN + cx]]) return w / 4;
-    if (!CLIMB[chart.tiles[cy * WIN + cx]]) return smoothAlt(alt, x, y) / 4;
-    const gx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) / 4, gy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) / 4;
-    const grade = Math.hypot(gx, gy), h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, terraceK(grade)) / 4;
+    const K = terraceAt(this.terraces(chart), WIN, Math.min(WIN - 1.001, Math.max(0, x)), Math.min(WIN - 1.001, Math.max(0, y)));
+    if (K <= 0) return smoothAlt(alt, x, y) / 4;
+    const h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, K) / 4;
     const ci = cy * WIN + cx;
-    return ledgeHeight(h, grade, ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
+    return ledgeHeight(h, K, ledgeWobble(chart.cI[ci] + x - cx, chart.cJ[ci] + y - cy));
   }
+
+  /** The chart's terrace strengths (slopes.ts terraceField), worked out once per chart. */
+  private terraces(chart: Chart) {
+    if (this.terrFor !== chart.alt || this.terrAnchor !== chart.anchor) {
+      terraceField(chart.tiles, chart.alt, WIN, this.terr);
+      this.terrFor = chart.alt; this.terrAnchor = chart.anchor;
+    }
+    return this.terr;
+  }
+  private readonly terr = new Float32Array(WIN * WIN);
+  private terrFor: unknown = null;
+  private terrAnchor: unknown = null;
 
   /** Steepness (tiles of rise per tile) of the chart ground around a point. */
   gradeAt(chart: Chart, x: number, y: number) {
@@ -469,6 +484,21 @@ export class Ground3D {
     this.snowAlt = n >= 4 ? sum / n / 4 : climateSnow(climateLat(chart.seed, chart.anchor), 0.5) - 4;
     return this.snowAlt;
   }
+  /**
+   * The snow line as drawn: each chart averages its own snow edges, so as the party walked on and the next
+   * chart came in, the line moved 4 to 12 tiles in one frame and whole mountainsides flashed between white
+   * and grey (Todd 2026-12-20). It drifts to the new line instead; after a jump or a break it is there at once.
+   */
+  private snowDrawn(chart: Chart, clock: number) {
+    const to = this.snowLine(chart), dt = clock - this.snowT, a = chart.anchor, b = this.snowAt;
+    const far = !b || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * RADIUS > WIN / 2;
+    this.snowT = clock; this.snowAt = a;
+    this.snowNow = far || !(dt >= 0 && dt < 2) ? to : this.snowNow + Math.max(-SNOW_DRIFT * dt, Math.min(SNOW_DRIFT * dt, to - this.snowNow));
+    return this.snowNow;
+  }
+  private snowNow = NaN;
+  private snowT = NaN;
+  private snowAt: V3 | null = null;
   private snowFor: unknown = null;
   private snowAlt = NaN;
 
@@ -564,11 +594,12 @@ export class Ground3D {
 
     this.tables(c, h0, fogS);
     const kFog = this.kFog;
-    const snowAlt = this.snowLine(chart);
+    const snowAlt = this.snowDrawn(chart, clock);
     const cI = chart.cI, cJ = chart.cJ, path = chart.path;
-    // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and the
-    // slope's gradient (tiles per tile, chart axes). Read by texel right after it samples the height.
-    let sK = 0, sRaw = 0, sGx = 0, sGy = 0, sWob = 0;
+    // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and
+    // ledge wobble. Read by texel right after it samples the height.
+    let sK = 0, sRaw = 0, sWob = 0;
+    const terr = this.terraces(chart);
     // Bare rock (mountain and cliff tops, faces, a trail's cut): one colour rule for the top texels and
     // the tall faces, so a close face and the rock just above it never part into a lighter tan band.
     // Horizontal strata by height with a shadowed crevice under each layer and the odd deep recess;
@@ -606,16 +637,12 @@ export class Ground3D {
       if (WATER[t] || t === Tile.River) return (wl[idx] !== NO_LEVEL ? wl[idx] : alt[idx]) * 0.25;
       // Lava lies a little below its banks, following the ground (no per-tile steps on a gentle slope).
       if (t === Tile.Lava) return smoothAlt(alt, x, y) * 0.25 - 0.14;
-      const a0 = alt[hk], a1 = alt[hk + 1], a2 = alt[hk + WIN], a3 = alt[hk + WIN + 1];
-      if (!CLIMB[t]) return smoothAlt(alt, x, y) * 0.25;
-      sGx = ((a1 - a0) * (1 - uy) + (a3 - a2) * uy) * 0.25; sGy = ((a2 - a0) * (1 - ux) + (a3 - a1) * ux) * 0.25;
-      const grade = Math.hypot(sGx, sGy);
-      sK = terraceK(grade);
-      const h = groundAlt(alt, x, y, a0, a1, a2, a3, ux, uy, sK) * 0.25;
+      sK = terraceAt(terr, WIN, x, y);
+      if (sK <= 0) { sK = 0; return smoothAlt(alt, x, y) * 0.25; }
+      const h = groundAlt(alt, x, y, alt[hk], alt[hk + 1], alt[hk + WIN], alt[hk + WIN + 1], ux, uy, sK) * 0.25;
       sRaw = h;
-      if (sK <= 0) return h;
       sWob = ledgeWobble(cI[idx] + x - (x | 0), cJ[idx] + y - (y | 0));
-      return ledgeHeight(h, grade, sWob);
+      return ledgeHeight(h, sK, sWob);
     };
     // Canopy impostors (horizon.ts): past the sprite range, each laid-out tree is a crown dome in the
     // ground itself, where its sprite stood, so groves reach the chart's edge at no sprite cost.
