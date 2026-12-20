@@ -59,6 +59,10 @@ export class Lighting {
   private sun = new T.DirectionalLight();
   private lamp = new T.PointLight(0xffbb66, 1, LAMP_REACH);
   private receiver = new T.ShadowMaterial({ transparent: false, premultipliedAlpha: true, side: T.DoubleSide });
+  // Ground nearer than the march's first sample (ground3d.ts nearStart) is not drawn: its mesh must not
+  // shade the pixels in front of it either (Todd 2026-12-20: a dark slab over the mountain beside the
+  // party, moving with it).
+  private ground = Object.assign(this.receiver.clone(), { defines: { GROUND: '' } });
   private hidden = new T.MeshBasicMaterial({ side: T.DoubleSide });
   private batches = new Map<string, T.InstancedMesh>();
   private geometry = geometries();
@@ -77,6 +81,7 @@ export class Lighting {
     env: { value: new T.Vector4() },
     weather: { value: new T.Vector4() },
     source: { value: new T.Vector3() },
+    near: { value: 0 },
   };
   private shaderError = false;
   private lastShadow = -Infinity;
@@ -144,11 +149,19 @@ export class Lighting {
         );
       shader.fragmentShader =
         vary +
-        `uniform vec3 lightDir, source; uniform sampler2D sky; uniform float detail, battle;
+        `uniform vec3 lightDir, source; uniform sampler2D sky; uniform float detail, battle, near;
         uniform vec4 env, weather;\n` +
         shader.fragmentShader.replace(
           'gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );',
           `
+        // Terrain under the sun: the ground march already shades slopes, and this mesh only reaches the
+        // light's radius, so its own slope shading and self-shadow drew a dark patch on a mountainside
+        // that went where the party went (Todd 2026-12-20). It keeps the shadows cast onto it.
+        float facetK = 1.;
+        #ifdef GROUND
+        if (-site.z < near) discard;
+        if (env.z < .5) facetK = 0.;
+        #endif
         float r = distance(site.xz,source.xz);
         float fade = 1. - smoothstep(env.y*.74,env.y,r);
         float shade = (1.-getShadowMask()) * env.x;
@@ -158,7 +171,7 @@ export class Lighting {
         float t = env.w;
         vec2 p = site.xz + weather.zw;
         float cloud = smoothstep(.43,.9,sin(p.x*.26+t*.13)*cos(p.y*.19+t*.08));
-        float dark = shade + (1.-facet)*.105 + weather.x*cloud*.12 + max(0.,weather.y)*.045;
+        float dark = shade + ((1.-facet)*.105 + max(0.,weather.y)*.045)*facetK + weather.x*cloud*.12;
         vec3 tint = vec3(.028,.034,.09);
         if (weather.y < -.1 && N.y>.72 && surfaceType<.5 && fract(sin(dot(floor(p*5.),vec2(12.9898,78.233)))*43758.5453)<-weather.y*.64) {
           tint = vec3(.8,.9,1.); dark = -weather.y*.37*(1.-shade);
@@ -175,7 +188,7 @@ export class Lighting {
             dark = .24;
           }
           if (wave > .87) { tint = vec3(.52,.84,1.); dark = .22; }
-        } else if (shade < .01 && facet > .98 && weather.x < .5) {
+        } else if (facetK > .5 && shade < .01 && facet > .98 && weather.x < .5) {
           tint = vec3(1.,.79,.39); dark = .07;
         }
         // The raised combat stage ends at the treeline. The environment has
@@ -187,6 +200,7 @@ export class Lighting {
         gl_FragColor = vec4(tint,clamp(dark*fade,0.,.68));`,
         );
     };
+    this.ground.onBeforeCompile = this.receiver.onBeforeCompile;
     for (const geo of [...Object.values(this.geometry), this.floor.geometry, this.panels.geometry])
       geo.setAttribute(
         'terrainKind',
@@ -249,7 +263,7 @@ export class Lighting {
     this.chunks.clear();
   }
 
-  private terrain({ g, chart, cam, h0, structures }: Field, quality: number, radius: number) {
+  private terrain({ g, chart, cam, h0, structures }: Field, quality: number, radius: number, local: boolean) {
     const key = [chart.face, chart.ai, chart.aj, chart.seed, quality < 2].join('/');
     if (key !== this.chartKey) {
       this.clearChunks();
@@ -285,18 +299,20 @@ export class Lighting {
             kinds[i] = tile === Tile.Lava ? 2 : WATER[tile] || tile === Tile.River ? 1 : 0;
           }
           geo.setAttribute('terrainKind', new T.BufferAttribute(kinds, 1));
-          mesh = new T.Mesh(geo, this.receiver);
+          mesh = new T.Mesh(geo, this.ground);
           const pos = mesh.geometry.attributes.position;
           for (let i = 0; i < pos.count; i++)
             pos.setXYZ(i, (i % (n + 1)) / sub, heights[i], Math.floor(i / (n + 1)) / sub);
           mesh.geometry.computeVertexNormals();
           mesh.matrixAutoUpdate = false;
           mesh.frustumCulled = false;
-          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.receiveShadow = true;
           this.scene.add(mesh);
           this.chunks.set(id, mesh);
         }
         mesh.visible = true;
+        // Ground blocks the party's lights (a ridge darkens what is past it), not the sun: see GROUND.
+        mesh.castShadow = local;
         // Move one cached chunk, not every vertex. Approximate the globe drop
         // by its tangent across these eight tiles (under half a pixel nearby).
         const base = g.toCam(bx, by),
@@ -361,7 +377,8 @@ export class Lighting {
     this.floor.visible = !field;
     const proj = this.camera.projectionMatrix;
     if (field && cam) {
-      this.terrain(field, quality, radius);
+      this.terrain(field, quality, radius, local);
+      this.uniforms.near.value = field.g.marchStart;
       this.camera.position.y = cam.h;
       const u = 0.2 / cam.f;
       proj.makePerspective(-90 * u, 90 * u, cam.hy * u, (cam.hy - 320) * u, 0.2, 180);
@@ -463,6 +480,7 @@ export class Lighting {
     this.panels.geometry.dispose();
     this.hidden.dispose();
     this.receiver.dispose();
+    this.ground.dispose();
     this.sun.shadow.dispose();
     this.lamp.shadow.dispose();
     if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();

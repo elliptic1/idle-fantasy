@@ -1,9 +1,10 @@
 // Mountainside close-ups in the real World view (chase camera on a climbable slope under rock and
 // snow), for judging how slopes and cliff faces read up close. ?seed=7&n=0 picks the n-th spot.
 import { newGame } from '../../src/economy';
+import { newQuality } from '../../src/bigworld/quality';
 import { World } from '../../src/world';
 import { BLOCKED, WATER, Tile, altitudeAt, planet, tileAt } from '../../src/bigworld/gen';
-import { fromFace, tangent, tileOf, sub, type V3 } from '../../src/bigworld/sphere';
+import { fromFace, tangent, turn, tileOf, sub, type V3 } from '../../src/bigworld/sphere';
 import { offset } from '../../src/bigworld/gen';
 
 const qs = new URLSearchParams(location.search);
@@ -48,7 +49,9 @@ outer: for (let r = 40; r < 2400; r += 24) {
   }
 }
 console.log(`spots ${spots.length} in ${(performance.now() - t0) | 0} ms`);
-const s = spots[Math.min(pick, spots.length - 1)];
+const s0 = spots[Math.min(pick, spots.length - 1)];
+// ?side=90 walks along the flank with the rock to that side (degrees, + = rock on the right).
+const s = qs.has('side') ? { ...s0, up: turn(s0.p, s0.up, -Number(qs.get('side')) * Math.PI / 180) } : s0;
 g.world!.p = s.p; g.world!.f = s.up; g.world!.dest = undefined as never;
 W.path = []; W.trail = [];
 step(150);
@@ -63,6 +66,11 @@ const S = 1, FW = 360, FH = 640;
 const c = document.getElementById('c') as HTMLCanvasElement;
 c.width = FW * S; c.height = FH * S;
 const out = c.getContext('2d')!;
+// Enhanced 3D loads its Three chunk asynchronously: wait for it, or ?classic draws without it.
+const mode = await import('../../src/dimensional/mode');
+if (qs.has('classic')) mode.fallback('classic');
+else for (let k = 0; k < 200 && !mode.lighting(); k++) await new Promise(r => setTimeout(r, 50));
+if (qs.has('q')) Object.assign(W.perf, newQuality(Number(qs.get('q'))));
 w.draw();
 out.drawImage(wc, 0, 0, FW * S, FH * S);
 // Frame cost of the ground render alone: median of 40 renders of this frame at full (step 1) and
@@ -75,5 +83,6 @@ for (const st of [1, 2]) {
   cost[`step${st}`] = +times[20].toFixed(2);
 }
 g3.render(inp);
+const cm = g3.input.c ?? g3.input.cam; console.log('cam', JSON.stringify(cm), 'kD0', g3.kD?.[0], 'kN', g3.kN);
 (window as any).info = { alt: +s.alt.toFixed(1), perfStep: W.perf?.step, ms: cost };
 (window as unknown as { done: boolean }).done = true;

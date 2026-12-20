@@ -367,12 +367,19 @@ export class Ground3D {
   private kN = 0;
   private kCam: Cam | null = null;
   private kH0 = NaN;
+  private kD00 = NaN;
 
-  private tables(c: Cam, h0: number, fogS: number) {
-    if (this.kCam === c && this.kH0 === h0 && this.kFogS === fogS) return;
-    this.kCam = c; this.kH0 = h0; this.kFogS = fogS;
-    // Rows under the bottom bar (about row 296 down) are hidden: start the march just above it.
-    let d = depthOfRow(c, VH - 20), n = 0, bin = 0;
+  private tables(c: Cam, h0: number, fogS: number, d00: number) {
+    if (this.kCam === c && this.kH0 === h0 && this.kFogS === fogS && this.kD00 === d00) return;
+    this.kCam = c; this.kH0 = h0; this.kFogS = fogS; this.kD00 = d00;
+    // Rows under the bottom bar (about row 296 down) are hidden: flat ground starts just above it (dB),
+    // ground rising beside the lens nearer still (d00, nearStart).
+    const dB = depthOfRow(c, VH - 20);
+    // The samples from dB on are the same whatever d00 is (shifting them all made far pixels blink as
+    // d00 changed under a walking party): the nearer ones step back from dB.
+    let near = 0;
+    for (let e = dB / 1.02; e >= d00 && near < 200; e /= 1.02) near++;
+    let d = near ? dB / 1.02 ** near : dB, n = 0, bin = 0;
     // The near field reaches the far edge of the chart (a high scout camera stands well behind the party, t419u).
     const nearMax = Math.max(90, c.dp + WIN / 2 + 2);
     while (n < 512 && d < nearMax) {
@@ -385,7 +392,9 @@ export class Ground3D {
       this.kBin[n] = bin;   // bins below this index are complete once this step is reached
       this.kFlat[n] = n > 0 ? this.kBase[n - 1] - this.kBase[n] : 0;
       n++;
-      d += stepAt(c, d) * 1.15;
+      // Nearer than the flat ground's first row only raised ground shows: a coarser step (2 %, steep
+      // faces are re-marched in sub-steps anyway) keeps this to a hundred or so extra samples.
+      d = n <= near ? dB / 1.02 ** (near - n) : d + stepAt(c, d) * 1.15;
     }
     this.kN = n;
   }
@@ -405,6 +414,30 @@ export class Ground3D {
   toChart(d: number, lat: number) {
     return { x: this.camX + this.fx * d + this.rx * lat, y: this.camY + this.fy * d + this.ry * lat };
   }
+
+  /**
+   * Camera depth where the march starts: where the highest ground between the lens and the flat
+   * ground's first row (depthOfRow of the bottom row) first shows above the screen's bottom. Starting at
+   * that row always sliced off a mountainside beside the camera, and the 3D lighting mesh shaded the
+   * flank that wasn't drawn as a dark slab that went where the party went (Todd 2026-12-20).
+   * Quantized so the step tables are not rebuilt every frame.
+   */
+  private nearStart(chart: Chart, c: Cam, h0: number) {
+    const dB = depthOfRow(c, VH - 20);
+    let top = -Infinity;
+    for (let d = 0.5; d < dB; d += 0.75) {
+      const w = (CX + 4) * d / c.f + 1;
+      for (let lat = -w; lat <= w; lat += 0.75) {
+        const q = this.toChart(d, lat);
+        top = Math.max(top, this.altAt(chart, q.x, q.y));
+      }
+    }
+    const d = c.f * (c.h - (top - h0) * c.vz) / (VH - 20 - c.hy);
+    return Math.min(dB, Math.max(0.4, Math.floor(d * 4) / 4));
+  }
+
+  /** Camera depth of the march's first sample: nothing nearer is drawn. */
+  get marchStart() { return this.kD[0]; }
 
   /** Smooth ground altitude (tiles) at a chart point (clamped to the chart), as drawn. */
   altAt(chart: Chart, x: number, y: number) {
@@ -592,7 +625,7 @@ export class Ground3D {
       skyRow[y] = pack(r, g, b);
     }
 
-    this.tables(c, h0, fogS);
+    this.tables(c, h0, fogS, this.nearStart(chart, c, h0));
     const kFog = this.kFog;
     const snowAlt = this.snowDrawn(chart, clock);
     const cI = chart.cI, cJ = chart.cJ, path = chart.path;
