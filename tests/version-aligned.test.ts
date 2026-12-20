@@ -20,6 +20,7 @@ test('package.json, iOS and Android share one version and two-branch release tra
   assert.match(wf, /MARKETING_VERSION=\$\{\{ needs\.version\.outputs\.version \}\} CURRENT_PROJECT_VERSION=\$\{\{ needs\.version\.outputs\.code \}\}/, 'iOS gets the same version');
   assert.match(wf, /track: internal/);
   assert.match(wf, /track: production/);
+  assert.match(wf, /merge-base --is-ancestor HEAD origin\/develop/);   // production only takes what internal testing had
   const am = read('.github/workflows/auto-merge.yml');
-  assert.match(am, /base\.ref == 'main'/);
+  assert.match(am, /base\.ref == 'develop'/);
 });

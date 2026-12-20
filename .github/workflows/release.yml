@@ -53,6 +53,11 @@ jobs:
             develop) channel=internal ;;
             *) echo "Refusing to release from branch '$GITHUB_REF_NAME' (expected main or develop)" >&2; exit 1 ;;
           esac
+          # Todd 2026-12-20: internal testing first. Production only takes what is on develop, or scripts/promote.sh's merge of it.
+          if [ "$channel" = production ] && ! git merge-base --is-ancestor HEAD origin/develop \
+            && ! git merge-base --is-ancestor HEAD^2 origin/develop 2>/dev/null; then
+            echo "::error::Not released: this commit is not on develop. Ship it with scripts/ship.sh, then scripts/promote.sh."; exit 1
+          fi
           eval "$(node scripts/next-version.mjs --run "$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT")"
           if [ "$channel" = production ]; then
             if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then

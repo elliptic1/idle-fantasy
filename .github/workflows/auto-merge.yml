@@ -1,8 +1,9 @@
 name: Auto-merge PRs
 
-# Todd 2026-12-16: PRs are for a record, not a gate. Every non-draft PR from a branch of this repo merges
-# as soon as it opens (or is marked ready), then the Release workflow ships it. Keep a PR as a draft to hold it.
-# Fork PRs are never merged: they get a read-only token here, and merging one would release it to production.
+# PRs targeting develop auto-merge as soon as they open (or are marked ready), then Release sends them to
+# internal testing (Play internal track + TestFlight). Keep a PR as a draft to hold it.
+# PRs targeting main never auto-merge: main releases to Google Play production and the App Store.
+# Fork PRs are never merged.
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   merge:
-    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'main'
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.base.ref == 'develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -24,4 +25,4 @@ jobs:
     steps:
       - run: |
           gh pr merge "$PR" --merge
-          gh workflow run release.yml --ref main
+          gh workflow run release.yml --ref develop
