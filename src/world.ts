@@ -4965,6 +4965,7 @@ export class World {
     const id = b.foe.guardian!;
     this.signals.music('overworld');
     if (!won) {
+      this.events.emit('retreat', { id });
       this.lairBlock.set(id, this.clock + 60);
       this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Guardians are optional; grow stronger and come back.`, tone: 'boss' });
       this.signals.save();

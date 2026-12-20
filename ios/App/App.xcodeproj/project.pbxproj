@@ -24,6 +24,7 @@
 		B12459967E0240C1B9A844FE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D725389FF2FF5C8B98D5DCF /* Foundation.framework */; };
 		BE4B4A69CDCC8403842FE237 /* StoreKitTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EF4A227952886BE9F3D7370 /* StoreKitTest.framework */; };
 		CE5AAC276E38DC02CCFF7BE0 /* IdleBillingPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A978C82A77B6FB752C0B7D73 /* IdleBillingPlugin.swift */; };
+		F006A276E38DC02CCFF7BE01 /* GameCenterPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F006A276E38DC02CCFF7BE02 /* GameCenterPlugin.swift */; };
 		E9173522B13BEFEE8538F644 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2D725389FF2FF5C8B98D5DCF /* Foundation.framework */; };
 /* End PBXBuildFile section */
 
@@ -65,6 +66,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		977BFAF91F3949A777595129 /* IdleFantasy.storekit */ = {isa = PBXFileReference; includeInIndex = 1; path = IdleFantasy.storekit; sourceTree = "<group>"; };
 		A978C82A77B6FB752C0B7D73 /* IdleBillingPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IdleBillingPlugin.swift; sourceTree = "<group>"; };
+		F006A276E38DC02CCFF7BE02 /* GameCenterPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GameCenterPlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -131,6 +133,7 @@
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 				A978C82A77B6FB752C0B7D73 /* IdleBillingPlugin.swift */,
+				F006A276E38DC02CCFF7BE02 /* GameCenterPlugin.swift */,
 				0D6C20ABB079DCB3CAE82798 /* MainViewController.swift */,
 				977BFAF91F3949A777595129 /* IdleFantasy.storekit */,
 			);
@@ -310,6 +313,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				CE5AAC276E38DC02CCFF7BE0 /* IdleBillingPlugin.swift in Sources */,
+				F006A276E38DC02CCFF7BE01 /* GameCenterPlugin.swift in Sources */,
 				17AF77861D98C60FD115AC90 /* MainViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -497,6 +501,7 @@
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = CTKW36F3GP;
@@ -521,6 +526,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = CTKW36F3GP;

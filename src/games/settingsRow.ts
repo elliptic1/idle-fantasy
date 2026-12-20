@@ -1,3 +1,4 @@
+import { serviceName } from './plugin';
 import { gamesServices, type CloudOffer } from './service';
 import type { SaveStats } from './cloud';
 import { PixelModal, pixelButtonFor } from '../ui/pixel';
@@ -43,7 +44,7 @@ function askCloudChoice(offer: CloudOffer) {
     return wrap;
   };
   m.body.append(
-    el('p', '', 'Your Google Play Games account has a different journey than this device. Which one do you want to keep? The other is kept as a backup on this device.'),
+    el('p', '', 'Your cloud save differs from this device. Which journey do you want to keep? The other is kept as a backup on this device.'),
     pick('Keep this device’s journey', describeSave(offer.local), () => void gamesServices.keepLocal()),
     pick('Load the cloud journey', `${describeSave(offer.cloud)} (from ${offer.device})`, () => gamesServices.applyCloudOffer()),
   );
@@ -52,7 +53,7 @@ gamesServices.onAsk(askCloudChoice);
 
 export function playGamesRow(): HTMLElement {
   const box = el('section', 'pg-row px-panel px-panel--dark');
-  box.setAttribute('aria-label', 'Google Play Games');
+  box.setAttribute('aria-label', serviceName);
   let confirmLoad = false;
 
   const render = () => {
@@ -66,18 +67,19 @@ export function playGamesRow(): HTMLElement {
       badge.append(img);
     } else badge.textContent = '▶';
     const who = el('div', 'pg-who');
-    who.append(el('strong', '', 'Google Play Games'));
-    const line = !s.available ? 'Android only'
+    who.append(el('strong', '', serviceName));
+    const line = !s.available ? 'Game services unavailable'
       : s.signedIn ? `Signed in as ${s.player?.name ?? 'player'}`
       : s.reason === 'checking' ? 'Checking…'
+      : s.reason === 'game-center-settings' ? 'Sign in to Game Center in your device Settings, then return here.'
       : s.reason === 'unconfigured' ? 'Not set up in this build yet'
       : 'Not signed in. Achievements are kept on this device until you sign in.';
     who.append(el('small', '', line));
     head.append(badge, who);
     const parts: HTMLElement[] = [head];
 
-    if (s.available && !s.signedIn && s.reason !== 'unconfigured') {
-      parts.push(btn(s.busy ? 'Signing in…' : 'Sign in to Google Play Games', 'primary pg-signin', () => void gamesServices.signIn(), s.busy || s.reason === 'checking'));
+    if (s.available && !s.signedIn && s.reason !== 'unconfigured' && s.reason !== 'game-center-settings') {
+      parts.push(btn(s.busy ? 'Signing in…' : 'Sign in to ' + serviceName, 'primary pg-signin', () => void gamesServices.signIn(), s.busy || s.reason === 'checking'));
     }
     if (s.available) {
       const grid = el('div', 'pg-buttons');

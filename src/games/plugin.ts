@@ -1,7 +1,8 @@
+import { ACHIEVEMENTS } from './gamesConfig';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 // Bridge to the native PlayGames plugin (android/app/src/main/java/com/tbse/idlefantasy/PlayGamesPlugin.java),
-// following the IdleBilling pattern (src/iap/billing.ts). Every call resolves: off Android, on error, on a
+// following the IdleBilling pattern (src/iap/billing.ts). Every call resolves: outside the native apps, on error, on a
 // missing/unconfigured Play Games install, or after a timeout, it resolves with a "not signed in"/ok:false
 // result instead of throwing, so callers never need try/catch and the game never waits on Play Games.
 
@@ -16,20 +17,22 @@ interface PlayGamesPlugin {
   getPlayer(): Promise<SignInResult>;
   unlockAchievement(o: { key: string }): Promise<Ok>;
   incrementAchievement(o: { key: string; steps: number }): Promise<Ok>;
-  setAchievementSteps(o: { key: string; steps: number }): Promise<Ok>;
+  setAchievementSteps(o: { key: string; steps: number; total?: number }): Promise<Ok>;
   submitScore(o: { key: string; score: number }): Promise<Ok>;
   showAchievements(): Promise<Ok>;
   showLeaderboards(): Promise<Ok>;
   showLeaderboard(o: { key: string }): Promise<Ok>;
   saveGame(o: { data: string; description: string; progressValue: number; playedTimeMillis?: number }): Promise<Ok>;
   loadGame(): Promise<LoadResult>;
+  addListener(event: 'cloudChanged', fn: () => void): Promise<PluginListenerHandle>;
   addListener(event: 'signInChanged', fn: (e: SignInResult) => void): Promise<PluginListenerHandle>;
 }
 
-/** True only in the Android app, where the native plugin is registered. */
-export const gamesAvailable = Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('PlayGames');
-
-const Native = registerPlugin<PlayGamesPlugin>('PlayGames');
+const platform = Capacitor.getPlatform();
+const pluginName = platform === 'ios' ? 'GameCenter' : 'PlayGames';
+export const serviceName = platform === 'ios' ? 'Game Center' : 'Google Play Games';
+export const gamesAvailable = (platform === 'ios' || platform === 'android') && Capacitor.isPluginAvailable(pluginName);
+const Native = registerPlugin<PlayGamesPlugin>(pluginName);
 const OFF: SignInResult = { signedIn: false, available: false, reason: 'web' };
 const TIMEOUT_MS = 20_000;
 
@@ -57,7 +60,7 @@ export const PlayGames = {
   getPlayer: () => call(() => Native.getPlayer(), OFF),
   unlockAchievement: (key: string) => call(() => Native.unlockAchievement({ key }), fail('unavailable')),
   incrementAchievement: (key: string, steps: number) => call(() => Native.incrementAchievement({ key, steps }), fail('unavailable')),
-  setAchievementSteps: (key: string, steps: number) => call(() => Native.setAchievementSteps({ key, steps }), fail('unavailable')),
+  setAchievementSteps: (key: string, steps: number) => call(() => Native.setAchievementSteps({ key, steps, total: ACHIEVEMENTS.find(a => a.key === key)?.steps }), fail('unavailable')),
   submitScore: (key: string, score: number) => call(() => Native.submitScore({ key, score }), fail('unavailable')),
   showAchievements: () => call(() => Native.showAchievements(), fail('unavailable')),
   showLeaderboards: () => call(() => Native.showLeaderboards(), fail('unavailable')),
@@ -65,6 +68,11 @@ export const PlayGames = {
   saveGame: (data: string, description: string, progressValue: number, playedTimeMillis?: number) =>
     call(() => Native.saveGame({ data, description, progressValue, playedTimeMillis }), fail('unavailable'), 45_000),
   loadGame: () => call<LoadResult>(() => Native.loadGame(), fail('unavailable'), 45_000),
+  async onCloudChanged(fn: () => void) {
+    if (gamesAvailable && platform === 'ios') {
+      try { await Native.addListener('cloudChanged', fn); } catch { /* check again on resume */ }
+    }
+  },
   async onSignInChanged(fn: (e: SignInResult) => void) {
     if (!gamesAvailable) return;
     try { await Native.addListener('signInChanged', fn); } catch { /* no events: state is re-checked on resume */ }

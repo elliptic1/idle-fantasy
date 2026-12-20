@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as E from '../src/economy';
-import { REGIONS, SPELLS } from '../src/content';
+import { REGIONS } from '../src/content';
 import { ACHIEVEMENTS, BIOMES, LEADERBOARDS, SCORE_THROTTLE_MS, achievementResource, leaderboardResource } from '../src/games/gamesConfig';
 import { buildSnapshot, currentStreak, dayKey, detectTransitions, progressMetric } from '../src/games/snapshot';
 import { evaluate, flush, hasQueued, loadState, markPlayed, newState, type Sender } from '../src/games/evaluator';
@@ -38,8 +38,10 @@ test('config: unique keys, Play Console limits, mechanical resource names, biome
   assert.equal(new Set(LEADERBOARDS.map(l => l.key)).size, 3);
 });
 
-test('config: every key has a placeholder id resource and the manifest wires the app id', () => {
+test('config: every key has a distinct Play Games id and the manifest wires the app id', () => {
   const xml = readFileSync(new URL('../android/app/src/main/res/values/games_ids.xml', import.meta.url), 'utf8');
+  const ids = [...xml.matchAll(/>(Cg[\w-]+)<\/string>/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, ACHIEVEMENTS.length + LEADERBOARDS.length);
   const names = new Set([...xml.matchAll(/<string name="([^"]+)"/g)].map(m => m[1]));
   assert.ok(names.has('game_services_project_id'));
   for (const a of ACHIEVEMENTS) assert.ok(names.has(achievementResource(a.key)), a.key);
@@ -49,19 +51,14 @@ test('config: every key has a placeholder id resource and the manifest wires the
   assert.match(manifest, /com\.google\.android\.gms\.games\.APP_ID"\s+android:value="@string\/game_services_project_id"/);
 });
 
-test('snapshot: derives 1.0 stats from a save and tolerates missing or foreign fields', { skip: 'level-world (1.0) save fields: big-world snapshot mapping is a play-games follow-up; module is off by default' }, () => {
-  const g = E.newGame(0, 7);
-  let s = buildSnapshot(g);
-  assert.equal(s.totalKills, 0);
-  assert.equal(s.partyLevel, 4);
-  assert.equal(s.farthest, 1);
-  assert.deepEqual(s.biomes, [0]);
-  g.totalKills = 5; g.unlocked = 3; g.region = 2; g.goldTotal = 1500;
-  g.heroes[3].level = SPELLS[3][0].level; g.heroes[0].level = 30;
-  g.gear[4].level = 2;
-  s = buildSnapshot(g);
-  assert.deepEqual([s.totalKills, s.bossesDefeated, s.farthest, s.maxHeroLevel, s.spellsKnown, s.gearUpgraded], [5, 3, 4, 30, 2, 1]);
-  assert.deepEqual(s.biomes, [0, 1, 2, 3]);
+test('snapshot: recovers progress from a current world save and tolerates missing fields', () => {
+  const game = E.newGame(0, 7);
+  game.renown = 15;
+  game.totalKills = 5;
+  game.gear[4].level = 2;
+  const world = { shards: 4, journal: [{ kind: 'town' }, { kind: 'port' }, { kind: 'castle' }] };
+  const s = buildSnapshot({ ...game, world });
+  assert.deepEqual([s.totalKills, s.farthest, s.gearUpgraded, s.shards, s.towns], [5, 15, 1, 4, 2]);
   // Unknown / Big World-ish shapes never throw.
   for (const weird of [null, undefined, 42, 'x', {}, { heroes: 'no', gear: [null], world: { maxLevel: 17 }, shards: [1, 2] }]) {
     const w = buildSnapshot(weird, { counters: { oceanCrossings: 1 }, biomes: [6] });
@@ -158,24 +155,22 @@ test('streaks: consecutive local days, best streak is kept', () => {
   assert.equal(dayKey(day(9)), '2026-12-09');
 });
 
-test('transitions: guardian retreat and offline collection are detected from consecutive saves', { skip: 'level-world (1.0) save fields: big-world snapshot mapping is a play-games follow-up; module is off by default' }, () => {
-  const g = E.newGame(0, 3);
-  const before = structuredClone(g);
-  before.kills[0] = E.KILLS_FOR_BOSS;
-  const after = structuredClone(before);
-  E.bossRetreat(after);
-  assert.deepEqual(detectTransitions(before, after), { retreat: true, offlineCollected: false });
-  const away = structuredClone(g);
-  away.pending = { seconds: 1, effective: 1, xp: 1, gold: 1, kills: 0, loot: [], region: 0, capped: false };
-  const collected = structuredClone(away);
-  E.collect(collected);
-  assert.deepEqual(detectTransitions(away, collected), { retreat: false, offlineCollected: true });
-  // A different save (cloud load / new game) is not an event.
-  assert.deepEqual(detectTransitions(away, E.newGame(0, 4)), { retreat: false, offlineCollected: false });
-  // Defeating the boss (moving on) is not a retreat.
-  const won = structuredClone(before);
-  E.defeatBoss(won);
-  assert.equal(detectTransitions(before, won).retreat, false);
+test('transitions: collecting offline rewards only counts within the same journey', () => {
+  const away = { seed: 3, pending: { seconds: 10 } };
+  assert.equal(detectTransitions(away, { seed: 3 }).offlineCollected, true);
+  assert.equal(detectTransitions(away, { seed: 4 }).offlineCollected, false);
+});
+
+test('Game Center registers the native bridge and both save capabilities', () => {
+  const read = (name: string) => readFileSync(new URL('../ios/App/App/' + name, import.meta.url), 'utf8');
+  assert.match(read('MainViewController.swift'), /registerPluginInstance\(GameCenterPlugin\(\)\)/);
+  const swift = read('GameCenterPlugin.swift');
+  for (const method of ['signIn', 'isSignedIn', 'setAchievementSteps', 'unlockAchievement', 'submitScore',
+    'showAchievements', 'showLeaderboards', 'loadGame', 'saveGame']) {
+    assert.ok(swift.includes('@objc func ' + method + '('), method);
+  }
+  assert.match(read('App.entitlements'), /com.apple.developer.game-center/);
+  assert.match(read('App.entitlements'), /com.apple.developer.ubiquity-kvstore-identifier/);
 });
 
 test('progress metric: monotonic over play, region dominates, safe integer', () => {

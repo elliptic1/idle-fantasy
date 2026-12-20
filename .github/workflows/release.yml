@@ -148,6 +148,8 @@ jobs:
           node-version: 22
           cache: npm
       - name: Web build and Capacitor sync
+        env:
+          VITE_PLAY_GAMES: '1'
         run: |
           npm ci
           npm run build

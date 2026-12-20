@@ -3,7 +3,7 @@ import { readSave, SAVE_KEY } from '../economy';
 import { CLOUD_AUTOSAVE_MS } from './gamesConfig';
 import { decodeEnvelope, encodeEnvelope, hash, planSync, type SaveStats } from './cloud';
 import { evaluate, flush, hasQueued, loadState, markPlayed, type GamesState } from './evaluator';
-import { gamesAvailable, PlayGames, type PlayerInfo, type SignInResult } from './plugin';
+import { gamesAvailable, PlayGames, serviceName, type PlayerInfo, type SignInResult } from './plugin';
 import { buildSnapshot, detectTransitions, progressMetric } from './snapshot';
 
 // gamesServices: Google Play Games (achievements, leaderboards, Saved Games) for Idle Fantasy.
@@ -84,6 +84,10 @@ class GamesServices {
       host.toast({ title: 'Cloud save loaded', detail: `Picked up your journey from ${loaded}.`, tone: 'region' });
     }
     if (!gamesAvailable) return;
+    void PlayGames.onCloudChanged(() => {
+      this.cloudChecked = false;
+      void this.syncCloud(true);
+    });
     void PlayGames.onSignInChanged(e => void this.onAuth(e));
     void PlayGames.isSignedIn().then(r => this.onAuth(r));
     void App.addListener('appStateChange', s => {
@@ -135,7 +139,7 @@ class GamesServices {
     const r = await PlayGames.signIn();
     this.setBusy(false);
     await this.onAuth(r, 'manual');
-    if (!r.signedIn && r.reason === 'unconfigured') this.host?.toast({ title: 'Google Play Games', detail: 'Not set up in this build yet.' });
+    if (!r.signedIn && r.reason === 'unconfigured') this.host?.toast({ title: serviceName, detail: 'Not set up in this build yet.' });
   }
   showAchievements() { void PlayGames.showAchievements(); }
   showLeaderboards() { void PlayGames.showLeaderboards(); }
@@ -143,7 +147,6 @@ class GamesServices {
   /** Settings "Sync now": read the cloud slot, then upload if local is ahead. */
   async syncNow() {
     await this.syncCloud(true);
-    if (this.status.signedIn && !this.status.cloud.offer) await this.upload('manual', true);
   }
 
   /**
@@ -191,7 +194,10 @@ class GamesServices {
   async keepLocal() {
     const offer = this.status.cloud.offer;
     if (!offer || !this.host) return;
-    storageSet(REPLACED_KEY, JSON.stringify({ at: Date.now(), device: offer.device, save: offer.save }));
+    if (!storageSet(REPLACED_KEY, JSON.stringify({ at: Date.now(), device: offer.device, save: offer.save }))) {
+      this.host.toast({ title: 'Cloud save', detail: 'Could not back up the cloud journey. Nothing was changed.' });
+      return;
+    }
     this.status.cloud.offer = undefined;
     this.state.cloud.cloudProgress = -1;
     this.persist();
@@ -211,7 +217,12 @@ class GamesServices {
   }
 
   private async onAuth(r: SignInResult, why: 'event' | 'resume' | 'manual' = 'event') {
-    const was = this.status.signedIn;
+    const was = this.status.signedIn && (!r.player || this.status.player?.id === r.player.id);
+    if (!r.signedIn || (r.player && this.status.player?.id !== r.player.id)) {
+      this.cloudChecked = false;
+      this.lastCloudCheck = 0;
+      this.status.cloud = { state: 'idle', lastSyncAt: 0 };
+    }
     this.status.signedIn = r.signedIn;
     this.status.reason = r.signedIn ? '' : r.reason ?? (r.available ? 'signed-out' : 'unavailable');
     if (r.player) this.status.player = r.player;
@@ -245,7 +256,7 @@ class GamesServices {
     const cur = this.copy(this.host.game);
     const t = detectTransitions(this.prev, cur);
     if (t.retreat) this.state.counters.retreats = (this.state.counters.retreats ?? 0) + 1;
-    if (t.offlineCollected) this.state.counters.offlineCollects = (this.state.counters.offlineCollects ?? 0) + 1;
+    // collectAway reports offline rewards directly, even when collected between ticks.
     this.prev = cur;
     this.evaluateNow();
     if (this.status.signedIn && now - this.state.cloud.lastUploadAt >= CLOUD_AUTOSAVE_MS) void this.upload('autosave');
@@ -274,10 +285,14 @@ class GamesServices {
     if (!manual && now - this.lastCloudCheck < RESUME_SYNC_MS) return;
     this.lastCloudCheck = now;
     this.setCloud({ state: 'syncing', message: undefined });
+    this.cloudChecked = false;
+    const player = this.status.player?.id;
     const r = await PlayGames.loadGame();
-    if (!r.ok) { this.setCloud({ state: 'error', message: 'Cloud save unavailable right now.' }); return; }
-    this.cloudChecked = true;
+    if (!this.status.signedIn || player !== this.status.player?.id) return;
+    if (!r.ok) { this.setCloud({ state: 'error', message: r.reason === 'icloud' ? 'Check iCloud sign-in and available storage.' : 'Cloud save unavailable right now.' }); return; }
     const env = r.found && r.data ? await decodeEnvelope(r.data) : null;
+    if (!this.status.signedIn || player !== this.status.player?.id) return;
+    this.cloudChecked = true;
     const plan = planSync(this.host.game, storageGet(SAVE_KEY), !!r.found, env);
     if (plan.verdict === 'refuse') {
       // A cloud save this version cannot read (e.g. written by a newer version): never overwrite it.
@@ -301,7 +316,7 @@ class GamesServices {
       if (this.offerToasted !== id) {
         this.offerToasted = id;
         if (this.ask) this.ask(offer);
-        else this.host.toast({ title: 'Two saves found', detail: 'Choose which journey to keep in Settings › Google Play Games.', tone: 'region' });
+        else this.host.toast({ title: 'Two saves found', detail: 'Choose which journey to keep in Settings › ' + serviceName + '.', tone: 'region' });
       }
       return;
     }
@@ -316,7 +331,7 @@ class GamesServices {
     if (!this.host || !this.status.signedIn || !this.cloudChecked || this.uploading || this.applying) return;
     // While the player still has to choose between two saves (or a cloud save is loading), upload nothing.
     if (this.status.cloud.offer) return;
-    if (why !== 'background') this.host.save();
+    if (why !== 'background' && !this.host.save()) return;
     const raw = storageGet(SAVE_KEY);
     if (!raw) return;
     const progress = progressMetric(this.host.game);
@@ -329,12 +344,13 @@ class GamesServices {
       const now = Date.now();
       const snap = buildSnapshot(this.host.game, this.state);
       const payload = await encodeEnvelope(raw, progress, now);
+      if (!this.cloudChecked || !this.status.signedIn || this.status.cloud.offer) return;
       const r = await PlayGames.saveGame(payload, `Region ${snap.farthest} · Party Lv ${snap.partyLevel}`, progress);
       this.state.cloud.lastUploadAt = now;
       if (r.ok) {
         Object.assign(this.state.cloud, { lastUploadHash: h, lastUploadProgress: progress, cloudProgress: progress, cloudModified: now, lastSyncAt: now });
         this.setCloud({ state: 'idle', lastSyncAt: now, message: undefined });
-      } else if (why === 'manual') {
+      } else {
         this.setCloud({ state: 'error', message: 'Cloud save failed. Will retry.' });
       }
       this.persist();

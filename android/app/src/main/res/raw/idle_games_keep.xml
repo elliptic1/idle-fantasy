@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PlayGamesPlugin resolves these by name, so release resource shrinking cannot trace them. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@bool/play_games_enabled,@string/game_services_project_id,@string/achievement_*,@string/leaderboard_*" />

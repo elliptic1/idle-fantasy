@@ -35,7 +35,7 @@ export function buildSnapshot(game: unknown, extra: Counters = { counters: {}, b
   const stats: Stats = {
     totalKills: Math.max(num(g.totalKills), num(c.totalKills)),
     bossesDefeated: Math.max(unlocked, num(g.bossesDefeated), num(c.bossesDefeated), 0),
-    towns: Math.max(num(c.towns), arr(g.journal?.towns).length, num(g.towns)),
+    towns: Math.max(num(c.towns), arr(g.journal?.towns).length, arr(g.world?.journal).filter(j => j?.kind === 'town' || j?.kind === 'port').length, num(g.towns)),
     maxHeroLevel: levels.length ? Math.max(...levels) : 0,
     partyLevel: levels.reduce((s, l) => s + l, 0),
     oceanCrossings: num(c.oceanCrossings),
@@ -45,7 +45,7 @@ export function buildSnapshot(game: unknown, extra: Counters = { counters: {}, b
     gearUpgraded: gear.filter(r => num(r?.level) > 1).length,
     retreats: num(c.retreats),
     offlineCollects: num(c.offlineCollects),
-    shards: Math.max(num(c.shards), typeof g.shards === 'number' ? g.shards : arr(g.shards).length),
+    shards: Math.max(num(c.shards), num(g.world?.shards), typeof g.shards === 'number' ? g.shards : arr(g.shards).length),
     spellsKnown,
     streakDays: num(c.streakDays),
     // 1.0: region number (1-based). Big World (save v4): `renown`, the highest danger level beaten

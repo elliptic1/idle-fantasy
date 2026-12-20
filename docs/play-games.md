@@ -1,4 +1,14 @@
-# Google Play Games Services (PGS v2)
+# Game Center and Google Play Games
+
+Release builds enable the shared game services module on both platforms. The stores have matching catalogs of 33 achievements and three high-score leaderboards. These are separate networks. Scores and cloud saves do not transfer between Apple and Google.
+
+## Apple
+
+The Game Center plugin in `ios/App/App/GameCenterPlugin.swift` uses GameKit authentication, native dashboards and best scores. App Store Connect identifiers use `com.tbse.idlefantasy.` followed by the Android resource name. Incremental progress uses the step total in `gamesConfig.ts`.
+
+The iCloud key-value store holds the compressed save under a per-Game-Center-player key. It requires iCloud sign-in. Writes are asynchronous and the local save remains playable offline. Saves of 1,000,000 bytes or more are refused. Test handoff between devices with the same Game Center and iCloud accounts. Check the achievements and boards in the Game Center sandbox before submitting them for review with the production version.
+
+## Android
 
 Idle Fantasy uses Play Games Services v2 for **achievements**, **leaderboards** and **cloud save** (Saved Games).
 It is optional and never in the way. The game works fully offline, signed out, on the web build, and in builds where Play Games hasn't been configured yet.
@@ -11,11 +21,11 @@ It is optional and never in the way. The game works fully offline, signed out, o
 | Tolerant game-state snapshot, the progress metric, and transition detection | `src/games/snapshot.ts` |
 | Pure evaluator: idempotent unlocks, offline queue, score throttle | `src/games/evaluator.ts` |
 | Cloud-save envelope (gzip + base64) and conflict rules | `src/games/cloud.ts` |
-| JS bridge to the native plugin (never throws, never hangs, no-op off Android) | `src/games/plugin.ts` |
+| JS bridge to the native plugin (never throws, never hangs, no-op on web) | `src/games/plugin.ts` |
 | Orchestration: 5 s snapshot tick, sign-in state, flush, cloud sync and autosave | `src/games/service.ts` |
 | Settings block (avatar and name, sign in, Achievements/Leaderboards, cloud status, Sync now, Load cloud save) | `src/games/settingsRow.ts`, `src/games/games.css` |
 | Native Capacitor plugin `PlayGames` (Java, same pattern as `BillingPlugin`) | `android/app/src/main/java/com/tbse/idlefantasy/PlayGamesPlugin.java` |
-| Ids (project id 804494729152 set; achievement/leaderboard ids are placeholders until Play Console has them) | `android/app/src/main/res/values/games_ids.xml` |
+| Ids (project id 804494729152 set; achievement and leaderboard IDs from Play Console) | `android/app/src/main/res/values/games_ids.xml` |
 | Import/verify ids from Play Console | `scripts/import-games-resources.ts` |
 | Icons and CSVs for Play Console | `scripts/render-games-icons.ts` → `docs/play-games/` |
 | Tests | `tests/games.test.ts` |
@@ -29,20 +39,20 @@ Hook points in existing files (kept minimal for easy merges):
   - `<meta-data android:name="com.google.android.gms.games.APP_ID" android:value="@string/game_services_project_id"/>`.
   - A `tools:node="remove"` entry for the SDK's `PlayGamesInitProvider`. Otherwise it would auto-initialize PGS at process start even with a placeholder id. `MainActivity` calls `PlayGamesPlugin.initialize(this)` instead, which runs `PlayGamesSdk.initialize()` only for a real numeric id. It runs before `super.onCreate`, so v2's automatic launch sign-in still happens.
 
-No other game code calls into this module. Most achievements are **derived from a snapshot of the live save every 5 seconds**, so the game doesn't need event hooks for them.
+Most achievements are **derived from a snapshot of the live save every 5 seconds**, so the game doesn't need event hooks for them.
 
 ### Behaviour
 
 - **Sign-in.** v2 signs the player in automatically at launch and shows only Play's small "Welcome back" banner. There is no blocking prompt. If the automatic attempt fails or the player declines, Settings › Google Play Games shows a **Sign in to Google Play Games** button, which calls `signIn()`.
 - **Never blocks.** Every native call resolves with `{signedIn:false}` or `{ok:false}` on failure. A native watchdog resolves after 30 s, and the JS side has its own timeout too. Nothing awaits Play Games on the game's main path.
-- **Off by default (build flags).** Play Games needs two switches: gradle `-PplayGames=on`, which sets the `play_games_enabled` bool resource, and `VITE_PLAY_GAMES=1` for the web layer (settings row and service start). Without both, nothing initializes. The Play build (`.github/workflows/play-internal.yml`) sets both since 2026-12-15; local and debug builds stay off unless you pass them. Project id 804494729152 (Cloud project idle-fantasy-517001) is in games_ids.xml.
+- **Off by default (build flags).** Play Games needs two switches: gradle `-PplayGames=on`, which sets the `play_games_enabled` bool resource, and `VITE_PLAY_GAMES=1` for the web layer (settings row and service start). Without both, nothing initializes. The Play build (`.github/workflows/release.yml`) sets both since 2026-12-15; local and debug builds stay off unless you pass them. Project id 804494729152 (Cloud project idle-fantasy-517001) is in games_ids.xml.
 - **Unconfigured builds.** While the flag is off or `game_services_project_id` is a placeholder (not numeric), `PlayGamesPlugin.isConfigured()` is false. `PlayGamesSdk.initialize` is never called, the plugin logs once (`PlayGames: Play Games not configured`), and all calls return `reason:"unconfigured"`. An achievement or leaderboard whose id is still a placeholder returns `reason:"unknown-id"` and stays queued locally.
 - **Idempotent achievements.** Unlocked keys are remembered in localStorage `idle-fantasy.games`. Play is called only until it confirms. Incremental achievements use `setStepsImmediate`, which is idempotent.
 - **Offline queue.** Unlocks and scores made offline or signed out stay queued. They are flushed when sign-in succeeds, on resume, and on every tick while signed in.
 - **Leaderboard throttle.** At most one submission per leaderboard per 60 s, and only when the score beats the last one submitted.
 - **Silent first run.** The first evaluation on an existing save unlocks earlier progress without toasts. They are still sent to Play.
 - **Toasts.** Signed-in players get Play's own unlock popup. Otherwise the game shows a small in-game notice: `Achievement: <name>`.
-- **Web build.** Everything no-ops. Settings shows "Google Play Games · Android only". Achievements are still tracked locally.
+- **Web build.** Everything no-ops. Settings shows "Google Play Games · Game services unavailable". Achievements are still tracked locally.
 
 ## Resource-name mapping (mechanical)
 
@@ -141,14 +151,9 @@ Derived without hooks:
 - **When it syncs**: after sign-in, on app resume (at most once a minute), and on **Sync now**. None of these block the UI.
 - **Autosave**: every 3 minutes while signed in and the save changed, and when the app goes to the background. It never overwrites a cloud save with more progress, and it only uploads after the cloud slot has been read this session.
 
-## Hooks to wire after the Big World merge
+## World events
 
-`big-world` adds an event bus (`src/bigworld/events.ts`, `WorldEvents`). `gamesServices.onGameEvent(type, payload)` already understands those event names and payloads. After the merge, subscribe once (e.g. in `main.ts`, where the world is created):
-
-```ts
-for (const t of ['sea_monster_killed', 'kill', 'region_entered', 'town_arrived', 'port_arrived', 'boss_defeated', 'ocean_crossed', 'shard_found'] as const)
-  world.events.on(t, e => gamesServices.onGameEvent(t, e));
-```
+The game subscribes to the following world events in `main.ts`. Offline rewards are reported directly by `collectAway` because a claim can happen between ticks.
 
 | Event | Feeds |
 |---|---|
@@ -158,18 +163,16 @@ for (const t of ['sea_monster_killed', 'kill', 'region_entered', 'town_arrived',
 | `sea_monster_killed {monsterType}` | `first_sea_monster`, and `first_kraken` when `monsterType` contains "kraken" |
 | `boss_defeated {sea, name}` | `bossesDefeated` (Kraken Matriarch also counts for `first_kraken`) |
 | `shard_found {counted, total}` | `first_shard` |
-| `retreat` / `wipe` (not on the bus yet) | `first_retreat`. 1.0 detects retreats from the save. Re-check this heuristic on Big World, where `kills`/`unlocked` change meaning. |
-
-Also re-check after the merge:
-- `snapshot.ts` reads `unlocked`, `region`, `kills`, `heroes`, `gear`, `goldTotal`, `xpTotal`, `totalKills` and `pending` structurally. Missing fields are tolerated, but on Big World (v3 save), `bossesDefeated` and `farthest` should come from events or new save fields rather than `unlocked`.
-- Optionally move `idle-fantasy.games` into `moduleState(g, 'games', …)` (big-world `economy.ts`). It is device-local metadata, so keeping it separate is fine.
-- `FIRST_SPELL_LEVEL` in `snapshot.ts` mirrors `content.ts` `SPELLS`.
+| `retreat` | `first_retreat` when the party retreats from a guardian |
+| `offline_collected` | `first_offline_reward` |
 
 ## Debug builds
 
 The debug variant is `com.tbse.idlefantasy.debug`. Sign-in only works there if Play Console has an extra Android credential for that package, signed with the debug keystore's SHA-1 (`keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`). Without it, sign-in quietly returns `signedIn:false`. Release testing uses the real package.
 
-## Play Console: what a browser agent must do
+## Play Console setup reference
+
+The existing project has credentials, testers, Saved Games enabled and draft resources. Do not recreate it. Use the following checklist only for a fresh setup.
 
 Known facts:
 - Package: `com.tbse.idlefantasy`.

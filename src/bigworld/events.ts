@@ -14,6 +14,7 @@ export interface WorldEvents {
   npc_met: { castleId: string; role: 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board' | 'quest' | 'local' | 'healer'; name: string };
   town_visited: { id: string; name: string; regionId: number; port: boolean };
   wreck_cleared: { id: string; name: string; regionId: number };
+  retreat: { id: string };
   boss_defeated: { id: string; name: string; regionId: number; sea: boolean; level: number; dungeon?: string };
   ocean_crossed: { distance: number };
   /** A maker gave the party a vehicle (bigworld/vehicle-quests.ts): the canoe, ship or airship. */

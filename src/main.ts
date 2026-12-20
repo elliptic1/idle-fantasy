@@ -2507,7 +2507,7 @@ function showSettings() {
   privacy.href = 'https://elliptic1.github.io/idle-fantasy/privacy.html';
   privacy.target = '_blank';
   privacy.rel = 'noopener noreferrer';
-  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy ' + appVersionLabel + ' · free to play, no ads, no accounts. Optional purchases on Android only.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
+  body.append(privacy, node('p', 'panel-meta', 'Idle Fantasy ' + appVersionLabel + ' · free to play, no ads, no account required. Optional purchases on mobile.' + (analyticsLive ? ' Anonymous usage stats (Google Analytics for Firebase) help improve the game and never include personal info.' : '')));
   // music-themes: audition overlay, debug builds / ?music-debug only.
   void musicLabAllowed().then(ok => { if (ok) body.append(button('Music lab', 'nav-action', () => { sheet.close(); openMusicLab(); }), ...weatherDebugButtons(button), button('Rotate sun', 'nav-action', () => showNotice({ title: cycleLight(), detail: 'Enhanced 3D lighting preview' }))); });
   content.append(body);
@@ -2542,6 +2542,7 @@ function collectAway() {
   const p = game.pending;
   if (!p) return;
   journalAway(p);
+  if (PLAY_GAMES_ENABLED) gamesServices.onGameEvent('offline_collected');
   const found = collect(game) ?? [];
   analytics.idleReturn({ seconds: p.seconds, effective: p.effective, xp: p.xp, gold: p.gold, loot: p.loot.length, capped: p.capped });
   save();
@@ -3235,5 +3236,11 @@ void shop.start();
 // test purchase. The web bundle is shared by both APKs, so the app id decides (never the Play build).
 if (import.meta.env.DEV) shop.dev = true;
 else if (Capacitor.getPlatform() === 'android') void App.getInfo().then(i => { shop.dev = isDevApp(i.id); if (panel === 'gems') showGems(); }).catch(() => { /* release behaviour */ });
-if (PLAY_GAMES_ENABLED) gamesServices.start({ game, save, toast: showNotice });
+if (PLAY_GAMES_ENABLED) {
+  gamesServices.start({ game, save, toast: showNotice });
+  for (const event of ['region_entered', 'town_arrived', 'port_arrived', 'boss_defeated',
+    'ocean_crossed', 'sea_monster_killed', 'shard_found', 'retreat'] as const) {
+    world.events.on(event, data => gamesServices.onGameEvent(event, data));
+  }
+}
 requestAnimationFrame(frame);
