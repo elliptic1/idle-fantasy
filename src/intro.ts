@@ -1,6 +1,9 @@
 // Title screen and story prologue for Idle Fantasy.
 // All art is procedural 16-bit style pixel work drawn into small canvases
 // that the browser scales up with nearest-neighbour filtering.
+import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { version as pkgVersion } from '../package.json';
 import { SplashGate } from './splash';
 import './intro.css';
 
@@ -779,7 +782,10 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   const logoBot = renderText('FANTASY', { scale: 3, fill: LOGO_GOLD, outline: hex('#2b0f2e'), shadow: hex('#0c0516'), shadowOffset: 2, bevel: true, tracking: 2 });
   const subtitle = renderText('A PIXEL QUEST', { fill: ['#e9ddff', '#c7b3f2', '#a68be0'].map(hex), outline: hex('#1a0f30'), shadow: hex('#07040f'), shadowOffset: 1, tracking: 1 });
   const prompt = renderText(promptText, { fill: ['#ffffff', '#fff1cf', '#ffd98f'].map(hex), outline: hex('#1a0f28'), shadow: hex('#07040f'), shadowOffset: 1, tracking: 1 });
-  const version = smallText('V1.0', ['#b6acd6', '#9a8fbd'].map(hex), hex('#120c22'));
+  // The installed app's real version (CI stamps it per release); package.json's floor on web.
+  const versionArt = (v: string) => smallText('V' + v, ['#b6acd6', '#9a8fbd'].map(hex), hex('#120c22'));
+  let version = versionArt(pkgVersion);
+  if (Capacitor.isNativePlatform()) void App.getInfo().then(i => { if (disposed) return; version = versionArt(i.version); if (reduced && mode !== 'wait') draw(0); }).catch(() => {});
 
   const LOGO_Y = 44;
   const topX = Math.round((TW - logoTop.w) / 2);
