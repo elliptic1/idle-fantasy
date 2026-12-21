@@ -2,7 +2,7 @@
 // where they're going, and they should all be doing different jobs on the boat"): boarding from the
 // shore, under way, turning both ways, day and night, a lake in the canoe, and landfall. Also times
 // World.draw and the boat's own draw at sea (perf.step 1 and 3).
-//   PLAYWRIGHT=... [ONLY=sea|lake|perf] node tools/sea-shot.mjs [outdir] [tag]
+//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight] node tools/sea-shot.mjs [outdir] [tag]
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
 import { storyRoute } from '../../src/bigworld/story-route';
@@ -78,7 +78,26 @@ const time = (n: number) => {
   const b = Math.min(bench(), bench(), bench());
   return { draw: +((a + c) / 2).toFixed(3), boat: +b.toFixed(3), boatT: W.boatT };
 };
-if (ONLY !== 'lake') {
+/** A fight where the party floats: easing in, staged, and easing out again (heroes stay in the vessel). */
+const fight = (label: string, group: boolean) => {
+  const look = (k: number) => ({ archetype: k, hue: 200 + k * 30, size: group ? 1 : 2, seed: 7 + k });
+  W.startBattle({ p: w.ahead(3), look: look(3), name: 'Foe', boss: false, level: 30, ...(group ? { group: [0, 1, 2].map(k => ({ look: look(k), name: 'Foe', side: (k - 1) * 1.4, fwd: 1.9, level: 30 })) } : {}) });
+  const b = W.battle, play = (n: number) => { for (let k = 0; k < n; k++) { if (!W.battle) calm(); w.update(DT, 0); w.draw(); } };   // the stage eases as it is drawn
+  for (const m of b.foes) m.hp = m.max = 1e9;
+  b.hp = b.max = 1e9;
+  play(9); grab(`${label} in`);
+  for (let k = 0; k < 4; k++) { play(22); grab(`${label} ${k}`); }
+  info[label] = { boat: W.boat, vessel: W.vessel };
+  W.battle = null; play(10); grab(`${label} out`); play(30); grab(`${label} after`);
+};
+if (ONLY === 'fight') {
+  const s = edge(shore, 3); go(s.p, s.f, to); step(150);
+  // Held afloat out at sea (boarding itself needs a harbour and a voyage): only the fight's picture matters here.
+  for (const h of g.heroes) h.level = 400;
+  const afloat = (vessel: string) => { W.updateBoat = (dt: number) => { W.boat = true; W.vessel = vessel; W.boatT = 1; W.deckScene(dt); }; step(20); };
+  afloat('ship'); fight('ship lone', false); fight('ship group', true); hour(23); step(2); fight('ship night', false); hour(11); step(2);
+  afloat('canoe'); fight('canoe', false);
+} else if (ONLY !== 'lake') {
 // 1. Out at sea on the stretch's great circle.
 const s0 = edge(shore, 3);
 go(s0.p, s0.f, to);
@@ -119,7 +138,7 @@ for (let k = 0; k < 5; k++) { step(4); grab(`boarding ${k + 2}`); }
 step(90); grab('away again');
 }
 // 7. A lake in the canoe: the nearest lake round home (the walking chart's water kinds), crossed.
-const lake = ONLY !== 'sea' && (() => {
+const lake = ONLY !== 'sea' && ONLY !== 'fight' && (() => {
   const home: V3 = g.world!.p;
   for (let r = 0; r <= 3000; r += 80) for (let a = 0; a < 12; a++) {
     const q = walk(home, tangent(home, [Math.cos(a * 0.52), Math.sin(a * 0.52), 0.3]), r);

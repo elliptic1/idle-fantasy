@@ -2,7 +2,7 @@
 // class, the same one every time, and every party fills all four.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crewRoles, crewSpots, ROLES, type DeckScene } from '../src/bigworld/deck';
+import { crewRoles, crewSpots, fightSpot, ROLES, type DeckScene } from '../src/bigworld/deck';
 import { JOB_IDS } from '../src/jobs/data';
 
 const job = (id: string) => JOB_IDS.indexOf(id as typeof JOB_IDS[number]);
@@ -40,4 +40,15 @@ test('airship stations turn with the bow through a full circle and stay distinct
     if (i === 54) assert.ok(seats[3].x < seats[0].x);
   }
   assert.ok(stern[3].y < stern[0].y);
+});
+
+test('a fight afloat keeps every hero on the deck: arcs, group lines and runs at the foe alike', () => {
+  for (const [kind, x0, x1, y0, y1] of [['ship', 20, 160, 200, 250], ['canoe', 20, 160, 212, 254]] as const) {
+    for (let x = 0; x <= 180; x += 6) for (let y = 140; y <= 260; y += 6) for (const clock of [0, 0.9, 2.8]) {
+      const q = fightSpot(kind, x, y, clock);
+      assert.ok(q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1, `${kind} ${x},${y} -> ${q.x},${q.y}`);
+    }
+    const line = [36, 70, 110, 144].map(x => fightSpot(kind, x, 244, 0).x);
+    for (let i = 1; i < 4; i++) assert.ok(line[i] - line[i - 1] > 20, `${kind} heroes stay apart`);
+  }
 });

@@ -64,7 +64,7 @@ import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './big
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
 import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
-import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
+import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
@@ -5788,12 +5788,15 @@ export class World {
         this.drawAirship(at, bs, hs);
       } else if (this.boatT > 0.5) {
         // At sea (t373u): while a fight is staged the battle party stands in for the little crew, so
-        // the boat and its riders fade out as the stage comes in and back in as it leaves.
+        // the boat and its riders fade out as the stage comes in and back in as it leaves. The battle
+        // party stands on the vessel's own deck, drawn at the stage's size (deck.ts drawFightDeck).
         const bs = proj(pc.x, pc.y), spots = crewSpots(this.deck ?? this.deckScene(0), this.deckSpots);
         if (bs) for (let i = 0; i < 4; i++) this.heroAt[i] = { x: bs.x + spots[i].x * hs, y: bs.y + spots[i].y * hs, d: bs.d };
         const crew = b && this.peacefulView ? 0 : 1 - sf;
         if (crew > 0.01) this.drawBoat(at, bs, hs, crew);
         // Just after a fight: the battle party eases back toward its seats and fades as the boat returns.
+        const fightDeck = (near: boolean) => { ctx.globalAlpha = sf; drawFightDeck(ctx, this.vessel, this.clock, this.light.night > 0.5, near); ctx.globalAlpha = 1; };
+        if (!b && sf > 0.01 && bs) at({ x: 0, y: 0, d: bs.d }, 1, () => fightDeck(false), 0, true);
         if (!b && sf > 0.01 && bs) for (let i = 3; i >= 0; i--) {
           const ls = this.lastStage[i], seat = this.heroAt[i];
           if (!ls || !seat) continue;
@@ -5804,6 +5807,7 @@ export class World {
             ctx.globalAlpha = 1;
           }, 0, true);
         }
+        if (!b && sf > 0.01 && bs) at({ x: 0, y: 0, d: bs.d }, 1, () => fightDeck(true), 0, true);
       } else {
         // The loose camera (loosecam.ts): the party's body may face across or toward the screen. The
         // formation is laid out along the body's facing (rotated by beta from the camera's forward), and
@@ -6668,6 +6672,15 @@ export class World {
     const light: ShadowLight = spell || this.inside ? { kind:'lamp', ul:0, ud:0, len:0, a:.46 }
       : this.shadowLight ?? { kind:'sun', ul:.8, ud:.6, len:.72, a:.3 };
     spellUnder(ctx, W, H);
+    // Afloat (Todd 2026-12-21: "they should still be inside the boat"): the fight is fought from the deck.
+    const afloat = !this.inside && !this.flight && this.boatT > 0.5 ? this.vessel : null;
+    const fightDeck = (near: boolean) => {
+      if (!afloat) return;
+      ctx.save(); ctx.globalAlpha *= k;
+      drawFightDeck(ctx, afloat, this.clock, this.light.night > 0.5, near);
+      ctx.restore();
+    };
+    fightDeck(false);
     const objs: { y: number; draw: () => void }[] = [];
     const grp = b.foes.length > 1;
     const beat = b.foe.boss && b.done > 0 ? b.done / VICTORY_BEAT : 1;
@@ -6706,7 +6719,7 @@ export class World {
     // Heroes: party.ts formation units mapped onto the stage (the arc, or the low line for groups).
     // Victory: every won fight ends with each hero's own dance (party.ts, GB-136), carried on as the camera eases out.
     for (let i = 0; i < 4; i++) {
-      const to = stageFeet(partySide(i), partyFwd(i, b));
+      const spot = stageFeet(partySide(i), partyFwd(i, b)), to = afloat ? fightSpot(afloat, spot.x, spot.y, this.clock) : spot;
       const from = this.heroAt[i];
       const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
       const k0 = this.inside ? 1 : this.camera.heroScale;
@@ -6727,6 +6740,7 @@ export class World {
       gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:this.perf.lvl, lamp:spell?.ground ?? {x:90,y:225} });
     } catch (err) { fallback(err); }
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
+    fightDeck(true);
     if (spell) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';

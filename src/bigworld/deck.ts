@@ -540,3 +540,44 @@ export function drawDeck(ctx: Ctx, s: DeckScene, occupied = true) {
   ctx.restore();
   ctx.globalAlpha = a0;
 }
+
+// ---- fights afloat -----------------------------------------------------------------------------------
+// A fight at sea is fought from the vessel: it lies broadside under the battle party, its far rail to
+// the foes in the water. The heroes keep to the deck (a run at a foe ends at the rail), and the near
+// side is drawn again over their feet, so they stand in the boat and not on it.
+/** Stage placement (canvas px): the waterline's centre, the scale, and the height the feet are at. */
+const BERTH = { ship: { x: 86, y: 242, k: 1.4, z: SHIP.deck }, canoe: { x: 90, y: 243, k: 2, z: CANOE.deck - 3 } } as const;
+const hullOf = (kind: Vessel) => kind === 'ship' ? SHIP : CANOE;
+const fightBob = (kind: Vessel, clock: number) => Math.round(Math.sin(clock * (kind === 'ship' ? 1.7 : 2.6)));
+/** The hull's half width at y along the keel. */
+function halfAt(h: Hull, y: number) {
+  const r = h.ring;
+  for (let k = 0; k + 1 < r.length; k++) {
+    const [x0, y0] = r[k], [x1, y1] = r[k + 1];
+    if (y1 > y0 && y >= y0 && y <= y1) return x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+  }
+  return 0;
+}
+/** A battle spot (canvas px) kept on the deck of the vessel, riding its bob. */
+export function fightSpot(kind: Vessel, x: number, y: number, clock: number) {
+  const b = BERTH[kind], h = hullOf(kind), end = 9;
+  const along = Math.min(h.bow - end, Math.max(h.stern + end, (x - b.x) / b.k));
+  const half = Math.max(0, halfAt(h, along) - 3) * K, mid = b.y - b.z * b.k;
+  return { x: Math.round(b.x + along * b.k), y: Math.round(Math.min(mid + half * b.k, Math.max(mid - half * b.k, y))) + fightBob(kind, clock) };
+}
+/** The vessel under the battle party (`near`: only its near side, drawn after the heroes), in canvas px. */
+export function drawFightDeck(ctx: Ctx, kind: Vessel, clock: number, night: boolean, near: boolean) {
+  const b = BERTH[kind], h = hullOf(kind);
+  V.c = 0; V.s = 1;   // broadside, the bow to the right
+  ctx.save();
+  ctx.translate(b.x, b.y + fightBob(kind, clock));
+  ctx.scale(b.k, b.k);
+  if (near) {
+    ctx.beginPath();
+    ctx.moveTo(h.bow + 4, 40); ctx.lineTo(h.stern - 4, 40);
+    for (let y = h.stern; y <= h.bow; y += 2) ctx.lineTo(y, halfAt(h, y) * K - h.rail - 1);
+    ctx.closePath(); ctx.clip();
+  } else wake(ctx, h, clock, false);
+  cached(ctx, `hull|${kind}|18|${night ? 1 : 0}`, -90, -70, 180, 110, c => hull(c, h, night));
+  ctx.restore();
+}
