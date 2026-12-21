@@ -301,3 +301,43 @@ test('opening in the shallows shows wading depth before the first update', async
   assert.equal(reopened.w.travelMode, 'wade');
   assert.equal(g.world!.ship?.h, a.id);
 });
+
+test('live: a swipe or a tap steers the ship, the coast stops it, and it then sails on to its harbour', async () => {
+  const { a, b, A, B } = fixture();
+  const g = game(A, walk(B, tangent(A, B), 40).p);
+  g.world!.ship = { h: a.id, p: A };
+  const { w, W } = await live(g);
+  for (let i = 0; i < 20 && !g.world!.voyage; i++) w.update(0.25, 0);
+  const save = g.world!, v = save.voyage!, dest = save.dest;
+  assert.ok(v);
+  // Out at sea.
+  save.p = v.route[Math.floor(v.route.length / 2)];
+  w.update(0.05, 0);
+  const course = save.f, from = save.p;
+  for (let i = 0; i < 8; i++) w.update(0.25, 1);
+  const steered = save.f;
+  assert.ok(angle(steered, course) > 0.5, 'the course does not overwrite the swipe');
+  w.update(0.25, 0);
+  assert.ok(angle(save.f, steered) < 0.01, 'keeps the new heading after release');
+  assert.ok(tiles(from, save.p) > 0.5, 'sails while steered');
+  assert.equal(save.dest, dest, 'the destination stays');
+  const back = walk(save.p, save.f, -200).p;
+  w.headToward(back, 'the water', false, {});
+  w.update(0.25, 0);
+  assert.ok(angle(save.f, tangent(save.p, [back[0] - save.p[0], back[1] - save.p[1], back[2] - save.p[2]])) < 0.05, 'a tap turns it too');
+  assert.equal(save.dest, dest);
+  for (let i = 0; i < 30; i++) w.update(0.25, 0);
+  assert.equal(W.shipManual, false, 'back on course');
+  assert.equal(v.to.h, b.id);
+  assert.ok(tiles(v.route[v.route.length - 1], B) < 1, 'the new course ends at the harbour');
+  // Steered at the shore: it never leaves the water.
+  save.p = v.route[v.route.length - 2];
+  w.update(0.05, 0);
+  assert.ok(WATER[W.chart.tileAt(save.p)], 'afloat off the dock');
+  w.headToward(walk(B, tangent(save.p, [B[0] - save.p[0], B[1] - save.p[1], B[2] - save.p[2]]), 30).p, 'over there', false, {});
+  for (let i = 0; i < 20; i++) { w.update(0.25, 0); assert.ok(WATER[W.chart.tileAt(save.p)], 'stops at the coast'); }
+  // Let go: it docks.
+  for (let i = 0; i < 300 && save.voyage; i++) w.update(0.25, 0);
+  assert.equal(save.voyage, undefined, 'docked');
+  assert.equal(save.ship?.h, b.id);
+});

@@ -62,7 +62,7 @@ import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './
 import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
-import { AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
+import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
@@ -667,6 +667,8 @@ export class World {
   private seaHit: { id: string; t: number; best: number } | null = null;
   /** Across the water on foot (acrossOnFoot): the destination, the nearest the party got, and free seconds since. */
   private across: { id: string; best: number; secs: number } | null = null;
+  /** The player is steering the ship (sail): the voyage's course waits until IDLE_AUTOPILOT after the last swipe. */
+  private shipManual = false;
   /** Seconds the live voyage has been held up by the coast (sail: then it sails straight on). */
   private sailHeld = 0;
   /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
@@ -1280,6 +1282,14 @@ export class World {
    * is a new order and ends a steering hold.
    */
   headToward(target: V3, name: string, keepDest = false, hold?: { to?: boolean }) {
+    // At sea a tap on the view turns the ship; the voyage and its destination stay.
+    if (hold && this.aboard) {
+      const w = this.game.world!;
+      if (!WATER[this.chart.tileAt(w.p)]) return;   // still casting off
+      this.steerShip(tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]));
+      this.signals.toast({ title: `Heading for ${name}`, detail: `The ship holds this way for a moment, then sails on to ${w.voyage!.name}.` });
+      return;
+    }
     if (!keepDest) this.clearDestination();
     const p = this.pos;
     const f = tangent(p, [target[0] - p[0], target[1] - p[1], target[2] - p[2]]);
@@ -1441,7 +1451,7 @@ export class World {
         else if (!tickHold(hold, dt, !!this.battle || !!this.opening || this.resting || this.campScene.shown)) this.endHold('the held heading ran out');
       }
     }
-    if (steer && !this.flight) {
+    if (steer && !this.flight && !this.aboard) {
       // Drag steers the heading; the intended great circle follows it.
       this.manualUntil = this.clock + IDLE_AUTOPILOT;
       this.steerAt = this.clock;
@@ -1471,9 +1481,9 @@ export class World {
     // drag turned it too; the chase camera then swung round while the camp stayed fixed on screen.
     const campHold = !this.inside && this.campScene.shown;
     if (turnBy && !campHold) w.f = turn(w.p, w.f, turnBy);
-    if (steer && !this.flight && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
+    if (steer && !this.flight && !this.aboard && !campHold) { this.pole = norm(cross(w.p, w.f)); w.pole = this.pole; }
     // A drag that really turns the party is a steer: it holds that heading (a new steer replaces the old).
-    if (steer && !this.flight) {
+    if (steer && !this.flight && !this.aboard) {
       const was = this.dragTurn;
       this.dragTurn += Math.abs(turnBy);
       if (!campHold && this.dragTurn >= STEER_MIN_TURN) {
@@ -1484,7 +1494,7 @@ export class World {
 
     this.moving = false;
     if (this.flight) this.updateFlight(dt, steer);
-    else if (this.aboard) { if (!this.battle && !this.opening && !this.vscene && this.clock >= this.pauseUntil) this.sail(dt); }
+    else if (this.aboard) { if (!this.battle && !this.opening && !this.vscene && this.clock >= this.pauseUntil) this.sail(dt, steer); }
     else if (!this.battle && !this.resting && !this.opening && !this.vscene && this.clock >= this.pauseUntil) {
       // Terrain and slope slow the walk (design §2.5.2): snow, marsh and fords are heavy going; climbing costs.
       const a0 = this.chart.altAt(w.p), a1 = this.chart.altAt(walk(w.p, w.f, 1).p);
@@ -3725,13 +3735,45 @@ export class World {
     this.signals.save();
   }
 
+  /** The player turns the ship to heading f; the voyage's own course waits (sail). */
+  private steerShip(f: V3) {
+    this.shipManual = true;
+    this.manualUntil = this.clock + IDLE_AUTOPILOT;
+    this.steerAt = this.clock;
+    this.game.world!.f = f;
+  }
   /**
    * Under sail: along the voyage's waypoints, round any coast on the way (the grid behind the route is
    * coarse); held up by the coast for a while, it sails straight on (ports.ts sailOn), so a voyage
    * always gets in. At the far harbour the ship docks.
    */
-  private sail(dt: number) {
+  private sail(dt: number, steer = 0) {
     const w = this.game.world!, v = w.voyage!;
+    // A swipe steers the ship like the airship (Todd 2026-12-21): it keeps to open water, and a few
+    // seconds after the last swipe the course to the harbour is planned again from where it is.
+    // At the dock (still on the shore tile) the ship casts off first.
+    if (steer && WATER[this.chart.tileAt(w.p)]) this.steerShip(turn(w.p, w.f, steer * TURN_RATE * dt));
+    if (this.shipManual && this.clock < this.manualUntil) {
+      const step = SPEED * SHIP_SPEED * dt, next = walk(w.p, w.f, step);
+      if (WATER[this.chart.tileAt(next.p)]) {   // ponytail: stops at the shore; no sliding along the coast
+        w.p = next.p; w.f = next.f;
+        this.game.distance += step * 4;
+        this.moving = true;
+      }
+      this.pole = norm(cross(w.p, w.f)); w.pole = this.pole;
+      return;
+    }
+    if (this.shipManual) {
+      this.shipManual = false; this.sailHeld = 0;
+      const here = atSea(this.game.seed, w.p) ?? anchorage(this.game.seed, w.p), to = harbourOf(this.game.seed, v.to);
+      const route = here && to ? seaRoute(this.game.seed, here, to) : null;
+      if (route) {
+        // Waypoints are coarse: do not sail back out to one the ship is already past.
+        while (route.length > 2 && angle(w.p, route[1]) <= angle(route[0], route[1])) route.shift();
+        v.route = route;
+      }
+      this.decide('sea', `steered at sea: ${route ? `a new course to ${v.name}` : `back to the old course to ${v.name}`}`);
+    }
     while (v.route.length > 1 && angle(w.p, v.route[0]) * RADIUS < 2) v.route.shift();
     const target = v.route[0] ?? v.to.p;
     if (v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
