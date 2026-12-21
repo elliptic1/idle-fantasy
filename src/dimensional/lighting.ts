@@ -80,6 +80,8 @@ export class Lighting {
     lightDir: { value: new T.Vector3() },
     env: { value: new T.Vector4() },
     weather: { value: new T.Vector4() },
+    /** Water ripple phases (radians) at the party, wrapped: sin() of a far-off tile's phase differs by GPU. */
+    ripple: { value: new T.Vector2() },
     source: { value: new T.Vector3() },
     near: { value: 0 },
   };
@@ -150,7 +152,9 @@ export class Lighting {
       shader.fragmentShader =
         vary +
         `uniform vec3 lightDir, source; uniform sampler2D sky; uniform float detail, battle, near;
-        uniform vec4 env, weather;\n` +
+        uniform vec4 env, weather; uniform vec2 ripple;
+        // Ripple crest covered from cycle 0 to u: each cycle's first .164 is crest.
+        float crests(float u) { return floor(u)*.164+min(fract(u),.164); }\n` +
         shader.fragmentShader.replace(
           'gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );',
           `
@@ -172,6 +176,9 @@ export class Lighting {
         vec2 p = site.xz + weather.zw;
         float cloud = smoothstep(.43,.9,sin(p.x*.26+t*.13)*cos(p.y*.19+t*.08));
         float dark = shade + ((1.-facet)*.105 + max(0.,weather.y)*.045)*facetK + weather.x*cloud*.12;
+        // Water ripples: their phase, and how many a pixel and a half spans (px; taken here, outside the branches).
+        float ph = site.z*16.+ripple.y+sin(site.x*6.+ripple.x);
+        float px = max(fwidth(ph)*1.5/6.2832,.01), calm = 1.-smoothstep(.2,.5,px);
         vec3 tint = vec3(.028,.034,.09);
         if (weather.y < -.1 && N.y>.72 && surfaceType<.5 && fract(sin(dot(floor(p*5.),vec2(12.9898,78.233)))*43758.5453)<-weather.y*.64) {
           tint = vec3(.8,.9,1.); dark = -weather.y*.37*(1.-shade);
@@ -180,14 +187,18 @@ export class Lighting {
         } else if (surfaceType > 1.8) {
           tint = vec3(1.,.18,.015); dark = .23+.065*sin(t*4.+site.x*5.);
         } else if (surfaceType > .8 && shade < .01) {
-          float wave = sin(p.y*16.+t*2.4+sin(p.x*6.+t));
+          // Crests averaged over the ripples in the pixel: a plain on/off test per pixel drew zigzag moire
+          // across the middle distance (Todd 2026-12-21). Past half a ripple a pixel: none.
+          float c0 = fract(ph/6.2832-.168)-px*.5, c1 = c0+px;
+          float crest = calm*.22*(crests(c1)-crests(c0))/px;
           if (detail > .5) {
             vec2 uv = gl_FragCoord.xy/vec2(180.,320.);
-            uv.y = clamp(1.24-uv.y+.012*wave,.52,.95);
+            uv.y = clamp(1.24-uv.y+.012*sin(ph)*calm,.52,.95);
             tint = pow(texture2D(sky,uv).rgb,vec3(2.2));
             dark = .24;
           }
-          if (wave > .87) { tint = vec3(.52,.84,1.); dark = .22; }
+          float under = dark*(1.-crest/.22);
+          tint = (tint*under+vec3(.52,.84,1.)*crest)/max(under+crest,1e-4); dark = under+crest;
         } else if (facetK > .5 && shade < .01 && facet > .98 && weather.x < .5) {
           tint = vec3(1.,.79,.39); dark = .07;
         }
@@ -405,6 +416,8 @@ export class Lighting {
     this.uniforms.env.value.set(l.a, radius, Number(local), f.clock);
     this.uniforms.weather.value.x = field?.cloud ?? 0;
     this.uniforms.weather.value.y = field?.rain ?? 0;
+    const w = this.uniforms.weather.value;
+    this.uniforms.ripple.value.set((w.z * 6 + f.clock) % (2 * Math.PI), (w.w * 16 + f.clock * 2.4) % (2 * Math.PI));
     this.uniforms.battle.value = Number(!!f.battle);
     this.uniforms.detail.value = field && quality === 0 ? 1 : 0;
     if (this.uniforms.detail.value) {

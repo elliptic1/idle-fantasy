@@ -241,6 +241,22 @@ function groundAlt(alt: ArrayLike<number>, x: number, y: number, a0: number, a1:
 /** How fast the drawn snow line moves to a new chart's (tiles of height per second). */
 const SNOW_DRIFT = 0.4;
 
+/** Wave cycles per pixel from which water has no bands left: past half a cycle they cannot be drawn. */
+export const WAVE_GONE = 0.5;
+/** Integral from 0 to u of a pulse that is 1 for the cycle phases a..b. */
+const pulseSum = (u: number, a: number, b: number) => { const c = Math.floor(u), q = u - c; return c * (b - a) + (q < a ? 0 : q > b ? b - a : q - a); };
+/**
+ * Lightness of water's wave bands at phase p (cycles), averaged over the w cycles the pixel spans: a
+ * bright crest (+12) and a faint trough (-6). Point samples of bands thinner than a pixel made moiré:
+ * zigzag stripes across the mid-distance sea (Todd 2026-12-15, 2026-12-21).
+ */
+export function waveTone(p: number, w: number) {
+  if (w >= WAVE_GONE) return 0;
+  const h = Math.max(w, 1e-3) / 2, lo = p - h, hi = p + h;
+  const v = (12 * (pulseSum(hi, 0, 0.14) - pulseSum(lo, 0, 0.14)) - 6 * (pulseSum(hi, 0.6, 0.7) - pulseSum(lo, 0.6, 0.7))) / (2 * h);
+  return w <= WAVE_GONE / 2 ? v : v * (WAVE_GONE - w) / (WAVE_GONE / 2);
+}
+
 export interface GroundInput {
   cam: Cam;
   chart: Chart;
@@ -716,6 +732,9 @@ export class Ground3D {
       cnH = best * w * ivz; cnHt = best * w; cnTop *= w;
       return cnH;
     };
+    // Wave cycles one pixel spans on water at depth d: d² waveD down the screen + d waveL across it
+    // (2.2 a tile along y, up to 0.67 along x from the bands' wobble).
+    const waveD = (2.2 * Math.abs(fd.y) + 0.67 * Math.abs(fd.x)) / (f * ch), waveL = (2.2 * Math.abs(rd.y) + 0.67 * Math.abs(rd.x)) * step / f;
     /** The textured, hill-shaded, hazed ground colour at a chart point. */
     const texel = (x: number, y: number, d: number, res: number, fk: number) => {
       const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t0 = tiles[idx];
@@ -814,13 +833,10 @@ export class Ground3D {
         } else v = (n % 5) - 2;
         r += v; g += v; b += v;
       } else if (WATER[t] || t === Tile.River || t === Tile.Ford) {
-        // Shimmer: world-anchored wave bands drifting with time, plus sparkles. The bands are ~0.45 tile
-        // apart: once a screen pixel spans more ground than that (fp, tiles per row, d² / f h), sampling
-        // them made moiré stripes that crawled across the far sea (Todd 2026-12-15), so they fade out
-        // between 0.08 and 0.2 tile per pixel and the far water keeps only its gentle texel noise.
-        const fp = d * d / (f * ch), wk = fp < 0.08 ? 1 : fp > 0.2 ? 0 : (0.2 - fp) / 0.12;
-        const wave = (y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5)) % 1;
-        v = (n % 5) - 2 + wk * (wave < 0.14 ? 12 : wave > 0.6 && wave < 0.7 ? -6 : 0);
+        // Shimmer: world-anchored wave bands drifting with time, plus sparkles (the bands: waveTone).
+        const ww = d * d * waveD + d * waveL;
+        v = (n % 5) - 2;
+        if (ww < WAVE_GONE) v += waveTone(y * 2.2 + Math.sin(x * 1.9 + clock * 1.3) * 0.35 + clock * (t === Tile.River ? 1.6 : 0.5), ww);
         if (d < 30 && hash3(tid[idx] ^ ripple, su, sv) % 31 === 0) v += 44;
         r += v; g += v; b += v;
         // Foam where water meets land.
