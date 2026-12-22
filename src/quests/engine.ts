@@ -2,7 +2,7 @@
 // through QuestSystem; it talks to the world through QuestWorld and to the economy through QuestEconomy.
 import { exploreDest } from '../bigworld/exploremode';
 import { familyOf } from '../palettes';
-import { armoryVisited, capOneOff, moduleState, partyPower, questXpMinutes, type Game } from '../economy';
+import { PLATEAU_SHARE, armoryVisited, capOneOff, foeLevel, gapShare, moduleState, partyLevel, partyPower, questXpMinutes, type Game } from '../economy';
 import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { baseTerrain, danger, elevation, pinLandmarks, planet } from '../bigworld/gen';
 import { waterKindAt } from '../bigworld/water';
@@ -295,6 +295,20 @@ export class QuestSystem {
   private queueBeat(id: string) {
     if (beat(id) && !this.st.story.beats.includes(id) && !this.st.pendingBeats.includes(id)) this.st.pendingBeats.push(id);
   }
+
+  /**
+   * The party has outlevelled quests of danger level `tier` (Todd 2026-12-22: old quests that are easy
+   * and pay next to nothing should disappear): foes there pay under PLATEAU_SHARE of their XP. A tier is
+   * a floored level, so its top end (tier + 1) is what counts; quests of the party's own lands stay.
+   */
+  private outlevelled(tier: number) { return gapShare(partyLevel(this.game) - foeLevel(tier + 1)) < PLATEAU_SHARE; }
+  /** A board quest's level: its own, or that of the lands its next stop is in when those are harder. */
+  private questTier(q: Quest) {
+    const at = current(q)?.p;
+    return Math.max(q.tier, at ? Math.floor(this.world.levelAt(at)) : 0);
+  }
+  /** Side chains on offer; none while the party stands in lands it has outlevelled (they pay by where it stands), all back in harder ones. */
+  sideOffers() { return this.outlevelled(this.tierHere()) ? [] : ALL_CHAINS.filter(c => this.st.side[chainKey(c)] === 'offered'); }
 
   // ---- issuing ----------------------------------------------------------------------------
   private tierHere() { return Math.max(0, Math.floor(this.world.levelAt(this.world.pos()))); }
@@ -639,7 +653,7 @@ export class QuestSystem {
       const key = chainKey(chain);
       if (chain.family !== f || this.st.side[key]) continue;
       this.st.side[key] = 'offered';
-      this.notify({ title: `Side quest: ${chain.title}`, detail: `New in the ${FAMILY_NAMES[f]} lands. See Quests.`, tone: 'region' });
+      if (!this.outlevelled(this.tierHere())) this.notify({ title: `Side quest: ${chain.title}`, detail: `New in the ${FAMILY_NAMES[f]} lands. See Quests.`, tone: 'region' });
       this.version++;
     }
   }
@@ -681,7 +695,7 @@ export class QuestSystem {
     // Another day's board (or another town's) can roll the same errand again: hide offers that
     // match a quest already active (same type and the same targets), so it can't be taken twice.
     const active = new Set(this.st.quests.filter(q => q.state === 'active').map(questKey));
-    const offers = this.boardCache.offers.filter(o => !taken.has(o.id) && !this.byId(o.id) && !active.has(questKey(o)));
+    const offers = this.boardCache.offers.filter(o => !taken.has(o.id) && !this.byId(o.id) && !active.has(questKey(o)) && !this.outlevelled(this.questTier(o)));
     const distance = Math.round(angle(this.world.pos(), b.p) * RADIUS);
     return { town: b, offers, distance, inRange: distance <= BOARD_RANGE, full: this.activeOf('board').length >= MAX_BOARD_ACTIVE };
   }
@@ -712,7 +726,8 @@ export class QuestSystem {
    * Board quests the party has far outgrown drop on their own (Todd 2026-12-16: an old "escort the
    * pilgrim" errand from the starting lands sat in the tracker for days). A quest drops once the lands
    * the party stands in are STALE_GAP danger levels past the quest's own (~10+ hero levels), so one
-   * taken while revisiting home, or one whose next stop lies in the party's own lands, is kept. Story, side, daily and weekly quests never drop.
+   * whose next stop lies in the party's own lands is kept. It also drops once the party itself has
+   * outlevelled it, wherever it stands (outlevelled). Story, side, daily and weekly quests never drop.
    */
   dropOutgrown() {
     const board = this.st.quests.filter(q => q.source === 'board' && q.state === 'active');
@@ -720,8 +735,8 @@ export class QuestSystem {
     const here = this.tierHere();
     let n = 0;
     for (const q of board) {
-      const at = current(q)?.p, tier = Math.max(q.tier, at ? Math.floor(this.world.levelAt(at)) : 0);
-      if (here - tier < STALE_GAP || !this.abandon(q.id)) continue;
+      const tier = this.questTier(q);
+      if ((here - tier < STALE_GAP && !this.outlevelled(tier)) || !this.abandon(q.id)) continue;
       n++;
       this.notify({ title: 'Quest dropped', detail: `${q.title} · your party has outgrown it` });
     }

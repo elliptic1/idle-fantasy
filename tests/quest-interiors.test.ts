@@ -277,7 +277,7 @@ test('in game: shrines, landmarks, castles and caves are entered for a quest; th
   for (const kind of ['shrine', 'castle', 'cave', 'tower']) {
     const { g, W, sys, step } = liveGame(seed);
     const p = pick(kind);
-    sys.st.quests.push({ id: `t:${kind}`, source: 'board', type: 'explore', title: `See ${p.name}`, blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: `Walk to ${p.name}` }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
+    sys.st.quests.push({ id: `t:${kind}`, source: 'board', type: 'explore', title: `See ${p.name}`, blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: `Walk to ${p.name}` }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
     sys.st.tracked = `t:${kind}`;
     nearPlace(W, g, p.p);
     let t = 0;
@@ -297,7 +297,7 @@ test('in game: shrines, landmarks, castles and caves are entered for a quest; th
   {
     const { g, W, sys, step } = liveGame(seed);
     const p = pick('shrine');
-    sys.st.quests.push({ id: 't:leave', source: 'board', type: 'explore', title: 'Leave test', blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
+    sys.st.quests.push({ id: 't:leave', source: 'board', type: 'explore', title: 'Leave test', blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
     nearPlace(W, g, p.p);
     for (let k = 0; k < 400 && !W.inside; k++) step();
     assert.ok(W.inside);
@@ -312,7 +312,7 @@ test('in game: shrines, landmarks, castles and caves are entered for a quest; th
 test('in game: tapping an NPC walks the leader over to them; tapping open floor steers the leader there', () => {
   const seed = 4242, { g, W, sys, step } = liveGame(seed);
   const p = placesOf(seed).find(x => x.kind === 'shrine')!;
-  sys.st.quests.push({ id: 't:tap', source: 'board', type: 'explore', title: 'Tap', blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
+  sys.st.quests.push({ id: 't:tap', source: 'board', type: 'explore', title: 'Tap', blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
   nearPlace(W, g, p.p);
   for (let k = 0; k < 400 && !W.inside; k++) step();
   const s = W.inside;
@@ -342,7 +342,7 @@ test('save and load mid-visit: nothing is lost; a site resumes outside at its do
   for (const kind of ['shrine', 'cave'] as const) {
     const { g, W, sys, step } = liveGame(seed);
     const p = placesOf(seed).find(x => x.kind === kind && !x.story)!;
-    sys.st.quests.push({ id: 't:save', source: 'board', type: 'explore', title: 'Save', blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
+    sys.st.quests.push({ id: 't:save', source: 'board', type: 'explore', title: 'Save', blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
     nearPlace(W, g, p.p);
     for (let k = 0; k < 400 && !W.inside; k++) step();
     assert.ok(W.inside, `${kind}: inside`);
@@ -372,7 +372,7 @@ test('save and load mid-visit: nothing is lost; a site resumes outside at its do
   {
     const { g, W, sys, step } = liveGame(seed);
     const p = placesOf(seed).find(x => x.kind === 'shrine')!;
-    sys.st.quests.push({ id: 't:again', source: 'board', type: 'explore', title: 'Again', blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
+    sys.st.quests.push({ id: 't:again', source: 'board', type: 'explore', title: 'Again', blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: p.id, p: p.p, label: 'Go' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 });
     nearPlace(W, g, p.p);
     for (let k = 0; k < 400 && !W.inside; k++) step();
     const first = JSON.stringify(W.inside.map.npcs);

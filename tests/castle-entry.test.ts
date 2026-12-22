@@ -121,7 +121,7 @@ test('a passed-up monster beside the castle does not keep the party out', () => 
 test('entering the castle completes a reach-the-castle quest step', () => {
   const seed = 7, L = live(seed);
   const q = dawnhold(placesOf(seed))!;
-  L.sys.st.quests.push({ id: 't:castle', source: 'board', type: 'explore', title: 'See Castle Dawnhold', blurb: '', tier: 0, steps: [{ kind: 'reach', count: 1, targetId: q.id, p: q.p, label: 'Walk to Castle Dawnhold' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 } as never);
+  L.sys.st.quests.push({ id: 't:castle', source: 'board', type: 'explore', title: 'See Castle Dawnhold', blurb: '', tier: 9, steps: [{ kind: 'reach', count: 1, targetId: q.id, p: q.p, label: 'Walk to Castle Dawnhold' }], step: 0, have: 0, reward: { xpMin: 1, goldMin: 1 }, state: 'active', acceptedAt: 1 } as never);
   const s = startNear(seed, q.p, 22)!;
   L.g.world!.p = s; L.W.jump(s, [0, 0, 1]);
   L.W.setDestination({ id: q.id, name: q.name, p: q.p });

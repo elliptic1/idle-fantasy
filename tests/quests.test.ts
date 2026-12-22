@@ -839,3 +839,23 @@ test('board: a quest the party has far outgrown drops on its own; one taken back
   assert.notEqual(sys.st.tracked, id);
   assert.ok(sys.byId('main:1'), 'the story quest never drops');
 });
+
+test('outlevelled quests disappear: board offers, taken board quests and side offers (Todd 2026-12-22)', () => {
+  const { world, game, sys, notes } = setup();
+  world.at = P(1, 0.0099, 0.2);
+  world.entries.push({ id: TOWN.townId, kind: 'town', name: 'Mossgate', region: 0, p: TOWN.p, at: 1 });
+  world.bus.emit('town_arrived', { id: TOWN.townId, name: 'Mossgate', regionId: 0, first: false, fastTravel: false });
+  const offers = sys.board()!.offers.length;
+  assert.ok(offers > 1 && sys.sideOffers().length > 0, 'a new party sees them');
+  const id = sys.board()!.offers[0].id;
+  assert.ok(sys.accept(id));
+  for (const h of game.heroes) h.level = 40;
+  sys.tick();                  // still in the same easy lands
+  assert.equal(sys.byId(id), undefined);
+  assert.ok(notes.includes('Quest dropped'));
+  assert.equal(sys.board()!.offers.length, 0);
+  assert.equal(sys.sideOffers().length, 0);
+  assert.ok(sys.byId('main:1') && sys.activeOf('daily').length, 'story and dailies stay');
+  world.levelAt = () => 7;     // lands that suit the party: side quests are back
+  assert.ok(sys.sideOffers().length > 0);
+});

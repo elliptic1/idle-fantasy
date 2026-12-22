@@ -372,7 +372,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       box.append(row);
       return box;
     }
-    if (!b.offers.length) box.append(el('p', 'panel-meta', 'Board empty. New notices at midnight.'));
+    if (!b.offers.length) box.append(el('p', 'panel-meta', 'Nothing here for your party today. New notices at midnight.'));
     for (const o of b.offers) {
       const m = cardModel(o);
       const steps = o.steps.length > 1 ? [o.steps.map(s => s.label).join(' → ')] : [];
@@ -396,7 +396,8 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   function sideSection() {
     const box = el('section', 'q-side');
     const st = sys.st;
-    const offered = ALL_CHAINS.filter(c => st.side[chainKey(c)] === 'offered');
+    const offered = sys.sideOffers();
+    const hidden = !offered.length && ALL_CHAINS.some(c => st.side[chainKey(c)] === 'offered');
     const h = el('h2', 'hero-label', 'Side quests');
     h.append(el('span', '', `❧ ${sys.sideSlots()}/${MAX_SIDE_ACTIVE}`));
     box.append(h);
@@ -413,7 +414,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       box.append(row);
     }
     const locked = ALL_CHAINS.filter(c => !st.side[chainKey(c)]).length;
-    if (!offered.length) box.append(el('p', 'panel-meta', locked ? 'More wait in far lands.' : 'None on offer.'));
+    if (!offered.length) box.append(el('p', 'panel-meta', hidden ? 'Too easy here. More in tougher lands.' : locked ? 'More wait in far lands.' : 'None on offer.'));
     return box;
   }
 
