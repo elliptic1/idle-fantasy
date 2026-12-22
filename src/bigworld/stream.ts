@@ -1,7 +1,7 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, seaStructure, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
@@ -235,6 +235,8 @@ export class Chart {
         c = this.chunk(face, cx, cy);
         local.set(key, c);
         if (face === this.face) for (const st of structsOfChunk(this.seed, face, cx, cy)) if (!structs.includes(st)) structs.push(st);
+        // The sea's landmarks (sea3d.ts): drawn like the rest, but no tile knows of them.
+        if (face === this.face) for (const q of c.pois) { const st = seaStructure(this.seed, q); if (st) structs.push(st); }
         for (const q of c.pois) {
           const cc = this.toChart(q.p);
           if (cc && cc.x >= 0 && cc.y >= 0 && cc.x < this.n && cc.y < this.n) pois.push({ ...q, cx: cc.x, cy: cc.y });

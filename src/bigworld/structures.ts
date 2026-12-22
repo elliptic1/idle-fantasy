@@ -37,6 +37,8 @@ export const W_STONE = 0, W_HOUSE = 1, W_WOOD = 2, W_LIGHT = 3;
  * an orb), still water, basalt with glowing lava cracks, a great door (dwarven gate).
  */
 export const W_BARK = 4, W_LEAF = 5, W_CRYSTAL = 6, W_ROCK = 7, W_ASHLAR = 8, W_GLYPH = 9, W_GLOW = 10, W_WATER = 11, W_BASALT = 12, W_GATE = 13;
+/** Sea landmarks (sea3d.ts): ship's planking, coral, and smooth stuff (bone, bronze, hide, canvas). */
+export const W_PLANK = 14, W_CORAL = 15, W_SMOOTH = 16;
 
 /** One solid of a structure: a box (any orientation) or an upright cylinder, with a roof. */
 export interface Elem {
@@ -261,7 +263,7 @@ function ruinNoise(e: Elem, a: number, b: number) {
 /** Highest element at local point (u, v) of structure s: its index (or -1); the height is in topH (absolute: base + top, true tiles above base). */
 export const topOut = { e: -1, h: 0, abs: 0 };
 /**
- * `cap`: only elements whose top lies below this absolute height (the underside of a lifted element above,
+ * `cap`: only what lies below this absolute height (the underside of a lifted element above,
  * as liftAbs gives it: the next layer down). `solid`: leave out lifted elements (the coarse march, which
  * only stands structures in the way; the hi-res layer draws what hangs over open ground).
  */
@@ -275,12 +277,14 @@ export function structTop(s: Structure, u: number, v: number, cap = Infinity, so
   for (let k = a; k < b; k++) {
     const e = s.elems[s.list[k]];
     if (solid && e.z0 > 0) continue;
-    const t = elemTop(e, u, v);
+    if (e.base * 0.42 + e.z0 >= cap) continue;
+    let t = elemTop(e, u, v);
     if (t < 0) continue;
     // Elements stand at their own ground levels: compare absolute tops (terrain altitude is drawn at vz,
     // heights are true; a fixed 0.42 keeps the order the renderer draws).
-    const abs = e.base * 0.42 + t;
-    if (abs >= cap) continue;
+    let abs = e.base * 0.42 + t;
+    // Reaching up into what hangs above it (a post under its roof): seen up to there.
+    if (abs > cap) { abs = cap; t = cap - e.base * 0.42; }
     if (abs > bestAbs) { bestAbs = abs; best = s.list[k]; topOut.h = t; part = hit.part; nx = hit.nx; ny = hit.ny; slope = hit.slope; }
   }
   if (best < 0) return -1;
@@ -626,6 +630,29 @@ function lmFace(hT: number): number {
       lmW = 2;
       break;
     }
+    case W_PLANK: {
+      // Weathered strakes: a dark seam between them, butt joints, weed and barnacles at the waterline.
+      const y = hT / 0.36, gy = Math.floor(y), x = (fu + (gy & 1) * 0.9) / 1.8, gx = Math.floor(x), rv = cellMemo(0, fHs & 7, gy, gx);
+      lmK = 0.84 + 0.26 * rv;
+      if (frac(y) < 0.16) lmK *= 0.72;
+      else if (frac(x) < 0.04) lmK *= 0.8;
+      if (fMoss > 0 && hT < 0.7 && cellMemo(1, 91, Math.floor(fu * 3), Math.floor(hT * 4)) > 0.35 + hT * 0.8) { lmC = C_MOSS; lmK = 0.7 + 0.2 * rv; }
+      break;
+    }
+    case W_CORAL: {
+      // Knobbly, with pale polyps, darker where the swell wets it.
+      const rv = cellMemo(0, fHs, Math.floor(fu * 3.2), Math.floor(hT * 3.2));
+      lmK = rv > 0.86 ? 1.3 : 0.78 + 0.3 * rv;
+      if (hT < 0.5) lmK *= 0.8;
+      break;
+    }
+    case W_SMOOTH: {
+      // A soft sheen with a few stains running down.
+      lmK = 0.95 + 0.1 * cellMemo(0, fHs, Math.floor(fu * 1.6), Math.floor(hT * 1.6));
+      if (detail > 0.2 && cellMemo(1, 57, Math.floor(fu * 4), Math.floor(hT * 0.8)) < 0.13) lmK *= 0.84;
+      if (hT < 0.45) lmK *= 0.82;
+      break;
+    }
     case W_WATER: {
       lmK = 0.86 + 0.14 * Math.sin(fu * 3.1 + hT * 2);
       break;
@@ -653,6 +680,8 @@ export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: numb
       case W_GLOW: k = 1.1 + 0.15 * n; break;
       case W_WATER: k = 0.9 + 0.12 * Math.sin(u * 2.3 + v * 1.7) + (n > 0.94 ? 0.35 : 0); break;
       case W_BARK: { const rr = Math.hypot(u - e.cx, v - e.cy); k = 0.86 + 0.14 * Math.sin(rr * 9) ; c = e.wall; break; }
+      case W_SMOOTH: k = (0.9 + 0.26 * lit) * (0.97 + 0.06 * n); break;
+      case W_PLANK: { const x = (-(u - e.cx) * e.ay + (v - e.cy) * e.ax + 40) / 0.3; k = (0.94 + 0.2 * lit) * (0.93 + 0.12 * cellRnd(7, Math.floor(x), 1)) * (x - Math.floor(x) < 0.16 ? 0.76 : 1); break; }
       default: k = (0.82 + 0.3 * lit) * (0.82 + 0.3 * n);
         if (e.pat === W_BASALT && n > 0.9 && detail > 0.2) { c = C_GLOW; k = 0.9; }
     }
@@ -1354,6 +1383,7 @@ function wallPiece(c: Ctx, x0: number, y0: number, x1: number, y1: number, wallH
  */
 function landmarkLayout(c: Ctx, look: LandmarkSpec) {
   const core: Elem[] = [];
+  let joinBase = 0;
   const kit: LmKit = {
     box: (cx, cy, ax, ay, hl, hw, h, roof, rh, wall, roofc, pat, side = 0) => box(cx, cy, ax, ay, hl, hw, h, roof, rh, wall, roofc, pat, ihash(c.h, core.length + c.elems.length, 0x1a3), side),
     cyl: (cx, cy, r, h, roof, rh, wall, roofc, pat) => cyl(cx, cy, r, h, roof, rh, wall, roofc, pat, ihash(c.h, core.length + c.elems.length, 0x1a4)),
@@ -1362,8 +1392,13 @@ function landmarkLayout(c: Ctx, look: LandmarkSpec) {
     street: (x0, y0, x1, y1, hw) => street(c, x0, y0, x1, y1, hw),
     clear: r => disc(c, 0, 0, r, CODE_YARD),
     walkable: (u, v) => walkable(c, Math.round(u), Math.round(v)),
+    ground: (u, v, r) => {
+      joinBase = Infinity;
+      for (let y = Math.floor(v - r); y <= Math.ceil(v + r); y++) for (let x = Math.floor(u - r); x <= Math.ceil(u + r); x++) joinBase = Math.min(joinBase, altAt(c, x, y));
+    },
+    join: e => { e.base = joinBase; c.elems.push(e); },
   };
-  buildLandmark(kit, look);
+  (look.build ?? buildLandmark)(kit, look);
   // The common ground: the lowest under the pieces that stand on it.
   let lo = Infinity;
   for (const e of core) {
@@ -1405,6 +1440,7 @@ function landmarkColours(s: LandmarkSpec): Float32Array {
   set(C_FIG, s.variant % 2 && s.archetype === 'statue' ? [104, 150, 128] : sc(s.stone, 0.92, 10));
   set(C_SNOW, [236, 242, 252]);
   set(C_MOSS, s.family === 'forest' ? [74, 122, 58] : [96, 128, 70]);
+  for (const [k, c] of Object.entries(s.tint ?? {})) set(+k, c);
   return t;
 }
 

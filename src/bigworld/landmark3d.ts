@@ -30,10 +30,14 @@ export interface LmKit {
   /** No trees within r of the spot (a glade round it). */
   clear(r: number): void;
   walkable(u: number, v: number): boolean;
+  /** Set the ground `join`ed pieces share: the lowest within r of the spot. */
+  ground(u: number, v: number, r: number): void;
+  /** Placed as it is, on the ground last set. */
+  join(e: Elem): void;
 }
 
 /** Builder state: the kit, the landmark's randoms and its turn. */
-class B {
+export class LmB {
   private n = 0;
   readonly cs: number; readonly sn: number;
   /** Footprints of the core (x, y, r), so outlying pieces keep off it. */
@@ -99,7 +103,7 @@ class B {
 
 /** Build landmark `s` with the kit. */
 export function buildLandmark(k: LmKit, s: LandmarkSpec) {
-  const b = new B(k, s);
+  const b = new LmB(k, s);
   BUILD[s.archetype](b, s);
 }
 
@@ -111,7 +115,7 @@ const BASE_H: Record<string, number> = {
 const scaleOf = (s: LandmarkSpec) => s.h / (BASE_H[s.archetype] ?? 40);
 const TAU = Math.PI * 2;
 
-const BUILD: Record<LandmarkSpec['archetype'], (b: B, s: LandmarkSpec) => void> = {
+const BUILD: Record<LandmarkSpec['archetype'], (b: LmB, s: LandmarkSpec) => void> = {
   // A broken watchtower: one or twin round towers, ruined tops (or still roofed), an annex, buttresses, a
   // stair turret, stretches of an old curtain wall and fallen stones round it.
   'ruined-tower': (b, s) => {

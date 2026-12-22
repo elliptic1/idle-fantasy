@@ -12,7 +12,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 412, height: 915 } });
   page.on('pageerror', e => console.error('page error:', e.message));
-  await page.goto(`${server.resolvedUrls.local[0]}tools/sea-shot/sea.html${process.env.ONLY ? `?only=${process.env.ONLY}` : ''}`, { waitUntil: 'commit', timeout: 600000 });
+  await page.goto(`${server.resolvedUrls.local[0]}tools/sea-shot/sea.html${process.env.ONLY ? `?only=${process.env.ONLY}&key=${process.env.KEY ?? ''}&away=${process.env.AWAY ?? 11}&step=${process.env.STEP ?? 1}${process.env.NIGHT ? '&night=1' : ''}` : ''}`, { waitUntil: 'commit', timeout: 600000 });
   await page.waitForFunction(() => window.done === true, null, { timeout: 1800000, polling: 2000 });
   const shots = await page.evaluate(() => window.shots), info = await page.evaluate(() => window.info);
   shots.forEach((s, k) => writeFileSync(`${out}/${tag}-${String(k).padStart(2, '0')}.png`, Buffer.from(s.split(',')[1], 'base64')));

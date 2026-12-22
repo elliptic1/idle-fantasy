@@ -8,6 +8,7 @@ import { ihash, u01 } from './noise';
 import { placesInRegion } from './places';
 import { landmarksOf, planet, type Poi } from './gen';
 import type { V3 } from './sphere';
+import type { LmKit } from './landmark3d';
 
 export type Archetype =
   | 'ruined-tower' | 'stone-arch' | 'ancient-tree' | 'forest-shrine' | 'crystal-spire' | 'dwarven-gate'
@@ -112,6 +113,8 @@ export interface LandmarkSpec {
   lore: string;
   /** Raw hash for per-pixel detail. */
   hash: number;
+  /** A sea landmark: which one, its own colours per colour slot (structures.ts C_*) and its builder (sea3d.ts). */
+  sea?: string; tint?: Record<number, number[]>; build?: (k: LmKit, s: LandmarkSpec) => void;
 }
 
 const STONES: number[][] = [[206, 198, 178], [176, 170, 188], [196, 168, 140], [150, 156, 150], [214, 206, 196], [168, 140, 120]];

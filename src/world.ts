@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type PoiKind } from './bigworld/gen';
+import { altitudeAt, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -36,6 +36,7 @@ import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster }
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
 import { LADDER, newQuality, tuneQuality } from './bigworld/quality';
+import { seaKey, SEA_KINDS } from './bigworld/sea3d';
 import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
@@ -238,8 +239,8 @@ const QUEST_DOOR = 4;
 const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'wonder', 'cave', 'tower', 'volcano', 'ruins']);
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
-/** Half the width (tiles) of a wreck or sea marvel as drawn; places the ship need not go round (walls and land); those found from alongside. */
-const SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
+/** How far off (tiles) a sea landmark is seen; half the width of a wreck or sea marvel as drawn; places the ship need not go round (walls and land); those found from alongside. */
+const SEA_VIEW = 170, SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
@@ -807,6 +808,8 @@ export class World {
    * frame ahead of time (gen.ts structureStep), drawn past the chart by Ground3D's far pass.
    */
   private structPlaces: Place[] = [];
+  /** Sea landmarks past the chart (the chunks already made), for the same far pass. */
+  private seaPlaces: Poi[] = [];
   /** Clock time of the next far layout step (farStructs): layouts take a share of frame time, not every frame. */
   private structNext = 0;
   private structFrames = new Map<string, { ex: V3; ey: V3; g00: number; g01: number; g11: number; det: number }>();
@@ -2446,7 +2449,7 @@ export class World {
       const known = this.explorer.known(q.id);
       if (danger(seed, q.p, this.planet.spawn) > limit) continue;
       // A 3D landmark's middle is solid monument: go to its edge on the party's side (inside its discovery reach).
-      const lm3 = q.kind === 'landmark' ? peekStructure(seed, q.id) : null, k = lm3 ? Math.min(1, (lm3.R + 1.2) / d) : 0;
+      const lm3 = this.sculpture(q), k = lm3 ? Math.min(1, (lm3.R + 1.2) / d) : 0;
       const qp = k ? norm([q.p[0] + (p[0] - q.p[0]) * k, q.p[1] + (p[1] - q.p[1]) * k, q.p[2] + (p[2] - q.p[2]) * k] as V3) : q.p;
       if (!this.reachable(qp, 1.8)) continue;
       offer(qp, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
@@ -3123,6 +3126,14 @@ export class World {
   }
 
   /** The Walk there goal cannot be reached on foot from here: stop at the nearest point and say so (once). */
+  /** The 3D sculpture of a chunk landmark (landmark3d.ts) or a sea landmark (sea3d.ts), if it has one. */
+  private sculpture(q: { kind: string; id: string }): Structure | null {
+    return q.kind === 'landmark' || SEA_KINDS.has(q.kind) ? peekStructure(this.game.seed, q.id) ?? null : null;
+  }
+  /** How far a sculpture's solid foot reaches from its spot (tiles); an isle's stands to one side of it. */
+  private footOf(q: { kind: string; id: string }) { return q.kind === 'island' ? 0 : this.sculpture(q)?.R ?? 0; }
+  /** A place that has a sea sculpture (laid out already or not). */
+  private hasSeaArt(q: { kind: string; name: string; region: number }) { return SEA_KINDS.has(q.kind) && !!seaKey(q, !!this.planet.regions[q.region]?.sea); }
   /** Procedural look of a chunk landmark (t396u); other places keep their fixed sprites. */
   private lmSpec(q: { kind: string; id: string; name: string; region: number }): LandmarkSpec | undefined {
     return q.kind === 'landmark' ? specOfPoi(this.game.seed, q) : undefined;
@@ -3272,13 +3283,13 @@ export class World {
     const now = Date.now();
     for (const q of this.walkChart.pois) {
       const l = this.local(q.p);
+      // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
+      const foot = this.footOf(q);
       // Just arrived where it was sent but held off by a fight there: anywhere in the town's own
       // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
       const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH
         // The ship passes wrecks and marvels at a distance: they are found from alongside.
-        : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + SEA_PLACE_R + 1.2 : PLACE_REACH;
-      // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
-      const foot = q.kind === 'landmark' ? peekStructure(this.game.seed, q.id)?.R ?? 0 : 0;
+        : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + Math.max(0, SEA_PLACE_R - foot) + 1.2 : PLACE_REACH;
       if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
@@ -3760,7 +3771,7 @@ export class World {
     const out: Hazard[] = [], e = this.enemy, w = this.game.world!, dock = w.voyage?.to.p;
     for (const q of this.walkChart.pois) {
       if (SEA_PASS.has(q.kind) || this.seeking(q.id) || angle(q.p, this.pos) * RADIUS > 30) continue;
-      out.push({ p: q.p, r: HULL + SEA_PLACE_R });
+      out.push({ p: q.p, r: HULL + Math.max(SEA_PLACE_R, this.footOf(q)) });
     }
     // At the helm the player may run an enemy down; one already passed by is still sailed round.
     if (e && (e.left || (!helm && this.passingUp(e) && e.chase?.outcome !== 'caught'))) out.push({ p: e.p, r: this.foeRoom(e) });
@@ -5637,7 +5648,7 @@ export class World {
       const here = arr?.id === poi.id;
       // A 3D landmark (landmark3d.ts): labels go over its real top; it does not grow on arrival (only sprites did),
       // and the party gathers in front of it, not in its middle.
-      const lm3 = poi.kind === 'landmark' ? peekStructure(g.seed, poi.id) : null;
+      const lm3 = this.sculpture(poi);
       const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (here && !lm3 ? arr!.scale : 1);
       const lmH = lm3 ? lm3.top / PLACE_PX : spec?.h ?? 32;
       if (here) {
@@ -5653,7 +5664,7 @@ export class World {
       const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
       // Towns and castles stand as real walls, towers and houses (structures.ts): no sprite.
-      if (STRUCT_KINDS.has(poi.kind) && peekStructure(g.seed, poi.id)) continue;
+      if (lm3 || (STRUCT_KINDS.has(poi.kind) && peekStructure(g.seed, poi.id))) continue;
       at(s, pk * (ar ? ar.scale : 1), () => {
         ctx.globalAlpha *= la; poiSprite(ctx, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec);
         if ((poi.kind === 'town' || poi.kind === 'port') && this.light.night + this.light.warm > 0.05) {
@@ -6184,7 +6195,8 @@ export class World {
   private farStructs(cam: Cam, p: V3, up: V3, right: V3): FarStruct[] {
     const seed = this.game.seed, out: FarStruct[] = [];
     if (this.clock - this.marksAt > 0.25 || !this.structPlaces.length) {
-      const reach = (LANDMARK_VIEW + 200) / RADIUS;
+      const reach = (LANDMARK_VIEW + 200) / RADIUS, seen = SEA_VIEW / RADIUS;
+      this.seaPlaces = this.chart.cachedPois().filter(q => this.hasSeaArt(q) && angle(q.p, p) < seen);
       this.structPlaces = placesOf(seed).filter(q => STRUCT_KINDS.has(q.kind) && angle(q.p, p) < reach)
         .sort((a, b) => angle(a.p, p) - angle(b.p, p));
     }
@@ -6193,13 +6205,13 @@ export class World {
     // while a chart is building in the background, then a rest long enough that laying out far towns
     // takes ~15% of the time: a castle 900 tiles off is ready long before it comes into view.
     let budget = this.clock >= this.structNext && !this.chart.building && !this.walkChart.building ? 1 : 0;
-    for (const q of this.structPlaces) {
+    for (const q of [...this.structPlaces, ...this.seaPlaces]) {
       let s: Structure | null | undefined = peekStructure(seed, q.id);
       if (s === undefined) {
         if (budget <= 0) continue;
         budget--;
         const t0 = performance.now();
-        s = structureStep(seed, q, 1);
+        s = SEA_KINDS.has(q.kind) ? seaStructure(seed, q as Poi) : structureStep(seed, q, 1);
         this.structNext = this.clock + clamp((performance.now() - t0) / 1000 * 6, 0.05, 1);
       }
       if (!s || onChart.has(s.id)) continue;
@@ -6242,7 +6254,7 @@ export class World {
       const chart = this.chart;
       this.farPlaces = chart.cachedPois().filter(q => {
         const c = chart.toChart(q.p);
-        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder' && !STRUCT_KINDS.has(q.kind);
+        return !(c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) && q.kind !== 'castle' && q.kind !== 'wonder' && !STRUCT_KINDS.has(q.kind) && !this.hasSeaArt(q);
       }).map(q => ({ ...q, cx: 0, cy: 0 }));
     }
     for (const q of this.farPlaces) {
@@ -6276,7 +6288,7 @@ export class World {
     }
     // Towns and castles drawn by the far pass: tap boxes and scout labels where they landed.
     for (const b of g3.farBoxes) {
-      const q = placeById(g.seed, b.id);
+      const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id);
       if (!q) continue;
       this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: b.y1 - b.y0 } });
       if (this.scout.overlay > 0) this.scoutCands.push({ text: q.name, x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
@@ -8994,7 +9006,7 @@ export class World {
     // solid base as drawn (landmarkFeet / placeFeet), across the picture, i.e. along the camera's right.
     for (const q of chart.pois) {
       if (Math.abs(q.cx - pc.x) > R + 3 || Math.abs(q.cy - pc.y) > R + 3) continue;
-      if (q.kind === 'landmark' && peekStructure(this.game.seed, q.id)) continue;   // 3D: its solid tiles, below
+      if (this.sculpture(q)) continue;   // 3D: its solid tiles, below
       placeObstacles(q.kind, this.lmSpec(q), q.cx, q.cy, g3.rx, g3.ry, out);
       // A castle without a laid-out structure keeps its old ring of wall footprints; the others are walls in the tiles.
       if (q.kind === 'castle' && !peekStructure(this.game.seed, q.id)) castleWalls(q.cx, q.cy, g3.rx, g3.ry, out);

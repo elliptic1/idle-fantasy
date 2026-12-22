@@ -1755,10 +1755,10 @@ export class Ground3D {
       }
       if (up) {
         // It hangs: nothing behind is hidden by it below its underside. Then the layer under it.
-        lastUp = yi;
         const a = sS, yb = probeBelow(a, t, liftAbs(el));
         if (sS >= 0) paint(t, yb, ev);
         sS = a;
+        lastUp = yi;   // the topmost layer's own row: a lower layer's made every step look like a cliff (steps of 0.004)
         return;
       }
       if (faint) { if (yi < fTop) fTop = yi; return; }

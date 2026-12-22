@@ -12,6 +12,7 @@ import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter,
 import { castleIn, placesInChunk, placesInRegion } from './places';
 import { inMoat, nearMoat } from './ember-isle';
 import { landmarkSpec } from './landmarks';
+import { seaKey, SEA_KINDS, seaLook, seaOnLand } from './sea3d';
 import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure } from './structures';
 
 export const CHUNK = 32;
@@ -2473,6 +2474,26 @@ export function landmarkStructsOfChunk(seed: number, face: number, cx: number, c
   if (lmStructs.size > 4096) lmStructs.clear();
   lmStructs.set(key, list);
   return list;
+}
+/**
+ * The 3D sculpture of a sea landmark (sea3d.ts: a marvel, a wreck, a named isle, a sea guardian's lair), or
+ * null for a place without one. Drawn only (stream.ts, world.ts): never stamped into the tiles, so harbours,
+ * routes and saves do not know of it.
+ */
+export function seaStructure(seed: number, q: Pick<Poi, 'id' | 'kind' | 'name' | 'region' | 'p'>): Structure | null {
+  if (!SEA_KINDS.has(q.kind)) return null;
+  const have = peekStructure(seed, q.id);
+  if (have !== undefined) return have;
+  const reg = planet(seed).regions[q.region], key = seaKey(q, !!reg?.sea);
+  if (!key) return null;
+  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spawn: undefined };
+  if (!seaOnLand(key)) {
+    // On the water: one level (the sea's, or its lake's), no ground to read.
+    const t = tileOf(q.p), c = chunkTerrain(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)), k = (t.j % CHUNK) * CHUNK + t.i % CHUNK;
+    const level = (c.wl[k] !== NO_LEVEL ? c.wl[k] : c.alt[k]) / 4;
+    raw.tile = () => Tile.Sea; raw.alt = () => level;
+  }
+  return structureOf(seed, { id: q.id, kind: 'landmark', name: q.name, p: q.p, look: seaLook(landmarkSpec(seed, q.id, q.name, reg?.palette ?? 0, reg?.name ?? ''), key) }, raw);
 }
 const lmHooks = new Map<number, RawTerrain>();
 /**

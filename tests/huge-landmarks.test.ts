@@ -187,6 +187,7 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
   assert.ok(sea, 'open sea to stand over');
   const chart = new Chart(seed);
   chart.rebuild(sea!);
+  chart.structs = [];   // no sea landmark (sea3d.ts) in view either
   const hf = { budget: 0, sample: () => null } as never;
   const g3 = new Ground3D(new (g0.ImageData as never as { new(d: Uint8ClampedArray, w: number, h: number): ImageData })(new Uint8ClampedArray(180 * 320 * 4), 180, 320));
   const p = sea!, up: V3 = (() => { const a: V3 = [0, 0, 1]; const k = a[0] * p[0] + a[1] * p[1] + a[2] * p[2]; const v: V3 = [a[0] - p[0] * k, a[1] - p[1] * k, a[2] - p[2] * k]; const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; })();

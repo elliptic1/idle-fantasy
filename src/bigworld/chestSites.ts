@@ -62,6 +62,8 @@ export const SITE_SPOT = 32;
 export const SITE_BREATHER = 30;
 /** Tiles from the place's centre to its chest (beside the sprite, not under it). */
 export const SITE_GAP = 3;
+/** A wreck's hull reaches further out (sea3d.ts): its crate floats clear of it. */
+export const WRECK_GAP = 6;
 
 /** Stashes: one chance per STASH_CELL x STASH_CELL tiles of a cube face, STASH_CHANCE of them hold one (a rare hidden cache: 0.2 before 2026-12-14). */
 export const STASH_CELL = 128;
@@ -90,8 +92,8 @@ export function siteOfPoi(seed: number, poi: { id: string; kind: PoiKind | strin
   if (!chance) return null;
   const h = ihash(seed ^ 0xc4e57, strHash(poi.id), 1);
   if (u(h) >= chance) return null;
-  const kind = poi.kind as PoiKind;
-  return { id: `poi:${poi.id}`, kind: 'poi', poi: poi.id, poiKind: kind, name: poi.name, spots: [...ring(poi.p, SITE_GAP, h >>> 3), ...ring(poi.p, SITE_GAP + 1.5, h >>> 5)], rich: SITE_RICH * (KIND_RICH[kind] ?? 1) };
+  const kind = poi.kind as PoiKind, gap = kind === 'wreck' ? WRECK_GAP : SITE_GAP;
+  return { id: `poi:${poi.id}`, kind: 'poi', poi: poi.id, poiKind: kind, name: poi.name, spots: [...ring(poi.p, gap, h >>> 3), ...ring(poi.p, gap + 1.5, h >>> 5)], rich: SITE_RICH * (KIND_RICH[kind] ?? 1) };
 }
 
 /** The stash in cell (face, ci, cj), or null. */

@@ -2,14 +2,14 @@
 // where they're going, and they should all be doing different jobs on the boat"): boarding from the
 // shore, under way, turning both ways, day and night, a lake in the canoe, and landfall. Also times
 // World.draw and the boat's own draw at sea (perf.step 1 and 3).
-//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight|avoid] node tools/sea-shot.mjs [outdir] [tag]
+//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight|avoid|marvels] [KEY=name part] [AWAY=tiles] node tools/sea-shot.mjs [outdir] [tag]
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
 import { storyRoute } from '../../src/bigworld/story-route';
 import { oceanAt } from '../../src/bigworld/water';
-import { angle, RADIUS, tangent, walk, type V3 } from '../../src/bigworld/sphere';
+import { angle, RADIUS, tangent, turn, walk, type V3 } from '../../src/bigworld/sphere';
 
-const seed = 7, ONLY = new URLSearchParams(location.search).get('only');
+const seed = 7, QS = new URLSearchParams(location.search), ONLY = QS.get('only');   // read before hour() rewrites the address
 const g = newGame(0, seed);
 g.heroes[0].job = 7; g.heroes[1].job = 0; g.heroes[2].job = 8; g.heroes[3].job = 3;   // paladin, warrior, ranger, black mage
 for (const h of g.heroes) h.level = 30;
@@ -90,7 +90,28 @@ const fight = (label: string, group: boolean) => {
   info[label] = { boat: W.boat, vessel: W.vessel };
   W.battle = null; play(10); grab(`${label} out`); play(30); grab(`${label} after`);
 };
-if (ONLY === 'avoid') {
+if (ONLY === 'marvels') {
+  // Every sea landmark (sea3d.ts) set down ahead of the ship, two of each; the isles on the beach.
+  const { SEA_KEYS, seaOnLand } = await import('../../src/bigworld/sea3d'), { seaStructure } = await import('../../src/bigworld/gen');
+  const want = QS.get('key') ?? '', away = Number(QS.get('away') ?? 11), night = QS.get('night');
+  const s = edge(shore, 3), wet = walk(s.p, s.f, 70), dry = walk(s.p, s.f, -22);
+  if (night) hour(23);
+  W.perf.step = Number(QS.get('step') ?? 1); W.perf.lock = true;
+  let n = 0;
+  for (const key of SEA_KEYS.filter(k => k.toLowerCase().includes(want.toLowerCase()))) for (let v = 0; v < 2; v++) {
+    const land = seaOnLand(key), c = land ? dry : wet;
+    w.jump(c.p, c.f); step(3);
+    if (!land) { W.boat = true; W.vessel = 'ship'; W.boatT = 1; W.updateBoat = (dt: number) => { W.boat = true; W.vessel = 'ship'; W.boatT = 1; W.deckScene(dt); }; step(2); } else { delete W.updateBoat; W.boat = false; W.boatT = 0; }
+    const kind = key === 'lair' ? 'lair' : land ? 'island' : /Gull|Anchor|Lantern|Promise|Dolphin|Widow/.test(key) ? 'wreck' : 'marvel';
+    const region = kind === 'lair' ? W.planet.regions.findIndex((r: any) => r.sea) : W.region, p = walk(W.pos, turn(W.pos, W.heading, land ? 0 : v ? 0.42 : -0.42), away).p;
+    const poi = { id: `qa:${n++}`, kind, name: kind === 'wreck' ? `Wreck of the ${key}` : kind === 'marvel' ? `The ${key}` : key, p, region };
+    const t0 = performance.now(), st = seaStructure(seed, poi as never)!, ms = performance.now() - t0, half = W.chart.n / 2;
+    W.chart.structs.push({ s: st, ox: st.i - W.chart.ai + half + 0.5, oy: st.j - W.chart.aj + half + 0.5 });
+    (info.parts ??= {})[`${key} ${v}`] = `${st.elems.length} parts, R ${st.R.toFixed(1)}, top ${st.top.toFixed(1)}, ${ms.toFixed(0)} ms`;
+    const hi: number[] = []; for (let k = 0; k < 9; k++) { w.draw(); hi.push(W.g3.hiMs); } (info.draw ??= {})[`${key} ${v}`] = +hi.sort((a, b) => a - b)[4].toFixed(1);   // the sculpture's own ms
+    grab(key);
+  }
+} else if (ONLY === 'avoid') {
   // The ship under sail past a sea marvel and an enemy group lying on its course (seaway.ts).
   const s = edge(shore, 3), out = walk(s.p, s.f, 12), goal = walk(out.p, out.f, 400).p;
   w.jump(out.p, out.f); step(5);
