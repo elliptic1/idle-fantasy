@@ -45,6 +45,18 @@ export function guardianAdds(region: number) {
   return region >= 6 ? 2 : region >= 3 ? 1 : 0;
 }
 
+/**
+ * Who is in a fight, by kind, in order of first appearance: "Rattlebones ×2 · Star Jelly ×2".
+ * Four kinds or more: the first two, then "N more", so the label stays short.
+ */
+export function countByKind(names: readonly string[]) {
+  const by = new Map<string, number>();
+  for (const n of names) by.set(n, (by.get(n) ?? 0) + 1);
+  const kinds = [...by], shown = kinds.length > 3 ? 2 : 3;
+  const more = kinds.slice(shown).reduce((a, [, n]) => a + n, 0);
+  return [...kinds.slice(0, shown).map(([k, n]) => n > 1 ? `${k} ×${n}` : k), ...(more ? [`${more} more`] : [])].join(' · ');
+}
+
 // ---- layout -------------------------------------------------------------------------------
 /** Sprite extents (canvas px at 1x, from the feet) per monster size, measured over every archetype and frame, plus the HP bar. */
 export const EXTENT: Record<number, { half: number; top: number }> = {

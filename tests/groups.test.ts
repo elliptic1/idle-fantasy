@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import * as C from '../src/combat';
-import { boxOf, groupSize, groupSlots, guardianAdds, HERO_LINE_PX, HERO_PX, MAX_GROUP, ROW_Y } from '../src/foe-group';
+import { countByKind, boxOf, groupSize, groupSlots, guardianAdds, HERO_LINE_PX, HERO_PX, MAX_GROUP, ROW_Y } from '../src/foe-group';
 import { screenOf, STAGE_BOTTOM, STAGE_TOP } from '../src/projection';
 
 /** Every composition the game can roll: 2-6 monsters, a Great leader in groups up to 5, a guardian with 1-2 escorts. */
@@ -96,4 +96,13 @@ test('groups: every member gets its own turn in speed order', () => {
   assert.deepEqual([...order].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.ok(order.indexOf(5) < order.indexOf(6), 'fast archetype (5) acts before slow (9)');
   assert.deepEqual(C.turnOrder(g, 3, 0, false, []).length, 5, 'a lone foe still works');
+});
+
+test('the fight pill counts foes by kind, not all as the leader (Todd 2026-12-22)', () => {
+  const R = 'Rattlebones', J = 'Star Jelly';
+  assert.equal(countByKind([R, J, R, J, 'Dusk Panther']), 'Rattlebones ×2 · Star Jelly ×2 · Dusk Panther');
+  assert.equal(countByKind([R, R, R]), 'Rattlebones ×3');
+  assert.equal(countByKind([R]), R);
+  assert.equal(countByKind(['A', 'B', 'C', 'D', 'D']), 'A · B · 3 more');
+  assert.equal(countByKind([]), '');
 });
