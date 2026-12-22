@@ -102,7 +102,9 @@ function flatWorld(wall: (di: number, dj: number) => boolean) {
     const n = CHUNK * CHUNK;
     c = { face, cx, cy, tiles: new Uint8Array(n), biome: new Uint8Array(n), palA: new Uint8Array(n), palB: new Uint8Array(n), mix: new Uint8Array(n), alt: new Uint8Array(n), pois: [] };
     for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) {
-      if (face === home.face && wall(cx * CHUNK + x - home.i, cy * CHUNK + y - home.j)) c.tiles[y * CHUNK + x] = M;
+      if (face !== home.face || !wall(cx * CHUNK + x - home.i, cy * CHUNK + y - home.j)) continue;
+      c.tiles[y * CHUNK + x] = M;
+      c.alt[y * CHUNK + x] = 200; // Snow-covered summit rock, which still blocks the party.
     }
     cache.set(key, c);
     return c;
@@ -119,7 +121,7 @@ function flatWorld(wall: (di: number, dj: number) => boolean) {
     for (let f = 0; f < sec * 30 && !done(); f++) {
       w.nextEnemy = 1e12; w.nextChest = 1e12; w.treasure = null;
       w.update(1 / 30, 0);
-      if (w.chart.blocked(w.pos)) inRock++;
+      if (w.chart.partyBlocked(w.pos)) inRock++;
     }
     return inRock;
   };
@@ -144,18 +146,14 @@ test('Walk there: a destination behind a range far wider than the chart is reach
   assert.ok(!toasts.some(t => t.title === 'No way through'));
 });
 
-test('Walk there: a destination walled in by mountains -> the party climbs over and arrives', () => {
-  // The destination is in a valley ringed by mountains 25 tiles ahead: no way on foot, but the party always gets
-  // where it needs to go (Todd 2026-12-22).
+test('Walk there: a snowy summit barrier stops the party before the destination', () => {
   const { w, toasts, at, run } = flatWorld((di, dj) => { const d = Math.max(Math.abs(di), Math.abs(dj - 25)); return d >= 4 && d <= 6; });
   const dest = at(0, 25);
   w.setDestination({ id: 'walled', name: 'Hidden Vale', p: dest });
-  const inRock = run(180, () => !w.game.world.dest);
-  assert.equal(inRock, 0);
-  assert.ok(!w.game.world.dest, 'the walk ends');
-  assert.equal(toasts.filter(t => t.title === 'Over the rocks').length, 1, 'said once');
-  assert.ok(toasts.some(t => t.title === 'Arrived at Hidden Vale'), toasts.map(t => t.title).join());
-  assert.ok(!toasts.some(t => t.title === 'No way through'));
+  assert.equal(run(180, () => !w.game.world.dest), 0, 'the party never steps onto a summit');
+  assert.ok(!w.game.world.dest, 'the walk ends at the barrier');
+  assert.equal(toasts.filter(t => t.title === 'No way through').length, 1);
+  assert.ok(!toasts.some(t => t.title === 'Over the rocks' || t.title === 'Arrived at Hidden Vale'));
 });
 
 test('Free walking into a long range: the party walks along and round it, never pressed against it', () => {

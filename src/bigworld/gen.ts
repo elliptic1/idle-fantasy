@@ -30,9 +30,16 @@ export const TILE_KINDS = 16;
  * (lava fields, 2026-12-12: pools, flows and the rivers of a lava region). Open water is crossed by boat.
  */
 export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1]);
+/** Terrain used for party navigation. The raw classes still describe what is drawn and built on. */
+export function partyTile(t: number, altitude: number): number {
+  if (t === Tile.River) return Tile.Ford;
+  // Only the high, permanently snowy core of a range blocks a climb. Snow at lower elevations is walkable.
+  if (t === Tile.Cliff || (t === Tile.Mountain && altitude < 43)) return Tile.Ground;
+  return t;
+}
 export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 /** Walking speed factor per tile (design §2.5.2). */
-export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 1, 0.45, 1, 1, 1]);
+export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 0.45, 0.45, 1, 1, 1]);
 
 // Tuned with tools/planet-stats.ts: ~40% ocean, ~6% of land impassable, ~8% Dread.
 export const OCEAN_SHARE = 0.4;
@@ -515,10 +522,10 @@ export function rawTileAt(seed: number, face: number, i: number, j: number): Til
 
 /**
  * The Molten Sea round the Starforge's isle (ember-isle.ts): every tile of its ring is lava, land and
- * water alike (rock walls stay rock: they block too). Applied last, in tileAt and generateChunk.
+ * water alike. Applied last, in tileAt and generateChunk.
  */
 export function moltenSea(seed: number, p: V3, t: Tile): Tile {
-  return t !== Tile.Mountain && t !== Tile.Cliff && t !== Tile.Lava && inMoat(seed, p) ? Tile.Lava : t;
+  return inMoat(seed, p) ? Tile.Lava : t;
 }
 
 /** Terrain before water and altitude biomes (design §2.5.2): the long-range planner's coarse look at the land. */

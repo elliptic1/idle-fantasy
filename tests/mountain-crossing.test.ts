@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { BLOCKED, CHUNK, planet, Tile, walkSample, type Chunk } from '../src/bigworld/gen';
-import { flood, tooSteep, TILE_COST } from '../src/bigworld/path';
+import { BLOCKED, CHUNK, planet, Tile, groundSample, partyTile, type Chunk } from '../src/bigworld/gen';
+import { flood, TILE_COST } from '../src/bigworld/path';
 import { LongRoute } from '../src/bigworld/route';
 import { angle, fromFace, RADIUS, tangent, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
 
@@ -16,23 +16,12 @@ planet(seed);
 const FACE = 1, CI = 443375, CJ = 242360;
 const at = (di: number, dj: number) => tileCenter(FACE, CI + di, CJ + dj);
 
-/** Tile class and altitude (quarter tiles) of the tile under p, as the chunks have them (minus water). */
-const sampleAt = (p: V3) => { const t = tileOf(p), o = { tile: 0, alt: 0 }; walkSample(seed, t.face, t.i, t.j, o); return { tile: o.tile, q: Math.round(o.alt * 4) }; };
-
-/** Every step of a route of points ~1 tile apart is walkable: no blocked tile, no step steeper than the planners allow. */
-function walkableSteps(path: V3[]) {
-  let bad = 0;
-  let prev = sampleAt(path[0]), pt = tileOf(path[0]);
-  for (let n = 1; n < path.length; n++) {
-    const t = tileOf(path[n]), s = sampleAt(path[n]);
-    if (t.i === pt.i && t.j === pt.j) continue;
-    const diag = t.i !== pt.i && t.j !== pt.j;
-    if (BLOCKED[s.tile] || tooSteep([prev.q, s.q], 0, 1, diag)) bad++;
-    prev = s; pt = t;
-  }
-  return bad;
-}
-
+/** Party navigation class and altitude in quarter tiles at this point. */
+const sampleAt = (p: V3) => {
+  const t = tileOf(p), o = { tile: 0, alt: 0 };
+  groundSample(seed, t.face, t.i, t.j, o);
+  return { tile: o.tile === Tile.Sea ? Tile.Cliff : partyTile(o.tile, o.alt), q: Math.round(o.alt * 4) };
+};
 test('long route over a real range: checked tile by tile, every step walkable, end to end', () => {
   for (const [a, b, c, d] of [[0, -150, -60, 150], [-120, -40, 120, -40]]) {
     const L = new LongRoute(seed);
@@ -41,7 +30,7 @@ test('long route over a real range: checked tile by tile, every step walkable, e
     while (!L.step(4) && frames < 5000) frames++;
     assert.equal(L.state, 'ready');
     assert.ok(L.fine, 'the crossing was checked on the tiles');
-    assert.equal(walkableSteps(L.path), 0, `route ${[a, b, c, d]} has no blocked tile or wall of rock in it`);
+    assert.ok(L.path.slice(1).every(p => !BLOCKED[sampleAt(p).tile]), `route ${[a, b, c, d]} avoids blocked terrain`);
     if (L.plan!.kind === 'goal') assert.ok(angle(L.path.at(-1)!, at(c, d)) * RADIUS < 2, 'ends at the goal');
   }
 });
@@ -100,10 +89,10 @@ function truth(a: V3, b: V3, margin = 40) {
   const S = Math.max(Math.abs(ta.i - tb.i), Math.abs(ta.j - tb.j)) + 2 * margin + 1;
   const tiles = new Uint8Array(S * S), alt = new Uint8Array(S * S), o = { tile: 0, alt: 0 };
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    walkSample(seed, FACE, i0 + x, j0 + y, o);
-    tiles[y * S + x] = o.tile; alt[y * S + x] = Math.max(0, Math.min(255, Math.round(o.alt * 4)));
+    groundSample(seed, FACE, i0 + x, j0 + y, o);
+    tiles[y * S + x] = o.tile === Tile.Sea ? Tile.Cliff : partyTile(o.tile, o.alt); alt[y * S + x] = Math.max(0, Math.min(255, Math.round(o.alt * 4)));
   }
-  const fl = flood(tiles, S, { x: tb.i - i0, y: tb.j - j0 }, S * S, alt, TILE_COST);
+  const fl = flood(tiles, S, { x: tb.i - i0, y: tb.j - j0 }, S * S, undefined, TILE_COST, undefined, { alt, per: 4 });
   return (p: V3) => { const t = tileOf(p), x = t.i - i0, y = t.j - j0; return x < 0 || y < 0 || x >= S || y >= S ? Infinity : fl.dist[y * S + x]; };
 }
 
@@ -122,7 +111,7 @@ test('Walk there across a mountain range: steady progress, no climbing up and ba
     for (let f = 0; f < limit * 30 && w.game.world.dest; f++) {
       w.nextEnemy = 1e12; w.nextChest = 1e12; w.treasure = null;
       w.update(1 / 30, 0);
-      if (w.chart.blocked(w.pos)) inRock++;
+      if (w.chart.partyBlocked(w.pos)) inRock++;
       if (w.clock >= nextT) {
         nextT = w.clock + 1;
         const t = tileOf(w.pos as V3);
@@ -130,7 +119,7 @@ test('Walk there across a mountain range: steady progress, no climbing up and ba
       }
     }
     const name = `${[a, b, c, d]}`;
-    assert.equal(inRock, 0, `${name}: never inside rock`);
+    assert.equal(inRock, 0, `${name}: never on blocked terrain`);
     assert.ok(!w.game.world.dest && toasts.some(t => t.title === 'Arrived at Farside'), `${name}: arrived (t ${w.clock.toFixed(0)} s)`);
     assert.ok(trace.every(s => s.d < Infinity), `${name}: every second on ground connected to the goal`);
     // Monotonic progress: the walkable distance left never rises more than a little over its best so far.
@@ -148,8 +137,8 @@ test('Walk there across a mountain range: steady progress, no climbing up and ba
   }
 });
 
-test('a chest up on a ledge the party cannot reach is left, not walked under up and down', () => {
-  // Flat land with a plateau 6 tiles up (sheer sides: steps no walk takes) 8 tiles ahead.
+test('a party can walk up a steep ledge and open the chest on top', () => {
+  // Flat land with a plateau 6 tiles up and 8 tiles ahead.
   const { w } = newWorld();
   const home = tileOf(w.pos as V3);
   const ledge = (di: number, dj: number) => Math.abs(di) <= 3 && dj >= 6 && dj <= 12;
@@ -160,7 +149,11 @@ test('a chest up on a ledge the party cannot reach is left, not walked under up 
     if (c) return c;
     const n = CHUNK * CHUNK;
     c = { face, cx, cy, tiles: new Uint8Array(n), biome: new Uint8Array(n), palA: new Uint8Array(n), palB: new Uint8Array(n), mix: new Uint8Array(n), alt: new Uint8Array(n), pois: [] };
-    for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) if (face === home.face && ledge(cx * CHUNK + x - home.i, cy * CHUNK + y - home.j)) c.alt[y * CHUNK + x] = 24;
+    for (let y = 0; y < CHUNK; y++) for (let x = 0; x < CHUNK; x++) {
+      if (face !== home.face || !ledge(cx * CHUNK + x - home.i, cy * CHUNK + y - home.j)) continue;
+      c.tiles[y * CHUNK + x] = Tile.Cliff;
+      c.alt[y * CHUNK + x] = 24;
+    }
     cache.set(key, c);
     return c;
   };
@@ -169,8 +162,8 @@ test('a chest up on a ledge the party cannot reach is left, not walked under up 
   w.jump(p0, tangent(p0, [far[0] - p0[0], far[1] - p0[1], far[2] - p0[2]]));
   w.chart.rebuild(w.pos); w.walkChart.rebuild(w.pos);
   const chest = fromFace(home.face, home.i + 0.5, home.j + 9.5);
-  assert.equal(w.reachable(chest), false, 'the ledge is out of reach');
-  assert.equal(w.reachable(fromFace(home.face, home.i + 6.5, home.j + 9.5)), true, 'the ground beside it is not');
+  assert.equal(w.reachable(chest), true, 'the ledge is reachable');
+  assert.equal(w.reachable(fromFace(home.face, home.i + 6.5, home.j + 9.5)), true, 'the ground beside it is reachable too');
   w.treasure = { p: chest, tier: 1, tapped: true };
   if (process.env.DBG) w.dlog.onAdd = (e: { kind: string; msg: string }) => console.log(`[${w.clock.toFixed(1)}] ${e.kind}: ${e.msg}`);
   let onLedge = 0;
@@ -180,8 +173,8 @@ test('a chest up on a ledge the party cannot reach is left, not walked under up 
     const t = tileOf(w.pos as V3);
     if (ledge(t.i - home.i, t.j - home.j)) onLedge++;
   }
-  assert.equal(w.treasure, null, 'the chest was let go');
-  assert.equal(onLedge, 0, 'and the party never climbed the wall to it');
+  assert.equal(w.treasure, null, 'the chest was opened');
+  assert.ok(onLedge > 0, 'the party climbed onto the ledge');
   assert.ok(w.clock < 20, `within ${w.clock.toFixed(1)} s`);
 });
 

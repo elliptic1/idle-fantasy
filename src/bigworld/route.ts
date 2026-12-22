@@ -10,9 +10,9 @@
 // party on a canyon's rim went round and round on routes down a wall it could not walk (Todd 2026-12-22:
 // "having trouble getting down this cliff. Going around and around"). Now the coarse grid is only a hint
 // for the direction: the route is an A* over the very tiles the walk uses (gen.ts groundSample), with the
-// walk's own rules (BLOCKED tiles, tooSteep steps, deep water without a boat), over the whole window. A way
+// walk's own rules (climb costs, blocked terrain, and ocean access), over the whole window. A way
 // that exists inside it is found, and 'nearest' means the goal really is walled in.
-import { altitudeAt, baseTerrain, BLOCKED, CHUNK, elevation, groundChunk, groundSample, planet, Tile, TILE_KINDS, trailCorridor, WATER } from './gen';
+import { altitudeAt, baseTerrain, BLOCKED, CHUNK, elevation, groundChunk, groundSample, partyTile, planet, Tile, TILE_KINDS, WATER } from './gen';
 import { inMoat, nearMoat } from './ember-isle';
 import { climbCost, cornerOk, flood, planRoute, TILE_COST, tooSteep, type RoutePlan } from './path';
 import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tileOf, type V3 } from './sphere';
@@ -100,7 +100,7 @@ export class LongRoute {
   private readonly one = { tile: 0, alt: 0 };
 
   /** sample(p): terrain under p. baseTerrain (~0.06 ms) by default: mountains, no rivers. */
-  /** `corridor(p)`: p is in a range a trail crosses (gen.trailCorridor; with a custom sampler, never unless given). */
+  /** `corridor(p)`: p is in a pass for an optional custom sampler. */
   /** `fineSample`: tile class and altitude of a tile for the tile search (gen.groundSample by default; none with a custom `sample` unless given). */
   private readonly corridor: (p: V3) => boolean;
   private readonly fineSample: FineSampler | null;
@@ -109,7 +109,7 @@ export class LongRoute {
   constructor(readonly seed: number, private readonly sample?: (p: V3) => number, corridor?: (p: V3) => boolean, fineSample?: FineSampler | null, altitude?: ((p: V3) => number) | null) {
     this.made = [seed, sample, corridor, fineSample, altitude];
     this.altitude = altitude !== undefined ? altitude : sample ? null : p => { const t = tileOf(p); return altitudeAt(seed, t.face, t.i, t.j); };
-    this.corridor = corridor ?? (sample ? () => false : p => trailCorridor(seed, p));
+    this.corridor = corridor ?? (() => false);
     this.chunky = fineSample === undefined && !sample;
     this.fineSample = fineSample !== undefined ? fineSample : sample ? null : (face, i, j, out) => groundSample(seed, face, i, j, out);
   }
@@ -191,8 +191,15 @@ export class LongRoute {
       let hits = 0;
       // The Molten Sea round the Starforge's isle (ember-isle.ts) is lava: a wall the walk never crosses.
       let lava = 0;
-      for (let c = 0; c < 4 && (c < 2 || hits || moat || !this.fineSample); c++) { const [u, v] = QUAD[c], q = this.point(x, y, u, v); hits += BLOCKED[this.sample ? this.sample(q) : baseTerrain(this.seed, q)]; if (moat && inMoat(this.seed, q)) lava++; }
-      this.tiles[this.next] = lava ? Tile.Mountain : hits < 2 ? Tile.Ground : this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
+      for (let c = 0; c < 4 && (c < 2 || hits || moat || !this.fineSample); c++) {
+        const [u, v] = QUAD[c], q = this.point(x, y, u, v);
+        const t = this.sample ? this.sample(q) : baseTerrain(this.seed, q);
+        if (this.sample) hits += BLOCKED[t];
+        else if (t === Tile.Sea && !this.water?.sea) hits++;
+        else hits += BLOCKED[partyTile(t, t === Tile.Mountain ? this.altitude?.(q) ?? Infinity : 0)];
+        if (moat && inMoat(this.seed, q)) lava++;
+      }
+      this.tiles[this.next] = lava ? Tile.Mountain : hits < 2 ? Tile.Ground : this.sample && this.corridor(this.point(x, y)) ? Tile.Road : Tile.Mountain;
       this.alts[this.next] = this.altitude && !BLOCKED[this.tiles[this.next]] ? this.altitude(this.point(x, y)) : 0;
       this.next++;
       if (++done >= cells || ((done & 7) === 0 && performance.now() - t0 > budgetMs)) return false;
@@ -316,9 +323,9 @@ export class LongRoute {
     const was = this.fWalk[k];
     if (was !== UNSAMPLED) return was;
     this.sampleFine(k);
-    let t = this.fTile![k];
+    let t = this.sample ? this.fTile![k] : partyTile(this.fTile![k], this.fAlt[k] / 4);
     const x = k % FINE, y = (k - x) / FINE;
-    if (this.water && WATER[t]) {
+    if ((this.water || !this.sample) && WATER[t]) {
       // As water.ts classifyWater: deep is further than WADE_RANGE from any dry tile.
       let deep = true;
       for (let v = -WADE_RANGE; deep && v <= WADE_RANGE; v++) for (let u = -WADE_RANGE; u <= WADE_RANGE; u++) {
@@ -330,7 +337,10 @@ export class LongRoute {
       }
       const p = deep ? this.finePoint(x + 0.5, y + 0.5) : null;
       const kind = !p ? WaterKind.Shallow : t === Tile.Sea || elevation(this.seed, p) < planet(this.seed).seaLevel ? WaterKind.Ocean : WaterKind.Lake;
-      t = kind === WaterKind.Shallow ? Tile.Shallows : (kind === WaterKind.Ocean && this.water.sea) || allowed(kind, this.water.v, this.water.sea) ? Tile.Sea : Tile.Cliff;
+      const v = this.water?.v;
+      const sea = this.water?.sea ?? false;
+      if (kind === WaterKind.Shallow || (kind === WaterKind.Lake && !v?.canoe && !v?.ship)) t = Tile.Shallows;
+      else t = (kind === WaterKind.Ocean && sea) || allowed(kind, v, sea) ? Tile.Sea : Tile.Cliff;
     }
     if (this.avoid.length && !BLOCKED[t]) {
       const p = this.finePoint(x + 0.5, y + 0.5);
@@ -341,7 +351,7 @@ export class LongRoute {
 
   /** Cells walkable from cell i in one step, by the walk's own rules (path.ts flood): calls out(j, length). */
   private around(i: number, out: (j: number, len: number) => void) {
-    const x = i % FINE, y = (i - x) / FINE, alt = this.fAlt;
+    const x = i % FINE, y = (i - x) / FINE, alt = this.sample ? this.fAlt : undefined;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
       const nx = x + dx, ny = y + dy;

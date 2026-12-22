@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -59,8 +59,8 @@ import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOp
 import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
 import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type ExploreEnv } from './bigworld/exploremode';
-import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
-import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
+import { flood, lineClear, planRoute, slopeCost, type Flood } from './bigworld/path';
+import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
 import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
@@ -1176,7 +1176,7 @@ export class World {
     this.manualUntil = 0;
     this.endDetour(); this.healGoal = null; this.campDetour = null; this.seekTarget = null;
     this.stuckLevel = 0; this.stuckRef = this.stuckLong = null; this.unstuck = null;
-    this.steepHold = 0; this.noWayFor = '';
+    this.noWayFor = '';
     this.jump(camp.p, angle(camp.p, from) * RADIUS > 1 ? bearingTo(camp.p, from) : tangent(camp.p, w.f));
     return camp;
   }
@@ -1280,7 +1280,7 @@ export class World {
     const ex = this.explorer, chart = this.walkChart;
     return {
       seen: p => { const t = tileOf(p); return !!ex.cell(t.face, t.i, t.j); },
-      passable: p => { const t = chart.globalTile(p).tile; return !BLOCKED[t] && !WATER[t]; },
+      passable: p => { const t = chart.globalTile(p).tile; return !chart.partyBlocked(p) && !WATER[t]; },
       pois: chart.pois.filter(q => !ex.known(q.id)).map(q => q.p),
       rnd: Math.random,
     };
@@ -1581,7 +1581,7 @@ export class World {
       // [level-gap] On foot in lands the party has far outgrown, the walk speeds up (level-gap.ts).
       // Walking up to a chest, foe or traveller close by (seek.ts) is the normal pace: it turns and arrives as before.
       this.gapMul = easeSpeed(this.gapMul, this.boat || this.inside || this.inTown || this.seekTarget ? 1 : travelSpeedAt(g, this.placeLevel), dt);
-      const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet) * (PALETTE_SPEED[this.palette] ?? 1) * this.slopePace;
+      const step = SPEED * this.gapMul * dragSpeed(koCount(g)) * this.seekPace * dt * TILE_SPEED[this.chart.tileAt(w.p)] * waterSpeed(this.kindAt(w.p), wet, this.lakeBoat) * (PALETTE_SPEED[this.palette] ?? 1) * this.slopePace;
       // Face the way first (facing.ts): far off its body facing the party stops and turns in place, and
       // only walks on (walk cycle and all) once it roughly faces its way. The camera follows that body
       // loosely (loosecam.ts), so the party may walk across or toward the screen, shown side-on or face on.
@@ -1593,15 +1593,8 @@ export class World {
       let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
       let went = step * gate;
       this.stallWalk += dt * gate * this.seekPace;   // turning in place (camera or seek.ts) is not pressing against something
-      // Standing on a blocked tile (an old save or a fast-travel arrival now inside a river): walk out freely.
-      // Deep water without its vessel (water.ts) is a wall too, except for a party already out on it.
-      // A wall of rock between two tiers of a switchback, or a ledge, is no step to take either (the
-      // planners refuse it: path.ts tooSteep): the walk slides along it like any obstacle. Held there
-      // for a while (wedged in a corner of steps), it lets the party step down or up and out.
-      const wall = (q: V3) => this.steepHold < 1.5 && this.clock >= this.squeezeUntil && this.steepStep(w.p, q);
-      const stop = (q: V3) => this.chart.blocked(q) || this.gated(q) || wall(q);
-      const wasStuck = this.steepHold;
-      if (stop(next.p) && !this.chart.blocked(w.p) && !this.gated(w.p)) {
+      const stop = (q: V3) => this.chart.partyBlocked(q) || this.gated(q);
+      if (stop(next.p) && !stop(w.p)) {
         if (this.gated(next.p)) this.noteGate(next.p);
         else if (!has(w.vehicles, 'airship') && inMoat(g.seed, next.p)) this.noteLava(next.p);
         // Slide along the obstacle: try small deflections, else turn in place.
@@ -1624,8 +1617,7 @@ export class World {
           }
         }
         if (!moved) { w.f = turn(w.p, w.f, TURN_RATE * dt); next = { p: w.p, f: w.f }; }
-        this.steepHold = moved ? 0 : wasStuck + dt;
-      } else this.steepHold = 0;
+      }
       if (next.p !== w.p) {
         w.p = next.p; w.f = next.f;
         g.distance += went * 4;
@@ -2601,7 +2593,7 @@ export class World {
           let near = -1;
           for (let i = this.path.length - 1; i >= from; i--) {
             const c = chart.toChart(this.path[i]);
-            if (!c || !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, chart.alt)) continue;
+            if (!c || !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, c.x, c.y, undefined, true)) continue;
             if (far(i)) { this.aim = this.path[i]; break; }
             if (near < 0 && (Math.floor(c.x) !== Math.floor(pc.x) || Math.floor(c.y) !== Math.floor(pc.y))) near = i;
           }
@@ -2648,7 +2640,7 @@ export class World {
     if (pc.x + ex > hi) k = Math.min(k, (hi - pc.x) / ex); else if (pc.x + ex < lo) k = Math.min(k, (lo - pc.x) / ex);
     if (pc.y + ey > hi) k = Math.min(k, (hi - pc.y) / ey); else if (pc.y + ey < lo) k = Math.min(k, (lo - pc.y) / ey);
     k = Math.max(0, k);
-    return lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, this.walkChart.alt);
+    return lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, pc.x + ex * k, pc.y + ey * k, undefined, true);
   }
 
   /**
@@ -2767,7 +2759,7 @@ export class World {
     const prefer = to && angle(to, from) * RADIUS > 1 ? bearingTo(from, to) : rightOf(from, w.f);
     const land = unstuckSpot(this.game.seed, from, prefer, UNSTUCK_HOP_MIN, UNSTUCK_HOP_MAX);
     this.unstuck = { p: this.pos, secs: 0, seen: this.clock };
-    if (!land) { this.decide('unstuck', `stuck ${Math.round(secs)} s within ${UNSTUCK_RADIUS} tiles, but no open ground within ${UNSTUCK_HOP_MAX} tiles`); return; }
+    if (!land || !this.mayHop(from, land)) { this.decide('unstuck', `stuck ${Math.round(secs)} s within ${UNSTUCK_RADIUS} tiles, but no open ground within ${UNSTUCK_HOP_MAX} tiles`); return; }
     const hop = angle(from, land) * RADIUS;
     const fmt = (p: V3) => p.map(v => v.toFixed(5)).join(',');
     this.decide('unstuck', `stuck ${Math.round(secs)} s within ${UNSTUCK_RADIUS} tiles of ${fmt(centre)}: warped ${hop.toFixed(1)} tiles from ${fmt(from)} to ${fmt(land)}`);
@@ -2826,7 +2818,7 @@ export class World {
   private refuseOver(L: LongRoute) {
     const end = L.path[L.path.length - 1];
     if (!L.landing || (end && this.mayHop(end, L.landing))) return false;
-    this.decide('long', 'no climbing over there (water the party has no boat for): plan the way round');
+    this.decide('long', 'the shortcut crosses blocked terrain: plan the way round');
     this.noClimb = this.climbKey();
     L.cancel(); this.longOn = false; this.wantLong = this.clock + 20; this.longAgain = 0;
     return true;
@@ -2852,7 +2844,7 @@ export class World {
     if (land && !this.mayHop(p, land)) land = null;
     // Further than a plan reaches, or no way over: open ground a little on, as any stuck party.
     if (!land && (kind !== 'nearest' || !o.L.sees)) land = unstuckSpot(this.game.seed, p, bearingTo(p, o.goal), UNSTUCK_HOP_MIN, UNSTUCK_HOP_MAX);
-    if (!land) {
+    if (!land || !this.mayHop(p, land)) {
       this.decide('unstuck', `no way over to ${d.name}`);
       if (o.walled) { this.overs.n = OVER_MAX; this.noWay(); }
       return;
@@ -2875,12 +2867,13 @@ export class World {
   private mayHop(p: V3, to: V3) {
     if (angle(p, to) * RADIUS > HOP_MAX) return false;
     const seed = this.game.seed, tile = (q: V3) => this.walkChart.globalTile(q).tile;
-    if (BLOCKED[tile(to)] || crossesMoat(seed, p, to) || crossesOcean(seed, p, to, 2) || onForgeIsle(seed, to) !== onForgeIsle(seed, p)) return false;
+    if (this.walkChart.partyBlocked(to) || crossesMoat(seed, p, to) || crossesOcean(seed, p, to, 2) || onForgeIsle(seed, to) !== onForgeIsle(seed, p)) return false;
     const dist = angle(p, to) * RADIUS;
     if (dist < 1) return true;
     for (let s = 0, f = bearingTo(p, to); s <= dist; s++) {
-      const q = walk(p, f, s).p, k = waterKindAt(seed, q, tile, x => elevation(seed, x));
-      if (!allowed(k, this.game.world!.vehicles, this.afloatOk)) return false;
+      const q = walk(p, f, s).p, { tile: t, alt } = this.walkChart.globalTile(q);
+      if (t === Tile.Lava || (t === Tile.Mountain && BLOCKED[partyTile(t, alt)])) return false;
+      if (WATER[t] && !allowed(waterKindAt(seed, q, tile, x => elevation(seed, x)), this.vehicles, this.afloatOk)) return false;
     }
     return true;
   }
@@ -2944,7 +2937,7 @@ export class World {
     // Older skips may already have stranded a party on a switchback.
     if (level === 4 && w.dest && !this.boat) {
       const land = mountainLanding(this.game.seed, w);
-      if (land && land !== w.p) {
+      if (land && land !== w.p && this.mayHop(w.p, land)) {
         this.relocate(land, bearingTo(land, w.dest.p), true);
         this.stuckRef = this.stuckLong = this.stuckPrev = null;
         this.stuckLevel = 0;
@@ -2990,7 +2983,6 @@ export class World {
     this.stallPos = this.pos; this.stallAt = this.clock + 1.5; this.stallWalk = 0;
     if (!was || walked < 1.2 || angle(was, this.pos) * RADIUS > SPEED * walked * 0.25) { this.stalls = 0; return false; }
     const flip = ++this.stalls >= 2;
-    if (flip) this.squeezeUntil = this.clock + 1.2;
     if (flip) { this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock; this.stalls = 0; }
     this.decide('stall', `walked ${walked.toFixed(1)} s, moved ${(angle(was, this.pos) * RADIUS).toFixed(2)} tiles: replan${flip ? `, detour side now ${this.detourSide}` : ''}`);
     return true;
@@ -3003,7 +2995,7 @@ export class World {
     // One flood of the chart (~9k cells, a few ms), at most every 2-3 s and only when the way is blocked.
     const d = this.game.world!.dest;
     const final = why === 'goal' || why === 'wander' || (why === 'dest' && !!d && Array.isArray(d.p) && angle(d.p, target) * RADIUS < 1);
-    const r = planRoute(this.waterNow().walk, PLAN_WIN, start, tc, this.detourSide, final, PLAN_WIN * PLAN_WIN, chart.alt, WALK_COST, chart.path);
+    const r = planRoute(this.waterNow().walk, PLAN_WIN, start, tc, this.detourSide, final, PLAN_WIN * PLAN_WIN, undefined, WALK_COST, chart.path, { alt: chart.alt, per: 4 });
     this.path = r.cells.map(c => chart.fromChart(c.x + 0.5, c.y + 0.5));
     this.pathTarget = target;
     this.pathAt = this.clock;
@@ -3108,7 +3100,7 @@ export class World {
     }
   }
 
-  /** Walking-chart flood from where the party stands (path.ts flood: blocked tiles, tooSteep steps), at most twice a second. */
+  /** Walking-chart flood from where the party stands (path.ts flood: blocked tiles and climb costs), at most twice a second. */
   private reachFl: Flood | null = null;
   private reachAt = -1;
   private reachKey: V3 | null = null;
@@ -3123,7 +3115,7 @@ export class World {
     if (qx < 0 || qy < 0 || qx >= PLAN_WIN || qy >= PLAN_WIN) return false;
     if (!this.reachFl || this.clock - this.reachAt > 0.5 || this.reachKey !== chart.anchor) {
       const c = (v: number) => Math.max(0, Math.min(PLAN_WIN - 1, Math.floor(v)));
-      this.reachFl = flood(this.waterNow().walk, PLAN_WIN, { x: c(pc.x), y: c(pc.y) }, PLAN_WIN * PLAN_WIN, chart.alt, WALK_COST, chart.path);
+      this.reachFl = flood(this.waterNow().walk, PLAN_WIN, { x: c(pc.x), y: c(pc.y) }, PLAN_WIN * PLAN_WIN, undefined, WALK_COST, chart.path, { alt: chart.alt, per: 4 });
       this.reachAt = this.clock; this.reachKey = chart.anchor;
     }
     const d = this.reachFl.dist[qy * PLAN_WIN + qx];
@@ -3137,20 +3129,6 @@ export class World {
     const k = (c: { x: number; y: number }) => { const x = Math.floor(c.x), y = Math.floor(c.y); return x < 0 || y < 0 || x >= PLAN_WIN || y >= PLAN_WIN ? -1 : y * PLAN_WIN + x; };
     const i = k(a), j = k(b);
     return i < 0 || j < 0 ? 0 : (chart.alt[j] - chart.alt[i]) / 4;
-  }
-
-  /** Seconds the walk has been held at a step too steep to take (movement escape hatch). */
-  private steepHold = 0;
-  /** Wedged at the corner of a steep step (stalled): steep steps are let through until then. Turning to and fro there kept
-   *  resetting steepHold, and the party stood at one corner for minutes (seed 7, The Starless Vault, Todd 2026-12-22). */
-  private squeezeUntil = -1;
-  /** The step from a to b crosses into a chart cell too far above or below (path.ts tooSteep). */
-  private steepStep(a: V3, b: V3) {
-    const chart = this.chart, ca = chart.toChart(a), cb = chart.toChart(b);
-    if (!ca || !cb) return false;
-    const ax = Math.floor(ca.x), ay = Math.floor(ca.y), bx = Math.floor(cb.x), by = Math.floor(cb.y);
-    if ((ax === bx && ay === by) || ax < 0 || ay < 0 || bx < 0 || by < 0 || ax >= WIN || ay >= WIN || bx >= WIN || by >= WIN) return false;
-    return tooSteep(chart.alt, ay * WIN + ax, by * WIN + bx, ax !== bx && ay !== by);
   }
 
   /** The chart route (cells of the walking chart) climbs well above where it starts: into a range. */
@@ -3721,7 +3699,7 @@ export class World {
     // [ports] The ship is boarded at its harbour only (setSail) and left at the next (dockShip): at sea
     // means aboard it. Without a voyage the open sea is no boat's: the canoe takes lakes as before.
     const aboard = this.aboard, free = this.freeSea, w = this.game.world!;
-    const deep = (k: WaterKind) => k === WaterKind.Lake || (k === WaterKind.Ocean && (aboard || free));
+    const deep = (k: WaterKind) => (k === WaterKind.Lake && this.lakeBoat) || (k === WaterKind.Ocean && (aboard || free));
     const under = this.kindAt(this.pos), a1 = this.kindAt(this.ahead(1.5)), a2 = this.kindAt(this.ahead(2.5));
     const v = this.game.world!.vehicles;
     if (aboard && (!this.boat || this.vessel !== 'ship')) {
@@ -3756,7 +3734,7 @@ export class World {
     this.boatT = clamp(this.boatT + (this.boat ? dt : -dt) / 0.6, 0, 1);
     if (this.boat && this.moving && this.vessel === 'ship') this.seaTiles += SPEED * dt;
     const wet = WATER[this.chart.tileAt(this.pos)] === 1 || under === WaterKind.Shallow;
-    const want = !this.boat && wet && modeFor(under, true) === 'wade' ? this.depthAt(this.pos) : 0;
+    const want = !this.boat && wet && (under === WaterKind.Shallow || (under === WaterKind.Lake && !this.lakeBoat)) ? this.depthAt(this.pos) : 0;
     this.wade += (want - this.wade) * Math.min(1, dt * 4);
     if (this.boatT > 0) this.deckScene(dt); else this.deck = null;   // ashore: roles are read afresh next voyage
   }
@@ -3770,7 +3748,7 @@ export class World {
     if (key !== this.waterKey || !this.waterMap || !this.walkBuf) {
       const seed = this.game.seed, sea = this.planet.seaLevel, n = PLAN_WIN;
       this.waterMap = classifyWater(wc.tiles, n, i => elevation(seed, wc.fromChart(i % n + 0.5, Math.floor(i / n) + 0.5)) < sea, this.waterMap ?? undefined);
-      this.walkBuf = walkTiles(wc.tiles, this.waterMap, v, this.walkBuf ?? undefined, this.afloatOk);
+      this.walkBuf = walkTiles(wc.tiles, this.waterMap, v, this.walkBuf ?? undefined, this.afloatOk, wc.alt);
       this.waterKey = key;
     }
     return { map: this.waterMap, walk: this.walkBuf };
@@ -3787,10 +3765,12 @@ export class World {
     return i < 0 ? WaterKind.Land : this.waterNow().map.kind[i] as WaterKind;
   }
   private depthAt(p: V3) { const i = this.cellOf(p); return i < 0 ? 0 : this.waterNow().map.depth[i]; }
-  /** Deep water at p that the party has no vessel for yet. */
+  private get lakeBoat() { return has(this.vehicles, 'canoe') || has(this.vehicles, 'ship'); }
+
+  /** Open ocean at p that the party cannot sail across yet. */
   private gated(p: V3) {
     const k = this.kindAt(p);
-    return (k === WaterKind.Lake || k === WaterKind.Ocean) && !allowed(k, this.game.world!.vehicles, this.afloatOk);
+    return k === WaterKind.Ocean && !allowed(k, this.game.world!.vehicles, this.afloatOk);
   }
   /** [ports] Aboard the ship, at sea (a voyage under way). */
   get aboard() { return !!this.game.world!.voyage; }
@@ -3810,25 +3790,21 @@ export class World {
     if (game.world!.airship && !validVector(game.world!.airship.p)) game.world!.airship = undefined;
     this.syncShip(true);
     const under = this.kindAt(this.pos);
-    this.boat = !this.flight && (this.aboard || under === WaterKind.Lake);
+    this.boat = !this.flight && (this.aboard || (under === WaterKind.Lake && this.lakeBoat));
     this.vessel = this.aboard ? 'ship' : vesselFor(under) ?? 'ship';
     this.boatT = this.boat ? 1 : 0;
     this.deck = null;
-    this.wade = !this.flight && !this.boat && under === WaterKind.Shallow ? this.depthAt(this.pos) : 0;
+    this.wade = !this.flight && !this.boat && (under === WaterKind.Shallow || under === WaterKind.Lake) ? this.depthAt(this.pos) : 0;
   }
   /** How the party travels right now. */
   get travelMode(): Mode { return this.flight ? 'air' : this.boat ? this.vessel : this.wade > 0.05 ? 'wade' : 'foot'; }
   get vehicles() { return this.game.world!.vehicles ?? {}; }
-  /** Once per stretch of shore: why the party will not go on (it needs the canoe or the ship). */
+  /** Once per stretch of ocean shore, explain how to sail onward. */
   private noteGate(q: V3) {
-    const k = this.kindAt(q), id = k === WaterKind.Lake ? 'canoe' : 'ship';
-    // [ports] The party has a ship, docked somewhere: the sea in the way sends it back to the ship.
-    if (id === 'ship' && has(this.game.world!.vehicles, 'ship')) { this.seaInWay(); return; }
-    if (this.gateNoted === id) return;
-    this.gateNoted = id;
-    if (id === 'ship') { this.noteBlock('ship', q, 'The open sea', 'The party cannot cross the open sea without a ship.'); return; }
-    const vq = vehicleQuest(this.game.seed, id);
-    this.signals.toast({ title: 'Too deep to wade', detail: `The party needs a canoe for this water. ${MAKERS[id].npc} in ${vq.town.name} can help (main quest ${vq.leg}).`, tone: 'region' });
+    if (has(this.game.world!.vehicles, 'ship')) { this.seaInWay(); return; }
+    if (this.gateNoted === 'ship') return;
+    this.gateNoted = 'ship';
+    this.noteBlock('ship', q, 'The open sea', 'The party cannot cross the open sea without a ship.');
   }
   /** At the Molten Sea without the airship (ember-isle.ts): once per stretch of its shore. */
   private noteLava(q: V3) {
@@ -4964,12 +4940,12 @@ export class World {
     }
     // A point beside the group, `room` tiles across the way on the chosen side and a step past it;
     // the other side if that one cannot be walked to; neither: walk on.
-    const stop = (q: V3) => this.chart.blocked(q) || this.gated(q);
+    const stop = (q: V3) => this.chart.partyBlocked(q) || this.gated(q);
     for (const s of [e.berthSide, -e.berthSide as 1 | -1]) {
       const side = rightOf(e.p, dir).map(x => x * s) as V3;
       const q = walk(walk(e.p, side, room).p, tangent(e.p, dir), 1.5).p;
       const pc = this.walkChart.toChart(p), qc = this.walkChart.toChart(q);
-      if (stop(q) || (pc && qc && !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, qc.x, qc.y, this.walkChart.alt))) continue;
+      if (stop(q) || (pc && qc && !lineClear(this.waterNow().walk, PLAN_WIN, pc.x, pc.y, qc.x, qc.y, undefined, true))) continue;
       e.berthSide = s;
       const dist = angle(p, q) * RADIUS;
       e.berth = { p: q, until: this.clock + dist / SPEED * 2.5 + 3 };

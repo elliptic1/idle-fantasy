@@ -141,25 +141,13 @@ test('the sim stalls of seeds 7 and 11 (a passed-up group on the party\'s spot):
     // Mountains-wide: the ranges grew and seed 11's spot is rock now; the same stall one rescue away
     // (the party, the group, the chest and the wander point moved together onto open ground).
     const c = moved(c0);
-    const g = E.newGame(0, c.seed);
-    for (const h of g.heroes) h.level = 30;
-    const w = new World({ getContext: () => fakeCtx } as never, g, signals);
-    const W = w as unknown as Record<string, any>;
-    W.dlog = new DecideLog(4000);
-    for (let f = 0; f < 30; f++) { w.update(DT, 0); W.battle = null; W.enemy = null; }
-    g.world!.p = [...c.p] as V3; g.world!.f = [...c.f] as V3;
-    W.pole = g.world!.pole = W.pole;   // keep the free-roam circle; the walk below re-aims it
-    W.nextChest = 1e9; W.path = []; W.detourSide = c.detourSide;
-    for (let f = 0; f < 30 * 3; f++) { w.update(DT, 0); W.battle = null; W.enemy = null; W.nextEnemy = 1e9; W.treasure = null; }
-    g.world!.p = [...c.p] as V3; g.world!.f = [...c.f] as V3;
-    // The group: a spawned one, moved onto the party's spot with the state the sim had.
-    W.nextEnemy = 0; W.spawnWaits = 9;
-    for (let f = 0; f < 30 * 40 && !W.enemy; f++) { w.update(DT, 0); W.battle = null; g.world!.p = [...c.p] as V3; }
-    const e = W.enemy;
-    assert.ok(e, `seed ${c.seed}: a group spawned`);
+    // Spawn on open ground first: the saved stall is the fixture, not the local spawn conditions.
+    const { w, W, g, e } = setup(c.seed, 6, 0, true);
+    w.jump([...c.p] as V3, [...c.f] as V3);
+    W.nextChest = 1e9;
     W.nextEnemy = 1e9;
-    Object.assign(e, JSON.parse(JSON.stringify(c.e)));
-    g.world!.p = [...c.p] as V3; g.world!.f = [...c.f] as V3;
+    W.detourSide = c.detourSide;
+    W.enemy = Object.assign(e, JSON.parse(JSON.stringify(c.e)));
     if ('treasure' in c) { W.treasure = { p: [...c.treasure] as V3, tier: 1 }; W.wander = { p: [...c.wander] as V3, label: 'open country', feature: true, until: W.clock + 30 }; }
     const p0 = [...c.p] as V3;
     let far = 0, fought = false;

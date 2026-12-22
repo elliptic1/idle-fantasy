@@ -9,8 +9,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { CHUNK, generateChunk, walkSample } from '../src/bigworld/gen';
-import { flood, TILE_COST } from '../src/bigworld/path';
+import { CHUNK, generateChunk, partyTile, Tile, walkSample } from '../src/bigworld/gen';
+import { flood } from '../src/bigworld/path';
 import { angle, fromFace, RADIUS, tangent, tileOf, type V3 } from '../src/bigworld/sphere';
 
 /** The crossings of tests/mountain-wide.test.ts: low ground to low ground over a range. */
@@ -50,15 +50,16 @@ function newWorld(seed: number) {
 function truth(seed: number, face: number, a: [number, number], b: [number, number], margin = 40) {
   const i0 = Math.min(a[0], b[0]) - margin, j0 = Math.min(a[1], b[1]) - margin;
   const S = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) + 2 * margin + 1;
-  const tiles = new Uint8Array(S * S), alt = new Uint8Array(S * S), chunks = new Map<string, ReturnType<typeof generateChunk>>();
+  const tiles = new Uint8Array(S * S), chunks = new Map<string, ReturnType<typeof generateChunk>>();
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     const i = i0 + x, j = j0 + y, cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), k = `${cx},${cy}`;
     let ch = chunks.get(k);
     if (!ch) { ch = generateChunk(seed, face, cx, cy); chunks.set(k, ch); }
     const o = (j - cy * CHUNK) * CHUNK + (i - cx * CHUNK);
-    tiles[y * S + x] = ch.tiles[o]; alt[y * S + x] = ch.alt[o];
+    const t = ch.tiles[o];
+    tiles[y * S + x] = t === Tile.Sea ? Tile.Cliff : partyTile(t, ch.alt[o] / 4);
   }
-  const fl = flood(tiles, S, { x: b[0] - i0, y: b[1] - j0 }, S * S, alt, TILE_COST);
+  const fl = flood(tiles, S, { x: b[0] - i0, y: b[1] - j0 });
   return (p: V3) => { const t = tileOf(p), x = t.i - i0, y = t.j - j0; return x < 0 || y < 0 || x >= S || y >= S ? Infinity : fl.dist[y * S + x]; };
 }
 
@@ -77,10 +78,11 @@ function cross(c: (typeof CROSSINGS)[number], dir: 'there' | 'back') {
   const a = dir === 'there' ? c.from : c.to, b = dir === 'there' ? c.to : c.from;
   const from = fromFace(c.face, a[0] + 0.5, a[1] + 0.5), to = fromFace(c.face, b[0] + 0.5, b[1] + 0.5);
   const dist = truth(c.seed, c.face, a, b);
+  const forward = tangent(from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
   const { w, toasts } = newWorld(c.seed);
   w.jump(from, tangent(from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]));
   w.setDestination({ id: 'x', name: 'Farside', p: to });
-  let best = Infinity, back = 0, top = 0, orbits = 0, spins = 0, flips = 0, f = 0;
+  let best = -Infinity, back = 0, top = 0, orbits = 0, spins = 0, flips = 0, f = 0;
   const near: { t: number; p: V3; d: number }[] = [], turns: { t: number; a: number }[] = [], heads: { t: number; f: V3 }[] = [];
   let lastF = w.game.world.f as V3;
   const o = { tile: 0, alt: 0 };
@@ -90,10 +92,14 @@ function cross(c: (typeof CROSSINGS)[number], dir: 'there' | 'back') {
     const p = w.pos as V3, d = dist(p), t = tileOf(p);
     walkSample(c.seed, t.face, t.i, t.j, o);
     top = Math.max(top, o.alt);
-    // Up on the range (above the foothill benches): how far back from its best it ever walked (the
-    // summit turn-round was ~17 tiles).
+    // Measure actual reversal along the crossing. A sideways detour can add route distance while
+    // the party keeps moving toward the far side.
     const high = o.alt > HIGH;
-    if (high) { best = Math.min(best, d); back = Math.max(back, d - best); }
+    if (high) {
+      const progress = dot(p, forward) * RADIUS;
+      best = Math.max(best, progress);
+      back = Math.max(back, best - progress);
+    }
     // Spinning: more than a full turn of facing within 4 s.
     const nf = w.game.world.f as V3;
     turns.push({ t: w.clock, a: Math.acos(Math.max(-1, Math.min(1, dot(nf, lastF)))) }); lastF = nf;

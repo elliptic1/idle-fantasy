@@ -57,7 +57,7 @@ test('climbing: a tight single file with small gaps; flat ground keeps the loose
 function cliffSpot(): V3 {
   for (let a = 0; a < 64; a++) for (let d = 200; d < 2400; d += 37) {
     const p = walk(pl.spawn, turn(pl.spawn, tangent(pl.spawn, [0, 0, 1]), a * 0.7), d).p, t = tileOf(p);
-    if (!BLOCKED[tileAt(seed, t.face, t.i, t.j)]) continue;
+    if (tileAt(seed, t.face, t.i, t.j) !== Tile.Cliff) continue;
     let open = 0;
     for (let di = -6; di <= 6; di++) for (let dj = -6; dj <= 6; dj++) open += BLOCKED[tileAt(seed, t.face, t.i + di, t.j + dj)] ? 0 : 1;
     if (open > 60) return tileCenter(t.face, t.i, t.j);
@@ -65,15 +65,13 @@ function cliffSpot(): V3 {
   throw new Error('no cliff found');
 }
 
-test('an older save standing on what is now cliff loads onto open walkable ground nearby', () => {
+test('a saved party on a walkable cliff keeps its position on load', () => {
   const g = E.newGame(Date.now(), seed);
   const p = cliffSpot();
   g.world = { p, f: tangent(p, [0, 0, 1]), gen: WORLD_GEN };
   const back = E.readSave(JSON.stringify(g), g.stamp);
-  const q = back.world!.p as V3, t = tileOf(q), u = tileAt(seed, t.face, t.i, t.j);
-  assert.ok(!BLOCKED[u] && !WATER[u], 'on walkable land');
-  assert.ok(angle(p, q) * RADIUS < 40, `moved only a little (${(angle(p, q) * RADIUS).toFixed(1)} tiles)`);
-  assert.equal(rescueParty(seed, back.world), false, 'and it stays put on the next load');
+  assert.deepEqual(back.world!.p, p);
+  assert.equal(rescueParty(seed, back.world), false);
 });
 
 test('a save on good ground is left exactly where it was', () => {

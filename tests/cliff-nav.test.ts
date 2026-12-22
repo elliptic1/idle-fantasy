@@ -51,12 +51,10 @@ test('the long route plans on the ground the party walks on: canyons, buttes, ri
 
 test('a place past the cliffs that the party used to give up on is walked to by the way there is', () => {
   const s = world(1), q = placesOf(1).find(x => x.name === 'The Hollow Sanctum')!, from: V3 = [0.5367260007715235, -0.637433569876105, 0.5528142943980476];
-  // (No way to it within 480 tiles: the plan leads to where the rock between is thin, and the party climbs over.)
   const L = new LongRoute(1); L.request(from, q.p, 0, true, [], null, true); while (!L.step(50));
-  const way = L.remaining(from), end = L.path.at(-1)!;
-  assert.ok(L.landing && angle(end, L.landing) * RADIUS < 40, 'a thin wall');
-  const on = new LongRoute(1); on.request(L.landing!, q.p, 0, true); while (!on.step(50));
-  assert.equal(on.plan!.kind, 'goal', 'from there it is walked to');
+  const way = L.remaining(from);
+  assert.equal(L.plan!.kind, 'goal', 'the rocks are walkable');
+  assert.equal(L.landing, null, 'the route needs no recovery hop');
   s.w.jump(from, tangent(from, q.p)); s.w.walkTo(q.id, q.name, q.p);
   let last = s.W.pos as V3, walked = 0, there = false;
   for (let f = 0; f < 15 * 600 && !there; f++) {
@@ -65,9 +63,8 @@ test('a place past the cliffs that the party used to give up on is walked to by 
     there = angle(q.p, s.W.pos) * RADIUS < 8 || !!s.W.inside;
   }
   assert.ok(there, `not there\n${(s.W.dlog as DecideLog).toText()}`);
-  assert.equal(s.warps(), 1, 'over the rock once');
-  const all = way + on.remaining(L.landing!);
-  assert.ok(walked < all * 1.6 + 80, `walked ${walked.toFixed(0)}, the way is ${all.toFixed(0)}`);
+  assert.equal(s.warps(), 0, 'the party walked all the way');
+  assert.ok(walked < way * 1.6 + 80, `walked ${walked.toFixed(0)}, the way is ${way.toFixed(0)}`);
 });
 
 test('a party walking big laps with its goal no nearer is helped over; one getting nearer never is', () => {

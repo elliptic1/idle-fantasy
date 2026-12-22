@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { BLOCKED, planet, terrain, WATER, displayLevel } from '../src/bigworld/gen';
+import { BLOCKED, planet, terrain, Tile, WATER, displayLevel } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { offlineWalk } from '../src/bigworld/offline';
 import { homeOf, placesOf } from '../src/bigworld/places';
 import { armoriesOf } from '../src/bigworld/armories';
-import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, tileCenter, walk, type V3 } from '../src/bigworld/sphere';
 import { clusterMarkers, glyphScale, projectGlobe, unprojectGlobe, type GlobeMarker, type GlobeView } from '../src/bigworld/mapview';
 import { BIOME_LABEL, etaDH, placeLore, placeMark, placeServices, routeDanger, spotAt, spotId, visitedText, whyGo } from '../src/bigworld/atlas';
 import { notifyState, planFor, stallKey } from '../src/notify';
@@ -52,7 +52,7 @@ function findTile(want: (t: number, p: V3) => boolean): V3 {
   throw new Error('no such tile');
 }
 
-test('walk anywhere: land is walked to as tapped; sea and mountains snap to the nearest walkable ground', () => {
+test('walk anywhere: hills stay as tapped while sea and high peaks snap to walkable ground', () => {
   const home = homeOf(seed).p;
   const land = findTile(t => !WATER[t] && !BLOCKED[t]);
   const s = spotAt(seed, land, home)!;
@@ -65,7 +65,10 @@ test('walk anywhere: land is walked to as tapped; sea and mountains snap to the 
   const t = terrain(seed, w.p);
   assert.ok(!WATER[t] && !BLOCKED[t], 'a walkable shore');
   assert.ok(w.sails, 'the way crosses water');
-  const peak = findTile(t => t === 4);
+  const cliff = findTile(t => t === Tile.Cliff);
+  assert.equal(spotAt(seed, cliff, home)!.p, cliff, 'a rock slope is a valid destination');
+  const peak = tileCenter(1, 141148, 442675);
+  assert.equal(terrain(seed, peak), Tile.Mountain);
   const m = spotAt(seed, peak, home)!;
   assert.ok(m.blocked && m.snapped && m.ground === 'Mountains');
   assert.ok(!BLOCKED[terrain(seed, m.p)]);

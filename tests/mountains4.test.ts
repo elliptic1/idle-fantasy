@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { altitudeAt, BLOCKED, generateChunk, planet, SLOPE_MAX, Tile, tileAt, trailCorridor, WATER } from '../src/bigworld/gen';
+import { partyTile, altitudeAt, BLOCKED, generateChunk, planet, SLOPE_MAX, Tile, tileAt, trailCorridor, WATER } from '../src/bigworld/gen';
 import { planRoute, TILE_COST } from '../src/bigworld/path';
 import { rescueParty, WORLD_GEN } from '../src/bigworld/migrate';
 import { angle, RADIUS, tangent, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
@@ -115,7 +115,7 @@ test('an old save on the mountainside still loads, onto open ground that is not 
     g.world = { p, f: tangent(p, [0, 0, 1]), gen: WORLD_GEN };
     const back = E.readSave(JSON.stringify(g), g.stamp);
     const q = back.world!.p as V3, t = tileOf(q), u = tileAt(seed, t.face, t.i, t.j);
-    assert.ok(!BLOCKED[u] && !WATER[u], 'on walkable land');
+    assert.ok(!BLOCKED[partyTile(u, altitudeAt(seed, t.face, t.i, t.j))] && !WATER[u], 'on walkable land');
     assert.ok(angle(p, q) * RADIUS < 60, `moved at most a little (${(angle(p, q) * RADIUS).toFixed(1)} tiles)`);
     assert.equal(rescueParty(seed, back.world), false, 'and stays put on the next load');
   }

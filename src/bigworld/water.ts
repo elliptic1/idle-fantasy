@@ -8,11 +8,10 @@
 // module reads them as three kinds of water:
 //   shallow  marsh, fords, ponds, river edges and every water cell within WADE_RANGE of the shore:
 //            the heroes wade (legs to waist deep), at WADE_SPEED. Always allowed.
-//   lake     deeper inland water (no sea tile in it, above sea level): the party takes the canoe.
+//   lake     deeper inland water (no sea tile in it, above sea level): the party wades, or takes the canoe if unlocked.
 //   ocean    deeper water of the world ocean (a Sea tile in it, or below sea level): the ship.
-// Deep water (lake, ocean) is impassable until its vessel is unlocked (main quest, vehicle-quests.ts);
-// the airship flies over everything.
-import { BLOCKED, coarseElevation, planet, Tile, TILE_KINDS, WATER } from './gen';
+// Open ocean requires a ship. The airship flies over everything.
+import { BLOCKED, partyTile, coarseElevation, planet, Tile, TILE_KINDS, WATER } from './gen';
 import { TILE_COST } from './path';
 import { angle, RADIUS, tangent, walk, type V3 } from './sphere';
 
@@ -45,7 +44,6 @@ export const has = (v: Vehicles | undefined, id: VehicleId) => !!v?.[id];
  * even once it has the ship; pass whether the party is aboard it (default: yes, the old rule).
  */
 export function allowed(kind: WaterKind, v: Vehicles | undefined, aboard = true): boolean {
-  if (kind === WaterKind.Lake) return !!(v?.canoe || v?.ship);
   if (kind === WaterKind.Ocean) return !!v?.ship && aboard;
   return true;
 }
@@ -57,9 +55,9 @@ export const vesselFor = (kind: WaterKind): Vessel | null => kind === WaterKind.
 export const neededFor = (kind: WaterKind): VehicleId | null => vesselFor(kind);
 
 /** Speed factor of travelling over water of this kind (1 on land: the tile's own speed applies). */
-export function waterSpeed(kind: WaterKind, wet: boolean) {
+export function waterSpeed(kind: WaterKind, wet: boolean, canoe = true) {
   if (kind === WaterKind.Shallow) return wet ? WADE_SPEED : 1;
-  if (kind === WaterKind.Lake) return CANOE_SPEED;
+  if (kind === WaterKind.Lake) return canoe ? CANOE_SPEED : WADE_SPEED;
   if (kind === WaterKind.Ocean) return SHIP_SPEED;
   return 1;
 }
@@ -117,7 +115,7 @@ export function classifyWater(tiles: Uint8Array, size: number, isSea: (i: number
   for (let i = 0; i < n; i++) {
     const t = tiles[i];
     if (t === Tile.Marsh) { kind[i] = WaterKind.Shallow; depth[i] = 0.25; }
-    else if (t === Tile.Ford) { kind[i] = WaterKind.Shallow; depth[i] = 0.45; }
+    else if (t === Tile.Ford || t === Tile.River) { kind[i] = WaterKind.Shallow; depth[i] = 0.45; }
     else if (WATER[t] && dist[i] <= WADE_RANGE) { kind[i] = WaterKind.Shallow; depth[i] = dist[i] <= 1 ? 0.5 : 0.8; }
   }
   // Deep bodies: label each (8-connected) and decide lake or ocean once per body.
@@ -151,12 +149,12 @@ export function classifyWater(tiles: Uint8Array, size: number, isSea: (i: number
  * may not enter becomes Cliff (blocked), deep water it may cross becomes Sea (afloat), wading water
  * stays Shallows (slow, WALK_COST). Flying needs no tiles.
  */
-export function walkTiles(tiles: Uint8Array, w: WaterMap, v: Vehicles | undefined, out?: Uint8Array, aboard = true): Uint8Array {
+export function walkTiles(tiles: Uint8Array, w: WaterMap, v: Vehicles | undefined, out?: Uint8Array, aboard = true, alt?: ArrayLike<number>): Uint8Array {
   const n = tiles.length, o = out?.length === n ? out : new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const t = tiles[i], k = w.kind[i];
-    if (!WATER[t]) o[i] = t;
-    else if (k === WaterKind.Shallow) o[i] = Tile.Shallows;
+    if (!WATER[t]) o[i] = partyTile(t, (alt?.[i] ?? Infinity) / 4);
+    else if (k === WaterKind.Shallow || (k === WaterKind.Lake && !v?.canoe && !v?.ship)) o[i] = Tile.Shallows;
     else o[i] = allowed(k as WaterKind, v, aboard) ? Tile.Sea : Tile.Cliff;
   }
   return o;
@@ -199,7 +197,7 @@ export function flyToward(p: V3, to: V3, tiles: number): V3 {
  */
 export function waterKindAt(seed: number, p: V3, tileAt: (q: V3) => number, elevation?: (q: V3) => number): WaterKind {
   const t = tileAt(p);
-  if (t === Tile.Marsh || t === Tile.Ford) return WaterKind.Shallow;
+  if (t === Tile.Marsh || t === Tile.Ford || t === Tile.River) return WaterKind.Shallow;
   if (!WATER[t]) return WaterKind.Land;
   const f = tangent(p, Math.abs(p[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
   for (let r = 1; r <= WADE_RANGE; r++) for (let a = 0; a < 8; a++) {

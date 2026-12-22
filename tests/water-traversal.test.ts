@@ -116,30 +116,41 @@ test('path cost: wading costs its time, so a walk keeps to dry ground unless the
   assert.equal(wading, 0, 'round the end of the strip, not through it');
 });
 
-test('gating: deep water is a wall until its vessel is unlocked; the shallows never are', () => {
+test('lakes are wadeable on foot and open ocean requires a ship', () => {
   const t = chart(), wm = classifyWater(t, S, noSea);
   const blockedFor = (v: Vehicles) => walkTiles(t, wm, v);
   const none = blockedFor({}), canoe = blockedFor({ canoe: 1 }), ship = blockedFor({ canoe: 1, ship: 1 });
-  assert.ok(BLOCKED[none[at(12, 14)]], 'lake shut without the canoe');
-  assert.ok(!BLOCKED[canoe[at(12, 14)]], 'lake open with the canoe');
+  assert.equal(none[at(12, 14)], Tile.Shallows, 'wade across the lake without the canoe');
+  assert.equal(canoe[at(12, 14)], Tile.Sea, 'paddle across the lake with the canoe');
   assert.ok(BLOCKED[canoe[at(44, 20)]], 'the ocean stays shut with only the canoe');
   assert.ok(!BLOCKED[ship[at(44, 20)]], 'the ocean opens with the ship');
   for (const v of [{}, { canoe: 1 }] as Vehicles[]) assert.ok(!BLOCKED[blockedFor(v)[at(4, 14)]] && !BLOCKED[blockedFor(v)[at(23, 31)]], 'wading water is always open');
   assert.equal(allowed(WaterKind.Lake, { ship: 1 }), true, 'a ship party may cross lakes too');
   assert.equal(allowed(WaterKind.Ocean, { canoe: 1 }), false);
-  // Routing: across the lake without the canoe goes round it (never through a deep cell); with it, straight over.
+  // The canoe makes the direct route faster. Walking can still go round or wade across.
   const deep = (c: { x: number; y: number }) => wm.kind[at(c.x, c.y)] === WaterKind.Lake;
   const round = planRoute(none, S, { x: 1, y: 14 }, { x: 24, y: 14 }, 0, true, S * S, undefined, WALK_COST);
   assert.equal(round.kind, 'goal');
-  assert.ok(!round.cells.some(deep), 'round the lake on foot');
+  assert.ok(round.cells.every(c => !BLOCKED[none[at(c.x, c.y)]]));
   const over = planRoute(canoe, S, { x: 1, y: 14 }, { x: 24, y: 14 }, 0, true, S * S, undefined, WALK_COST);
   assert.ok(over.cells.some(deep), 'over the lake by canoe');
-  assert.ok(over.cells.length < round.cells.length);
+  assert.ok(over.cells.length <= round.cells.length);
   // The sea: no way to an island without the ship (the walk stops at the shore).
   const toSea = planRoute(canoe, S, { x: 28, y: 20 }, { x: 46, y: 20 }, 0, true, S * S, undefined, WALK_COST);
   assert.equal(toSea.kind, 'nearest');
   assert.ok(!toSea.cells.some(c => wm.kind[at(c.x, c.y)] === WaterKind.Ocean));
   assert.equal(planRoute(ship, S, { x: 28, y: 20 }, { x: 46, y: 20 }, 0, true, S * S, undefined, WALK_COST).kind, 'goal');
+});
+
+test('party routes climb steep rock and ford rivers but avoid lava, high summits and walls', () => {
+  const tiles = Uint8Array.of(Tile.Ground, Tile.Cliff, Tile.River, Tile.Ground, Tile.Lava, Tile.Mountain, Tile.Wall, Tile.Mountain, Tile.Snow);
+  const alt = Uint8Array.of(0, 32, 8, 0, 0, 172, 0, 80, 180);
+  const walking = walkTiles(tiles, classifyWater(tiles, 3, noSea), {}, undefined, false, alt);
+  assert.deepEqual([...walking], [Tile.Ground, Tile.Ground, Tile.Ford, Tile.Ground, Tile.Lava, Tile.Mountain, Tile.Wall, Tile.Ground, Tile.Snow]);
+  const route = planRoute(walking, 3, { x: 0, y: 0 }, { x: 2, y: 0 }, 0, true, 9, undefined, WALK_COST, undefined, { alt, per: 4 });
+  assert.equal(route.kind, 'goal');
+  assert.deepEqual(route.cells, [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }]);
+  assert.equal(planRoute(walking, 3, { x: 0, y: 0 }, { x: 2, y: 1 }, 0, true).kind, 'nearest');
 });
 
 test('unlocks: the ship brings lakes with it, the airship everything', () => {

@@ -1,7 +1,7 @@
 // Chunk cache + a 160x160 local tangent chart around the party (design §2.4).
 // Chart cells are tile steps of the anchor face, so away from face edges the chart is an exact
 // 1:1 copy of face tiles; across an edge, cells are nearest-sampled through the 3D position.
-import { BLOCKED, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, seaStructure, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
+import { BLOCKED, partyTile, CHUNK, chunkKey, generateChunk, lmPins, NO_LEVEL, seaStructure, structsOfChunk, terrain, Tile, WATER, type Chunk, type Poi } from './gen';
 import { CODE_NONE, type Structure } from './structures';
 import { ihash } from './noise';
 import { crowdAt, layoutPropsSteps, Prop } from './flora';
@@ -143,7 +143,7 @@ export class Chart {
     const t = tileOf(p);
     const c = this.chunk(t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK));
     const k = (t.j - c.cy * CHUNK) * CHUNK + (t.i - c.cx * CHUNK);
-    return { tile: c.tiles[k], palette: c.biome[k], chunk: c };
+    return { tile: c.tiles[k], alt: c.alt[k] / 4, palette: c.biome[k], chunk: c };
   }
 
   /**
@@ -408,6 +408,13 @@ export class Chart {
   crowd(p: V3, r = 3) {
     const c = this.toChart(p);
     return c ? crowdAt(this.props, this.n, this.n, c.x, c.y, r) : 0;
+  }
+
+  partyBlocked(p: V3) {
+    const t = this.tileAt(p);
+    if (t !== Tile.Mountain) return BLOCKED[partyTile(t, 0)] === 1;
+    const alt = this.altAt(p);
+    return BLOCKED[partyTile(t, alt >= 0 ? alt : this.globalTile(p).alt)] === 1;
   }
 
   blocked(p: V3) { return BLOCKED[this.tileAt(p)] === 1; }

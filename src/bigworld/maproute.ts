@@ -9,7 +9,7 @@
 //   1. The party's own long route (route.ts, checked tile by tile), when it is following one to this
 //      destination: reused as is, no pathfinding at all.
 //   2. Otherwise one LongRoute of our own, the very planner the walk uses for long routes (the same
-//      coarse grid, costs and trail corridors), coarse pass only (the tile-by-tile crossing pass
+//      coarse grid, and climb costs), coarse pass only (the tile-by-tile crossing pass
 //      samples whole chunks, far too slow for a map overlay), built a couple of ms a frame while
 //      the Map is open, and chained on (MAX_SEGS legs of up to ~240 tiles) toward a far goal.
 //   Planned once per destination and cached (also across closing and opening the Map); planned again
@@ -19,7 +19,6 @@
 // Past the planned legs (a destination thousands of tiles off), the rest is the course the party
 // keeps (the great circle), drawn lighter: its chart planner works that part out as it gets there.
 import { LongRoute } from './route';
-import { baseTerrain, trailCorridor } from './gen';
 import { angle, cross, dot, norm, RADIUS, type V3 } from './sphere';
 import { pixelRing } from './glyphs';
 import { PIXEL_FONT } from '../ui/font';
@@ -51,7 +50,7 @@ const tiles = (a: V3, b: V3) => angle(a, b) * RADIUS;
 
 /** The walk's long-route planner, coarse pass only (see the header). */
 export const coarsePlanner = (seed: number): Planner =>
-  new LongRoute(seed, p => baseTerrain(seed, p), p => trailCorridor(seed, p), null);
+  new LongRoute(seed, undefined, undefined, null);
 
 export class MapRoute {
   dest: RouteDest | null = null;

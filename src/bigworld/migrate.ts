@@ -4,7 +4,7 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { altitudeAt, baseTerrain, BLOCKED, layoutTerrain, naturalAt, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER, wetAt } from './gen';
+import { altitudeAt, baseTerrain, BLOCKED, layoutTerrain, naturalAt, partyTile, planet, renameLandmarks, SLOPE_MAX, Tile, tileAt, WATER, wetAt } from './gen';
 import { placesOf, snap } from './places';
 import { settleShip } from './ports';
 import { ensureCamps } from './camps';
@@ -92,19 +92,14 @@ export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
   return true;
 }
 
-/**
- * Mountains pass 3 (and 4: trails regraded into the slopes): ground steeper than SLOPE_MAX became cliff, so a save may have the party standing
- * on a tile that is now impassable (or in a small pocket ringed by new cliffs). Move it to the nearest
- * walkable tile that opens onto a wide area, facing on. Returns true if it moved. Never throws.
- */
+/** Move a saved party off a blocked tile onto nearby open ground. */
 export function rescueParty(seed: number, w: WorldSave | undefined, keepDest = false): boolean {
   if (!w || !Array.isArray(w.p) || w.inside) return false;
   try {
     if (w.voyage) return refloatVoyage(seed, w) > 0;   // under sail: back on the water, never to dry ground
     const p = norm(w.p as V3), t = tileOf(p);
     const here = tileAt(seed, t.face, t.i, t.j);
-    if (!BLOCKED[here] && openArea(seed, t.face, t.i, t.j)) return false;
-    if (!BLOCKED[here] && WATER[here]) return false;   // afloat: the boat is fine
+    if (!BLOCKED[partyTile(here, here === Tile.Mountain ? altitudeAt(seed, t.face, t.i, t.j) : 0)]) return false;
     for (let r = 1; r <= 160; r++) {
       for (let k = 0; k < 8 * r; k++) {
         const a = k / (8 * r) * Math.PI * 2, i = Math.round(t.i + Math.cos(a) * r), j = Math.round(t.j + Math.sin(a) * r);

@@ -2,12 +2,13 @@
 // taps: the lands there, a line of lore, the services in town, the threat on the way, and where the
 // party will actually walk to (water and mountains snap to the nearest walkable shore or slope).
 // Pure and seeded; the Map (main.ts) and the tests use it.
-import { baseTerrain, biomeAt, BLOCKED, danger, displayLevel, levelOf, nearestLand, planet, regionAt, terrain, WATER } from './gen';
+import { altitudeAt, baseTerrain, biomeAt, BLOCKED, danger, displayLevel, levelOf, nearestLand, partyTile, planet, regionAt, terrain, Tile, WATER } from './gen';
 import { DANGER_COLOR, DANGER_LABEL, threatTier } from './glyphs';
 import type { Place } from './places';
 import { armoryAt } from './armories';
+import { oceanAt } from './water';
 import { ihash } from './noise';
-import { angle, RADIUS, tangent, walk, type V3 } from './sphere';
+import { angle, RADIUS, tangent, tileOf, walk, type V3 } from './sphere';
 
 /** Plain names for the climate biomes (gen.ts BIOME order). */
 export const BIOME_LABEL = ['Plains', 'Forest', 'Desert', 'Swamp', 'Tundra', 'Lava fields', 'Coast', 'Hills', 'Mountains', 'The Veil'];
@@ -69,15 +70,18 @@ export function routeDanger(seed: number, a: V3, b: V3, samples = 24) {
 export function spotAt(seed: number, asked: V3, from?: V3): Spot | null {
   const pl = planet(seed);
   const t = terrain(seed, asked);
-  const water = !!WATER[t], blocked = !!BLOCKED[t];
-  const p = water || blocked ? reachable(seed, asked) : asked;
+  const c = tileOf(asked);
+  const walkingTile = partyTile(t, t === Tile.Mountain ? altitudeAt(seed, c.face, c.i, c.j) : 0);
+  const water = !!WATER[t], blocked = !!BLOCKED[walkingTile];
+  const ocean = water && (t === Tile.Sea || oceanAt(seed, asked));
+  const p = ocean || blocked ? reachable(seed, asked) : asked;
   if (!p) return null;
   const biome = BIOME_LABEL[biomeAt(seed, p, pl.spawn, pl.seaLevel)] ?? 'Wilds';
-  const ground = water ? 'Open water' : t === 4 || t === 8 ? 'Mountains' : t === 11 ? 'River' : BIOME_LABEL[biomeAt(seed, asked, pl.spawn, pl.seaLevel)] ?? biome;
+  const ground = ocean ? 'Open water' : water ? 'Lake' : t === 4 || t === 8 ? 'Mountains' : t === 11 ? 'River' : BIOME_LABEL[biomeAt(seed, asked, pl.spawn, pl.seaLevel)] ?? biome;
   const region = regionAt(seed, p);
   return {
     asked, p, ground, biome, water, blocked, snapped: p !== asked,
-    sails: !!from && (water || crossesWater(seed, from, p)),
+    sails: !!from && (ocean || crossesWater(seed, from, p)),
     region, regionName: pl.regions[region]?.name ?? '', danger: danger(seed, p, pl.spawn),
   };
 }

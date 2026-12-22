@@ -73,11 +73,9 @@ const holdTo = (p: Place) => ({ id: p.id, name: p.name, p: p.p, story: true, hol
 test('a dungeon walled off by rock: the party arrives as close as it gets and goes in (the walk and its banner end at the door)', () => {
   const seed = 7, [{ p }] = dungeonsByRock(seed, 1);
   const { g, world, w, step } = makeWorld(seed, openNear(new Chart(seed), p.p, 12));
-  // A ledge all round the door 8 tiles out (path.ts tooSteep: a wall of rock between two tiers, as on
-  // seed 5's Hollow Grotto, where the party stood wedged 7-10 tiles off): the party can never come
-  // within the old 5 (or 4.5) tiles. Only the walk feels it; the planners still route to the door.
-  const steep = w.steepStep.bind(w);
-  w.steepStep = (a: V3, b: V3) => (angle(b, p.p) * RADIUS < 8 && angle(a, p.p) * RADIUS >= 8) || steep(a, b);
+  // Block movement eight tiles from the door while the planner still aims for the entrance.
+  const blocked = w.chart.partyBlocked.bind(w.chart);
+  w.chart.partyBlocked = (q: V3) => angle(q, p.p) * RADIUS < 8 || blocked(q);
   world.setDestination(holdTo(p));
   // The quest keeps the walk set (steerStory, every tick): a "No way through" clear is undone at once.
   let t = -1;
@@ -284,7 +282,10 @@ test('Explore This Area, the trip there: arriving (at the spot, or held off by a
     const near = openNear(new Chart(seed), trip.p, 12);
     g.world!.p = near; w.jump(near, [0, 0, 1]);
     g.world!.dest = trip; g.world!.explore!.done = false;
-    if (ledge) { const steep = w.steepStep.bind(w); w.steepStep = (a: V3, b: V3) => (angle(b, trip.p) * RADIUS < 8 && angle(a, trip.p) * RADIUS >= 8) || steep(a, b); }
+    if (ledge) {
+      const blocked = w.chart.partyBlocked.bind(w.chart);
+      w.chart.partyBlocked = (q: V3) => angle(q, trip.p) * RADIUS < 8 || blocked(q);
+    }
     const mark = w.dlog.entries().length;   // the decision log is shared: count this run's lines only
     step(120, () => g.world!.dest?.id !== EXPLORE_GO);
     const d = g.world!.dest;

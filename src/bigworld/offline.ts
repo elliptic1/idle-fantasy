@@ -3,7 +3,7 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { baseTerrain, biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
+import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
 import { STRUCT_KINDS } from './structures';
 import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
@@ -231,12 +231,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (b.kind === 'town') { const kos = koCount(g), r = church(g); care.church += r.revived.length; care.churchGold += r.paid; if (kos) note(`Hauled the fallen to ${b.name}'s church (${r.paid} gold).`); }
     else { const r = restoreParty(g, { revive: true }); if (b.kind === 'spring') { care.spring += r.length; useSpring(w, b.id, at()); note(`Rested at the ${b.name}.`); } else { care.camp += r.length; w.lastCamp = b.id; } }
   };
-  // Water traversal (water.ts): deep water without its vessel (the canoe for lakes, the ship for the
-  // ocean) is a wall to the walk, as it is live; the airship flies far walks.
+  // Water traversal (water.ts): a vessel is required for open ocean. The airship flies far walks.
   // A save not yet looked at by the vehicle migration (vehicle-quests.ts, on the next open) keeps the
   // free boat of old for this walk, so an old voyage is never cut short at sea.
   // [ports] The ship sails only from where it is docked: on foot the open sea is a wall even with it.
   const veh = w.vehicles, gating = !!veh?.m;
+  const blockedAt = (q: V3) => {
+    const { tile, alt } = chart.globalTile(q);
+    return BLOCKED[partyTile(tile, alt)];
+  };
   const gatedAt = (q: V3) => {
     const t = chart.globalTile(q).tile;
     if (!gating || !WATER[t]) return false;
@@ -280,7 +283,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     // Not inside a town's or castle's walls (the walk below has no way to their gates; towns are visited, not charted).
     // [mountain-wide] A switchback up a range is a way over it, not ground to chart: the walk does not
     // pick waypoints up there (a tier above is a long climb round) and it does not count against the area.
-    passable: q => { const tt = chart.globalTile(q).tile; if (BLOCKED[tt] || WATER[tt] || inWalls(q)) return false; if (tt !== Tile.Road) return true; const c = tileOf(q), k = `${c.face}|${c.i}|${c.j}`; let on = trailMemo.get(k); if (on === undefined) trailMemo.set(k, on = mountainTrailAt(seed, c.face, c.i, c.j).on); return !on; },
+    passable: q => { const tt = chart.globalTile(q).tile; if (blockedAt(q) || WATER[tt] || inWalls(q)) return false; if (tt !== Tile.Road) return true; const c = tileOf(q), k = `${c.face}|${c.i}|${c.j}`; let on = trailMemo.get(k); if (on === undefined) trailMemo.set(k, on = mountainTrailAt(seed, c.face, c.i, c.j).on); return !on; },
     rnd: () => (ihash(seed, cycle, out.walked) % 10007) / 10007,
   });
   const dest = () => w.dest && Array.isArray(w.dest.p) ? norm(w.dest.p) : null;
@@ -564,11 +567,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         }
         let next = walk(p, f, 1);
         // Deep water the party has no vessel for is a wall, unless it is already out on it (an old save).
-        if (BLOCKED[chart.globalTile(next.p).tile] || (gatedAt(next.p) && !gatedAt(p))) {
+        if (blockedAt(next.p) || (gatedAt(next.p) && !gatedAt(p))) {
           let ok = false;
           for (const a of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 2, -2]) {
             const n2 = walk(p, turn(p, f, a), 1);
-            if (!BLOCKED[chart.globalTile(n2.p).tile] && !gatedAt(n2.p)) { next = n2; ok = true; break; }
+            if (!blockedAt(n2.p) && !gatedAt(n2.p)) { next = n2; ok = true; break; }
           }
           // Boxed in by mountains: turn around (live play has A* for this) and try again.
           if (!ok) {
@@ -795,7 +798,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const n = walk(p, dir, dist);
     p = n.p; f = n.f;
     if (free() && oceanAt(seed, from) && !oceanAt(seed, p)) w.ship = { h: 'anchor', p };   // [ports] sailing free: the ship stays where it put in
-    if (BLOCKED[baseTerrain(seed, p)]) { p = nearestLand(seed, p, 80, true); f = tangent(p, f); }
+    if (blockedAt(p)) { p = nearestLand(seed, p, 80); f = tangent(p, f); }
     out.walked += Math.round(dist);
     // On the way (design §12.4): towns, ports and castles passed close by are found (and tell of
     // places further on); small dungeons beside the path are cleared; chests turn up; the land changes.

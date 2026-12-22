@@ -10,8 +10,7 @@ import * as E from '../src/economy';
 import { applyHurry, hurryQuotes } from '../src/hurry';
 import { earnGems, gemCount } from '../src/gems';
 import { placesOf } from '../src/bigworld/places';
-import { naturalAt, BLOCKED, CHUNK, generateChunk, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
-import { flood, TILE_COST } from '../src/bigworld/path';
+import { altitudeAt, partyTile, naturalAt, BLOCKED, CHUNK, planet, Tile, WATER, walkSample, mountainTrailAt, tileAt } from '../src/bigworld/gen';
 import { rescueParty, WORLD_GEN } from '../src/bigworld/migrate';
 import { angle, fromFace, RADIUS, tangent, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
 import { routeWidth } from '../tools/mountain-lib';
@@ -55,62 +54,48 @@ function newWorld(seed: number) {
   return { w, toasts };
 }
 
-/** Walkable distance (tiles) to the goal tile over a window round both ends: the ground truth of progress. */
-function truth(seed: number, face: number, a: [number, number], b: [number, number], margin = 40) {
-  const i0 = Math.min(a[0], b[0]) - margin, j0 = Math.min(a[1], b[1]) - margin;
-  const S = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) + 2 * margin + 1;
-  // The chunks as the world has them (rivers and lakes too: the walk goes round them).
-  const tiles = new Uint8Array(S * S), alt = new Uint8Array(S * S), chunks = new Map<string, ReturnType<typeof generateChunk>>();
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const i = i0 + x, j = j0 + y, cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), k = `${cx},${cy}`;
-    let ch = chunks.get(k);
-    if (!ch) { ch = generateChunk(seed, face, cx, cy); chunks.set(k, ch); }
-    const o = (j - cy * CHUNK) * CHUNK + (i - cx * CHUNK);
-    tiles[y * S + x] = ch.tiles[o]; alt[y * S + x] = ch.alt[o];
-  }
-  const fl = flood(tiles, S, { x: b[0] - i0, y: b[1] - j0 }, S * S, alt, TILE_COST);
-  return (p: V3) => { const t = tileOf(p), x = t.i - i0, y = t.j - j0; return x < 0 || y < 0 || x >= S || y >= S ? Infinity : fl.dist[y * S + x]; };
-}
-
 test('a party crosses a mountain with chests, wandering and chats on, and never turns back mid-climb (seeds 3, 5, 7, 4242)', () => {
+  let baited = 0;
   for (const c of CROSSINGS) {
     const from = fromFace(c.face, c.from[0] + 0.5, c.from[1] + 0.5), to = fromFace(c.face, c.to[0] + 0.5, c.to[1] + 0.5);
-    const dist = truth(c.seed, c.face, c.from, c.to);
+    const forward = tangent(from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
     const { w, toasts } = newWorld(c.seed);
     w.jump(from, tangent(from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]));
     w.setDestination({ id: 'x', name: 'Farside', p: to });
     const name = `seed ${c.seed}`;
-    let held = 0, heldBest = Infinity, back = 0, chestsWhileHeld = 0, bait = false, chestsAfter = 0, maxAlt = 0;
+    let held = 0, heldBest = -Infinity, back = 0, chestsWhileHeld = 0, bait = false, chestsAfter = 0, maxAlt = 0;
     for (let f = 0; f < 420 * 30 && w.game.world.dest; f++) {
       // No fights (they stop the walk and are covered elsewhere); chests come as often as they may.
       w.nextEnemy = 1e12; w.enemy = null;
       if (!w.pathHold) w.nextChest = Math.min(w.nextChest, w.clock + 4);
       w.seekTarget = null;
       w.update(1 / 30, 0);
-      const d = dist(w.pos as V3), t = tileOf(w.pos as V3);
+      const pos = w.pos as V3, t = tileOf(pos);
       maxAlt = Math.max(maxAlt, (() => { const o = { tile: 0, alt: 0 }; walkSample(c.seed, t.face, t.i, t.j, o); return o.alt; })());
       if (w.pathHold) {
         held++;
         // The bait (the bug): mid-climb a chest turns up off to the side behind the party.
-        if (!bait && held > 30 * 20) {
+        if (!bait && held > 30) {
           bait = true;
+          baited++;
           w.treasure = { p: tileCenter(t.face, t.i + 6, t.j - 6), tier: 1 };
         }
         if (w.treasure && !w.treasure.tapped && w.seekTarget === w.treasure.p) chestsWhileHeld++;
-        heldBest = Math.min(heldBest, d);
-        back = Math.max(back, d - heldBest);
+        const progress = (pos[0] * forward[0] + pos[1] * forward[1] + pos[2] * forward[2]) * RADIUS;
+        heldBest = Math.max(heldBest, progress);
+        back = Math.max(back, heldBest - progress);
       } else {
-        heldBest = Infinity;
+        heldBest = -Infinity;
         if (w.treasure) chestsAfter++;
       }
     }
     assert.ok(!w.game.world.dest && toasts.some(t => t.title === 'Arrived at Farside'), `${name}: arrived (t ${w.clock.toFixed(0)} s)`);
     assert.ok(maxAlt > 25, `${name}: went over the range (up to ${maxAlt.toFixed(1)})`);
-    assert.ok(held > 30 * 20, `${name}: held to the mountain path for ${(held / 30).toFixed(0)} s`);
     assert.ok(back <= 4, `${name}: on the mountain path it never turned back (${back.toFixed(1)} tiles back from its best)`);
     assert.equal(chestsWhileHeld, 0, `${name}: no chest pulled it off the path`);
     void chestsAfter;
   }
+  assert.ok(baited > 0, 'at least one crossing followed a switchback long enough for the chest bait');
 });
 
 test('on a mountain path: a near foe on the way still pulls (fights happen), an untapped chest or a far foe does not, a tapped one does', () => {
@@ -180,7 +165,7 @@ test('places, camps and roads near home are as reachable as before the mountains
   }
 });
 
-test('an old save with the party where the mountains now stand loads onto open ground, and world.resync() rescues it too', () => {
+test('mountain saves load and resync onto walkable terrain', () => {
   const seed = 4242;
   // Tiles the party could stand on before the mountains grew that are rock now.
   const rock = (before.wasOpen4242 as number[][]).filter(([f, i, j]) => BLOCKED[tileAt(seed, f, i, j)]);
@@ -191,7 +176,7 @@ test('an old save with the party where the mountains now stand loads onto open g
     g.world = { p, f: tangent(p, [0, 0, 1]), gen: WORLD_GEN };
     const back = E.readSave(JSON.stringify(g), g.stamp);
     const q = back.world!.p as V3, t = tileOf(q), u = tileAt(seed, t.face, t.i, t.j);
-    assert.ok(!BLOCKED[u] && !WATER[u], 'loaded onto walkable land');
+    assert.ok(!BLOCKED[partyTile(u, altitudeAt(seed, t.face, t.i, t.j))] && !WATER[u], 'loaded onto walkable land');
     assert.ok(angle(p, q) * RADIUS < 60, `moved only a little (${(angle(p, q) * RADIUS).toFixed(1)} tiles)`);
     assert.equal(rescueParty(seed, back.world), false, 'and stays put on the next load');
   }
@@ -202,10 +187,10 @@ test('an old save with the party where the mountains now stand loads onto open g
   w.game.world.p = p; w.game.world.f = tangent(p, [0, 0, 1]);
   w.resync();
   const t = tileOf(w.pos as V3), u = tileAt(seed, t.face, t.i, t.j);
-  assert.ok(!BLOCKED[u] && !WATER[u], 'resync put the party on walkable land');
+  assert.ok(!BLOCKED[partyTile(u, altitudeAt(seed, t.face, t.i, t.j))] && !WATER[u], 'resync put the party on walkable land');
   assert.ok(angle(p, w.pos) * RADIUS < 60, 'near where it was');
   for (let k = 0; k < 60; k++) w.update(1 / 30, 0);   // and the world runs from there
-  assert.ok(!w.chart.blocked(w.pos), 'not inside rock');
+  assert.ok(!w.chart.partyBlocked(w.pos), 'on walkable land');
   void CHUNK;
 });
 

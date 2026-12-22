@@ -131,10 +131,10 @@ const cellAt = (tiles: Uint8Array, size: number, x: number, y: number) => {
  * and a sight line over a bay had the party wade out, or board the ship, for a few feet to cut a corner
  * of the beach. Lines that start or end in the water (a ford, a party already afloat) may cross it.
  */
-export function lineClear(tiles: Uint8Array, size: number, x0: number, y0: number, x1: number, y1: number, alt?: ArrayLike<number>) {
+export function lineClear(tiles: Uint8Array, size: number, x0: number, y0: number, x1: number, y1: number, alt?: ArrayLike<number>, crossWater = false) {
   const d = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.max(1, Math.ceil(d * 2.5));
-  const dry = !wet(cellAt(tiles, size, x0, y0)) && !wet(cellAt(tiles, size, x1, y1));
+  const dry = !crossWater && !wet(cellAt(tiles, size, x0, y0)) && !wet(cellAt(tiles, size, x1, y1));
   let last = -1;
   for (let k = 0; k <= steps; k++) {
     const x = Math.floor(x0 + (x1 - x0) * k / steps), y = Math.floor(y0 + (y1 - y0) * k / steps);
