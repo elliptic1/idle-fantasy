@@ -1,5 +1,5 @@
 // Analytics entry point: picks a backend for the platform and exports the `analytics` singleton.
-//   Android (Capacitor): native IdleAnalytics plugin -> Firebase Analytics (AnalyticsPlugin.java).
+//   Android / iOS (Capacitor): native IdleAnalytics plugin -> Firebase Analytics (AnalyticsPlugin.java / .swift).
 //   Web: gtag.js with the Firebase web measurement ID, same event names and params.
 //   Anything else / missing config: no-op (silent in production, console-logged in dev).
 // Event taxonomy: docs/analytics.md.
@@ -89,8 +89,9 @@ let onLive: (() => void) | null = null;
 /** Run `fn` when (if) analytics goes live (the Android plugin answers asynchronously). */
 export function whenAnalyticsLive(fn: () => void) { if (analyticsLive) fn(); else onLive = fn; }
 
-if (platform === 'android') {
-  // Android: the native side decides (manifest firebase_analytics_collection_deactivated per variant).
+if (platform === 'android' || platform === 'ios') {
+  // Native side decides: Android manifest firebase_analytics_collection_deactivated per variant,
+  // iOS Info.plist FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED (Debug yes, Release no).
   core.setBackend(nativeBackend());
   registerPlugin<IdleAnalyticsPlugin>('IdleAnalytics').info()
     .then(i => {
