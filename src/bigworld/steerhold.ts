@@ -56,7 +56,7 @@ export interface HoldView {
 }
 
 /** What the indicator shows for hold h with the party at p. */
-export function holdView(h: SteerHold, p: V3): HoldView {
-  const dir = compassOf(p, norm(cross(h.pole, p)));
+export function holdView(h: SteerHold, p: V3, home: V3): HoldView {
+  const dir = compassOf(p, norm(cross(h.pole, p)), home);
   return { dir, label: h.name ? `Heading for ${h.name}` : `Heading ${dir}`, left: h.left, frac: h.total > 0 ? Math.max(0, Math.min(1, h.left / h.total)) : 0, time: holdClock(h.left) };
 }

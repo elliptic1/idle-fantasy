@@ -116,7 +116,7 @@ test('hint: points outward (away from home) to the nearest ring that fits, names
   assert.equal(fit, h!.level);
   // Lands at the target ring are the zone named (outward = away from home).
   const out = tangent(p, [p[0] - pl.spawn[0], p[1] - pl.spawn[1], p[2] - pl.spawn[2]]);
-  assert.equal(h!.dir, LG.compassOf(p, out));
+  assert.equal(h!.dir, LG.compassOf(p, out, pl.spawn));
   // No ring fits a party past everything: no hint.
   assert.equal(LG.zoneHint(seed, p, out, 500), null);
 });

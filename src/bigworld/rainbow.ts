@@ -8,9 +8,10 @@
 //
 // The sun follows sky.ts's day: the same sunrise/sunset times at about 40° N, rising in the east
 // (north of east in summer, south of east in winter), due south at 12:30 solar noon, setting in the
-// west. Compass bearings come from the planet's +z pole (the map's north). Pure math, for tests.
+// west. Compass bearings count from the map's north (north.ts: toward home). Pure math, for tests.
 
-import { cross, dot, tangent, type V3 } from './sphere';
+import { bearingOf } from './north';
+import type { V3 } from './sphere';
 import { sunTimes } from './sky';
 
 const DEG = Math.PI / 180;
@@ -52,9 +53,8 @@ export function sunPosition(hour: number, doy: number): SunPos {
 }
 
 /** Compass bearing (degrees, 0 = north, clockwise) of a tangent direction `f` at surface point `p`. */
-export function compassBearing(p: V3, f: V3) {
-  const north = tangent(p, [0, 0, 1]), east = cross(north, p);
-  return ((Math.atan2(dot(f, east), dot(f, north)) / DEG) % 360 + 360) % 360;
+export function compassBearing(p: V3, f: V3, home: V3) {
+  return ((bearingOf(p, f, home) / DEG) % 360 + 360) % 360;
 }
 
 /** Signed difference a - b in degrees, wrapped to (-180, 180]. */

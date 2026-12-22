@@ -68,7 +68,7 @@ test('steerhold helpers: the clock, the label, counting down only while the part
   assert.ok(tickHold(h, 100, false) && h.left === 80);
   assert.equal(tickHold(h, 100, false), false);
   // At [1,0,0] on the equator, the circle with pole +y heads... cross(pole, p) = [0,0,-1] = south.
-  const v = holdView(newHold([0, 1, 0] as V3), [1, 0, 0] as V3);
+  const v = holdView(newHold([0, 1, 0] as V3), [1, 0, 0] as V3, [0, 0, 1]);
   assert.equal(v.dir, 'south');
   assert.equal(v.label, 'Heading south');
   assert.equal(v.frac, 1);

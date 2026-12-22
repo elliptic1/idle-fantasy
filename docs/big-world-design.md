@@ -876,6 +876,9 @@ stays open for free roaming: every place, board and side quest remains.
   7 ~18-20, 8 ~23-26.
 
 ### 12.2 The route and the quests (`story-route.ts`, `quests/story.ts`)
+- **Home is the North Pole, the Starforge the South Pole** (Todd, 2026-12-22; `src/bigworld/north.ts`). The
+  Map's up, compass words and the sun read north from there. Within ~18,000 tiles of a pole a fixed grid north
+  is used (no spinning compass), turning into the true one by ~36,000. The climate has its own, tilted axis.
 - `storyPath(seed, s)` (places.ts; Todd 2026-12-22: "a path that starts at the top and ends at the bottom
   and covers the whole globe"): a spiral from home (s 0) to the antipode (s 1), `STORY_TURNS` (2) times
   round, turned to cross the most land. Monster level goes by distance from home, so it climbs steadily

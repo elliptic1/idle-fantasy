@@ -738,9 +738,9 @@ test('town interiors: the quest board and townsfolk speak for quests; nothing is
   assert.match(hooks.talk!('priest', place)?.line ?? '', /Next for you/);
   assert.equal(hooks.talk!('smith', place)?.line, 'old hook', 'unhandled roles fall through to the previous hook');
   assert.equal(hooks.talk!('sage', { ...place, kind: 'castle' }), null, 'the trial sage stays silent outside the trial');
-  // Compass words are relative to the planet's north pole.
-  assert.equal(compassTo(P(1, 0, 0), P(1, 0, 0.1)), 'north');
-  assert.equal(compassTo(P(1, 0, 0), P(1, 0.1, 0)), 'east');
+  // Compass words are relative to the planet's north pole (home).
+  assert.equal(compassTo(P(1, 0, 0), P(1, 0, 0.1), P(0, 0, 1)), 'north');
+  assert.equal(compassTo(P(1, 0, 0), P(1, 0.1, 0), P(0, 0, 1)), 'east');
 });
 
 // ---- quest Go button -------------------------------------------------------------------------

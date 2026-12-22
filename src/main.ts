@@ -38,6 +38,7 @@ import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRi
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { airshipEta, etaSeconds, etaVia, formatEta, roadPace } from './bigworld/travel';
+import { northAt, sideOf } from './bigworld/north';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
@@ -414,7 +415,7 @@ const world = new World(canvas, game, {
   scoutMap: () => {
     if (!playing || sheet.open) return;
     analytics.log('zoom_to_map', { camera_mode: world.cameraMode, zone: analytics.where().zone }); analytics.mapOpen('zoom_out');   // [analytics]
-    mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX }; mapFollow = true;
+    mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX, home: world.planet.spawn }; mapFollow = true;
     showMap(); setMapFull(true); mapEnter = 'pinch'; showMap();
   },
   // Todd 2026-12-12: a chest's gold shows on the HUD when its coins hit the gold box (the pulse), not
@@ -1485,7 +1486,7 @@ function showMap() {
   if (panel !== 'map') { world.scoutLeaveMap(); mapFrameNext = true; }
   showSheet('map', 'World Map');
   const ex = world.explorer;
-  const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6 };
+  const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6, home: world.planet.spawn };
   mapView = view;
   const terrain = globeTerrain(game.seed);
   const entries = mapEntries();
@@ -1565,6 +1566,8 @@ function showMap() {
     if (dirty || now - last > 125) {
       drawnParty = party;
       dirty = false; last = now;
+      const needle = stage.querySelector<HTMLElement>('.map-fab-north');
+      if (needle) turnNeedle(needle, view);
       fog = updateFog();
       if (fog.key !== fogKey) { fogKey = fog.key; sights = mapSights(entries); regionNames = seenRegions(); markerZoom = -1; }
       if (markerBucket(markerZoom) !== markerBucket(view.zoom)) { markers = globeMarkers(entries, view.zoom, sights); markerZoom = view.zoom; }
@@ -1703,7 +1706,8 @@ function showMap() {
     // Full screen: the globe edge to edge, floating controls, the card at the bottom (CSS).
     stage.append(fullControls(view, {
       zoom: f => zoomTo(view.zoom * f), party: toParty, home: () => flyTo(world.planet.spawn),
-      north: () => { fly = null; spin = null; centreGlobe(view, view.c); draw(); },
+      // The whole globe in view: from the side, home at the top and the Starforge's glow at the bottom.
+      north: () => { spin = null; flyTo(view.zoom < 1.5 ? sideOf(view.c, world.planet.spawn) : view.c); },
     }, [...entries, ...sights.filter(s => !s.shrouded)]));
     if (mapSearch === null) stage.append(chip);
     content.append(stage);
@@ -1827,6 +1831,10 @@ function fullButton() {
   b.title = 'Full screen';
   return b;
 }
+function turnNeedle(b: HTMLElement, view: GlobeView) {
+  const e = cross(view.u, view.c), n = northAt(view.c, world.planet.spawn);
+  b.style.setProperty('--north', `${Math.atan2(dot(n, e), dot(n, view.u)) * 180 / Math.PI}deg`);
+}
 /** Full screen's floating controls: collapse (top left); search, north, party, home, zoom (right). */
 function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: () => void; home: () => void; north: () => void }, places: MapEntry[]) {
   const box = node('div', 'map-full-ctl');
@@ -1838,10 +1846,9 @@ function fullControls(view: GlobeView, act: { zoom: (f: number) => void; party: 
   // Shrink back to the World Map panel. 2026-12-16 (Todd): a big X, not a "World Map" label (you're already looking at it).
   const exit = fab('', 'Close full screen map', () => { setMapFull(false); showMap(); }, 'map-fab-exit');
   exit.append(PixelIcon('close'));
-  // The compass needle points north on screen (where +z is, seen from the view's centre).
+  // The compass needle points north on screen (toward home, north.ts); the map's loop keeps it turned.
   const north = fab('N', 'North up', act.north, 'map-fab-north');
-  const e = cross(view.u, view.c), nz: V3 = [0, 0, 1];
-  north.style.setProperty('--north', `${Math.atan2(dot(nz, e), dot(nz, view.u)) * 180 / Math.PI}deg`);
+  turnNeedle(north, view);
   const col = node('div', 'map-full-col');
   col.append(
     fab('Find', 'Search places', () => { mapSearch = mapSearch === null ? '' : null; showMap(); }),

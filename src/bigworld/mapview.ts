@@ -10,6 +10,7 @@ import { BASE, levelFor, type GlobeTerrain } from './globe-terrain';
 import { drawGlyph, drawSilhouette, pixelRing } from './glyphs';
 import { layoutStep, paintFootprints } from './map-structs';
 import { structVersion } from './structures';
+import { northAt } from './north';
 import { cloudAlpha, cloudNoise, cloudOctaves, glowAt, glowPulse, type CloudFog } from './cloudfog';
 import { PIXEL_FONT } from '../ui/font';
 import { areaRing } from './exploremode';
@@ -27,7 +28,9 @@ const DETAIL_TPP = 4;
 /** The view: centre, up, zoom, and the buffer size in map pixels (default MAP_PX square; the
  *  full-screen map, 2026-12-10, draws a buffer the shape of the screen). The globe's diameter is
  *  the shorter side at zoom 1. */
-export interface GlobeView { c: V3; u: V3; zoom: number; w?: number; h?: number }
+export interface GlobeView { c: V3; u: V3; zoom: number; w?: number; h?: number;
+  /** The planet's North Pole (home): "north up" turns this way (north.ts); without it, toward +z. */
+  home?: V3 }
 /** Buffer width / height of a view, and its pixels per unit (globe radius 1). */
 export const viewW = (v: GlobeView) => v.w ?? MAP_PX;
 export const viewH = (v: GlobeView) => v.h ?? MAP_PX;
@@ -172,9 +175,10 @@ export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
   v.u = norm([u[0] - c2[0] * d, u[1] - c2[1] * d, u[2] - c2[2] * d]);
 }
 
-/** Centre the view on p, keeping north (toward +z) up where possible. */
+/** Centre the view on p, north (toward home, the globe's top) up. */
 export function centreGlobe(v: GlobeView, p: V3) {
   v.c = norm(p);
+  if (v.home) { v.u = northAt(v.c, v.home); return; }
   const up: V3 = Math.abs(v.c[2]) > 0.98 ? [1, 0, 0] : [0, 0, 1];
   const d = dot(up, v.c);
   v.u = norm([up[0] - v.c[0] * d, up[1] - v.c[1] * d, up[2] - v.c[2] * d]);
@@ -213,7 +217,7 @@ export const PARTY_ZOOM = 8;
 export interface GlobeFly { c0: V3; u0: V3; c1: V3; u1: V3; z0: number; z1: number; arc: number; dip: number; pulse: number; dur: number; t: number }
 
 export function planFly(v: GlobeView, p: V3, zoom = v.zoom, reduced = false): GlobeFly {
-  const end: GlobeView = { c: v.c, u: v.u, zoom: v.zoom };
+  const end: GlobeView = { c: v.c, u: v.u, zoom: v.zoom, home: v.home };
   centreGlobe(end, p);
   const z0 = v.zoom, z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom));
   const arc = Math.acos(Math.max(-1, Math.min(1, dot(v.c, end.c))));

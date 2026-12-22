@@ -53,6 +53,7 @@ import { looseCam, looseReset, looseStep } from './bigworld/loosecam';
 import { CLIMB, G1 } from './bigworld/slopes';
 import { mountainLanding, rescueParty, unstuckSpot } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
+import { bearingBetween } from './bigworld/north';
 import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
@@ -1367,7 +1368,7 @@ export class World {
       const replaces = !!this.hold;
       this.hold = newHold(this.pole, hold.to ? target : undefined, hold.to ? name : undefined);
       this.endDetour();
-      this.decide('hold', `tapped toward ${name}: hold the heading ${holdView(this.hold, p).dir}${hold.to ? ' until there' : ''}${replaces ? ' (replaces the last steer)' : ''}`);
+      this.decide('hold', `tapped toward ${name}: hold the heading ${holdView(this.hold, p, this.planet.spawn).dir}${hold.to ? ' until there' : ''}${replaces ? ' (replaces the last steer)' : ''}`);
       this.signals.toast({ title: `Heading for ${name}`, detail: 'The party keeps this way for a few minutes. Tap the party to let it roam again.' });
       return;
     }
@@ -1382,7 +1383,7 @@ export class World {
     if (!this.hold || this.inside) return null;
     // rel: the held way on screen (radians clockwise from straight up, the way the chase camera looks).
     const p = this.pos, up = this.camUp ?? this.heading, right = norm(cross(up, p)), fi = norm(cross(this.hold.pole, p));
-    return { ...holdView(this.hold, p), rel: Math.atan2(dot(fi, right), dot(fi, up)) };
+    return { ...holdView(this.hold, p, this.planet.spawn), rel: Math.atan2(dot(fi, right), dot(fi, up)) };
   }
 
   /** Let go of the held heading (a tap on the party or on the indicator): the autopilot takes over now. */
@@ -1555,7 +1556,7 @@ export class World {
       const was = this.dragTurn;
       this.dragTurn += Math.abs(turnBy);
       if (!campHold && this.dragTurn >= STEER_MIN_TURN) {
-        if (was < STEER_MIN_TURN) this.decide('hold', `steered: hold the heading ${holdView(newHold(this.pole), w.p).dir}${this.hold ? ' (replaces the last steer)' : ''}`);
+        if (was < STEER_MIN_TURN) this.decide('hold', `steered: hold the heading ${holdView(newHold(this.pole), w.p, this.planet.spawn).dir}${this.hold ? ' (replaces the last steer)' : ''}`);
         this.hold = newHold(this.pole);
       }
     } else this.dragTurn = 0;
@@ -2365,7 +2366,7 @@ export class World {
       this.updateClimb();
       const way = this.longOn ? this.longRoute!.waypoint(this.pos, q => this.reachable(q, 1.6)) : null;
       const target = way ?? this.intendedPoint(40);
-      const v = holdView(hold, this.pos);
+      const v = holdView(hold, this.pos, this.planet.spawn);
       this.decideNote('target', 'target', `${way ? 'route' : 'free'}: held heading ${v.label.replace(/^Heading /, '')}${way ? ' (long route waypoint)' : ''}`);
       return this.steerToward(target, way ? 'route' : 'free');
     }
@@ -2925,7 +2926,7 @@ export class World {
       // Holding a steered heading: a replan and the other side were tried (levels 1-2) and the party
       // still gets nowhere: no way on that way (a bay, a valley closed by cliffs). Say so and let go,
       // rather than stand there for the rest of the hold.
-      const dir = holdView(this.hold, this.pos).dir;
+      const dir = holdView(this.hold, this.pos, this.planet.spawn).dir;
       this.decide('escalate', `${why}; ${level}: no way on ${dir}, let go of the held heading`);
       this.endHold(`no way on ${dir}`);
       this.signals.toast({ title: `No way on ${dir}`, detail: 'The party found no way through, and explores on its own again.' });
@@ -4706,14 +4707,13 @@ export class World {
 
   /** [fieldtap] The nearest town or port within `tiles`, with its compass direction from the party. */
   private nearTown(tiles: number) {
-    const p = this.pos, north = tangent(p, [0, 0, 1]), east = cross(north, p);
+    const p = this.pos;
     let best: { name: string; dir: string } | null = null, bd = tiles;
     for (const q of this.walkChart.pois) {
       if (q.kind !== 'town' && q.kind !== 'port') continue;
       const d = angle(q.p, p) * RADIUS;
       if (d >= bd) continue;
-      const t = tangent(p, [q.p[0] - p[0], q.p[1] - p[1], q.p[2] - p[2]]);
-      bd = d; best = { name: q.name, dir: compass(Math.atan2(dot(t, east), dot(t, north))) };
+      bd = d; best = { name: q.name, dir: compass(bearingBetween(p, q.p, this.planet.spawn)) };
     }
     return best;
   }
@@ -5845,7 +5845,7 @@ export class World {
     ctx.drawImage(this.buffer, 0, 0);
     // The rainbow hangs opposite the sun in the world (rainbow.ts), so it is placed from the camera's
     // compass bearing: turn and it slides across and out of the view like the hills beneath it.
-    const viewAz = compassBearing(p, up);
+    const viewAz = compassBearing(p, up, this.planet.spawn);
     const bowA = this.weather.rainbow * bowSunFactor(this.sun.elev) * this.light.day * (1 - smooth(0.45, 0.8, this.weather.cloud));
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
     // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
@@ -6284,7 +6284,7 @@ export class World {
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after),
     // and while a steer holds (steerhold.ts), fading as the hold runs out.
-    const held = this.hold && !this.battle ? holdView(this.hold, p).frac : 0;
+    const held = this.hold && !this.battle ? holdView(this.hold, p, this.planet.spawn).frac : 0;
     if ((this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 || held > 0) && !b && pc) {
       const fi = norm(cross(this.pole, p));
       const a = Math.atan2(dot(fi, right), dot(fi, up));
@@ -8024,9 +8024,7 @@ export class World {
 
   /** What a villager says about a place: its kind, the direction from `from` and roughly how far. */
   private rumourText(q: Place, from: V3) {
-    const north = tangent(from, [0, 0, 1]), east = cross(north, from);
-    const t = tangent(from, [q.p[0] - from[0], q.p[1] - from[1], q.p[2] - from[2]]);
-    const dir = compass(Math.atan2(dot(t, east), dot(t, north)));
+    const dir = compass(bearingBetween(from, q.p, this.planet.spawn));
     return rumourLine(this.game.seed, q.n * 31 + (this.game.world!.rumored?.length ?? 0), q, dir, daysFor(angle(from, q.p) * RADIUS), this.palette);
   }
 
@@ -8166,8 +8164,7 @@ export class World {
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
   private talkContext() {
     const s = this.inside!, p = s.poi.p;
-    const north = tangent(p, [0, 0, 1]), east = cross(north, p);
-    const dirTo = (q: V3) => { const t = tangent(p, [q[0] - p[0], q[1] - p[1], q[2] - p[2]]); return compass(Math.atan2(dot(t, east), dot(t, north))); };
+    const dirTo = (q: V3) => compass(bearingBetween(p, q, this.planet.spawn));
     const places: { name: string; kind: TalkContext['places'][number]['kind']; dir: string }[] = [];
     let shard: string | undefined;
     for (const q of this.walkChart.pois) {

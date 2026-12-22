@@ -17,13 +17,13 @@ test('the sun rises in the east, stands due south at noon and sets in the west',
   assert.ok(sunPosition(23, DEC10).elev < 0, 'night is below the horizon');
 });
 
-test('compass bearings: north is toward the +z pole, east is to its right', () => {
+test('compass bearings: north is toward home, east is to its right', () => {
   const p: V3 = norm([1, 0, 0.2]);
   const north: V3 = norm([-0.2, 0, 1]);
-  assert.ok(Math.abs(compassBearing(p, north)) < 1e-6 || Math.abs(compassBearing(p, north) - 360) < 1e-6);
+  assert.ok(Math.abs(compassBearing(p, north, [0, 0, 1])) < 1e-6 || Math.abs(compassBearing(p, north, [0, 0, 1]) - 360) < 1e-6);
   for (const deg of [45, 90, 180, 270]) {
     const f = turn(p, north, deg * Math.PI / 180);
-    assert.ok(Math.abs(wrapDeg(compassBearing(p, f) - deg)) < 1e-6, `turned ${deg}`);
+    assert.ok(Math.abs(wrapDeg(compassBearing(p, f, [0, 0, 1]) - deg)) < 1e-6, `turned ${deg}`);
   }
 });
 

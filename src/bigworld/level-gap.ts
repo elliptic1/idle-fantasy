@@ -19,7 +19,8 @@
 // Pure and small, so tests/level-gap.test.ts can pin every rule.
 import { encounterLevel, foeLevel, partyLevel, partyPower, xpFoeLevel, type Game } from '../economy';
 import { dangerForLevel, LEVEL_MAX, planet, regionAt } from './gen';
-import { angle, bearingTo, cross, dot, RADIUS, tangent, walk, type V3 } from './sphere';
+import { bearingOf } from './north';
+import { angle, bearingTo, RADIUS, tangent, walk, type V3 } from './sphere';
 
 // ---- 1. pass-through -----------------------------------------------------------------------
 /** A wild foe at least this many levels below the party is swatted in passing, never fought. */
@@ -120,10 +121,9 @@ export function fitRing(lv: number, fromRing: number) {
 }
 
 const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
-/** Eight-way compass word for the tangent direction `t` at p (north = the planet's +z pole). */
-export function compassOf(p: V3, t: V3) {
-  const north = tangent(p, [0, 0, 1]), east = cross(north, p);
-  const a = Math.atan2(dot(t, east), dot(t, north));
+/** Eight-way compass word for the tangent direction `t` at p (north = toward home, north.ts). */
+export function compassOf(p: V3, t: V3, home: V3) {
+  const a = bearingOf(p, t, home);
   return DIRS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
 }
 
@@ -154,7 +154,7 @@ export function zoneHint(seed: number, p: V3, heading: V3, lv: number): ZoneHint
     if (!r.sea) { zone = r.name; break; }
   }
   if (!zone) return null;
-  const dir = compassOf(p, out);
+  const dir = compassOf(p, out, pl.spawn);
   return {
     title: 'Your party has outgrown this area',
     detail: `Head ${dir} to ${zone} (Lv ${ring}).`,

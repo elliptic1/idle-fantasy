@@ -2,7 +2,9 @@
 // people inside. World.interiorHooks.talk calls this when the party reaches an NPC; a non-null
 // result replaces the flavour line. Nothing here accepts or claims a quest: the board points the
 // player at the Quests tab, where they choose.
-import { cross, dot, tangent, type V3 } from '../bigworld/sphere';
+import { planet } from '../bigworld/gen';
+import { bearingBetween } from '../bigworld/north';
+import type { V3 } from '../bigworld/sphere';
 import type { QuestSystem } from './engine';
 import type { QuestCall } from '../bigworld/quest-visit';
 import { MAIN } from './story';
@@ -15,14 +17,11 @@ export type TalkHook = (role: TalkRole, place: TalkPlace) => TalkResult | undefi
 export interface TalkNotice { title: string; detail: string; tone: 'region' }
 
 const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
-/** Compass word from `from` toward `to` (north = the planet's +z pole), or null if they coincide. */
-export function compassTo(from: V3, to: V3): string | null {
-  const north = tangent(from, [0, 0, 1]), east = cross(north, from);
+/** Compass word from `from` toward `to` (north = toward home, north.ts), or null if they coincide. */
+export function compassTo(from: V3, to: V3, home: V3): string | null {
   const d: V3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
   if (Math.hypot(...d) < 1e-6) return null;
-  const t = tangent(from, d);
-  const a = Math.atan2(dot(t, east), dot(t, north));
-  return DIRS[((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8];
+  return DIRS[((Math.round(bearingBetween(from, to, home) / (Math.PI / 4)) % 8) + 8) % 8];
 }
 
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
@@ -36,7 +35,7 @@ export function questTalk(sys: QuestSystem, notify: (n: TalkNotice) => void = ()
     const p = q ? sys.target(q) : null;
     const o = q ? current(q) : undefined;
     if (!q || !p || !o) return null;
-    const dir = compassTo(sys.world.pos(), p);
+    const dir = compassTo(sys.world.pos(), p, planet(sys.game.seed).spawn);
     return dir ? { q, label: o.label, dir } : null;
   };
   const storyQuest = () => sys.st.quests.find(q => q.source === 'story') ?? null;
@@ -81,7 +80,7 @@ export function questTalk(sys: QuestSystem, notify: (n: TalkNotice) => void = ()
         if (place.kind !== 'castle' || !PROOF) return null;
         const q = storyQuest();
         if (q?.id === `main:${PROOF.n}` && q.state === 'active') {
-          const h = compassTo(sys.world.pos(), sys.target(q) ?? sys.world.pos());
+          const h = compassTo(sys.world.pos(), sys.target(q) ?? sys.world.pos(), planet(sys.game.seed).spawn);
           return { line: `So you would face the wardens' test. Walk ${h ? `${h}, ` : ''}to their keep, and do not turn back.` };
         }
         return null;

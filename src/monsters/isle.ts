@@ -11,6 +11,7 @@
 // Its waters and shore spawn only its own four monsters (species.ts HOME.Isle), and its boss waits
 // at a lair on the hilltop. Pure: no DOM.
 import { asLayout, coarseElevation, planet, planetReady, regionAt, type Poi } from '../bigworld/gen';
+import { bearingBetween } from '../bigworld/north';
 import { fbm3, ihash, u01 } from '../bigworld/noise';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tileOf, tileCenter, walk, tangent, type V3 } from '../bigworld/sphere';
 
@@ -113,9 +114,7 @@ export function isleHint(seed: number, from: V3): { bearing: number; tiles: numb
   const i = isleOf(seed);
   if (!i) return null;
   // Bearing as world.ts talkContext measures it for town-talk's compass(): 0 = north, clockwise.
-  const north = tangent(from, [0, 0, 1]), east = cross(north, from);
-  const t = tangent(from, [i.p[0] - from[0], i.p[1] - from[1], i.p[2] - from[2]]);
-  return { bearing: Math.atan2(dot(t, east), dot(t, north)), tiles: angle(from, i.p) * RADIUS };
+  return { bearing: bearingBetween(from, i.p, planet(seed).spawn), tiles: angle(from, i.p) * RADIUS };
 }
 
 /** While the isle is unfound and the boat is in its mist: a waypoint up to 40 tiles toward it. */
