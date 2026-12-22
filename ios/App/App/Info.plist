@@ -69,6 +69,8 @@
 	<!-- Firebase Analytics: off in Debug (IF_ANALYTICS_DEACTIVATED=YES), on in Release. No ads, no IDFA, no ad attribution. -->
 	<key>FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED</key>
 	<string>$(IF_ANALYTICS_DEACTIVATED)</string>
+	<key>GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED</key>
+	<false/>
 	<key>GOOGLE_ANALYTICS_REGISTRATION_WITH_AD_NETWORK_ENABLED</key>
 	<false/>
 	<key>GOOGLE_ANALYTICS_DEFAULT_ALLOW_AD_STORAGE</key>

@@ -293,6 +293,11 @@ on; nothing has been submitted):
 4. "Do you provide a way for users to request that their data is deleted?" → **No** (no account; data is keyed by an app-instance id; reinstalling resets it). Optionally Yes via email to the developer address.
 5. Advertising ID declaration (App content → Advertising ID): stays **No**.
 
+**App Store Connect → App Privacy** (iOS; matches `ios/App/App/PrivacyInfo.xcprivacy`). Collects data: **Yes**.
+Declare **Coarse Location**, **Purchase History**, **Device ID**, **Product Interaction** and **Other Diagnostic Data**.
+For each one: purpose **Analytics** only, linked to the user's identity **No**, used for tracking **No**.
+No IDFA (IdentitySupport not linked) and no IDFV (`GOOGLE_ANALYTICS_IDFV_COLLECTION_ENABLED` false in Info.plist).
+
 **Privacy policy** (`docs/privacy.html`, published at elliptic1.github.io/idle-fantasy/privacy.html) already describes Google Analytics for Firebase, the app-instance id, no Advertising ID and the opt-out. Add before the release flag goes on:
 - a sentence that gameplay events include in-game purchase details (product, price, store order number) and approximate location derived by Google from the IP address (country/region);
 - that data is kept up to 14 months (the property's event retention setting) and then deleted;
