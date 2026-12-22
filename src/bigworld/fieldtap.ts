@@ -14,7 +14,7 @@
 import { firstName, folkLine, type FolkContext } from './folk-lines';
 import { ihash } from './noise';
 
-export type TapKind = 'foe' | 'rare' | 'npc' | 'chest';
+export type TapKind = 'foe' | 'rare' | 'npc' | 'chest' | 'place';
 
 /** A tappable thing on screen: `x`, `y` are its feet (logical 180x320 px), `w`, `h` its sprite. */
 export interface TapBox { kind: TapKind; id: string; x: number; y: number; w: number; h: number; /** Depth (smaller = nearer). */ d: number }
@@ -167,7 +167,7 @@ export function pulse(clock: number, phase = 0) { return 0.5 + 0.5 * Math.sin(cl
 export function bounce(t: number) { return t < 0 || t > 0.35 ? 1 : 1 + 0.18 * Math.sin(t / 0.35 * Math.PI); }
 
 /** Ring colour by kind: monsters warm red, rares gold, travellers sky blue, chests pale gold. */
-export const RING: Record<TapKind, string> = { foe: '#ff8a6a', rare: '#ffd84a', npc: '#9ad8ff', chest: '#fff0a0' };
+export const RING: Record<TapKind, string> = { foe: '#ff8a6a', rare: '#ffd84a', npc: '#9ad8ff', chest: '#fff0a0', place: '#9ff0c8' };
 
 /** A subtle pulsing ellipse round a tappable thing's feet (sprite space, origin at the feet). */
 export function drawRing(ctx: CanvasRenderingContext2D, kind: TapKind, rx: number, clock: number, phase = 0) {

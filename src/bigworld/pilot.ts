@@ -39,6 +39,22 @@ function open(seed: number, p: V3) {
   return far >= 6;
 }
 
+/** Where a ship coming from `from` lies to visit the place at q: on it, or on the nearest roomy water (an isle's shore) within `most` tiles. */
+export function alongside(seed: number, from: V3, q: V3, most = 48): V3 | null {
+  const f = tiles(q, from) > 1e-6 ? toward(q, from) : tangent(q, Math.abs(q[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]), s = cross(q, f);
+  const roomy = (p: V3) => floats(seed, p) && [0, 1, 2, 3, 4, 5, 6, 7].every(k => floats(seed, at(p, f, s, 5 * Math.cos(k * Math.PI / 4), 5 * Math.sin(k * Math.PI / 4))));
+  if (roomy(q)) return q;
+  // Rings outward, each from the side the ship comes from.
+  for (let r = 2; r <= most; r += 2) {
+    const n = Math.max(4, Math.ceil(Math.PI * r / 3));
+    for (let k = 0; k <= n; k++) for (const e of k ? [1, -1] : [1]) {
+      const a = e * k / n * Math.PI, p = at(q, f, s, r * Math.cos(a), r * Math.sin(a));
+      if (roomy(p)) return p;
+    }
+  }
+  return null;
+}
+
 /** Is the straight run from a to b water, with room for the hull (but for the first and last few tiles)? */
 export function clearRun(seed: number, a: V3, b: V3) {
   const d = tiles(a, b);

@@ -2,7 +2,7 @@
 // where they're going, and they should all be doing different jobs on the boat"): boarding from the
 // shore, under way, turning both ways, day and night, a lake in the canoe, and landfall. Also times
 // World.draw and the boat's own draw at sea (perf.step 1 and 3).
-//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight|avoid|marvels] [KEY=name part] [AWAY=tiles] node tools/sea-shot.mjs [outdir] [tag]
+//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight|avoid|marvels|tap] [KEY=name part] [AWAY=tiles] node tools/sea-shot.mjs [outdir] [tag]
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
 import { storyRoute } from '../../src/bigworld/story-route';
@@ -110,6 +110,31 @@ if (ONLY === 'marvels') {
     (info.parts ??= {})[`${key} ${v}`] = `${st.elems.length} parts, R ${st.R.toFixed(1)}, top ${st.top.toFixed(1)}, ${ms.toFixed(0)} ms`;
     const hi: number[] = []; for (let k = 0; k < 9; k++) { w.draw(); hi.push(W.g3.hiMs); } (info.draw ??= {})[`${key} ${v}`] = +hi.sort((a, b) => a - b)[4].toFixed(1);   // the sculpture's own ms
     grab(key);
+  }
+} else if (ONLY === 'tap') {
+  // Real sea landmarks from the deck, near and far, their tap areas outlined (world.ts marks).
+  const { generateChunk, WATER, seaStructure } = await import('../../src/bigworld/gen'), { hitRect } = await import('../../src/bigworld/fieldtap');
+  const want = new Set(['marvel', 'wreck', 'island']);
+  for (let face = 0; face < 6 && want.size; face++) for (let cy = 5; cy < 125; cy += 17) for (let cx = 5; cx < 125; cx += 13) for (const q of generateChunk(seed, face, cx, cy).pois) {
+    const f0 = tangent(q.p, [0.3, 0.5, 0.8]);
+    if (!want.has(q.kind)) continue;
+    w.jump(walk(q.p, f0, 70).p, f0); step(1);
+    if (!WATER[W.chart.tileAt(W.pos)]) continue;
+    want.delete(q.kind); seaStructure(seed, q);
+    for (const off of [70, 40, 26, 18, 10]) {
+      const at = walk(q.p, f0, off).p, f = tangent(at, [q.p[0] - at[0], q.p[1] - at[1], q.p[2] - at[2]]), end = walk(at, f, 900).p;
+      g.world!.voyage = undefined; w.jump(at, f);
+      g.world!.voyage = { from: { h: 'x', p: end }, to: { h: 'y', p: end }, name: 'Farside', route: [end, end] };
+      W.checkPlaces = noop; step(2);
+      grab(`${q.kind} ${off}`);
+      const x = out, K = FW / 180, m = W.marks.filter((k: any) => k.lm.id === q.id);
+      x.strokeStyle = '#f0f'; x.lineWidth = 2;
+      for (const k of m) { const b = k.box, r = hitRect({ kind: 'place', id: '', x: b.x + b.w / 2, y: b.y + b.h, w: b.w, h: b.h, d: k.d }, K); x.strokeRect(r.x * K, (r.y - W.lift) * K, r.w * K, r.h * K); }
+      shots[shots.length - 1] = cv.toDataURL('image/png');
+      const b = m.at(-1)?.box;
+      (info.others ??= {})[`${q.kind} ${off}`] = W.marks.filter((k: any) => k.lm.id !== q.id).map((k: any) => `${k.lm.kind} ${k.lm.name} ${k.d.toFixed(0)} ${k.box.w.toFixed(0)}x${k.box.h.toFixed(0)}`);
+      (info.taps ??= {})[`${q.kind} ${off}`] = b ? [m.length, w.tap(b.x + b.w / 2, b.y + b.h / 2 - W.lift, K), W.seaMark?.id === q.id] : 'no box';
+    }
   }
 } else if (ONLY === 'avoid') {
   // The ship under sail past a sea marvel and an enemy group lying on its course (seaway.ts).

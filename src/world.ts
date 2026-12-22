@@ -126,7 +126,7 @@ import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { HULL, Seaway, type Hazard } from './bigworld/seaway';
-import { atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
+import { alongside, atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
@@ -240,6 +240,8 @@ const QUEST_DOOR = 4;
 const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'wonder', 'cave', 'tower', 'volcano', 'ruins']);
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
+/** What a tap sends the ship to. */
+const SEA_MARKS: ReadonlySet<string> = new Set([...SEA_KINDS, 'shard']);
 /** How far off (tiles) a sea landmark is seen; half the width of a wreck or sea marvel as drawn; places the ship need not go round (walls and land); those found from alongside. */
 const SEA_VIEW = 170, SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
@@ -676,6 +678,8 @@ export class World {
   private across: { id: string; best: number; secs: number } | null = null;
   /** The player is steering the ship (sail): the voyage's course waits until IDLE_AUTOPILOT after the last swipe. */
   private shipManual = false;
+  /** A sea landmark the player tapped: the ship sails alongside it by `route`, then on with its voyage. `off`: how near it gets (tiles); `left`: seconds of sailing before it gives up. */
+  private seaMark: { id: string; name: string; p: V3; route: V3[]; off: number; left: number } | null = null;
   /** Round landmarks and enemies in the water (seaway.ts). */
   private seaway = new Seaway();
   /** The way round the land ahead (pilot.ts): the search under way, and where the ship last looked. */
@@ -1322,14 +1326,15 @@ export class World {
   /**
    * Point the intended heading along the great circle toward a place ("Head there"). `hold`: a steer
    * on the field (a tap on the far ground or a landmark): the party holds that heading for a while
-   * (steerhold.ts), to the place itself when `hold.to` is set. Any other call (the Map, a quest's Go)
+   * (steerhold.ts), to the place itself when `hold.to` is set (`hold.sea`: the id of a landmark the ship can sail to). Any other call (the Map, a quest's Go)
    * is a new order and ends a steering hold.
    */
-  headToward(target: V3, name: string, keepDest = false, hold?: { to?: boolean }) {
+  headToward(target: V3, name: string, keepDest = false, hold?: { to?: boolean; sea?: string }) {
     // At sea a tap on the view turns the ship; the voyage and its destination stay.
     if (hold && this.aboard) {
       const w = this.game.world!;
       if (!WATER[this.chart.tileAt(w.p)]) return;   // still casting off
+      if (hold.sea && this.sailTo(hold.sea, name, target)) return;
       this.steerShip(tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]));
       this.signals.toast({ title: `Heading for ${name}`, detail: `The ship holds this way for a moment, then sails on to ${w.voyage!.name}.` });
       return;
@@ -3312,7 +3317,7 @@ export class World {
   }
 
   /** The place the party was sent to (Walk there / a quest step) and has just arrived at: it is walked into, not just passed. */
-  private arrivedAt: { id: string; until: number } | null = null;
+  private arrivedAt: { id: string; until: number; reach?: number } | null = null;
   private seeking(id: string) {
     return this.game.world!.dest?.id === id || (this.arrivedAt?.id === id && this.clock < this.arrivedAt.until);
   }
@@ -3325,7 +3330,7 @@ export class World {
       const foot = this.footOf(q);
       // Just arrived where it was sent but held off by a fight there: anywhere in the town's own
       // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
-      const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH
+      const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? Math.max(ARRIVED_REACH, this.arrivedAt.reach ?? 0) : this.seeking(q.id) ? DEST_REACH
         // The ship passes wrecks and marvels at a distance: they are found from alongside.
         : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + Math.max(0, SEA_PLACE_R - foot) + 1.2 : PLACE_REACH;
       if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
@@ -3782,7 +3787,7 @@ export class World {
     const w = this.game.world!;
     w.voyage = voyageOf(this.game.seed, plan);
     w.ship = undefined;
-    this.sea = null; this.seaHit = null; this.dockNear = null; this.sailHeld = 0; this.pilotRun = null; this.pilotAt = null;
+    this.sea = null; this.seaHit = null; this.dockNear = null; this.sailHeld = 0; this.seaMark = null; this.pilotRun = null; this.pilotAt = null;
     this.enemy = null; this.treasure = null; this.path = []; this.wander = null; this.endDetour();
     this.resting = false; this.waterKey = '';
     this.boat = true; this.vessel = 'ship'; this.boatT = 0;
@@ -3808,7 +3813,7 @@ export class World {
   private seaHazards(helm = false): Hazard[] {
     const out: Hazard[] = [], e = this.enemy, w = this.game.world!, dock = w.voyage?.to.p;
     for (const q of this.walkChart.pois) {
-      if (SEA_PASS.has(q.kind) || this.seeking(q.id) || angle(q.p, this.pos) * RADIUS > 30) continue;
+      if (SEA_PASS.has(q.kind) || w.dest?.id === q.id || this.seaMark?.id === q.id || angle(q.p, this.pos) * RADIUS > 30) continue;
       out.push({ p: q.p, r: HULL + Math.max(SEA_PLACE_R, this.footOf(q)) });
     }
     // At the helm the player may run an enemy down; one already passed by is still sailed round.
@@ -3819,21 +3824,34 @@ export class World {
 
   /** The player turns the ship to heading f; the voyage's own course waits (sail). */
   private steerShip(f: V3) {
+    this.seaMark = null;
     this.shipManual = true;
     this.manualUntil = this.clock + IDLE_AUTOPILOT;
     this.steerAt = this.clock;
     this.game.world!.f = f;
   }
+  /** A tapped sea landmark: sail alongside it (Todd 2026-12-22), then on with the voyage. False when no water lies by it. */
+  private sailTo(id: string, name: string, p: V3): boolean {
+    const w = this.game.world!, goal = alongside(this.game.seed, w.p, p);
+    if (!goal) return false;
+    this.seaMark = { id, name, p, route: [goal, goal], off: angle(goal, p) * RADIUS, left: 30 + 4 * angle(w.p, goal) * RADIUS / (SPEED * SHIP_SPEED) };
+    this.shipManual = false; this.manualUntil = 0; this.sailHeld = 0; this.pilotRun = null; this.pilotAt = null;
+    this.decide('sea', `tapped ${name}: sail there first`);
+    this.signals.toast({ title: `Sailing to ${name}`, detail: `The ship goes alongside, then sails on to ${w.voyage!.name}.` });
+    return true;
+  }
+  /** Done with the tapped landmark: a new course to the harbour is planned from here (sail). */
+  private endSeaMark() { this.seaMark = null; this.shipManual = true; this.manualUntil = 0; this.pilotRun = null; this.pilotAt = null; }
   /**
-   * Leads the voyage round the land ahead (pilot.ts), a few milliseconds a frame. False while the ship has
+   * Leads the voyage (or the way to a tapped landmark) round the land ahead (pilot.ts), a few milliseconds a frame. False while the ship has
    * to wait for it. Shut in with no way out by water (a lagoon the coarse sea chart takes for open sea),
    * the ship is put on the open water beyond the land: never sailed over it, and a voyage always gets in.
    */
   private pilotSea(): boolean {
-    const w = this.game.world!, v = w.voyage!, seed = this.game.seed;
+    const w = this.game.world!, mark = this.seaMark, v = mark ?? w.voyage!, seed = this.game.seed;
     if (!floats(seed, w.p)) {
       this.pilotRun = null;
-      if (atEnds(v, w.p)) return true;
+      if (atEnds(w.voyage!, w.p)) return true;
       if (refloatVoyage(seed, w)) { this.decide('sea', 'the ship was ashore: back on the water'); this.relocate(w.p, w.f, true); }
       return true;
     }
@@ -3854,6 +3872,12 @@ export class World {
       this.pilotRun = null;
       this.pilotAt = w.p;
       if (s.value) { v.route = s.value; return true; }
+      if (mark) {
+        this.endSeaMark();
+        this.decide('sea', `no way by water to ${mark.name}`);
+        this.signals.toast({ title: `No way to ${mark.name}`, detail: `Land lies in between. The ship sails on to ${w.voyage!.name}.` });
+        return false;
+      }
       const got = refloat(seed, w.p, v.route, true);
       this.decide('sea', `no way by water past the land ahead: ${got ? `on to open water ${Math.round(got.tiles)} tiles on` : `in to ${v.name}`}`);
       if (got) { v.route = got.route; w.p = got.p; } else { w.p = v.route[v.route.length - 2]; v.route = v.route.slice(-1); }
@@ -3899,12 +3923,25 @@ export class World {
     // After an enemy (tapped, wanted by a quest, or a rare): make for it; the fight starts alongside (explore).
     const prey = this.enemy && !this.enemy.left && !this.passingUp(this.enemy) ? this.enemy.p : null;
     if (prey) { this.pilotRun = null; this.pilotAt = null; } else if (!this.pilotSea()) return;
-    while (v.route.length > 1 && angle(w.p, v.route[0]) * RADIUS < 2) v.route.shift();
+    const mark = this.seaMark;
+    if (mark && !prey) {
+      const q = this.walkChart.pois.find(x => x.id === mark.id), reach = Math.max(DEST_REACH + (q ? this.footOf(q) : 0), mark.off + 1.5);
+      if (angle(w.p, mark.p) * RADIUS <= reach) {
+        this.arrivedAt = { id: mark.id, until: this.clock + DEST_GRACE, reach };   // found, entered or fought there (checkPlaces)
+        this.pauseUntil = Math.max(this.pauseUntil, this.clock + 3);
+        this.decide('sea', `alongside ${mark.name}`);
+        this.endSeaMark();
+        return;
+      }
+      if ((mark.left -= dt) < 0) { this.decide('sea', `never got to ${mark.name}: sail on`); this.endSeaMark(); return; }
+    }
+    const route = mark?.route ?? v.route;
+    while (route.length > 1 && angle(w.p, route[0]) * RADIUS < 2) route.shift();
     // A waypoint in the room of something the ship goes round counts as passed once it is alongside.
     const hazards = this.seaHazards();
-    while (v.route.length > 1 && hazards.some(h => angle(h.p, v.route[0]) * RADIUS <= h.r && angle(w.p, v.route[0]) * RADIUS < h.r * 2 + 1)) v.route.shift();
-    const target = prey ?? v.route[0] ?? v.to.p;
-    if (!prey && v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
+    while (route.length > 1 && hazards.some(h => angle(h.p, route[0]) * RADIUS <= h.r && angle(w.p, route[0]) * RADIUS < h.r * 2 + 1)) route.shift();
+    const target = prey ?? route[0] ?? v.to.p;
+    if (!prey && !mark && route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
     const step = SPEED * SHIP_SPEED * dt;
     const f = this.seaway.course(w.p, tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]), hazards, this.dryAt, dt, angle(w.p, target) * RADIUS);
     let next = walk(w.p, f, Math.min(step, angle(w.p, target) * RADIUS));
@@ -3924,6 +3961,7 @@ export class World {
   }
   /** In at the far harbour: the party goes ashore and the ship stays docked there until it walks back to it. */
   private dockShip() {
+    this.seaMark = null;
     const w = this.game.world!, v = w.voyage!, d = w.dest;
     w.ship = { ...v.to };
     w.voyage = undefined;
@@ -5738,6 +5776,18 @@ export class World {
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
       // Landmarks already visited wear a small name label when near (t400u).
       if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - lmH * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
+      // Under sail a landmark this near answers taps too (the far pass boxes only those past the near ground).
+      if (this.aboard && SEA_MARKS.has(poi.kind)) {
+        let mx = 0, my = 0, R = 0;   // an isle's sculpture stands to one side of its spot
+        if (lm3?.elems.length) {
+          for (const e of lm3.elems) { mx += e.cx / lm3.elems.length; my += e.cy / lm3.elems.length; }
+          for (const e of lm3.elems) R = Math.max(R, Math.hypot(e.cx - mx, e.cy - my));
+        }
+        const m = proj(poi.cx + mx, poi.cy + my) ?? s, foot = proj(poi.cx + mx - g3.fx * R, poi.cy + my - g3.fy * R)?.y ?? m.y;
+        const w = Math.max(28 * pk, 2 * R * pxAt(cam, m.d)), top = m.y - lmH * pk;
+        // Not one abeam or off the screen: its box would be huge and take the taps that steer.
+        if (m.d > cam.dp && m.x > 0 && m.x < W) this.marks.push({ lm: poi, d: m.d, box: { x: m.x - w / 2, y: top, w, h: foot - top } });
+      }
       const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
       const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
@@ -6537,6 +6587,17 @@ export class World {
     }
     // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
     if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
+    // Under sail the sea's landmarks answer a finger-sized tap and the ship goes there; the open water behind them only turns it.
+    if (this.aboard) {
+      const at = this.marks.filter(m => SEA_MARKS.has((m.lm as { kind?: string }).kind ?? ''));
+      const hit = hitTest(at.map(({ d, box }, k) => ({ kind: 'place' as const, id: `${k}`, x: box.x + box.w / 2, y: box.y + box.h, w: box.w, h: box.h, d })), x, y, cssPerUnit);
+      if (hit) {
+        const q = at[+hit.id].lm as { id?: string; p: V3; name: string };
+        this.ripples.push({ x, y, t: 0, color: RING.place });
+        this.headToward(q.p, q.name, false, { to: true, sea: q.id });
+        return true;
+      }
+    }
     const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
