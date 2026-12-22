@@ -33,6 +33,8 @@
 .q-card.q-beat .q-icon { color: var(--magic); }
 .q-body { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; flex: 1; }
 .q-title { font: 700 var(--fs-m)/1.15 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What to do now, in the HUD quest line's words; wraps rather than clip. */
+.q-step { color: var(--text); font: 400 var(--fs-s)/1.3 var(--font); overflow-wrap: anywhere; }
 .q-sub { color: var(--text-dim); font-size: var(--fs-s); }
 .q-prog { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; }
 .q-prog .q-obj { width: calc(7 * var(--px)); height: calc(7 * var(--px)); flex: 0 0 auto; }

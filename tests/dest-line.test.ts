@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { trackerRepeatsDest } from '../src/quests/cards';
+import { trackerRepeatsDest, trackerText } from '../src/quests/cards';
 import type { Quest } from '../src/quests/types';
 
 const src = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -23,6 +23,13 @@ test('the quest line stays when it says something the travel line does not', () 
   assert.equal(trackerRepeatsDest(q({}), null, 'Brookmere'), false, 'no place');
   assert.equal(trackerRepeatsDest(q({}), 'Brookmere', ''), false, 'not walking anywhere');
   assert.equal(trackerRepeatsDest(null, 'Brookmere', 'Brookmere'), false);
+});
+
+test('the quest line is the step on the card, short enough to read, with a count only when there is one', () => {
+  const base = { source: 'story' } as Partial<Quest>;
+  assert.equal(trackerText({ ...q({ kind: 'clear', label: 'Defeat the last warden at Ruins of Gullspire (you must be there)' }), ...base, have: 0 }),
+    '✦ Defeat the last warden at Ruins of Gullspire');
+  assert.equal(trackerText({ ...q({ kind: 'kill', count: 5, label: 'Defeat 5 slimes' }), ...base, have: 2 }), '✦ Defeat 5 slimes · 2/5');
 });
 
 test('the travel pin reads "→ name · eta", ellipsized, with Hurry beside it', () => {

@@ -2,8 +2,9 @@
 // Pure (no DOM), so tests can check content and ordering. ui.ts turns a CardModel into DOM.
 //
 // A card is: a source icon, a short title (4 words at most), one objective icon + progress bar
-// with numbers (3/5), and its rewards as icon + number chips. Everything wordy (the full title,
-// the objective sentence, the blurb, the giver, step k of n) goes behind tap-to-expand.
+// with numbers (3/5), and its rewards as icon + number chips. An active quest also shows its
+// objective sentence, the same words as the HUD quest line (Todd 2026-12-22). The rest (the full
+// title, the blurb, the giver, step k of n) goes behind tap-to-expand.
 import type { IconName } from '../ui/icons';
 import { current, percent, type ObjectiveKind, type Quest } from './types';
 
@@ -18,6 +19,17 @@ export function trackerRepeatsDest(q: Quest | null | undefined, place: string | 
   if (!q || q.state !== 'active' || !place || !dest) return false;
   const o = current(q);
   return !!o && o.count <= 1 && place.trim().toLowerCase() === dest.trim().toLowerCase();
+}
+
+/**
+ * The HUD quest line: "✦ Defeat the last warden at Gullspire", with the count when there is
+ * something to count. The "(you must be there)" aside is left to the quest's card, so the line fits.
+ */
+export function trackerText(q: Quest): string {
+  const o = current(q);
+  if (!o) return q.title;
+  const m = cardModel(q);
+  return `${m.glyph} ${o.label.replace(/\s*\([^)]*\)$/, '')}${o.count > 1 ? ` · ${m.progress}` : ''}`;
 }
 
 /** Short words a trimmed title should not end on ("Escort the" → "Escort"). */

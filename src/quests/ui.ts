@@ -10,7 +10,7 @@ import { msUntilNextDay, msUntilNextWeek } from './calendar';
 import type { QuestNotice, QuestSystem } from './engine';
 import { HERO_SLOT, MAIN, STORY_TITLE, type Beat, type Speaker } from './story';
 import { ALL_CHAINS, chainKey } from './side';
-import { cardModel, claimDetail, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest } from './cards';
+import { cardModel, claimDetail, closestQuest, questSections, rewardChips, shortTitle, SOURCE_GLYPH, trackerRepeatsDest, trackerText } from './cards';
 import { current, FAMILY_NAMES, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE, type Quest } from './types';
 import { pixelButtonFor, PixelIcon } from '../ui/pixel';
 import { StoryReader } from './reader';
@@ -33,7 +33,6 @@ export interface QuestHost {
 }
 
 export const PANEL = 'quests';
-const SOURCE_ICON = SOURCE_GLYPH;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const e = document.createElement(tag);
@@ -49,11 +48,6 @@ const btn = (label: string, cls: string, fn: () => void) => {
 const hm = (ms: number) => {
   const m = Math.max(1, Math.round(ms / 60_000));
   return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor(m / 60) % 24}h`;
-};
-const count = (q: Quest) => {
-  const o = current(q);
-  if (!o || q.state !== 'active') return '';
-  return `${Math.floor(Math.min(q.have, o.count)).toLocaleString('en-US')}/${o.count.toLocaleString('en-US')}`;
 };
 
 export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
@@ -127,9 +121,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     let text = '';
     if (ready && (!t || t.state === 'ready')) text = ready === 1 && t ? `✓ Ready to claim · ${t.title}` : `✓ ${ready} quest${ready > 1 ? 's' : ''} ready to claim`;
     else if (t) {
-      const o = current(t);
-      const steer = sys.heading(t) ? '➜ ' : '';
-      text = o ? `${steer}${SOURCE_ICON[t.source]} ${o.label} · ${count(t)}` : t.title;
+      text = (sys.heading(t) ? '➜ ' : '') + trackerText(t);
     }
     // The travel line above already says "→ Brookmere · 4 min": a step that only means going there is not repeated.
     const pin = document.getElementById('dest');
@@ -140,9 +132,13 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     tracker.setAttribute('aria-label', text ? `Quest: ${text}. Open quests.` : 'Quests');
   }
 
+  /** The quest the HUD line showed when the sheet opened: listed first. Fixed while open, so cards don't move under a finger. */
+  let pinned: string | null = null;
+
   function open() {
     if (reader.open) reader.dismiss();
     reading = null;
+    pinned = closestQuest(sys.st.quests)?.id ?? null;
     host.open(PANEL, 'Quests');
     render();
   }
@@ -185,11 +181,14 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     // t621u: the quest the party is heading to sits at the very top, with its status on the card.
     const hq = sys.headingQuest();
     const heading = hq && hq.state === 'active' ? hq : null;
-    if (heading) root.append(card(heading));
+    // Right after it, the quest the HUD line shows, so tapping that line lands on it (Todd 2026-12-22).
+    const top = [heading, st.quests.find(q => q.id === pinned && q.state === 'active' && q !== heading)].filter(q => !!q);
+    if (top.length) root.append(el('h2', 'hero-label', 'Now'));
+    for (const q of top) root.append(card(q));
 
     const sections = questSections(st.quests, null);
     const ready = sections.ready;
-    const active = sections.active.filter(q => q.id !== heading?.id);
+    const active = sections.active.filter(q => !top.includes(q));
     if (ready.length) {
       root.append(el('h2', 'hero-label', 'Ready'));
       for (const q of ready) root.append(card(q));
@@ -200,8 +199,8 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     ah.title = 'Dailies and weeklies reset in';
     root.append(ah);
     for (const q of active) root.append(card(q));
-    if (!active.length && !heading) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
-    if (![...active, ...(heading ? [heading] : [])].some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
+    if (!active.length && !top.length) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
+    if (![...active, ...top].some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
 
     root.append(boardSection());
     root.append(sideSection());
@@ -291,7 +290,10 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
   function card(q: Quest, extra: string[] = []) {
     const m = cardModel(q);
     const going = sys.heading(q);
-    const lore = [...m.details];
+    const step = q.state === 'active' ? current(q) : undefined;
+    // The objective is on the card itself, so the details only add which step it is.
+    const lore = step ? m.details.slice(1) : [...m.details];
+    if (step && q.steps.length > 1) lore.unshift(`Step ${q.step + 1} of ${q.steps.length}`);
     if (q.source === 'story') {
       const mq = MAIN.find(x => `main:${x.n}` === q.id);
       if (mq) lore.push(`${STORY_TITLE} · Chapter ${mq.chapter} of ${MAIN[MAIN.length - 1].chapter}: ${mq.chapterTitle}`);
@@ -299,6 +301,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     const { row, body, actions, more } = cardShell(q.id, m.glyph, m.title, m.fullTitle, [...lore, ...extra], `${q.state}${going ? ' going' : ''}`);
     const prog = progressRow(q);
     updaters.push(prog.upd);
+    if (step) body.append(el('span', 'q-step', step.label));
     body.append(prog.row, chips(sys.rewardFor(q)));
     if (going) {
       const st = el('div', 'q-going');
