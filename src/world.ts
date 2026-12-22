@@ -114,7 +114,7 @@ import type { Sfx, Track } from './audio';
 import {
   boatPose, drawHero, drawHeroFacing, drawHeroShadow, drawLanternDown, lanternDownTime, lanternUpTime, partyHome, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
-  spellOver, spellUnder, spellZoom, setIdle, setVictory,
+  spellOver, spellUnder, spellZoom, setIdle, setMiniStage, setVictory,
 } from './party';
 import { JobBattle } from './jobs/battle';
 import { stealGold } from './jobs/steal';
@@ -5340,6 +5340,7 @@ export class World {
    * the map never spins when the party turns.
    */
   draw() {
+    setMiniStage(null);   // even when the last frame threw halfway through a miniature fight
     this.flyToLog();
     if (this.inside) this.drawInside(); else this.drawWorld();
     const d = this.dissolve;
@@ -6109,13 +6110,14 @@ export class World {
       const scale = cam.heroScale / HERO_SCALE;
       ctx.scale(scale, scale);
       ctx.translate(-CX, -stageFeet(0, 0).y);
+      setMiniStage(ctx);
     }
     if (!b && this.campScene.shown && !this.inside) this.drawCampStage();
     if (b) {
       const pa = BIOMES[amb.a], pb = BIOMES[amb.b];
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
-    if (distant) ctx.restore();
+    if (distant) { ctx.restore(); setMiniStage(null); }
     this.lastLit = litPoints.slice();
     setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
     if (!this.peacefulView && arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
@@ -6896,7 +6898,7 @@ export class World {
       glow.addColorStop(0,spell.plan.aura.color); glow.addColorStop(1,'transparent');
       ctx.fillStyle = glow; ctx.fillRect(0,0,W,H); ctx.restore();
     }
-    spellOver(ctx, W, H, this.peacefulView);
+    spellOver(ctx, W, H);
     drawShots(ctx);
     if (!this.peacefulView) spellZoom(ctx, W, H);
   }

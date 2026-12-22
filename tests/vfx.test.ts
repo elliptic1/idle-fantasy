@@ -5,7 +5,7 @@ import { JOBS, JOB_INDEX, MAGIC_JOB_IDS, isSpell } from '../src/jobs/data';
 import {
   vfxPlan, vfxForAbility, vfxForSkill, familyOf, VFX_FAMILIES, VFX_CAP, VFX_CAP_REDUCED, VFX_LEVEL_MAX, VFX_ZOOM_MAX, type SpellPlan, type VfxFamily,
 } from '../src/jobs/vfx/gen';
-import { drawDistantOver, drawOver, drawUnder, lastOps, lastOpsWanted, OP_BUDGET, OP_BUDGET_REDUCED, zoomOf, type CastScene, type Ctx2D } from '../src/jobs/vfx/render';
+import { drawOver, drawUnder, lastOps, lastOpsWanted, OP_BUDGET, OP_BUDGET_REDUCED, zoomOf, type CastScene, type Ctx2D } from '../src/jobs/vfx/render';
 import { JobBattle } from '../src/jobs/battle';
 
 const allSpells = () => JOBS.flatMap(j => [...j.abilities, ...j.adv.abilities]).filter(isSpell);
@@ -146,30 +146,88 @@ test('vfx renderer: identical frames for identical input, pixel-snapped, within 
   assert.ok(zoomOf(p, 0.7) > zoomOf(p, 0.55) && zoomOf(p, 1) < 1.001 && zoomOf(p, 0.2) === 1);
 });
 
-test('Peaceful View: holy columns and lightning reach the screen edge and hit the projected foe', () => {
-  for (const family of ['holy', 'lightning'] as const) for (const scale of [0.2, 0.28, 0.6]) {
-    const plan = vfxPlan({ id: family, family, level: 1, seed: 12 });
-    const base = 2;
-    const stage = { a: base * scale, d: base * scale, e: base * (90 - 90 * scale), f: base * (256 - 248 * scale) };
-    let m = stage;
-    const marks: { x: number; y: number; bottom: number }[] = [];
-    const ctx = {
-      fillStyle: '', globalAlpha: 1, getTransform: () => m,
-      save() {}, restore() { m = stage; },
-      setTransform(a: number, _b: number, _c: number, d: number, e: number, f: number) { m = { a, d, e, f }; },
-      fillRect(x: number, y: number, _w: number, h: number) {
-        marks.push({ x: (m.a * x + m.e) / base, y: (m.d * y + m.f) / base, bottom: (m.d * (y + h) + m.f) / base });
-      },
-    } as unknown as CanvasRenderingContext2D;
-    const s = sceneFor(plan, 0.65);
-    s.target = { x: 97, y: 256 - 90 * scale };
-    s.ground = { x: 97, y: 256 - 70 * scale };
-    drawUnder(ctx, s);
-    marks.length = 0;
-    drawDistantOver(ctx, s, base);
-    assert.equal(m, stage);
-    assert.ok(marks.some(p => p.y === 0), family);
-    const hit = family === 'holy' ? s.ground : s.target;
-    assert.ok(marks.some(p => Math.abs(p.x - hit.x) <= 2 && Math.abs(p.bottom - hit.y) <= 3), family);
+// Peaceful View draws the fight as a miniature on the map: `k` screen px per stage unit, feet at (90, 256).
+const miniScene = (plan: SpellPlan, t: number, k: number): CastScene => {
+  const top = 248 - 256 / k;
+  const foe = (x: number) => ({ target: { x, y: 158 }, ground: { x, y: 178 } });
+  return { ...sceneFor(plan, t), ...foe(90), mini: { top, px: 1 / k, foes: plan.target === 'foe' ? [foe(90), foe(62), foe(118)] : [] } };
+};
+const markRec = () => {
+  const marks: { x: number; y: number; w: number; h: number; a: number }[] = [];
+  const ctx = { fillStyle: '', globalAlpha: 1, fillRect(x: number, y: number, w: number, h: number) { marks.push({ x, y, w, h, a: ctx.globalAlpha }); } };
+  return { marks, ctx: ctx as unknown as Ctx2D };
+};
+
+/** What a cast draws over the sprites (drawUnder first, as in the game: it starts the frame's draw budget). */
+const overMarks = (s: CastScene) => {
+  const { marks, ctx } = markRec();
+  drawUnder(ctx, s); marks.length = 0; drawOver(ctx, s);
+  return marks;
+};
+
+test('Peaceful View: no spell dims the map, so there is no dark box round the fight (Todd 2026-12-22)', () => {
+  for (const family of VFX_FAMILIES) for (const level of [1, 5, VFX_LEVEL_MAX]) for (let t = 0; t <= 1; t += 0.05) {
+    const { marks, ctx } = markRec();
+    drawUnder(ctx, miniScene(vfxPlan({ id: family, family, level, seed: 12 }), t, 0.28));
+    assert.ok(marks.every(m => m.w * m.h < 400), `${family} L${level} t=${t}`);
   }
+});
+
+test('Peaceful View: holy columns and lightning come from the top of the screen and land on the foes', () => {
+  for (const family of ['holy', 'lightning'] as const) for (const k of [0.2, 0.28, 0.6]) {
+    const s = miniScene(vfxPlan({ id: family, family, level: 1, seed: 12 }), 0.65, k);
+    const marks = overMarks(s);
+    assert.ok(marks.some(m => Math.abs(m.y - s.mini!.top) <= 1), `${family} starts at the screen top`);
+    const y = family === 'holy' ? s.ground.y : s.target.y;
+    assert.ok(marks.some(m => Math.abs(m.x + m.w / 2 - s.target.x) <= 6 && Math.abs(m.y + m.h - y) <= 6), `${family} hits the foe`);
+  }
+});
+
+test('Peaceful View: every attack spell stays with the fight, never strewn over the map', () => {
+  for (const family of VFX_FAMILIES) for (const level of [1, 5, VFX_LEVEL_MAX]) for (const t of [0.5, 0.65, 0.8]) {
+    const plan = vfxPlan({ id: family, family, level, seed: 12 });
+    if (plan.target !== 'foe') continue;
+    const s = miniScene(plan, t, 0.28);
+    const marks = overMarks(s);
+    // Near the ground (the sky part of a bolt may wander), everything is around the foes.
+    const near = marks.filter(m => m.y + m.h > 120);
+    assert.ok(near.every(m => m.x > 62 - 75 && m.x + m.w < 118 + 75), `${family} L${level} t=${t}`);
+  }
+});
+
+test('Peaceful View: ice and dark pillars stand on the foes, not beside them', () => {
+  for (const family of ['ice', 'dark'] as const) {
+    const s = miniScene(vfxPlan({ id: family, family, level: 6, seed: 12 }), 0.65, 0.28);
+    const marks = overMarks(s);
+    const pillars = marks.filter(m => m.h > 30 && m.y > 60);
+    assert.ok(pillars.length, `${family} has pillars`);
+    for (const m of pillars) assert.ok(s.mini!.foes.some(f => Math.abs(m.x + m.w / 2 - f.target.x) <= 12), `${family} ${m.x}`);
+  }
+});
+
+test('Peaceful View: falling fire pillars drop on the foes and stop at their feet', () => {
+  let seen = 0;
+  for (let t = 0.4; t < 0.95; t += 0.03) {
+    const s = miniScene({ ...vfxPlan({ id: 'fire', family: 'fire', level: 6, seed: 12 }), shafts: 0 }, t, 0.28);   // (light shafts slant)
+    for (const m of overMarks(s).filter(m => m.h > 15 && m.h < 40)) {
+      seen++;
+      assert.ok(m.y + m.h <= s.ground.y + 1 && s.mini!.foes.some(f => Math.abs(m.x + m.w / 2 - f.target.x) <= 12), JSON.stringify(m));
+    }
+  }
+  assert.ok(seen > 0);
+});
+
+test('Peaceful View: no cast runs out of draw budget, so the hit on the foe is always drawn', () => {
+  let worst = 0;
+  for (const family of VFX_FAMILIES) for (let level = 1; level <= VFX_LEVEL_MAX; level++) for (const k of [0.2, 0.28]) for (const one of [false, true]) for (const seed of [3, 12, 40]) {
+    const plan = vfxPlan({ id: family, family, sub: family === 'summon' ? 'lightning' : undefined, level, seed });
+    for (let t = 0.4; t <= 0.96; t += 0.04) {
+      const s = miniScene(plan, t, k);
+      if (one) s.mini!.foes.length = Math.min(1, s.mini!.foes.length);
+      overMarks(s);
+      worst = Math.max(worst, lastOpsWanted());
+      assert.ok(lastOpsWanted() <= OP_BUDGET, `${family} L${level} k=${k} one=${one} t=${t.toFixed(2)}: ${lastOpsWanted()}`);
+    }
+  }
+  assert.ok(worst > 100);
 });

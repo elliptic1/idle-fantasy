@@ -347,3 +347,28 @@ test('the victory dance never flips 180° in one frame (spins still go all the w
   for (let t = 0; t < 0.4; t += 0.004) faces.add(M.danceAt(spin, t, 1, 'down').face);
   assert.equal(faces.size, 8);
 });
+
+test('Peaceful View: a cast is placed the same on the miniature stage as on the full one', async () => {
+  const { vfxPlan } = await import('../src/jobs/vfx/gen');
+  const g = E.newGame(0, 4242), vfx = vfxPlan({ id: 'holy', family: 'holy', level: 7, seed: 5 });
+  const cast = (frame: number[], mini: boolean) => {
+    const b = group();
+    m = frame.slice();
+    if (mini) P.setMiniStage(ctx);
+    P.partyFrame(0, g, b);
+    P.queueTurn(b, 1, 10, false, 'Holy', null, 0, [0, 5, 0], null, { vfx } as never);
+    P.stepTurns(b, 0.01, noop);
+    b.foes.forEach((f: any, j: number) => { ctx.save(); ctx.translate(90 + f.side * 40, 150 + j); P.foePose(ctx, b, j); ctx.restore(); });
+    for (let i = 0; i < 4; i++) { ctx.save(); ctx.translate(50 + i * 25, 250); P.drawHero(ctx, g, i, b, 0); ctx.restore(); }
+    const s = P.castScene(180, 320)!;
+    P.setMiniStage(null);
+    return s;
+  };
+  const near = (a: { x: number; y: number }, b: { x: number; y: number }) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6, `${JSON.stringify(a)} ${JSON.stringify(b)}`);
+  const full = cast([1, 0, 0, 1, 0, 0], false), k = 0.28, small = cast([k, 0, 0, k, 65, 186], true);
+  near(small.target, full.target); near(small.ground, full.ground); near(small.caster, full.caster);
+  small.allies.forEach((a, i) => near(a, full.allies[i]));
+  assert.equal(full.mini, undefined);
+  assert.equal(small.mini!.foes.length, 2, 'the target and the one other foe it catches');
+  assert.ok(Math.abs(small.mini!.top * k + 186) < 1e-6, 'its top is the top of the screen');
+});

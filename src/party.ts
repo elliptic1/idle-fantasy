@@ -1,5 +1,5 @@
 import { drawGroundLantern, drawLantern, drawStaffLight, lightKindOf, lightsOut } from './lights';
-import { baseOf, logical } from './projection';
+import { logical } from './projection';
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
 //
 // Presentation only. world.ts runs the battle in rounds (combat.ts: speed order, damage) and
@@ -42,7 +42,7 @@ import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
 import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
-import { castFocus, drawDistantOver, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
+import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage, type FrontPose } from './hero-front';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
@@ -1033,7 +1033,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const spellTurn = mine && casting();   // weapon skills swing the weapon; only magic is cast
   // [jobs] a leaping Dragoon is off the field until its dive (just its shadow stays).
   if (b && !mine && heroAir[i]) {
-    const t0 = logical(ctx);
+    const t0 = anchor(ctx);
     headX[i] = t0.c * headH + t0.e; headY[i] = t0.d * headH + t0.f;
     bodyX[i] = t0.c * -11 + t0.e; bodyY[i] = t0.d * -11 + t0.f;
     footX[i] = t0.e; footY[i] = t0.f;
@@ -1246,7 +1246,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       }
       ctx.globalAlpha = 1;
     }
-    if (trail === 3 && wf) { tip(smearTo); const t = logical(ctx); trailFx(wf, t.a * tipX + t.c * tipY + t.e, t.b * tipX + t.d * tipY + t.f); }
+    if (trail === 3 && wf) { tip(smearTo); const t = anchor(ctx); trailFx(wf, t.a * tipX + t.c * tipY + t.e, t.b * tipX + t.d * tipY + t.f); }
   }
   // Spear thrust and dagger stab: a short streak behind the point (none for wood).
   if (wf && wf.trail > 0 && m >= W && m < W + S && (wType === 'spear' || (wType === 'dagger' && !throwing))) {
@@ -1255,7 +1255,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     ctx.globalAlpha = 0.55;
     for (let k = 1; k <= len; k++) box(ctx, k < 3 ? wf.trailCore : wf.trailColor, tx + (wType === 'dagger' ? -k * 0.7 : 0), ty + k, 1, 1);
     ctx.globalAlpha = 1;
-    if (wf.trail === 3) { const t = logical(ctx); trailFx(wf, t.a * tx + t.c * ty + t.e, t.b * tx + t.d * ty + t.f); }
+    if (wf.trail === 3) { const t = anchor(ctx); trailFx(wf, t.a * tx + t.c * ty + t.e, t.b * tx + t.d * ty + t.f); }
   }
   // Spear point glint at full reach (wooden spears just stop; metal ones catch the light).
   if (wType === 'spear' && m >= W + S * 0.7 && m < W + S + 0.08 && (!wf || wf.trail > 0)) {
@@ -1321,7 +1321,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     glintHD(ctx, shieldImg, -10, -27, 16, 1 - r, hShine[i], 0.8);
   }
   if (shieldImg) {
-    const t = logical(ctx);
+    const t = anchor(ctx);
     shieldX[i] = t.a * -2 + t.c * -19 + t.e;
     shieldY[i] = t.b * -2 + t.d * -19 + t.f;
   }
@@ -1351,7 +1351,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
 
   // Screen-space anchors for projectiles, foe hits and floating text.
-  const t = logical(ctx);
+  const t = anchor(ctx);
   headX[i] = t.c * headH + t.e;
   headY[i] = t.d * headH + t.f;
   bodyX[i] = t.c * -11 + t.e;
@@ -1375,7 +1375,7 @@ function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean,
   const kit = heroKit(g, i);
   if (lanternState(i).at === 'ground') kit.light = undefined;   // it stands on the ground: the shield is on the arm
   walker(ctx, g.heroes[i].job, a.face, null, { ...kit, dress, adult, pose: a.pose });
-  const t = logical(ctx);
+  const t = anchor(ctx);
   headX[i] = t.c * headH + t.e; headY[i] = t.d * headH + t.f;
   bodyX[i] = t.c * -11 + t.e; bodyY[i] = t.d * -11 + t.f;
   footX[i] = t.e; footY[i] = t.f;
@@ -1422,7 +1422,7 @@ function drawKo(ctx: Ctx, job: number, dress: Dress, i: number, adult = false, w
     heroBody(ctx, job, 0, dress);
   }
   ctx.restore();
-  const t = logical(ctx);
+  const t = anchor(ctx);
   headX[i] = t.c * -16 + t.e; headY[i] = t.d * -16 + t.f;
   bodyX[i] = t.c * -4 + t.e; bodyY[i] = t.d * -4 + t.f;
   footX[i] = t.e; footY[i] = t.f;
@@ -1442,7 +1442,7 @@ const midOf = (size: number) => size === 3 ? -22 : size === 2 ? -15 : -11;
  */
 export function foePose(ctx: Ctx, b: BattleView, j = 0) {
   let dx = 0, dy = 0;
-  const t0 = logical(ctx);
+  const t0 = anchor(ctx);
   const size = b.foes[j]?.look.size ?? b.foe.look.size;
   foeFootX[j] = t0.e; foeFootY[j] = t0.f;
   const mine = b === battleRef;
@@ -1476,7 +1476,7 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
     ctx.globalAlpha *= 1 - (u < 0.25 ? 0 : squash);
   }
   ctx.translate(Math.round(dx), Math.round(dy));
-  const t = logical(ctx);
+  const t = anchor(ctx);
   const mid = midOf(size);
   foeX[j] = t.c * mid + t.e;
   foeY[j] = t.d * mid + t.f;
@@ -1568,6 +1568,23 @@ export function foeHits(ctx: Ctx, b: BattleView, j = 0) {
 }
 
 // ---- projectiles and floating text (screen space, drawn after all sprites) ----------------------
+/**
+ * Peaceful View draws the whole stage as a miniature on the map: the stage's frame (canvas px) while it is
+ * drawn that way. The sprite anchors are stored in the stage's own units, the units everything on it is drawn in.
+ */
+let mini: { k: number; x: number; y: number } | null = null;
+export function setMiniStage(ctx: Ctx | null) {
+  const m = ctx && logical(ctx);
+  mini = m ? { k: m.a, x: m.e, y: m.f } : null;
+}
+/** Where a sprite part is on the stage: getTransform() in stage units. */
+function anchor(ctx: Ctx) {
+  const m = logical(ctx);
+  if (!mini) return m;
+  const { k, x, y } = mini;
+  return { a: m.a / k, b: m.b / k, c: m.c / k, d: m.d / k, e: (m.e - x) / k, f: (m.f - y) / k };
+}
+
 export function drawShots(ctx: Ctx) {
   if (scene) {
     for (let i = 0; i < 4; i++) {
@@ -1725,7 +1742,14 @@ export function castScene(W: number, H: number): CastScene | null {
     if (!allies.length) allies.push({ x: footX[h], y: footY[h] });
   } else for (let i = 0; i < 4; i++) allies.push({ x: footX[i], y: footY[i] });
   const at = castFocus(cast.target, { x: foeX[cur.tgt], y: foeY[cur.tgt] }, { x: foeFootX[cur.tgt], y: foeFootY[cur.tgt] }, allies);
-  return { plan: cast, t: cur.t, caster: { x: footX[h], y: footY[h] }, target: at.target, ground: at.ground, allies, W, H };
+  const s: CastScene = { plan: cast, t: cur.t, caster: { x: footX[h], y: footY[h] }, target: at.target, ground: at.ground, allies, W, H };
+  if (mini) {
+    // Every foe the spell catches, the main target first.
+    const hits = cast.target === 'foe' ? [cur.tgt] : [];
+    if (hits.length) for (let j = 0; j < NF; j++) if (j !== cur.tgt && cur.splash[j] > 0) hits.push(j);
+    s.mini = { top: -mini.y / mini.k, px: 1 / mini.k, foes: hits.map(j => ({ target: { x: foeX[j], y: foeY[j] }, ground: { x: foeFootX[j], y: foeFootY[j] } })) };
+  }
+  return s;
 }
 
 /** Under the sprites: screen dim + vignette, the rune circle and aura under the caster, scorch. */
@@ -1736,11 +1760,9 @@ export function spellUnder(ctx: Ctx, W: number, H: number) {
 }
 
 /** Over the sprites: the generated effect, light shafts and the impact flash. */
-export function spellOver(ctx: Ctx, W: number, H: number, distant = false) {
+export function spellOver(ctx: Ctx, W: number, H: number) {
   const s = castScene(W, H);
-  if (!s) return;
-  if (distant) drawDistantOver(ctx, s, baseOf(ctx));
-  else drawOver(ctx, s);
+  if (s) drawOver(ctx, s);
 }
 
 let zoomCanvas: HTMLCanvasElement | null = null;

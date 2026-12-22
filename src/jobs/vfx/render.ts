@@ -21,6 +21,11 @@ export interface CastScene {
   /** Allies (feet) for heals and buffs. */
   allies: P[];
   W: number; H: number;
+  /**
+   * Peaceful View: the stage is a miniature on the map. `top` is the screen's top edge and `px` one screen
+   * pixel, both in stage units; `foes` is every foe the spell catches (sky strikes and sweeps land on them).
+   */
+  mini?: { top: number; px: number; foes: { target: P; ground: P }[] };
 }
 
 /**
@@ -46,20 +51,31 @@ const curveOf = (c: Emitter['curve'], u: number) => c === 'out' ? 1 - (1 - u) * 
 const fract = (v: number) => v - Math.floor(v);
 
 let ops = 0, want = 0, budget = OP_BUDGET, lastFill = '', dotStep = 1.6;
+/** Smallest mark: grows on a miniature stage so sparks and bolts do not thin out to nothing. */
+let dot = 1;
+const dotOf = (s: CastScene) => s.mini ? Math.max(1, s.mini.px * 0.6) : 1;
 function px(ctx: Ctx2D, color: string, x: number, y: number, w = 1, h = 1) {
   want++;
   if (ops >= budget) return;
   ops++;
+  if (w < dot && h < dot) w = h = dot;
   if (color !== lastFill) { ctx.fillStyle = color; lastFill = color; }
   ctx.fillRect(Math.round(x), Math.round(y), w, h);
 }
 function line(ctx: Ctx2D, color: string, x0: number, y0: number, x1: number, y1: number, w = 1) {
+  w = Math.max(w, dot);
   const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / w));
   for (let i = 0; i <= n; i++) px(ctx, color, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, w, w);
 }
 function ellipse(ctx: Ctx2D, color: string, cx: number, cy: number, rx: number, ry: number) {
   if (rx < 0.5 || ry < 0.5) return;
   for (let y = -Math.floor(ry); y <= ry; y++) { const hw = rx * Math.sqrt(Math.max(0, 1 - (y / ry) ** 2)); px(ctx, color, cx - hw, cy + y, Math.max(1, Math.round(hw * 2)), 1); }
+}
+/** A steep line in vertical runs: far fewer marks than line() for a bolt that crosses the whole sky. */
+function runs(ctx: Ctx2D, color: string, x0: number, y0: number, x1: number, y1: number, w: number) {
+  w = Math.max(w, dot);
+  const n = Math.max(1, Math.ceil(Math.abs(x1 - x0) / w)), h = (y1 - y0) / n;
+  for (let i = 0; i < n; i++) px(ctx, color, x0 + (x1 - x0) * (i + 0.5) / n, y0 + h * i, w, Math.ceil(h) + 1);
 }
 function ringDots(ctx: Ctx2D, color: string, cx: number, cy: number, r: number, flat: number, rot = 0, step = dotStep) {
   const n = Math.max(6, Math.min(72, Math.round(2 * Math.PI * r / step)));
@@ -80,10 +96,10 @@ export function zoomOf(plan: SpellPlan, t: number) {
 // ---- under the sprites: dim + vignette, scorch, rune, aura -----------------------------------------
 let vignette: { w: number; h: number; g: CanvasGradient } | null = null;
 export function drawUnder(ctx: Ctx2D & Partial<CanvasRenderingContext2D>, s: CastScene) {
-  ops = 0; want = 0; budget = s.plan.reduced ? OP_BUDGET_REDUCED : OP_BUDGET; lastFill = ''; dotStep = s.plan.reduced ? 2.4 : 1.6;
+  ops = 0; want = 0; budget = s.plan.reduced ? OP_BUDGET_REDUCED : OP_BUDGET; lastFill = ''; dotStep = s.plan.reduced ? 2.4 : 1.6; dot = dotOf(s);
   const g = castGlow(s.t);
   const p = s.plan;
-  if (p.dim > 0 && g > 0) {
+  if (p.dim > 0 && g > 0 && !s.mini) {   // a miniature fight never dims the map: it would be a dark box around it
     ctx.globalAlpha = p.dim * g;
     px(ctx, p.tint, 0, 0, s.W, s.H);
     if (ctx.createRadialGradient) {
@@ -165,43 +181,28 @@ export function drawScorch(ctx: Ctx2D, p: SpellPlan, at: P, age: number) {
 }
 
 // ---- over the sprites: shafts, emitters, impact flash -----------------------------------------------
-/** Sprite anchors are already in screen pixels. Keep sky strikes in that space,
- * then map the impact and nearby particles back into the miniature battle. */
-export function drawDistantOver(ctx: CanvasRenderingContext2D, s: CastScene, base: number) {
-  const m = ctx.getTransform();
-  ctx.save();
-  ctx.setTransform(base, 0, 0, base, 0, 0);
-  drawOver(ctx, s, 'sky');
-  ctx.restore();
-  lastFill = ''; // restore also restored the previous fill style
-  const local = (p: P) => ({ x: (p.x * base - m.e) / m.a, y: (p.y * base - m.f) / m.d });
-  drawOver(ctx, { ...s, target: local(s.target), ground: local(s.ground), allies: s.allies.map(local) }, 'local');
-}
-
-export function drawOver(ctx: Ctx2D, s: CastScene, pass: 'all' | 'sky' | 'local' = 'all') {
+export function drawOver(ctx: Ctx2D, s: CastScene) {
+  dot = dotOf(s);
   const p = s.plan;
   const fx = fxTime(s.t);
   if (fx <= 0 || fx >= 1) return;
   // light shafts from the sky onto the target
-  if (pass !== 'local' && p.shafts) {
+  if (p.shafts) {
     const a = Math.sin(Math.PI * fx);
     for (let k = 0; k < p.shafts; k++) {
       const h = hash32(p.seed, k, 9);
       const off = ((h & 255) / 255 - 0.5) * 50, slope = 0.12 + ((h >>> 8) & 63) / 400, w = 3 + ((h >>> 14) & 3);
       ctx.globalAlpha = 0.16 * a;
+      if (s.mini) { beam(ctx, p.rune.color, s.target.x + off * 0.4, s.mini.top, s.target.y + 8, w, slope * 0.3); continue; }
       for (let y = 0; y < s.target.y + 8; y += 2) px(ctx, p.rune.color, s.target.x + off - (s.target.y - y) * slope, y, w, 2);
     }
     ctx.globalAlpha = 1;
   }
-  for (const e of p.emitters) {
-    const sky = e.origin === 'sky' && (e.prim === 'bolt' || e.prim === 'column');
-    if (pass === 'all' || sky === (pass === 'sky')) drawEmitter(ctx, s, e, fx);
-  }
-  if (pass === 'sky') return;
+  for (const e of p.emitters) drawEmitter(ctx, s, e, fx);
   // impact flash: a quick bright ring on the target(s)
   const iu = (s.t - PHASE.impact) / 0.1;
   if (iu >= 0 && iu < 1) {
-    const pts = p.target === 'foe' ? [s.target] : s.allies.map(a => ({ x: a.x, y: a.y - 14 }));
+    const pts = p.target === 'foe' ? s.mini?.foes.map(f => f.target) ?? [s.target] : s.allies.map(a => ({ x: a.x, y: a.y - 14 }));
     ctx.globalAlpha = 1 - iu;
     for (const c of pts) {
       ringDots(ctx, '#ffffff', c.x, c.y, 4 + iu * (8 + p.level * 2), 0.8);
@@ -209,6 +210,23 @@ export function drawOver(ctx: Ctx2D, s: CastScene, pass: 'all' | 'sky' | 'local'
     }
     ctx.globalAlpha = 1;
   }
+}
+
+/** A miniature stage's beam from the top of the screen: faint in the sky, full where it lands, narrowing up. */
+function beam(ctx: Ctx2D, color: string, x: number, top: number, bottom: number, w: number, slope = 0) {
+  const a = ctx.globalAlpha, n = slope ? 40 : 16, h = (bottom - top) / n;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 1) / n, ww = Math.max(dot, w * (0.4 + 0.6 * u)), y0 = Math.round(top + h * i);
+    ctx.globalAlpha = a * (0.08 + 0.92 * u * u);
+    px(ctx, color, x - ww / 2 - (bottom - y0) * slope, y0, ww, Math.round(top + h * (i + 1)) - y0);
+  }
+  ctx.globalAlpha = a;
+}
+
+/** Beams and pillars are dealt out to the foes in turn; those on the same foe stand side by side. */
+function sideBySide(m: NonNullable<CastScene['mini']>, k: number) {
+  const nth = Math.floor(k / Math.max(1, m.foes.length));
+  return (nth + 1 >> 1) * (nth & 1 ? -7 : 7);
 }
 
 function originOf(s: CastScene, e: Emitter, k: number): P {
@@ -234,23 +252,27 @@ function drawEmitter(ctx: Ctx2D, s: CastScene, e: Emitter, fx: number) {
     if (u <= 0 || u >= 1) continue;
     const c = curveOf(e.curve, u);
     let o = originOf(s, e, k);
-    if (sweep && (e.origin === 'target' || e.origin === 'ground' || e.origin === 'sky')) o = { x: o.x + (r2 - 0.5) * s.W * 0.7, y: o.y };
+    const at = (s.plan.sweep || e.origin === 'sky') && e.origin !== 'allies' ? s.mini?.foes[k % s.mini.foes.length] : undefined;
+    if (at) o = e.origin === 'ground' ? at.ground : at.target;   // on the foes, not strewn over the map
+    else if (sweep && (e.origin === 'target' || e.origin === 'ground' || e.origin === 'sky')) o = { x: o.x + (r2 - 0.5) * s.W * 0.7, y: o.y };
     const ang = e.sym > 1 ? (k % e.sym) * 2 * Math.PI / e.sym + r1 * 0.6 : r1 * Math.PI * 2;
     let x = o.x, y = o.y;
+    // Dealt out to several foes, each share gathers closer; a falling pillar drops straight onto its foe.
+    const pillar = at && e.prim === 'column', spread = !at ? e.spread : pillar ? 0 : s.mini!.foes.length > 1 ? e.spread * 0.6 : e.spread;
     switch (e.motion) {
-      case 'burst': x += Math.cos(ang) * e.spread * c * (0.4 + 0.6 * r2); y += Math.sin(ang) * e.spread * c * (0.4 + 0.6 * r2) * 0.7; break;
-      case 'implode': x += Math.cos(ang) * e.spread * (1 - c) * (0.5 + 0.5 * r2); y += Math.sin(ang) * e.spread * (1 - c) * (0.5 + 0.5 * r2) * 0.8; break;
-      case 'rise': x += (r1 - 0.5) * 2 * e.spread + Math.sin(u * 7 + k) * 1.5; y += e.spread * 0.4 - c * (18 + 14 * r2) * e.speed; break;
-      case 'fall': { const top = -60 - r2 * 50; x += (r1 - 0.5) * 2 * e.spread + (1 - c) * 10; y += top * (1 - c); break; }
-      case 'orbit': { const a = r1 * Math.PI * 2 + u * Math.PI * 2 * (e.spin || 1); const rr = e.spread * (0.4 + 0.6 * r2) * (1 - 0.4 * u); x += Math.cos(a) * rr; y += Math.sin(a) * rr * 0.5 - u * 6; break; }
-      case 'sweep': x += (c - 0.5) * e.spread * 2.4 + (r1 - 0.5) * 6; y += (r2 - 0.5) * e.spread * 0.8 + Math.sin(u * 9 + k) * 2; break;
-      case 'drift': x += (r1 - 0.5) * 2 * e.spread + Math.sin(u * 5 + k) * 3; y += (r2 - 0.5) * e.spread - u * 8; break;
-      case 'ground': { const v = 26 + 18 * r2; x += (r1 - 0.5) * 2 * e.spread; y += -(v * u - 30 * u * u) ; break; }
+      case 'burst': x += Math.cos(ang) * spread * c * (0.4 + 0.6 * r2); y += Math.sin(ang) * spread * c * (0.4 + 0.6 * r2) * 0.7; break;
+      case 'implode': x += Math.cos(ang) * spread * (1 - c) * (0.5 + 0.5 * r2); y += Math.sin(ang) * spread * (1 - c) * (0.5 + 0.5 * r2) * 0.8; break;
+      case 'rise': x += (r1 - 0.5) * 2 * spread + Math.sin(u * 7 + k) * 1.5; y += spread * 0.4 - c * (18 + 14 * r2) * e.speed; break;
+      case 'fall': { const top = -60 - r2 * 50; x += (r1 - 0.5) * 2 * spread + (pillar ? 0 : (1 - c) * 10); y += top * (1 - c); break; }
+      case 'orbit': { const a = r1 * Math.PI * 2 + u * Math.PI * 2 * (e.spin || 1); const rr = spread * (0.4 + 0.6 * r2) * (1 - 0.4 * u); x += Math.cos(a) * rr; y += Math.sin(a) * rr * 0.5 - u * 6; break; }
+      case 'sweep': x += (c - 0.5) * spread * 2.4 + (r1 - 0.5) * 6; y += (r2 - 0.5) * spread * 0.8 + Math.sin(u * 9 + k) * 2; break;
+      case 'drift': x += (r1 - 0.5) * 2 * spread + Math.sin(u * 5 + k) * 3; y += (r2 - 0.5) * spread - u * 8; break;
+      case 'ground': { const v = 26 + 18 * r2; x += (r1 - 0.5) * 2 * spread; y += -(v * u - 30 * u * u) ; break; }
       default: break;
     }
     const col = u < 0.3 ? e.colors[0] : u < 0.7 ? e.colors[1] : e.colors[2];
     ctx.globalAlpha = 1 - smooth((u - 0.72) / 0.28);
-    drawPrim(ctx, s, e, k, x, y, u, c, col, h, ang);
+    drawPrim(ctx, at ? { ...s, target: at.target, ground: at.ground } : s, e, k, x, y, u, c, col, h, ang);
   }
   ctx.globalAlpha = 1;
 }
@@ -264,12 +286,20 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
     case 'petal': { const a = ang + u * 3; const dx = Math.round(Math.cos(a) * z), dy = Math.round(Math.sin(a) * z * 0.5); px(ctx, col, x, y, 1, 1); px(ctx, col, x + dx * 0.5, y + dy * 0.5); px(ctx, e.colors[3], x + dx, y + dy); break; }
     case 'feather': { const sw = Math.sin(u * 8 + k) * 3; px(ctx, '#ffffff', x + sw - z, y, z * 2 + 1, 1); px(ctx, e.colors[0], x + sw - z + 1, y + 1, z * 2 - 1, 1); px(ctx, e.colors[1], x + sw, y - 1); break; }
     case 'column': {
-      const top = e.origin === 'sky' ? 0 : y - 40 - e.spread;
-      const cx = e.count > 1 ? x + ((k / Math.max(1, e.count - 1)) - 0.5) * e.spread * (e.origin === 'allies' ? 0 : 1) : x;
+      if (s.mini && e.origin === 'sky' && e.motion !== 'fall') {
+        const bx = x + sideBySide(s.mini, k);
+        const bw = Math.max(2 * dot, z * (0.6 + 0.6 * Math.sin(Math.PI * u))), save = ctx.globalAlpha;
+        ctx.globalAlpha = save * 0.55; beam(ctx, e.colors[1], bx, s.mini.top, s.ground.y, bw);
+        ctx.globalAlpha = save; beam(ctx, e.colors[0], bx, s.mini.top, s.ground.y, dot);
+        break;
+      }
+      const top = e.origin === 'sky' ? s.mini?.top ?? 0 : y - 40 - e.spread;
+      // On a miniature the pillars stand on the foes (or fly at them); the full stage fans them out.
+      const cx = s.mini ? x + (e.origin === 'allies' ? 0 : sideBySide(s.mini, k)) : e.count > 1 ? x + ((k / Math.max(1, e.count - 1)) - 0.5) * e.spread * (e.origin === 'allies' ? 0 : 1) : x;
       const bottom = e.origin === 'sky' ? s.ground.y : y + 14;
       const w = Math.max(2, Math.round(z * (0.6 + 0.6 * Math.sin(Math.PI * u))));
-      const yy = e.motion === 'fall' ? top + (bottom - top) * c : top;
       const len = e.motion === 'fall' ? 10 + z * 2 : bottom - top;
+      const yy = e.motion !== 'fall' ? top : s.mini ? top + (bottom - len - top) * Math.min(1, c) : top + (bottom - top) * c;
       const save = ctx.globalAlpha;
       ctx.globalAlpha = save * 0.55; px(ctx, e.colors[1], cx - w / 2, yy, w, len);
       ctx.globalAlpha = save; px(ctx, e.colors[0], cx - 0.5, yy, 1, len);
@@ -278,18 +308,19 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
     case 'shard': { const a = e.motion === 'fall' ? Math.PI / 2 : ang + Math.PI; const dx = Math.cos(a), dy = Math.sin(a); for (let i = 0; i < z + 2; i++) px(ctx, i < 1 ? '#ffffff' : i < z ? e.colors[0] : e.colors[1], x + dx * i, y + dy * i, i < z / 2 + 1 ? 2 : 1, 1); break; }
     case 'bolt': {
       if ((Math.floor(u * 14) + k) % 4 === 3) break;   // crackle: flicker
-      const tx = e.motion === 'sweep' ? x + (k - (e.count - 1) / 2) * e.spread : x + (k ? (k % 2 ? -1 : 1) * 3 * Math.ceil(k / 2) : 0), ty = s.target.y;
-      const x0 = tx + ((h & 31) - 16), y0 = 0;
-      const seg = 6 + Math.min(6, Math.round(e.spread / 6));
+      const tx = s.mini ? s.target.x + (k ? (k % 2 ? -4 : 4) : 0) : e.motion === 'sweep' ? x + (k - (e.count - 1) / 2) * e.spread : x + (k ? (k % 2 ? -1 : 1) * 3 * Math.ceil(k / 2) : 0), ty = s.target.y;
+      const wide = Math.sqrt(s.mini?.px ?? 1);   // a miniature's bolt falls from far up: wilder, but still onto the foe
+      const x0 = tx + ((h & 31) - 16) * wide, y0 = s.mini?.top ?? 0;
+      const seg = Math.round((6 + Math.min(6, Math.round(e.spread / 6))) * wide);
       let lx = x0, ly = y0;
       const frame = Math.floor(u * 10);
       for (let i = 1; i <= seg; i++) {
         const j = hash32(h, i, frame);
-        const nx = i === seg ? tx : x0 + (tx - x0) * i / seg + ((j & 15) - 7.5);
+        const nx = i === seg ? tx : x0 + (tx - x0) * i / seg + ((j & 15) - 7.5) * wide;
         const ny = y0 + (ty - y0) * i / seg;
-        line(ctx, i % 2 ? '#ffffff' : e.colors[0], lx, ly, nx, ny, 2);   // chunky 2px bolt
-        if (e.branch && i > 1 && i < seg - 1 && (j >>> 8) % 4 < e.branch) {
-          const bl = 6 + ((j >>> 12) & 7), dir = (j >>> 16) & 1 ? 1 : -1;
+        (s.mini ? runs : line)(ctx, i % 2 ? '#ffffff' : e.colors[0], lx, ly, nx, ny, 2);   // chunky 2px bolt
+        if (e.branch && !(s.mini && i % 3) && i > 1 && i < seg - 1 && (j >>> 8) % 4 < e.branch) {
+          const bl = (6 + ((j >>> 12) & 7)) * wide, dir = (j >>> 16) & 1 ? 1 : -1;
           line(ctx, e.colors[1], nx, ny, nx + dir * bl, ny + bl * 0.8);
         }
         lx = nx; ly = ny;
@@ -305,7 +336,8 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
     case 'bubble': { const rr = z + (u > 0.85 ? (u - 0.85) * 20 : 0); if (u > 0.92) { px(ctx, e.colors[0], x - rr, y); px(ctx, e.colors[0], x + rr, y); } else ringDots(ctx, col, x, y, rr, 1, 0, 1.2); break; }
     case 'rock': px(ctx, '#1c140c', x - 1, y - 1, z + 2, z + 2); px(ctx, col, x, y, z, z); px(ctx, e.colors[0], x, y, 1, 1); break;
     case 'clock': {
-      const cx = e.count > 1 ? x + (k - (e.count - 1) / 2) * e.spread : x, cy = y - (e.count > 1 ? 8 : 0);
+      // One clock over each foe on a miniature, not a row of them.
+      const cx = e.count > 1 && !(s.mini && s.mini.foes.length > 1) ? x + (k - (e.count - 1) / 2) * e.spread : x, cy = y - (e.count > 1 ? 8 : 0);
       const R = z * (0.6 + 0.4 * c);
       ringDots(ctx, col, cx, cy, R, 1);
       for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; px(ctx, e.colors[3], cx + Math.cos(a) * (R - 2), cy + Math.sin(a) * (R - 2)); }
