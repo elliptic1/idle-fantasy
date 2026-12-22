@@ -35,6 +35,15 @@ export function propFade(dist: number, pxPerTile: number, reach = 1) {
   return Math.min(1 - sstep(PROP_FULL * reach, PROP_END * reach, dist), sstep(PX_FADE_LO, PX_FADE_HI, pxPerTile));
 }
 
+/**
+ * How calm the land is drawn (0 full detail .. 1), by the camera's screen px per tile at the party. From up high a
+ * tree, a rock or a tuft is a pixel or two, and each with its own colour read as confetti (Todd 2026-12-22: "make
+ * the terrain easier to look at and cleaner at this altitude"). The walking views (9 px and up) are never calmed;
+ * the hilltop (4.5) is partly, bird's-eye (1.7) and higher fully.
+ */
+export const CALM_HI = 7, CALM_LO = 2;
+export const calmAt = (pxPerTile: number) => 1 - sstep(CALM_LO, CALM_HI, pxPerTile);
+
 /** How tall a canopy impostor stands (0 none .. 1 full): the other side of the cross-fade. */
 export const canopyWeight = (dist: number, pxPerTile: number, reach = 1) => 1 - propFade(dist, pxPerTile, reach);
 

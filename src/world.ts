@@ -130,7 +130,7 @@ import { HULL, Seaway, type Hazard } from './bigworld/seaway';
 import { alongside, atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
-import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
+import { calmAt, CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
@@ -9355,6 +9355,8 @@ export class World {
     // Past PROP_END tiles from the party (or too small to read) a tree is a canopy impostor in the
     // ground (horizon.ts): sprites fade out over the hand-over by party distance, so nothing pops.
     const reach = this.propReach;
+    // Loose stones and tufts are specks from up high: they fade out as the camera climbs (horizon.ts calmAt).
+    const small = Math.min(1, 2 - 2 * calmAt(cam.f / cam.dp));   // whole up to the hilltop, gone at bird's-eye
     const dMin = 1.2, dMax = cam.dp + PROP_END * reach + 1;
     const pc = chart.toChart(this.pos) ?? { x: WIN / 2, y: WIN / 2 };
     // Where the party stands on screen (the chase view's PARTY_Y; up high, on the ground at its depth).
@@ -9381,7 +9383,7 @@ export class World {
         if (Math.abs(clat) > cd * 0.46 + 2) continue;
         const c = { d: cd, lat: clat };
         const k0 = pxAt(cam, c.d) / PX_REF * PROP_K;
-        const fade = propFade(Math.hypot(px - pc.x, py - pc.y), pxAt(cam, c.d), reach);
+        const fade = propFade(Math.hypot(px - pc.x, py - pc.y), pxAt(cam, c.d), reach) * (prop === Prop.Tree || prop === Prop.Palm || prop === Prop.Peak ? 1 : small);
         if (fade <= 0.02) continue;
         const x = colAt(cam, c.d, c.lat), y = rowAt(cam, c.d, g3.altAt(chart, px, py) - h0);
         // Feet below the screen: still drawn while the tallest crown (old growth, ~100 art px) shows.

@@ -14,7 +14,7 @@ import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
 import { ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceAt, terraceField, TREAD } from './slopes';
 import { Prop } from './flora';
-import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
+import { calmAt, canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
 import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
@@ -110,6 +110,16 @@ BIOMES.forEach((b, pal) => {
   for (const sp of list) leafRamp(sp).forEach((c, k) => { for (let ch = 0; ch < 3; ch++) CANOPY[pal * 12 + k * 3 + ch] += c[ch] / list.length; });
 });
 SPECIES_LIST.forEach((sp, i) => leafRamp(sp).forEach((c, k) => { for (let ch = 0; ch < 3; ch++) CANOPY[(NPAL + i) * 12 + k * 3 + ch] = c[ch]; }));
+/** Per palette: its greenest species' ramp, what its calmed woods lean toward (its average where nothing is green). */
+const GREEN_MIN = 40;   // how much greener than red or blue: not the olive twisted trees of the ash plains and the glowing veil
+const GREEN = CANOPY.slice(0, NPAL * 12);
+BIOMES.forEach((b, pal) => {
+  let best = GREEN_MIN;
+  for (const sp of SPECIES[b.flora] ?? SPECIES.round) {
+    const r = leafRamp(sp), g = r[1][1] + r[2][1] - Math.max(r[1][0] + r[2][0], r[1][2] + r[2][2]);
+    if (g > best) { best = g; r.forEach((c, k) => { for (let ch = 0; ch < 3; ch++) GREEN[pal * 12 + k * 3 + ch] = c[ch]; }); }
+  }
+});
 /** Ramp offset into CANOPY of a laid-out tree: its species (Chart.tspec code), else its palette. */
 const rampOf = (code: number, pal: number) => (code > 0 && code <= SPECIES_LIST.length ? NPAL + code - 1 : pal) * 12;
 /**
@@ -136,27 +146,37 @@ const PATCH = 11, LUMP = 3;
 const FAR_CANOPY_REF = 2.2;
 /** Level of detail (0 = full detail, +1 = twice the size) that keeps `size` tiles at least `n` samples `gap` tiles apart. */
 export const farLod = (size: number, gap: number, n: number) => Math.max(0, Math.log2(gap * n / size));
-/** The far canopy's leaf colour at a world spot (face tiles), for a pixel covering `fp` tiles: written to `leaf`. */
+/**
+ * From up high (horizon.ts calmAt) the woods are drawn calm: species in stands CALM_PATCH levels larger (4x) with
+ * softer edges, CALM_GREENS of them in the biome's own green and the rest a shade toward it (every stand half way
+ * there mixed pink and green into brown), crowns lit with less contrast, and each near crown takes CALM_CROWN of
+ * its stand's colour, so near and far woods are the same broad shapes.
+ */
+const CALM_PATCH = 2, CALM_GREENS = 0.5, CALM_TINT = 0.12, CALM_CROWN = 0.85;
+/** The hash a calmed texel takes: no speckle, blade, stone, tuft, bloom or puddle in any of texel's rules. */
+export const PLAIN = 17;
+/** The canopy's leaf colour at a world spot (face tiles), for a pixel covering `fp` tiles: written to `leaf`. */
 const leaf = [0, 0, 0];
-function farLeaf(x: number, y: number, fp: number, mix: Int32Array) {
+function farLeaf(x: number, y: number, fp: number, mix: Int32Array, pal: number, calm: number) {
   // Crown light: lumps of lit and shaded treetops.
-  const c = farLod(LUMP, fp, 1.5), cl = c | 0, cz = 1 / (LUMP * (1 << cl)), b0 = vnoise(x * cz, y * cz);
-  const lump = Math.max(0, Math.min(1, (b0 + (vnoise(x * cz / 2, y * cz / 2) - b0) * (c - cl) - 0.5) * 1.8 + 0.5)), lt = LEAF_LO + (0.05 + 0.9 * lump) * LEAF_SPAN, i0 = lt | 0, u = lt - i0;
+  const c = Math.max(farLod(LUMP, fp, 1.5), calm), cl = c | 0, cz = 1 / (LUMP * (1 << cl)), b0 = vnoise(x * cz, y * cz);
+  const lump = Math.max(0, Math.min(1, (b0 + (vnoise(x * cz / 2, y * cz / 2) - b0) * (c - cl) - 0.5) * (1.8 - 1.2 * calm) + 0.5)), lt = LEAF_LO + (0.05 + 0.9 * lump) * LEAF_SPAN, i0 = lt | 0, u = lt - i0;
   // Species by patch, as near by: stands of green, pink, red and gold with wandering, one pixel soft edges.
-  const l = farLod(PATCH, fp, 4), l0 = l | 0;
+  const l = Math.max(farLod(PATCH, fp, 4), CALM_PATCH * calm), l0 = l | 0;
   leaf[0] = leaf[1] = leaf[2] = 0;
   for (let lv = l0; lv <= l0 + 1; lv++) {
     const wl = lv === l0 ? 1 - (l - l0) : l - l0;
     if (wl <= 0) continue;
     const size = PATCH * (1 << lv), z = 1 / size;
     const px = x * z + (vnoise(x * z * 1.7, y * z * 1.7) - 0.5) * 1.2, py = y * z + (vnoise(y * z * 1.7 + 31, x * z * 1.7) - 0.5) * 1.2;
-    const ix = Math.floor(px), iy = Math.floor(py), sharp = Math.max(1, size / fp);
+    const ix = Math.floor(px), iy = Math.floor(py), sharp = Math.max(1, size / fp + (Math.min(size / fp, 5) - size / fp) * calm);
     const ex = Math.max(0, Math.min(1, (px - ix - 0.5) * sharp + 0.5)), ey = Math.max(0, Math.min(1, (py - iy - 0.5) * sharp + 0.5));
     for (let j = 0; j < 4; j++) {
       const w = wl * (j & 1 ? ex : 1 - ex) * (j & 2 ? ey : 1 - ey);
       if (w <= 0) continue;
-      const a = mix[(hash3(0x5ec7 + lv, ix + (j & 1), iy + (j >> 1)) >>> 8) % mix.length] + i0 * 3;
-      for (let ch = 0; ch < 3; ch++) leaf[ch] += (CANOPY[a + ch] + (CANOPY[a + ch + 3] - CANOPY[a + ch]) * u) * w;
+      const h = hash3(0x5ec7 + lv, ix + (j & 1), iy + (j >> 1)), a = mix[(h >>> 8) % mix.length] + i0 * 3;
+      const wg = calm > 0 ? w * calm * ((h & 255) < CALM_GREENS * 256 ? 1 : CALM_TINT) : 0, ws = w - wg, o = pal * 12 + i0 * 3;
+      for (let ch = 0; ch < 3; ch++) leaf[ch] += (CANOPY[a + ch] + (CANOPY[a + ch + 3] - CANOPY[a + ch]) * u) * ws + (GREEN[o + ch] + (GREEN[o + ch + 3] - GREEN[o + ch]) * u) * wg;
     }
   }
 }
@@ -280,6 +300,8 @@ export interface GroundInput {
   step: number; far: number;
   /** Far-field step multiplier (1 normal; the high scout camera samples distant ground coarser, t419u). */
   farStep?: number;
+  /** How calm the land is drawn (default by the camera's height, horizon.ts calmAt); tests. */
+  calm?: number;
   /** Lamp light 0..1 (dusk and night): town windows glow (huge landmarks). */
   lit?: number;
   /** Omit buildings and their occlusion for this frame, including structures on the chart. */
@@ -631,6 +653,8 @@ export class Ground3D {
     const clock = inp.clock, ripple = Math.floor(clock * 3);
     const h0 = inp.h0, vz = c.vz, f = c.f, ch = c.h, hy = c.hy;
     const p = inp.p, fw = inp.fwd, rt = inp.right, hf = inp.hf;
+    /** How calm the land is drawn from this height (0 on foot .. 1 bird's-eye). */
+    const calm = inp.calm ?? calmAt(f / c.dp), calmN = calm * 256;
     // Heightfield budget the far march leaves to nearer cells (see FAR_RESERVE_D).
     const farRes = Number.isFinite(hf.budget) ? Math.floor(hf.budget / 2) : 0;
     /** A pixel blended toward the sky row behind it (k 0..1). */
@@ -668,13 +692,13 @@ export class Ground3D {
       const sb = (hT + (vnoise(wx * 0.19, wy * 0.19) - 0.5) * 1.8) * 1.25, band = Math.floor(sb), fr = sb - band, bh = (band * 2654435761) >>> 0;
       // Mottling (2026-12-12, replaces a per-tile recess that drew tile-sized blocks): broad patches
       // and a finer grain, continuous in the world (wx, wy) and up a face (hT), the grain fading with distance.
-      const det = dist <= 8 ? 1 : dist >= 48 ? 0.3 : 1 - (dist - 8) / 40 * 0.7;
+      const det = (dist <= 8 ? 1 : dist >= 48 ? 0.3 : 1 - (dist - 8) / 40 * 0.7) * (1 - calm);
       const blot = vnoise(wx * 0.47 + hT * 0.31, wy * 0.47 - hT * 0.53) - 0.5;
       const grain = vnoise(wx * 1.9 + hT * 1.3 + 7.1, wy * 1.9 + hT * 1.7) - 0.5;
       // Pass 6: calmer walls: broad soft bands, a shadowed crevice under only every third layer.
       // Up close a third, finer octave: chips and pits a few pixels across.
       const chip = dist < 16 ? (vnoise(wx * 4.3 - hT * 2.9, wy * 4.3 + hT * 3.7) - 0.5) * (1 - dist / 16) : 0;
-      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -2 : 2) + (fr < 0.12 && bh % 3 === 0 && !STRATA_N[pal] ? -9 : 0) + blot * 18 + grain * 14 * det + chip * 12;
+      let v = (sheer ? -3 - 5 * (1 - calm) : -3) - 12 * down * (1 - 0.7 * calm) + (band & 1 ? -2 : 2) + (fr < 0.12 && bh % 3 === 0 && !STRATA_N[pal] ? -9 * (1 - calm) : 0) + blot * 18 * (1 - 0.5 * calm) + grain * 14 * det + chip * 12;
       let a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
       v *= 1 - a * 0.55;
       let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
@@ -752,11 +776,17 @@ export class Ground3D {
       const cx = x | 0, cy = y | 0, idx = cy * WIN + cx, t0 = tiles[idx];
       if (canopy(x, y, d) > 0.15) {
         // A crown: leaf ramp by light, a little world-anchored leaf speckle, in the same haze.
-        const lt = LEAF_LO + cnL * LEAF_SPAN + ((hash3(cnTid, (x * 3) | 0, (y * 3) | 0) & 3) - 1.5) * 0.18;
+        const lt = LEAF_LO + cnL * LEAF_SPAN + ((hash3(cnTid, (x * 3) | 0, (y * 3) | 0) & 3) - 1.5) * 0.18 * (1 - calm);
         const i0 = lt <= 0 ? 0 : lt >= 3 ? 3 : lt | 0, i1 = i0 < 3 ? i0 + 1 : 3, u = lt <= 0 ? 0 : lt >= 3 ? 0 : lt - i0, o = cnO;
         let r = CANOPY[o + i0 * 3] + (CANOPY[o + i1 * 3] - CANOPY[o + i0 * 3]) * u;
         let g = CANOPY[o + i0 * 3 + 1] + (CANOPY[o + i1 * 3 + 1] - CANOPY[o + i0 * 3 + 1]) * u;
         let b = CANOPY[o + i0 * 3 + 2] + (CANOPY[o + i1 * 3 + 2] - CANOPY[o + i0 * 3 + 2]) * u;
+        if (calm > 0) {
+          farLeaf(cI[idx] + x - cx, cJ[idx] + y - cy, Math.max(d / f, d * d / (f * ch)), FAR_MIX[biome[idx]], biome[idx], calm);
+          const m = CALM_CROWN * calm, l = 0.8 + 0.3 * cnL;
+          tCr = leaf[0] * l; tCg = leaf[1] * l; tCb = leaf[2] * l;
+          r += (tCr - r) * m; g += (tCg - g) * m; b += (tCb - b) * m;
+        }
         if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
         tFace = false; tRoad = false; tRock = false; tH = 0; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tD = d;
         tLeaf = true; tLeafO = cnO; tLeafL = cnL; tLeafTid = cnTid; tLeafH = cnHt; tLeafTop = cnTop;
@@ -809,7 +839,7 @@ export class Ground3D {
       const fx = x - cx, fy = y - cy;
       // Texture resolution falls off with distance so far tiles don't sparkle.
       const su = (fx * res) | 0, sv = (fy * res) | 0;
-      const n = hash3(tid[idx], su, sv);
+      const n0 = hash3(tid[idx], su, sv), n = n0 >>> 24 < calmN ? PLAIN : n0;   // speckle dissolves with height
       // Bilinear at every range: per-tile shade past the near texture range drew tile-sized light and dark blocks.
       const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
       let v = n % 7 - 3;
@@ -883,7 +913,7 @@ export class Ground3D {
         if (BLOCKED[t]) v *= 2;
         else if (t !== Tile.Road && t !== Tile.Snow) {
           // Broad sunlit and worn patches with a finer mottle, continuous over the land (not a shade per tile).
-          const pat = vnoise(wx * 0.13 + 2.7, wy * 0.13) - 0.5, mot = vnoise(wx * 0.61, wy * 0.61 + 4.1) - 0.5;
+          const pat = vnoise(wx * 0.13 + 2.7, wy * 0.13) - 0.5, mot = (vnoise(wx * 0.61, wy * 0.61 + 4.1) - 0.5) * (1 - calm);
           v += pat * 16 + mot * 9;
           r += pat * 9; b -= pat * 7;
         }
@@ -921,7 +951,7 @@ export class Ground3D {
           r = rR; g = rG; b = rB;
           const det = d < 10 ? 1 : d > 40 ? 0.25 : 1 - (d - 10) / 40 * 0.75;
           const cr = hash3(tid[idx] ^ 0xc4a, (wx * 6 + wy * 2) | 0, (wy * 3) | 0);
-          v = ((n % 5) - 2) + (cr % 29 === 0 ? -14 : 0) + (n % 53 === 3 ? 8 : 0);
+          v = ((n % 5) - 2) + (cr % 29 === 0 ? -14 * (1 - calm) : 0) + (n % 53 === 3 ? 8 : 0);
           v = v * det + (hs | 0) * 0.6;
           // Moss and scree where the rock meets grass: a soft edge, not a cut.
           if (rockF < 1 && rockF + wob < 0.8) {
@@ -948,7 +978,7 @@ export class Ground3D {
           if (bare > 0) { rockAt(av / 4, wx, wy, palA[idx], 0, d, true); r += (rR - r) * bare; g += (rG - g) * bare; b += (rB - b) * bare; }
           // A ledge's rock shows in broken outcrops on a middling slope and all along a steep one: a
           // gentle ramp was ruled with even brown stripes (Todd 2026-12-22).
-          kRock = k > 0 ? k * Math.max(0, Math.min(1, (k - 0.55 + (vnoise(wx * 0.23 + 8.1, wy * 0.23) - 0.5) * 0.7) / 0.35)) : 0;
+          kRock = k > 0 ? k * Math.max(0, Math.min(1, (k - 0.55 + (vnoise(wx * 0.23 + 8.1, wy * 0.23) - 0.5) * 0.7) / 0.35)) * (1 - 0.6 * calm) : 0;
           tShare = Math.max(bare, 0.8 * kRock);
         } else kRock = k;
         if (k > 0 || t === Tile.Snow) {
@@ -977,7 +1007,7 @@ export class Ground3D {
           // Snow by altitude, thickening toward the peaks (no jagged tile-edge streaks); risers and
           // sheer rock hold less of it. Dithered per texel so the edge stays pixel art.
           const line = snowAlt < 1e9 ? snowAlt : av / 4 + 2;
-          const jit = 0.4 * Math.sin(wx * 0.9 + wy * 0.4) + 0.25 * Math.sin(wy * 1.7 - wx * 1.3) + (vnoise(wx * 0.43, wy * 0.43) - 0.5) * 1.4;
+          const jit = (0.4 * Math.sin(wx * 0.9 + wy * 0.4) + 0.25 * Math.sin(wy * 1.7 - wx * 1.3) + (vnoise(wx * 0.43, wy * 0.43) - 0.5) * 1.4) * (1 - 0.7 * calm);
           let cov = snowCover(av / 4, line, jit);
           if (t === Tile.Snow) cov = Math.max(cov, 0.7);
           // Risers and sheer rock only whiten well above the line: bands of rock between snowy ledges
@@ -985,7 +1015,7 @@ export class Ground3D {
           // (2026-12-12) A riser keeps most of the snow around it: all-or-nothing drew every thin
           // ledge as a hard white dash on grey rock once faces were sampled every couple of rows.
           if (BLOCKED[t]) cov = Math.min(cov, snowCover(av / 4, line + 9, jit));
-          else if (k > 0 && stepPhase(sRaw + sWob) >= TREAD) cov = Math.max(Math.min(cov, snowCover(av / 4, line + 9, jit)), cov * 0.85);
+          else if (k > 0 && stepPhase(sRaw + sWob) >= TREAD) cov = Math.max(Math.min(cov, snowCover(av / 4, line + 9, jit)), cov * (0.85 + 0.15 * calm));
           // A face painted below this texel (paint) whitens by the same rule, row by row down it.
           tSnow = true; tLine = BLOCKED[t] ? line + 9 : line; tJit = jit; tSnowMin = t === Tile.Snow ? 0.7 : 0;
           // One snowfield with a soft drifted edge (world-anchored wobble, no per-texel dither or
@@ -1000,7 +1030,7 @@ export class Ground3D {
             const sr = CF[is] + drift, sg = CF[is + 1] + drift, sb = CF[is + 2] + drift * 0.45;
             tSr = sr; tSg = sg; tSb = sb;
             r += (sr - r) * cov; g += (sg - g) * cov; b += (sb - b) * cov;
-            v = v * (1 - cov) + cov * ((n % 47 === 0 ? 8 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -9 : 0));
+            v = v * (1 - cov) + cov * ((n % 47 === 0 ? 8 : 0) + (k > 0 && stepPhase(sRaw + sWob) >= TREAD ? -9 * (1 - calm) : 0));
           }
         }
         v += hs | 0;
@@ -1051,6 +1081,7 @@ export class Ground3D {
     /** The last texel's snow rule (line, jitter, floor) and snow colour, for the face painted below it. */
     let tSnow = false, tLine = 0, tJit = 0, tSnowMin = 0, tSr = 0, tSg = 0, tSb = 0;
     /** The last texel was a canopy impostor: its leaf ramp, light and tree (a tall span is a wall of leaves). */
+    let tCr = 0, tCg = 0, tCb = 0;   // its calmed colour
     let tLeaf = false, tLeafO = 0, tLeafL = 0, tLeafTid = 0, tLeafH = 0, tLeafTop = 1;
     /**
      * Fill rows y0..y1 of a column (and its step copies). A tall single span is a cliff face rising
@@ -1074,7 +1105,8 @@ export class Ground3D {
           const lt = Math.max(0, Math.min(2.99, LEAF_LO + tLeafL * LEAF_SPAN * (0.45 + 0.55 * up)));
           const i0 = lt | 0, u = lt - i0, a = o + i0 * 3;
           let r = CANOPY[a] + (CANOPY[a + 3] - CANOPY[a]) * u, g = CANOPY[a + 1] + (CANOPY[a + 4] - CANOPY[a + 1]) * u, b = CANOPY[a + 2] + (CANOPY[a + 5] - CANOPY[a + 2]) * u;
-          const sh = fz >= CROWN_FOOT ? 0 : Math.min(0.85, 0.35 + (CROWN_FOOT - fz) / CROWN_FOOT);
+          if (calm > 0) { const m = CALM_CROWN * calm, l = 0.85 + 0.15 * up; r += (tCr * l - r) * m; g += (tCg * l - g) * m; b += (tCb * l - b) * m; }
+          const sh = fz >= CROWN_FOOT ? 0 : Math.min(0.85, 0.35 + (CROWN_FOOT - fz) / CROWN_FOOT) * (1 - 0.55 * calm);
           if (sh > 0) { r += (UNDER[0] - r) * sh; g += (UNDER[1] - g) * sh; b += (UNDER[2] - b) * sh; }
           if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
           const cc = pack(r, g, b);
@@ -1132,6 +1164,7 @@ export class Ground3D {
     };
     /** Darken (k < 1) or lighten (k > 1) the top pixel of the nearer surface: a ridge line. */
     const rim = (sx: number, row: number, k: number) => {
+      k += (1 - k) * 0.6 * calm;
       if (row <= 0 || row >= VH) return;
       for (let kk = 0, o = row * VW + sx; kk < step && sx + kk < VW; kk++, o++) {
         const v = px[o];
@@ -1370,7 +1403,7 @@ export class Ground3D {
           const fade = dd >= 120 ? 0.35 : 1 - (dd / 120) * 0.65, lit = litS * fade;
           // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
           const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
-          const nn = n * (1 - rock * 0.75) * fade;
+          const nn = n * (1 - rock * 0.75) * fade * (1 - calm);
           const kc = Math.min(1, full / FAR_CANOPY_REF), mixL = FAR_MIX[sm.c.palA];
           // Where the rows under this sample lie on the ground: between it and the sample before it (unless a cube face's edge parts them).
           const sx0 = sm.x, sy0 = sm.y, same = Math.abs(pvX - sx0) + Math.abs(pvY - sy0) < 200, dx = same ? pvX - sx0 : 0, dy = same ? pvY - sy0 : 0;
@@ -1378,7 +1411,7 @@ export class Ground3D {
           /** Treetops on one row: the biome's leaf colours over the ground colour, lit and hazed as the ground. */
           const leafAt = (row: number, m: number) => {
             const t = Math.max(0, Math.min(1, (row + 0.5 - ys) / gapY));
-            farLeaf(sx0 + dx * t, sy0 + dy * t, fp, mixL);
+            farLeaf(sx0 + dx * t, sy0 + dy * t, fp, mixL, sm.c.palA, calm);
             const l = lit + (pvL - lit) * t;
             let lr = c0 + (leaf[0] - c0) * kc + l, lg = c1 + (leaf[1] - c1) * kc + l, lb = c2 + (leaf[2] - c2) * kc + l;
             lr = (lr + (hr - lr) * k) * m; lg = (lg + (hg - lg) * k) * m; lb = (lb + (hb - lb) * k) * m;
