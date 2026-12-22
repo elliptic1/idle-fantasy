@@ -8,7 +8,7 @@ import * as E from '../src/economy';
 import { offlineWalk } from '../src/bigworld/offline';
 import { freshWorld } from '../src/bigworld/migrate';
 import { placesOf } from '../src/bigworld/places';
-import { BLOCKED, layoutTerrain, WATER } from '../src/bigworld/gen';
+import { baseTerrain, BLOCKED, WATER } from '../src/bigworld/gen';
 import {
   AT_DOCK, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
   SEA_TRIES, seaGrid, seaOpts, seaRoute, settleShip, type SeaTries,
@@ -18,7 +18,7 @@ import { crossesOcean, WaterKind } from '../src/bigworld/water';
 
 // A short crossing on seed 7 (ports.ts is seeded): a dock on the great landmass and the nearest dock on
 // an island across the same sea, about 1,400 tiles of sailing apart.
-const SEED = 7, MAIN = 'dock:333697:333953', ISLE = 'dock:334209:333953';
+const SEED = 7, MAIN = 'dock:100451:100452', ISLE = 'dock:100453:100452';
 const fixture = () => {
   const a = harbourById(SEED, MAIN), b = harbourById(SEED, ISLE);
   assert.ok(a && b, 'the fixture harbours exist (ports.ts generation changed: pick a new pair)');
@@ -39,7 +39,7 @@ test('harbours: the port towns and a dock on every coast, on walkable shore with
   // The dock spots: walkable land, water within a few tiles.
   for (const h of list.filter((_, i) => i % 300 === 0)) {
     const { p, moor } = harbourAt(SEED, h);
-    const t = layoutTerrain(SEED, p);
+    const t = baseTerrain(SEED, p);
     assert.ok(!BLOCKED[t] && !WATER[t], `${h.name}: the dock is on open ground`);
     assert.ok(tiles(p, moor) < 12, `${h.name}: the ship lies just off the dock`);
   }
@@ -277,8 +277,8 @@ test('resume during an offline crossing shows the ship immediately and keeps the
 });
 
 test('reopening a stranded save reunites the party with its docked ship', async () => {
-  const { a, A, B } = fixture();
-  const mid = walk(A, tangent(A, B), 20).p;
+  const { a, b, A, B } = fixture();
+  const mid = seaRoute(SEED, a, b)![1];
   const g = game(mid, B);
   g.world!.ship = { h: a.id, p: A };
   const { w } = await live(g);
@@ -311,7 +311,7 @@ test('live: a swipe or a tap steers the ship, the coast stops it, and it then sa
   const save = g.world!, v = save.voyage!, dest = save.dest;
   assert.ok(v);
   // Out at sea.
-  save.p = v.route[Math.floor(v.route.length / 2)];
+  save.p = v.route[Math.floor((v.route.length - 1) / 2)];
   w.update(0.05, 0);
   const course = save.f, from = save.p;
   for (let i = 0; i < 8; i++) w.update(0.25, 1);

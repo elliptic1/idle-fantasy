@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { allLandmarks, BLOCKED, CHUNK, generateChunk, planet, regionAt, SKY_CELL, skyCell, tileAt, Tile, WATER, wonderOf } from '../src/bigworld/gen';
 import { placeById, placesOf } from '../src/bigworld/places';
 import { bearingAtX, FAN, Heightfield, landmarkBox, marchColumn, pointAt, scaleAt, screenX, visibleLandmarks } from '../src/bigworld/skyline';
-import { angle, cross, dot, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
+import { angle, cross, dot, fromFace, norm, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
+import { oceanAt } from '../src/bigworld/water';
 
 /** Bearing of q from p relative to `up`, computed independently of skyline.ts (tangent-plane projection). */
 function bearing(p: V3, up: V3, q: V3) {
@@ -80,6 +81,11 @@ test('the heightfield agrees with the tile generator (mountains, sea)', () => {
   for (let ci = 400; ci < 51200 && corners.length < 6; ci += 1531) for (let cj = 400; cj < 51200 && corners.length < 6; cj += 1777) {
     const c = skyCell(seed, 1, ci, cj);
     if (c.mountain || (!c.water && c.h > 30)) corners.push([ci, cj]);
+  }
+  // And windows on a coast (continents are wide: mountain country no longer has the sea beside it).
+  const wet = (ci: number, cj: number) => oceanAt(seed, fromFace(1, ci * SKY_CELL, cj * SKY_CELL));
+  for (let ci = 400, n = 0; ci < 51200 && n < 2; ci += 1531) for (let cj = 400; cj < 51200 && n < 2; cj += 97) {
+    if (wet(ci, cj) !== wet(ci, cj + 20)) { corners.push([ci, cj + 10]); n++; }
   }
   for (const [c0, c1] of corners) for (let ci = c0 - 60; ci < c0 + 60; ci += 2) for (let cj = c1 - 30; cj < c1 + 30; cj += 2) {
     const c = skyCell(seed, 1, ci, cj);

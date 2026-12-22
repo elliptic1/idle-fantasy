@@ -4,14 +4,15 @@
 // at home knowing home and the three nearby places, and the old fog, journal and dungeon progress
 // (which pointed at places that no longer exist) are cleared. A new game gets the same start.
 import type { WorldSave } from './explore';
-import { altitudeAt, BLOCKED, naturalAt, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER } from './gen';
-import { placesOf } from './places';
+import { altitudeAt, baseTerrain, BLOCKED, layoutTerrain, naturalAt, planet, renameLandmarks, SLOPE_MAX, tileAt, WATER, wetAt } from './gen';
+import { placesOf, snap } from './places';
+import { settleShip } from './ports';
 import { ensureCamps } from './camps';
 import { cleanTownLife } from './town-life';
 import { migrateApproach } from './exploremode';
-import { crossesOcean } from './water';
+import { crossesOcean, has, oceanAt } from './water';
 import { crossesMoat, onForgeIsle } from './ember-isle';
-import { inPlace } from './airship';
+import { inPlace, parkNear } from './airship';
 import { refloatVoyage } from './pilot';
 import { angle, bearingTo, turn, walk, N, norm, RADIUS, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
@@ -22,7 +23,7 @@ export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tuto
   const pl = planet(seed), [home, ...rest] = placesOf(seed);
   const now = Date.now();
   const w: WorldSave = {
-    p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]), gen: WORLD_GEN, lmNames: 1,
+    p: pl.spawn, f: tangent(pl.spawn, [0, 0, 1]), gen: WORLD_GEN, lmNames: 1, coast: 1,
     journal: [{ id: home.id, kind: home.kind, name: home.name, region: home.region, p: home.p, at: now }],
     rumored: rest.slice(0, 3).map(q => q.id),
     ...(keep?.shards ? { shards: keep.shards } : {}),
@@ -32,10 +33,55 @@ export function freshWorld(seed: number, keep?: Pick<WorldSave, 'shards' | 'tuto
   return w;
 }
 
+/** The walkable ground nearest p (rings out to 80,000 tiles: the sea may have come up far from any shore). */
+function nearestShore(seed: number, p: V3): V3 | null {
+  const f = tangent(p, Math.abs(p[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+  for (let r = 4; r < 80_000; r *= 1.12) for (let k = 0; k < 24; k++) {
+    const q = walk(p, turn(p, f, k * Math.PI / 12), r).p;
+    if (wetAt(seed, q)) continue;
+    const at = snap(seed, q, false, 200, baseTerrain);
+    if (at) return at;
+  }
+  return null;
+}
+
+/**
+ * The tidied coasts (coast.ts, 2026-12-21), once per save: places stay where they were, but the sea may
+ * now lie under the party, its airship, its ship's dock or where it was going. A party at sea with a ship
+ * sails on; without one it stands on the nearest shore. Never throws.
+ */
+export function settleCoast(seed: number, w: WorldSave) {
+  if (w.coast) return;
+  w.coast = 1;
+  if (!Array.isArray(w.p)) return;
+  try {
+    const wet = (p: unknown): p is V3 => Array.isArray(p) && wetAt(seed, norm(p as V3));
+    const lost = (e: { kind: string; p: V3 }) => (e.kind === 'spring' || e.kind === 'landmark') && wet(e.p);
+    if (w.journal) {
+      const gone = new Set(w.journal.filter(lost).map(e => e.id));
+      if (gone.size) { w.journal = w.journal.filter(e => !gone.has(e.id)); if (w.dest && gone.has(w.dest.id)) w.dest = undefined; }
+    }
+    if (w.dest && wet(w.dest.p) && !WATER[layoutTerrain(seed, norm(w.dest.p))]) w.dest.p = nearestShore(seed, norm(w.dest.p)) ?? w.dest.p;
+    if (w.flight) { w.flight.land = undefined; w.flight.route = undefined; }
+    if (w.airship && wet(w.airship.p)) w.airship = { p: parkNear(seed, norm(w.airship.p), w.vehicles) ?? nearestShore(seed, norm(w.airship.p)) ?? w.airship.p };
+    const ship = has(w.vehicles, 'ship'), sailing = !!w.voyage;
+    w.voyage = undefined; w.ship = undefined;   // the harbours are new: docked or under way afresh below
+    if (w.flight || w.inside) return;
+    const p = norm(w.p as V3);
+    if (wet(p)) {
+      const got = ship && oceanAt(seed, p) ? settleShip(seed, p, true, w.dest?.p) : null;
+      if (got && 'voyage' in got) { w.voyage = got.voyage; return; }
+      const at = nearestShore(seed, p);
+      if (at) { w.p = at; w.f = tangent(at, w.f as V3); w.pole = undefined; w.camp = undefined; }
+    } else if (sailing) w.pole = undefined;
+    if (ship) { const got = settleShip(seed, norm(w.p as V3), false); if (got && 'ship' in got) w.ship = got.ship; }
+  } catch (err) { console.error('could not settle the save on the new coasts', err); }
+}
+
 /** Bring a save's world to rev 7. Returns true if it changed (the caller saves). Never throws. */
 export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
   const w = g.world;
-  if (w && w.gen === WORLD_GEN) { renameJournal(g.seed, w); cleanTownLife(w); migrateApproach(w); return false; }
+  if (w && w.gen === WORLD_GEN) { settleCoast(g.seed, w); renameJournal(g.seed, w); cleanTownLife(w); migrateApproach(w); return false; }
   try {
     g.world = freshWorld(g.seed, w);
     if (w) g.world.relaid = Date.now();   // main.ts tells the player once

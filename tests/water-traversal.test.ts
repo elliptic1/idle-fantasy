@@ -1,5 +1,6 @@
 // Water traversal (Todd, 2026-12-11): wading in shallow water and marsh, the canoe for lakes, the
 // ship for the ocean, the airship over everything; deep water shut until each vehicle's main quest.
+import { harbourAt, harbours, landOf, type Harbour } from '../src/bigworld/ports';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
@@ -244,9 +245,12 @@ test('migration: grants only what an old save is already past; never strands; on
 });
 
 test('offline: without the ship the sea stops the walk (and says so); the ship sails on; the airship flies farther', () => {
-  const seed = 7, route = storyRoute(seed), from = route[3].site.p, target = route[4].giver;
+  const seed = 77, from = storyRoute(seed)[3].site.p, home = landOf(seed, from), far = (h: Harbour) => angle(harbourAt(seed, h).p, from) * RADIUS;
+  // The nearest harbour on another landmass (no way round on foot).
+  const port = harbours(seed).filter(h => h.land !== home).sort((a, b) => far(a) - far(b))[0];
+  const target = { id: port.id, name: port.name, p: harbourAt(seed, port).p };
   assert.ok(crossesOcean(seed, from, target.p), 'this stretch crosses the ocean');
-  const run = (v: Vehicles) => {
+  const run = (v: Vehicles, hours = 48) => {
     const g = E.newGame(0, seed);
     g.world = freshWorld(seed);
     g.heroes.forEach(h => h.level = 60);
@@ -254,14 +258,14 @@ test('offline: without the ship the sea stops the walk (and says so); the ship s
     g.world.p = from; g.world.f = tangent(from, target.p);
     g.world.vehicles = { m: 1, ...v };
     g.world.dest = { id: target.id, name: target.name, p: target.p, story: true };
-    const r = offlineWalk(g, 2 * 86400, 1e12, Infinity, { coarse: true });
+    const r = offlineWalk(g, hours * 3600, 1e12, Infinity, { coarse: true });
     return { r, gone: angle(from, g.world.p) * RADIUS, left: angle(g.world.p, target.p) * RADIUS, g };
   };
   const foot = run({}), sail = run({ canoe: 1, ship: 1 }), fly = run({ canoe: 1, ship: 1, airship: 1 });
   assert.match(foot.r.halted ?? '', /needs a ship/);
   assert.ok(!oceanAt(seed, foot.g.world!.p), 'stopped on land');
   assert.ok(sail.left < foot.left - 1000, 'the ship gets much farther');
-  assert.ok(fly.left < sail.left, 'the airship farther still');
+  assert.ok(run({ canoe: 1, ship: 1, airship: 1 }, 6).left < run({ canoe: 1, ship: 1 }, 6).left, 'the airship is faster still');
   assert.ok(fly.r.journal?.some(j => /airship/.test(j.text)));
   void walk; void planet;
 });

@@ -6,6 +6,7 @@ import { castleStyle } from './castle-gen';
 import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { springsInChunk } from './springs';
+import { coastline } from './coast';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
@@ -50,7 +51,16 @@ export type PoiKind = 'town' | 'port' | 'dungeon' | 'landmark' | 'shard' | 'lair
 export interface Poi { id: string; kind: PoiKind; p: V3; name: string; region: number }
 
 // ---- fields ------------------------------------------------------------------------------
-/** Raw elevation at unit vector p. */
+/**
+ * The world is laid out (home, places, camps, springs, lairs, the secret isle) on the raw elevation it
+ * always had, so nothing a save knows ever moves; the ground itself has tidied coasts (coast.ts).
+ * asLayout runs fn on the raw field; the planet itself is built on it too.
+ */
+let layoutDepth = 0;
+export function asLayout<T>(fn: () => T): T { layoutDepth++; try { return fn(); } finally { layoutDepth--; } }
+const rawField = (seed: number) => layoutDepth > 0 || !planets.has(seed);
+
+/** Elevation at unit vector p. */
 export function elevation(seed: number, p: V3) {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
   // Continents scale with the planet (a handful of landmasses and oceans); bays and peninsulas at
@@ -60,13 +70,16 @@ export function elevation(seed: number, p: V3) {
   const mid = fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3);
   const detail = fbm3(seed ^ 0x7654321, x / 170, y / 170, z / 170, 2);
   // t416u: the secret Mistveil Isle rises out of the open sea here (monsters/isle.ts; a no-op elsewhere).
-  return isleLift(seed, p, cont * 0.66 + mid * 0.18 + detail * 0.16);
+  const raw = cont * 0.66 + mid * 0.18 + detail * 0.16;
+  return isleLift(seed, p, rawField(seed) ? raw : coastline(seed, p, raw, cont, mid, true));
 }
 
 /** Elevation without the tile-scale detail (its mean instead): cheap, for world-scale questions (land or sea, coasts). */
 export function coarseElevation(seed: number, p: V3) {
   const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS, C = 2600 * SCALE;
-  return fbm3(seed ^ 0x1234567, x / C, y / C, z / C, 5) * 0.66 + fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3) * 0.18 + 0.5 * 0.16;
+  const cont = fbm3(seed ^ 0x1234567, x / C, y / C, z / C, 5), mid = fbm3(seed ^ 0x3c3c3c, x / 9000, y / 9000, z / 9000, 3);
+  const raw = cont * 0.66 + mid * 0.18 + 0.5 * 0.16;
+  return rawField(seed) ? raw : coastline(seed, p, raw, cont, mid, false);
 }
 
 export function isSeaAt(seed: number, p: V3) { return elevation(seed, p) < planet(seed).seaLevel; }
@@ -298,7 +311,7 @@ export function shapeAt(seed: number, face: number, i: number, j: number): Shape
  * (1) or not (0: off the ranges, or along the ridge).
  */
 function lineSample(seed: number, sea: number, fam: number, k: number, vi: number, hemi: number, sh: Shape) {
-  const key = `${seed}|${fam}|${k}|${vi}|${hemi}|${sh.key}`;
+  const key = `${seed}|${fam}|${k}|${vi}|${hemi}|${sh.key}|${rawField(seed) ? 1 : 0}`;
   const got = lineCache.get(key);
   if (got !== undefined) return got;
   const ax = trailAxis(seed), e = ax[fam], g = ax[1 - fam], n = ax[2];
@@ -519,7 +532,12 @@ export function baseTerrain(seed: number, p: V3): Tile {
  */
 export function layoutTerrain(seed: number, p: V3): Tile {
   const t = tileOf(p), pl = planet(seed);
-  return tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS, LAYOUT);
+  return asLayout(() => tileClass(seed, pl.seaLevel, t.face, t.i, t.j, angle(tileCenter(t.face, t.i, t.j), pl.spawn) * RADIUS, LAYOUT));
+}
+/** Sea or shallows under p (as baseTerrain says, without the rest of its work). */
+export function wetAt(seed: number, p: V3): boolean {
+  const t = tileOf(p), pl = planet(seed), ds = angle(p, pl.spawn) * RADIUS;
+  return tileFields(seed, t.face, t.i, t.j)[0] + (ds < 40 ? (40 - ds) / 40 * 0.08 : 0) < pl.seaLevel;
 }
 
 /** Altitude (tiles) of tile (face, i, j). */
@@ -582,10 +600,11 @@ function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: nu
  * Lattice points recently sampled by tileFields (lava fields, 2026-12-12): a pool's check classifies a
  * few hundred tiles around it, four lattice points each, nearly all shared. Pure cache, same values.
  */
-const latCache = new Map<number, Float32Array>();
+const latTidy = new Map<number, Float32Array>(), latRaw = new Map<number, Float32Array>();
 let latSeed = NaN;
 function latticeCached(seed: number, face: number, li: number, lj: number, out: Float32Array, o: number) {
-  if (seed !== latSeed) { latCache.clear(); latSeed = seed; }
+  const latCache = rawField(seed) ? latRaw : latTidy;
+  if (seed !== latSeed) { latRaw.clear(); latTidy.clear(); latSeed = seed; }
   const key = (face * 262144 + li) * 262144 + lj;
   let v = latCache.get(key);
   if (!v) {

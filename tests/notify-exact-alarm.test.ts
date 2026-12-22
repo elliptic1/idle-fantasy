@@ -45,7 +45,7 @@ test('notify: every scheduled notification is inexact (never triggers the exact-
 test('notify: a walk re-plan schedules inexact and never asks for exact alarms', async () => {
   const g = E.newGame(0, seed);
   g.world = freshWorld(seed);
-  const home = homeOf(seed).p, far = walk(home, tangent(home, [0, 1, 0]), 900_000).p;
+  const home = homeOf(seed).p, far = walk(home, tangent(home, [1, 1, 0]), 900_000).p;
   g.world.dest = { id: 'pt:far', name: 'the far side', p: spotAt(seed, far, home)!.p };
   const calls: { name: string; arg?: unknown }[] = [];
   // Re-plan repeatedly, as on resume/pause: no call may ever reach the exact-alarm settings.

@@ -18,7 +18,7 @@
 // The grid is coarse: a strait or an isthmus narrower than a cell can fool it. The live walk backs it up
 // (world.ts): ocean met on foot sends the party to the ship anyway, and when even that fails the ship
 // comes to an anchorage at the party's shore or lands right by the destination (anchorage below).
-import { coarseElevation, layoutTerrain, planet, TOWN_A, WATER } from './gen';
+import { baseTerrain, coarseElevation, planet, TOWN_A, wetAt } from './gen';
 import { ihash } from './noise';
 import { placesOf, snap } from './places';
 import { angle, fromFace, N, RADIUS, tangent, tileOf, walk, type V3 } from './sphere';
@@ -183,7 +183,7 @@ export function harbourAt(seed: number, h: Harbour): { p: V3; moor: V3 } {
     if (coarseElevation(seed, q) < sea) break;
     shore = q;
   }
-  const p = snap(seed, shore, true, 900) ?? snap(seed, shore, false, 900) ?? shore;
+  const p = snap(seed, shore, true, 900, baseTerrain) ?? snap(seed, shore, false, 900, baseTerrain) ?? shore;
   h.at = { p, moor: moorOf(seed, p, S) };
   return h.at;
 }
@@ -198,7 +198,7 @@ function moorOf(seed: number, p: V3, seaward: V3): V3 {
     const f = tangent(p, [f0[0] * c + r[0] * s, f0[1] * c + r[1] * s, f0[2] * c + r[2] * s]);
     for (let t = 2; t <= 8; t++) {
       const q = walk(p, f, t).p;
-      if (WATER[layoutTerrain(seed, q)]) return walk(p, f, Math.min(8, t + 2)).p;
+      if (wetAt(seed, q)) return walk(p, f, Math.min(8, t + 2)).p;
     }
   }
   return walk(p, f0, 4).p;
@@ -234,7 +234,7 @@ export function anchorage(seed: number, p: V3, toward?: V3): Harbour | null {
     for (const n of neighbours(c0, nb)) if (!g.ocean[n]) { const d = angle(cellCentre(n), p); if (d < bd) { bd = d; land = n; } }
   } else wet = nearestOcean(c0, g.ocean, nb);
   if (land < 0 || wet < 0) return null;
-  const spot = snap(seed, p, true, 300) ?? p;
+  const spot = snap(seed, p, true, 300, baseTerrain) ?? p;
   return { id: 'anchor', name: 'an anchorage', cell: land, seaCell: wet, land: g.comp[land], sea: g.comp[wet], at: { p: spot, moor: moorOf(seed, spot, cellCentre(wet)) } };
 }
 

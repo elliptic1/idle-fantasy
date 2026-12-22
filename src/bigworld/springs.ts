@@ -5,7 +5,7 @@
 // out, a little denser in the home lands, and one always a short walk from the home town.
 // Pure function of the world seed: each 2,048-tile cell of a cube face holds at most one, decided by
 // a hash; chunks ask only for the cell they lie in, so nothing is built up front.
-import { layoutTerrain, BIOME, biomeAt, BLOCKED, CHUNK, offset, planet, regionAt, WATER } from './gen';
+import { asLayout, layoutTerrain, wetAt, BIOME, biomeAt, BLOCKED, CHUNK, offset, planet, regionAt, WATER } from './gen';
 import { ihash, u01 } from './noise';
 import { snap } from './places';
 import { angle, N, RADIUS, tileCenter, tileOf, type V3 } from './sphere';
@@ -40,7 +40,7 @@ export function homeSpring(seed: number): Spring | null {
   const h = ihash(seed ^ SALT, 1, 1);
   const a = u01(h) * Math.PI * 2;
   const q = snap(seed, offset(pl.spawn, Math.cos(a) * HOME_SPRING_TILES, Math.sin(a) * HOME_SPRING_TILES), false, 400);
-  const s = q ? { id: 'spring:home', name: nameOf(seed, q, h >>> 5), p: q, region: regionAt(seed, q), oasis: isOasis(seed, q) } : null;
+  const s = q ? asLayout(() => ({ id: 'spring:home', name: nameOf(seed, q, h >>> 5), p: q, region: regionAt(seed, q), oasis: isOasis(seed, q) })) : null;
   homeCache.set(seed, s);
   return s;
 }
@@ -62,7 +62,8 @@ function cellSpring(seed: number, face: number, cx: number, cy: number): Spring 
     const t = layoutTerrain(seed, p);
     const home = homeSpring(seed);
     if (!BLOCKED[t] && !WATER[t] && !(home && angle(home.p, p) * RADIUS < 1500)) {
-      s = { id: `spring:${face}:${ux}:${uy}`, name: nameOf(seed, p, h >>> 7), p, region: regionAt(seed, p), oasis: isOasis(seed, p) };
+      // None where the tidied coast (coast.ts) put the sea.
+      if (!wetAt(seed, p)) s = asLayout(() => ({ id: `spring:${face}:${ux}:${uy}`, name: nameOf(seed, p, h >>> 7), p, region: regionAt(seed, p), oasis: isOasis(seed, p) }));
     }
   }
   if (cellCache.size > 4096) cellCache.clear();

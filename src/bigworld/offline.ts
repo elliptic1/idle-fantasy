@@ -724,9 +724,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     // A destination across it (on the isle from outside, or out from it) is walked toward up to its shore,
     // and there the walk stops (no going round: there is no way round); one beyond it is walked round.
     const across = !!to && onForgeIsle(seed, p) !== onForgeIsle(seed, to);
-    const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, across ? dist + SHORE_LOOK : Math.min(LOOK, dist)).p);
-    // (Looking no farther than the goal: the ship's dock is at the water's edge.)
-    const dry = (dir: V3) => unmolten(dir) && (!gating || free() || !crossesOcean(seed, p, walk(p, dir, Math.min(LOOK, dist, to ? Math.max(1, angle(p, to) * RADIUS - 60) : Infinity)).p, 400));
+    const unmolten = (dir: V3) => !crossesMoat(seed, p, walk(p, dir, across ? dist + SHORE_LOOK : dist).p);
+    // (Looking the whole stride: a strong party's is longer than LOOK, and it stepped into the sea past it.
+    // No farther than the goal: the ship's dock is at the water's edge.)
+    const dry = (dir: V3) => unmolten(dir) && (!gating || free() || !crossesOcean(seed, p, walk(p, dir, Math.min(dist, to ? Math.max(1, angle(p, to) * RADIUS - 60) : Infinity)).p, 400));
     // Toward a destination (Walk there, the main story) the wall is the distance ring (design §12.3):
     // where the ring's threat passes the party's power it stops (power < threat). Local spikes on
     // top (Dread pockets) are walked through where every fight is still winnable. Free walking

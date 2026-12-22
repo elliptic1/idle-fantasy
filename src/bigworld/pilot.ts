@@ -4,7 +4,7 @@
 // ship found ashore (the offline walk sails straight on; old saves) back on the water farther along.
 // Pure and seeded, no DOM (tests/pilot.test.ts).
 import { inMoat } from './ember-isle';
-import { layoutTerrain, WATER } from './gen';
+import { wetAt } from './gen';
 import { angle, norm, RADIUS, tangent, walk, type V3 } from './sphere';
 
 /** How far ahead (tiles) the pilot looks, and how often (tiles sailed) it looks again. */
@@ -24,7 +24,7 @@ const at = (p: V3, f: V3, s: V3, on: number, off: number): V3 => {
 };
 
 /** Water the ship floats on at p. */
-export const floats = (seed: number, p: V3) => WATER[layoutTerrain(seed, p)] === 1 && !inMoat(seed, p);
+export const floats = (seed: number, p: V3) => wetAt(seed, p) && !inMoat(seed, p);
 
 /** Out on open water: afloat, with water all round close by and most of the way round farther out (no pond). */
 function open(seed: number, p: V3) {

@@ -10,7 +10,7 @@
 // party has been there (then the journal does). Villagers in port towns hint at it (islandRumour).
 // Its waters and shore spawn only its own four monsters (species.ts HOME.Isle), and its boss waits
 // at a lair on the hilltop. Pure: no DOM.
-import { coarseElevation, planet, planetReady, regionAt, type Poi } from '../bigworld/gen';
+import { asLayout, coarseElevation, planet, planetReady, regionAt, type Poi } from '../bigworld/gen';
 import { fbm3, ihash, u01 } from '../bigworld/noise';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tileOf, tileCenter, walk, tangent, type V3 } from '../bigworld/sphere';
 
@@ -38,7 +38,7 @@ export function isleOf(seed: number): Isle | null {
   // While searching, elevation() sees no isle (regionAt and friends may sample it).
   isles.set(seed, null);
   searching++;
-  try { return findIsle(seed, pl); } finally { searching--; }
+  try { return asLayout(() => findIsle(seed, pl)); } finally { searching--; }
 }
 
 function findIsle(seed: number, pl: ReturnType<typeof planet>): Isle | null {

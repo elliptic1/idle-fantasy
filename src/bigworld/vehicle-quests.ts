@@ -16,6 +16,7 @@
 //   - the airship comes with AIRSHIP_LEG (main quest 8 of 9, day 24 of 30: three quarters in).
 // The maker's town lies on the way from the last stop, and (canoe, ship) is reached from it without
 // crossing the ocean. Pure and cached per seed.
+import { asLayout } from './gen';
 import { homeOf, placesOf, type Place } from './places';
 import { angle, RADIUS, type V3 } from './sphere';
 import { storyRoute, wayRound } from './story-route';
@@ -102,8 +103,9 @@ function makerTown(seed: number, id: VehicleId, leg: number, used: Set<string>):
 
 /** The three vehicle quests of a world, canoe, ship, airship. */
 export function vehicleQuests(seed: number): VehicleQuest[] {
-  const hit = cache.get(seed);
-  if (hit) return hit;
+  return cache.get(seed) ?? asLayout(() => plan(seed));   // on the raw coasts (coast.ts): a save's quests keep their towns
+}
+function plan(seed: number): VehicleQuest[] {
   const n = storyRoute(seed).length;
   const ship = Math.max(1, Math.min(SHIP_LEG, firstOceanLeg(seed), n));
   const canoe = Math.min(CANOE_LEG, ship);

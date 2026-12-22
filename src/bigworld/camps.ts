@@ -18,7 +18,7 @@
 //  - Standing at a camp, a free warp goes to the next-easier unlocked camp: the highest ring strictly
 //    below this camp's ring (nearest within it), or Hearth Camp. Never sideways or up.
 //  - Unlocked camps are ordinary warp targets (Purple Gems by distance, ui/travel.ts).
-import { layoutTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, danger, dangerAt, dangerForLevel, displayLevel, LEVEL_MAX, levelAt, dread, levelOf, offset, planet, regionAt } from './gen';
+import { asLayout, layoutTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, danger, dangerAt, dangerForLevel, displayLevel, LEVEL_MAX, levelAt, dread, levelOf, offset, planet, regionAt } from './gen';
 import { homeOf, snap, storyBearing } from './places';
 import { storyRoute } from './story-route';
 import type { WorldSave } from './explore';
@@ -146,7 +146,7 @@ function build(seed: number): Layout {
 
 function layout(seed: number) {
   let l = cache.get(seed);
-  if (!l) { l = build(seed); cache.set(seed, l); }
+  if (!l) { l = asLayout(() => build(seed)); cache.set(seed, l); }
   return l;
 }
 

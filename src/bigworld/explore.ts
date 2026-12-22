@@ -20,6 +20,8 @@ export interface WorldSave {
   gen?: number;
   /** 1 once journal landmark names follow gen.ts landmarkName (2026-12-10). */
   lmNames?: number;
+  /** 1 once the save was settled on the tidied coasts (coast.ts, migrate.ts settleCoast). */
+  coast?: 1;
   /** Set when an older world was re-laid as rev 7 (cleared once the player has been told). */
   relaid?: number;
   /** Catalog places heard of but not yet reached (place ids, places.ts), newest last. */

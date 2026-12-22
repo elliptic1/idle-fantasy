@@ -5,7 +5,7 @@
 // Pure and deterministic: no terrain beyond baseTerrain (so building the catalog never recurses into
 // the hydrology), cached per seed.
 import {
-  layoutTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
+  asLayout, layoutTerrain, biomeAt, BIOME, BLOCKED, CASTLE_A, CASTLE_B, chunkKey, CHUNK, coarseElevation, danger, DUNGEON_A, DUNGEON_B, KINGS,
   offset, planet, PORT_B, QUEENS, randomUnit, regionAt, TOWN_A, TOWN_B, WATER, WONDER_NAMES, type Castle,
 } from './gen';
 import { ihash, u01 } from './noise';
@@ -55,21 +55,21 @@ function nameFor(kind: PlaceKind, h: number, tier?: PlaceTier): string {
 }
 
 /** A walkable land tile near p (baseTerrain), or null. Ports want water within a few tiles. */
-export function snap(seed: number, p: V3, coast: boolean, maxR = 900): V3 | null {
+export function snap(seed: number, p: V3, coast: boolean, maxR = 900, ground = layoutTerrain): V3 | null {
   for (let r = 0; r <= maxR; r += r < 60 ? 3 : 12) {
     const steps = r ? Math.min(48, Math.max(8, Math.round(r / 6))) : 1;
     for (let a = 0; a < steps; a++) {
       const q = r ? offset(p, Math.cos(a / steps * Math.PI * 2) * r, Math.sin(a / steps * Math.PI * 2) * r) : p;
-      const t = layoutTerrain(seed, q);
+      const t = ground(seed, q);
       if (BLOCKED[t] || WATER[t]) continue;
       if (coast) {
         let wet = false;
-        for (let k = 0; k < 8 && !wet; k++) if (WATER[layoutTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 3, Math.sin(k * Math.PI / 4) * 3))]) wet = true;
+        for (let k = 0; k < 8 && !wet; k++) if (WATER[ground(seed, offset(q, Math.cos(k * Math.PI / 4) * 3, Math.sin(k * Math.PI / 4) * 3))]) wet = true;
         if (!wet) continue;
       }
       // Room to stand: the tiles around must be walkable too.
       let open = 0;
-      for (let k = 0; k < 8; k++) { const tt = layoutTerrain(seed, offset(q, Math.cos(k * Math.PI / 4) * 2, Math.sin(k * Math.PI / 4) * 2)); if (!BLOCKED[tt]) open++; }
+      for (let k = 0; k < 8; k++) { const tt = ground(seed, offset(q, Math.cos(k * Math.PI / 4) * 2, Math.sin(k * Math.PI / 4) * 2)); if (!BLOCKED[tt]) open++; }
       if (open < 6) continue;
       const t2 = tileOf(q);
       return tileCenter(t2.face, t2.i, t2.j);
@@ -218,7 +218,8 @@ export const STARFORGE_BOSS = 'The Hollow Heart';
  * Direction (unit tangent at home) of the story's route to the antipode: of 16 bearings, the one
  * whose great circle crosses the most land (sampled coarsely). Any bearing reaches the antipode.
  */
-export function storyBearing(seed: number): V3 {
+export const storyBearing = (seed: number): V3 => asLayout(() => bearing(seed));
+function bearing(seed: number): V3 {
   const pl = planet(seed), home = pl.spawn;
   const ref: V3 = Math.abs(home[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
   const e1 = norm3(cross3(home, ref)), e2 = cross3(home, e1);
@@ -285,7 +286,7 @@ function storyPlaces(seed: number, names: Set<string>): Place[] {
 
 function catalog(seed: number) {
   let c = catalogs.get(seed);
-  if (!c) { c = build(seed); catalogs.set(seed, c); }
+  if (!c) { c = asLayout(() => build(seed)); catalogs.set(seed, c); }
   return c;
 }
 
