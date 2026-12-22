@@ -47,6 +47,12 @@ BIOMES.forEach(b => {
 export const COLOR_FLAT = Int16Array.from(COLORS.flat());
 /** Sandstone strata per palette (palettes.ts Biome.strata, flat RGB triples) and their count; 0: plain rock. */
 const STRATA = BIOMES.map(b => Int16Array.from((b.strata ?? []).flat())), STRATA_N = BIOMES.map(b => b.strata?.length ?? 0);
+/** Rock layers keep this share of their own colour, the rest their palette's mean: layered stone, not candy stripes. */
+const STRATA_K = 0.6;
+STRATA.forEach((st, p) => { for (let ch = 0, n = STRATA_N[p]; ch < 3 && n; ch++) { let m = 0; for (let k = 0; k < n; k++) m += st[k * 3 + ch] / n; for (let k = 0; k < n; k++) st[k * 3 + ch] = Math.round(m + (st[k * 3 + ch] - m) * STRATA_K); } });
+/** Land whose borders are drawn as curves between the tile centres, not along the tiles' square edges. */
+const SOFT = new Uint8Array(TILE_KINDS);
+for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Sand, Tile.Marsh, Tile.Mountain, Tile.Cliff]) SOFT[t] = 1;
 /** Palettes whose water is frozen (polar ice). */
 const ICE = Uint8Array.from(BIOMES, b => b.ice ? 1 : 0);
 /** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, cracks that glow, lava (2026-12-12). */
@@ -668,13 +674,19 @@ export class Ground3D {
       // Pass 6: calmer walls: broad soft bands, a shadowed crevice under only every third layer.
       // Up close a third, finer octave: chips and pits a few pixels across.
       const chip = dist < 16 ? (vnoise(wx * 4.3 - hT * 2.9, wy * 4.3 + hT * 3.7) - 0.5) * (1 - dist / 16) : 0;
-      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -2 : 2) + (fr < 0.12 && bh % 3 === 0 ? -9 : 0) + blot * 18 + grain * 14 * det + chip * 12;
-      const a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
+      let v = (sheer ? -8 : -3) - 12 * down + (band & 1 ? -2 : 2) + (fr < 0.12 && bh % 3 === 0 && !STRATA_N[pal] ? -9 : 0) + blot * 18 + grain * 14 * det + chip * 12;
+      let a = dist <= 6 ? 0 : dist >= 60 ? 0.62 : (dist - 6) / 54 * 0.62;
       v *= 1 - a * 0.55;
       let r = CF[ir] + 6 + v, g = CF[ir + 1] + 6 + v, b = CF[ir + 2] + 8 + v + 2 * down;
       // Climates: sandstone in thick bands of its own colours (canyon walls, red rock buttes).
       const sn = STRATA_N[pal];
-      if (sn) { const st = STRATA[pal], k = (((Math.floor(sb * 0.45) % sn) + sn) % sn) * 3; r = st[k] + v; g = st[k + 1] + v; b = st[k + 2] + v + 2 * down; }
+      if (sn) { const st = STRATA[pal], lay = sb * 0.45 + (vnoise(wx * 0.07 + 5.3, wy * 0.07) - 0.5) * 1.6 + grain * 0.22, l0 = Math.floor(lay), k = (((l0 % sn) + sn) % sn) * 3, k1 = (k + 3) % (sn * 3);
+        // Each layer melts into the next over its last third.
+        const u = Math.max(0, (lay - l0 - 0.66) / 0.34);
+        r = st[k] + (st[k1] - st[k]) * u + v; g = st[k + 1] + (st[k1 + 1] - st[k + 1]) * u + v; b = st[k + 2] + (st[k1 + 2] - st[k + 2]) * u + v + 2 * down;
+        // Sandstone keeps its warmth with distance: greyed as mountains are, it lay on the tan flats as lavender blots.
+        a *= 0.35;
+      }
       r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
       rR = r; rG = g; rB = b;
     };
@@ -779,6 +791,17 @@ export class Ground3D {
         if (q3 !== Tile.Road && w3 > bw) { bw = w3; t = q3; }
         if (WATER[t] || t === Tile.River || t === Tile.Bridge || t === Tile.Lava) t = Tile.Ground;
       }
+      else if (SOFT[t0] && (q0 !== q1 || q0 !== q2 || q0 !== q3)) {
+        // Where two kinds of land meet: the kind with the most weight here, its edge wandering a little.
+        const jit = (vnoise(wx * 1.7, wy * 1.7) - 0.5) * 0.3;
+        let bw = -1;
+        for (let a = 0; a < 4; a++) {
+          const qa = a === 0 ? q0 : a === 1 ? q1 : a === 2 ? q2 : q3;
+          if (!SOFT[qa]) continue;
+          const w = (q0 === qa ? w0 : 0) + (q1 === qa ? w1 : 0) + (q2 === qa ? w2 : 0) + (q3 === qa ? w3 : 0) + (qa === t0 ? jit : 0);
+          if (w > bw) { bw = w; t = qa; }
+        }
+      }
       const ia = (palA[idx] * TILE_KINDS + t) * 3, ib = (palB[idx] * TILE_KINDS + t) * 3, m = mixc[idx];
       const c0 = CF[ia] + (((CF[ib] - CF[ia]) * m) >> 8);
       const c1 = CF[ia + 1] + (((CF[ib + 1] - CF[ia + 1]) * m) >> 8);
@@ -789,7 +812,8 @@ export class Ground3D {
       const n = hash3(tid[idx], su, sv);
       // Bilinear at every range: per-tile shade past the near texture range drew tile-sized light and dark blocks.
       const hs = (shade[hk] * (1 - ux) + shade[hk + 1] * ux) * (1 - uy) + (shade[hk + WIN] * (1 - ux) + shade[hk + WIN + 1] * ux) * uy;
-      let v = ((tid[idx] % 5) - 2) * 2 + (n % 7 - 3);
+      let v = n % 7 - 3;
+      tShare = 1;
       let r = c0, g = c1, b = c2;
       tEmit = 0;
       if (t === Tile.Lava) {
@@ -857,6 +881,12 @@ export class Ground3D {
         const k = n % 3; r = [250, 255, 240][k]; g = [230, 150, 240][k]; b = [120, 190, 255][k];
       } else {
         if (BLOCKED[t]) v *= 2;
+        else if (t !== Tile.Road && t !== Tile.Snow) {
+          // Broad sunlit and worn patches with a finer mottle, continuous over the land (not a shade per tile).
+          const pat = vnoise(wx * 0.13 + 2.7, wy * 0.13) - 0.5, mot = vnoise(wx * 0.61, wy * 0.61 + 4.1) - 0.5;
+          v += pat * 16 + mot * 9;
+          r += pat * 9; b -= pat * 7;
+        }
         if (t === Tile.Ground || t === Tile.Flowers) {
           // Grass blades: bright tips over dark roots; farther off, tufts and the odd stone.
           if (res === 8) { const bl = n % 11; if (bl === 0) v += 16; else if (bl === 1) v -= 12; else if (bl === 2) v += 7; }
@@ -897,6 +927,7 @@ export class Ground3D {
           if (rockF < 1 && rockF + wob < 0.8) {
             const mo = Math.min(1, (0.8 - rockF - wob) / 0.35) * 0.3, ig = (palA[idx] * TILE_KINDS + Tile.Ground) * 3;
             r += (CF[ig] - 10 - r) * mo; g += (CF[ig + 1] - 6 - g) * mo; b += (CF[ig + 2] - 12 - b) * mo;
+            tShare = 1 - mo;
           }
         }
         if (rockF > 0 && !BLOCKED[t] && t !== Tile.Road && t !== Tile.Snow && !WATER[t]) {
@@ -909,6 +940,17 @@ export class Ground3D {
           }
         }
         const k = sK;
+        if (!BLOCKED[t] && t !== Tile.Road && t !== Tile.Snow) {
+          // Ground too sheer to hold soil (a cliff's foot and brow) is bare rock, whatever its tile. A
+          // terraced slope has its ledges instead.
+          const gr = Math.hypot(alt[hk + 1] - alt[hk] + alt[hk + WIN + 1] - alt[hk + WIN], alt[hk + WIN] - alt[hk] + alt[hk + WIN + 1] - alt[hk + 1]) / 8;
+          const bare = Math.max(0, Math.min(1, (gr - 0.9) / 0.9)) * (1 - k);
+          if (bare > 0) { rockAt(av / 4, wx, wy, palA[idx], 0, d, true); r += (rR - r) * bare; g += (rG - g) * bare; b += (rB - b) * bare; }
+          // A ledge's rock shows in broken outcrops on a middling slope and all along a steep one: a
+          // gentle ramp was ruled with even brown stripes (Todd 2026-12-22).
+          kRock = k > 0 ? k * Math.max(0, Math.min(1, (k - 0.55 + (vnoise(wx * 0.23 + 8.1, wy * 0.23) - 0.5) * 0.7) / 0.35)) : 0;
+          tShare = Math.max(bare, 0.8 * kRock);
+        } else kRock = k;
         if (k > 0 || t === Tile.Snow) {
           // A climbable slope (slopes.ts): lit grass treads with a bright front lip, shadowed rock
           // risers with strata; tufts and the odd shrub on the treads. Snow tiles lie over rock.
@@ -919,14 +961,14 @@ export class Ground3D {
           const ph = k > 0 ? stepPhase(sRaw + sWob) : 0;
           if (t === Tile.Snow) { r = rr; g = rg; b = rb; }
           if (k > 0 && ph >= TREAD) {
-            const m = 0.8 * k;
+            const m = 0.8 * kRock;
             r += (rr - r) * m; g += (rg - g) * m; b += (rb - b) * m;
             // Riser: strata by height (no per-texel speckle, which striped tall risers column by column),
             // mottled by world noise rather than a per-tile shade (tile-sized blocks up close).
             const mot = vnoise(wx * 0.9 + sRaw * 0.6, wy * 0.9 - sRaw * 0.8) - 0.5;
-            v = (mot * 12 - 12 * k + ((((ph - TREAD) * 9) | 0) & 1 ? -3 : 0)) * (1 - aa * 0.55);
+            v = v * (1 - kRock) + (mot * 12 - 12 + ((((ph - TREAD) * 9) | 0) & 1 ? -3 : 0)) * (1 - aa * 0.55) * kRock;
           } else if (k > 0) {
-            v += 7 * k + (ph < 0.09 ? 14 * k : 0);
+            v += 7 * kRock + (ph < 0.09 ? 14 * kRock : 0);
             if (t !== Tile.Snow && res >= 4 && n % 19 === 0) { r -= 14; g += 4; b -= 12; }   // a tuft
           }
         }
@@ -997,10 +1039,12 @@ export class Ground3D {
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
       // riser, snowfields, any terraced slope), and its height, palette and haze.
-      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && t !== Tile.Lava && (BLOCKED[t] === 1 || t === Tile.Snow || sK > 0 || t === Tile.Road);
+      tFace = !WATER[t] && t !== Tile.River && t !== Tile.Ford && t !== Tile.Bridge && t !== Tile.Lava && (tShare > 0 || t === Tile.Road);
       tH = av / 4; tPal = palA[idx]; tFk = fk; tTid = tid[idx]; tRock = ROCKY[t] === 1; tRoad = t === Tile.Road; tD = d; tWx = wx; tWy = wy;
       return pack(r, g, b);
     };
+    /** Rock share of the last texel's look (0 grass .. 1 bare rock), and how much of a ledge's rock shows. */
+    let tShare = 1, kRock = 0;
     let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0, tWx = 0, tWy = 0, tHs = 0;
     /** The last texel's glow (0..255): lava, a glowing fissure, a lava bank (night glow pass). */
     let tEmit = 0;
@@ -1060,6 +1104,9 @@ export class Ground3D {
               if (cv > 0.01) { const sd = -6 - 8 * down; r += (tSr + sd - r) * cv; g += (tSg + sd - g) * cv; b += (tSb + sd * 0.4 - b) * cv; }
             }
             if (tFk > 0) { r += (hr - r) * tFk; g += (hg - g) * tFk; b += (hb - b) * tFk; }
+            // Only as much rock as the texel itself shows: rows of bare rock under rows of grass drew
+            // slopes toward the camera as red dashes (Todd 2026-12-22, the lower left corner).
+            if (tShare < 1) { const q = 1 - tShare; r += ((col & 255) - r) * q; g += ((col >>> 8 & 255) - g) * q; b += ((col >>> 16 & 255) - b) * q; }
             cc = pack(r, g, b);
           }
           px[o] = cc;
