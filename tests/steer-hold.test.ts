@@ -290,3 +290,24 @@ test('a group far below the party on the way is walked past (too easy, no fight)
   assert.match((W.dlog as DecideLog).toText(), /too easy, walked past/);
   assert.ok(W.hold && W.hold.left < left, 'the hold goes on');
 });
+
+test('touching the screen during a fight sets no heading, even with the finger still down as the fight ends (Todd 2026-12-22)', () => {
+  const { w, W } = setup(7, 8, true);
+  const pole = [...W.pole];
+  W.battle = { foe: { look: { size: 1 } }, foes: [] };   // update() only asks whether a fight is on; the fight itself is stubbed out here
+  const tick = W.fight;
+  W.fight = noop;
+  drag(w, 1, 1);
+  assert.equal(W.hold, null, 'no hold from a drag in the fight');
+  assert.deepEqual([...W.pole], pole, 'the heading is untouched');
+  W.battle = null; W.fight = tick;
+  drag(w, 1, 0.5);
+  assert.equal(W.hold, null, 'the same drag, after the fight: still no steer');
+  W.stageT = 0.5;
+  assert.equal(w.tap(90, 100), false, 'a tap as the view eases out of the fight sets no heading');
+  assert.equal(W.hold, null);
+  W.stageT = 0;
+  w.update(DT, 0);   // the finger lifts
+  drag(w, 1, 0.5);
+  assert.ok(W.hold, 'a new drag steers as usual');
+});

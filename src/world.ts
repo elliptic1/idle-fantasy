@@ -636,6 +636,8 @@ export class World {
   private hold: SteerHold | null = null;
   /** How far (rad) the current drag has turned the party (a steer counts from STEER_MIN_TURN). */
   private dragTurn = 0;
+  /** A drag made during a fight is no steer, not even its tail once the fight is over: it counts again after the finger lifts. */
+  private dragSpent = false;
   private spawnCount = 0;
   private nextRegionCheck = 0;
   private moving = false;
@@ -1412,6 +1414,8 @@ export class World {
     const g = this.game;
     const w = g.world!;
     this.clock += dt;
+    this.dragSpent = !!steer && (this.dragSpent || !!this.battle);
+    if (this.dragSpent) steer = 0;
     // GB-137: a live rest on the open map zooms in on the campfire (never inside, in a fight, a fall, afloat or aloft).
     this.campScene.update(dt, this.resting, !this.inside && !this.battle && !this.defeat && !this.boat && !this.flight && !this.vscene && !this.travel && !this.opening, this.game.seed);
     if (this.dissolve && (this.dissolve.t += dt) >= DISSOLVE) this.dissolve = null;
@@ -6485,7 +6489,8 @@ export class World {
 
   /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
   private tapView(x: number, y: number, cssPerUnit = 2): boolean {
-    if (this.defeat || this.battle || this.travel) return false;
+    // stageT: the view is still easing out of a fight, so the tap was meant for that fight.
+    if (this.defeat || this.battle || this.stageT > 0 || this.travel) return false;
     const hitShip = this.parkedHit;
     if (hitShip && !this.flight && this.game.world!.airship && has(this.game.world!.vehicles, 'airship')) {
       const { k } = hitShip, dx = Math.abs(x - hitShip.x), h = hitShip.y - y;
