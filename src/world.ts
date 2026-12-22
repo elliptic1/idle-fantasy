@@ -894,6 +894,8 @@ export class World {
   private shadowLayer: HTMLCanvasElement | null = null;
   /** [lights] The party's lanterns and staffs 0..1, the light map canvas, and a staff's beam ahead (screen points). */
   private partyLv = 0;
+  /** [lights] Where the party's lights were drawn last frame (a fight's ground is lit from these). */
+  private lastLit: typeof litPoints = [];
   private lightMap: HTMLCanvasElement | null = null;
   private lastViewAz: number | null = null;
   /** Held biome for the music blend: hands over at mix 0.6, back below 0.4 (design §2.8). */
@@ -5445,11 +5447,13 @@ export class World {
     const tr = tintMul(t.map(v => Math.round(v / sum)), this.skyTint), fr = tintMul(f.map(v => Math.round(v / sum)), this.skyTint);
     fa /= sum;
     ctx.globalCompositeOperation = 'multiply';
-    if (this.partyLv > 0 && litPoints.length && this.heroAt[0]) {
+    // A fight draws its heroes after this pass: light the ground from where their lights were last frame.
+    const lit = this.battle ? this.lastLit : litPoints, stand = this.battle && this.lastStage[0] ? this.lastStage : this.heroAt;
+    if (this.partyLv > 0 && lit.length && stand[0]) {
       // [lights] After dark the party's lanterns and staffs light the ground round them (and ahead).
       this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
-      const cam = this.camera, feetY = this.heroAt.reduce((t, h) => t + (h?.y ?? 0), 0) / this.heroAt.filter(Boolean).length;
-      drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, litPoints, feetY, pxAt(cam, cam.dp), this.staffBeam(cam));
+      const cam = this.camera, feetY = stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
+      drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, lit, feetY, pxAt(cam, cam.dp), this.staffBeam(cam, lit));
       ctx.drawImage(this.lightMap, 0, 0, W, H);
     } else {
       ctx.fillStyle = `rgb(${tr.join(',')})`;
@@ -5465,8 +5469,8 @@ export class World {
   }
 
   /** [lights] The ground a staff's light shoots across ahead of the party (screen points, a fan), or null. */
-  private staffBeam(cam: Cam) {
-    if (!litPoints.some(l => l.kind === 'staff')) return null;
+  private staffBeam(cam: Cam, lit: typeof litPoints) {
+    if (!lit.some(l => l.kind === 'staff')) return null;
     const b = this.bodyRel;
     if (Math.cos(b) < 0.2) return null;   // walking toward the camera: the beam is behind the party
     const pts: { x: number; y: number }[] = [];
@@ -6084,6 +6088,7 @@ export class World {
       this.drawBattleStage(b, `rgb(${mix(pa.turf, pb.turf, amb.k).join(',')})`, `rgb(${mix(pa.path, pb.path, amb.k).join(',')})`);
     }
     if (distant) ctx.restore();
+    this.lastLit = litPoints.slice();
     setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
     if (!this.peacefulView && arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
     this.drawHp();
