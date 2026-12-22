@@ -28,7 +28,7 @@ export const CLIMB_K = 1.6, DESCEND_K = 0.35;
 /** Walking time per tile (x level ground) at `rise` tiles of altitude per tile walked (negative: downhill). */
 export const slopeCost = (rise: number) => 1 + (rise > 0 ? CLIMB_K * rise : -DESCEND_K * rise);
 /** Extra cost (tiles of level walking) of a step that rises dh tiles. */
-const climbCost = (dh: number) => (dh > 0 ? CLIMB_K * dh : -DESCEND_K * dh);
+export const climbCost = (dh: number) => (dh > 0 ? CLIMB_K * dh : -DESCEND_K * dh);
 /** Altitudes for the climb cost only (no step refused), `per` tiles per grid cell: the long route's coarse grid. */
 export interface Climb { alt: ArrayLike<number>; per: number }
 

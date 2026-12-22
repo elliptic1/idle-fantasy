@@ -60,14 +60,14 @@ import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty
 import { stashProp } from './bigworld/stash-art';
 import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type ExploreEnv } from './bigworld/exploremode';
 import { flood, lineClear, planRoute, slopeCost, tooSteep, type Flood } from './bigworld/path';
-import { allowed, AIR_SPEED, classifyWater, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
+import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, modeFor, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
 import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
-import { inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
+import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
-import { LongRoute } from './bigworld/route';
+import { LongRoute, type RouteWater } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
 import { castleLine, castleTour, castleVisitMax, cryptFight, CRYPT_GOLD, CRYPT_XP_MIN, openSecret, rulerLine, towerLine } from './bigworld/castle-gen';
 import {
@@ -319,6 +319,19 @@ export const DEAD_END_LAP = 300, DEAD_END_SECS = 20 * 60;
  * - The hop clears the stuck circle (12 + 4) and looks up to 60 tiles out for open ground.
  */
 export const UNSTUCK_SECS = 180, UNSTUCK_RADIUS = 12, UNSTUCK_HOP_MIN = 16, UNSTUCK_HOP_MAX = 60;
+/**
+ * Lap watchdog (checkLaps, Todd 2026-12-22: "Going around and around not getting anywhere. Make sure they can
+ * always navigate everywhere they need to go"). checkUnstuck sees circles a few tiles across; this one sees laps
+ * of any size: tiles of free walking over ground already walked (within LAP_NEAR tiles of a spot passed LAP_GAP
+ * or more tiles of walking ago) since the party last got LAP_GAIN tiles nearer its destination than ever before.
+ * LAP_TILES of that is going round and round; while a route checked all the way to the destination is getting
+ * shorter (it may well lead back out of a dead end) it takes LAP_CAP.
+ */
+export const LAP_NEAR = 8, LAP_GAP = 80, LAP_GAIN = 8, LAP_TILES = 200, LAP_CAP = 700;
+/** Helped over (helpOver) at most this often on the way to one destination; how far along its route a party going round is set down. */
+export const OVER_MAX = 6, OVER_HOP = 40;
+/** Never set down further off than this (tiles); a plan whose party has got this far from where it was asked for is dropped. */
+export const HOP_MAX = 120, OVER_STRAY = 40;
 const FIGHT_LIMIT = 30;
 /** Draw a foe: hand-made sea monsters, otherwise the monster forge. */
 function foe(ctx: CanvasRenderingContext2D, look: MonsterLook, clock: number, flash: boolean, act = 0) {
@@ -737,6 +750,10 @@ export class World {
   /** Dead ends found on the way to `goal` (a long route that only led back): later plans keep off them (points, AVOID_R round each). */
   private deadEnds: { goal: V3; p: V3; until: number }[] = [];
   private longOn = false;
+  /** The leg after the one being walked (updateLong), and how often a plan was begun again from further on. */
+  private nextLeg: LongRoute | null = null;
+  private longAgain = 0;
+  private longWait = 0;
   private longBest = Infinity;
   /** Until when the course wants the long route (route.ts): the chart route climbs into a range. */
   private wantLong = -1;
@@ -1094,6 +1111,7 @@ export class World {
     }
     this.restoreTravel();
     this.sidestep.reset(); this.haulRig.release(); this.shove = null;
+    this.over = null; this.endDetour();   // plans from where the party was
     this.reset();
     this.checkRegion(true);
     this.ambSnap = true;
@@ -1581,7 +1599,7 @@ export class World {
       // A wall of rock between two tiers of a switchback, or a ledge, is no step to take either (the
       // planners refuse it: path.ts tooSteep): the walk slides along it like any obstacle. Held there
       // for a while (wedged in a corner of steps), it lets the party step down or up and out.
-      const wall = (q: V3) => this.steepHold < 1.5 && this.steepStep(w.p, q);
+      const wall = (q: V3) => this.steepHold < 1.5 && this.clock >= this.squeezeUntil && this.steepStep(w.p, q);
       const stop = (q: V3) => this.chart.blocked(q) || this.gated(q) || wall(q);
       const wasStuck = this.steepHold;
       if (stop(next.p) && !this.chart.blocked(w.p) && !this.gated(w.p)) {
@@ -2320,6 +2338,7 @@ export class World {
       if (this.inside) return 0;
       if (!this.hold) this.steerToDest(idle);
       this.checkStuck(idle || !!this.hold);
+      this.checkLaps(idle);
       this.checkUnstuck(idle);   // (a held heading is the player steering: no walking time)
       const cd = this.campDetour, hg = this.healGoal;
       if (idle && hg) {
@@ -2762,6 +2781,111 @@ export class World {
     this.events.emit('party_unstuck', { secs: Math.round(secs), hop: Math.round(hop), regionId: this.region, from, to: land });
   }
 
+  /** Lap watchdog (LAP_TILES): the ground walked on the way to the destination, and how much of it was walked before. */
+  private laps: { id: string; goal: V3; best: number; crumbs: { p: V3; at: number }[]; walked: number; again: number; last: V3 } | null = null;
+  private checkLaps(idle: boolean) {
+    const d = this.game.world!.dest;
+    if (!d || !Array.isArray(d.p) || d.id.startsWith('explore') || d.id === EXPLORE_GO) { this.laps = null; return; }
+    // (The walk to the parked airship or to the ship has its own goal: its distance counts then.)
+    const goal = this.shipGoal(d as { id: string; p: V3 }) ?? this.seaGoal(d as { id: string; p: V3 }) ?? d.p, left = angle(goal, this.pos) * RADIUS;
+    let l = this.laps;
+    if (!l || l.id !== d.id || angle(l.goal, goal) * RADIUS > 20) { this.laps = { id: d.id, goal, best: left, crumbs: [], walked: 0, again: 0, last: this.pos }; return; }
+    const step = angle(l.last, this.pos) * RADIUS;
+    l.last = this.pos;
+    if (step > 20) { l.crumbs = []; l.again = 0; l.best = left; return; }   // a warp, a flight
+    // A detour of its own choosing (to heal, a heading the player holds) is no lap.
+    if (this.hold || this.healGoal || this.campDetour || !this.walkFree(idle)) return;
+    l.walked += step;
+    // Well on from where it was last helped: that help worked, and counts no more.
+    if (this.overs.id === d.id && this.overs.n && angle(d.p, this.pos) * RADIUS < this.overs.best - 30) this.overs.n = 0;
+    if (left < l.best - LAP_GAIN) { l.best = left; l.again = 0; }
+    if (l.crumbs.some(c => l!.walked - c.at > LAP_GAP && angle(c.p, this.pos) * RADIUS < LAP_NEAR)) l.again += step;
+    else if (!l.crumbs.length || angle(l.crumbs[l.crumbs.length - 1].p, this.pos) * RADIUS > LAP_NEAR) { l.crumbs.push({ p: this.pos, at: l.walked }); if (l.crumbs.length > 300) l.crumbs.shift(); }
+    const L = this.longRoute, sure = this.longOn && !!L && L.fine && L.plan?.kind === 'goal' && this.clock - this.longSince < 20;
+    if (l.again < (sure ? LAP_CAP : LAP_TILES)) return;
+    this.helpOver(d as { id: string; name: string; p: V3 }, goal, `${Math.round(l.again)} tiles over ground already walked, no nearer`);
+    l.again = 0; l.crumbs = [];
+  }
+
+  /**
+   * The party cannot get to its goal by itself: it goes round and round, or the goal is walled in by rock.
+   * Plan from the goal back to the party (a few frames, stepOver): where that ends is ground the goal can be walked to from.
+   * False when it has been helped too often on this way (OVER_MAX).
+   */
+  private over: { id: string; from: V3; goal: V3; L: LongRoute; why: string; walled: boolean } | null = null;
+  private overs: { id: string; n: number; best: number } = { id: '', n: 0, best: Infinity };
+  private helpOver(d: { id: string; name: string }, goal: V3, why: string, walled = false) {
+    if (this.over) return true;
+    if (!this.mayHelp(d.id)) return false;
+    const L = (this.longRoute ?? new LongRoute(this.game.seed)).another();
+    L.request(goal, this.pos, 0, true, [], this.routeWater(goal), true);
+    this.over = { id: d.id, from: this.pos, goal, L, why, walled };
+    this.decide('unstuck', `${why}: look for ground that leads to ${d.name}`);
+    return true;
+  }
+  /** The plan climbs over rock where it may not (mayHop): plan again without. */
+  private refuseOver(L: LongRoute) {
+    const end = L.path[L.path.length - 1];
+    if (!L.landing || (end && this.mayHop(end, L.landing))) return false;
+    this.decide('long', 'no climbing over there (water the party has no boat for): plan the way round');
+    this.noClimb = this.climbKey();
+    L.cancel(); this.longOn = false; this.wantLong = this.clock + 20; this.longAgain = 0;
+    return true;
+  }
+  /** Counts one more time the party is helped over on the way to `id`: at most OVER_MAX. */
+  private mayHelp(id: string) {
+    if (this.overs.id !== id) this.overs = { id, n: 0, best: Infinity };
+    const d = this.game.world!.dest;
+    if (d && Array.isArray(d.p)) this.overs.best = Math.min(this.overs.best, angle(d.p, this.pos) * RADIUS);
+    return this.overs.n < OVER_MAX && ++this.overs.n > 0;
+  }
+  private stepOver() {
+    const o = this.over!, d = this.game.world!.dest;
+    // Another goal, the player steering, or the party elsewhere by now (a chase, a wipe, a flight): the plan is no use.
+    if (!d || d.id !== o.id || this.hold || angle(o.from, this.pos) * RADIUS > OVER_STRAY) { this.over = null; return; }
+    if (!o.L.step(LONG_MS) || !this.walkFree(true)) return;   // (never in the middle of a rest, a talk or a scene)
+    this.over = null;
+    const p = this.pos, path = o.L.path, end = path[path.length - 1], kind = o.L.plan?.kind;
+    let land: V3 | null = null;
+    // A way there after all: some way along it. Walled in: the nearest ground on the goal's side of the wall.
+    if (end && kind === 'goal') { for (let i = path.length - 1; i >= 0; i--) if (angle(path[i], p) * RADIUS >= OVER_HOP) { land = path[i]; break; } land ??= path[0]; }
+    else if (end && kind === 'nearest' && o.L.sees) land = end;
+    if (land && !this.mayHop(p, land)) land = null;
+    // Further than a plan reaches, or no way over: open ground a little on, as any stuck party.
+    if (!land && (kind !== 'nearest' || !o.L.sees)) land = unstuckSpot(this.game.seed, p, bearingTo(p, o.goal), UNSTUCK_HOP_MIN, UNSTUCK_HOP_MAX);
+    if (!land) {
+      this.decide('unstuck', `no way over to ${d.name}`);
+      if (o.walled) { this.overs.n = OVER_MAX; this.noWay(); }
+      return;
+    }
+    this.hopTo(land, d.name, o.why, o.walled);
+  }
+  /** Set the party down at `land`, on the way to `name`; `climbed`: over rock with no path (said so). */
+  private hopTo(land: V3, name: string, why: string, climbed: boolean) {
+    const p = this.pos, d = this.game.world!.dest, hop = angle(p, land) * RADIUS;
+    this.decide('unstuck', `${why}: helped over ${hop.toFixed(1)} tiles`);
+    console.warn(`[unstuck] ${why}; helped over ${hop.toFixed(1)} tiles at ${this.dlogAt()} (region ${this.region})`);
+    this.endDetour(); this.campDetour = null; this.seekTarget = null; this.deadEnds = []; this.lastLong = null;
+    this.stuckLevel = 0; this.stuckRef = this.stuckLong = null; this.laps = null;
+    this.jump(land, d && Array.isArray(d.p) && angle(d.p, land) * RADIUS > 1 ? bearingTo(land, d.p) : tangent(land, this.game.world!.f));
+    this.unstuck = { p: this.pos, secs: 0, seen: this.clock };
+    if (climbed) this.signals.toast({ title: 'Over the rocks', detail: `There is no path to ${name}, so the party climbs over.`, tap: true });
+    this.events.emit('party_unstuck', { secs: 0, hop: Math.round(hop), regionId: this.region, from: p, to: land });
+  }
+  /** A party may be set down at `to` from `p`: open dry ground, and never a short cut over the sea, the Molten Sea or deep water it has no boat for. */
+  private mayHop(p: V3, to: V3) {
+    if (angle(p, to) * RADIUS > HOP_MAX) return false;
+    const seed = this.game.seed, tile = (q: V3) => this.walkChart.globalTile(q).tile;
+    if (BLOCKED[tile(to)] || crossesMoat(seed, p, to) || crossesOcean(seed, p, to, 2) || onForgeIsle(seed, to) !== onForgeIsle(seed, p)) return false;
+    const dist = angle(p, to) * RADIUS;
+    if (dist < 1) return true;
+    for (let s = 0, f = bearingTo(p, to); s <= dist; s++) {
+      const q = walk(p, f, s).p, k = waterKindAt(seed, q, tile, x => elevation(seed, x));
+      if (!allowed(k, this.game.world!.vehicles, this.afloatOk)) return false;
+    }
+    return true;
+  }
+
   private escalateStuck(level: number, net: number, secs: number) {
     const w = this.game.world!, e = this.enemy;
     const near = e && angle(e.p, this.pos) * RADIUS < 12 ? e : null;
@@ -2867,6 +2991,7 @@ export class World {
     this.stallPos = this.pos; this.stallAt = this.clock + 1.5; this.stallWalk = 0;
     if (!was || walked < 1.2 || angle(was, this.pos) * RADIUS > SPEED * walked * 0.25) { this.stalls = 0; return false; }
     const flip = ++this.stalls >= 2;
+    if (flip) this.squeezeUntil = this.clock + 1.2;
     if (flip) { this.detourSide = -(this.detourSide || 1); this.detourSince = this.clock; this.stalls = 0; }
     this.decide('stall', `walked ${walked.toFixed(1)} s, moved ${(angle(was, this.pos) * RADIUS).toFixed(2)} tiles: replan${flip ? `, detour side now ${this.detourSide}` : ''}`);
     return true;
@@ -3017,6 +3142,9 @@ export class World {
 
   /** Seconds the walk has been held at a step too steep to take (movement escape hatch). */
   private steepHold = 0;
+  /** Wedged at the corner of a steep step (stalled): steep steps are let through until then. Turning to and fro there kept
+   *  resetting steepHold, and the party stood at one corner for minutes (seed 7, The Starless Vault, Todd 2026-12-22). */
+  private squeezeUntil = -1;
   /** The step from a to b crosses into a chart cell too far above or below (path.ts tooSteep). */
   private steepStep(a: V3, b: V3) {
     const chart = this.chart, ca = chart.toChart(a), cb = chart.toChart(b);
@@ -3043,7 +3171,7 @@ export class World {
   private endDetour() {
     this.wantLong = -1;
     this.detourSide = 0; this.bent = false; this.detourBest = Infinity; this.detourFlips = 0;
-    this.longRoute?.cancel(); this.longOn = false;
+    this.longRoute?.cancel(); this.longOn = false; this.nextLeg?.cancel(); this.longAgain = 0;
   }
 
   /**
@@ -3052,6 +3180,7 @@ export class World {
    * party strays from it, or it stops getting closer).
    */
   private updateLong() {
+    if (this.over) { this.stepOver(); return; }
     const w = this.game.world!, d = w.dest, p = this.pos;
     // Holding a steered heading: the long route goes the held way (to a tapped place, or along the circle).
     // (A trip that flies walks to the parked airship first: that walk's goal is the ship, not d.)
@@ -3059,20 +3188,53 @@ export class World {
     const L = this.longRoute ??= new LongRoute(this.game.seed);
     if (L.state !== 'idle') {
       const changed = goal ? angle(L.goal!, goal) * RADIUS > 20 : angle(L.goal!, this.intendedPoint(300)) * RADIUS > 200;
-      if (changed) { L.cancel(); this.longOn = false; }
+      if (changed) { L.cancel(); this.longOn = false; this.nextLeg?.cancel(); this.longAgain = 0; }
     }
+    if (L.state === 'building' && this.longAgain && this.clock < this.longWait) this.pauseUntil = Math.max(this.pauseUntil, this.clock + 0.25);
     if (L.state === 'building' && L.step(LONG_MS)) {
+      // The party walked on while the plan was worked out: plan from where it is now. (It used to be sent back to the
+      // start, or, 40 tiles off, the plan was dropped and begun again, over and over: round and round, Todd 2026-12-22.)
+      // It waits the moment that takes (3 s at most). Steered by the player, or planned again
+      // already, it joins a route that starts within 40 tiles rather than stop once more.
+      if (L.startedFrom(p) > (this.hold || this.longAgain ? 40 : 6) && this.longAgain++ < 4 && L.restart(p)) { this.longWait = this.clock + 3; return; }
+      this.longAgain = 0; this.nextLeg?.cancel();
       this.longOn = true; this.longBest = Infinity; this.longSince = this.clock;
       // Turning back onto a route just worked out is not being stuck: it used to count as no progress, which
       // dropped the route, and the party walked the wrong way again, over and over (Todd 2026-12-20).
       this.stuckRef = { p, t: this.clock }; this.stuckWalk = 0;
-      this.decide('long', `long route ${L.plan?.kind}, ${L.fine ? 'checked tile by tile' : 'coarse'}${L.tries > 1 ? ` (${L.tries} tries)` : ''}, ${L.remaining(p).toFixed(0)} tiles`);
+      if (this.refuseOver(L)) return;
+      this.decide('long', `long route ${L.landing ? 'to where the rock is climbed over' : L.plan?.kind}, ${L.fine ? 'checked tile by tile' : 'coarse'}, ${L.remaining(p).toFixed(0)} tiles`);
       this.noteDeadEnd(L);
     }
     if (this.longOn) {
       const left = L.remaining(p);
-      if (L.offRoute(p) > 40) { L.request(p, L.goal!, this.detourSide, false, this.avoidFor(L.goal!)); this.longOn = false; return; }
+      if (L.offRoute(p) > 40) { this.decide('long', 'off the long route: plan it again from here'); if (!L.restart(p)) L.request(p, L.goal!, this.detourSide, false, this.avoidFor(L.goal!), this.routeWater(L.goal!), this.climbOver(L.goal!)); this.longOn = false; return; }
       if (left < this.longBest - 8) { this.longBest = left; this.longSince = this.clock; }
+      // The way on lies past what one plan sees: work out the next leg, from this one's end, on the way there.
+      if (L.fine && L.plan?.kind === 'exit' && goal && !this.hold) {
+        const N = this.nextLeg ??= L.another();
+        if (N.state === 'idle') N.request(L.path[L.path.length - 1], goal, this.detourSide, true, this.avoidFor(goal), this.routeWater(goal), this.climbOver(goal));
+        const ready = N.step(LONG_MS);
+        if (left < 24 && (ready || left < 3)) {
+          this.longRoute = N; this.nextLeg = L; L.cancel();
+          this.longOn = ready; this.longBest = Infinity; this.longSince = this.clock;
+          if (ready && this.refuseOver(N)) return;
+          if (ready) { this.decide('long', `next leg: long route ${N.plan?.kind}, ${N.remaining(p).toFixed(0)} tiles`); this.noteDeadEnd(N); }
+          return;
+        }
+        if (left < 24 && this.clock - this.longSince <= 60) return;
+      }
+      if (L.landing && d) {
+        // No nearer for a while (a town, a long fight, a snag): plan again from here. Only at the rock is it climbed.
+        if (left > 3) {
+          if (this.clock - this.longSince > 60) { this.longOn = false; if (!L.restart(p)) L.cancel(); this.wantLong = this.clock + 20; }
+          return;
+        }
+        if (!this.walkFree(true) || this.hold) return;
+        if (!this.mayHelp(d.id)) { this.noClimb = this.climbKey(); this.endDetour(); this.noWay(); return; }
+        this.hopTo(L.landing, d.name, 'no way on foot', true);
+        return;
+      }
       if (left < 24 || this.clock - this.longSince > DETOUR_PATIENCE) {
         // Near the end: the chart planner takes it from here (a goal with no way to it says so).
         // [mountains-wide] Only a goal inside the grid and well beyond the chart from the plan's end: the
@@ -3085,13 +3247,13 @@ export class World {
       }
       return;
     }
-    if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') { const to = goal ?? this.intendedPoint(300); L.request(p, to, this.detourSide, !!goal, this.avoidFor(to)); }
+    if (L.state === 'idle' && (this.detourSide || this.bent || this.clock < this.wantLong) && this.pathFor === 'course') { const to = goal ?? this.intendedPoint(300); L.request(p, to, this.detourSide, !!goal, this.avoidFor(to), this.routeWater(to), this.climbOver(to)); }
     else if (L.state === 'idle' && goal && !this.hold && this.clock >= this.reliefFree) {
       // [mountains-wide] The way on climbs a range: plan the long route now, round it unless the pass is quicker.
       const climbs = this.reliefAhead(goal);
       this.reliefFree = this.clock + (climbs ? RELIEF_EVERY : 5);
       if (climbs) {
-        L.request(p, goal, 0, true, this.avoidFor(goal));
+        L.request(p, goal, 0, true, this.avoidFor(goal), this.routeWater(goal), this.climbOver(goal));
         this.decide('long', 'the way on climbs a range: plan the long route (round it unless the pass is quicker)');
       }
     }
@@ -3125,6 +3287,19 @@ export class World {
     while (this.deadEnds.length > 48) this.deadEnds.shift();
     this.decide('long', `the way back leads where the last route started: its end is a dead end, kept off from now on (${this.deadEnds.length})`);
   }
+  /** Water on the long route: deep water is a wall without its boat, but the open sea is none on the way to another landmass (seaInWay takes over at the shore). */
+  private routeWater(goal: V3): RouteWater {
+    const seed = this.game.seed;
+    return { v: this.game.world!.vehicles, sea: this.afloatOk || !seaGridReady(seed) || landOf(seed, this.pos) !== landOf(seed, goal) };
+  }
+  /** The rock on the way to a real destination may be climbed over (LongRoute request's `over`), unless that was refused (mayHop). */
+  private climbOver(goal: V3) {
+    const d = this.game.world!.dest;
+    return !!d && Array.isArray(d.p) && !this.hold && !d.id.startsWith('explore') && d.id !== EXPLORE_GO && this.noClimb !== this.climbKey() && angle(d.p, goal) * RADIUS < 1;
+  }
+  private noClimb = '';
+  /** (With another boat it may be another matter.) */
+  private climbKey() { const w = this.game.world!, v = w.vehicles; return `${w.dest?.id}:${v?.canoe ?? 0}${v?.ship ?? 0}`; }
   /** Dead ends on the way to `goal` (noteDeadEnd). */
   private avoidFor(goal: V3) {
     const now = Date.now();
@@ -3279,11 +3454,13 @@ export class World {
   /** Log a re-evaluated state only when it changes (`key`: which state). */
   private decideNote(key: string, kind: string, msg: string) { this.dlog.note(key, kind, msg, this.dlogAt()); }
 
-  private noWay() {
+  /** `sea`: it is the sea that stops the party, no rock to climb over. */
+  private noWay(sea = false) {
+    if (this.over) return;   // being helped over already
     this.decide('noway', `no way on foot to ${this.game.world!.dest?.name ?? 'the goal'}: stop as close as possible`);
     const w = this.game.world!, d = w.dest;
     this.path = []; this.detourSide = 0; this.bent = false;
-    this.longRoute?.cancel(); this.longOn = false;
+    this.longRoute?.cancel(); this.longOn = false; this.nextLeg?.cancel(); this.longAgain = 0;
     if (!d) return;
     // Exploring: a waypoint with no way to it is simply skipped (the picker remembers it).
     if ((d.id.startsWith('explore') || d.id === EXPLORE_GO) && w.explore) {
@@ -3293,6 +3470,8 @@ export class World {
     }
     // Near enough (NEAR_GOAL): as close as the ground allows is there; a place to go into is gone into.
     if (angle(d.p, this.pos) * RADIUS <= LAST_STRETCH && this.enterDest(d.id)) return;
+    // Rock all round it: the party climbs over (deep water it has no boat for still stops it: mayHop).
+    if (!sea && this.helpOver(d, d.p, `no way on foot to ${d.name}`, true)) return;
     if (this.noWayFor !== d.id) {
       this.noWayFor = d.id;
       this.signals.toast({ title: 'No way through', detail: `Mountains wall off ${d.name}. The party stopped as close as it could get.`, tap: true });
@@ -3995,7 +4174,7 @@ export class World {
   /** The next try of the sea ladder (ports.ts nextSeaTry) for d; out of tries: as near as it gets (noWay). */
   private nextSeaWay(d: NonNullable<WorldSave['dest']>) {
     const f = this.sailForce?.id === d.id ? this.sailForce : (this.sailForce = { id: d.id, tries: 0, best: angle(this.pos, d.p) * RADIUS });
-    if (!nextSeaTry(this.game.seed, f, this.pos, d.p)) { this.decide('sea', `the sea is in the way to ${d.name} and every way by ship is tried`); this.noWay(); return; }
+    if (!nextSeaTry(this.game.seed, f, this.pos, d.p)) { this.decide('sea', `the sea is in the way to ${d.name} and every way by ship is tried`); this.noWay(true); return; }
     this.sea = null; this.waterKey = '';
     if (freeSail(f)) {
       this.decide('sea', `the sea is in the way to ${d.name} and no harbour route works: the ship shadows the party along the coast`);

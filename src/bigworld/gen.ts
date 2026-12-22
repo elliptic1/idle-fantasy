@@ -590,6 +590,26 @@ export function walkSample(seed: number, face: number, i: number, j: number, out
   if (list.length) out.tile = stampOne(list, face, i, j, out.tile as Tile);
   return out;
 }
+/**
+ * The ground the party really walks on at tile (face, i, j): its class and altitude (tiles) exactly as the
+ * chunks have them, with the rivers, canyons, buttes, lava and structures walkSample leaves out (that one
+ * must not change: places are laid out on it). A chunk at a time (~2 ms), then cached.
+ */
+export function groundSample(seed: number, face: number, i: number, j: number, out: { tile: number; alt: number }) {
+  const cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), c = chunkTerrain(seed, face, cx, cy);
+  const k = (j - cy * CHUNK) * CHUNK + i - cx * CHUNK, list = structsOfChunk(seed, face, cx, cy);
+  out.tile = list.length ? stampOne(list, face, i, j, c.tiles[k] as Tile) : c.tiles[k];
+  out.alt = c.alt[k] / 4;
+  return out;
+}
+/** A chunk of that ground at once: tiles, and altitudes in quarter tiles, CHUNK x CHUNK by rows of j (read only: may be the cache's own). */
+export function groundChunk(seed: number, face: number, cx: number, cy: number): { tiles: Uint8Array; alt: Uint8Array } {
+  const c = chunkTerrain(seed, face, cx, cy), list = structsOfChunk(seed, face, cx, cy);
+  if (!list.length) return c;
+  const tiles = c.tiles.slice();
+  for (let k = 0; k < tiles.length; k++) tiles[k] = stampOne(list, face, cx * CHUNK + k % CHUNK, cy * CHUNK + Math.floor(k / CHUNK), tiles[k] as Tile);
+  return { tiles, alt: c.alt };
+}
 /** Trail height for a tile with fields f at p (slope sl), NaN off the trail or outside the ranges. */
 function trailAtFields(seed: number, sea: number, f: ArrayLike<number>, face: number, i: number, j: number, sl: number, gi: number, gj: number, sh: Shape = SHAPE) {
   if (!inRange(f, sea, sh)) return NaN;
@@ -2177,7 +2197,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
     }
   }
   const out: ChunkTerrain = { tiles, alt, wl, gw, gn, water };
-  if (terrainCache.size >= 160) terrainCache.delete(terrainCache.keys().next().value!);
+  if (terrainCache.size >= 256) terrainCache.delete(terrainCache.keys().next().value!);
   terrainCache.set(key, out);
   return out;
 }

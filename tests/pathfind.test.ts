@@ -144,19 +144,18 @@ test('Walk there: a destination behind a range far wider than the chart is reach
   assert.ok(!toasts.some(t => t.title === 'No way through'));
 });
 
-test('Walk there: a destination walled in by mountains -> as close as possible, then a short message', () => {
-  // The destination is in a valley ringed by mountains 25 tiles ahead.
+test('Walk there: a destination walled in by mountains -> the party climbs over and arrives', () => {
+  // The destination is in a valley ringed by mountains 25 tiles ahead: no way on foot, but the party always gets
+  // where it needs to go (Todd 2026-12-22).
   const { w, toasts, at, run } = flatWorld((di, dj) => { const d = Math.max(Math.abs(di), Math.abs(dj - 25)); return d >= 4 && d <= 6; });
   const dest = at(0, 25);
   w.setDestination({ id: 'walled', name: 'Hidden Vale', p: dest });
-  const inRock = run(120, () => !w.game.world.dest);
+  const inRock = run(180, () => !w.game.world.dest);
   assert.equal(inRock, 0);
-  assert.ok(!w.game.world.dest, 'the walk is let go');
-  const msg = toasts.filter(t => t.title === 'No way through');
-  assert.equal(msg.length, 1, 'said once');
-  assert.match(msg[0].detail, /Hidden Vale/);
-  const left = Math.acos(Math.min(1, w.pos[0] * dest[0] + w.pos[1] * dest[1] + w.pos[2] * dest[2])) * RADIUS;
-  assert.ok(left < 10, `waits by the ring (${left.toFixed(1)} tiles from the goal)`);
+  assert.ok(!w.game.world.dest, 'the walk ends');
+  assert.equal(toasts.filter(t => t.title === 'Over the rocks').length, 1, 'said once');
+  assert.ok(toasts.some(t => t.title === 'Arrived at Hidden Vale'), toasts.map(t => t.title).join());
+  assert.ok(!toasts.some(t => t.title === 'No way through'));
 });
 
 test('Free walking into a long range: the party walks along and round it, never pressed against it', () => {

@@ -256,8 +256,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (round && (angle(p, round.path[round.path.length - 1]) * RADIUS < ROUND_END || walked - roundAt > ROUND_AFTER * 3)) { round = null; roundAt = walked; }
     if (!round && walked - roundAt > ROUND_AFTER) {
       const r = new LongRoute(seed);
-      r.request(p, to, 0, true);
-      for (let k = 0; k < 400 && !r.step(1e9, 300); k++);
+      r.request(p, to, 0, true, [], gating ? { v: veh, sea: !!w.voyage || free() } : null);
+      for (let k = 0; k < 2000 && !r.step(1e9, 300); k++);   // (the whole window is 480 x 480 tiles, some looked at twice)
       round = r.state === 'ready' && r.path.length > 1 ? r : null;
       roundAt = walked;
     }
