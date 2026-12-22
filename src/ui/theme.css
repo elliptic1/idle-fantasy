@@ -239,6 +239,7 @@ select option { background: #1a2a80; color: var(--text); }
 /* ---- PixelModal ------------------------------------------------------------------------ */
 .px-modal-back {
   position: absolute; inset: 0; z-index: 30; display: grid; place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);  /* a definite row, so the window's max-height holds and its body scrolls */
   padding: calc(var(--sa-top) + 4 * var(--px)) calc(var(--sa-right) + 4 * var(--px)) calc(var(--sa-bottom) + 4 * var(--px)) calc(var(--sa-left) + 4 * var(--px));
   background: #05061acc;
 }
