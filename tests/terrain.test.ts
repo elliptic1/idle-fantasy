@@ -2,12 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALT_MAX, BIOME, biomeAt, BLOCKED, CHUNK, coarseElevation, generateChunk, HC, hydroCell, LAKE_ACC, planet, RIVER_ACC, snowLine, Tile, tileAt, TILE_KINDS, TILE_SPEED, WATER } from '../src/bigworld/gen';
 import { ELDER_CHANCE, ELDER_MIN, ELDERS, MOUNTAIN, pickFauna, WATERSIDE, type FaunaInput } from '../src/bigworld/fauna';
+import { lineClear } from '../src/bigworld/path';
 import { N, norm, tileOf } from '../src/bigworld/sphere';
 
 const spawnCell = (seed: number) => {
   const t = tileOf(planet(seed).spawn);
   return { face: t.face, ci: Math.floor(t.i / CHUNK), cj: Math.floor(t.j / CHUNK), hi: Math.floor(t.i / HC), hj: Math.floor(t.j / HC) };
 };
+
+test('the canyon ramp crosses a slope that used to end at a cliff', () => {
+  const { tiles, alt } = generateChunk(7, 5, 21351, 20161);
+  const y = 22, left = 6, right = 8;
+  assert.ok(alt[y * CHUNK + right] > alt[y * CHUNK + left]);
+  assert.ok(lineClear(tiles, CHUNK, left + 0.5, y + 0.5, right + 0.5, y + 0.5, alt));
+});
 
 test('rivers flow downhill to the sea; lakes fill depressions and spill onward (design §2.5.2)', () => {
   let rivers = 0, toSea = 0, lakes = 0;

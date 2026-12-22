@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { campById, campsOf, HEARTH_ID } from '../src/bigworld/camps';
 import { BLOCKED, terrain, WATER } from '../src/bigworld/gen';
 import { unstuckSpot } from '../src/bigworld/migrate';
 import { DecideLog } from '../src/bigworld/decide-log';
@@ -139,4 +140,29 @@ test('unstuckSpot: open dry ground, outside the stuck circle, toward the preferr
     const v = [q![0] - p[0], q![1] - p[1], q![2] - p[2]];
     assert.ok(v[0] * f[0] + v[1] * f[1] + v[2] * f[2] > 0, `seed ${seed}: landed behind the preferred way`);
   }
+});
+
+test('emergency escape clears held steering and returns to the last unlocked checkpoint immediately', () => {
+  const s = setup(7);
+  const camp = campsOf(7).find(c => c.ring === 1)!;
+  s.g.world!.camps!.push(camp.id);
+  s.g.world!.lastCamp = camp.id;
+  s.w.walkTo('test:camp', camp.name, camp.p);
+  s.w.headToward(camp.p, camp.name, true, {});
+  assert.ok(s.w.steerHold);
+  s.W.battle = {};
+  assert.equal(s.w.emergencyEscape(), null);
+  assert.ok(s.w.destination);
+  s.W.battle = null;
+  assert.equal(s.w.emergencyEscape()?.id, camp.id);
+  assert.deepEqual(s.w.pos, camp.p);
+  assert.equal(s.w.steerHold, null);
+  assert.equal(s.w.destination, null);
+});
+
+test('emergency escape falls back to Hearth Camp for a save without a valid checkpoint', () => {
+  const s = setup(7);
+  s.g.world!.lastCamp = 'camp:invalid';
+  assert.equal(s.w.emergencyEscape()?.id, HEARTH_ID);
+  assert.deepEqual(s.w.pos, campById(7, HEARTH_ID)!.p);
 });

@@ -108,7 +108,7 @@ import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe } from './bigworld/offline';
-import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensureCamps, fallbackCamp, isCampId, respawnCamp, unlockCamp, type Camp } from './bigworld/camps';
+import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, respawnCamp, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
@@ -1130,6 +1130,32 @@ export class World {
     const to = this.campFallback;
     if (!to || this.warpBlocker(to.id)) return false;
     return this.fastTravel(to.id);
+  }
+
+  emergencyEscapeBlocker(): string | null {
+    if (this.inside) return 'Head back outside first.';
+    if (this.aboard || this.flight) return 'Land first to use Emergency escape.';
+    if (this.battle || this.defeat || this.travel || this.resting || this.campScene.shown
+      || this.opening || this.vscene || this.arrival || this.chat || this.lookout) return 'Wait for the current activity to finish.';
+    return null;
+  }
+
+  /** Return to a known checkpoint without passing through the terrain that trapped the party. */
+  emergencyEscape(): Camp | null {
+    if (this.emergencyEscapeBlocker()) return null;
+    const w = this.game.world!, from = this.pos;
+    const last = w.lastCamp && campUnlocked(w, w.lastCamp) ? campById(this.game.seed, w.lastCamp) : undefined;
+    const camp = last ?? campById(this.game.seed, HEARTH_ID);
+    if (!camp) return null;
+
+    this.clearDestination();
+    this.endHold('emergency escape');
+    this.manualUntil = 0;
+    this.endDetour(); this.healGoal = null; this.campDetour = null; this.seekTarget = null;
+    this.stuckLevel = 0; this.stuckRef = this.stuckLong = null; this.unstuck = null;
+    this.steepHold = 0; this.noWayFor = '';
+    this.jump(camp.p, angle(camp.p, from) * RADIUS > 1 ? bearingTo(camp.p, from) : tangent(camp.p, w.f));
+    return camp;
   }
 
   /** Why Hurry (gems skip travel time) cannot run right now, or null if it can. */

@@ -1711,9 +1711,9 @@ const CANYON_SCALE = 460, CROSS_SCALE = 80;
 /** Half-width (tiles) of a canyon, its greatest depth and the lift of its plateau (tiles). */
 export const CANYON_H = 15, CANYON_D = 17, CANYON_UP = 12;
 /** A crossing's ramp: fully ramped within CROSS_CORE tiles of its line, back to the walls over CROSS_BLEND more. */
-const CROSS_CORE = 4, CROSS_BLEND = 4;
+const CROSS_CORE = 7, CROSS_BLEND = 7;
 /** The ramp runs from the floor (s = RAMP_S0) to past the rim (s = RAMP_S1): no steeper than CANYON_D / ((RAMP_S1 - RAMP_S0) CANYON_H). */
-const RAMP_S0 = 0.1, RAMP_S1 = 1.4;
+const RAMP_S0 = 0.1, RAMP_S1 = 1.6;
 export const RAMP_GRADE = CANYON_D / ((RAMP_S1 - RAMP_S0) * CANYON_H);
 /** The stepped wall: depth share P at s (0 middle .. 1 rim): floor, a wall, a terrace, a wall, a terrace, a wall. */
 const STEP_S = [0, 0.26, 0.34, 0.58, 0.65, 0.86, 0.94], STEP_P = [1, 1, 0.64, 0.58, 0.3, 0.25, 0];

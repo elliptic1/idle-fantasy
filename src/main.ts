@@ -2522,6 +2522,32 @@ function updateRows(): HTMLElement[] {
   });
   return [info, status, again];
 }
+function showEmergencyEscape() {
+  const why = world.emergencyEscapeBlocker();
+  if (why) {
+    showNotice({ title: 'Emergency escape unavailable', detail: why });
+    return;
+  }
+  sheet.close();
+  const m = PixelModal('Emergency escape');
+  m.body.append(
+    node('p', '', 'Return to your last checkpoint or Hearth Camp for free. This ends your current route.'),
+    button('Return to camp', 'nav-action', () => {
+      const camp = world.emergencyEscape();
+      m.close();
+      if (!camp) {
+        showNotice({ title: 'Emergency escape unavailable', detail: world.emergencyEscapeBlocker() ?? 'Try again in a moment.' });
+        return;
+      }
+      quests?.system.setAutopilot(false);
+      mapSpot = null;
+      save();
+      refreshHud();
+      if (native) void rescheduleNotifications(game);
+      showNotice({ title: `Escaped to ${camp.name}`, detail: "Your party is back on safe ground.", tone: 'region' });
+    }),
+  );
+}
 function showSettings() {
   showSheet('settings', 'Settings');
   const body = node('div', 'settings-body');
@@ -2531,6 +2557,7 @@ function showSettings() {
   };
   if (native) body.append(...updateRows());   // version, build and the last Play update answer sit at the top
   body.append(
+    button('Emergency escape', 'nav-action', showEmergencyEscape),
     button('Share Idle Fantasy ↗', 'nav-action', () => {
       const url = 'https://toddbsmith.com/idle-fantasy/';
       if (native) window.location.assign(url);
