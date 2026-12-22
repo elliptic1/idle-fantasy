@@ -93,13 +93,19 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #gate[data-danger="high"] { color: var(--danger); }
 
 /* ---- encounter label, toasts, one-time hints ----------------------------------------------- */
+/* Just under the HUD, never over the fight (Todd 2026-12-22). The side insets keep it off the HUD tools
+   (34px + their touch margin) and centred on the screen; a long boss line wraps. */
 .encounter {
-  position: absolute; top: 52%; left: 50%; max-width: 92%; transform: translate(-50%, -50%);
-  padding: var(--px) calc(4 * var(--px));
+  --side: calc(max(var(--sa-left), var(--sa-right)) + var(--pad) + 52px);
+  position: absolute; top: calc(100% + 2 * var(--px)); left: var(--side); right: var(--side);
+  width: fit-content; margin-inline: auto; padding: var(--px) calc(4 * var(--px));
   text-align: center; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  overflow-wrap: anywhere; text-wrap: balance; pointer-events: none;
 }
-.encounter.battle { top: 33%; color: #ffd8c8; }
+.encounter.battle { color: #ffd8c8; }
+/* The label has the spot under the HUD while it shows: the FPS readout drops below, a fading chest cue goes. */
+.encounter:not([hidden]) ~ .fps-meter { top: calc(100% + 80px); }
+.encounter:not([hidden]) ~ .spot-cue { visibility: hidden; }
 .encounter.boss { --win: var(--win-red); border-image-source: var(--frame-red); color: var(--gold-hi); }
 /* A spotted chest: a small chip just under the HUD, never in the middle of the view; fades by itself. */
 .spot-cue {
