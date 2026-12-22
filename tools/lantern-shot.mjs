@@ -25,7 +25,7 @@ try {
   await page.waitForFunction(() => window.__idle.world.partyLv > 0, null, { timeout: 15000 });
   await page.waitForTimeout(1500);
   const snap = async n => {
-    console.log(n, JSON.stringify(await page.evaluate(async () => { const P = await import('/src/party.ts'), w = window.__idle.world, b = w.battle; return { swap: P.lanternState(0).k, busy: b && P.turnsBusy(b), clock: w.clock, b: b && { pause: b.pause, elapsed: b.elapsed, round: b.round, done: b.done, hp: b.hp } }; })));
+    console.log(n, JSON.stringify(await page.evaluate(async () => { const P = await import('/src/party.ts'), w = window.__idle.world, b = w.battle; return { swap: P.lanternState(0).k, busy: b && P.turnsBusy(b), clock: w.clock, lookout: !!w.lookout, defeat: !!w.defeat, vscene: !!w.vscene, opening: !!w.opening, b: b && { pause: b.pause, elapsed: b.elapsed, round: b.round, done: b.done, hp: b.hp } }; })));
     await page.screenshot({ path: `${out}/${n}.png` });
   };
   const until = f => page.waitForFunction(f, null, { timeout: 25000, polling: 30 });
