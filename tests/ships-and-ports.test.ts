@@ -11,7 +11,7 @@ import { placesOf } from '../src/bigworld/places';
 import { BLOCKED, layoutTerrain, WATER } from '../src/bigworld/gen';
 import {
   AT_DOCK, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
-  SEA_TRIES, seaGrid, seaOpts, settleShip, type SeaTries,
+  SEA_TRIES, seaGrid, seaOpts, seaRoute, settleShip, type SeaTries,
 } from '../src/bigworld/ports';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { crossesOcean, WaterKind } from '../src/bigworld/water';
@@ -386,4 +386,26 @@ test('live: under sail the ship goes round a wreck and an enemy, finds the wreck
   for (let i = 0; i < 100 && !W.battle; i++) w.update(0.1, 0);
   assert.ok(W.battle, 'fights the tapped enemy');
   assert.ok(tiles(save.p, prey.p) > 2.2, `from alongside (${tiles(save.p, prey.p)})`);
+});
+
+test('live: a voyage left ashore on an island is back on the water at once, and sails on without touching land', async () => {
+  const { floats } = await import('../src/bigworld/pilot');
+  const hs = harbours(SEED);
+  let hit: { a: typeof hs[0]; b: typeof hs[0]; route: V3[]; p: V3 } | null = null;
+  for (let i = 0; i < 40 && !hit; i++) {
+    const a = hs[i], b = hs.find(h => h !== a && h.sea === a.sea && angle(harbourAt(SEED, h).p, harbourAt(SEED, a).p) * RADIUS > 9000);
+    const route = b && seaRoute(SEED, a, b);
+    if (!b || !route || route.length < 4) continue;
+    const f = tangent(route[1], [route[2][0] - route[1][0], route[2][1] - route[1][1], route[2][2] - route[1][2]]);
+    for (let t = 20; t < angle(route[1], route[2]) * RADIUS; t += 20) { const p = walk(route[1], f, t).p; if (!floats(SEED, p)) { hit = { a, b, route: route.slice(2), p }; break; } }
+  }
+  assert.ok(hit, 'a route over an island');
+  const g = game(hit.p, harbourAt(SEED, hit.b).p), save = g.world!;
+  save.voyage = { from: { h: hit.a.id, p: harbourAt(SEED, hit.a).p }, to: { h: hit.b.id, p: harbourAt(SEED, hit.b).p }, name: hit.b.name, route: hit.route };
+  const { w, W } = await live(g);
+  assert.equal(w.travelMode, 'ship');
+  assert.ok(WATER[W.chart.tileAt(save.p)], 'on the water from the first frame');
+  const from = save.p;
+  for (let i = 0; i < 1600 && save.voyage; i++) { w.update(0.25, 0); assert.ok(WATER[W.chart.tileAt(save.p)], `afloat (${i})`); }
+  assert.ok(angle(from, save.p) * RADIUS > 200, 'sails on');
 });

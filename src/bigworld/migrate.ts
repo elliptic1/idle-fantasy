@@ -12,6 +12,7 @@ import { migrateApproach } from './exploremode';
 import { crossesOcean } from './water';
 import { crossesMoat, onForgeIsle } from './ember-isle';
 import { inPlace } from './airship';
+import { refloatVoyage } from './pilot';
 import { angle, bearingTo, turn, walk, N, norm, RADIUS, tangent, tileCenter, tileOf, type V3 } from './sphere';
 
 export const WORLD_GEN = 7;
@@ -53,6 +54,7 @@ export function migrateWorld(g: { seed: number; world?: WorldSave }): boolean {
 export function rescueParty(seed: number, w: WorldSave | undefined, keepDest = false): boolean {
   if (!w || !Array.isArray(w.p) || w.inside) return false;
   try {
+    if (w.voyage) return refloatVoyage(seed, w) > 0;   // under sail: back on the water, never to dry ground
     const p = norm(w.p as V3), t = tileOf(p);
     const here = tileAt(seed, t.face, t.i, t.j);
     if (!BLOCKED[here] && openArea(seed, t.face, t.i, t.j)) return false;

@@ -9,6 +9,7 @@ import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
+import { refloatVoyage } from './pilot';
 import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
@@ -380,8 +381,13 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   /** One stretch of sailing (no fights); true once docked (the ship stays at that harbour). */
   const sailOff = (tiles: number) => {
     const v = w.voyage!, left = routeTiles(p, v.route), r = sailOn(v, p, tiles);
-    const d = r.docked ? left : tiles;
+    let d = r.docked ? left : tiles;
     p = r.p; if (r.f) f = r.f;
+    if (!r.docked) {   // never left ashore on an island its straight course crosses
+      const at = { p, f, voyage: v };
+      d += refloatVoyage(seed, at);
+      p = at.p; f = at.f;
+    }
     out.sailed = (out.sailed ?? 0) + d; out.walked += d;
     if (!r.docked) return false;
     w.ship = { ...v.to }; w.voyage = undefined;

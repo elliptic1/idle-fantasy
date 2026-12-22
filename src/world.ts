@@ -126,6 +126,7 @@ import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { HULL, Seaway, type Hazard } from './bigworld/seaway';
+import { atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
@@ -675,7 +676,10 @@ export class World {
   private shipManual = false;
   /** Round landmarks and enemies in the water (seaway.ts). */
   private seaway = new Seaway();
-  /** Seconds the live voyage has been held up by the coast (sail: then it sails straight on). */
+  /** The way round the land ahead (pilot.ts): the search under way, and where the ship last looked. */
+  private pilotRun: { route: V3[]; run: ReturnType<typeof pilotSteps>; hold: V3 | null } | null = null;
+  private pilotAt: V3 | null = null;
+  /** Seconds the live voyage has been held up by the coast (sail: then it looks for another way). */
   private sailHeld = 0;
   /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
   private trip: { key: string; plan: Trip } | null = null;
@@ -3744,7 +3748,7 @@ export class World {
     const w = this.game.world!;
     w.voyage = voyageOf(this.game.seed, plan);
     w.ship = undefined;
-    this.sea = null; this.seaHit = null; this.dockNear = null; this.sailHeld = 0;
+    this.sea = null; this.seaHit = null; this.dockNear = null; this.sailHeld = 0; this.pilotRun = null; this.pilotAt = null;
     this.enemy = null; this.treasure = null; this.path = []; this.wander = null; this.endDetour();
     this.resting = false; this.waterKey = '';
     this.boat = true; this.vessel = 'ship'; this.boatT = 0;
@@ -3787,9 +3791,48 @@ export class World {
     this.game.world!.f = f;
   }
   /**
-   * Under sail: along the voyage's waypoints, round any coast on the way (the grid behind the route is
-   * coarse); held up by the coast for a while, it sails straight on (ports.ts sailOn), so a voyage
-   * always gets in. At the far harbour the ship docks.
+   * Leads the voyage round the land ahead (pilot.ts), a few milliseconds a frame. False while the ship has
+   * to wait for it. Shut in with no way out by water (a lagoon the coarse sea chart takes for open sea),
+   * the ship is put on the open water beyond the land: never sailed over it, and a voyage always gets in.
+   */
+  private pilotSea(): boolean {
+    const w = this.game.world!, v = w.voyage!, seed = this.game.seed;
+    if (!floats(seed, w.p)) {
+      this.pilotRun = null;
+      if (atEnds(v, w.p)) return true;
+      if (refloatVoyage(seed, w)) { this.decide('sea', 'the ship was ashore: back on the water'); this.relocate(w.p, w.f, true); }
+      return true;
+    }
+    if (v.route.length < 2) return true;
+    if (this.pilotRun?.route !== v.route) this.pilotRun = null;
+    if (!this.pilotRun) {
+      if (this.pilotAt && angle(this.pilotAt, w.p) * RADIUS < PILOT_EVERY) return true;
+      this.pilotRun = { route: v.route, run: pilotSteps(seed, w.p, v.route.slice()), hold: null };
+    }
+    const pr = this.pilotRun, until = performance.now() + 4;
+    for (;;) {
+      const s = pr.run.next();
+      if (!s.done) {
+        pr.hold = s.value;
+        if (performance.now() < until) continue;
+        return angle(w.p, pr.hold) * RADIUS > 1;
+      }
+      this.pilotRun = null;
+      this.pilotAt = w.p;
+      if (s.value) { v.route = s.value; return true; }
+      const got = refloat(seed, w.p, v.route, true);
+      this.decide('sea', `no way by water past the land ahead: ${got ? `on to open water ${Math.round(got.tiles)} tiles on` : `in to ${v.name}`}`);
+      if (got) { v.route = got.route; w.p = got.p; } else { w.p = v.route[v.route.length - 2]; v.route = v.route.slice(-1); }
+      this.pilotAt = null;
+      this.relocate(w.p, bearingTo(w.p, v.route[0]), true);
+      this.signals.toast({ title: 'Through the islands', detail: 'The crew finds a passage, and the ship comes out beyond the land.', tone: 'region' });
+      return true;
+    }
+  }
+
+  /**
+   * Under sail: along the voyage's waypoints, led round the land on the way (pilotSea: the chart behind
+   * the route is coarse), never over it. At the far harbour the ship docks.
    */
   private sail(dt: number, steer = 0) {
     const w = this.game.world!, v = w.voyage!;
@@ -3809,7 +3852,7 @@ export class World {
       return;
     }
     if (this.shipManual) {
-      this.shipManual = false; this.sailHeld = 0;
+      this.shipManual = false; this.sailHeld = 0; this.pilotAt = null;
       const here = atSea(this.game.seed, w.p) ?? anchorage(this.game.seed, w.p), to = harbourOf(this.game.seed, v.to);
       const route = here && to ? seaRoute(this.game.seed, here, to) : null;
       if (route) {
@@ -3819,29 +3862,26 @@ export class World {
       }
       this.decide('sea', `steered at sea: ${route ? `a new course to ${v.name}` : `back to the old course to ${v.name}`}`);
     }
+    // After an enemy (tapped, wanted by a quest, or a rare): make for it; the fight starts alongside (explore).
+    const prey = this.enemy && !this.enemy.left && !this.passingUp(this.enemy) ? this.enemy.p : null;
+    if (prey) { this.pilotRun = null; this.pilotAt = null; } else if (!this.pilotSea()) return;
     while (v.route.length > 1 && angle(w.p, v.route[0]) * RADIUS < 2) v.route.shift();
     // A waypoint in the room of something the ship goes round counts as passed once it is alongside.
     const hazards = this.seaHazards();
     while (v.route.length > 1 && hazards.some(h => angle(h.p, v.route[0]) * RADIUS <= h.r && angle(w.p, v.route[0]) * RADIUS < h.r * 2 + 1)) v.route.shift();
-    // After an enemy (tapped, wanted by a quest, or a rare): make for it; the fight starts alongside (explore).
-    const prey = this.enemy && !this.enemy.left && !this.passingUp(this.enemy) ? this.enemy.p : null;
     const target = prey ?? v.route[0] ?? v.to.p;
     if (!prey && v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
     const step = SPEED * SHIP_SPEED * dt;
     const f = this.seaway.course(w.p, tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]), hazards, this.dryAt, dt, angle(w.p, target) * RADIUS);
     let next = walk(w.p, f, Math.min(step, angle(w.p, target) * RADIUS));
     // Keep off the land between the harbours (at either end the ship comes in to the dock).
-    const ends = angle(w.p, v.from.p) * RADIUS < 12 || angle(w.p, v.to.p) * RADIUS < 12;
     const dry = this.dryAt;
-    if (!ends && this.sailHeld < 6 && dry(next.p)) {
+    if (!atEnds(v, w.p) && dry(next.p)) {
       this.sailHeld += dt;
       const round = [0.5, -0.5, 1, -1, 1.5, -1.5].map(a => walk(w.p, turn(w.p, f, a), step)).find(n => !dry(n.p));
-      if (!round) return;   // boxed in: a few seconds of this and it sails straight on
+      if (this.sailHeld > 6) { this.sailHeld = 0; this.pilotAt = null; if (prey) this.enemy = null; }   // look for another way from here
+      if (!round) return;
       next = round;
-    } else if (this.sailHeld >= 6) {
-      // Sailing straight on past the coast that held it up: until it is out over open water again.
-      if (!dry(next.p)) this.sailHeld = Math.max(0, this.sailHeld - dt * 0.5);
-      if (this.sailHeld > 6 && !dry(w.p)) this.sailHeld = 0;
     } else this.sailHeld = Math.max(0, this.sailHeld - dt * 0.25);
     w.p = next.p; w.f = next.f;
     this.game.distance += step * 4;
