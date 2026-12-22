@@ -16,10 +16,10 @@ const MAX = 96, MIN = 1;
 
 // ---- (a) the world <-> full-screen map state machine -----------------------------------------
 
-test('enter: a pull-out settled past MAP_ENTER (beyond bird\'s-eye) opens the map, short of it does not', () => {
+test('enter: a pull-out settled past MAP_ENTER (beyond the sky view) opens the map, short of it does not', () => {
   const { h } = rig();
-  assert.ok(MAP_ENTER > LEVEL.bird && MAP_ENTER < LEVEL.map, 'the enter threshold lies past the closest scout stop');
-  assert.equal(h.wantsMap(LEVEL.bird), false);
+  assert.ok(MAP_ENTER > LEVEL.sky && MAP_ENTER < LEVEL.map, 'the enter threshold lies past the closest scout stop');
+  assert.equal(h.wantsMap(LEVEL.sky), false);
   assert.equal(h.wantsMap(MAP_ENTER - 0.01), false);
   assert.equal(h.wantsMap(MAP_ENTER + 0.01), true);
   h.opened();
@@ -55,10 +55,10 @@ test('no flicker: fingers wobbling around either threshold never switch back and
     const f = i % 2 ? 1.3 : 1 / 1.25;
     assert.equal(h.mapZoom(MAX, MAX * f, MAX, MIN).exit, false, `wobble ${i}`);
   }
-  // A real pinch in leaves; the world lands at bird's-eye (level 2), well under MAP_ENTER, and a pull
+  // A real pinch in leaves; the world lands at sky view (level 3), well under MAP_ENTER, and a pull
   // wobbling there - even past the threshold - is refused until the cooldown has run out.
   assert.equal(h.mapZoom(MAX, MAX * (MAP_EXIT + 0.1), MAX, MIN).exit, true);
-  assert.ok(MAP_ENTER - LEVEL.bird >= 0.3, 'the way back lands clearly under the enter threshold');
+  assert.ok(MAP_ENTER - LEVEL.sky >= 0.3, 'the way back lands clearly under the enter threshold');
   for (let k = 0; k < 8; k++) { clock.t += MAP_COOLDOWN / 10; assert.equal(h.wantsMap(MAP_ENTER + (k % 2 ? 0.05 : -0.05)), false, `pull ${k}`); }
   clock.t += MAP_COOLDOWN;
   assert.equal(h.wantsMap(MAP_ENTER - 0.05), false);
@@ -87,19 +87,19 @@ test('cooldown: each switch refuses the other way for MAP_COOLDOWN; closing the 
 test('the scout camera asks for the map only past MAP_ENTER, and not again during the cooldown', () => {
   const run = (s: ScoutCam, secs: number) => { let opened = 0; for (let t = 0; t < secs; t += 1 / 30) { s.step(1 / 30); if (s.takeMap()) opened++; } return opened; };
   const s = new ScoutCam();
-  s.set('bird', true);
-  s.nudge(MAP_ENTER - LEVEL.bird - 0.05); s.release();
-  assert.equal(run(s, 2), 0, 'just short of the threshold settles back on bird\'s-eye');
-  assert.equal(s.stop, 'bird');
+  s.set('sky', true);
+  s.nudge(MAP_ENTER - LEVEL.sky - 0.05); s.release();
+  assert.equal(run(s, 2), 0, 'just short of the threshold settles back on the sky view');
+  assert.equal(s.stop, 'sky');
   s.nudge(0.6); s.release();
   assert.equal(run(s, 2), 1, 'past it: the map, once');
   assert.equal(s.handoff.mode, 'map');
-  // Pinched back in: bird's-eye, and an immediate pull out again stays in the world.
+  // Pinched back in: sky view, and an immediate pull out again stays in the world.
   s.handoff.mapZoom(MAX, MAX * 2, MAX, MIN);      // still cooling from the open: no exit
   assert.equal(s.handoff.mode, 'map');
   s.fromMap();
   assert.equal(s.handoff.mode, 'world');
-  assert.equal(s.stop, 'bird');
+  assert.equal(s.stop, 'sky');
   s.nudge(1); s.release(); s.step(1 / 30);
   assert.equal(s.takeMap(), false);
 });

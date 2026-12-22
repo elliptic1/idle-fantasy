@@ -1,5 +1,5 @@
 // t419u: the scout camera. Pinch out (or a two-finger drag up) climbs walking -> hilltop -> bird's-eye
-// -> the map; the map zoomed back in returns to bird's-eye; a fight brings it down, and after it, back up.
+// -> sky -> the map; the map zoomed back in returns to the sky view; a fight brings it down, and after it, back up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RESUME_WAIT, layoutLabels, ScoutCam, scoutCamera, scoutReach } from '../src/bigworld/scoutcam';
@@ -16,19 +16,24 @@ test('camera states: walking <-> hilltop <-> bird\'s-eye <-> map', () => {
   // Again: bird's-eye.
   s.nudge(1.1); s.release(); run(s, 2);
   assert.equal(s.stop, 'bird'); assert.equal(s.level, 2);
-  // Past bird's-eye: the map is asked for once, and the world behind it is back on the walking
+  // Higher again: the sky view (Todd 2026-12-22).
+  s.nudge(1.1); s.release(); run(s, 2);
+  assert.equal(s.stop, 'sky'); assert.equal(s.level, 3);
+  // Past sky: the map is asked for once, and the world behind it is back on the walking
   // stop at once (leaving the map by Back or a tab shows the normal view, 2026-12-10 bug fix).
   s.nudge(0.8); s.release();
   let opened = 0;
   for (let t = 0; t < 2; t += 1 / 30) { s.step(1 / 30); if (s.takeMap()) opened++; }
   assert.equal(opened, 1);
   assert.equal(s.stop, 'walk'); assert.equal(s.level, 0); assert.equal(s.up, false); assert.equal(s.overlay, 0); assert.equal(s.fade, 0);
-  // Zooming the map back in: bird's-eye.
+  // Zooming the map back in: the sky view.
   s.set('walk', true); s.fromMap();
-  assert.equal(s.stop, 'bird');
+  assert.equal(s.stop, 'sky');
   s.nudge(-1); s.release(); run(s, 1);      // the rest of the map pinch is ignored
-  assert.equal(s.stop, 'bird');
+  assert.equal(s.stop, 'sky');
   // Pinch back in: down a stop at a time.
+  s.nudge(-1); s.release(); run(s, 2);
+  assert.equal(s.stop, 'bird');
   s.nudge(-1); s.release(); run(s, 2);
   assert.equal(s.stop, 'hill');
   s.nudge(-1.2); s.release(); run(s, 2);
@@ -75,7 +80,9 @@ test('the climb: hilltop ~4x higher and looking farther, bird\'s-eye high at ~45
   assert.ok(hill.h / w.h > 3.5 && hill.h / w.h < 5, `hill ${hill.h / w.h}x`);
   assert.ok(bird.h > hill.h * 2);
   assert.ok(Math.abs(Math.atan2(bird.h, bird.dp) * 180 / Math.PI - 45) < 0.5);
-  for (const c of [w, hill, bird]) assert.ok(Math.abs(rowAt(c, c.dp) - PARTY_Y) < 0.5);
+  const sky = scoutCamera(w, 3);
+  assert.ok(sky.h > bird.h * 2.2, 'the sky view is well over twice as high again');
+  for (const c of [w, hill, bird, sky]) assert.ok(Math.abs(rowAt(c, c.dp) - PARTY_Y) < 0.5);
   // Farther ground stays on screen higher up: the row of ground 300 tiles ahead rises.
   const at = (c: typeof w) => rowAt(c, c.dp + 300);
   assert.ok(at(hill) > at(w) - 1);
@@ -84,7 +91,7 @@ test('the climb: hilltop ~4x higher and looking farther, bird\'s-eye high at ~45
   assert.ok(r2.far > r0.far * 1.8 && r2.fog > r0.fog * 2 && r2.farStep > r0.farStep);
   // Smooth: every in-between level gives a camera between its neighbours.
   let last = w.h;
-  for (let l = 0.1; l <= 2.001; l += 0.1) { const h = scoutCamera(w, l).h; assert.ok(h >= last - 1e-9); last = h; }
+  for (let l = 0.1; l <= 3.001; l += 0.1) { const h = scoutCamera(w, l).h; assert.ok(h >= last - 1e-9); last = h; }
 });
 
 test('floating labels: the destination first, no overlaps, at most max', () => {
@@ -113,7 +120,7 @@ test('leaving the map any way but the pinch back in: the walking view at once, n
   }
   // Mid-climb into the map (the handoff), then closed with Back: still the walking view.
   const s = new ScoutCam();
-  s.set('bird', true); s.nudge(0.9); s.release();
+  s.set('sky', true); s.nudge(0.9); s.release();
   for (let t = 0; t < 2 && !s.takeMap(); t += 1 / 60) s.step(1 / 60);
   s.step(1 / 60);
   assert.equal(s.level, 0); assert.equal(s.up, false);
