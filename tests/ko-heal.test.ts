@@ -14,7 +14,7 @@ import { campsOf, unlockCamp } from '../src/bigworld/camps';
 import { homeSpring, springsInChunk } from '../src/bigworld/springs';
 import { homeOf } from '../src/bigworld/places';
 import { planet } from '../src/bigworld/gen';
-import { angle, RADIUS, tangent, tileOf, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 
 const noop = () => {};
 const any: unknown = new Proxy(noop, { get: (_t, k) => k === Symbol.toPrimitive ? () => 0 : any, apply: () => any, set: () => true });
@@ -227,7 +227,7 @@ test('fairy springs: a few near home (one a short walk out), chunk places that r
   assert.equal(v.ko[1], true, 'the spring is refilling');
 });
 
-test('full wipe: wake at the last castle camp visited, everyone up, 10% of the gold lost, a short toast', () => {
+test('full wipe: wake at the nearest camp, everyone up, 10% of the gold lost, a short toast', () => {
   const { g, w, W, toasts } = world();
   // Strong enough for the ring-1 lands, so that camp is a fair place to wake (else the old nearest-safe rule).
   g.heroes.forEach(h => { h.level = 20; }); g.gear.forEach(r => { r.tier = 3; });
@@ -236,14 +236,14 @@ test('full wipe: wake at the last castle camp visited, everyone up, 10% of the g
   W.jump(camp.p, tangent(camp.p, [0, 0, 1]));
   W.checkPlaces();
   assert.equal(g.world!.lastCamp, camp.id, 'the camp is the save point');
-  // Off somewhere else (still easy lands), then everybody falls.
-  const town = homeOf(g.seed);
-  W.jump(town.p, tangent(town.p, [0, 0, 1]));
+  // A little way on, everybody falls (Todd 2026-12-22: the party wakes at the nearest camp).
+  const on = walk(camp.p, tangent(camp.p, [0, 0, 1]), 40);
+  W.jump(on.p, on.f);
   g.gold = 1000;
   W.wipe();
   for (let f = 0; f < 30 * 6 && W.defeat; f++) w.update(1 / 30, 0);
   assert.equal(W.defeat, null);
-  assert.ok(tiles(w.pos as V3, camp.p) < 2, 'woke at the last camp visited');
+  assert.ok(tiles(w.pos as V3, camp.p) < 2, 'woke at the nearest camp');
   assert.equal(g.gold, 900, 'a tenth of the gold lost');
   const v = V.vitalsOf(g);
   assert.ok(v.ko.every(k => !k) && v.hp.every(h => h < E.REST_UNTIL), 'everyone up, weak');

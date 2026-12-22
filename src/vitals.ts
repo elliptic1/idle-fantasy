@@ -9,7 +9,7 @@
 //  - Between fights healers cast Cure on the wounded with MP (MP_WALK regenerates slowly while
 //    walking); potions are drunk by a hero in trouble when no Cure is coming; inns heal the living.
 //  - Survivors drag the KO'd on a sled (sled.ts); the party walks DRAG_STEP slower per KO'd hero.
-//  - A full wipe: the party wakes at its last castle camp, everyone back up, WIPE_GOLD of carried gold lost.
+//  - A full wipe: the party wakes at the nearest camp (offline.ts respawnPoint), everyone back up, WIPE_GOLD of carried gold lost.
 import { REST_AT, REST_RATE, REST_UNTIL, type Game } from './economy';   // (used inside functions only: economy imports this module)
 import { ledger } from './analytics/ledger';
 import { learnedAbilities } from './jobs/progression';

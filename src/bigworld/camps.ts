@@ -12,15 +12,18 @@
 //
 // Rules (shared by live play and the offline walk):
 //  - Reaching a camp unlocks it (a checkpoint) and the party rests there to full HP.
-//  - A wipe carries the party to the nearest unlocked camp no harder than it can handle (camp danger
-//    at most economy.retreatLevel: two zones under the weaker of its power and the level it fell at),
-//    else Hearth Camp. Never the death spot.
+//  - A wipe carries the party to the nearest camp, a field camp (field-camps.ts, one every couple of
+//    thousand tiles) or an unlocked one of these. Beaten in lands too hard for it, or again and again, it
+//    falls back to lands it can handle (camp danger at most economy.retreatLevel): wakeCamp.
 //  - Standing at a camp, a free warp goes to the next-easier unlocked camp: the highest ring strictly
 //    below this camp's ring (nearest within it), or Hearth Camp. Never sideways or up.
 //  - Unlocked camps are ordinary warp targets (Purple Gems by distance, ui/travel.ts).
 import { asLayout, layoutTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, danger, dangerAt, dangerForLevel, displayLevel, LEVEL_MAX, levelAt, dread, levelOf, offset, planet, regionAt } from './gen';
 import { homeOf, snap, storyBearing } from './places';
 import { storyRoute } from './story-route';
+import { crossesMoat } from './ember-isle';
+import { fieldCampById, fieldCampsNear } from './field-camps';
+import { landOf } from './ports';
 import type { WorldSave } from './explore';
 import { ihash } from './noise';
 import { angle, cross, norm, RADIUS, tileOf, type V3 } from './sphere';
@@ -45,6 +48,8 @@ export const CAMP_HEAR = 1500;
  * over to it; offline, the party makes the same detour on its way (so it is unlocked).
  */
 export const CAMP_DETOUR = 600;
+/** The same for the many field camps: only one nearly on the way, or the party would zigzag between them. */
+export const FIELD_DETOUR = 150;
 /** Spacing of camps along a ring (tiles), and the bounds on camps per ring. */
 const SPACING = 300_000, MIN_PER_RING = 3, MAX_PER_RING = 8;
 
@@ -152,9 +157,10 @@ function layout(seed: number) {
 
 /** Every camp of a world, Hearth Camp first, then ring by ring. */
 export const campsOf = (seed: number) => layout(seed).list;
-export const campById = (seed: number, id: string) => layout(seed).byId.get(id);
+export const campById = (seed: number, id: string) => layout(seed).byId.get(id) ?? fieldCampById(seed, id);
 export const hearthOf = (seed: number) => layout(seed).list[0];
 export const isCampId = (id: string) => id.startsWith('camp:');
+export const isFieldCampId = (id: string) => id.startsWith('camp:f:');
 /** Chunk pois for the camps whose tile falls in this chunk (gen.ts). */
 export const campsInChunk = (seed: number, face: number, cx: number, cy: number) => layout(seed).byChunk.get(chunkKey(face, cx, cy)) ?? [];
 
@@ -195,7 +201,7 @@ export function unlockCamp(seed: number, w: WorldSave, id: string): { fresh: boo
   const fresh = !w.camps!.includes(id);
   if (fresh) w.camps!.push(id);
   const r = w.rumored ??= [];
-  const next = campsOf(seed).filter(x => x.ring === c.ring + 1 && !w.camps!.includes(x.id)).sort((a, b) => angle(a.p, c.p) - angle(b.p, c.p))[0] ?? null;
+  const next = isFieldCampId(id) ? null : campsOf(seed).filter(x => x.ring === c.ring + 1 && !w.camps!.includes(x.id)).sort((a, b) => angle(a.p, c.p) - angle(b.p, c.p))[0] ?? null;
   if (next && !r.includes(next.id)) r.push(next.id);
   return { fresh, next };
 }
@@ -216,10 +222,41 @@ export function respawnCamp(seed: number, w: WorldSave, from: V3, limit: number)
   return best ?? hearthOf(seed);
 }
 
+/** How far round a spot a field camp is looked for (near first: working out a camp's ground takes time), and how far homeward the next look is (tiles). */
+const WAKE_REACH = [1500, 3000, 6000], WAKE_STEP = 6000;
+
+/**
+ * Where a wiped party wakes: the nearest camp whose danger is at most `limit` (Infinity: any), whether a
+ * field camp, reached before or not, or an unlocked ring camp. When the lands round `from` are too hard
+ * the look starts where the way home reaches `limit`. It stays on the landmass (and the side of the
+ * Molten Sea) the party fell on, so it is never stranded across water; only overseas, where it must have
+ * a way to travel, may it end up on another.
+ */
+export function wakeCamp(seed: number, w: WorldSave, from: V3, limit: number): Camp {
+  const known = respawnCamp(seed, w, from, limit), home = planet(seed).spawn, land = landOf(seed, from);
+  const whole = angle(from, home), near = danger(seed, from, home) <= limit;
+  const start = near ? whole : Math.min(whole, thetaFor(limit) - 1 / RADIUS);
+  const around = (q: V3) => [q, ...[0, 1, 2, 3, 4, 5].map(k => offset(q, Math.cos(k * Math.PI / 3) * 4000, Math.sin(k * Math.PI / 3) * 4000))];
+  const search = (sameLand: boolean): Camp | null => {
+    for (let t = start, step = WAKE_STEP / RADIUS; t > 0; t -= step, step *= 1.3) {
+      const k = Math.sin(whole) || 1, a = Math.sin(whole - t) / k, b = Math.sin(t) / k;
+      const q = t === whole ? from : norm([home[0] * a + from[0] * b, home[1] * a + from[1] * b, home[2] * a + from[2] * b]);
+      // Homeward over a sea or another landmass: nothing to look for there.
+      if (sameLand && t !== whole && land >= 0 && !around(q).some(x => landOf(seed, x) === land)) continue;
+      for (const reach of WAKE_REACH) for (const c of fieldCampsNear(seed, q, reach)) {
+        if (c.danger <= limit && (!sameLand || land < 0 || landOf(seed, c.p) === land) && !(near && crossesMoat(seed, from, c.p))) return c;
+      }
+    }
+    return null;
+  };
+  const field = search(true) ?? (land !== landOf(seed, home) ? search(false) : null);
+  return field && angle(field.p, from) < angle(known.p, from) ? field : known;
+}
+
 /** The camp the party stands at (within CAMP_REACH tiles), or null. Any camp, unlocked or not. */
 export function campAt(seed: number, p: V3): Camp | null {
   for (const c of campsOf(seed)) if (angle(c.p, p) * RADIUS < CAMP_REACH) return c;
-  return null;
+  return fieldCampsNear(seed, p, CAMP_REACH)[0] ?? null;
 }
 
 /**
@@ -238,7 +275,10 @@ export function fallbackCamp(seed: number, w: WorldSave, fromId: string): Camp |
   return best ?? hearthOf(seed);
 }
 
-/** Camps within `tiles` of p that the save has not heard of yet. */
+/** Camps the party walks over to when it passes: ring camps within CAMP_DETOUR, field camps within FIELD_DETOUR. */
+export const campsBeside = (seed: number, p: V3) => [...campsNear(seed, p, CAMP_DETOUR), ...fieldCampsNear(seed, p, FIELD_DETOUR)];
+
+/** Ring camps within `tiles` of p. */
 export function campsNear(seed: number, p: V3, tiles: number) {
   return campsOf(seed).filter(c => angle(c.p, p) * RADIUS < tiles);
 }

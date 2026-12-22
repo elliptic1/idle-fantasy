@@ -5,6 +5,7 @@ import { familyOf } from '../palettes';
 import { castleStyle } from './castle-gen';
 import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
+import { fieldCampInChunk } from './field-camps';
 import { springsInChunk } from './springs';
 import { coastline } from './coast';
 import { isletAt, isletLift } from './islets';
@@ -2330,6 +2331,8 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   for (const q of placesInChunk(seed, face, cx, cy)) pois.push({ id: q.id, kind: q.kind, p: q.p, name: q.name, region: q.region });
   // Castle camps (camps.ts): graded checkpoints whose tile falls in this chunk.
   for (const c of campsInChunk(seed, face, cx, cy)) pois.push({ id: c.id, kind: 'camp', p: c.p, name: c.name, region: c.region });
+  const fc = fieldCampInChunk(seed, face, cx, cy);
+  if (fc) pois.push({ id: fc.id, kind: 'camp', p: fc.p, name: fc.name, region: fc.region });
   // Fairy springs and oases (springs.ts): revive and heal the party.
   for (const s of springsInChunk(seed, face, cx, cy)) pois.push({ id: s.id, kind: 'spring', p: s.p, name: s.name, region: s.region });
   // t416u: the secret isle and its guardian's lair (kept out of the place catalog: not on the Map until found).

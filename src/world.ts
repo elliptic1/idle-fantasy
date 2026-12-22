@@ -93,7 +93,7 @@ import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, livePain, landGoldShare, earnGold, earnXp, encounterLevel, interval, loot,
   XP_MINUTES, xpGap, xpMinutes, xpMinutesHere, earnXpFrac, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
-  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, retreatLevel, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
+  REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
 } from './economy';
@@ -107,8 +107,8 @@ import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact
 import { groupSize, countByKind, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
-import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe } from './bigworld/offline';
-import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, respawnCamp, unlockCamp, type Camp } from './bigworld/camps';
+import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
+import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
@@ -1816,17 +1816,14 @@ export class World {
     d.t += dt;
     if (!d.respawned && d.t >= FALL + DIM) {
       const power = partyPower(g), fellAt = d.level ?? g.level;
-      // Castle camps: the last camp the party rested at (its save point), if it can handle that camp's
-      // lands; else the nearest unlocked camp it can, else Hearth Camp. Never where it fell.
-      const limit = retreatLevel(power, fellAt), last = w.lastCamp && campUnlocked(w, w.lastCamp) ? campById(g.seed, w.lastCamp) : undefined;
-      const camp = last && (last.ring === 0 || last.danger <= limit) ? last : respawnCamp(g.seed, w, this.pos, limit);
+      // The nearest camp, or one in easier lands when it fell out of its depth or keeps falling (respawnPoint).
+      const camp = respawnPoint(g.seed, w, power, this.pos, fellAt);
+      unlockCamp(g.seed, w, camp.id);
       // A wall (the foes outclassed the party): a short retreat banner. Nothing is lost.
       const wall = powerRatio(power, fellAt) < WALL_RATIO;
       recordWipe(w, power, Date.now());
       this.snapshot();
-      // Face the way it was going (toward where it fell), like the old regroup.
-      const face = angle(camp.p, this.pos) * RADIUS > 1 ? bearingTo(camp.p, this.pos) : tangent(camp.p, w.f);
-      this.jump(camp.p, face);
+      this.jump(camp.p, camp.f);   // facing where it fell
       w.camp = camp.p; w.lastCamp = camp.id;
       // 2026-12-11 (FF rules): the castle's people raise everyone, weak (WIPE_HP); a tenth of the carried gold
       // is lost. Wake at the camp's fire and rest there (GB-137's campfire scene) before walking on.
@@ -2090,7 +2087,7 @@ export class World {
     if (this.campDetour || this.healGoal || this.inside || this.battle || this.travel || this.defeat || w.dest?.hold || this.hold) return;
     const limit = dangerLimit(this.power, farming(w, this.power));
     let best: Camp | null = null;
-    for (const c of campsNear(g.seed, this.pos, CAMP_DETOUR)) {
+    for (const c of campsBeside(g.seed, this.pos)) {
       if (campUnlocked(w, c.id) || c.danger > limit) continue;
       if (!best || angle(c.p, this.pos) < angle(best.p, this.pos)) best = c;
     }
@@ -2098,7 +2095,7 @@ export class World {
     this.campDetour = best;
     this.decide('camp', `detour to camp ${best.name}`);
     this.path = [];
-    this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.shown} castle camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
+    this.signals.toast({ title: `A camp nearby: ${best.name}`, detail: `Lv ${best.shown} camp. The party makes a short detour to make it a checkpoint.`, tone: 'region' });
   }
 
   /** Bend the intended circle away from zones well above party power (design §3, §4). */

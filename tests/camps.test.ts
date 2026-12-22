@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import * as V from '../src/vitals';
-import { campById, campsOf, ensureCamps, fallbackCamp, HEARTH_ID, hearthOf, respawnCamp, RING_LEVELS, unlockCamp } from '../src/bigworld/camps';
+import { campAt, campById, campsOf, ensureCamps, fallbackCamp, HEARTH_ID, hearthOf, respawnCamp, RING_LEVELS, unlockCamp } from '../src/bigworld/camps';
 import { BLOCKED, danger, displayLevel, planet, terrain, WATER } from '../src/bigworld/gen';
 import { homeOf, placeDanger, placesOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, type V3 } from '../src/bigworld/sphere';
@@ -128,7 +128,7 @@ test('wipe after warping into a Lv 60 zone: carried to a safe unlocked camp, nev
     W.wipe();
     for (let f = 0; f < 30 * 4 && W.defeat; f++) w.update(1 / 30, 0);
     assert.equal(W.defeat, null, 'the defeat sequence ended');
-    const at = campsOf(seed).find(c => tiles(c.p, w.pos) < 1);
+    const at = campAt(seed, w.pos);
     assert.ok(at, 'woke at a camp');
     assert.ok(g.world!.camps!.includes(at!.id), 'an unlocked camp');
     assert.notEqual(at!.id, far.id);
@@ -158,10 +158,8 @@ test('respawn rule: nearest unlocked camp within the retreat level, else Hearth 
   assert.notEqual(got.id, r6.id);
   // Nothing unlocked is easy enough: Hearth Camp.
   assert.equal(respawnCamp(seed, w, r6.p, 0.1).id, HEARTH_ID);
-  // offline.respawnPoint uses the same rule and names the camp.
-  const rp = respawnPoint(seed, w, power, r6.p, r6.danger + 1);
-  assert.equal(rp.id, got.id);
-  assert.equal(rp.name, got.name);
+  // offline.respawnPoint: this party is within its reach there, so it wakes right by, at the camp it knows.
+  assert.equal(respawnPoint(seed, w, power, r6.p, r6.danger + 1).id, r6.id);
 });
 
 test('free warp: only ever to a strictly easier unlocked camp (the next ring down), Hearth Camp last, none from Hearth Camp', () => {
@@ -239,5 +237,5 @@ test('offline: a party left deep in the far lands wipes back to a camp and keeps
   ensureCamps(seed, g.world);
   const r = offlineWalk(g, 2 * 3600, 1e12);
   assert.ok(r.wipes >= 1);
-  assert.ok(g.world.camp && campsOf(seed).some(c => tiles(c.p, g.world!.camp!) < 1), 'regrouped at a camp');
+  assert.ok(g.world.camp && campAt(seed, g.world.camp), 'regrouped at a camp');
 });

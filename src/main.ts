@@ -86,7 +86,8 @@ import { installPixelTheme, pixelButtonFor, PixelIcon, PixelModal } from './ui/p
 import { TRAVEL, travelLabel, warpable, type TravelKind } from './ui/travel';
 import { GEM_TRAVEL, gemTravelHint, gemTravelLabel, payGemTravel, type GemTravelPlan } from './gemtravel';
 import { tilesAway } from './ui/mapTap';
-import { campById, campsOf, fallbackCamp, isCampId } from './bigworld/camps';
+import { campById, campsOf, fallbackCamp, isCampId, isFieldCampId } from './bigworld/camps';
+import { fieldCampsNear } from './bigworld/field-camps';
 import { NoticeQueue } from './notices';
 import { installOverlayHost } from './ui/overlayHost';
 import { canvasToScreen, type Rect } from './ui/overlayLayout';
@@ -1300,8 +1301,11 @@ function mapEntries(): MapEntry[] {
   }
   // Castle camps: unlocked checkpoints, and camps heard of nearby (camps.ts).
   const open = new Set(game.world?.camps ?? []);
-  for (const c of campsOf(seed)) {
-    const visited = open.has(c.id), rumoured = !visited && ex.rumored(c.id);
+  // Field camps: those reached, and the ones around the party (their smoke shows from afar).
+  const around = new Set(fieldCampsNear(seed, world.pos, 2500));
+  const field = new Set([...around, ...[...open].filter(isFieldCampId).map(id => campById(seed, id)!).filter(Boolean)]);
+  for (const c of [...campsOf(seed), ...field]) {
+    const visited = open.has(c.id), rumoured = !visited && (around.has(c) || ex.rumored(c.id));
     if (!visited && !rumoured) continue;
     out.push({ id: c.id, name: c.name, kind: 'camp', p: c.p, region: c.region, visited, rumoured, catalog: true, danger: c.danger, at: visited ? ex.journal.find(x => x.id === c.id)?.at ?? 0 : undefined });
   }
@@ -2024,7 +2028,7 @@ function campLines(j: MapEntry) {
   if (!c) return [];
   const lines: HTMLElement[] = [node('p', 'map-lore', c.ring === 0
     ? 'A campfire beside a little watchtower, a few steps from home. Always open: the party wakes here when no nearer camp is safe.'
-    : `A watchtower camp for Lv ${c.shown} lands. ${j.visited ? 'A checkpoint: rest to full here, and a wipe nearby carries the party back here.' : 'Reach it to make it a checkpoint.'}`)];
+    : `A watchtower camp for Lv ${c.shown} lands. A party beaten nearby wakes here. ${j.visited ? 'A checkpoint: rest to full here, or warp back to it.' : 'Reach it to make it a checkpoint.'}`)];
   const back = j.visited ? fallbackCamp(game.seed, game.world!, c.id) : null;
   if (back) lines.push(node('small', 'map-services', `Free warp from here: back to ${back.name} (Lv ${back.level})`));
   return lines;

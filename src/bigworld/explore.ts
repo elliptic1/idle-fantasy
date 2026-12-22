@@ -54,7 +54,7 @@ export interface WorldSave {
   regions?: string;
   /** Castle camps unlocked as checkpoints (camps.ts ids; Hearth Camp always first). */
   camps?: string[];
-  /** The castle camp the party last rested at (vitals.ts: a wipe wakes the party there). */
+  /** The castle camp the party last rested at or woke at (Emergency escape goes there). */
   lastCamp?: string;
   /** Fairy springs / oases (springs.ts): id -> when last used (ms), for their refill time. */
   springs?: Record<string, number>;

@@ -12,7 +12,7 @@ import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from 
 import { refloatVoyage } from './pilot';
 import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
 import { pickRumour, placeById, placesOf } from './places';
-import { CAMP_DETOUR, campsNear, campsOf, respawnCamp, unlockCamp } from './camps';
+import { CAMP_DETOUR, campsBeside, campsOf, unlockCamp, wakeCamp } from './camps';
 import { interiorProgress } from './explore';
 import { ihash } from './noise';
 import { IDLE_PACE, paceAt, SEA_SPEED } from './travel';
@@ -30,7 +30,7 @@ import {
 import { landGapOf, SWAT_GAP, travelSpeed } from './level-gap';
 // KO and healing (2026-12-11, FF rules): the same rules as live play (vitals.ts).
 import { badlyHurt, campRest, church, fieldCare, isHealer, needsRest, koCount, livingHp, livingOf, needsCare, newCareClock, restoreParty, SPRING_COOLDOWN, syncPool, takeHits, vitalsOf, wipePenalty, type CareEvent } from '../vitals';
-import { campById, campUnlocked } from './camps';
+import { campById } from './camps';
 import { castleOf } from './gen';
 import { springDry, useSpring } from './springs';
 
@@ -81,17 +81,19 @@ export function farming(w: WorldSave, power: number, now = Date.now()) {
 export const dangerLimit = (power: number, farm: boolean) => farm ? power - 0.2 : power + 0.6;
 
 /**
- * Where a wiped party regroups (castle camps, camps.ts): the nearest unlocked camp no more dangerous
- * than economy.retreatLevel(power, level) (design-research 01: fall back about two zones), else
- * Hearth Camp beside home. `level` is the encounter level the party fell at (defaults to its power).
- * The party faces back the way it was going.
+ * Where a wiped party regroups (camps.ts wakeCamp), shared with live play: the nearest camp when it fell in
+ * lands within its reach; beaten three times within FARM_WINDOW, the nearest one in lands it can farm (dangerLimit). Out of its depth
+ * it falls back about two zones (economy.retreatLevel, design-research 01). `level` is the encounter level
+ * the party fell at (defaults to its power). The party faces back the way it was going.
  */
-export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power): { p: V3; f: V3; name: string; id: string } {
-  // 2026-12-11: the last camp the party rested at (its save point) first, if it can handle it there.
-  const limit = retreatLevel(power, level), last = w.lastCamp && campUnlocked(w, w.lastCamp) ? campById(seed, w.lastCamp) : undefined;
-  const c = last && (last.ring === 0 || last.danger <= limit) ? last : respawnCamp(seed, w, from, limit);
+export function respawnPoint(seed: number, w: WorldSave, power: number, from: V3, level = power, now = Date.now()): { p: V3; f: V3; name: string; id: string; shown: number } {
+  // The third time within FARM_WINDOW (the second already keeps it training beside its camp: farm mode).
+  const last = w.wipes?.at(-2), again = last !== undefined && now >= last && now - last < FARM_WINDOW;
+  const land = danger(seed, from, planet(seed).spawn);
+  const limit = land > dangerLimit(power, false) ? retreatLevel(power, level) : land > dangerLimit(power, again) ? dangerLimit(power, true) : Infinity;
+  const c = wakeCamp(seed, w, from, limit);
   const f = angle(c.p, from) * RADIUS > 1 ? bearingTo(c.p, from) : tangent(c.p, w.f);
-  return { p: c.p, f, name: c.name, id: c.id };
+  return { p: c.p, f, name: c.name, id: c.id, shown: c.shown };
 }
 
 // ---- the simulation -------------------------------------------------------------------------
@@ -588,7 +590,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
         if (out.walked % 6 === 0) {
           out.cells += ex.reveal(p, src);
           // Castle camps within a short detour: the party walks over (as it does live), makes it a checkpoint and rests.
-          for (const c of campsNear(seed, p, CAMP_DETOUR)) {
+          for (const c of campsBeside(seed, p)) {
             if (!unlockCamp(seed, w, c.id).fresh) continue;
             ex.record({ id: c.id, kind: 'camp', name: c.name, region: c.region, p: c.p, at: now });
             out.found.push(c.name);
@@ -645,7 +647,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     t += secs + 0.6;
     if (wipedOut) {
       // Wipe: wake at the last castle camp, everyone up, a tenth of the gold lost; repeated wipes switch on farm mode.
-      const camp = respawnPoint(seed, w, power, p, L);
+      const camp = respawnPoint(seed, w, power, p, L, at());
+      unlockCamp(seed, w, camp.id);
       p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
       care.wipeGold += wipePenalty(g);
       recordWipe(w, power, at());
@@ -698,7 +701,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     const hit = fightDamage(g, L, 1);
     if (hit >= 1) {
       // A fight it cannot win: beaten back to a camp (no pay for the loss), and stalled.
-      const camp = respawnPoint(seed, w, power, p, L);
+      const camp = respawnPoint(seed, w, power, p, L, at());
+      unlockCamp(seed, w, camp.id);
       wiped(p, camp.name);
       p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
       care.wipeGold += wipePenalty(g);
