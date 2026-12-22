@@ -75,12 +75,14 @@ test('a group fight: members fall one by one, knocked-out foes never act, the wh
   const e: any = { p: w.ahead(2, 0), look, name: 'Test Imp', boss: false, level: 4 };
   W.rollGroup(e, 4, 12345, 0, false);
   assert.equal(e.group?.length, 4, 'a group of four');
-  assert.match(e.name, /×4|\+3/, 'the group name counts its members');
+  assert.match(e.name, / ×4$| group$/, 'a pack is counted; a mixed group is not named as if all were the leader\'s kind');
   W.startBattle(e);
   const b = W.battle;
   const kills0 = g.totalKills;
   const seenDown = new Set<number>();
-  let labelLeft = false;
+  const labelled = (l: string) => l.split(' · ').reduce((a, part) => a + Number(/×(\d+)$/.exec(part)?.[1] ?? /^(\d+) more$/.exec(part)?.[1] ?? 1), 0);
+  assert.equal(labelled(W.status.label), 4, 'the pill counts every member');
+  const counts = new Set<number>();
   for (let f = 0; f < 30 * 400 && W.battle; f++) {
     g.hp = 1;   // the heroes never fall: this test is about the foes
     const before = b.foes.map((m: any) => m.hp);
@@ -90,13 +92,13 @@ test('a group fight: members fall one by one, knocked-out foes never act, the wh
       if (m.hp <= 0) seenDown.add(j);
     });
     assert.ok(Math.abs(b.foes.reduce((a: number, m: any) => a + Math.max(0, m.hp), 0) - b.hp) < 1e-6 * b.max + 1e-6, 'pool = sum of members');
-    if (/· \d left/.test(W.status.label)) labelLeft = true;
+    if (W.battle && b.hp > 0) counts.add(labelled(W.status.label));
     if (W.revealing) w.skipReveal();
   }
   assert.equal(W.battle, null, 'the fight ended');
   assert.equal(seenDown.size, 4, 'every member was knocked out');
   assert.equal(g.totalKills - kills0, 4, 'each monster counts toward the lifetime total');
-  assert.ok(labelLeft, 'the encounter pill showed "· N left" as members fell');
+  assert.ok([...counts].some(c => c > 0 && c < 4), 'the pill counts down as members fall');
 });
 
 test('the 2x chest reveal plays in full with the party holding still: no walking, no fight, no skipped frames', () => {

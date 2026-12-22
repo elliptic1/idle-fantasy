@@ -104,7 +104,7 @@ import {
 const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteMult(g, Date.now()) * landGoldShare(g)));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
-import { groupSize, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
+import { groupSize, countByKind, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe } from './bigworld/offline';
@@ -1018,14 +1018,16 @@ export class World {
     return s !== 'walk' ? s : this.zoomGoal > 0.5 ? 'wide' : 'chase';
   }
 
-  /** [groups] The encounter pill: the group's label, with how many are still standing once some fall. */
+  /** [groups] The encounter pill: who is still standing, counted by kind (a boss keeps its name, with how many stand). */
   private battleLabel(b: Battle) {
     if (b.bossLast === 'windup') return `${b.foes[0]?.name ?? b.foe.name} gathers power!`;
     const n = b.foes.length;
     if (n <= 1) return b.foe.name;
-    let up = 0;   // as shown on screen: a foe counts as down once its knockout plays
-    for (let j = 0; j < n; j++) if (foeStanding(b, j)) up++;
-    return up < n && up > 0 ? `${b.foe.name} · ${up} left` : b.foe.name;
+    // As shown on screen: a foe counts as down once its knockout plays.
+    const great = b.foe.name.startsWith('Great ');
+    const up = b.foes.flatMap((m, j) => !foeStanding(b, j) ? [] : [j === 0 && great ? `Great ${m.name}` : m.name]);
+    if (b.foe.boss) return up.length < n && up.length > 0 ? `${b.foe.name} · ${up.length} left` : b.foe.name;
+    return countByKind(up) || b.foe.name;
   }
   /** True while a chest is being opened on screen (a tap calls skipReveal()). */
   get revealing() { return this.treasureReveal.busy; }
@@ -4801,7 +4803,7 @@ export class World {
     members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
     const same = members.every(m => m.look.archetype === e.look.archetype && m.look.size === e.look.size);
     e.group = members;
-    e.name = same ? `${e.name} ×${n}` : `${e.name} +${n - 1}`;
+    e.name = same ? `${e.name} ×${n}` : `${e.name} group`;   // the fight pill lists who is in it (battleLabel)
   }
 
   /** [groups] A lair guardian's escorts (foe-group.ts guardianAdds, by the lair's level), or undefined alone. */
