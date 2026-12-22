@@ -7,8 +7,10 @@ import { newGame } from '../../src/economy';
 import { JOBS } from '../../src/jobs/data';
 import * as P from '../../src/party';
 import { setBase, stageFeet } from '../../src/projection';
+import { setPartyLights } from '../../src/lights';
 
 const S = 2, PW = 180, PH = 140, TOP = 118;           // panel: world px (stage band), extra zoom S
+const sheet = new URLSearchParams(location.search).get('sheet');
 const g = newGame(0, 4242);
 g.heroes[0].job = 7; g.heroes[1].job = 0; g.heroes[2].job = 8; g.heroes[3].job = 3;   // Paladin, Knight-ish, Ranger, Black Mage
 for (let k = 0; k < 12; k++) { g.gear[k].tier = 5; g.gear[k].level = 40; }
@@ -23,7 +25,7 @@ function settle(b: P.BattleView) { for (let k = 0; k < 240; k++) tick(b); }
 
 type Panel = { label: string; b: P.BattleView | null; mark?: number };
 let shot = 0;
-const COLS = 3, ROWS = 4;
+const COLS = 3, ROWS = sheet === 'lantern' ? 5 : 4;
 const c = document.getElementById('c') as HTMLCanvasElement;
 c.width = COLS * PW * 2 * S; c.height = ROWS * (PH + 12) * 2 * S;
 const out = c.getContext('2d')!;
@@ -36,9 +38,9 @@ function snap(pn: Panel) {
   const n = shot++;
   // the scene, drawn exactly as world.ts's stage does (base 2: heroes at raster 3)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#6f9a58'; ctx.fillRect(0, 0, off.width, off.height);
+  ctx.fillStyle = sheet === 'lantern' ? '#26364a' : '#6f9a58'; ctx.fillRect(0, 0, off.width, off.height);
   ctx.setTransform(2, 0, 0, 2, 0, 0); setBase(ctx, 2);
-  ctx.fillStyle = '#7da864'; for (let y = 120; y < 262; y += 12) ctx.fillRect(0, y, 180, 6);
+  ctx.fillStyle = sheet === 'lantern' ? '#2b3d50' : '#7da864'; for (let y = 120; y < 262; y += 12) ctx.fillRect(0, y, 180, 6);
   const b = pn.b!;
   const objs: { y: number; draw: () => void }[] = [];
   const fs = stageFeet(0, P.foeDistance(b));
@@ -50,6 +52,8 @@ function snap(pn: Panel) {
       P.drawHero(ctx as never, g, i, b, clock);
       ctx.restore();
     } });
+    const h = P.partyHome(i), hs = stageFeet(h.side, h.fwd);
+    objs.push({ y: hs.y - 0.5, draw: () => { ctx.save(); ctx.translate(hs.x, hs.y); ctx.scale(P.HERO_SCALE, P.HERO_SCALE); P.drawLanternDown(ctx as never, i, clock); ctx.restore(); } });
   }
   objs.sort((a, z) => a.y - z.y).forEach(o => o.draw());
   const cx = (n % COLS) * PW * 2 * S, cy = Math.floor(n / COLS) * (PH + 12) * 2 * S;
@@ -67,7 +71,29 @@ const turnUntil = (hero: number, when: (s: ReturnType<typeof P.stepInfo>, t: num
 };
 const name = (i: number) => JOBS[g.heroes[i].job].name;
 // GB-136b (?sheet=turn): the turn home, short way round: left heroes clockwise, right counterclockwise
-if (new URLSearchParams(location.search).get('sheet') === 'turn') {
+if (sheet === 'lantern') {
+  // Todd 2026-12-22: at night the lanterns go down and the shields come out; after the win, back again
+  [1, 7, 3, 2].forEach((j, i) => { g.heroes[i].job = j; });   // two with shields, a mage and a thief
+  setPartyLights(1, false);
+  const b = lone();
+  let t = 0;
+  for (const at of [0.3, 0.7, 0.85, 1.0, 1.2, 1.35, 1.6]) { while (t < at) { tick(b); t += DT; } snap({ label: `fight +${at.toFixed(2)} s`, b }); }
+  P.queueTurn(b, 1, 10, false, null, null, 0);
+  t = 0; while (t < 0.42) { tick(b); t += DT; }
+  snap({ label: 'striking: the lantern stays', b });
+  settle(b);
+  b.done = 1.1; t = 0;
+  for (const at of [0.15, 0.35, 0.5, 0.64, 0.9]) { while (t < at) { tick(b); t += DT; } snap({ label: `won +${at.toFixed(2)} s`, b }); }
+  // walking on, from the front and the side
+  for (const face of ['down', 'down-right'] as const) {
+    tick(null);
+    const n = shot++, cx = (n % COLS) * PW * 2 * S, cy = Math.floor(n / COLS) * (PH + 12) * 2 * S;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#26364a'; ctx.fillRect(0, 0, off.width, off.height);
+    for (let i = 0; i < 4; i++) { ctx.setTransform(3, 0, 0, 3, 60 + i * 80, 460); setBase(ctx, 2); P.drawHeroFacing(ctx as never, g, i, i === 3 ? 'up' : i === 2 ? 'left' : i === 1 && face === 'down' ? 'right' : face, 1); }
+    out.drawImage(off, 0, TOP * 2, PW * 2, PH * 2, cx, cy + 24 * S, PW * 2 * S, PH * 2 * S);
+    out.fillStyle = '#fff'; out.fillText(`walking: ${face}`, cx + 6 * S, cy + 16 * S);
+  }
+} else if (sheet === 'turn') {
   for (const hero of [1, 2, 3]) for (const [at, what] of [[0.02, 'turning out'], [0.2, 'running home'], [0.42 + 0.03, 'turning in'], [0.42 + 0.12, 'turning in, late']] as const) {
     turnUntil(hero, s => s.back >= at, `${hero} ${name(hero)}: ${what} ${at.toFixed(2)}`);
   }

@@ -112,7 +112,7 @@ import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsNear, campUnlocked, ensu
 import type { Sfx, Track } from './audio';
 // [jobs] turn-based presentation (from fix-gold-hud) driven by the job battle layer
 import {
-  boatPose, drawHero, drawHeroFacing, drawHeroShadow, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
+  boatPose, drawHero, drawHeroFacing, drawHeroShadow, drawLanternDown, lanternDownTime, lanternUpTime, partyHome, drawShots, foeAct, foeBarY, foeDistance, foeHits, foePose, foeStanding, foeVisible, partyFrame, partyFwd, partySide, queueFoeTurn,
   queueTurn, roundPause, setHeroStates, setNumberFormat, shownFoeHp, stepTurns, turnsBusy, HERO_SCALE,
   spellOver, spellUnder, spellZoom, setIdle, setVictory,
 } from './party';
@@ -4830,6 +4830,7 @@ export class World {
       family: foe.look.special ?? ARCHETYPES[foe.look.archetype] ?? 'Beast', biome: familyOf(this.palette), atSea: this.boat,
     });
     setHeroStates(this.jobs.down, this.jobs.airborne, this.jobs.hp);
+    if (this.partyLv > 0 && !this.inside) this.battle.pause = Math.max(this.battle.pause, lanternDownTime());   // after dark: lanterns down, shields out first
     if (foe.boss) this.signals.music('battle');
     this.metMonsters(foes);
     tele.battleStart(g, this, foe, lvl, !!foe.chase?.ambush);   // [analytics]
@@ -4910,7 +4911,7 @@ export class World {
 
   /** The last foe fell: a short beat (longer for bosses), then the payout. */
   private won(b: Battle) {
-    b.done = b.foe.boss ? VICTORY_BEAT : 0.45;
+    b.done = b.foe.boss ? VICTORY_BEAT : 0.45 + (this.partyLv > 0 && !this.inside ? lanternUpTime() : 0);   // after dark: time to pick the lanterns up
     if (b.foe.boss) this.signals.sound('victory');
   }
 
@@ -6825,6 +6826,15 @@ export class World {
       const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
       if (gpu) actors.push({ ...at, k:hk, rig:{ body:'hero', height:36, job:g.heroes[i].job, swing:shadowSwing(i) } });
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
+      // The lantern it put down stands by its home spot while it runs out and back.
+      const home = partyHome(i), hs = stageFeet(home.side, home.fwd), lit = afloat ? fightSpot(afloat, hs.x, hs.y, this.clock) : hs;
+      objs.push({ y: lit.y - 0.5, draw: () => {
+        ctx.save();
+        ctx.translate(lit.x, lit.y);
+        ctx.scale(HERO_SCALE, HERO_SCALE);
+        drawLanternDown(ctx, i, this.clock);
+        ctx.restore();
+      } });
       objs.push({ y: at.y + 0.01 * i, draw: () => {
         ctx.save();
         ctx.translate(at.x, at.y);
