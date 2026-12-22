@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateFloor, passable, planInterior, type Floor } from '../src/bigworld/interior';
 import { Drift, Squad } from '../src/bigworld/squad';
+import { facingAngle } from '../src/walk-facing';
 import * as E from '../src/economy';
 
 const floors: Floor[] = [];
@@ -122,4 +123,31 @@ test('in a dungeon the four walk apart, and an encounter pulls all four into one
   assert.ok(fights >= 1, `fought ${fights} times`);
   assert.ok(resumed, 'after the win they walk on');
   assert.equal(spreadSeen, 4, 'four separate positions');
+});
+
+test('heroes face the way they walk, from every side, without flickering (Todd 2026-12-22)', () => {
+  const seen = new Set<string>();
+  let turns = 0, secs = 0, off = 0, n = 0;
+  for (const [k, f] of floors.entries()) {
+    const sq = new Squad(f, f.start, 77 + k);
+    // to the stairs down and back up again: every direction gets walked
+    for (const goal of [f.down ?? f.boss!, f.start]) {
+      sq.setGoal(f, goal, 0);
+      for (let t = 0; t < 60; t += DT) {
+        const was = sq.w.map(h => ({ x: h.x, y: h.y, face: h.face }));
+        const hit = sq.step(f, DT, 3.2);
+        sq.w.forEach((h, i) => {
+          if (h.face !== was[i].face) turns++;
+          if (!h.moving) return;
+          seen.add(h.face); n++; secs += DT;
+          const a = facingAngle(h.face), dx = h.x - was[i].x, dy = h.y - was[i].y;
+          if (Math.sin(a) * dx - Math.cos(a) * dy < 0) off++;   // walking backwards
+        });
+        if (hit >= 0) break;
+      }
+    }
+  }
+  assert.equal(seen.size, 8, `all eight views show (${[...seen]})`);
+  assert.ok(off / n < 0.05, `rarely walking backwards (${(off / n * 100).toFixed(1)}%)`);
+  assert.ok(turns / secs < 2, `calm turning (${(turns / secs).toFixed(2)} changes per second walked)`);
 });

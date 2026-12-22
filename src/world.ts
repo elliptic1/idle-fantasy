@@ -8747,8 +8747,7 @@ export class World {
         ctx.translate(Math.round(zx * Z) / Z, Math.round(zy * Z) / Z - hop / Z);
         ctx.scale(scale, scale);
         box(ctx, '#00000038', -8, hop - 1, 16, 3);
-        if (h.dir < 0) ctx.scale(-1, 1);
-        drawHero(ctx, g, i, null, still || hop ? 0 : h.walk);
+        drawHeroFacing(ctx, g, i, h.face, still || hop ? 0 : h.walk);
         ctx.restore();
         if (h.look && !hop) {
           // Glancing at a torch, a statue, some bones: a little "?" over the head.

@@ -6,6 +6,7 @@
 // Cheap: one BFS flow field per goal (cached), then a handful of vector ops per hero per frame.
 import { distances, passable, T, type Cell, type Floor } from './interior';
 import { ihash } from './noise';
+import { facingFrom, type Facing } from '../walk-facing';
 
 /** Seconds a dungeon hero keeps its facing before a diagonal step may flip it. */
 export const FACE_HOLD = 0.5;
@@ -23,6 +24,20 @@ export interface Walker {
   walk: number;
   /** Seconds since the facing last flipped (a zig-zag of diagonal steps doesn't flip it every cell). */
   faceT?: number;
+  /** Which side of the hero shows (Todd 2026-12-22: "I always see their backs"): the way it walks, or what it looks at. */
+  face: Facing;
+  /** Its heading on screen, eased (TURN), so a zig-zag of single cells reads as one direction. */
+  hx: number; hy: number;
+}
+
+/** How fast a dungeon hero turns to a new heading (per second). */
+const TURN = 7;
+function turn(h: Walker, dx: number, dy: number, dt: number) {
+  const l = Math.hypot(dx, dy);
+  if (l < 0.01) return;
+  const e = Math.min(1, dt * TURN);
+  h.hx += (dx / l - h.hx) * e; h.hy += (dy / l - h.hy) * e;
+  h.face = facingFrom(h.hx, h.hy, h.face, 0.3);   // mid about-turn the heading is ~zero: hold the last
 }
 
 export type Decor = 'torch' | 'bones' | 'statue';
@@ -59,7 +74,7 @@ export class Squad {
     // Shuffle lanes per floor so heroes don't always hold the same side.
     for (let i = 3; i > 0; i--) { const j = ihash(seed, i, 3) % (i + 1); [lanes[i], lanes[j]] = [lanes[j], lanes[i]]; }
     for (let i = 0; i < 4; i++) {
-      this.w.push({ x: 0, y: 0, pace: 0.9 + (ihash(seed, i, 5) % 21) / 100, lane: lanes[i], dir: 1, pause: 0, look: null, nextLook: 2 + (ihash(seed, i, 7) % 50) / 10, moving: false, walk: i * 0.13 });
+      this.w.push({ x: 0, y: 0, pace: 0.9 + (ihash(seed, i, 5) % 21) / 100, lane: lanes[i], dir: 1, pause: 0, look: null, nextLook: 2 + (ihash(seed, i, 7) % 50) / 10, moving: false, walk: i * 0.13, face: 'down', hx: 0, hy: 1 });
       this.cell.push({ x: 0, y: 0 }); this.next.push(null); this.prog.push(0); this.wait.push(0); this.off.push({ x: 0, y: 0 });
     }
     this.place(f, start);
@@ -190,11 +205,12 @@ export class Squad {
       const c = this.cell[i];
       if (!this.next[i] && this.dist(f, c.x, c.y) <= this.reach) {
         if (arrived < 0) arrived = i;
-        if (!this.spread(f, i)) { this.settle(f, i, dt); continue; }
+        if (!this.spread(f, i)) { turn(h, this.goal.x - c.x, this.goal.y - c.y, dt); this.settle(f, i, dt); continue; }   // facing the chest, the boss
         this.spreading[i] = true;
       }
       if (h.pause > 0) {
         h.pause -= dt;
+        if (h.look) turn(h, h.look.x - h.x, h.look.y - h.y, dt);
         if (h.look) h.dir = h.look.x < h.x ? -1 : h.look.x > h.x ? 1 : h.dir;
         if (h.pause <= 0) h.look = null;
         this.settle(f, i, dt);
@@ -231,7 +247,7 @@ export class Squad {
       const want = n.x < c.x ? -1 : n.x > c.x ? 1 : h.dir;
       if (want !== h.dir && (n.y === c.y || h.faceT >= FACE_HOLD)) { h.dir = want; h.faceT = 0; }
       h.moving = sp > 0;
-      if (h.moving) h.walk += dt;
+      if (h.moving) { h.walk += dt; turn(h, n.x - c.x, n.y - c.y, dt); }
       if (this.prog[i] >= 1) { this.cell[i] = n; this.next[i] = null; this.prog[i] = 0; this.spreading[i] = false; }
       this.settle(f, i, dt);
     }
