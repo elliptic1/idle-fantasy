@@ -1006,23 +1006,22 @@ export class World {
 
   get status() {
     const b = this.battle;
-    if (this.defeat) return { label: 'The party has fallen…', battle: false, boss: false, timer: 0 };
-    if (this.resting) return { label: 'Resting at a campfire', battle: false, boss: false, timer: 0 };
-    // [groups] timer = rounds left for bosses (the HUD shows "N rounds left")
-    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : this.battleLabel(b), battle: true, boss: b.foe.boss, timer: b.foe.boss ? Math.max(1, BOSS_ROUNDS - b.round + 1) : 0 };
+    if (this.defeat) return { label: 'The party has fallen…', battle: false, boss: false };
+    if (this.resting) return { label: 'Resting at a campfire', battle: false, boss: false };
+    if (b) return { label: b.wipe > 0 ? 'The party has fallen…' : this.battleLabel(b), battle: true, boss: b.foe.boss };
     const s = this.inside;
     if (s) {
-      if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true, timer: 0 };
+      if (s.atBoss) return { label: `Tap to face ${this.bossName()}`, battle: false, boss: true };
       // The action bar shows the place and floor; the HUD label stays clear of the party and speech bubbles.
-      return { label: '', battle: false, boss: false, timer: 0 };
+      return { label: '', battle: false, boss: false };
     }
-    if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true, timer: 0 };
-    if (this.opening) return { label: '', battle: false, boss: false, timer: 0 };   // the reveal banner says it
+    if (this.enemy?.boss) return { label: `${this.enemy.name} approaches`, battle: false, boss: true };
+    if (this.opening) return { label: '', battle: false, boss: false };   // the reveal banner says it
     // A spotted chest gets no centre label (Todd: the "Treasure spotted" banner in the middle of the
     // screen was annoying). The chest glints and a marker bobs over it, and `treasureCue` drives a
     // small chip under the HUD that fades out on its own.
-    if (this.talk) return { label: '', battle: false, boss: false, timer: 0 };   // [fieldtap] keep the speech bubble clear
-    return { label: '', battle: false, boss: false, timer: 0 };
+    if (this.talk) return { label: '', battle: false, boss: false };   // [fieldtap] keep the speech bubble clear
+    return { label: '', battle: false, boss: false };
   }
 
   get peacefulView() { return !!this.game.peacefulView && !this.inside; }
@@ -5369,7 +5368,7 @@ export class World {
       if (b.foe.interior === 'boss') {
         s.atBoss = true; s.bossWait = 0; s.bossLost = true;
         this.signals.music('overworld');
-        this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Grow stronger, then tap to face it again.`, tone: 'boss' });
+        this.signals.toast({ title: 'The party retreated', detail: `The ${b.foe.name} holds its ground. Grow stronger, then tap to face it again.`, tone: 'boss' });
       } else {
         this.leaveInterior({ title: 'The party retreats', detail: `The ${b.foe.name} is too strong. Level up and come back; progress is kept.`, tone: 'boss' });
       }
@@ -5436,7 +5435,7 @@ export class World {
     if (!won) {
       this.events.emit('retreat', { id });
       this.lairBlock.set(id, this.clock + 60);
-      this.signals.toast({ title: 'The party retreated', detail: `Out of rounds: the ${b.foe.name} holds its ground. Guardians are optional; grow stronger and come back.`, tone: 'boss' });
+      this.signals.toast({ title: 'The party retreated', detail: `The ${b.foe.name} holds its ground. Guardians are optional; grow stronger and come back.`, tone: 'boss' });
       this.signals.save();
       return;
     }

@@ -642,7 +642,7 @@ function refreshHud() {
   gate.dataset.danger = over > 1 ? 'high' : over > 0 ? 'mid' : 'low';
   const s = world.status;
   encounter.hidden = !s.label || !playing;
-  encounter.textContent = s.boss && s.battle ? `${s.label} · ${s.timer === 1 ? 'last round' : `${s.timer} rounds left`}` : s.label;
+  encounter.textContent = s.label;
   encounter.classList.toggle('battle', s.battle);
   refreshSpotCue();
   // t378u: Rally after a wipe (Purple Gems).
