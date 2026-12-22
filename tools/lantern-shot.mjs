@@ -22,7 +22,7 @@ try {
   await page.mouse.click(206, 300);
   await page.waitForTimeout(1200);
   await page.mouse.click(360, 34);   // skip the hometown prologue
-  await page.waitForFunction(() => window.__idle.world.partyLv > 0, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__idle.world.partyLv > 0 && !window.__idle.world.lookout, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
   const snap = async n => {
     console.log(n, JSON.stringify(await page.evaluate(async () => { const P = await import('/src/party.ts'), w = window.__idle.world, b = w.battle; return { swap: P.lanternState(0).k, busy: b && P.turnsBusy(b), clock: w.clock, lookout: !!w.lookout, defeat: !!w.defeat, vscene: !!w.vscene, opening: !!w.opening, b: b && { pause: b.pause, elapsed: b.elapsed, round: b.round, done: b.done, hp: b.hp } }; })));
