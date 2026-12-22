@@ -54,7 +54,7 @@ def asc_headers():
 def call(method, path, body=None, ok=(200, 201, 204)):
     r = requests.request(method, API + path, headers=asc_headers(), json=body, timeout=60)
     if r.status_code not in ok:
-        raise RuntimeError(f'{method} {path}: {r.status_code} {r.text[:800]}')
+        raise RuntimeError(f'{method} {path}: {r.status_code} {r.text[:2000]}')
     return r.json() if r.content else {}
 
 
@@ -225,9 +225,14 @@ def ios_prepare(version, min_build=None):
     sid = ready[0]['id'] if ready else call('POST', 'reviewSubmissions', {'data': {
         'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'},
         'relationships': {'app': {'data': {'type': 'apps', 'id': aid}}}}})['data']['id']
-    call('POST', 'reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
-        'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': sid}},
-        'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': vid}}}}}, ok=(201, 409))
+    try:
+        call('POST', 'reviewSubmissionItems', {'data': {'type': 'reviewSubmissionItems', 'relationships': {
+            'reviewSubmission': {'data': {'type': 'reviewSubmissions', 'id': sid}},
+            'appStoreVersion': {'data': {'type': 'appStoreVersions', 'id': vid}}}}})
+    except RuntimeError:
+        # Fine if an earlier run already attached it. Otherwise Apple refused the version, and this error says why.
+        if not call('GET', f'reviewSubmissions/{sid}/items')['data']:
+            raise
     prepare_game_center(aid, vid, sid)
     print(f'App Store {version} (build {build["attributes"]["version"]}) is ready to send')
     return sid
