@@ -98,8 +98,16 @@ export function writeLastRun(store: FlagStore, r: LastRun): void {
  * from inside the game (or from Play while the game had just been played): no splash. Pure.
  */
 export function upgradedWhilePlaying(prev: LastRun | null, vc: number | null | undefined, now: number): boolean {
-  if (!prev || !prev.playing || vc === null || vc === undefined || !Number.isFinite(vc) || vc <= prev.vc) return false;
+  if (!prev || !prev.playing || vc === null || vc === undefined || Number.isNaN(vc) || vc <= prev.vc) return false;
   return now - prev.at <= RELAUNCH_WINDOW_MS && prev.at - now <= FUTURE_SLACK_MS;
+}
+
+/**
+ * Could this boot be an update relaunch, before the native side has answered? Pure. If not, the
+ * title picture goes up at once (src/start.ts); if so, it waits for that answer.
+ */
+export function mayResume(localFlag: boolean, prev: LastRun | null, now: number): boolean {
+  return localFlag || upgradedWhilePlaying(prev, Infinity, now);
 }
 
 export type ResumeWhy = 'flag' | 'native-flag' | 'version-up' | null;

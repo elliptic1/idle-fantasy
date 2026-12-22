@@ -38,9 +38,10 @@ export class SplashGate {
   private visible: boolean;
   passed = false;
 
-  constructor(shownAt: number, visible = true) {
+  /** shownAt: when the title picture went up; now: when taps can first be heard (later on a cold start). */
+  constructor(shownAt: number, visible = true, now = shownAt) {
     this.visible = visible;
-    this.armAt = visible ? shownAt + SPLASH_MIN_MS + SPLASH_ARM_MS : Infinity;
+    this.armAt = visible ? Math.max(shownAt + SPLASH_MIN_MS, now) + SPLASH_ARM_MS : Infinity;
     this.minAt = shownAt + SPLASH_MIN_MS;
   }
 

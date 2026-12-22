@@ -1007,7 +1007,17 @@ function candidates(pl: Planet, p: V3) {
   let list = pl.buckets.get(key);
   if (!list) {
     const c = fromFace(t.face, (bi + 0.5) * N / BUCKETS, (bj + 0.5) * N / BUCKETS);
-    list = pl.regions.map(r => r.id).sort((a, b) => dot(pl.regions[b].p, c) - dot(pl.regions[a].p, c)).slice(0, 10);
+    // The ten nearest, nearest first (ties keep id order): one pass, not a sort of every region.
+    list = [];
+    const near: number[] = [];
+    for (const r of pl.regions) {
+      const d = dot(r.p, c);
+      let k = near.length;
+      while (k > 0 && near[k - 1] < d) k--;
+      if (k >= 10) continue;
+      near.splice(k, 0, d); list.splice(k, 0, r.id);
+      if (near.length > 10) { near.pop(); list.pop(); }
+    }
     pl.buckets.set(key, list);
   }
   return list;

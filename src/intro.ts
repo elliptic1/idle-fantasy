@@ -5,6 +5,7 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { version as pkgVersion } from '../package.json';
 import { SplashGate } from './splash';
+import { bootArtShownAt, dropBootArt } from './bootArt';
 import './intro.css';
 
 type RGB = [number, number, number];
@@ -714,7 +715,9 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   const reduced = prefersReducedMotion();
   // The splash waits for a genuine tap, always (src/splash.ts): nothing time-based leaves it, and
   // a touch that began before it was armed (e.g. the one that reopened the app) never counts.
-  const gate = new SplashGate(performance.now(), !document.hidden);
+  // On a cold start the same picture has been up since src/start.ts, and that time counts.
+  const born = performance.now();
+  const gate = new SplashGate(bootArtShownAt() ?? born, !document.hidden, born);
   const layer = document.createElement('section');
   layer.className = 'intro-layer intro-title';
   layer.setAttribute('aria-label', 'Title screen');
@@ -822,7 +825,8 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
   const twinkles = makeStars(26, TW, 170, 77, 1.3);
   // The front-facing party (tools/hero-front-sheet.ts); the old 22x24 run sheet stays the fallback.
   let partySheet: HTMLImageElement | null = null;
-  loadImage(PARTY_SHEET).then((img) => { partySheet = img; if (reduced && mode === 'layers') draw(0); }, () => {});
+  let partySettled = false;
+  loadImage(PARTY_SHEET).then((img) => { partySheet = img; }, () => {}).then(() => { partySettled = true; if (reduced && mode === 'layers') draw(0); });
   // Blinks: each hero on their own irregular clock.
   const blinkAt = [1.6, 2.9, 2.2, 3.6];
   let heroesDrawn = false;
@@ -1080,6 +1084,7 @@ export function showTitle(root: HTMLElement, opts: { continuing: boolean; onStar
       drawLogo(t);
       drawPrompt(t, 266);
     }
+    if (bootArtShownAt() !== null && mode !== 'wait' && (partySettled || mode !== 'layers')) dropBootArt();
   }
 
   function frame(now: number) {

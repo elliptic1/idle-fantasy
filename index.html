@@ -16,9 +16,16 @@
        Android launch screen and WebView background match too. */
     html.booting, html.booting body, html.booting #game { background: #0b0a1f; }
     html.booting #game > :not(.intro-layer), html.booting #game::after { visibility: hidden; }
+    /* The title picture while the game loads (src/start.ts shows it, src/intro.ts replaces it); same
+       box as #game in src/style.css, same fit as .intro-canvas. */
+    #boot-art { position: fixed; inset: 0; z-index: 50; margin: auto; pointer-events: none;
+      width: min(100vw, max(440px, 56.25dvh), 650px); height: 100dvh; max-height: 1156px;
+      object-fit: cover; image-rendering: pixelated; }
+    html:not(.booting) #boot-art { display: none; }
   </style>
 </head>
 <body>
+  <img id="boot-art" src="./title/boot.png" alt="" hidden>
   <main id="game" aria-label="Idle Fantasy">
     <canvas id="world" width="180" height="320" aria-label="Overworld. Your party explores on its own. Drag or use the arrow keys to nudge it."></canvas>
     <header class="hud">
@@ -77,6 +84,6 @@
       <div id="sheet-content"></div>
     </dialog>
   </main>
-  <script type="module" src="/src/main.ts"></script>
+  <script type="module" src="/src/start.ts"></script>
 </body>
 </html>

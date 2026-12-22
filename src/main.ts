@@ -16,7 +16,8 @@ import { classChangeFanfare, initAudio, musicLabAllowed, openMusicLab, setBattle
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
-import { UpdateController, mountUpdatePill, updateBridge, withTimeout, CHECK_EVERY_MS, type UpdateBridge } from './appUpdate';
+import { UpdateController, mountUpdatePill, CHECK_EVERY_MS } from './appUpdate';
+import { nativeBridge, takeNativeResume } from './nativeResume';
 import { installDecideLog } from './decideSink';
 import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
@@ -2749,22 +2750,8 @@ function hometownReveal(): HometownOpts['reveal'] {
   return reveal;
 }
 
-/** The native bridge (Android), loaded once and shared by boot and the update pill. */
-const nativeBridge: Promise<UpdateBridge | null> = native ? updateBridge() : Promise.resolve(null);
 /** This app's versionCode (Android), once boot has asked; null on the web. */
 let appVersionCode: number | null = null;
-
-/** The native side of the resume flag (and the versionCode); null off Android, in an older APK, or if it hangs. */
-async function takeNativeResume(): Promise<{ at: number; versionCode: number | null } | null> {
-  try {
-    const b = await withTimeout(nativeBridge, 1500);
-    if (!b?.takeResume) return null;
-    const r = await withTimeout(b.takeResume(), 1500);
-    if (!r?.ok) return null;
-    const vc = Number(r.versionCode);
-    return { at: Number(r.at) || 0, versionCode: Number.isFinite(vc) && vc > 0 ? vc : null };
-  } catch { return null; }
-}
 
 /** The last-run heartbeat (resumeAfterUpdate.ts): this run's versionCode, now, and whether it is being played. */
 function heartbeat() {
@@ -3283,8 +3270,7 @@ function frame(now: number) {
     hudTime = now + 150;
   }
 }
-world.draw();
-save();
+save();   // the first frame() draws the world, once the title is up
 selectTab('world');
 checkStarterGems();   // t378u: saves that already have warping unlocked get the starter gems once
 refreshHud();
