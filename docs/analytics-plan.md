@@ -202,9 +202,11 @@ Kept in sync by `GameAnalytics.syncUserProperties` (pure: `metrics.userPropertie
 
 ## 5. Revenue: reported exactly once
 
-Decision: **revenue comes only from Firebase's automatic `in_app_purchase`** (Google Play billing,
-collected by the SDK on the release stream once the Play app is linked to Firebase/GA). The game never
-logs GA4 `purchase`. It logs `gem_purchase_complete` (product_key, value, currency, transaction_id,
+Decision: **revenue comes only from Firebase's `in_app_purchase`**. Android: automatic (Google Play
+billing, collected by the SDK on the release stream once the Play app is linked to Firebase/GA). iOS: the
+app uses StoreKit 2, which the SDK does not see by itself, so `IdleBillingPlugin.swift` calls
+`Analytics.logTransaction` once per transaction, right before finishing it. The game never logs GA4
+`purchase`. It logs `gem_purchase_complete` (product_key, value, currency, transaction_id,
 gems) for the funnel and player context. `value` there is an ordinary param, not revenue, so GA's
 Total revenue is not doubled. `gem_purchase_complete` fires once per Play order id (`transaction_id`,
 remembered on the device) and never for restores. Refunds: GA collects `app_store_refund`

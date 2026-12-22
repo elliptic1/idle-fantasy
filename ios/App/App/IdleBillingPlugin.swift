@@ -1,6 +1,8 @@
 import Foundation
 import StoreKit
 import Capacitor
+import FirebaseAnalytics
+import FirebaseCore
 
 /// StoreKit 2 backend for the IdleBilling bridge. Mirrors the JS contract of the Android
 /// BillingPlugin.java (src/iap/billing.ts is shared): connect, queryProducts, purchase,
@@ -113,11 +115,18 @@ public final class IdleStore {
     }
 
     public func finish(token: String) async -> Bool {
-        if let t = await MainActor.run(body: { open.removeValue(forKey: token) }) { await t.finish(); return true }
+        if let t = await MainActor.run(body: { open.removeValue(forKey: token) }) { await reportAndFinish(t); return true }
         for await r in Transaction.unfinished {
-            if case .verified(let t) = r, String(t.id) == token { await t.finish(); return true }
+            if case .verified(let t) = r, String(t.id) == token { await reportAndFinish(t); return true }
         }
         return false
+    }
+
+    /// Revenue for GA4 (in_app_purchase): Firebase only sees StoreKit 1 purchases by itself, StoreKit 2
+    /// ones must be handed over. Done right before finish, so once per granted transaction.
+    private func reportAndFinish(_ t: Transaction) async {
+        if FirebaseApp.app() != nil { Analytics.logTransaction(t) }
+        await t.finish()
     }
 }
 

@@ -92,10 +92,14 @@ final class StoreKitFlowTests: XCTestCase {
 
         // iOS-only "Restore Purchases" (AppStore.sync + currentEntitlements): the bundle is reported as owned.
         note("restore: " + (await js(clickBy + " const b = f(b => b.textContent.trim()==='Restore Purchases'); if (b) b.click(); return !!b")))
-        await wait(8)
-        let restored = await js("return [...document.querySelectorAll('.notice, [class*=notice]')].map(n => n.textContent.trim()).join(' / ').slice(0,300)")
+        // Messages queue behind each other, so give the restore one time to come up.
+        var restored = ""
+        for _ in 0..<15 where !restored.contains("up to date: Starter Bundle") {
+            await wait(2)
+            restored = await js("return [...document.querySelectorAll('.notice, [class*=notice]')].map(n => n.textContent.trim()).join(' / ').slice(0,300)")
+        }
         note("after restore: " + restored)
-        XCTAssertTrue(restored.contains("Starter Bundle"), "restore should report the Starter Bundle")
+        XCTAssertTrue(restored.contains("up to date: Starter Bundle"), "restore should report the Starter Bundle")
         await mark("s11-restore")
 
         // StoreKit side: both transactions exist and nothing is left unfinished.
