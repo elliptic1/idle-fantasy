@@ -98,6 +98,14 @@ export function farCanopy(cov: number, bump: number) {
   return c <= 0 ? 0 : c * (FAR_CANOPY + FAR_BUMP * (bump - 0.5));
 }
 
+/**
+ * Where the detailed ground ends (camera depth `edge`) the far canopy stands only FAR_RISE_FROM of its
+ * height, like the near crowns it takes over from, and grows to full by 3 x `edge`. At full height there
+ * it was a wall of leaves that moved back as the party came on (Todd 2026-12-22).
+ */
+export const FAR_RISE_FROM = 0.3;
+export const farRise = (d: number, edge: number) => FAR_RISE_FROM + (1 - FAR_RISE_FROM) * sstep(edge, edge * 3, d);
+
 /** Landmark boost: off up to d0 (where the near-field sprite takes over), up to MAX_BOOST far out. */
 export const BOOST_EXP = 0.6, MAX_BOOST = 2.6;
 /**

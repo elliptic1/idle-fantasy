@@ -14,7 +14,7 @@ import { WIN, type Chart } from './stream';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
 import { ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceAt, terraceField, TREAD } from './slopes';
 import { Prop } from './flora';
-import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
+import { canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
 import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
@@ -1339,7 +1339,7 @@ export class Ground3D {
             const l = farLod(LUMP, gapD, 2), l0 = l | 0, z = 1 / (LUMP * (1 << l0)), b0 = vnoise(sm.x * z, sm.y * z);
             bump = b0 + (vnoise(sm.x * z / 2, sm.y * z / 2) - b0) * (l - l0);
           }
-          const hc = cov > 0.08 ? farCanopy(cov, bump) : 0;
+          const full = cov > 0.08 ? farCanopy(cov, bump) : 0, rise = farRise(dd, nearMax), hc = full * rise;
           const ys = hy + f * (ch + drop(c, dd) - (h - h0) * vz - hc) / dd;
           const yi = ys < 0 ? 0 : Math.round(ys);
           if (yi >= ytop) { pvX = sm.x; pvY = sm.y; pvS = ys; return 0; }
@@ -1371,7 +1371,7 @@ export class Ground3D {
           // World-anchored speckle (about 4 tiles), so faces don't stripe column by column.
           const n = hash3((q[0] * 1304) | 0, (q[1] * 1304) | 0, (q[2] * 1304) | 0) % 7 - 3;
           const nn = n * (1 - rock * 0.75) * fade;
-          const kc = Math.min(1, hc / FAR_CANOPY_REF), mixL = FAR_MIX[sm.c.palA];
+          const kc = Math.min(1, full / FAR_CANOPY_REF), mixL = FAR_MIX[sm.c.palA];
           // Where the rows under this sample lie on the ground: between it and the sample before it (unless a cube face's edge parts them).
           const sx0 = sm.x, sy0 = sm.y, same = Math.abs(pvX - sx0) + Math.abs(pvY - sy0) < 200, dx = same ? pvX - sx0 : 0, dy = same ? pvY - sy0 : 0;
           const gapY = Math.max(1, pvS - ys), fp = Math.max(step * dd / f, Math.hypot(dx, dy) / gapY * 0.5);
@@ -1398,7 +1398,7 @@ export class Ground3D {
             // as a face, lit along its top and darkening down, not one flat block of colour.
             // Strata by height (world-anchored, so neighbouring columns line up: no vertical stripes).
             // The dark under a grove's crowns is only seen near by: on far hills it came and went in specks.
-            const rpt = f * vz / dd, under = Math.max(0, Math.min(1, (400 - dd) / 200)), face = 0.2 * Math.min(1, (span - 4) / 8);
+            const rpt = f * vz / dd, under = Math.max(0, Math.min(1, (400 - dd) / 200)) * (rise - FAR_RISE_FROM) / (1 - FAR_RISE_FROM), face = 0.2 * Math.min(1, (span - 4) / 8);
             for (let row = yi; row < ytop; row++) {
               const sb = (h - (row - yi) / rpt) * 1.2, band = Math.floor(sb), t2 = (row - yi) / span;
               // Strata with a shadowed crevice under each layer on rock, fading into the haze.
