@@ -141,6 +141,7 @@ export const MAIN: MainQuest[] = [
     blurb: 'The old wardens of the forge-roads test everyone who walks them. Prove the party can carry on.',
     intro: [
       L('pell', '(by letter) The roads you walk now were built by the forge-wardens. They test walkers. Kindly, mostly.'),
+      L('pell', '(by letter) They don\'t run straight, either. They wind right round the world, top to bottom. Walk them to the end and you will have seen all of it.'),
       L('glim', 'The wardens kept the forge-roads safe. Now the roads keep the wardens. Something has made them fierce.'),
       L('alden', 'Then we pass their test, and we set them right.'),
     ],

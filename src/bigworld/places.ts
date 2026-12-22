@@ -237,6 +237,38 @@ function bearing(seed: number): V3 {
   }
   return best;
 }
+/** How many times the story's road winds round the globe between home and the Starforge. */
+export const STORY_TURNS = 2;
+const spirals = new Map<number, { e1: V3; e2: V3 }>();
+/**
+ * The story's road (Todd 2026-12-22: "a path that starts at the top and ends at the bottom and covers
+ * the whole globe"): a spiral from home (s = 0, the top) down to the antipode (s = 1, the bottom),
+ * STORY_TURNS times round. Monster level goes by distance from home alone, so it climbs steadily along
+ * it. Of 16 starts and both ways round, the one over the most land, the first half (before the ship,
+ * most likely) counting double.
+ */
+export function storyPath(seed: number, s: number): V3 {
+  let e = spirals.get(seed);
+  if (!e) { e = asLayout(() => spiral(seed)); spirals.set(seed, e); }
+  return onSpiral(planet(seed).spawn, e.e1, e.e2, s);
+}
+function onSpiral(home: V3, e1: V3, e2: V3, s: number): V3 {
+  const t = s * Math.PI, a = STORY_TURNS * 2 * Math.PI * s, x = Math.cos(a) * Math.sin(t), y = Math.sin(a) * Math.sin(t), z = Math.cos(t);
+  return norm3([home[0] * z + e1[0] * x + e2[0] * y, home[1] * z + e1[1] * x + e2[1] * y, home[2] * z + e1[2] * x + e2[2] * y]);
+}
+function spiral(seed: number) {
+  const pl = planet(seed), home = pl.spawn, f = bearing(seed), side = norm3(cross3(home, f));
+  let best = { e1: f, e2: side }, bs = -1;
+  for (let k = 0; k < 32; k++) {
+    const a = k / 16 * Math.PI * 2, c = Math.cos(a), n = Math.sin(a), hand = k < 16 ? 1 : -1;
+    const e1: V3 = [f[0] * c + side[0] * n, f[1] * c + side[1] * n, f[2] * c + side[2] * n];
+    const e2: V3 = [(side[0] * c - f[0] * n) * hand, (side[1] * c - f[1] * n) * hand, (side[2] * c - f[2] * n) * hand];
+    let land = 0;
+    for (let j = 1; j < 96; j++) if (coarseElevation(seed, onSpiral(home, e1, e2, j / 96)) >= pl.seaLevel) land += j < 48 ? 2 : 1;
+    if (land > bs) { bs = land; best = { e1, e2 }; }
+  }
+  return best;
+}
 const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 /** The point `tiles` along the great circle from p in direction f (unit tangent). */

@@ -6,7 +6,7 @@ import { danger, planet } from '../src/bigworld/gen';
 import { landGapOf, SWAT_GAP } from '../src/bigworld/level-gap';
 import { freshWorld } from '../src/bigworld/migrate';
 import { bearingTo, walk } from '../src/bigworld/sphere';
-import { storyRoute } from '../src/bigworld/story-route';
+import { straightRoute } from '../src/bigworld/story-route';
 import * as E from '../src/economy';
 import { earnGems } from '../src/gems';
 import { applyHurry, hurryQuotes } from '../src/hurry';
@@ -28,7 +28,7 @@ test('quest replay: spending successive Hurry payouts keeps frontier encounters 
 
 test('Hurry counts savings without spending them, then pays the frozen quote on a real walk', () => {
   const g = E.newGame(0, 7), w = g.world = freshWorld(7);
-  const p = storyRoute(7)[7].site, home = planet(7).spawn;
+  const p = straightRoute(7)[7].site, home = planet(7).spawn;
   w.p = walk(p.p, bearingTo(p.p, home), 65000).p;
   w.dest = { id: p.id, name: p.name, p: p.p };
   g.land = g.level = danger(7, w.p, home);

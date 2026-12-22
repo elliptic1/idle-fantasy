@@ -7,7 +7,7 @@ import { armoryOf, armoryStepLabel, storyArmories } from '../bigworld/armories';
 import { baseTerrain, danger, elevation, pinLandmarks, planet } from '../bigworld/gen';
 import { waterKindAt } from '../bigworld/water';
 import { placeById } from '../bigworld/places';
-import { storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
+import { legStops, storyRoute, wayRound, type RouteLeg } from '../bigworld/story-route';
 import { ERRANDS, errandId, errandTown, MAKERS, migrateVehicles, vehicleQuests, vehicleStepLabel } from '../bigworld/vehicle-quests';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { QuestCall } from '../bigworld/quest-visit';
@@ -23,7 +23,7 @@ import { earnGems } from '../gems';
 import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
   ACTIVE_ONLY, BOARD_RANGE, COUNTED_CAP, current, defaultSave, FAMILY_LANDS, FAMILY_NAMES, KINDS, MAX_BOARD_ACTIVE, MAX_SIDE_ACTIVE,
-  OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, REACH_RADIUS, SOURCES, STORY_SPINE,
+  OFFLINE_KILL_CAP, OFFLINE_KILL_SHARE, OFFLINE_PLACES_CAP, OFFLINE_TRAVEL_CAP, percent, QUEST_SAVE_VERSION, REACH_RADIUS, SOURCES, STORY_ROAD, STORY_SPINE,
   STREAK_MAX, STREAK_MILESTONES, STREAK_STEP, TAKEN_CAP,
   type BoardTown, type Objective, type ObjectiveKind, type Quest, type QuestSave, type RewardUnlock,
 } from './types';
@@ -60,6 +60,12 @@ const DOOR_NEAR = 10;
 
 /** Main quest number of a story quest ('main:5' -> 5). */
 export const mainN = (q: Quest) => Number(q.id.split(':')[1]) || 0;
+/** A main quest step the road adds (a stop on the way, an armory, a vehicle's maker): not one of story.ts's own. */
+const added = (o: Objective) => !!o.via || o.kind === 'armory' || o.kind === 'vehicle';
+/** Which of story.ts's steps the quest is at (the added ones left out). */
+const storyStep = (q: Quest) => q.steps.slice(0, q.step).filter(o => !added(o)).length;
+/** An old save this close to its straight-road site (tiles, about a day's walk) finishes that quest where it was laid. */
+const NEARLY_THERE = 80_000;
 /** A vehicle quest from a block (vehicleBlocked): "Find a boat", "Find the airship". */
 export const isErrand = (q: Quest) => q.source === 'side' && q.id.startsWith('side:vehicle:');
 
@@ -161,7 +167,7 @@ function sanitize(st: QuestSave, now: number): QuestSave {
     // Old spines (v1, "The Sideways Star", 12 chapters) keep their number until start() places the
     // party on the current story (placeOnStory); the clamp only guards garbage.
     chapter: Math.max(0, Math.min(sy.v === STORY_SPINE ? MAIN.length : 12, Math.floor(sy.chapter))), done: sy.done === true, beats: strs(sy.beats, 100),
-    ...(isNum(sy.v) ? { v: sy.v } : {}), ...(isV3(sy.from) ? { from: sy.from } : {}), ...(isNum(sy.placed) ? { placed: sy.placed } : {}),
+    ...(isNum(sy.v) ? { v: sy.v } : {}), ...(isNum(sy.road) ? { road: sy.road } : {}), ...(isV3(sy.from) ? { from: sy.from } : {}), ...(isNum(sy.placed) ? { placed: sy.placed } : {}),
   } : d.story;
   st.side = st.side && typeof st.side === 'object' ? st.side : {};
   for (const [k, v] of Object.entries(st.side)) if (v !== 'offered' && v !== 'active' && v !== 'done') delete st.side[k];
@@ -233,7 +239,8 @@ export class QuestSystem {
     this.placeOnStory();
     this.migrateVehicles();
     this.ensureStory();
-    if (this.mainQuest) { this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
+    this.layRoad();
+    if (this.mainQuest && this.st.story.road === STORY_ROAD) { this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
     this.syncArmory();
     this.syncVehicles();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
@@ -339,6 +346,34 @@ export class QuestSystem {
       : { kind: 'reach', count: 1, targetId: place.id, p: place.p, label };
   }
 
+  /** The leg's stops on the road round the globe (story-route.ts via), before its own places. */
+  private viaSteps(leg: RouteLeg): Objective[] {
+    return leg.via.map(q => ({ kind: 'reach', count: 1, targetId: q.id, p: q.p, label: `Follow the forge-road to ${q.name}`, via: true }));
+  }
+
+  /**
+   * Saves from when the story ran straight to the antipode (before 2026-12-22): the main quest under way
+   * is laid again on the road round the globe, keeping the steps already done and leaving out stops nearer
+   * home than the party is. One at its site, on the way back, or nearly there is finished where it was;
+   * the next quest joins the new road (ensureStory).
+   */
+  private layRoad() {
+    const s = this.st.story, q = this.mainQuest;
+    if (s.road === STORY_ROAD || !q) return;
+    const m = mainQuest(mainN(q)), leg = this.route[mainN(q) - 1];
+    if (!m || !leg || q.state !== 'active') return;
+    if (leg.spec.tiles === undefined) {
+      const at = storyStep(q), pos = this.world.pos(), here = wayRound(this.world.seed, pos);
+      if (at > m.steps.findIndex(x => x.role === 'site')) return;
+      const site = q.steps.find(o => o.kind === 'dungeon')?.p;
+      if (site && angle(pos, site) * RADIUS < NEARLY_THERE) return;
+      const via = this.viaSteps(leg).filter(o => wayRound(this.world.seed, o.p!) > here);
+      q.steps.splice(q.step, q.steps.length, ...via, ...m.steps.slice(at).map(x => this.mainStep(x, leg)));
+      q.have = 0; q.milestone = 0;
+    }
+    s.road = STORY_ROAD;
+  }
+
   private ensureStory() {
     const s = this.st.story;
     if (s.done || this.st.quests.some(q => q.source === 'story')) return;
@@ -346,7 +381,8 @@ export class QuestSystem {
     if (!m) { s.done = true; return; }
     const leg = this.route[m.n - 1];
     const tier = Math.max(0, Math.floor(this.world.levelAt(leg.site.p)));
-    const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, m.steps.map(st => this.mainStep(st, leg)), { ...m.reward });
+    const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, [...this.viaSteps(leg), ...m.steps.map(st => this.mainStep(st, leg))], { ...m.reward });
+    s.road = STORY_ROAD;
     this.armorySteps(q);
     this.vehicleSteps(q);
     s.from = this.world.pos();
@@ -359,13 +395,13 @@ export class QuestSystem {
    * Armories on the main quest (Todd, 2026-12-11): "your next quest objective will be to visit the
    * next level armory". Every armory this quest's stretch of road passes (storyArmories), and any an
    * earlier quest led past that the party still has not walked into, become 'armory' steps, in tier
-   * order, each before the first step that lies farther out than it. Idempotent: an active quest
+   * order, each at its own town's stop or before the first step that lies farther out than it. Idempotent: an active quest
    * from an older save gets its missing armory steps on load; tiers already visited are skipped.
    */
   private armorySteps(q: Quest) {
     if (q.source !== 'story' || q.state !== 'active') return;
     const n = mainN(q), seed = this.world.seed, visited = armoryVisited(this.game);
-    const owned = storyArmories(seed, this.route.map(l => [l.giver.p, l.site.p])).slice(0, n).flat();
+    const owned = storyArmories(seed, this.route.map(l => legStops(l).map(p => p.p))).slice(0, n).flat();
     const has = new Set(q.steps.filter(o => o.kind === 'armory').map(o => o.tier));
     let from = q.step;
     for (const tier of owned) {
@@ -374,7 +410,9 @@ export class QuestSystem {
       const a = armoryOf(seed, tier);
       if (!a) continue;
       const way = wayRound(seed, a.place.p);
-      let at = q.steps.findIndex((o, k) => k >= from && o.kind !== 'armory' && !!o.p && wayRound(seed, o.p) > way);
+      // In a town the road stops at anyway: right before that stop. Else before the first one farther out.
+      let at = q.steps.findIndex((o, k) => k >= from && o.targetId === a.place.id);
+      if (at < 0) at = q.steps.findIndex((o, k) => k >= from && o.kind !== 'armory' && !!o.p && wayRound(seed, o.p) > way);
       if (at < 0) at = q.steps.length;
       q.steps.splice(at, 0, { kind: 'armory', count: 1, tier, targetId: a.place.id, p: a.place.p, label: armoryStepLabel(tier, a.place.name) });
       if (at === q.step) { q.have = 0; q.milestone = 0; }
@@ -412,7 +450,7 @@ export class QuestSystem {
     }
     this.st.quests = this.st.quests.filter(q => q.source !== 'story');
     this.st.pendingBeats = this.st.pendingBeats.filter(b => beat(b));
-    this.st.story = { chapter: ch, done: false, beats: s.beats, v: STORY_SPINE, placed: this.clock() };
+    this.st.story = { chapter: ch, done: false, beats: s.beats, v: STORY_SPINE, road: STORY_ROAD, placed: this.clock() };
     // The class-change trial is main quest 5 now; a party placed past it has earned its flag.
     if (ch >= 5) this.grantUnlock({ type: 'flag', flag: 'quest:proof_of_courage' });
     if (this.st.tracked && !this.byId(this.st.tracked)) this.st.tracked = null;
@@ -430,7 +468,7 @@ export class QuestSystem {
     const n = mainN(q);
     let at = q.step;
     for (const v of vehicleQuests(this.world.seed)) {
-      if (v.leg !== n || have[v.id] || q.steps.some(o => o.kind === 'vehicle' && o.vehicle === v.id)) continue;
+      if (v.leg > n || have[v.id] || q.steps.some(o => o.kind === 'vehicle' && o.vehicle === v.id)) continue;
       q.steps.splice(at, 0, { kind: 'vehicle', count: 1, vehicle: v.id, targetId: v.town.id, p: v.town.p, label: vehicleStepLabel(v.id, v.town.name) });
       if (at === q.step) { q.have = 0; q.milestone = 0; }
       at++;
@@ -736,7 +774,7 @@ export class QuestSystem {
 
   private advance(q: Quest) {
     questAnalytics.quest('quest_progress', q, { step: q.step, percent: 100 });
-    if (q.source === 'story') this.queueBeat(beatId(mainN(q), q.step));
+    if (q.source === 'story' && !added(q.steps[q.step])) this.queueBeat(beatId(mainN(q), storyStep(q)));
     q.step++;
     q.have = 0;
     q.milestone = 0;

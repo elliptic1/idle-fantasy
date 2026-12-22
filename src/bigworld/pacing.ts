@@ -9,6 +9,12 @@
 export const PLANET_SCALE = 100;
 /** Average tiles per real second of unattended travel (fights and rests included). */
 export const IDLE_PACE = 1.05;
+/**
+ * Following the story's road while away goes this much faster than any other unattended walk, about the
+ * pace the party walks at on screen. The road winds round the whole globe (places.ts storyPath), some
+ * 2.5 times the straight way it used to take; this keeps the story at about a month.
+ */
+export const ROAD_PACE = 2.1;
 /** Sea legs run this much faster than walking (a ship from any port). */
 export const SEA_SPEED = 1.6;
 /** Monster level climbs by distance only: gen.ts ringLevel (Lv 1 at home to Lv 60 at the antipode, one formula for the map's threat and the monsters). */

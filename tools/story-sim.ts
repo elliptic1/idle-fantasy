@@ -10,13 +10,16 @@ import { offlineWalk } from '../src/bigworld/offline';
 import { danger, planet } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { LEGS, STALL_RATE, STARFORGE_THREAT } from '../src/bigworld/pacing';
-import { storyRoute, wayRound, type RouteLeg } from '../src/bigworld/story-route';
-import { unlock } from '../src/bigworld/vehicle-quests';
+import { legStops, storyRoute, wayRound, type RouteLeg } from '../src/bigworld/story-route';
+import { unlock, vehicleQuests } from '../src/bigworld/vehicle-quests';
+import { armoryOf, storyArmories } from '../src/bigworld/armories';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
-import { MAIN, type StepRole } from '../src/quests/story';
+import { MAIN, type StepRole as StoryRole } from '../src/quests/story';
 import { REACH_RADIUS } from '../src/quests/types';
 import { live, spendAll } from './progress';
 
+/** A story step, or a stop the road adds (engine.ts: a place on the way, an armory, a vehicle's maker). */
+type StepRole = StoryRole | 'via';
 export type SimMode = 'normal' | 'nospend' | 'idle';
 export interface LegDone { n: number; chapter: number; day: number; P: number; renown: number; s: number }
 export interface StorySim {
@@ -44,15 +47,28 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
   g.world = freshWorld(seed);
   const out: StorySim = { legs: [], finished: null, offlineBossFights: 0, stalls: 0, daily: [] };
   let k = 0, step = 0;
-  const steps = () => MAIN[k]?.steps ?? [];
-  const placeOf = (role: StepRole) => role === 'giver' || role === 'return' ? route[k].giver : route[k].site;
+  // Each quest's steps as the engine lays them: the makers' towns, the stops on the road, the armories by distance.
+  const arms = storyArmories(seed, route.map(l => legStops(l).map(q => q.p)));
+  type SimStep = { role: StepRole; at: { id: string; name: string; p: V3 } };
+  const plan: SimStep[][] = route.map((l, i) => {
+    const out: SimStep[] = [...l.via.map(at => ({ role: 'via' as const, at })),
+      ...MAIN[i].steps.map(x => ({ role: x.role, at: x.role === 'giver' || x.role === 'return' ? l.giver : l.site }))];
+    for (const t of arms[i]) {
+      const at = armoryOf(seed, t)!.place;
+      let j = out.findIndex(x => x.at.id === at.id);
+      if (j < 0) j = out.findIndex(x => wayRound(seed, x.at.p) > wayRound(seed, at.p));
+      out.splice(j < 0 ? out.length : j, 0, { role: 'via', at });
+    }
+    return [...vehicleQuests(seed).filter(v => v.leg === i + 1).map(v => ({ role: 'via' as const, at: v.town })), ...out];
+  });
+  const steps = () => plan[k] ?? [];
   /** Story "Walk there": chain the walking steps up to the boss door (engine.steerStory). */
   const steer = () => {
     const w = g.world!;
     if (k >= MAIN.length || step >= steps().length) { w.dest = undefined; return; }
     const chain: { id: string; name: string; p: V3; hold?: boolean }[] = [];
     for (let j = step; j < steps().length; j++) {
-      const q = placeOf(steps()[j].role), hold = steps()[j].role === 'boss';
+      const q = steps()[j].at, hold = steps()[j].role === 'boss';
       const last = chain[chain.length - 1];
       if (last?.id === q.id) { if (hold) last.hold = true; } else chain.push({ id: q.id, name: q.name, p: q.p, ...(hold ? { hold } : {}) });
       if (hold) break;
@@ -67,7 +83,7 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
     let moved = false;
     const reached = [...(g.world!.reached ?? [])];
     while (k < MAIN.length && step < steps().length) {
-      const role = steps()[step].role, q = placeOf(role);
+      const { role, at: q } = steps()[step];
       const d = angle(g.world!.p, q.p) * RADIUS;
       if (role !== 'boss' && reached.includes(q.id)) { step++; moved = true; continue; }
       if (role === 'boss') {
@@ -77,6 +93,9 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
       } else if (d > REACH_RADIUS) break;
       step++; moved = true;
     }
+    // The airship's maker has been met: the far walks fly from here on.
+    const air = vehicleQuests(seed).find(v => v.id === 'airship')!;
+    if (k > air.leg - 1 || (k === air.leg - 1 && step > steps().findIndex(x => x.at.id === air.town.id))) unlock(g.world!.vehicles ??= { m: 1 }, 'airship');
     if (k < MAIN.length && step >= steps().length && present) {
       // Claimed in person: minutes of income at the site's level (engine.rewardFor).
       const r = E.rates(g, Math.max(g.level - 1, danger(seed, route[k].site.p, planet(seed).spawn)));
@@ -102,9 +121,9 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
         // Time away: the real walk (coarse), rewards tapered, stalled time at STALL_RATE.
         const bossStep = k < MAIN.length && steps()[step]?.role === 'boss';
         const r = offlineWalk(g, away, at, Infinity, { coarse: true });
-        if (process.env.SIMDBG) console.log('away', d, hour, JSON.stringify({ walked: r.walked, arrived: r.arrived, passed: r.passed, halted: r.halted, stalled: r.stalled, wipes: r.wipes, dest: g.world!.dest?.name, then: g.world!.dest?.then?.length, k, step, left: Math.round(angle(g.world!.p, (route[k] ? placeOf(steps()[step].role) : route[0].site).p) * RADIUS), journal: r.journal?.map(j => j.text) }));
+        if (process.env.SIMDBG) console.log('away', d, hour, JSON.stringify({ walked: r.walked, arrived: r.arrived, passed: r.passed, halted: r.halted, stalled: r.stalled, wipes: r.wipes, dest: g.world!.dest?.name, then: g.world!.dest?.then?.length, k, step, left: Math.round(angle(g.world!.p, (steps()[step]?.at ?? route[0].site).p) * RADIUS), journal: r.journal?.map(j => j.text) }));
         if (r.wipes || r.stalled) out.stalls++;
-        // The sim walks every leg (it does not model the canoe, ship or airship trips). Only the airship
+        // The sim walks every leg up to the airship's (it does not model the canoe or ship trips). Only the airship
         // crosses the Molten Sea round the Starforge's isle (ember-isle.ts): when it stops the party,
         // the airship comes (main quest 8's step, or the "Find the airship" errand) and the walk goes on.
         if (r.blocked === 'airship') unlock(g.world!.vehicles ??= { m: 1 }, 'airship');

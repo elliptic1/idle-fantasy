@@ -679,6 +679,7 @@ test('Proof of Courage (main quest 5): no Renown gate; the boss and the claim se
   const { world, game, sys } = setup();
   game.renown = 0;
   E.armoryState(game).visited = E.MAX_TIER;   // every armory walked into: no armory steps in the way
+  game.world = { p: world.at, f: P(0, 0, 1), vehicles: { canoe: 1, ship: 1, airship: 1, m: 1 } };   // nor a vehicle's maker
   sys.st.quests = sys.st.quests.filter(q => q.source !== 'story');
   sys.st.story.chapter = m.n - 1;
   sys.tick();
@@ -687,8 +688,7 @@ test('Proof of Courage (main quest 5): no Renown gate; the boss and the claim se
   assert.equal(sys.storyGate(), null);
   // The boss is a dungeon clear: credit while away never moves it.
   const boss = q.steps.findIndex(o => o.kind === 'dungeon');
-  world.at = q.steps[boss - 1].p!;
-  sys.tick();
+  for (const o of q.steps.slice(0, boss)) { world.at = o.p!; sys.tick(); }   // the stops on the road, in order
   assert.equal(q.step, boss, 'parked at the boss door');
   world.bus.emit('dungeon_cleared', { id: 'elsewhere', name: 'D', regionId: 0 });
   assert.equal(q.step, boss, 'another dungeon does not count');

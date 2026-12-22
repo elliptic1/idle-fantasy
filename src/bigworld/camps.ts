@@ -20,7 +20,7 @@
 //  - Unlocked camps are ordinary warp targets (Purple Gems by distance, ui/travel.ts).
 import { asLayout, layoutTerrain, CASTLE_A, CASTLE_B, chunkKey, WATER, CHUNK, danger, dangerAt, dangerForLevel, displayLevel, LEVEL_MAX, levelAt, dread, levelOf, offset, planet, regionAt } from './gen';
 import { homeOf, snap, storyBearing } from './places';
-import { storyRoute } from './story-route';
+import { straightRoute } from './story-route';
 import { crossesMoat } from './ember-isle';
 import { fieldCampById, fieldCampsNear } from './field-camps';
 import { landOf } from './ports';
@@ -75,10 +75,10 @@ function build(seed: number): Layout {
     const name = ring === 0 ? 'Hearth Camp' : `${CASTLE_A[h % 16]}${CASTLE_B[(h >>> 4) % 8]} ${NAME_B[(h >>> 8) % NAME_B.length]}`;
     list.push({ id: `camp:${list.length}`, name, p, region: regionAt(seed, p), ring, danger: d, level: levelOf(d), shown: displayLevel(d) });
   };
-  // The main story's road (home, then each leg's quest town and site): every ring gets one camp on it,
-  // where the road first reaches the ring's level, so a party following the story passes them all.
+  // The straight road out (home, then each leg's quest town and site before 2026-12-22): every ring gets
+  // one camp on it, where the road first reaches the ring's level. Kept as it was: saves hold camps by number.
   const road: V3[] = [homeOf(seed).p];
-  for (const leg of storyRoute(seed)) {
+  for (const leg of straightRoute(seed)) {
     if (angle(road[road.length - 1], leg.giver.p) > 1e-6) road.push(leg.giver.p);
     road.push(leg.site.p);
   }

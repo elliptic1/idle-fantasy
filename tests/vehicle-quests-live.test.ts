@@ -8,7 +8,7 @@ import { angle, cross, norm, RADIUS, tangent, walk, type V3 } from '../src/bigwo
 import { isleCentre, isleDistance, MOAT_OUT, onForgeIsle } from '../src/bigworld/ember-isle';
 import { crossesOcean, oceanAt, WaterKind } from '../src/bigworld/water';
 import { errandId, vehicleQuest } from '../src/bigworld/vehicle-quests';
-import { storyRoute } from '../src/bigworld/story-route';
+import { straightRoute } from '../src/bigworld/story-route';
 import { worldAdapter } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
 
@@ -63,7 +63,7 @@ test('live: at the Molten Sea without the airship, one message and the "Find the
 });
 
 test('live: at the open sea without a ship, one message and the "Find a boat" quest', () => {
-  const seed = 7, route = storyRoute(seed), a = route[3].site.p, b = route[4].giver.p;
+  const seed = 7, route = straightRoute(seed), a = route[3].site.p, b = route[4].giver.p;
   assert.ok(crossesOcean(seed, a, b));
   const { g, w, W, toasts, sys } = live(seed, a, b, { m: 1, canoe: 1 });
   // Deep ocean on the walking chart near the party's way over the sea: where the coarse sea starts, then

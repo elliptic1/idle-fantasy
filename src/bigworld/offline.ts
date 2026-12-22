@@ -15,7 +15,7 @@ import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsBeside, campsOf, unlockCamp, wakeCamp } from './camps';
 import { interiorProgress } from './explore';
 import { ihash } from './noise';
-import { IDLE_PACE, paceAt, SEA_SPEED } from './travel';
+import { IDLE_PACE, paceAt, roadPace, SEA_SPEED } from './travel';
 import { RING_SLACK } from './pacing';
 import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
@@ -689,13 +689,15 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   const stall = (dt: number) => { out.stalled = (out.stalled ?? 0) + dt; stalledAt(p); };
   while (t < seconds && out.walked < maxTiles && !stuck && !parked) {
     // A short descent must not consume a whole half-hour step before the stop starts.
+    const pace = IDLE_PACE * roadPace(w.dest);
     const approach = w.dest?.stop && w.flight?.land && (w.flight.route?.length ?? 0) <= 1
-      ? Math.max(1, angle(p, w.flight.land) * RADIUS / (IDLE_PACE * AIR_SPEED)) : Infinity;
-    const dt = Math.min(COARSE_DT, seconds - t, approach);
+      ? Math.max(1, angle(p, w.flight.land) * RADIUS / (pace * AIR_SPEED)) : Infinity;
+    // On the faster road the steps are shorter in time, not longer in tiles: a long stride misses the way round things.
+    const dt = Math.min(COARSE_DT / roadPace(w.dest), seconds - t, approach);
     t += dt;
     // In the air: no fights, AIR_SPEED, round the storms, then park on the landing.
-    if (w.flight) { if (fly(Math.min(maxTiles - out.walked, IDLE_PACE * AIR_SPEED * dt))) finishStop(); continue; }   // no HP back in the air either (FF rules, vitals.ts)
-    if (w.voyage) { sailOff(Math.min(maxTiles - out.walked, IDLE_PACE * SEA_SPEED * dt)); continue; }   // [ports] under sail
+    if (w.flight) { if (fly(Math.min(maxTiles - out.walked, pace * AIR_SPEED * dt))) finishStop(); continue; }   // no HP back in the air either (FF rules, vitals.ts)
+    if (w.voyage) { sailOff(Math.min(maxTiles - out.walked, pace * SEA_SPEED * dt)); continue; }   // [ports] under sail
     const D = danger(seed, p, pl.spawn), L = encounterLevel(D, power);
     out.level = L; out.land = D;
     const hit = fightDamage(g, L, 1);
@@ -725,7 +727,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     }
     if (tr && angle(p, tr.ship!) * RADIUS <= Math.max(AT_SHIP, 60)) { board(tr); continue; }
     if (st && angle(p, st.at) * RADIUS <= 60) { boardSea(st); continue; }
-    const dist = Math.min(maxTiles - out.walked, IDLE_PACE * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
+    const dist = Math.min(maxTiles - out.walked, pace * paceAt(seed, p, partyLevel(g)) * dt);   // [level-gap] faster in outgrown lands
     // Without the ship the open sea is a wall (the main road keeps to land until the ship's quest).
     // The Molten Sea round the Starforge's isle (ember-isle.ts) is a wall to every walk (the airship flies it, above).
     // A destination across it (on the isle from outside, or out from it) is walked toward up to its shore,

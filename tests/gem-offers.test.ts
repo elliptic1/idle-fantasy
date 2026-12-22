@@ -213,7 +213,7 @@ test('Hurry: Arrive now puts the party at the place and ends the trip', () => {
 });
 
 test('Hurry: Arrive now on a chained story walk stops at this place and sets the next one', () => {
-  const { g, t } = journey(3 * 3600, 30 * 3600);
+  const { g, t } = journey(7 * 3600, 30 * 3600);   // the story's road goes twice as fast (ROAD_PACE)
   const next = placesOf(7).find(q => q.id !== t.id && q.id !== 'pl:0')!;
   g.world!.dest = { ...g.world!.dest!, story: true, then: [{ id: next.id, name: next.name, p: next.p }] };
   const arrive = hurryQuotes(g).find(q => q.kind === 'arrive')!;

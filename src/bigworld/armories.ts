@@ -3,13 +3,14 @@
 // second armory ... You would actually have to go there and buy them."
 //
 // Armory N is a town (not a hamlet: hamlets have no armory building) in the lands where Tier N gear
-// comes into reach (tierCap(danger) === N), leaning toward the main story's way out from home, so
+// comes into reach (tierCap(danger) === N), close to the main story's road round the globe, so
 // the party passes it on its journey. Armory 1 is home (or the nearest proper town to it). The pick
 // is a pure function of the world seed (cached), so saves keep only the known / visited tiers.
 import { buyAt, MAX_TIER, tierCap, tierCost, uneff, type Game } from '../economy';
-import { homeOf, placeDanger, placesOf, storyBearing, type Place } from './places';
+import { homeOf, placeDanger, placesOf, storyPath, type Place } from './places';
 import { planet } from './gen';
-import { angle, dot, norm, type V3 } from './sphere';
+import { legStops, storyRoute } from './story-route';
+import { angle, type V3 } from './sphere';
 
 export interface Armory { tier: number; place: Place }
 
@@ -26,9 +27,11 @@ export function armoriesOf(seed: number): Armory[] {
   const hit = cache.get(seed);
   if (hit) return hit;
   const all = placesOf(seed).filter(shops), home = homeOf(seed), spawn = planet(seed).spawn;
-  const way = storyBearing(seed);
-  // How much a place lies along the story's way out (1 = straight ahead from home).
-  const along = (p: V3) => { const t = norm([p[0] - spawn[0] * dot(p, spawn), p[1] - spawn[1] * dot(p, spawn), p[2] - spawn[2] * dot(p, spawn)] as V3); return dot(t, way); };
+  // How far off the story's road a town lies (radians, at its own distance from home): none for one of the
+  // road's own stops, past the last tier's (the road comes to the tiers in order).
+  const stops = new Map(storyRoute(seed).flatMap(legStops).map((q, i) => [q.id, i]));
+  let reached = -1;
+  const off = (q: Place) => (stops.get(q.id) ?? -1) > reached ? 0 : 0.4 + 2 * angle(q.p, storyPath(seed, angle(q.p, spawn) / Math.PI));
   const used = new Set<string>();
   const out: Armory[] = [];
   for (let tier = 1; tier <= MAX_TIER; tier++) {
@@ -43,13 +46,14 @@ export function armoriesOf(seed: number): Armory[] {
         // The far lands top out at ring Lv 60 (danger ~9.05) and few towns stand beyond Lv 55: the last tier takes the
         // hardest town there is (Tier 7's reach), nearest the band's start.
         if (tierCap(d) < Math.min(tier, 7)) continue;
-        // In the band (just inside it is best), along the way out; past the band only as a fallback.
-        const s = Math.abs(d - (lo + 0.25 * (hi - lo))) + (d >= hi ? 3 + (d - hi) : 0) + (1 - along(q.p)) * 0.6;
+        // In the band (just inside it is best), by the story's road; past the band only as a fallback.
+        const s = Math.abs(d - (lo + 0.25 * (hi - lo))) + (d >= hi ? 3 + (d - hi) : 0) + off(q);
         if (s < bs) { bs = s; best = q; }
       }
     }
     if (!best) break;
     used.add(best.id);
+    reached = Math.max(reached, stops.get(best.id) ?? -1);
     out.push({ tier, place: best });
   }
   cache.set(seed, out);
@@ -94,8 +98,7 @@ export function autoBuy(g: Game, tier: number, discount = 0) {
 // ---- Armories on the main quest (Todd, 2026-12-11) ----------------------------------------------
 // "While you're doing the quest, your next quest objective will be to visit the next level armory
 // ... so people don't go through the game and totally miss one of the armories." Each main quest
-// owns the armories that lie on its stretch of the road (no farther out than its farthest stop, with
-// a little slack); the last quest takes whatever is left, so the chain walks into every armory,
+// owns the armories in its own stops, and any off the road no farther out than its farthest stop; the last quest takes whatever is left, so the chain walks into every armory,
 // Tier 1 to 8, in order. The quest engine inserts 'armory' steps for these (quests/engine.ts).
 
 /** Fraction of the way round to the antipode (0 home … 1 antipode); story-route.ts wayRound. */
@@ -103,19 +106,24 @@ const wayOf = (seed: number, p: V3) => angle(planet(seed).spawn, p) / Math.PI;
 const owners = new Map<number, number[][]>();
 
 /**
- * The armory tiers each main quest leads past: `stops[k]` are the places of quest k+1 (its giver and
- * site). Tiers are handed out in order, so the concatenation is always 1..8.
+ * The armory tiers each main quest leads past: `stops[k]` are the places of quest k+1 in
+ * walking order (story-route.ts legStops). Tiers are handed out in order, so the concatenation is always 1..8.
  */
 export function storyArmories(seed: number, stops: V3[][]): number[][] {
   const key = seed * 31 + stops.length;
   const hit = owners.get(key);
   if (hit) return hit;
   const arms = armoriesOf(seed), out: number[][] = stops.map(() => []);
+  const legOf = (p: V3) => stops.findIndex(ps => ps.some(q => angle(p, q) < 1e-9));
   let t = 0;
   stops.forEach((ps, k) => {
     const far = Math.max(0, ...ps.map(p => wayOf(seed, p)));
     const last = k === stops.length - 1;
-    while (t < arms.length && (last || wayOf(seed, arms[t].place.p) <= far * 1.25 + 0.002)) out[k].push(arms[t++].tier);
+    for (; t < arms.length; t++) {
+      const p = arms[t].place.p, leg = legOf(p);
+      if (!last && (leg >= 0 ? leg > k : wayOf(seed, p) > far + 0.002)) break;
+      out[k].push(arms[t].tier);
+    }
   });
   owners.set(key, out);
   return out;

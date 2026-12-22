@@ -10,10 +10,12 @@ import { slopeCost } from './path';
 import { foeLevel } from '../economy';
 import { travelSpeed } from './level-gap';
 import { angle, RADIUS, tileOf, walk, tangent, type V3 } from './sphere';
-import { IDLE_PACE, SEA_SPEED } from './pacing';
+import { IDLE_PACE, ROAD_PACE, SEA_SPEED } from './pacing';
 export { IDLE_PACE, SEA_SPEED };
 
 // IDLE_PACE (tiles per real second, fights and rests included) and SEA_SPEED live in pacing.ts.
+/** Speed factor for the way to a destination: the story's road goes faster (pacing.ts ROAD_PACE). Divide an ETA by it. */
+export const roadPace = (dest: { story?: boolean } | null | undefined) => dest?.story ? ROAD_PACE : 1;
 /** Route samples are at most this far apart (tiles). */
 const STEP = 6000;
 

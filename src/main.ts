@@ -37,7 +37,7 @@ import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReve
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
-import { airshipEta, etaSeconds, etaVia, formatEta } from './bigworld/travel';
+import { airshipEta, etaSeconds, etaVia, formatEta, roadPace } from './bigworld/travel';
 import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
@@ -597,8 +597,8 @@ function hudDest() {
   const flying = !!flight?.land && angle(flight.to, d.p) <= 1e-7;
   if (destEta.id !== d.id || destEta.flying !== flying || now - destEta.at > 5000) {
     const level = partyLevel(game);
-    const secs = airshipEta(game.seed, world.pos, d.p, flight, 12, level)
-      ?? etaVia(game.seed, world.wayAhead(), world.pos, d.p, 12, level);
+    const secs = (airshipEta(game.seed, world.pos, d.p, flight, 12, level)
+      ?? etaVia(game.seed, world.wayAhead(), world.pos, d.p, 12, level)) / roadPace(game.world?.dest);
     destEta = { id: d.id, at: now, secs, text: etaDH(secs), flying };
   }
   // Hurry: a gem button beside the goal on a journey over an hour (not inside a place; a fight is checked on confirm).
@@ -1575,8 +1575,8 @@ function showMap() {
       if (rd && (routeInfo.id !== rd.id || now - routeInfo.at > 500)) {
         const t = route.remaining(world.pos), straight = angle(world.pos, rd.p) * RADIUS;
         const level = partyLevel(game);
-        const eta = airshipEta(game.seed, world.pos, rd.p, game.world?.flight, 32, level)
-          ?? routeEta(etaSeconds(game.seed, world.pos, rd.p, 32, level), t, straight);
+        const eta = (airshipEta(game.seed, world.pos, rd.p, game.world?.flight, 32, level)
+          ?? routeEta(etaSeconds(game.seed, world.pos, rd.p, 32, level), t, straight)) / roadPace(dest);
         routeInfo = { at: now, id: rd.id, tiles: t, eta };
         const text = chipText(rd, t, routeInfo.eta);
         if (chip.textContent !== text) chip.textContent = text;
@@ -1727,7 +1727,7 @@ function showMap() {
   } else if (dest) {
     const level = partyLevel(game);
     const flightEta = airshipEta(game.seed, world.pos, dest.p, game.world?.flight, 32, level);
-    const left = flightEta ?? etaSeconds(game.seed, world.pos, dest.p, 32, level);
+    const left = (flightEta ?? etaSeconds(game.seed, world.pos, dest.p, 32, level)) / roadPace(dest);
     const mode = flightEta === undefined ? 'Walking' : 'Flying';
     const d = node('div', 'map-row here');
     const info = node('div', 'row-info');

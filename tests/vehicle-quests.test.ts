@@ -271,6 +271,7 @@ test('quest from a block: when the main quest is already on its way to that make
   const ship = vehicleQuest(seed, 'ship');
   r.sys.st.quests = r.sys.st.quests.filter(q => q.source !== 'story');
   r.sys.st.story.chapter = ship.leg - 1;
+  r.game.world!.vehicles = { m: 1, canoe: 1 };   // from the quest before
   r.sys.tick();
   const main = r.sys.mainQuest!;
   assert.equal(main.steps[main.step].vehicle, 'ship');

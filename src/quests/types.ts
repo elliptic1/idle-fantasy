@@ -43,6 +43,8 @@ export interface Objective {
    * in the step's town gives. Done once the party has it (WorldSave.vehicles), live or already before.
    */
   vehicle?: 'canoe' | 'ship' | 'airship';
+  /** Main story: a stop on the road to the leg's own places (story-route.ts via). */
+  via?: true;
 }
 
 /**
@@ -98,10 +100,14 @@ export interface StoryState {
   v?: number;
   /** Where the party stood when the current main quest began (leg progress for milestones). */
   from?: V3;
+  /** The road's layout this save's main quest was laid on (STORY_ROAD; absent: the straight road of before 2026-12-22). */
+  road?: number;
   /** Set when an older save was placed on the new story by its location and power. */
   placed?: number;
 }
 export const STORY_SPINE = 2;
+/** 2 = the road winds round the whole globe (2026-12-22). */
+export const STORY_ROAD = 2;
 
 export interface BoardTown { townId: string; name: string; regionId: number; p: V3; port: boolean }
 
@@ -164,7 +170,7 @@ export function defaultSave(now: number): QuestSave {
   return {
     quests: [], dayKey: -1, weekKey: -1, dailyIds: [], weeklyIds: [],
     streak: { count: 0, lastDay: -1, best: 0 },
-    story: { chapter: 0, done: false, beats: [], v: STORY_SPINE },
+    story: { chapter: 0, done: false, beats: [], v: STORY_SPINE, road: STORY_ROAD },
     side: {}, board: null, taken: [], titles: [], title: null, cosmetics: [],
     tracked: null, autopilot: false, journalMark: now, counted: [], off: { kills: 0, walked: 0 },
     completed: 0, claimed: 0, pendingBeats: [],

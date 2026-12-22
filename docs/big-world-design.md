@@ -876,11 +876,17 @@ stays open for free roaming: every place, board and side quest remains.
   7 ~18-20, 8 ~23-26.
 
 ### 12.2 The route and the quests (`story-route.ts`, `quests/story.ts`)
-- `storyBearing(seed)`: of 16 bearings from home, the great circle that crosses the most land. Each
-  leg's site is a dungeon / cave / tower / volcano / ruins near the bearing's point at the leg's s
-  (the band widens until one is found); the giver is a town, port or castle on the way (report-back
-  legs use the town nearest the site). Story places are appended to the catalog so ids stay stable,
-  and rumours never name them.
+- `storyPath(seed, s)` (places.ts; Todd 2026-12-22: "a path that starts at the top and ends at the bottom
+  and covers the whole globe"): a spiral from home (s 0) to the antipode (s 1), `STORY_TURNS` (2) times
+  round, turned to cross the most land. Monster level goes by distance from home, so it climbs steadily
+  along it. Each leg's site is the dungeon / cave / tower / volcano / ruins nearest the path at the leg's
+  s; stops (`via`) about 35 degrees apart keep the walk on the path, and the giver is the last of them
+  (report-back legs: the town nearest the site). Armories take the road's own towns where one fits.
+  Half the land lies within ~20 degrees of the road, all of it within ~55. Stops are places of the catalog.
+- The road is ~3 times the straight way, so the away walk follows it `ROAD_PACE` (2.1) times as fast
+  (ETAs and Hurry too): seeds 7 / 1337 / 42 / 99 finish on days ~27-32.
+- `straightRoute` is the road of before; only the ring camps (camps.ts) are still laid along it, as saves
+  hold them by number. Saves from then have no `story.road`: engine.ts `layRoad` lays their quest again.
 - "The Quiet Forge": nine main quests (`main:1`..`main:9`) in seven chapters. Steps are walks
   (`reach`, within 30 tiles, live or offline) and, on every leg past the tutorial, a boss (a
   `dungeon` clear of the site: active only). Quests 3, 5 and 7 end by walking back to the giver; the

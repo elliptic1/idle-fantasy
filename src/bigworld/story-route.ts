@@ -1,18 +1,24 @@
 // The main story's route (design §12): for each main quest in pacing.ts LEGS, the place it ends at
 // (a tutorial town / castle / cave, a dungeon about s of the way to the antipode, or the
-// Starforge) and the town that gives it. Deterministic per seed and cached: the same seed always
-// walks the same road. Long legs follow the story bearing (places.ts storyBearing), each one
-// meaningfully closer to the antipode than the last.
+// Starforge), the town that gives it and the stops on the way. Deterministic per seed and cached: the
+// same seed always walks the same road. The long legs wind round the whole globe (places.ts storyPath),
+// each one meaningfully closer to the antipode than the last.
 import { planet } from './gen';
 import { LEGS, type LegSpec } from './pacing';
-import { homeOf, placesOf, STARFORGE_ID, storyBearing, type Place, type PlaceKind } from './places';
+import { homeOf, placesOf, STARFORGE_ID, storyBearing, storyPath, type Place, type PlaceKind } from './places';
 import { angle, RADIUS, type V3 } from './sphere';
 
-export interface RouteLeg { spec: LegSpec; site: Place; giver: Place }
+export interface RouteLeg {
+  spec: LegSpec;
+  /** Places the road leads through on the way to the giver and the site (the leg's first stops). */
+  via: Place[];
+  site: Place; giver: Place;
+}
 
 const SITE_KINDS = new Set<PlaceKind>(['dungeon', 'cave', 'tower', 'volcano', 'ruins']);
 const TOWN_KINDS = new Set<PlaceKind>(['town', 'port', 'castle']);
-const routes = new Map<number, RouteLeg[]>();
+const VIA_KINDS = new Set<PlaceKind>(['town', 'port', 'castle', 'shrine', 'tower', 'ruins']);
+const routes = new Map<number, RouteLeg[]>(), straight = new Map<number, RouteLeg[]>();
 
 /** Point `tiles` along the great circle from p toward the unit tangent f. */
 function along(p: V3, f: V3, tiles: number): V3 {
@@ -22,8 +28,12 @@ function along(p: V3, f: V3, tiles: number): V3 {
   return [q[0] / l, q[1] / l, q[2] / l];
 }
 
-export function storyRoute(seed: number): RouteLeg[] {
-  const hit = routes.get(seed);
+/**
+ * The road of before 2026-12-22, straight to the antipode. Only the ring camps still stand along it
+ * (camps.ts): a save keeps its camps by their order in that list, so they must not move.
+ */
+export function straightRoute(seed: number): RouteLeg[] {
+  const hit = straight.get(seed);
   if (hit) return hit;
   const all = placesOf(seed), home = homeOf(seed), spawn = planet(seed).spawn, f = storyBearing(seed);
   const sOf = (q: Place) => angle(spawn, q.p) / Math.PI;
@@ -73,12 +83,76 @@ export function storyRoute(seed: number): RouteLeg[] {
       }
       used.add(giver.id);
     }
-    out.push({ spec, site, giver });
+    out.push({ spec, via: [], site, giver });
     prevS = Math.max(prevS, ss);
+  }
+  straight.set(seed, out);
+  return out;
+}
+
+/** The road's stops are at most about this far apart (radians): the walk between two is straight, so they keep it to the spiral. */
+const STOP_GAP = 35 * Math.PI / 180;
+
+/** Length of the spiral from s = a to b (radians). */
+function pathLength(seed: number, a: number, b: number) {
+  let l = 0, p = storyPath(seed, a);
+  for (let k = 1; k <= 24; k++) { const q = storyPath(seed, a + (b - a) * k / 24); l += angle(p, q); p = q; }
+  return l;
+}
+
+/** The story's stops for a world, along the spiral from home to the Starforge (places.ts storyPath). */
+export function storyRoute(seed: number): RouteLeg[] {
+  const hit = routes.get(seed);
+  if (hit) return hit;
+  const all = placesOf(seed), home = homeOf(seed), spawn = planet(seed).spawn;
+  const forge = all.find(q => q.id === STARFORGE_ID)!;
+  const sOf = (q: Place) => angle(spawn, q.p) / Math.PI;
+  const used = new Set<string>([home.id]);
+  /** The unused place of these kinds nearest p, farther out than lo and (if any is) nearer in than hi. A stop on the way is a town for choice: it may have an armory (armories.ts). */
+  const nearest = (kinds: Set<PlaceKind>, p: V3, lo: number, hi: number): Place | undefined => {
+    let best: Place | undefined, bd = Infinity;
+    for (const q of all) {
+      if (!kinds.has(q.kind) || q.story || used.has(q.id)) continue;
+      const s = sOf(q), d = angle(p, q.p) + (s <= lo || s >= hi ? 10 : 0) + (kinds === VIA_KINDS && !TOWN_KINDS.has(q.kind) ? 0.12 : 0);
+      if (d < bd) { bd = d; best = q; }
+    }
+    if (best) used.add(best.id);
+    return best;
+  };
+  const out: RouteLeg[] = [];
+  let prevS = 0;
+  for (const spec of LEGS) {
+    if (spec.tiles !== undefined) {
+      const kind: PlaceKind = spec.site === 'town' ? 'town' : spec.site === 'castle' ? 'castle' : 'cave';
+      const site = all.find(q => q.story === 'tutorial' && q.kind === kind) ?? forge;
+      used.add(site.id);
+      out.push({ spec, via: [], site, giver: home });
+      prevS = Math.max(prevS, sOf(site));
+      continue;
+    }
+    const to = spec.s!, slack = Math.min(0.06, to * 0.25);
+    const site = spec.site === 'final' ? forge : nearest(SITE_KINDS, storyPath(seed, to), Math.max(prevS, to - slack), to + slack) ?? forge;
+    const end = sOf(site), n = Math.max(2, Math.ceil(pathLength(seed, prevS, end) / STOP_GAP)), via: Place[] = [];
+    // The stops between: any sight on the road, the last a town that gives the quest. On a report-back
+    // leg the giver is the town nearest the site instead (the party clears it first, then carries the news there).
+    let giver: Place | undefined, lo = prevS;
+    for (let k = 1; k < n; k++) {
+      const last = k === n - 1 && !spec.ret;
+      const q = nearest(last ? TOWN_KINDS : VIA_KINDS, storyPath(seed, prevS + (end - prevS) * k / n), lo, end);
+      if (!q) continue;
+      if (last) giver = q; else via.push(q);
+      lo = Math.max(lo, sOf(q));
+    }
+    giver ??= nearest(TOWN_KINDS, site.p, Math.max(prevS, end - 0.05), end + 0.08) ?? home;
+    out.push({ spec, via, site, giver });
+    prevS = Math.max(prevS, end);
   }
   routes.set(seed, out);
   return out;
 }
+
+/** Where a leg's road goes, in walking order: the stops on the way, its giver and its site (the giver last on a report-back leg). */
+export const legStops = (l: RouteLeg): Place[] => l.spec.ret ? [...l.via, l.site, l.giver] : [...l.via, l.giver, l.site];
 
 /** Fraction of the way to the antipode (0 home … 1 antipode) of a point. */
 export const wayRound = (seed: number, p: V3) => angle(planet(seed).spawn, p) / Math.PI;

@@ -6,12 +6,12 @@ import { freshWorld } from '../src/bigworld/migrate';
 import { angle, bearingTo, RADIUS, walk } from '../src/bigworld/sphere';
 import { danger, levelOf, planet } from '../src/bigworld/gen';
 import { placeThreat } from '../src/bigworld/atlas';
-import { storyRoute } from '../src/bigworld/story-route';
+import { storyRoute, straightRoute } from '../src/bigworld/story-route';
 import { landGapOf } from '../src/bigworld/level-gap';
 
 function road() {
   const g = E.newGame(0, 7), w = g.world = freshWorld(7);
-  const p = storyRoute(7)[7].site, home = planet(7).spawn;
+  const p = straightRoute(7)[7].site, home = planet(7).spawn;
   w.p = walk(p.p, bearingTo(p.p, home), 65000).p;
   w.dest = { id: p.id, name: p.name, p: p.p, story: true, hold: true };
   g.land = g.level = danger(7, w.p, home);

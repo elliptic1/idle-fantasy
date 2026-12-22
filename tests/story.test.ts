@@ -12,7 +12,7 @@ import { LEGS, PLANET_SCALE, IDLE_PACE, STORY_DAYS } from '../src/bigworld/pacin
 import { STARFORGE_ID, placeById } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { storyRoute, wayRound } from '../src/bigworld/story-route';
-import { etaSeconds } from '../src/bigworld/travel';
+import { etaSeconds, roadPace } from '../src/bigworld/travel';
 import { poisAround, type QuestWorld, type StoryDest } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
 import { hasQuestFlag } from '../src/quests/flags';
@@ -57,7 +57,8 @@ for (const seed of [7, 1337]) {
     assert.ok(r.legs[3].day >= 0.5 && r.legs[3].day <= 3, `chapter 2 on day ${r.legs[3].day.toFixed(1)}`);
     for (let k = 5; k < r.legs.length; k++) {
       const gap = r.legs[k].day - r.legs[k - 1].day;
-      assert.ok(gap >= 2 && gap <= 9, `quest ${r.legs[k].n} took ${gap.toFixed(1)} days`);
+      // (The last quest is flown: the airship came with the one before.)
+      assert.ok(gap >= (k === r.legs.length - 1 ? 0.5 : 2) && gap <= 9, `quest ${r.legs[k].n} took ${gap.toFixed(1)} days`);
     }
     // A few stalls at most; seed 7's single one went away when steep slopes became cliff (mountains
     // pass 3: the away walk takes other ground), so none is fine too. The quest days are unchanged.
@@ -187,7 +188,7 @@ test('notification forecast: the same walk run ahead predicts leg milestones and
   assert.ok(boss, 'boss door predicted');
   assert.equal(boss.place, leg.site.name);
   const hours = (boss.at - now) / 3600_000;
-  const eta = etaSeconds(seed, p, leg.site.p, 32, E.partyLevel(g)) / 3600;   // [level-gap] the party's own pace
+  const eta = etaSeconds(seed, p, leg.site.p, 32, E.partyLevel(g)) / roadPace(g.world.dest) / 3600;   // [level-gap] the party's own pace
   assert.ok(hours > eta * 0.6 && hours < eta * 1.6, `boss in ${hours.toFixed(0)} h, ETA ${eta.toFixed(0)} h`);
   for (let k = 1; k < ev.length; k++) assert.ok(ev[k].at >= ev[k - 1].at, 'in time order');
   // A weak party heading far out: the forecast says it gets stuck.

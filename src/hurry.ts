@@ -4,7 +4,7 @@ import { mountainLanding, rescueParty } from './bigworld/migrate';
 import { danger, planet } from './bigworld/gen';
 import { angle, bearingTo, RADIUS, walk } from './bigworld/sphere';
 import { offlineWalk } from './bigworld/offline';
-import { airshipEta, etaSeconds } from './bigworld/travel';
+import { airshipEta, etaSeconds, roadPace } from './bigworld/travel';
 import { travelRewards, awayCap, chestGold, earnGold, earnXp, rates, xpToPlateau, partyLevel, type Game } from './economy';
 import { gemCount, hurryOptions, spendGems, type HurryOption } from './gems';
 
@@ -30,7 +30,7 @@ export function hurryEta(g: Game) {
   const w = g.world, d = w?.dest;
   if (!w || !d || !Array.isArray(d.p)) return 0;
   const level = partyLevel(g);
-  return airshipEta(g.seed, w.p, d.p, w.flight, 12, level) ?? etaSeconds(g.seed, w.p, d.p, 12, level);
+  return (airshipEta(g.seed, w.p, d.p, w.flight, 12, level) ?? etaSeconds(g.seed, w.p, d.p, 12, level)) / roadPace(d);
 }
 
 /** Estimate the landing for a partial skip along the same arc as the ETA. */

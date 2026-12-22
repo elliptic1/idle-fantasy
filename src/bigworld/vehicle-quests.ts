@@ -19,7 +19,7 @@
 import { asLayout } from './gen';
 import { homeOf, placesOf, type Place } from './places';
 import { angle, RADIUS, type V3 } from './sphere';
-import { storyRoute, wayRound } from './story-route';
+import { legStops, storyRoute, wayRound } from './story-route';
 import { crossesOcean, WaterKind, type VehicleId, type Vehicles } from './water';
 
 export const CANOE_LEG = 4;
@@ -56,12 +56,11 @@ function stopBefore(seed: number, k: number): V3 {
   return prev.spec.ret ? prev.giver.p : prev.site.p;
 }
 
-/** The straight stretches main quest k+1 walks: from the last stop to its giver, and on to its site. */
+/** The straight stretches main quest k+1 walks: from the last stop through each of its own (story-route.ts legStops). */
 export function legStretches(seed: number, k: number): [V3, V3][] {
-  const leg = storyRoute(seed)[k], from = stopBefore(seed, k);
   const out: [V3, V3][] = [];
-  if (angle(from, leg.giver.p) > 1e-9) out.push([from, leg.giver.p]);
-  out.push([leg.giver.p, leg.site.p]);
+  let from = stopBefore(seed, k);
+  for (const q of legStops(storyRoute(seed)[k])) { if (angle(from, q.p) > 1e-9) out.push([from, q.p]); from = q.p; }
   return out;
 }
 
@@ -74,13 +73,13 @@ export function firstOceanLeg(seed: number): number {
 
 /**
  * The maker's town for a vehicle on main quest `leg`: a town or port on the way from the last stop to
- * the quest's giver (small detour, not past the giver), reached without the ocean (canoe, ship). The
+ * the quest's first (small detour, not past it), reached without the ocean (canoe, ship). The
  * ship prefers a port. (Sampling for lakes round each town would build the hydrology of every
  * candidate's land, ~0.5 s each: too slow at load; the boatwright talks of the lakes ahead instead.)
  * Fallback: the town at the last stop (or home).
  */
 function makerTown(seed: number, id: VehicleId, leg: number, used: Set<string>): Place {
-  const route = storyRoute(seed), k = leg - 1, from = stopBefore(seed, k), to = route[k].giver.p;
+  const route = storyRoute(seed), k = leg - 1, from = stopBefore(seed, k), to = legStops(route[k])[0].p;
   const direct = angle(from, to), wayTo = wayRound(seed, to);
   const cands = placesOf(seed)
     .filter(q => (q.kind === 'town' || q.kind === 'port') && !q.story && !q.home && !used.has(q.id) && wayRound(seed, q.p) <= wayTo + 0.01)

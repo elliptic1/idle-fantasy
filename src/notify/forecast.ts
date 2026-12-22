@@ -11,6 +11,8 @@ import type { ForecastEvent } from './plan';
 /** How far ahead to look, and the step. */
 export const FORECAST_DAYS = 7;
 const STEP = 3600;
+/** No closer after this long: the party may be pacing along lands too strong for it, which an hour at a time does not show. */
+const NO_GAIN = 12 * STEP;
 
 /** Tiles left along the destination chain (current stop, then the rest in order). */
 export function chainLeft(p: V3, d: NonNullable<NonNullable<Game['world']>['dest']>) {
@@ -33,7 +35,7 @@ export function forecast(g: Game, now: number, days = FORECAST_DAYS): ForecastEv
   const endName = (w.dest!.then?.at(-1) ?? w.dest!).name;
   const total = chainLeft(w.p, w.dest!);
   const milestones = total > 20_000 ? [...LEG_MILESTONES] : [];
-  let stuck = false;
+  let stuck = false, best = total, bestAt = 0;
   for (let t = 0; t < days * 86400; t += STEP) {
     const at = now + (t + STEP) * 1000;
     const r = offlineWalk(c, STEP, now + t * 1000, Infinity, { coarse: true, approach: true });
@@ -61,6 +63,14 @@ export function forecast(g: Game, now: number, days = FORECAST_DAYS): ForecastEv
       out.push({ at, kind: 'stuck', place: r.stuck ?? d.name });
       // Without upgrades it stays stuck: nothing more to forecast.
       break;
+    }
+    const left = chainLeft(w.p, d);
+    if (left < best - 500 || w.flight || w.voyage) { best = Math.min(best, left); bestAt = t; }
+    else if (t - bestAt >= NO_GAIN) {
+      const long = offlineWalk(c, NO_GAIN, at, Infinity, { coarse: true, approach: true });
+      if ((long.stalled ?? 0) > NO_GAIN * 0.5) { out.push({ at, kind: 'stuck', place: long.stuck ?? d.name }); break; }
+      t += NO_GAIN; bestAt = t;
+      if (!w.dest) break;
     }
     if (d.hold && angle(w.p, d.p) * RADIUS < 5) { out.push({ at, kind: 'boss', place: d.name }); break; }
   }

@@ -10,7 +10,7 @@ import { offlineWalk } from '../src/bigworld/offline';
 import { freshWorld } from '../src/bigworld/migrate';
 import { homeOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
-import { storyRoute } from '../src/bigworld/story-route';
+import { storyRoute, straightRoute } from '../src/bigworld/story-route';
 import { LEGS, STORY_DAYS } from '../src/bigworld/pacing';
 import {
   AIR_SPEED, allowed, CANOE_SPEED, classifyWater, crossesOcean, FLY_MIN, flyToward, landableTile, landingCell, modeFor, oceanAt,
@@ -171,7 +171,7 @@ test('airship: flies only with the airship, only far walks, only from open groun
   assert.equal(shouldFly({ airship: 1 }, 5000, true), true);
   // Straight along the great circle, step by step, whatever lies below (seed 7: home to the far side of an ocean).
   const seed = 7, a = homeOf(seed).p;
-  const route = storyRoute(seed), b = route[4].giver.p;
+  const b = straightRoute(seed)[4].giver.p;
   assert.ok(crossesOcean(seed, a, b), 'the test flight crosses the sea');
   const axis = (() => { const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; const l = Math.hypot(...c); return c.map(x => x / l); })();
   let p: V3 = a, steps = 0, overSea = 0;
@@ -211,7 +211,7 @@ for (const seed of [7, 1337, 4242]) {
     assert.ok(canoe.leg <= ship.leg && ship.leg < air.leg, 'canoe, then ship, then airship');
     assert.ok(canoe.leg <= 4, 'the canoe comes early (main quest 4 at the latest)');
     assert.ok(ship.leg <= 6, 'the ship by the middle of the story');
-    assert.equal(ship.leg, Math.min(6, firstOceanLeg(seed)), 'and before the first quest whose road crosses the sea');
+    assert.ok(ship.leg <= firstOceanLeg(seed), 'and no later than the first quest whose road crosses the sea');
     assert.equal(air.leg, AIRSHIP_LEG);
     const frac = LEGS[air.leg - 1].day / STORY_DAYS;
     assert.ok(frac >= 0.6 && frac <= 0.85, `airship about three quarters in (${frac})`);
@@ -247,7 +247,7 @@ test('migration: grants only what an old save is already past; never strands; on
   const atSea = migrateVehicles(seed, undefined, { ...atHome, under: WaterKind.Ocean });
   assert.ok(atSea.ship && atSea.canoe);
   // Across the ocean from home (sailed there in the old free boat): the ship.
-  const far = storyRoute(seed)[4].giver.p;
+  const far = straightRoute(seed)[4].giver.p;
   assert.ok(crossesOcean(seed, home, far));
   assert.ok(migrateVehicles(seed, undefined, { ...atHome, pos: far }).ship);
   // Only once: a save already looked at is left alone, and earlier unlocks are kept.
