@@ -1,4 +1,4 @@
-import { drawLantern, drawStaffLight, lightKindOf } from './lights';
+import { drawGroundLantern, drawLantern, drawStaffLight, lightKindOf, lightsOut } from './lights';
 import { baseOf, logical } from './projection';
 // The party on screen: formation, equipped gear drawn on the heroes, and battle presentation.
 //
@@ -32,7 +32,7 @@ import { baseOf, logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroOffHand, smear, glintHD, drawProp, walker, heroKit, ringGem } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroBob, heroOffHand, smear, glintHD, drawProp, walker, heroKit, ringGem } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -169,6 +169,7 @@ export function partyFrame(clock: number, g: Game, b: BattleView | null) {
   }
   scene = b;
   trackRuns(dt);
+  trackSwap(b, dt);
   trackDance(b, dt);
   shotKind.fill(0);
   for (let k = 0; k < FLOATS; k++) if (fLive[k]) { fAge[k] += dt; if (fAge[k] > fLife[k]) fLive[k] = 0; }
@@ -320,6 +321,45 @@ function runSide(i: number) {
 }
 /** Tests: which side of the foe hero i turns by (+1 right: counterclockwise home, -1 left: clockwise). */
 export function turnSideOf(i: number) { return runSide(i); }
+
+// The lantern swap (Todd 2026-12-22): at night a hero walks with the lantern in the off hand and the
+// shield on its back. When a fight starts it kneels, stands the lantern on the ground and brings the
+// shield round onto the arm; when the fight is won it slings the shield and picks the lantern up again.
+const SWAP_WAIT = 0.55, SWAP_OUT = 1, SWAP_BACK = 0.65;   // seconds at 1x: the camera coming in, putting down, picking up
+/** Progress of the swap at which the kneel starts and ends, the lantern stands, and the shield starts round. */
+const SWAP = { kneel: 0.08, stands: 0.38, rise: 0.54, shield: 0.56 } as const;
+/** Where the lantern stands, sprite units from the hero's home spot (its off-hand side). */
+const GROUND_LANTERN = [-11, 1] as const;
+const swapK = new Float32Array(4);   // 0 lantern in hand, shield on the back .. 1 lantern down, shield on the arm
+let swapWait = 0;
+const carriesLantern = (i: number) => !!gameRef && lightKindOf(gameRef.heroes[i].job) === 'lantern';
+function trackSwap(b: BattleView | null, dt: number) {
+  const k = COMBAT_PACES[pace].k;
+  if (!b || !lightsOut()) { swapK.fill(b ? 1 : 0); swapWait = 0; return; }   // by day, or a fight fled or lost: no show
+  swapWait += dt;
+  const won = b.done > 0 && !turnsBusy(b);
+  for (let i = 0; i < 4; i++) {
+    if (heroDown[i]) continue;   // knocked out: whatever it put down stays there
+    if (won) { if (retAge[i] < 0 && !wasOut[i]) swapK[i] = Math.max(0, swapK[i] - dt / (SWAP_BACK * k)); }
+    else if (cur.active && cur.kind === 0 && cur.hero === i) swapK[i] = 1;
+    else if (swapWait > SWAP_WAIT * k) swapK[i] = Math.min(1, swapK[i] + dt / (SWAP_OUT * k));
+  }
+}
+const anyLantern = () => heroDown.some((d, i) => !d && carriesLantern(i));
+/** Seconds the first turn of a fight waits for the lanterns to go down, given they are lit (world.ts startBattle). */
+export function lanternDownTime() { return anyLantern() ? (SWAP_WAIT + SWAP_OUT) * COMBAT_PACES[pace].k : 0; }
+/** Seconds a win waits for the lanterns to be picked up again, given they are lit (world.ts won). */
+export function lanternUpTime() { return anyLantern() ? SWAP_BACK * COMBAT_PACES[pace].k : 0; }
+/** Hero i's lantern: 'hand', 'ground' or null (lights out, or a mage's staff), and how far the swap is (0..1). */
+export function lanternState(i: number) {
+  return { at: !lightsOut() || !carriesLantern(i) ? null : swapK[i] >= SWAP.stands ? 'ground' as const : 'hand' as const, k: swapK[i] };
+}
+/** Hero i's spot in the formation, without its turn's step out: where its lantern stands. */
+export function partyHome(i: number) { return { side: baseSide(i), fwd: baseFwd(i) }; }
+/** Hero i's lantern if it stands on the ground, at the origin (the hero's home spot). */
+export function drawLanternDown(ctx: Ctx, i: number, clock: number) {
+  if (lanternState(i).at === 'ground') drawGroundLantern(ctx, GROUND_LANTERN[0], GROUND_LANTERN[1], clock);
+}
 
 // GB-136: the victory dance, generated afresh for every hero every fight (battle-moves.ts).
 let danceFight = Math.floor(Math.random() * 1e9);
@@ -988,6 +1028,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const weaponImg = itemHD(g, i * 3, res);
   const dress = heroDress(g, i);
   const hasShield = gearType(g, i * 3 + 1) === 'shield';
+  const lamp = lanternState(i), swapping = b !== null && lamp.at !== null && lamp.k > 0 && lamp.k < 1;
   const mine = b !== null && b === battleRef && cur.active && cur.kind === 0 && cur.hero === i;
   const spellTurn = mine && casting();   // weapon skills swing the weapon; only magic is cast
   // [jobs] a leaping Dragoon is off the field until its dive (just its shadow stays).
@@ -1014,7 +1055,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (b && (hpShown <= 0 || (heroDown[i] && heroPending[i] <= 0))) { drawKo(ctx, job, dress, i, adult, weaponImg); return; }
   // GB-136: running to the foe and home again, and the victory dance, turn the hero round.
   if (hd && portraitP === -1 && i !== reachHero) {
-    const act = (b || retAge[i] >= 0 ? runAct(i, wType) : null) ?? ((victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine ? danceAct(i) : null);
+    const act = (b || retAge[i] >= 0 ? runAct(i, wType) : null) ?? ((victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine && !swapping ? danceAct(i) : null);
     if (act) {
       drawTurned(ctx, g, i, act, adult, dress, headH);
       if (b || hpShown < 0.995) hpBar(ctx, hpShown);
@@ -1043,6 +1084,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   else if (m >= 0) p = hd ? attackPose(wType, m, W, S, throwing)
     : wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking || flinch) p = hd ? (blocking ? POSE.BLOCK : POSE.FLINCH) : 5;
+  else if (swapping) p = lamp.k > SWAP.kneel && lamp.k < SWAP.rise ? (hd ? POSE.KNEEL : 5) : idleP;
   else if (i === reachHero) p = reachK >= 0.95 ? (hd ? POSE.KNEEL : 5) : walkP(clock + i / 11);
   else if (cheering) p = hd ? (Math.floor(lastClock * 3.2 + i * 0.7) % 2 ? POSE.CHEER : POSE.VICTORY) : 4;
   else p = b || idleOn[i] || clock === 0 ? idleP : walkP(clock + i / 11);
@@ -1072,7 +1114,13 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     if (hd) {
       // strapped to the off forearm: it follows the arm through every pose, 1:1 hi-res pixels
       const [ox, oy] = heroOffHand(p, adult);
-      ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
+      const u = lamp.at === null ? 1 : ease(clamp((lamp.k - SWAP.shield) / (1 - SWAP.shield), 0, 1));
+      if (u >= 1) ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
+      else {
+        // on the back while the hand holds the lantern, then out round the shoulder onto the arm
+        const by = -7 + (adult ? -3 : 0) + heroBob(p, res), s = 12 + 4 * u, out = Math.sin(u * Math.PI);
+        ctx.drawImage(shieldImg, (ox - 2.5) * u - out * 5 - s / 2, by + (oy - 2.6 - by) * u - out * 5 - s / 2, s, s);
+      }
     } else ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
   }
   // the ring (trinket row) on the off hand, as the walker shows it from every side (2026-12-14)
@@ -1080,7 +1128,11 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (gem) { const [ox, oy] = heroOffHand(p, adult); box(ctx, gem, ox - 0.5, oy - 0.5, 1, 1); }
   // [lights] a lantern in the off hand after dark (the magicians light their staffs instead)
   const light = lightKindOf(job);
-  if (light === 'lantern' && !blocking) { const [ox, oy] = hd ? heroOffHand(p, adult) : [-9, -13]; drawLantern(ctx, ox, oy + 1, clock); }
+  if (lamp.at === 'hand' && !blocking) {
+    const [ox, oy] = hd ? heroOffHand(p, adult) : [-9, -13];
+    const u = ease(clamp((lamp.k - SWAP.kneel) / (SWAP.stands - SWAP.kneel), 0, 1));   // down to the ground as the hero kneels
+    drawLantern(ctx, ox + (GROUND_LANTERN[0] - ox) * u, oy + 1 + (GROUND_LANTERN[1] - 6 - oy - 1) * u, clock);
+  }
   if (dress.rank >= 5) {
     const tw = Math.floor(clock * 6 + i * 3) % 12;
     if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);
@@ -1320,7 +1372,9 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean, dress: Dress, headH: number) {
   ctx.save();
   ctx.translate(a.dx, -a.lift);
-  walker(ctx, g.heroes[i].job, a.face, null, { ...heroKit(g, i), dress, adult, pose: a.pose });
+  const kit = heroKit(g, i);
+  if (lanternState(i).at === 'ground') kit.light = undefined;   // it stands on the ground: the shield is on the arm
+  walker(ctx, g.heroes[i].job, a.face, null, { ...kit, dress, adult, pose: a.pose });
   const t = logical(ctx);
   headX[i] = t.c * headH + t.e; headY[i] = t.d * headH + t.f;
   bodyX[i] = t.c * -11 + t.e; bodyY[i] = t.d * -11 + t.f;

@@ -47,6 +47,20 @@ export function drawLantern(ctx: Context, x: number, y: number, clock = 0) {
   record(ctx, x + 1.5, y + 3.5, 'lantern');
 }
 
+/** A lantern standing on the ground with its base at (x, y), in a flickering pool of its own light. */
+export function drawGroundLantern(ctx: Context, x: number, y: number, clock = 0) {
+  if (level <= 0) return;
+  const a = ctx.globalAlpha, fl = 1 + Math.sin(clock * 9 + x) * 0.06;
+  ctx.globalAlpha = a * 0.13 * level;
+  for (const r of [17, 12, 7]) for (let dy = -Math.floor(r / 3); dy <= r / 3; dy++) {
+    const half = Math.round(r * fl * Math.sqrt(1 - (dy * 3 / (r + 1)) ** 2));
+    px(ctx, '#ffd98a', x - half, y + dy, half * 2, 1);
+  }
+  ctx.globalAlpha = a;
+  px(ctx, '#00000050', x - 2, y, 5, 1);
+  drawLantern(ctx, x, y - 6, clock);
+}
+
 /** The light at a staff's head (x, y, in the weapon's own frame): a bright orb with a soft halo. */
 export function drawStaffLight(ctx: Context, x: number, y: number, clock = 0) {
   if (level <= 0) return;

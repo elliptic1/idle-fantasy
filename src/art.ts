@@ -11,7 +11,7 @@ import { buildGearHD, type GearKey } from './gear-hd';
 import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, yawOf, type Dress, type View } from './hero-hd';
 import type { Facing } from './walk-facing';
-import { drawLantern, drawStaffLight, lightKindOf, type LightKind } from './lights';
+import { drawLantern, drawStaffLight, lightKindOf, lightsOut, type LightKind } from './lights';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
@@ -696,6 +696,10 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   // [lights] a lantern hanging from the off hand after dark (the magicians light their staffs instead)
   const lantern = (at: [number, number]) => { if (o.light === 'lantern') drawLantern(ctx, at[0], at[1] + 1, o.clock ?? 0); };
   const top = adult ? -3 : 0;
+  // a hand holding a lantern has no room for a shield: it rides on the back until a fight (party.ts lantern swap)
+  const slung = o.light === 'lantern' && lightsOut();
+  const armShield = (at: [number, number], squash: number) => { if (!slung) shield(at, squash); };
+  const backShield = (x: number, squash: number) => { if (slung) shield([x, -7 + top + bob], squash); };
   ctx.save();
   if (flip) ctx.scale(-1, 1);
   if (view === 'side') {
@@ -709,17 +713,19 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     const raised = hdPose(p).hr[1] < -15, lowProp = raised && !!o.prop;
     const swap = flip && (raised || o.prop === 'bow') && !lowProp;
     // the shield on the far arm sticks out behind the back (it used to hide wholly behind the body)
-    const farShield = () => shield([far[0] - 2.6, far[1] + 1.5], 0.6);
+    const farShield = () => armShield([far[0] - 2.6, far[1] + 1.5], 0.6);
+    backShield(-4.5, 0.5);
     if ((flip && !swap) || lowProp) weapon(far, false); else farShield();
     if (lowProp && !flip) farShield();
     if (!flip) lantern(far);   // the off hand is the far one facing right: behind the body
     blitAt(ctx, s, res);
-    if (flip && !swap) { shield([near[0] + 0.5, near[1] + 1.5], 0.6); ring(near); } else if (!lowProp) weapon(near, false);
+    if (flip && !swap) { armShield([near[0] + 0.5, near[1] + 1.5], 0.6); ring(near); } else if (!lowProp) weapon(near, false);
     if (flip) lantern(near);
   } else if (view === 'front') {
+    backShield(0, 1);
     blitAt(ctx, s, res);
     const off = hdOffGrip(p, adult);
-    shield([off[0] + 0.5, off[1] + 1], 1);                // the left arm is on screen-right
+    armShield([off[0] + 0.5, off[1] + 1], 1);                // the left arm is on screen-right
     ring(off);
     lantern(off);
     weapon(hdGrip(p, adult, 'front'), true);
@@ -745,9 +751,10 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
       shield([yawOf(view).s * -2.6, -7 + top + bob], 0.85);   // across the back, which turns toward the camera's side
       if (wFar) { ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);   // the off hand is the near one when the weapon is far
     } else {
-      if (wFar) weapon(wAt, wSide < 0); else { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); lantern(offAt); }
+      backShield(yawOf(view).s * -2.6, 0.85);
+      if (wFar) weapon(wAt, wSide < 0); else { armShield([offAt[0] + 0.5, offAt[1] + 1], 0.75); lantern(offAt); }
       blitAt(ctx, s, res);
-      if (wFar) { shield([offAt[0] + 0.5, offAt[1] + 1], 0.75); ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);
+      if (wFar) { armShield([offAt[0] + 0.5, offAt[1] + 1], 0.75); ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);
     }
   }
   ctx.restore();
