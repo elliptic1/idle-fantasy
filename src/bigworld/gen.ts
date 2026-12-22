@@ -7,6 +7,7 @@ import { isleLift, islePois } from '../monsters/isle';
 import { campsInChunk } from './camps';
 import { springsInChunk } from './springs';
 import { coastline } from './coast';
+import { isletAt, isletLift } from './islets';
 import { fbm3, ihash, ridge3, u01 } from './noise';
 import { LAIR_SAFE } from './lookout';
 import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter, tileOf, type V3 } from './sphere';
@@ -71,7 +72,7 @@ export function elevation(seed: number, p: V3) {
   const detail = fbm3(seed ^ 0x7654321, x / 170, y / 170, z / 170, 2);
   // t416u: the secret Mistveil Isle rises out of the open sea here (monsters/isle.ts; a no-op elsewhere).
   const raw = cont * 0.66 + mid * 0.18 + detail * 0.16;
-  return isleLift(seed, p, rawField(seed) ? raw : coastline(seed, p, raw, cont, mid, true));
+  return isleLift(seed, p, rawField(seed) ? raw : isletLift(seed, p, coastline(seed, p, raw, cont, mid, true)));
 }
 
 /** Elevation without the tile-scale detail (its mean instead): cheap, for world-scale questions (land or sea, coasts). */
@@ -2214,7 +2215,7 @@ function chunkPicks(seed: number, face: number, cx: number, cy: number, tile: (i
   const h = ihash(seed ^ 0x707, face * CHUNKS_PER_FACE + cx, cy);
   const want: PoiKind[] = [];
   if (sea) {
-    if (h % 1000 < 83) want.push('island');
+    if (h % 1000 < 83 || isletAt(seed, face, cx, cy)) want.push('island');
     if ((h >>> 10) % 1000 < 100) want.push('wreck');
     if ((h >>> 20) % 1000 < 125) want.push('marvel');
   } else {
@@ -2226,7 +2227,8 @@ function chunkPicks(seed: number, face: number, cx: number, cy: number, tile: (i
   want.slice(0, 2).forEach((kind, k) => {
     for (let attempt = 0; attempt < 10; attempt++) {
       const ph = ihash(seed ^ 0x9071, (face * CHUNKS_PER_FACE + cx) * 8 + k, cy * 16 + attempt);
-      const i = 3 + ph % 26, j = 3 + (ph >>> 8) % 26;
+      const mid = kind === 'island' && !attempt && isletAt(seed, face, cx, cy);   // an islet's place is its middle
+      const i = mid ? CHUNK / 2 : 3 + ph % 26, j = mid ? CHUNK / 2 : 3 + (ph >>> 8) % 26;
       const t = tile(i, j);
       if (BLOCKED[t]) continue;
       const wet = WATER[t] === 1;
