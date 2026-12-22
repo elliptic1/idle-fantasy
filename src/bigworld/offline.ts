@@ -495,6 +495,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     return best;
   };
   let lastWipeNote = -Infinity, stallNoted = false, rumoursHeard = 0;
+  /**
+   * The gold a wipe costs (call before recordWipe): once per run of defeats (FARM_WINDOW). The party wakes close
+   * by now (field camps), so it can fall again and again before it falls back, with nobody there to stop it.
+   */
+  const wipeToll = () => {
+    const last = w.wipes?.at(-1), now2 = at();
+    if (last === undefined || now2 < last || now2 - last >= FARM_WINDOW) care.wipeGold += wipePenalty(g);
+  };
   const wiped = (q: V3, camp: string) => {
     if (t - lastWipeNote < 6 * 3600) return;
     lastWipeNote = t;
@@ -646,11 +654,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     care.kos += Math.max(0, koCount(g) - before);
     t += secs + 0.6;
     if (wipedOut) {
-      // Wipe: wake at the last castle camp, everyone up, a tenth of the gold lost; repeated wipes switch on farm mode.
+      // Wipe: wake at a camp close by, everyone up, a tenth of the gold lost (once per run of defeats); repeated wipes switch on farm mode.
       const camp = respawnPoint(seed, w, power, p, L, at());
       unlockCamp(seed, w, camp.id);
       p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
-      care.wipeGold += wipePenalty(g);
+      wipeToll();
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++; sinceWipe = 0; stuck = false;
@@ -707,7 +715,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
       unlockCamp(seed, w, camp.id);
       wiped(p, camp.name);
       p = camp.p; f = camp.f; w.camp = camp.p; w.lastCamp = camp.id;
-      care.wipeGold += wipePenalty(g);
+      wipeToll();
       recordWipe(w, power, at());
       farm = farming(w, power, at());
       out.wipes++;

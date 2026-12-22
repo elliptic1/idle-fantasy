@@ -5,10 +5,12 @@ import assert from 'node:assert/strict';
 import { campById, HEARTH_ID, unlockCamp } from '../src/bigworld/camps';
 import { fieldCampsNear } from '../src/bigworld/field-camps';
 import { BLOCKED, CHUNK, danger, generateChunk, planet, terrain, WATER } from '../src/bigworld/gen';
-import { dangerLimit, FARM_WINDOW, respawnPoint } from '../src/bigworld/offline';
+import { dangerLimit, FARM_WINDOW, offlineWalk, respawnPoint } from '../src/bigworld/offline';
+import { freshWorld } from '../src/bigworld/migrate';
+import * as E from '../src/economy';
 import { landOf } from '../src/bigworld/ports';
 import { placesOf } from '../src/bigworld/places';
-import { angle, RADIUS, tangent, tileOf, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, tileOf, walk, type V3 } from '../src/bigworld/sphere';
 import type { WorldSave } from '../src/bigworld/explore';
 
 const tiles = (a: V3, b: V3) => angle(a, b) * RADIUS;
@@ -50,4 +52,17 @@ test('field camps: found by id, drawn in their chunk, unlocked like any camp', (
   assert.ok(unlockCamp(seed, w, c.id).fresh && w.camps!.includes(c.id));
   assert.equal(campById(seed, 'camp:f:9:1:1'), undefined);
   assert.equal(campById(seed, 'camp:f:0:9999:1'), undefined);
+});
+
+test('away at the edge of its strength: a run of defeats costs a tenth of the gold once, not every time', () => {
+  const seed = 1337, home = planet(seed).spawn, g = E.newGame(0, seed);
+  g.world = freshWorld(seed);
+  g.heroes.forEach(h => { h.level = 24; }); g.gear.forEach(r => { r.tier = 3; });
+  g.gold = 100_000;
+  let p = home, f = tangent(home, [0.3, 1, 0.2]);
+  while (danger(seed, p, home) < E.partyPower(g) + 0.5) { const n = walk(p, f, 5000); p = n.p; f = n.f; }
+  g.world.p = p; g.world.f = f; g.world.dest = { id: 'x', name: 'x', p: walk(p, f, 300_000).p };
+  const r = offlineWalk(g, 8 * 3600, 1e12);
+  assert.ok(r.wipes >= 2, `${r.wipes} wipes`);
+  assert.ok(g.gold >= 89_000, `${Math.round(g.gold)} gold left`);
 });
