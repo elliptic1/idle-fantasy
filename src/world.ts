@@ -3304,6 +3304,7 @@ export class World {
   wayAhead(): V3[] | null {
     const v = this.game.world!.voyage;
     if (v) return [this.pos, ...v.route];   // [ports] under sail: the voyage's course to its harbour
+    if (this.hold) return null;   // the long route serves the steered heading, not the destination: drawn on to it, the line looped back
     const L = this.longRoute;
     return this.longOn && L && L.path.length ? [this.pos, ...L.ahead(this.pos)] : null;
   }

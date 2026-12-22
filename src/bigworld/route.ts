@@ -15,7 +15,7 @@
 import { altitudeAt, baseTerrain, BLOCKED, CHUNK, elevation, groundChunk, groundSample, partyTile, planet, Tile, TILE_KINDS, WATER } from './gen';
 import { inMoat, nearMoat } from './ember-isle';
 import { climbCost, cornerOk, flood, planRoute, TILE_COST, tooSteep, type RoutePlan } from './path';
-import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tileOf, type V3 } from './sphere';
+import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tangent, tileOf, walk, type V3 } from './sphere';
 import { allowed, WADE_RANGE, WADE_SPEED, WaterKind, type Vehicles } from './water';
 
 /** Cells across, and tiles per cell: 80 x 6 = 480 tiles, about 3.5 minutes of walking each way. */
@@ -40,6 +40,8 @@ const HINT_COST = new Float32Array(TILE_KINDS).fill(1);
 HINT_COST[Tile.Road] = 2; HINT_COST[Tile.Mountain] = 6;
 /** Tiles kept clear of the grid's edge by a route that leaves it, and the least it must get the party on. */
 const EDGE = 3, EXIT_MIN = 60;
+/** A goal farther off than this is aimed at by a point this far on the way to it: a flat grid cannot place one round the globe. */
+const AIM = 5000;
 /** A dead end to avoid (request's `avoid`): ground within this many tiles of it is rock to the plan, except near the start. */
 export const AVOID_R = 30;
 const UNSAMPLED = 255;
@@ -58,6 +60,8 @@ export class LongRoute {
   state: LongState = 'idle';
   /** What the route serves (the goal it was asked for) and the plan found. */
   goal: V3 | null = null;
+  /** The goal, or AIM tiles on the way to a far one (past 90 degrees the grid's projection put it behind the party, which then walked away from it). */
+  private aim: V3 = [0, 0, 1];
   plan: RoutePlan | null = null;
   path: V3[] = [];
   /** The route was searched tile by tile: every step of it can be walked. */
@@ -128,6 +132,7 @@ export class LongRoute {
     const ref: V3 = Math.abs(from[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
     this.e1 = norm(cross(ref, from));
     this.e2 = cross(from, this.e1);
+    this.aim = angle(from, to) * RADIUS > AIM ? walk(from, tangent(from, sub(to, from)), AIM).p : to;
     this.goal = to; this.from = from; this.side = side;
     this.plan = null; this.path = []; this.at = 0; this.fine = false;
     this.next = 0; this.refining = false; this.target = null; this.again = false;
@@ -167,7 +172,7 @@ export class LongRoute {
   }
 
   /** Whether p lies inside the coarse grid. */
-  inGrid(p: V3) { const c = this.cell(p); return c.x >= 0 && c.y >= 0 && c.x < LONG && c.y < LONG; }
+  inGrid(p: V3) { if (dot(p, this.anchor) <= 0) return false; const c = this.cell(p); return c.x >= 0 && c.y >= 0 && c.x < LONG && c.y < LONG; }
 
   /** Coarse grid coordinates of p (may lie outside the grid). */
   cell(p: V3) {
@@ -224,7 +229,7 @@ export class LongRoute {
   }
 
   private planCoarse() {
-    const s = this.cell(this.from), g = this.cell(this.goal!);
+    const s = this.cell(this.from), g = this.cell(this.aim);
     const start = { x: Math.max(0, Math.min(LONG - 1, Math.floor(s.x))), y: Math.max(0, Math.min(LONG - 1, Math.floor(s.y))) };
     this.plan = planRoute(this.tiles, LONG, start, g, this.side, this.final, LONG * LONG, undefined, LONG_COST, undefined, this.altitude ? { alt: this.alts, per: CELL } : undefined);
     this.path = this.plan.cells.map(c => this.point(c.x, c.y));
@@ -455,7 +460,7 @@ export class LongRoute {
 
   /** The way on lies past the window: leave it by the reached edge that bears best on the goal, on the side already taken. */
   private settleExit() {
-    const c = this.fineCell(this.goal!), h = FINE / 2, want = c ? Math.atan2(c.y - h, c.x - h) : 0;
+    const c = this.fineCell(this.aim), h = FINE / 2, want = c ? Math.atan2(c.y - h, c.x - h) : 0;
     let best = -1, bs = Infinity;
     for (let k = 0; k < this.closed.length; k++) {
       const x = k % FINE, y = (k - x) / FINE;
