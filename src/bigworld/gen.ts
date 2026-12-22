@@ -938,7 +938,7 @@ const NOUNS = [
 const SYL = ['kesh', 'vor', 'lun', 'mar', 'tir', 'osk', 'hal', 'zen', 'rua', 'bel', 'dra', 'quen', 'ith', 'sol', 'ny', 'ar'];
 const SEA_WORDS = ['Sea', 'Deeps', 'Gulf', 'Expanse', 'Waters', 'Main', 'Sound', 'Abyss'];
 const SEA_ADJ = ['Glass', 'Grey', 'Singing', 'Drowned', 'Pearl', 'Storm', 'Silver', 'Moonlit', 'Sunken', 'Whale', 'Amber', 'Starless'];
-const SEA_BOSSES = ['Kraken Matriarch', 'Hollow Galleon', 'Abyssal Leviathan', 'Tidecrown Crab', 'Storm Serpent', 'Drift Jelly Queen'];
+const SEA_BOSSES = ['Kraken Matriarch', 'Hollow Whale', 'Abyssal Leviathan', 'Tidecrown Crab', 'Storm Serpent', 'Drift Jelly Queen'];
 
 const word = (h: number) => {
   const a = SYL[h % 16], b = SYL[(h % 16 + 1 + (h >>> 4) % 15) % 16];

@@ -124,6 +124,7 @@ import { allHome, archeOf, planVisit, regroup, stepMates, type FindEvent, type M
 import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
 import { HaulRig, type HaulPose } from './bigworld/haul';
+import { HULL, Seaway, type Hazard } from './bigworld/seaway';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
@@ -237,6 +238,8 @@ const QUEST_DOOR = 4;
 const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'wonder', 'cave', 'tower', 'volcano', 'ruins']);
 /** A place is reached (discovered, entered) within this many tiles of it: a "Walk there" counts as arrived
  *  under 5 tiles and momentum can carry the party off again ~2 tiles out (ports on the shore, dungeons in the hills). */
+/** Half the width (tiles) of a wreck or sea marvel as drawn; places the ship need not go round (walls and land); those found from alongside. */
+const SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
@@ -669,6 +672,8 @@ export class World {
   private across: { id: string; best: number; secs: number } | null = null;
   /** The player is steering the ship (sail): the voyage's course waits until IDLE_AUTOPILOT after the last swipe. */
   private shipManual = false;
+  /** Round landmarks and enemies in the water (seaway.ts). */
+  private seaway = new Seaway();
   /** Seconds the live voyage has been held up by the coast (sail: then it sails straight on). */
   private sailHeld = 0;
   /** The planned airship trip (airship.ts planTrip) for the current destination and parking spot. */
@@ -1520,6 +1525,8 @@ export class World {
       this.cameraUp();   // the body and camera turn even when no frame is drawn (draw calls it too)
       const gateOf = (f: V3) => walkGate(this.relToBody(w.p, f));
       const gate = gateOf(w.f);
+      // The ship shadowing the party (free sailing) goes round landmarks and enemies too.
+      if (this.shipAfloat) w.f = this.seaway.course(w.p, w.f, this.seaHazards(), this.dryAt, dt);
       let next = gate > 0 ? walk(w.p, w.f, step * gate) : { p: w.p, f: w.f };
       let went = step * gate;
       this.stallWalk += dt * gate * this.seekPace;   // turning in place (camera or seek.ts) is not pressing against something
@@ -3267,7 +3274,9 @@ export class World {
       const l = this.local(q.p);
       // Just arrived where it was sent but held off by a fight there: anywhere in the town's own
       // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
-      const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH : PLACE_REACH;
+      const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? ARRIVED_REACH : this.seeking(q.id) ? DEST_REACH
+        // The ship passes wrecks and marvels at a distance: they are found from alongside.
+        : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + SEA_PLACE_R + 1.2 : PLACE_REACH;
       // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
       const foot = q.kind === 'landmark' ? peekStructure(this.game.seed, q.id)?.R ?? 0 : 0;
       if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
@@ -3735,6 +3744,30 @@ export class World {
     this.signals.save();
   }
 
+  /** On the ship out at sea: a voyage, or sailing free. */
+  private get shipAfloat() { return this.boat && this.vessel === 'ship'; }
+  /** Room (tiles) the ship leaves round the current foe: the hull and the whole group as drawn. */
+  private foeRoom(e: Target) {
+    const at = foeBodies(0, 0, 0, 1, 1, 0, e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size })) : [{ side: 0, fwd: 0, size: e.look.size }]);
+    return HULL + Math.max(...at.map(q => Math.hypot(q.x, q.y) + q.r));
+  }
+  /**
+   * What the ship goes round (Todd 2026-12-21): the wrecks, marvels, lairs and other places near it, and
+   * the enemy unless the ship is after it or it has run the ship down. Not the place it was sent to, nor
+   * anything lying right on its dock.
+   */
+  private seaHazards(helm = false): Hazard[] {
+    const out: Hazard[] = [], e = this.enemy, w = this.game.world!, dock = w.voyage?.to.p;
+    for (const q of this.walkChart.pois) {
+      if (SEA_PASS.has(q.kind) || this.seeking(q.id) || angle(q.p, this.pos) * RADIUS > 30) continue;
+      out.push({ p: q.p, r: HULL + SEA_PLACE_R });
+    }
+    // At the helm the player may run an enemy down; one already passed by is still sailed round.
+    if (e && (e.left || (!helm && this.passingUp(e) && e.chase?.outcome !== 'caught'))) out.push({ p: e.p, r: this.foeRoom(e) });
+    return dock ? out.filter(h => angle(h.p, dock) * RADIUS > h.r) : out;
+  }
+  private dryAt = (q: V3) => !WATER[this.chart.tileAt(q)];
+
   /** The player turns the ship to heading f; the voyage's own course waits (sail). */
   private steerShip(f: V3) {
     this.shipManual = true;
@@ -3754,6 +3787,7 @@ export class World {
     // At the dock (still on the shore tile) the ship casts off first.
     if (steer && WATER[this.chart.tileAt(w.p)]) this.steerShip(turn(w.p, w.f, steer * TURN_RATE * dt));
     if (this.shipManual && this.clock < this.manualUntil) {
+      if (this.moving || !this.dryAt(w.p)) w.f = this.seaway.course(w.p, w.f, this.seaHazards(true), this.dryAt, dt);
       const step = SPEED * SHIP_SPEED * dt, next = walk(w.p, w.f, step);
       if (WATER[this.chart.tileAt(next.p)]) {   // ponytail: stops at the shore; no sliding along the coast
         w.p = next.p; w.f = next.f;
@@ -3775,14 +3809,19 @@ export class World {
       this.decide('sea', `steered at sea: ${route ? `a new course to ${v.name}` : `back to the old course to ${v.name}`}`);
     }
     while (v.route.length > 1 && angle(w.p, v.route[0]) * RADIUS < 2) v.route.shift();
-    const target = v.route[0] ?? v.to.p;
-    if (v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
+    // A waypoint in the room of something the ship goes round counts as passed once it is alongside.
+    const hazards = this.seaHazards();
+    while (v.route.length > 1 && hazards.some(h => angle(h.p, v.route[0]) * RADIUS <= h.r && angle(w.p, v.route[0]) * RADIUS < h.r * 2 + 1)) v.route.shift();
+    // After an enemy (tapped, wanted by a quest, or a rare): make for it; the fight starts alongside (explore).
+    const prey = this.enemy && !this.enemy.left && !this.passingUp(this.enemy) ? this.enemy.p : null;
+    const target = prey ?? v.route[0] ?? v.to.p;
+    if (!prey && v.route.length <= 1 && angle(w.p, target) * RADIUS < 1) { this.dockShip(); return; }
     const step = SPEED * SHIP_SPEED * dt;
-    const f = tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]);
+    const f = this.seaway.course(w.p, tangent(w.p, [target[0] - w.p[0], target[1] - w.p[1], target[2] - w.p[2]]), hazards, this.dryAt, dt, angle(w.p, target) * RADIUS);
     let next = walk(w.p, f, Math.min(step, angle(w.p, target) * RADIUS));
     // Keep off the land between the harbours (at either end the ship comes in to the dock).
     const ends = angle(w.p, v.from.p) * RADIUS < 12 || angle(w.p, v.to.p) * RADIUS < 12;
-    const dry = (q: V3) => !WATER[this.chart.tileAt(q)];
+    const dry = this.dryAt;
     if (!ends && this.sailHeld < 6 && dry(next.p)) {
       this.sailHeld += dt;
       const round = [0.5, -0.5, 1, -1, 1.5, -1.5].map(a => walk(w.p, turn(w.p, f, a), step)).find(n => !dry(n.p));
@@ -4228,11 +4267,13 @@ export class World {
         if (this.chart.blocked(q) || !this.reachable(q)) continue;
         // Towns and castles are safe: nothing springs up inside their walls.
         if (this.withinWalls(q)) continue;
+        // From the ship only the sea's own creatures: nothing on the shore ahead (Todd 2026-12-21).
+        if (this.shipAfloat && !this.chart.water(q)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }
       }
-      if (best === Infinity || this.chart.blocked(p)) { this.nextEnemy = this.clock + 1; return; }
+      if (best === Infinity || this.chart.blocked(p) || (this.shipAfloat && !this.chart.water(p))) { this.nextEnemy = this.clock + 1; return; }
       if (best > 4 && this.spawnWaits < 3) { this.spawnWaits++; this.nextEnemy = this.clock + 1.5; return; }
       this.spawnWaits = 0;
       // The roster follows the biome blend under the spawn: palette B with probability mix (design §2.8).
@@ -4248,7 +4289,7 @@ export class World {
       const size = boss ? 3 : !gentle && n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
       // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
       // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
-      const isle = inIsle(g.seed, p);
+      const isle = !sea && inIsle(g.seed, p);
       const fauna: FaunaPick = sea || isle || gentle ? { kind: 'biome' } : this.faunaAt(p, roll);
       // [variety] The hour and the ground round the spawn decide which rule-bound species may come
       // (monsters/species.ts canSpawn): night or day ones, lava, forest, sand, sea and mountain ones.
@@ -4258,7 +4299,7 @@ export class World {
       const wild = wildSpecies(home, fauna, gentle ? 1 : (hash(g.seed, roll, 416) % 10000) / 10000, roll, roll, size as 1 | 2, sctx);
       const { look, rare, name } = wild, archetype = look.archetype, special = look.special;
       const enemy: Target = { p, look, name, boss, level: g.level, rare };
-      // A rare always comes alone; so do sea monsters with their own art (kraken, ghost ship) and the giants.
+      // A rare always comes alone; so do sea monsters with their own art (kraken, ghost whale) and the giants.
       const count = special || rare || wild.species.rule?.solo ? 1 : n;
       if (count > 1) this.rollGroup(enemy, count, roll, home === HOME.Highlands || home === HOME.Riverbanks ? pal : home, sctx);
       // [t399u] The party sizes the group up (value, risk, urgency), and the group has a temper.
@@ -4276,11 +4317,15 @@ export class World {
       // [fieldtap] A rare is worth the detour even when it is no test (the Golden Jelly at level 17):
       // the party goes for it on its own; a tap sends it sooner. Too dangerous, it still needs a tap.
       if (rare && enemy.pick.choice === 'ignore') enemy.pick = { choice: 'fight', why: 'needed' };
+      // The ship keeps its course: it goes round whatever no quest wants (a tap still sends it in).
+      if (this.shipAfloat && enemy.pick.choice === 'fight' && !wanted && !rare) enemy.pick = { choice: 'ignore', why: 'urgent' };
       enemy.born = this.clock;
       this.decide('foe', `${name}${count > 1 ? ` x${count}` : ''} Lv ${(enemy.level ?? g.level).toFixed(1)} ${(angle(p, this.pos) * RADIUS).toFixed(1)} tiles off: ${enemy.pick.choice} (${enemy.pick.why}), ${enemy.traits?.temper ?? '?'}${this.healGoal ? ', on a healing trip' : ''}`);
       if (rare) this.heroFloats.push({ text: `A ${name}!`, color: '#ffe066', age: 0, x: 0, y: -12 });
       this.enemy = enemy;
     }
+    // A land monster never follows the party out to sea.
+    if (this.enemy && this.shipAfloat && speciesById(this.enemy.look.species)?.home !== HOME.Sea) this.dropFoe('left ashore');
     if (this.enemy) {
       const e = this.enemy;
       // [fieldtap] A rare is shy: if nobody reaches it (or taps it) in time, it hops away.
@@ -4338,7 +4383,7 @@ export class World {
       }
       const l = this.local(this.enemy.p);
       // A group stops the party a step further out (its front row stands a little ahead).
-      const engage = this.enemy.boss ? 3 : this.enemy.group ? 2.2 : 1.5;
+      const engage = this.shipAfloat ? this.foeRoom(this.enemy) : this.enemy.boss ? 3 : this.enemy.group ? 2.2 : 1.5;
       const near = Math.hypot(l.side, l.fwd) < engage;
       if (near) {
         if (e.chase?.ambush) this.heroFloats.push({ text: 'ambushed!', color: '#ff8a7a', age: 0, x: 0, y: -12 });
@@ -4565,6 +4610,8 @@ export class World {
    * feet as last drawn (sidestep.ts), or the party's own point when no frame placed them lately.
    */
   private touchingFoe(): boolean {
+    // The ship is far wider than a hero's feet: the hull bumps it before sailing over it.
+    if (this.shipAfloat && this.enemy) return !this.enemy.left && angle(this.enemy.p, this.pos) * RADIUS < this.foeRoom(this.enemy) * 0.8;
     const bodies = this.foeBodiesNow();
     if (!bodies.length) return false;
     if (this.stepAtT >= 0 && this.clock - this.stepAtT < 0.25 && this.stepAt.length === 4 && !this.boat) return touching(this.stepAt, bodies);

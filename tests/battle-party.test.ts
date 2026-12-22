@@ -33,7 +33,7 @@ test('at sea, the boat and its little crew fade out while a fight is staged and 
   for (let f = 0; f < 40; f++) { calm(); frame(); }
   assert.ok(boats.length > 0 && boats.at(-1)! > 0.99, 'the boat is drawn at sea with no fight');
   // A fight: once the stage is in, no boat (and no little crew) at all.
-  w.startBattle({ p: w.ahead(1.2, 0), look: { archetype: 3, hue: 200, size: 2, seed: 9 }, name: 'Great Brine Drake', boss: false, level: 0.5 });
+  w.startBattle({ p: w.ahead(1.2, 0), look: { archetype: 3, hue: 200, size: 2, seed: 9 }, name: 'Great Brine Seahorse', boss: false, level: 0.5 });
   for (let f = 0; f < 60 && w.battle; f++) frame();
   assert.ok(w.battle, 'still fighting');
   assert.ok(w.stageK > 0.99, `stage in (${w.stageK})`);

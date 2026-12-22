@@ -51,7 +51,7 @@ export function memberOf(home: number, r: number, seed: number, ctx?: SpawnCtx) 
   return s ? { look: lookOf(s, seed), name: s.name } : null;
 }
 
-/** A guardian lair's boss look: the home's boss species at size 3 (sea guardians keep their kraken / ghost ship art). */
+/** A guardian lair's boss look: the home's boss species at size 3 (sea guardians keep their kraken / ghost whale art). */
 export function guardianLook(home: number, seed: number, sea: boolean): MonsterLook | null {
   const s = bossOf(home);
   if (!s) return null;

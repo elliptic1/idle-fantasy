@@ -95,7 +95,7 @@ export function nearKinds(c: { n: number; sea: number; lava: number; forest: num
 export function canSpawn(s: Species, c: SpawnCtx): boolean {
   const r = s.rule;
   if (s.home === HOME.Sea && !c.sea && !(r?.water === 'shore' && c.near.sea)) return false;
-  if (s.home !== HOME.Sea && c.sea && s.home !== HOME.Isle) return false;
+  if (s.home !== HOME.Sea && c.sea) return false;
   if (!r) return true;
   if (r.time === 'night' && !c.night) return false;
   if (r.time === 'day' && c.night) return false;
@@ -250,17 +250,19 @@ const TERRAIN: Species[] = [
   R('jade-frog', 'Jade Frog', HOME.Riverbanks, 0, 150, 'crown', 'A frog carved from living jade. It croaks in chimes.', 48),
 ];
 
-/** The open sea (was world.ts SEA_ROSTER): the Kraken and Ghost Ship are hand-drawn and always come alone. */
+/** The open sea (was world.ts SEA_ROSTER): sea creatures only (Todd 2026-12-21).
+ * The Kraken and Ghost Whale are hand-drawn and always come alone. Ids are kept from when some were a ship, a golem
+ * and a drake, so bestiaries and quests in old saves still count them. */
 const SEA: Species[] = [
   { ...L('kraken', 'Kraken', HOME.Sea, 6, 280, undefined, 'Eight arms, one appetite.'), special: 'kraken' },
-  { ...L('ghost-ship', 'Ghost Ship', HOME.Sea, 9, 150, undefined, 'A wreck that never stopped sailing.'), special: 'ghost' },
+  { ...L('ghost-ship', 'Ghost Whale', HOME.Sea, 9, 150, undefined, 'A pale old whale that sank long ago and never stopped swimming.'), special: 'ghost' },
   L('sea-serpent', 'Sea Serpent', HOME.Sea, 6, 175, 'spikes', 'Its back rises from the waves like a row of hills.', 200),
   L('giant-crab', 'Giant Crab', HOME.Sea, 7, 8, 'spikes', 'Big enough to sink a rowing boat.'),
-  L('drift-jelly', 'Drift Jelly', HOME.Sea, 0, 300, 'bubbles', 'A jelly as big as a cart, drifting with the tide.', 280),
-  L('storm-ray', 'Storm Ray', HOME.Sea, 5, 205, 'wings', 'Glides above the waves before a storm.', 60),
-  L('reef-golem', 'Reef Golem', HOME.Sea, 9, 165, 'coral', 'A golem of coral and barnacles.', 340),
-  L('brine-drake', 'Brine Drake', HOME.Sea, 15, 190, 'fins', 'A sea drake that spits salt water.', 170),
-  R('abyssal-ray', 'Abyssal Ray', HOME.Sea, 5, 250, 'stars', 'Rises from the deepest water only once in a long while.', 180),
+  { ...L('drift-jelly', 'Drift Jelly', HOME.Sea, 0, 300, 'bubbles', 'A jelly as big as a cart, drifting with the tide.', 280), body: 'jelly', attack: 'Sting' },
+  { ...L('storm-ray', 'Storm Ray', HOME.Sea, 5, 205, undefined, 'Leaps clear of the waves before a storm.', 60), body: 'ray', attack: 'Tail Whip' },
+  { ...L('reef-golem', 'Reef Octopus', HOME.Sea, 7, 165, 'coral', 'Wears coral and barnacles like a suit of armour.', 340), body: 'octo', attack: 'Tentacle Whip' },
+  { ...L('brine-drake', 'Brine Seahorse', HOME.Sea, 6, 190, undefined, 'A seahorse as tall as a mast. It spits salt water.', 48), body: 'seahorse', attack: 'Brine Jet' },
+  { ...R('abyssal-ray', 'Abyssal Ray', HOME.Sea, 5, 250, 'stars', 'Rises from the deepest water only once in a long while.', 180), body: 'ray', attack: 'Tail Whip' },
   { ...B('sea-guardian', 'Sea Guardian', HOME.Sea, 6, 190, undefined, 'The great beasts that guard the open sea. Any one counts.'), special: 'kraken' },
 ];
 

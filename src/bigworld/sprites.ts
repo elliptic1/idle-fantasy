@@ -370,7 +370,7 @@ export function drawLandmark(ctx: Ctx, kind: WonderKind | 'castle', x: number, y
   }
 }
 
-/** Sea monsters drawn by hand (not from the monster forge): a kraken and a ghost ship. */
+/** Sea monsters drawn by hand (not from the monster forge): a kraken and a ghost whale. */
 export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, clock: number, flash: boolean) {
   const k = size === 3 ? 1.7 : size === 2 ? 1.3 : 1;
   ctx.save();
@@ -400,26 +400,34 @@ export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, 
     box(ctx, '#ffe066', 3, -9 + bob, 4, blink ? 1 : 3);
     if (!blink) { box(ctx, ink, -6, -8 + bob, 2, 2); box(ctx, ink, 4, -8 + bob, 2, 2); }
   } else {
-    // Ghost ship: pale translucent hull, torn sails, green lanterns.
+    // Ghost whale: a pale translucent sperm whale breaking the surface, facing the party on the left.
     ctx.globalAlpha *= 0.85 + Math.sin(clock * 1.7) * 0.1;
-    const hull = flash ? '#ffffff' : '#7e9a94', hullD = flash ? '#f0f0f0' : '#56706c', sail = flash ? '#ffffff' : '#c8dcd4';
-    box(ctx, '#3a2c24', -1, -40 + bob, 2, 32);
-    box(ctx, '#3a2c24', 12, -30 + bob, 2, 22);
-    for (let y = 0; y < 15; y++) {
-      const torn = (y * 7 + 3) % 5 === 0 ? 4 : 0;
-      box(ctx, sail, 1, -38 + y + bob, 13 - torn, 1);
-      if (y < 10) box(ctx, sail, 14, -28 + y + bob, 8 - ((y * 3) % 4 === 0 ? 3 : 0), 1);
+    const hide = flash ? '#ffffff' : '#a8c4c0', dark = flash ? '#f0f0f0' : '#6c8c8a', belly = flash ? '#ffffff' : '#dcece6';
+    const wag = Math.round(Math.sin(clock * 2.2) * 2);
+    // Flukes, lifted behind it.
+    for (let y = 0; y < 8; y++) {
+      const w = 2 + y;
+      box(ctx, ink, 22 - w, -18 - y + bob + wag, w * 2 + 2, 1);
+      if (y < 7) { box(ctx, dark, 23 - w, -18 - y + bob + wag, w - (y > 4 ? 2 : 0), 1); box(ctx, hide, 23 + (y > 4 ? 2 : 0), -18 - y + bob + wag, w - (y > 4 ? 2 : 0), 1); }
     }
-    box(ctx, ink, -24, -12 + bob, 48, 12);
-    box(ctx, hull, -23, -11 + bob, 46, 10);
-    box(ctx, hullD, -23, -6 + bob, 46, 2);
-    box(ctx, ink, -27, -16 + bob, 8, 5);
-    box(ctx, hull, -26, -15 + bob, 6, 3);
-    for (let x = -18; x < 20; x += 8) box(ctx, '#1a2420', x, -9 + bob, 3, 2);
+    // Body, column by column: a blunt head tapering to the tail.
+    for (let x = -26; x < 25; x++) {
+      const t = (x + 26) / 51, top = Math.round(t < 0.08 ? 13 + t * 60 : t < 0.5 ? 18 + Math.sin((t - 0.08) * 5) * 2 : 18 - (t - 0.5) * 10 + Math.max(0, t - 0.85) * 40);
+      const low = Math.round(t < 0.55 ? 0 : (t - 0.55) * 28);
+      if (top <= low + 1) continue;
+      box(ctx, ink, x, -top - 1 + bob, 1, top - low + 2);
+      box(ctx, hide, x, -top + bob, 1, top - low);
+      box(ctx, dark, x, -top + bob, 1, 3);
+      if (t < 0.6) box(ctx, belly, x, -5 + bob, 1, 5);
+    }
+    // Jaw, glowing eye, flipper, old scars.
+    box(ctx, ink, -25, -5 + bob, 17, 1);
     const g = Math.floor(clock * 3) & 1;
-    box(ctx, g ? '#9fffb0' : '#5cff8a', -21, -20 + bob, 2, 3);
-    box(ctx, g ? '#5cff8a' : '#9fffb0', 20, -16 + bob, 2, 3);
-    box(ctx, '#9fffb055', -26, -1, 52, 1);
+    box(ctx, ink, -10, -10 + bob, 4, 4); box(ctx, g ? '#9fffb0' : '#5cff8a', -9, -9 + bob, 2, 2);
+    for (let y = 0; y < 5; y++) box(ctx, dark, -2 + y, -6 + y + bob, 6 - y, 1);
+    for (let k = 0; k < 3; k++) box(ctx, belly, -20 + k * 3, -14 + k + bob, 2, 1);
+    // Spout.
+    for (let k = 0; k < 6; k++) box(ctx, '#d8fff0', -20 + (k > 3 ? (k % 2 ? 3 : -3) : 0), -23 - k * 2 + bob - g, 2, 2);
   }
   ctx.restore();
   // Waterline foam.

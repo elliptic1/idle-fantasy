@@ -218,7 +218,8 @@ test('old saves: every species id from before the pass still exists, unchanged i
   for (const id of OLD_IDS) {
     const s = speciesById(id);
     assert.ok(s, `${id} is gone`);
-    assert.ok(!s!.body && !s!.rule, `${id} changed`);
+    // The sea's own were redrawn as sea creatures (Todd 2026-12-21); the rest look as they did.
+    assert.ok((!s!.body || s!.home === HOME.Sea) && !s!.rule, `${id} changed`);
   }
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };

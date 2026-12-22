@@ -341,3 +341,49 @@ test('live: a swipe or a tap steers the ship, the coast stops it, and it then sa
   assert.equal(save.voyage, undefined, 'docked');
   assert.equal(save.ship?.h, b.id);
 });
+
+test('live: under sail the ship goes round a wreck and an enemy, finds the wreck, and meets only sea creatures', async () => {
+  const { speciesById, HOME } = await import('../src/monsters/species');
+  const { a, A, B } = fixture();
+  const g = game(A, walk(B, tangent(A, B), 40).p);
+  g.world!.ship = { h: a.id, p: A };
+  const { w, W } = await live(g);
+  for (let i = 0; i < 20 && !g.world!.voyage; i++) w.update(0.25, 0);
+  const save = g.world!, v = save.voyage!, mid = v.route[Math.floor(v.route.length / 2)];
+  save.p = walk(mid, tangent(mid, [B[0] - mid[0], B[1] - mid[1], B[2] - mid[2]]), 5).p;
+  w.update(0.05, 0);
+  // Every wild group met from the ship is of the sea.
+  const seen = new Set<string>();
+  for (let i = 0; i < 150; i++) {
+    W.enemy = null; W.nextEnemy = 0; W.spawnWaits = 9; W.explore(0);
+    const e = W.enemy;
+    if (!e) continue;
+    assert.ok(W.chart.water(e.p), 'in the water');
+    for (const l of [e.look, ...(e.group ?? []).map((m: any) => m.look)]) { seen.add(l.species); assert.equal(speciesById(l.species)?.home, HOME.Sea, l.species); }
+  }
+  assert.ok(seen.size >= 5, `met ${[...seen].join()}`);
+  // An enemy dead ahead, and a marvel further on.
+  const foe = { p: w.ahead(12), look: { archetype: 7, hue: 8, size: 1, seed: 3, species: 'giant-crab' }, name: 'Giant Crab', boss: false, level: 1, traits: { temper: 'passive', aggro: 0, speed: 1 }, pick: { choice: 'ignore', why: 'urgent' } };
+  const marvel = { id: 'qa:marvel', kind: 'marvel', name: 'The Test Spire', p: w.ahead(30), region: 0, cx: 0, cy: 0 };
+  W.nextEnemy = 1e9; W.enemy = foe;
+  W.walkChart.pois.push(marvel);
+  let nf = Infinity, nm = Infinity, sailed = 0, last = save.p;
+  for (let i = 0; i < 400 && tiles(save.p, marvel.p) < 60 && sailed < 50; i++) {
+    if (!W.walkChart.pois.includes(marvel)) W.walkChart.pois.push(marvel);
+    w.update(0.1, 0);
+    sailed += tiles(last, save.p); last = save.p;
+    nf = Math.min(nf, tiles(save.p, foe.p)); nm = Math.min(nm, tiles(save.p, marvel.p));
+    assert.ok(!W.battle, 'no fight with what it sails past');
+  }
+  assert.ok(sailed > 45, `sails on (${sailed})`);
+  assert.ok(nf > 2.8 && nf < 8, `round the enemy (${nf})`);
+  assert.ok(nm > 4 && nm < 8, `round the marvel (${nm})`);
+  assert.ok(W.explorer.known(marvel.id), 'found from alongside');
+  // Tapped, the ship goes for it and fights alongside, not on top of it.
+  const { engageOnTap } = await import('../src/bigworld/fieldtap');
+  const prey: any = { ...foe, p: w.ahead(12) };
+  engageOnTap(prey); W.enemy = prey;
+  for (let i = 0; i < 100 && !W.battle; i++) w.update(0.1, 0);
+  assert.ok(W.battle, 'fights the tapped enemy');
+  assert.ok(tiles(save.p, prey.p) > 2.2, `from alongside (${tiles(save.p, prey.p)})`);
+});

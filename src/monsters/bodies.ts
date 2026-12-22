@@ -234,6 +234,59 @@ export const BODIES: Record<string, Body> = {
     },
   },
 
+  // A manta ray leaping from the swell: broad wings beating slowly, horned head, a long whip tail.
+  ray: {
+    w: 44, h: 32,
+    draw(b, M, f, act) {
+      const beat = cyc(f) * (act === 1 ? 4 : 2.6), cy = -12 + cyc(f, 0.25) * 1.2 + (act === 2 ? -3 : act === 3 ? 2 : 0), dx = act === 3 ? -4 : act === 2 ? 2 : 0;
+      b.ell(1, -0.8, 11, 1.5, M.white, { rim: false, bias: -0.2 });
+      for (let i = 0; i < 4; i++) b.dot(-8 + i * 5.5, -2.5 - ((f + i) % 2), M.white, 4, 1);
+      // Whip tail; it lashes over the back on the strike.
+      const tx = act === 3 ? 6 : 19, ty = act === 3 ? cy - 13 : cy - 2 + beat * 0.6;
+      b.limb(6 + dx, cy + 0.5, 13, cy + (act === 3 ? -5 : 1.5), 0.9, M.D);
+      b.limb(13, cy + (act === 3 ? -5 : 1.5), tx, ty, 0.5, M.D);
+      b.dot(tx, ty, M.G, 4, 1.5);
+      // Far wing, body, near wing.
+      b.poly([-5 + dx, cy - 1.5, 2 + dx, cy - 10 - beat, 8 + dx, cy - 11 - beat, 7 + dx, cy - 0.5], M.D, 0.4);
+      b.ell(0.5 + dx, cy, 8.5, 3.6, M.A, { bias: 0.08 });
+      b.poly([-6 + dx, cy + 0.5, -2 + dx, cy + 7 + beat * 0.8, 5 + dx, cy + 8.5 + beat, 8 + dx, cy + 0.5], M.A, (x, y) => 0.75 - (y - cy) * 0.05);
+      b.poly([-4 + dx, cy + 4 + beat * 0.5, -2 + dx, cy + 7 + beat * 0.8, 5 + dx, cy + 8.5 + beat, 3 + dx, cy + 6 + beat * 0.8], M.B, 0.5, { rim: false });
+      // Head fins, eye, gill marks and spots.
+      b.limb(-7 + dx, cy - 1, -11 + dx, cy - 0.2, 0.9, M.A);
+      b.limb(-6.5 + dx, cy + 1.6, -10.5 + dx, cy + 2.8, 0.9, M.A);
+      b.dot(-5.6 + dx, cy - 1, M.white, 4, 2); b.dot(-6 + dx, cy - 0.8, M.dark, 0, 1);
+      for (const [x, y] of [[-1, -1.6], [2, -1.2], [4.5, -0.4]]) b.dot(x + dx, cy + y, M.G, 4, 1);
+      if (act === 3) b.line(-7 + dx, cy + 0.8, -9 + dx, cy + 1.2, M.red, 1);
+    },
+  },
+
+  // A giant seahorse upright in the water: a coronet, a long snout, a ribbed belly and a curled tail.
+  seahorse: {
+    h: 38,
+    draw(b, M, f, act) {
+      const bob = cyc(f) * 1, dx = act === 3 ? -3 : act === 2 ? 2 : 0, y = -bob;
+      b.ell(1, -0.8, 9, 1.4, M.white, { rim: false, bias: -0.2 });
+      // Curled tail.
+      const tail = [[2, -10], [4, -6.5], [3, -3.4], [-0.5, -2.6], [-2, -4.8], [-0.2, -6]];
+      for (let i = 1; i < tail.length; i++) b.limb(tail[i - 1][0], tail[i - 1][1] + y, tail[i][0], tail[i][1] + y, 2 - i * 0.24, M.A);
+      // Fluttering back fin.
+      b.poly([5, -20 + y, 10 + cyc(f * 2) * 1, -18.5 + y, 10.5 - cyc(f * 2) * 1, -14 + y, 5, -13 + y], M.G, 0.6);
+      // Belly and neck, ribbed.
+      b.ell(2, -15 + y, 4.8, 6.2, M.A, { bias: 0.04 });
+      b.limb(1, -19 + y, -1 + dx * 0.6, -25 + y, 3, M.A);
+      b.ell(-0.6, -14.5 + y, 2.4, 4.8, M.B, { rim: false });
+      for (let i = 0; i < 5; i++) b.line(-2.4, -18 + i * 2 + y, 5.6, -18.4 + i * 2 + y, M.D, 1, 0.6);
+      // Head, snout, eye, coronet.
+      b.ell(-1.5 + dx, -27 + y, 4, 3.4, M.A);
+      b.limb(-4 + dx, -26.4 + y, -10 + dx, -24.6 + y, 1.2, M.A);
+      b.ell(-10.4 + dx, -24.4 + y, 1.2, 1.6, M.B);
+      b.dot(-2.8 + dx, -28 + y, M.white, 4, 2); b.dot(-3.2 + dx, -27.8 + y, M.dark, 0, 1);
+      for (const [x, h] of [[-2.5, 3.4], [0, 4.6], [2, 3.2]]) b.poly([x - 1 + dx, -29.6 + y, x + 0.4 + dx, -30 - h + y, x + 1.2 + dx, -29.4 + y], M.G, 0.7);
+      // A jet of brine on the strike.
+      if (act === 3) for (let i = 0; i < 4; i++) b.dot(-13 - i * 1.6, -23.6 + i * 0.9 + y, M.white, 4, 1.5);
+    },
+  },
+
   // A round night owl: a pale face disc, huge glowing eyes, ear tufts; wings flare wide to dive.
   owl: {
     draw(b, M, f, act) {

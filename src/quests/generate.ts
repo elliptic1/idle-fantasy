@@ -175,10 +175,10 @@ function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null 
       const big = r.next() < 0.3;
       if (big) {
         const kraken = r.next() < 0.5;
-        const name = kraken ? 'Kraken' : 'Ghost Ship';
+        const name = kraken ? 'Kraken' : 'Ghost Whale';
         return quest(id, 'board', 'bounty', `Bounty: the ${name}`, kraken
           ? 'The harbourmaster is tired of losing rowing boats to tentacles. Defeat a Kraken at sea.'
-          : 'A ship with no crew and every lantern lit has been seen off the coast. Sink a Ghost Ship.', tier,
+          : 'A whale as pale as the moon has been seen off the coast, and it goes straight through the nets. Defeat a Ghost Whale.', tier,
           [{ kind: 'sea_kill', count: 1, monsterType: kraken ? 'kraken' : 'ghost', label: `Defeat a ${name}` }], R.bounty(true), town);
       }
       const n = 4 + r.int(0, 4);

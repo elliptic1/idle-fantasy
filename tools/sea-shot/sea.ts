@@ -2,7 +2,7 @@
 // where they're going, and they should all be doing different jobs on the boat"): boarding from the
 // shore, under way, turning both ways, day and night, a lake in the canoe, and landfall. Also times
 // World.draw and the boat's own draw at sea (perf.step 1 and 3).
-//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight] node tools/sea-shot.mjs [outdir] [tag]
+//   PLAYWRIGHT=... [ONLY=sea|lake|perf|fight|avoid] node tools/sea-shot.mjs [outdir] [tag]
 import { newGame } from '../../src/economy';
 import { World } from '../../src/world';
 import { storyRoute } from '../../src/bigworld/story-route';
@@ -90,7 +90,27 @@ const fight = (label: string, group: boolean) => {
   info[label] = { boat: W.boat, vessel: W.vessel };
   W.battle = null; play(10); grab(`${label} out`); play(30); grab(`${label} after`);
 };
-if (ONLY === 'fight') {
+if (ONLY === 'avoid') {
+  // The ship under sail past a sea marvel and an enemy group lying on its course (seaway.ts).
+  const s = edge(shore, 3), out = walk(s.p, s.f, 12), goal = walk(out.p, out.f, 400).p;
+  w.jump(out.p, out.f); step(5);
+  g.world!.voyage = { from: { h: 'x', p: s.p }, to: { h: 'y', p: goal }, name: 'Farside', route: [goal] };
+  step(30);
+  const { SPECIES, HOME } = await import('../../src/monsters/species'), { lookOf } = await import('../../src/monsters/spawn');
+  const ids = ['storm-ray', 'reef-golem', 'brine-drake', 'ghost-ship', 'drift-jelly', 'sea-serpent'];
+  for (const [n, id] of ids.entries()) {
+    const sp = SPECIES.find(x => x.id === id)!;
+    const foe = { p: w.ahead(13, 0.3), look: lookOf(sp, 5 + n, 1), name: sp.name, boss: false, level: 1, traits: { temper: 'passive', aggro: 0, speed: 1 }, pick: { choice: 'ignore', why: 'urgent' } };
+    let near = Infinity;
+    for (let k = 0; k < 300; k++) {
+      W.nextEnemy = 1e12; W.nextChest = 1e12; W.enemy = foe; w.update(DT, 0);
+      near = Math.min(near, angle(W.pos, foe.p) * RADIUS);
+      if (n < 1 ? k % 40 === 30 : k === 75) grab(`${sp.name} ${(angle(W.pos, foe.p) * RADIUS).toFixed(1)}`);
+    }
+    info[id] = near;
+  }
+  void HOME;
+} else if (ONLY === 'fight') {
   const s = edge(shore, 3); go(s.p, s.f, to); step(150);
   // Held afloat out at sea (boarding itself needs a harbour and a voyage): only the fight's picture matters here.
   for (const h of g.heroes) h.level = 400;
