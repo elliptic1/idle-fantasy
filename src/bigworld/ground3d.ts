@@ -206,6 +206,24 @@ export function vnoise(x: number, y: number) {
   return a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;
 }
 
+/** The colour of fresh snow lying on the land, how white a full snowfall leaves it on average, and its share on bare rock. */
+const DUST = [231, 243, 255], DUST_MEAN = 0.2, DUST_ROCK = 0.35;
+/**
+ * Fresh snow at a world spot (face tiles) while it snows, 0..1, for a pixel covering `fp` tiles: soft drifts a
+ * tile or two across, evening out to their average where a pixel spans too much of one. It belongs to the ground
+ * itself: drawn by the lighting mesh in camera space, it slid over the land as the party walked and turned, in a
+ * disc round the party (Todd 2026-12-23).
+ */
+export function dustAt(x: number, y: number, fp: number, snowing: number) {
+  const near = Math.max(0, Math.min(1, 1.5 - fp * 2.5));
+  let k = 1;
+  if (near > 0) {
+    const n = vnoise(x * 0.8 + 5.7, y * 0.8 - 2.3) * 0.65 + vnoise(x * 2.1 - 8.9, y * 2.1 + 4.1) * 0.35;
+    k += (Math.max(0, Math.min(2, (n - 0.5) * 9 + 1)) - 1) * near;
+  }
+  return snowing * DUST_MEAN * k;
+}
+
 /**
  * Target silhouette tops for the far skyline (t382u): a 7-wide median drops one- to three-column
  * spikes and notches left by sampling each column on its own, then a 1-2-1 blur turns stairs into
@@ -302,6 +320,8 @@ export interface GroundInput {
   farStep?: number;
   /** How calm the land is drawn (default by the camera's height, horizon.ts calmAt); tests. */
   calm?: number;
+  /** Snow falling now 0..1: a thin dusting on the land (dustAt). */
+  snowing?: number;
   /** Lamp light 0..1 (dusk and night): town windows glow (huge landmarks). */
   lit?: number;
   /** Omit buildings and their occlusion for this frame, including structures on the chart. */
@@ -655,6 +675,7 @@ export class Ground3D {
     const p = inp.p, fw = inp.fwd, rt = inp.right, hf = inp.hf;
     /** How calm the land is drawn from this height (0 on foot .. 1 bird's-eye). */
     const calm = inp.calm ?? calmAt(f / c.dp), calmN = calm * 256;
+    const snowing = inp.snowing ?? 0;
     // Heightfield budget the far march leaves to nearer cells (see FAR_RESERVE_D).
     const farRes = Number.isFinite(hf.budget) ? Math.floor(hf.budget / 2) : 0;
     /** A pixel blended toward the sky row behind it (k 0..1). */
@@ -1035,6 +1056,10 @@ export class Ground3D {
         }
         v += hs | 0;
         r += v; g += v; b += v;
+        if (snowing > 0) {
+          const q = dustAt(wx, wy, Math.max(d / f, d * d / (f * ch)), snowing) * (BLOCKED[t] ? DUST_ROCK : 1);
+          r += (DUST[0] - r) * q; g += (DUST[1] - g) * q; b += (DUST[2] - b) * q;
+        }
         tHs = BLOCKED[t] ? (hs | 0) * 0.6 : hs | 0;
         if (palA[idx] === LAVA_PAL && !BLOCKED[t] && t !== Tile.Snow) {
           // Volcanic ground (2026-12-12): ash and basalt split by fissures that glow (in patches, not
@@ -1408,12 +1433,15 @@ export class Ground3D {
           // Where the rows under this sample lie on the ground: between it and the sample before it (unless a cube face's edge parts them).
           const sx0 = sm.x, sy0 = sm.y, same = Math.abs(pvX - sx0) + Math.abs(pvY - sy0) < 200, dx = same ? pvX - sx0 : 0, dy = same ? pvY - sy0 : 0;
           const gapY = Math.max(1, pvS - ys), fp = Math.max(step * dd / f, Math.hypot(dx, dy) / gapY * 0.5);
+          /** Falling snow whitens the far land as evenly as it averages near by (dustAt); leaves stay clean, as the near crowns do. */
+          const dust = snowing > 0 && !sm.c.water ? snowing * DUST_MEAN * (1 - rock * (1 - DUST_ROCK)) : 0;
           /** Treetops on one row: the biome's leaf colours over the ground colour, lit and hazed as the ground. */
           const leafAt = (row: number, m: number) => {
             const t = Math.max(0, Math.min(1, (row + 0.5 - ys) / gapY));
             farLeaf(sx0 + dx * t, sy0 + dy * t, fp, mixL, sm.c.palA, calm);
             const l = lit + (pvL - lit) * t;
             let lr = c0 + (leaf[0] - c0) * kc + l, lg = c1 + (leaf[1] - c1) * kc + l, lb = c2 + (leaf[2] - c2) * kc + l;
+            if (dust > 0) { const q = dust * (1 - kc); lr += (DUST[0] - lr) * q; lg += (DUST[1] - lg) * q; lb += (DUST[2] - lb) * q; }
             lr = (lr + (hr - lr) * k) * m; lg = (lg + (hg - lg) * k) * m; lb = (lb + (hb - lb) * k) * m;
             leaf[0] = lr; leaf[1] = lg; leaf[2] = lb;
           };
@@ -1423,6 +1451,7 @@ export class Ground3D {
             const a = rock * (dd >= 90 ? 0.68 : dd <= 10 ? 0.25 : 0.25 + (dd - 10) / 80 * 0.43);
             r += (150 - r) * a; g += (162 - g) * a; b += (186 - b) * a;
           }
+          if (dust > 0) { r += (DUST[0] - r) * dust; g += (DUST[1] - g) * dust; b += (DUST[2] - b) * dust; }
           const k0 = 1 - Math.exp(-Math.max(0, dd - 16) / fogS), k = k0 * (1 - HAZE_EASE * k0 * k0);
           r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
           const col = pack(r, g, b), span = ytop - yi;

@@ -5853,7 +5853,7 @@ export class World {
     // Town and castle walls between the camera and the party turn see-through over the heroes (as trees do).
     const hsG = Math.max(0.6, cam.heroScale), pyG = this.scout.up ? rowAt(cam, cam.dp, 0) : PARTY_Y;
     const ghost = hideStructures || this.scout.up ? null : { x: VIEW_X, y: pyG - 14 * hsG, rx: 34 * hsG, ry: 30 * hsG, d: cam.dp + 0.6 };
-    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
+    g3.render({ cam, chart, hf: this.hf, p, fwd: up, right, h0, sky, haze: haze.rgb, fog: reach.fog, clock: this.clock, snowing: this.weather.precip === 'snow' ? this.weather.wet : 0, step: this.perf.step, far: reach.far, farStep: reach.farStep, lit, hideStructures, farStructs: hideStructures ? undefined : this.farStructs(cam, p, up, right), propReach: this.propReach, ghost });
     this.perf.ground += (performance.now() - t0 - this.perf.ground) * 0.1;
     this.buffer.getContext('2d')!.putImageData(this.ground, 0, 0);
     ctx.drawImage(this.buffer, 0, 0);
@@ -6269,7 +6269,7 @@ export class World {
       const renderer = enhanced;
       let shaded = false;
       if (renderer) try {
-        renderer.draw(ctx, { field: { g: g3, chart, cam, h0, structures: !hideStructures, cloud: this.weather.cloud, rain: this.weather.precip==='snow' ? -this.weather.wet : this.weather.wet },
+        renderer.draw(ctx, { field: { g: g3, chart, cam, h0, structures: !hideStructures, cloud: this.weather.cloud, rain: this.weather.precip === 'snow' ? 0 : this.weather.wet },
           actors: this.casters, light: this.shadowLight, clock: this.clock, quality: this.perf.lvl });
         shaded = true;
       } catch (err) { fallback(err); }

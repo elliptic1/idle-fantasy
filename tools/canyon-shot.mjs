@@ -1,5 +1,5 @@
 // Canyon ramps and walls in headless Chrome (the real World view).
-//   PLAYWRIGHT=<playwright pkg> node tools/canyon-shot.mjs [outdir] [tag]    env: SPOTS=seed:face:i:j:degrees,... (tools/canyon-shot/spots.ts)  HOUR=12  CLASSIC=1
+//   PLAYWRIGHT=<playwright pkg> node tools/canyon-shot.mjs [outdir] [tag]    env: SPOTS=seed:face:i:j:degrees,... (tools/canyon-shot/spots.ts)  HOUR=12  WEATHER=snow  CLASSIC=1
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -17,7 +17,7 @@ try {
   await Promise.all((process.env.SPOTS ?? '7:5:573929:739643:90,11:3:189987:89939:-90').split(',').map(async spot => {
     const [seed, face, i, j, deg] = spot.split(':'), page = await browser.newPage();
     const failed = new Promise((_, no) => page.on('pageerror', no));
-    await page.goto(`${url}tools/canyon-shot/world.html?seed=${seed}&face=${face}&i=${i}&j=${j}&deg=${deg}&hour=${process.env.HOUR ?? 12}&weather=clear${process.env.CLASSIC ? '&classic' : ''}`, { waitUntil: 'commit' });
+    await page.goto(`${url}tools/canyon-shot/world.html?seed=${seed}&face=${face}&i=${i}&j=${j}&deg=${deg}&hour=${process.env.HOUR ?? 12}&weather=${process.env.WEATHER ?? 'clear'}${process.env.CLASSIC ? '&classic' : ''}`, { waitUntil: 'commit' });
     await Promise.race([page.waitForFunction(() => window.done === true, null, { timeout: 55000 }), failed]);
     const file = `${out}/${tag}-${spot.replaceAll(':', '_')}.png`;
     await page.locator('#c').screenshot({ path: file });

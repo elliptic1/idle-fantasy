@@ -79,12 +79,17 @@ export class Lighting {
     battle: { value: 0 },
     lightDir: { value: new T.Vector3() },
     env: { value: new T.Vector4() },
+    /** Cloud, rain, and the camera's spot on the land (face tiles). */
     weather: { value: new T.Vector4() },
+    /** The camera's right (xy) and forward (zw) on the land, per tile. */
+    axes: { value: new T.Vector4() },
     /** Water ripple phases (radians) at the party, wrapped: sin() of a far-off tile's phase differs by GPU. */
     ripple: { value: new T.Vector2() },
     source: { value: new T.Vector3() },
     near: { value: 0 },
   };
+  /** The party's spot on the land (face tiles). */
+  private party = new T.Vector2();
   private shaderError = false;
   private lastShadow = -Infinity;
   private previousField = false;
@@ -152,7 +157,7 @@ export class Lighting {
       shader.fragmentShader =
         vary +
         `uniform vec3 lightDir, source; uniform sampler2D sky; uniform float detail, battle, near;
-        uniform vec4 env, weather; uniform vec2 ripple;
+        uniform vec4 env, weather, axes; uniform vec2 ripple;
         // Ripple crest covered from cycle 0 to u: each cycle's first .164 is crest.
         float crests(float u) { return floor(u)*.164+min(fract(u),.164); }\n` +
         shader.fragmentShader.replace(
@@ -173,16 +178,16 @@ export class Lighting {
         vec3 L = env.z > .5 ? normalize(source-site) : lightDir;
         float facet = floor(clamp(dot(N,L),0.,1.)*3.99)/3.;
         float t = env.w;
-        vec2 p = site.xz + weather.zw;
+        // The spot on the land (face tiles): this mesh is in camera space, which turns with the party, so its x and
+        // depth go along the camera's own axes. Added up unturned, cloud shade slid over the ground (Todd 2026-12-23).
+        vec2 p = weather.zw + site.x*axes.xy - site.z*axes.zw;
         float cloud = smoothstep(.43,.9,sin(p.x*.26+t*.13)*cos(p.y*.19+t*.08));
-        float dark = shade + ((1.-facet)*.105 + max(0.,weather.y)*.045)*facetK + weather.x*cloud*.12;
+        float dark = shade + ((1.-facet)*.105 + weather.y*.045)*facetK + weather.x*cloud*.12;
         // Water ripples: their phase, and how many a pixel and a half spans (px; taken here, outside the branches).
         float ph = site.z*16.+ripple.y+sin(site.x*6.+ripple.x);
         float px = max(fwidth(ph)*1.5/6.2832,.01), calm = 1.-smoothstep(.2,.5,px);
         vec3 tint = vec3(.028,.034,.09);
-        if (weather.y < -.1 && N.y>.72 && surfaceType<.5 && fract(sin(dot(floor(p*5.),vec2(12.9898,78.233)))*43758.5453)<-weather.y*.64) {
-          tint = vec3(.8,.9,1.); dark = -weather.y*.37*(1.-shade);
-        } else if (env.z > .5 && shade < .01) {
+        if (env.z > .5 && shade < .01) {
           dark = facet*.15; tint = vec3(1.,.46,.105);
         } else if (surfaceType > 1.8) {
           tint = vec3(1.,.18,.015); dark = .23+.065*sin(t*4.+site.x*5.);
@@ -357,8 +362,11 @@ export class Lighting {
         mesh.geometry.dispose();
         this.chunks.delete(id);
       }
-    this.uniforms.weather.value.z = pc.x + chart.ai;
-    this.uniforms.weather.value.w = pc.y + chart.aj;
+    // Wrapped at the cloud waves' own lengths: a face tile runs to hundreds of thousands, too coarse for the shader's floats.
+    this.uniforms.weather.value.z = (g.camX + chart.ai) % (2 * Math.PI / 0.26);
+    this.uniforms.weather.value.w = (g.camY + chart.aj) % (2 * Math.PI / 0.19);
+    this.uniforms.axes.value.set(g.rx, g.ry, g.fx, g.fy);
+    this.party.set(pc.x + chart.ai, pc.y + chart.aj);
     if (structures)
       for (const { s, ox, oy } of chart.structs)
         for (const e of s.elems) {
@@ -419,8 +427,8 @@ export class Lighting {
     this.uniforms.env.value.set(l.a, radius, Number(local), f.clock);
     this.uniforms.weather.value.x = field?.cloud ?? 0;
     this.uniforms.weather.value.y = field?.rain ?? 0;
-    const w = this.uniforms.weather.value;
-    this.uniforms.ripple.value.set((w.z * 6 + f.clock) % (2 * Math.PI), (w.w * 16 + f.clock * 2.4) % (2 * Math.PI));
+    const w = this.party;
+    this.uniforms.ripple.value.set((w.x * 6 + f.clock) % (2 * Math.PI), (w.y * 16 + f.clock * 2.4) % (2 * Math.PI));
     this.uniforms.battle.value = Number(!!f.battle);
     this.uniforms.detail.value = field && quality === 0 ? 1 : 0;
     if (this.uniforms.detail.value) {
