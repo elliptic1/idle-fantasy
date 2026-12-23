@@ -64,6 +64,16 @@ export const EXTENT: Record<number, { half: number; top: number }> = {
   2: { half: 21, top: 37 },
   3: { half: 30, top: 52 },
 };
+/**
+ * Treants are trees, so they tower over other monsters of their size (Todd 2026-12-23): how much
+ * bigger than its size class a look is drawn, about its feet. Everything that measures a foe (HP bar,
+ * shadow, tap box, map body, group layout) multiplies by this.
+ */
+const TREANT = 10, TREE_BULK: Record<number, number> = { 1: 1.7, 2: 1.55, 3: 1.25 };
+export interface Bulky { archetype?: number; size: number; body?: string; special?: string; sapling?: boolean }
+export function bulkOf(l: Bulky) {
+  return l.archetype === TREANT && !l.body && !l.special && !l.sapling ? TREE_BULK[l.size] ?? 1 : 1;
+}
 /** HP bar height over a group member (it sits right above the sprite). */
 export const BAR = 4;
 /** Feet line (canvas y) of the front and back rows, and the heroes' feet in a group fight. */
@@ -75,9 +85,9 @@ export interface Slot { side: number; fwd: number; row: number; sx: number; sy: 
 export interface Box { x0: number; x1: number; y0: number; y1: number }
 
 /** Screen box of a monster of `size` whose feet are at (sx, sy), HP bar included. */
-export function boxOf(size: number, sx: number, sy: number): Box {
+export function boxOf(size: number, sx: number, sy: number, bulk = 1): Box {
   const e = EXTENT[size] ?? EXTENT[1];
-  return { x0: sx - e.half, x1: sx + e.half, y0: sy - e.top - BAR, y1: sy };
+  return { x0: sx - e.half * bulk, x1: sx + e.half * bulk, y0: sy - (e.top + BAR) * bulk, y1: sy };
 }
 const hit = (a: Box, b: Box) => a.x0 < b.x1 + GAP && b.x0 < a.x1 + GAP && a.y0 < b.y1 && b.y0 < a.y1;
 
@@ -124,6 +134,52 @@ export function groupSlots(sizes: readonly number[]): Slot[] | null {
   }
   memo.set(key, out);
   return out;
+}
+
+/** Right edge (canvas x) for back-row treants: their crowns reach up beside the HUD's tool rail. */
+export const RAIL_X = 156;
+/** Centres of full-grown treants standing side by side: spread out, out at the edges, or packed to the left. */
+function treeRows(halves: number[], width: number): number[][] {
+  const free = width - 2 * halves.reduce((a, h) => a + h, 0), n = halves.length;
+  const row = (x: number, gap: number) => halves.map(h => { const c = x + h; x = c + h + gap; return c; });
+  return [row(free / (n + 1), free / (n + 1)), ...(n > 1 ? [row(0, free / (n - 1))] : []), row(0, GAP)];
+}
+
+/**
+ * groupSlots for a group with full-grown treants (bulk > 1): they stand side by side in the back row,
+ * where their crowns rise behind nobody, and the others fill the spots left as usual (all in front
+ * when everyone is a treant). Null if that many don't fit.
+ */
+export function treeSlots(sizes: readonly number[], bulks: readonly number[]): Slot[] | null {
+  const trees = sizes.map((_, i) => i).filter(i => bulks[i] > 1), rest = sizes.map((_, i) => i).filter(i => bulks[i] === 1);
+  const halves = trees.map(i => EXTENT[sizes[i]].half * bulks[i]), treeRow = rest.length ? 1 : 0, width = treeRow ? RAIL_X : 180;
+  if (2 * halves.reduce((a, h) => a + h, 0) + GAP * (trees.length - 1) > width) return null;
+  layout: for (const xs of treeRows(halves, width)) {
+    const out: Slot[] = [], placed: Box[] = [];
+    const put = (i: number, sx: number, row: number) => {
+      const b = boxOf(sizes[i], sx, ROW_Y[row], bulks[i]);
+      if (bulks[i] === 1 && placed.some(p => hit(p, b))) return false;
+      placed.push(b);
+      out[i] = { ...groundAt(sx, ROW_Y[row]), row, sx, sy: ROW_Y[row] };
+      return true;
+    };
+    trees.forEach((i, n) => put(i, xs[n], treeRow));
+    for (const i of rest) if (!FRONT.some(x => put(i, x, 0)) && !BACK_ANY.some(x => put(i, x, 1))) continue layout;
+    return out;
+  }
+  return null;
+}
+
+/** Spots for a group's members; treants there is no room for (from the last) stay saplings, at the ordinary size. */
+export function layoutGroup(members: { look: Bulky }[]): Slot[] | null {
+  const sizes = members.map(m => m.look.size);
+  for (;;) {
+    const bulks = members.map(m => bulkOf(m.look)), last = bulks.map(b => b > 1).lastIndexOf(true);
+    if (last < 0) return groupSlots(sizes);
+    const slots = treeSlots(sizes, bulks);
+    if (slots) return slots;
+    members[last].look = { ...members[last].look, sapling: true };
+  }
 }
 
 /** Hero spots (party-relative side, fwd) in a group fight: a low line below the foes. */

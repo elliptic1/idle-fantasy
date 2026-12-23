@@ -36,7 +36,7 @@ import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spel
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
-import { HERO_LINE } from './foe-group';
+import { bulkOf, HERO_LINE } from './foe-group';
 import { isMagic, type Element } from './content';
 import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
@@ -1477,11 +1477,11 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
   }
   ctx.translate(Math.round(dx), Math.round(dy));
   const t = anchor(ctx);
-  const mid = midOf(size);
+  const bulk = bulkOf(b.foes[j]?.look ?? b.foe.look), mid = midOf(size) * bulk;
   foeX[j] = t.c * mid + t.e;
   foeY[j] = t.d * mid + t.f;
   // Above the HP bar world.ts draws over the foe.
-  foeTop[j] = t.d * foeBarY(size, isGroup(b)) + t0.f;
+  foeTop[j] = t.d * foeBarY(size, isGroup(b)) * bulk + t0.f;
   foeK[j] = t.a;
   if (squash > 0) ctx.scale(1 + 0.3 * squash, Math.max(0.15, 1 - 0.85 * squash));   // about the feet
   if (poof > 0) ctx.scale(1 + 0.15 * poof, 1 + 0.15 * poof);
@@ -1520,7 +1520,7 @@ function attackReach(style: number, u: number) {
 export function foeHits(ctx: Ctx, b: BattleView, j = 0) {
   if (b !== battleRef) return;
   const a0 = ctx.globalAlpha;   // keeps the knockout fade
-  const mid = midOf(b.foes[j]?.look.size ?? b.foe.look.size);
+  const look = b.foes[j]?.look ?? b.foe.look, mid = Math.round(midOf(look.size) * bulkOf(look));
   if (fxEl && fxAge < 0.55 && fxFoes & (1 << j)) spellFx(ctx, fxEl, fxAge / 0.55);
   if (cur.active && cur.kind === 1 && cur.tgt === j) {
     if (cur.style === 3 && cur.t < 0.6) {

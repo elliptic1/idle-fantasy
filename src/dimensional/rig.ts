@@ -1,4 +1,5 @@
 import { jobOf } from '../jobs/data';
+import { bulkOf } from '../foe-group';
 import { drop, type Cam } from '../bigworld/view3d';
 
 export type Body = 'hero' | 'tree' | 'rock' | 'beast' | 'winged' | 'box';
@@ -95,8 +96,8 @@ export function articulate(r: Rig, add: Part) {
   }
 }
 
-export function monsterRig(look: { archetype: number; size: number }, clock: number): Rig {
-  const a = look.archetype;
+export function monsterRig(look: { archetype: number; size: number; body?: string; special?: string; sapling?: boolean }, clock: number): Rig {
+  const a = look.archetype, bulk = bulkOf(look);
   const body = [5, 12, 15].includes(a)
     ? 'winged'
     : a === 10
@@ -106,5 +107,5 @@ export function monsterRig(look: { archetype: number; size: number }, clock: num
         : a === 8 || a === 9
           ? 'hero'
           : 'beast';
-  return { body, height: 16 + look.size * 10, width: 18 + look.size * 10, stride: Math.sin(clock * 6) };
+  return { body, height: (16 + look.size * 10) * bulk, width: (18 + look.size * 10) * bulk, stride: Math.sin(clock * 6) };
 }

@@ -105,7 +105,7 @@ import {
 const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteMult(g, Date.now()) * landGoldShare(g)));
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
-import { groupSize, countByKind, groupSlots, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
+import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
@@ -3965,7 +3965,7 @@ export class World {
   private get shipAfloat() { return this.boat && this.vessel === 'ship'; }
   /** Room (tiles) the ship leaves round the current foe: the hull and the whole group as drawn. */
   private foeRoom(e: Target) {
-    const at = foeBodies(0, 0, 0, 1, 1, 0, e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size })) : [{ side: 0, fwd: 0, size: e.look.size }]);
+    const at = foeBodies(0, 0, 0, 1, 1, 0, e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size, bulk: bulkOf(m.look) })) : [{ side: 0, fwd: 0, size: e.look.size, bulk: bulkOf(e.look) }]);
     return HULL + Math.max(...at.map(q => Math.hypot(q.x, q.y) + q.r));
   }
   /**
@@ -4886,7 +4886,7 @@ export class World {
     const c = e && this.chart.toChart(e.p);
     if (!e || !c || e.left) return out;
     const g3 = this.g3;
-    const members = e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size })) : [{ side: 0, fwd: 0, size: e.look.size }];
+    const members = e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size, bulk: bulkOf(m.look) })) : [{ side: 0, fwd: 0, size: e.look.size, bulk: bulkOf(e.look) }];
     return foeBodies(c.x, c.y, g3.fx, g3.fy, g3.rx, g3.ry, members, out);
   }
 
@@ -4998,7 +4998,7 @@ export class World {
       const other = r % 100 < 55 ? null : memberOf(home, r >>> 8, r, sctx);
       members.push(other ? { ...other, side: 0, fwd: 0 } : { look: { ...e.look, size: 1, seed: r }, name: lead.name, side: 0, fwd: 0 });
     }
-    const slots = groupSlots(members.map(m => m.look.size));
+    const slots = layoutGroup(members);
     if (!slots) return;   // never happens (tests lay out every composition)
     members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
     const same = members.every(m => m.look.archetype === e.look.archetype && m.look.size === e.look.size);
@@ -5016,7 +5016,7 @@ export class World {
       const m = memberOf(home, r, r);   // [t416u] the boss's own locals escort it
       if (m) members.push({ ...m, side: 0, fwd: 0 });
     }
-    const slots = groupSlots(members.map(m => m.look.size));
+    const slots = layoutGroup(members);
     if (!slots) return undefined;
     members.forEach((m, j) => { m.side = slots[j].side; m.fwd = slots[j].fwd; });
     return members;
@@ -5811,7 +5811,7 @@ export class World {
     else if (staged) {
       const b = this.battle!;
       this.lane = laneBox(b.foes.map(m => stageFeet(m.side, m.fwd)), [0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b))),
-        !!b.foe.boss || b.foes.some(m => m.look.size === 3));
+        !!b.foe.boss || b.foes.some(m => m.look.size === 3 || bulkOf(m.look) > 1));
     } else if (this.laneT === 0) this.lane = null;   // keep the last lane while props fade back in
     this.arenaT = arenaStep(this.arenaT, dt, staged || camped, this.moving);
     if (camped) this.arena = arenaMask(SEATS.map(t => campGround(t.x, t.y)), campTents().map(t => campGround(t.x, t.y)));
@@ -5980,7 +5980,7 @@ export class World {
       if (s && liveFoe) {
         const kind = e.rare ? 'rare' : 'foe', id = kind;
         const sk = (z: number) => z === 3 ? 2 : z === 2 ? 1.4 : 1;
-        const xs = e.group ? e.group.map((m, j) => ({ x: s.x + m.side * 16 * s.k, k: s.k * (m.look.size === 1 ? 0.8 : 0.95) * sk(m.look.size) })) : [{ x: s.x, k: s.k * (e.look.size === 1 ? 0.85 : 1) * sk(e.look.size) }];
+        const xs = e.group ? e.group.map((m, j) => ({ x: s.x + m.side * 16 * s.k, k: s.k * (m.look.size === 1 ? 0.8 : 0.95) * sk(m.look.size) * bulkOf(m.look) })) : [{ x: s.x, k: s.k * (e.look.size === 1 ? 0.85 : 1) * sk(e.look.size) * bulkOf(e.look) }];
         const x0 = Math.min(...xs.map(q => q.x - 12 * q.k)), x1 = Math.max(...xs.map(q => q.x + 12 * q.k)), h = Math.max(...xs.map(q => 26 * q.k));
         // The box reaches up over the name tag (a tag over the trees is often all that shows of it).
         this.tapBoxes.push({ kind, id, x: (x0 + x1) / 2, y: s.y, w: x1 - x0, h: h + 10, d: s.d });
@@ -7100,11 +7100,11 @@ export class World {
       const fk = k >= 1 ? 1 : from.k + (1 - from.k) * k;
       if (gpu && foeStanding(b,j)) actors.push({ ...at, k:fk, rig:monsterRig(m.look,this.clock) });
       objs.push({ y: at.y, draw: () => {
-        const up = foeStanding(b, j), size = m.look.size;
+        const up = foeStanding(b, j), size = m.look.size, bulk = bulkOf(m.look);
         ctx.save();
         ctx.translate(at.x, at.y);
         if (fk !== 1) ctx.scale(fk, fk);
-        const half = grp ? (size === 3 ? 26 : size === 2 ? 18 : 12) : 14;
+        const half = Math.round((grp ? (size === 3 ? 26 : size === 2 ? 18 : 12) : 14) * bulk);
         if (up) box(ctx, '#00000040', -half, -1, half * 2, 3);
         ctx.save();
         foePose(ctx, b, j);   // its lunge, the recoil when struck, and its knockout
@@ -7114,7 +7114,7 @@ export class World {
         foeHits(ctx, b, j);
         ctx.restore();
         if (up) {
-          const top = foeBarY(size, grp), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
+          const top = Math.round(foeBarY(size, grp) * bulk), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
           box(ctx, ink, -bw / 2, top, bw, grp ? 4 : 5);
           box(ctx, '#7a2f45', -bw / 2 + 1, top + 1, bw - 2, grp ? 2 : 3);
           const w = Math.ceil((bw - 2) * shownFoeHp(b, j) / m.max);

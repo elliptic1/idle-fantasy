@@ -12,6 +12,7 @@ import { heroLook } from './outfit';
 import { POSE, buildHeroHD, hdFarGrip, hdGrip, hdHandAt, hdOffGrip, hdHand, hdOffHand, hdPose, legacyPose, yawOf, type Dress, type View } from './hero-hd';
 import type { Facing } from './walk-facing';
 import { drawLantern, drawStaffLight, lightKindOf, lightsOut, type LightKind } from './lights';
+import { bulkOf } from './foe-group';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
@@ -895,6 +896,8 @@ export function heroSheetCell(ctx: Context, g: Game, h: number, p: number, dress
 export interface MonsterLook { archetype: number; hue: number; size: 1 | 2 | 3; seed: number; special?: 'kraken' | 'ghost';
   /** t416u: the species (monsters/species.ts): its trait overlay and accent hue, and a rare's sparkle tell. */
   species?: string; trait?: Trait; hue2?: number; shiny?: boolean;
+  /** A treant kept small because its group has no room for another full-grown one (foe-group.ts bulkOf). */
+  sapling?: boolean;
   /** Monster variety: a body plan of its own (monsters/bodies.ts) instead of its family's; unknown ids draw the family. */
   body?: string }
 export const ARCHETYPES: string[] = [
@@ -1282,10 +1285,10 @@ const monsterCache = new Map<string, Sprite>();
 /** Hi-res monster frames: 8 tweened frames per archetype look, about 20-70 KB each. */
 const monsterHdCache = new Map<string, Sprite>();
 
-function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0, bodyId?: string, act = 0): Sprite {
+function buildMonster(arch: number, hue: number, k: number, f: number, seed: number, flash: boolean, res = 1, trait?: Trait, hue2 = 0, bodyId?: string, act = 0): Sprite {
   const cache = res > 1 ? monsterHdCache : monsterCache, cap = res > 1 ? 200 : 640;
   if (flash) {
-    const base = remember(cache, monsterKey(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act), cap, () => buildMonster(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, act));
+    const base = remember(cache, monsterKey(arch, hue, k, f, seed, false, res, trait, hue2, bodyId, act), cap, () => buildMonster(arch, hue, k, f, seed, false, res, trait, hue2, bodyId, act));
     const c = document.createElement('canvas');
     c.width = base.c.width;
     c.height = base.c.height;
@@ -1297,10 +1300,9 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
     return { c, ox: base.ox, oy: base.oy };
   }
   const body = bodyOf(bodyId);
-  if (body) return buildBody(body, hue, size, f, seed, res, trait, hue2, act);
+  if (body) return buildBody(body, hue, k, f, seed, res, trait, hue2, act);
   // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
   // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
-  const k = SIZE_K[size];
   // The Shadow Wolf's long snout and tail need a wider canvas (t403u).
   const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil((28 + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
   const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
@@ -1339,8 +1341,8 @@ function buildMonster(arch: number, hue: number, size: 1 | 2 | 3, f: number, see
 }
 
 /** Monster variety: a body plan's sprite (monsters/bodies.ts), with the species' accent and trait. */
-function buildBody(body: Body, hue: number, size: 1 | 2 | 3, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number): Sprite {
-  const k = SIZE_K[size] * (body.scale ?? 1);
+function buildBody(body: Body, hue: number, size: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number): Sprite {
+  const k = size * (body.scale ?? 1);
   const W = (Math.ceil((body.w ?? 32) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
   const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
   b.ds = res;
@@ -1376,7 +1378,7 @@ export const ACT = { Idle: 0, Walk: 1, Windup: 2, Strike: 3 } as const;
 export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean, act = 0) {
   const arch = ((Math.floor(kind.archetype) % 16) + 16) % 16;
   const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
-  const size = kind.size === 2 || kind.size === 3 ? kind.size : 1;
+  const size = SIZE_K[kind.size === 2 || kind.size === 3 ? kind.size : 1] * bulkOf(kind);
   const body = bodyOf(kind.body), bodyId = body ? kind.body : undefined;
   const res = resOf(ctx);
   const seed = (kind.seed >>> 0) & 15;

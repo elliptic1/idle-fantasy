@@ -11,8 +11,8 @@
 import type { Obstacle, Pt } from './sidestep';
 import { HERO_R } from './sidestep';
 
-/** A group member's place in its map cluster (world.ts MemberSpec) and its sprite size (1..3). */
-export interface BodySpec { side: number; fwd: number; size: number }
+/** A group member's place in its map cluster (world.ts MemberSpec) and its sprite size (1..3); `bulk`: foe-group.ts bulkOf. */
+export interface BodySpec { side: number; fwd: number; size: number; bulk?: number }
 
 /** Body radius (tiles) by sprite size: small beasts, the Great ones, the bosses. */
 export function bodyRadius(size: number) { return size >= 3 ? 0.8 : size === 2 ? 0.55 : 0.34; }
@@ -31,7 +31,7 @@ export function foeBodies(cx: number, cy: number, fx: number, fy: number, rx: nu
   const fwd0 = members.length ? members[0].fwd : 0;
   for (const m of members) {
     const a = m.side * SIDE_TILES, b = (m.fwd - fwd0) * FWD_TILES;
-    out.push({ x: cx + rx * a + fx * b, y: cy + ry * a + fy * b, r: bodyRadius(m.size), soft: true });
+    out.push({ x: cx + rx * a + fx * b, y: cy + ry * a + fy * b, r: bodyRadius(m.size) * (m.bulk ?? 1), soft: true });
   }
   return out;
 }

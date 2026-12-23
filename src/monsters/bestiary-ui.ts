@@ -3,6 +3,7 @@
 // ??? silhouette with the place to look until then. The banner slides in over the world the first
 // time a species is met; page and book completions pay Purple Gems (monsters/bestiary.ts) and toast.
 // t416u: text uses var(--font), the readable face from par/ui-screens (t398u); sheet titles keep the pixel face.
+import { bulkOf } from '../foe-group';
 import { monster, type MonsterLook } from '../art';
 import type { Game } from '../economy';
 import type { EventBus } from '../bigworld/events';
@@ -47,7 +48,7 @@ export function speciesCanvas(s: Species, px: number, dark: boolean, clock = 0.2
   const look: MonsterLook = lookOf(s, 3, 1);
   // Feet near the bottom; 2 backing pixels per unit, scaled to fit a ~30-unit monster.
   // Solo giants come at size 2 (1.4x): shrink them to fit the same card.
-  const k = (px * scale) / 34 / (look.size === 2 ? 1.4 : 1);
+  const k = (px * scale) / 34 / (look.size === 2 ? 1.4 : 1) / bulkOf(look);
   ctx.setTransform(k, 0, 0, k, px * scale / 2, px * scale - 4 * k);
   if (look.special) seaMonster(ctx, look.special, 1, clock, false);
   else monster(ctx, look, clock, false);

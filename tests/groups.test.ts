@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import * as C from '../src/combat';
-import { countByKind, boxOf, groupSize, groupSlots, guardianAdds, HERO_LINE_PX, HERO_PX, MAX_GROUP, ROW_Y } from '../src/foe-group';
+import { bulkOf, countByKind, boxOf, layoutGroup, RAIL_X, groupSize, groupSlots, guardianAdds, HERO_LINE_PX, HERO_PX, MAX_GROUP, ROW_Y } from '../src/foe-group';
 import { screenOf, STAGE_BOTTOM, STAGE_TOP } from '../src/projection';
 
 /** Every composition the game can roll: 2-6 monsters, a Great leader in groups up to 5, a guardian with 1-2 escorts. */
@@ -105,4 +105,22 @@ test('the fight pill counts foes by kind, not all as the leader (Todd 2026-12-22
   assert.equal(countByKind([R]), R);
   assert.equal(countByKind(['A', 'B', 'C', 'D', 'D']), 'A · B · 3 more');
   assert.equal(countByKind([]), '');
+});
+
+test('treants tower over other monsters, and every group with them still lays out without overlaps (Todd 2026-12-23)', () => {
+  assert.ok(bulkOf({ archetype: 10, size: 1 }) >= 1.5);
+  assert.equal(bulkOf({ archetype: 5, size: 1 }), 1);
+  assert.equal(bulkOf({ archetype: 10, size: 1, body: 'flytrap' }), 1, 'another body plan is not a tree');
+  for (const sizes of compositions()) for (let mask = 1; mask < 1 << sizes.length; mask++) {
+    const members = sizes.map((size, i) => ({ look: { archetype: mask >> i & 1 ? 10 : 5, size, sapling: undefined as boolean | undefined } }));
+    const slots = layoutGroup(members), what = `${sizes} trees ${mask.toString(2)}`;
+    assert.ok(slots, what);
+    assert.ok(members.some(m => bulkOf(m.look) > 1), `${what}: at least one is full-grown`);
+    const boxes = slots.map((s, i) => boxOf(sizes[i], s.sx, s.sy, bulkOf(members[i].look)));
+    boxes.forEach((A, a) => {
+      if (slots[a].row === 1 && bulkOf(members[a].look) > 1) assert.ok(A.x1 <= RAIL_X + 0.01, `${what}: tree ${a} clear of the tool rail`);
+      assert.ok(A.x0 >= -0.01 && A.x1 <= 180.01 && A.y0 >= 80, `${what}: foe ${a} on screen, under the HUD`);
+      for (const B of boxes.slice(a + 1)) assert.ok(!(A.x0 < B.x1 && B.x0 < A.x1 && A.y0 < B.y1 && B.y0 < A.y1), `${what}: overlap`);
+    });
+  }
 });
