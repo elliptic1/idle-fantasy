@@ -5,7 +5,7 @@
 // chat brings it down to walking, and once that is over it goes back up to where the player had it (Todd
 // 2026-12-15: "when it's done you should zoom back out to where I was"); it no longer drifts down on its
 // own. Pure state and camera math; world.ts draws it.
-import { camOf, type Cam } from './view3d';
+import { camOf, PARTY_Y, type Cam } from './view3d';
 import { MapHandoff } from './maphandoff';
 
 export type ScoutStop = 'walk' | 'hill' | 'bird' | 'sky' | 'high' | 'map';
@@ -23,6 +23,10 @@ const HILL = { px: 18 / 4, pitch: 28, hy: 70, hero: 0.42, vz: 0.5 };
 const BIRD = { px: 1.7, pitch: 45, hy: 62, hero: 0.3, vz: 0.62 };
 const SKY = { px: 0.7, pitch: 55, hy: 56, hero: 0.22, vz: 0.7 };
 const HIGH = { px: 0.34, pitch: 60, hy: 52, hero: 0.18, vz: 0.7 };
+/** Canvas px per tile at level 5, where the view is the flat map (mapfade.ts). */
+export const mapEndPx = HIGH.px * 0.55;
+/** Seconds the camera waits at the map's own view while the Map fades off it (coming back). */
+const FROM_MAP_HOLD = 0.25;
 
 export class ScoutCam {
   /** Eased level (what is drawn) and the level it is heading for. */
@@ -39,6 +43,10 @@ export class ScoutCam {
   private busySeen = false;
   /** Seconds input is ignored after coming back from the map (the rest of that pinch or wheel). */
   private lock = 0;
+  /** Back from the map: seconds still held looking straight down. */
+  private hold = 0;
+  /** Width over height of a canvas pixel on the screen (mapfade.ts boxAspect): the flat map is drawn square. */
+  aspect = 1;
   /** The world <-> full-screen map switch: thresholds, hysteresis and cooldown (maphandoff.ts). */
   readonly handoff = new MapHandoff();
 
@@ -47,12 +55,13 @@ export class ScoutCam {
   get up() { return this.level > 0.02 || this.goal > 0; }
   /** 0..1: how much of the hilltop overlays (labels, dotted path) to show. */
   get overlay() { return Math.max(0, Math.min(1, (this.level - 0.55) / 0.4)); }
-  /** 0..1: the cross-fade toward the map past the high stop. */
-  get fade() { return Math.max(0, Math.min(1, (this.level - 4.15) / 0.7)); }
+  /** 0..1: how far the map's terrain has faded in over the world past the high stop (mapfade.ts). */
+  get fade() { const t = Math.max(0, Math.min(1, (this.level - 4.08) / 0.5)); return t * t * (3 - 2 * t); }
 
   /** Climb (positive) or descend by `delta` levels (pinch, drag or wheel). */
   nudge(delta: number, held = true) {
     if (this.lock > 0) return;
+    this.mapAsk = false;   // asked again when the fingers lift
     this.goal = Math.max(0, Math.min(LEVEL.map, this.goal + delta));
     this.idle = 0; this.quiet = 0; this.held = held; this.resume = 0;   // the player's own choice now
   }
@@ -91,44 +100,65 @@ export class ScoutCam {
     }
     if (!this.held) {
       this.quiet += dt;
-      if (this.quiet >= SETTLE && this.goal !== Math.round(this.goal) && this.goal < LEVEL.map) this.settle();
+      if (this.quiet >= SETTLE && !this.mapAsk && (this.goal !== Math.round(this.goal) || this.goal === LEVEL.map)) this.settle();
     }
     if (this.level >= 0.5 && !this.held && !o.steering && !this.mapAsk) this.idle += dt; else this.idle = 0;
-    const k = Math.min(1, dt * 3.2);
-    this.level += (this.goal - this.level) * k;
+    if (this.hold > 0) { this.hold -= dt; return; }
+    const k = Math.min(1, dt * 3.2), left = this.goal - this.level;
+    // On its way to or from the map it doesn't dawdle at the end of the ease.
+    const least = this.mapAsk || this.level > LEVEL.high ? Math.min(Math.abs(left), dt * 0.9) : 0;
+    this.level += Math.sign(left) * Math.max(Math.abs(left) * k, least);
     if (Math.abs(this.goal - this.level) < 0.004) this.level = this.goal;
   }
 
   /** The map handoff was asked for: returns true once (the caller opens the map). */
   takeMap() {
-    if (!this.mapAsk || this.level < LEVEL.high + 0.6) return false;
+    if (!this.mapAsk || this.level < LEVEL.map) return false;   // looking straight down: the picture is the map's
     // The map is open now, over the world: the camera is put back on the walking stop at once,
     // so leaving the map any other way (Back, a tab, the close button, an app resume) shows the
     // normal view with no bird's-eye frame or dotted route. Pinching back in calls fromMap().
     this.leaveMap();
     return true;
   }
-  /** Back from the map (zoomed in past its closest view): the highest stop. */
-  fromMap() { this.set('high', true); this.mapAsk = false; this.lock = 0.8; this.handoff.closed(); }
+  /** Back from the map: from straight down (as the map showed it) to the highest stop; `instant`: no easing. */
+  fromMap(instant = false) {
+    this.set('high', instant);
+    if (!instant) { this.level = LEVEL.map; this.hold = FROM_MAP_HOLD; }
+    this.resume = 0; this.mapAsk = false; this.lock = 0.8; this.handoff.closed();
+  }
   /** The map opened (or is leaving by any path but the pinch back in): straight to walking, no easing. */
-  leaveMap() { this.set('walk', true); this.resume = 0; this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; this.handoff.opened(); }
+  leaveMap() { this.set('walk', true); this.resume = 0; this.mapAsk = false; this.held = false; this.quiet = 0; this.hold = 0; this.lock = 0.5; this.handoff.opened(); }
 
   /** Activity up high (a tap on the ground, a label) keeps the camera up. */
   touch() { this.idle = 0; }
 
   /** The camera at the current level, from the chase camera `walk` (the walking stop). */
-  camera(walk: Cam): Cam { return scoutCamera(walk, this.level); }
+  camera(walk: Cam): Cam { return scoutCamera(walk, this.level, this.aspect); }
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const pxOf = (c: Cam) => c.f / c.dp;
 
-/** The camera at scout level `level` (0 walking .. 4 high, up to 5 rising into the map). */
-export function scoutCamera(walk: Cam, level: number): Cam {
+/**
+ * Past high the camera tips over to look straight down: perspective, tilt and the hills' height all ease
+ * away, and at 5 the ground is a flat plan, `mapEndPx` a tile across and square on the screen (`aspect`).
+ */
+function overCamera(t: number, aspect: number): Cam {
+  const s = t * t * (3 - 2 * t), r0 = Math.tan(HIGH.pitch * Math.PI / 180), h0 = (PARTY_Y - HIGH.hy) / HIGH.px;
+  const px = HIGH.px * Math.pow(mapEndPx / HIGH.px, s);
+  // No perspective is a camera infinitely far off: ease the inverse of its distance to (nearly) nothing.
+  const r = lerp(r0, aspect, s), dp = 1 / Math.max(1e-6, r0 / h0 * (1 - s));
+  const flat = Math.min(1, t / 0.5);
+  return camOf(px, HIGH.hero, Math.atan(r) * 180 / Math.PI, PARTY_Y - px * r * dp, Math.max(0.02, HIGH.vz * (1 - flat * flat * (3 - 2 * flat))));
+}
+
+/** The camera at scout level `level` (0 walking .. 4 high, up to 5 tipping over into the map). */
+export function scoutCamera(walk: Cam, level: number, aspect = 1): Cam {
   if (level <= 0.001) return walk;
+  if (level > LEVEL.high) return overCamera(Math.min(1, level - LEVEL.high), aspect);
   const wpx = pxOf(walk), wpitch = Math.atan2(walk.h, walk.dp) * 180 / Math.PI;
   const w = { px: wpx, pitch: wpitch, hy: walk.hy, hero: walk.heroScale, vz: walk.vz };
-  const [a, b, t] = level <= 1 ? [w, HILL, level] : level <= 2 ? [HILL, BIRD, level - 1] : level <= 3 ? [BIRD, SKY, level - 2] : level <= 4 ? [SKY, HIGH, level - 3] : [HIGH, { ...HIGH, px: HIGH.px * 0.55 }, level - 4];
+  const [a, b, t] = level <= 1 ? [w, HILL, level] : level <= 2 ? [HILL, BIRD, level - 1] : level <= 3 ? [BIRD, SKY, level - 2] : [SKY, HIGH, level - 3];
   const s = t * t * (3 - 2 * t);
   // Height grows geometrically so the climb feels even.
   const px = a.px * Math.pow(b.px / a.px, s);

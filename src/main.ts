@@ -31,15 +31,17 @@ import { splashOnResume } from './splash';
 import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { chipText, coarsePlanner, drawRouteLine, drawRouteMarks, formatTiles, frameRoute, MapRoute, routeEta, shortEta, type RouteView } from './bigworld/maproute';
-import { MAP_LANDS, MAP_BIOME, MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, renderGlobe, rotateGlobe, stepFly, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeView } from './bigworld/mapview';
+import { MAP_LANDS, MAP_BIOME, MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, planFlyTo, renderGlobe, renderTerrain, rotateGlobe, stepFly, terrainSteps, twistGlobe, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeScene, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
+import { alignedView, boxAspect, mapShape, MapSheets } from './bigworld/mapfade';
+import { MAP_BACK, MAP_EXIT } from './bigworld/maphandoff';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { airshipEta, etaSeconds, etaVia, formatEta, roadPace } from './bigworld/travel';
 import { northAt, sideOf } from './bigworld/north';
-import { angle, cross, dot, RADIUS, type V3 } from './bigworld/sphere';
+import { angle, cross, dot, RADIUS, tangent, walk as walkGlobe, type V3 } from './bigworld/sphere';
 import { placeForRegion } from './bigworld/place';
 import { migrateWorld } from './bigworld/migrate';
 import { danger, displayLevel, milestoneFoeLevel } from './bigworld/gen';
@@ -415,9 +417,18 @@ const world = new World(canvas, game, {
   scoutMap: () => {
     if (!playing || sheet.open) return;
     analytics.log('zoom_to_map', { camera_mode: world.cameraMode, zone: analytics.where().zone }); analytics.mapOpen('zoom_out');   // [analytics]
-    mapView = { c: world.pos, u: world.viewUp, zoom: ZOOM_MAX, home: world.planet.spawn }; mapFollow = true;
-    showMap(); setMapFull(true); mapEnter = 'pinch'; showMap();
+    // 2026-12-22 (Todd): on the very view the camera ended on, turned the way the party looks (mapfade.ts).
+    const s = handoffShape();
+    mapView = alignedView(world.pos, world.viewUp, s, world.planet.spawn);
+    mapFromWorld = mapView.zoom;
+    mapLead = (s.y - s.h / 2) * s.tpp;
+    mapSelected = undefined; mapSpot = null; mapVehicle = null;
+    const ghost = worldGhost();
+    mapEnter = 'pinch'; mapFollow = true; pendingFly = null;
+    showMap(); setMapFull(true); showMap();
+    content.querySelector('.map-stage')?.append(ghost);
   },
+  mapSheets: () => mapSheets.sheets,
   // Todd 2026-12-12: a chest's gold shows on the HUD when its coins hit the gold box (the pulse), not
   // when the chest opens. game.gold is already up (saves, offline and spending use it); only the
   // number on the box waits (heldCounter.ts).
@@ -1416,20 +1427,79 @@ let mapSearch: string | null = null;
 /** A place picked by a tap or a search, to fly to once the map has re-rendered. */
 let pendingFly: V3 | null = null;
 let releaseFull: (() => void) | null = null;
+/** Two fingers must turn this far (radians) before the globe turns with them, so a plain pinch keeps it level. */
+const TWIST_MIN = 0.14;
 /** CSS pixels per map pixel in full screen (the same chunky pixels as the panel, and cheap to draw). */
 const FULL_PX = 3;
 /** 2026-12-11: the full-screen map was just pulled out of the world (zoom-in entrance, return hint). */
 let mapEnter: 'pinch' | null = null;
 /** The map is fading out into the world (a pinch in past its closest view). */
 let leavingMap = false;
+/** 2026-12-22: the zoom the world handed the map over at (0: the map was opened some other way). */
+let mapFromWorld = 0;
+/** How far ahead of the party (tiles) the view's centre still is after that; following eases it to nothing. */
+let mapLead = 0;
+/** The map is flying back to the view the camera left, to turn into the world there: nothing redraws it meanwhile. */
+let mapHoming = false;
+/** The full-screen map's shape and the party's place in it at the handoff, for the window as it is now. */
+const handoffShape = () => mapShape(canvas.getBoundingClientRect(), innerWidth, innerHeight, FULL_PX);
+/** The map's terrain round the party, laid over the ground while the camera rises to the map (mapfade.ts). */
+const mapSheets = new MapSheets({
+  render(v) {
+    const px = new Uint32Array(viewW(v) * viewH(v));
+    return { px, missing: renderTerrain({ data: new Uint8ClampedArray(px.buffer) }, v, sheetScene(v)) };
+  },
+  start(v) {
+    const terrain = globeTerrain(game.seed), w = new Warmer(terrain, () => warmMapView(terrain, v, [{ w: viewW(v), h: viewH(v) }], v.zoom));
+    const px = new Uint32Array(viewW(v) * viewH(v));
+    let it: ReturnType<typeof terrainSteps> | null = null;
+    return () => {
+      if (!w.step(3)) return null;
+      it ??= terrainSteps({ data: new Uint8ClampedArray(px.buffer) }, v, sheetScene(v));
+      for (const end = performance.now() + 4; ;) {
+        const r = it.next();
+        if (r.done) return { px, missing: r.value };
+        if (performance.now() >= end) return null;
+      }
+    };
+  },
+});
+function sheetScene(v: GlobeView): GlobeScene {
+  const entries = mapEntries();
+  return {
+    explorer: world.explorer, terrain: globeTerrain(game.seed), party: world.pos, heading: world.heading, pole: world.intendedPole, spawn: world.planet.spawn,
+    markers: globeMarkers(entries, v.zoom, mapSights(entries)), time: performance.now() / 1000, fog: updateFog(), glow: glowSite(),
+  };
+}
+let mapFadeCss = 0;
+/** Each frame: the map's terrain is got ready as the camera climbs, and the HUD fades as the map takes over. */
+function stepMapFade(now: number) {
+  const sc = world.scout, over = !world.interior && (panel === '' || leavingMap);
+  if (over && sc.level > 3) {
+    const box = canvas.getBoundingClientRect();
+    if (box.width && box.height) { sc.aspect = boxAspect(box); mapSheets.step(sc.level, world.pos, world.viewUp, handoffShape(), world.planet.spawn, now); }
+  }
+  const css = over ? Math.round(sc.fade * 50) / 50 : 0;
+  if (css !== mapFadeCss) { mapFadeCss = css; root.style.setProperty('--map-fade', String(css)); root.classList.toggle('map-fading', css > 0); }
+}
+/** The world's last picture, laid over the map it turned into and faded off: the names and marks come up under it. */
+function worldGhost() {
+  const r = canvas.getBoundingClientRect(), g = node('canvas', 'map-ghost');
+  g.width = canvas.width; g.height = canvas.height;
+  g.getContext('2d')!.drawImage(canvas, 0, 0);
+  g.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  window.setTimeout(() => g.remove(), reducedMotion.matches ? 0 : 400);
+  return g;
+}
 /** Milliseconds of the map's fade back into the world. */
 const MAP_LEAVE_MS = 280;
 /**
- * Pinched in past the map's closest view: the world comes back at bird's-eye under the map while the
- * globe swells and fades out over it, then the sheet closes (no cut).
+ * Pinched in past the map's closest view, the view already flown to the one the world hands over at: the
+ * camera is back looking straight down on the same ground under the map, which fades off it (no cut).
  */
 function leaveMapToWorld() {
-  world.scoutFromMap();
+  mapHoming = false;
+  world.scoutFromMap(reducedMotion.matches);
   if (reducedMotion.matches) { closeSheet(); return; }
   leavingMap = true;
   document.body.classList.add('map-leaving');
@@ -1440,6 +1510,7 @@ function leaveMapToWorld() {
   }, MAP_LEAVE_MS);
 }
 function setMapFull(on: boolean) {
+  if (!on && mapHoming) { mapHoming = false; world.scout.handoff.opened(); }   // Back or X on the way to the world: the map stays
   mapFull = on;
   document.body.classList.toggle('map-full', on);
   releaseFull?.(); releaseFull = null;
@@ -1481,9 +1552,10 @@ function mapLegend() {
   return box;
 }
 function showMap() {
+  if (mapHoming && panel === 'map') return;
   // Opening the map (not a re-render): the world camera behind it drops back to walking now, so
   // however the map is left, the world comes back as it was, never mid-climb (2026-12-10).
-  if (panel !== 'map') { world.scoutLeaveMap(); mapFrameNext = true; }
+  if (panel !== 'map') { world.scoutLeaveMap(); mapFrameNext = mapEnter !== 'pinch'; if (mapFrameNext) mapFromWorld = mapLead = 0; }
   showSheet('map', 'World Map');
   const ex = world.explorer;
   const view: GlobeView = mapView ?? { c: world.pos, u: world.heading, zoom: 6, home: world.planet.spawn };
@@ -1517,8 +1589,9 @@ function showMap() {
   // Follow: after flying to the party the view stays on it as it walks, until a drag, Home or a tap.
   let follow = mapFollow;
   const flyTo = (p: V3, zoom = view.zoom, thenFollow = false) => {
+    if (mapHoming || leavingMap) return;   // on its way back into the world
     fly = planFly(view, p, zoom, reducedMotion.matches); flyAt = performance.now();
-    follow = mapFollow = thenFollow;
+    follow = mapFollow = thenFollow; mapLead = 0;
     if (fly.dur === 0) { stepFly(view, fly, 0); fly = null; }
     draw();
   };
@@ -1544,12 +1617,17 @@ function showMap() {
   // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
-    const party = marker.step(world.pos, Math.min(0.1, (now - frameAt) / 1000));
+    const ride = Math.min(0.1, (now - frameAt) / 1000), party = marker.step(world.pos, ride);
     frameAt = now;
     if (fly) {
       if (!stepFly(view, fly, Math.min(0.1, (now - flyAt) / 1000))) fly = null;
       flyAt = now; dirty = true;
-    } else if (follow) { followGlobe(view, party); }
+      if (!fly && mapHoming) leaveMapToWorld();
+    } else if (follow) {
+      // Handed over by the world with the party low on the screen: it glides to the middle.
+      if (mapLead) { dirty = true; mapLead = Math.abs(mapLead) * viewK(view) / RADIUS < 0.5 ? 0 : mapLead * Math.exp(-ride * 3); }
+      followGlobe(view, mapLead ? walkGlobe(party, tangent(party, view.u), mapLead).p : party);
+    }
     // Redraw once the party has moved a fifth of a map pixel (only the marker moves), or in follow a
     // whole pixel (the ground moves, which rebuilds the terrain pixels).
     if (!drawnParty || angle(drawnParty, party) * Math.min(canvas.width, canvas.height) / 2 * view.zoom >= (follow ? 1 : 0.2)) dirty = true;
@@ -1604,30 +1682,51 @@ function showMap() {
   };
   // t419u: pinching in past the closest map view goes back down to the world, seen from bird's-eye
   // (thresholds, hysteresis and cooldown: bigworld/maphandoff.ts).
+  // 2026-12-22: a map the world turned into turns back at the zoom it came at, while the party is still in
+  // view and nothing is picked; first it flies to the view the camera left, whichever way it was turned since.
   const zoomTo = (z: number) => {
+    if (leavingMap || mapHoming) return;
     fly = null;
-    if (leavingMap) return;
-    const r = world.scout.handoff.mapZoom(view.zoom, z, ZOOM_MAX, ZOOM_MIN);
-    if (r.exit) { leaveMapToWorld(); return; }
+    const at = projectGlobe(view, world.pos);
+    const back = mapFull && mapFromWorld > 0 && view.zoom <= mapFromWorld * 1.001 && !mapSelected && !mapSpot && !mapVehicle
+      && !!at && at.x > 0 && at.y > 0 && at.x < viewW(view) && at.y < viewH(view);
+    const r = world.scout.handoff.mapZoom(view.zoom, z, back ? mapFromWorld : ZOOM_MAX, ZOOM_MIN, back ? MAP_BACK : MAP_EXIT);
+    if (r.exit) {
+      if (!mapFull || reducedMotion.matches) { leaveMapToWorld(); return; }
+      const to = alignedView(world.pos, world.viewUp, handoffShape(), world.planet.spawn);
+      fly = planFlyTo(view, to, to.zoom); flyAt = performance.now();
+      if (back) fly.dur *= 0.6;
+      follow = mapFollow = false; spin = null; mapHoming = true;
+      stage.classList.add('map-homing');
+      return;
+    }
     view.zoom = r.zoom; draw();
   };
   // Drag to rotate, pinch or wheel to zoom, tap a place to select it.
   const pts = new Map<number, { x: number; y: number }>();
   let moved = 0, pinch = 0;
+  /** Two fingers turned round each other (radians) so far; the globe turns with them once it is clearly meant. */
+  let twist = 0;
   // Fling: the drag's speed (map px a second) when the finger lifts; spun down in the loop.
   let spin: { x: number; y: number } | null = null, spinAt = 0, vel = { x: 0, y: 0 }, velAt = 0;
   const scale = () => canvas.width / canvas.getBoundingClientRect().width;
-  canvas.addEventListener('pointerdown', e => { rushCast(); fly = null; spin = null; vel = { x: 0, y: 0 }; velAt = performance.now(); follow = mapFollow = false; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
+  canvas.addEventListener('pointerdown', e => { rushCast(); if (mapHoming || leavingMap) return; fly = null; spin = null; twist = 0; vel = { x: 0, y: 0 }; velAt = performance.now(); follow = mapFollow = false; canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; pinch = 0; });
   canvas.addEventListener('pointermove', e => {
     const lastPt = pts.get(e.pointerId);
-    if (!lastPt) return;
+    if (!lastPt || mapHoming || leavingMap) return;
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       const before = Math.hypot(a.x - b.x, a.y - b.y);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const [c, d] = [...pts.values()];
       const after = Math.hypot(c.x - d.x, c.y - d.y);
-      if (before > 0) { zoomTo(view.zoom * after / before); pinch++; }
+      if (before > 0) {
+        const turned = Math.atan2(d.y - c.y, d.x - c.x) - Math.atan2(b.y - a.y, b.x - a.x);
+        const by = Math.atan2(Math.sin(turned), Math.cos(turned));
+        twist += by;
+        if (Math.abs(twist) > TWIST_MIN) { twistGlobe(view, by); draw(); }
+        zoomTo(view.zoom * after / before); pinch++;
+      }
       return;
     }
     const dx = (e.clientX - lastPt.x) * scale(), dy = (e.clientY - lastPt.y) * scale();
@@ -1668,7 +1767,7 @@ function showMap() {
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', e => { e.preventDefault(); fly = null; zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); zoomTo(view.zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }, { passive: false });
   canvas.addEventListener('dblclick', toParty);
 
   const tools = node('div', 'map-tools');
@@ -1697,10 +1796,10 @@ function showMap() {
   if (tap) stage.append(tap);
   if (pendingFly) { flyTo(pendingFly); pendingFly = null; }   // the camera glides to what was picked
   if (mapFull) {
-    // Pulled out of the world (2026-12-11): the globe zooms out into place, with a hint for the way back.
+    // Pulled out of the world (2026-12-11): the controls fade in, with a hint for the way back.
     if (mapEnter === 'pinch') {
       mapEnter = null;
-      if (!reducedMotion.matches) stage.classList.add('map-zoom-in');
+      stage.classList.add('map-from-world');
       stage.append(node('div', 'map-pinch-hint px-panel', 'Pinch in to return'));
     }
     // Full screen: the globe edge to edge, floating controls, the card at the bottom (CSS).
@@ -2905,6 +3004,7 @@ window.addEventListener('resize', () => {
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
   world.scout.handoff.closed();   // the world is showing again (a no-op after the pinch back in)
+  mapHoming = false;
   if (mapFull) setMapFull(false);
   if (panel === 'armory') { armoryOpen = null; world.shopHold = 0; }   // the party walks on
   releaseSheet?.(); releaseSheet = null;
@@ -3281,6 +3381,7 @@ function frame(now: number) {
     }
   }
   if (hudGold.holding || hudGold.counting(now)) showGold(now);   // chest gold counting up at the pulse
+  stepMapFade(now);
   setWorldVisible(!sheet.open);   // gear shine waits until the Gear panel is closed
   // A draw that throws must not freeze the picture for good while the walk goes on (Todd 2026-12-14: a
   // missing biome light threw every frame): the next frame starts from a clean canvas state, and the

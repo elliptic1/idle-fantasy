@@ -175,6 +175,14 @@ export function rotateGlobe(v: GlobeView, dx: number, dy: number) {
   v.u = norm([u[0] - c2[0] * d, u[1] - c2[1] * d, u[2] - c2[2] * d]);
 }
 
+/** Turn the globe under the view by `a` radians clockwise on the screen (a two-finger twist). */
+export function twistGlobe(v: GlobeView, a: number) {
+  const e = cross(v.u, v.c), c = Math.cos(a), s = Math.sin(a);
+  v.u = tangent([v.u[0] * c - e[0] * s, v.u[1] * c - e[1] * s, v.u[2] * c - e[2] * s], v.c);
+  const n = Math.hypot(...v.u);
+  v.u = [v.u[0] / n, v.u[1] / n, v.u[2] / n];
+}
+
 /** Centre the view on p, north (toward home, the globe's top) up. */
 export function centreGlobe(v: GlobeView, p: V3) {
   v.c = norm(p);
@@ -219,6 +227,11 @@ export interface GlobeFly { c0: V3; u0: V3; c1: V3; u1: V3; z0: number; z1: numb
 export function planFly(v: GlobeView, p: V3, zoom = v.zoom, reduced = false): GlobeFly {
   const end: GlobeView = { c: v.c, u: v.u, zoom: v.zoom, home: v.home };
   centreGlobe(end, p);
+  return planFlyTo(v, end, zoom, reduced);
+}
+
+/** The same flight to a view of any orientation (its centre and up). */
+export function planFlyTo(v: GlobeView, end: { c: V3; u: V3 }, zoom = v.zoom, reduced = false): GlobeFly {
   const z0 = v.zoom, z1 = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom));
   const arc = Math.acos(Math.max(-1, Math.min(1, dot(v.c, end.c))));
   const there = arc < 0.002 && Math.abs(Math.log(z1 / z0)) < 0.05;
@@ -367,12 +380,21 @@ function noiseAt(x: number, y: number) {
   return (gridNoise[g] * (1 - tx) + gridNoise[g1] * tx) * (1 - ty) + (gridNoise[g2] * (1 - tx) + gridNoise[g3] * tx) * ty;
 }
 
+/** Counts builds begun: a build spread over frames starts over if another used the shared grids meanwhile. */
+let builds = 0;
+/** All in one go, into the shared cache. */
 function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
+  const it = pixelSteps(v, s, key, pix);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+/** The same work a few rows at a time (a yield between), into `into` when it fits. */
+function* pixelSteps(v: GlobeView, s: GlobeScene, key: string, into: PixCache | null): Generator<void, PixCache> {
+  builds++;
   const W = viewW(v), H = viewH(v), PIX = W * H, CX = W / 2, CY = H / 2;
   NGX = NG = (W >> 1) + 1;
   const NGY = (H >> 1) + 1;
   if (gridNoise.length !== NGX * NGY) gridNoise = new Float32Array(NGX * NGY);
-  const c: PixCache = pix && pix.kind.length === PIX ? pix : {
+  const c: PixCache = into && into.kind.length === PIX ? into : {
     key, complete: true, kind: new Uint8Array(PIX), h: new Uint32Array(PIX), band: new Uint8Array(PIX),
     rgb: new Uint8ClampedArray(PIX * 3), cloud: new Float32Array(PIX), glow: new Float32Array(PIX), anim: new Uint8Array(PIX),
     cls: new Uint8Array(PIX), flag: new Uint8Array(PIX), biome: new Uint8Array(PIX), road: new Float32Array(PIX), alt: new Float32Array(PIX), tpp: 1e9, fw: 0, hydroWait: 0,
@@ -388,13 +410,13 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   const GS = Math.max(3, Math.min(8, Math.round(64 / tpp))), GW = Math.ceil(W / GS) + 2, GH = Math.ceil(H / GS) + 2;
   if (field) {
     if (fgrid.length !== GW * GH * NFLD) fgrid = new Float32Array(GW * GH * NFLD);
-    for (let gy = 0, g = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++, g += NFLD) {
+    for (let gy = 0, g = 0; gy < GH; gy++) { yield; for (let gx = 0; gx < GW; gx++, g += NFLD) {
       let X = (gx * GS + 0.5 - CX) / k, Y = -(gy * GS + 0.5 - CY) / k;
       const r2 = X * X + Y * Y;
       if (r2 > 0.998) { const r = Math.sqrt(r2 / 0.998); X /= r; Y /= r; }
       const Z = Math.sqrt(Math.max(0, 1 - X * X - Y * Y));
       fieldsAt(seed, [X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]], fgrid, g);
-    }
+    } }
   }
   // Cells wider than ~2 px get their borders bent (a noise warp of the lookup), so biome edges are not straight blocks.
   const cellTiles = N / (BASE << lvl), warp = cellTiles / tpp >= 2.5 ? cellTiles : 0;
@@ -408,15 +430,16 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   // Cloud noise on a half-resolution grid, bilinear between (soft clouds lose nothing; 4x cheaper).
   // Grid points off the disc use the nearest point on the rim.
   if (fog) {
-    for (let gy = 0, g = 0; gy < NGY; gy++) for (let gx = 0; gx < NGX; gx++, g++) {
+    for (let gy = 0, g = 0; gy < NGY; gy++) { yield; for (let gx = 0; gx < NGX; gx++, g++) {
       let X = (gx * 2 + 0.5 - CX) / k, Y = -(gy * 2 + 0.5 - CY) / k;
       const r2 = X * X + Y * Y;
       if (r2 > 0.998) { const r = Math.sqrt(r2 / 0.998); X /= r; Y /= r; }
       const Z = Math.sqrt(Math.max(0, 1 - X * X - Y * Y));
       gridNoise[g] = cloudNoise([X * e[0] + Y * v.u[0] + Z * v.c[0], X * e[1] + Y * v.u[1] + Z * v.c[1], X * e[2] + Y * v.u[2] + Z * v.c[2]], oct, s.terrain.seed);
-    }
+    } }
   }
   for (let y = 0, o = 0; y < H; y++) {
+    yield;
     for (let x = 0; x < W; x++, o++) {
       const X = (x + 0.5 - CX) / k, Y = -(y + 0.5 - CY) / k;
       const r2 = X * X + Y * Y;
@@ -513,6 +536,7 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
       c.rgb[o * 3] = col[0]; c.rgb[o * 3 + 1] = col[1]; c.rgb[o * 3 + 2] = col[2];
     }
   }
+  yield;
   // Second pass: hillshade from the height step up-left, and surf where the sea meets the land.
   const foam = v.zoom >= 6;
   for (let y = 1, o = W + 1; y < H - 1; y++, o += 2) {
@@ -546,14 +570,17 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
   }
   // Detail passes: rivers and lakes, roads, then the pixel-art features on top.
   if (field) {
+    yield;
     const T: DetailTarget = { W, H, kind: c.kind, rgb: c.rgb, cloud: c.cloud, cls: c.cls, flag: c.flag, biome: c.biome };
     const pr: Projector = { project: p => projectGlobe(v, p), unproject: (x, y) => unprojectGlobe(v, x, y) };
     const hy = paintWater(T, seed, pr, tpp, fw, s.time >= hydroNext ? 1 : 0);
     if (hy.computed) hydroNext = s.time + 1.2;
     c.hydroWait = hy.missing ? Math.max(hydroNext, s.time + 0.25) : 0;
+    yield;
     paintRoads(T, c.road, fw);
     stampSprites(T, seed, pr, tpp, fw);
   }
+  yield;
   // Towns and castles as plans (huge landmarks) at every zoom: grown to a readable size wherever there is
   // room round them, their real layouts once laid out.
   const fp = paintFootprints(c.rgb, c.kind, c.anim, c.cloud, { W, H, k, c: v.c, u: v.u, e }, seed,
@@ -564,9 +591,10 @@ function buildPixels(v: GlobeView, s: GlobeScene, key: string): PixCache {
 
 const SPACE = [14, 16, 30], RIM = [40, 60, 110];
 
-export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: GlobeView, s: GlobeScene) {
+/** The terrain alone (no glyphs, trail or route) into `img`; true while rivers or finer cells are still to come. */
+export function renderTerrain(img: { data: Uint8ClampedArray }, v: GlobeView, s: GlobeScene): boolean {
   const data = img.data;
-  const k = viewK(v), W = viewW(v), H = viewH(v), PIX = W * H;
+  const W = viewW(v), H = viewH(v);
   s.terrain.frame();
   const frame = Math.floor(s.time * 4);
   const key = `${W}x${H}|${v.c.join()}|${v.u.join()}|${v.zoom}|${s.explorer.cellsSeen}|${s.fog?.key ?? ''}|${s.glow?.join() ?? ''}|${structVersion.n}|${s.markers.length}`;
@@ -579,7 +607,26 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     const ms = performance.now() - t0;
     footNext = performance.now() + Math.min(500, ms * 4);
   }
-  const c = pix, rgb = c.rgb;
+  shadePixels(data, pix, s, frame);
+  return !pix.complete || pix.hydroWait > 0;
+}
+
+/** renderTerrain spread over frames, on pixels of its own: the ground under the camera's rise to the map (mapfade.ts). */
+export function* terrainSteps(img: { data: Uint8ClampedArray }, v: GlobeView, s: GlobeScene): Generator<void, boolean> {
+  for (;;) {
+    const it = pixelSteps(v, s, '', null);
+    let r = it.next();
+    const mine = builds;
+    while (!r.done && builds === mine) { yield; if (builds === mine) r = it.next(); }
+    if (!r.done) continue;
+    shadePixels(img.data, r.value, s, Math.floor(s.time * 4));
+    return !r.value.complete || r.value.hydroWait > 0;
+  }
+}
+
+/** The pixels with the moving bits of this frame added: wave glints, lava, the red glow's beat. */
+function shadePixels(data: Uint8ClampedArray, c: PixCache, s: GlobeScene, frame: number) {
+  const rgb = c.rgb, PIX = c.kind.length;
   const beat = glowPulse(s.time);
   for (let o = 0, a = 0; o < PIX; o++, a += 4) {
     const kd = c.kind[o];
@@ -607,6 +654,11 @@ export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: Gl
     }
     data[a] = r; data[a + 1] = g; data[a + 2] = b; data[a + 3] = 255;
   }
+}
+
+export function renderGlobe(ctx: CanvasRenderingContext2D, img: ImageData, v: GlobeView, s: GlobeScene) {
+  renderTerrain(img, v, s);
+  const k = viewK(v), W = viewW(v), H = viewH(v), c = pix!;
   ctx.putImageData(img, 0, 0);
 
   // Where the party has been (sampled trail).

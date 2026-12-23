@@ -966,22 +966,29 @@ body.map-full .map-stage .map-tap { position: absolute; z-index: 4; left: max(10
 @media (orientation: landscape) {
   body.map-full .map-stage .map-tap { right: auto; width: min(44vw, 380px); max-height: 70vh; }
 }
-/* 2026-12-11: pinch out of the world into the full-screen map and back. The globe zooms out into
-   place on the way in; pinching in past its closest view swells and fades it over the world (bird's-
-   eye underneath), then the sheet closes. The X button shrinks full screen to the panel. */
+/* 2026-12-11: pinch out of the world into the full-screen map and back. Pinching the map
+   back in fades it off the world, seen from straight above, then the sheet closes. The X button shrinks full screen to the panel. */
 .map-fab-exit { gap: calc(2 * var(--px)); padding: 0 calc(3 * var(--px)); }
 .map-fab-exit { min-width: 52px; min-height: 52px; }
 .map-fab-exit .px-icon { flex: none; width: calc(10 * var(--px)); height: calc(10 * var(--px)); }
-.map-zoom-in .globe { animation: map-zoom-in .34s cubic-bezier(.2, .7, .3, 1); }
-@keyframes map-zoom-in { from { transform: scale(1.45); opacity: .15; } }
+/* 2026-12-22: the map opens on the world's own last view (bigworld/mapfade.ts): that picture fades off it
+   and the controls fade in, as the HUD fades out while the camera climbs. */
+.map-ghost { position: fixed; z-index: 2; pointer-events: none; image-rendering: pixelated; animation: map-ghost .36s ease-out forwards; }
+@keyframes map-ghost { to { opacity: 0; } }
+.map-from-world .map-full-ctl, .map-from-world .map-route-chip { animation: map-ctl-in .4s ease-out; }
+@keyframes map-ctl-in { from { opacity: 0; } }
+/* On its way back into the world only X (and Back) still answer. */
+.map-homing .map-full-col, .map-homing .map-route-chip, .map-homing .map-search { pointer-events: none; }
+.map-homing .map-full-col > * { pointer-events: none; }
+#game.map-fading .hud, #game.map-fading .controls { opacity: calc(1 - var(--map-fade, 0)); }
 body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opacity .28s ease-in; }
-body.map-leaving #sheet .globe { transform: scale(1.4); transition: transform .28s ease-in; }
 .map-pinch-hint { position: absolute; z-index: 3; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%);
   white-space: nowrap; pointer-events: none; padding: calc(2 * var(--px)) calc(4 * var(--px)); opacity: 0;
   animation: map-pinch-hint 3s ease-out forwards; }
 @keyframes map-pinch-hint { 10% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .map-zoom-in .globe { animation: none; }
+  .map-ghost { display: none; }
+  .map-from-world .map-full-ctl, .map-from-world .map-route-chip { animation: none; }
   .map-pinch-hint { animation: none; opacity: 1; }
 }
 

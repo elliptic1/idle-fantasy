@@ -133,6 +133,7 @@ import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } f
 import { calmAt, CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
 import { layoutLabels, ScoutCam, scoutReach, type LabelIn } from './bigworld/scoutcam';
+import { groundDepth, paintSheets, type Sheet } from './bigworld/mapfade';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
 import { Arrival, ARRIVAL_SPOTS, arrivalSeen, drawNameLabel, drawTitleCard, markArrival } from './bigworld/arrival';
@@ -429,6 +430,8 @@ export interface Signals {
   itemCard?: (card: ItemCard) => void;
   /** t419u: the scout camera rose past bird's-eye: open the world map aligned with the view (main.ts). */
   scoutMap?: () => void;
+  /** 2026-12-22: the map's terrain round the party, to lay over the ground on the way up to the map (mapfade.ts). */
+  mapSheets?: () => readonly Sheet[];
   /** A logged speech bubble ran out (or was tapped away): it flies into the talk-log button from here (logical canvas px). */
   talked?: (rect: { x: number; y: number; w: number; h: number }) => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
@@ -739,6 +742,8 @@ export class World {
   private arrivalAt: { x: number; y: number } | null = null;
   /** Scout camera (t419u): rise from the walking view to hilltop and bird's-eye, then hand over to the map. */
   readonly scout = new ScoutCam();
+  /** The map's terrain as seen by the scout camera on its way to the map (drawMapGround). */
+  private mapGround: { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array } | null = null;
   /** Label candidates gathered while drawing the scout view this frame. */
   private scoutCands: LabelIn[] = [];
   private courseAt = 0;
@@ -5760,7 +5765,7 @@ export class World {
   /** Fingers lifted after a pinch or drag: the scout camera settles on a stop. */
   scoutRelease() { this.scout.release(); }
   /** Back from the map zoomed all the way in: the world seen from bird's-eye (t419u). */
-  scoutFromMap() { if (!this.inside) this.scout.fromMap(); }
+  scoutFromMap(instant = false) { if (!this.inside) this.scout.fromMap(instant); }
   /** The World Map opened: the world behind it goes back to the walking camera (no overlays on return). */
   scoutLeaveMap() { this.scout.leaveMap(); }
   /** The camera's forward heading (the map aligns its "up" with it on the handoff). */
@@ -5826,6 +5831,8 @@ export class World {
     const sky = skyGradient([skyRgb(0), skyRgb(1), skyRgb(2)], this.light, this.weather.cloud);
     const haze = this.hazeOf(sky[2]);
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
+    // Nearly at the map: its terrain covers the whole view, so the world under it needn't be drawn.
+    if (this.scout.fade >= 1 && !this.inside && groundDepth(cam, 0) > 0 && this.drawMapGround(cam, up, h0)) { this.scoutCands = []; return; }
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
     // Far cells computed per frame (~10-20 us each on a phone): a 2000-tile view fills in about half a
     // second after a turn or a jump, nearer cells first (ground3d.ts FAR_RESERVE_D), each fading in.
@@ -6324,6 +6331,7 @@ export class World {
     this.lastLit = litPoints.slice();
     setPartyLights(0, false);   // [lights] menus, portraits and other screens: no lanterns
     if (!this.peacefulView && arr && this.arrivalAt) drawTitleCard(ctx, PIXEL_FONT, arr.spec, this.arrivalAt.x, this.arrivalAt.y, arr.card, W, arr.reward);
+    this.drawMapGround(cam, up, h0);
     this.drawHp();
     this.drawTalk();
     this.drawVehicleScene();
@@ -6647,15 +6655,40 @@ export class World {
    * floating labels for towns, landmarks and the destination, and the fade into the map.
    */
   private drawScout(cam: Cam, proj: (cx: number, cy: number, lift?: number) => { d: number; x: number; y: number } | null, up: V3, h0: number) {
-    const ctx = this.ctx, sc = this.scout, ov = sc.overlay, p = this.pos;
+    const ctx = this.ctx, sc = this.scout, ov = sc.overlay;
+    this.drawScoutWay(cam, proj, up, h0, ov);
+    if (ov > 0) {
+      ctx.font = `bold 7px ${PIXEL_FONT}`;
+      // Keep clear of the party's beacon.
+      const cands = this.scoutCands.filter(c => Math.abs(c.x - CX) > 26 || c.y < PARTY_Y - 60 || c.y > PARTY_Y + 12);
+      const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44);
+      ctx.textAlign = 'center';
+      for (const l of lab) {
+        ctx.globalAlpha = ov;
+        box(ctx, 'rgba(20,16,32,0.78)', Math.round(l.x - l.w / 2), Math.round(l.y - 8), Math.round(l.w), 10);
+        box(ctx, l.color ?? '#9ff0c8', Math.round(l.x) - 1, Math.round(l.y) + 2, 2, 3);
+        ctx.fillStyle = l.color ?? '#fff6c2';
+        ctx.fillText(l.text, Math.round(l.x), Math.round(l.y));
+      }
+      ctx.globalAlpha = 1;
+    }
+    this.drawScoutBeacon(cam, Math.min(1, sc.level * 1.5));
+    // The look-around (lookout.ts): one hero at a time reacts to the view.
+    const em = this.lookout ? lookoutEmote(this.lookout.t) : null;
+    if (em) drawEmote(ctx, CX + (em.hero - 1.5) * 9 * cam.heroScale, PARTY_Y - 30 * cam.heroScale - 4, em.text);
+  }
+
+  /** The dotted way to the destination. Without `proj` the ground is taken as flat (the map's terrain laid on it). */
+  private drawScoutWay(cam: Cam, proj: ((cx: number, cy: number, lift?: number) => { d: number; x: number; y: number } | null) | null, up: V3, h0: number, ov: number) {
+    const ctx = this.ctx, p = this.pos;
     /** Screen spot of any point on the planet: the chart near, the heightfield far. */
     const spotOf = (q: V3) => {
       const c = this.chart.toChart(q);
-      if (c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) return proj(c.x, c.y);
+      if (proj && c && c.x > 1 && c.y > 1 && c.x < WIN - 1 && c.y < WIN - 1) return proj(c.x, c.y);
       const { bearing, d } = bearingOf(p, up, q);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
       if (cd < 2) return null;
-      const gh = this.hf.sample(q)?.h ?? h0;
+      const gh = proj ? this.hf.sample(q)?.h ?? h0 : h0;
       return { d: cd, x: colAt(cam, cd, lat), y: rowAt(cam, cd, gh - h0) };
     };
     const dest = this.game.world!.dest;
@@ -6667,7 +6700,7 @@ export class World {
       const ship = this.flight && spotOf(p);
       const shipY = ship ? ship.y - lift * scale : 0;
       const way = [...(this.wayAhead() ?? [p]), dest.p];
-      const gap = Math.max(1.5, cam.dp / 14), off = (this.clock * 3) % gap;
+      const gap = Math.max(1.5, Math.min(cam.dp, 350) / 14), off = (this.clock * 3) % gap;
       ctx.globalAlpha = 0.9 * ov;
       let seg = 0, segAt = 0, segLen = angle(way[0], way[1]) * RADIUS;
       const along = (t: number): V3 | null => {
@@ -6690,23 +6723,11 @@ export class World {
       const ds = spotOf(dest.p);
       if (ds) this.scoutCands.push({ text: `▶ ${dest.name}`, x: ds.x, y: ds.y - 14, d: ds.d, prio: 3, color: '#ffe066' });
     }
-    if (ov > 0) {
-      ctx.font = `bold 7px ${PIXEL_FONT}`;
-      // Keep clear of the party's beacon.
-      const cands = this.scoutCands.filter(c => Math.abs(c.x - CX) > 26 || c.y < PARTY_Y - 60 || c.y > PARTY_Y + 12);
-      const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44);
-      ctx.textAlign = 'center';
-      for (const l of lab) {
-        ctx.globalAlpha = ov;
-        box(ctx, 'rgba(20,16,32,0.78)', Math.round(l.x - l.w / 2), Math.round(l.y - 8), Math.round(l.w), 10);
-        box(ctx, l.color ?? '#9ff0c8', Math.round(l.x) - 1, Math.round(l.y) + 2, 2, 3);
-        ctx.fillStyle = l.color ?? '#fff6c2';
-        ctx.fillText(l.text, Math.round(l.x), Math.round(l.y));
-      }
-      ctx.globalAlpha = 1;
-    }
-    // The party: a pulsing ring and a marker, so it stays easy to find from up high.
-    const k = Math.min(1, sc.level * 1.5);
+  }
+
+  /** The party from up high: a pulsing ring and a marker, so it stays easy to find. */
+  private drawScoutBeacon(cam: Cam, k: number) {
+    const ctx = this.ctx, { lift, scale } = this.airFrame(cam.heroScale);
     if (k > 0.05) {
       const pulse = 0.5 + 0.5 * Math.sin(this.clock * 4), r = 7 + pulse * 3;
       ctx.globalAlpha = k * (0.55 + 0.35 * pulse);
@@ -6719,11 +6740,31 @@ export class World {
       box(ctx, ink, CX - 2, by + 5, 5, 2); box(ctx, '#ffe066', CX - 1, by + 4, 3, 2);
       ctx.globalAlpha = 1;
     }
-    // The look-around (lookout.ts): one hero at a time reacts to the view.
-    const em = this.lookout ? lookoutEmote(this.lookout.t) : null;
-    if (em) drawEmote(ctx, CX + (em.hero - 1.5) * 9 * cam.heroScale, PARTY_Y - 30 * cam.heroScale - 4, em.text);
-    // Past bird's-eye: fade toward the map's night-blue as it takes over.
-    if (sc.fade > 0) { ctx.globalAlpha = sc.fade; box(ctx, '#0b1022', 0, 0, W, H); ctx.globalAlpha = 1; }
+  }
+
+  /**
+   * On the way up to the map (mapfade.ts): the map's terrain laid on the ground under the same camera,
+   * faded in over the world, with the way ahead and the party on top. False while no terrain is ready.
+   */
+  private drawMapGround(cam: Cam, up: V3, h0: number): boolean {
+    const a = this.scout.fade, sheets = a > 0 ? this.signals.mapSheets?.() ?? [] : [];
+    if (!sheets.length) return false;
+    const ctx = this.ctx, w = W * BASE, h = H * BASE;
+    if (!this.mapGround) {
+      const el = document.createElement('canvas');
+      el.width = w; el.height = h;
+      const c = el.getContext('2d')!, img = c.createImageData(w, h);
+      this.mapGround = { el, ctx: c, img, px: new Uint32Array(img.data.buffer) };
+    }
+    const m = this.mapGround;
+    paintSheets(m.px, w, h, cam, this.pos, up, sheets);
+    m.ctx.putImageData(m.img, 0, 0);
+    ctx.globalAlpha = a;
+    ctx.drawImage(m.el, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+    this.drawScoutWay(cam, null, up, h0, a);
+    this.drawScoutBeacon(cam, a);
+    return true;
   }
 
   /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */

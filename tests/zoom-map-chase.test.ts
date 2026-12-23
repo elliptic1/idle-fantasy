@@ -99,9 +99,26 @@ test('the scout camera asks for the map only past MAP_ENTER, and not again durin
   assert.equal(s.handoff.mode, 'map');
   s.fromMap();
   assert.equal(s.handoff.mode, 'world');
+  assert.equal(s.goal, LEVEL.high);
+  assert.equal(run(s, 0.7), 0);
   assert.equal(s.stop, 'high');
   s.nudge(1); s.release(); s.step(1 / 30);
   assert.equal(s.takeMap(), false);
+});
+
+test('the wheel pulled all the way out opens the map by itself; pinched back after letting go, it waits for the fingers', () => {
+  const run = (s: ScoutCam, secs: number) => { let n = 0; for (let t = 0; t < secs; t += 1 / 30) { s.step(1 / 30); if (s.takeMap()) n++; } return n; };
+  const wheel = new ScoutCam();
+  wheel.set('high', true);
+  for (let i = 0; i < 8; i++) { wheel.nudge(0.2, false); wheel.step(1 / 30); }
+  assert.equal(wheel.goal, LEVEL.map);
+  assert.equal(run(wheel, 3), 1);
+  const s = new ScoutCam();
+  s.set('high', true); s.nudge(0.6); s.release(); run(s, 0.2);
+  s.nudge(-1); run(s, 0.3); s.nudge(1);
+  assert.equal(run(s, 3), 0, 'held: no map under the fingers');
+  s.release();
+  assert.equal(run(s, 3), 1);
 });
 
 // ---- (b) the chase camera: pitch / height / distance against zoom ------------------------------

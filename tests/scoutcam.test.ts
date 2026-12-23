@@ -30,8 +30,9 @@ test('camera states: walking <-> hilltop <-> bird\'s-eye <-> map', () => {
   assert.equal(s.stop, 'walk'); assert.equal(s.level, 0); assert.equal(s.up, false); assert.equal(s.overlay, 0); assert.equal(s.fade, 0);
   // Zooming the map back in: the high view.
   s.set('walk', true); s.fromMap();
-  assert.equal(s.stop, 'high');
-  s.nudge(-1); s.release(); run(s, 1);      // the rest of the map pinch is ignored
+  assert.equal(s.level, 5, 'from straight above, as the map showed it (2026-12-22)');
+  s.nudge(-1); s.release(); run(s, 0.7);      // the rest of the map pinch is ignored
+  run(s, 1.5);
   assert.equal(s.stop, 'high');
   // Pinch back in: down a stop at a time.
   s.nudge(-1); s.release(); run(s, 2);

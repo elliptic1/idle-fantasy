@@ -2,9 +2,10 @@
 // it turns into the full-screen map ... or just zoom back in until it turns into the game again").
 //
 // The world side pulls out through the scout camera (scoutcam.ts: walking 0, hilltop 1, bird's-eye 2,
-// sky 3, high 4, the map 5). A pull that settles past MAP_ENTER opens the map; the map opens at its closest zoom,
-// and pinching in a further MAP_EXIT times past that comes back to the world at the high view (level 4,
-// well under MAP_ENTER). Each switch starts a cooldown during which the other way is refused, so the
+// sky 3, high 4, the map 5). A pull that settles past MAP_ENTER opens the map on the very view the camera ends
+// on (mapfade.ts, 2026-12-22), and pinching back in past that by MAP_BACK comes down to the world again. A map
+// opened any other way, or moved off the party, zooms on in to its closest view and leaves MAP_EXIT past that.
+// Either way back lands at the high view (level 4, well under MAP_ENTER). Each switch starts a cooldown during which the other way is refused, so the
 // tail of a pinch or a finger wobbling near either threshold can never flip the view back and forth.
 // Pure state on an injectable clock (seconds; wall time by default, since the world's update loop
 // pauses in places the map can still be open); scoutcam.ts (world side) and main.ts (map side) drive it.
@@ -13,6 +14,8 @@
 export const MAP_ENTER = 4.4;
 /** Pinch-in factor past the map's closest zoom that returns to the world. */
 export const MAP_EXIT = 1.6;
+/** The same past the view the world handed over, while the party is still in it. */
+export const MAP_BACK = 1.2;
 /** Seconds after either switch during which the other way is refused. */
 export const MAP_COOLDOWN = 0.8;
 
@@ -52,13 +55,13 @@ export class MapHandoff {
    * Returns the zoom to show, and `exit` once the pinch in past `max` has gone far enough (the caller
    * then closes the map and shows the world).
    */
-  mapZoom(zoom: number, next: number, max: number, min = 0): { zoom: number; exit: boolean } {
+  mapZoom(zoom: number, next: number, max: number, min = 0, past = MAP_EXIT): { zoom: number; exit: boolean } {
     const at = Math.max(min, Math.min(max, next));
     // Only a pinch that keeps going in from the closest zoom counts; any step back out starts over.
     if (zoom >= max && next > max && zoom > 0) this.over *= next / zoom;
     else this.over = 1;
     if (this.cooling || this.mode !== 'map') this.over = 1;
-    if (this.over > MAP_EXIT) {
+    if (this.over > past) {
       this.mode = 'world'; this.cool(); this.over = 1;
       return { zoom: at, exit: true };
     }
