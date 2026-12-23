@@ -36,11 +36,11 @@
           <div class="stat px-panel px-panel--dark" title="Gold"><i class="px-icon px-icon--coin" aria-hidden="true"></i><strong id="gold" aria-describedby="gold-label">0</strong><span id="gold-label" class="sr-only">gold</span></div>
           <button id="gems" class="stat gem-cell px-panel px-panel--dark" title="Purple Gems" aria-describedby="gems-label"><i class="px-icon px-icon--pgem" aria-hidden="true"></i><strong id="gem-count">0</strong><span id="gems-label" class="sr-only">Purple Gems, open the gem shop</span></button>
         </div>
-        <div class="mast-actions"><button id="shop" class="px-btn px-btn--gold icon-button shop-button" aria-label="Shop"><span>Shop</span></button><button id="settings" class="px-btn icon-button" aria-label="Settings"></button></div>
+        <div class="mast-actions"><button id="shop" class="px-btn px-btn--gold icon-button shop-button" aria-label="Shop"><span>Shop</span></button><button id="settings" class="px-panel px-panel--dark icon-button" aria-label="Settings"></button></div>
       </div>
       <div class="journey">
         <div><span id="biome">Sunpetal Downs</span><span><em id="xp-rate"></em><span id="gate"></span></span></div>
-        <span class="dest-row"><button id="dest" class="dest-pin" hidden><i aria-hidden="true"></i><span></span><em class="dest-eta"></em></button><button id="hurry" class="hurry-pin" hidden aria-label="Hurry: skip travel time for Purple Gems"><i class="px-icon px-icon--pgem" aria-hidden="true"></i><span>Hurry</span></button></span>
+        <span class="dest-row"><button id="dest" class="dest-pin px-panel px-panel--dark" hidden><i aria-hidden="true"></i><span></span><em class="dest-eta"></em></button><button id="hurry" class="hurry-pin px-panel px-panel--dark" hidden aria-label="Hurry: skip travel time for Purple Gems"><i class="px-icon px-icon--pgem" aria-hidden="true"></i><span>Hurry</span></button></span>
       </div>
       <!-- Todd 2026-12-22: hangs from the HUD, never over the fight. -->
       <div id="encounter" class="encounter px-panel" hidden></div>
@@ -49,10 +49,10 @@
       <div id="fps" class="fps-meter" aria-hidden="true" hidden></div>
       <!-- talk-zoom (Todd 2026-12-13): a small cluster under the top-right buttons. The talk log, and a
            one-thumb zoom (press and drag up to see more, down to come closer; tap: near <-> wide). -->
-      <div class="hud-tools" data-overlay="avoid">
-        <button id="talk-log" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Journal: what the party found and heard"><i class="px-icon px-icon--journal" aria-hidden="true"></i></button>
-        <button id="zoom-thumb" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Zoom: drag up to see more, down to come closer. Tap to switch between near and wide."><i class="px-icon px-icon--zoom" aria-hidden="true"></i></button>
-        <button id="peaceful-view" class="hud-tool px-panel px-panel--dark" type="button" aria-label="Peaceful view" aria-pressed="false" title="Keep your zoom and hear battles in the distance">
+      <div class="hud-tools px-panel px-panel--dark" data-overlay="avoid">
+        <button id="talk-log" class="hud-tool" type="button" aria-label="Journal: what the party found and heard"><i class="px-icon px-icon--journal" aria-hidden="true"></i></button>
+        <button id="zoom-thumb" class="hud-tool" type="button" aria-label="Zoom: drag up to see more, down to come closer. Tap to switch between near and wide."><i class="px-icon px-icon--zoom" aria-hidden="true"></i></button>
+        <button id="peaceful-view" class="hud-tool" type="button" aria-label="Peaceful view" aria-pressed="false" title="Keep your zoom and hear battles in the distance">
           <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
             <path fill="currentColor" d="M8 2H5v2H3v3H2v6h2v3h3v2h7v-2h3v-3h1v-2h-3v2h-5v-2H8V9H6V5h2zM15 2h-2v2h-2v2h2v2h2V6h2V4h-2z"/>
           </svg>

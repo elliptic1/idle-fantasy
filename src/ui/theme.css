@@ -170,7 +170,7 @@ img, canvas { image-rendering: pixelated; }
 }
 .px-icon--world { background-image: var(--icon-world); }
 .px-icon--journal { background-image: var(--icon-journal); width: calc(12 * var(--px)); height: calc(14 * var(--px)); }
-.px-icon--zoom { background-image: var(--icon-zoom); width: calc(9 * var(--px)); height: calc(13 * var(--px)); }
+.px-icon--zoom { background-image: var(--icon-zoom); width: calc(12 * var(--px)); height: calc(13 * var(--px)); }
 .px-icon--heroes { background-image: var(--icon-heroes); }
 .px-icon--gear { background-image: var(--icon-gear); }
 .px-icon--map { background-image: var(--icon-map); }

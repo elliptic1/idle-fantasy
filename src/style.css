@@ -62,6 +62,10 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .mast-actions { position: relative; z-index: 7; display: flex; gap: calc(3 * var(--px)); }
 /* Compact top: the masthead buttons are 40 px tall (still a comfortable touch target). */
 .masthead .icon-button { height: 40px; min-height: 40px; }
+/* The gear is a dark window like the counters; the tool strip under it has the same width. */
+.hud { --hud-btn: 44px; }
+#settings { width: var(--hud-btn); padding: 0; cursor: pointer; }
+#settings.selected { --win: var(--win-gold); border-image-source: var(--frame-gold); }
 .icon-button { pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: calc(2 * var(--px)); height: 44px; padding: 0 calc(3 * var(--px)); }
 .icon-button .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
 #close-sheet .px-icon { width: calc(8 * var(--px)); height: calc(8 * var(--px)); }
@@ -82,7 +86,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
    XP rate step aside; a danger warning stays, small, at the left. Tap the goal to open the Map. */
 .journey:has(#dest:not([hidden])) > div { display: none; }
 .journey:has(#dest:not([hidden])):has(#gate:not([hidden])) > div { display: flex; flex: 0 0 auto; }
-.journey:has(#dest:not([hidden])) #biome { display: none; }
+.journey:has(#dest:not([hidden])) :is(#biome, #xp-rate) { display: none; }
 .journey .dest-row { flex: 1 1 auto; justify-content: flex-start; }
 .journey .dest-row:not(:has(> :not([hidden]))) { display: none; }
 .journey > div > span:last-child { display: flex; gap: .8em; min-width: 0; }
@@ -94,9 +98,9 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 
 /* ---- encounter label, toasts, one-time hints ----------------------------------------------- */
 /* Just under the HUD, never over the fight (Todd 2026-12-22). The side insets keep it off the HUD tools
-   (34px + their touch margin) and centred on the screen; a long boss line wraps. */
+   (44px + their touch margin) and centred on the screen; a long boss line wraps. */
 .encounter {
-  --side: calc(max(var(--sa-left), var(--sa-right)) + var(--pad) + 52px);
+  --side: calc(max(var(--sa-left), var(--sa-right)) + var(--pad) + 62px);
   position: absolute; top: calc(100% + 2 * var(--px)); left: var(--side); right: var(--side);
   width: fit-content; margin-inline: auto; padding: var(--px) calc(4 * var(--px));
   text-align: center; color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font);
@@ -163,7 +167,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   box-shadow: 0 0 0 var(--px) var(--rar), 0 0 calc(10 * var(--px)) calc(2 * var(--px)) color-mix(in srgb, var(--rar) 70%, transparent);
 }
 /* On the world, leave the HUD tools their own column, including the thumb hit area. */
-#game[data-ov="world"] { --tool-space: calc(50px + var(--sa-right)); }
+#game[data-ov="world"] { --tool-space: calc(60px + var(--sa-right)); }
 #game[data-ov="world"] .loot-card {
   right: calc(var(--pad) + var(--tool-space));
   max-width: calc(100% - 2 * var(--pad) - var(--tool-space));
@@ -225,24 +229,25 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
 /* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
 #game:has(#sheet[open]) .spot-cue { visibility: hidden; }
-/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view): three small see-through tiles
-   in a column at the right edge, just under the Shop / gear row, the destination and the quest bar (they
-   follow the HUD's height). A wider, taller invisible touch area round each (::after). */
+/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view): one dark strip,
+   as wide as the gear button above it and flush with the same right edge (Todd 2026-12-22: "clean up the
+   top right corner"). It follows the HUD's height. The touch area reaches past the strip's sides (::after). */
 .hud-tools {
-  position: absolute; top: calc(100% + 3 * var(--px)); right: calc(var(--sa-right) + var(--pad));
-  display: flex; flex-direction: column; gap: 12px; pointer-events: none;
+  position: absolute; top: calc(100% + 3 * var(--px)); right: calc(var(--sa-right) + var(--pad)); width: var(--hud-btn);
+  display: flex; flex-direction: column; pointer-events: none;
 }
 .hud-tool {
-  pointer-events: auto; position: relative; display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
-  cursor: pointer; opacity: .55; transition: opacity .25s; touch-action: none; -webkit-tap-highlight-color: transparent;
+  pointer-events: auto; position: relative; display: grid; place-items: center; width: 100%; height: 40px; padding: 0;
+  border: 0; background: none; color: inherit;
+  cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
-.hud-tool::after { content: ''; position: absolute; inset: -8px -8px -8px -14px; }
+.hud-tool + .hud-tool { border-top: 1px solid rgba(255, 255, 255, .16); }
+.hud-tool::after { content: ''; position: absolute; inset: 0 -14px 0 -20px; }
 .hud-tool[hidden] { display: none; }
-.hud-tool:active, .hud-tool.held, .hud-tool:focus-visible { opacity: 1; }
-#peaceful-view { color: #e5edff; }
-#peaceful-view[aria-pressed="true"] { opacity: 1; color: #ffe38b; }
-#peaceful-view[aria-pressed="true"], .hud-tool.held { --win: var(--win-gold); border-image-source: var(--frame-gold); }
-.hud-tool.got { opacity: 1; animation: talk-got .45s ease-out; }
+#peaceful-view { color: #aab4dc; }
+#peaceful-view[aria-pressed="true"] { color: #ffe38b; }
+#peaceful-view[aria-pressed="true"], .hud-tool:active, .hud-tool.held { background: var(--win-gold); }
+.hud-tool.got { animation: talk-got .45s ease-out; }
 @keyframes talk-got { 30% { transform: scale(1.25); } }
 .talk-fly { position: fixed; z-index: 50; pointer-events: none; image-rendering: pixelated; transform-origin: center; }
 #game:has(#sheet[open]) .hud-tools { visibility: hidden; }
@@ -770,8 +775,8 @@ strong.tappable:hover { color: var(--gold-hi); }
 /* t384u: the Walk there goal under the HUD (tap: the Map). */
 .dest-pin {
   display: flex; align-items: center; gap: calc(2 * var(--px)); max-width: 100%; margin: 0;
-  min-height: 32px;
-  pointer-events: auto; padding: var(--px) calc(3 * var(--px)); border: 0; background: #10121ecc; color: #ffd08a;
+  height: 32px;
+  pointer-events: auto; padding: 0 calc(2 * var(--px)); color: #ffd08a;
   font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
 }
 .dest-pin[hidden] { display: none; }
@@ -786,10 +791,11 @@ strong.tappable:hover { color: var(--gold-hi); }
 }
 /* Hurry (gems skip travel time): beside the goal on the travel bar, the Map's travel card and the gem panel. */
 .dest-row { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; max-width: 100%; }
-.dest-row .dest-pin { min-width: 0; }
+/* The goal fills the line, so Hurry ends flush with the gear above and the quest bar below (Todd 2026-12-22). */
+.dest-row .dest-pin { flex: 1 1 auto; min-width: 0; }
 .hurry-pin {
-  flex: none; display: inline-flex; align-items: center; gap: var(--px); margin: 0; min-height: 32px; pointer-events: auto;
-  padding: var(--px) calc(3 * var(--px)); border: 0; background: #2a1848e6; color: var(--gem);
+  flex: none; display: inline-flex; align-items: center; gap: var(--px); margin: 0; height: 32px; pointer-events: auto;
+  --win: var(--win-purple); padding: 0 calc(2 * var(--px)); color: #f0e4ff;
   font: 700 var(--fs-s)/1.2 var(--font); text-shadow: var(--px) var(--px) 0 var(--ink); cursor: pointer;
 }
 .hurry-pin[hidden] { display: none; }
