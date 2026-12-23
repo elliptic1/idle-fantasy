@@ -12,13 +12,22 @@ How to finish a task, on any machine (Mac or Linux):
    `git diff -- <your files> | git -C <dir> apply`). Leave the other threads' edits where they are.
 2. **Commit only your change**, one change per commit, with a `Player-note:` line (below).
 3. **Ship to internal testing (`develop`):** `scripts/ship.sh <your-worktree>`. It rebases onto
-   `origin/develop`, typechecks, runs the tests, then pushes to `develop` (which builds and uploads
+   `origin/develop`, typechecks, runs the tests your change can affect, then pushes to `develop` (which builds and uploads
    to Google Play's `internal` track and App Store Connect / TestFlight). Exit 0 means pushed and
    queued. Anything else means not shipped: fix it and run it again.
    Use it on the Linux box too (`~/bin/if-integrate.sh` pushed to `main` and is retired).
 4. **Promote to stores (`main`) only when Todd asks:** run `scripts/promote.sh <your-worktree>`, which
    releases everything on `develop`. Tell him first what else is on it (`git log origin/main..origin/develop`). Report the commit hash and the tagged `vX.Y.Z`
    version (`git fetch --tags; git tag --points-at <sha>`).
+
+**Running tests (Todd 2026-12-22: take turns, skip unnecessary tests).** Always go through `npm test`; never start
+`tsx --test`, `npx tsx` or `xargs` test loops yourself, they skip the queue and overload the machine for every thread.
+
+- `npm test`: only the tests your branch can affect. `npm test -- tests/x.test.ts`: just that file.
+  `npm test -- --all`: everything. You don't need `--all` to ship; `promote.sh` runs it before the stores.
+- Test runs and ships take turns, one at a time per machine. "waiting for my turn" is normal, not a hang: run
+  `ship.sh` and long test runs in the background, and don't kill and restart them (that loses your place).
+- `ship.sh` runs the tests itself. Don't run the same ones just before it.
 
 The only way to hold a change back from internal testing is when Todd says so: then open a **draft** PR against `develop`.
 

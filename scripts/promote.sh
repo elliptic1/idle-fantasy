@@ -12,19 +12,21 @@ if git merge-base --is-ancestor origin/develop origin/main; then
   echo "promote: origin/main already has everything on origin/develop" >&2
   exit 0
 fi
-while [ "$(busy)" != 0 ]; do echo "promote: a main Release is running; waiting so this release gets its own version"; sleep 30; done
+# ship.sh only runs the tests a change can affect, so everything runs here, before the stores get it.
+orig=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
+trap 'git checkout -q "$orig"' EXIT
 if git merge-base --is-ancestor origin/main origin/develop; then
-  git push origin origin/develop:refs/heads/main
-  sha=$(git rev-parse origin/develop)
+  git checkout --detach -q origin/develop
 else
   # Diverged (e.g., hotfix on main): merge origin/develop into origin/main in a temporary detached checkout.
   git checkout --detach -q origin/main
   git merge --no-ff -m "Merge develop into main for store release" origin/develop
-  npx tsc --noEmit
-  npm test --silent
-  sha=$(git rev-parse HEAD)
-  git push origin HEAD:refs/heads/main
 fi
+sha=$(git rev-parse HEAD)
+npx tsc --noEmit
+npm test --silent -- --all
+while [ "$(busy)" != 0 ]; do echo "promote: a main Release is running; waiting so this release gets its own version"; sleep 30; done
+git push origin "$sha:refs/heads/main"
 for _ in $(seq 30); do
   id=$(gh run list --workflow release.yml --branch main -L 10 --json databaseId,headSha -q ".[] | select(.headSha == \"$sha\") | .databaseId" | head -1)
   [ -n "$id" ] && { echo "promote: pushed $sha to main; Release run $id"; exit 0; }

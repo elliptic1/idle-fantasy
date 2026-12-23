@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// The test files a change can affect, for the per-merge check in ~/bin/if-integrate.sh (Todd 2026-12-13:
-// merges one at a time, Play builds batched; the FULL suite runs once per batch in play-internal.yml).
+// The test files a change can affect, for `npm test` and scripts/ship.sh (Todd 2026-12-13, 2026-12-22).
+// The FULL suite runs in scripts/promote.sh, before anything reaches the stores.
 //
-//   node scripts/related-tests.mjs --base <sha> [--head <ref>] [--explain]
+//   node scripts/related-tests.mjs --base <sha> [--head <ref> | --worktree] [--explain]
+//
+// --worktree: everything since this branch left <sha>, uncommitted and untracked files included.
 //
 // Related = a changed test, a test within IF_RELATED_DEPTH (default 2) import hops of a changed file
 // (long simulation tests in SLOW: 1 hop), a test whose text names a changed file, plus the SMOKE tests.
@@ -32,7 +34,7 @@ export function envSensitive(root = '.') {
 export const SMOKE = ['tests/core.test.ts', 'tests/whatsnew.test.ts', ...envSensitive(fileURLToPath(new URL('..', import.meta.url)))];
 // Long simulation tests (a single test of 40 s up to 10+ min in the 2026-12-13 full runs on the AOSP machine):
 // per merge they run only when they directly import / name / are a changed file (1 hop), not through
-// longer import chains. The full suite in CI still runs them for every batch.
+// longer import chains. The full suite in scripts/promote.sh still runs them for every store release.
 export const SLOW = [
   'tests/boss-fight.test.ts', 'tests/campfire.test.ts', 'tests/chest-loop.test.ts', 'tests/chest-solid.test.ts',
   'tests/combat-feel.test.ts', 'tests/early-xp.test.ts', 'tests/haul.test.ts', 'tests/level-gap.test.ts',
@@ -154,9 +156,10 @@ export function loadSources(root) {
 }
 
 function parseArgs(argv) {
-  const o = { base: '', head: 'HEAD', explain: false };
+  const o = { base: '', head: 'HEAD', explain: false, worktree: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--explain') o.explain = true;
+    else if (argv[i] === '--worktree') o.worktree = true;
     else if (argv[i] === '--base') o.base = argv[++i] || '';
     else if (argv[i] === '--head') o.head = argv[++i] || 'HEAD';
   }
@@ -169,7 +172,10 @@ export function main(argv = process.argv.slice(2)) {
   let r;
   try {
     if (!o.base) throw new Error('no --base');
-    const changed = execFileSync('git', ['diff', '--name-only', o.base, o.head], { encoding: 'utf8', cwd: root })
+    const git = (...a) => execFileSync('git', a, { encoding: 'utf8', cwd: root });
+    const changed = (o.worktree
+      ? git('diff', '--name-only', git('merge-base', o.base, 'HEAD').trim()) + git('ls-files', '--others', '--exclude-standard')
+      : git('diff', '--name-only', o.base, o.head))
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);

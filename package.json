@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "scripts/test.sh",
     "android:sync": "npm run build && cap sync android"
   },
   "dependencies": {

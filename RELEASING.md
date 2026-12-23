@@ -22,7 +22,7 @@ Idle Fantasy uses two long-lived release branches:
 
 ## Store production (`main`)
 
-1. **Promote.** When `develop` is tested and ready to ship to players, promote `develop` to `main` (`scripts/promote.sh` or merge a PR to `main`; PRs to `main` never auto-merge).
+1. **Promote.** When `develop` is tested and ready to ship to players, promote `develop` to `main` (`scripts/promote.sh`, which runs the full test suite first, or merge a PR to `main`; PRs to `main` never auto-merge).
 2. **Check.** The Release run stops at once, without a version or a build, if the commit isn't on `develop` (or a merge of it): everything goes through internal testing first (Todd 2026-12-20).
    Then `release.yml` picks the next `vX.Y.Z` patch, creates and pushes an annotated git tag `vX.Y.Z` (`build:<code>`), and writes the "What's new" text from `Player-note:` lines since the previous tag.
 3. **Build both.** Android and iOS build from tag `vX.Y.Z` with the exact same version and build code.
