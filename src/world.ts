@@ -8937,16 +8937,11 @@ export class World {
     this.updateSky(dt, 0);
     if (s.plan.kind === 'town') {
       this.drawPrecip(dt);
-      if (this.skyTint.some(v => v < 254)) {
-        ctx.globalCompositeOperation = 'multiply';
-        ctx.fillStyle = `rgb(${this.skyTint.join(',')})`;
-        ctx.fillRect(0, 0, W, H);
-        ctx.globalCompositeOperation = 'source-over';
-      }
-      // Streetlamps, glowing windows, door lamps and the board lantern: warm pools of light over the
-      // night tint, so the town reads as night without just being darker (Todd 2026-12-13).
+      // The night tint, lifted by the streetlamps, windows, door lamps and board lantern: they light the
+      // town back up in its own colours (Todd 2026-12-13, 2026-12-23).
+      this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
       const lights = this.townLightsFor(m), blds = m.buildings ?? [];
-      drawTownNight(ctx, W, H, lights, this.light, this.clock, (x, y) => ({ x: (ox + x) * Z, y: (oy + y) * Z }), Z, l => {
+      drawTownNight(ctx, this.lightMap, W, H, this.skyTint, lights, this.light, this.clock, (x, y) => ({ x: (ox + x) * Z, y: (oy + y) * Z }), Z, l => {
         if (l.b === undefined) return true;
         const b = blds[l.b];
         return !(b.enter && s.x > b.x - 0.5 && s.x < b.x + b.w - 0.5 && s.y > b.y - 0.5 && s.y < b.y + b.h - 0.5);

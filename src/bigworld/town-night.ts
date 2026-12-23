@@ -1,13 +1,13 @@
 // Town night lighting (Todd 2026-12-13: "it's okay to do a night effect, but don't just make everything
-// darker ... add streetlights and house lights"). The open-air town map already gets the real-clock
-// multiply tint (world.ts drawInside); this adds the light sources that make it read as night rather
+// darker ... add streetlights and house lights"). The open-air town map gets the real-clock
+// tint (world.ts skyTint); this adds the light sources that make it read as night rather
 // than as a dim day:
 //   townLights        where the lights are, in town pixels: streetlamp posts along the streets, each
 //                     building's windows and a lamp by its door, and a lantern on the notice board.
 //   drawTownLampPosts the posts themselves, drawn with the town art (before the tint).
-//   drawTownNight     after the tint: darker edges (vignette) and warm radial pools of light on the
-//                     ground around every source, drawn with 'screen' so lit spots come back bright
-//                     and warm while the grass and edges stay cool and dark; then the glowing heads,
+//   drawTownNight     the night itself: a light map (the tint, darker toward the edges, with every lamp
+//                     adding light back) multiplied over the town, so lit spots show their own daytime
+//                     colours instead of a yellow haze (Todd 2026-12-23); then the glowing heads,
 //                     windows and door lamps on top.
 // Pure placement, so tests can check it without a canvas.
 
@@ -102,46 +102,75 @@ export function drawTownLampPosts(ctx: Ctx, lights: TownLight[], level: number) 
 }
 
 /**
- * Night over the town, screen space. toScreen maps town pixels to screen pixels; k is the screen
- * pixels per town pixel. lit says whether a light is on (a lifted roof hides its windows).
+ * What a lamp of strength k adds to the light map: a share of what the night took, so k = 1 is full
+ * daylight there, a little short of blue for warmth. Never more than daylight, so it can't wash colours out.
+ */
+export const lampAdd = (tint: number[], k: number) =>
+  [1, 0.9, 0.68].map((c, i) => Math.round((255 - tint[i]) * Math.max(0, Math.min(1, k)) * c));
+
+/**
+ * Night over the town, screen space: multiplies `tint` (0..255 rgb) over the view, lifted round the
+ * lights. `map` is a scratch canvas of W x H. toScreen maps town pixels to screen pixels; k is the
+ * screen pixels per town pixel. lit says whether a light is on (a lifted roof hides its windows).
  */
 export function drawTownNight(
-  ctx: Ctx, W: number, H: number, lights: TownLight[], L: DayLight, clock: number,
+  ctx: Ctx, map: HTMLCanvasElement, W: number, H: number, tint: number[], lights: TownLight[], L: DayLight, clock: number,
   toScreen: (x: number, y: number) => { x: number; y: number }, k: number,
   lit: (l: TownLight) => boolean = () => true,
 ) {
   const a = townLightLevel(L);
-  if (a < 0.04) return;
-  // Headless test canvases may not implement gradients: skip the glow rather than throw.
-  if (typeof ctx.createRadialGradient !== "function" || typeof ctx.createRadialGradient(0, 0, 0, 0, 0, 1)?.addColorStop !== "function") return;
-  ctx.save();
-  // Darker edges: the night closes in away from the middle of the view.
-  const vg = ctx.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.32, W / 2, H * 0.48, Math.max(W, H) * 0.72);
+  // Headless test canvases may not implement gradients: plain tint rather than throw.
+  const plain = a < 0.04 || typeof ctx.createRadialGradient !== 'function' || typeof ctx.createRadialGradient(0, 0, 0, 0, 0, 1)?.addColorStop !== 'function';
+  if (plain) {
+    if (!tint.some(v => v < 254)) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgb(${tint.join(',')})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    return;
+  }
+  const lx = map.getContext('2d')!;
+  lx.setTransform(1, 0, 0, 1, 0, 0);
+  lx.globalAlpha = 1;
+  lx.globalCompositeOperation = 'source-over';
+  lx.fillStyle = `rgb(${tint.join(',')})`;
+  lx.fillRect(0, 0, W, H);
+  // Darker edges: the night closes in away from the middle of the view (under the lamps, which still light them).
+  const vg = lx.createRadialGradient(W / 2, H * 0.48, Math.min(W, H) * 0.32, W / 2, H * 0.48, Math.max(W, H) * 0.72);
   vg.addColorStop(0, 'rgba(8,12,40,0)');
   vg.addColorStop(1, 'rgba(6,10,36,' + (0.42 * L.night + 0.12 * a).toFixed(3) + ')');
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, W, H);
+  lx.fillStyle = vg;
+  lx.fillRect(0, 0, W, H);
 
-  // Warm pools of light on the ground.
-  ctx.globalCompositeOperation = 'screen';
+  // Pools of lamplight: overlapping ones add up, to daylight at most.
+  lx.globalCompositeOperation = 'lighter';
+  const add = (s: number) => `rgb(${lampAdd(tint, s).join(',')})`;
   lights.forEach((l, i) => {
     if (!lit(l)) return;
     const p = toScreen(l.x, l.y);
-    const r = l.r * k;
+    const r = l.r * k * 1.15;
     if (p.x < -r || p.y < -r || p.x > W + r || p.y > H + r) return;
-    const flick = l.kind === 'window' ? 0.94 + 0.06 * Math.sin(clock * 3 + i) : 0.9 + 0.1 * Math.sin(clock * 6 + i * 1.7);
-    const s = a * flick;
-    const cy = l.kind === 'street' ? p.y + 2 * k : p.y;
-    const g = ctx.createRadialGradient(p.x, cy, 0, p.x, cy, r);
-    const core = l.kind === 'window' ? 0.55 : 0.8;
-    g.addColorStop(0, 'rgba(255,206,120,' + (core * s).toFixed(3) + ')');
-    g.addColorStop(0.4, 'rgba(255,176,84,' + (0.36 * s).toFixed(3) + ')');
-    g.addColorStop(1, 'rgba(255,150,60,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(p.x, cy, r, r * (l.kind === 'street' ? 0.8 : 0.9), 0, 0, Math.PI * 2);
-    ctx.fill();
+    const flick = l.kind === 'window' ? 0.97 + 0.03 * Math.sin(clock * 3 + i) : 0.95 + 0.05 * Math.sin(clock * 6 + i * 1.7);
+    const s = a * flick * (l.kind === 'window' ? 0.55 : 1);
+    const g = lx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, add(s));
+    g.addColorStop(0.35, add(s * 0.75));
+    g.addColorStop(0.7, add(s * 0.25));
+    g.addColorStop(1, add(0));
+    lx.save();
+    lx.translate(p.x, l.kind === 'street' ? p.y + 2 * k : p.y);
+    lx.scale(1, l.kind === 'street' ? 0.8 : 0.9);
+    lx.fillStyle = g;
+    lx.fillRect(-r, -r, 2 * r, 2 * r);
+    lx.restore();
   });
+  lx.globalCompositeOperation = 'source-over';
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(map, 0, 0, W, H);
   ctx.globalCompositeOperation = 'source-over';
 
   // The bright sources themselves.

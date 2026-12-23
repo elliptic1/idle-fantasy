@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateFloor, planInterior, T } from '../src/bigworld/interior';
 import { dayLight } from '../src/bigworld/sky';
-import { boardLights, houseLights, streetlamps, townLightLevel, townLights } from '../src/bigworld/town-night';
+import { boardLights, houseLights, lampAdd, streetlamps, townLightLevel, townLights } from '../src/bigworld/town-night';
 
 const plan = (k: number, port = false) => planInterior(900 + k, { id: 'town:' + k, kind: port ? 'port' : 'town', name: 'T', region: k % 7 }, 3, k % 10)!;
 
@@ -37,8 +37,19 @@ test('town lights follow the clock: off at noon, on at dusk and full at midnight
   assert.equal(townLightLevel(dayLight(0, doy)), 1);
 });
 
-test('the town view draws the lamp posts and the night lights over the tint', () => {
+test('the town view draws the lamp posts and the night light map', () => {
   const src = readFileSync(new URL('../src/world.ts', import.meta.url), 'utf8');
   assert.match(src, /drawTownLampPosts\(ctx, this\.townLightsFor\(s\.map\)/);
-  assert.match(src, /drawTownNight\(ctx, W, H, lights, this\.light/);
+  assert.match(src, /drawTownNight\(ctx, this\.lightMap, W, H, this\.skyTint, lights, this\.light/);
+});
+
+test('lamps give back the light the night took, never a haze over the colours', () => {
+  const tint = [70, 80, 130];
+  const at = (k: number) => lampAdd(tint, k).map((v, i) => v + tint[i]);
+  assert.deepEqual(at(0), tint);
+  const full = at(1);
+  assert.equal(full[0], 255);
+  assert.ok(full.every(v => v > 200 && v <= 255), 'close to daylight at the lamp: ' + full);
+  assert.deepEqual(lampAdd(tint, 5), lampAdd(tint, 1));
+  assert.deepEqual(lampAdd([255, 255, 255], 1), [0, 0, 0], 'nothing to add by day');
 });
