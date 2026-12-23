@@ -106,6 +106,7 @@ Volume: `battle_win`/`lose`/`flee` for every fight (≤8 wins a minute), `battle
 | --- | --- | --- |
 | Do popups annoy? | `popup_shown` / `popup_dismiss` (`ui_surface` item_card · item_summary, `outcome` tap · auto · replaced, `duration_s` on screen, `item_rarity`) | Free-form: tap share and median `duration_s` per rarity (a fast tap = skipped). |
 | Tap-to-fight usage | `tap_to_fight` (`enemy_id`, `threat_band`, `source` wild · rare); `battle_*` `outcome` = tapped | Free-form per user. |
+| Do players share, and what? | `share_x` (`source` boss · dungeon · item · level_up · fighting · exploring …, `outcome` app · cancelled (iOS) · intent · failed) | Free-form: rows `source` × `outcome`; share of users who tap it. |
 | Settings | `settings_change` (`setting_name` sound · music · battle_speed · armory_auto · usage_stats · replay_prologue …, `setting_value`) | Free-form: share of users who turn music/sound off. |
 | Errors | `app_error` (`cause` save_failed · bus_<event>, `ui_surface`), ≤5 per session | Free-form. |
 | Screens | `screen_view` (`screen_name`) | Pages and screens report. |
@@ -180,6 +181,7 @@ catalog entry are dropped at runtime. GA4 also collects `first_open`, `session_s
 | `zoom_to_map` | Scout camera pulled out past bird's-eye into the map | camera_mode, zone |  |
 | `map_open` | Map sheet opened (ui_surface = entry point) | **ui_surface**, zone, level |  |
 | `map_close` | Map sheet closed (outcome = what was done there) | **duration_s**, outcome, ui_surface |  |
+| `share_x` | Share button tapped (source = what the post is about, outcome app / cancelled / intent / failed); the post text is never sent | **source**, **outcome**, zone, level | ≤6/min |
 | `settings_change` | A settings toggle | **setting_name**, **setting_value** |  |
 | `play_update` | In-game Update pill (Play in-app updates): shown, tapped, downloaded, installing, failed | outcome, source |  |
 

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		FB0A11000000000000000003 /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = FB0A11000000000000000002 /* FirebaseAnalytics */; };
 		FB0A11000000000000000005 /* AnalyticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0A11000000000000000004 /* AnalyticsPlugin.swift */; };
+		FB0A11000000000000000A05 /* SharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0A11000000000000000A04 /* SharePlugin.swift */; };
 		FB0A11000000000000000007 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = FB0A11000000000000000006 /* GoogleService-Info.plist */; };
 		FB0A11000000000000000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FB0A11000000000000000008 /* PrivacyInfo.xcprivacy */; };
 		0B480BD835CC4684E0A39051 /* AppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C546FD5A1002DF666F88189 /* AppUITests.swift */; };
@@ -51,6 +52,7 @@
 
 /* Begin PBXFileReference section */
 		FB0A11000000000000000004 /* AnalyticsPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalyticsPlugin.swift; sourceTree = "<group>"; };
+		FB0A11000000000000000A04 /* SharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharePlugin.swift; sourceTree = "<group>"; };
 		FB0A11000000000000000006 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		FB0A11000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		0D6C20ABB079DCB3CAE82798 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
@@ -143,6 +145,7 @@
 				A978C82A77B6FB752C0B7D73 /* IdleBillingPlugin.swift */,
 				F006A276E38DC02CCFF7BE02 /* GameCenterPlugin.swift */,
 				FB0A11000000000000000004 /* AnalyticsPlugin.swift */,
+				FB0A11000000000000000A04 /* SharePlugin.swift */,
 				FB0A11000000000000000006 /* GoogleService-Info.plist */,
 				FB0A11000000000000000008 /* PrivacyInfo.xcprivacy */,
 				0D6C20ABB079DCB3CAE82798 /* MainViewController.swift */,
@@ -330,6 +333,7 @@
 				CE5AAC276E38DC02CCFF7BE0 /* IdleBillingPlugin.swift in Sources */,
 				F006A276E38DC02CCFF7BE01 /* GameCenterPlugin.swift in Sources */,
 				FB0A11000000000000000005 /* AnalyticsPlugin.swift in Sources */,
+				FB0A11000000000000000A05 /* SharePlugin.swift in Sources */,
 				17AF77861D98C60FD115AC90 /* MainViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -16,6 +16,7 @@ import { classChangeFanfare, initAudio, musicLabAllowed, openMusicLab, setBattle
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
+import { createMoments, createSharer, nowText, pictureScale, postText, say, shareBridge, SHARE_URL } from './share';
 import { UpdateController, mountUpdatePill, CHECK_EVERY_MS } from './appUpdate';
 import { nativeBridge, takeNativeResume } from './nativeResume';
 import { installDecideLog } from './decideSink';
@@ -381,7 +382,14 @@ function drawCard(c: LootCard) {
 const cardSurface = (c: LootCard) => c.kind === 'item' ? 'item_card' : 'item_summary';
 let cardShown: LootCard | null = null;
 function cardOn(c: LootCard) { if (cardShown) analytics.popupDismiss(cardSurface(cardShown), 'replaced'); cardShown = c; analytics.popupShown(cardSurface(c), c.kind === 'item' ? { item_rarity: c.rarity.toLowerCase() } : {}); drawCard(c); }
-function showCard(c: LootCard) { const now = cards.push(c, performance.now()); if (now) cardOn(now); }
+// [share] the latest notable event, for the share button (share.ts). Wall clock: it goes stale while away too.
+const moments = createMoments();
+function showCard(c: LootCard) {
+  if (c.kind === 'item') moments.note(say.item(c.name, c.rarity), Date.now(), c.rarity === 'Common' || c.rarity === 'Uncommon' ? 'minor' : 'normal', 'item');
+  else moments.note(say.items(c.count), Date.now(), 'minor', 'items');
+  const now = cards.push(c, performance.now());
+  if (now) cardOn(now);
+}
 function tickCards(now = performance.now(), tapped = false) {
   if (!tapped && overlay.state().popupsHeld) { cards.freeze(now); return; }   // a panel is open: the card waits
   const r = tapped ? cards.dismiss(now) : cards.tick(now);
@@ -464,6 +472,19 @@ world.events.on('dungeon_cleared', e => jot(e.name, 'Cleared the dungeon.'));
 world.events.on('boss_defeated', e => { if (!e.dungeon) jot(e.name, 'Defeated the boss.'); });   // a dungeon's boss: dungeon_cleared says it
 world.events.on('shard_found', e => jot(e.name, 'Found a shard.'));
 world.events.on('vehicle_unlocked', e => jot(e.town, `Got the ${e.id}.`));
+// [share] the same moments, ready to post.
+{
+  const note = (text: string, rank: 'minor' | 'normal' | 'big', kind: string) => moments.note(text, Date.now(), rank, kind);
+  world.events.on('town_arrived', e => { if (e.first) note(say.town(e.name, false), 'normal', 'town'); });
+  world.events.on('port_arrived', e => { if (e.first) note(say.town(e.name, true), 'normal', 'port'); });
+  world.events.on('castle_visited', e => { if (e.first) note(say.castle(e.name), 'normal', 'castle'); });
+  world.events.on('landmark_reached', e => note(say.reached(e.name), 'normal', 'landmark'));
+  world.events.on('dungeon_cleared', e => note(say.dungeon(e.name), 'big', 'dungeon'));
+  world.events.on('boss_defeated', e => note(say.boss(e.name), 'big', 'boss'));   // a dungeon's: dungeon_cleared follows and wins
+  world.events.on('shard_found', e => note(say.shard(e.name), 'big', 'shard'));
+  world.events.on('vehicle_unlocked', e => note(say.vehicle(e.id), 'normal', 'vehicle'));
+  world.events.on('monster_seen', e => { if (e.first) note(say.monster(e.name, e.rank === 'boss'), e.rank === 'local' ? 'minor' : 'normal', 'monster'); });
+}
 // [jobs] castles count as towns for job changes; the castle sage speaks of the class change (docs §12)
 world.events.on('castle_visited', e => noteTown(game, e, world.pos));
 {
@@ -534,6 +555,7 @@ const bestiaryUi = installBestiary({
 });
 // World rev 7 (design §11.4): whoever gave a board, story or side quest tells of a place further out.
 quests.system.onClaimed = q => {
+  moments.note(say.quest(q.title), Date.now(), 'normal', 'quest');   // [share]
   // t378u: a main-story chapter boss pays one Purple Gem (once per quest).
   const n = /^main:(\d+)$/.exec(q.id)?.[1];
   const m = n ? MAIN.find(x => x.n === +n) : undefined;
@@ -878,6 +900,7 @@ function heroLevelUp(i: number) {
   const learned = skillList(h.job).find(s => s.level === h.level);
   // Job milestones (2026-12-10): one "Level up!" toast; a milestone adds "New ability: X".
   const got = afterLevelUp(game, i);
+  moments.note(say.levelUp(heroNames[i], h.level), Date.now(), 'minor', 'level_up');   // [share]
   sfx('levelup');
   showNotice({ title: 'Level up!', detail: levelUpDetail([{ who: heroNames[i], level: h.level, abilities: got.map(a => a.name), spell: learned?.name }]), tone: 'level' });
   save();
@@ -953,6 +976,7 @@ function showHeroes() {
       abilities: afterLevelUp(game, i).map(a => a.name),
       spells: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name),
     })).filter(u => u.level > u.from);
+    moments.note(say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
     showNotice({ title: 'Level up!', detail: levelUpDetail(ups.map(u => ({ who: u.who, level: u.level, abilities: u.abilities, spell: u.spells.join(', ') || undefined }))), tone: 'level' });
     save();
     showHeroes();
@@ -2689,9 +2713,8 @@ function showSettings() {
   body.append(
     button('Emergency escape', 'nav-action', showEmergencyEscape),
     button('Share Idle Fantasy ↗', 'nav-action', () => {
-      const url = 'https://toddbsmith.com/idle-fantasy/';
-      if (native) window.location.assign(url);
-      else window.open(url, '_blank', 'noopener,noreferrer');
+      if (native) window.location.assign(SHARE_URL);
+      else window.open(SHARE_URL, '_blank', 'noopener,noreferrer');
     }),
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
     toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
@@ -3062,6 +3085,33 @@ canvas.addEventListener('wheel', e => { if (world.interior) return; e.preventDef
 
 // [talk-zoom] The top-right tools (Todd 2026-12-13). The talk log: who the party talked to, newest first.
 byId('talk-log').addEventListener('click', () => { sfx('select'); showTalkLog(); });
+// [share] one tap: an X post about what just happened, with the world as it looks now (share.ts).
+/** The world canvas (2D, keeps its last whole frame between draws) as a PNG, upscaled by a whole number. */
+function worldPicture() {
+  const k = pictureScale(canvas.height), c = node('canvas');
+  c.width = canvas.width * k; c.height = canvas.height * k;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png').split(',')[1] || undefined;
+}
+const share = createSharer({
+  bridge: shareBridge(),
+  // In the app an https page opens in the system browser, as the Settings share button does.
+  open: url => { if (native) window.location.assign(url); else window.open(url, '_blank', 'noopener,noreferrer'); },
+  picture: worldPicture,
+});
+byId('share-x').addEventListener('click', () => {
+  sfx('select');   // before the picture is taken, which holds the main thread a moment
+  const moment = moments.latest(Date.now()), foe = world.foeInfo;
+  const source = moment?.kind ?? (foe ? 'fighting' : 'exploring');
+  void share(postText(moment, nowText(foe, world.placeName))).then(outcome => {
+    if (outcome === 'busy') return;
+    analytics.log('share_x', { source, outcome, zone: analytics.where().zone, level: analytics.where().level });   // [analytics] never the post's words
+    if (outcome === 'failed') showNotice({ title: 'Couldn\u2019t share', detail: 'Try again in a moment.' });
+  });
+});
+
 // One-thumb zoom: press and drag up to pull out (on past the wide view into the scout camera, as a pinch
 // does), down to come in; the same zoomBy as a pinch, so the same range and the same saved zoom. A tap
 // switches near <-> wide (as a double tap on the world does).

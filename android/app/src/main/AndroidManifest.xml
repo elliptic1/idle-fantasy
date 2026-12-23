@@ -56,6 +56,11 @@
         </provider>
     </application>
 
+    <!-- The share button posts through the X app when it is installed (SharePlugin). -->
+    <queries>
+        <package android:name="com.twitter.android" />
+    </queries>
+
     <!-- The game is bundled in the APK and runs fully offline. Network is used only for Google Play
          Billing and anonymous Firebase Analytics (queued and sent when online). -->
     <uses-permission android:name="android.permission.INTERNET" />

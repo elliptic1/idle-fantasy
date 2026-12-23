@@ -229,7 +229,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 #game:has(#notice:not([hidden])) .steer { visibility: hidden; }
 /* A chest spotted behind an open panel would sit, dimmed, where the toast goes. */
 #game:has(#sheet[open]) .spot-cue { visibility: hidden; }
-/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view): one dark strip,
+/* [talk-zoom] The top-right tools under the HUD (talk log, one-thumb zoom, peaceful view, share on X): one dark strip,
    as wide as the gear button above it and flush with the same right edge (Todd 2026-12-22: "clean up the
    top right corner"). It follows the HUD's height. The touch area reaches past the strip's sides (::after). */
 .hud-tools {
@@ -245,6 +245,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .hud-tool::after { content: ''; position: absolute; inset: 0 -14px 0 -20px; }
 .hud-tool[hidden] { display: none; }
 #peaceful-view { color: #aab4dc; }
+#share-x { color: #aab4dc; }
 #peaceful-view[aria-pressed="true"] { color: #ffe38b; }
 #peaceful-view[aria-pressed="true"], .hud-tool:active, .hud-tool.held { background: var(--win-gold); }
 .hud-tool.got { animation: talk-got .45s ease-out; }

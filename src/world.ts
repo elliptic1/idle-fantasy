@@ -1032,6 +1032,11 @@ export class World {
 
   get peacefulView() { return !!this.game.peacefulView && !this.inside; }
   get fighting() { return !!this.battle; }
+  /** [share] Who the party is fighting now (the leader, and how many foes), or null. */
+  get foeInfo() {
+    const b = this.battle;
+    return b && !this.defeat ? { name: b.foe.name, count: b.foes.length, boss: !!b.foe.boss } : null;
+  }
   /** [analytics] Where the party is (cross-player zone key: analytics/metrics.zoneKey). */
   get analyticsWhere() {
     const r = this.planet.regions[this.region];

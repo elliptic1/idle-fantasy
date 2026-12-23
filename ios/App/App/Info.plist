@@ -26,6 +26,9 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- "Save Image" in the share sheet (SharePlugin) crashes without this. -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves the picture of your game world to your photos when you choose Save Image.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
