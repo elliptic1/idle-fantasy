@@ -2,15 +2,15 @@
 // it turns into the full-screen map ... or just zoom back in until it turns into the game again").
 //
 // The world side pulls out through the scout camera (scoutcam.ts: walking 0, hilltop 1, bird's-eye 2,
-// sky 3, the map 4). A pull that settles past MAP_ENTER opens the map; the map opens at its closest zoom,
-// and pinching in a further MAP_EXIT times past that comes back to the world at the sky view (level 3,
+// sky 3, high 4, the map 5). A pull that settles past MAP_ENTER opens the map; the map opens at its closest zoom,
+// and pinching in a further MAP_EXIT times past that comes back to the world at the high view (level 4,
 // well under MAP_ENTER). Each switch starts a cooldown during which the other way is refused, so the
 // tail of a pinch or a finger wobbling near either threshold can never flip the view back and forth.
 // Pure state on an injectable clock (seconds; wall time by default, since the world's update loop
 // pauses in places the map can still be open); scoutcam.ts (world side) and main.ts (map side) drive it.
 
-/** Scout level a pull-out must settle beyond to open the map (sky, the closest stop, is 3). */
-export const MAP_ENTER = 3.4;
+/** Scout level a pull-out must settle beyond to open the map (high, the closest stop, is 4). */
+export const MAP_ENTER = 4.4;
 /** Pinch-in factor past the map's closest zoom that returns to the world. */
 export const MAP_EXIT = 1.6;
 /** Seconds after either switch during which the other way is refused. */

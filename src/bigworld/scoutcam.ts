@@ -1,16 +1,16 @@
 // Scout camera (t419u): from the walking view the player can rise into the air to look ahead. A pinch
 // out (or a two-finger drag up) eases the same 3D view through three stops: walking, hilltop (about 4x
 // higher, looking out toward the horizon), bird's-eye (high, ~45°, far draw distance) and sky (2.5x
-// higher again, looking further down; Todd 2026-12-22). Pulling past sky hands over to the world map; zooming the map back in returns here. A fight, an arrival or a
+// higher again, looking further down) and high (twice sky's height; Todd 2026-12-22, both). Pulling past high hands over to the world map; zooming the map back in returns here. A fight, an arrival or a
 // chat brings it down to walking, and once that is over it goes back up to where the player had it (Todd
 // 2026-12-15: "when it's done you should zoom back out to where I was"); it no longer drifts down on its
 // own. Pure state and camera math; world.ts draws it.
 import { camOf, type Cam } from './view3d';
 import { MapHandoff } from './maphandoff';
 
-export type ScoutStop = 'walk' | 'hill' | 'bird' | 'sky' | 'map';
-/** Levels of the stops (continuous in between): walk 0, hill 1, bird 2, sky 3, the map handoff 4. */
-export const LEVEL: Record<ScoutStop, number> = { walk: 0, hill: 1, bird: 2, sky: 3, map: 4 };
+export type ScoutStop = 'walk' | 'hill' | 'bird' | 'sky' | 'high' | 'map';
+/** Levels of the stops (continuous in between): walk 0, hill 1, bird 2, sky 3, high 4, the map handoff 5. */
+export const LEVEL: Record<ScoutStop, number> = { walk: 0, hill: 1, bird: 2, sky: 3, high: 4, map: 5 };
 /** A drop for something that never came (a tapped foe that fled): back up after this many seconds. */
 export const RESUME_WAIT = 6;
 /** Seconds after the last wheel step before the camera settles on the nearest stop. */
@@ -22,6 +22,7 @@ const PER_OCTAVE = 1;
 const HILL = { px: 18 / 4, pitch: 28, hy: 70, hero: 0.42, vz: 0.5 };
 const BIRD = { px: 1.7, pitch: 45, hy: 62, hero: 0.3, vz: 0.62 };
 const SKY = { px: 0.7, pitch: 55, hy: 56, hero: 0.22, vz: 0.7 };
+const HIGH = { px: 0.34, pitch: 60, hy: 52, hero: 0.18, vz: 0.7 };
 
 export class ScoutCam {
   /** Eased level (what is drawn) and the level it is heading for. */
@@ -41,13 +42,13 @@ export class ScoutCam {
   /** The world <-> full-screen map switch: thresholds, hysteresis and cooldown (maphandoff.ts). */
   readonly handoff = new MapHandoff();
 
-  get stop(): ScoutStop { return this.level < 0.5 ? 'walk' : this.level < 1.5 ? 'hill' : this.level < 2.5 ? 'bird' : this.level < 3.5 ? 'sky' : 'map'; }
+  get stop(): ScoutStop { return this.level < 0.5 ? 'walk' : this.level < 1.5 ? 'hill' : this.level < 2.5 ? 'bird' : this.level < 3.5 ? 'sky' : this.level < 4.5 ? 'high' : 'map'; }
   /** True while the view is off the walking stop (labels, path, beacon fade in from here). */
   get up() { return this.level > 0.02 || this.goal > 0; }
   /** 0..1: how much of the hilltop overlays (labels, dotted path) to show. */
   get overlay() { return Math.max(0, Math.min(1, (this.level - 0.55) / 0.4)); }
-  /** 0..1: the cross-fade toward the map past the sky stop. */
-  get fade() { return Math.max(0, Math.min(1, (this.level - 3.15) / 0.7)); }
+  /** 0..1: the cross-fade toward the map past the high stop. */
+  get fade() { return Math.max(0, Math.min(1, (this.level - 4.15) / 0.7)); }
 
   /** Climb (positive) or descend by `delta` levels (pinch, drag or wheel). */
   nudge(delta: number, held = true) {
@@ -57,7 +58,7 @@ export class ScoutCam {
   }
   /** A pinch spread change, as the chase zoom reads it (`f` < 1 fingers together = pull out = climb). */
   pinch(f: number) { if (f > 0) this.nudge(-Math.log2(f) * PER_OCTAVE); }
-  /** Fingers up: settle on the nearest stop (past sky: ask for the map). */
+  /** Fingers up: settle on the nearest stop (past high: ask for the map). */
   release() { this.held = false; this.settle(); }
   /** Go straight to a stop (tests, the map's return). */
   set(stop: ScoutStop, instant = false) {
@@ -67,13 +68,13 @@ export class ScoutCam {
 
   /** Down to walking for something the player should watch (a charge, a scene); back up once it is over. */
   dropFor() {
-    if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.sky, this.goal))); this.resumeT = 0; this.busySeen = false; }
+    if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal))); this.resumeT = 0; this.busySeen = false; }
     this.set('walk');
   }
 
   private settle() {
     if (this.handoff.wantsMap(this.goal)) { this.goal = LEVEL.map; this.mapAsk = true; }
-    else this.goal = Math.round(Math.min(LEVEL.sky, this.goal));
+    else this.goal = Math.round(Math.min(LEVEL.high, this.goal));
   }
 
   /**
@@ -83,7 +84,7 @@ export class ScoutCam {
   step(dt: number, o: { battle?: boolean; steering?: boolean } = {}) {
     this.lock = Math.max(0, this.lock - dt);
     if (o.battle) {
-      if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.sky, this.goal))); this.goal = 0; this.mapAsk = false; this.held = false; }
+      if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal))); this.goal = 0; this.mapAsk = false; this.held = false; }
       this.busySeen = true; this.resumeT = 0;
     } else if (this.resume > 0 && (this.busySeen || (this.resumeT += dt) >= RESUME_WAIT)) {
       this.goal = this.resume; this.resume = 0; this.busySeen = false; this.idle = 0;
@@ -100,7 +101,7 @@ export class ScoutCam {
 
   /** The map handoff was asked for: returns true once (the caller opens the map). */
   takeMap() {
-    if (!this.mapAsk || this.level < LEVEL.sky + 0.6) return false;
+    if (!this.mapAsk || this.level < LEVEL.high + 0.6) return false;
     // The map is open now, over the world: the camera is put back on the walking stop at once,
     // so leaving the map any other way (Back, a tab, the close button, an app resume) shows the
     // normal view with no bird's-eye frame or dotted route. Pinching back in calls fromMap().
@@ -108,7 +109,7 @@ export class ScoutCam {
     return true;
   }
   /** Back from the map (zoomed in past its closest view): the highest stop. */
-  fromMap() { this.set('sky', true); this.mapAsk = false; this.lock = 0.8; this.handoff.closed(); }
+  fromMap() { this.set('high', true); this.mapAsk = false; this.lock = 0.8; this.handoff.closed(); }
   /** The map opened (or is leaving by any path but the pinch back in): straight to walking, no easing. */
   leaveMap() { this.set('walk', true); this.resume = 0; this.mapAsk = false; this.held = false; this.quiet = 0; this.lock = 0.5; this.handoff.opened(); }
 
@@ -122,12 +123,12 @@ export class ScoutCam {
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const pxOf = (c: Cam) => c.f / c.dp;
 
-/** The camera at scout level `level` (0 walking .. 3 sky, up to 4 rising into the map). */
+/** The camera at scout level `level` (0 walking .. 4 high, up to 5 rising into the map). */
 export function scoutCamera(walk: Cam, level: number): Cam {
   if (level <= 0.001) return walk;
   const wpx = pxOf(walk), wpitch = Math.atan2(walk.h, walk.dp) * 180 / Math.PI;
   const w = { px: wpx, pitch: wpitch, hy: walk.hy, hero: walk.heroScale, vz: walk.vz };
-  const [a, b, t] = level <= 1 ? [w, HILL, level] : level <= 2 ? [HILL, BIRD, level - 1] : level <= 3 ? [BIRD, SKY, level - 2] : [SKY, { ...SKY, px: SKY.px * 0.55 }, level - 3];
+  const [a, b, t] = level <= 1 ? [w, HILL, level] : level <= 2 ? [HILL, BIRD, level - 1] : level <= 3 ? [BIRD, SKY, level - 2] : level <= 4 ? [SKY, HIGH, level - 3] : [HIGH, { ...HIGH, px: HIGH.px * 0.55 }, level - 4];
   const s = t * t * (3 - 2 * t);
   // Height grows geometrically so the climb feels even.
   const px = a.px * Math.pow(b.px / a.px, s);
@@ -136,7 +137,7 @@ export function scoutCamera(walk: Cam, level: number): Cam {
 
 /** Far-field distance, fog distance and far step for a scout level (detail drops with distance). */
 export function scoutReach(level: number, far: number, fog: number) {
-  const k = Math.max(0, Math.min(3, level));
+  const k = Math.max(0, Math.min(4, level));
   return { far: Math.round(far * (1 + k * 0.5)), fog: fog * (1 + k * 1.1), farStep: 1 + k * 0.35 };
 }
 
