@@ -655,6 +655,30 @@ test('job unlocks: reward unlocks queue until the jobs bridge is wired, then del
   assert.deepEqual([st.flags, st.completedQuests, st.jobGrants, st.typeCounts], [[], [], [], {}]);
 });
 
+test('jobs wired: a claimed trial and an old save’s queued grant unlock their jobs on the next refresh', async () => {
+  const { setQuestJobsBridge } = await import('../src/quests/jobs-bridge');
+  const { jobsQuestBridge, refreshUnlocks } = await import('../src/jobs/progression');
+  const { jobsState } = await import('../src/jobs/state');
+  try {
+    setQuestJobsBridge(jobsQuestBridge);
+    const { world, game, sys } = setup();
+    world.reg = 3;
+    world.bus.emit('region_entered', { regionId: 3, name: 'Fen', biome: 3, sea: false, level: 3 });
+    assert.ok(sys.startSide('job:lost_verse'));
+    const trial = sys.byId('side:job:lost_verse')!;
+    finish(world, sys, trial);
+    sys.claim(trial.id);
+    assert.ok(!jobsState(game).unlocked.includes('bard'), 'refreshUnlocks reports it');
+    assert.deepEqual(refreshUnlocks(game), ['bard']);
+    // A save from before the wiring: the grant is still queued, and installing the quests delivers it.
+    const old = E.newGame(0, 3);
+    old.modules = { quests: { version: 1, flags: ['quest:lost_verse'], jobGrants: [{ type: 'flag', flag: 'quest:lost_verse' }] } };
+    const loaded = setup({ game: old });
+    assert.equal(loaded.sys.st.jobGrants.length, 0);
+    assert.deepEqual(refreshUnlocks(old), ['bard']);
+  } finally { setQuestJobsBridge(null); }
+});
+
 test('farm mode suppresses the quest heading bias', () => {
   const { world, game, sys } = setup();
   const q = makeQuest('fm', 'board', 'clear', 'F', '', 1, [{ kind: 'dungeon', count: 1, targetId: 'dg', p: P(0, 1, 0), label: 'go' }], { xpMin: 1, goldMin: 1 });

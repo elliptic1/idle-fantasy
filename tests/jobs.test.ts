@@ -10,7 +10,7 @@ import {
 } from '../src/jobs/data';
 import { bestJobLevel, jobsState, sanitizeJobsState } from '../src/jobs/state';
 import {
-  afterLevelUp, attuneJob, changeJob, grantJobUnlock, jobChangeAllowed, learnedAbilities,
+  afterLevelUp, changeJob, grantJobUnlock, jobCatalog, jobChangeAllowed, learnedAbilities,
   jobUnlockStatus, noteTown, refreshUnlocks, setJobFlag, shardsAvailable,
 } from '../src/jobs/progression';
 import { migrateV3toV4 } from '../src/jobs/migrate';
@@ -76,7 +76,7 @@ test('job data: unlock prerequisites are acyclic and every job is reachable', ()
 });
 
 // ---- unlocks ----------------------------------------------------------------------------------
-test('unlocks: prerequisites, renown, quest flag or renown, attune spending, quest API', () => {
+test('unlocks: prerequisites, renown, quest flag or renown, shard spending, quest API', () => {
   const g = fresh();
   const st = jobsState(g);
   assert.deepEqual(st.unlocked, ['warrior', 'thief', 'blackmage', 'whitemage', 'monk']);
@@ -88,21 +88,21 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   g.renown = 2;
   assert.deepEqual(refreshUnlocks(g), ['knight']);
 
-  // Red Mage: needs both mage levels, then 1 shard to attune.
+  // Red Mage: needs both mage levels, then 1 shard, spent as soon as there is one.
   g.heroes[2].level = 8; g.heroes[3].level = 8;
   const red = jobUnlockStatus(g, 'redmage');
-  assert.equal(red.ready, true); assert.equal(red.shards, 1); assert.equal(red.canAttune, false);
-  assert.equal(attuneJob(g, 'redmage'), false, 'no shards yet');
+  assert.equal(red.ready, true); assert.equal(red.shards, 1); assert.equal(red.unlocked, false);
+  assert.ok(!refreshUnlocks(g).includes('redmage'), 'no shards yet');
   g.world = { p: [0, 0, 1], f: [1, 0, 0], shards: 3 } as any;
   assert.equal(shardsAvailable(g), 3);
-  assert.equal(attuneJob(g, 'redmage'), true);
-  assert.equal(shardsAvailable(g), 2);
-  assert.equal(g.world!.shards, 3, 'shards keep their reward bonus');
+  assert.ok(refreshUnlocks(g).includes('redmage'));
   assert.ok(st.unlocked.includes('redmage'));
 
   // Bard: quest flag OR renown 5.
   assert.equal(jobUnlockStatus(g, 'bard').unlocked, false);
-  assert.deepEqual(setJobFlag(g, 'quest:lost_verse'), ['bard']);
+  setJobFlag(g, 'quest:lost_verse');
+  assert.ok(!st.unlocked.includes('bard'), 'left for refreshUnlocks to report');
+  assert.deepEqual(refreshUnlocks(g), ['bard']);
   // Geomancer: a Monk at Lv 5 + (quest or Renown 5). Thief Alden was a Lv 5 Monk once (kept in `best`).
   st.best[1].monk = 5;
   assert.equal(jobUnlockStatus(g, 'geomancer').ready, false);
@@ -113,6 +113,65 @@ test('unlocks: prerequisites, renown, quest flag or renown, attune spending, que
   assert.equal(grantJobUnlock(g, 'sage'), true);
   assert.equal(grantJobUnlock(g, 'sage'), false);
   assert.ok(jobUnlockStatus(g, 'sage').unlocked);
+});
+
+// Warrior and both mages high enough for Red Mage (1), Time Mage aside, Summoner (3) and Samurai (3).
+function shardParty(shards: number) {
+  const g = fresh();
+  g.heroes[0].level = 15; g.heroes[3].level = 10; g.heroes[2].level = 8;
+  jobsState(g).best[1].monk = 8;
+  g.world = { p: [0, 0, 1], f: [1, 0, 0], shards } as any;
+  return g;
+}
+
+test('shard jobs unlock on their own: cheapest first, never overspent or spent twice', () => {
+  const events: any[] = [];
+  setJobsAnalytics((name, params) => events.push([name, params]));
+  try {
+    const none = shardParty(0);
+    assert.deepEqual(refreshUnlocks(none), []);
+    assert.equal(jobsState(none).attuned, 0);
+    // 5 shards: Red Mage (1), then Summoner (3, before Samurai by JOBS order); Samurai waits.
+    const g = shardParty(5);
+    assert.deepEqual(refreshUnlocks(g), ['redmage', 'summoner']);
+    assert.equal(jobsState(g).attuned, 4);
+    assert.equal(shardsAvailable(g), 1);
+    assert.equal(g.world!.shards, 5, 'shards keep their reward bonus');
+    assert.deepEqual(events.filter(e => e[0] === 'job_unlock').map(e => e[1].source), ['attune', 'attune']);
+    assert.deepEqual(refreshUnlocks(g), []);
+    assert.equal(jobsState(g).attuned, 4);
+    g.world!.shards = 7;
+    assert.deepEqual(refreshUnlocks(g), ['samurai']);
+    assert.equal(shardsAvailable(g), 0);
+  } finally { setJobsAnalytics(() => {}); }
+});
+
+test('level-ups and quest grants leave unlocks for refreshUnlocks to report', () => {
+  const g = shardParty(1);
+  afterLevelUp(g, 0);
+  assert.ok(!jobsState(g).unlocked.includes('redmage'));
+  grantJobUnlock(g, 'sage');
+  assert.equal(jobsState(g).attuned, 0);
+  assert.deepEqual(refreshUnlocks(g), ['redmage']);
+});
+
+test('all-jobs list covers every job, its needs and every ability', () => {
+  const g = shardParty(0);
+  const list = jobCatalog(g);
+  assert.deepEqual(list.map(x => x.id), [...JOB_IDS]);
+  for (const x of list) {
+    const def = jobOf(JOB_INDEX[x.id]);
+    assert.deepEqual([...x.abilities, ...x.adv.abilities], [...def.abilities, ...def.adv.abilities]);
+    assert.equal(x.adv.name, def.adv.name);
+    assert.deepEqual(x.spells, E.skillList(JOB_INDEX[x.id]));
+    if (def.unlock?.shards) assert.match(x.requires, /Star Shard/);
+    assert.equal(x.requires === 'Starting job', !!def.starting);
+  }
+  assert.equal(list[id('warrior')].status, 'Unlocked');
+  assert.equal(list[id('redmage')].status, 'Needs 1 more Star Shard');
+  assert.equal(list[id('summoner')].status, 'Needs 3 more Star Shards');
+  assert.equal(list[id('paladin')].status, 'Locked');
+  assert.match(list[id('paladin')].requires, /^To unlock: a Warrior at Lv 10, a White Mage at Lv 10, beat a Lv \d+ foe$/);
 });
 
 // ---- migration --------------------------------------------------------------------------------
@@ -543,4 +602,9 @@ test('castle sage line follows the class change state and fits a speech bubble',
   lines.push(sageLine(g));
   assert.ok(/grown/.test(lines[2]));
   for (const l of lines) assert.ok(l.length <= 135, `${l.length}: ${l}`);
+});
+
+test('castle sage says how many Star Shards a ready job still needs', async () => {
+  const { sageLine } = await import('../src/jobs/progression');
+  assert.equal(sageLine(shardParty(0)), 'I sense Red Mage awakening in you. Find 1 more Star Shard.');
 });

@@ -1,10 +1,11 @@
 // Job unlocks, job milestones and job changes (docs/jobs-design.md §1, §3, §4). There are no job
 // levels (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"): a job's
-// abilities come at fixed hero levels (data.ts JOB_TIER_LEVEL). Attuning costs Star Shards.
+// abilities come at fixed hero levels (data.ts JOB_TIER_LEVEL). Rare jobs cost Star Shards,
+// spent automatically as soon as the job is ready (saved as `attuned`).
 import { milestoneFoeLevel } from '../bigworld/gen';
 import { skillList, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
-import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, toJobId, type Ability, type JobId } from './data';
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, toJobId, type Ability, type JobId, type Unlock } from './data';
 import { bestJobLevel, isPromoted, jobsState, syncMilestones } from './state';
 import { trackJob } from './analytics';
 
@@ -15,27 +16,51 @@ export interface UnlockStatus {
   ready: boolean;
   missing: string[];
   shards: number;
-  canAttune: boolean;
 }
 
 export const shardsAvailable = (g: Game) => Math.max(0, (g.world?.shards ?? 0) - jobsState(g).attuned);
 
+export const shardText = (n: number) => `${n} Star Shard${n === 1 ? '' : 's'}`;
+
+/** A job's conditions besides the shard cost, in words, each with whether the party meets it. */
+function conditions(u: Unlock): { text: string; met: (g: Game) => boolean }[] {
+  const out: { text: string; met: (g: Game) => boolean }[] = [];
+  for (const [req, lv] of u.jobs ?? []) out.push({ text: `a ${JOBS[JOB_INDEX[req]].name} at Lv ${lv}`, met: g => bestJobLevel(g, req) >= lv });
+  const { renown, quest, questOrRenown: alt } = u;
+  if (renown !== undefined) out.push({ text: `beat a Lv ${milestoneFoeLevel(renown)} foe`, met: g => g.renown >= renown });
+  if (quest) {
+    out.push({
+      text: `Quest “${u.questTitle ?? quest}”${alt !== undefined ? ` or beat a Lv ${milestoneFoeLevel(alt)} foe` : ''}`,
+      met: g => jobsState(g).flags.includes(quest) || (alt !== undefined && g.renown >= alt),
+    });
+  }
+  return out;
+}
+
 export function jobUnlockStatus(g: Game, jobId: JobId | string): UnlockStatus {
   const id = toJobId(jobId);
-  if (!id) return { unlocked: false, ready: false, missing: ['Unknown job'], shards: 0, canAttune: false };
+  if (!id) return { unlocked: false, ready: false, missing: ['Unknown job'], shards: 0 };
   const st = jobsState(g);
-  const job = JOBS[JOB_INDEX[id]];
-  const u = job.unlock ?? {};
+  const u = JOBS[JOB_INDEX[id]].unlock ?? {};
   const shards = u.shards ?? 0;
-  if (st.unlocked.includes(id)) return { unlocked: true, ready: true, missing: [], shards, canAttune: false };
-  const missing: string[] = [];
-  for (const [req, lv] of u.jobs ?? []) if (bestJobLevel(g, req) < lv) missing.push(`a ${JOBS[JOB_INDEX[req]].name} at Lv ${lv}`);
-  if (u.renown !== undefined && g.renown < u.renown) missing.push(`beat a Lv ${milestoneFoeLevel(u.renown)} foe`);
-  if (u.quest && !st.flags.includes(u.quest) && !(u.questOrRenown !== undefined && g.renown >= u.questOrRenown)) {
-    missing.push(u.questOrRenown !== undefined ? `Quest “${u.questTitle ?? u.quest}” or beat a Lv ${milestoneFoeLevel(u.questOrRenown)} foe` : `Quest “${u.questTitle ?? u.quest}”`);
-  }
-  const ready = missing.length === 0;
-  return { unlocked: false, ready, missing, shards, canAttune: ready && shards > 0 && shardsAvailable(g) >= shards };
+  if (st.unlocked.includes(id)) return { unlocked: true, ready: true, missing: [], shards };
+  const missing = conditions(u).filter(c => !c.met(g)).map(c => c.text);
+  return { unlocked: false, ready: missing.length === 0, missing, shards };
+}
+
+/** One entry of the "All jobs" list: text and data only, the same for every hero. */
+export function jobCatalog(g: Game) {
+  return JOBS.map(def => {
+    const s = jobUnlockStatus(g, def.id), u = def.unlock ?? {};
+    const needs = [...conditions(u).map(c => c.text), ...(s.shards ? [shardText(s.shards)] : [])];
+    const short = s.shards - shardsAvailable(g);
+    return {
+      id: def.id, name: def.name, role: def.role, unlocked: s.unlocked,
+      status: s.unlocked ? 'Unlocked' : s.ready && short > 0 ? `Needs ${short} more Star Shard${short === 1 ? '' : 's'}` : 'Locked',
+      requires: needs.length ? `To unlock: ${needs.join(', ')}` : 'Starting job',
+      abilities: def.abilities, spells: skillList(JOB_INDEX[def.id]), adv: def.adv,
+    };
+  });
 }
 
 function unlock(g: Game, id: JobId, source: 'attune' | 'quest' | 'rule' | 'migration') {
@@ -47,38 +72,32 @@ function unlock(g: Game, id: JobId, source: 'attune' | 'quest' | 'rule' | 'migra
   return true;
 }
 
-/** Unlock every free job whose conditions are now met. Returns the newly unlocked ids. */
+/**
+ * Unlock every job whose conditions are now met, spending Star Shards where it costs any: cheapest
+ * first (ties in JOBS order), never more than are left. Returns the newly unlocked ids.
+ */
 export function refreshUnlocks(g: Game): JobId[] {
   const out: JobId[] = [];
   syncMilestones(g);
-  // Loop: one unlock can satisfy another job's prerequisites.
-  for (let changed = true; changed;) {
-    changed = false;
+  // One at a time: an unlock can satisfy another job's prerequisites, and spends shards.
+  for (;;) {
+    let next: { id: JobId; shards: number } | null = null;
     for (const job of JOBS) {
       const s = jobUnlockStatus(g, job.id);
-      if (!s.unlocked && s.ready && s.shards === 0 && unlock(g, job.id, 'rule')) { out.push(job.id); changed = true; }
+      if (!s.unlocked && s.ready && s.shards <= shardsAvailable(g) && (!next || s.shards < next.shards)) next = { id: job.id, shards: s.shards };
     }
+    if (!next) return out;
+    jobsState(g).attuned += next.shards;
+    unlock(g, next.id, next.shards ? 'attune' : 'rule');
+    out.push(next.id);
   }
-  return out;
-}
-
-/** Spend Star Shards to unlock a ready job. */
-export function attuneJob(g: Game, id: JobId): boolean {
-  const s = jobUnlockStatus(g, id);
-  if (!s.canAttune) return false;
-  jobsState(g).attuned += s.shards;
-  unlock(g, id, 'attune');
-  refreshUnlocks(g);
-  return true;
 }
 
 /** Quest API: unconditional unlock. Accepts 'white_mage' or 'whitemage'; unknown ids return false. */
 export function grantJobUnlock(g: Game, jobId: JobId | string, source: 'quest' | 'migration' = 'quest') {
   const id = toJobId(jobId);
   if (!id) return false;
-  const done = unlock(g, id, source);
-  refreshUnlocks(g);
-  return done;
+  return unlock(g, id, source);   // jobs this opens up: the next refreshUnlocks reports them
 }
 
 /** Quest reward handler: `{ type: 'unlockJob', jobId }` (other reward types are ignored, returns false). */
@@ -86,12 +105,17 @@ export function applyJobReward(g: Game, reward: { type?: string; jobId?: string 
   return !!reward && reward.type === 'unlockJob' && grantJobUnlock(g, reward.jobId ?? '', 'quest');
 }
 
-/** Quest API: set a story flag (e.g. 'quest:lost_verse'); free jobs it satisfies unlock at once. */
+/** Quest API: set a story flag (e.g. 'quest:lost_verse'). The next refreshUnlocks unlocks and reports. */
 export function setJobFlag(g: Game, flag: string) {
   const st = jobsState(g);
   if (!st.flags.includes(flag)) st.flags.push(flag);
-  return refreshUnlocks(g);
 }
+
+/** What main.ts wires into the quest module (quests/jobs-bridge.ts), so quest rewards reach the jobs. */
+export const jobsQuestBridge = {
+  unlockJob: (g: Game, id: string) => grantJobUnlock(g, id, 'quest'),
+  setFlag: setJobFlag,
+};
 
 // ---- job milestones --------------------------------------------------------------------------
 /** Every ability of a job for hero i, in unlock order: the base list plus, once promoted, the grown-up form's. */
@@ -140,23 +164,29 @@ export const jobTitle = (g: Game, i: number, job = g.heroes[i].job) => isPromote
 export function afterLevelUp(g: Game, i: number): Ability[] {
   const got = syncMilestones(g, i);
   for (const a of got) trackJob('job_ability', { hero: i, job: jobOf(g.heroes[i].job).id, ability: a.id, hero_level: g.heroes[i].level });
-  refreshUnlocks(g);
   return got;
 }
 
 // ---- class change (FF1-style growing up; docs §12) ----------------------------------------------
 export interface ClassChangeStatus { done: boolean; eligible: boolean; missing: string[]; trigger: 'quest' | 'renown' | null }
 
+/** What growing up needs, in words. */
+export const classChangeNeeds = () => ({
+  renown: `beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.renown)} foe`,
+  level: `every hero Lv ${CLASS_CHANGE.heroLevel}`,
+  trial: `the trial “${CLASS_CHANGE.questTitle}” (or beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.questOrRenown)} foe)`,
+});
+
 export function classChangeStatus(g: Game): ClassChangeStatus {
   const st = jobsState(g);
   const done = st.promoted.every(Boolean);
   const missing: string[] = [];
-  if (g.renown < CLASS_CHANGE.renown) missing.push(`beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.renown)} foe`);
-  const low = g.heroes.filter(h => h.level < CLASS_CHANGE.heroLevel).length;
-  if (low) missing.push(`every hero Lv ${CLASS_CHANGE.heroLevel}`);
+  const need = classChangeNeeds();
+  if (g.renown < CLASS_CHANGE.renown) missing.push(need.renown);
+  if (g.heroes.some(h => h.level < CLASS_CHANGE.heroLevel)) missing.push(need.level);
   const quest = st.flags.includes(CLASS_CHANGE.quest);
   const trigger = quest ? 'quest' : g.renown >= CLASS_CHANGE.questOrRenown ? 'renown' : null;
-  if (!trigger) missing.push(`the trial “${CLASS_CHANGE.questTitle}” (or beat a Lv ${milestoneFoeLevel(CLASS_CHANGE.questOrRenown)} foe)`);
+  if (!trigger) missing.push(need.trial);
   return { done, eligible: !done && missing.length === 0, missing, trigger };
 }
 
@@ -186,8 +216,14 @@ export function sageLine(g: Game): string {
   const s = classChangeStatus(g);
   if (s.done) return 'You have grown into true heroes. Change jobs here whenever you wish.';
   if (s.eligible) return 'The dragon king has seen your courage. Your time to grow has come!';
-  const ready = JOBS.filter(j => { const u = jobUnlockStatus(g, j.id); return !u.unlocked && u.ready; });
-  if (ready.length) return `I sense ${ready[0].name} awakening in you. Attune it on the Heroes screen.`;
+  // Ready but still locked: only Star Shards are missing. Name the closest one.
+  const have = shardsAvailable(g);
+  let near: { name: string; short: number } | null = null;
+  for (const j of JOBS) {
+    const u = jobUnlockStatus(g, j.id), short = u.shards - have;
+    if (!u.unlocked && u.ready && short > 0 && (!near || short < near.short)) near = { name: j.name, short };
+  }
+  if (near) return `I sense ${near.name} awakening in you. Find ${near.short} more Star Shard${near.short === 1 ? '' : 's'}.`;
   return `To grow up, you need ${s.missing.join(', ')}. Jobs can be changed here.`;
 }
 

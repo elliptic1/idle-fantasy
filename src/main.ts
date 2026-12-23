@@ -53,7 +53,7 @@ import { RESTORE_LABEL, RESTORING_LABEL, restoreAvailable, restoreMessage } from
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
 import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
-import { installQuests, setQuestAnalyticsSink } from './quests'; // [quests]
+import { installQuests, setQuestAnalyticsSink, setQuestJobsBridge } from './quests'; // [quests]
 import { installBestiary, SPECIES } from './monsters/bestiary-ui'; // [t416u]
 import { placeMonsters } from './monsters/bestiary'; // [t416u]
 import { analytics, analyticsLive, bridgeWorldEvents, jobsSink, questSink } from './analytics'; // [analytics] docs/analytics-plan.md
@@ -64,7 +64,7 @@ import { setJobsAnalytics } from './jobs/analytics';
 import { gamesServices, playGamesRow } from './games'; // [play-games]
 /** [play-games] Off unless the build sets VITE_PLAY_GAMES=1 (and games_ids.xml has the real Console project id). */
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
-import { iconChip, jobsStrip, openJobPicker, type JobsUi } from './jobs/ui';
+import { iconChip, jobsStrip, openJobPicker, refreshJobsWindow, type JobsUi } from './jobs/ui';
 import { levelUpDetail } from './ui/levelToast';
 import { heroCardModel } from './ui/heroCards';
 import { heroCard } from './ui/heroCardView';
@@ -76,7 +76,7 @@ import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
 import { handleBack, pushBack } from './ui/backstack';
-import { afterLevelUp, classChange, noteTown, refreshUnlocks, sageLine } from './jobs/progression';
+import { afterLevelUp, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
@@ -455,7 +455,7 @@ world.events.on('town_arrived', e => { noteTown(game, e, world.pos); checkStarte
 world.events.on('port_arrived', e => { noteTown(game, e, world.pos); checkStarterGems(); });
 world.events.on('castle_visited', () => checkStarterGems());
 // Todd 2026-12-15: the talk log is the journal: firsts and big moments go in it as notes.
-const jot = (name: string, line: string) => logNote(game, { name, kind: '', where: world.placeName, lines: [line] });
+function jot(name: string, line: string) { logNote(game, { name, kind: '', where: world.placeName, lines: [line] }); }
 world.events.on('town_arrived', e => { if (e.first) jot(e.name, 'Found a new town.'); });
 world.events.on('port_arrived', e => { if (e.first) jot(e.name, 'Found a new port.'); });
 world.events.on('castle_visited', e => { if (e.first) jot(e.name, `Visited the castle of ${e.ruler}.`); });
@@ -510,6 +510,8 @@ const shop = new Shop(game, {
 });
 
 // [quests] Quest module (src/quests, docs/quests-design.md): tab, HUD tracker, sheet, globe markers.
+// Wired first, so installing also delivers the job grants an older save still has queued.
+setQuestJobsBridge(jobsQuestBridge);
 quests = installQuests({
   game, world,
   host: {
@@ -688,11 +690,29 @@ function refreshHud() {
   byId('heroes').classList.toggle('needs', need);
   byId('gear').classList.toggle('needs', need);
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
-  // [jobs] free unlocks (renown / heroes' levels in a job) as soon as they are met
+  // [jobs] unlocks as soon as they are met, spending Star Shards where a job costs any
+  const spentBefore = jobsState(game).attuned;
   const fresh = refreshUnlocks(game);
   if (fresh.length) {
-    showNotice({ title: `New job${fresh.length > 1 ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`, detail: 'Change jobs on the Heroes screen while at a town.', tone: 'level' });
+    const many = fresh.length > 1, spent = jobsState(game).attuned - spentBefore;
+    showNotice({
+      title: `New job${many ? 's' : ''}: ${fresh.map(id => jobOf(JOB_INDEX[id]).name).join(', ')}`,
+      detail: `${spent ? `${shardText(spent)} spent. ` : ''}Heroes can take ${many ? 'them' : 'it'} on the Heroes screen in a town.`,
+      tone: 'level',
+    });
+    // The toast can be missed or dropped: the Journal keeps each unlock.
+    for (const id of fresh) {
+      const cost = jobOf(JOB_INDEX[id]).unlock?.shards;
+      jot(jobOf(JOB_INDEX[id]).name, `New job unlocked${cost ? ` (${shardText(cost)} spent)` : ''}.`);
+    }
     save();
+    refreshJobsWindow();
+    if (panel === 'heroes') {   // the shard count and job rows changed
+      const top = content.scrollTop;
+      showHeroes();
+      content.scrollTop = top;
+      heroView?.refresh();
+    }
   }
   // [class change] grow up as soon as the party qualifies; play the celebration when nothing is open
   if (classChange(game).length) save();

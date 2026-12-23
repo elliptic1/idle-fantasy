@@ -24,7 +24,7 @@ export interface JobsState {
   earned: string[][];
   /** Quest/story flags ('quest:<name>'). */
   flags: string[];
-  /** Star Shards spent attuning jobs (shards keep their reward bonus). */
+  /** Star Shards spent unlocking jobs (shards keep their reward bonus). */
   attuned: number;
   /** Last town or port arrived at, for the job-change range check. */
   lastTown: { id: string; name: string; p: [number, number, number] } | null;

@@ -489,6 +489,10 @@ strong.tappable:hover { color: var(--gold-hi); }
 .job-picker .job-row.locked { opacity: .7; }
 .job-picker .job-row .portrait { width: calc(16 * var(--px)); height: calc(16 * var(--px)); flex: none; }
 .job-picker .px-btn--chip { flex: none; }
+.job-picker .jp-ladder { margin: 0; padding: 0; font-size: var(--fs-xs); }
+.all-jobs .job-row { align-items: flex-start; }
+.all-jobs .job-row small.job-status { color: var(--gold-hi); }
+.all-jobs .jp-ladder li.jp-adv { color: var(--text); margin-top: var(--px); }
 
 /* ---- Hero status screen (src/ui/heroView.ts, t295u) --------------------------------------- */
 /* Edge to edge: the window clears the status bar / cutout and the gesture or 3-button nav bar;

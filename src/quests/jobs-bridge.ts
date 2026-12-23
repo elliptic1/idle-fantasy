@@ -1,12 +1,8 @@
-// Thin adapter between quest rewards and the jobs module (branch `jobs`, src/jobs). Neither branch
-// imports the other, so either can merge first. Whoever merges second adds ONE line in main.ts:
+// Thin adapter between quest rewards and the jobs module (src/jobs): the quest code does not call it.
+// main.ts wires it at startup: setQuestJobsBridge(jobsQuestBridge) (jobs/progression.ts).
 //
-//   import { grantJobUnlock, setJobFlag } from './jobs';
-//   setQuestJobsBridge({ unlockJob: (g, id) => grantJobUnlock(g, id, 'quest'), setFlag: setJobFlag });
-//
-// Until then, unlocks are queued in the quest save (`jobGrants`) and delivered on registration.
-// Quest flags are also kept in game.modules.quests.flags (see flags.ts), so the jobs rules can read
-// them directly without the bridge.
+// While unwired, unlocks are queued in the quest save (`jobGrants`) and delivered on registration.
+// Quest flags are also kept in game.modules.quests.flags (see flags.ts).
 import type { Game } from '../economy';
 
 export interface QuestJobsBridge {

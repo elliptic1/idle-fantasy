@@ -17,7 +17,11 @@ import { StoryReader } from './reader';
 import { openStoryScroll, type StoryScroll } from './scroll';
 import { TRAVEL, travelLabel } from '../ui/travel';
 import { warpGems } from '../gems';
+import { JOB_INDEX, JOBS, toJobId } from '../jobs/data';
 import './quests.css';
+
+/** A rewarded job's display name (rewards carry ids, 'dark_knight' style too). */
+const jobName = (id: string) => { const j = toJobId(id); return j ? JOBS[JOB_INDEX[j]].name : id; };
 
 export interface QuestHost {
   /** Open the shared sheet as `name` with a title; returns the (emptied) content element. */
@@ -451,7 +455,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     if (!r) return;
     for (const u of r.unlocks) {
       host.toast(u.type === 'unlockJob'
-        ? { title: 'New job unlocked!', detail: `${u.jobId} · change jobs in town`, tone: 'level' }
+        ? { title: 'New job unlocked!', detail: `${jobName(u.jobId)} · change jobs in town`, tone: 'level' }
         : { title: 'A job trial is complete', detail: 'See the Heroes screen for newly available jobs.', tone: 'level' });
     }
     host.save();

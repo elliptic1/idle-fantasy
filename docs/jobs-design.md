@@ -8,7 +8,7 @@ Todd: "Make more jobs available like white magician, black magician, red magicia
 
 - **Party of 4, always.** Every hero always has exactly one job. A job change swaps the hero's job and nothing else. Duplicate jobs are allowed; the economy perks already diminish when stacked.
 - **Job change happens at towns.** It's allowed within 80 tiles of the last town or port the party arrived at (the same range quests use for boards), while standing in a town, or before the first fight of a new game. Otherwise the picker explains "Visit a town to change jobs".
-- **No progress without spending.** Job levels are bought with XP from the shared pool, like hero levels. Fighting never raises a job level by itself. Unlocks that cost Star Shards need a tap ("Attune").
+- **No progress without spending.** Job levels are bought with XP from the shared pool, like hero levels. Fighting never raises a job level by itself. Unlocks that cost Star Shards happen on their own: the party spends them as soon as the job is otherwise ready.
 - **Hero level is kept.** Each hero keeps its hero level (bought with XP, shared by all of that hero's jobs) and has a separate **job level per job** (1–8). Switching back to a job restores its job level.
 - **Original names.** The job titles are the generic fantasy classes Todd asked for. All ability, spell, song and summon names are original.
 - **Merge-friendly.** All logic lives in `src/jobs/*`, with tests in `tests/jobs.test.ts`. Other files get short call sites marked `// [jobs]`.
@@ -79,34 +79,34 @@ Every ability has a cooldown in hero turns.
 
 ## 4. Unlocks
 
-**Starting jobs:** Warrior, White Mage, Black Mage, Thief, Monk. Unlock conditions are checked live. A condition can be prerequisite job levels (the best job level any hero has in that job), renown, a quest flag, and a Star Shard cost. Jobs with a shard cost show **Attune (N ✦)** once their other conditions are met. Attuning spends shards from a separate "attuned" counter: shards keep their +1% reward bonus, so the passive income never shrinks.
+**Starting jobs:** Warrior, White Mage, Black Mage, Thief, Monk. Unlock conditions are checked live. A condition can be prerequisite job levels (the best job level any hero has in that job), renown, a quest flag, and a Star Shard cost. A job with a shard cost unlocks by itself once its other conditions are met and enough shards are left (cheapest first, ties in job order), and a notice says so. Spent shards are counted in a separate `attuned` counter: shards keep their +1% reward bonus, so the passive income never shrinks. The "?" dialog's **All jobs** list shows every job's needs and ability ladder.
 
 Quest-gated jobs always have a renown alternative, so they stay reachable if quests are off or not merged.
 
 | Job | Unlock |
 |---|---|
 | Knight | Warrior Lv 2 and Renown 2 |
-| Red Mage | White Mage Lv 3 and Black Mage Lv 3, attune 1 ✦ |
-| Ranger | Thief Lv 2, attune 1 ✦ |
+| Red Mage | White Mage Lv 3 and Black Mage Lv 3, 1 ✦ |
+| Ranger | Thief Lv 2, 1 ✦ |
 | Paladin | Warrior Lv 4 and White Mage Lv 4, Renown 4 |
-| Ninja | Thief Lv 4 and Monk Lv 4, attune 2 ✦ |
+| Ninja | Thief Lv 4 and Monk Lv 4, 2 ✦ |
 | Bard | quest "The Lost Verse" **or** Renown 5 |
 | Dragoon | Knight Lv 3, plus quest "Trial of the Spire" **or** Renown 6 |
-| Summoner | Black Mage Lv 4, attune 3 ✦ |
-| Samurai | Warrior Lv 5 and Monk Lv 3, attune 3 ✦ |
-| Time Mage | Red Mage Lv 3, attune 2 ✦ |
-| Blue Mage | Renown 4, attune 2 ✦ |
+| Summoner | Black Mage Lv 4, 3 ✦ |
+| Samurai | Warrior Lv 5 and Monk Lv 3, 3 ✦ |
+| Time Mage | Red Mage Lv 3, 2 ✦ |
+| Blue Mage | Renown 4, 2 ✦ |
 | Geomancer | Monk Lv 2, plus quest "Pact of Stone" **or** Renown 5 |
-| Dancer | Thief Lv 3 and Bard Lv 2, attune 1 ✦ |
+| Dancer | Thief Lv 3 and Bard Lv 2, 1 ✦ |
 | Dark Knight | Knight Lv 4 and Black Mage Lv 3, plus quest "Oath of Shadow" **or** Renown 7 |
 | Berserker | Warrior Lv 6, Renown 6 |
-| Sage | White Mage Lv 6 and Black Mage Lv 6, Renown 8, attune 5 ✦ |
+| Sage | White Mage Lv 6 and Black Mage Lv 6, Renown 8, 5 ✦ |
 
 ### Quest API (`src/jobs/index.ts`)
 
 ```ts
 grantJobUnlock(game, jobId, source = 'quest')   // unconditional unlock (fires the job_unlock hook)
-setJobFlag(game, flag)                           // e.g. 'quest:lost_verse'; unlocks become available if the rest is met
+setJobFlag(game, flag)                           // e.g. 'quest:lost_verse'; only sets it, the next refreshUnlocks unlocks and reports
 JOB_QUEST_FLAGS                                  // [{ flag, job, title }] for the quest generator
 jobUnlockStatus(game, jobId)                     // { unlocked, ready, missing: string[], shards }
 applyJobReward(game, { type: 'unlockJob', jobId }) // quest reward shape; true if it unlocked something
@@ -180,14 +180,15 @@ Jobs 0–3 keep their existing 1.0 sprites exactly (Arcanist's pointed hat was a
 - Under it: the learned abilities and the next one, a **Job Lv** button (XP cost), and a **Job** button.
 - **Job** opens a picker with every job:
   - unlocked jobs show a portrait, role and that hero's JL;
-  - jobs ready to unlock show **Attune N ✦**;
-  - locked jobs show what's missing ("Needs Warrior Lv 4 · Renown 4").
+  - locked jobs show what's missing, shard cost included ("To unlock: a Warrior at Lv 10, 1 Star Shard"), or only the shortfall ("Needs 1 more Star Shard").
+- The **?** dialog opens **All jobs**: every job's status, unlock needs, abilities and spells with levels, grown-up form included, and what growing up needs. An open All jobs or picker window redraws when a job unlocks.
+- Each automatic unlock is also noted in the Journal, with the shards spent.
 - Changing jobs is disabled away from towns, with the reason shown.
 
 ## 10. Tests (`tests/jobs.test.ts`)
 
 - **Job data validity:** 21 jobs, unique ids, indices 0–3 unchanged, 3–5 abilities each, sorted job levels, valid elements, gear types and AI rules referencing real abilities, and unlock prerequisites that are acyclic and reachable.
-- **Unlock rules:** prerequisites, renown, the quest flag or renown alternative, attune spending and its errors, and the quest API.
+- **Unlock rules:** prerequisites, renown, the quest flag or renown alternative, automatic shard spending (cheapest first, never twice), and the quest API.
 - **Job level cost:** monotonic, capped, XP spent exactly, and refused without XP.
 - **Migration:** v3 → v4 keeps the IAP ledger, pools and heroes, and grants the jobs held. A v2 save loads through to v4. A corrupt jobs block is defaulted.
 - **AI choice:** heal under threshold, raise the fallen, weakness picking, steal once, flee only when losing, cover, jump, berserker.

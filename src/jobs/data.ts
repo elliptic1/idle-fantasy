@@ -60,7 +60,7 @@ export interface Unlock {
   quest?: string;
   questTitle?: string;
   questOrRenown?: number;
-  /** Star Shards to attune once everything else is met. */
+  /** Star Shards, spent automatically once everything else is met. */
   shards?: number;
 }
 

@@ -336,7 +336,7 @@ Todd asked for many more jobs (t217u), and the `jobs` branch builds them. Quest 
   - `{ type: 'unlockJob', jobId }` is an unconditional unlock. The jobs side calls `grantJobUnlock(game, jobId, 'quest')`.
   - `{ type: 'flag', flag }` is a quest flag the jobs unlock rules read. The jobs side calls `setJobFlag(game, 'quest:lost_verse')`.
 - **Bridge** (`src/quests/jobs-bridge.ts`). Whichever branch merges second adds one line to `main.ts`:
-  `setQuestJobsBridge({ unlockJob: (g, id) => grantJobUnlock(g, id, 'quest'), setFlag: setJobFlag })`.
+  `setQuestJobsBridge(jobsQuestBridge)` (main.ts, before `installQuests`).
   - Until that line exists, unlocks wait in `game.modules.quests.jobGrants`.
   - They are delivered exactly once when the bridge is registered, on load or at any time after.
 - **Completion data for unlock rules** (`src/quests/flags.ts`, pure, reads the save). `questFlags(game)` returns:
