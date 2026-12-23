@@ -240,6 +240,7 @@ export class QuestSystem {
     this.migrateVehicles();
     this.ensureStory();
     this.layRoad();
+    if (this.mainQuest) this.dropMovedArmories(this.mainQuest);
     if (this.mainQuest && this.st.story.road === STORY_ROAD) { this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
     this.syncArmory();
     this.syncVehicles();
@@ -431,6 +432,23 @@ export class QuestSystem {
       q.steps.splice(at, 0, { kind: 'armory', count: 1, tier, targetId: a.place.id, p: a.place.p, label: armoryStepLabel(tier, a.place.name) });
       if (at === q.step) { q.have = 0; q.milestone = 0; }
       from = at + 1;
+    }
+  }
+
+  /**
+   * Armories are picked from the road, so a new layout moves them (2026-12-22). A saved step for a town that is no
+   * longer that tier's armory can never be done: the party walked in and out of it for ever (Todd 2026-12-23,
+   * Hearthstead). It is dropped; armorySteps adds the real one to the quest whose road passes it.
+   */
+  private dropMovedArmories(q: Quest) {
+    if (q.state !== 'active') return;
+    for (let k = q.steps.length - 1; k >= q.step; k--) {
+      const o = q.steps[k], a = o.kind === 'armory' && armoryOf(this.world.seed, o.tier!);
+      if (!a || a.place.id === o.targetId) continue;
+      // The quest's last step: there is nothing after it to go on to, so it leads to the real armory.
+      if (q.steps.length === q.step + 1) { Object.assign(o, { targetId: a.place.id, p: a.place.p, label: armoryStepLabel(a.tier, a.place.name) }); continue; }
+      q.steps.splice(k, 1);
+      if (k === q.step) { q.have = 0; q.milestone = 0; }
     }
   }
 

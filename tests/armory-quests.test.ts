@@ -9,6 +9,7 @@ import { danger, planet } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { offlineWalk } from '../src/bigworld/offline';
 import { armoriesOf, armoryHintText, armoryOf, armoryStock, storyArmories, walkText } from '../src/bigworld/armories';
+import { placeById } from '../src/bigworld/places';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
 import { storyRoute, wayRound } from '../src/bigworld/story-route';
 import { poisAround, type QuestWorld, type StoryDest } from '../src/quests/adapter';
@@ -213,4 +214,34 @@ test("Gear screen hint: 'Tier 3 armory: Duskport, 2 days' walk'", () => {
   assert.equal(walkText(40 * 3600), '2 days’ walk');
   assert.equal(walkText(26 * 3600 + 86400 * 0), '26 hours’ walk');
   assert.equal(walkText(1.2 * 86400 + 12 * 3600), '2 days’ walk');
+});
+
+// Todd 2026-12-23: the party went in and out of Hearthstead over and over. The new road (2026-12-22) moved the
+// armories, but a quest finished on its old road kept its step for the old town, which has no armory now.
+test('old saves: an armory step for a town that is no longer that armory is dropped, not walked into for ever', () => {
+  const seed = 1337, old = placeById(seed, 'pl:217')!;   // Tier 3's town on the straight road
+  assert.notEqual(armoryOf(seed, 3)!.place.id, old.id);
+  const stale = { kind: 'armory' as const, count: 1, tier: 3, targetId: old.id, p: old.p, label: `Visit the Tier 3 armory in ${old.name}` };
+  const load = (road: number | undefined, steps: 'more' | 'last') => {
+    const g = E.newGame(0, seed);
+    g.world = freshWorld(seed);
+    E.armoryState(g).visited = 2;
+    const site = storyRoute(seed)[4].site;
+    const rest = [{ kind: 'dungeon', count: 1, targetId: site.id, p: site.p, label: 'Boss' }];
+    g.modules = { ...g.modules, quests: { version: 1, story: { chapter: 4, done: false, beats: [], v: 2, ...(road ? { road } : {}) }, quests: [{
+      id: 'main:5', source: 'story', type: 'story', title: 'Q', blurb: '', tier: 3, steps: steps === 'more' ? [stale, ...rest] : [stale],
+      step: 0, have: 0, state: 'active', reward: { xpMin: 1, goldMin: 1 }, acceptedAt: 1,
+    }] } };
+    // Beside the quest's dungeon: it is finished on the old road (layRoad leaves it alone).
+    const { sys, world } = system(E.readSave(JSON.stringify(g), 1e12), site.p);
+    sys.tick();
+    return { q: sys.byId('main:5')!, dest: world.destination!() };
+  };
+  for (const road of [undefined, 2]) {
+    const { q, dest } = load(road, 'more');
+    assert.ok(q.steps.every(o => o.kind !== 'armory' || o.targetId === armoryOf(seed, o.tier!)!.place.id), 'every armory step names a real armory');
+    assert.notEqual(dest?.id, old.id, 'the party is not sent back to the old town');
+  }
+  assert.equal(load(undefined, 'more').q.steps.length, 1, 'the quest carries on with its own next step');
+  assert.equal(current(load(2, 'last').q)!.targetId, armoryOf(seed, 3)!.place.id, 'the only step left goes to the real armory');
 });
