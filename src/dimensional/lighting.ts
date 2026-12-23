@@ -4,7 +4,7 @@ import { Tile, WATER } from '../bigworld/gen';
 import { WIN, type Chart } from '../bigworld/stream';
 import type { Ground3D } from '../bigworld/ground3d';
 import type { Cam } from '../bigworld/view3d';
-import { LAMP_REACH, type Light } from '../bigworld/shadows';
+import { LAMP_H, LAMP_REACH, type Light } from '../bigworld/shadows';
 import { anchor, articulate, surface, type Actor, type Shape } from './rig';
 
 export interface Field {
@@ -411,7 +411,10 @@ export class Lighting {
     const dir = this.uniforms.lightDir.value.set(-l.ul * l.len, 1, l.ud * l.len).normalize();
     this.sun.target.position.set(0, 0, -dp - (field ? Math.min(9, radius * 0.25) : 0));
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 54);
-    this.lamp.position.set(f.lamp ? (f.lamp.x - 90) / 18 : 0, 1.35, f.lamp ? (f.lamp.y - 160) / 18 : -dp);
+    // The lamp's height sets how long the shadows run; up on the airship it still reaches as far along the ground.
+    const lampH = l.h ?? LAMP_H;
+    this.lamp.distance = Math.hypot(LAMP_REACH, lampH - LAMP_H);
+    this.lamp.position.set(f.lamp ? (f.lamp.x - 90) / 18 : 0, lampH, f.lamp ? (f.lamp.y - 160) / 18 : -dp);
     this.uniforms.source.value.copy(this.lamp.position);
     this.uniforms.env.value.set(l.a, radius, Number(local), f.clock);
     this.uniforms.weather.value.x = field?.cloud ?? 0;

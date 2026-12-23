@@ -15,6 +15,8 @@ import type { LightKind } from '../lights';
 
 /** How far the party's lights reach (tiles): ground lit and shadows cast within it. */
 export const LAMP_REACH = 7;
+/** Height (tiles) of the party's lights above the ground they walk on; up on the airship they hang higher. */
+export const LAMP_H = 1.35;
 /** Sun shadows are drawn this far ahead of the camera (tiles); they fade out over the last FADE. */
 export const SUN_REACH = 34, SUN_FADE = 8;
 
@@ -24,17 +26,20 @@ export interface Light {
   a: number;
   /** Sun: the ground direction shadows fall (unit, camera ground space) and their length per height. */
   ul: number; ud: number; len: number;
+  /** Lamp: its height above the ground (tiles; LAMP_H when left out). */
+  h?: number;
 }
 
 /**
  * Which light casts this frame and how strongly. `sunElev` / `sunAz` in degrees, `camBearing` the
- * compass bearing of the camera's forward (degrees), `cloud` 0..1, `party` the party's lights 0..1.
+ * compass bearing of the camera's forward (degrees), `cloud` 0..1, `party` the party's lights 0..1,
+ * `lampH` how high above the ground they are (tiles).
  */
-export function castingLight(sunElev: number, sunAz: number, camBearing: number, cloud: number, party: number): Light | null {
+export function castingLight(sunElev: number, sunAz: number, camBearing: number, cloud: number, party: number, lampH = LAMP_H): Light | null {
   const sunA = 0.34 * Math.max(0, Math.min(1, sunElev / 8)) * (1 - 0.85 * cloud);
   const lampA = 0.75 * party;
   if (Math.max(sunA, lampA) < 0.03) return null;
-  if (lampA >= sunA) return { kind: 'lamp', a: lampA, ul: 0, ud: 0, len: 0 };
+  if (lampA >= sunA) return { kind: 'lamp', a: lampA, ul: 0, ud: 0, len: 0, h: lampH };
   // Toward the sun on the ground (lat, d); the shadow falls the other way.
   const rel = (sunAz - camBearing) * Math.PI / 180;
   const len = Math.min(2.6, Math.max(0.35, 1 / Math.tan(Math.max(4, sunElev) * Math.PI / 180)));
@@ -54,7 +59,8 @@ export function shadowOf(L: Light, cam: Cam, lat: number, d: number): { ul: numb
   const dl = lat, dd = d - cam.dp, r = Math.hypot(dl, dd);
   if (r > LAMP_REACH || r < 0.5) return null;
   // A lantern held at about a third of a person's height: the farther out, the longer the shadow.
-  const len = Math.min(3.2, 0.45 + r / 2.2);
+  // The higher the light, the shorter (Todd 2026-12-22: from the airship, as if the lamps stood on the ground).
+  const len = Math.min(3.2, 0.45 + r / 2.2) * LAMP_H / (L.h ?? LAMP_H);
   const a = Math.min(1, (LAMP_REACH - r) / 2.5);
   return { ul: dl / r, ud: dd / r, len, a };
 }

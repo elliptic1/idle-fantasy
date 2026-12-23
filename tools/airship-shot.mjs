@@ -17,7 +17,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 try {
   const page = await browser.newPage();
   page.on('pageerror', e => console.error('page error:', e.message));
-  for (const [name, qs, html] of [['airship-parked-flight', '', 'world']]) {
+  for (const [name, qs, html] of [['airship-parked-flight', '', 'world'], ['airship-night', 'hour=23&weather=clear', 'night']]) {
     await page.goto(`${url}tools/airship-shot/${html}.html?${qs}`);
     await page.waitForFunction(() => window.done === true, null, { timeout: 280000 });
     await page.locator('#c').screenshot({ path: `${out}/${name}.png` });

@@ -86,7 +86,7 @@ import { drawFireflies, wildShadow, wildSprite, WILD_OX, WILD_OY, type Pose as W
 import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/layer';   // [lively] flowers, farms, folk at work
 import { actPose, drawHeld } from './bigworld/ambient/art';
 import { logTalk } from './bigworld/talk-log';
-import { castingLight, drawLightMap, drawShadows, partyLightLevel, type Caster, type Light as ShadowLight } from './bigworld/shadows';
+import { castingLight, drawLightMap, drawShadows, LAMP_H, partyLightLevel, type Caster, type Light as ShadowLight } from './bigworld/shadows';
 import { litPoints, setPartyLights } from './lights';
 import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
@@ -5671,7 +5671,8 @@ export class World {
     if (this.partyLv > 0 && lit.length && stand[0]) {
       // [lights] After dark the party's lanterns and staffs light the ground round them (and ahead).
       this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
-      const cam = this.camera, feetY = stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
+      // From the airship the light falls on the ground below, where the shadows run out from, not on the deck's spot on screen.
+      const cam = this.camera, feetY = this.flight ? rowAt(cam, cam.dp) : stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
       drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, lit, feetY, pxAt(cam, cam.dp), this.staffBeam(cam, lit));
       ctx.drawImage(this.lightMap, 0, 0, W, H);
     } else {
@@ -5689,7 +5690,7 @@ export class World {
 
   /** [lights] The ground a staff's light shoots across ahead of the party (screen points, a fan), or null. */
   private staffBeam(cam: Cam, lit: typeof litPoints) {
-    if (!lit.some(l => l.kind === 'staff')) return null;
+    if (this.flight || !lit.some(l => l.kind === 'staff')) return null;   // up on the airship: no beam along the ground
     const b = this.bodyRel;
     if (Math.cos(b) < 0.2) return null;   // walking toward the camera: the beam is behind the party
     const pts: { x: number; y: number }[] = [];
@@ -5861,7 +5862,7 @@ export class World {
     // [shadows] This frame's casting light: the sun by day, the party's lanterns and staffs after dark.
     this.casters.length = 0;
     this.partyLv = this.inside ? 0 : partyLightLevel(this.light.night, this.light.warm);
-    this.shadowLight = debugLight() ?? castingLight(this.sun.elev, this.sun.az, viewAz, this.weather.cloud, this.partyLv);
+    this.shadowLight = debugLight() ?? castingLight(this.sun.elev, this.sun.az, viewAz, this.weather.cloud, this.partyLv, this.lampHeight(cam));
     setPartyLights(this.partyLv, true);
 
     const enhanced = lighting();
@@ -6954,6 +6955,13 @@ export class World {
   private displayAirship(yaw: number): DeckScene {
     return { g: this.game, kind: 'airship', yaw, turn: 0, lee: 1, clock: this.clock, moving: false,
       night: this.light.night > 0.5, roles: crewRoles(this.game.heroes.map(h => h.job)), aboard: 1 };
+  }
+
+  /** How high above the ground the party's lights are (tiles): in the hand, or up on the airship's deck. */
+  private lampHeight(cam: Cam) {
+    if (!this.flight) return LAMP_H;
+    const { lift, scale } = this.airFrame(cam.heroScale);
+    return LAMP_H + lift * scale / pxAt(cam, cam.dp);
   }
 
   // Keep the full balloon in view until the player zooms in on the deck.
