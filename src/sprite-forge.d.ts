@@ -17,6 +17,8 @@ export function generate(seed: string, type: GearType, level: number, rarity?: n
   element: string | null;
   material: string;
   parts: Record<string, unknown> | undefined;
+  /** Body armour as drawn on the icon (type 'armor' only): style, 4-shade ramps, spiked pauldrons, gold edge and gem. */
+  suit: { style: 'padded' | 'chain' | 'scale' | 'plate'; spikes: boolean; jewelled: boolean; body: string[]; pads: string[]; gem: string[] } | null;
   /** Design parameters for hi-res re-rasters (weapons and shields; null for the rest). */
   hd: ForgeHD | null;
   /** 4-shade hex ramps [dark, mid, light, shine]. */

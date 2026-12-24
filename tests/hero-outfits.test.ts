@@ -97,3 +97,24 @@ test('the world sprite and the portrait wear the same outfit at every tier', () 
     }
   }
 });
+
+test('equipped body armour is worn as its icon shows it, by robed jobs too, in the portrait and every world view', async () => {
+  const { generate } = await import('../src/sprite-forge.js');
+  const { gearLevel } = await import('../src/economy');
+  const { rampHex } = await import('../src/pix');
+  for (let j = 0; j < JOBS.length; j++) for (const t of [1, 2, 3, 4, 6, 8]) {
+    const g = newGame();
+    g.heroes[0].job = j; g.gear[1].tier = t; g.gear[2].tier = t;
+    const dress = heroDress(g, 0), name = `${JOBS[j].name} tier ${t}`;
+    if (JOBS[j].armor !== 'armor' || t === 1) { assert.ok(!dress.armor, `${name}: no body armour (or just the everyday jerkin)`); continue; }
+    const icon = generate(`${g.seed}:1`, 'armor', gearLevel(g.gear[1]), t);
+    const suit = icon.suit!, onIcon = colours(icon.pixels);
+    for (const [part, ramp] of [['suit', suit.body], ['pauldrons', suit.pads]] as const) {
+      const cols = rampHex(...ramp).map(c => c.join(','));
+      assert.ok(cols.some(c => onIcon.has(c)), `${name}: the icon has the ${part}`);
+      const worn = (rgba: Uint8ClampedArray, where: string) => assert.ok(cols.some(c => colours(rgba).has(c)), `${name}: ${where} shows the ${part}`);
+      worn(buildFront(j, { dress }).rgba, 'portrait');
+      for (const v of ['back', 'front', 'side', 'front3', 'back3'] as const) worn((buildHeroHD(j, POSE.IDLE, dress, false, 2, v) as any).c.img.data, `${v} view`);
+    }
+  }
+});

@@ -159,8 +159,12 @@ function gearDress(g: Game, h: number): Dress {
       ck = [...c.palette.cloth, ...c.palette.fit, style, cloak.hem, cloak.stripe].join('');
     }
     const style = (a.parts as { style?: string; shape?: string } | undefined)?.style ?? '';
-    const key = [...a.palette.metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier].join('');
-    return { key, tier: arow.tier, metal: rampHex(...a.palette.metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, style: aType === 'armor' ? style : '' };
+    // Body armour is worn as its icon shows it. A starting jerkin (padded) is everyday clothes (outfit.ts).
+    const suit = a.suit && a.suit.style !== 'padded' ? a.suit : null;
+    const armor: Dress['armor'] = suit ? { style: suit.style as 'chain' | 'scale' | 'plate', pads: rampHex(...suit.pads), gem: suit.jewelled ? rampHex(...suit.gem) : null, spikes: suit.spikes } : null;
+    const metal = suit ? suit.body : a.palette.metal;
+    const key = [...metal, ...a.palette.fit, Math.min(rank, 6), motif, ck, style, 't' + arow.tier, ...(suit ? [...suit.pads, ...suit.gem] : [])].join('');
+    return { key, tier: arow.tier, metal: rampHex(...metal), trim: rampHex(...a.palette.fit), rank, motif, cloak, armor, style: aType === 'armor' ? style : '' };
   });
 }
 

@@ -167,6 +167,15 @@ class Raster {
     }
   }
 
+  /** Chain links or scale rows over the pixels of material m in parts drawn from `from` on. */
+  weave(m: number, from: number, style: 'chain' | 'scale') {
+    for (let i = 0; i < this.mat.length; i++) {
+      if (this.mat[i] !== m || this.part[i] < from || this.tone[i] < 2) continue;
+      const x = i % this.w, y = Math.floor(i / this.w);
+      if (style === 'chain' ? (x + y) & 1 : y % 3 === 0 || (y % 3 === 1 && (x + (Math.floor(y / 3) & 1) * 2) % 4 === 0)) this.tone[i]--;
+    }
+  }
+
   /** Coloured outline round the silhouette, then the RGBA buffer. */
   finish(): Uint8ClampedArray {
     const { w, h } = this;
@@ -228,7 +237,8 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   const hair = R.addMat(rampFrom(L.hair, 0.04));
   const trim = R.addMat(rank >= 3 && dress ? dress.trim : rampFrom(L.trim, 0.04));
   const skin = R.addMat(SKIN, [0x7c, 0x3c, 0x34]);
-  const metal = R.addMat(dress && rank >= 1 ? dress.metal : METAL);
+  const suit = dress?.armor ?? null;               // equipped body armour, worn over the outfit
+  const metal = R.addMat(dress && (rank >= 1 || suit) ? dress.metal : METAL);
   const leather = R.addMat(LEATHER);
   const boot = R.addMat(BOOT);
   const gold = R.addMat(GOLD);
@@ -336,6 +346,29 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
     if (L.sash || gi) R.poly(beltMat, [3, waist, 5, waist, 6, waist + 4, 4, waist + 4], { shade: 'flat', tone: 2 });
     if (L.sash && !gi) R.limb(beltMat, -6, sh + 1, 5, waist - 1, 0.9, { shade: 'flat', contour: false });
   }
+  if (suit) {
+    // the equipped armour as its icon shows it: suit with a scooped neck, split skirt, belt, gold edge, gem
+    const edge = suit.gem ? gold : metal, hw = (y: number) => y < sh + 3 ? 7.5 : 7.5 - (y - sh - 3) * 0.13;
+    const neck = (x: number, y: number) => y < sh + 3 && Math.abs(x) < 4 - (y - sh);
+    const from = R.parts;
+    R.shape(metal, -8, sh, 7, waist, (x, y) => Math.abs(x) <= hw(y) && !neck(x, y));
+    R.poly(metal, [-7, waist + 1, -0.5, waist + 1, -1, waist + 6, -9, waist + 6]);
+    R.poly(metal, [0.5, waist + 1, 7, waist + 1, 9, waist + 6, 1, waist + 6], { tone: 2 });
+    if (armored) R.rect(main, -2, waist + 1, 1, waist + 6);   // the job's colour between the skirt halves
+    if (suit.style !== 'plate') R.weave(metal, from, suit.style);
+    else R.rect(metal, 0, sh + 5, 0, waist - 2, { shade: 'flat', tone: 4, contour: false });
+    if (suit.gem) for (let y = sh; y < waist - 1; y++) {
+      const e = Math.floor(hw(y + 0.5) - 0.5);
+      R.px(edge, 4, -e - 1, y); R.px(edge, 2, e, y);
+      if (y < sh + 4) { const n = Math.max(0, 4 - (y - sh)); R.px(edge, 3, -n - 1, y); R.px(edge, 2, n, y); }
+    }
+    R.rect(L.sash ? acc : leather, -7, waist - 1, 6, waist, { shade: 'flat' });
+    R.rect(trim, -1, waist - 1, 0, waist, { shade: 'flat', contour: false, hl: true });
+    if (suit.gem) {
+      const g = R.addMat(suit.gem), y = sh + 5;
+      R.px(g, 4, -1, y); R.px(g, 3, 0, y, -1, y + 1); R.px(g, 1, 0, y + 1);
+    }
+  }
   // the head's shadow on the chest
   R.dim(-1, -6, sh, 5, sh, 2);
 
@@ -357,10 +390,12 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   };
   arm(sR, hR);
   arm(sL, hL);
-  if (L.pauldrons) {
-    const pm = warrior ? metal : armored ? metal : trim;
-    R.ell(pm, -8, sh + 1.5, 3.2, 2.4, { hl: true });
-    R.ell(pm, 7, sh + 1.5, 3.2, 2.4, { hl: true });
+  if (suit || L.pauldrons) {
+    const pm = suit ? R.addMat(suit.pads) : warrior ? metal : armored ? metal : trim;
+    const big = suit ? 0.8 : 0;
+    if (suit?.spikes) { R.poly(pm, [-8, sh, -12, sh + 1, -14, sh - 4], { hl: true }); R.poly(pm, [7, sh, 11, sh + 1, 13, sh - 4], { hl: true }); }
+    R.ell(pm, -8 - big, sh + 1.5, 3.2 + big, 2.4 + big, { hl: true });
+    R.ell(pm, 7 + big, sh + 1.5, 3.2 + big, 2.4 + big, { hl: true });
   }
   // scarf round the neck, a tail over the chest (not when it is pulled up as a mask)
   const scarfMask = L.scarf && L.head === 'mask';

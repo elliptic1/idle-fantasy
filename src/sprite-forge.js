@@ -478,7 +478,7 @@ function buildArmor(g, c) {
     }
     gem(g, CX, 10, t >= 6 ? 3 : 2, c.gem);
   }
-  c.parts = { style };
+  c.parts = { style, spikes: t >= 5, jewelled: t >= 4, mats: { body: mat, pads: pm } };
 }
 
 function buildRing(g, c) {
@@ -813,7 +813,9 @@ function build(seed, type, level, rarity, salt) {
   const mat = (k) => (k && c.dyed && k === c.dyed[0] ? c.dyed[1] : k);
   const hd = c.hd ? { ...c.hd, tier, level, mats: { metal: mat(c.metal), fit: mat(c.fit), wrap: mat(c.wrap), cloth: mat(cloth), gem: mat(c.gem), el: mat(c.elMat) }, dye: mat, shift: c.shift || [0, 0],
     glow: el ? ELEMENTS[el].glow : level >= 1000 ? PAL[c.gem][2] : null } : null;
-  return { size: N, pixels: out.px, kind: out.kind, name, noun: c.noun, level, tier, look: level, element: el, material: c.metal, parts: c.parts, hd,
+  // The suit a hero wears (art.ts heroDress): the icon's own body and pauldron ramps, re-dye included.
+  const suit = type === 'armor' ? { style: c.parts.style, spikes: c.parts.spikes, jewelled: c.parts.jewelled, body: PAL[mat(c.parts.mats.body)], pads: PAL[mat(c.parts.mats.pads)], gem: PAL[mat(c.gem)] } : null;
+  return { size: N, suit, pixels: out.px, kind: out.kind, name, noun: c.noun, level, tier, look: level, element: el, material: c.metal, parts: c.parts, hd,
     palette: { metal: PAL[c.metal], fit: PAL[c.fit], cloth: PAL[c.wrap === 'leather' ? cloth : c.wrap], gem: PAL[c.gem] } };
 }
 function pixHash(px) { let h = 2166136261; for (let i = 0; i < px.length; i += 1) { h ^= px[i]; h = Math.imul(h, 16777619); } return h >>> 0; }

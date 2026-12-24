@@ -26,6 +26,11 @@ export interface Dress {
   motif: number;
   cloak: null | { body: RGB[]; lining: RGB[]; len: number; wide: boolean; hem: boolean; stripe: boolean };
   style?: string;
+  /**
+   * Equipped body armour, drawn over whatever the outfit is (robe, tunic, gi) as the item's icon
+   * shows it: the suit in `metal`, its pauldrons, and at high tiers a gold edge and gem.
+   */
+  armor?: null | { style: 'chain' | 'scale' | 'plate'; pads: RGB[]; gem: RGB[] | null; spikes: boolean };
   /** Outfit dye (Purple Gems cosmetic, gems.ts DYES): replaces the job's main and accent colours. */
   dye?: { main: string; accent: string };
   /** The Armor row's tier (art.ts heroDress): picks the outfit stage (outfit.ts). Left out: rank does. */
@@ -388,6 +393,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const skin = b.mat(SKIN);
   const metal = b.mat(dress.metal);
   const metal2 = b.mat(shade(dress.metal, -1));
+  const suit = dress.armor ?? null;
+  const pad = suit ? b.mat(suit.pads) : metal, pad2 = suit ? b.mat(shade(suit.pads, -1)) : metal2;
   const leather = b.mat(LEATHER);
   const boot = b.mat(BOOT);
   const gold = b.mat(GOLD);
@@ -597,17 +604,20 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     }
   }
 
+  if (suit) wearSuit();
+
   // ---- near arms
   if (!P.farL) arm(-1);
   if (!P.farR) arm(1);
 
   // ---- pauldrons
-  if (L.pauldrons || look >= 2 || old && job < 2) {
-    const r = robe ? 1.9 : look >= 2 ? 2.6 : 2.3;
+  if (suit || L.pauldrons || look >= 2 || old && job < 2) {
+    const r = robe && !suit ? 1.9 : look >= 2 ? 2.6 : 2.3;
     for (const s of [-1, 1]) {
       const cx = s * 4.7 + lx, cy = T + 0.7;
-      b.ell(cx + s * 0.3, cy + 1.2, r * 0.85, r * 0.55, metal2);
-      b.ell(cx, cy, r, r * 0.78, metal);
+      if (suit?.spikes) b.poly([cx - s * 0.6, cy - r * 0.5, cx + s * r * 0.8, cy - r * 0.1, cx + s * (r + 0.7), cy - r - 0.7], pad, 0.8);
+      b.ell(cx + s * 0.3, cy + 1.2, r * 0.85, r * 0.55, pad2);
+      b.ell(cx, cy, r, r * 0.78, pad);
       b.dot(cx + s * 0.8, cy - 0.4, trim, 4, 1);
       if (look >= 3) b.line(cx - r * 0.8, cy + r * 0.5, cx + r * 0.8, cy + r * 0.5, trim, 3, px);
       if (look >= 6) b.dot(cx, cy - 0.2, gold, 4, Math.max(1, Math.round(k * 0.6)));
@@ -615,7 +625,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   }
 
   // ---- adult mantle
-  if (adult && !hasCape) {
+  if (adult && !hasCape && !suit) {
     b.poly([-5 + lx, T - 0.4, 5 + lx, T - 0.4, 5.8 + P.sway * 0.4, T + 4.4, -5.8 + P.sway * 0.4, T + 4.4], acc, (x, y) => 0.55 - x * 0.06 - (y - T) * 0.02 + 0.12 * Math.sin(x * 1.7 + ph));
     b.line(-5.8 + P.sway * 0.4, T + 4.2, 5.8 + P.sway * 0.4, T + 4.2, trim, 3, px);
   }
@@ -628,7 +638,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     b.z = ZC * 0.6;
     for (const s of [-1, 1]) b.dot(s * 2.4 + lx - (s > 0 ? px : 0), T + 0.2, gold, 4, Math.max(1, Math.round(k * 0.6)));
     b.z = ZC;
-    if (look >= 1 && job !== 2 && !robe) emblem(lx, T + 3, torsoMat);
+    if (look >= 1 && job !== 2 && !robe && !suit) emblem(lx, T + 3, torsoMat);
     b.z = 0;
   } else if (hasCape) {
     b.z = ZK;   // over the back: seen from behind turned, it swings to the near side
@@ -660,9 +670,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // emblem in the armour's trim on the cape
     if (look >= 1 && job !== 2) emblem(lx * 0.6 + sw * 0.3, T + 3.6, body);
     b.z = 0;
-  } else if (look >= 1 && job !== 2 && !robe) { b.z = ZS; emblem(lx, T + 3, torsoMat); b.z = 0; }
+  } else if (look >= 1 && job !== 2 && !robe && !suit) { b.z = ZS; emblem(lx, T + 3, torsoMat); b.z = 0; }
   // tabard over a plate back at the top ranks (no cape)
-  if (look >= 4 && !hasCape && !robe && !adult) {
+  if (look >= 4 && !hasCape && !robe && !adult && !suit) {
     b.z = ZS;
     b.poly([-2.6 + lx, T + 0.6, 2.6 + lx, T + 0.6, 2.8 + P.sway * 0.4, Wt + 2.6, -2.8 + P.sway * 0.4, Wt + 2.6], trim, (x, y) => 0.55 - x * 0.07 - (y - T) * 0.015, { rim: true });
     b.line(-2.8 + P.sway * 0.4, Wt + 2.4, 2.8 + P.sway * 0.4, Wt + 2.4, gold, 3, px);
@@ -1293,6 +1303,43 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     }
   }
 
+  /** Chain links or scale rows over the suit's metal (plate stays smooth). */
+  function suitTexture() {
+    if (suit!.style === 'plate') return;
+    const chain = suit!.style === 'chain';
+    b.tex(-7, T, 14, Wt - T + 4, metal, (gx, gy, s) => chain ? ((gx + gy) & 1 ? Math.max(1, s - 1) : s) : (gy % 3 === 0 ? Math.max(1, s - 1) : (gx + (gy / 3 | 0)) % 4 === 0 ? Math.min(4, s + 1) : s));
+  }
+
+  /** The equipped body armour over the torso, from the front or behind: suit, split skirt, belt, gold edge, gem. */
+  function wearSuit() {
+    const w = lx * 0.6, edge = suit!.gem ? gold : metal2;
+    b.poly([-4.5 + lx, T + 0.4, -2.2 + lx, T, 2.2 + lx, T, 4.5 + lx, T + 0.4, 4 + w, Wt, -4 + w, Wt], metal, roundLum(lx, 4.5, T, 8));
+    for (const s of [-1, 1]) b.poly([s * 0.3 + w, Wt, s * 4 + w, Wt, s * 4.8 + w, Wt + 2.8, s * 0.6 + w, Wt + 2.8], metal, (x) => 0.5 - x * 0.06);
+    if (heavy && job !== 0) b.poly([-1.1 + w, Wt, 1.1 + w, Wt, 1.3 + w, Wt + 3, -1.3 + w, Wt + 3], main, 0.55);   // the job's colour between the skirt halves
+    suitTexture();
+    for (const s of [-1, 1]) b.line(s * 4.1 + lx - (s > 0 ? px : 0), T + 0.8, s * 3.7 + w - (s > 0 ? px : 0), Wt - 0.8, edge, s < 0 ? 3 : 2, px);
+    b.rect(-4 + w, Wt - 0.6, 8, 1, L.sash ? acc : leather, 2);
+    b.z = ZS;
+    if (front) for (const s of [-1, 1]) b.line(s * 2.2 + lx, T + 0.2, lx, T + 1.6, edge, s < 0 ? 3 : 2, px);
+    if (suit!.style === 'plate') b.line(lx, T + 1.8, w, Wt - 1, metal, front ? 4 : 1, px);
+    if (front) {
+      b.rect(-0.65 + w, Wt - 0.7, 1.3, 1.2, trim, 3);
+      if (suit!.gem) b.dot(lx - px, T + 2.8, b.mat(suit!.gem), 3, Math.max(2, Math.round(k * 0.9)));
+    }
+    b.z = 0;
+  }
+
+  /** The same suit in profile (D: half the body's depth). */
+  function wearSuitSide(D: number) {
+    const w = lx * 0.6, edge = suit!.gem ? gold : metal2;
+    b.poly([lx - D, T + 0.4, lx + D - 0.6, T, lx + D + 0.4, T + 2.6, w + D, Wt, w - D, Wt, lx - D - 0.2, T + 3], metal, roundLum(lx + 0.4, D + 0.4, T, 8));
+    b.poly([w - D, Wt, w + D, Wt, w + D + 0.8, Wt + 2.8, w - D - 0.8, Wt + 2.8], metal, (x) => 0.5 - x * 0.04);
+    suitTexture();
+    b.line(lx + D - 0.6, T + 0.4, w + D - 0.4, Wt - 0.8, edge, 3, px);
+    b.rect(w - D, Wt - 0.6, 2 * D, 1, L.sash ? acc : leather, 2);
+    b.rect(w + D - 1.1, Wt - 0.7, 1.1, 1.2, trim, 3);
+  }
+
   /**
    * The whole hero in profile, facing +x (walking right; walking left mirrors it). Back to front:
    * cape, far arm, far leg, near leg, torso and belt, near arm, near pauldron, scarf, head.
@@ -1385,19 +1432,21 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       else b.limb(lx * 0.6 - D + 0.2, Wt, lx * 0.6 - D - 0.8 + walkSway * 0.6, Wt + 2.8, 0.5, acc);
       if (heavy && job !== 0) b.poly([lx * 0.6 - D + 0.2, Wt + 0.3, lx * 0.6 + D - 0.2, Wt + 0.3, D + 0.2, Wt + 2.3, -D - 0.2, Wt + 2.1], metal, (x) => 0.5 - x * 0.04);
     }
-    if (look >= 4 && !hasCape && !robe && !adult) {
+    if (suit) wearSuitSide(D);
+    if (look >= 4 && !hasCape && !robe && !adult && !suit) {
       b.poly([lx + D - 1.2, T + 0.6, lx + D - 0.1, T + 0.8, D + 0.2, Wt + 2.6, D - 1.4, Wt + 2.6], trim, 0.5, { rim: true });
     }
     // ---- near arm, pauldron, mantle
     armSide(P.hr, true);
-    if (L.pauldrons || look >= 2 || old && job < 2) {
-      const r = robe ? 1.9 : look >= 2 ? 2.6 : 2.3, cx = lx + 0.2, cy = T + 0.7;
-      b.ell(cx, cy + 1.2, r * 0.75, r * 0.55, metal2);
-      b.ell(cx, cy, r * 0.9, r * 0.78, metal);
+    if (suit || L.pauldrons || look >= 2 || old && job < 2) {
+      const r = robe && !suit ? 1.9 : look >= 2 ? 2.6 : 2.3, cx = lx + 0.2, cy = T + 0.7;
+      if (suit?.spikes) b.poly([cx - 1, cy - r * 0.4, cx + 0.8, cy - r * 0.4, cx - 0.7, cy - r - 1], pad, 0.8);
+      b.ell(cx, cy + 1.2, r * 0.75, r * 0.55, pad2);
+      b.ell(cx, cy, r * 0.9, r * 0.78, pad);
       b.dot(cx + 0.4, cy - 0.4, trim, 4, 1);
       if (look >= 3) b.line(cx - r * 0.7, cy + r * 0.5, cx + r * 0.7, cy + r * 0.5, trim, 3, px);
     }
-    if (adult && !hasCape) {
+    if (adult && !hasCape && !suit) {
       b.poly([lx - D - 0.4, T - 0.4, lx + D, T - 0.4, lx + D + 0.4, T + 3.6, lx - D - 1.4 + walkSway * 0.4, T + 4.4], acc, 0.5);
       b.line(lx - D - 1.4 + walkSway * 0.4, T + 4.2, lx + D + 0.4, T + 3.6, trim, 3, px);
     }
@@ -1438,7 +1487,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // the back
     b.poly([-4.3, top, 4.3, top, 4.6, bot, -4.6, bot], robe ? main : torsoMat, roundLum(0, 4.6, top, 6));
     if (robe) b.poly([-4.6, bot - 2, 4.6, bot - 2, 5.6, -0.6, -5.4, -0.4], main, (x) => 0.45 - x * 0.06 + 0.1 * Math.sin(x * 1.8));
-    if (heavy && job !== 0) {
+    if (suit || heavy && job !== 0) {
       b.poly([-3.1, top + 0.5, 3.1, top + 0.5, 3.3, bot - 0.8, -3.3, bot - 0.8], metal, roundLum(0, 3.3, top, 5));
       b.line(0, top + 0.6, 0, bot - 1, metal, 4, px);
     }
@@ -1448,7 +1497,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       b.poly([-4.2, top - 0.3, 4.2, top - 0.3, 6.6, bot + 0.6, 3.4, bot + 1.6, 0, bot + 0.9, -3.6, bot + 1.8, -6.8, bot + 0.4], body, (x, y) => 0.55 - x * 0.05 + 0.16 * Math.sin(x * 1.6) - (y - top) * 0.01);
       for (const f0 of [-2.6, 0, 2.6]) b.line(f0 * 0.7, top + 1, f0 * 1.4, bot + 0.8, body, 1, px);
     }
-    if (L.pauldrons || look >= 2) for (const s of [-1, 1]) b.ell(s * 4.4, top + 0.4, 2.1, 1.4, metal);
+    if (suit || L.pauldrons || look >= 2) for (const s of [-1, 1]) b.ell(s * 4.4, top + 0.4, 2.1, 1.4, pad);
     // head, turned down at the top
     b.cyl(-1, top - 1.2, 2, 1.4, skin);
     head(0.3, top - 3.2);
