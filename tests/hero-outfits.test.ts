@@ -8,7 +8,10 @@ import assert from 'node:assert/strict';
 (globalThis as any).document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => ({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: any) => { c.img = img; } }) }; return c; } };
 
 const { heroLook, classness, outfitStage } = await import('../src/outfit');
-const { heroDress } = await import('../src/art');
+const { heroDress: dressAt, isChristmas } = await import('../src/art');
+/** An ordinary day, so these tests also pass on December 25 (Santa hats, below). */
+const JUNE = new Date(2026, 5, 1, 12).getTime(), XMAS = new Date(2026, 11, 25, 12).getTime();
+const heroDress = (g: Parameters<typeof dressAt>[0], h: number) => dressAt(g, h, JUNE);
 const { buildHeroHD, POSE } = await import('../src/hero-hd');
 const { buildFront } = await import('../src/hero-front');
 const { newGame } = await import('../src/economy');
@@ -115,6 +118,28 @@ test('equipped body armour is worn as its icon shows it, by robed jobs too, in t
       const worn = (rgba: Uint8ClampedArray, where: string) => assert.ok(cols.some(c => colours(rgba).has(c)), `${name}: ${where} shows the ${part}`);
       worn(buildFront(j, { dress }).rgba, 'portrait');
       for (const v of ['back', 'front', 'side', 'front3', 'back3'] as const) worn((buildHeroHD(j, POSE.IDLE, dress, false, 2, v) as any).c.img.data, `${v} view`);
+    }
+  }
+});
+
+test('Christmas Day: every job at every tier wears a Santa hat in the portrait and every world view, and only that day', () => {
+  assert.ok(!isChristmas(new Date(2026, 11, 24, 23, 59, 59).getTime()));
+  assert.ok(isChristmas(new Date(2026, 11, 25, 0, 0, 0).getTime()));
+  assert.ok(isChristmas(new Date(2027, 11, 25, 23, 59, 59).getTime()));
+  assert.ok(!isChristmas(new Date(2026, 11, 26, 0, 0, 0).getTime()));
+  assert.ok(!isChristmas(new Date(2026, 10, 25, 12).getTime()));
+  for (let j = 0; j < JOBS.length; j++) for (const t of [1, 3, 5]) {
+    const g = newGame();
+    g.heroes[0].job = j; g.gear[1].tier = t; g.gear[2].tier = t;
+    const plain = dressAt(g, 0, JUNE), santa = dressAt(g, 0, XMAS), name = `${JOBS[j].name} tier ${t}`;
+    assert.notEqual(santa.key, plain.key, `${name}: its own cache key, so the hats come and go at midnight`);
+    const a = heroLook(j, plain).look, b = heroLook(j, santa).look;
+    assert.deepEqual({ ...b, head: a.head }, a, `${name}: only the headgear changes`);
+    assert.equal(b.head, 'santa');
+    assert.notDeepEqual(buildFront(j, { dress: santa }).rgba, buildFront(j, { dress: plain }).rgba, `${name}: portrait`);
+    for (const adult of [false, true]) for (const v of ['back', 'front', 'side', 'front3', 'back3'] as const) {
+      const px = (d: typeof santa) => (buildHeroHD(j, POSE.IDLE, d, adult, 2, v) as any).c.img.data;
+      assert.notDeepEqual(px(santa), px(plain), `${name}: ${v} view`);
     }
   }
 });

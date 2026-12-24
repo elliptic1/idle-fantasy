@@ -2,6 +2,7 @@
 // sprites are composed from lit primitives on a small grid (4-shade ramps, Bayer
 // dithering, selective dark outlines), rendered once to offscreen canvases and cached.
 import { DYES, dyeOf } from './gems';
+import { localCalendar } from './quests/calendar';
 import { generate } from './sprite-forge.js';
 import { gearLevel, gearType, jobs, type Game, type Row } from './economy';
 import { JOBS, jobOf } from './jobs/data';
@@ -126,7 +127,17 @@ function strHash(s: string) {
 }
 
 const dressCache = new Map<string, Dress>();
-export function heroDress(g: Game, h: number): Dress {
+export function heroDress(g: Game, h: number, now = Date.now()): Dress {
+  const d = outfitDress(g, h);
+  return isChristmas(now) ? remember(santaCache, d.key, 64, () => ({ ...d, key: `${d.key}|santa`, santa: true })) : d;
+}
+/** December 25 by the device's own calendar: the whole party wears Santa hats (Todd 2026-12-24). */
+export function isChristmas(ms: number) {
+  const { m, d } = localCalendar(ms);
+  return m === 11 && d === 25;
+}
+const santaCache = new Map<string, Dress>();
+function outfitDress(g: Game, h: number): Dress {
   const base = gearDress(g, h);
   // Purple Gems dye (t378u): same armour, the outfit in the chosen colours.
   const d = dyeOf(g, h), dye = d === null ? undefined : DYES[d];
@@ -480,10 +491,18 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
       b.rect(-4, hy - 2, 8, 1, trimC, 3);
       for (const x of [-3, 0, 3]) b.rect(x, hy - 4, 1, 2, trimC, 4);
       break;
+    case 'santa': {
+      const crimson = b.mat(CRIMSON), white = b.mat(WHITE);
+      hairBack();
+      b.poly([4, hy - 2, 3, hy - 6, 0, hy - 8, -4, hy - 7, -7 + sway * 0.5, hy - 2, -4, hy - 3], crimson, 0.55);
+      b.rect(-4, hy - 3, 8, 2, white, 3);
+      b.rect(-8 + sway * 0.5, hy - 2, 2, 2, white, 4);
+      break;
+    }
     default:
       hairBack();
   }
-  if (adult) {
+  if (adult && L.head !== 'santa') {
     // a crest / gem on the headgear marks the grown-up form
     b.dot(0, hy - 5, gold, 4, 1);
     b.dot(0, hy - 6, trimC, 4, 0);
@@ -496,7 +515,7 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
  * outfit.ts; the caster's top-tier cloak only exists in the look specs), look specs otherwise.
  */
 function buildAny(job: number, p: number, dress: Dress = PLAIN, adult = false) {
-  if (adult || job >= 4) return buildJobHero(job, p, dress, adult);
+  if (adult || job >= 4 || dress.santa) return buildJobHero(job, p, dress, adult);
   const O = heroLook(job, dress);
   if (O.idJob < 0 || (O.look.cape && !jobOf(job).look.cape)) return buildJobHero(job, p, dress);
   return buildHero(job, p, O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak });

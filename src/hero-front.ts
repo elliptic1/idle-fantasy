@@ -443,6 +443,15 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
       }
       break;
     }
+    case 'santa': {
+      // Christmas Day: red cloth folded over to the viewer's right, a white bobble and a fluffy band
+      hairCap(style === 'swept' ? () => 0 : fringe, sideLen);
+      R.poly(crimson, [-10, cy - 7, -9, cy - 13, -4, cy - 18, 3, cy - 19, 10, cy - 16, 15, cy - 8 + b, 11, cy - 7 + b, 9, cy - 11, 9, cy - 7], { hl: true });
+      R.limb(crimson, 2, cy - 15, 8, cy - 12, 0.5, { shade: 'flat', tone: 2, contour: false });
+      R.ell(white, 13, cy - 5 + b, 3, 3, { hl: true });
+      R.ell(white, -0.5, cy - 7, 12, 2.6, { hl: true });
+      break;
+    }
     case 'bandana': {
       hairCap(fringe, 2);
       R.rect(acc, -11, cy - 6, 10, cy - 4, { hl: true });

@@ -42,7 +42,7 @@ export type AiRule = AbilityKind;
 
 export type Anim = 'slash' | 'thrust' | 'stab' | 'bolt' | 'flurry' | 'smash' | 'shoot' | 'jump' | 'strum' | 'spin' | 'iai';
 export type BodyKind = 'heavy' | 'light' | 'robe' | 'gi';
-export type HeadKind = 'hood' | 'hat' | 'horned' | 'plume' | 'dragon' | 'bandana' | 'feather' | 'straw' | 'turban' | 'mask' | 'circlet' | 'wide' | 'crown' | 'hair';
+export type HeadKind = 'hood' | 'hat' | 'horned' | 'plume' | 'dragon' | 'bandana' | 'feather' | 'straw' | 'turban' | 'mask' | 'circlet' | 'wide' | 'crown' | 'hair' | 'santa';
 
 export interface JobLook {
   main: string; accent: string; hair: string; trim: string;

@@ -88,6 +88,8 @@ const cache = new Map<string, HeroLook>();
  */
 export function heroLook(job: number, dress?: Dress | null): HeroLook {
   const J = jobOf(job), full = J.look;
+  // Christmas Day: a Santa hat in place of whatever is on the head, the rest of the outfit as earned
+  if (dress?.santa) { const o = heroLook(job, { ...dress, santa: false }); return { ...o, look: { ...o.look, head: 'santa' } }; }
   if (!dress || dress.full) return { look: full, stage: 4, idJob: job, cloak: dress?.cloak ?? null, robeCape: false };
   const stage = outfitStage(dress.tier ?? dress.rank + 1);
   const key = `${job}|${stage}`;

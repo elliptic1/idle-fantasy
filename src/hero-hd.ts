@@ -37,6 +37,8 @@ export interface Dress {
   tier?: number;
   /** Draw the job's finished outfit whatever the rank (NPCs, the title splash): outfit.ts heroLook. */
   full?: boolean;
+  /** Christmas Day (art.ts heroDress): a Santa hat instead of the outfit's headgear. */
+  santa?: boolean;
 }
 
 /** Extra height (units) of a grown-up (class-changed) hero. Same as art.ts ADULT_LIFT. */
@@ -705,7 +707,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
   b.cyl(lx - 1, T - 1.6, 2, 2, skin);
   if (front) headFront(hx, hy); else head(hx, hy);
-  if (adult) {
+  if (adult && L.head !== 'santa') {
     // a crest gem on the headgear marks the grown-up form
     b.dot(hx, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
     b.dot(hx, hy - 5.5, trim, 4, 1);
@@ -803,6 +805,19 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     b.line(hx - 4.3, hy + 1.35, hx + 4.3, hy + 1.35, dark, 2, px);
     if (look >= 3) b.line(hx - 0.5, hy - 4.2, hx - 0.5, hy, trim, 3, px);
     if (look >= 5) b.dot(hx, hy - 1.6, gold, 4, Math.max(1, Math.round(k * 0.8)));
+  }
+
+  /**
+   * Santa hat (Christmas Day): red cloth over the crown, folded over to side d with a white bobble
+   * on the end, and a fluffy white band. d: +1 falls to screen-right, -1 to screen-left.
+   */
+  function santaHat(hx: number, hy: number, d: number) {
+    const sw = P.hair * 0.6, up = P.hairUp * 0.5;
+    const tx = hx + d * 6 + sw, ty = hy - 2.6 - up;
+    b.poly([hx - d * 4, hy - 2, hx - d * 3.4, hy - 5, hx - d * 1.2, hy - 7.6, hx + d * 1.8, hy - 8, hx + d * 4.6, hy - 6.4, tx + d * 0.7, ty, tx - d * 0.9, ty, hx + d * 3.9, hy - 4, hx + d * 4, hy - 2], crimson, (x, y) => 0.6 - (x - hx) * 0.06 - (y - hy + 5) * 0.03);
+    b.line(hx + d * 0.6, hy - 6.6, hx + d * 3.6, hy - 4.6, crimson, 1, px);   // the fold
+    b.ell(tx, ty + 0.6, 1.4, 1.4, white, { bias: 0.15 });
+    b.ell(hx, hy - 2.1, 4.7, 1.25, white, { bias: 0.15 });
   }
 
   function head(hx: number, hy: number) {
@@ -940,6 +955,11 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.dot(hx, hy - 2, crimson, 4, Math.max(1, Math.round(k * 0.6)));
         break;
       }
+      case 'santa':
+        hairCap(hx, hy, hk === 'none' || hk === 'spiky' ? 'short' : hk);   // no spikes through the cloth
+        if (hk === 'pony' || hk === 'long') hairMass(hx, hy, hk);
+        santaHat(hx, hy, -1);
+        break;
       default:
         hairMass(hx, hy, hk);
         hairCap(hx, hy, hk);
@@ -1157,6 +1177,10 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.dot(hx, hy - 2.6, crimson, 4, Math.max(1, Math.round(k * 0.6)));
         b.z = 0;
         break;
+      case 'santa':
+        skull(); hairFront(hx, hy, hk === 'none' || hk === 'spiky' ? 'short' : hk); eyes();
+        santaHat(hx, hy, 1);
+        break;
       default:
         skull(); hairFront(hx, hy, hk === 'none' ? 'short' : hk); eyes();
     }
@@ -1203,6 +1227,10 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         b.limb(hx - 3.9, hy - 1.4, hx - 6 + sw, hy + 0.6 - up, 0.5, acc);
         b.limb(hx - 3.9, hy - 1.2, hx - 5.2 + sw * 0.7, hy + 2.2 - up, 0.45, acc);
         if (look >= 3) b.line(hx - 3.4, hy - 3, hx + 3.2, hy - 2.6, metal, 3, px * 2);
+        break;
+      case 'santa':
+        skull(); hairSide(hx, hy, hk === 'none' || hk === 'spiky' ? 'short' : hk); ear(); eyes();
+        santaHat(hx - 0.2, hy, -1);
         break;
       case 'hood':
         b.poly([hx - 4.8, hy + 2.2, hx + 3.6, hy + 2.2, hx + 4.2, hy + 5.2, hx - 5.8 + P.sway * 0.5, hy + 5.6], main, 0.45);
@@ -1463,7 +1491,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     // ---- neck and head
     b.cyl(lx - 0.6, T - 1.6, 2, 2, skin);
     headSide(hx, hy);
-    if (adult) b.dot(hx + 0.4, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
+    if (adult && L.head !== 'santa') b.dot(hx + 0.4, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
   }
 
   // ---- knocked out: face down and sprawled, seen from behind and above (foreshortened)
