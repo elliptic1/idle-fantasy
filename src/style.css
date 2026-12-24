@@ -337,7 +337,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   background: #5a7ae8; box-shadow: inset 0 0 0 var(--px) var(--gold), inset 0 0 0 calc(2 * var(--px)) #2a3a9a;
 }
 .tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: calc(-3 * var(--px)); }
-.tab.needs:not(.selected) { box-shadow: inset 0 0 0 var(--px) #ff9a52; }
 /* Something to do on this tab (main.ts setReady, quests ui): the label turns yellow. No pips. */
 .tab.ready:not(.selected) { color: var(--gold-hi); }
 

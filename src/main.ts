@@ -702,7 +702,7 @@ function refreshHud() {
   if (back) campBtn.querySelector('span')!.textContent = `Fall back to ${back.name} · free`;
   encounter.classList.toggle('boss', s.boss);
   // Yellow tab labels: something to spend on or a found item to equip, only from afford.ts (the same
-  // checks the buttons use). Farm mode outlines the tabs (.needs) but never fakes a ready label.
+  // checks the buttons use). Farm mode never fakes a ready label.
   const need = world.needsUpgrades;
   const can = affordable(game);
   const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
@@ -711,8 +711,6 @@ function refreshHud() {
   if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
   else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
   if (hintTimer && performance.now() > hintTimer) hideHint();
-  byId('heroes').classList.toggle('needs', need);
-  byId('gear').classList.toggle('needs', need);
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
   // [jobs] unlocks as soon as they are met, spending Star Shards where a job costs any
   const spentBefore = jobsState(game).attuned;
