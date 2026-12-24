@@ -9,7 +9,7 @@ import { homeOf, placesOf, STARFORGE_ID } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
 import { freshWorld } from '../src/bigworld/migrate';
 import {
-  AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, NEVER_BIOMES, parkNear, pathTiles, planTrip, STORM_MARGIN, stormAt, storms,
+  AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, NEVER_BIOMES, parkNear, pathTiles, planTrip, STOP_RANGE, stopLanding, STORM_MARGIN, stormAt, storms,
   STORY_WALK, TOWN_CLEAR, WALK_IN,
 } from '../src/bigworld/airship';
 import { airshipEta, etaSeconds, IDLE_PACE } from '../src/bigworld/travel';
@@ -352,6 +352,37 @@ test('ground tap in flight pauses for a walk, then boards for the original route
   for (let i = 0; i < 600 && !save.flight; i++) w.update(0.25, 0);
   assert.ok(save.flight);
   assert.deepEqual(save.dest, onward);
+});
+
+test('ground tap in flight lands by the tap in any country, and says so when it cannot', () => {
+  const { g, w, W, toasts } = liveWorld();
+  const save = g.world!, seed = g.seed, pl = planet(seed);
+  save.vehicles = { ...ALL };
+  const towns = placesOf(seed).filter(q => q.kind === 'town');
+  // Mid-flight spots all over the world where the trip planner's landing is far off.
+  const spots = towns.slice(0, 80).map((q, i) => walk(q.p, tangent(q.p, towns[(i * 13 + 5) % towns.length].p), 3000).p)
+    .filter(p => tiles(p, bestLanding(seed, p, ALL, { exact: false })!.p) > 1000);
+  const wood = spots.find(p => biomeAt(seed, p, pl.spawn, pl.seaLevel) === BIOME.Forest && stopLanding(seed, p))!;
+  const sea = spots.find(p => WATER[terrain(seed, p)] && !stopLanding(seed, p))!;
+  assert.ok(wood && sea);
+  const fly = (p: V3) => {
+    const to = towns[40].p;
+    save.p = p; save.f = tangent(p, to);
+    save.dest = { id: 'far', name: 'Far', p: to };
+    W.takeOff(to, 'Far', to, [to]);
+    W.flight.alt = 1; W.flight.phase = 1;
+  };
+  fly(sea);
+  assert.ok(w.tap(90, 250));   // on the airship itself: land right here
+  assert.equal(save.dest?.id, 'far', 'flies on over open sea');
+  assert.match(toasts.at(-1)!.title, /Nowhere to land/);
+  fly(wood);
+  assert.ok(w.tap(90, 250));
+  assert.ok(save.dest?.stop);
+  for (let i = 0; i < 400 && save.flight; i++) w.update(0.25, 0);
+  assert.ok(save.airship, 'down within 100 seconds');
+  assert.ok(tiles(save.airship!.p, wood) <= STOP_RANGE + 30);
+  assert.equal(landingVeto(seed, save.airship!.p), null);
 });
 
 test('offline: a saved ground stop counts down once before resuming the same flight', () => {

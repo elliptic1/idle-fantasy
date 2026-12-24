@@ -258,6 +258,25 @@ function searchLanding(seed: number, to: V3, v: Vehicles | undefined, o: Landing
   found.sort((a, b) => a.walk - b.walk);
   return found[0] ?? null;
 }
+/** A stop the player taps for in flight lands within this many tiles of the tap (past a WALK_IN approach), or not at all. */
+export const STOP_RANGE = 340;
+/**
+ * The landing for a stop tapped in flight: the clear spot nearest the tap, in any country (a forest
+ * clearing will do: the party gets off right there), or null when there is none within STOP_RANGE.
+ * bestLanding is for trips: it holds out for grassland up to LAND_FAR away, hours of flying.
+ */
+export function stopLanding(seed: number, to: V3): V3 | null {
+  const f = tangent(to, Math.abs(to[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]), sea = planet(seed).seaLevel;
+  const near = keepouts(seed).filter(k => angle(k.p, to) * RADIUS < STOP_RANGE + k.r + 10);
+  for (let r = 0; r <= STOP_RANGE; r += r < LAND_SEARCH ? 6 : 12) {
+    const n = r ? Math.max(6, Math.round(2 * Math.PI * r / (r < LAND_SEARCH ? 8 : 20))) : 1;
+    for (let k = 0; k < n; k++) {
+      const p = r ? walk(to, rot(to, f, (k + (r / 6) * 0.37) * 2 * Math.PI / n), r).p : to;
+      if (coarseElevation(seed, p) >= sea && landingVeto(seed, p, near) === null) return p;
+    }
+  }
+  return null;
+}
 /** Rotate tangent f about the normal p by `a` radians. */
 function rot(p: V3, f: V3, a: number): V3 {
   const c = Math.cos(a), s = Math.sin(a), r = cross(p, f);

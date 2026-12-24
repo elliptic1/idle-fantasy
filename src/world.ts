@@ -63,7 +63,7 @@ import { advanceExplore, coverage, EXPLORE_GO, exploreDone, newExplore, type Exp
 import { flood, lineClear, planRoute, slopeCost, type Flood } from './bigworld/path';
 import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
-import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, planTrip, stormAt, type Trip } from './bigworld/airship';
+import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
 import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, type DeckScene } from './bigworld/deck';
@@ -4229,16 +4229,33 @@ export class World {
     const t = this.tripTo(d, ship);
     return t.fly && t.land ? ship : null;
   }
-  private airshipStop(p: V3, name: string) {
-    const w = this.game.world!, fl = this.flight!;
+  /** A tap in flight: set down by the tapped ground (a tap on the airship or below it: right here). False on the sky. */
+  private airshipTap(x: number, y: number): boolean {
+    const q = this.groundAt(x, y) ?? (y > PARTY_Y - 34 ? this.pos : null);
+    if (!q) return false;
+    this.airshipStop(q);
+    return true;
+  }
+  private airshipStop(asked: V3) {
+    const w = this.game.world!, fl = this.flight!, seed = this.game.seed;
+    // Already descending: onto the confirmed ground.
+    const land = fl.phase === 2 ? fl.land! : stopLanding(seed, asked);
+    if (!land) {
+      this.signals.toast({ title: 'Nowhere to land there', detail: 'The airship needs a clear patch of open ground. It flies on: tap again over open land.' });
+      return;
+    }
     const onward = w.dest?.stop?.onward ?? w.explore?.after ?? w.dest
       ?? { id: spotId(fl.to), name: fl.name, p: fl.to };
+    const spot = spotAt(seed, land), name = spot ? spotName(spot) : 'open ground';
     w.explore = undefined;
-    w.dest = { id: 'airship-stop', name, p, stop: { seconds: 45, onward } };
-    fl.manual = false;
-    if (fl.phase !== 2) this.reroute(p, name);
-    else w.dest.p = fl.land ?? this.pos;  // already descending onto confirmed ground
-    this.signals.toast({ title: 'Stopping to explore', detail: 'The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.' });
+    w.dest = { id: 'airship-stop', name, p: land, stop: { seconds: 45, onward } };
+    fl.manual = false; fl.idle = false;
+    if (fl.phase !== 2) {
+      fl.to = land; fl.name = name; fl.land = land; fl.route = flightPath(seed, this.pos, land); fl.checked = false;
+      w.flight = { to: land, name, land, route: fl.route };
+    }
+    const secs = Math.round(pathTiles(this.pos, fl.route) / (SPEED * AIR_SPEED));
+    this.signals.toast({ title: 'Stopping to explore', detail: `${secs > 10 ? `Landing in about ${secs} seconds. ` : ''}The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.` });
   }
 
   /** Resume a flight if possible. With no long journey, fly on to a nearby place. */
@@ -6645,12 +6662,16 @@ export class World {
       return true;
     }
     if (y < 44) return false;
+    if (this.flight) {
+      if (!this.airshipTap(x, y)) return false;
+      this.signals.sound('select');
+      return true;
+    }
     const q = this.groundAt(x, y);
     if (!q) return false;
     const spot = spotAt(this.game.seed, q, this.pos);
     if (!spot) return false;
-    if (this.flight) this.airshipStop(spot.p, spotName(spot));
-    else this.walkTo(spotId(spot.p), spotName(spot), spot.p);
+    this.walkTo(spotId(spot.p), spotName(spot), spot.p);
     this.signals.sound('select');
     return true;
   }
@@ -6805,6 +6826,7 @@ export class World {
     }
     // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
     if (this.scout.level > 0.5) return this.scoutTap(x, y);
+    if (this.flight) return this.airshipTap(x, y);
     // Only the ground well above the party steers (taps on the party and the HUD band stay free).
     // A tap on the party itself lets go of a held heading (steerhold.ts).
     if (this.hold && Math.abs(x - VIEW_X) <= 26 && y >= PARTY_Y - 34 && y <= PARTY_Y + 14) return this.cancelSteerHold();
@@ -6821,8 +6843,7 @@ export class World {
     const name = t >= 0
       ? (WATER[t] ? 'the water' : t === Tile.Mountain || t === Tile.Cliff || t === Tile.Snow ? 'the peaks' : t === Tile.Forest ? 'the forest' : t === Tile.Road ? 'the road' : 'over there')
       : c?.water ? 'the coast' : c?.mountain ? 'the peaks' : c?.forest ? 'the forest' : 'the far lands';
-    if (this.flight) this.airshipStop(q, name);
-    else this.headToward(q, name, !!this.game.world!.dest?.stop, {});
+    this.headToward(q, name, !!this.game.world!.dest?.stop, {});
     return true;
   }
 
