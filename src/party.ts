@@ -44,7 +44,8 @@ import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
 import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
-import { frontCanvas, frontImage, type FrontPose } from './hero-front';
+import { frontCanvas, frontImage } from './hero-front';
+import type { MoveFrame } from './ui/heroMoves';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
 import type { Facing } from './walk-facing';
 
@@ -945,46 +946,39 @@ const P_ARM_L = (p: number) => p === 5 ? 1 : p === 4 ? -6 : [1, 0, -1, 0][p] ?? 
 // ---- hero ------------------------------------------------------------------------------------
 /** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic; -2: the hi-res idle breath). */
 let portraitP = -1;
-export type PortraitPose = 'idle' | 'attack' | 'victory';
 /** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
 export const PORTRAIT_BOX = { w: 64, h: 64, footX: 32, footY: 58 } as const;
 /**
  * Hero i for the Hero status screen, facing the camera (hero-front.ts, docs/art-style.md): the
  * job's look, armour rank, dye and cloak from heroDress, the equipped weapon and shield icons in
  * hand (bow / harp jobs hold their prop). Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
- * PORTRAIT_BOX-sized canvas at BASE pixels per unit: one sprite pixel per backing pixel). `t` is
- * 0..1 through a tapped attack / victory pose; idle breathes and blinks.
+ * PORTRAIT_BOX-sized canvas at BASE pixels per unit: one sprite pixel per backing pixel). `m` is
+ * the frame of a tapped move (ui/heroMoves.ts; the stage applies its lift and dx); without one the hero
+ * breathes and blinks.
  */
-export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, pose: PortraitPose = 'idle', t = 0) {
+export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, m: MoveFrame | null = null) {
   const job = g.heroes[i].job, adult = isPromoted(g, i), dress = heroDress(g, i);
   const prop = jobOf(job).look.prop ?? null;
-  const shield = gearType(g, i * 3 + 1) === 'shield';
-  let fp: FrontPose = 'idle', lift = 0, angle = 0;
-  if (pose === 'attack') {
-    if (t < 0.35) { fp = 'raise'; angle = -Math.PI / 4; }
-    else if (t < 0.8) { fp = 'strike'; angle = Math.PI / 2; }
-  } else if (pose === 'victory') {
-    fp = Math.floor(t * 6) % 2 ? 'cheer' : 'raise'; angle = -Math.PI / 4;
-    lift = Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 6);
-  }
-  const still = reduceMotion || pose !== 'idle';
-  const frame = still ? 0 : Math.floor(((clock / 2.2 + i * 0.27) % 1) * 4);
-  const blink = !still && (clock + i * 1.3) % 3.7 < 0.13;
-  const opts = { frame, blink, pose: fp, adult, dress, weapon: prop, shield: false };
+  const shield = gearType(g, i * 3 + 1) === 'shield' && !m?.stow;
+  const still = reduceMotion || !!m;
+  const frame = m ? m.frame : still ? 0 : Math.floor(((clock / 2.2 + i * 0.27) % 1) * 4);
+  const blink = m ? m.blink : !still && (clock + i * 1.3) % 3.7 < 0.13;
+  const opts = { frame, blink, pose: m?.pose, nod: m?.nod, crouch: m?.crouch, adult, dress, weapon: prop, shield: false };
   const img = frontImage(job, opts), body = frontCanvas(job, opts);
   const r = resOf(ctx);
   ctx.save();
   ctx.scale(1 / r, 1 / r);   // sprite pixels from here on
-  ctx.translate(0, -lift);
   ctx.imageSmoothingEnabled = false;
-  box(ctx, '#00000038', -12, -2, 24, 4);
+  if (!m?.lift) box(ctx, '#00000038', -12, -2, 24, 4);
+  // a turning body, never quite edge-on (it would vanish for a frame)
+  if (m && m.turn !== 1) ctx.scale(Math.abs(m.turn) < 0.2 ? (m.turn < 0 ? -0.2 : 0.2) : m.turn, 1);
   // the weapon icon behind the body so the fist closes over the grip; mirrored, blade outward
   if (!prop) {
     const w = itemHD(g, i * 3, 2);
     ctx.save();
-    ctx.translate(img.hand[0], img.hand[1]);
+    ctx.translate(img.hand[0], img.hand[1] - (m?.toss ?? 0));
     ctx.scale(-1, 1);
-    ctx.rotate(angle);
+    ctx.rotate(m?.angle ?? 0);
     ctx.drawImage(w, -8, -24, 32, 32);
     ctx.restore();
   }

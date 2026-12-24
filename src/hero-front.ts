@@ -16,7 +16,9 @@ import { heroLook } from './outfit';
 import type { Dress } from './hero-hd';
 import { CRIMSON, GOLD, LEATHER, METAL, SKIN, WHITE, lineOf, rampFrom, rampHex, type RGB } from './pix';
 
-export type FrontPose = 'idle' | 'raise' | 'strike' | 'cheer';
+export type FrontPose = 'idle' | 'raise' | 'strike' | 'cheer'
+  // the Hero screen's tap moves (ui/heroMoves.ts)
+  | 'wave' | 'waveOut' | 'wide' | 'clasp' | 'strum' | 'flex' | 'danceL' | 'danceR' | 'punchL' | 'punchR';
 export type FrontWeapon = 'sword' | 'spear' | 'dagger' | 'daggers' | 'staff' | 'axe' | 'bow' | 'harp';
 
 export interface FrontOpts {
@@ -24,6 +26,9 @@ export interface FrontOpts {
   frame?: number;
   blink?: boolean;
   pose?: FrontPose;
+  /** Head lowered this many px (a bow, a nod); knees bent this many px (0-3). */
+  nod?: number;
+  crouch?: number;
   adult?: boolean;
   dress?: Dress;
   /** Draw a weapon in hand (the splash and the proof sheet; the Hero screen draws gear icons). */
@@ -264,13 +269,13 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
 
   // ---- frame: rows are hero-local, y < 0 above the feet
   const A = o.adult ? 1 : 0;
-  const legLen = 4 + 2 * A, torsoLen = 11 + 2 * A;
+  const legLen = 4 + 2 * A - Math.min(3, o.crouch ?? 0), torsoLen = 11 + 2 * A;
   const b = [0, 1, 1, 0][frame];
   const sway = [0, 1, 1, 0][frame] * (frame === 2 ? 1 : 0) + (frame === 1 ? 0 : 0);
   const U = -b;                                  // upper body rise
   const waist = -6 - legLen;                     // bottom row of the torso
   const sh = waist - torsoLen + 1 + U;           // shoulder row
-  const cy = sh - 10;                            // head centre row
+  const cy = sh - 10 + (o.nod ?? 0);                            // head centre row
   const hop = 0;
 
   // arms: shoulder and hand (weapon hand on the viewer's left)
@@ -278,6 +283,16 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   if (pose === 'raise') hR = [-13, sh - 6];
   else if (pose === 'strike') hR = [-12, waist + 1];
   else if (pose === 'cheer') { hR = [-12, sh - 8]; hL = [11, sh - 8]; }
+  else if (pose === 'wave') hL = [12, sh - 8];
+  else if (pose === 'waveOut') hL = [16, sh - 4];
+  else if (pose === 'wide') { hR = [-16, sh + 3]; hL = [15, sh + 3]; }
+  else if (pose === 'clasp') { hR = [-3, sh + 7]; hL = [2, sh + 7]; }
+  else if (pose === 'strum') { hR = [-5, sh + 6]; hL = [4, sh + 10]; }
+  else if (pose === 'flex') { hR = [-14, sh - 3]; hL = [13, sh - 3]; }
+  else if (pose === 'danceL') { hR = [-14, sh - 6]; hL = [13, sh + 8]; }
+  else if (pose === 'danceR') { hR = [-14, sh + 8]; hL = [13, sh - 6]; }
+  else if (pose === 'punchL') { hR = [-5, sh + 6]; hL = [18, sh + 4]; }
+  else if (pose === 'punchR') { hR = [-19, sh + 4]; hL = [4, sh + 6]; }
   const sR: [number, number] = [-8, sh + 2], sL: [number, number] = [7, sh + 2];
 
   // ---- 1. cape behind the body
@@ -719,7 +734,7 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
 
 const canvasCache = new Map<string, HTMLCanvasElement>();
 const imageCache = new Map<string, FrontImage>();
-const optKey = (job: number, o: FrontOpts) => [job, o.frame ?? 0, o.blink ? 1 : 0, o.pose ?? 'idle', o.adult ? 1 : 0, o.dress?.key ?? '-', o.weapon ?? '-', o.shield ? 1 : 0].join('|');
+const optKey = (job: number, o: FrontOpts) => [job, o.frame ?? 0, o.blink ? 1 : 0, o.pose ?? 'idle', o.nod ?? 0, o.crouch ?? 0, o.adult ? 1 : 0, o.dress?.key ?? '-', o.weapon ?? '-', o.shield ? 1 : 0].join('|');
 
 /** buildFront, cached. */
 export function frontImage(job: number, o: FrontOpts = {}): FrontImage {

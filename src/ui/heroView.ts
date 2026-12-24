@@ -5,7 +5,8 @@
 //    scale of the 2x-backing sprite (party.ts drawHeroPortrait: the same hi-res renderer as the world,
 //    so the equipped procedural weapon, shield, helmet, armor, cape and ring all show), a rarity glow
 //    from the best equipped tier and, for Epic and Legendary gear, a shimmer and sparkles. Idle
-//    breathing and cloak stir; tap for an attack, then a victory pose; swipe or arrows to switch;
+//    breathing and cloak stir; tap for a move (heroMoves.ts: the job's signature, then a
+//    shuffled deck of the rest); swipe or arrows to switch;
 //  - the job / level banner built into the stage frame;
 //  - big equipment icons (tap one for its details), HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the ones still
 //    to come by hero level ("Lv 20: Twin Cleave"; job milestones, 2026-12-10),
@@ -14,7 +15,8 @@
 // Everything on the stage is drawn at one pixel grid: the backdrop at sprite-pixel resolution, then
 // the whole stage scaled by the same integer k with nearest-neighbour sampling.
 import { format, heroNames, slots, type Game } from '../economy';
-import { drawHeroPortrait, PORTRAIT_BOX, type PortraitPose } from '../party';
+import { drawHeroPortrait, PORTRAIT_BOX } from '../party';
+import type { Sfx } from '../audio';
 import { jobOf } from '../jobs/data';
 import { isPromoted } from '../jobs/state';
 import { jobTitle, learnedAbilities, milestoneText, upcomingAbilities } from '../jobs/progression';
@@ -23,6 +25,7 @@ import { BASE, setBase } from '../projection';
 import { PixelBar, PixelButton, PixelPanel } from './pixel';
 import { bestTier, heroStats, stageScale } from './heroStats';
 import { pushBack } from './backstack';
+import { GLYPHS, MoveDeck, moveAt, moveFx, movesFor, moveSounds, moveTime, type FxBit, type MoveFrame, type MoveId } from './heroMoves';
 import { REVEAL, revealFor, revealFrame, sparkAt, sparkBurst, type HeroSnap, type Reveal, type Spark } from './heroReveal';
 
 export interface HeroViewDeps {
@@ -41,11 +44,10 @@ export interface HeroViewDeps {
   changeJob: (i: number) => void;
   /** t387u: the spells the old rows listed (optional). */
   spellText?: (i: number) => { known: string; next?: string };
-  sound: (s: 'select' | 'hit' | 'victory') => void;
+  sound: (s: Sfx) => void;
   onClose: () => void;
 }
 
-const POSE_TIME = 0.9;
 /** Sprite canvas (backing px) and where the feet sit in it. */
 const AW = PORTRAIT_BOX.w * BASE, AH = PORTRAIT_BOX.h * BASE;
 const FOOT_X = PORTRAIT_BOX.footX * BASE, FOOT_Y = PORTRAIT_BOX.footY * BASE;
@@ -129,7 +131,16 @@ function paintBackdrop(c: CanvasRenderingContext2D, lw: number, lh: number, cx: 
 
 export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement = document.getElementById('game')!) {
   const g = d.game;
-  let i = start, raf = 0, pose: PortraitPose = 'idle', poseT = 0, taps = 0, last = performance.now();
+  let i = start, raf = 0, last = performance.now();
+  /** The tapped move playing now (t 0..1), and each hero's deck of moves (a new job deals a new one). */
+  let move: { id: MoveId; t: number } | null = null;
+  const decks: { job: number; deck: MoveDeck }[] = [];
+  const playMove = () => {
+    const h = g.heroes[i], job = jobOf(h.job);
+    if (decks[i]?.job !== h.job) decks[i] = { job: h.job, deck: new MoveDeck(movesFor(job.anim, !!job.look.prop)) };
+    move = { id: decks[i].deck.next(), t: 0 };
+    for (const s of moveSounds(move.id, -1, 0)) d.sound(s);
+  };
   const root = PixelPanel('hero-view');
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
@@ -149,7 +160,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   // The stage: a framed window with the scene canvas, the banner and the page dots.
   const stage = PixelPanel('hv-stage', 'dark') as HTMLDivElement;
   const canvas = d.node('canvas', 'hv-scene');
-  canvas.setAttribute('aria-label', 'Tap the hero to pose');
+  canvas.setAttribute('aria-label', 'Tap the hero to see their moves');
   const banner = d.node('div', 'hv-banner');
   const dots = d.node('div', 'hv-dots');
   stage.append(canvas, banner, dots, prev, next);
@@ -175,7 +186,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   let bbox = { x0: 0, y0: 0, x1: AW, y1: AH };
   let backKey = '';
 
-  const drawSprite = (clock: number, p: PortraitPose, t: number) => {
+  const drawSprite = (clock: number, m: MoveFrame | null) => {
     const a = art.getContext('2d')!;
     a.setTransform(1, 0, 0, 1, 0, 0);
     a.clearRect(0, 0, AW, AH);
@@ -183,12 +194,12 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     setBase(a, BASE);
     a.imageSmoothingEnabled = false;
     a.translate(PORTRAIT_BOX.footX, PORTRAIT_BOX.footY);
-    drawHeroPortrait(a, g, i, clock, p, t);
+    drawHeroPortrait(a, g, i, clock, m);
   };
 
   /** The hero's drawn bounds (backing px) in the idle pose: sets the scale and centring. */
   const measure = () => {
-    drawSprite(0.01, 'idle', 0);
+    drawSprite(0.01, null);
     const px = art.getContext('2d')!.getImageData(0, 0, AW, AH).data;
     let x0 = AW, y0 = AH, x1 = -1, y1 = -1;
     for (let y = 0; y < AH; y++) for (let xx = 0; xx < AW; xx++) if (px[(y * AW + xx) * 4 + 3] > 8) {
@@ -214,7 +225,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     backKey = '';
   };
 
-  const paint = (clock: number, fx?: { flash: number; hop: number; sparkT: number }) => {
+  const paint = (clock: number, fx?: { flash: number; hop: number; sparkT: number }, m: MoveFrame | null = null, bits: FxBit[] = []) => {
     const h = g.heroes[i], jc = jobOf(h.job).color;
     const key = `${i}:${h.job}:${lw}x${lh}`;
     if (frozenBack) {
@@ -241,9 +252,11 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       c.fillRect(sx, sy, 1, 1);
     }
     // Floor shadow under the feet.
-    const ox = cx - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y - (fx?.hop ?? 0);
-    const sw = Math.round((bbox.x1 - bbox.x0) * 0.36);
-    ellipse(c, cx, floor, sw, 2, 'rgba(8,8,24,0.45)');
+    const mx0 = cx + (m?.dx ?? 0), lift = m?.lift ?? 0;
+    const ox = m?.hidden ? -9999 : mx0 - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y - (fx?.hop ?? 0) - lift;
+    // It shrinks as a leap takes the hero up.
+    const sw = Math.round((bbox.x1 - bbox.x0) * 0.36 * Math.max(0.35, 1 - lift / 90));
+    if (!m?.hidden) ellipse(c, mx0, floor, sw, 2, 'rgba(8,8,24,0.45)');
     // Rarity glow: the silhouette in the best gear's rarity colour, a pixel out all round.
     const tier = bestTier(g, i), rar = rarityOf(tier);
     const sc = sil.getContext('2d')!;
@@ -266,6 +279,14 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       c.globalAlpha = 0.28 * fx.flash; c.fillStyle = '#fff6d8'; c.fillRect(0, 0, lw, lh);
       c.globalAlpha = 1;
     }
+    // The move's own pixels: notes, hearts, dust, the trail of a cut.
+    for (const b of bits) {
+      const rows = GLYPHS[b.g], bx = Math.round(cx + b.x - rows[0].length / 2), by = Math.round(floor + b.y - rows.length / 2);
+      c.globalAlpha = b.a;
+      c.fillStyle = b.color;
+      rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '#') c.fillRect(bx + x, by + y, 1, 1); });
+    }
+    c.globalAlpha = 1;
     if (fx && sparks.length && fx.sparkT >= 0) {
       const mx = ox + Math.round((bbox.x0 + bbox.x1) / 2), my = oy + Math.round((bbox.y0 + FOOT_Y) / 2);
       for (const p of sparks) {
@@ -307,7 +328,12 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (pose !== 'idle') { poseT += dt / POSE_TIME; if (poseT >= 1) { pose = 'idle'; poseT = 0; } }
+    if (move) {
+      const was = move.t;
+      move.t += dt / moveTime(move.id);
+      for (const s of moveSounds(move.id, was, move.t)) d.sound(s);
+      if (move.t >= 1) move = null;
+    }
     const fx = revealStep(now);
     if (fx && !fx.swapped && old) {
       // Still the old look: the frame from before the change, at its own bounds.
@@ -317,8 +343,10 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       paint(now / 1000, fx);
       bbox = keep;
     } else {
-      drawSprite(now / 1000, pose, poseT);
-      paint(now / 1000, fx ?? undefined);
+      const m = move && moveAt(move.id, move.t, reduceMotion);
+      // Vanished: `art` keeps the last look (a reveal starting now copies it), paint() leaves it out.
+      if (!m?.hidden) drawSprite(now / 1000, m);
+      paint(now / 1000, fx ?? undefined, m, move && !reduceMotion ? moveFx(move.id, move.t, jobOf(g.heroes[i].job).color) : []);
     }
   };
 
@@ -332,6 +360,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   let rev: (Reveal & { phase: 'scroll' | 'play'; t0: number; swapped: boolean; texted: boolean }) | null = null;
   let floatEl: HTMLElement | null = null;
   const reveal = (r: Reveal) => {
+    move = null;
     // Freeze what is on the stage right now (the frame loop drew the old look last).
     const oa = mk(AW, AH); oa.getContext('2d')!.drawImage(art, 0, 0);
     old = { art: oa, bbox: { ...bbox } };
@@ -480,7 +509,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   function go(step: number) {
     endReveal();
     i = (i + step + g.heroes.length) % g.heroes.length;
-    pose = 'idle'; poseT = 0;
+    move = null;
     d.sound('select');
     render();
   }
@@ -502,7 +531,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     else if (e.key === 'ArrowRight') go(1);
   };
 
-  // Swipe to switch heroes; a tap on the stage plays an attack, then a victory pose.
+  // Swipe to switch heroes; a tap on the stage plays the hero's next move.
   let downX = 0, downY = 0, down = false;
   stage.addEventListener('pointerdown', e => { down = true; downX = e.clientX; downY = e.clientY; });
   stage.addEventListener('pointerup', e => {
@@ -510,10 +539,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     down = false;
     const dx = e.clientX - downX, dy = e.clientY - downY;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { go(dx < 0 ? 1 : -1); return; }
-    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-      pose = taps++ % 2 ? 'victory' : 'attack'; poseT = 0;
-      d.sound(pose === 'attack' ? 'hit' : 'victory');
-    }
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) playMove();
   });
   stage.addEventListener('pointercancel', () => { down = false; });
   addEventListener('resize', layout);
