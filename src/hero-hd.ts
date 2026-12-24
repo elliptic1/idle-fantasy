@@ -39,6 +39,8 @@ export interface Dress {
   full?: boolean;
   /** Christmas Day (art.ts heroDress): a Santa hat instead of the outfit's headgear. */
   santa?: boolean;
+  /** Eyelashes (Mira and Iona, whatever their job): art.ts heroDress. */
+  lashes?: boolean;
 }
 
 /** Extra height (units) of a grown-up (class-changed) hero. Same as art.ts ADULT_LIFT. */
@@ -979,6 +981,16 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;
     if (one) b.rect(cx - ew / 2, ey - eh / 2, ew, eh, eye, 2);
     else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, wOf(s), eh, eye, 2);
+    if (dress.lashes) {
+      // two ticks outside each eye, as in hero-front.ts; in profile, forward from the one eye
+      const w = px / b.yc, top = ey - eh / 2;
+      for (const s of one ? [1] : [-1, 1]) {
+        const x0 = one ? cx - ew / 2 : cx + s * gap / 2 - ew / 2;
+        const x = s < 0 ? x0 - w : x0 + (one ? ew : wOf(s));
+        b.rect(x, top - px, w, px, eye, 2);
+        b.rect(x, top + px, w, px, eye, 2);
+      }
+    }
     if (mouth) b.rect(cx - (one ? 0.5 / k : 1 / k), ey + eh / 2 + 2 / k, (one ? 1 : 2) / k / b.yc, 1 / k, skin, 1);
     b.z = z0;
   }

@@ -597,6 +597,11 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   const ey = cy + 1;
   if (o.blink) R.px(ink, 1, -5, ey + 2, -4, ey + 2, 3, ey + 2, 4, ey + 2);
   else R.px(ink, 1, -5, ey, -4, ey, -5, ey + 1, -4, ey + 1, -5, ey + 2, -4, ey + 2, 3, ey, 4, ey, 3, ey + 1, 4, ey + 1, 3, ey + 2, 4, ey + 2);
+  // eyelashes: two ticks outside each eye (a joined diagonal reads as an angry brow); one, down, when it shuts
+  if (dress?.lashes) {
+    if (o.blink) R.px(ink, 1, -6, ey + 3, 5, ey + 3);
+    else R.px(ink, 1, -6, ey - 1, -6, ey + 1, 5, ey - 1, 5, ey + 1);
+  }
   if (!mouthHidden) R.px(skin, 1, -1, cy + 6, 0, cy + 6);
 
   // ---- 7. weapon and shield (splash / proof sheet)

@@ -138,12 +138,16 @@ export function isChristmas(ms: number) {
 }
 const santaCache = new Map<string, Dress>();
 function outfitDress(g: Game, h: number): Dress {
-  const base = gearDress(g, h);
+  const gear = gearDress(g, h);
+  const base = LASHES[h] ? remember(lashCache, gear.key, 64, () => ({ ...gear, key: `${gear.key}|lash`, lashes: true })) : gear;
   // Purple Gems dye (t378u): same armour, the outfit in the chosen colours.
   const d = dyeOf(g, h), dye = d === null ? undefined : DYES[d];
   if (!dye) return base;
   return remember(dyedCache, `${base.key}|dye${d}`, 64, () => ({ ...base, key: `${base.key}|dye${d}`, dye: { main: dye.main, accent: dye.accent } }));
 }
+/** Which heroes have eyelashes (economy.ts heroNames): Mira and Iona. */
+export const LASHES = [true, false, false, true];
+const lashCache = new Map<string, Dress>();
 const dyedCache = new Map<string, Dress>();
 function gearDress(g: Game, h: number): Dress {
   const ai = h * 3 + 1, ti = h * 3 + 2;
@@ -589,6 +593,8 @@ export const walkFrame = (phase: number) => Math.floor(Math.max(0, phase) * 16) 
 
 /** A job's finished outfit whatever the gear (NPCs, which have no gear rows): outfit.ts heroLook. */
 const JOB_OUTFIT: Dress = { ...PLAIN, key: 'job', full: true };
+/** The same with eyelashes, for Mira and Iona out of their own gear (job picker, title splash). */
+export const JOB_OUTFIT_LASHES: Dress = { ...JOB_OUTFIT, key: 'job|lash', lashes: true };
 /** dress: the hero's heroDress (GB-134: the party wears what their gear earns); left out, the job's full outfit (NPCs). */
 export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false, dress: Dress = JOB_OUTFIT) {
   const j = jobKey(job);   // [jobs]

@@ -143,3 +143,16 @@ test('Christmas Day: every job at every tier wears a Santa hat in the portrait a
     }
   }
 });
+
+test('Mira and Iona have eyelashes in every job, in portraits and in the world; Alden and Tavi do not', () => {
+  const g = newGame();
+  for (let h = 0; h < 4; h++) for (let j = 0; j < JOBS.length; j++) {
+    g.heroes[h].job = j;
+    const d = heroDress(g, h), bare = { ...d, lashes: false }, girl = h === 0 || h === 3;
+    assert.equal(!!d.lashes, girl);
+    const differs = (a: ArrayLike<number>, b: ArrayLike<number>) => Buffer.compare(Buffer.from(a as Uint8Array), Buffer.from(b as Uint8Array)) !== 0;
+    for (const blink of [false, true]) assert.equal(differs(buildFront(j, { dress: d, blink }).rgba, buildFront(j, { dress: bare, blink }).rgba), girl, `${JOBS[j].name} portrait`);
+    const px = (dress: typeof d, k: number, v: 'front' | 'front3' | 'side') => (buildHeroHD(j, POSE.IDLE, dress, false, k, v) as any).c.img.data;
+    for (const k of [2, 3]) for (const v of ['front', 'front3', 'side'] as const) assert.equal(differs(px(d, k, v), px(bare, k, v)), girl, `${JOBS[j].name} ${v} ${k}x`);
+  }
+});

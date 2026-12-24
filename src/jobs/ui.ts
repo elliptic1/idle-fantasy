@@ -5,6 +5,7 @@
 // Job milestones (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"):
 // there are no job levels. Each job teaches its abilities at set hero levels; the picker lists
 // what a job gives this hero at once and what comes next ("Lv 20: Twin Cleave").
+import { JOB_OUTFIT_LASHES, LASHES, type Dress } from '../art';
 import { NO_CAP_HINT } from '../xphint';
 import { heroNames, levelCap, type Game } from '../economy';
 import { JOBS, withArticle } from './data';
@@ -22,7 +23,7 @@ export interface JobsUi {
   game: Game;
   node: <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) => HTMLElementTagNameMap[K];
   button: (label: string, className: string, onClick: () => void) => HTMLButtonElement;
-  portrait: (job: number, adult?: boolean) => HTMLCanvasElement;
+  portrait: (job: number, adult?: boolean, dress?: Dress) => HTMLCanvasElement;
   where: () => Where;
   /** Something changed: save, play a sound, show a notice and re-render the Heroes screen. */
   changed: (sound: 'levelup' | 'select' | 'loot', notice?: { title: string; detail: string }) => void;
@@ -124,7 +125,7 @@ function fillJobPicker(ui: JobsUi, i: number, body: HTMLElement, close: () => vo
     if (now.length) ladder.append(node('li', 'have', `Now: ${now.map(a => a.name).join(', ')}`));
     for (const a of soon) ladder.append(node('li', '', milestoneText(a)));
     label.append(ladder);
-    r.append(ui.portrait(j, adult), label);
+    r.append(ui.portrait(j, adult, LASHES[i] ? JOB_OUTFIT_LASHES : undefined), label);
     if (s.unlocked) {
       const b = button('Become', 'chip', () => {
         const res = changeJob(g, i, def.id, ui.where());

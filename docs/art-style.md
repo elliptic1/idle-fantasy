@@ -30,7 +30,10 @@ the splash sheet `public/title/splash-heroes.png`.
   hide it (Ninja, Blue Mage).
 - No nose, no eyebrows, no cheeks or blush. The fringe or the hat brim casts a 1 px shadow on
   the forehead; the right cheek has a soft shadow band. That is all the face gets.
-- Faces are the same on every job. Hair, headgear and colour carry the character, not facial
+- Eyelashes: Mira and Iona only, whatever their job (`Dress.lashes`): two 1 px ticks outside each
+  eye, one above its top row and one beside its middle. Never a joined diagonal: it reads as an
+  angry brow. Shut, one tick below the outer end of the line.
+- Otherwise faces are the same on every job. Hair, headgear and colour carry the character, not facial
   features.
 
 ## Hair and headgear
