@@ -34,6 +34,14 @@ export function groundAt(sx: number, sy: number) {
   return { side: (sx - STAGE.cx) / STAGE.sx, fwd: (STAGE.feet - sy) / STAGE.sy };
 }
 
+/** Peaceful View's miniature stage: the whole stage scaled by `k` round the party's feet, which stand on canvas row `y`. */
+export interface MiniStage { k: number; y: number }
+
+/** The full-size stage pixel drawn at canvas (x, y) (the same point when the stage is drawn full size). */
+export function stagePx(x: number, y: number, mini: MiniStage | null) {
+  return mini ? { x: STAGE.cx + (x - STAGE.cx) / mini.k, y: STAGE.feet + (y - mini.y) / mini.k } : { x, y };
+}
+
 /**
  * The world canvas has 2x backing pixels (360x640) under a base scale of 2, so hi-res sprites can
  * draw 1:1 while everything else keeps working in logical 180x320 units. A context's base scale

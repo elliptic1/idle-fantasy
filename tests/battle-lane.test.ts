@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LANE_FADE, laneAlpha, laneBox, laneStep, overlaps } from '../src/bigworld/lane';
-import { stageFeet } from '../src/projection';
+import { stageFeet, stagePx } from '../src/projection';
 
 // A lone foe at the usual distance and the four heroes on their arc (projection.ts STAGE).
 const foes = [stageFeet(0, 1.95)];
@@ -38,4 +38,22 @@ test('battle lane: the fade takes about a quarter second each way', () => {
   const lane = laneBox(foes, heroes)!, box = { x0: 84, x1: 100, y0: 180, y1: 222 };
   assert.ok(laneAlpha(box, lane, 0.5) > 0 && laneAlpha(box, lane, 0.5) < 1, 'eases, no pop');
   assert.equal(laneStep(0.3, -1, true), 0.3, 'negative dt is ignored');
+});
+
+test('battle lane: Peaceful View\'s miniature fight clears the cactus among the fighters, not the ones around it', () => {
+  // Drawn as world.ts does: scaled by k round the party's feet, which stand on row `y`.
+  const mini = { k: 0.5, y: 236 }, lane = laneBox(foes, heroes)!;
+  const drawn = (p: { x: number; y: number }) => ({ x: 90 + (p.x - 90) * mini.k, y: mini.y + (p.y - 248) * mini.k });
+  for (const f of [...foes, ...heroes]) {
+    const q = drawn(f), back = stagePx(q.x, q.y, mini);
+    assert.ok(Math.abs(back.x - f.x) < 1e-9 && Math.abs(back.y - f.y) < 1e-9);
+  }
+  const at = (x: number, y: number) => {   // a cactus 10 px wide and 40 tall, feet at canvas (x, y)
+    const a = stagePx(x - 5, y - 40, mini), b = stagePx(x + 5, y, mini);
+    return laneAlpha({ x0: a.x, y0: a.y, x1: b.x, y1: b.y }, lane, 1);
+  };
+  const foe = drawn(foes[0]);
+  assert.equal(at(foe.x, foe.y + 6), 0, 'standing among them');
+  assert.equal(at(foe.x + 60, foe.y), 1, 'off to the side of the small fight');
+  assert.equal(at(foe.x, foe.y - 40), 1, 'well behind the foes');
 });

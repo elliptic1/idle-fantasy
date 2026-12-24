@@ -106,7 +106,7 @@ const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteM
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
-import { groundAt, stageFeet, setBase, BASE, STAGE_BOTTOM, STAGE_TOP } from './projection';
+import { groundAt, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
@@ -857,6 +857,8 @@ export class World {
   /** Arena clear-out (arena.ts, t401u): props in and around the fight shrink and fade out, regrow as the party walks on. */
   private arenaT = 0;
   private arena: ArenaMask | null = null;
+  /** Peaceful View's miniature stage this frame (null: fights are staged full size). */
+  private mini: MiniStage | null = null;
   /** Forest fight backdrop (backdrop.ts, t415u): the ring of trees laid out for this fight, if any. */
   private ring: { trees: { v: V3; size: number; look: number }[]; flora: string } | null = null;
   /** Where the heroes last stood in the fight (screen px), so they walk back into formation from there. */
@@ -5823,22 +5825,26 @@ export class World {
     this.stageK = this.stageT * this.stageT * (3 - 2 * this.stageT);
     // GB-137: the campfire rest clears its ground like a fight does (props round it fade, ones in front thin out)
     const camped = !this.peacefulView && !staged && !this.inside && this.campScene.on;
-    this.laneT = laneStep(this.laneT, dt, staged || camped);
+    // Props clear the fight in Peaceful View too, where it plays as a miniature on the map (Todd 2026-12-24:
+    // "These cacti make it hard to see the battle"); this.mini takes them to the stage's own pixels.
+    const fought = !!this.battle && !this.inside;
+    this.laneT = laneStep(this.laneT, dt, fought || camped);
     if (camped) this.lane = laneBox(campTents().map(t => campPx(t.x, t.y)), SEATS.map(t => campPx(t.x, t.y)), false);
-    else if (staged) {
+    else if (fought) {
       const b = this.battle!;
       this.lane = laneBox(b.foes.map(m => stageFeet(m.side, m.fwd)), [0, 1, 2, 3].map(i => stageFeet(partySide(i), partyFwd(i, b))),
         !!b.foe.boss || b.foes.some(m => m.look.size === 3 || bulkOf(m.look) > 1));
     } else if (this.laneT === 0) this.lane = null;   // keep the last lane while props fade back in
-    this.arenaT = arenaStep(this.arenaT, dt, staged || camped, this.moving);
+    this.arenaT = arenaStep(this.arenaT, dt, fought || camped, this.moving);
     if (camped) this.arena = arenaMask(SEATS.map(t => campGround(t.x, t.y)), campTents().map(t => campGround(t.x, t.y)));
-    else if (staged) {
+    else if (fought) {
       const b = this.battle!;
       this.arena = arenaMask([0, 1, 2, 3].map(i => ({ side: partySide(i), fwd: partyFwd(i, b) })), b.foes.map(m => ({ side: m.side, fwd: m.fwd })));
     } else if (this.arenaT === 0) this.arena = null;   // keep the last arena while props regrow
     this.victoryT = Math.max(0, this.victoryT - dt);
     setVictory(this.victoryT > 0);
     const cam = this.camera;
+    this.mini = this.peacefulView ? { k: cam.heroScale / HERO_SCALE, y: rowAt(cam, cam.dp, 0) } : null;
     const pc = chart.toChart(p);
     // A fight in or beside a forest stands in a clearing ringed by trees (backdrop.ts, t415u): laid
     // out once per fight, faded in and out with the staging camera.
@@ -5970,8 +5976,8 @@ export class World {
         // Not one abeam or off the screen: its box would be huge and take the taps that steer.
         if (m.d > cam.dp && m.x > 0 && m.x < W) this.marks.push({ lm: poi, d: m.d, box: { x: m.x - w / 2, y: top, w, h: foot - top } });
       }
-      const ar = !here && this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(s.x, s.y)) ? arenaLook(this.arenaT) : null;   // t401u
-      const la = here ? 1 : laneAlpha({ x0: s.x - 14 * pk, x1: s.x + 14 * pk, y0: s.y - 40 * pk, y1: s.y }, this.lane, this.laneT) * (ar ? ar.alpha : 1);
+      const ar = !here && this.arena && this.arenaT > 0 && this.clears(s.x, s.y) ? arenaLook(this.arenaT) : null;   // t401u
+      const la = here ? 1 : this.laneFade(s.x - 14 * pk, s.y - 40 * pk, s.x + 14 * pk, s.y) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
       // Towns and castles stand as real walls, towers and houses (structures.ts): no sprite.
       if (lm3 || (STRUCT_KINDS.has(poi.kind) && peekStructure(g.seed, poi.id))) continue;
@@ -6335,12 +6341,11 @@ export class World {
     for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night); }   // after the tint: they glow
     drawFlash(ctx, W, H, this.weather.flash);
     // Keep stage coordinates local to the party, including projectiles and spell effects.
-    const distant = this.peacefulView && (b || this.campScene.shown);
+    const distant = b || this.campScene.shown ? this.mini : null;
     if (distant) {
       ctx.save();
-      ctx.translate(CX, rowAt(cam, cam.dp, 0));
-      const scale = cam.heroScale / HERO_SCALE;
-      ctx.scale(scale, scale);
+      ctx.translate(CX, distant.y);
+      ctx.scale(distant.k, distant.k);
       ctx.translate(-CX, -stageFeet(0, 0).y);
       setMiniStage(ctx);
     }
@@ -9414,6 +9419,19 @@ export class World {
   /** Prop sprites queued last frame (the budget's count; tests and the shot tools read it). */
   propN = 0;
 
+  /** Whether a prop with its feet at canvas (x, y) stands in the fight's arena (arena.ts). */
+  private clears(x: number, y: number) {
+    const q = stagePx(x, y, this.mini);
+    return cleared(this.arena, groundAt(q.x, q.y));
+  }
+
+  /** Opacity of a prop with this canvas box: faded where it overlaps the battle lane (lane.ts). */
+  private laneFade(x0: number, y0: number, x1: number, y1: number) {
+    if (!this.lane || this.laneT <= 0) return 1;
+    const a = stagePx(x0, y0, this.mini), b = stagePx(x1, y1, this.mini);
+    return laneAlpha({ x0: a.x, y0: a.y, x1: b.x, y1: b.y }, this.lane, this.laneT);
+  }
+
   private drawProps(objs: { d: number; draw: () => void }[], cam: Cam, h0: number) {
     const enhanced = lighting();
     const ctx = this.ctx, chart = this.chart, g3 = this.g3;
@@ -9498,8 +9516,8 @@ export class World {
         // the sprite's visible core (the small sprites' 64x80 canvas has empty margins around the art).
         // Props standing in the arena (between and around the fighters, by their feet on the stage)
         // shrink and fade out as the fight locks in (arena.ts, t401u).
-        const ar = this.arena && this.arenaT > 0 && cleared(this.arena, groundAt(x, y)) ? arenaLook(this.arenaT) : null;
-        const la = laneAlpha({ x0: bx0, x1: bx1, y0: by0, y1: y + 2 * k }, this.lane, this.laneT) * (ar ? ar.alpha : 1) * fade;
+        const ar = this.arena && this.arenaT > 0 && this.clears(x, y) ? arenaLook(this.arenaT) : null;
+        const la = this.laneFade(bx0, by0, bx1, y + 2 * k) * (ar ? ar.alpha : 1) * fade;
         if (la <= 0.01) continue;
         const ks = k * (ar ? ar.scale : 1);
         n++;
