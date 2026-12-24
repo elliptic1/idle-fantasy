@@ -7,7 +7,7 @@
 //    from the best equipped tier and, for Epic and Legendary gear, a shimmer and sparkles. Idle
 //    breathing and cloak stir; tap for an attack, then a victory pose; swipe or arrows to switch;
 //  - the job / level banner built into the stage frame;
-//  - big equipment icons, HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the ones still
+//  - big equipment icons (tap one for its details), HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the ones still
 //    to come by hero level ("Lv 20: Twin Cleave"; job milestones, 2026-12-10),
 //    Change job / Level up in a bar under the scrolling body (v3: always on screen
 //    with the hero); after any of them the body scrolls back to the stage and heroReveal.ts plays.
@@ -31,6 +31,8 @@ export interface HeroViewDeps {
   button: (label: string, className: string, onClick: () => void) => HTMLButtonElement;
   gearName: (row: number) => string;
   gearPicture: (row: number) => HTMLCanvasElement;
+  /** Open the detail sheet for gear row `row`. */
+  gearDetail: (row: number) => void;
   /** Hero level-up: label for the button, whether it is affordable, and the action. */
   levelLabel: (i: number) => string;
   canLevel: (i: number) => boolean;
@@ -408,9 +410,11 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const gear = d.node('div', 'hv-gear-strip');
     for (let n = 0; n < 3; n++) {
       const row = g.gear[i * 3 + n], rar = rarityOf(row.tier), full = d.gearName(i * 3 + n);
-      const cell = d.node('div', 'hv-gear-cell');
+      const cell = d.node('button', 'hv-gear-cell');
+      cell.type = 'button';
+      cell.addEventListener('click', () => d.gearDetail(i * 3 + n));
       cell.title = `${full} · ${slots[n]} · T${row.tier} ${rar.name} · Lv ${row.level}`;
-      cell.setAttribute('aria-label', cell.title);
+      cell.setAttribute('aria-label', `${cell.title}. Details`);
       const pic = d.gearPicture(i * 3 + n);
       pic.style.borderColor = rar.color;
       const name = d.node('strong', '', full);

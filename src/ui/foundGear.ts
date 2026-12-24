@@ -41,10 +41,10 @@ export const FOUND_SHOWN = 4;
 const MINUS = '\u2212';
 const signed = (v: number, body: string) => `${v < 0 ? MINUS : '+'}${body}`;
 
-/** The stats that change for the hero of row `slot` when it wears `tier`, zero changes left out. */
-export function statDeltas(g: Game, slot: number, tier: number): StatDelta[] {
+/** The stats that change for the hero of row `slot` when it wears `tier` (and `level`), zero changes left out. */
+export function statDeltas(g: Game, slot: number, tier: number, level = g.gear[slot].level): StatDelta[] {
   const hero = Math.floor(slot / 3);
-  const row: Row = { ...g.gear[slot], tier };
+  const row: Row = { ...g.gear[slot], tier, level };
   const after = { ...g, gear: g.gear.map((r, i) => i === slot ? row : r) } as Game;
   const out: StatDelta[] = [];
   const add = (key: DeltaKey, delta: number, text: string) => { if (text) out.push({ key, delta, text: `${key} ${text}`, good: delta > 0 }); };

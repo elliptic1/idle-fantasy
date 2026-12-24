@@ -8,7 +8,7 @@ import { mainN } from './quests/engine';
 import { avatar, camp, heroDress, heroKit, item, type Dress } from './art';
 import {
   bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
-  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, rowCap, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
+  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
   SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -76,6 +76,8 @@ import { foundGear, statPop, type FoundGearDeps } from './ui/foundGearView';
 import { rarityOf } from './treasure';
 import { dollHero, gearDoll, type GearDollDeps } from './ui/gearDollView';
 import { openHeroView } from './ui/heroView';
+import { gearDetails } from './ui/gearDetails';
+import { gearDetailsView } from './ui/gearDetailsView';
 import { handleBack, pushBack } from './ui/backstack';
 import { afterLevelUp, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
@@ -937,6 +939,7 @@ function openHero(i: number) {
     game, node, button,
     gearName: k => gearName(k),
     gearPicture: k => gearPicture(k),
+    gearDetail,
     levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
     canLevel: k => affordable(game).level[k],
     levelUp: k => { heroLevelUp(k); },
@@ -1009,6 +1012,7 @@ function upgradeRow(i: number) {
   save();
   refreshHud();
   redrawDoll(i);
+  heroView?.refresh();
 }
 
 /** Found-gear cards above the doll (ui/foundGearView.ts): equip one, or "Equip all best" like the old button did. */
@@ -1058,6 +1062,7 @@ function equipRow(i: number) {
   save();
   refreshHud();
   redrawDoll(i);
+  heroView?.refresh();
 }
 
 function dollDeps(): GearDollDeps {
@@ -1084,22 +1089,10 @@ function redrawDoll(changed?: number) {
   updateGear();
 }
 
-/** Item detail sheet: the full name, slot, tier, level, rarity and stat, with the same button. */
+/** Item detail sheet (Gear doll and Hero view): everything about the item, with the same button. */
 function gearDetail(i: number) {
-  const row = game.gear[i], hero = Math.floor(i / 3);
-  const card = itemCard(game, i, row.tier, gearName(i), '');
-  const m = PixelModal(card.name, { className: 'gear-detail' });
-  const top = node('div', 'gd-top');
-  const pic = gearPicture(i);
-  pic.style.borderColor = card.color;
-  const words = node('div', 'gd-words');
-  const rar = node('strong', 'gd-rar', card.rarity);
-  rar.style.color = card.color;
-  words.append(rar, node('p', '', `${heroNames[hero]}'s ${slots[i % 3].toLowerCase()} · Tier ${row.tier} · Lv ${row.level} of ${rowCap(game, i)}`), node('p', 'gd-stat', card.stats));
-  top.append(pic, words);
-  m.body.append(top);
-  const effect = i % 3 === 0 ? 'Levels raise attack.' : i % 3 === 1 ? 'Levels raise speed and HP.' : 'Levels raise XP and gold.';
-  m.body.append(node('p', '', `${effect} Better tiers are sold at the armories (your level is kept).`));
+  const m = PixelModal(gearName(i), { className: 'gear-detail' });
+  m.body.append(...gearDetailsView(gearDetails(game, i), gearPicture(i)));
   const st = slotButton(game, i);
   const b = button(st.kind === 'upgrade' ? `Upgrade · ${st.text} gold` : st.text, st.kind === 'equip' ? 'gold-button' : 'buy', () => {
     if (st.kind === 'equip') equipRow(i); else upgradeRow(i);

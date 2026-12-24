@@ -27,7 +27,7 @@ export function statValue(g: Game, i: number, k: StatKey): number {
   }
 }
 
-const statText = (k: StatKey, v: number) => k === 'SPD' ? `${v.toFixed(2)}/s` : format(Math.round(v));
+export const statText = (k: StatKey, v: number) => k === 'SPD' ? `${v.toFixed(2)}/s` : format(Math.round(v));
 
 export function heroStats(g: Game, i: number): HeroStat[] {
   return STAT_KEYS.map(key => {

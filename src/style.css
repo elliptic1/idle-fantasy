@@ -540,7 +540,13 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hv-info { flex: none; display: flex; flex-direction: column; gap: calc(3 * var(--px)); min-width: 0; }
 /* Equipment (v3, compact): icon, one-line name (ellipsis; the full name is the cell's label), T / Lv. */
 .hv-gear-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(2 * var(--px)); }
-.hv-gear-cell { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; }
+.hv-gear-cell {
+  display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; min-height: 44px; margin: 0; padding: var(--px);
+  border: var(--px) solid var(--ink); background: #10121e99; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  box-shadow: inset 0 0 0 var(--px) #00000066; -webkit-tap-highlight-color: transparent;
+}
+.hv-gear-cell:active { background: #2c3060cc; transform: translate(var(--px), var(--px)); }
+.hv-gear-cell:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
 .hv-gear-cell .gear {
   flex: none; width: calc(18 * var(--px)); height: calc(18 * var(--px)); background: #0a0c28; border: var(--px) solid; box-shadow: inset 0 0 0 var(--px) #000;
 }
@@ -920,7 +926,17 @@ strong.tappable:hover { color: var(--gold-hi); }
 .gear-detail .gd-words { display: grid; gap: var(--px); min-width: 0; }
 .gear-detail .gd-words p { margin: 0; }
 .gear-detail .gd-rar { font: 700 var(--fs-m)/1.1 var(--font); }
-.gear-detail .gd-stat { color: var(--gold-hi); font-weight: 700; }
+.gear-detail .gd-blurb { font-size: var(--fs-s); line-height: 1.3; font-style: italic; }
+.gear-detail .gd-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--px) calc(4 * var(--px)); margin: 0; font-size: var(--fs-s); }
+.gear-detail .gd-facts dt { color: var(--text-dim); }
+.gear-detail .gd-facts dd { margin: 0; overflow-wrap: anywhere; }
+.gear-detail .gd-h { margin: calc(3 * var(--px)) 0 var(--px); font: 700 var(--fs-m)/1.1 var(--font); color: var(--gold-hi); }
+.gear-detail .gd-stats { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--px) calc(4 * var(--px)); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.gear-detail .gd-v { font-weight: 700; text-align: right; }
+.gear-detail .gd-bonus { color: #6fe08a; font-weight: 700; text-align: right; }
+.gear-detail .gd-note, .gear-detail .gd-cap { margin: var(--px) 0 0; color: var(--text-dim); font-size: var(--fs-xs); line-height: 1.3; }
+.gear-detail .gd-cap { margin-top: calc(3 * var(--px)); }
+.gear-detail .fg-stats { column-gap: calc(5 * var(--px)); }
 .gear-detail .buy, .gear-detail .gold-button { width: 100%; margin-top: calc(2 * var(--px)); }
 
 /* ---- Hurry: "+ Get more gems" and "Need N more" (Todd, 2026-12-10) ---- */
