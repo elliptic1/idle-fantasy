@@ -258,7 +258,9 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   const cloak = dress?.cloak && (job === 0 || job === 2) ? dress.cloak : null;
   const capeMat = cloak ? R.addMat(cloak.body) : warrior || O.robeCape ? R.addMat(rampFrom(mainHex, -0.12)) : acc;
   const hasCape = !!cloak || !!L.cape;
-  const style = HAIR[realJob] ?? 'short';
+  const girl = !!dress?.girl;
+  // the girls' hair is long in every job (the Warrior keeps the swept top over it)
+  const cut = HAIR[realJob] ?? 'short', style: HairStyle = girl && cut !== 'swept' ? 'long' : cut;
 
   // ---- frame: rows are hero-local, y < 0 above the feet
   const A = o.adult ? 1 : 0;
@@ -290,8 +292,9 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
     R.poly(lining, [-6, sh + 3, 5, sh + 3, 9 + s, hem, -10 + s, hem], { shade: 'flat', tone: 2, part: lp });
   }
   // long hair hangs behind the shoulders
-  if (style === 'long' && L.head !== 'hood') {
-    R.shape(hair, -12, cy - 2, 11, sh + 7, (x, y) => Math.abs(x) <= 11.5 - Math.max(0, y - (sh + 3)) * 1.5 && y >= cy, { shade: 'flat', tone: 2 });
+  if ((girl || style === 'long') && L.head !== 'hood') {
+    const end = girl ? sh + 10 : sh + 3;
+    R.shape(hair, -13, cy - 2, 12, end + 4, (x, y) => Math.abs(x) <= (girl ? 12.5 : 11.5) - Math.max(0, y - end) * 1.5 && y >= cy, { shade: 'flat', tone: 2 });
   }
 
   // ---- 2. legs and boots
@@ -400,6 +403,16 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   // scarf round the neck, a tail over the chest (not when it is pulled up as a mask)
   const scarfMask = L.scarf && L.head === 'mask';
 
+  // the girls' long hair over the shoulders; out of a hood's opening it is drawn after the head
+  const locks = (x0: number, x1: number, top: number) => {
+    const end = sh + 9;
+    for (const s of [-1, 1]) R.shape(hair, s < 0 ? -x1 - 1 : x0 - 1, top, s < 0 ? -x0 : x1, end, (x, y) => {
+      const d = Math.abs(x), t = Math.max(0, y - (end - 3));
+      return d >= x0 + t * 0.8 && d <= x1 - t * 0.5;
+    }, { hl: false });
+  };
+  if (girl && L.head !== 'hood') locks(7.5, 11.5, cy + 2);
+
   // ---- 5. head
   const faceTop = cy - 10;
   const inFace = (x: number, y: number) => {
@@ -426,7 +439,7 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
     if (style === 'bob' || style === 'long') return Math.abs(x) < 2 ? -1 : 1;
     return ((Math.floor(x) + 40) % 4 === 0) ? 1 : 0;
   };
-  const sideLen = style === 'long' ? 9 : style === 'bob' ? 6 : 3;
+  const sideLen = girl || style === 'long' ? 9 : style === 'bob' ? 6 : 3;
 
   let mouthHidden = false;
   let browShadow = true;
@@ -582,6 +595,7 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
       break;
     }
   }
+  if (girl && L.head === 'hood') locks(4.5, 7.5, cy + 8);
   // the fringe's shadow on the forehead
   if (browShadow) for (let x = -9; x <= 8; x++) {
     for (let y = cy - 6; y <= cy; y++) {
@@ -598,7 +612,7 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   if (o.blink) R.px(ink, 1, -5, ey + 2, -4, ey + 2, 3, ey + 2, 4, ey + 2);
   else R.px(ink, 1, -5, ey, -4, ey, -5, ey + 1, -4, ey + 1, -5, ey + 2, -4, ey + 2, 3, ey, 4, ey, 3, ey + 1, 4, ey + 1, 3, ey + 2, 4, ey + 2);
   // eyelashes: two ticks outside each eye (a joined diagonal reads as an angry brow); one, down, when it shuts
-  if (dress?.lashes) {
+  if (dress?.girl) {
     if (o.blink) R.px(ink, 1, -6, ey + 3, 5, ey + 3);
     else R.px(ink, 1, -6, ey - 1, -6, ey + 1, 5, ey - 1, 5, ey + 1);
   }

@@ -30,7 +30,7 @@ the splash sheet `public/title/splash-heroes.png`.
   hide it (Ninja, Blue Mage).
 - No nose, no eyebrows, no cheeks or blush. The fringe or the hat brim casts a 1 px shadow on
   the forehead; the right cheek has a soft shadow band. That is all the face gets.
-- Eyelashes: Mira and Iona only, whatever their job (`Dress.lashes`): two 1 px ticks outside each
+- Eyelashes: Mira and Iona only, whatever their job (`Dress.girl`): two 1 px ticks outside each
   eye, one above its top row and one beside its middle. Never a joined diagonal: it reads as an
   angry brow. Shut, one tick below the outer end of the line.
 - Otherwise faces are the same on every job. Hair, headgear and colour carry the character, not facial
@@ -38,6 +38,8 @@ the splash sheet `public/title/splash-heroes.png`.
 
 ## Hair and headgear
 
+- Mira and Iona have long hair in every job (`Dress.girl`): down the back to the waist, a lock over
+  each shoulder, falling from under any hat or helm; out of a hood only the front locks show.
 - Hair is a cap over the head with a fringe and side locks; cut by job (swept, short, bob, long,
   tied). Long hair also hangs behind the shoulders.
 - The Warrior's hair is swept: thick, uneven clumps all leaning one way, plus one lock off the

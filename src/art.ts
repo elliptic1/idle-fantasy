@@ -139,15 +139,15 @@ export function isChristmas(ms: number) {
 const santaCache = new Map<string, Dress>();
 function outfitDress(g: Game, h: number): Dress {
   const gear = gearDress(g, h);
-  const base = LASHES[h] ? remember(lashCache, gear.key, 64, () => ({ ...gear, key: `${gear.key}|lash`, lashes: true })) : gear;
+  const base = GIRLS[h] ? remember(girlCache, gear.key, 64, () => ({ ...gear, key: `${gear.key}|girl`, girl: true })) : gear;
   // Purple Gems dye (t378u): same armour, the outfit in the chosen colours.
   const d = dyeOf(g, h), dye = d === null ? undefined : DYES[d];
   if (!dye) return base;
   return remember(dyedCache, `${base.key}|dye${d}`, 64, () => ({ ...base, key: `${base.key}|dye${d}`, dye: { main: dye.main, accent: dye.accent } }));
 }
-/** Which heroes have eyelashes (economy.ts heroNames): Mira and Iona. */
-export const LASHES = [true, false, false, true];
-const lashCache = new Map<string, Dress>();
+/** Which heroes are girls (economy.ts heroNames): Mira and Iona. Eyelashes and long hair in every job. */
+export const GIRLS = [true, false, false, true];
+const girlCache = new Map<string, Dress>();
 const dyedCache = new Map<string, Dress>();
 function gearDress(g: Game, h: number): Dress {
   const ai = h * 3 + 1, ti = h * 3 + 2;
@@ -315,6 +315,7 @@ function buildHero(job: number, p: number, dress: Dress = PLAIN): Sprite {
   // head (back view)
   const hy = -18 + y;
   b.rect(-1, hy + 3, 2, 1, skin, 1);
+  if (dress.girl && job !== 2) b.poly([-4, hy, 4, hy, 4 + sway * 0.5, hy + 8, -4 + sway * 0.5, hy + 8], hair, (px) => 0.5 - px * 0.06);   // long hair
   if (job === 1) {
     b.ell(0, hy, 4.4, 4.2, metal);
     b.rect(-4, hy + 1, 8, 1, metal, 1);
@@ -426,6 +427,7 @@ function buildJobHero(job: number, p: number, dress: Dress = PLAIN, adult = fals
   // head (back view)
   const hy = -18 + y;
   b.rect(-1, hy + 3, 2, 1, skin, 1);
+  if (dress.girl && L.head !== 'hood') b.poly([-4, hy, 4, hy, 4 + sway * 0.5, hy + 8, -4 + sway * 0.5, hy + 8], hair, (px) => 0.5 - px * 0.06);   // long hair
   const hairBack = () => { b.ell(0, hy, 4, 4, hair); b.dot(-5, hy, skin, 2, 1); b.dot(4, hy, skin, 2, 1); };
   switch (L.head) {
     case 'hood':
@@ -582,19 +584,19 @@ export function heroBody(ctx: Context, job: number, p: number, dress: Dress = PL
     // Hit flash: a translucent white wash keeps the silhouette and outline readable.
     ctx.globalAlpha = 0.7;
     const key = `${j}|${p}|${dress.key}|${adult ? 1 : 0}|${res}`;
-    blitAt(ctx, remember(heroFlashCache, key, 64, () => whiteOf(base)), res);
+    blitAt(ctx, remember(heroFgirlCache, key, 64, () => whiteOf(base)), res);
     ctx.globalAlpha = 1;
   }
 }
-const heroFlashCache = new Map<string, Sprite>();
+const heroFgirlCache = new Map<string, Sprite>();
 
 /** Walk frame (0-7 of the 8-frame cycle) at a walk phase: the 1.0 speed, 16 frames per unit. */
 export const walkFrame = (phase: number) => Math.floor(Math.max(0, phase) * 16) % 8;
 
 /** A job's finished outfit whatever the gear (NPCs, which have no gear rows): outfit.ts heroLook. */
 const JOB_OUTFIT: Dress = { ...PLAIN, key: 'job', full: true };
-/** The same with eyelashes, for Mira and Iona out of their own gear (job picker, title splash). */
-export const JOB_OUTFIT_LASHES: Dress = { ...JOB_OUTFIT, key: 'job|lash', lashes: true };
+/** The same as a girl wears it, for Mira and Iona out of their own gear (job picker, title splash). */
+export const JOB_OUTFIT_GIRL: Dress = { ...JOB_OUTFIT, key: 'job|girl', girl: true };
 /** dress: the hero's heroDress (GB-134: the party wears what their gear earns); left out, the job's full outfit (NPCs). */
 export function avatar(ctx: Context, job: number, phase: number, gear?: HTMLCanvasElement, attack = 0, cast = 0, adult = false, dress: Dress = JOB_OUTFIT) {
   const j = jobKey(job);   // [jobs]

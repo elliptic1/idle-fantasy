@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildFront, type FrontImage, type FrontOpts, type FrontWeapon } from '../src/hero-front';
-import { JOB_OUTFIT_LASHES, LASHES } from '../src/art';
+import { JOB_OUTFIT_GIRL, GIRLS } from '../src/art';
 import { JOBS } from '../src/jobs/data';
 import { DYES } from '../src/gems';
 import type { Dress } from '../src/hero-hd';
@@ -84,7 +84,7 @@ function splash() {
   const tips: string[] = [];
   SPLASH_PARTY.forEach((h, row) => {
     for (let c = 0; c < 8; c++) {
-      const img = buildFront(h.job, { dress: LASHES[row] ? JOB_OUTFIT_LASHES : undefined, frame: c % 4, blink: c >= 4, weapon: h.weapon, shield: h.shield });
+      const img = buildFront(h.job, { dress: GIRLS[row] ? JOB_OUTFIT_GIRL : undefined, frame: c % 4, blink: c >= 4, weapon: h.weapon, shield: h.shield });
       s.put(img, c * SPLASH_FW + SPLASH_CX, row * SPLASH_FH + SPLASH_FH - 1);
       if (c === 0 && img.tip) tips.push(`[${SPLASH_CX + img.tip[0]}, ${SPLASH_FH - 1 + img.tip[1]}]`);
     }

@@ -39,8 +39,8 @@ export interface Dress {
   full?: boolean;
   /** Christmas Day (art.ts heroDress): a Santa hat instead of the outfit's headgear. */
   santa?: boolean;
-  /** Eyelashes (Mira and Iona, whatever their job): art.ts heroDress. */
-  lashes?: boolean;
+  /** Mira and Iona, whatever their job (art.ts heroDress): eyelashes and long hair. */
+  girl?: boolean;
 }
 
 /** Extra height (units) of a grown-up (class-changed) hero. Same as art.ts ADULT_LIFT. */
@@ -407,6 +407,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   const wrap = b.mat(WRAP);
   const crimson = b.mat(CRIMSON);
   const eye = b.mat(EYE);
+  /** The job's cut; the girls' is long in every job (the Warrior's spikes stay on top of it). */
+  const cut: Hair = HAIR[realJob] ?? 'short', hairKind: Hair = dress.girl && cut !== 'spiky' ? 'long' : cut;
   const capeMat = job === 0 || O.robeCape ? (O.robeCape ? deep : main) : acc;
 
   const robe = L.body === 'robe', heavy = L.body === 'heavy', gi = L.body === 'gi';
@@ -708,7 +710,12 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   // ---- neck and head
   const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
   b.cyl(lx - 1, T - 1.6, 2, 2, skin);
-  if (front) headFront(hx, hy); else head(hx, hy);
+  if (front) {
+    const hood = L.head === 'hood';
+    if (dress.girl && !hood) girlLocks(hx, hy, 0);
+    headFront(hx, hy);
+    if (dress.girl && hood) girlLocks(hx, hy, 1.5);
+  } else head(hx, hy);
   if (adult && L.head !== 'santa') {
     // a crest gem on the headgear marks the grown-up form
     b.dot(hx, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
@@ -728,16 +735,28 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     else b.ell(cx, cy, 1.1, 1.1, m);
   }
 
+  /** The girls' long hair from the front: a lock over each shoulder, `inn` closer in (out of a hood's opening). */
+  function girlLocks(hx: number, hy: number, inn: number) {
+    const z0 = b.z, sw = P.hair * 0.25, y0 = inn ? 3 : -1;
+    if (turned) b.z = 1.4;
+    for (const s of [-1, 1]) {
+      const x = (d: number) => hx + s * (d - inn);
+      b.poly([x(3), hy + y0, x(4.5), hy + y0, x(4.9) + sw, hy + 5.6, x(4.1) + sw, hy + 8, x(3) + sw, hy + 5.4], hair, s < 0 ? 0.55 : 0.32);
+      b.line(x(3.8), hy + y0 + 1.5, x(4) + sw, hy + 6.4, hair, 1, px);
+    }
+    b.z = z0;
+  }
+
   function hairMass(hx: number, hy: number, kind: Hair) {
     // nape fall (long hair / ponytail) behind the head, over the cape
     const z0 = b.z;
     b.z = -2.4;
     if (kind === 'long') {
-      const sw = P.hair * 0.7, up = P.hairUp * 0.6;
+      const sw = P.hair * 0.7, up = P.hairUp * 0.6, long = dress.girl ? 9 : 7.2;
       const pts = [hx - 3.7, hy, hx + 3.7, hy];
-      for (let i = 0; i <= 5; i++) { const u = i / 5; pts.push(hx + 3.3 - u * 6.6 + sw, hy + 7.2 - up - (i % 2) * 0.9); }
+      for (let i = 0; i <= 5; i++) { const u = i / 5; pts.push(hx + 3.3 - u * 6.6 + sw, hy + long - up - (i % 2) * 0.9); }
       b.poly(pts, hair, (x, y) => 0.55 - (x - hx) * 0.08 - (y - hy) * 0.02 + 0.12 * Math.sin((x - hx) * 2.4));
-      for (const s of [-1.6, 0.2, 1.8]) b.line(hx + s, hy + 1, hx + s * 1.1 + sw, hy + 6.4 - up, hair, 1, px);
+      for (const s of [-1.6, 0.2, 1.8]) b.line(hx + s, hy + 1, hx + s * 1.1 + sw, hy + long - 0.8 - up, hair, 1, px);
     } else if (kind === 'pony') {
       const sw = P.hair, up = P.hairUp;
       b.limb(hx + 0.6, hy + 1.5, hx + 1.2 + sw * 0.6, hy + 4.5 - up * 0.5, 1.2, hair);
@@ -823,8 +842,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   }
 
   function head(hx: number, hy: number) {
-    const hk: Hair = HAIR[realJob] ?? 'short';
+    const hk = hairKind;
     const sw = P.hair, up = P.hairUp;
+    if (dress.girl && L.head !== 'hood') hairMass(hx, hy, 'long');   // falls from under any headgear
     switch (L.head) {
       case 'hair': {
         hairCap(hx, hy, hk === 'none' ? 'spiky' : hk);
@@ -959,7 +979,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
       }
       case 'santa':
         hairCap(hx, hy, hk === 'none' || hk === 'spiky' ? 'short' : hk);   // no spikes through the cloth
-        if (hk === 'pony' || hk === 'long') hairMass(hx, hy, hk);
+        if (dress.girl || hk === 'pony' || hk === 'long') hairMass(hx, hy, dress.girl ? 'long' : hk);
         santaHat(hx, hy, -1);
         break;
       default:
@@ -967,7 +987,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
         hairCap(hx, hy, hk);
     }
     // pony / long hair falls over the cape after the cap for open heads
-    if ((L.head === 'hair' || L.head === 'bandana') && (hk === 'pony' || hk === 'long')) hairMass(hx, hy, hk);
+    if ((L.head === 'hair' || L.head === 'bandana') && (dress.girl || hk === 'pony' || hk === 'long')) hairMass(hx, hy, dress.girl ? 'long' : hk);
   }
 
 
@@ -981,7 +1001,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;
     if (one) b.rect(cx - ew / 2, ey - eh / 2, ew, eh, eye, 2);
     else for (const s of [-1, 1]) b.rect(cx + s * gap / 2 - ew / 2, ey - eh / 2, wOf(s), eh, eye, 2);
-    if (dress.lashes) {
+    if (dress.girl) {
       // two ticks outside each eye, as in hero-front.ts; in profile, forward from the one eye
       const w = px / b.yc, top = ey - eh / 2;
       for (const s of one ? [1] : [-1, 1]) {
@@ -997,7 +1017,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   /** Front view, drawn first: the cape and long hair behind the body, and anything streaming back from the head. */
   function behindFront() {
-    const hk: Hair = HAIR[realJob] ?? 'short';
+    const hk = hairKind;
     b.z = ZK;   // all of it hangs behind: turned, it shows beside the body on the side the back faces
     if (hasCape) {
       const body = cl ? b.mat(cl.body) : capeMat;
@@ -1009,7 +1029,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     }
     const hx = lx + P.hdx, hy = T - 4 + P.hdy + (P.breath === 1 ? -0.5 : 0);
     const open = L.head !== 'hood' && L.head !== 'mask' && L.head !== 'plume' && L.head !== 'turban';
-    if (open && (hk === 'long' || (hk === 'none' && (L.head === 'circlet' || L.head === 'crown')))) {
+    if (dress.girl && L.head !== 'hood') {
+      b.poly([hx - 4.4, hy - 0.5, hx + 4.4, hy - 0.5, hx + 5.6 + P.hair * 0.3, hy + 8.4, hx - 5.6 + P.hair * 0.3, hy + 8.4], hair, (x) => 0.4 - (x - hx) * 0.05);
+    } else if (open && (hk === 'long' || (hk === 'none' && (L.head === 'circlet' || L.head === 'crown')))) {
       // long hair falls behind the shoulders
       b.poly([hx - 4.3, hy - 0.5, hx + 4.3, hy - 0.5, hx + 4.6 + P.hair * 0.3, hy + 6.8, hx - 4.6 + P.hair * 0.3, hy + 6.8], hair, (x) => 0.4 - (x - hx) * 0.05);
     } else if (open && hk === 'pony') {
@@ -1079,7 +1101,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   /** The head from the front: the face shows (eyes and mouth), hair or headgear over it. */
   function headFront(hx: number, hy: number) {
-    const hk: Hair = HAIR[realJob] ?? 'short';
+    const hk = hairKind;
     const sw = P.hair, up = P.hairUp;
     const skull = () => b.ell(hx, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
     const eyes = () => face(hx, hy + 1.2, 2.8);
@@ -1217,7 +1239,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   /** The head in profile, facing +x: face to the front, ear mid-head, hair or headgear behind. */
   function headSide(hx: number, hy: number) {
-    const hk: Hair = HAIR[realJob] ?? 'short';
+    const hk = hairKind;
     const sw = P.hair, up = P.hairUp;
     const skull = () => { b.ell(hx + 0.2, hy + 0.2, 3.8, 3.9, skin, { bias: 0.08 }); b.ell(hx + 3.7, hy + 1.2, 0.5, 0.6, skin, { rim: false }); };
     const ear = () => { b.ell(hx - 0.9, hy + 0.9, 0.8, 1.1, skin, { bias: 0.1 }); b.dot(hx - 0.9, hy + 0.9, skin, 1, 1); };
@@ -1502,7 +1524,14 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     }
     // ---- neck and head
     b.cyl(lx - 0.6, T - 1.6, 2, 2, skin);
+    if (dress.girl && L.head !== 'hood') {
+      // long hair down the back, from under any headgear
+      const sw = P.hair * 0.6, up = P.hairUp * 0.5;
+      b.poly([hx - 4.1, hy - 1, hx - 0.4, hy - 1, hx - 0.9 + sw * 0.4, hy + 7.4 - up, hx - 2.8 + sw, hy + 9 - up, hx - 5 + sw, hy + 8.2 - up], hair, (x) => 0.45 + (x - hx) * 0.05);
+      for (const o of [-3.2, -1.9]) b.line(hx + o, hy + 2, hx + o - 0.3 + sw * 0.8, hy + 7.6 - up, hair, 1, px);
+    }
     headSide(hx, hy);
+    if (dress.girl && L.head === 'hood') b.poly([hx + 0.6, hy + 3, hx + 2.2, hy + 3.2, hx + 2.2, hy + 6.4, hx + 1.2, hy + 7.8, hx + 0.6, hy + 6], hair, 0.45);
     if (adult && L.head !== 'santa') b.dot(hx + 0.4, hy - 5, gold, 4, Math.max(1, Math.round(k * 0.8)));
   }
 

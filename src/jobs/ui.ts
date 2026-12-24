@@ -5,7 +5,7 @@
 // Job milestones (2026-12-10, Todd: "Just keep level up and the job happens at certain levels"):
 // there are no job levels. Each job teaches its abilities at set hero levels; the picker lists
 // what a job gives this hero at once and what comes next ("Lv 20: Twin Cleave").
-import { JOB_OUTFIT_LASHES, LASHES, type Dress } from '../art';
+import { JOB_OUTFIT_GIRL, GIRLS, type Dress } from '../art';
 import { NO_CAP_HINT } from '../xphint';
 import { heroNames, levelCap, type Game } from '../economy';
 import { JOBS, withArticle } from './data';
@@ -125,7 +125,7 @@ function fillJobPicker(ui: JobsUi, i: number, body: HTMLElement, close: () => vo
     if (now.length) ladder.append(node('li', 'have', `Now: ${now.map(a => a.name).join(', ')}`));
     for (const a of soon) ladder.append(node('li', '', milestoneText(a)));
     label.append(ladder);
-    r.append(ui.portrait(j, adult, LASHES[i] ? JOB_OUTFIT_LASHES : undefined), label);
+    r.append(ui.portrait(j, adult, GIRLS[i] ? JOB_OUTFIT_GIRL : undefined), label);
     if (s.unlocked) {
       const b = button('Become', 'chip', () => {
         const res = changeJob(g, i, def.id, ui.where());
