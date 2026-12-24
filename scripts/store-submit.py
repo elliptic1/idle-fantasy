@@ -161,8 +161,8 @@ def game_center_items(aid):
                     yield 'gameCenter' + kind + 'Version', ref
 
 
-def prepare_game_center(aid, vid, sid):
-    """Run only in the production App Store queue, after the app joins the review."""
+def enable_game_center(vid):
+    """Before the version joins the review: Apple refuses a Game Center build whose version has it off."""
     gc = call('GET', f'appStoreVersions/{vid}/gameCenterAppVersion')['data']
     if not gc:
         gc = call('POST', 'gameCenterAppVersions', {'data': {
@@ -171,6 +171,10 @@ def prepare_game_center(aid, vid, sid):
     if not gc['attributes']['enabled']:
         call('PATCH', 'gameCenterAppVersions/' + gc['id'], {'data': {
             'type': gc['type'], 'id': gc['id'], 'attributes': {'enabled': True}}})
+
+
+def prepare_game_center(aid, sid):
+    """Run only in the production App Store queue, after the app joins the review."""
     pending = list(game_center_items(aid))
     if not pending:
         return
@@ -221,6 +225,7 @@ def ios_prepare(version, min_build=None):
         call('PATCH', f'appStoreVersionLocalizations/{loc["id"]}', {'data': {
             'type': 'appStoreVersionLocalizations', 'id': loc['id'], 'attributes': {'whatsNew': notes}}})
 
+    enable_game_center(vid)
     ready = call('GET', f'reviewSubmissions?filter[app]={aid}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW')['data']
     sid = ready[0]['id'] if ready else call('POST', 'reviewSubmissions', {'data': {
         'type': 'reviewSubmissions', 'attributes': {'platform': 'IOS'},
@@ -233,7 +238,7 @@ def ios_prepare(version, min_build=None):
         # Fine if an earlier run already attached it. Otherwise Apple refused the version, and this error says why.
         if not call('GET', f'reviewSubmissions/{sid}/items')['data']:
             raise
-    prepare_game_center(aid, vid, sid)
+    prepare_game_center(aid, sid)
     print(f'App Store {version} (build {build["attributes"]["version"]}) is ready to send')
     return sid
 
