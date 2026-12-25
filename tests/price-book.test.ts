@@ -24,7 +24,8 @@ const capped = (d: number) => { const g = save(d); g.gear.forEach((r, i) => { r.
 /** Hours of gold a gem buys at the best gem -> gold offer. */
 const hoursPerGem = Math.max(...G.GOLD_OFFERS.map(o => o.hours / o.gems));
 
-test('gem packs: a bigger pack is never fewer gems per dollar, and the bonus stays modest', () => {
+test('gem packs: the six sizes Clash of Clans sells; a bigger pack is never fewer gems per dollar, and the small one is no trap', () => {
+  assert.deepEqual(GEM_PRODUCTS.map(p => [p.gems, usd(p)]), [[80, 0.99], [500, 4.99], [1200, 9.99], [2500, 19.99], [6500, 49.99], [14000, 99.99]]);
   const rate = GEM_PRODUCTS.map(p => p.gems / usd(p));
   for (let i = 1; i < rate.length; i++) assert.ok(rate[i] > rate[i - 1], `${GEM_PRODUCTS[i].name}: ${rate[i].toFixed(1)} gems a dollar vs ${rate[i - 1].toFixed(1)}`);
   assert.ok(rate.at(-1)! / rate[0] < 2, 'the biggest pack is under twice the small one per dollar (the small one must not be a trap)');
@@ -62,9 +63,10 @@ test('gold: a gold pack is never less gold than its price buys as Purple Gems, a
       assert.ok(Math.abs(q(name).gold / (goldOffer({ game: g }, four).gold / four.hours) - GOLD_HOURS[t]) < 0.02 * GOLD_HOURS[t], `day ${d} ${name} is ${GOLD_HOURS[t]} of the offers' hours`);
     }
   }
-  // The two biggest gem packs have no gold pack their size; they beat the Gold Vault's rate, by under 20%.
-  const best = GEM_PRODUCTS.at(-1)!, vault = GOLD_HOURS[2] / 4.99;
-  assert.ok(best.gems / usd(best) * hoursPerGem > vault && best.gems / usd(best) * hoursPerGem < 1.2 * vault);
+  // The gem packs from $9.99 up have no gold pack their size: each beats the Gold Vault's rate (the bulk buyer
+  // buys gems), the biggest by under 40%.
+  const vault = GOLD_HOURS[2] / 4.99;
+  for (const p of GEM_PRODUCTS.filter(x => usd(x) > 4.99)) assert.ok(p.gems / usd(p) * hoursPerGem > vault && p.gems / usd(p) * hoursPerGem < 1.4 * vault, p.name);
 });
 
 test('gold at the caps: what the Armory cannot use is paid as XP, never more than the XP pack of that price', () => {

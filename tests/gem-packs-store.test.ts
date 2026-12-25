@@ -13,8 +13,8 @@ import { gemCount } from '../src/gems';
 const pouch = GEM_PRODUCTS[0];
 const states: PackStoreState[] = ['web', 'connecting', 'ready', 'unavailable'];
 
-test('gem packs: four products with fixed ids, all queried from Play', () => {
-  assert.deepEqual(GEM_PRODUCTS.map(p => p.id), ['com.tbse.idlefantasy.gems.80', 'com.tbse.idlefantasy.gems.450', 'com.tbse.idlefantasy.gems.1000', 'com.tbse.idlefantasy.gems.2200']);
+test('gem packs: six products with fixed ids, all queried from Play', () => {
+  assert.deepEqual(GEM_PRODUCTS.map(p => p.id), ['80', '450', '1000', '2200', '6500', '14000'].map(n => `com.tbse.idlefantasy.gems.${n}`));
   for (const p of GEM_PRODUCTS) assert.ok(ALL_PRODUCT_IDS.includes(p.id));
 });
 

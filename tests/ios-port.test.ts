@@ -21,7 +21,7 @@ const catalog = [
 ];
 
 test('IdleFantasy.storekit lists exactly the catalog products, with the same type and USD price', () => {
-  assert.equal(catalog.length, 12);
+  assert.equal(catalog.length, 14);
   const sk = storekit.products.map(p => ({ id: p.productID, type: p.type, usd: p.displayPrice }));
   assert.deepEqual([...sk].sort((a, b) => a.id.localeCompare(b.id)), [...catalog].sort((a, b) => a.id.localeCompare(b.id)));
   assert.equal(new Set(storekit.products.map(p => p.internalID)).size, storekit.products.length, 'internal ids unique');

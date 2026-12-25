@@ -143,7 +143,7 @@
       "internalID": "6760000010",
       "localizations": [
         {
-          "description": "450 Purple Gems",
+          "description": "500 Purple Gems",
           "displayName": "Bag of Gems",
           "locale": "en_US"
         }
@@ -158,7 +158,7 @@
       "internalID": "6760000011",
       "localizations": [
         {
-          "description": "1,000 Purple Gems",
+          "description": "1,200 Purple Gems",
           "displayName": "Chest of Gems",
           "locale": "en_US"
         }
@@ -173,13 +173,43 @@
       "internalID": "6760000012",
       "localizations": [
         {
-          "description": "2,200 Purple Gems",
+          "description": "2,500 Purple Gems",
           "displayName": "Hoard of Gems",
           "locale": "en_US"
         }
       ],
       "productID": "com.tbse.idlefantasy.gems.2200",
       "referenceName": "Hoard of Gems",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "49.99",
+      "familyShareable": false,
+      "internalID": "6760000013",
+      "localizations": [
+        {
+          "description": "6,500 Purple Gems",
+          "displayName": "Trove of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.6500",
+      "referenceName": "Trove of Gems",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "99.99",
+      "familyShareable": false,
+      "internalID": "6760000014",
+      "localizations": [
+        {
+          "description": "14,000 Purple Gems",
+          "displayName": "Mountain of Gems",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.tbse.idlefantasy.gems.14000",
+      "referenceName": "Mountain of Gems",
       "type": "Consumable"
     }
   ],

@@ -29,6 +29,8 @@ public final class IdleStore {
         "com.tbse.idlefantasy.gems.450",
         "com.tbse.idlefantasy.gems.1000",
         "com.tbse.idlefantasy.gems.2200",
+        "com.tbse.idlefantasy.gems.6500",
+        "com.tbse.idlefantasy.gems.14000",
     ]
     public static let nonConsumableIDs: Set<String> = ["com.tbse.idlefantasy.bundle.starter"]
     private var products: [String: Product] = [:]

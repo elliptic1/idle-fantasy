@@ -150,18 +150,18 @@ const nice = (n: number) => {
 };
 
 /**
- * Gold in a pack, in hours of the party's gold income: the yardstick the gem -> gold offers sell
- * (gems.ts GOLD_OFFERS: 80 gems, a $0.99 Pouch, buy four hours). Per dollar a pack is a little better
- * than buying gems for the gold at the same price: 4.0, 4.3 and 4.8 hours a dollar, against 4.0 (Pouch,
- * $0.99) and 4.5 (Bag, $4.99) through gems. Only the two biggest gem packs, which no gold pack matches in
- * price, do better (5.0 and 5.5).
+ * Gold in a pack, in hours of the party's gold income as it is really earned (goldHour): the yardstick
+ * the gem -> gold offers sell (gems.ts GOLD_OFFERS: 80 gems, a $0.99 Pouch, buy four hours). Per dollar
+ * a pack is a little better than buying gems for the gold at the same price: 4.0, 4.3 and 5.2 hours a
+ * dollar, against 4.0 (Pouch, $0.99) and 5.0 (Bag, $4.99) through gems. Only the gem packs from $9.99
+ * up, which no gold pack matches in price, do better (6.0 to 7.0).
  *
  * 2026-12-25 (Todd: "how much time those gems can save you versus how much we're charging"). Until then
  * a gold pack was counted in gear upgrades (t423u: Sack 1, Chest 3.3, Vault 6), which is about one, four
  * and seven minutes of chests: a $0.99 Gold Sack paid a third of one boss fight, and the same dollar as
- * gems paid over a hundred times more. The store titles promise hours too ("Gold Sack (2h of gold)").
+ * gems paid over a hundred times more.
  */
-export const GOLD_HOURS = [4, 13, 24, 96] as const;
+export const GOLD_HOURS = [4, 13, 26, 96] as const;
 /**
  * A pack's share of its tier's gold and XP. Named packs are all one (an XP pack carries a boss fight's
  * worth of gold too); a mix is half of each, so it is one pack's worth and never beats the XP or gold

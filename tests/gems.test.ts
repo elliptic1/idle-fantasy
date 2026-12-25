@@ -14,11 +14,13 @@ import { daysFor, IDLE_PACE } from '../src/bigworld/travel';
 
 test('gem pack ids are new, final and separate from the 8 existing products', () => {
   assert.deepEqual(GEM_PRODUCTS.map(p => [p.id, p.gems, p.placeholderUsd]), [
-    ['com.tbse.idlefantasy.gems.80', 80, '$0.99'], ['com.tbse.idlefantasy.gems.450', 450, '$4.99'],
-    ['com.tbse.idlefantasy.gems.1000', 1000, '$9.99'], ['com.tbse.idlefantasy.gems.2200', 2200, '$19.99'],
+    ['com.tbse.idlefantasy.gems.80', 80, '$0.99'], ['com.tbse.idlefantasy.gems.450', 500, '$4.99'],
+    ['com.tbse.idlefantasy.gems.1000', 1200, '$9.99'], ['com.tbse.idlefantasy.gems.2200', 2500, '$19.99'],
+    // 2026-12-25: the two big sizes Clash of Clans sells; three older ids keep their first size in the name.
+    ['com.tbse.idlefantasy.gems.6500', 6500, '$49.99'], ['com.tbse.idlefantasy.gems.14000', 14000, '$99.99'],
   ]);
   assert.equal(PRODUCTS.length, 8);
-  assert.equal(new Set(ALL_PRODUCT_IDS).size, 12);
+  assert.equal(new Set(ALL_PRODUCT_IDS).size, 14);
   assert.ok(GEM_PRODUCTS.every(p => p.consumable && !PRODUCTS.some(q => q.id === p.id)));
 });
 
@@ -125,13 +127,13 @@ test('gem packs grant exactly once per purchase token (replay, restore snapshot,
   await run(s, [buy('gem-tok-1', id)]);
   await run(s, [buy('gem-tok-1', id)]);
   await run(s, [buy('gem-tok-1', id)], true);
-  assert.equal(G.gemCount(g), 450);
-  assert.deepEqual(gems, [450]);
+  assert.equal(G.gemCount(g), 500);
+  assert.deepEqual(gems, [500]);
   assert.ok(!s.pendingIds.has(id));
   const back = E.readSave(JSON.stringify(g), Date.now());
   const again = shopFor(back);
   await run(again.s, [buy('gem-tok-1', id), buy('gem-tok-2', 'com.tbse.idlefantasy.gems.80')], true);
-  assert.equal(G.gemCount(back), 530, 'only the new token pays');
+  assert.equal(G.gemCount(back), 580, 'only the new token pays');
   assert.ok(gemProductById(id));
 });
 
