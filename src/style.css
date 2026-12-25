@@ -245,7 +245,18 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .hud-tool::after { content: ''; position: absolute; inset: 0 -14px 0 -20px; }
 .hud-tool[hidden] { display: none; }
 #peaceful-view { color: #aab4dc; }
-#share-x { color: #aab4dc; }
+#share-x, #audio-mix { color: #aab4dc; }
+#audio-mix[aria-expanded="true"] { color: #ffe38b; background: var(--win-gold); }
+/* The volume sliders open beside the strip, level with their button and below the encounter label. */
+.audio-mixer {
+  position: absolute; top: 82px; right: calc(100% + 2 * var(--px)); z-index: 1; width: 200px;
+  padding: calc(2 * var(--px)) calc(4 * var(--px)); pointer-events: auto;
+}
+.audio-mixer[hidden] { display: none; }
+.mixer-row { display: grid; grid-template-columns: 1fr auto; align-items: baseline; font: 700 var(--fs-s)/1.2 var(--font); }
+.mixer-row + .mixer-row { margin-top: var(--px); }
+.mixer-row output { color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.mixer-row input { grid-column: 1 / -1; width: 100%; height: 36px; margin: 0; accent-color: var(--gold); cursor: pointer; touch-action: none; }
 #peaceful-view[aria-pressed="true"] { color: #ffe38b; }
 #peaceful-view[aria-pressed="true"], .hud-tool:active, .hud-tool.held { background: var(--win-gold); }
 .hud-tool.got { animation: talk-got .45s ease-out; }

@@ -12,7 +12,7 @@ import {
   SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
-import { classChangeFanfare, initAudio, musicLabAllowed, openMusicLab, setBattleMusic, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
+import { classChangeFanfare, cleanMix, initAudio, musicLabAllowed, openMusicLab, setBattleMusic, setMix, setMuted, setMusic, setMusicContext, setAppBackground, setMusicEnabled, setWeatherAudio, sfx, type Track } from './audio';
 import { AudioLifecycle } from './audioLifecycle';
 import { initAudioFocus } from './audioFocus';
 import { createKeepAwake, keepAwakeBridge } from './keepAwake';
@@ -80,6 +80,7 @@ import { openHeroView } from './ui/heroView';
 import { gearDetails } from './ui/gearDetails';
 import { gearDetailsView } from './ui/gearDetailsView';
 import { handleBack, pushBack } from './ui/backstack';
+import { initAudioMixer } from './ui/audioMixer';
 import { afterLevelUp, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
@@ -2715,7 +2716,7 @@ function showSettings() {
       else window.open(SHARE_URL, '_blank', 'noopener,noreferrer');
     }),
     toggle(() => game.muted ? 'Sound: off' : 'Sound: on', () => { game.muted = !game.muted; setMuted(game.muted); syncAudioFocus(); initAudio(); sfx('select'); analytics.settingChange('sound', !game.muted); }),
-    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
+    toggle(() => game.music ? 'Music: on' : 'Music: off', () => { game.music = !game.music; if (game.music && game.mix?.music === 0) { game.mix.music = 1; setMix(game.mix); } setMusicEnabled(game.music); syncAudioFocus(); analytics.settingChange('music', game.music); }),
     toggle(() => game.battleMusic !== false ? 'Battle music: on' : 'Battle music: off', () => { game.battleMusic = game.battleMusic === false; setBattleMusic(game.battleMusic); sfx('select'); analytics.settingChange('battle_music', game.battleMusic); }),
     toggle(() => `Battle speed: ${combatPace()}`, () => { cycleCombatPace(); sfx('select'); analytics.settingChange('battle_speed', combatPace().toLowerCase()); }),
     toggle(() => fpsOn ? 'FPS meter: on' : 'FPS meter: off', () => { fpsOn = !fpsOn; storage.setItem(FPS_KEY, fpsOn ? '1' : '0'); fpsSince = 0; sfx('select'); }),
@@ -2955,6 +2956,7 @@ async function boot() {
   heartbeat();
   setInterval(heartbeat, HEARTBEAT_MS);
   const mode = bootMode(why !== null, game, hometownPending(game));
+  setMix(game.mix);
   if (mode === 'resume') {
     analytics.appOpen('cold');
     // Sound settings first, then straight into the world theme (no title music under a splash that
@@ -3123,6 +3125,29 @@ peacefulView.addEventListener('click', () => {
   showNotice(game.peacefulView
     ? { title: 'Peaceful view on', detail: 'Your zoom stays put during encounters. Drag the zoom button up to float higher.' }
     : { title: 'Peaceful view off', detail: 'The camera will move in for encounters again.' });
+});
+// The audio button: rain, music and battle sounds each at their own volume. Turning one up while Sound or
+// Music is off in Settings switches that back on, so a slider never does nothing.
+initAudioMixer(byId('audio-mix'), byId('audio-mixer'), {
+  levels: () => {
+    if (game.muted) return { rain: 0, music: 0, battle: 0 };
+    const m = cleanMix(game.mix);
+    return game.music ? m : { ...m, music: 0 };
+  },
+  change: (channel, level) => {
+    const m = cleanMix(game.mix);
+    m[channel] = level;
+    game.mix = m;
+    setMix(m);
+    if (level && game.muted) { game.muted = false; setMuted(false); initAudio(); }
+    if (level && channel === 'music' && !game.music) { game.music = true; setMusicEnabled(true); }
+  },
+  commit: (channel, level) => {
+    syncAudioFocus();
+    if (channel === 'battle') sfx('hit');   // hear the new level even between fights
+    save();
+    analytics.settingChange(`volume_${channel}`, String(Math.round(level * 100)));
+  },
 });
 /** Drag (px) for one doubling of the view: about 150 px covers low chase camera to wide. */
 const THUMB_PX = 60;
@@ -3326,7 +3351,7 @@ document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
 // Android audio focus: music only while the game holds it (a call or another app's music silences it).
 const audioFocus = initAudioFocus(has => audioLife.set('nofocus', !has));
-function syncAudioFocus() { audioFocus(!game.muted && game.music); }
+function syncAudioFocus() { audioFocus(!game.muted && game.music && game.mix?.music !== 0); }
 syncAudioFocus();
 // A touch proves the game is in front: clear any away signal that went stale, and ask for audio
 // focus again if another app took it while the game stayed open.

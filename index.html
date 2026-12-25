@@ -62,6 +62,12 @@
             <path fill="currentColor" d="M9 2h2v2h2v2h2v2h-2V7h-2v6H9V7H7v1H5V6h2V4h2zM3 10h3v2H5v4h10v-4h-1v-2h3v8H3z"/>
           </svg>
         </button>
+        <button id="audio-mix" class="hud-tool" type="button" aria-label="Volume: rain, music and battle sounds" aria-expanded="false" aria-controls="audio-mixer" title="Volume: rain, music and battle sounds">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges">
+            <path fill="currentColor" d="M9 3h2v14H9v-2H7v-2H2V7h5V5h2zM13 7h2v6h-2zM15 3h2v2h-2zM17 5h2v10h-2zM15 15h2v2h-2z"/>
+          </svg>
+        </button>
+        <div id="audio-mixer" class="audio-mixer px-panel px-panel--dark" role="group" aria-label="Volume" data-overlay="avoid" hidden></div>
       </div>
     </header>
     <div id="loot-card" class="loot-card px-panel" role="status" hidden></div>

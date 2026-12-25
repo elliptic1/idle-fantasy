@@ -29,10 +29,10 @@ try {
       const show = (id, text) => { const e = document.getElementById(id); e.hidden = false; if (text) { e.querySelector('span').textContent = text[0]; e.querySelector('.dest-eta').textContent = text[1]; } };
       show('dest', ['→ Hearthstead armory', ' · 1 h 37 min']); show('hurry');
       const t = document.getElementById('quest-tracker'); if (t) { t.hidden = false; t.textContent ||= '✦ Visit the Tier 8 armory in Hearthstead'; }
-      const els = ['settings', 'shop', 'gems', 'dest', 'hurry', 'quest-tracker', 'talk-log', 'zoom-thumb', 'peaceful-view'].map(id => document.getElementById(id));
+      const els = ['settings', 'shop', 'gems', 'dest', 'hurry', 'quest-tracker', 'talk-log', 'zoom-thumb', 'peaceful-view', 'audio-mix'].map(id => document.getElementById(id));
       els.push(document.querySelector('.hud-tools'));
       const box = Object.fromEntries(els.filter(Boolean).map(e => { const b = e.getBoundingClientRect(); return [e.id || 'tools', [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10)]; }));
-      return { box, iconFits: ['talk-log', 'zoom-thumb', 'peaceful-view'].every(id => { const p = document.getElementById(id), i = p.firstElementChild.getBoundingClientRect(), b = p.getBoundingClientRect(); return i.left >= b.left && i.right <= b.right && i.top >= b.top && i.bottom <= b.bottom; }) };
+      return { box, iconFits: ['talk-log', 'zoom-thumb', 'peaceful-view', 'audio-mix'].every(id => { const p = document.getElementById(id), i = p.firstElementChild.getBoundingClientRect(), b = p.getBoundingClientRect(); return i.left >= b.left && i.right <= b.right && i.top >= b.top && i.bottom <= b.bottom; }) };
     });
     await page.screenshot({ path: `${out}/${width}.png`, clip: { x: 0, y: 0, width, height: 330 } });
     // The tightest line: a danger warning, the goal, its travel time and Hurry together.

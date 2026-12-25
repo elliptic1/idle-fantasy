@@ -9,13 +9,13 @@
 
 import { ClassFanfare } from './music/classFanfare';
 import type { FanfareCue } from './jobs/cutscene';
-import { buildOutput, MUSIC_LEVEL } from './music/mixer';
+import { buildOutput, MUSIC_LEVEL, SFX_LEVEL } from './music/mixer';
 import { MusicEngine, getScore, preloadScores, type EngineInfo, type TransitionKind } from './music/engine';
 import { Director, DEFAULT_CONTEXT, battleTheme, isBattleTheme, type MusicContext } from './music/director';
 import { splitVariant, variantId } from './music/variants';
 import { noteToMidi } from './music/theory';
 import type { ThemeId } from './music/types';
-import { QUIET, RainSound, type RainParams } from './music/rain';
+import { QUIET, RAIN_LEVEL, RainSound, type RainParams } from './music/rain';
 import { workerStems } from './music/rainStems';
 
 export type { MusicContext } from './music/director';
@@ -36,6 +36,20 @@ type Wave = 'p125' | 'p25' | 'p50' | 'triangle' | 'sine';
 interface Inst { wave: Wave }
 
 // ---------------------------------------------------------------------------
+// The player's mix (the audio button in the HUD tools)
+// ---------------------------------------------------------------------------
+
+/** Volume of each kind of sound, 0 (off) to MIX_MAX; 1 = the game's own balance. */
+export interface Mix { rain: number; music: number; battle: number }
+export const MIX_MAX = 2;
+/** A usable mix from whatever a save holds: missing or broken levels are 1. */
+export function cleanMix(m?: Partial<Mix> | null): Mix {
+  const level = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(MIX_MAX, v)) : 1;
+  return { rain: level(m?.rain), music: level(m?.music), battle: level(m?.battle) };
+}
+let mix: Mix = cleanMix();
+
+// ---------------------------------------------------------------------------
 // Audio graph state
 // ---------------------------------------------------------------------------
 
@@ -50,6 +64,8 @@ let fanfare: ClassFanfare | null = null;
 let engine: MusicEngine | null = null;
 let distantBattle: MusicEngine | null = null;
 let distantSfx: GainNode | null = null;
+/** The far-off fight's tune in peaceful view: a battle sound, so it has its own bus beside the music. */
+let battleBus: GainNode | null = null;
 /** Rain ambience (t390u) and the gain that lets the area music give way to it. */
 let rain: RainSound | null = null;
 let duck: GainNode | null = null;
@@ -110,6 +126,10 @@ function buildGraph(c: Ctx): void {
   distantSfx.gain.value = 0.12;
   distantSfx.connect(sfxBus);
   distantBattle = null;
+  battleBus = c.createGain();
+  battleBus.connect(out.master);
+  battleBus.connect(out.musicVerb);
+  battleBus.connect(out.musicEcho);
   duck = c.createGain();
   const backing = c.createGain();
   duck.connect(backing);
@@ -117,6 +137,7 @@ function buildGraph(c: Ctx): void {
   engine = new MusicEngine(c, duck, { verb: out.musicVerb, echo: out.musicEcho });
   fanfare = new ClassFanfare(engine.res, out.musicBus, backing);
   rain = new RainSound(c, out.master, Math.random, workerStems());
+  applyLevels(0);
 
   noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate);
   const nd = noiseBuf.getChannelData(0);
@@ -125,6 +146,24 @@ function buildGraph(c: Ctx): void {
   waves.p125 = pulseWave(c, 0.125);
   waves.p25 = pulseWave(c, 0.25);
   waves.p50 = pulseWave(c, 0.5);
+}
+
+/** Send the player's mix (and Music on/off) to the buses. `glide` = seconds to settle, 0 = at once. */
+function applyLevels(glide: number): void {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const levels: [GainNode | null | undefined, number][] = [
+    [musicBus, musicOn ? MUSIC_LEVEL * mix.music : 0],
+    [battleBus, musicOn ? MUSIC_LEVEL * mix.battle : 0],
+    [sfxBus, SFX_LEVEL * mix.battle],
+    [rain?.out, RAIN_LEVEL * mix.rain],
+  ];
+  for (const [bus, level] of levels) {
+    if (!bus) continue;
+    if (!glide) { bus.gain.value = level; continue; }
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setTargetAtTime(level, now, glide);
+  }
 }
 
 function running(): boolean {
@@ -229,11 +268,11 @@ function tick(): void {
     const audible = musicAudible();
     // A dry, quiet layer under the uninterrupted area score. No shared effect
     // sends or battle stinger, and no hold between fights.
-    if (audible && !audition && state.peacefulView && state.scene === 'world' && state.inBattle && state.battleMusic !== false && musicBus) {
+    if (audible && !audition && state.peacefulView && state.scene === 'world' && state.inBattle && state.battleMusic !== false && battleBus) {
       if (!distantBattle) {
         const far = c.createGain();
         far.gain.value = 0.05;
-        far.connect(musicBus);
+        far.connect(battleBus);
         distantBattle = new MusicEngine(c, far);
       }
       distantBattle.play(battleTheme(state), 'cut');
@@ -290,6 +329,9 @@ function rainy(): boolean {
   return weather.precip === 'rain' && (weather.wet > 0.3 || weather.sinceRain < MUSIC_BACK_AFTER);
 }
 function rainDucks(theme: ThemeId): boolean {
+  // Once the player sets the rain or the music themselves, those levels are the balance: the music
+  // must be there to turn up, and must not stay silent under rain that is turned down.
+  if (mix.rain !== 1 || mix.music !== 1) return false;
   return rainy() && !UNDUCKED.has(theme) && !isBattleTheme(theme) && !audition;
 }
 
@@ -540,11 +582,17 @@ export function setMuted(m: boolean): void {
 export function setMusicEnabled(on: boolean): void {
   try {
     musicOn = on;
-    if (!ctx || !musicBus) return;
-    const now = ctx.currentTime;
-    musicBus.gain.cancelScheduledValues(now);
-    musicBus.gain.setTargetAtTime(on ? MUSIC_LEVEL : 0, now, 0.05);
+    if (!ctx) return;
+    applyLevels(0.05);
     syncMusic();
+  } catch { /* ignore */ }
+}
+
+/** The player's volumes for rain, music and battle sounds. Safe before initAudio and during a drag. */
+export function setMix(m?: Partial<Mix> | null): void {
+  try {
+    mix = cleanMix(m);
+    applyLevels(0.03);
   } catch { /* ignore */ }
 }
 
@@ -593,7 +641,7 @@ export function setWeatherAudio(w: (RainParams & { rainTheme?: boolean }) | null
 
 /** Return false to keep the original sound cues when music is disabled. */
 export function classChangeFanfare(cue: FanfareCue): boolean {
-  if (!fanfare || !musicAudible() || background || !running()) return false;
+  if (!fanfare || !musicAudible() || !mix.music || background || !running()) return false;
   fanfare.cue(cue);
   return true;
 }

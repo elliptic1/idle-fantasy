@@ -117,6 +117,8 @@ export interface Game {
   keepAwake?: boolean;
   /** Settings → Battle music (undefined = on): off keeps the area's music playing through fights. */
   battleMusic?: boolean;
+  /** Volumes from the audio button (audio.ts cleanMix; missing = everything at its normal level). */
+  mix?: { rain: number; music: number; battle: number };
   /** Keep the chosen outdoor view through encounters. */
   peacefulView?: boolean;
   /** Economy scale (t423u): ECON_SCALE once gold and XP are on the small-numbers curve. */
