@@ -173,7 +173,7 @@ test('migration from a pre-jobs (v3) save: abilities follow the hero level', () 
   const v3 = { ...E.newGame(5, 7), version: 3, renown: 3, level: 3, heroes: [{ job: 0, level: 22 }, { job: 1, level: 4 }, { job: 2, level: 1 }, { job: 3, level: 10 }] };
   const g = E.readSave(JSON.stringify(v3), 5);
   assert.equal(jobsState(g).version, JOBS_STATE_VERSION);
-  assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [4, 1, 2, 3]);
+  assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [4, 1, 2, 4]);
 });
 
 // ---- the one "Level up!" toast -----------------------------------------------------------------------

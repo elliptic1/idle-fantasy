@@ -39,7 +39,7 @@ test('job data: 21 valid jobs, 0-3 keep their 1.0 meaning and numbers', () => {
   const abilityIds = new Set<string>();
   const colors = new Set<string>();
   for (const j of JOBS) {
-    assert.ok(j.abilities.length >= 3 && j.abilities.length <= 5, `${j.id} has 3-5 abilities`);
+    assert.ok(j.abilities.length >= 3 && j.abilities.length <= 8, `${j.id} has 3-8 abilities`);
     assert.ok(j.abilities.some(a => a.tier === 1 && a.lv === 1), `${j.id} learns something at Lv 1`);
     for (let k = 1; k < j.abilities.length; k++) assert.ok(j.abilities[k].lv >= j.abilities[k - 1].lv, `${j.id} abilities sorted by level`);
     for (const a of j.abilities) {
@@ -194,8 +194,8 @@ test('migration: v3 saves become v4 with jobs kept, unlocked and levelled; IAP u
   assert.ok(st.unlocked.includes('knight'), 'a 1.0 Knight stays a Knight');
   for (const s of STARTING_JOBS) assert.ok(st.unlocked.includes(s));
   // Job milestones: each hero knows its job's abilities up to its level (Warrior 31: all 5, Knight 30:
-  // all 4, Thief 5: Pilfer, Slip Away, Backstab, Black Mage 60: all 5).
-  assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [5, 4, 3, 5]);
+  // all 4, Thief 5: Pilfer, Slip Away, Backstab, Black Mage 60: all 8).
+  assert.deepEqual([0, 1, 2, 3].map(i => learnedAbilities(g, i).length), [5, 4, 3, 8]);
   // Re-reading a v4 save is stable.
   const again = E.readSave(JSON.stringify(g), 5);
   assert.deepEqual(again.modules!.jobs, g.modules!.jobs);
@@ -267,10 +267,10 @@ test('job change: party of 4 kept, town gate, locked refused, abilities follow t
     const change = events.find(e => e[0] === 'job_change')!;
     assert.deepEqual(Object.keys(change[1]).sort(), ['from_job', 'hero', 'hero_level', 'to_job', 'town']);
     assert.equal(change[1].town, 'Mossgate');
-    // Lv 6 -> 10 as a Black Mage: Bolt (Lv 10) is a milestone.
+    // Lv 6 -> 10 as a Black Mage: Stone Spike (Lv 8) and Bolt (Lv 10) are milestones.
     E.earnXp(g, 1e9);
     while (g.heroes[0].level < 10) E.levelUp(g, 0);
-    assert.deepEqual(afterLevelUp(g, 0).map(a => a.id), ['bolt']);
+    assert.deepEqual(afterLevelUp(g, 0).map(a => a.id), ['stone_spike', 'bolt']);
     assert.ok(events.some(e => e[0] === 'job_ability' && e[1].job === 'blackmage' && e[1].ability === 'bolt' && e[1].hero_level === 10));
   } finally {
     setJobsAnalytics(null);

@@ -3,7 +3,7 @@
 // it asks act() what a hero does and foeStep() when the foe strikes.
 import { eff, partyPower, type Game } from '../economy';
 import type { Element, Spell } from '../content';
-import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, type Ability } from './data';
+import { ARMOR_CLASS_DAMAGE, isSpell, jobOf, rankedName, type Ability } from './data';
 import { isMagic } from '../content';
 import { chooseAction, PRIMARY_HEALERS, type BattleSnapshot, type Choice } from './ai';
 import { learnedAbilities, skillIndex } from './progression';
@@ -63,6 +63,8 @@ export interface ActOut {
 export interface FoeHit { target: number; frac: number; covered: boolean; ko: boolean; blocked: boolean }
 
 export const FOE_EVERY = 2.6;
+/** Attack-spell kinds a variety spell (data.ts Ability.alt) may stand in for. */
+const SWAP_KINDS: ReadonlySet<string> = new Set(['magic', 'summon', 'lore', 'terrain']);
 const SIZE_THREAT = [1, 1, 1.6, 1.3];
 
 const hash = (a: number, b: number, c: number) => {
@@ -84,6 +86,8 @@ export class JobBattle {
   readonly airborne = [false, false, false, false];
   private readonly jumpPower = [0, 0, 0, 0];
   private readonly cds: Record<string, number>[] = [{}, {}, {}, {}];
+  /** The attack spell each hero cast last (kept between fights, so a new fight opens with a different one). */
+  private readonly lastCast: (string | undefined)[] = [undefined, undefined, undefined, undefined];
   foe: FoeInfo | null = null;
   threat = 0;
   protectTurns = 0; protectK = 0.6;
@@ -240,7 +244,18 @@ export class JobBattle {
     if (input.foeHp && input.foeHp > 0) snap.hitFrac = base / input.foeHp;
     const choice = chooseAction(job, snap);
     out.choice = choice.rule;
-    const ab: Ability | undefined = choice.ability;
+    let ab: Ability | undefined = choice.ability;
+    // Variety: a spell the hero knows that hits no harder may be cast in its place (not the one it cast last),
+    // on the chosen spell's cooldown. Same turns, same or less damage, a different spell to watch.
+    if (ab && SWAP_KINDS.has(ab.kind)) {
+      const force = (a: Ability, el: Element | null | undefined) => a.power * (a.hits ?? 1) * (el && weak.includes(el) ? 1.5 : 1);
+      const top = force(ab, choice.element ?? ab.element), first = ab;
+      const pool = [first, ...snap.learned.filter(a => a.alt && force(a, a.element) <= top && (c[a.id] ?? 0) <= 0)];
+      const fresh = pool.filter(a => a.id !== this.lastCast[i]);
+      const pick = (fresh.length ? fresh : pool)[hash(this.foe.seed, this.turns, i + 53) % (fresh.length || pool.length)];
+      if (pick !== first) { c[first.id] = first.cd; ab = pick; choice.element = pick.element; out.choice = pick.kind; }
+      this.lastCast[i] = ab.id;
+    }
     if (ab) this.uses[ab.id] = (this.uses[ab.id] ?? 0) + 1;   // [analytics]
     if (!ab) {
       // Plain attack, or the hero-level skill every 4th action (as in 1.0).
@@ -254,7 +269,7 @@ export class JobBattle {
       return out;
     }
     c[ab.id] = ab.cd;
-    out.name = ab.name;
+    out.name = rankedName(ab, g.heroes[i].level);
     out.spell = isSpell(ab);
     const mag = job.mag;
     switch (ab.kind) {
@@ -333,7 +348,7 @@ export class JobBattle {
       case 'flee': out.support = true; out.flee = true; break;
       case 'cover': out.support = true; this.coverBy = i; this.coverTurns = 3; this.coverK = ab.power; out.coverTarget = choice.target; break;
     }
-    if (out.spell) out.vfx = vfxForAbility(ab, { rank: jobRank(g, i), promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
+    if (out.spell) out.vfx = vfxForAbility(ab, { rank: jobRank(g, i), heroLevel: g.heroes[i].level, promoted: isPromoted(g, i), seed: hash32(this.foe.seed, this.turns, i), element: out.element, reduced: vfxReduced() }) ?? undefined;
     return out;
   }
 

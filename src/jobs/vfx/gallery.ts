@@ -15,7 +15,7 @@ function entries(): Entry[] {
       if (!isSpell(ab)) continue;
       const f = familyOf(ab);
       out.push({
-        label: `${job.name}: ${ab.name} (${f.family})`, job: j, base: abilityLevel(ab, 1, false),
+        label: `${job.name}: ${ab.name} (${f.family})`, job: j, base: abilityLevel(ab, false),
         plan: (level, seed, reduced) => vfxPlan({ ...f, id: ab.id, level, seed, reduced, target: vfxForAbility(ab, { rank: 1, promoted: false, seed })!.target }),
       });
     }

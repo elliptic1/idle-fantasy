@@ -42,7 +42,7 @@ export function castFocus(target: SpellPlan['target'], foe: P, foeGround: P, all
 
 /** Cast timeline (fractions of the turn). The blow / heal lands at `impact`. */
 export const PHASE = { runeIn: 0.08, castEnd: 0.6, fxIn: 0.36, fxOut: 0.96, impact: 0.7 } as const;
-export const OP_BUDGET = 2600;
+export const OP_BUDGET = 3000;
 export const OP_BUDGET_REDUCED = 1400;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -199,6 +199,9 @@ export function drawOver(ctx: Ctx2D, s: CastScene) {
     ctx.globalAlpha = 1;
   }
   for (const e of p.emitters) drawEmitter(ctx, s, e, fx);
+  // the biggest spells light the whole screen for a moment as they land (not the map round a miniature fight)
+  const fu = (s.t - PHASE.impact) / 0.07;
+  if (p.flash && !s.mini && fu >= 0 && fu < 1) { ctx.globalAlpha = 0.3 * (1 - fu); px(ctx, '#ffffff', 0, 0, s.W, s.H); ctx.globalAlpha = 1; }
   // impact flash: a quick bright ring on the target(s)
   const iu = (s.t - PHASE.impact) / 0.1;
   if (iu >= 0 && iu < 1) {
@@ -242,17 +245,18 @@ function drawEmitter(ctx: Ctx2D, s: CastScene, e: Emitter, fx: number) {
   const span = e.t1 - e.t0;
   const u0 = (fx - e.t0) / span;
   if (u0 <= 0 || u0 >= 1.0001) return;
-  const sweep = s.plan.sweep && e.origin !== 'allies' && e.motion !== 'strike';   // strikes always land on the target
+  const piece = e.prim === 'blast' || e.prim === 'crystal' || e.prim === 'star' || e.prim === 'twister' || (e.prim === 'orb' && e.motion !== 'fall');
+  const sweep = s.plan.sweep && !piece && e.origin !== 'allies' && e.motion !== 'strike';   // strikes and set pieces always land on the target
   for (let k = 0; k < e.count; k++) {
     const h = hash32(e.seed, k);
     const r1 = (h & 0xffff) / 0x10000, r2 = (h >>> 16) / 0x10000, r3 = fract(r1 * 7.31 + r2 * 3.17);
-    const single = e.prim === 'silhouette' || e.prim === 'clock' || e.prim === 'shield' || e.prim === 'ring' || e.prim === 'column';
+    const single = piece || e.prim === 'silhouette' || e.prim === 'clock' || e.prim === 'shield' || e.prim === 'ring' || e.prim === 'column';
     const delay = single ? k * 0.12 / Math.max(1, e.count) : r3 * 0.4;
     const u = clamp((u0 - delay) / (1 - delay), 0, 1);
     if (u <= 0 || u >= 1) continue;
     const c = curveOf(e.curve, u);
     let o = originOf(s, e, k);
-    const at = (s.plan.sweep || e.origin === 'sky') && e.origin !== 'allies' ? s.mini?.foes[k % s.mini.foes.length] : undefined;
+    const at = ((s.plan.sweep && e.prim !== 'crystal') || e.origin === 'sky') && e.origin !== 'allies' ? s.mini?.foes[k % s.mini.foes.length] : undefined;
     if (at) o = e.origin === 'ground' ? at.ground : at.target;   // on the foes, not strewn over the map
     else if (sweep && (e.origin === 'target' || e.origin === 'ground' || e.origin === 'sky')) o = { x: o.x + (r2 - 0.5) * s.W * 0.7, y: o.y };
     const ang = e.sym > 1 ? (k % e.sym) * 2 * Math.PI / e.sym + r1 * 0.6 : r1 * Math.PI * 2;
@@ -268,6 +272,7 @@ function drawEmitter(ctx: Ctx2D, s: CastScene, e: Emitter, fx: number) {
       case 'sweep': x += (c - 0.5) * spread * 2.4 + (r1 - 0.5) * 6; y += (r2 - 0.5) * spread * 0.8 + Math.sin(u * 9 + k) * 2; break;
       case 'drift': x += (r1 - 0.5) * 2 * spread + Math.sin(u * 5 + k) * 3; y += (r2 - 0.5) * spread - u * 8; break;
       case 'ground': { const v = 26 + 18 * r2; x += (r1 - 0.5) * 2 * spread; y += -(v * u - 30 * u * u) ; break; }
+      case 'shot': { const hx = s.caster.x + 3, hy = s.caster.y - 20; x = hx + (o.x - hx) * u; y = hy + (o.y - hy) * u - Math.sin(Math.PI * u) * 9; break; }   // lobbed from the staff
       default: break;
     }
     const col = u < 0.3 ? e.colors[0] : u < 0.7 ? e.colors[1] : e.colors[2];
@@ -282,7 +287,16 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
   switch (e.prim) {
     case 'mote': px(ctx, col, x, y, z, z); if (u < 0.7) px(ctx, e.colors[2], x, y + z, 1, 1); break;
     case 'sparkle': { const tw = (Math.floor(u * 10) + k) % 3; if (tw === 0) { px(ctx, '#ffffff', x - 1, y, 3, 1); px(ctx, '#ffffff', x, y - 1, 1, 3); } else px(ctx, e.colors[3], x, y); break; }
-    case 'flame': { const hgt = Math.max(2, Math.round(z * 2 * (1 - u * 0.5))); for (let i = 0; i < hgt; i++) { const w = Math.max(1, Math.round(z * (1 - i / hgt))); px(ctx, i < hgt / 3 ? e.colors[2] : i < (2 * hgt) / 3 ? e.colors[1] : e.colors[0], x - w / 2, y - i, w, 1); } break; }
+    case 'flame': {
+      // a tongue of fire: dark at the tip, a hot pale core low down
+      const hgt = Math.max(3, Math.round(z * 2.4 * (1 - u * 0.5)));
+      for (let i = 0; i < hgt; i++) {
+        const w = Math.max(1, Math.round(z * (1 - i / hgt))), lean = Math.round(Math.sin(u * 9 + k + i * 0.5) * i / hgt * 1.5);
+        px(ctx, i > hgt * 0.7 ? e.colors[2] : e.colors[1], x - w / 2 + lean, y - i, w, 1);
+        if (w >= 3 && i < hgt * 0.55) px(ctx, i < hgt * 0.25 ? '#fff6d0' : '#ffd060', x - w / 2 + 1 + lean, y - i, w - 2, 1);
+      }
+      break;
+    }
     case 'petal': { const a = ang + u * 3; const dx = Math.round(Math.cos(a) * z), dy = Math.round(Math.sin(a) * z * 0.5); px(ctx, col, x, y, 1, 1); px(ctx, col, x + dx * 0.5, y + dy * 0.5); px(ctx, e.colors[3], x + dx, y + dy); break; }
     case 'feather': { const sw = Math.sin(u * 8 + k) * 3; px(ctx, '#ffffff', x + sw - z, y, z * 2 + 1, 1); px(ctx, e.colors[0], x + sw - z + 1, y + 1, z * 2 - 1, 1); px(ctx, e.colors[1], x + sw, y - 1); break; }
     case 'column': {
@@ -301,8 +315,22 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
       const len = e.motion === 'fall' ? 10 + z * 2 : bottom - top;
       const yy = e.motion !== 'fall' ? top : s.mini ? top + (bottom - len - top) * Math.min(1, c) : top + (bottom - top) * c;
       const save = ctx.globalAlpha;
-      ctx.globalAlpha = save * 0.55; px(ctx, e.colors[1], cx - w / 2, yy, w, len);
-      ctx.globalAlpha = save; px(ctx, e.colors[0], cx - 0.5, yy, 1, len);
+      if (s.mini || e.motion === 'fall' || e.origin !== 'ground') {
+        ctx.globalAlpha = save * 0.22; px(ctx, e.colors[1], cx - w, yy, w * 2, len);   // soft halo
+        ctx.globalAlpha = save * 0.6; px(ctx, e.colors[1], cx - w / 2, yy, w, len);
+        ctx.globalAlpha = save; px(ctx, e.colors[0], cx - 0.5, yy, w > 3 ? 2 : 1, len);
+        if (e.motion !== 'fall' && e.origin !== 'allies') ellipse(ctx, e.colors[0], cx, yy + len, w, 2);   // where it meets the ground
+        break;
+      }
+      // A pillar out of the ground: it shoots up, tapers to a point and wavers, with a pale core and a glowing foot.
+      const up = len * Math.min(1, u / 0.3), N = 6;
+      for (let i = 0; i < N; i++) {
+        const f = i / N, sw = Math.max(1, Math.round(w * 1.5 * (1 - f * 0.85))), sy = bottom - up * (i + 1) / N, sx = cx + Math.round(Math.sin(u * 16 + k * 2 + i * 1.3) * f * 2);
+        ctx.globalAlpha = save * 0.3; px(ctx, e.colors[2], sx - sw, sy, sw * 2, up / N + 1);
+        ctx.globalAlpha = save * 0.75; px(ctx, e.colors[1], sx - sw / 2, sy, sw, up / N + 1);
+        ctx.globalAlpha = save; if (sw >= 3) px(ctx, e.colors[0], sx - sw / 4, sy, Math.max(1, Math.round(sw / 2)), up / N + 1);
+      }
+      ctx.globalAlpha = save * 0.8; ellipse(ctx, e.colors[0], cx, bottom, w * 1.6, 2);
       break;
     }
     case 'shard': { const a = e.motion === 'fall' ? Math.PI / 2 : ang + Math.PI; const dx = Math.cos(a), dy = Math.sin(a); for (let i = 0; i < z + 2; i++) px(ctx, i < 1 ? '#ffffff' : i < z ? e.colors[0] : e.colors[1], x + dx * i, y + dy * i, i < z / 2 + 1 ? 2 : 1, 1); break; }
@@ -314,10 +342,12 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
       const seg = Math.round((6 + Math.min(6, Math.round(e.spread / 6))) * wide);
       let lx = x0, ly = y0;
       const frame = Math.floor(u * 10);
+      const A = ctx.globalAlpha, glow = !s.mini && !s.plan.reduced && s.plan.level >= 3 && k === 0;
       for (let i = 1; i <= seg; i++) {
         const j = hash32(h, i, frame);
         const nx = i === seg ? tx : x0 + (tx - x0) * i / seg + ((j & 15) - 7.5) * wide;
         const ny = y0 + (ty - y0) * i / seg;
+        if (glow) { ctx.globalAlpha = A * 0.3; line(ctx, e.colors[1], lx - 1, ly, nx - 1, ny, 4); ctx.globalAlpha = A; }   // a thick bolt glows
         (s.mini ? runs : line)(ctx, i % 2 ? '#ffffff' : e.colors[0], lx, ly, nx, ny, 2);   // chunky 2px bolt
         if (e.branch && !(s.mini && i % 3) && i > 1 && i < seg - 1 && (j >>> 8) % 4 < e.branch) {
           const bl = (6 + ((j >>> 12) & 7)) * wide, dir = (j >>> 16) & 1 ? 1 : -1;
@@ -352,6 +382,82 @@ function drawPrim(ctx: Ctx2D, s: CastScene, e: Emitter, k: number, x: number, y:
       for (let i = 0; i < 6; i++) {
         const a0 = Math.PI / 6 + i * Math.PI / 3, a1 = a0 + Math.PI / 3;
         line(ctx, i % 2 ? e.colors[0] : '#ffffff', x + Math.cos(a0) * R, cy + Math.sin(a0) * R * 1.2, x + Math.cos(a1) * R, cy + Math.sin(a1) * R * 1.2);
+      }
+      break;
+    }
+    case 'orb': {
+      // A ball of the element: lobbed from the staff or falling from the sky with a tail, or swelling in place.
+      const still = e.motion === 'stay', r = Math.max(1.5, still ? z * (0.25 + 0.95 * Math.min(1, c)) : z);
+      ctx.globalAlpha = still ? 1 - smooth((u - 0.85) / 0.15) : 1;
+      const A = ctx.globalAlpha;
+      if (!still) {
+        let dx = -0.16, dy = 1;
+        if (e.motion === 'shot') { const tx = s.target.x - s.caster.x - 3, ty = s.target.y - s.caster.y + 20 - Math.cos(Math.PI * u) * 28, m = Math.hypot(tx, ty) || 1; dx = tx / m; dy = ty / m; }
+        for (let i = 1; i <= 5; i++) {
+          const tr = Math.max(1, Math.round(r * 2 * (1 - i / 6)));
+          ctx.globalAlpha = A * (1 - i / 6);
+          px(ctx, i < 3 ? e.colors[1] : e.colors[2], x - dx * i * r * 1.1 - tr / 2 + Math.sin(u * 30 + i) * 0.8, y - dy * i * r * 1.1 - tr / 2, tr, tr);
+        }
+        ctx.globalAlpha = A;
+      }
+      ellipse(ctx, e.colors[2], x, y, r + 1, r + 1);
+      ellipse(ctx, e.colors[1], x, y, r, r);
+      ellipse(ctx, e.colors[0], x, y, r * 0.55, r * 0.55);
+      if (r >= 2) px(ctx, '#ffffff', x - 1, y - 1, 1, 1);
+      if (still) ringDots(ctx, e.colors[3], x, y, r + 3 + 3 * (1 - u), 0.9, -u * 5);   // drawing power in
+      break;
+    }
+    case 'blast': {
+      // An explosion: a white-hot heart inside two shells of the element, thinning to a ring as it spends itself.
+      const R = Math.max(2, e.spread * (0.25 + 0.75 * clamp(c, 0, 1.1))), A = 1 - smooth((u - 0.45) / 0.55);
+      ctx.globalAlpha = A * 0.5; ellipse(ctx, e.colors[2], x, y, R, R * 0.82);
+      ctx.globalAlpha = A * 0.8; ellipse(ctx, e.colors[1], x, y, R * 0.74, R * 0.6);
+      ctx.globalAlpha = A; ellipse(ctx, e.colors[0], x, y, R * 0.46, R * 0.38);
+      if (u < 0.4) ellipse(ctx, '#fffbe6', x, y, R * 0.28, R * 0.22);
+      ctx.globalAlpha = Math.min(1, A * 1.6); ringDots(ctx, e.colors[0], x, y, R + 1, 0.82, u);
+      break;
+    }
+    case 'crystal': {
+      // Crystals (ice) or spikes (rock) shoot up round the foe, stand a moment, and shatter as the blow lands.
+      const n = e.count, mid = (n - 1) / 2, gx = s.ground.x + (k - mid) * (z * 1.8 + 2), gy = s.ground.y + 1 - Math.abs(k - mid) * 1.5;
+      const full = z * (4 + (h & 3) * 0.6) * (Math.abs(k - mid) < 0.6 ? 1.3 : 1), w = Math.max(1.5, z * 0.95);
+      const SHATTER = 0.58;
+      if (u < SHATTER) {
+        const H = Math.max(2, Math.round(full * Math.min(1, u / 0.25)));
+        ctx.globalAlpha = 0.92;
+        for (let i = 0; i < H; i++) {
+          const f = i / H, hw = Math.max(0.5, w * (f < 0.25 ? 0.55 + 1.8 * f : 1 - (f - 0.25) / 0.75));
+          px(ctx, e.colors[1], gx - hw, gy - i, Math.max(1, Math.round(hw * 2)), 1);
+          px(ctx, i % 5 === 2 ? '#ffffff' : e.colors[0], gx - hw, gy - i, Math.max(1, Math.round(hw * 0.7)), 1);   // the lit face
+        }
+        px(ctx, '#ffffff', gx, gy - H, 1, 1);
+      } else {
+        const v = (u - SHATTER) / (1 - SHATTER);
+        ctx.globalAlpha = 1 - v;
+        for (let i = 0; i < 7; i++) {
+          const j = hash32(h, i), a = (j & 1023) / 1023 * Math.PI * 2, d = (6 + ((j >>> 10) & 15)) * v, fy = full * (((j >>> 14) & 255) / 255);
+          px(ctx, i % 3 ? e.colors[0] : '#ffffff', gx + Math.cos(a) * d, gy - fy + Math.sin(a) * d * 0.6 + 14 * v * v, 2, i % 2 ? 2 : 1);
+        }
+      }
+      break;
+    }
+    case 'star': {
+      // A star of light rays opening on the target (holy), or a small one on each healed ally.
+      const n = Math.max(4, e.sym), L = e.spread * (0.3 + 0.7 * clamp(c, 0, 1.1)), cy = e.origin === 'allies' ? y - 2 : y;
+      for (let i = 0; i < n; i++) {
+        const a = i * 2 * Math.PI / n + (n > 4 ? u * 0.8 : 0), len = i % 2 ? L * 0.6 : L;
+        line(ctx, i % 2 ? e.colors[1] : e.colors[0], x, cy, x + Math.cos(a) * len, cy + Math.sin(a) * len, i % 2 || e.origin === 'allies' ? 1 : 2);
+      }
+      ellipse(ctx, '#ffffff', x, cy, Math.max(1, z * 0.8), Math.max(1, z * 0.8));
+      break;
+    }
+    case 'twister': {
+      // A whirlwind standing on the foe: bands that widen upward and snake from side to side.
+      const Ht = Math.round(z * 9 * Math.min(1, u / 0.2)), A = ctx.globalAlpha;
+      for (let i = 0; i < Ht; i += 2) {
+        const f = i / (z * 9), w = 1.5 + f * z * 2.2, sx = Math.sin(u * 22 + i * 0.45) * (1 + f * 3);
+        ctx.globalAlpha = A * 0.8; px(ctx, e.colors[i % 4 ? 1 : 0], x + sx - w, y - i, Math.round(w * 2), 2);
+        ctx.globalAlpha = A; px(ctx, '#ffffff', x + sx + Math.cos(u * 26 + i * 0.9) * w, y - i, 2, 1);   // streaks racing round it
       }
       break;
     }

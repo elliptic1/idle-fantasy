@@ -5,7 +5,7 @@
 import { milestoneFoeLevel } from '../bigworld/gen';
 import { skillList, type Game } from '../economy';
 import { angle, RADIUS, type V3 } from '../bigworld/sphere';
-import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, toJobId, type Ability, type JobId, type Unlock } from './data';
+import { CLASS_CHANGE, JOB_INDEX, JOBS, jobOf, rankedName, spellRank, toJobId, type Ability, type JobId, type Unlock } from './data';
 import { bestJobLevel, isPromoted, jobsState, syncMilestones } from './state';
 import { trackJob } from './analytics';
 
@@ -147,6 +147,11 @@ export function abilityLadder(g: Game, i: number, job = g.heroes[i].job): { abil
     .map(x => ({ ...x, have: known.has(x.ability.id) }))
     .sort((x, y) => x.ability.lv - y.ability.lv || Number(x.adv) - Number(y.adv));
 }
+/** Spells hero i already knew at `from` that grew a rank on the way to its level now, by their new names ('Ember II'). */
+export const spellRankUps = (g: Game, i: number, from: number): string[] => {
+  const lv = g.heroes[i].level;
+  return learnedAbilities(g, i).filter(a => a.lv <= from && spellRank(a, lv) > spellRank(a, from)).map(a => rankedName(a, lv));
+};
 /** "Lv 15: Inferno" */
 export const milestoneText = (a: Ability) => `Lv ${a.lv}: ${a.name}`;
 /** Index (0-4) of a hero-level skill in hero i's list (visual level of a mage's 1.0 spell). */

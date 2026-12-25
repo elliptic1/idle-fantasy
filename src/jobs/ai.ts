@@ -106,7 +106,7 @@ export function scoreActions(job: Job, s: BattleSnapshot): Choice[] {
 
   const out: Choice[] = [{ rule: 'attack', score: 1 + finish(1) }];
   for (const ab of s.learned) {
-    if (!allowed.has(ab.kind) || (s.cooldowns[ab.id] ?? 0) > 0) continue;
+    if (ab.alt || !allowed.has(ab.kind) || (s.cooldowns[ab.id] ?? 0) > 0) continue;   // variety spells: battle.ts swaps them in
     const el = abilityElement(ab, s);
     const push = (score: number, target?: number) => { if (score > 0) out.push({ rule: ab.kind, ability: ab, target, element: el, score }); };
     switch (ab.kind) {

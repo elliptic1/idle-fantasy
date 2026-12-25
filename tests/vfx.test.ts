@@ -231,3 +231,28 @@ test('Peaceful View: no cast runs out of draw budget, so the hit on the foe is a
   }
   assert.ok(worst > 100);
 });
+
+test('spells rank up: Ember, Ember II, Ember III are each bigger, and every magic job has spells to rotate (Todd 2026-12-25)', async () => {
+  const { spellRank, rankedName, SPELL_RANK_AFTER } = await import('../src/jobs/data');
+  const ember = allSpells().find(a => a.id === 'ember')!, slash = JOBS[JOB_INDEX.warrior].abilities[0];
+  assert.deepEqual([1, 1 + SPELL_RANK_AFTER[0], 1 + SPELL_RANK_AFTER[1]].map(lv => rankedName(ember, lv)), ['Ember', 'Ember II', 'Ember III']);
+  assert.equal(spellRank(slash, 99), 0); assert.equal(rankedName(slash, 99), slash.name);
+  const plans = [1, 11, 26].map(heroLevel => vfxForAbility(ember, { rank: 1, heroLevel, promoted: false, seed: 5 })!);
+  assert.ok(plans[0].level < plans[1].level && plans[1].level < plans[2].level);
+  assert.ok(plans[0].particles < plans[1].particles && plans[1].particles < plans[2].particles);
+  assert.ok(!plans[0].flash && plans[2].emitters.length > plans[0].emitters.length);
+  // the fight names the rank
+  const g = E.newGame(0, 42); g.heroes[3].job = JOB_INDEX.blackmage; g.heroes[3].level = 30;
+  const b = new JobBattle(); b.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: 1, seed: 7, biome: 0, atSea: false });
+  const names = new Set<string>();
+  for (let k = 0; k < 24; k++) { const r = b.act(g, 3, { atk: 10, crit: false, roll: 1, special: null, foeGold: 10 }, 1); if (r.spell && r.name) names.add(r.name); }
+  assert.ok(names.size >= 5, `a Lv 30 Black Mage rotates its spells: ${[...names].join(', ')}`);
+  assert.ok([...names].some(n => / III?$/.test(n)), [...names].join(', '));
+  for (const id of MAGIC_JOB_IDS) assert.ok(JOBS[JOB_INDEX[id]].abilities.filter(isSpell).length >= 6, `${id} has at least 6 spells`);
+  // a variety spell stands in for one that hits at least as hard (so fights are no easier), and each can be seen
+  const kinds = ['magic', 'summon', 'lore', 'terrain'];
+  for (const j of JOBS) for (const v of j.abilities.filter(a => a.alt)) {
+    assert.ok(kinds.includes(v.kind) && isSpell(v), v.id);
+    assert.ok([...j.abilities, ...j.adv.abilities].some(a => !a.alt && kinds.includes(a.kind) && a.power * (a.hits ?? 1) >= v.power), `${j.id}: ${v.name} can stand in for something`);
+  }
+});

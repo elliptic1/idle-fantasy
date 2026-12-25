@@ -444,9 +444,30 @@ JSON with no DOM access and no `Math.random`.
 Gallery and test example, Ember: L1 is a small flame burst; L4 adds rings, columns and a petal
 burst; L6+ adds falling fire, a sweep, shafts, a scorch and zoom.
 
+**Spell ranks (Todd 2026-12-25: "lightning one, two, and three, each bigger and better").** Every
+spell grows as its caster outlevels it: rank II at 10 hero levels past the level that taught it, rank
+III at 25 (`data.ts` `spellRank`, `SPELL_RANK_AFTER`). The fight, the hero sheet and the level-up
+toast ("Spell grew: Ember II") show the ranked name (`rankedName`). A rank changes the look and the
+name only: damage already grows with the hero's level and is bounded by §15.
+
+**Variety spells (same day: "more spells so that we don't see the same one over and over").** Every
+magic job has two or three extra attack spells marked `alt` (Stone Spike, Miasma, Blizzard, Gleam,
+Zephyr, three more summons, …). The AI never picks one. When it picks an attack spell, `battle.ts`
+may cast a known `alt` spell that hits no harder in its place (never the one the hero cast last), and
+the chosen spell still goes on cooldown. So a mage shows more spells in the same turns and fights are
+no easier (`tests/battle-ai.test.ts` Cinder Drake).
+
+**Set pieces.** Besides its particles each attack family has one big shape it is known by, and it
+grows with the level: fire lobs a fireball that bursts (meteors fall from L6), ice raises 2–5
+crystals that shatter as the blow lands, rock does the same with spikes, lightning bursts where the
+bolt lands (the bolt glows from L3), holy opens a star of rays, dark swells an orb that bursts, wind
+stands a whirlwind on the foe, poison lobs a glob. Pillars out of the ground taper and waver.
+From L6 an attack spell lights the whole screen for a moment as it lands (`plan.flash`; never when
+reduced, never round a miniature fight).
+
 **Which level a cast is.** For job abilities:
-`abilityLevel = clamp(2 × spellTier − 1 + (JL ≥ 5) + promoted, 1, 8)`. So Fire-, Fira- and
-Firaga-class spells start at L1, L3 and L5, and grow with job level and the class change. Mages'
+`abilityLevel = clamp(2 × spellTier − 1 + 2 × (spellRank − 1) + promoted, 1, 8)`. So Fire-, Fira- and
+Firaga-class spells start at L1, L3 and L5, and grow with their rank and the class change. Mages'
 hero-level skills use their index (L1–L5), +1 once promoted.
 
 **Family mapping** (`familyOf`):
@@ -475,8 +496,8 @@ hero-level skills use their index (L1–L5), +1 once promoted.
   - The scorch decal lingers for about 1.6 s after the turn.
 - **Phone budget.**
   - Particles per cast are capped at 220 (`VFX_CAP`).
-  - Draw ops per frame are capped at 2600 (`OP_BUDGET`). The heaviest family at L8 (lightning)
-    wants about 2500.
+  - Draw ops per frame are capped at 3000 (`OP_BUDGET`). The heaviest family at L8 (lightning)
+    wants about 2650.
 
 ### Reduced effects
 

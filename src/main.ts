@@ -81,7 +81,7 @@ import { gearDetails } from './ui/gearDetails';
 import { gearDetailsView } from './ui/gearDetailsView';
 import { handleBack, pushBack } from './ui/backstack';
 import { initAudioMixer } from './ui/audioMixer';
-import { afterLevelUp, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
+import { afterLevelUp, spellRankUps, classChange, jobsQuestBridge, noteTown, refreshUnlocks, sageLine, shardText } from './jobs/progression';
 import { affordable, badgeText } from './afford';
 import { JOB_INDEX, jobOf } from './jobs/data';
 import { isPromoted, jobsState } from './jobs/state';
@@ -906,7 +906,7 @@ function heroLevelUp(i: number) {
   const got = afterLevelUp(game, i);
   moments.note(say.levelUp(heroNames[i], h.level), Date.now(), 'minor', 'level_up');   // [share]
   sfx('levelup');
-  showNotice({ title: 'Level up!', detail: levelUpDetail([{ who: heroNames[i], level: h.level, abilities: got.map(a => a.name), spell: learned?.name }]), tone: 'level' });
+  showNotice({ title: 'Level up!', detail: levelUpDetail([{ who: heroNames[i], level: h.level, abilities: got.map(a => a.name), spell: learned?.name, grown: spellRankUps(game, i, before[i]) }]), tone: 'level' });
   save();
   refreshHud();
   return true;
@@ -978,11 +978,11 @@ function showHeroes() {
     sfx('levelup');
     const ups = game.heroes.map((h, i) => ({
       who: heroNames[i], level: h.level, from: before[i],
-      abilities: afterLevelUp(game, i).map(a => a.name),
+      abilities: afterLevelUp(game, i).map(a => a.name), grown: spellRankUps(game, i, before[i]),
       spells: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name),
     })).filter(u => u.level > u.from);
     moments.note(say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
-    showNotice({ title: 'Level up!', detail: levelUpDetail(ups.map(u => ({ who: u.who, level: u.level, abilities: u.abilities, spell: u.spells.join(', ') || undefined }))), tone: 'level' });
+    showNotice({ title: 'Level up!', detail: levelUpDetail(ups.map(u => ({ who: u.who, level: u.level, abilities: u.abilities, spell: u.spells.join(', ') || undefined, grown: u.grown }))), tone: 'level' });
     save();
     showHeroes();
   });

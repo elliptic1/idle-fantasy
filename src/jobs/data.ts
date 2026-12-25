@@ -34,6 +34,12 @@ export interface Ability {
   hits?: number;
   /** Cooldown in this hero's turns. */
   cd: number;
+  /**
+   * A variety spell (Todd 2026-12-25: "more spells so that we don't see the same one over and over"): the AI never
+   * picks it; battle.ts casts it IN PLACE of a spell that hits at least as hard, so fights look different and
+   * are no easier. Its power must not exceed a same-job spell learned by then, or it is never seen.
+   */
+  alt?: boolean;
   desc: string;
 }
 
@@ -175,8 +181,11 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('ember', 'Ember', 'magic', 1, 1.7, 2, 'A burst of fire.', { element: 'fire' }),
       a('frost', 'Frost', 'magic', 2, 1.7, 2, 'A spray of ice.', { element: 'ice' }),
+      a('stone_spike', 'Stone Spike', 'magic', 3, 1.7, 2, 'A spike of rock from below.', { element: 'earth', alt: true }),
       a('bolt', 'Bolt', 'magic', 4, 1.9, 2, 'A lightning strike.', { element: 'storm' }),
+      a('miasma', 'Miasma', 'magic', 5, 1.9, 3, 'A choking purple cloud.', { element: 'shadow', alt: true }),
       a('inferno', 'Inferno', 'magic', 6, 2.8, 4, 'A pillar of flame.', { element: 'fire' }),
+      a('blizzard', 'Blizzard', 'magic', 7, 2.8, 4, 'A wall of driving ice.', { element: 'ice', alt: true }),
       a('void_tide', 'Void Tide', 'magic', 8, 3.6, 6, 'A wave of darkness.', { element: 'shadow' }),
     ],
     ai: ['magic'],
@@ -188,7 +197,9 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('mend', 'Mend', 'heal', 1, 0.35, 1, 'Heals the most wounded ally.'),
       a('revive', 'Revive', 'raise', 2, 0.4, 3, 'Brings a fallen ally back.'),
+      a('gleam', 'Gleam', 'magic', 3, 1.6, 2, 'A flash of holy light.', { element: 'holy', alt: true }),
       a('ward', 'Ward', 'protect', 4, 0.6, 8, 'A shimmering barrier over the party.', { school: 'white' }),
+      a('zephyr', 'Zephyr', 'magic', 5, 2.0, 3, 'A cutting wind.', { element: 'slash', school: 'white', alt: true }),
       a('mend_all', 'Mend All', 'healAll', 6, 0.3, 4, 'Heals the whole party.'),
       a('radiance', 'Radiance', 'magic', 8, 2.4, 4, 'Searing holy light.', { element: 'holy' }),
     ],
@@ -215,7 +226,9 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('flicker', 'Flicker', 'magic', 1, 1.4, 2, 'A small flame.', { element: 'fire' }),
       a('red_mend', 'Mend', 'heal', 2, 0.25, 2, 'A light heal.'),
+      a('pebble', 'Pebble', 'magic', 3, 1.4, 2, 'A flung stone.', { element: 'earth', alt: true }),
       a('chill', 'Chill', 'magic', 4, 1.4, 2, 'A cold snap.', { element: 'ice' }),
+      a('glint', 'Glint', 'magic', 5, 1.4, 2, 'A dart of light.', { element: 'holy', alt: true }),
       a('fencer_lunge', 'Fencer’s Lunge', 'strike', 6, 2.2, 3, 'A quick rapier lunge.'),
       a('spark', 'Spark', 'magic', 8, 1.5, 2, 'A small bolt of lightning.', { element: 'storm' }),
     ],
@@ -273,8 +286,11 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('call_cinderwyrm', 'Call Cinderwyrm', 'summon', 1, 3.2, 5, 'A wyrm of embers breathes fire.', { element: 'fire' }),
       a('call_rimefox', 'Call Rimefox', 'summon', 2, 3.2, 5, 'A frost fox howls a blizzard.', { element: 'ice' }),
+      a('call_galehawk', 'Call Galehawk', 'summon', 3, 3.2, 5, 'A hawk rides in on a gale.', { element: 'slash', alt: true }),
       a('call_thunderroc', 'Call Thunderroc', 'summon', 4, 3.6, 5, 'A great bird of storms.', { element: 'storm' }),
+      a('call_nightwolf', 'Call Nightwolf', 'summon', 5, 3.6, 5, 'A wolf made of midnight.', { element: 'shadow', alt: true }),
       a('call_stonebear', 'Call Stonebear', 'summon', 6, 4.0, 5, 'A bear of living rock.', { element: 'earth' }),
+      a('call_frostgiant', 'Call Frostgiant', 'summon', 7, 4.0, 5, 'A giant of the old ice.', { element: 'ice', alt: true }),
       a('call_dawnstag', 'Call Dawnstag', 'summon', 8, 5.0, 6, 'A stag of morning light.', { element: 'holy' }),
     ],
     ai: ['summon'],
@@ -344,7 +360,9 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('quicken', 'Quicken', 'haste', 1, 1.25, 6, 'The party moves faster.'),
       a('drag', 'Drag', 'slow', 2, 1.35, 6, 'The foe slows down.'),
+      a('time_slip', 'Time Slip', 'magic', 3, 1.8, 3, 'A crackling skip in time.', { element: 'storm', school: 'time', alt: true }),
       a('gravity_well', 'Gravity Well', 'magic', 4, 2.2, 4, 'Crushing weight.', { element: 'earth', school: 'time' }),
+      a('frozen_hour', 'Frozen Hour', 'magic', 5, 2.2, 4, 'An hour frozen solid.', { element: 'ice', school: 'time', alt: true }),
       a('meteor_rain', 'Meteor Rain', 'magic', 6, 3.4, 6, 'Stones fall from the sky.', { element: 'fire', school: 'time' }),
     ],
     ai: ['haste', 'slow', 'magic'],
@@ -358,7 +376,9 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('learned_lore', 'Learned Lore', 'lore', 1, 1.8, 2, 'Turns the foe’s own kind of power back on it.'),
       a('dew_drop', 'Dew Drop', 'heal', 2, 0.25, 3, 'A slime’s trick: soothing goo.', { school: 'blue' }),
+      a('bramble_burst', 'Bramble Burst', 'magic', 3, 1.8, 3, 'A thornback’s trick: flying spines.', { element: 'earth', school: 'blue', alt: true }),
       a('mimic_roar', 'Mimic Roar', 'lore', 4, 2.6, 4, 'A roar copied from a beast.'),
+      a('frost_breath', 'Frost Breath', 'magic', 5, 2.4, 4, 'A wolf’s winter breath.', { element: 'ice', school: 'blue', alt: true }),
       a('star_breath', 'Star Breath', 'magic', 6, 3.0, 5, 'Breathes starlight.', { element: 'holy', school: 'blue' }),
     ],
     ai: ['heal', 'lore', 'magic'],
@@ -372,7 +392,9 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('lay_of_land', 'Lay of the Land', 'terrain', 1, 1.8, 2, 'Calls on the land underfoot.'),
       a('moss_balm', 'Moss Balm', 'heal', 2, 0.25, 3, 'A poultice of healing moss.', { school: 'geo' }),
+      a('gust_front', 'Gust Front', 'magic', 3, 1.8, 3, 'The wind off the hills.', { element: 'slash', school: 'geo', alt: true }),
       a('quake', 'Quake', 'magic', 4, 2.4, 4, 'The earth heaves.', { element: 'earth', school: 'geo' }),
+      a('magma_rise', 'Magma Rise', 'magic', 5, 2.4, 4, 'Molten rock wells up.', { element: 'fire', school: 'geo', alt: true }),
       a('wild_ground', 'Wild Ground', 'terrain', 6, 3.0, 4, 'The land itself rises up.'),
     ],
     ai: ['heal', 'terrain', 'magic'],
@@ -414,8 +436,11 @@ const DEFS: Record<JobId, Def> = {
     abilities: [
       a('kindle', 'Kindle', 'magic', 1, 1.8, 2, 'Bright fire.', { element: 'fire' }),
       a('sage_mend', 'Mend', 'heal', 2, 0.35, 1, 'Heals the most wounded ally.'),
+      a('rime', 'Rime', 'magic', 3, 1.8, 2, 'Biting frost.', { element: 'ice', alt: true }),
       a('sage_revive', 'Revive', 'raise', 4, 0.5, 3, 'Brings a fallen ally back strongly.'),
+      a('sunburst', 'Sunburst', 'magic', 5, 2.4, 3, 'A burst of noon light.', { element: 'holy', alt: true }),
       a('tempest', 'Tempest', 'magic', 6, 2.6, 3, 'A howling storm.', { element: 'storm' }),
+      a('umbra', 'Umbra', 'magic', 7, 2.6, 4, 'The shadow behind the light.', { element: 'shadow', alt: true }),
       a('aurora', 'Aurora', 'healAll', 8, 0.35, 4, 'Light that heals everyone.'),
     ],
     ai: ['raise', 'healAll', 'heal', 'magic'],
@@ -488,6 +513,17 @@ export function spellTier(ab: Ability): 0 | 1 | 2 | 3 {
     default: return p <= 1.9 ? 1 : p <= 3.0 ? 2 : 3;
   }
 }
+
+/** Hero levels past a spell's own level at which it grows to rank II and III (Todd 2026-12-25: Fire, Fire II, Fire III). */
+export const SPELL_RANK_AFTER = [10, 25] as const;
+/** A spell's rank (1-3) for a hero of this level: it grows as the hero outlevels it. 0 for non-spells. */
+export function spellRank(ab: Ability, heroLevel: number): 0 | 1 | 2 | 3 {
+  if (!isSpell(ab)) return 0;
+  const over = heroLevel - ab.lv;
+  return over >= SPELL_RANK_AFTER[1] ? 3 : over >= SPELL_RANK_AFTER[0] ? 2 : 1;
+}
+/** 'Ember', 'Ember II', 'Ember III': a spell's name at this hero level (other abilities keep their name). */
+export const rankedName = (ab: Ability, heroLevel: number) => ab.name + ['', '', ' II', ' III'][spellRank(ab, heroLevel)];
 
 /** Class-change abilities in tier order get their hero levels from ADV_LEVELS. */
 function withAdvLevels(adv: { name: string; abilities: Ability[] }) {

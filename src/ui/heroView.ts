@@ -17,7 +17,7 @@
 import { format, heroNames, slots, type Game } from '../economy';
 import { drawHeroPortrait, PORTRAIT_BOX } from '../party';
 import type { Sfx } from '../audio';
-import { jobOf } from '../jobs/data';
+import { jobOf, rankedName } from '../jobs/data';
 import { isPromoted } from '../jobs/state';
 import { jobTitle, learnedAbilities, milestoneText, upcomingAbilities } from '../jobs/progression';
 import { rarityOf } from '../treasure';
@@ -474,10 +474,10 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     const sum = d.node('summary', 'hv-abil-sum');
     const spellCount = d.spellText ? d.spellText(i).known.split(', ').filter(x => x && x !== 'None yet').length : 0;
     sum.append(d.node('span', 'hv-h', 'Abilities'), d.node('small', 'hv-abil-peek',
-      [learned.map(a => a.name).join(', ') || 'None yet', spellCount ? `${spellCount} spell${spellCount === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')));
+      [learned.map(a => rankedName(a, g.heroes[i].level)).join(', ') || 'None yet', spellCount ? `${spellCount} spell${spellCount === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')));
     abil.append(sum);
     const list = d.node('div', 'hv-ability-list');
-    for (const a of learned) list.append(d.node('span', 'stat-chip', a.name));
+    for (const a of learned) list.append(d.node('span', 'stat-chip', rankedName(a, g.heroes[i].level)));
     if (!learned.length) list.append(d.node('small', 'panel-meta', 'None yet'));
     abil.append(list);
     if (soon.length) {
