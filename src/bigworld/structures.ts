@@ -41,6 +41,8 @@ export const W_BARK = 4, W_LEAF = 5, W_CRYSTAL = 6, W_ROCK = 7, W_ASHLAR = 8, W_
 export const W_PLANK = 14, W_CORAL = 15, W_SMOOTH = 16;
 /** Natural formations (formations.ts): layered crag with a turf or snow top (its roof colour), falling water, glacier ice. */
 export const W_CRAG = 17, W_FALL = 18, W_ICE = 19;
+/** A lamp: a dark post (or a stone bowl) with a glowing head, lit by its own light at night. */
+export const W_LAMP = 20;
 /** The view's clock (seconds), set by the renderer each frame: falling water moves. */
 export const structClock = { t: 0 };
 
@@ -148,7 +150,9 @@ export const C_STONE = 0, C_STONE_TOP = 1, C_PLASTER = 2, C_PLASTER2 = 3, C_PLAS
   C_ROOF = 6, C_ROOF2 = 7, C_ROOF3 = 8, C_TOWER_ROOF = 9, C_WOOD = 10, C_GLASS = 11, C_DOOR = 12, C_LIGHT = 13, C_BANNER = 14, C_SLIT = 15;
 /** Landmark slots: leaves, bark, crystal (or ice), glow, rock, gold, water, a statue's figure, snow. */
 export const C_LEAF = 16, C_BARK = 17, C_CRYSTAL = 18, C_GLOW = 19, C_ROCK = 20, C_GOLD = 21, C_WATER = 22, C_FIG = 23, C_SNOW = 24, C_MOSS = 25;
-const SLOTS = 26;
+/** A wizard's tower: its light and its roof. */
+export const C_ARCANE = 26, C_ARCROOF = 27;
+const SLOTS = 28;
 type RGB = [number, number, number];
 /** Per biome palette (palettes.ts order): stone, plaster, roofs and tower roofs. */
 const LOOK: { stone: RGB; plaster: RGB; roofs: RGB[]; tower: RGB }[] = [
@@ -177,7 +181,12 @@ const STYLE_LOOK: Record<string, { stone?: RGB; tower?: RGB; dome?: boolean; sli
 };
 const DARK_STONE: RGB = [22, 20, 28];
 const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-function colourTable(pal: number, ruined: boolean, ctier = 0, style = ''): Float32Array {
+/** Banner cloth, one per place (the last castles fly dark red). */
+const BANNERS: RGB[] = [[196, 44, 52], [44, 84, 176], [36, 128, 84], [120, 56, 160], [214, 132, 36], [28, 140, 150]];
+/** A castle's own light by style: its beacon, braziers and the lamps on its road. */
+const STYLE_GLOW: Record<string, RGB> = { stone: [255, 206, 120], sand: [255, 176, 84], ice: [150, 222, 255], elven: [176, 255, 190], dark: [206, 110, 255], sea: [124, 232, 240] };
+const ARCANE: RGB[] = [[158, 116, 255], [96, 224, 255], [128, 255, 176]];
+function colourTable(pal: number, ruined: boolean, ctier = 0, style = '', h = 0): Float32Array {
   const L0 = LOOK[pal] ?? LOOK[0], t = new Float32Array(SLOTS * 3);
   // A castle takes its style's stone and roofs; the later tiers darken them (the dark style a step sooner), the last to near black.
   const sl = STYLE_LOOK[style];
@@ -200,7 +209,13 @@ function colourTable(pal: number, ruined: boolean, ctier = 0, style = ''): Float
   set(C_GLASS, [58, 70, 96]);
   set(C_DOOR, [90, 58, 36]);
   set(C_LIGHT, [236, 232, 222]);
-  set(C_BANNER, [200, 48, 52]);
+  set(C_BANNER, ctier >= 2 ? [150, 24, 40] : BANNERS[(h >>> 5) % BANNERS.length]);
+  // Lights: warm lamps in a town, a castle's by its style, blood red at the last castles, ghost green in a ruin.
+  set(C_GLOW, ruined ? [130, 255, 214] : ctier >= 2 ? [255, 64, 72] : STYLE_GLOW[style] ?? [255, 206, 120]);
+  const arc = ARCANE[(h >>> 9) % ARCANE.length];
+  set(C_ARCANE, arc); set(C_ARCROOF, [arc[0] * 0.42 + 10, arc[1] * 0.3 + 8, arc[2] * 0.5 + 24]);
+  set(C_GOLD, [226, 188, 84]); set(C_MOSS, [84, 118, 60]); set(C_ROCK, [78, 74, 82]); set(C_WATER, [78, 146, 196]);
+  set(C_FIG, [L.stone[0] * 0.92 + 10, L.stone[1] * 0.92 + 10, L.stone[2] * 0.92 + 10]);
   set(C_SLIT, ctier >= 2 ? [232, 56, 36] : [30, 26, 36]);   // the last castles' windows are lit red
   return t;
 }
@@ -387,7 +402,7 @@ export function faceRGB(s: Structure, e: Elem, nx: number, ny: number, fu: numbe
 
 // One column of a face (faceBegin), then each of its rows (faceAt): what stays the same down the
 // column is worked out once (the hi-res layer shades every pixel row of every wall).
-let fT: Structure["rgb"] = null as never, fE: Elem = null as never;
+let fT: Structure["rgb"] = null as never, fE: Elem = null as never, fT2: Structure = null as never;
 let fFine = 0, fPx1 = 0, fDet = 0, fK0 = 1, fFu = 0, fH = 0, fHs = 0;
 // Stone: the block column in even and odd courses, mortar sizes, shading factors, the grain column, the slit column.
 let fBx0 = 0, fFx0 = 0, fBx1 = 0, fFx1 = 0, fMh = 0.16, fMw = 0.09, fVar = 0, fMortH = 1, fMortW = 1, fGx = 0, fSlit = 0;
@@ -397,10 +412,13 @@ let fEdge = 0, fCx = 0, fAfu = 0, fDoorCol = false, fWinCol = false, fInnerX = f
 let fLogK = 1;
 // Landmarks: moss over stone, the face's half extent, a gate's front face.
 let fMoss = 0, fFh = 1, fFront = false;
+// Stone of a town or castle: a hanging banner (-1..1 across it, NaN none; its top and length), corbels under
+// the battlements, tall arched windows (-1..1 across one, NaN none; the row's foot, height and period), a band of runes.
+let fBan = NaN, fBanTop = 0, fBanLen = 0, fMach = 0, fLan = NaN, fLanI = 0, fLan0 = 0, fLanH = 0, fLanP = 0, fRune = 0, fRuneX = 0, fSlitX = 0;
 
 /** Start one column of e's face (normal nx, ny; face coordinate fu of half extent fh), for faceAt. */
 export function faceBegin(s: Structure, e: Elem, nx: number, ny: number, fu: number, fh: number, detail: number, ppx = 0) {
-  fT = s.rgb; fE = e; fDet = detail; fFu = fu; fH = e.h; fHs = e.hs; fMoss = s.moss; fFh = fh;
+  fT = s.rgb; fT2 = s; fE = e; fDet = detail; fFu = fu; fH = e.h; fHs = e.hs; fMoss = s.moss; fFh = fh;
   fFront = e.side !== 0 && sideIs(e, nx, ny);
   fFine = fineOf(ppx) * detail; fPx1 = ppx > 0 ? 1 / ppx : 0;
   const lit = nx * SUNX + ny * SUNY, fine = fFine, px1 = fPx1;
@@ -413,10 +431,34 @@ export function faceBegin(s: Structure, e: Elem, nx: number, ny: number, fu: num
     fVar = (0.1 + 0.08 * fine) * detail;
     fMortH = 1 - (0.16 + 0.08 * fine) * detail; fMortW = 1 - (0.12 + 0.08 * fine) * detail;
     fGx = Math.floor((fu + 80) * 12);
-    fSlit = 0;
-    if (e.roof !== WALLTOP && detail > 0.3 && e.h > 5) {
+    fSlit = 0; fBan = NaN; fLan = NaN; fMach = 0; fRune = 0;
+    const built = s.kind !== 'landmark', whole = built && !s.ruined && e.roof !== RUIN, isCyl = e.shape === CYL, thin = Math.min(e.hl, e.hw);
+    // Tall arched windows along a hall, a church or a keep (lit at night); arrow slits on towers.
+    if (whole && !isCyl && thin >= 1.5 && e.h >= 4 && detail > 0.25 && (e.roof === CRENEL || e.roof === GABLE || e.roof === HIP)) {
+      const n = Math.max(1, Math.floor(2 * fh / 2.3)), P = 2 * fh / n, q = (fu + fh) / P, i = Math.floor(q), x = (q - i - 0.5) * P;
+      if (x > -0.4 && x < 0.4) { fLan = x / 0.4; fLanI = i; }
+      if (e.h <= 8) { fLan0 = e.h * 0.36; fLanH = Math.min(2.8, e.h * 0.44); fLanP = 0; } else { fLanP = 5.6; fLan0 = 1.9; fLanH = 2.9; }
+    } else if (e.roof !== WALLTOP && detail > 0.3 && e.h > 5 && thin >= 0.6) {
       const sx = (fu + 80) / 3.1 - Math.floor((fu + 80) / 3.1);
       fSlit = sx > 0.44 && sx < 0.56 ? 1 : fine > 0 && sx > 0.405 && sx < 0.595 ? 2 : 0;
+      fSlitX = Math.floor((fu + 80) / 3.1);
+    }
+    // A banner down each great tower (two or three round it) and down the middle of a keep's face.
+    if (whole && detail > 0.1 && e.roof !== WALLTOP) {
+      if (isCyl && e.r >= 1.5 && e.h >= 6.5) {
+        const n = e.r >= 2.4 ? 3 : 2, P = 2 * Math.PI * e.r / n, q = (fu + 80 + (e.hs & 7) * 0.4) / P, x = (q - Math.floor(q) - 0.5) * P, bw = Math.min(0.5, e.r * 0.22);
+        if (x > -bw && x < bw) { fBan = x / bw; fBanTop = e.h - 1.5; fBanLen = Math.max(2.2, Math.min(6, e.h * 0.32)); }
+      } else if (!isCyl && thin >= 3 && e.h >= 9 && e.roof === CRENEL) {
+        const bw = Math.min(0.85, fh * 0.2);
+        if (fu > -bw && fu < bw) { fBan = fu / bw; fBanTop = e.h - 1.6; fBanLen = Math.max(3, Math.min(7.5, e.h * 0.3)); }
+      }
+    }
+    // Corbels under a battlement: a string course and a row of dark arches between the brackets.
+    if (whole && detail > 0.3 && e.h >= 5 && (e.roof === CRENEL || e.roof === WALLTOP)) { const q = (fu + 80) / 0.62; fMach = q - Math.floor(q) < 0.5 ? 1 : 2; }
+    // Runes that glow: a band round the towers of the last castles, a few low on a ruin's walls.
+    if (built && detail > 0.25 && (s.castleTier === 2 ? e.h >= 9 && e.roof !== WALLTOP : s.ruined)) {
+      const q = (fu + 80) / 0.55, gx = Math.floor(q), fx = q - gx;
+      if (fx > 0.22 && fx < 0.78) { fRune = 1; fRuneX = gx; }
     }
   } else if (e.pat === W_HOUSE) {
     fAfu = fu < 0 ? -fu : fu; fEdge = fh - fAfu;
@@ -468,11 +510,52 @@ export function faceAt(hT: number): number {
     if (hT > fH - 0.3 && hT <= fH + 0.05) m *= 1.08;
     if (hT < 0.6) m *= 0.9;
     k *= m;
-    // Arrow slits on towers and keeps (a dressed-stone frame round each up close); a gate's dark arch is the street itself.
+    // Under a battlement: a string course, then brackets with dark arches between them.
+    if (fMach && hT > fH - 1.15 && hT <= fH - 0.42) k *= hT < fH - 1 ? 1.1 : fMach === 1 ? 0.72 : hT > fH - 0.58 ? 0.86 : 1.05;
+    // A banner: cloth in the place's colour with a gold border, a gold lozenge and a swallow tail.
+    if (fBan === fBan && hT < fBanTop && hT > fBanTop - fBanLen) {
+      const ax = fBan < 0 ? -fBan : fBan, y = hT - (fBanTop - fBanLen), mid = (fBanTop - hT) / fBanLen;
+      if (y > 0.75 * (1 - ax)) {
+        const gold = ax > 0.76 || fBanTop - hT < 0.22 || ax * 0.7 + Math.abs(mid - 0.4) * fBanLen * 0.55 < 0.5;
+        const cb = (gold ? C_GOLD : C_BANNER) * 3, kb = fK0 * (0.94 + 0.1 * Math.cos(fBan * 4.2)) * (1 - 0.12 * mid);
+        rgbOut[0] = t[cb] * kb; rgbOut[1] = t[cb + 1] * kb; rgbOut[2] = t[cb + 2] * kb;
+        return 0;
+      }
+    }
+    // A tall arched window: leaded glass (a coloured pane here and there in a church), a pale stone frame.
+    if (fLan === fLan) {
+      const base = fLanP ? Math.floor((hT - fLan0) / fLanP) * fLanP + fLan0 : fLan0, y = hT - base;
+      if (y > 0 && y < fLanH && base >= fLan0 && (fLanP === 0 || base + fLanH < fH - 1.3)) {
+        const ax = fLan < 0 ? -fLan : fLan, up = y - (fLanH - 0.42), arch = up > 0 ? Math.sqrt(Math.max(0, 1 - (up / 0.42) * (up / 0.42))) : 1;
+        if (ax < arch) {
+          if (ax > arch - 0.24 || y < 0.14) { c = C_STONE_TOP; k *= 1.1; }
+          else if (fine > 0 && (ax < 0.07 || Math.abs(y / 0.62 - Math.round(y / 0.62)) < 0.05)) { c = C_SLIT; k = 0.9; if (t[C_SLIT * 3] > 120) k = 0.35; }
+          else {
+            const pv = cellMemo(1, fHs ^ 0x5a1, fLanI * 4 + (fLan > 0 ? 1 : 0) + Math.floor(base) * 64, Math.floor(y / 0.62));
+            const cg = (t[C_SLIT * 3] > 120 ? C_SLIT : e.roof !== CRENEL && pv < 0.3 ? (pv < 0.12 ? C_BANNER : pv < 0.22 ? C_GOLD : C_ARCANE) : C_GLASS) * 3, kg = cg === C_GLASS * 3 ? 0.85 + 0.15 * k : 0.8;
+            rgbOut[0] = t[cg] * kg; rgbOut[1] = t[cg + 1] * kg; rgbOut[2] = t[cg + 2] * kg + (cg === C_GLASS * 3 ? 8 : 0);
+            return 1;
+          }
+        }
+      }
+    }
+    // Arrow slits on towers (a dressed-stone frame round each up close), some with a light behind them at
+    // night; a gate's dark arch is the street itself.
     if (fSlit && hT > 2 && hT < fH - 1) {
       const ry = hT / 4.2 - Math.floor(hT / 4.2);
-      if (fSlit === 1 && ry > 0.45 && ry < 0.72) { rgbOut[0] = t[C_SLIT * 3]; rgbOut[1] = t[C_SLIT * 3 + 1]; rgbOut[2] = t[C_SLIT * 3 + 2]; return t[C_SLIT * 3] > 120 ? 1 : 0; }
+      if (fSlit === 1 && ry > 0.45 && ry < 0.72) {
+        rgbOut[0] = t[C_SLIT * 3]; rgbOut[1] = t[C_SLIT * 3 + 1]; rgbOut[2] = t[C_SLIT * 3 + 2];
+        return t[C_SLIT * 3] > 120 || (!fT2.ruined && cellRnd(fHs ^ 0x71, fSlitX, Math.floor(hT / 4.2)) < (fT2.kind === 'landmark' ? 0.15 : 0.42)) ? 1 : 0;
+      }
       if (fine > 0 && ry > 0.41 && ry < 0.76) k *= 1 + 0.12 * fine;
+    }
+    if (fRune) {
+      const y0 = fT2.ruined ? 1.1 : Math.floor(fH * 0.58 / 0.55) * 0.55, q = (hT - y0) / 0.55, gy = Math.floor(q), fy = q - gy;
+      if (gy >= 0 && gy < (fT2.ruined ? 3 : 1) && fy > 0.18 && fy < 0.82 && cellRnd(fHs ^ 0x2c, fRuneX, gy) < (fT2.ruined ? 0.1 : 0.6)) {
+        rgbOut[0] = t[C_GLOW * 3]; rgbOut[1] = t[C_GLOW * 3 + 1]; rgbOut[2] = t[C_GLOW * 3 + 2];
+        return 2;
+      }
+      if (!fT2.ruined && gy === 0) k *= 0.8;
     }
   } else if (e.pat === W_HOUSE) {
     // Plaster between timber: floor beams, corner posts, a stone plinth, windows each storey, a door.
@@ -618,11 +701,11 @@ function lmFace(hT: number): number {
       if (fr < 0.06 + 0.04 * (1 - fine) || fx < 0.035) lmK *= 1 - 0.13 * detail;
       if (hT < 0.5) lmK *= 0.88;
       if (e.pat === W_GLYPH && detail > 0.25 && hT > 0.9 && hT < fH - 0.6) {
-        // Carved runes down the face, a column of them, some lit.
+        // Carved runes down the face, a column of them (winding round a wizard's tower), some lit.
         const gx = Math.floor(fu / 0.55), gy = Math.floor(hT / 0.55), fx2 = frac(fu / 0.55), fy2 = frac(hT / 0.55);
-        if (Math.abs(fFu) < Math.max(0.35, fFh * 0.45) && fx2 > 0.22 && fx2 < 0.78 && fy2 > 0.2 && fy2 < 0.8 && cellMemo(1, fHs ^ 0x2c, gx, gy) < 0.42) {
+        if ((e.side === 3 ? frac(fFu * 0.22 + hT * 0.16) < 0.3 : Math.abs(fFu) < Math.max(0.35, fFh * 0.45)) && fx2 > 0.22 && fx2 < 0.78 && fy2 > 0.2 && fy2 < 0.8 && cellMemo(1, fHs ^ 0x2c, gx, gy) < 0.42) {
           const lit = cellMemo(2, fHs ^ 0x91, gx, gy) < 0.7;
-          if (lit) { lmC = C_GLOW; lmK = 1; lmW = 2; } else lmK *= 0.62;
+          if (lit) { lmC = e.side === 3 ? C_ARCANE : C_GLOW; lmK = 1; lmW = 2; } else lmK *= 0.62;
         }
       }
       break;
@@ -687,6 +770,14 @@ function lmFace(hT: number): number {
       lmK = 0.86 + 0.14 * Math.sin(fu * 3.1 + hT * 2);
       break;
     }
+    case W_LAMP: {
+      // A lamp: the post (or bowl), an iron collar, the light on top.
+      const head = Math.min(0.6, fH * 0.3);
+      if (hT > fH - head) { lmC = C_GLOW; lmK = 1.1; lmW = 2; }
+      else if (hT > fH - head - 0.12) lmK = 0.6;
+      else if (hT < 0.3) lmK = 0.8;
+      break;
+    }
   }
   return -1;
 }
@@ -703,11 +794,12 @@ export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: numb
     // Landmark tops: leafy crowns, crystal tips, rough rock, glowing fire, water, cut wood.
     const lit = hit.part === 1 ? hit.nx * SUNX + hit.ny * SUNY : 0.3;
     const n = (ihash(e.hs, Math.floor(u * 2.6) | 0, Math.floor(v * 2.6) | 0) & 255) / 255;
-    let c = e.pat === W_LEAF ? C_LEAF : e.pat === W_CRYSTAL ? C_CRYSTAL : e.pat === W_GLOW ? C_GLOW : e.pat === W_WATER ? C_WATER : e.wall, k = 1;
+    let c = e.pat === W_LEAF ? C_LEAF : e.pat === W_CRYSTAL ? C_CRYSTAL : e.pat === W_LAMP ? C_GLOW : e.pat === W_WATER ? C_WATER : e.wall, k = 1;
     switch (e.pat) {
       case W_LEAF: k = (0.8 + 0.3 * lit) * (0.8 + 0.34 * n) * (1.06 - 0.12 * hit.slope); if (e.side === 1 && detail > 0.3 && n > 0.97) { c = C_GLOW; k = 1.05; } break;
       case W_CRYSTAL: k = 1.02 + 0.3 * lit + (n > 0.93 ? 0.3 : 0); break;
       case W_GLOW: k = 1.1 + 0.15 * n; break;
+      case W_LAMP: k = 1.12; break;
       case W_WATER: k = 0.9 + 0.12 * Math.sin(u * 2.3 + v * 1.7) + (n > 0.94 ? 0.35 : 0); break;
       case W_BARK: { const rr = Math.hypot(u - e.cx, v - e.cy); k = 0.86 + 0.14 * Math.sin(rr * 9) ; c = e.wall; break; }
       case W_ICE: k = (0.92 + 0.24 * lit) * (0.94 + 0.1 * n); break;
@@ -789,7 +881,7 @@ export function structExt(q: { kind: string; tier?: string }) {
   return Math.min(MAX_EXT, Math.ceil((STRUCT_R[tier] ?? 15) + 7));
 }
 /** Raster half size of a landmark (tiles): its outlying stones, shards and lanterns stay within it. */
-export const LM_EXT = 13;
+export const LM_EXT = 17;
 
 interface Ctx {
   seed: number; q: StructPlace; raw: RawTerrain; face: number; i0: number; j0: number; ext: number; S: number;
@@ -905,8 +997,8 @@ function layout(seed: number, q: StructPlace, raw: RawTerrain): Structure {
   return {
     id: q.id, kind, tier, name: q.name, face: t.face, i: c.i0, j: c.j0, p: tileCenter(t.face, c.i0, c.j0),
     alt0: altAt(c, 0, 0), pal, R: q.look ? c.lmR : R, ext, elems: c.elems, start, list, code: c.code, gates, top,
-    rgb: q.look ? landmarkColours(q.look) : colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined), ruined,
-    lifted: c.elems.some(e => e.z0 > 0), moss: q.look?.moss ?? 0,
+    rgb: q.look ? landmarkColours(q.look) : colourTable(pal, ruined, ctier, kind === 'castle' ? info?.style : undefined, h), ruined,
+    lifted: c.elems.some(e => e.z0 > 0), moss: q.look?.moss ?? (ruined ? 0.6 : 0),
     ...(kind === 'castle' ? { castleTier: ctier, rings: ctier ? 2 : 1, style: info?.style ?? 'stone' } : {}),
   };
 }
@@ -1092,6 +1184,31 @@ function ringWall(c: Ctx, R: number, nv: number, wob: number, rot: number, gates
   return pts;
 }
 
+/** Is the tile at (u, v) free of every solid laid out so far? */
+const freeOf = (c: Ctx, u: number, v: number, pad: number) => !c.elems.some(o => !o.open && Math.hypot(o.cx - u, o.cy - v) < o.bound + pad && covers(o, u, v, pad));
+/** Add e as it is (a part of something already standing, or small enough to walk round): never stamped solid. */
+function add(c: Ctx, e: Elem, base: number) { e.base = base; e.open = true; c.elems.push(e); return e; }
+/** A lamp post (or, wider, a brazier) on open ground: lit by its own light at night. Walked past, never stamped. */
+function lamp(c: Ctx, u: number, v: number, hgt = 2.4, r = 0.15, wall = C_DOOR) {
+  const iu = Math.round(u), iv = Math.round(v);
+  if (Math.abs(iu) >= c.ext - 1 || Math.abs(iv) >= c.ext - 1 || !walkable(c, iu, iv) || !freeOf(c, u, v, 0.5)) return;
+  add(c, cyl(u, v, r, hgt, FLAT, 0, wall, C_GLOW, W_LAMP, ihash(c.h, iu, iv ^ 0x1a9)), altAt(c, iu, iv));
+}
+/**
+ * A tower in two stages (every roofed tower wide enough): the drum ends in a battlemented gallery and a
+ * slimmer turret carries the roof up from inside it. Returns the turret (or the drum left as it was).
+ */
+function crown(c: Ctx, e: Elem, hs: number, k = 0.64, rise = 0): Elem {
+  if (e.shape !== CYL || e.r < 2.2 || (e.roof !== CONE && e.roof !== DOME)) return e;
+  const t = cyl(e.cx, e.cy, e.r * k, e.h + (rise || 1.4 + e.r * 0.9), e.roof, e.rh * (e.roof === DOME ? k : 0.92), e.wall, e.roofc, e.pat, hs);
+  e.roof = CRENEL; e.rh = 0.85;
+  return add(c, t, e.base);
+}
+/** A gold finial on a spire's tip. */
+function finial(c: Ctx, e: Elem, len = 1.5) {
+  add(c, cyl(e.cx, e.cy, 0.13, e.h + e.rh + len, CONE, 0.3, C_GOLD, C_GOLD, W_SMOOTH, e.hs ^ 0x3f), e.base);
+}
+
 function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
   const h = c.h;
   const city = tier === 'city', hamlet = tier === 'hamlet';
@@ -1114,38 +1231,89 @@ function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
   const nv = Math.max(12, Math.round(Math.PI * 2 * R / 4.2));
   const pts = ringWall(c, R, nv, hamlet ? 0.07 : 0.05, (h % 100) / 100 * 0.5, gates.map(g => [g.dx, g.dy]), sw + 0.6,
     wallH, thick, hamlet ? W_WOOD : W_STONE, WALLTOP, 1);
-  const tr = hamlet ? 1.1 : city ? 1.9 : 1.55, th = wallH + (hamlet ? 1.6 : city ? 3.2 : 2.6);
+  const tr = hamlet ? 1.1 : city ? 2.2 : 1.6, th = wallH + (hamlet ? 1.9 : city ? 4.4 : 3.4);
   pts.forEach(([u, v], k) => {
     if (k % (hamlet ? 4 : 2) !== 0) return;
     const e = hamlet ? box(u, v, u, v, tr, tr, th, PYRAMID, 1.4, C_WOOD, C_ROOF, W_WOOD, ihash(h, k, 77))
-      : cyl(u, v, tr, th, (k / 2) % 2 ? CONE : CRENEL, 2.4, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, k, 77));
-    place(c, e, 3.5);
+      : cyl(u, v, tr, th, (k / 2) % 2 ? CONE : CRENEL, city ? 3.6 : 2.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, k, 77));
+    if (place(c, e, 3.5)) crown(c, e, ihash(h, k, 78));
   });
   // Gate towers flank every gate.
   for (const g of gates) for (const s of [-1, 1]) {
     const across = sw + 0.6 + tr + 0.2, rr = R * 0.99;
     const u = g.dx * rr - g.dy * across * s, v = g.dy * rr + g.dx * across * s;
-    place(c, hamlet ? box(u, v, g.dx, g.dy, tr, tr, th + 0.4, PYRAMID, 1.5, C_WOOD, C_ROOF, W_WOOD, ihash(h, s, 91))
-      : cyl(u, v, tr + 0.15, th + 0.8, CONE, 2.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, g.dx * 3 + g.dy, s + 5)), 3.5);
+    const e = hamlet ? box(u, v, g.dx, g.dy, tr, tr, th + 0.6, PYRAMID, 1.8, C_WOOD, C_ROOF, W_WOOD, ihash(h, s, 91))
+      : cyl(u, v, tr + 0.15, th + 1.6, CONE, city ? 4.4 : 3.4, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, g.dx * 3 + g.dy, s + 5));
+    if (place(c, e, 3.5)) crown(c, e, ihash(h, g.dx * 3 + g.dy, s + 6));
+    // A lamp before each gate tower.
+    lamp(c, g.dx * (R + 2.2) - g.dy * (sw + 0.7) * s, g.dy * (R + 2.2) + g.dx * (sw + 0.7) * s, 2.3);
   }
   // Landmark buildings on the plaza: a church with a tall bell tower, a hall with a clock tower.
   const back = gates[0] ? [-gates[0].dx, -gates[0].dy] : [0, -1];
   const pr = plaza + 0.9;
   const diag = (s: number) => [back[0] * 0.7 - back[1] * 0.7 * s, back[1] * 0.7 + back[0] * 0.7 * s];
   {
-    const [dx, dy] = diag(1), hl = hamlet ? 2.2 : 3.2, hw = hamlet ? 1.5 : 1.9;
-    const cx = dx * (pr + hl + 0.6), cy = dy * (pr + hl + 0.6);
-    const ch = box(cx, cy, dx, dy, hl, hw, hamlet ? 3.2 : 4.4, GABLE, hamlet ? 2.2 : 2.8, C_STONE, C_ROOF3, W_STONE, ihash(h, 1, 501), -1);
+    // (A hamlet's chapel, a town's church, a city's cathedral with a transept and a spire over the crossing.)
+    const [dx, dy] = diag(1), hl = hamlet ? 2.4 : city ? 4.6 : 3.6, hw = hamlet ? 1.5 : city ? 2.5 : 2.0;
+    const cx = dx * (pr + hl + 0.6), cy = dy * (pr + hl + 0.6), nh = hamlet ? 3.4 : city ? 6.6 : 5.2, nrh = hamlet ? 2.4 : city ? 3.8 : 3.2;
+    const ch = box(cx, cy, dx, dy, hl, hw, nh, GABLE, nrh, C_STONE, C_ROOF3, W_STONE, ihash(h, 1, 501), -1);
     if (place(c, ch, 2.5)) {
-      const tw = hamlet ? 0.95 : 1.25, tx = cx + dx * (hl + tw - 0.2), ty = cy + dy * (hl + tw - 0.2);
-      place(c, box(tx, ty, dx, dy, tw, tw, hamlet ? 6.5 : city ? 12.5 : 10, PYRAMID, hamlet ? 3 : 4.6, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 2, 501)), 3);
+      const tw = hamlet ? 0.95 : city ? 1.55 : 1.3, tx = cx + dx * (hl + tw - 0.2), ty = cy + dy * (hl + tw - 0.2);
+      const bt = box(tx, ty, dx, dy, tw, tw, hamlet ? 8.5 : city ? 19 : 14, PYRAMID, hamlet ? 3.6 : city ? 8.5 : 6.2, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 2, 501));
+      if (place(c, bt, 3)) finial(c, bt);
+      if (city) {
+        const tx2 = cx - dx * hl * 0.25, ty2 = cy - dy * hl * 0.25;
+        if (place(c, box(tx2, ty2, -dy, dx, hw * 1.75, 1.7, nh, GABLE, nrh * 0.9, C_STONE, C_ROOF3, W_STONE, ihash(h, 5, 501)), 3, true))
+          finial(c, add(c, box(tx2, ty2, dx, dy, 0.62, 0.62, nh + nrh * 0.6, PYRAMID, 6.5, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 6, 501)), ch.base), 1.2);
+      }
     }
   }
   if (!hamlet) {
     const [dx, dy] = diag(-1), hl = city ? 3.4 : 2.8, hw = city ? 2.6 : 2.2;
     const cx = dx * (pr + hw + 0.6), cy = dy * (pr + hw + 0.6);
     if (place(c, box(cx, cy, -dy, dx, hl, hw, city ? 5.2 : 4.4, HIP, 2.2, C_PLASTER3, C_ROOF2, W_HOUSE, ihash(h, 3, 501), 1), 2.5)) {
-      place(c, box(cx, cy, -dy, dx, 0.9, 0.9, city ? 9 : 7.6, PYRAMID, 2.6, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 4, 501)), 3);
+      const ct = box(cx, cy, -dy, dx, 0.95, 0.95, city ? 13.5 : 10.5, PYRAMID, city ? 4.2 : 3.4, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 4, 501));
+      if (place(c, ct, 3)) finial(c, ct, 1.1);
+    }
+  }
+  // A wizard's tower (every town and city, some hamlets): slim and too tall, runes down its side, a light that never goes out.
+  if (!hamlet || rnd(h, 610) < 0.4) for (let k = 0; k < 8; k++) {
+    const a = (rnd(h, 611) + k * 0.19) * Math.PI * 2, rr = plaza + (R - plaza) * (0.5 + 0.2 * rnd(h, 612 + k));
+    const wr = hamlet ? 1.05 : city ? 1.5 : 1.3, wh = hamlet ? 9.5 : city ? 18 : 14;
+    const w = cyl(Math.cos(a) * rr, Math.sin(a) * rr, wr, wh, CRENEL, 0.85, C_STONE, C_ARCROOF, W_GLYPH, ihash(h, 3, 613));
+    w.side = 3;
+    if (!place(c, w, 2.5)) continue;
+    const up = add(c, cyl(w.cx, w.cy, wr * 0.74, wh + 2.6, CONE, wr * 3.4, C_STONE, C_ARCROOF, W_GLYPH, ihash(h, 4, 613)), w.base);
+    up.side = 3;
+    add(c, cyl(w.cx, w.cy, 0.36, up.h + up.rh + 0.25, DOME, 0.36, C_ARCANE, C_ARCANE, W_GLOW, ihash(h, 5, 613)), w.base);
+    break;
+  }
+  // The plaza: a fountain (a well in a hamlet) off the crossing, market stalls round its rim, lamps down the streets.
+  {
+    const [bx, by] = [-back[0], -back[1]], fd = plaza * 0.62 * 0.707, fu0 = (bx - by) * fd, fv0 = (by + bx) * fd, fr = hamlet ? 0.75 : city ? 1.45 : 1.15;
+    const sp = c.keep[0];
+    if (walkable(c, Math.round(fu0), Math.round(fv0)) && (!sp || Math.hypot(sp.u - fu0, sp.v - fv0) > fr + 2.2)) {
+      const fb = altAt(c, Math.round(fu0), Math.round(fv0)), hs = ihash(h, 1, 620);
+      add(c, cyl(fu0, fv0, fr, hamlet ? 0.8 : 0.55, FLAT, 0, C_STONE, C_STONE_TOP, W_ASHLAR, hs), fb).open = false;
+      add(c, cyl(fu0, fv0, fr - 0.28, hamlet ? 0.84 : 0.6, FLAT, 0, C_WATER, C_WATER, W_WATER, hs ^ 1), fb);
+      if (!hamlet) {
+        add(c, cyl(fu0, fv0, 0.3, city ? 3.4 : 2.4, DOME, 0.3, C_FIG, C_GOLD, W_ASHLAR, hs ^ 2), fb);
+        add(c, cyl(fu0, fv0, 0.62, city ? 1.5 : 1.2, FLAT, 0, C_STONE, C_STONE_TOP, W_ASHLAR, hs ^ 3), fb);
+        add(c, cyl(fu0, fv0, 0.5, city ? 1.56 : 1.26, FLAT, 0, C_WATER, C_WATER, W_WATER, hs ^ 4), fb);
+      }
+    }
+    if (!hamlet) {
+      const awn = [C_BANNER, C_GOLD, C_ROOF3, C_ARCANE, C_LIGHT], ns = city ? 10 : 7;
+      for (let k = 0; k < ns; k++) {
+        const a = (k + 0.5 + (rnd(h, 630 + k) - 0.5) * 0.4) / ns * Math.PI * 2, u = Math.cos(a) * (plaza - 0.9), v = Math.sin(a) * (plaza - 0.9);
+        // Off the streets, and off the fountain.
+        if (Math.min(Math.abs(u), Math.abs(v)) < sw + 0.9 || Math.hypot(u - fu0, v - fv0) < fr + 1.4 || !walkable(c, Math.round(u), Math.round(v))) continue;
+        add(c, box(u, v, -Math.sin(a), Math.cos(a), 0.8, 0.5, 1.05, GABLE, 0.5, C_WOOD, awn[ihash(h, k, 631) % awn.length], W_WOOD, ihash(h, k, 632)), altAt(c, Math.round(u), Math.round(v)));
+      }
+    }
+    for (const g of gates) for (let d = plaza + 1.6, n = 0; d < R - 2; d += hamlet ? 5.5 : 4.4, n++) {
+      const sd = n & 1 ? 1 : -1;
+      lamp(c, g.dx * d - g.dy * (sw + 0.45) * sd, g.dy * d + g.dx * (sw + 0.45) * sd);
     }
   }
   // A lighthouse at a port, on the shore nearest the sea.
@@ -1187,10 +1355,16 @@ function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
     // Long side along the street; towns build tall and narrow, cities taller still.
     const hl = 1.2 + rnd(hh, 3) * (city ? 1.2 : 0.9), hw = 1.0 + rnd(hh, 4) * 0.45;
     const storeys = city ? 2 + (rnd(hh, 5) < 0.45 ? 1 : 0) : hamlet ? 1 + (rnd(hh, 5) < 0.25 ? 1 : 0) : 1 + (rnd(hh, 5) < 0.7 ? 1 : 0);
-    const e = box(u, v, dir[0], dir[1], hl, hw, storeys * 1.25 + 0.55, rnd(hh, 6) < (city ? 0.3 : 0.15) ? HIP : GABLE, 1.3 + hw * 0.6 + rnd(hh, 7) * 0.4,
-      plasters[hh % 3], roofs[(hh >>> 3) % 4], W_HOUSE, hh, (hh >>> 7) & 1 ? 1 : -1);
-    if (c.elems.some(o => overlap(o, e, hamlet ? 0.75 : 0.45))) continue;
-    place(c, e, 1.6);
+    // Here and there a rich family's tower house stands over the roofs (more of them in a city).
+    const tall = !hamlet && rnd(hh, 10) < (city ? 0.03 : 0.02);
+    const e = tall ? box(u, v, dir[0], dir[1], 1.05, 1.05, 7 + rnd(hh, 11) * (city ? 6 : 3.5), PYRAMID, 2.2 + rnd(hh, 7), plasters[hh % 3], roofs[(hh >>> 3) % 4], W_HOUSE, hh, (hh >>> 7) & 1 ? 1 : -1)
+      : box(u, v, dir[0], dir[1], hl, hw, storeys * 1.25 + 0.55, rnd(hh, 6) < (city ? 0.3 : 0.15) ? HIP : GABLE, 1.3 + hw * 0.6 + rnd(hh, 7) * 0.4,
+        plasters[hh % 3], roofs[(hh >>> 3) % 4], W_HOUSE, hh, (hh >>> 7) & 1 ? 1 : -1);
+    if (c.elems.some(o => !o.open && overlap(o, e, hamlet ? 0.75 : 0.45))) continue;
+    if (!place(c, e, 1.6) || tall || rnd(hh, 12) > 0.6) continue;
+    // A stone chimney through the roof, off the ridge.
+    const ca = (rnd(hh, 13) - 0.5) * hl * 1.2, cb = (rnd(hh, 14) < 0.5 ? -1 : 1) * hw * 0.34;
+    add(c, box(u + e.ax * ca - e.ay * cb, v + e.ay * ca + e.ax * cb, e.ax, e.ay, 0.2, 0.2, e.h + e.rh * 0.66 + 0.55, FLAT, 0, C_STONE, C_STONE_TOP, W_STONE, hh ^ 0x77), e.base);
   }
   // Clear ground inside and round the walls (no trees in the streets and gardens).
   disc(c, 0, 0, R + 3.5, CODE_YARD);
@@ -1205,9 +1379,9 @@ function townLayout(c: Ctx, R: number, tier: string, port: boolean) {
 export const CASTLE_TIER_AT = [20, 40];
 export const castleTierOf = (level: number) => level >= CASTLE_TIER_AT[1] ? 2 : level >= CASTLE_TIER_AT[0] ? 1 : 0;
 export const CASTLE_TIERS = [
-  { R: 20, nv: 8, split: 3, wallH: 7, tr: 2.7, th: 11.5, trh: 4.2, gh: 13, kh: 14, khs: 5.4, kt: 1.75, kth: 18, ktrh: 3.8, gt: 3.0, gth: 23, gtrh: 7.5 },
-  { R: 24, nv: 8, split: 5, wallH: 8, tr: 3.0, th: 14, trh: 5.5, gh: 16, kh: 18, khs: 5.6, kt: 1.9, kth: 23, ktrh: 5.2, gt: 3.2, gth: 30, gtrh: 9.5 },
-  { R: 27, nv: 12, split: 5, wallH: 9, tr: 3.2, th: 17, trh: 8, gh: 20, kh: 22, khs: 5.8, kt: 2.0, kth: 28, ktrh: 9, gt: 3.4, gth: 33, gtrh: 12 },
+  { R: 20, nv: 8, split: 3, wallH: 8, tr: 2.8, th: 13, trh: 5.2, gh: 15, kh: 16, khs: 5.6, kt: 1.8, kth: 21, ktrh: 4.8, gt: 3.1, gth: 27, gtrh: 9 },
+  { R: 24, nv: 8, split: 5, wallH: 9, tr: 3.0, th: 16.5, trh: 6.8, gh: 19, kh: 21, khs: 5.8, kt: 1.95, kth: 27, ktrh: 6.6, gt: 3.3, gth: 35, gtrh: 11.5 },
+  { R: 27, nv: 12, split: 5, wallH: 10, tr: 3.2, th: 20, trh: 9.5, gh: 24, kh: 26, khs: 5.8, kt: 2.1, kth: 34, ktrh: 11, gt: 3.5, gth: 43, gtrh: 15 },
 ];
 
 function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone') {
@@ -1226,9 +1400,10 @@ function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone
   // Tower roofs by style: pointed (higher or lower) or domed; slim towers for the elves.
   const roofOf = () => ruined ? RUIN : look.dome ? DOME : CONE;
   const rhOf = (r: number, rh: number) => look.dome ? r * 1.15 : rh * look.spire;
-  const tower = (u: number, v: number, r: number, hh: number, rh: number, hs: number, steep = 4.5, force = false) =>
-    place(c, cyl(u, v, r * look.slim, k(hh), roofOf(), rhOf(r, rh), C_STONE, C_TOWER_ROOF, W_STONE, hs), steep, force)
-    || (ct > 0 && place(c, cyl(u, v, r * look.slim, k(hh), roofOf(), rhOf(r, rh), C_STONE, C_TOWER_ROOF, W_STONE, hs), steep * 1.8, force));
+  const tower = (u: number, v: number, r: number, hh: number, rh: number, hs: number, steep = 4.5, force = false): Elem | null => {
+    const e = cyl(u, v, r * look.slim, k(hh), roofOf(), rhOf(r, rh), C_STONE, C_TOWER_ROOF, W_STONE, hs);
+    return place(c, e, steep, force) || (ct > 0 && place(c, e, steep * 1.8, force)) ? crown(c, e, hs ^ 0x51) : null;
+  };
   const inGate = (u: number, v: number) => u * gx + v * gy > 0 && Math.abs(u * px + v * py) < gateHalf + thick * 0.5;
   /** A ring of walls (flat side to the gate, the gate gap cut out), its vertices returned; round (ox, oy). */
   const ring = (ox: number, oy: number, Rr: number, nv: number, split: number, hh: number, hs0: number) => {
@@ -1266,7 +1441,7 @@ function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone
   pts.forEach(([u, v], m) => {
     const cone = !ruined && (ct > 0 || m % 2 === 0);
     const e = cyl(u, v, T.tr * look.slim, k(T.th), ruined ? RUIN : cone ? roofOf() : CRENEL, cone ? rhOf(T.tr, T.trh) : T.trh, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, m, 300));
-    if (!place(c, e, 4.5) && ct > 0) place(c, e, 8);
+    if (place(c, e, 4.5) || (ct > 0 && place(c, e, 8))) crown(c, e, ihash(h, m, 301));
   });
   // Square towers along the wall's middle (mid and late castles), but not on the gate's side.
   if (ct > 0 && !ruined) pts.forEach(([ax, ay], m) => {
@@ -1278,7 +1453,16 @@ function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone
   const gr = R * 0.99;
   for (const s of [-1, 1]) {
     const across = gateHalf + 2.5;
-    place(c, cyl(gx * gr + px * across * s, gy * gr + py * across * s, 2.5 * look.slim, k(T.gh), roofOf(), rhOf(2.5, 4.8 + ct * 2), C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, s, 333)), 4.5);
+    const e = cyl(gx * gr + px * across * s, gy * gr + py * across * s, 2.5 * look.slim, k(T.gh), roofOf(), rhOf(2.5, 5.6 + ct * 2.4), C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, s, 333));
+    if (place(c, e, 4.5)) crown(c, e, ihash(h, s, 334));
+    // Braziers before the gate, and lamps down the road to it and on in to the courtyard.
+    lamp(c, gx * (R + 2.8) + px * (gateHalf + 0.3) * s, gy * (R + 2.8) + py * (gateHalf + 0.3) * s, 2.5, 0.42, C_ROCK);
+    if (!ruined) for (const d of [R + 5.6, R - 5, R - 10, R - 15]) if (d > 6) lamp(c, gx * d + px * 2.7 * s, gy * d + py * 2.7 * s, 2.3);
+  }
+  // Rune pillars with gold caps stand guard on the road (mid and late castles).
+  if (ct > 0 && !ruined) for (const s of [-1, 1]) {
+    const lat = gateHalf + 1.5, d = R + 4.4;
+    place(c, box(gx * d + px * lat * s, gy * d + py * lat * s, gx, gy, 0.55, 0.55, 5.5 + ct * 1.5, PYRAMID, 1.3, C_STONE, C_GOLD, W_GLYPH, ihash(h, s, 352)), 4);
   }
   // A forecourt before the gate (the last castles): two walls running out from the gatehouse, the road between.
   if (ct > 1) for (const s of [-1, 1]) {
@@ -1304,12 +1488,25 @@ function castleLayout(c: Ctx, R: number, ruined: boolean, ct = 0, style = 'stone
     if (place(c, box(kcx, kcy, gx, gy, khs, khs, k(T.kh), ruined ? RUIN : CRENEL, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, 7, 700)), steep, true)) { kept = true; break; }
   }
   if (kept) {
-    const sc = khs / T.khs;
+    const sc = khs / T.khs, keep = c.elems[c.elems.length - 1];
+    // The keep rises in steps: an upper storey set back behind its own battlements.
+    if (!ruined) add(c, box(kcx, kcy, gx, gy, khs * 0.68, khs * 0.68, T.kh + 3.5 + ct * 1.5, CRENEL, 0, C_STONE, C_STONE_TOP, W_STONE, ihash(h, 8, 700)), keep.base);
     for (const [sa, sb] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const u = kcx + gx * khs * sa + px * khs * sb, v = kcy + gy * khs * sa + py * khs * sb;
       tower(u, v, T.kt, T.kth, T.ktrh, ihash(h, sa * 2 + sb, 710), 6, true);
     }
-    tower(kcx - gx * 1.2, kcy - gy * 1.2, T.gt * Math.max(0.85, sc), T.gth, T.gtrh, ihash(h, 0, 720), 8, true);
+    // The great tower: three stages, a spire, and a light at its tip that is seen for miles at night.
+    const g2 = tower(kcx - gx * 1.2, kcy - gy * 1.2, T.gt * Math.max(0.85, sc), T.gth, T.gtrh, ihash(h, 0, 720), 8, true);
+    if (g2 && !ruined) {
+      const g3 = g2.roof === CONE ? add(c, cyl(g2.cx, g2.cy, g2.r * 0.62, g2.h + 2.2 + ct, CONE, g2.rh * 0.8, C_STONE, C_TOWER_ROOF, W_STONE, ihash(h, 1, 720)), g2.base) : g2;
+      if (g3 !== g2) { g2.roof = CRENEL; g2.rh = 0.85; }
+      add(c, cyl(g3.cx, g3.cy, 0.4, g3.h + g3.rh + 0.5, DOME, 0.4, C_GLOW, C_GLOW, W_GLOW, ihash(h, 2, 720)), g3.base);
+    }
+  }
+  // A ruin is not empty: old rune stones still stand in the yard, and now and then one glows.
+  if (ruined) for (let m = 0, n = 5 + h % 3; m < n; m++) {
+    const a = rnd(h, 900 + m) * Math.PI * 2, d = 4.5 + rnd(h, 920 + m) * (R - 8);
+    place(c, box(Math.cos(a) * d, Math.sin(a) * d, Math.cos(a * 3), Math.sin(a * 3), 0.5, 0.36, 2.6 + rnd(h, 940 + m) * 2.2, rnd(h, 960 + m) < 0.5 ? RUIN : PYRAMID, 0.5, C_STONE, C_STONE_TOP, W_GLYPH, ihash(h, m, 980)), 3);
   }
   // Halls along the inner walls either side of the courtyard.
   // With an inner ring (tier 1+) they stand in the ward between the two walls, clear of both.
@@ -1473,6 +1670,7 @@ function landmarkColours(s: LandmarkSpec): Float32Array {
   set(C_FIG, s.variant % 2 && s.archetype === 'statue' ? [104, 150, 128] : sc(s.stone, 0.92, 10));
   set(C_SNOW, [236, 242, 252]);
   set(C_MOSS, s.family === 'forest' ? [74, 122, 58] : [96, 128, 70]);
+  set(C_ARCANE, glow); set(C_ARCROOF, sc(a, 0.6));
   for (const [k, c] of Object.entries(s.tint ?? {})) set(+k, c);
   return t;
 }

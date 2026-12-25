@@ -42,6 +42,8 @@ export class LmB {
   readonly cs: number; readonly sn: number;
   /** Footprints of the core (x, y, r), so outlying pieces keep off it. */
   readonly foot: number[] = [];
+  /** Heights passed to lift are in the builder's own units: times this (LM_GROW for the land's landmarks). */
+  g = 1;
   constructor(readonly k: LmKit, readonly s: LandmarkSpec) {
     const a = this.r() * Math.PI * 2;
     this.cs = Math.cos(a); this.sn = Math.sin(a);
@@ -64,7 +66,7 @@ export class LmB {
     return this.k.cyl(this.px(x, y), this.py(x, y), r, h, roof, rh, wall, roofc, pat);
   }
   /** Hang e over open ground from z0 up. */
-  lift(e: Elem, z0: number) { e.z0 = z0; e.open = true; return e; }
+  lift(e: Elem, z0: number) { e.z0 = z0 * this.g; e.open = true; return e; }
   open(e: Elem) { e.open = true; return e; }
   core(e: Elem, x: number, y: number, r: number) { this.k.core(e); this.foot.push(x, y, r); return e; }
   coreE(e: Elem) { this.k.core(e); return e; }
@@ -102,10 +104,32 @@ export class LmB {
 }
 
 /** Build landmark `s` with the kit. */
-export function buildLandmark(k: LmKit, s: LandmarkSpec) {
+export function buildLandmark(k0: LmKit, s: LandmarkSpec) {
+  const G = LM_GROW;
+  const k: LmKit = {
+    ...k0,
+    box: (cx, cy, ax, ay, hl, hw, h, roof, rh, wall, roofc, pat, side) => k0.box(cx * G, cy * G, ax, ay, hl * G, hw * G, h * G, roof, rh * G, wall, roofc, pat, side),
+    cyl: (cx, cy, r, h, roof, rh, wall, roofc, pat) => k0.cyl(cx * G, cy * G, r * G, h * G, roof, rh * G, wall, roofc, pat),
+    street: (x0, y0, x1, y1, hw) => k0.street(x0 * G, y0 * G, x1 * G, y1 * G, hw * G),
+    clear: r => k0.clear(r * G),
+    walkable: (u, v) => k0.walkable(u * G, v * G),
+    ground: (u, v, r) => k0.ground(u * G, v * G, r * G),
+  };
   const b = new LmB(k, s);
+  b.g = G;
   BUILD[s.archetype](b, s);
+  // Lights drift round every landmark: a few fireflies at a plain one, a ring of wisps at one with a glow of its own.
+  for (let i = 0, n = s.glowK > 0 ? 4 + s.parts : 2; i < n; i++) {
+    const a = b.r() * Math.PI * 2, d = b.ab(2.4, 7), z = b.ab(1.1, 5.2), x = Math.cos(a) * d, y = Math.sin(a) * d;
+    if (b.free(x, y, 0.3)) k.decor(b.lift(b.cyl(x, y, 0.1, z + 0.2, DOME, 0.1, C_GLOW, C_GLOW, W_GLOW), z), 9);
+  }
 }
+
+/**
+ * Every land landmark is built this much bigger than its builder's own numbers (Todd 2026-12-25: "make them
+ * bigger"): one rule for all of them, so each keeps its proportions.
+ */
+export const LM_GROW = 1.3;
 
 /** Overall size: the look's height against its archetype's usual one (0.82 .. 1.18). */
 const BASE_H: Record<string, number> = {

@@ -112,7 +112,7 @@ test('a finger\'s width off a small landmark still counts (near in the wide view
 
 test('a 3D landmark toward the end of the near ground, and past it (the far pass)', () => {
   const kinds = new Set<string>();
-  for (const name of ['The Lone Willow', "The Giant's Chair", 'The Beacon Hill']) for (const d of [58, 66, 75]) {
+  for (const name of ['The Lone Willow', "The Giant's Chair", 'The Beacon Hill']) for (const d of [48, 66, 75]) {
     const q = landmark(name), s = scene(q, d), at = s.seen();
     assert.ok(s.W.chart.pois.some((x: Poi) => x.id === q.id), 'on the chart');
     kinds.add(s.W.g3.voxel.has(q.id) ? 'blocks' : 'far pass');
