@@ -1,7 +1,7 @@
 import { jobOf } from '../jobs/data';
 import { bulkOf } from '../foe-group';
 import { drop, type Cam } from '../bigworld/view3d';
-import type { LitPoint } from '../lights';
+import type { LightKind, LitPoint } from '../lights';
 
 export type Body = 'hero' | 'tree' | 'rock' | 'beast' | 'winged' | 'box';
 export interface Rig {
@@ -12,6 +12,8 @@ export interface Rig {
   yaw?: number;
   stride?: number;
   swing?: number;
+  /** The light burning in its hand: a real lamp shines there, so nothing solid may stand on the spot. */
+  lit?: LightKind;
 }
 export interface Actor {
   x: number;
@@ -50,12 +52,20 @@ export function lampSpot(c: Cam, l: LitPoint): Spot {
   // No depth noted (a fight's stage): where level ground meets the carrier's feet row.
   const d = l.d ?? (l.foot !== undefined && l.foot > c.hy + 1 ? Math.max(1.5, Math.min(c.dp + 4, (c.f * c.h) / (l.foot - c.hy))) : c.dp);
   const p = anchor(c, { x: l.x, y: l.y, d, k: 1 });
-  return { x: p.x, y: l.d === undefined ? Math.max(0.4, p.y) : p.y, z: p.z };
+  return { x: p.x, y: l.d === undefined ? Math.max(0.4, p.y) : p.y, z: p.z + (l.out ?? 0) };
 }
 /** The same on a flat scene (a fight's stage): 18 px a tile, `m` the stage's own transform on screen. */
 export function stageLamp(m: { a: number; d: number; e: number; f: number }, l: LitPoint): Spot {
   const x = (l.x - m.e) / m.a, y = (l.y - m.f) / m.d, foot = l.foot === undefined ? 225 : (l.foot - m.f) / m.d;
-  return { x: (x - 90) / 18, y: Math.max(0.2, (foot - y) / 18), z: (foot - 160) / 18 };
+  return { x: (x - 90) / 18, y: Math.max(0.2, (foot - y) / 18), z: (foot - 160) / 18 + (l.out ?? 0) };
+}
+/**
+ * How far toward the camera from its carrier's middle a hand holds its light (a share of the carrier's
+ * height): the lantern in the left hand, the staff in the right, turned with the body (0 = walking away).
+ */
+export function handOut(kind: LightKind, yaw = 0) {
+  const x = kind === 'lantern' ? -0.32 : 0.36, z = -0.1;
+  return z * Math.cos(yaw) - x * Math.sin(yaw);
 }
 /**
  * How wide a tree or rock may be for the lamps near it (tiles). A light inside a crown is walled in on
@@ -100,7 +110,11 @@ export function articulate(r: Rig, add: Part) {
       add('oval', s * 0.115, 0.055, s * step * 0.14 - 0.03, 0.19, 0.12, 0.23);
       add('round', s * 0.24, 0.43, -s * step * 0.08, 0.14, 0.3, 0.16, s * step * 0.35);
     }
-    if (j.armor === 'shield') add('oval', -0.32, 0.42, -0.09, 0.11, 0.42, 0.36);
+    // A hand with a lantern has no room for the shield: it rides on the back (art.ts).
+    if (j.armor === 'shield') {
+      if (r.lit === 'lantern') add('oval', 0, 0.42, 0.2, 0.36, 0.42, 0.11);
+      else add('oval', -0.32, 0.42, -0.09, 0.11, 0.42, 0.36);
+    }
     const staff = j.weapon === 'staff',
       long = staff || j.weapon === 'spear';
     const length = long ? 0.89 : j.weapon === 'dagger' ? 0.28 : 0.51;
@@ -116,7 +130,7 @@ export function articulate(r: Rig, add: Part) {
       0.055,
       -angle,
     );
-    if (staff)
+    if (staff && !r.lit)
       add('oval', 0.33, 0.34 + 0.59 * Math.cos(angle), -0.59 * Math.sin(angle) - step * 0.08, 0.14, 0.14, 0.14);
   }
 }

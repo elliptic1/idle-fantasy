@@ -4,7 +4,7 @@
 // is on screen so the world's light map (world.ts drawLight) can light the ground round it and cast the
 // shadows (bigworld/shadows.ts) from there.
 import type { Context } from './pix';
-import { logical } from './projection';
+import { BASE, logical, setBase } from './projection';
 import { jobOf } from './jobs/data';
 
 export type LightKind = 'staff' | 'lantern';
@@ -17,8 +17,11 @@ export function lightKindOf(job: number): LightKind {
 
 /** How dark it is for the party's lights (0 by day: no lanterns out). Set by the world each frame. */
 let level = 0;
-/** A light on screen (logical px): `foot` the row its carrier stands on, `d` the carrier's depth (tiles), where known. */
-export interface LitPoint { x: number; y: number; kind: LightKind; foot?: number; d?: number }
+/**
+ * A light on screen (logical px): `foot` the row its carrier stands on, `d` the carrier's depth (tiles), where
+ * known, and `out` how far the hand holds it toward the camera from the carrier's middle (tiles).
+ */
+export interface LitPoint { x: number; y: number; kind: LightKind; foot?: number; d?: number; out?: number }
 /** Where the lights were drawn this frame, when recording. */
 export const litPoints: LitPoint[] = [];
 let recording = false;
@@ -34,11 +37,30 @@ function record(ctx: Context, x: number, y: number, kind: LightKind) {
   litPoints.push({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, kind });
 }
 
-/** Draw a carrier with its feet at the context's origin, noting where they stand on every light it draws. */
-export function carryLights(ctx: Context, d: number | undefined, draw: () => void) {
-  const n = litPoints.length, foot = recording ? logical(ctx as CanvasRenderingContext2D).f : 0;
-  draw();
-  for (let i = n; i < litPoints.length; i++) { litPoints[i].foot = foot; litPoints[i].d = d; }
+/** Draw without noting any lights (they were found already, or it is a shadow). */
+export function quietly(draw: () => void) {
+  const was = recording;
+  recording = false;
+  try { draw(); } finally { recording = was; }
+}
+
+let probe: CanvasRenderingContext2D | undefined;
+/**
+ * Find where a carrier's lights are this very frame, before it is drawn: its shadows go on the ground first,
+ * and a light taken from the frame before trailed behind the hand (Todd 2026-12-24). The same drawing goes
+ * into a one-pixel canvas: `stage` the canvas whose transform it starts from (none: the plain screen), `place`
+ * puts the origin at its feet; `out` is how far toward the camera the hand holds each kind.
+ */
+export function findLights(stage: CanvasRenderingContext2D | null, place: (c: CanvasRenderingContext2D) => void, d: number | undefined, out: (kind: LightKind) => number, draw: (c: CanvasRenderingContext2D) => void) {
+  if (!recording) return;
+  if (!probe) { probe = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!; setBase(probe, BASE); }
+  const n = litPoints.length;
+  probe.save();
+  if (stage) probe.setTransform(stage.getTransform()); else probe.setTransform(BASE, 0, 0, BASE, 0, 0);
+  place(probe);
+  const foot = logical(probe).f;
+  try { draw(probe); } finally { probe.restore(); }
+  for (const l of litPoints.slice(n)) { l.foot = foot; l.d = d; l.out = out(l.kind); }
 }
 
 const px = (ctx: Context, c: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };

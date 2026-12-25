@@ -2,7 +2,9 @@
 // the light should come from exactly where the lanterns and staffs are.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { articulate, clearOfLamps, lampSpot, stageLamp } from '../src/dimensional/rig';
+import { articulate, clearOfLamps, handOut, lampSpot, stageLamp } from '../src/dimensional/rig';
+import { JOBS } from '../src/jobs/data';
+import { lightKindOf } from '../src/lights';
 import { camAt, colAt, pxAt, rowAt } from '../src/bigworld/view3d';
 
 const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-6, `${what}: ${a} not ${b}`);
@@ -38,4 +40,23 @@ test('no light is ever inside the tree or bush it lights', () => {
     articulate({ body: 'tree', height: 1, width }, (_, x, _y, z, w, _h, d) =>
       assert.ok(Math.abs(x) + w / 2 < dist && Math.abs(z) + d / 2 < dist, `a part reaches the light ${dist} away`));
   }
+});
+
+test('the light turns with the body: the lantern is behind a hero walking right, before one walking left', () => {
+  const right = -Math.PI / 2, left = Math.PI / 2;   // yaw, as world.ts passes it
+  assert.ok(handOut('lantern', right) < -0.2 && handOut('lantern', left) > 0.2);
+  assert.ok(handOut('staff', right) > 0.2 && handOut('staff', left) < -0.2);
+  assert.ok(handOut('lantern', Math.PI) > 0 && handOut('lantern', 0) < 0, 'held a little ahead of the body');
+});
+
+test('every hero blocks light with a solid body, but nothing it carries stands on its own light', () => {
+  JOBS.forEach((_, job) => {
+    const lit = lightKindOf(job), at = lit === 'staff' ? [0.55, 0.93, -0.1] : [-0.32, 0.22, -0.1];
+    let parts = 0;
+    articulate({ body: 'hero', height: 36, job, lit }, (_s, x, y, z, w, h, d) => {
+      parts++;
+      assert.ok(Math.abs(at[0] - x) > w / 2 || Math.abs(at[1] - y) > h / 2 || Math.abs(at[2] - z) > d / 2, `job ${job}: a part covers its ${lit}`);
+    });
+    assert.ok(parts > 8);
+  });
 });

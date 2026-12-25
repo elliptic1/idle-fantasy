@@ -114,8 +114,8 @@ export class Lighting {
     this.sun.shadow.camera.updateProjectionMatrix();
     for (const l of this.lamps) {
       l.castShadow = true;
-      // Past the light's own holder: the staff's head and the hand that has the lantern.
-      l.shadow.camera.near = 0.3;
+      // Past the lantern's own glass and the fingers round it; the body holding it blocks it.
+      l.shadow.camera.near = 0.12;
       l.shadow.mapSize.set(256, 256);
       l.shadow.autoUpdate = false;
     }
@@ -158,7 +158,8 @@ export class Lighting {
           `#include <worldpos_vertex>
         site = worldPosition.xyz;
         if (terrainKind < -.5) {
-          vec3 toward = env.z > .5 ? normalize(source-site) : lightDir;
+          // By lamplight, the side we see: a body dims its far side, and stands dark against a light behind it.
+          vec3 toward = env.z > .5 ? vec3(0.,0.,1.) : lightDir;
           worldPosition.xyz += toward*.63;
         }
         slope = transformedNormal;
@@ -202,6 +203,8 @@ export class Lighting {
         float r = distance(site.xz,source.xz);
         float fade = 1. - smoothstep(env.y*.74,env.y,r);
         float blocked = env.z > .5 ? lampsBlocked() : 1.-getShadowMask();
+        // Bodies also catch the light coming back off the lit ground, so their dark side stays readable.
+        if (env.z > .5 && surfaceType < -.5) blocked *= .55;
         float shade = blocked * env.x;
         vec3 N = normalize(slope); if (N.y < -.001) N = -N;
         vec3 L = env.z > .5 ? normalize(source-site) : lightDir;
@@ -492,7 +495,8 @@ export class Lighting {
         o.updateMatrix();
         this.panels.setMatrixAt(this.panels.count++, o.matrix);
       }
-      if (local && a.party) continue;
+      // The party blocks its own lights; not a light put at its middle (in town, up on the airship).
+      if (local && a.party && !a.rig?.lit) continue;
       if (a.d !== undefined && (a.d < 0.8 || a.d > dp + radius + 2)) continue;
       if (cam && a.d && a.d > dp + 9 && a.rig?.body === 'tree') {
         const p = anchor(cam, a),

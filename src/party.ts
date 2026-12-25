@@ -1002,6 +1002,11 @@ export function drawHeroShadow(ctx: Ctx, g: Game, i: number, face: Facing, clock
   shadowPass = true;
   try { drawHeroFacing(ctx, g, i, face, clock); } finally { shadowPass = false; }
 }
+/** Hero i in a fight drawn only to find its light (lights.ts findLights): no sparks shed twice. */
+export function probeHero(ctx: Ctx, g: Game, i: number, b: BattleView, clock: number) {
+  shadowPass = true;
+  try { drawHero(ctx, g, i, b, clock); } finally { shadowPass = false; }
+}
 export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: Facing, clock: number) {
   if (face === 'up' || victoryOn || i === reachHero || portraitP !== -1) { drawHero(ctx, g, i, null, clock); return; }
   const adult = isPromoted(g, i), dress = heroDress(g, i);
@@ -1239,7 +1244,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       }
       ctx.globalAlpha = 1;
     }
-    if (trail === 3 && wf) { tip(smearTo); const t = anchor(ctx); trailFx(wf, t.a * tipX + t.c * tipY + t.e, t.b * tipX + t.d * tipY + t.f); }
+    if (trail === 3 && wf && !shadowPass) { tip(smearTo); const t = anchor(ctx); trailFx(wf, t.a * tipX + t.c * tipY + t.e, t.b * tipX + t.d * tipY + t.f); }
   }
   // Spear thrust and dagger stab: a short streak behind the point (none for wood).
   if (wf && wf.trail > 0 && m >= W && m < W + S && (wType === 'spear' || (wType === 'dagger' && !throwing))) {
@@ -1248,7 +1253,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     ctx.globalAlpha = 0.55;
     for (let k = 1; k <= len; k++) box(ctx, k < 3 ? wf.trailCore : wf.trailColor, tx + (wType === 'dagger' ? -k * 0.7 : 0), ty + k, 1, 1);
     ctx.globalAlpha = 1;
-    if (wf.trail === 3) { const t = anchor(ctx); trailFx(wf, t.a * tx + t.c * ty + t.e, t.b * tx + t.d * ty + t.f); }
+    if (wf.trail === 3 && !shadowPass) { const t = anchor(ctx); trailFx(wf, t.a * tx + t.c * ty + t.e, t.b * tx + t.d * ty + t.f); }
   }
   // Spear point glint at full reach (wooden spears just stop; metal ones catch the light).
   if (wType === 'spear' && m >= W + S * 0.7 && m < W + S + 0.08 && (!wf || wf.trail > 0)) {
