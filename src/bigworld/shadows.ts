@@ -226,14 +226,24 @@ export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number,
     g.addColorStop(0.6, add(0.5 * level));
     g.addColorStop(1, add(0));
     lx.fillStyle = g;
-    lx.beginPath();
-    lx.moveTo(s.x, feetY);
-    for (const q of beam) lx.lineTo(q.x, q.y);
-    lx.closePath();
-    lx.fill();
+    // Brightest down its middle, fading out to its sides: one flat fan had hard edges, a triangle of light
+    // from nowhere (Todd 2026-12-25).
+    lx.globalAlpha = 1 / BEAM_STEPS;
+    for (let i = 1; i <= BEAM_STEPS; i++) {
+      const t = i / BEAM_STEPS;
+      lx.beginPath();
+      lx.moveTo(s.x, feetY);
+      for (const q of beam) lx.lineTo(far.x + (q.x - far.x) * t, far.y + (q.y - far.y) * t);
+      lx.closePath();
+      lx.fill();
+    }
+    lx.globalAlpha = 1;
   }
   lx.globalCompositeOperation = 'source-over';
 }
+
+/** A staff's beam is laid in this many fans, each narrower: its sides fade out in as many steps. */
+const BEAM_STEPS = 5;
 
 /** The party's lights 0..1 for the darkness (out at dusk, full by night). */
 export const partyLightLevel = (night: number, warm: number) => Math.max(0, Math.min(1, (night - 0.12) / 0.4 + warm * 0.25));

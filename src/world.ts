@@ -5748,7 +5748,8 @@ export class World {
 
   /** [lights] The ground a staff's light shoots across ahead of the party (screen points, a fan), or null. */
   private staffBeam(cam: Cam, lit: typeof litPoints) {
-    if (this.flight || !lit.some(l => l.kind === 'staff')) return null;   // up on the airship: no beam along the ground
+    // Up on the airship: no beam along the ground. In a fight: the stage is not this camera's ground, and the beam lay across it as a stray bright triangle (Todd 2026-12-25).
+    if (this.flight || this.battle || !lit.some(l => l.kind === 'staff')) return null;
     const b = this.bodyRel;
     if (Math.cos(b) < 0.2) return null;   // walking toward the camera: the beam is behind the party
     const pts: { x: number; y: number }[] = [];
@@ -6292,7 +6293,7 @@ export class World {
             if (this.climb > 0.05 && !still) c.scale(1, 1 - 0.07 * this.climb);
           };
           findLights(null, c => { c.translate(Math.round(spot.x), Math.round(spot.y)); c.scale(size, size); stance(c); }, k > 0 ? undefined : spot.d, kind => handOut(kind, -beta) * 36 * size * spot.d / cam.f,
-            c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031));
+            c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), 36 * size * spot.d / cam.f);
           at(spot, size, () => {
             ctx.globalAlpha = (1 - fall * 0.85) * rise;
             stance(ctx);
@@ -7287,8 +7288,8 @@ export class World {
       const home = partyHome(i), hs = stageFeet(home.side, home.fwd), lit = afloat ? fightSpot(afloat, hs.x, hs.y, this.clock) : hs;
       // Its light this very frame, in hand or standing on the ground: the shadows are laid before it is drawn.
       const feet = (p: { x: number; y: number }, s: number) => (c: CanvasRenderingContext2D) => { c.translate(p.x, p.y); c.scale(s, s); };
-      findLights(ctx, feet(lit, HERO_SCALE), undefined, () => 0, c => drawLanternDown(c, i, this.clock));
-      findLights(ctx, feet(at, hk), undefined, kind => handOut(kind) * 36 * hk / 18, c => probeHero(c, g, i, b, this.clock));
+      findLights(ctx, feet(lit, HERO_SCALE), undefined, () => 0, c => drawLanternDown(c, i, this.clock), 36 * hk / 18);
+      findLights(ctx, feet(at, hk), undefined, kind => handOut(kind) * 36 * hk / 18, c => probeHero(c, g, i, b, this.clock), 36 * hk / 18);
       objs.push({ y: lit.y - 0.5, draw: () => {
         ctx.save();
         ctx.translate(lit.x, lit.y);

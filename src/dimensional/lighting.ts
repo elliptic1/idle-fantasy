@@ -5,7 +5,7 @@ import { WIN, type Chart } from '../bigworld/stream';
 import type { Ground3D } from '../bigworld/ground3d';
 import type { Cam } from '../bigworld/view3d';
 import { LAMP_H, LAMP_REACH, type Light } from '../bigworld/shadows';
-import { anchor, articulate, clearOfLamps, surface, type Actor, type Shape, type Spot } from './rig';
+import { anchor, articulate, castFrom, clearOfLamps, surface, type Actor, type Shape, type Spot } from './rig';
 
 export interface Field {
   g: Ground3D;
@@ -458,12 +458,17 @@ export class Lighting {
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 54);
     // The lamp's height sets how long the shadows run; up on the airship it still reaches as far along the ground.
     const lampH = l.h ?? LAMP_H;
-    this.spots = !local ? [] : f.lamps?.length ? f.lamps.slice(0, LAMPS) : [{ x: 0, y: lampH, z: -dp }];
+    const held = !local ? [] : f.lamps?.length ? f.lamps.slice(0, LAMPS) : [{ x: 0, y: lampH, z: -dp }];
+    const mx = held.reduce((t, q) => t + q.x, 0) / (held.length || 1), mz = held.reduce((t, q) => t + q.z, 0) / (held.length || 1);
+    // Each casts from over its carrier's head (rig.ts LAMP_CAST). On a fight's stage, seen flat, that drew a dark
+    // blob round every hero's feet: there they lean in halfway to the party's middle, and the shadows fall outward.
+    const PULL = field ? 0 : 0.5;
+    this.spots = held.map(q => ({ x: q.x + (mx - q.x) * PULL, y: castFrom(q), z: q.z + (mz - q.z) * PULL }));
     const middle = this.uniforms.source.value.set(0, 0, 0);
     this.lamps.forEach((lamp, i) => {
       const s = this.spots[i];
       lamp.visible = local;
-      lamp.distance = Math.hypot(LAMP_REACH, lampH - LAMP_H);
+      lamp.distance = Math.hypot(LAMP_REACH, Math.max(lampH - LAMP_H, ...held.map(q => castFrom(q) - q.y + LAMP_H)));
       lamp.shadow.intensity = Number(!!s);
       if (!s) return;
       lamp.position.set(s.x, s.y, s.z);

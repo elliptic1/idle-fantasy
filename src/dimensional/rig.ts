@@ -46,18 +46,29 @@ export function surface(c: Cam, d: number, relative: number) {
   return relative * c.vz - drop(c, d);
 }
 
-export interface Spot { x: number; y: number; z: number }
+/** `cast`: the height it casts shadows from, where its carrier's size is known (same space; else y). */
+export interface Spot { x: number; y: number; z: number; cast?: number }
+/**
+ * How high above its carrier's feet a light casts shadows from, in carrier heights, at the least. A lantern
+ * hangs at the knee and a staff's head at the brow: from there every hero beside it threw a shadow that ran
+ * on to the edge of the light, a dozen dark wedges turning round the party as it walked, bright slivers
+ * between them (Todd 2026-12-25). From over their heads (clear of the tallest hat, 1.16) each body's shadow
+ * is short and lies at its own feet.
+ */
+export const LAMP_CAST = 1.6;
+export const castFrom = (s: Spot) => Math.max(s.y, s.cast ?? s.y);
 /** Where a lantern or staff light really is (tiles, camera space): in its carrier's upright plane. */
 export function lampSpot(c: Cam, l: LitPoint): Spot {
   // No depth noted (a fight's stage): where level ground meets the carrier's feet row.
   const d = l.d ?? (l.foot !== undefined && l.foot > c.hy + 1 ? Math.max(1.5, Math.min(c.dp + 4, (c.f * c.h) / (l.foot - c.hy))) : c.dp);
   const p = anchor(c, { x: l.x, y: l.y, d, k: 1 });
-  return { x: p.x, y: l.d === undefined ? Math.max(0.4, p.y) : p.y, z: p.z + (l.out ?? 0) };
+  const y = l.d === undefined ? Math.max(0.4, p.y) : p.y;
+  return { x: p.x, y, z: p.z + (l.out ?? 0), cast: l.foot === undefined || !l.tall ? undefined : anchor(c, { x: l.x, y: l.foot, d, k: 1 }).y + LAMP_CAST * l.tall };
 }
 /** The same on a flat scene (a fight's stage): 18 px a tile, `m` the stage's own transform on screen. */
 export function stageLamp(m: { a: number; d: number; e: number; f: number }, l: LitPoint): Spot {
   const x = (l.x - m.e) / m.a, y = (l.y - m.f) / m.d, foot = l.foot === undefined ? 225 : (l.foot - m.f) / m.d;
-  return { x: (x - 90) / 18, y: Math.max(0.2, (foot - y) / 18), z: (foot - 160) / 18 + (l.out ?? 0) };
+  return { x: (x - 90) / 18, y: Math.max(0.2, (foot - y) / 18), z: (foot - 160) / 18 + (l.out ?? 0), cast: l.tall ? LAMP_CAST * l.tall : undefined };
 }
 /**
  * How far toward the camera from its carrier's middle a hand holds its light (a share of the carrier's

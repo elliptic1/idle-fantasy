@@ -2,7 +2,7 @@
 // the light should come from exactly where the lanterns and staffs are.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { articulate, clearOfLamps, handOut, lampSpot, stageLamp } from '../src/dimensional/rig';
+import { articulate, castFrom, clearOfLamps, handOut, LAMP_CAST, lampSpot, stageLamp } from '../src/dimensional/rig';
 import { JOBS } from '../src/jobs/data';
 import { lightKindOf } from '../src/lights';
 import { camAt, colAt, pxAt, rowAt } from '../src/bigworld/view3d';
@@ -59,4 +59,21 @@ test('every hero blocks light with a solid body, but nothing it carries stands o
     });
     assert.ok(parts > 8);
   });
+});
+
+// Todd 2026-12-25: "there's a lot of crazy shadows going on when they're walking": lit from knee height, each
+// hero's shadow from each neighbour's lantern ran on to the edge of the light.
+test("a light casts from over its carrier's head, so a hero beside it throws a short shadow, not an endless one", () => {
+  const cam = camAt(0), d = cam.dp, foot = rowAt(cam, d, 0), tall = 2;
+  for (const h of [0.22, 0.93]) {   // a lantern at the knee, a staff's head
+    const l = lampSpot(cam, { x: 90, y: foot - h * tall * pxAt(cam, d), foot, d, kind: 'lantern', tall });
+    const up = castFrom(l) - lampSpot(cam, { x: 90, y: foot, foot, d, kind: 'lantern' }).y;
+    near(up, LAMP_CAST * tall, 'cast height');
+    // A neighbour one tile off, hat and all (1.16 of its height, rig.ts): its shadow ends within three tiles of it.
+    const top = 1.16 * tall, reach = up / (up - top) - 1;
+    assert.ok(up > top && reach < 3, `shadow runs ${reach} tiles`);
+  }
+  const s = stageLamp({ a: 1, d: 1, e: 0, f: 0 }, { x: 60, y: 210, foot: 214, kind: 'lantern', tall: 3 });
+  near(castFrom(s), LAMP_CAST * 3, 'on a stage');
+  assert.equal(castFrom({ x: 0, y: 9, z: 0, cast: 4 }), 9, 'never below where it hangs (up on the airship)');
 });

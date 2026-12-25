@@ -19,9 +19,9 @@ export function lightKindOf(job: number): LightKind {
 let level = 0;
 /**
  * A light on screen (logical px): `foot` the row its carrier stands on, `d` the carrier's depth (tiles), where
- * known, and `out` how far the hand holds it toward the camera from the carrier's middle (tiles).
+ * known, `out` how far the hand holds it toward the camera from the carrier's middle and `tall` the carrier's height (tiles).
  */
-export interface LitPoint { x: number; y: number; kind: LightKind; foot?: number; d?: number; out?: number }
+export interface LitPoint { x: number; y: number; kind: LightKind; foot?: number; d?: number; out?: number; tall?: number }
 /** Where the lights were drawn this frame, when recording. */
 export const litPoints: LitPoint[] = [];
 let recording = false;
@@ -49,9 +49,9 @@ let probe: CanvasRenderingContext2D | undefined;
  * Find where a carrier's lights are this very frame, before it is drawn: its shadows go on the ground first,
  * and a light taken from the frame before trailed behind the hand (Todd 2026-12-24). The same drawing goes
  * into a one-pixel canvas: `stage` the canvas whose transform it starts from (none: the plain screen), `place`
- * puts the origin at its feet; `out` is how far toward the camera the hand holds each kind.
+ * puts the origin at its feet; `out` is how far toward the camera the hand holds each kind, `tall` its height (tiles).
  */
-export function findLights(stage: CanvasRenderingContext2D | null, place: (c: CanvasRenderingContext2D) => void, d: number | undefined, out: (kind: LightKind) => number, draw: (c: CanvasRenderingContext2D) => void) {
+export function findLights(stage: CanvasRenderingContext2D | null, place: (c: CanvasRenderingContext2D) => void, d: number | undefined, out: (kind: LightKind) => number, draw: (c: CanvasRenderingContext2D) => void, tall?: number) {
   if (!recording) return;
   if (!probe) { probe = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!; setBase(probe, BASE); }
   const n = litPoints.length;
@@ -60,7 +60,7 @@ export function findLights(stage: CanvasRenderingContext2D | null, place: (c: Ca
   place(probe);
   const foot = logical(probe).f;
   try { draw(probe); } finally { probe.restore(); }
-  for (const l of litPoints.slice(n)) { l.foot = foot; l.d = d; l.out = out(l.kind); }
+  for (const l of litPoints.slice(n)) { l.foot = foot; l.d = d; l.out = out(l.kind); l.tall = tall; }
 }
 
 const px = (ctx: Context, c: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
