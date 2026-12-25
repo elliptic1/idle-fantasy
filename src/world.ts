@@ -438,6 +438,8 @@ export interface Signals {
   talked?: (rect: { x: number; y: number; w: number; h: number }) => void;
   /** t381u: the party walked up to armory N's counter: open the shop (main.ts). */
   armoryShop?: (shop: { tier: number; town: string; keeper: string; line: string; first: boolean; /** Town reputation discount (0..0.12). */ discount?: number }) => void;
+  /** A tap in the view, on foot, set a new destination: head to quest steps aside, as with the Map's Walk there (main.ts). */
+  walkSet?: () => void;
 }
 
 /** [groups] One monster of an encounter: its look and name, and its battle spot (party-relative stage units). */
@@ -1358,9 +1360,9 @@ export class World {
 
   /**
    * Point the intended heading along the great circle toward a place ("Head there"). `hold`: a steer
-   * on the field (a tap on the far ground or a landmark): the party holds that heading for a while
-   * (steerhold.ts), to the place itself when `hold.to` is set (`hold.sea`: the id of a landmark the ship can sail to). Any other call (the Map, a quest's Go)
-   * is a new order and ends a steering hold.
+   * on the field (a tap on the far ground; at sea or in the air, a landmark): the party holds that heading for a while
+   * (steerhold.ts), to the place itself when `hold.to` is set (`hold.sea`: the id of a landmark the ship can sail to). Any other call (the Map, a quest's Go,
+   * a landmark tapped on foot: tapWalk) is a new order and ends a steering hold.
    */
   headToward(target: V3, name: string, keepDest = false, hold?: { to?: boolean; sea?: string }) {
     // At sea a tap on the view turns the ship; the voyage and its destination stay.
@@ -2161,9 +2163,11 @@ export class World {
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     // Arrived (Todd 2026-12-13): at the place, or as close as the ground lets the party get (no closer
     // for NEAR_STALL s within NEAR_GOAL tiles: a ledge, the last of a range). Never a loop at the door.
-    const stalled = left >= 5 && this.nearStalled(d.id, left);
+    // A 3D landmark is reached at its foot (as checkPlaces finds it), not after pacing round it for its middle.
+    const lm = this.chart.pois.find(q => q.id === d.id && q.kind === 'landmark'), near = 5 + (lm ? this.footOf(lm) : 0);
+    const stalled = left >= near && this.nearStalled(d.id, left);
     if (stalled) this.decide('dest', `no closer to ${d.name} for ${left <= NEAR_GOAL ? NEAR_STALL : FAR_STALL} s at ${left.toFixed(1)} tiles: arrived`);
-    const there = left < 5 || stalled;
+    const there = left < near || stalled;
     // A held stop at a dungeon (main story's boss step) just left unbeaten, or already cleared: the
     // party trains round about (no steering at the door, no banner) until it can go back in.
     if (this.destParked(d, left)) { this.nearGoal = null; return; }
@@ -5981,18 +5985,6 @@ export class World {
       if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
       // Landmarks already visited wear a small name label when near (t400u).
       if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - lmH * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
-      // Under sail a landmark this near answers taps too (the far pass boxes only those past the near ground).
-      if (this.aboard && SEA_MARKS.has(poi.kind)) {
-        let mx = 0, my = 0, R = 0;   // an isle's sculpture stands to one side of its spot
-        if (lm3?.elems.length) {
-          for (const e of lm3.elems) { mx += e.cx / lm3.elems.length; my += e.cy / lm3.elems.length; }
-          for (const e of lm3.elems) R = Math.max(R, Math.hypot(e.cx - mx, e.cy - my));
-        }
-        const m = proj(poi.cx + mx, poi.cy + my) ?? s, foot = proj(poi.cx + mx - g3.fx * R, poi.cy + my - g3.fy * R)?.y ?? m.y;
-        const w = Math.max(28 * pk, 2 * R * pxAt(cam, m.d)), top = m.y - lmH * pk;
-        // Not one abeam or off the screen: its box would be huge and take the taps that steer.
-        if (m.d > cam.dp && m.x > 0 && m.x < W) this.marks.push({ lm: poi, d: m.d, box: { x: m.x - w / 2, y: top, w, h: foot - top } });
-      }
       const ar = !here && this.arena && this.arenaT > 0 && this.clears(s.x, s.y) ? arenaLook(this.arenaT) : null;   // t401u
       const la = here ? 1 : this.laneFade(s.x - 14 * pk, s.y - 40 * pk, s.x + 14 * pk, s.y) * (ar ? ar.alpha : 1);
       if (la <= 0.01) continue;
@@ -6006,6 +5998,7 @@ export class World {
         }
       }, 0, false, c => { c.globalAlpha *= la; poiSprite(c, poi.kind as PoiKind, pal, this.clock, this.explorer.known(poi.id), spec); });
     }
+    if (!hideStructures) this.markNear(cam, proj);
     const sf = this.peacefulView ? 0 : this.stageK;
     // [fieldtap] What can be tapped this frame: rings at the feet, small tags, a hop when tapped.
     this.tapBoxes = [];
@@ -6635,10 +6628,12 @@ export class World {
     }
     // Towns and castles drawn by the far pass: tap boxes and scout labels where they landed.
     for (const b of g3.farBoxes) {
-      const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id);
+      // On foot the chart's 3D landmarks too (not in the catalog); near ones have their scout label from the near loop.
+      const lm = this.onFoot ? this.chart.pois.find(x => x.id === b.id) : undefined;
+      const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id) ?? lm;
       if (!q) continue;
-      this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: b.y1 - b.y0 } });
-      if (this.scout.overlay > 0) this.scoutCands.push({ text: q.name, x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
+      this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: (this.onFoot ? b.foot : b.y1) - b.y0 } });
+      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: q.name, x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
     }
     for (const s of this.markList) {
       // Castles, ruins and cities are real structures now (the far pass draws them, or will once laid out).
@@ -6671,6 +6666,81 @@ export class World {
     }
   }
 
+  /** The party walks (no ship, no airship under it). */
+  private get onFoot() { return !this.aboard && !this.flight; }
+
+  /**
+   * Tap boxes of the places on the near ground (queueLandmarks boxes those past it). Under sail: the
+   * sea's landmarks. On foot: every place in view that the far pass has not boxed already, down to
+   * where nearer ground hides it.
+   */
+  private markNear(cam: Cam, proj: (cx: number, cy: number) => { d: number; x: number; y: number; k: number } | null) {
+    if (this.flight) return;
+    const g3 = this.g3, foot = this.onFoot, boxed = foot ? new Set(this.marks.map(m => (m.lm as { id?: string }).id)) : null;
+    for (const poi of this.chart.pois) {
+      if (foot ? boxed!.has(poi.id) : !SEA_MARKS.has(poi.kind)) continue;
+      const s = proj(poi.cx, poi.cy);
+      if (!s || (s.d > cam.dp + 50 && !(foot && g3.voxel.has(poi.id)))) continue;   // blocks are drawn farther out than sprites
+      const st = foot ? peekStructure(this.game.seed, poi.id) ?? null : this.sculpture(poi);
+      const pk = s.k * (poi.kind === 'wonder' ? 2 : 1.24) * PROP_K * (poi.kind === 'castle' ? CASTLE_NEAR_K : 1) * (this.arrival?.id === poi.id && !st ? this.arrival.scale : 1);
+      let mx = 0, my = 0, R = foot ? st?.R ?? 0 : 0;
+      const on = foot && st ? this.chart.structs.find(x => x.s === st) : undefined;
+      if (st?.elems.length && (!foot || SEA_KINDS.has(poi.kind))) {   // an isle's sculpture stands to one side of its spot
+        R = 0;
+        for (const e of st.elems) { mx += e.cx / st.elems.length; my += e.cy / st.elems.length; }
+        for (const e of st.elems) R = Math.max(R, Math.hypot(e.cx - mx, e.cy - my));
+      } else if (on) { mx = on.ox - poi.cx; my = on.oy - poi.cy; }   // a town may be laid out off its spot
+      const m = proj(poi.cx + mx, poi.cy + my) ?? s;
+      // Not one abeam or off the screen: its box would be huge and take the taps that steer.
+      if (m.d <= cam.dp || m.x <= 0 || m.x >= W) continue;
+      const w = Math.max(28 * pk, 2 * R * pxAt(cam, m.d)), top = m.y - (st ? st.top * PX_REF * (foot ? m.k : s.k) : (this.lmSpec(poi)?.h ?? 32) * pk);
+      let low = proj(poi.cx + mx - g3.fx * R, poi.cy + my - g3.fy * R)?.y ?? m.y;
+      if (foot) {
+        const c = g3.toCam(poi.cx + mx, poi.cy + my);
+        if (Math.hypot(c.d - cam.dp, c.lat) < R) continue;   // the party is in it
+        const front = on ? this.frontOf(on, cam) : null;
+        if (front) low = front.y;
+        // Only what stands before its nearest wall or tower hides it: they reach out past R.
+        const occ = g3.occAt(m.x, (front?.d ?? m.d - R) - 1);
+        if (occ <= top) continue;
+        low = Math.min(low, occ);
+      }
+      this.marks.push({ lm: poi, d: m.d, box: { x: m.x - w / 2, y: top, w, h: low - top } });
+    }
+  }
+
+  /** The nearest depth of a structure's walls and towers in view, and the lowest row any of them stands on (null: none in view). */
+  private frontOf({ s, ox, oy }: Chart['structs'][number], cam: Cam) {
+    const g3 = this.g3, o = g3.toCam(ox, oy), dep = (x: number, y: number) => Math.abs(g3.toCam(ox + x, oy + y).d - o.d);
+    let d = Infinity, y = -Infinity;
+    for (const e of s.elems) {
+      if (e.open || e.z0 > 0) continue;
+      const c = g3.toCam(ox + e.cx, oy + e.cy), n = c.d - (e.r > 0 ? e.r : e.hl * dep(e.ax, e.ay) + e.hw * dep(-e.ay, e.ax));
+      if (n < 2) continue;
+      const x = colAt(cam, c.d, c.lat);
+      if (x < 0 || x > W) continue;
+      d = Math.min(d, n); y = Math.max(y, rowAt(cam, n, e.base - this.h0));
+    }
+    return d < Infinity ? { d, y } : null;
+  }
+
+  /** The mark within a finger's width of a tap (fieldtap.ts), or undefined. */
+  private fingerMark(marks: typeof this.marks, x: number, y: number, cssPerUnit: number) {
+    const hit = hitTest(marks.map(({ d, box }, k) => ({ kind: 'place' as const, id: `${k}`, x: box.x + box.w / 2, y: box.y + box.h, w: box.w, h: box.h, d })), x, y, cssPerUnit);
+    return hit ? marks[+hit.id] : undefined;
+  }
+
+  /**
+   * A tap in the view sends the party to a place or spot, as the Map's Walk there does. On foot, the walk it
+   * is on already (a story step's or errand's hold, armory, next places) stays as it is, and so does head to quest.
+   */
+  private tapWalk(id: string, name: string, p: V3) {
+    if (!this.onFoot) { this.walkTo(id, name, p); return; }
+    if (this.game.world!.dest?.id === id) { this.headToward(p, name, true); return; }
+    this.walkTo(id, name, p);
+    this.signals.walkSet?.();
+  }
+
   /** The ground point under screen (x, y) in the current view, or null (sky, the party's own spot). */
   private groundAt(x: number, y: number): V3 | null {
     const hit = this.g3.pick(x, y);
@@ -6692,7 +6762,7 @@ export class World {
     const hits = this.marks.filter(({ box }) => x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
-      this.walkTo((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
       return true;
     }
     if (y < 44) return false;
@@ -6705,7 +6775,7 @@ export class World {
     if (!q) return false;
     const spot = spotAt(this.game.seed, q, this.pos);
     if (!spot) return false;
-    this.walkTo(spotId(spot.p), spotName(spot), spot.p);
+    this.tapWalk(spotId(spot.p), spotName(spot), spot.p);
     this.signals.sound('select');
     return true;
   }
@@ -6827,7 +6897,7 @@ export class World {
     return true;
   }
 
-  /** A tap on the view: a landmark heads for it; open ground or the far lands set the heading there (design §3.2). */
+  /** A tap on the view: the party walks to a landmark; open ground or the far lands set the heading there (design §3.2). */
   private tapView(x: number, y: number, cssPerUnit = 2): boolean {
     // stageT: the view is still easing out of a fight, so the tap was meant for that fight.
     if (this.defeat || this.battle || this.stageT > 0 || this.travel) return false;
@@ -6843,27 +6913,32 @@ export class World {
     if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
     // Under sail the sea's landmarks answer a finger-sized tap and the ship goes there; the open water behind them only turns it.
     if (this.aboard) {
-      const at = this.marks.filter(m => SEA_MARKS.has((m.lm as { kind?: string }).kind ?? ''));
-      const hit = hitTest(at.map(({ d, box }, k) => ({ kind: 'place' as const, id: `${k}`, x: box.x + box.w / 2, y: box.y + box.h, w: box.w, h: box.h, d })), x, y, cssPerUnit);
-      if (hit) {
-        const q = at[+hit.id].lm as { id?: string; p: V3; name: string };
+      const m = this.fingerMark(this.marks.filter(m => SEA_MARKS.has((m.lm as { kind?: string }).kind ?? '')), x, y, cssPerUnit);
+      if (m) {
+        const q = m.lm as { id?: string; p: V3; name: string };
         this.ripples.push({ x, y, t: 0, color: RING.place });
         this.headToward(q.p, q.name, false, { to: true, sea: q.id });
         return true;
       }
     }
-    const hits = this.marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3);
-    if (hits.length) {
-      const m = hits.sort((a, b) => a.d - b.d)[0];
-      this.headToward(m.lm.p, m.lm.name, false, { to: true });
+    // A tap on the party itself lets go of a held heading (steerhold.ts); on foot it never goes to a landmark behind it.
+    const onParty = Math.abs(x - VIEW_X) <= 26 && y >= PARTY_Y - 34 && y <= PARTY_Y + 14;
+    const marks = onParty && this.onFoot && this.scout.level <= 0.5 ? [] : this.marks;
+    // The landmark right under the finger (the nearest one), else on foot one a finger's width off.
+    const m = marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3).sort((a, b) => a.d - b.d)[0]
+      ?? (this.onFoot ? this.fingerMark(marks, x, y, cssPerUnit) : undefined);
+    if (m && this.onFoot) {
+      this.ripples.push({ x, y, t: 0, color: RING.place });
+      this.signals.sound('select');
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
       return true;
     }
+    if (m) { this.headToward(m.lm.p, m.lm.name, false, { to: true }); return true; }
     // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
     if (this.scout.level > 0.5) return this.scoutTap(x, y);
     if (this.flight) return this.airshipTap(x, y);
     // Only the ground well above the party steers (taps on the party and the HUD band stay free).
-    // A tap on the party itself lets go of a held heading (steerhold.ts).
-    if (this.hold && Math.abs(x - VIEW_X) <= 26 && y >= PARTY_Y - 34 && y <= PARTY_Y + 14) return this.cancelSteerHold();
+    if (this.hold && onParty) return this.cancelSteerHold();
     if (y > PARTY_Y - 34) return false;
     const hit = this.g3.pick(x, y);
     if (!hit || hit.d < this.camera.dp + 3) return false;

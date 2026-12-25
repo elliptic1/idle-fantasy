@@ -345,7 +345,7 @@ export interface GroundInput {
  */
 export interface FarStruct { s: Structure; ox: number; oy: number; fwx: number; fwy: number; rtx: number; rty: number; cd: number; lat: number }
 /** Where a far-drawn structure landed on screen this frame (tap boxes, scout labels). */
-export interface FarBox { id: string; x0: number; x1: number; y0: number; y1: number; d: number }
+export interface FarBox { id: string; x0: number; x1: number; y0: number; y1: number; d: number; /** Lowest row drawn: the foot of its front wall (y1 is the row its middle stands on). */ foot: number }
 
 export class Ground3D {
   readonly img: ImageData;
@@ -1606,7 +1606,7 @@ export class Ground3D {
     const ox = fs.ox * iB, oy = fs.oy * iB, alt0 = s.alt0;
     const base0 = (alt0 - h0) * vz, ch = c.h, hy = c.hy;
     const evT = this.evD, evE = this.evK, evN = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
-    let bx0 = VW, bx1 = -1, by0 = VH, by1 = 0;
+    let bx0 = VW, bx1 = -1, by0 = VH, by1 = 0, low = 0;
     const elems = s.elems, nE = elems.length;
     for (let sx = x0; sx <= x1; sx++) {
       const lx = (sx + 0.5 - CX) / f;
@@ -1672,6 +1672,7 @@ export class Ground3D {
         let tr = 0, tg = 0, tb = 0;
         if (!face) { topRGB(s, el, u, v, det); tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2]; }
         const span = Math.max(1, yf - yi);
+        if (yf > low) low = yf;
         for (let row = yi, o = yi * VW + sx; row < yf; row++, o += VW) {
           if (lifted) { if (colMask[row]) continue; colMask[row] = 1; }
           let r: number, g: number, b: number, w = 0;
@@ -1718,7 +1719,7 @@ export class Ground3D {
       const yb = Math.round(hy + f * (ch + drop(c, fs.cd) - base0) / fs.cd);
       if (yb > by1) by1 = Math.min(VH, yb);
     }
-    if (bx1 >= bx0) this.farBoxes.push({ id: s.id, x0: bx0, x1: bx1, y0: by0, y1: Math.max(by0 + 1, by1), d: fs.cd });
+    if (bx1 >= bx0) this.farBoxes.push({ id: s.id, x0: bx0, x1: bx1, y0: by0, y1: Math.max(by0 + 1, by1), d: fs.cd, foot: Math.max(by0 + 1, low) });
   }
 
   /** Clear last frame's hi-res layers (only the box written) and the structure occlusion profile. */

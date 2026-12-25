@@ -421,6 +421,8 @@ const world = new World(canvas, game, {
   // Todd 2026-12-15: a spoken line, once read, flies into the talk-log button (the bubble's own pixels).
   talked: r => flyToTalkLog(r),
   armoryShop: shop => { if (playing) showArmory(shop); else world.shopHold = 0; },
+  // A landmark or spot tapped in the view: like walkThere, the player's pick wins over Head toward quest.
+  walkSet: () => { quests?.system.setAutopilot(false); if (native) void rescheduleNotifications(game); },
   // t419u: the scout camera rose past bird's-eye: the map opens on the party, its up the view's heading.
   // 2026-12-11 (Todd): it opens straight into the full-screen map (the panel first, so Back shrinks
   // full screen to the panel before closing it), zooming out of the view; pinching in comes back.
