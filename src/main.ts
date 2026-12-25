@@ -32,7 +32,7 @@ import { splashOnResume } from './splash';
 import { bootMode, consumeResumeAfterUpdate, markResumeAfterUpdate, clearResumeAfterUpdate, readLastRun, writeLastRun, resumeReason, HEARTBEAT_MS } from './resumeAfterUpdate';
 import { World, type Notice } from './world';
 import { chipText, coarsePlanner, drawRouteLine, drawRouteMarks, formatTiles, frameRoute, MapRoute, routeEta, shortEta, type RouteView } from './bigworld/maproute';
-import { MAP_LANDS, MAP_BIOME, MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, planFly, planFlyTo, renderGlobe, renderTerrain, rotateGlobe, stepFly, terrainSteps, twistGlobe, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeScene, type GlobeView } from './bigworld/mapview';
+import { MAP_LANDS, MAP_BIOME, MAP_PX, beastDot, centreGlobe, clusterMarkers, followGlobe, KIND_COLOR, projectGlobe, unprojectGlobe, viewH, viewK, viewW, PartyMarker, PARTY_ZOOM, zoomsOnParty, planFly, planFlyTo, renderGlobe, renderTerrain, rotateGlobe, stepFly, terrainSteps, twistGlobe, ZOOM_MAX, ZOOM_MIN, type GlobeFly, type GlobeMarker, type GlobeScene, type GlobeView } from './bigworld/mapview';
 import { globeTerrain } from './bigworld/globe-terrain';
 import { alignedView, boxAspect, mapShape, MapSheets } from './bigworld/mapfade';
 import { MAP_BACK, MAP_EXIT } from './bigworld/maphandoff';
@@ -1717,15 +1717,19 @@ function showMap() {
   };
   // t419u: pinching in past the closest map view goes back down to the world, seen from bird's-eye
   // (thresholds, hysteresis and cooldown: bigworld/maphandoff.ts).
-  // 2026-12-22: a map the world turned into turns back at the zoom it came at, while the party is still in
-  // view and nothing is picked; first it flies to the view the camera left, whichever way it was turned since.
+  // 2026-12-25 (IDLE-128): only while zooming in on the party; on the ship or a place it stops at the closest view.
+  // 2026-12-22: a map the world turned into turns back at the zoom it came at, while the party is still about
+  // where the camera left it and nothing is picked; first it flies to the view the camera left, whichever way it was turned since.
   const zoomTo = (z: number) => {
     if (leavingMap || mapHoming) return;
     fly = null;
-    const at = projectGlobe(view, world.pos);
+    const short = Math.min(viewW(view), viewH(view)), s = handoffShape();
+    const picked = mapSelected ? (entries.find(j => j.id === mapSelected) ?? sights.find(j => j.id === mapSelected))?.p
+      : mapVehicle ? vehicleAt(mapVehicle) : mapSpot?.asked;
+    const onParty = zoomsOnParty(view, world.pos, short / 4, picked);
     const back = mapFull && mapFromWorld > 0 && view.zoom <= mapFromWorld * 1.001 && !mapSelected && !mapSpot && !mapVehicle
-      && !!at && at.x > 0 && at.y > 0 && at.x < viewW(view) && at.y < viewH(view);
-    const r = world.scout.handoff.mapZoom(view.zoom, z, back ? mapFromWorld : ZOOM_MAX, ZOOM_MIN, back ? MAP_BACK : MAP_EXIT);
+      && zoomsOnParty(view, world.pos, Math.hypot(s.x - s.w / 2, s.y - s.h / 2) + short / 10);
+    const r = world.scout.handoff.mapZoom(view.zoom, z, back ? mapFromWorld : ZOOM_MAX, ZOOM_MIN, back ? MAP_BACK : onParty ? MAP_EXIT : Infinity);
     if (r.exit) {
       if (!mapFull || reducedMotion.matches) { leaveMapToWorld(); return; }
       const to = alignedView(world.pos, world.viewUp, handoffShape(), world.planet.spawn);

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { alignedView, boxAspect, groundDepth, mapShape, MapSheets, paintSheets, type Sheet } from '../src/bigworld/mapfade';
 import { MAP_BACK, MAP_COOLDOWN, MapHandoff } from '../src/bigworld/maphandoff';
-import { projectGlobe, renderTerrain, terrainSteps, twistGlobe, unprojectGlobe, viewH, viewK, viewW, type GlobeScene, type GlobeView } from '../src/bigworld/mapview';
+import { projectGlobe, renderTerrain, terrainSteps, twistGlobe, unprojectGlobe, viewH, viewK, viewW, ZOOM_MAX, zoomsOnParty, type GlobeScene, type GlobeView } from '../src/bigworld/mapview';
 import { Explorer } from '../src/bigworld/explore';
 import { planet } from '../src/bigworld/gen';
 import { GlobeTerrain } from '../src/bigworld/globe-terrain';
@@ -122,4 +122,21 @@ test('pinching back in from the handed-over zoom leaves sooner than from the clo
   h.opened(); clock.t += MAP_COOLDOWN + 0.1;
   assert.equal(h.mapZoom(1000, 1100, 1000, 1, MAP_BACK).exit, false);
   assert.equal(h.mapZoom(1000, 1150, 1000, 1, MAP_BACK).exit, true);
+});
+
+test('IDLE-128: only zooming in on the party turns the map into the game, not on the ship or a place', () => {
+  const at = (c: V3): GlobeView => ({ c, u: tangent(c, UP), zoom: ZOOM_MAX, w: shape.w, h: shape.h });
+  const reach = shape.w / 4, far = spot(0, 900), near = spot(6, 0);
+  assert.equal(zoomsOnParty(at(P), P, reach), true, 'on the party');
+  assert.equal(zoomsOnParty(at(far), P, reach, far), false, 'on a ship far away');
+  assert.equal(zoomsOnParty(at(far), P, reach), false, 'the same with its card closed');
+  assert.equal(zoomsOnParty(at(near), P, 1e3, near), false, 'on a ship close by, the party in view too');
+  assert.equal(zoomsOnParty(at(P), P, reach, near), true, 'back on the party with the ship still picked');
+  assert.equal(zoomsOnParty(at(spot(1, 0)), P, 1e3, spot(1, 0)), true, 'aboard, or right beside it');
+  // The view the world hands over has the party below the middle: that still counts.
+  assert.equal(zoomsOnParty(alignedView(P, UP, shape), P, Math.hypot(shape.x - shape.w / 2, shape.y - shape.h / 2) + shape.w / 10), true);
+  const clock = { t: 0 }, h = new MapHandoff(() => clock.t);
+  h.opened(); clock.t += MAP_COOLDOWN + 0.1;
+  for (let i = 0; i < 30; i++) assert.deepEqual(h.mapZoom(1000, 1300, 1000, 1, Infinity), { zoom: 1000, exit: false });
+  assert.equal(h.mapZoom(1000, 1300, 1000, 1).exit, false, 'nothing saved up for when the party is back');
 });

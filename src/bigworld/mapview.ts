@@ -116,6 +116,17 @@ export function projectGlobe(v: GlobeView, p: V3) {
   return { x: viewW(v) / 2 + dot(p, e) * k, y: viewH(v) / 2 - dot(p, v.u) * k, z };
 }
 
+/**
+ * Is zooming this view in zooming in on the party (IDLE-128)? The party has to be within `reach` map pixels
+ * of the centre, and what the player picked (a ship, a place, a spot) not nearer the centre than the party.
+ */
+export function zoomsOnParty(v: GlobeView, party: V3, reach: number, picked?: V3 | null) {
+  const at = projectGlobe(v, party);
+  if (!at || Math.hypot(at.x - viewW(v) / 2, at.y - viewH(v) / 2) > reach) return false;
+  // Within two tiles is the same spot: the party aboard, or on the quay beside the ship.
+  return !picked || angle(picked, party) * RADIUS <= 2 || angle(v.c, party) <= angle(v.c, picked);
+}
+
 /** The surface point under a screen position, or null off the disc (t385u: tap anywhere). */
 export function unprojectGlobe(v: GlobeView, x: number, y: number): V3 | null {
   const k = viewK(v), a = (x - viewW(v) / 2) / k, b = (viewH(v) / 2 - y) / k, r2 = a * a + b * b;

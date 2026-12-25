@@ -4,7 +4,8 @@
 // The world side pulls out through the scout camera (scoutcam.ts: walking 0, hilltop 1, bird's-eye 2,
 // sky 3, high 4, the map 5). A pull that settles past MAP_ENTER opens the map on the very view the camera ends
 // on (mapfade.ts, 2026-12-22), and pinching back in past that by MAP_BACK comes down to the world again. A map
-// opened any other way, or moved off the party, zooms on in to its closest view and leaves MAP_EXIT past that.
+// opened any other way zooms on in to its closest view and leaves MAP_EXIT past that. A map zoomed in on anything
+// but the party (the ship, a town) just stops at its closest view (IDLE-128, Todd 2026-12-25).
 // Either way back lands at the high view (level 4, well under MAP_ENTER). Each switch starts a cooldown during which the other way is refused, so the
 // tail of a pinch or a finger wobbling near either threshold can never flip the view back and forth.
 // Pure state on an injectable clock (seconds; wall time by default, since the world's update loop
@@ -53,14 +54,14 @@ export class MapHandoff {
   /**
    * Map side: a pinch or wheel step asks to go from zoom `zoom` to `next` (the map's closest is `max`).
    * Returns the zoom to show, and `exit` once the pinch in past `max` has gone far enough (the caller
-   * then closes the map and shows the world).
+   * then closes the map and shows the world). `past` Infinity: not zooming in on the party, never an exit.
    */
   mapZoom(zoom: number, next: number, max: number, min = 0, past = MAP_EXIT): { zoom: number; exit: boolean } {
     const at = Math.max(min, Math.min(max, next));
     // Only a pinch that keeps going in from the closest zoom counts; any step back out starts over.
     if (zoom >= max && next > max && zoom > 0) this.over *= next / zoom;
     else this.over = 1;
-    if (this.cooling || this.mode !== 'map') this.over = 1;
+    if (this.cooling || this.mode !== 'map' || past === Infinity) this.over = 1;
     if (this.over > past) {
       this.mode = 'world'; this.cool(); this.over = 1;
       return { zoom: at, exit: true };
