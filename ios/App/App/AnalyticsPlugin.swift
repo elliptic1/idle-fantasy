@@ -27,7 +27,7 @@ public final class AnalyticsPlugin: CAPPlugin, CAPBridgedPlugin {
     #else
     private let debug = false
     #endif
-    private let testEnvironmentReason: String = Self.detectTestEnvironment()
+    private let testEnvironmentReason: String = AnalyticsPlugin.detectTestEnvironment()
 
     @objc func info(_ call: CAPPluginCall) {
         call.resolve([
