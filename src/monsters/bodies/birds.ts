@@ -1,0 +1,142 @@
+// Body plans: birds. How to add one: docs/monsters.md.
+import { cyc, type Body } from './kit';
+
+export const BIRDS: Record<string, Body> = {
+  // A round night owl: a pale face disc, huge glowing eyes, ear tufts; wings flare wide to dive.
+  owl: {
+    draw(b, M, f, act) {
+      const hop = act === 1 ? Math.max(0, cyc(f)) * 1.6 : 0, y = -hop;
+      const spread = act === 2 ? 1 : act === 3 ? 0.6 : act === 1 ? Math.max(0, cyc(f)) * 0.4 : 0;
+      const lean = act === 3 ? -3 : 0;
+      // Talons on the perch.
+      for (const x of [-3, 2]) { b.line(x + lean, -2 + y, x - 1.5 + lean, 0 + y * 0.2, M.bone, 3, 0.6); b.line(x + lean, -2 + y, x + 1 + lean, 0 + y * 0.2, M.bone, 3, 0.6); }
+      // Wings: folded at the sides, or spread wide.
+      for (const s of [-1, 1]) {
+        if (spread > 0.1) {
+          const wx = s * (8 + spread * 6), wy = -16 - spread * 4 + y;
+          b.poly([s * 4 + lean, -15 + y, wx + lean, wy, wx + s * 1.5 + lean, wy + 5, s * 8 + lean, -5 + y, s * 4 + lean, -6 + y], M.D, (x2) => 0.5 - Math.abs(x2) * 0.02);
+          for (let k = 0; k < 3; k++) b.line(s * 5 + lean, -9 + y - k * 2, wx + lean - s * k, wy + 4 - k, M.A, 1, 0.6);
+        } else b.ell(s * 5.5 + lean, -9.5 + y, 3.4, 6.5, M.D);
+      }
+      b.ell(0 + lean, -10.5 + y, 7, 8.8, M.A);
+      // Chevrons on the breast.
+      for (let k = 0; k < 6; k++) { const x = -3 + (k % 3) * 3 + lean, yy = -7 - Math.floor(k / 3) * 2.6 + y; b.line(x - 0.8, yy - 0.6, x, yy, M.D, 1); b.line(x, yy, x + 0.8, yy - 0.6, M.D, 1); }
+      // Ear tufts and face disc.
+      b.poly([-5.5 + lean, -17 + y, -6.5 + lean, -22 + y, -3 + lean, -18 + y], M.A, 0.6);
+      b.poly([2.5 + lean, -18 + y, 4.5 + lean, -22.5 + y, 4.5 + lean, -17 + y], M.A, 0.3);
+      b.ell(-1 + lean, -14.5 + y, 5.8, 4.4, M.B, { bias: 0.1 });
+      const blink = act === 0 && Math.floor(f) === 2;
+      for (const ex of [-3.4, 1.4]) {
+        if (blink) { b.line(ex - 1.6 + lean, -14.6 + y, ex + 1.6 + lean, -14.6 + y, M.D, 1, 0.8); continue; }
+        b.ell(ex + lean, -14.6 + y, 2.1, 2.1, M.G, { rim: false, bias: 0.3 });
+        b.dot(ex - 0.5 + lean, -15.1 + y, M.dark, 0, act >= 2 ? 1 : 2);
+      }
+      b.poly([-1.6 + lean, -13.4 + y, -1 + lean, -10.8 + y, -0.4 + lean, -13.4 + y], M.bone, 0.8);
+      if (act >= 2) { b.line(-6 + lean, -17 + y, -2.6 + lean, -16 + y, M.D, 0); b.line(4 + lean, -17 + y, 0.6 + lean, -16 + y, M.D, 0); }
+    },
+  },
+
+  // A stilt-legged wader: long legs, an S neck and a dagger bill that stabs.
+  heron: {
+    h: 32,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0;
+      const tuck = act === 0 && Math.floor(f) >= 2;
+      // Legs: one tucked up now and then while it waits.
+      b.line(1, -12, 0 + st * 2.5, 0, M.D, 1, 0.7);
+      b.line(0 + st * 2.5, 0, -1.6 + st * 2.5, 0, M.D, 1, 0.6);
+      if (tuck) { b.line(3, -12, 5, -8, M.D, 1, 0.7); b.line(5, -8, 2.5, -7, M.D, 1, 0.6); }
+      else { b.line(3, -12, 3.5 - st * 2.5, 0, M.D, 1, 0.7); b.line(3.5 - st * 2.5, 0, 1.6 - st * 2.5, 0, M.D, 1, 0.6); }
+      // Body and tail plumes.
+      b.poly([8, -16, 12.5, -12, 11, -11.5, 7, -13], M.B, 0.35);
+      b.ell(2.5, -15, 6.5, 3.8, M.A);
+      b.ell(3.5, -15.5, 4.5, 2.4, M.D, { rim: false, bias: 0.1 });
+      // Neck and head: pulled back to wind up, a stab forward to strike.
+      const hx = act === 2 ? -1 : act === 3 ? -9 : -4.5 + (act === 0 ? cyc(f, 0.25) * 0.6 : 0), hy = act === 2 ? -23 : act === 3 ? -16.5 : -25;
+      b.limb(-2.5, -16.5, (-2.5 + hx) / 2 + (act === 3 ? -1 : 1.5), (-16.5 + hy) / 2 - 1, 1, M.A);
+      b.limb((-2.5 + hx) / 2 + (act === 3 ? -1 : 1.5), (-16.5 + hy) / 2 - 1, hx, hy + 1, 0.9, M.A);
+      b.ell(hx, hy, 2.4, 1.9, M.A);
+      b.line(hx + 1, hy - 1.6, hx + 5, hy - 2.6, M.G, 1, 0.5);   // crest plume
+      const bl = act === 3 ? 9 : 7.5;
+      b.poly([hx - 1.5, hy - 0.6, hx - 1.5 - bl, hy + 0.4, hx - 1.5, hy + 0.8], M.G, 0.6);
+      b.dot(hx - 0.6, hy - 0.5, M.dark, 0, 1);
+    },
+  },
+
+  // A soaring raptor: broad fingered wings that beat up and down, a pale head and hooked bill; it
+  // stoops with its talons thrown forward.
+  eagle: {
+    w: 40, fast: 6,
+    draw(b, M, f, act) {
+      // Wing beat: +1 fully up, -1 fully down; held up in the wind-up, swept back in the stoop.
+      const fl = act === 2 ? 1 : act === 3 ? 0.35 : act === 1 ? cyc(f) : cyc(f) * 0.6;
+      const cy = -16 + (act === 3 ? 3 : 0) + fl * 0.8, dive = act === 3 ? -3 : 0;
+      const wing = (m: number, root: number, span: number, lift: number) => {
+        // Root on the back, tip out and up (or down); the trailing edge back to the tail.
+        const tipx = root - span * 0.2, tipy = cy - 2 - lift * 11;
+        const midx = root - span * 0.1, midy = cy - 2 - lift * 6;
+        const sg = Math.sign(lift || 1);
+        b.poly([root + 2, cy - 1, midx, midy - 1.5 * sg, tipx - 1, tipy, tipx + 2.5, tipy + 1.4 * sg, tipx + 5, tipy + 2.4 * sg, midx + 9, midy + 2 * sg, root + 9, cy + 0.5], m,
+          (x2, y2) => 0.6 - (y2 - cy) * 0.015 + x2 * 0.01);
+        // Primaries: fingers splayed at the tip, coverts along the edge.
+        for (let k = 0; k < 4; k++) b.line(tipx + k * 1.5, tipy + k * 0.7 * sg, tipx - 1.6 + k * 1.3, tipy - 2 * sg + k * 0.5 * sg, m, 1, 0.7);
+        for (let k = 0; k < 3; k++) b.line(midx + 1 + k * 2.4, midy + 0.4 * sg, midx + 2.6 + k * 2.4, midy + 2.4 * sg, M.D, 1, 0.5);
+      };
+      wing(M.D, 4 + dive, 8, fl * 0.9 + 0.15);
+      // Tail fan.
+      b.poly([6 + dive, cy, 12.5 + dive, cy + 1.6, 12 + dive, cy + 3.6, 6 + dive, cy + 2], M.B, 0.4);
+      // Body.
+      b.ell(1 + dive, cy, 6.8, 3.4, M.A);
+      b.ell(0 + dive, cy + 1.4, 4.5, 1.6, M.B, { rim: false });
+      // Talons: tucked, or thrown forward on the stoop.
+      const tx = act === 3 ? -6 + dive : 1.5 + dive, ty = act === 3 ? cy + 5.5 : cy + 4;
+      b.line(1.5 + dive, cy + 2, tx, ty, M.G, 1, 0.7);
+      for (const dx of [-1, 0, 1]) b.line(tx, ty, tx - 1 + dx, ty + 1.6, M.bone, 3, 0.45);
+      // Head and bill.
+      const hx = -5.5 + dive, hy = cy - 2.2;
+      b.ell(hx, hy, 3.2, 2.7, M.white);
+      b.poly([hx - 2.4, hy - 0.8, hx - 6, hy + 0.2, hx - 5, hy + 2.4, hx - 2.2, hy + 1.2], M.G, 0.65);
+      b.dot(hx - 0.8, hy - 0.9, M.dark, 0, 1);
+      b.line(hx - 2, hy - 1.8, hx + 0.6, hy - 1.4, M.D, 0);
+      // Near wing.
+      wing(M.A, 1 + dive, 12, fl);
+    },
+  },
+
+  // A war penguin: a stout tuxedo body, a hooked bill and a gold crest; it waddles, winds up and belly-flops.
+  penguin: {
+    w: 36, h: 30,
+    draw(b, M, f, act) {
+      if (act === 3) {
+        // The belly slide.
+        b.poly([8, -7, 14, -8.5, 13, -4], M.A, 0.35);
+        b.ell(10, -2.2, 3, 1.1, M.G); b.ell(11, -4, 2.6, 1, M.G);
+        b.ell(1, -5.6, 9.5, 4.6, M.A); b.ell(-0.5, -3.4, 8.4, 2.6, M.white, { rim: false });
+        b.poly([1, -8, 8, -13, 6, -6.5], M.A, 0.55);
+        b.ell(-9, -7.4, 4, 3.6, M.A); b.ell(-10, -6.4, 2.6, 2, M.white, { rim: false });
+        b.poly([-11.6, -8, -17, -6.6, -11.8, -5.4], M.G, 0.6);
+        b.dot(-10.6, -8.4, M.eye, 4, 2); b.dot(-10.8, -8.4, M.dark, 0, 1);
+        for (let i = 0; i < 3; i++) b.line(-8 + i, -10.4, -3 + i * 1.6, -13 + i, M.G, 2, 0.8);
+        for (let i = 0; i < 6; i++) b.dot(-15 + i * 5.2, -0.6 - (i % 2) * 1.6, M.white, 4, 1);
+        return;
+      }
+      const st = act === 1 ? cyc(f) : 0, lean = st * 1.2 + (act === 2 ? 2 : 0), up = act === 2 ? -2 : act === 0 ? cyc(f) * 0.25 : 0;
+      b.poly([5, -5, 10, -1.6, 4, -2.4], M.A, 0.35);
+      b.ell(-2.6, -0.8 - Math.max(0, st) * 1.4, 3, 1.1, M.G); b.ell(3, -0.8 - Math.max(0, -st) * 1.4, 3, 1.1, M.G);
+      // Far flipper, body, white front.
+      const flap = act === 2 ? -9 : 5;
+      b.poly([4 + lean * 0.7, -15 + up, 10.5 + lean, -11 + flap + up, 5 + lean * 0.6, -9 + up], M.D, 0.4);
+      b.ell(0.8 + lean * 0.4, -9.6 + up, 7, 9, M.A);
+      b.ell(-1.6 + lean * 0.4, -8.4 + up, 5, 7.2, M.white, { rim: false });
+      b.poly([-5 + lean * 0.8, -15 + up, 2.5 + lean * 0.8, -15.6 + up, 0 + lean * 0.6, -12.2 + up], M.G, 0.55, { rim: false });
+      // Near flipper.
+      b.poly([3 + lean * 0.7, -15.5 + up, 6 + lean * 0.7, -14 + up, act === 2 ? 5 : 8.4 + lean, act === 2 ? -23 : -5 + up + cyc(f, 0.25) * 0.6, 2.8 + lean * 0.6, -9 + up], M.A, 0.62);
+      // Head: white cheek, hooked bill, swept gold crest, an angry eye.
+      const hx = -1 + lean, hy = -20.4 + up;
+      b.ell(hx, hy, 4.4, 4, M.A); b.ell(hx - 1.2, hy + 1.2, 2.7, 1.9, M.white, { rim: false });
+      b.poly([hx - 3.4, hy - 0.9, hx - 8.4, hy + 0.6, hx - 8, hy + 2, hx - 3.4, hy + 1.6], M.G, 0.6); b.line(hx - 7.6, hy + 0.9, hx - 3.6, hy + 0.7, M.dark, 0, 0.4);
+      b.dot(hx - 2, hy - 1, M.eye, 4, 2); b.dot(hx - 2.3, hy - 1, M.dark, 0, 1);
+      for (let i = 0; i < 3; i++) b.line(hx - 2.4 + i, hy - 2.4 - i * 0.3, hx + 4.6 + i * 0.5, hy - 4.6 + i * 1.7 + cyc(f) * 0.3, M.G, 2, 0.8);
+    },
+  },
+};

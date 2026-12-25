@@ -25,6 +25,8 @@ const ALL = {
   'coast-night': { where: 'coast', hour: 23, water: 'shore' }, 'coast-day': { where: 'coast', hour: 12, water: 'shore' },
   'sea-day': { where: 'sea', hour: 13 }, 'sea-night': { where: 'sea', hour: 23 },
   'meadow-night': { where: 'biome', palette: 0, hour: 23 }, 'meadow-day': { where: 'biome', palette: 0, hour: 12 },
+  'fen-day': { where: 'biome', palette: 3, hour: 12 }, 'snow-day': { where: 'biome', palette: 4, hour: 12 }, 'shoals-night': { where: 'biome', palette: 6, hour: 23 },
+  'steppe-day': { where: 'biome', palette: 7, hour: 12 }, 'crater-night': { where: 'biome', palette: 8, hour: 23 }, 'rim-day': { where: 'biome', palette: 9, hour: 12 },
 };
 const names = (process.env.SCENES ?? Object.keys(ALL).join(',')).split(',');
 const seed = Number(process.env.SEED ?? 4242);

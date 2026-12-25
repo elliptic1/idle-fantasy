@@ -117,3 +117,8 @@ host, or mark a floating control `data-overlay="avoid"` so messages keep off it.
 `PLAYWRIGHT=<playwright pkg> node tools/overlay-shot/run.mjs` (screenshots in ~/if-screenshots/no-overlap,
 exit 1 on any overlap; also tests/overlay-dom.test.ts).
 
+## Monsters
+
+`docs/monsters.md` is the how-to for adding a monster and the index of all of them (by land, by category, with a
+coverage table). Monsters are one line each in `src/monsters/roster.ts`; drawings are in `src/monsters/bodies/`. After a
+roster change run `npx tsx tools/monster-index.ts` (tests/monster-index.test.ts fails until you do).

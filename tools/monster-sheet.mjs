@@ -1,6 +1,6 @@
 // Monster variety contact sheet: every species with a body plan of its own (monsters/bodies.ts), in
 // its idle, walk and attack poses, with its name, home and spawn rule.
-//   PLAYWRIGHT=/path/to/node_modules/playwright node tools/monster-sheet.mjs [outdir]
+//   [ONLY=id,id] PLAYWRIGHT=/path/to/node_modules/playwright node tools/monster-sheet.mjs [outdir]
 // Writes monster-sheet-N.png (sheets of ROWS species) and monster-sizes.png (each at its game size, side by side).
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
@@ -20,14 +20,17 @@ try {
   page.on('console', m => { if (m.type() === 'error') console.error('console:', m.text()); });
   await page.goto(url + 'tools/monster-sheet.html', { waitUntil: 'load' });
   const rows = Number(process.env.ROWS ?? 13);
-  const n = await page.evaluate(async () => (await import("/src/monsters/species.ts")).SPECIES.filter(s => s.body).length);
+  // ONLY=hay-haunt,logjaw draws just those.
+  const ids = await page.evaluate(async only => (await import('/src/monsters/species.ts')).SPECIES.filter(s => s.body && (!only.length || only.includes(s.id))).map(s => s.id), (process.env.ONLY ?? '').split(',').filter(Boolean));
+  const n = ids.length;
+  if (!n) throw new Error('no body-plan monster matches ONLY');
   for (let sheet = 0; sheet * rows < n; sheet++) {
-    await page.evaluate(async ([from, rows]) => {
+    await page.evaluate(async ([from, rows, ids]) => {
       const A = await import('/src/art.ts');
       const S = await import('/src/monsters/species.ts');
       const P = await import('/src/monsters/spawn.ts');
       const B = await import('/src/monsters/bodies.ts');
-      const list = S.SPECIES.filter(s => s.body).slice(from, from + rows);
+      const list = S.SPECIES.filter(s => ids.includes(s.id)).slice(from, from + rows);
       const CELL = 150, NAME = 210, poses = [['idle', 0, 0], ['idle', 0, 2], ['walk', 1, 1], ['walk', 1, 3], ['wind-up', 2, 0], ['strike', 3, 0]];
       const c = document.getElementById('c');
       c.width = NAME + CELL * poses.length; c.height = 26 + CELL * list.length;
@@ -57,17 +60,17 @@ try {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
         });
       });
-    }, [sheet * rows, rows]);
+    }, [sheet * rows, rows, ids]);
     const file = `${out}/monster-sheet-${sheet + 1}.png`;
     await page.locator('#c').screenshot({ path: file });
     console.log(file);
   }
   // Every new species at its game scale (1x map sprite, then the 3x battle sprite) on a grass strip.
-  await page.evaluate(async () => {
+  await page.evaluate(async ids => {
     const A = await import('/src/art.ts');
     const S = await import('/src/monsters/species.ts');
     const P = await import('/src/monsters/spawn.ts');
-    const list = S.SPECIES.filter(s => s.body);
+    const list = S.SPECIES.filter(s => ids.includes(s.id));
     const c = document.getElementById('c'), per = 10, CW = 110, CH = 120;
     c.width = per * CW; c.height = Math.ceil(list.length / per) * CH;
     const ctx = c.getContext('2d');
@@ -80,7 +83,7 @@ try {
       ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(s.name, x, y + 16);
     });
-  });
+  }, ids);
   await page.locator('#c').screenshot({ path: `${out}/monster-sizes.png` });
   console.log(`${out}/monster-sizes.png`);
 } finally {
