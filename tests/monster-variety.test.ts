@@ -14,6 +14,7 @@ import { Pix, ramp } from '../src/pix';
 import { REGIONS } from '../src/content';
 import { rosterTypes } from '../src/quests/generate';
 import { ARCHETYPES } from '../src/art';
+import { foeBarY } from '../src/party';
 
 const VARIETY = SPECIES.filter(s => s.body);
 const KINDS: NearKind[] = ['sea', 'lava', 'forest', 'sand', 'snow'];
@@ -241,4 +242,10 @@ test('old saves: every species id from before the pass still exists, unchanged i
   assert.equal(bodyOf(undefined), undefined);
   assert.equal(bodyOf('from-the-future'), undefined);
   assert.ok(HOME_COUNT === HOMES.length);
+});
+
+test('health bars: above the head of a tall body, unchanged for the rest', () => {
+  assert.equal(foeBarY(2, false), -38);
+  assert.equal(foeBarY(2, false, 'cat'), -38);
+  assert.ok(foeBarY(2, false, 'hydra') <= -50 && foeBarY(2, false, 'cyclops') <= -50);
 });

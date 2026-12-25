@@ -37,6 +37,7 @@ import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
 import { bulkOf, HERO_LINE } from './foe-group';
+import { bodyOf } from './monsters/bodies';
 import { isMagic, type Element } from './content';
 import { jobOf, type Anim } from './jobs/data';
 import { isPromoted } from './jobs/state';
@@ -57,7 +58,7 @@ const snapEase = (t: number) => 1 - (1 - t) ** 3;
 
 /** One foe of the encounter as the presentation reads it (world.ts's Member). */
 export interface FoeView {
-  look: { size: number; seed: number; hue: number; archetype?: number; special?: string };
+  look: { size: number; seed: number; hue: number; archetype?: number; special?: string; body?: string };
   hp: number; max: number;
   /** Battle spot, party-relative world units (a lone foe: the classic spot in front). */
   side: number; fwd: number;
@@ -1425,8 +1426,11 @@ function drawKo(ctx: Ctx, job: number, dress: Dress, i: number, adult = false, w
 
 // ---- foe -------------------------------------------------------------------------------------
 /** Foe-local y of the HP bar over a foe of this size (a lone foe's bar sits higher, as in 1.0). */
-export function foeBarY(size: number, group: boolean) {
-  return group ? (size === 3 ? -56 : size === 2 ? -41 : -30) : size === 3 ? -52 : size === 2 ? -38 : -30;
+export function foeBarY(size: number, group: boolean, bodyId?: string) {
+  const y = group ? (size === 3 ? -56 : size === 2 ? -41 : -30) : size === 3 ? -52 : size === 2 ? -38 : -30;
+  // A body plan taller than the classic 28 units (hydra, cyclops, yeti) lifts the bar off its face.
+  const body = bodyOf(bodyId), tall = body ? (body.h ?? 28) * (body.scale ?? 1) : 0;
+  return tall > 28 ? Math.min(y, -Math.round(tall * (size === 3 ? 2 : size === 2 ? 1.4 : 1))) : y;
 }
 const midOf = (size: number) => size === 3 ? -22 : size === 2 ? -15 : -11;
 
@@ -1475,7 +1479,7 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
   foeX[j] = t.c * mid + t.e;
   foeY[j] = t.d * mid + t.f;
   // Above the HP bar world.ts draws over the foe.
-  foeTop[j] = t.d * foeBarY(size, isGroup(b)) * bulk + t0.f;
+  foeTop[j] = t.d * foeBarY(size, isGroup(b), (b.foes[j]?.look ?? b.foe.look).body) * bulk + t0.f;
   foeK[j] = t.a;
   if (squash > 0) ctx.scale(1 + 0.3 * squash, Math.max(0.15, 1 - 0.85 * squash));   // about the feet
   if (poof > 0) ctx.scale(1 + 0.15 * poof, 1 + 0.15 * poof);

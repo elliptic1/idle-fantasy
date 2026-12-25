@@ -7140,7 +7140,7 @@ export class World {
         foeHits(ctx, b, j);
         ctx.restore();
         if (up) {
-          const top = Math.round(foeBarY(size, grp) * bulk), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
+          const top = Math.round(foeBarY(size, grp, m.look.body) * bulk), bw = grp ? (size === 3 ? 32 : size === 2 ? 26 : 20) : 32;
           box(ctx, ink, -bw / 2, top, bw, grp ? 4 : 5);
           box(ctx, '#7a2f45', -bw / 2 + 1, top + 1, bw - 2, grp ? 2 : 3);
           const w = Math.ceil((bw - 2) * shownFoeHp(b, j) / m.max);
