@@ -1,15 +1,17 @@
 // The sky turns as one (Todd, 2026-12-10: "The moon in the sky doesn't move with the sky.").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bearingStep, MOON_LOW, moonPosition, SKY_STARS, skyPoint, type SkyView } from '../src/bigworld/celestial.ts';
+import { bearingStep, MOON_LOW, moonPosition, skyPoint, type SkyView } from '../src/bigworld/celestial.ts';
 import { bowView, sunPosition } from '../src/bigworld/rainbow.ts';
+import { cross, type V3 } from '../src/bigworld/sphere.ts';
+import { GLOBE, globePoint, globeView } from '../src/bigworld/starglobe.ts';
 import { sunTimes } from '../src/bigworld/sky.ts';
 import { camAt, CLOSE, CX, VH, VW } from '../src/bigworld/view3d.ts';
 
 const DEC10 = 343;
 const view = (az: number): SkyView => ({ az, f: CLOSE.f, hy: CLOSE.hy, cx: CX });
 
-test('the moon and every star shift by the same amount when the view turns', () => {
+test('the moon and the sky beside it shift by the same amount when the view turns', () => {
   const moon = moonPosition(sunPosition(0, DEC10));
   const a = view(moon.az), b = view(moon.az + 5);
   const m0 = skyPoint(moon.az, moon.elev, a)!, m1 = skyPoint(moon.az, moon.elev, b)!;
@@ -40,7 +42,7 @@ test('the moon rides an arc opposite the sun: rises at dusk, highest at midnight
 // Shop, the destination strip and the quest chip, under a status-bar inset) reaches ~162 css px down
 // on a 412x915 phone (tools/moon-shot.mjs measures it). Taller phones give the HUD fewer view rows.
 test('the moon stays below the HUD and above the horizon all night, at every zoom, on tall phones', () => {
-  const MOON_R = 6;   // precip.ts drawSkyLayer: the crescent's radius in view rows
+  const MOON_R = 6;   // nightsky.ts moon: the crescent's radius in view rows
   const HUD_CSS = 170;   // HUD bottom with a little margin
   for (const doy of [DEC10, 80, 172]) {
     const { rise, set } = sunTimes(doy), night = 24 - (set - rise);
@@ -73,12 +75,47 @@ test('in the daytime the moon is well below the hills', () => {
   }
 });
 
-test('stars cover the whole sky round, so turning never empties it', () => {
-  for (let az = 0; az < 360; az += 15) {
-    const v = view(az);
-    const seen = SKY_STARS.filter(s => { const q = skyPoint(s.az, s.elev, v, 40); return q && q.x >= 0 && q.x < VW && q.y >= 0 && q.y < CLOSE.hy; }).length;
-    assert.ok(seen >= 12, `bearing ${az}: ${seen} stars`);
+// Todd, 2026-12-24: the night sky "should be different as you travel around the globe".
+const HOME: V3 = [0, 0, 1];
+/** Standing `deg` from home, facing compass bearing `az`. */
+const stand = (deg: number, az: number, hour = 0) => {
+  const t = deg * Math.PI / 180, b = az * Math.PI / 180;
+  const p: V3 = [Math.sin(t), 0, Math.cos(t)], n: V3 = [-Math.cos(t), 0, Math.sin(t)], e = cross(n, p);
+  const f = [0, 1, 2].map(i => n[i] * Math.cos(b) + e[i] * Math.sin(b)) as V3;
+  return globeView(p, f, cross(f, p), HOME, hour);
+};
+const seen = (g: ReturnType<typeof stand>) => new Set(GLOBE.stars.map((s, i) => ({ s, i })).filter(({ s }) => {
+  const q = s.size ? globePoint(s.v, g, CLOSE.f, CLOSE.hy, CX) : null;
+  return q && q.x >= 0 && q.x < VW && q.y >= 0 && q.y < CLOSE.hy;
+}).map(({ i }) => i));
+
+test('stars cover the whole sky round everywhere, so neither turning nor travel empties it', () => {
+  for (const deg of [10, 50, 90, 130, 170]) for (let az = 0; az < 360; az += 30) {
+    const k = seen(stand(deg, az)).size;
+    assert.ok(k >= 25, `${deg}° from home, bearing ${az}: ${k} stars`);
   }
+});
+
+test('travel changes the stars: a little in a day, wholly across the world', () => {
+  const shared = (a: Set<number>, b: Set<number>) => [...a].filter(i => b.has(i)).length / a.size;
+  const here = seen(stand(40, 0));
+  assert.ok(shared(here, seen(stand(41, 0))) > 0.8, 'a short walk keeps the same sky');
+  assert.ok(shared(here, seen(stand(70, 0))) < 0.05, 'a far land has its own stars');
+});
+
+test('the Home Star stands in the north, sinking as home falls behind; stars wheel west in the night', () => {
+  const at = (deg: number, hour = 0) => globePoint(HOME, stand(deg, 0, hour), CLOSE.f, CLOSE.hy, CX)!;
+  assert.ok(Math.abs(at(80).x - CX) < 0.01 && at(80).y < CLOSE.hy && at(85).y > at(80).y);
+  assert.ok(Math.abs(at(80, 6).y - at(80).y) < 0.01, 'the pole does not turn');
+  // Facing south, west is on the right.
+  const south = stand(80, 180), v = GLOBE.stars.find(s => { const q = globePoint(s.v, south, CLOSE.f, CLOSE.hy, CX); return q && Math.abs(q.x - CX) < 20 && q.y > 0 && q.y < CLOSE.hy; })!.v;
+  assert.ok(globePoint(v, stand(80, 180, 0.5), CLOSE.f, CLOSE.hy, CX)!.x > globePoint(v, south, CLOSE.f, CLOSE.hy, CX)!.x);
+});
+
+test('stars and moon use one projection', () => {
+  // The Home Star, 80° from home, is at bearing 0 and elevation 10.
+  const q = globePoint(HOME, stand(80, 12), CLOSE.f, CLOSE.hy, CX)!, s = skyPoint(0, 10, view(12))!;
+  assert.ok(Math.hypot(q.x - s.x, q.y - s.y) < 0.01);
 });
 
 test('bearingStep takes the short way round', () => {

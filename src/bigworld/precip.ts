@@ -2,14 +2,14 @@
 // stays untouched. Pooled particles with a hard cap (no allocation per frame), integer-pixel boxes
 // only, so it stays cheap on phones.
 //
-//   drawSkyLayer   behind everything standing (after the ground image): stars, moon, rainbow,
-//                  clipped to the open sky above the skyline.
+//   drawSkyLayer   behind everything standing (after the ground image): sun and rainbow, clipped
+//                  to the open sky above the skyline (stars and moon: nightsky.ts).
 //   Precip.draw    over the scene, before the light tint: rain streaks + splashes, or snow.
 //   drawNightLamps after the light tint: warm lit windows that the night darkening doesn't dull.
 //   drawFlash      lightning, last.
 
 import { smooth, type DayLight } from './sky';
-import { MOON_LOW, moonPosition, SKY_STARS, skyPoint, type SkyView } from './celestial';
+import { skyPoint, type SkyView } from './celestial';
 import type { BowView, SunPos } from './rainbow';
 
 type Ctx = CanvasRenderingContext2D;
@@ -106,13 +106,12 @@ export class Precip {
 }
 
 /**
- * Stars, the sun, the moon and the rainbow in the open sky. Each is fixed to a world direction and put
- * on screen through the camera (celestial.ts skyPoint, `view`), so they all turn together with the
- * land; the sun and moon follow the day (`sun`, rainbow.ts sunPosition). The rainbow (`bow`) is placed
+ * The sun and the rainbow in the open sky. Each is fixed to a world direction and put
+ * on screen through the camera (celestial.ts skyPoint, `view`), so they turn together with the
+ * land; the sun follows the day (`sun`, rainbow.ts sunPosition). The rainbow (`bow`) is placed
  * by the caller the same way; `bowA` is its 0..1 strength. `skyTop(x)` is the skyline row.
  */
-export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, clock: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos) {
-  const starA = L.stars * (1 - cloud * 0.9);
+export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos) {
   const tops: number[] = [];
   for (let x = 0; x < W; x += 4) tops.push(skyTop(x));
   const topAt = (x: number) => tops[Math.max(0, Math.min(tops.length - 1, Math.floor(x / 4)))];
@@ -131,31 +130,6 @@ export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bo
     ctx.beginPath(); ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = warm > 0.5 ? '#ffc070' : '#fff4c8';
     ctx.beginPath(); ctx.arc(Math.round(sp.x), Math.round(sp.y), 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.restore(); ctx.save();
-  }
-  if (starA > 0.03) {
-    ctx.fillStyle = '#fff8e8';
-    for (const s of SKY_STARS) {
-      const q = skyPoint(s.az, s.elev, view, 40);
-      if (!q || q.x < 0 || q.x >= W || q.y < 0) continue;
-      const x = Math.floor(q.x), y = Math.floor(q.y);
-      if (y >= topAt(x) - 1) continue;
-      ctx.globalAlpha = starA * s.b * (0.65 + 0.35 * Math.sin(clock * 1.3 + s.ph));
-      ctx.fillRect(x, y, 1, 1);
-      if (s.b > 0.93) { ctx.globalAlpha *= 0.4; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3); }
-    }
-  }
-  // A crescent moon, opposite the sun's arc (celestial.ts moonPosition); it sets behind the hills.
-  const moon = moonPosition(sun);
-  const moonA = Math.min(1, starA * 1.2) * smooth(MOON_LOW - 4, MOON_LOW, moon.elev);
-  const mp = moonA > 0.02 ? skyPoint(moon.az, moon.elev, view) : null;
-  if (mp && mp.x > -8 && mp.x < W + 8 && mp.y > -8) {
-    const mx = Math.round(mp.x), my = Math.round(mp.y);
-    clipSky(ctx, W, topAt);
-    ctx.globalAlpha = moonA;
-    ctx.fillStyle = '#fff2c8';
-    ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.clip();
-    ctx.beginPath(); ctx.arc(mx, my, 6, 0, Math.PI * 2); ctx.moveTo(mx + 8.4, my - 2); ctx.arc(mx + 3, my - 2, 5.4, 0, Math.PI * 2); ctx.fill('evenodd');
     ctx.restore(); ctx.save();
   }
   if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, topAt);

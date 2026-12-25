@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -40,6 +40,8 @@ import { seaKey, SEA_KINDS } from './bigworld/sea3d';
 import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
+import { NightSky } from './bigworld/nightsky';
+import { globeView } from './bigworld/starglobe';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
 import { bowSunFactor, bowView, compassBearing, sunPosition, type SunPos } from './bigworld/rainbow';
 import { bearingStep } from './bigworld/celestial';
@@ -54,7 +56,7 @@ import { CLIMB, G1 } from './bigworld/slopes';
 import { mountainLanding, rescueParty, unstuckSpot } from './bigworld/migrate';
 import { camAt, climbFile, colAt, CX, depthOfRow, formation, pxAt, rowAt, PARTY_Y, STAGE_CLOSER, STAGE_IN, STAGE_OUT, ZOOM_CHASE, type Cam, type Spot } from './bigworld/view3d';
 import { bearingBetween } from './bigworld/north';
-import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
+import { angle, bearingTo, cross, dot, faceCoords, faceOf, fromFace, norm, RADIUS, rightOf, scale, tangent, tileOf, turn, walk, type V3 } from './bigworld/sphere';
 import { decideLog, type DecideLog } from './bigworld/decide-log';
 import { ageOpenChests, openChestAlpha, openChestNear, openChestsShown, recordOpenChest } from './bigworld/openChests';
 import { markSiteOpened, SITE_BREATHER, SITE_GEAR, SITE_SPOT, siteCue, siteEmpty, siteOfPoi, stashesNear, type ChestSite } from './bigworld/chestSites';
@@ -911,6 +913,7 @@ export class World {
   /** ?skydebug: print the sun, antisolar and view bearings over the sky. */
   private skyDebug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skydebug');
   private skyTint = [255, 255, 255];
+  private nightSky = new NightSky(W, H, BASE);
   private lamps: { x: number; y: number; k: number }[] = [];
   private skyAt = -1;
   private forced: Forced = {};
@@ -949,7 +952,7 @@ export class World {
     // 2x backing pixels under a base scale (projection.ts BASE): logical 180x320 drawing everywhere,
     // hi-res sprites drawn 1:1.
     canvas.width = W * BASE; canvas.height = H * BASE;
-    this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.ctx = canvas.getContext('2d')!;   // with alpha: nightsky.ts cuts the sky out of a frame while it is drawn
     this.ctx.setTransform(BASE, 0, 0, BASE, 0, 0);
     setBase(this.ctx, BASE);
     this.ctx.imageSmoothingEnabled = false;
@@ -5886,7 +5889,12 @@ export class World {
     const bowA = this.weather.rainbow * bowSunFactor(this.sun.elev) * this.light.day * (1 - smooth(0.45, 0.8, this.weather.cloud));
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
     // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
-    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, this.clock, x => g3.occAt(x, 1e6), { az: viewAz, f: cam.f, hy: cam.hy, cx: CX }, this.sun);
+    const skyView = { az: viewAz, f: cam.f, hy: cam.hy, cx: CX };
+    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, x => g3.occAt(x, 1e6), skyView, this.sun);
+    const axis = climateAxis(g.seed, this.planet.spawn), lat = dot(p, axis);
+    this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.occAt(x, 1e6), view: skyView, sun: this.sun,
+      globe: globeView(p, up, right, this.planet.spawn, this.light.hour),
+      lat: Math.abs(lat), poleAz: compassBearing(p, tangent(p, scale(axis, lat < 0 ? -1 : 1)), this.planet.spawn) });
     // Near towns and castles: the hi-res layer over the ground (and over the sun and moon behind them).
     this.blitHi(0, g3.hiPx, g3.hiBox, 1);
     // How far the view has turned (radians, unwrapped, + = right), for the near-air particles.
@@ -6334,7 +6342,9 @@ export class World {
     }
     this.drawWeather();
     this.drawPrecip(dt);
+    this.nightSky.close(ctx);
     this.drawLight();
+    this.nightSky.shine(ctx);   // after the tint: the night doesn't dull its own lights
     this.drawLavaGlow();
     this.drawEmbers(dt, !!b);
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
