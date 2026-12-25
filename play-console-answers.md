@@ -88,20 +88,28 @@ Also: the "no cloud-save SDKs" line under What actually happens no longer holds,
 
 ### 2a. In-app products (create in Play Console → Monetize → Products → In-app products)
 
-All eight are one-time ("managed") products. Prices were approved by Todd. Grants scale with the player's current region, go into the XP and gold pools (nothing is auto-spent), and never unlock regions or bypass the offline cap and region gates. There are no loot boxes and no randomized paid rewards, and the game can be completed without paying.
+All fourteen are one-time ("managed") products. Todd approved the prices of the first twelve; the $49.99 and $99.99 gem packs follow the Clash of Clans ladder he asked for on 2026-12-25. The eight XP and gold packs scale with the player's current region, go into the XP and gold pools (nothing is auto-spent), and never unlock regions or bypass the offline cap and region gates. The six gem packs grant a fixed number of Purple Gems. There are no loot boxes and no randomized paid rewards, and the game can be completed without paying.
 
 | Product ID | Name | Type | Price (USD) |
 | --- | --- | --- | --- |
-| com.tbse.idlefantasy.gold.sack | Gold Sack (2h of gold) | Consumable | $0.99 |
-| com.tbse.idlefantasy.gold.chest | Gold Chest (8h of gold) | Consumable | $2.99 |
-| com.tbse.idlefantasy.gold.vault | Gold Vault (24h of gold) | Consumable | $4.99 |
-| com.tbse.idlefantasy.xp.scroll | XP Scroll (2h of XP) | Consumable | $0.99 |
-| com.tbse.idlefantasy.xp.tome | XP Tome (8h of XP) | Consumable | $2.99 |
-| com.tbse.idlefantasy.xp.grimoire | XP Grimoire (24h of XP) | Consumable | $4.99 |
-| com.tbse.idlefantasy.timeskip.4h | 4-Hour Time Skip | Consumable | $2.99 |
-| com.tbse.idlefantasy.bundle.starter | Starter Bundle (8h gold + 8h XP + 4h skip) | Non-consumable, one per account | $4.99 (was $9.99) |
+| com.tbse.idlefantasy.gold.sack | Gold Sack | Consumable | $0.99 |
+| com.tbse.idlefantasy.gold.chest | Gold Chest | Consumable | $2.99 |
+| com.tbse.idlefantasy.gold.vault | Gold Vault | Consumable | $4.99 |
+| com.tbse.idlefantasy.xp.scroll | XP Scroll | Consumable | $0.99 |
+| com.tbse.idlefantasy.xp.tome | XP Tome | Consumable | $2.99 |
+| com.tbse.idlefantasy.xp.grimoire | XP Grimoire | Consumable | $4.99 |
+| com.tbse.idlefantasy.timeskip.4h | Hero Pack | Consumable | $2.99 |
+| com.tbse.idlefantasy.bundle.starter | Starter Bundle | Non-consumable, one per account | $4.99 (was $9.99) |
+| com.tbse.idlefantasy.gems.80 | Pouch of Gems | Consumable | $0.99 |
+| com.tbse.idlefantasy.gems.450 | Bag of Gems | Consumable | $4.99 |
+| com.tbse.idlefantasy.gems.1000 | Chest of Gems | Consumable | $9.99 |
+| com.tbse.idlefantasy.gems.2200 | Hoard of Gems | Consumable | $19.99 |
+| com.tbse.idlefantasy.gems.6500 | Trove of Gems | Consumable | $49.99 |
+| com.tbse.idlefantasy.gems.14000 | Mountain of Gems | Consumable | $99.99 |
 
-Since 2026-12-25 the packs are sized as follows: Gold Sack 4 hours of gold, Gold Chest 13, Gold Vault 24 (gold the Armory cannot use yet is paid as XP instead); XP Scroll half a day of XP, XP Tome a day and a half, XP Grimoire three days; the Hero Pack (`timeskip.4h`) most of a day of XP, 6.5 hours of gold and a gear item; the Starter Bundle four days of XP, two days of gold and a gear item (`src/iap/packs.ts`, docs/purple-gems.md). The names in Play Console and App Store Connect can be updated to match.
+These are the names in Play Console since 2026-12-25 (the same names the game and the App Store use). Store names carry no amounts, so a pack's size can change without a store edit: the shop in the game shows the exact amount. (On the App Store the approved descriptions of the first twelve still state old amounts; the purchase sheet does not show them.) `python3 scripts/iap-products.py report` lists what both stores have, and `sync` sets the Play names and creates a missing gem pack; both need the store keys, so run them with the "Store products" workflow (Actions, manual). The two largest gem packs were created on 2026-12-25: active on Google Play, sent to App Review on the App Store.
+
+Sizes (`src/iap/packs.ts`, `src/iap/catalog.ts`, docs/purple-gems.md): Gold Sack 4 hours of gold, Gold Chest 13, Gold Vault 26, where an hour is an hour of play (gold the Armory cannot use yet is paid as XP instead); XP Scroll half a day of XP, XP Tome a day and a half, XP Grimoire three days; the Hero Pack (`timeskip.4h`) most of a day of XP, 6.5 hours of gold and a gear item; the Starter Bundle four days of XP, two days of gold and a gear item; gem packs 80, 500, 1,200, 2,500, 6,500 and 14,000 Purple Gems.
 
 The shop shows Play's localized prices. Before release, test with a license tester on the internal track.
 

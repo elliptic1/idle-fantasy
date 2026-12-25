@@ -1,0 +1,32 @@
+# The in-app products Google Play and the App Store have (scripts/iap-products.py). Manual.
+#   report  read only
+#   dry-run what sync would change
+#   sync    set the Play names, create a missing gem pack on both stores
+name: Store products
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: report (read only), dry-run (what sync would change) or sync
+        type: choice
+        options: [report, dry-run, sync]
+        default: report
+jobs:
+  products:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Store products
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 -m pip install --quiet pyjwt cryptography requests google-auth
+          case "$MODE" in
+            sync) python3 scripts/iap-products.py sync ;;
+            dry-run) python3 scripts/iap-products.py sync --dry-run ;;
+            *) python3 scripts/iap-products.py report ;;
+          esac
