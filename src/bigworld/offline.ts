@@ -10,7 +10,7 @@ import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt,
 import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForgeIsle } from './ember-isle';
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
 import { refloatVoyage } from './pilot';
-import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
+import { heardOfPorts, AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
 import { isUnknownName } from './known-names';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsBeside, campsOf, unlockCamp, wakeCamp } from './camps';
@@ -379,6 +379,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   };
   const boardSea = (st: { plan: Extract<SeaPlan, { sail: true }>; at: V3 }) => {
     p = st.at;
+    heardOfPorts(ex, st.plan);
     w.voyage = voyageOf(seed, st.plan);
     w.ship = undefined;
     out.voyages = (out.voyages ?? 0) + 1;

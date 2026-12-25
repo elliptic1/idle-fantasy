@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { offlineWalk } from '../src/bigworld/offline';
 import { freshWorld } from '../src/bigworld/migrate';
+import { nameKnown } from '../src/bigworld/known-names';
 import { placesOf } from '../src/bigworld/places';
 import { baseTerrain, BLOCKED, WATER } from '../src/bigworld/gen';
 import {
-  AT_DOCK, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
+  AT_DOCK, berth, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
   SEA_TRIES, seaGrid, seaOpts, seaRoute, settleShip, type SeaTries,
 } from '../src/bigworld/ports';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
@@ -216,6 +217,25 @@ test('live: on foot the open sea is a wall even with the ship; the party boards 
   assert.ok(toasts.some(t => t.title === 'All aboard'));
   assert.equal(W.gated(sea), false, 'aboard, the sea is open');
   assert.equal(W.travelMode, 'ship');
+});
+
+test('live: planning a sea trip, the harbourmaster names the port it sails to: known from then on', async () => {
+  const { a, A } = fixture();
+  // A port town over the water.
+  const port = placesOf(SEED).find(q => {
+    if (q.kind !== 'port' || landOf(SEED, q.p) === landOf(SEED, A)) return false;
+    const t = planSea(SEED, A, q.p, a);
+    return t.sail && t.land.place === q.id;
+  })!;
+  assert.ok(port, 'a port to sail to');
+  const g = game(A, port.p);
+  g.world!.ship = { h: a.id, p: A };
+  const { W } = await live(g);
+  g.world!.rumored = [];
+  W.sea = null;   // planned anew
+  assert.equal(nameKnown(g, port.id), false);
+  assert.ok(W.seaTrip({ id: port.id, name: port.name, p: port.p }), 'by sea');
+  assert.equal(nameKnown(g, port.id), true);
 });
 
 test('live: under sail it docks at the island, the party steps ashore and the ship stays there (and after a reload)', async () => {

@@ -245,6 +245,11 @@ export function atSea(seed: number, p: V3): Harbour | null {
   return { id: 'anchor', name: 'the open sea', cell: c, seaCell: c, land: -1, sea: g.comp[c], at: { p, moor: p } };
 }
 
+/** The harbourmaster says where the ship boards and lands: those port towns are known by name (known-names.ts). */
+export function heardOfPorts(ex: { addRumour(id: string): boolean }, plan: { board: Harbour; land: Harbour }) {
+  for (const h of [plan.board, plan.land]) if (h.place) ex.addRumour(h.place);
+}
+
 /** The ship as saved (WorldSave.ship): the harbour it is docked at (an id, or 'anchor') and the dock spot. */
 export interface ShipSave { h: string; p: V3; /** An anchorage's sea cell (the sea it lies on). */ s?: number }
 /** The harbour a saved ship lies at (an anchorage rebuilt from its spot). */

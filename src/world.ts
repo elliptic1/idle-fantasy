@@ -68,7 +68,7 @@ import { flood, lineClear, planRoute, slopeCost, type Flood } from './bigworld/p
 import { allowed, AIR_SPEED, classifyWater, crossesOcean, flyToward, has, SHIP_SPEED, vesselFor, walkTiles, WALK_COST, WaterKind, waterKindAt, waterSpeed, type Mode, type VehicleId, type Vessel, type WaterMap } from './bigworld/water';
 import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './bigworld/vehicle-quests';
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
-import { anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
+import { heardOfPorts, anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
 import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
@@ -3939,6 +3939,7 @@ export class World {
       }
       this.sea = { key: key(), plan };
       if (plan.sail) {
+        heardOfPorts(this.explorer, plan);
         const walkTo = Math.round(angle(this.pos, harbourAt(seed, plan.board).p) * RADIUS);
         this.decide('sea', `to ${d.name ?? d.id} by sea: walk ${walkTo} tiles to the ship at ${plan.board.name}, sail ${Math.round(routeTiles(harbourAt(seed, plan.board).p, plan.route))} tiles to ${plan.land.name}`);
         if (walkTo > 20) this.signals.toast({ title: 'To the ship', detail: `${d.name ?? 'The destination'} lies across the water. The party walks ${walkTo} tiles to the ship at ${plan.board.name}, then sails to ${plan.land.name}.`, tone: 'region' });
