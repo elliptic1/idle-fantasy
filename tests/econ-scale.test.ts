@@ -96,21 +96,20 @@ test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 
   assert.ok(d3.gold > 0, 'the walk passed a chest or two');
 });
 
-test('gold packs are sized in upgrades: $0.99 is about one mid-game upgrade; gem gold is never a worse deal than a Gold Sack', () => {
+test('gold packs are hours of gold income (2026-12-25): a $0.99 Gold Sack is many boss fights, and never less than the same dollar of gems', () => {
   const g = mid();
   const unit = E.goldUnit(g);
   assert.ok(unit >= 150 && unit <= 600, `one mid-game upgrade costs ${unit}`);
   const sack = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.sack', 0, 'gold', false, 0);
   const chest = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.chest', 1, 'gold', false, 0);
   const vault = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.vault', 2, 'gold', false, 0);
-  assert.ok(sack.gold >= 0.9 * unit && sack.gold <= 1.1 * unit, `sack ${sack.gold} vs upgrade ${unit}`);
-  assert.ok(chest.gold > 2.5 * sack.gold && vault.gold > 1.5 * chest.gold, `${sack.gold} / ${chest.gold} / ${vault.gold}`);
-  assert.ok(vault.gold < 10_000);
-  // 2026-12-10: gems buy hours of income. Per real dollar (a $0.99 Pouch is 80 gems) every gem offer
-  // beats a $0.99 Gold Sack.
+  // Todd 2026-12-10: "60 gems for 100 gold is a bad deal, I get that from one boss fight". The old sack was a third of one.
+  assert.ok(sack.gold >= 30 * E.bossGold(g), `sack ${sack.gold} vs a boss fight ${E.bossGold(g)}`);
+  assert.ok(chest.gold > 3 * sack.gold && vault.gold > 1.6 * chest.gold, `${sack.gold} / ${chest.gold} / ${vault.gold}`);
+  // Per real dollar (a $0.99 Pouch is 80 gems) no gem offer beats the $0.99 Gold Sack.
   for (const o of GOLD_OFFERS) {
     const q = goldOffer({ game: g }, o);
-    assert.ok(q.gold / o.gems * 80 >= sack.gold, `${o.label}: ${q.gold} for ${o.gems} gems vs sack ${sack.gold}`);
+    assert.ok(q.gold / o.gems * 80 <= sack.gold * 1.01, `${o.label}: ${q.gold} for ${o.gems} gems vs sack ${sack.gold}`);
   }
 });
 

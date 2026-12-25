@@ -7,23 +7,33 @@
 //   need = the larger of (a) the gold + XP to reach the power of the current main-quest threat and
 //   (b) one level for every hero plus one upgrade for every gear row;
 //   a real day's income = a day away (tapered, capped like real time away) plus a 30-minute session.
-// A tier grants tier.days x tier.bonus units, split between gold and XP toward the current
-// bottleneck. Gold is never more than the party could spend before its caps (Armory tier cap, gear
-// upgrade cap). XP has no such limit (Todd 2026-12-11): a pack is a sold product and always grants
+// A tier grants tier.days x tier.bonus units of XP and GOLD_HOURS hours of gold income, each times
+// the pack's share of it (LEAN_XP, LEAN_GOLD: an XP pack is all of its XP, a gold pack all of its
+// gold, a mixed pack half of each). Gold is never more than the party could spend before its caps
+// (Armory tier cap, gear upgrade cap); what it cannot use is paid as XP at the same price. XP has no
+// such limit (Todd 2026-12-11): a pack is a sold product and always grants
 // its full stated XP, wherever the party is and however far past its lands' plateau (there is no
 // hero level cap; only the engine bound MAX_HERO_LEVEL, never reached). Gem-paid Hurry, a time skip,
 // does stop at economy.plateauLevel (hurry.ts). The amounts are frozen into a quote when the
 // shop opens and applied exactly on purchase (applyQuote), once per purchase token.
+//
+// One price book (Todd 2026-12-25, docs/purple-gems.md "What a dollar buys", tools/gem-value.ts): a
+// bigger pack is never a worse deal per dollar than a smaller one, and a pack's gold is never less
+// than its price buys as Purple Gems (gems.ts GOLD_OFFERS).
 import {
-  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, goldUnit, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
+  ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
   LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
 
-/** Pack sizes in days of need, smallest to largest, with mild volume bonuses. */
+/**
+ * Pack sizes in days of need, smallest to largest ($0.99, $2.99, $4.99 and the one-time $4.99 bundle),
+ * with mild volume bonuses. Days per dollar rise with the price: 0.51, 0.55, 0.72. (The $2.99 size was
+ * 1 day until 2026-12-25: 0.37 days a dollar, so three $0.99 packs beat it.)
+ */
 export const TIERS = [
   { days: 0.5, bonus: 1 },
-  { days: 1, bonus: 1.1 },    // the hero pack: one full "log in and upgrade" cycle
+  { days: 1.5, bonus: 1.1 },  // the hero pack: one full "log in and upgrade" cycle
   { days: 3, bonus: 1.2 },
   { days: 7, bonus: 1.25 },   // about a whole long leg of the story
 ] as const;
@@ -140,35 +150,57 @@ const nice = (n: number) => {
 };
 
 /**
- * t423u (Todd): gold packs are sized in gear upgrades, not days of income: a $0.99 Gold Sack is
- * about one upgrade (a few hundred gold mid-game), the bigger packs scale with their price. A pack
- * that leans to XP (or a mix) carries the matching smaller share. One "upgrade" is the cheapest
- * thing the party can buy next (economy.goldUnit, the same yardstick chests use).
+ * Gold in a pack, in hours of the party's gold income: the yardstick the gem -> gold offers sell
+ * (gems.ts GOLD_OFFERS: 80 gems, a $0.99 Pouch, buy four hours). Per dollar a pack is a little better
+ * than buying gems for the gold at the same price: 4.0, 4.3 and 4.8 hours a dollar, against 4.0 (Pouch,
+ * $0.99) and 4.5 (Bag, $4.99) through gems. Only the two biggest gem packs, which no gold pack matches in
+ * price, do better (5.0 and 5.5).
+ *
+ * 2026-12-25 (Todd: "how much time those gems can save you versus how much we're charging"). Until then
+ * a gold pack was counted in gear upgrades (t423u: Sack 1, Chest 3.3, Vault 6), which is about one, four
+ * and seven minutes of chests: a $0.99 Gold Sack paid a third of one boss fight, and the same dollar as
+ * gems paid over a hundred times more. The store titles promise hours too ("Gold Sack (2h of gold)").
  */
-export const GOLD_UPGRADES = [1, 3.3, 6, 12] as const;
-const LEAN_GOLD: Record<Lean, number> = { gold: 1, mix: 0.6, xp: 0.25 };
+export const GOLD_HOURS = [4, 13, 24, 96] as const;
+/**
+ * A pack's share of its tier's gold and XP. Named packs are all one (an XP pack carries a boss fight's
+ * worth of gold too); a mix is half of each, so it is one pack's worth and never beats the XP or gold
+ * pack of its price at their own game. What a mix adds is its gear item.
+ */
+const LEAN_GOLD: Record<Lean, number> = { gold: 1, mix: 0.5, xp: 0.02 };
+const LEAN_XP: Record<Lean, number> = { gold: 0, mix: 0.5, xp: 1 };
+/** One hour of the party's gold income (the live chest rate, the one Haste doubles), at least the early-game floor. */
+export const goldHour = (g: Game) => Math.max(rates(g).gold * 3600, GOLD_OFFER_MIN_PER_HOUR);
 
 /**
- * The pack grant for a tier: tier.days x tier.bonus units of need, split toward the bottleneck
- * (and the pack's lean), capped at what the party can still use.
+ * The pack grant for a tier: tier.days x tier.bonus units of need as XP and GOLD_HOURS hours of gold,
+ * each times the pack's share (LEAN_XP, LEAN_GOLD), the gold capped at what the party can still use.
  */
 export function packGrant(s: PackState, tier: Tier, lean: Lean = 'mix', ctx = packContext(s)): Bundle {
   const { day, need: n, cap } = ctx;
-  const dx = Math.max(1, day.xp), dg = Math.max(1, day.gold);
   const unit = Math.min(MAX_UNIT_DAYS, Math.max(1, days(n, day)));
-  const total = TIERS[tier].days * TIERS[tier].bonus * unit;   // in days of income
-  // Bottleneck: the share of the need (in days) that is gold.
-  const ng = n.gold / dg, nx = n.xp / dx;
-  let share = ng + nx > 0 ? Math.min(0.7, Math.max(0.3, ng / (ng + nx))) : 0.5;
-  // Named packs always lean their way (at least 65/35), more so when that side is also the bottleneck.
-  if (lean === 'gold') share = Math.min(0.85, Math.max(0.65, share + 0.2));
-  if (lean === 'xp') share = Math.max(0.15, Math.min(0.35, share - 0.2));
-  let gold = GOLD_UPGRADES[tier] * LEAN_GOLD[lean] * goldUnit(s.game), xp = total * (1 - share) * dx;
-  // Gold the Armory cannot use moves to XP. XP is never cut (no level cap, not the plateau): the
-  // pack grants its full stated amount (Todd 2026-12-11); only the engine bound could ever bind.
-  if (gold > cap.gold) { xp += (gold - cap.gold) / dg * dx; gold = cap.gold; }
+  // The whole tier as XP (an XP pack) and as gold (a gold pack): the two are the same money.
+  const xpTier = TIERS[tier].days * TIERS[tier].bonus * unit * Math.max(1, day.xp), goldTier = GOLD_HOURS[tier] * goldHour(s.game);
+  let gold = goldTier * LEAN_GOLD[lean], xp = xpTier * LEAN_XP[lean];
+  // Gold the Armory cannot use (beyond the gold already on hand) is paid as XP at the same price: a
+  // gold pack bought at the caps is the XP pack of its size. XP is never cut (no level cap, not the
+  // plateau): the pack grants its full stated amount (Todd 2026-12-11); only the engine bound could bind.
+  const room = Math.max(0, cap.gold - Math.max(0, s.game.gold));
+  if (gold > room) { xp += (gold - room) / goldTier * xpTier; gold = room; }
   if (xp > cap.xp) xp = cap.xp;
   return { xp: nice(xp), gold: nice(gold) };
+}
+
+/**
+ * The pack that gets the shop's "Best value for your next quest" badge: the cheapest one whose amounts
+ * cover the need (a bundle before a single pack of the same price). When none covers it, the pack with
+ * the most of whichever side the need is mostly made of.
+ */
+export function bestPackFor(n: Bundle, day: Bundle, offers: { id: string; usd: number; bundle: boolean; xp: number; gold: number }[]) {
+  const covers = offers.filter(o => o.xp >= n.xp && o.gold >= n.gold).sort((a, b) => a.usd - b.usd || Number(b.bundle) - Number(a.bundle));
+  if (covers.length) return covers[0].id;
+  const goldSide = n.gold / Math.max(1, day.gold) >= n.xp / Math.max(1, day.xp);
+  return [...offers].sort((a, b) => goldSide ? b.gold - a.gold : b.xp - a.xp)[0]?.id ?? '';
 }
 
 /** What a gem -> gold offer pays (gems.ts GOLD_OFFERS), and which yardstick set the amount. */

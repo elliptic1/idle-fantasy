@@ -54,7 +54,7 @@ import { DEV_BUY_LABEL, devConfirmView, gemPackView, isDevApp, packUnavailableMe
 import { RESTORE_LABEL, RESTORING_LABEL, restoreAvailable, restoreMessage } from './iap/restore';
 import { buyHaste, DYE_GEMS, DYES, dyeOf, GOLD_OFFERS, gemCount, HURRY, grantBossGem, grantStarter, hasteLeft, HASTE, ownsDye, RALLY_GEMS, setDye, spendGems, STARTER_GEMS, warpGems } from './gems';
 import { MAIN } from './quests/story';
-import { goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, TIERS, MAX_UNIT_DAYS, type PackState } from './iap/packs';
+import { bestPackFor, goldOffer, goldOfferText, makeQuote, packContext, emptyQuote, type PackState } from './iap/packs';
 import { installQuests, setQuestAnalyticsSink, setQuestJobsBridge } from './quests'; // [quests]
 import { installBestiary, SPECIES } from './monsters/bestiary-ui'; // [t416u]
 import { placeMonsters } from './monsters/bestiary'; // [t416u]
@@ -2271,15 +2271,16 @@ function showShop(refreeze = panel !== 'shop') {
     ? 'Purchases are only available in the Android app from Google Play. The web version is the full game — nothing here is required.'
     : shop.state === 'connecting' ? `Connecting to ${storeName}…`
     : shop.state === 'unavailable' ? `${storeName === 'Google Play' ? 'Google Play' : 'The App Store'} is not available right now. Try again later.`
-    : 'Optional boosts if you would rather not wait. Each pack skips time: half a day, a day, three days or a week of what your party needs right now. It goes into your XP and gold pools, and never skips a boss.';
+    : 'Optional boosts if you would rather not wait. Each pack skips time: XP packs are days of XP, gold packs are hours of gold, both sized to your party right now. Gold your Armory cannot use yet comes as XP instead. It goes into your XP and gold pools, and never skips a boss.';
   content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
     const st = packState(), ctx = packContext(st);
     shop.setOffers(PRODUCTS.map(p => makeQuote(st, p.id, p.pack.tier, p.pack.lean, !!p.pack.gear, Date.now(), ctx)));
-    // Best value for the next quest: the hero pack covers one round of need; a bigger need wants three days.
-    const needDays = ctx.need.xp / Math.max(1, ctx.day.xp) + ctx.need.gold / Math.max(1, ctx.day.gold);
-    const goldSide = ctx.need.gold / Math.max(1, ctx.day.gold) >= ctx.need.xp / Math.max(1, ctx.day.xp);
-    bestPack = needDays <= MAX_UNIT_DAYS * TIERS[1].bonus ? 'com.tbse.idlefantasy.timeskip.4h' : goldSide ? 'com.tbse.idlefantasy.gold.vault' : 'com.tbse.idlefantasy.xp.grimoire';
+    // Best value for the next quest: the cheapest pack that covers what the party needs for it (packs.ts bestPackFor).
+    bestPack = bestPackFor(ctx.need, ctx.day, PRODUCTS.filter(p => p.consumable || !shop.owned(p.id)).flatMap(p => {
+      const q = shop.offers.get(p.id);
+      return q ? [{ id: p.id, usd: Number(p.placeholderUsd.slice(1)), bundle: p.kind !== 'pack', xp: q.xp, gold: q.gold }] : [];
+    }));
   }
   // t378u: Purple Gems have their own page (packs, exchange, Haste, dyes).
   {
@@ -2291,7 +2292,7 @@ function showShop(refreeze = panel !== 'shop') {
     content.append(row);
   }
   const main = quests?.system.mainQuest;
-  if (shop.state !== 'web' && main) content.append(node('p', 'panel-meta shop-goal', `Sized for your next quest: ${main.title}.`));
+  if (shop.state !== 'web' && main) content.append(node('p', 'panel-meta shop-goal', `Your next quest: ${main.title}.`));
   for (const p of PRODUCTS) {
     const row = node('div', `shop-row${p.id === bestPack ? ' best' : ''}`);
     const info = node('div', 'row-info');

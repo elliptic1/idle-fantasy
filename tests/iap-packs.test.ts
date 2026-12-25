@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { PRODUCTS, productById } from '../src/iap/catalog';
-import { applyQuote, dayIncome, GOLD_UPGRADES, makeQuote, need, packContext, packGrant, TIERS, toCap, type Tier } from '../src/iap/packs';
+import { applyQuote, dayIncome, GOLD_HOURS, goldHour, makeQuote, need, packContext, packGrant, TIERS, toCap, type Tier } from '../src/iap/packs';
 import { Shop, type NativePurchase } from '../src/iap/billing';
 import { simulate } from '../tools/progress';
 
@@ -18,43 +18,51 @@ test('the existing product ids are unchanged and each maps to a pack tier', () =
     'com.tbse.idlefantasy.xp.scroll', 'com.tbse.idlefantasy.xp.tome', 'com.tbse.idlefantasy.xp.grimoire',
     'com.tbse.idlefantasy.timeskip.4h', 'com.tbse.idlefantasy.bundle.starter',
   ]);
-  assert.deepEqual(PRODUCTS.map(p => TIERS[p.pack.tier].days), [0.5, 1, 3, 0.5, 1, 3, 1, 7]);
+  assert.deepEqual(PRODUCTS.map(p => TIERS[p.pack.tier].days), [0.5, 1.5, 3, 0.5, 1.5, 3, 1.5, 7]);
   assert.equal(PRODUCTS.filter(p => !p.consumable).map(p => p.id).join(), 'com.tbse.idlefantasy.bundle.starter');
 });
 
-test('packs scale with progress, in small numbers (t423u): hundreds at the start, low thousands two weeks in', () => {
+test('packs scale with progress: hours of the party\'s gold income and days of its XP, early and two weeks in', () => {
   const fresh = E.newGame(0, 7);
   const early = packGrant({ game: fresh }, 1);
   const late = packGrant({ game: at(14), threat: E.partyPower(at(14)) + 0.5 }, 1);
   assert.ok(early.xp + early.gold > 100 && early.xp + early.gold < 20_000, `early hero pack ${early.gold} G + ${early.xp} XP`);
-  assert.ok(late.gold > 2 * early.gold && late.gold < 3_000 && late.xp < 100_000, `day-14 hero pack ${late.gold} G + ${late.xp} XP`);
+  assert.ok(late.gold > 2 * early.gold && late.gold < 500_000 && late.xp < 200_000, `day-14 hero pack ${late.gold} G + ${late.xp} XP`);
   for (const t of [0, 1, 2] as Tier[]) {
     const a = packGrant({ game: at(7) }, t), b = packGrant({ game: at(7) }, (t + 1) as Tier);
     assert.ok(value(b, at(7)) > value(a, at(7)), `tier ${t + 1} is bigger than tier ${t}`);
   }
 });
 
-test('a pack is its stated days of XP (its share of them) plus gold counted in gear upgrades (t423u)', () => {
+test('an XP pack is its stated days of XP, a gold pack its stated hours of gold income, a mix half of each', () => {
   for (const d of [1, 7]) {
-    const g = at(d), unitG = E.goldUnit(g), day = dayIncome(g);
+    const g = at(d), hour = goldHour(g), day = dayIncome(g);
+    g.gold = 0;
     for (const t of [0, 1, 2, 3] as Tier[]) {
       const s = { game: g }, n = need(s);
       const unit = Math.min(2.5, Math.max(1, value(n, g)));
       const want = TIERS[t].days * TIERS[t].bonus * unit;
-      const gold = packGrant(s, t, 'gold'), xp = packGrant(s, t, 'xp');
-      assert.ok(Math.abs(gold.gold / unitG - GOLD_UPGRADES[t]) < 0.1 * GOLD_UPGRADES[t] + 0.05, `day ${d} tier ${t}: ${gold.gold} gold is ${GOLD_UPGRADES[t]} upgrades of ${unitG}`);
+      const gold = packGrant(s, t, 'gold'), xp = packGrant(s, t, 'xp'), mix = packGrant(s, t, 'mix');
+      const hours = Math.min(GOLD_HOURS[t], toCap(g).gold / hour);
+      assert.ok(Math.abs(gold.gold / hour - hours) < 0.01 * hours + 0.05, `day ${d} tier ${t}: ${gold.gold} gold is ${hours.toFixed(1)} hours of ${hour.toFixed(0)}`);
+      if (hours === GOLD_HOURS[t]) assert.equal(gold.xp, 0, 'a gold pack the Armory can use is all gold');
       const xd = xp.xp / day.xp;
       // A sold product: always its full stated XP (no level cap, no plateau limit; Todd 2026-12-11).
-      assert.ok(xd > 0.6 * want && xd <= want * 1.01, `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+      assert.ok(xd > 0.98 * want && xd <= want * 1.01, `day ${d} tier ${t}: XP pack ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+      assert.ok(xp.gold > 0 && xp.gold < 0.05 * GOLD_HOURS[t] * hour, `day ${d} tier ${t}: an XP pack carries a little gold (${xp.gold})`);
+      // A mix is half the XP pack and half the gold pack (one pack's worth): never more XP than the XP pack, nor more gold than the gold pack.
+      const half = 0.5 * GOLD_HOURS[t] * hour;
+      assert.ok(mix.xp >= 0.49 * xp.xp && mix.xp <= xp.xp, `day ${d} tier ${t}: mix ${mix.xp} XP vs the XP pack's ${xp.xp}`);
+      assert.ok(mix.gold >= 0.99 * Math.min(half, toCap(g).gold) - 5 && mix.gold <= 1.01 * half + 5 && mix.gold <= gold.gold, `day ${d} tier ${t}: mix ${mix.gold} G vs half of ${GOLD_HOURS[t]} h`);
     }
   }
   // A stall (the story threat well above the party) makes the unit bigger, up to 2.5 days.
   const g = at(7);
   // (Compared before the caps: a capped stalled pack can come out below an uncapped calm one.)
   const stall = { game: g, threat: E.partyPower(g) + 1 };
-  const calmNeed = value(need({ game: g }), g), stuckNeed = value(need(stall), g), stuck = value(packGrant(stall, 1), g);
+  const calmNeed = value(need({ game: g }), g), stuckNeed = value(need(stall), g), stuck = packGrant(stall, 1, 'xp').xp / dayIncome(g).xp;
   assert.ok(stuckNeed > calmNeed, `stalled need ${stuckNeed.toFixed(2)} days vs ${calmNeed.toFixed(2)}`);
-  assert.ok(stuck > 0 && stuck <= 2.5 * TIERS[1].bonus * 1.01, `stalled hero pack ${stuck.toFixed(2)} days`);
+  assert.ok(stuck > 0 && stuck <= 2.5 * TIERS[1].days * TIERS[1].bonus * 1.01, `stalled XP Tome ${stuck.toFixed(2)} days`);
   // Leaning: gold-named packs lean gold, XP-named lean XP, at the same total.
   const gold = packGrant({ game: g }, 1, 'gold'), xp = packGrant({ game: g }, 1, 'xp');
   assert.ok(gold.gold > xp.gold && xp.xp > gold.xp);
@@ -73,6 +81,14 @@ test('gold respects the caps; XP is never cut (packs always grant their full sta
   const c1 = toCap(full);
   assert.equal(c1.gold, 0);
   assert.equal(packGrant({ game: full }, 3).gold, 0);
+  // Gold the Armory cannot use is paid as XP at the same price: a gold pack at the caps is the XP pack of its size.
+  const asXp = packGrant({ game: full }, 2, 'gold').xp, xpPack = packGrant({ game: full }, 2, 'xp').xp;
+  assert.ok(asXp > 0.97 * xpPack && asXp <= xpPack, `${asXp} vs the XP pack's ${xpPack}`);
+  // Gold already on hand counts: with the Armory's whole room banked, a gold pack is all XP too.
+  const rich = at(7);
+  rich.gold = toCap(rich).gold;
+  assert.equal(packGrant({ game: rich }, 0, 'gold').gold, 0);
+  assert.ok(packGrant({ game: rich }, 0, 'gold').xp > 0);
   // Applying a grant never raises renown or the caps, and spends nothing.
   const s = at(7), lv = s.heroes.map(h => h.level), renown = s.renown;
   const q = makeQuote({ game: s }, 'x', 3, 'mix', true, 0);

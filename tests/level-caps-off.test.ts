@@ -168,8 +168,11 @@ test('XP packs are sold products: every size grants its full stated XP, at and f
         const want = TIERS[t].days * TIERS[t].bonus * unit;
         const q = makeQuote({ game: g }, `p${t}`, t, lean, false, 0);
         const xd = q.xp / day.xp;
-        assert.ok(q.xp > 0 && xd > 0.1 * want && xd <= want * 1.01, `Lv ${lv} tier ${t} ${lean}: ${q.xp} XP = ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
-        if (lean === 'xp') assert.ok(xd > 0.6 * want, `XP pack Lv ${lv} tier ${t}: ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+        // A gold pack is all gold while the Armory can use it (2026-12-25); XP and mixed packs always carry XP.
+        if (lean === 'gold') assert.ok(q.gold > 0 && xd <= want * 1.01, `Lv ${lv} tier ${t} gold: ${q.gold} G`);
+        // (A mix is half the XP pack; gold the Armory cannot use is paid as XP, up to the XP pack's worth.)
+        else assert.ok(q.xp > 0 && xd > (lean === 'mix' ? 0.47 : 0.98) * want && xd <= want * 1.03, `Lv ${lv} tier ${t} ${lean}: ${q.xp} XP = ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
+        if (lean === 'xp') assert.ok(xd > 0.98 * want, `XP pack Lv ${lv} tier ${t}: ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
         // Applied exactly as quoted, and it buys levels past the plateau.
         const xp0 = g.xp, lv0 = g.heroes.map(h => h.level);
         const got = applyQuote(g, q);

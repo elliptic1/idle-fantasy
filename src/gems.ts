@@ -56,13 +56,14 @@ export const GOLD_OFFER_MIN_PER_HOUR = 500;
  * moves the party along its journey (the same walk as time away) and pays the skipped time's idle
  * XP plus a chest per hour. A short hop costs 12 gems an hour (Haste is 30 for an hour), then it is sublinear
  * (hours^0.6) and capped, so a whole story leg (6-8 days) costs a few Pouches, not thousands of gems:
- * 1 h 12, 4 h 28, 1 day 81, 3 days 155, 8 days 281, 10+ days 300.
+ * 1 h 12, 4 h 27, 1 day 80, 3 days 156, 8 days 281, 10+ days 300. Prices round down (2026-12-25): a day
+ * was 81 gems, one more than the 80 in a $0.99 Pouch.
  */
 export const HURRY = { minSecs: 3600, base: 12, exp: 0.6, min: 5, max: 300, dayFrom: 2 * 86400, fourHFrom: 8 * 3600 } as const;
 /** Gems to skip `secs` of travel. */
 export function hurryGems(secs: number) {
   const h = Math.max(0, secs) / 3600;
-  return Math.max(HURRY.min, Math.min(HURRY.max, Math.round(HURRY.base * h ** HURRY.exp)));
+  return Math.max(HURRY.min, Math.min(HURRY.max, Math.floor(HURRY.base * h ** HURRY.exp + 1e-9)));
 }
 export interface HurryOption { kind: 'skip' | 'arrive'; secs: number; gems: number; label: string }
 /**

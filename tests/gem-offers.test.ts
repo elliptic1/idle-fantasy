@@ -48,7 +48,7 @@ test('gold offers: always beat a boss fight (several), and a brand-new party sti
   assert.ok(q.gold >= 8 * boss * 0.99);
 });
 
-test('gold offers: never a worse deal than Haste or a Gold Sack', () => {
+test('gold offers: never a worse deal than Haste; the same dollar as a Gold Sack buys no less', () => {
   const g = day(7);
   const perHour = E.rates(g).gold * 3600;
   // Haste: 30 gems for an hour of double gold = one extra hour of income, only if you play that hour.
@@ -57,8 +57,9 @@ test('gold offers: never a worse deal than Haste or a Gold Sack', () => {
   for (const o of G.GOLD_OFFERS) {
     const q = goldOffer({ game: g }, o);
     assert.ok(q.gold / o.gems >= hasteGoldPerGem, `${o.label}: ${q.gold / o.gems} gold/gem vs Haste ${hasteGoldPerGem}`);
-    // A $0.99 Pouch is 80 gems; the Gold Sack is $0.99.
-    assert.ok(q.gold * 80 / o.gems >= sack.gold, `${o.label} per $0.99 vs a Gold Sack (${sack.gold})`);
+    // A $0.99 Pouch is 80 gems; the Gold Sack is $0.99 and pays what the best gem offer does (2026-12-25).
+    assert.ok(q.gold * 80 / o.gems <= sack.gold * 1.01, `${o.label} per $0.99 vs a Gold Sack (${sack.gold})`);
+    assert.ok(q.gold * 80 / o.gems >= 0.75 * sack.gold, `${o.label} per $0.99 is in the Gold Sack's range (${sack.gold})`);
   }
   // Bigger offer, better rate.
   assert.ok(offer4h.gems / offer4h.hours < offer1h.gems / offer1h.hours);
@@ -126,8 +127,8 @@ test('Hurry options by ETA: none up to an hour, Arrive now beyond, Skip 4 h from
 test('Hurry prices: sublinear in time, capped, in line with Haste and the gem packs', () => {
   const h = (x: number) => G.hurryGems(x * 3600);
   assert.equal(h(1), 12);
-  assert.equal(h(4), 28);
-  assert.equal(h(24), 81);
+  assert.equal(h(4), 27);
+  assert.equal(h(24), 80);   // a day fits the 80 gems of a $0.99 Pouch (it was 81)
   assert.equal(h(8 * 24), 281);
   assert.equal(h(30 * 24), G.HURRY.max);
   assert.equal(G.HURRY.max, 300);

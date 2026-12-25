@@ -101,6 +101,8 @@ All eight are one-time ("managed") products. Prices were approved by Todd. Grant
 | com.tbse.idlefantasy.timeskip.4h | 4-Hour Time Skip | Consumable | $2.99 |
 | com.tbse.idlefantasy.bundle.starter | Starter Bundle (8h gold + 8h XP + 4h skip) | Non-consumable, one per account | $4.99 (was $9.99) |
 
+Since 2026-12-25 the packs are sized as follows: Gold Sack 4 hours of gold, Gold Chest 13, Gold Vault 24 (gold the Armory cannot use yet is paid as XP instead); XP Scroll half a day of XP, XP Tome a day and a half, XP Grimoire three days; the Hero Pack (`timeskip.4h`) most of a day of XP, 6.5 hours of gold and a gear item; the Starter Bundle four days of XP, two days of gold and a gear item (`src/iap/packs.ts`, docs/purple-gems.md). The names in Play Console and App Store Connect can be updated to match.
+
 The shop shows Play's localized prices. Before release, test with a license tester on the internal track.
 
 ### Other declarations

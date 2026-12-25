@@ -8,7 +8,7 @@
       "internalID": "6760000001",
       "localizations": [
         {
-          "description": "Half a day, mostly gold",
+          "description": "Four hours of gold",
           "displayName": "Gold Sack",
           "locale": "en_US"
         }
@@ -23,7 +23,7 @@
       "internalID": "6760000002",
       "localizations": [
         {
-          "description": "A day, mostly gold",
+          "description": "Thirteen hours of gold",
           "displayName": "Gold Chest",
           "locale": "en_US"
         }
@@ -38,7 +38,7 @@
       "internalID": "6760000003",
       "localizations": [
         {
-          "description": "Three days, mostly gold",
+          "description": "A full day of gold",
           "displayName": "Gold Vault",
           "locale": "en_US"
         }
@@ -53,7 +53,7 @@
       "internalID": "6760000004",
       "localizations": [
         {
-          "description": "Half a day, mostly XP",
+          "description": "Half a day of XP",
           "displayName": "XP Scroll",
           "locale": "en_US"
         }
@@ -68,7 +68,7 @@
       "internalID": "6760000005",
       "localizations": [
         {
-          "description": "A day, mostly XP",
+          "description": "A day and a half of XP",
           "displayName": "XP Tome",
           "locale": "en_US"
         }
@@ -83,7 +83,7 @@
       "internalID": "6760000006",
       "localizations": [
         {
-          "description": "Three days, mostly XP",
+          "description": "Three days of XP",
           "displayName": "XP Grimoire",
           "locale": "en_US"
         }
@@ -98,7 +98,7 @@
       "internalID": "6760000007",
       "localizations": [
         {
-          "description": "A day of gold and XP, plus a gear item",
+          "description": "XP, gold and a gear item",
           "displayName": "Hero Pack",
           "locale": "en_US"
         }
@@ -113,7 +113,7 @@
       "internalID": "6760000008",
       "localizations": [
         {
-          "description": "One time: a week of gold and XP, plus a gear item",
+          "description": "One time: days of XP and gold, plus a gear item",
           "displayName": "Starter Bundle",
           "locale": "en_US"
         }
