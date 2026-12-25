@@ -77,7 +77,9 @@ test('live fights at the party\'s level hurt: noticeable damage, and a Great foe
   console.log(`  day-7 party vs Lv ${Math.round(E.partyLevel(g))} foes: x3 lose ${(lostSmall * 100).toFixed(0)}% HP, a Great one ${(lostGreat * 100).toFixed(0)}% (KO in ${great.filter(f => f.ko > 0).length}/6)`);
   assert.ok(small.every(f => f.won) && great.every(f => f.won), 'the party still wins its own-level fights');
   assert.ok(lostSmall > 0.1, `a group of three takes a real bite (${(lostSmall * 100).toFixed(0)}%, was ~8%)`);
-  assert.ok(lostGreat > 0.2, `a Great foe hurts (${(lostGreat * 100).toFixed(0)}%, was ~17%)`);
+  // 2026-12-25: "Upgrade best" keeps the armor in pace with the weapons now, so this save's armor is 5 to 6
+  // levels higher: a Great foe takes 16% where it took 20% with the armor behind (a group of three 14%, from 16%).
+  assert.ok(lostGreat > 0.15, `a Great foe hurts (${(lostGreat * 100).toFixed(0)}%)`);
 });
 
 test('gold fades with the level gap like XP: full in fitting lands, a sliver in outgrown ones', () => {
@@ -114,4 +116,34 @@ test('chests outside only where treasure is kept: no landmark, wonder, volcano, 
   for (const kind of ['cave', 'tower', 'wreck'] as const) { const n = some(kind); assert.ok(n > 20 && n < 140, `${kind}: ${n}/200`); }
   assert.ok(some('wreck') < some('cave'), 'floating crates by wrecks stay rare');
   assert.ok(STASH_CHANCE <= 0.05, 'a hidden cache in the wilds is a rare surprise');
+});
+
+// 2026-12-25: "Upgrade best" valued offence and rewards only. Tier 6 armor reaches the speed cap on its own, so
+// from then on the button never bought armor again, although armor is what takes the hits (livePain above).
+test('Upgrade best keeps the armor in pace with the weapons, also past the speed cap', () => {
+  const g = party(58, 8, 20); g.renown = 9;
+  const dps = E.partyDps(g);
+  g.gear[1].level++;
+  assert.equal(E.partyDps(g), dps, 'tier 8 armor is at the speed cap: a level adds no offence');
+  g.gear[1].level--;
+  assert.ok(E.upgradeValue(g, 1) > 0, 'and is still worth buying (defence)');
+  g.gold = 200_000;
+  assert.ok(E.upgradeBest(g) > 20);
+  const armor = [1, 4, 7, 10].map(i => g.gear[i].level), weapons = [0, 3, 6, 9].map(i => g.gear[i].level);
+  assert.ok(armor.every(l => l > 25) && weapons.every(l => l > 25), `armor ${armor}, weapons ${weapons}`);
+  assert.ok(Math.abs(E.defensePower(g) - E.partyPower(g)) < 0.15, `defence ${E.defensePower(g).toFixed(2)} vs offence ${E.partyPower(g).toFixed(2)}`);
+});
+
+test('late game (the casual day-14 save): a boss of the party\'s own power is an even fight, and own-level fights hurt without flooring the party', () => {
+  const [{ g }] = saves([14]);
+  assert.ok(Math.abs(E.defensePower(g) - E.partyPower(g)) < 0.2, `defence ${E.defensePower(g).toFixed(2)} vs offence ${E.partyPower(g).toFixed(2)} (it was 0.2 to 0.7 behind)`);
+  const avg = (xs: number[]) => xs.reduce((a, v) => a + v, 0) / xs.length;
+  const boss = [0, 1, 2, 3].map(k => fight(g, E.partyPower(g), 1, k, 3));
+  const three = [0, 1, 2, 3].map(k => fight(g, dangerForLevel(E.partyLevel(g)), 3, k));
+  console.log(`  day-14 party: a guardian at its power takes ${(avg(boss.map(f => f.lost)) * 100).toFixed(0)}% (won ${boss.filter(f => f.won).length}/4), a group of three at its level ${(avg(three.map(f => f.lost)) * 100).toFixed(0)}%`);
+  // With the armor behind it lost 75% and two of the four fights, with a KO in every one.
+  assert.ok(boss.every(f => f.won), 'the party wins an even boss fight');
+  assert.ok(avg(boss.map(f => f.lost)) > 0.2 && avg(boss.map(f => f.lost)) < 0.55, `it costs a real share of the party's HP (${(avg(boss.map(f => f.lost)) * 100).toFixed(0)}%)`);
+  // An ordinary own-level group took 52% a fight; it still has to hurt (Todd 2026-12-14).
+  assert.ok(avg(three.map(f => f.lost)) > 0.1 && avg(three.map(f => f.lost)) < 0.4, `a group of three: ${(avg(three.map(f => f.lost)) * 100).toFixed(0)}%`);
 });

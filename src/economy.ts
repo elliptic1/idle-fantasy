@@ -870,13 +870,29 @@ export function upgrade(g: Game, i: number, report = ledger) {
   return true;
 }
 
-/** Relative power gain per gold of upgrading slot i (used by Upgrade best). */
+/**
+ * What "Upgrade best" raises: offence and rewards (partyDps x rewardBonus) times defence (the armor rows
+ * on the power scale, defensePower), so armor keeps pace with the weapons.
+ *
+ * 2026-12-25: until now it was offence and rewards only. Armor counted through the speed it adds, and
+ * speed stops at 3.2x, which tier 6 armor reaches on its own. From then on an armor upgrade was worth
+ * nothing to the button, although armor is what takes the hits since 2026-12-14 (livePain). On the casual
+ * day-21 save the weapons stood at Lv 49-73 and the armor at Lv 20-50: defence 0.6 power levels behind
+ * offence, so a boss at the party's power hit about five times as hard as an even match should. The
+ * frozen armor rows were also the cheapest thing to buy, and chest gold is a share of the cheapest
+ * purchase (goldUnit), so chests stopped growing while the upgrades the button wanted cost three times
+ * as much. With defence counted it stays within 0.1 of offence on days 7, 14 and 21, and the same casual
+ * player is 0.3 to 0.4 power levels stronger from day 14 on (0.1 to 0.2 behind in the first week, when
+ * the gold goes to armor too).
+ */
+const upgradeScore = (g: Game) => Math.log(partyDps(g) * rewardBonus(g)) + Math.log(3.4) * eff(defensePower(g));
+/** Relative gain per gold of upgrading slot i (used by Upgrade best). */
 export function upgradeValue(g: Game, i: number) {
-  const before = partyDps(g) * rewardBonus(g);
+  const before = upgradeScore(g);
   g.gear[i].level++;
-  const after = partyDps(g) * rewardBonus(g);
+  const after = upgradeScore(g);
   g.gear[i].level--;
-  return (after / before - 1) / upgradeCost(i, g.gear[i]);
+  return Math.expm1(after - before) / upgradeCost(i, g.gear[i]);
 }
 
 export function bestUpgrade(g: Game) {
