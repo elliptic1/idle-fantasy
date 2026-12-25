@@ -17,8 +17,10 @@ export function lightKindOf(job: number): LightKind {
 
 /** How dark it is for the party's lights (0 by day: no lanterns out). Set by the world each frame. */
 let level = 0;
-/** Where the lights were drawn this frame (logical screen px), when recording. */
-export const litPoints: { x: number; y: number; kind: LightKind }[] = [];
+/** A light on screen (logical px): `foot` the row its carrier stands on, `d` the carrier's depth (tiles), where known. */
+export interface LitPoint { x: number; y: number; kind: LightKind; foot?: number; d?: number }
+/** Where the lights were drawn this frame, when recording. */
+export const litPoints: LitPoint[] = [];
 let recording = false;
 
 /** The world, before drawing the party: lights out (0) or how strongly they burn (0..1), and whether to record them. */
@@ -30,6 +32,13 @@ function record(ctx: Context, x: number, y: number, kind: LightKind) {
   if (!recording) return;
   const m = logical(ctx as CanvasRenderingContext2D);
   litPoints.push({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, kind });
+}
+
+/** Draw a carrier with its feet at the context's origin, noting where they stand on every light it draws. */
+export function carryLights(ctx: Context, d: number | undefined, draw: () => void) {
+  const n = litPoints.length, foot = recording ? logical(ctx as CanvasRenderingContext2D).f : 0;
+  draw();
+  for (let i = n; i < litPoints.length; i++) { litPoints[i].foot = foot; litPoints[i].d = d; }
 }
 
 const px = (ctx: Context, c: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };

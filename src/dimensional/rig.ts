@@ -1,6 +1,7 @@
 import { jobOf } from '../jobs/data';
 import { bulkOf } from '../foe-group';
 import { drop, type Cam } from '../bigworld/view3d';
+import type { LitPoint } from '../lights';
 
 export type Body = 'hero' | 'tree' | 'rock' | 'beast' | 'winged' | 'box';
 export interface Rig {
@@ -43,13 +44,37 @@ export function surface(c: Cam, d: number, relative: number) {
   return relative * c.vz - drop(c, d);
 }
 
+export interface Spot { x: number; y: number; z: number }
+/** Where a lantern or staff light really is (tiles, camera space): in its carrier's upright plane. */
+export function lampSpot(c: Cam, l: LitPoint): Spot {
+  // No depth noted (a fight's stage): where level ground meets the carrier's feet row.
+  const d = l.d ?? (l.foot !== undefined && l.foot > c.hy + 1 ? Math.max(1.5, Math.min(c.dp + 4, (c.f * c.h) / (l.foot - c.hy))) : c.dp);
+  const p = anchor(c, { x: l.x, y: l.y, d, k: 1 });
+  return { x: p.x, y: l.d === undefined ? Math.max(0.4, p.y) : p.y, z: p.z };
+}
+/** The same on a flat scene (a fight's stage): 18 px a tile, `m` the stage's own transform on screen. */
+export function stageLamp(m: { a: number; d: number; e: number; f: number }, l: LitPoint): Spot {
+  const x = (l.x - m.e) / m.a, y = (l.y - m.f) / m.d, foot = l.foot === undefined ? 225 : (l.foot - m.f) / m.d;
+  return { x: (x - 90) / 18, y: Math.max(0.2, (foot - y) / 18), z: (foot - 160) / 18 };
+}
+/**
+ * How wide a tree or rock may be for the lamps near it (tiles). A light inside a crown is walled in on
+ * every side, and its shadow became a dark circle over everything (Todd 2026-12-24). It narrows as a
+ * light comes up to its trunk, so it never hides more than about 60 degrees round the light.
+ */
+export function clearOfLamps(width: number, x: number, z: number, lamps: Spot[]) {
+  for (const l of lamps) width = Math.min(width, Math.hypot(l.x - x, l.z - z));
+  return width;
+}
+
 // All dimensions are fractions of the art height. The artist's facing is
 // independent of the billboard plane. Each limb retains a finite cross section.
 export function articulate(r: Rig, add: Part) {
   const aspect = (r.width ?? r.height * 0.65) / r.height;
   const step = r.stride ?? 0;
   if (r.body === 'tree') {
-    add('round', 0, 0.26, 0, 0.12, 0.52, 0.12);
+    const trunk = Math.min(0.12, aspect * 0.3);
+    add('round', 0, 0.26, 0, trunk, 0.52, trunk);
     add('oval', 0, 0.71, 0, aspect * 0.88, 0.58, aspect * 0.83);
     for (const side of [-1, 1])
       add('oval', side * aspect * 0.24, 0.56, side * 0.05, aspect * 0.54, 0.37, aspect * 0.6);

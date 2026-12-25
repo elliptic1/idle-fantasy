@@ -11,7 +11,7 @@
 // Ground space is the camera's: lat (tiles to the right) and d (tiles ahead, depth). The party stands at
 // lat 0, d = cam.dp.
 import { colAt, pxAt, rowAt, type Cam } from './view3d';
-import type { LightKind } from '../lights';
+import type { LitPoint } from '../lights';
 
 /** How far the party's lights reach (tiles): ground lit and shadows cast within it. */
 export const LAMP_REACH = 7;
@@ -183,7 +183,7 @@ export function drawShadows(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElem
  * tile at the party, `beam` the ground points ahead of the party a staff's light reaches (screen px).
  */
 export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number, tint: number[], level: number,
-  lights: { x: number; y: number; kind: LightKind }[], feetY: number, pxTile: number, beam: { x: number; y: number }[] | null) {
+  lights: LitPoint[], feetY: number, pxTile: number, beam: { x: number; y: number }[] | null) {
   lx.setTransform(1, 0, 0, 1, 0, 0);
   lx.globalCompositeOperation = 'source-over';
   lx.globalAlpha = 1;
@@ -193,8 +193,7 @@ export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number,
   lx.globalCompositeOperation = 'lighter';
   // Warm lamplight: adds back most of what the night took (a little less blue).
   const add = (k: number) => `rgba(${Math.round((255 - tint[0]) * k)},${Math.round((255 - tint[1]) * k * 0.86)},${Math.round((255 - tint[2]) * k * 0.6)},1)`;
-  // The pool on the ground round the party (each light adds a share; perspective flattens it).
-  const n = lights.length, cx = lights.reduce((t, l) => t + l.x, 0) / n;
+  // The pool on the ground under each light (each adds a share; perspective flattens it).
   const pool = (x: number, y: number, r: number, k: number) => {
     lx.save();
     lx.translate(x, y);
@@ -207,7 +206,7 @@ export function drawLightMap(lx: CanvasRenderingContext2D, w: number, h: number,
     lx.fillRect(-r, -r, 2 * r, 2 * r);
     lx.restore();
   };
-  pool(cx, feetY, LAMP_REACH * pxTile * 1.3, 0.9 * level);
+  for (const l of lights) pool(l.x, l.foot ?? feetY, LAMP_REACH * pxTile * 1.3, 0.9 * level / lights.length);
   // Each light's own glow where it hangs (lights up the carrier and those beside it).
   for (const l of lights) {
     const r = (l.kind === 'staff' ? 2.2 : 1.6) * pxTile;

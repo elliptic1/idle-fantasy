@@ -69,7 +69,7 @@ try {
     const night = (actors) => {
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, 180, 320);
-      renderer.draw(ctx, { quality: 0, clock: 1, actors, light: lamp, lamp: { x: 48, y: 160 } });
+      renderer.draw(ctx, { quality: 0, clock: 1, actors, light: lamp, lamps: [{ x: -42 / 18, y: 1.35, z: 0 }] });
       return ctx.getImageData(0, 0, 180, 320).data;
     };
     const clear = night([]),

@@ -1,7 +1,7 @@
 import { canopyLight } from './dimensional/air';
 import { lighting, fallback, debugLight } from './dimensional/mode';
 import { litSprite } from './dimensional/sprite';
-import { monsterRig, type Actor, type Rig } from './dimensional/rig';
+import { lampSpot, monsterRig, stageLamp, type Actor, type Rig } from './dimensional/rig';
 import { castScene, shadowSwing } from './party';
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
@@ -89,7 +89,7 @@ import { Ambient as Lively, type View as LivelyView } from './bigworld/ambient/l
 import { actPose, drawHeld } from './bigworld/ambient/art';
 import { logTalk } from './bigworld/talk-log';
 import { castingLight, drawLightMap, drawShadows, LAMP_H, partyLightLevel, type Caster, type Light as ShadowLight } from './bigworld/shadows';
-import { litPoints, setPartyLights } from './lights';
+import { carryLights, litPoints, setPartyLights } from './lights';
 import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
 import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
@@ -108,7 +108,7 @@ const liveGold = (g: Game, gold: number) => Math.max(1, Math.round(gold * hasteM
 // [groups] enemy groups and FF-style rounds (from fix-gold-hud; combat.ts / foe-group.ts are pure)
 import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact, foeStyle, groupHitScale, groupHp, roundSim, turnOrder } from './combat';
 import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
-import { groundAt, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
+import { groundAt, logical, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
@@ -6275,8 +6275,11 @@ export class World {
             const wl = this.wade > 0.03 && !fall && !hop ? waterLine(this.wade) : 0;
             if (wl) { ctx.save(); ctx.beginPath(); ctx.rect(-40, -90, 80, 90 - wl); ctx.clip(); }
             const paint = (c: CanvasRenderingContext2D) => drawHeroFacing(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031);
-            if (lighting() && this.shadowLight) litSprite(ctx, this.shadowLight, g.heroes[i].job, paint);
-            else paint(ctx);
+            // Easing back from the fight's stage its depth is not yet its spot's: leave it out.
+            carryLights(ctx, k > 0 ? undefined : spot.d, () => {
+              if (lighting() && this.shadowLight) litSprite(ctx, this.shadowLight, g.heroes[i].job, paint);
+              else paint(ctx);
+            });
             if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
             ctx.globalAlpha = 1;
           }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true,
@@ -6301,7 +6304,8 @@ export class World {
       let shaded = false;
       if (renderer) try {
         renderer.draw(ctx, { field: { g: g3, chart, cam, h0, structures: !hideStructures, cloud: this.weather.cloud, rain: this.weather.precip === 'snow' ? 0 : this.weather.wet },
-          actors: this.casters, light: this.shadowLight, clock: this.clock, quality: this.perf.lvl });
+          // From where each lantern and staff was drawn last frame (the party is drawn after its shadows).
+          actors: this.casters, light: this.shadowLight, clock: this.clock, quality: this.perf.lvl, lamps: this.lastLit.map(l => lampSpot(cam, l)) });
         shaded = true;
       } catch (err) { fallback(err); }
       if (!shaded) {
@@ -7167,7 +7171,8 @@ export class World {
       const at = k >= 1 || !from ? to : { x: Math.round(from.x + (to.x - from.x) * k), y: Math.round(from.y + (to.y - from.y) * k) };
       const k0 = this.inside ? 1 : this.camera.heroScale;
       const hk = k >= 1 || !from ? HERO_SCALE : k0 + (HERO_SCALE - k0) * k;
-      if (gpu) actors.push({ ...at, k:hk, rig:{ body:'hero', height:36, job:g.heroes[i].job, swing:shadowSwing(i) } });
+      // By the party's own lights they cast no shadow, as on the walk: a body beside its own lantern walls it in.
+      if (gpu) actors.push({ ...at, k:hk, party: !spell && this.partyLv > 0, rig:{ body:'hero', height:36, job:g.heroes[i].job, swing:shadowSwing(i) } });
       if (seamless) this.lastStage[i] = { x: at.x, y: at.y };
       // The lantern it put down stands by its home spot while it runs out and back.
       const home = partyHome(i), hs = stageFeet(home.side, home.fwd), lit = afloat ? fightSpot(afloat, hs.x, hs.y, this.clock) : hs;
@@ -7175,7 +7180,7 @@ export class World {
         ctx.save();
         ctx.translate(lit.x, lit.y);
         ctx.scale(HERO_SCALE, HERO_SCALE);
-        drawLanternDown(ctx, i, this.clock);
+        carryLights(ctx, undefined, () => drawLanternDown(ctx, i, this.clock));
         ctx.restore();
       } });
       objs.push({ y: at.y + 0.01 * i, draw: () => {
@@ -7183,13 +7188,18 @@ export class World {
         ctx.translate(at.x, at.y);
         box(ctx, '#00000038', -9, -1, 18, 3);
         ctx.scale(hk, hk);
-        if (gpu && lighting()) litSprite(ctx,light,g.heroes[i].job,c => drawHero(c,g,i,b,this.clock));
-        else drawHero(ctx, g, i, b, this.clock);
+        carryLights(ctx, undefined, () => {
+          if (gpu && lighting()) litSprite(ctx,light,g.heroes[i].job,c => drawHero(c,g,i,b,this.clock));
+          else drawHero(ctx, g, i, b, this.clock);
+        });
         ctx.restore();
       } });
     }
+    const flat = (at: { x: number; y: number }) => [{ x: (at.x - 90) / 18, y: LAMP_H, z: (at.y - 160) / 18 }];
     if (gpu) try {
-      gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:this.perf.lvl, lamp:spell?.ground ?? {x:90,y:225} });
+      const m = logical(ctx);
+      gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:this.perf.lvl, 
+        lamps: spell ? flat(spell.ground) : this.partyLv > 0 && this.lastLit.length ? this.lastLit.map(l => stageLamp(m, l)) : flat({ x: 90, y: 225 }) });
     } catch (err) { fallback(err); }
     objs.sort((a, c) => a.y - c.y).forEach(o => o.draw());
     fightDeck(true);
@@ -8939,7 +8949,7 @@ export class World {
         const at = screen(t.at.x,t.at.y);
         consider(at.x,at.y);
       }
-      try { gpu.draw(ctx,{ actors,light,clock:this.clock,quality:this.perf.lvl,lamp }); }
+      try { gpu.draw(ctx,{ actors,light,clock:this.clock,quality:this.perf.lvl,lamps:[{ x:(lamp.x-90)/18, y:LAMP_H, z:(lamp.y-160)/18 }] }); }
       catch (err) { fallback(err); }
       ctx.restore();
     }

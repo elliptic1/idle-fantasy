@@ -5,7 +5,7 @@ import { WIN, type Chart } from '../bigworld/stream';
 import type { Ground3D } from '../bigworld/ground3d';
 import type { Cam } from '../bigworld/view3d';
 import { LAMP_H, LAMP_REACH, type Light } from '../bigworld/shadows';
-import { anchor, articulate, surface, type Actor, type Shape } from './rig';
+import { anchor, articulate, clearOfLamps, surface, type Actor, type Shape, type Spot } from './rig';
 
 export interface Field {
   g: Ground3D;
@@ -23,9 +23,12 @@ interface Frame {
   clock: number;
   quality: number;
   battle?: boolean;
-  lamp?: { x: number; y: number };
+  /** Where the light comes from after dark: each lantern and staff (the first LAMPS of them; none: the party's middle). */
+  lamps?: Spot[];
 }
 const capacity = 1536;
+/** One lantern or staff a hero. Fixed: the shader is built for this many. */
+const LAMPS = 4;
 function pitchedRoof(ridge: number) {
   const g = new T.BufferGeometry();
   g.setAttribute(
@@ -57,7 +60,8 @@ export class Lighting {
   private scene = new T.Scene();
   private camera = new T.Camera();
   private sun = new T.DirectionalLight();
-  private lamp = new T.PointLight(0xffbb66, 1, LAMP_REACH);
+  private lamps = Array.from({ length: LAMPS }, () => new T.PointLight(0xffbb66, 1, LAMP_REACH));
+  private spots: Spot[] = [];
   private receiver = new T.ShadowMaterial({ transparent: false, premultipliedAlpha: true, side: T.DoubleSide });
   // Ground nearer than the march's first sample (ground3d.ts nearStart) is not drawn: its mesh must not
   // shade the pixels in front of it either (Todd 2026-12-20: a dark slab over the mountain beside the
@@ -92,6 +96,7 @@ export class Lighting {
   private party = new T.Vector2();
   private shaderError = false;
   private lastShadow = -Infinity;
+  private turn = 0;
   private previousField = false;
   private previousLocal = false;
   private lastMapSize = 0;
@@ -104,12 +109,17 @@ export class Lighting {
     r.debug.onShaderError = () => {
       this.shaderError = true;
     };
-    this.sun.castShadow = this.lamp.castShadow = true;
+    this.sun.castShadow = true;
     Object.assign(this.sun.shadow.camera, { left: -22, right: 22, bottom: -22, top: 22, near: 0.1, far: 110 });
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.lamp.shadow.camera.near = 0.08;
-    this.lamp.shadow.mapSize.set(256, 256);
-    for (const l of [this.sun, this.lamp]) {
+    for (const l of this.lamps) {
+      l.castShadow = true;
+      // Past the light's own holder: the staff's head and the hand that has the lantern.
+      l.shadow.camera.near = 0.3;
+      l.shadow.mapSize.set(256, 256);
+      l.shadow.autoUpdate = false;
+    }
+    for (const l of [this.sun, ...this.lamps]) {
       l.shadow.camera.layers.enable(1);
       l.shadow.bias = l === this.sun ? -0.0006 : -0.002;
       l.shadow.normalBias = 0.035;
@@ -121,10 +131,10 @@ export class Lighting {
     this.panels.frustumCulled = false;
     this.scene.add(this.panels);
     this.sun.layers.enable(2);
-    this.lamp.layers.enable(2);
+    for (const l of this.lamps) l.layers.enable(2);
     this.floor.rotation.x = -Math.PI / 2;
     this.floor.receiveShadow = true;
-    this.scene.add(this.sun, this.sun.target, this.lamp, this.floor);
+    this.scene.add(this.sun, this.sun.target, ...this.lamps, this.floor);
     for (const [name, geo] of Object.entries(this.geometry)) {
       for (const visible of [false, true]) {
         const batch = new T.InstancedMesh(geo, visible ? this.receiver : this.hidden, capacity);
@@ -160,7 +170,25 @@ export class Lighting {
         uniform vec4 env, weather, axes; uniform vec2 ripple;
         // Ripple crest covered from cycle 0 to u: each cycle's first .164 is crest.
         float crests(float u) { return floor(u)*.164+min(fract(u),.164); }\n` +
-        shader.fragmentShader.replace(
+        shader.fragmentShader.replace('#include <shadowmask_pars_fragment>', `#include <shadowmask_pars_fragment>
+        // How much of the lamplight is blocked here: each lantern and staff counts by how near it is, so
+        // ground one light cannot reach is still lit by the others.
+        float lampsBlocked() {
+          float all = 0., lit = 0.;
+          #if NUM_POINT_LIGHT_SHADOWS > 0
+          PointLightShadow p;
+          float w;
+          #pragma unroll_loop_start
+          for ( int i = 0; i < NUM_POINT_LIGHT_SHADOWS; i ++ ) {
+            p = pointLightShadows[ i ];
+            w = p.shadowIntensity / (.5+dot(vPointShadowCoord[ i ].xyz,vPointShadowCoord[ i ].xyz));
+            all += w;
+            lit += w * getPointShadow( pointShadowMap[ i ], p.shadowMapSize, 1., p.shadowBias, p.shadowRadius, vPointShadowCoord[ i ], p.shadowCameraNear, p.shadowCameraFar );
+          }
+          #pragma unroll_loop_end
+          #endif
+          return 1.-lit/max(all,1e-5);
+        }`).replace(
           'gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );',
           `
         // Terrain under the sun: the ground march already shades slopes, and this mesh only reaches the
@@ -173,7 +201,8 @@ export class Lighting {
         #endif
         float r = distance(site.xz,source.xz);
         float fade = 1. - smoothstep(env.y*.74,env.y,r);
-        float shade = (1.-getShadowMask()) * env.x;
+        float blocked = env.z > .5 ? lampsBlocked() : 1.-getShadowMask();
+        float shade = blocked * env.x;
         vec3 N = normalize(slope); if (N.y < -.001) N = -N;
         vec3 L = env.z > .5 ? normalize(source-site) : lightDir;
         float facet = floor(clamp(dot(N,L),0.,1.)*3.99)/3.;
@@ -187,8 +216,10 @@ export class Lighting {
         float ph = site.z*16.+ripple.y+sin(site.x*6.+ripple.x);
         float px = max(fwidth(ph)*1.5/6.2832,.01), calm = 1.-smoothstep(.2,.5,px);
         vec3 tint = vec3(.028,.034,.09);
-        if (env.z > .5 && shade < .01) {
-          dark = facet*.15; tint = vec3(1.,.46,.105);
+        if (env.z > .5 && (surfaceType < 1.8 || shade < .01)) {
+          // Warm where the lamps reach, cool where they are blocked, by how many of them are.
+          float warm = facet*.15*(1.-blocked), cool = dark*blocked;
+          dark = warm+cool; tint = (vec3(1.,.46,.105)*warm+tint*cool)/max(dark,1e-4);
         } else if (surfaceType > 1.8) {
           tint = vec3(1.,.18,.015); dark = .23+.065*sin(t*4.+site.x*5.);
         } else if (surfaceType > .8 && shade < .01) {
@@ -250,12 +281,16 @@ export class Lighting {
   }
 
   private actor(a: Actor, cam?: Cam) {
-    const rig = a.rig ?? { body: 'box', height: 12, width: 14 };
+    let rig = a.rig ?? { body: 'box' as const, height: 12, width: 14 };
     const p = cam ? anchor(cam, a) : { x: (a.x - 90) / 18, y: 0, z: (a.y - 160) / 18, scale: a.k / 18 };
     const yaw = rig.yaw ?? 0,
       c = Math.cos(yaw),
       s = Math.sin(yaw),
       k = p.scale * rig.height;
+    if (rig.body === 'tree' || rig.body === 'rock') {
+      const width = rig.width ?? rig.height * 0.65;
+      rig = { ...rig, width: clearOfLamps(width * p.scale, p.x, p.z, this.spots) / p.scale };
+    }
     articulate(rig, (shape, x, y, z, w, h, d, tilt) =>
       this.part(
         shape,
@@ -415,15 +450,22 @@ export class Lighting {
       this.sun.shadow.mapSize.set(size, size);
     }
     this.sun.visible = !local;
-    this.lamp.visible = local;
     const dir = this.uniforms.lightDir.value.set(-l.ul * l.len, 1, l.ud * l.len).normalize();
     this.sun.target.position.set(0, 0, -dp - (field ? Math.min(9, radius * 0.25) : 0));
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 54);
     // The lamp's height sets how long the shadows run; up on the airship it still reaches as far along the ground.
     const lampH = l.h ?? LAMP_H;
-    this.lamp.distance = Math.hypot(LAMP_REACH, lampH - LAMP_H);
-    this.lamp.position.set(f.lamp ? (f.lamp.x - 90) / 18 : 0, lampH, f.lamp ? (f.lamp.y - 160) / 18 : -dp);
-    this.uniforms.source.value.copy(this.lamp.position);
+    this.spots = !local ? [] : f.lamps?.length ? f.lamps.slice(0, LAMPS) : [{ x: 0, y: lampH, z: -dp }];
+    const middle = this.uniforms.source.value.set(0, 0, 0);
+    this.lamps.forEach((lamp, i) => {
+      const s = this.spots[i];
+      lamp.visible = local;
+      lamp.distance = Math.hypot(LAMP_REACH, lampH - LAMP_H);
+      lamp.shadow.intensity = Number(!!s);
+      if (!s) return;
+      lamp.position.set(s.x, s.y, s.z);
+      middle.addScaledVector(lamp.position, 1 / this.spots.length);
+    });
     this.uniforms.env.value.set(l.a, radius, Number(local), f.clock);
     this.uniforms.weather.value.x = field?.cloud ?? 0;
     this.uniforms.weather.value.y = field?.rain ?? 0;
@@ -477,8 +519,14 @@ export class Lighting {
       this.previousLocal !== local ||
       this.previousField !== !!field ||
       f.clock < this.lastShadow ||
-      !(local ? this.lamp : this.sun).shadow.map;
-    if (shadows.needsUpdate) this.lastShadow = f.clock;
+      !(local ? this.lamps[0] : this.sun).shadow.map;
+    if (shadows.needsUpdate) {
+      // Six views a lamp: below full quality, every other lamp each time (their spots hardly move between frames).
+      const all = quality < 1 || f.clock < this.lastShadow || !this.previousLocal || this.previousField !== !!field;
+      this.turn ^= 1;
+      this.lamps.forEach((l, i) => (l.shadow.needsUpdate = local && (!l.shadow.map || (i < this.spots.length && (all || (i & 1) === this.turn)))));
+      this.lastShadow = f.clock;
+    }
     this.previousField = !!field;
     this.previousLocal = local;
     this.renderer.render(this.scene, this.camera);
@@ -506,7 +554,7 @@ export class Lighting {
     this.receiver.dispose();
     this.ground.dispose();
     this.sun.shadow.dispose();
-    this.lamp.shadow.dispose();
+    for (const l of this.lamps) l.shadow.dispose();
     if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
     this.renderer.dispose();
   }
