@@ -81,11 +81,26 @@ export function skyGradient(base: number[][], L: DayLight, cloud: number): numbe
   });
 }
 
-/** Whole-scene light (a multiply tint, 255 = unchanged). */
-export function sceneTint(L: DayLight, cloud: number): number[] {
+const NIGHT_TINT = [72, 86, 152], MOON_TINT = [138, 158, 216], MOON_HAZE = [120, 152, 204];
+
+/**
+ * Moonlight for the view from high above the land (`high` 0..1): sceneTint lifts the ground, so this
+ * takes the same lift back out of the sky (it stays as dark) and turns the far haze silver-blue, which
+ * parts the land from the sky at the horizon.
+ */
+export function moonlight(sky: number[][], haze: number[], L: DayLight, high: number) {
+  const k = L.night * high;
+  return {
+    sky: sky.map(c => c.map((v, i) => Math.round(v * (1 + (NIGHT_TINT[i] / MOON_TINT[i] - 1) * k)))),
+    haze: lerp(haze, MOON_HAZE, k * 0.7).map(Math.round),
+  };
+}
+
+/** Whole-scene light (a multiply tint, 255 = unchanged); `high` 0..1: seen from far above, nights are moonlit. */
+export function sceneTint(L: DayLight, cloud: number, high = 0): number[] {
   let t = [255, 255, 255];
   t = lerp(t, L.morning ? [255, 206, 186] : [255, 190, 146], L.warm * 0.9 * (1 - cloud * 0.5));
-  t = lerp(t, [72, 86, 152], L.night * 0.92);
+  t = lerp(t, lerp(NIGHT_TINT, MOON_TINT, high), L.night * 0.92);
   t = lerp(t, t.map((v, i) => v * [196, 202, 216][i] / 255), Math.min(1, cloud));
   return t.map(Math.round);
 }

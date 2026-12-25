@@ -7,7 +7,7 @@ import { landmarkSpec } from '../../src/bigworld/landmarks';
 import { ihash, u01 } from '../../src/bigworld/noise';
 import { fromFace, sub, tangent } from '../../src/bigworld/sphere';
 const qs = new URLSearchParams(location.search), shots: string[] = [], info: unknown[] = [];
-const spots = qs.get('spots')!.split(',').map(s => s.split(':').map(Number)), seed = spots[0][0];
+const spots = qs.get('spots')!.split(',').map(s => s.split(':').map(Number)), seed = spots[0][0], scout = Number(qs.get('scout') ?? 0);
 const g = newGame(0, seed);
 for (const h of g.heroes) h.level = 30;
 const wc = document.createElement('canvas'), w = new World(wc, g, new Proxy({}, { get: () => () => {} }) as never), W = w as unknown as Record<string, any>;
@@ -31,6 +31,7 @@ for (const [, face, i, j, deg, dist] of spots) {
   w.jump(p, dir);
   for (let k = 0; k < 60; k++) { Object.assign(g.world!, { p, f: dir, dest: undefined }); W.camUp = dir; W.path = []; W.trail = []; W.talk = null; W.chat = null; step(1); }
   g.world!.p = p; g.world!.f = dir; W.camUp = dir;
+  if (scout) { W.scout.goal = scout; W.scout.level = scout; }
   w.draw(); w.draw();
   out.drawImage(wc, 0, 0, 540, 960);
   shots.push(c.toDataURL('image/png')); info.push({ name: f?.name, top: f?.top, elems: f?.elems.length, tile: W.chart.tileAt(p), wade: W.wade });

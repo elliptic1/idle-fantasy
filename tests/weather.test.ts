@@ -1,7 +1,7 @@
 // t389u/t390u: day/night from the clock, seeded regional weather, pooled particles, rain audio.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayLight, sceneTint, skyGradient, sunTimes } from '../src/bigworld/sky.ts';
+import { dayLight, moonlight, sceneTint, skyGradient, sunTimes } from '../src/bigworld/sky.ts';
 import { BUCKET_MS, CLIMATE, RAINBOW_MS, SNOW_LINE, WeatherState, rainbowAt, rollWeather } from '../src/bigworld/weather.ts';
 import { Precip, RAIN_CAP, SNOW_CAP } from '../src/bigworld/precip.ts';
 import { Director, DEFAULT_CONTEXT, exploreTheme } from '../src/music/director.ts';
@@ -34,6 +34,18 @@ test('sky and light: nights dark, sunsets warm, rain grey', () => {
   assert.ok(Math.abs(rain[1][0] - rain[1][2]) < 40, 'rain sky is grey (base differs by 90)');
   assert.deepEqual(sceneTint(dayLight(12.5, DEC), 0), [255, 255, 255]);
   assert.ok(lum(sceneTint(dayLight(23, DEC), 0)) < 400, 'night darkens the scene');
+});
+
+test('from high up, night land is moonlit while the sky stays dark', () => {
+  const L = dayLight(23, DEC), sky = [[6, 8, 28], [16, 22, 56], [36, 42, 84]], haze = [60, 70, 110];
+  const lum = (c: number[]) => c[0] + c[1] + c[2], seen = (c: number[], t: number[]) => lum(c.map((v, i) => v * t[i] / 255));
+  const low = sceneTint(L, 0), high = sceneTint(L, 0, 1), m = moonlight(sky, haze, L, 1);
+  assert.ok(lum(high) > lum(low) * 1.4 && lum(high) < 600 && high[2] > high[0] + 40, 'brighter, still blue and dim');
+  for (let i = 0; i < 3; i++) assert.ok(seen(m.sky[i], high) < seen(sky[i], low) * 1.15, 'the sky is no brighter');
+  assert.ok(seen(m.haze, high) > seen(m.sky[2], high) * 2, 'the far land stands out from the sky');
+  const noon = dayLight(12.5, DEC);
+  assert.deepEqual(sceneTint(noon, 0, 1), [255, 255, 255]);
+  assert.deepEqual(moonlight(sky, haze, noon, 1), { sky, haze });
 });
 
 test('weather rolls are deterministic and follow the climate', () => {

@@ -1,5 +1,6 @@
 // Natural formations, hills, dunes and quicksand in headless Chrome (the real World view).
 //   PLAYWRIGHT=<playwright pkg> node tools/landscape-shot.mjs <outdir> <tag> seed:face:i:j[:deg[:dist]] ...   (spots: tools/landscape-stats.ts; one seed per run)
+//   HOUR=23 WEATHER=clear SCOUT=0..4 (0 walking, 1 hill, 2 bird, 3 sky, 4 high)
 import { createServer } from 'vite';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -13,7 +14,7 @@ try {
   await Promise.all(Array.from({ length: Math.min(PAGES, spots.length) }, async (_, k) => {
     const mine = spots.map((s, n) => [s, n]).filter(([, n]) => n % PAGES === k), page = await browser.newPage();
     const failed = new Promise((_, no) => page.on('pageerror', no));
-    await page.goto(`${server.resolvedUrls.local[0]}tools/landscape-shot/index.html?spots=${mine.map(m => m[0]).join(',')}`.replace("?", `?hour=${process.env.HOUR ?? 13}&weather=${process.env.WEATHER ?? "clear"}&`));
+    await page.goto(`${server.resolvedUrls.local[0]}tools/landscape-shot/index.html?spots=${mine.map(m => m[0]).join(',')}`.replace("?", `?hour=${process.env.HOUR ?? 13}&weather=${process.env.WEATHER ?? "clear"}&scout=${process.env.SCOUT ?? 0}&`));
     await Promise.race([page.waitForFunction(() => window.done === true, null, { timeout: 100000 }), failed]);
     const { shots, info } = await page.evaluate(() => ({ shots: window.shots, info: window.info }));
     shots.forEach((s, m) => { const f = `${out}/${tag}-${String(mine[m][1]).padStart(2, '0')}.png`; writeFileSync(f, Buffer.from(s.split(',')[1], 'base64')); console.log(f, mine[m][0], JSON.stringify(info[m])); });

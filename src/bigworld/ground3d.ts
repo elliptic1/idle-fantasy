@@ -604,6 +604,8 @@ export class Ground3D {
 
   /** Screen row of the highest terrain nearer than camera depth d in the column at screen x. */
   occAt(x: number, d: number) { return this.occCol(x, d, this.occBin(d)); }
+  /** Screen row where the open sky ends in the column at screen x: from high up, land shows past occAt's last depth bin. */
+  skyTop(x: number) { return Math.min(this.occAt(x, 1e6), this.top[Math.min(VW - 1, Math.max(0, Math.floor(x)))]); }
   /** The depth bin occAt reads for camera depth d (-1: nearer than every bin). */
   private occBin(d: number) {
     let k = 0;

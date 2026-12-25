@@ -38,7 +38,7 @@ import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
 import { LADDER, newQuality, tuneQuality } from './bigworld/quality';
 import { seaKey, SEA_KINDS } from './bigworld/sea3d';
 import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
-import { dayLight, dayLightNow, dayOfYear, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
+import { dayLight, dayLightNow, dayOfYear, moonlight, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
 import { NightSky } from './bigworld/nightsky';
 import { globeView } from './bigworld/starglobe';
@@ -5588,6 +5588,9 @@ export class World {
     this.dissolve = { img, t: 0 };
   }
 
+  /** 0..1 how far above the land the view is (scout camera or airship): high up, nights are moonlit (sky.ts moonlight). */
+  private get highUp() { return this.inside ? 0 : clamp(Math.max(this.scout.level, this.flight?.alt ?? 0), 0, 1); }
+
   /** Day/night from the device clock and the seeded regional weather (t389u); cheap, once a frame. */
   private updateSky(dt: number, alt: number) {
     const now = Date.now();
@@ -5600,7 +5603,7 @@ export class World {
     }
     this.weather.update(dt, { seed: this.game.seed, region: Math.max(0, this.region), palette: this.palette, alt, ms: now, forced: this.forced });
     const indoors = !!this.inside && this.inside.plan.kind !== 'town';
-    this.skyTint = indoors ? [255, 255, 255] : sceneTint(this.light, this.weather.cloud);
+    this.skyTint = indoors ? [255, 255, 255] : sceneTint(this.light, this.weather.cloud, this.highUp);
   }
 
   /** What the rain audio needs this frame (audio.ts setWeatherAudio). */
@@ -5864,9 +5867,10 @@ export class World {
     const amb = this.ambient, ba = BIOMES[amb.a], bb = BIOMES[amb.b];
     const skyRgb = (i: number) => mix(hexRgb(ba.sky[i]), hexRgb(bb.sky[i]), amb.k);
     this.updateSky(dt, h0);
-    const sky = skyGradient([skyRgb(0), skyRgb(1), skyRgb(2)], this.light, this.weather.cloud);
+    let sky = skyGradient([skyRgb(0), skyRgb(1), skyRgb(2)], this.light, this.weather.cloud);
     const haze = this.hazeOf(sky[2]);
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
+    ({ sky, haze: haze.rgb } = moonlight(sky, haze.rgb, this.light, this.highUp));
     // Nearly at the map: its terrain covers the whole view, so the world under it needn't be drawn.
     if (this.scout.fade >= 1 && !this.inside && groundDepth(cam, 0) > 0 && this.drawMapGround(cam, up, h0)) { this.scoutCands = []; return; }
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
@@ -5895,9 +5899,9 @@ export class World {
     const bow = bowA > 0.01 ? bowView(this.sun, viewAz, cam.f, cam.hy, W, CX) : null;
     // Stars, sun and moon hang on the same world bearings through the same projection (celestial.ts).
     const skyView = { az: viewAz, f: cam.f, hy: cam.hy, cx: CX };
-    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, x => g3.occAt(x, 1e6), skyView, this.sun);
+    drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, x => g3.skyTop(x), skyView, this.sun);
     const axis = climateAxis(g.seed, this.planet.spawn), lat = dot(p, axis);
-    this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.occAt(x, 1e6), view: skyView, sun: this.sun,
+    this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.skyTop(x), view: skyView, sun: this.sun,
       globe: globeView(p, up, right, this.planet.spawn, this.light.hour),
       lat: Math.abs(lat), poleAz: compassBearing(p, tangent(p, scale(axis, lat < 0 ? -1 : 1)), this.planet.spawn) });
     // Near towns and castles: the hi-res layer over the ground (and over the sun and moon behind them).
