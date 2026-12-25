@@ -3968,13 +3968,17 @@ export class World {
 
   /** On the ship out at sea: a voyage, or sailing free. */
   private get shipAfloat() { return this.boat && this.vessel === 'ship'; }
+  /** The icebergs (formations.ts) on the chart whose edge, loose ice and all, lies within `room` tiles of p. */
+  private icebergs(p: V3, room: number) {
+    return (this.chart.structs ?? []).flatMap(({ s }) => s.name === 'iceberg' && angle(s.p, p) * RADIUS < s.R + room ? [s] : []);
+  }
   /** Room (tiles) the ship leaves round the current foe: the hull and the whole group as drawn. */
   private foeRoom(e: Target) {
     const at = foeBodies(0, 0, 0, 1, 1, 0, e.group ? e.group.map(m => ({ side: m.side, fwd: m.fwd, size: m.look.size, bulk: bulkOf(m.look) })) : [{ side: 0, fwd: 0, size: e.look.size, bulk: bulkOf(e.look) }]);
     return HULL + Math.max(...at.map(q => Math.hypot(q.x, q.y) + q.r));
   }
   /**
-   * What the ship goes round (Todd 2026-12-21): the wrecks, marvels, lairs and other places near it, and
+   * What the ship goes round (Todd 2026-12-21): the wrecks, marvels, lairs, icebergs and other places near it, and
    * the enemy unless the ship is after it or it has run the ship down. Not the place it was sent to, nor
    * anything lying right on its dock.
    */
@@ -3984,6 +3988,7 @@ export class World {
       if (SEA_PASS.has(q.kind) || w.dest?.id === q.id || this.seaMark?.id === q.id || angle(q.p, this.pos) * RADIUS > 30) continue;
       out.push({ p: q.p, r: HULL + Math.max(SEA_PLACE_R, this.footOf(q)) });
     }
+    for (const s of this.icebergs(this.pos, 30)) out.push({ p: s.p, r: HULL + s.R });
     // At the helm the player may run an enemy down; one already passed by is still sailed round.
     if (e && (e.left || (!helm && this.passingUp(e) && e.chase?.outcome !== 'caught'))) out.push({ p: e.p, r: this.foeRoom(e) });
     return dock ? out.filter(h => angle(h.p, dock) * RADIUS > h.r) : out;
@@ -4576,7 +4581,7 @@ export class World {
         // Towns and castles are safe: nothing springs up inside their walls.
         if (this.withinWalls(q)) continue;
         // From the ship only the sea's own creatures: nothing on the shore ahead (Todd 2026-12-21).
-        if (this.shipAfloat && !this.chart.water(q)) continue;
+        if (this.shipAfloat && (!this.chart.water(q) || this.icebergs(q, 2).length)) continue;
         // Crowding around the spot and halfway back to the party (the battle lane).
         const c = this.chart.crowd(q, 3) + this.chart.crowd(this.ahead(fwd / 2, side / 2), 2);
         if (c < best) { best = c; p = q; }

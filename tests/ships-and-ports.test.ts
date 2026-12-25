@@ -13,7 +13,7 @@ import {
   AT_DOCK, dockedAt, harbourAt, harbourById, harbourOf, harbours, homeHarbour, landOf, nextSeaTry, planSea, routeTiles,
   SEA_TRIES, seaGrid, seaOpts, seaRoute, settleShip, type SeaTries,
 } from '../src/bigworld/ports';
-import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { crossesOcean, WaterKind } from '../src/bigworld/water';
 
 // A short crossing on seed 7 (ports.ts is seeded): a dock on the great landmass and the nearest dock on
@@ -386,6 +386,51 @@ test('live: under sail the ship goes round a wreck and an enemy, finds the wreck
   for (let i = 0; i < 100 && !W.battle; i++) w.update(0.1, 0);
   assert.ok(W.battle, 'fights the tapped enemy');
   assert.ok(tiles(save.p, prey.p) > 2.2, `from alongside (${tiles(save.p, prey.p)})`);
+});
+
+// IDLE-125: icebergs (formations.ts) are only drawn, so the ship has to keep off them itself.
+test('live: the ship sails round an iceberg on its course, on its own and at the helm, and nothing surfaces inside one', async () => {
+  const { formationOfChunk } = await import('../src/bigworld/gen');
+  const { HULL } = await import('../src/bigworld/seaway');
+  const { floats } = await import('../src/bigworld/pilot');
+  // An iceberg with open water all round it.
+  const G = Math.PI * (3 - Math.sqrt(5)), ring = (c: V3, a: number, d: number) => { const e = tangent(c, [0, 0, 1]); return walk(c, turn(c, e, a), d).p; };
+  let berg: ReturnType<typeof formationOfChunk> = null;
+  for (let m = 0; m < 3000 && !berg; m++) {
+    const z = 1 - 2 * (m + 0.5) / 3000, r = Math.sqrt(1 - z * z), t = tileOf([r * Math.cos(G * m), r * Math.sin(G * m), z] as V3);
+    for (let q = 0; q < 9 && !berg; q++) {
+      const f = formationOfChunk(SEED, t.face, Math.floor(t.i / 96) * 3 + q % 3, Math.floor(t.j / 96) * 3 + Math.floor(q / 3));
+      if (f?.name === 'iceberg' && [30, 60, 90].every(d => Array.from({ length: 12 }, (_, k) => k * Math.PI / 6).every(a => floats(SEED, ring(f.p, a, d))))) berg = f;
+    }
+  }
+  assert.ok(berg, 'an iceberg on open sea');
+  const { a, b, A, B } = fixture();
+  for (const helm of [false, true]) {
+    const from = ring(berg.p, 1, 45), to = ring(berg.p, 1 + Math.PI, 60);
+    const g = game(from, B), save = g.world!;
+    save.voyage = { from: { h: a.id, p: A }, to: { h: b.id, p: B }, name: b.name, route: [to, walk(to, tangent(to, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]), 20).p, B] };
+    save.f = tangent(from, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+    const { w, W } = await live(g);
+    let near = Infinity, sailed = 0, last = save.p;
+    for (let i = 0; i < 1500 && tiles(save.p, to) > 12 && sailed < 140; i++) {
+      W.enemy = null; W.nextEnemy = 1e9;
+      if (helm && i % 10 === 0) w.headToward(to, 'the water', false, {});
+      w.update(0.1, 0);
+      sailed += tiles(last, save.p); last = save.p;
+      near = Math.min(near, tiles(save.p, berg.p));
+    }
+    assert.ok(near > berg.R + HULL - 0.5, `clear of the ice (${near.toFixed(1)} of ${(berg.R + HULL).toFixed(1)}, helm ${helm})`);
+    assert.ok(near < berg.R + HULL + 8, `it was in the way (${near.toFixed(1)})`);
+    assert.ok(tiles(save.p, to) <= 12, `and past it (${tiles(save.p, to).toFixed(0)} tiles left, helm ${helm})`);
+    if (helm) continue;
+    // Stopped close by, facing it: no group springs up in the ice.
+    save.p = ring(berg.p, 1, berg.R + 6); save.f = tangent(save.p, [berg.p[0] - save.p[0], berg.p[1] - save.p[1], berg.p[2] - save.p[2]]);
+    w.update(0.01, 0);
+    for (let i = 0; i < 60; i++) {
+      W.enemy = null; W.nextEnemy = 0; W.spawnWaits = 9; W.explore(0);
+      if (W.enemy) assert.ok(tiles(W.enemy.p, berg.p) > berg.R, 'a group in the ice');
+    }
+  }
 });
 
 test('live: a voyage left ashore on an island is back on the water at once, and sails on without touching land', async () => {

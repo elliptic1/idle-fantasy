@@ -2652,7 +2652,7 @@ export function structsOfChunk(seed: number, face: number, cx: number, cy: numbe
 // but no places, so they have no name, id in the journal or quest. One candidate chunk per FORM_BLOCK x
 // FORM_BLOCK block, standing at its middle, so it lies wholly inside that chunk. On land it is kept only on
 // open, level, dry ground with a walkable rim all round, clear of places, camps and landmarks: it never cuts
-// anything off. At sea (cold water) it is an iceberg, only drawn, as the other sea sculptures are.
+// anything off. At sea (cold water) it is an iceberg: drawn, no tile knows of it, and ships steer round it (world.ts seaHazards).
 const FORM_BLOCK = 3;
 /** The formation's spot in chunk (cx, cy), if its block's pick is that chunk (from the hash alone). */
 function formSpot(seed: number, face: number, cx: number, cy: number): { i: number; j: number; h: number } | null {
