@@ -277,7 +277,13 @@ export class Explorer {
   addRumour(id: string) {
     if (this.knows(id)) return false;
     (this.save.rumored ??= []).push(id);
-    if (this.save.rumored.length > 400) this.save.rumored.splice(0, this.save.rumored.length - 400);
+    // Full: places since reached go first, then the oldest gossip about chart places (`face:cx:cy:k`, not on the Map).
+    const r = this.save.rumored;
+    while (r.length > 400) {
+      let k = r.findIndex(x => this.known(x));
+      if (k < 0) k = r.findIndex(x => /^\d+:/.test(x));
+      r.splice(Math.max(0, k), 1);
+    }
     return true;
   }
 

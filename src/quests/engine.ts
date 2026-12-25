@@ -735,10 +735,12 @@ export class QuestSystem {
   }
 
   /** The party reads the notices on the board (the Quests panel shows them): places they name are known by name. */
-  readNotices() {
+  readNotices(): boolean {
     const b = this.board();
-    if (!b?.inRange) return;
-    for (const o of b.offers.flatMap(q => q.steps)) if (o.targetId && o.kind !== 'landmark') this.world.heardOf?.(o.targetId);
+    let news = false;
+    if (!b?.inRange) return news;
+    for (const o of b.offers.flatMap(q => q.steps)) if (o.targetId && o.kind !== 'landmark' && this.world.heardOf?.(o.targetId)) news = true;
+    return news;
   }
 
   accept(offerId: string) {

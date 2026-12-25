@@ -26,12 +26,13 @@ import { altitudeAt, broadAltitudeAt, climateAxis, seaStructure, structureStep, 
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
-import { compass, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
+import { compass, farWords, KIND_WORD, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
 import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
+import { bookLine, BOOKS_PER_VISIT, READ_SECS, shelvesBy } from './bigworld/books';
 import { isUnknownName, nameKnown, shownName } from './bigworld/known-names';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
@@ -470,7 +471,7 @@ interface Target { p: V3; look: MonsterLook; name: string; boss: boolean; level?
   tapped?: boolean; born?: number }
 /** [groups] A group member in battle (party.ts reads it as a FoeView). */
 interface Member extends MemberSpec { hp: number; max: number }
-type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot'; at: Cell; index?: number };
+type Goal = { kind: 'chest' | 'mini' | 'down' | 'boss' | 'portal' | 'stop' | 'exit' | 'spot' | 'shelf'; at: Cell; index?: number };
 interface Offer { slot: number; tier: number; price: number; label: string; bit: number; /** The rare travelling merchant's ware (town-life.ts). */ rare?: true }
 interface PoiRef { id: string; kind: PoiKind; name: string; region: number; p: V3 }
 interface Inside {
@@ -478,6 +479,8 @@ interface Inside {
   /** Lead hero position in tiles, the cell it last entered, the route ahead and the cells behind (followers). */
   x: number; y: number; cell: Cell; route: Cell[]; trail: Cell[];
   goal: Goal | null; stepIn: number;
+  /** Library shelves still to read at (books.ts); reading right now (the leader faces the shelf). */
+  reads?: Cell[]; reading?: boolean;
   fade: { kind: 'in' | 'stairs' | 'out'; t: number; done?: boolean; why?: Notice } | null;
   atBoss: boolean; bossWait: number; bossSeen: boolean;
   /** The boss beat the party this visit (out of rounds): no auto-start; a tap, or out after BOSS_WAIT. */
@@ -7522,7 +7525,7 @@ export class World {
         return this.rumourText(q, from);
       }
     }
-    const near = placesOf(g.seed).filter(q => q.id !== s.plan.id && angle(q.p, from) * RADIUS > 4)
+    const near = placesOf(g.seed).filter(q => q.id !== s.plan.id && q.id !== STARFORGE_ID && angle(q.p, from) * RADIUS > 4)
       .map(q => ({ q, d: angle(q.p, from) })).sort((a, b) => a.d - b.d).slice(0, 4);
     const q = near[hash(g.seed, hashId(npc.name), day) % Math.max(1, near.length)]?.q;
     const ctx = this.talkContext();
@@ -7744,6 +7747,7 @@ export class World {
       if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
       return;
     }
+    s.reading = false;   // also when a tap or Leave cut the reading short
     if (s.atBoss) {
       s.bossWait += dt;
       // Idle-friendly (Todd 2026-12-13): no tap within BOSS_AUTO seconds, the party faces the boss itself.
@@ -7839,6 +7843,7 @@ export class World {
       if (qv.only) return null;
     }
     if (s.plan.kind !== 'dungeon') {
+      if (s.reads?.length && s.time < s.visitMax) return { kind: 'shelf', at: s.reads[0] };
       let st: Stop | undefined = m.stops[s.stop];
       // An idle town visit wraps up after about a minute and a half (unless the player chose Stay).
       if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax) st = m.stops[s.stop = m.stops.length - 1];
@@ -7914,6 +7919,7 @@ export class World {
         break;
       case 'portal': this.leaveInterior(); break;
       case 'exit': this.leaveInterior(); break;
+      case 'shelf': s.goal = null; s.reads?.shift(); this.readBook(goal.at); break;
       case 'spot': s.goal = null; s.wait = 1.4; s.advance = false; break;
       case 'stop': {
         const i = goal.index!;
@@ -8008,6 +8014,9 @@ export class World {
         const { n, line } = talk('sage', '');
         if (line) this.signals.toast({ title: n.name, detail: line, tone: 'region' });
         s.wait = line ? 2.5 : 0.8;
+        // Then along the shelves: a few books, and word of places to go. The visit runs on for them.
+        s.reads = this.libraryReads(stop);
+        s.visitMax += s.reads.length * (READ_SECS + 1.5);
         break;
       }
       case 'talk': {
@@ -8310,7 +8319,6 @@ export class World {
       const n = spots.filter((_, j) => (prog.x! >> j) & 1).length;
       const name = heroNames[who.i] ?? 'The party';
       s.note = { text: `${name}: ${sp.name}`, t: 3 };
-      if (sp.kind === 'library') this.readBook();
       this.events.emit('npc_met', { castleId: s.plan.id, role: 'villager', name: sp.name });
       if (sp.chest !== undefined) {
         const bits = prog.c[0] ?? 0;
@@ -8377,21 +8385,40 @@ export class World {
   /** Someone said this to the party: every one of `places` it names is known by name from now on (known-names.ts). */
   private hear(line: string, places: readonly { id: string; name: string }[]) {
     let news = false;
-    for (const q of places) if (line.includes(q.name) && this.explorer.addRumour(q.id)) news = true;
+    // (The final dungeon is the story's to tell.)
+    for (const q of places) if (q.id !== STARFORGE_ID && line.includes(q.name) && this.explorer.addRumour(q.id)) news = true;
     if (news) this.signals.save();
     return line;
   }
 
-  /** A book off a town's or castle's library shelf (once per library): it names the nearest landmark the party does not know, or a place further out. */
-  private readBook() {
-    const s = this.inside!, from = s.poi.p;
-    const dir = (q: V3) => compass(bearingBetween(from, q, this.planet.spawn));
-    const near = this.walkChart.pois.filter(q => q.kind === 'landmark' && !nameKnown(this.game, q.id))
+  /** The shelves the leader will read at after the librarian (books.ts), once a day in each library. */
+  private libraryReads(stop: Stop): Cell[] {
+    return this.townRec().bk === DAY() ? [] : shelvesBy(this.inside!.map, stop.at, BOOKS_PER_VISIT);
+  }
+
+  /** At a shelf with a book open: it tells of the nearest landmark the party does not know, else of a place further out. */
+  private readBook(at: Cell) {
+    const s = this.inside!, g = this.game, w = g.world!, from = s.poi.p, who = `a book in the library of ${s.plan.name}`;
+    this.townRec().bk = DAY();
+    const near = this.walkChart.pois.filter(q => q.kind === 'landmark' && !nameKnown(g, q.id))
       .sort((a, b) => angle(a.p, from) - angle(b.p, from))[0];
-    const q = near ?? this.revealRumours(from, 1, `a book in ${s.plan.name}`)[0];
-    if (!q) return;
-    if (near) this.explorer.addRumour(near.id);
-    this.signals.toast({ title: `A book tells of ${q.name}`, detail: near ? `A landmark ${dir(q.p)} of ${s.plan.name}.` : `It lies ${dir(q.p)} of ${s.plan.name} · added to the Map`, tone: 'region' });
+    const q = near ?? this.revealRumours(from, 1, who)[0];
+    const h = hash(g.seed, hashId(s.plan.id), DAY() * 8 + (s.reads?.length ?? 0));
+    const line = bookLine(h, q && { name: q.name, what: KIND_WORD[q.kind] ?? 'a place', here: s.plan.name,
+      dir: compass(bearingBetween(from, q.p, this.planet.spawn)), far: near ? 'a short walk away' : farWords(daysFor(angle(from, q.p) * RADIUS)) });
+    if (near) {
+      this.explorer.addRumour(near.id);
+      // Not a place the Map lists until it is found: the page goes into "Heard in town".
+      const log = w.rumours ??= [];
+      log.push({ text: line, who, place: s.plan.name, at: Date.now() });
+      if (log.length > 12) log.splice(0, log.length - 12);
+    }
+    s.bubble = { at: { x: at.x, y: at.y - 1 }, lines: wrap(line, 27, 6), t: READ_SECS };
+    s.note = { text: near ? `Read about ${near.name}` : q ? `${q.name} added to the Map` : 'Reading', t: READ_SECS };
+    s.reading = true;
+    s.wait = READ_SECS; s.advance = false;
+    this.signals.sound(q ? 'region' : 'select');
+    this.signals.save();
   }
 
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
@@ -9036,7 +9063,7 @@ export class World {
     if (this.battle) { /* nothing: drawBattleStage draws the heroes */ }
     else if (s.mates) {
       // Towns and castles: the leader does the stops; the others are off on their own (design §2.11).
-      const lf = this.townFace.update('lead', lead.x, lead.y);
+      const moved = this.townFace.update('lead', lead.x, lead.y), lf: Facing = s.reading ? 'up' : moved;
       at(lead.x, lead.y, heroK, () => {
         box(ctx, '#00000038', -6, -1, 12, 3);
         walker(ctx, g.heroes[0].job, lf, this.moving ? this.clock : null, { ...heroKit(g, 0), dress: heroDress(g, 0), clock: this.clock });

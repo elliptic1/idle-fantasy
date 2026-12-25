@@ -266,7 +266,8 @@ export function townFloor(plan: InteriorPlan, day: number, unlocked = false): Fl
     placed = null;
     const a = b.kind === 'barn' ? anchorOf('outskirts') : anchorOf(b.near, b.n);
     // Essentials fall back to a smaller footprint when the town is tight.
-    for (const [w, h] of essential.has(b.kind) ? [sizeOf(b.kind), [4, 4] as [number, number]] : [sizeOf(b.kind)]) {
+    // A library has room to walk along its shelves (books.ts) wherever the town has room for that.
+    for (const [w, h] of essential.has(b.kind) ? [sizeOf(b.kind), [4, 4] as [number, number]] : b.kind === 'library' ? [[7, 5], [7, 4], [5, 5], sizeOf(b.kind)] as [number, number][] : [sizeOf(b.kind)]) {
     // Every lot that fits, nearest the district first (a little seeded jitter keeps towns varied).
     const yMin = big ? ty + 2 : 2, lots: [number, number, number][] = [];
     for (let y0 = yMin; y0 <= H - 2 - h; y0++) for (let x0 = 2; x0 <= right - w; x0++) {

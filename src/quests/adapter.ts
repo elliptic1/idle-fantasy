@@ -27,8 +27,8 @@ export interface QuestWorld {
   isKnown?(id: string): boolean;
   /** The party knows its name: been there, or told of it (bigworld/known-names.ts). */
   nameKnown?(id: string): boolean;
-  /** The party was told of a place (a notice it read): its name is known from now on. */
-  heardOf?(id: string): void;
+  /** The party was told of a place (a notice it read): its name is known from now on. True when it was news. */
+  heardOf?(id: string): boolean;
   readonly events: Pick<EventBus, 'on'>;
   getBias(): V3 | null;
   setBias(p: V3 | null): void;
@@ -107,7 +107,7 @@ export function worldAdapter(w: WorldLike): QuestWorld {
     journal: () => w.explorer.journal,
     isKnown: id => w.explorer.known(id),
     nameKnown: id => nameKnown(w.game, id),
-    heardOf: id => { w.explorer.addRumour?.(id); },
+    heardOf: id => w.explorer.addRumour?.(id) ?? false,
     events: w.events,
     getBias: () => w.bias,
     setBias: p => { w.bias = p; },

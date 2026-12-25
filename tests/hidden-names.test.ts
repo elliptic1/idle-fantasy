@@ -161,14 +161,52 @@ test('villagers talk about nearby landmarks, and what they say sticks', async ()
   assert.equal(shownName(g, LM), LM.name);
 });
 
-test('a library book names a landmark nearby, or else a place further out', async () => {
-  const { g, W, toasts } = await newWorld();
-  assert.ok(W.enterInterior({ id: 'town:testford', kind: 'town', name: 'Testford', region: 0, p: W.pos }));
-  W.walkChart.pois.push({ ...LM, p: norm([W.pos[0] + 0.0005, W.pos[1], W.pos[2]]), cx: 0, cy: 0 });
-  for (let k = 0; k < 40 && !nameKnown(g, LM.id); k++) W.readBook();   // (the chart may hold other landmarks nearer by)
-  assert.equal(shownName(g, LM), LM.name);
-  assert.ok(toasts.some(t => t.title.includes(LM.name) && /book/i.test(t.title + t.detail)));
-  const before = g.world!.rumored!.length;
-  for (let k = 0; k < 40 && g.world!.rumored!.length === before; k++) W.readBook();
-  assert.ok(g.world!.rumored!.length > before, 'with no landmark left to read of, a book tells of somewhere further out');
+test('gossip about small places never pushes a Map place off the list of places heard of', async () => {
+  const { g, w } = await newWorld();
+  const far = placesOf(SEED).filter(q => !w.explorer.known(q.id)).slice(0, 150);
+  for (const q of far) w.explorer.addRumour(q.id);
+  for (let k = 0; k < 600; k++) w.explorer.addRumour(`0:${k}:1:0`);
+  assert.ok(g.world!.rumored!.length <= 400);
+  assert.ok(far.every(q => w.explorer.rumored(q.id)));
+  assert.ok(w.explorer.rumored('0:599:1:0') && !w.explorer.rumored('0:0:1:0'), 'the oldest gossip goes first');
+});
+
+test('small talk never gives away the final dungeon', async () => {
+  const { g, W } = await newWorld();
+  const last = placesOf(SEED).find(q => q.story === 'final')!;
+  W.hear(`They whisper of ${last.name}.`, [last]);
+  assert.equal(nameKnown(g, last.id), false);
+});
+
+test('in a library the party walks to the shelves, reads, and learns of places to go', async () => {
+  const { g, W } = await newWorld();
+  const { shelvesBy } = await import('../src/bigworld/books');
+  const { passable, T } = await import('../src/bigworld/interior');
+  // The first town with a library, entered for real.
+  const town = placesOf(SEED).find(q => {
+    if (q.kind !== 'town' || q.tier === 'hamlet' || armoryAt(SEED, q.id)) return false;
+    return true;
+  })!;
+  assert.ok(W.enterInterior({ id: town.id, kind: 'town', name: town.name, region: town.region, p: town.p }));
+  const s = W.inside, stop = s.map.stops.find((x: { kind: string }) => x.kind === 'sage');
+  assert.ok(stop, 'the town has a library');
+  const shelves = shelvesBy(s.map, stop.at, 3);
+  assert.ok(shelves.length >= 2, `${shelves.length} shelves to read at`);
+  for (const c of shelves) { assert.ok(passable(s.map, c.x, c.y)); assert.equal(s.map.tiles[(c.y - 1) * s.map.w + c.x], T.Counter, 'a bookshelf in front of the reader'); }
+  W.walkChart.pois.push({ ...LM, p: norm([town.p[0] + 0.0001, town.p[1], town.p[2]]), cx: 0, cy: 0 });
+  // Straight to the librarian; the rest of the visit is the game's own.
+  s.map.stops = [stop, s.map.stops.at(-1)]; s.stop = 0; s.mates = []; s.visitMax = 60;
+  const before = new Set(g.world!.rumored ?? []), stood = new Set<string>(), read: string[] = [];
+  for (let k = 0; k < 1200 && W.inside === s && s.stop < 1 || k < 1200 && W.inside === s && s.reads?.length; k++) {
+    W.updateInside(0.1);
+    if (s.reading) { stood.add(`${s.cell.x},${s.cell.y}`); const t = s.bubble?.lines.join(' '); if (t && read.at(-1) !== t) read.push(t); }
+  }
+  assert.deepEqual([...stood].sort(), shelves.map((c: { x: number; y: number }) => `${c.x},${c.y}`).sort(), 'stood at every shelf');
+  const learned = [...g.world!.rumored!].filter(id => !before.has(id));
+  assert.equal(learned.length, shelves.length, `one place a book: ${learned} / ${read.join(' | ')}`);
+  assert.ok(learned.every(id => nameKnown(g, id)));
+  assert.ok(g.world!.rumours!.some(r => /shelf|book|library/i.test(r.who)), 'and it is in the "heard of" list');
+  // Called away from the page (a tap, Leave): the reader turns from the shelf at once.
+  if (W.inside === s) { s.reading = true; s.wait = 0; W.updateInside(0.1); assert.ok(!s.reading); }
+  assert.equal(W.libraryReads(stop).length, 0, 'the same library has nothing new until tomorrow');
 });

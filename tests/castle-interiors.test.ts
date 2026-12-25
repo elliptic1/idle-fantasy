@@ -8,6 +8,7 @@ import { castleOf, REGION_COUNT } from '../src/bigworld/gen';
 import { distances, generateFloor, passable, planInterior, T, type Floor, type InteriorPlan } from '../src/bigworld/interior';
 import { castleTour, castleVisitMax, cryptFight, MAX_CHESTS, openSecret } from '../src/bigworld/castle-gen';
 import { castleDecor, cleanRec, type TownRec } from '../src/bigworld/town-life';
+import { shelvesBy } from '../src/bigworld/books';
 import type { QuestCall } from '../src/bigworld/quest-visit';
 
 const noop = () => {};
@@ -256,4 +257,17 @@ test('old saves: castle records without the new fields load, damaged ones are cl
   assert.equal(W.inside, null, 'the resumed visit ended');
   const r2 = visit(w, W, poiOf(c, w));
   assert.equal(W.inside, null, `a fresh visit ended (${r2.t.toFixed(0)} s)`);
+});
+
+test('a castle library has shelves to read at, each one in reach', () => {
+  let seen = 0;
+  for (const { plan } of castles(7)) {
+    const f = generateFloor(plan, 0), stop = f.stops.find(x => x.kind === 'sage');
+    if (!stop || !f.rooms?.some(r => r.kind === 'library' && stop.at.x >= r.x && stop.at.x < r.x + r.w && stop.at.y >= r.y && stop.at.y < r.y + r.h)) continue;
+    seen++;
+    const d = distances(f, f.start), shelves = shelvesBy(f, stop.at, 3);
+    assert.equal(shelves.length, 3, plan.name);
+    for (const c of shelves) { assert.ok(passable(f, c.x, c.y) && d[c.y * f.w + c.x] >= 0); assert.equal(f.tiles[(c.y - 1) * f.w + c.x], T.Counter); }
+  }
+  assert.ok(seen > 0);
 });

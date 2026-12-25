@@ -33,6 +33,8 @@ export interface TownRec {
   tv?: number;
   /** Castles: day the royal chest was last opened; the highest title announced; the royal errand (place id) and the day it was given. */
   rc?: number; tt?: number; er?: string; ed?: number;
+  /** Day the party last read in the library here (books.ts: new places once a day). */
+  bk?: number;
   /** Day the rare merchant's ware was bought here (one sale per day). */
   rm?: number;
   /** Big castles (castle-gen.ts): secret doors found (bitmask, found once, ever); tower tops climbed for a
@@ -59,7 +61,7 @@ export const repDiscount = (tier: number) => Math.max(0, Math.min(4, tier | 0)) 
 export function cleanRec<R extends TownRec>(r: R): R {
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
   r.rep = Math.max(0, Math.min(REP_MAX, Math.floor(num(r.rep) ?? 0)));
-  for (const k of ['rv', 'tv', 'rc', 'tt', 'ed', 'rm', 's', 'cx', 'cv', 'cf'] as const) if (r[k] !== undefined && num(r[k]) === undefined) delete r[k];
+  for (const k of ['rv', 'tv', 'rc', 'tt', 'ed', 'rm', 'bk', 's', 'cx', 'cv', 'cf'] as const) if (r[k] !== undefined && num(r[k]) === undefined) delete r[k];
   if (r.a !== undefined && (typeof r.a !== 'object' || r.a === null || Array.isArray(r.a))) delete r.a;
   if (r.er !== undefined && typeof r.er !== 'string') delete r.er;
   return r;

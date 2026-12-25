@@ -110,7 +110,9 @@ export function wrap(text: string, width = 24, rows = 4) {
   return out;
 }
 
-const KIND_WORD: Record<string, string> = {
+/** A place's kind in words ("a tower"). */
+export const KIND_WORD: Record<string, string> = {
+  landmark: 'a landmark',
   town: 'a town', port: 'a harbour town', castle: 'a castle', dungeon: 'an old dungeon', cave: 'a cave', tower: 'a tower',
   shrine: 'a shrine', ruins: 'some ruins', volcano: 'a fire mountain',
 };
