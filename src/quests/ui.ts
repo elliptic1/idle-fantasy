@@ -206,6 +206,23 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     if (!active.length && !top.length) root.append(el('p', 'panel-meta', st.story.done ? 'The Starforge burns again. Every board stays open.' : 'New quests soon.'));
     if (![...active, ...top].some(q => q.source === 'board' || q.source === 'side')) root.append(el('p', 'panel-meta q-tip', 'Town boards have more quests.'));
 
+    if (st.story.chapter > 0) {
+      const history = el('details', 'q-done');
+      history.open = expanded.has('story');
+      history.addEventListener('toggle', () => {
+        if (history.open) expanded.add('story'); else expanded.delete('story');
+      });
+      history.append(el('summary', 'q-done-sum', 'Replay story · ' + STORY_TITLE));
+      for (const q of MAIN.slice(0, st.story.chapter)) {
+        const row = el('div', 'q-card');
+        row.append(el('strong', 'q-title', q.title), btn('Replay', 'gold-button small', () => {
+          host.sfx('select');
+          reader.replay(q);
+        }));
+        history.append(row);
+      }
+      root.append(history);
+    }
     root.append(boardSection());
     root.append(sideSection());
     root.append(doneSection());

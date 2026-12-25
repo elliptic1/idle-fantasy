@@ -135,7 +135,7 @@
 @keyframes qs-bob { 50% { translate: 0 var(--px); } }
 
 /* ---- page gems -------------------------------------------------------------------------------- */
-.qs-gems { flex: none; display: flex; justify-content: center; gap: calc(4 * var(--px)); padding: calc(2 * var(--px)) 0; }
+.qs-gems { color: var(--qs-ink); font: 700 var(--fs-s)/1 var(--font); flex: none; display: flex; justify-content: center; gap: calc(4 * var(--px)); padding: calc(2 * var(--px)) 0; }
 .qs-gem { width: calc(9 * var(--px)); height: calc(9 * var(--px)); background: linear-gradient(#b89868 0 40%, #a08050 40% 80%, #806038 80%); opacity: .7; }
 .qs-gem.is-read { opacity: 1; background: linear-gradient(#e05040 0 40%, #9a2020 40% 80%, #5a1010 80%); }
 .qs-gem.is-now { opacity: 1; background: linear-gradient(#fff0a0 0 30%, #f8d058 30% 60%, #d8a040 60% 85%, #a86c28 85%); animation: qs-glint 1.6s steps(1) infinite; }

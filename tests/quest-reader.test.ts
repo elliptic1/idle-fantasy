@@ -133,3 +133,28 @@ test('the quest state after reading matches the old dialogue box (readBeat per s
   assert.deepEqual(ns.sys.st.story.beats, os.sys.st.story.beats);
   assert.deepEqual(ns.sys.st.pendingBeats, os.sys.st.pendingBeats);
 });
+
+test('replaying a completed quest includes all stops and never consumes new story', () => {
+  const { sys, reader, saves } = setup();
+  const q = beatQuest('m9:intro')!;
+  const before = JSON.stringify(sys.st);
+  reader.replay(q);
+  assert.equal(beatQuest(reader.beat!.id), q);
+  const lines = [...q.intro, ...q.steps.flatMap(step => step.beat ?? []), ...q.outro];
+  assert.deepEqual(reader.beat!.lines, lines);
+  for (let i = 0; i < lines.length; i++) {
+    reader.revealed();
+    assert.equal(reader.tap(), i === lines.length - 1 ? 'done' : 'page');
+  }
+  assert.equal(reader.open, false);
+  reader.replay(q);
+  assert.equal(reader.skip(), 'skip');
+  reader.replay(q);
+  assert.equal(reader.dismiss(), 'closed');
+  assert.equal(JSON.stringify(sys.st), before);
+  assert.equal(saves(), 0);
+  reader.start(sys.nextBeat()!);
+  reader.skip();
+  assert.equal(saves(), 1);
+  assert.equal(sys.nextBeat()?.id, 'm1:intro');
+});

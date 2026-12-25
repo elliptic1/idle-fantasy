@@ -1791,9 +1791,9 @@ function buildScenes(kit: SceneKit): Card[] {
     { text: 'The world of Orrin is small. Walk far enough and you come home from the other side.', scene: planetScene, duration: 7500 },
     { text: 'For an age, the Starforge at its heart lit every road and warmed every blade.', scene: coreScene, duration: 7500 },
     { text: 'Then the forge-light dimmed. Mist rolled over the far regions, and strange beasts walked out of it.', scene: mistScene, duration: 7500 },
-    { text: 'Four friends from Sunpetal Downs set out with a bronze sword, a knife, a white staff and a crooked staff.', scene: heroesScene, duration: 7500 },
-    { text: 'Every battle teaches them something. Every coin can reforge their gear.', scene: forgeScene, duration: 7500 },
-    { text: 'They will keep walking, even while you rest. Watch over them.', scene: sunriseScene, duration: 7500 },
+    { text: 'In Sunpetal Downs, four friends packed for the road. A boy knocked twice on the other side of a wall.', scene: heroesScene, duration: 7500 },
+    { text: '“Still there?” It was a game he played with his big sister when the dark got too big.', scene: forgeScene, duration: 7500 },
+    { text: 'Mira knocked back once. “Here.” The four set out at dawn. They’ll keep walking while you rest.', scene: sunriseScene, duration: 7500 },
   ];
 }
 

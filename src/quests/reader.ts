@@ -6,7 +6,7 @@
 //     or the reader closes;
 //   - Skip marks the scene read (sys.readBeat + save) and closes;
 //   - Back (dismiss) closes without reading: the scene stays waiting in the Quests tab.
-import type { Beat } from './story';
+import type { Beat, MainQuest } from './story';
 
 export interface ReaderQuests { nextBeat(): Beat | null; readBeat(id: string): void }
 export interface ReaderView {
@@ -23,6 +23,7 @@ export type ReaderStep = 'reveal' | 'page' | 'scene' | 'done' | 'skip' | 'closed
 export class StoryReader {
   beat: Beat | null = null;
   line = 0;
+  private replaying = false;
   /** True while the page is still typing. */
   typing = false;
   constructor(private sys: ReaderQuests, private view: ReaderView) {}
@@ -30,7 +31,13 @@ export class StoryReader {
   get open() { return this.beat !== null; }
   get last() { return !!this.beat && this.line >= this.beat.lines.length - 1; }
 
-  start(b: Beat) {
+  /** Rebuild the whole quest from current text, including scenes added since an older save. */
+  replay(q: MainQuest) {
+    this.start({ id: `m${q.n}:replay`, lines: [...q.intro, ...q.steps.flatMap(s => s.beat ?? []), ...q.outro] }, true);
+  }
+
+  start(b: Beat, replaying = false) {
+    this.replaying = replaying;
     this.beat = b; this.line = 0; this.typing = true;
     this.view.show(b, 0, true);
   }
@@ -51,6 +58,11 @@ export class StoryReader {
       this.view.show(b, this.line, false);
       return 'page';
     }
+    if (this.replaying) {
+      this.beat = null;
+      this.view.close(false);
+      return 'done';
+    }
     this.sys.readBeat(b.id);
     this.view.save();
     const more = this.sys.nextBeat();
@@ -62,10 +74,12 @@ export class StoryReader {
 
   skip(): ReaderStep {
     if (!this.beat) return 'idle';
-    this.sys.readBeat(this.beat.id);
-    this.view.save();
+    if (!this.replaying) {
+      this.sys.readBeat(this.beat.id);
+      this.view.save();
+    }
     this.beat = null;
-    this.view.close(true);
+    this.view.close(!this.replaying);
     return 'skip';
   }
 

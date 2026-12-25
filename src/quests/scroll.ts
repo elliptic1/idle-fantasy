@@ -246,7 +246,8 @@ export function openStoryScroll(o: ScrollOpts): StoryScroll {
     gems.replaceChildren();
     gems.setAttribute('role', 'img');
     gems.setAttribute('aria-label', `Page ${line + 1} of ${beat.lines.length}`);
-    beat.lines.forEach((_, i) => gems.append(el('i', `qs-gem${i < line ? ' is-read' : i === line ? ' is-now' : ''}`)));
+    if (beat.lines.length > 8) gems.textContent = `${line + 1} / ${beat.lines.length}`;
+    else beat.lines.forEach((_, i) => gems.append(el('i', `qs-gem${i < line ? ' is-read' : i === line ? ' is-now' : ''}`)));
     gems.hidden = beat.lines.length < 2;
     next.focus({ preventScroll: true });
   }
