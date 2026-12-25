@@ -1,6 +1,7 @@
 // Todd, 2026-12-10: "What is that big status bar?" (the combined party HP pool under the heroes),
 // then "I don't need the overall party health meter at the bottom." The combined bar is gone in
-// every state (fight, wipe, walking hurt, full HP); each hero's own HP bar (party.ts) stays.
+// every state (fight, wipe, walking hurt, full HP); each hero's own HP bar (party.ts) stays
+// in fights only (Todd, 2026-12-24: "We don't need to see health bars between fights").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ function frame(w: any) { rects.length = 0; w.update(1 / 30, 0); w.draw(); return
 const pool = (rs: Rect[]) => rs.filter(r => r.color === POOL_TRACK);
 const heroBars = (rs: Rect[]) => rs.filter(r => r.color === HERO_TRACK && r.w === 12);
 
-test('walking hurt: no combined party bar, each hero shows its own HP bar', () => {
+test('walking hurt: no HP bars at all between fights', () => {
   const { g, w, W } = scene();
   // After a fight: the heroes' own HP as it ended (saved per hero, vitals.ts), handed to the renderer.
   const v = V.vitalsOf(g);
@@ -55,15 +56,15 @@ test('walking hurt: no combined party bar, each hero shows its own HP bar', () =
   for (let i = 0; i < 3; i++) frame(w);
   const rs = frame(w);
   assert.equal(pool(rs).length, 0, 'no party pool bar');
-  assert.equal(heroBars(rs).length, 4, 'four hero bars');
+  assert.equal(heroBars(rs).length, 0, 'no hero bars between fights');
 });
 
-test("walking: each hero's bar shows its own HP, does not recover by walking (2026-12-11 FF rules), full once healed", () => {
+test("walking: each hero keeps its own HP, does not recover by walking (2026-12-11 FF rules), full once healed", () => {
   const { g, w, W } = scene();
   const v = V.vitalsOf(g);
   v.hp.splice(0, 4, 0.5, 0.3, 0.6, 0.4); v.mp.fill(0); V.bagOf(g).potions = 0; V.syncPool(g);
   for (let i = 0; i < 30; i++) w.update(1 / 10, 0);
-  assert.deepEqual([...W.jobs.hp as number[]].map(h => +h.toFixed(3)), [0.5, 0.3, 0.6, 0.4], 'the bars are the heroes\' own HP, unchanged');
+  assert.deepEqual([...W.jobs.hp as number[]].map(h => +h.toFixed(3)), [0.5, 0.3, 0.6, 0.4], 'the heroes\' own HP, unchanged');
   V.restoreParty(g, { revive: true }); w.update(1 / 30, 0);
   assert.ok([...W.jobs.hp as number[]].every(h => h === 1), 'full once healed');
 });

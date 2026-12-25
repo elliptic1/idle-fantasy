@@ -1701,7 +1701,7 @@ export class World {
     else if (!this.resting && needsRest(g) && !this.inside) this.resting = true;
     if (this.resting) { if (campRest(g, dt)) this.resting = false; }   // at the fire nobody casts or drinks
     else for (const e of fieldCare(g, dt, this.careClock)) this.careEvent(e);
-    this.jobs.load(g);   // the bars under the heroes (and the next fight) follow each hero's own HP
+    this.jobs.load(g);   // the next fight starts from each hero's own HP
     if (this.afterWipe && !this.resting && !koCount(g)) this.afterWipe = false;
     if (this.clock >= this.nextHealCheck) { this.nextHealCheck = this.clock + 1; this.checkHealGoal(); }
   }
@@ -3621,7 +3621,7 @@ export class World {
         const c = campById(g.seed, q.id), here = c ? `Lv ${c.shown} camp` : 'Camp';
         const back = fallbackCamp(g.seed, g.world!, q.id);
         this.signals.sound(st.fresh ? 'region' : 'heal');
-        // A known camp's rest is routine: the full HP bars show it, no popup. A new checkpoint is news.
+        // A known camp's rest is routine: the heal sound says it, no popup. A new checkpoint is news.
         if (st.fresh) this.signals.toast({ title: `Checkpoint: ${q.name}`, detail: `${here} · fully rested. A wipe nearby brings the party back here${back ? `; a free warp falls back to ${back.name}` : ''}.${st.next ? ` Scouts speak of ${st.next.name} further out.` : ''}`, tone: 'region' });
         break;
       }

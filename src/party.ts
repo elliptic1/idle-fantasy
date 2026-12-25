@@ -1008,8 +1008,6 @@ export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: Facing, clock
   const pose = idleOn[i] || clock === 0 ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : POSE.WALK + walkFrame(clock + i / 11);
   box(ctx, '#00000038', -6, -1, 12, 3);
   drawTurned(ctx, g, i, { face, pose, lift: 0, dx: 0 }, adult, dress, adult ? -37 : -34);
-  const hp = shownHeroHp(i);
-  if (hp < 0.995) hpBar(ctx, hp);
 }
 /** Draw hero i at the current origin (feet), with gear and its turn animation. */
 export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clock: number) {
@@ -1053,7 +1051,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     const act = (b || retAge[i] >= 0 ? runAct(i, wType) : null) ?? ((victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine && !swapping ? danceAct(i) : null);
     if (act) {
       drawTurned(ctx, g, i, act, adult, dress, headH);
-      if (b || hpShown < 0.995) hpBar(ctx, hpShown);
+      if (b) hpBar(ctx, hpShown);
       return;
     }
   }
@@ -1360,7 +1358,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     shotY[i] = t.b * lx + t.d * ly + t.f;
   }
   ctx.restore();
-  if (b || hpShown < 0.995) hpBar(ctx, hpShown);
+  if (b) hpBar(ctx, hpShown);
 }
 
 /** GB-136: hero i facing any way (walker: gear-aware, four directions), with the anchors drawHero sets. */
@@ -1377,7 +1375,7 @@ function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean,
   ctx.restore();
 }
 
-/** Small HP bar under a hero's feet (shown in battle, and while walking until healed). */
+/** Small HP bar under a hero's feet (in battle only: Todd 2026-12-24). */
 function hpBar(ctx: Ctx, f: number) {
   if (shadowPass) return;   // a hero's shadow is the hero, not the bar under its feet
   box(ctx, ink, -7, 2, 14, 4);
