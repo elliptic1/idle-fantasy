@@ -5516,7 +5516,7 @@ export class World {
     this.reveal({ tier, chestTier, reward: { kind: 'item', icon: item(g, slot, row, false), name, note: full.length <= 40 ? full : note }, to: 'gear', p: at, card });
   }
 
-  /** t423u: about one chest in a hundred also holds a Purple Gem (a sparkle and a callout). */
+  /** t423u: about one chest in eight (economy.GEM_CHEST_CHANCE) also holds a Purple Gem (a sparkle and a callout). */
   private gemChest() {
     const g = this.game;
     if (hash(g.seed, g.chests, 71) % 10_000 >= GEM_CHEST_CHANCE * 10_000) return;

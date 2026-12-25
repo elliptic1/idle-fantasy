@@ -2384,8 +2384,8 @@ function showGems(refreeze = panel !== 'gems') {
     dyePick = null;
   }
   const intro = shop.state === 'web'
-    ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you start with a few, find one in a rare chest, and get one per chapter boss.'
-    : 'Purple Gems pay for warps and a few conveniences. Gold comes from chests and quests; gems come from gem packs, a rare chest and each chapter boss.';
+    ? 'Purple Gems pay for warps and a few conveniences. Gem packs can be bought in the Android app; on the web you start with a few, find one in some chests, and get one per chapter boss.'
+    : 'Purple Gems pay for warps and a few conveniences. Gold comes from chests and quests; gems come from gem packs, some chests and each chapter boss.';
   content.append(gemBar(), node('p', 'panel-meta shop-intro', intro));
   const packsHead = node('h2', 'hero-label', 'Gem packs');
   packsHead.id = HURRY_GET_GEMS.anchor;

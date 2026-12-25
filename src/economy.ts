@@ -517,8 +517,13 @@ export function chestGold(g: Game, mult = 1) {
  * the gentle t423u cost curve the full reward bonus (up to ~25x late) would snowball the Armory.
  */
 export const chestBonus = (g: Game) => (1 + 0.2 * perk(g, 0)) * (1 + 0.25 * Math.log2(Math.max(1, rewardBonus(g))));
-/** Chance a chest also holds a Purple Gem (t423u). */
-export const GEM_CHEST_CHANCE = 0.01;
+/**
+ * Chance a chest also holds a Purple Gem (t423u). It was 0.01 when the party opened a chest a minute:
+ * a gem every hour or two of play. Since chests moved to ruins, dungeons and lairs (2026-12-14) it opens
+ * about five an hour, and 0.01 was a gem every twenty hours: the headless World found none in six hours
+ * (2026-12-25). One chest in eight is the old gem every hour or two.
+ */
+export const GEM_CHEST_CHANCE = 0.12;
 
 export const TRAVEL = 3.2;      // seconds of walking between encounters
 export const BIG_CHANCE = 0.18;
