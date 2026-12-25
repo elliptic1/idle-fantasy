@@ -24,6 +24,9 @@ import java.util.Iterator;
  * Params are already validated and trimmed to GA4 limits in TypeScript; this class only converts
  * JSON to a Bundle. If google-services.json was missing at build time Firebase is not initialised
  * and every call resolves as a no-op. No user id, no advertising id (see AndroidManifest.xml).
+ *
+ * Automated Test Lab / emulator traffic is fully suppressed (collection disabled + event no-op) so
+ * Pre-Launch Report farms do not inflate GA4 first_open / activeUsers.
  */
 @CapacitorPlugin(name = "IdleAnalytics")
 public class AnalyticsPlugin extends Plugin {
@@ -33,6 +36,8 @@ public class AnalyticsPlugin extends Plugin {
     private boolean debug;
     /** Manifest firebase_analytics_collection_deactivated (true for release builds without -Panalytics=on). */
     private boolean deactivated;
+    /** Non-empty when this install looks like Test Lab / a test harness / an emulator. */
+    private String testEnvironmentReason = TestEnvironment.REASON_NONE;
 
     @Override
     public void load() {
@@ -44,9 +49,15 @@ public class AnalyticsPlugin extends Plugin {
         } catch (Exception e) {
             deactivated = false;
         }
+        testEnvironmentReason = TestEnvironment.suppressReason(getContext());
         try {
             if (!FirebaseApp.getApps(getContext()).isEmpty()) {
                 analytics = FirebaseAnalytics.getInstance(getContext());
+                if (!testEnvironmentReason.isEmpty()) {
+                    // Belt-and-suspenders with IdleFantasyApp: keep collection off and refuse re-enable.
+                    analytics.setAnalyticsCollectionEnabled(false);
+                    if (debug) Log.d(TAG, "suppressed test environment: " + testEnvironmentReason);
+                }
             } else {
                 Log.w(TAG, "Firebase not configured (no google-services.json); analytics disabled");
             }
@@ -61,6 +72,8 @@ public class AnalyticsPlugin extends Plugin {
         ret.put("available", analytics != null);
         ret.put("debug", debug);
         ret.put("deactivated", deactivated);
+        ret.put("testEnvironment", !testEnvironmentReason.isEmpty());
+        ret.put("testEnvironmentReason", testEnvironmentReason);
         call.resolve(ret);
     }
 
@@ -68,10 +81,12 @@ public class AnalyticsPlugin extends Plugin {
     public void logEvent(PluginCall call) {
         String name = call.getString("name");
         if (name == null || name.isEmpty()) { call.reject("name required"); return; }
-        if (analytics != null) {
+        if (analytics != null && testEnvironmentReason.isEmpty()) {
             Bundle b = toBundle(call.getObject("params", new JSObject()));
             analytics.logEvent(name, b);
             if (debug) Log.d(TAG, "logEvent " + name + " " + b);
+        } else if (debug && !testEnvironmentReason.isEmpty()) {
+            Log.d(TAG, "logEvent suppressed (" + testEnvironmentReason + ") " + name);
         }
         call.resolve();
     }
@@ -81,7 +96,7 @@ public class AnalyticsPlugin extends Plugin {
         String name = call.getString("name");
         if (name == null || name.isEmpty()) { call.reject("name required"); return; }
         String value = call.getData().isNull("value") ? null : call.getString("value");
-        if (analytics != null) {
+        if (analytics != null && testEnvironmentReason.isEmpty()) {
             analytics.setUserProperty(name, value);
             if (debug) Log.d(TAG, "setUserProperty " + name + "=" + value);
         }
@@ -91,7 +106,11 @@ public class AnalyticsPlugin extends Plugin {
     @PluginMethod
     public void setEnabled(PluginCall call) {
         Boolean on = call.getBoolean("enabled", true);
-        if (analytics != null) analytics.setAnalyticsCollectionEnabled(on != null && on);
+        if (analytics != null) {
+            // Never re-enable collection on a detected test farm (setting is persisted by Firebase).
+            boolean enable = on != null && on && testEnvironmentReason.isEmpty();
+            analytics.setAnalyticsCollectionEnabled(enable);
+        }
         call.resolve();
     }
 

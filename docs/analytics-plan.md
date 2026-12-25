@@ -313,6 +313,7 @@ No IDFA (IdentitySupport not linked) and no IDFV (`GOOGLE_ANALYTICS_IDFV_COLLECT
 - Release (`com.tbse.idlefantasy`): Firebase stays **deactivated** (`firebase_analytics_collection_deactivated=true`, no collection, no network) unless built with `-Panalytics=on`. **On since 2026-12-13** (Todd): play-internal.yml builds with `VITE_ANALYTICS=1` and `-Panalytics=on`; the privacy policy describing it went live first (main 1a2c36a). The Play Console Data safety answers (§10) still have to be entered by hand.
 - Web: `VITE_ANALYTICS=1` (gtag, `G-RLHQX3N823`).
 - In GA: link the Play app to Firebase (Project settings → Integrations → Google Play) so `in_app_purchase` revenue arrives.
+- **Test Lab / Pre-Launch / emulator / Simulator / WebDriver traffic is fully suppressed in-app** (not tagged). See **docs/analytics.md → Automated / test traffic** for detectors, verification, and GA4 Comparisons to hide historical `IN2025` / `(not set)` / owner-device noise.
 
 ## 12. BigQuery export (optional)
 

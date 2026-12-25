@@ -9,13 +9,21 @@ import { ANALYTICS_ENABLED, WEB_MEASUREMENT_ID, WEB_SEND_IN_DEV } from './config
 export { ANALYTICS_ENABLED } from './config';
 import { GameAnalytics, type KeyValueStore } from './game';
 import type { CleanParams } from './taxonomy';
+import { webSuppressReason } from './testEnvironment';
 
 export { EVENT_CATALOG } from './catalog';
 export { bridgeWorldEvents, WORLD_EVENT_MAP, GameAnalytics, questSink, jobsSink } from './game';
 export type { BusLike, Probe, FightFacts, FightEnd } from './game';
+export { webSuppressReason, shouldSuppressWebAnalytics } from './testEnvironment';
 
 interface IdleAnalyticsPlugin {
-  info(): Promise<{ available: boolean; debug: boolean; deactivated?: boolean }>;
+  info(): Promise<{
+    available: boolean;
+    debug: boolean;
+    deactivated?: boolean;
+    testEnvironment?: boolean;
+    testEnvironmentReason?: string;
+  }>;
   logEvent(o: { name: string; params: CleanParams }): Promise<void>;
   setUserProperty(o: { name: string; value: string | null }): Promise<void>;
   setEnabled(o: { enabled: boolean }): Promise<void>;
@@ -92,11 +100,21 @@ export function whenAnalyticsLive(fn: () => void) { if (analyticsLive) fn(); els
 if (platform === 'android' || platform === 'ios') {
   // Native side decides: Android manifest firebase_analytics_collection_deactivated per variant,
   // iOS Info.plist FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED (Debug yes, Release no).
+  // Test Lab / Simulator / XCTest: plugin keeps collection off; we treat the install as not live.
   core.setBackend(nativeBackend());
   registerPlugin<IdleAnalyticsPlugin>('IdleAnalytics').info()
     .then(i => {
       if (i.debug && !debugFlag) core.setDebug(true);
       analytics.setDebugBuild(i.debug);
+      const testEnv = !!(i.testEnvironment || (i.testEnvironmentReason && i.testEnvironmentReason.length > 0));
+      if (testEnv) {
+        core.setEnabled(false);
+        analyticsLive = false;
+        if (debugFlag || i.debug) {
+          console.debug('[analytics] suppressed test environment', i.testEnvironmentReason || 'native');
+        }
+        return;
+      }
       analyticsLive = i.available && !i.deactivated;
       if (analyticsLive) onLive?.();
     })
@@ -104,8 +122,13 @@ if (platform === 'android' || platform === 'ios') {
 } else if (!ANALYTICS_ENABLED) {
   if (debugFlag) console.debug('[analytics] web: disabled at build time (set VITE_ANALYTICS=1 to enable)');
 } else if (platform === 'web' && WEB_MEASUREMENT_ID && (!dev || WEB_SEND_IN_DEV) && typeof document !== 'undefined') {
-  core.setBackend(gtagBackend(WEB_MEASUREMENT_ID, urlFlag('analytics_debug') || dev));
-  analyticsLive = true;
+  const suppress = webSuppressReason(typeof navigator !== 'undefined' ? navigator : null);
+  if (suppress) {
+    if (debugFlag) console.debug('[analytics] web: suppressed automated client', suppress);
+  } else {
+    core.setBackend(gtagBackend(WEB_MEASUREMENT_ID, urlFlag('analytics_debug') || dev));
+    analyticsLive = true;
+  }
 } else if (debugFlag) {
   console.debug(`[analytics] no backend for platform "${platform}"${WEB_MEASUREMENT_ID ? ' (dev: console only)' : ' (no WEB_MEASUREMENT_ID)'}`);
 }
