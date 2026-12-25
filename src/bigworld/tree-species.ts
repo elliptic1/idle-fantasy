@@ -190,7 +190,7 @@ export function pickSpecies(s: TreeSite): Species {
 }
 
 /** Water, rock, snow and flower tiles counted around a tree (TreeSite.water/rock/snow/flowers). */
-export const WET_TILE = new Uint8Array(16), ROCK_TILE = new Uint8Array(16);
+export const WET_TILE = new Uint8Array(17), ROCK_TILE = new Uint8Array(17);
 WET_TILE[Tile.Sea] = WET_TILE[Tile.Shallows] = WET_TILE[Tile.River] = WET_TILE[Tile.Ford] = WET_TILE[Tile.Marsh] = 1;
 ROCK_TILE[Tile.Mountain] = ROCK_TILE[Tile.Cliff] = 1;
 /** Places whose surroundings grow twisted and dead trees. */

@@ -41,10 +41,10 @@ export interface WildChunk {
 export type ChunkSource = (face: number, cx: number, cy: number) => WildChunk;
 
 /** Ground animals may stand here (by tile id): open ground, woods, flowers, sand, snow. */
-export const GROUND_OK = new Uint8Array(16);
+export const GROUND_OK = new Uint8Array(17);
 for (const t of [Tile.Ground, Tile.Forest, Tile.Flowers, Tile.Sand, Tile.Snow]) GROUND_OK[t] = 1;
 /** Ducks and swans may swim here: shallows and rivers (never the open sea). */
-export const SWIM_OK = new Uint8Array(16);
+export const SWIM_OK = new Uint8Array(17);
 for (const t of [Tile.Shallows, Tile.River]) SWIM_OK[t] = 1;
 /** Steepest ground a grazer stands on: altitude change to a neighbour, in quarter tiles (0.5 tile per tile). */
 export const STEEP_Q = 2;

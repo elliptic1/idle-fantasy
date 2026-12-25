@@ -7,10 +7,10 @@
 //   - snow by altitude: cover thickens toward the peaks instead of following tile edges;
 //   (switchback trails are real ground now: gen.ts trailHeight regrades them into the heightmap.)
 // Impassable Mountain and Cliff tiles are never terraced: they stay sheer rock faces.
-import { Tile } from './gen';
+import { Tile, TILE_KINDS } from './gen';
 
 /** Walkable land that terraces on a steep slope (by tile id). Trails (Road) never do: they are graded. */
-export const CLIMB = new Uint8Array(16);
+export const CLIMB = new Uint8Array(TILE_KINDS);
 for (const t of [Tile.Ground, Tile.Forest, Tile.Flowers, Tile.Sand, Tile.Snow, Tile.Marsh]) CLIMB[t] = 1;
 
 /** Ledge height (tiles). */

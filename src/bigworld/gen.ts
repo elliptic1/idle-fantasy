@@ -15,6 +15,7 @@ import { angle, cross, dot, FACES, fromFace, N, norm, RADIUS, SCALE, tileCenter,
 import { castleIn, placesInChunk, placesInRegion } from './places';
 import { inMoat, nearMoat } from './ember-isle';
 import { landmarkSpec } from './landmarks';
+import { formationLook, FORM_R, pickFormation, SEA_FORM } from './formations';
 import { seaKey, SEA_KINDS, seaLook, seaOnLand } from './sea3d';
 import { codeAt, MAX_EXT, peekStructure, stamp, structExt, STRUCT_KINDS, STRUCT_REACH, structureOf, type RawTerrain, type Structure } from './structures';
 
@@ -23,14 +24,14 @@ export const CHUNKS_PER_FACE = N / CHUNK;
 export const SAFE_RADIUS = 6;
 
 /** Wall (huge landmarks, 2026-12-12): the stamped footprint of a town's or castle's walls, towers and buildings (structures.ts). */
-export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8, Snow: 9, Marsh: 10, River: 11, Ford: 12, Bridge: 13, Lava: 14, Wall: 15 } as const;
+export const Tile = { Ground: 0, Road: 1, Shallows: 2, Sea: 3, Mountain: 4, Forest: 5, Flowers: 6, Sand: 7, Cliff: 8, Snow: 9, Marsh: 10, River: 11, Ford: 12, Bridge: 13, Lava: 14, Wall: 15, Quicksand: 16 } as const;
 export type Tile = typeof Tile[keyof typeof Tile];
-export const TILE_KINDS = 16;
+export const TILE_KINDS = 17;
 /**
  * Impassable: mountains, cliffs, river water (cross at fords and bridges; design §2.5.2) and lava
  * (lava fields, 2026-12-12: pools, flows and the rivers of a lava region). Open water is crossed by boat.
  */
-export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1]);
+export const BLOCKED = new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0]);
 /** Terrain used for party navigation. The raw classes still describe what is drawn and built on. */
 export function partyTile(t: number, altitude: number): number {
   if (t === Tile.River) return Tile.Ford;
@@ -38,9 +39,9 @@ export function partyTile(t: number, altitude: number): number {
   if (t === Tile.Cliff || (t === Tile.Mountain && altitude < 43)) return Tile.Ground;
   return t;
 }
-export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+export const WATER = new Uint8Array([0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 /** Walking speed factor per tile (design §2.5.2). */
-export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 0.45, 0.45, 1, 1, 1]);
+export const TILE_SPEED = new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.75, 0.45, 0.45, 1, 1, 1, 0.45]);
 
 // Tuned with tools/planet-stats.ts: ~40% ocean, ~6% of land impassable, ~8% Dread.
 export const OCEAN_SHARE = 0.4;
@@ -493,6 +494,12 @@ export function tileAt(seed: number, face: number, i: number, j: number): Tile {
   const list = structsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
   return list.length ? stampOne(list, face, i, j, t) : t;
 }
+/** tileAt before the natural formations: field camps are placed on it, and the formations keep clear of them. */
+export function placedTileAt(seed: number, face: number, i: number, j: number): Tile {
+  const t = rawTileAt(seed, face, i, j);
+  const list = placedStructsOfChunk(seed, face, Math.floor(i / CHUNK), Math.floor(j / CHUNK));
+  return list.length ? stampOne(list, face, i, j, t) : t;
+}
 /** Terrain of tile (face, i, j) with the catalog's towns and castles stamped but not the landmarks (whose spots it decides). */
 function catalogTileAt(seed: number, face: number, i: number, j: number): Tile {
   const t = rawTileAt(seed, face, i, j);
@@ -518,6 +525,7 @@ export function rawTileAt(seed: number, face: number, i: number, j: number): Til
     relief(seed, face, i, j, u, th === th ? trailGround(hh, th, sl) : hh, fc, d3u, d3v, pl.seaLevel, sh, true);
     u = relT; relRan = true;
   }
+  if (QUICK_OK[u] && quickAt(seed, face, i, j)) u = Tile.Quicksand;
   return moltenSea(seed, p, u);
 }
 
@@ -552,9 +560,17 @@ export function wetAt(seed: number, p: V3): boolean {
 /** Altitude (tiles) of tile (face, i, j). */
 export function altitudeAt(seed: number, face: number, i: number, j: number) {
   const h = naturalAltitude(seed, face, i, j);
-  if (aridLow(aridAt(seed, face, i, j, relW))) return h;
+  if (aridLow(aridAt(seed, face, i, j, relW))) return h + rollAt(seed, face, i, j);
   relRan = false;
   rawTileAt(seed, face, i, j);   // runs relief on the tile before it (sets relA) unless at sea
+  return relRan ? relA + (relB ? rollAt(seed, face, Math.floor(relB.x), Math.floor(relB.y)) : rollAt(seed, face, i, j)) : h;
+}
+/** altitudeAt without the rolling ground: for the long-range planners, which look far past where the rivers are worked out. */
+export function broadAltitudeAt(seed: number, face: number, i: number, j: number) {
+  const h = naturalAltitude(seed, face, i, j);
+  if (aridLow(aridAt(seed, face, i, j, relW))) return h;
+  relRan = false;
+  rawTileAt(seed, face, i, j);
   return relRan ? relA : h;
 }
 /** altitudeAt before the canyons and buttes. */
@@ -1255,6 +1271,7 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   let h = altitudeOf(e, ridge, pass, pl.seaLevel, summitKeep(seed, pl.seaLevel, skyOne, p));
   const cw = pb.find(b => b.pal === BIOME.Canyon)?.w ?? 0;
   if (cw >= PLATEAU_W) h += canyonFar(seed, face, ci * SKY_CELL, cj * SKY_CELL, h, cw);
+  h += rollFar(seed, p, pb, skyOne, pl.seaLevel);
   const snow = h > snowLine(climateLat(seed, p), moist);
   const forest = !mountain && !snow && moist > 0.575;
   if (forest) h += 4;
@@ -1722,12 +1739,15 @@ const ARID_G = 8;
 const aridW = new Map<number, Float32Array>();
 let aridSeed = NaN;
 function aridCaches(seed: number) {
-  if (seed !== aridSeed) { aridW.clear(); canyonLat.clear(); canyonKeepCache.clear(); butteCache.clear(); aridSeed = seed; }
+  if (seed !== aridSeed) { aridW.clear(); canyonLat.clear(); canyonKeepCache.clear(); butteCache.clear(); rollCache.clear(); quickCache.clear(); aridSeed = seed; }
 }
-/** Canyon, red rock and desert weights of a palette blend. */
+/** Canyon, red rock and desert weights of a palette blend, then (LOOK_N long) its hill and dune heights and quicksand weight (rolling ground, below). */
 function aridOf(bl: Iterable<{ pal: number; w: number }>, out: Float32Array) {
-  out[0] = out[1] = out[2] = 0;
-  for (const b of bl) if (b.pal === BIOME.Canyon) out[0] = b.w; else if (b.pal === BIOME.RedRock) out[1] = b.w; else if (b.pal === BIOME.Desert) out[2] = b.w;
+  out.fill(0);
+  for (const b of bl) {
+    if (b.pal === BIOME.Canyon) out[0] = b.w; else if (b.pal === BIOME.RedRock) out[1] = b.w; else if (b.pal === BIOME.Desert) out[2] = b.w;
+    if (out.length > 3) { out[3] += b.w * ROLL_HILL[b.pal]; out[4] += b.w * ROLL_DUNE[b.pal]; if (b.pal === BIOME.Desert || b.pal === BIOME.Swamp) out[5] += b.w; }
+  }
   return out;
 }
 function aridGrid(seed: number, face: number, gi: number, gj: number) {
@@ -1735,7 +1755,7 @@ function aridGrid(seed: number, face: number, gi: number, gj: number) {
   const key = (face * 131072 + gi) * 131072 + gj;
   let v = aridW.get(key);
   if (!v) {
-    v = aridOf(paletteBlend(seed, fromFace(face, gi * ARID_G, gj * ARID_G)), new Float32Array(3));
+    v = aridOf(paletteBlend(seed, fromFace(face, gi * ARID_G, gj * ARID_G)), new Float32Array(LOOK_N));
     if (aridW.size >= 65536) aridW.clear();
     aridW.set(key, v);
   }
@@ -1843,6 +1863,8 @@ function keepFade(seed: number, face: number, i: number, j: number) {
 
 /** relief()'s result: the tile, its altitude (tiles) and the plateau's lift there (lakes lie that much higher). */
 let relT: Tile = Tile.Ground, relA = 0, relUp = 0, relRan = false;
+/** The butte the last relief() tile belongs to: its flat top is lifted by the rolling ground at its middle. */
+let relB: Butte | null = null;
 const relW = new Float32Array(3);
 /**
  * Canyons and buttes over tile (face, i, j) of type t (after landform) and altitude h (trails regraded),
@@ -1852,6 +1874,7 @@ const relW = new Float32Array(3);
 function relief(seed: number, face: number, i: number, j: number, t: Tile, h: number, f: ArrayLike<number>, d3u: number, d3v: number, sea: number, sh: Shape, buttes: boolean) {
   const w = aridAt(seed, face, i, j, relW), w0 = w[0], w1 = w[1], w2 = w[2], f3 = f[3], ranged = inRange(f, sea, sh);
   let rt = t, ra = h, up = 0;
+  relB = null;
   // Red rock and canyon country is dry: no closed forest (its few trees are flora.ts props).
   if (rt === Tile.Forest && w0 + w1 > 0.45) rt = Tile.Ground;
   if (w0 >= PLATEAU_W) {
@@ -1876,7 +1899,7 @@ function relief(seed: number, face: number, i: number, j: number, t: Tile, h: nu
   }
   if (buttes && !aridLow(w) && !BLOCKED[rt] && !WATER[rt]) {
     const b = butteAt(seed, face, i, j, w0 * BUTTE_DENS[0] + w1 * BUTTE_DENS[1] + w2 * BUTTE_DENS[2]);
-    if (b && inButte(seed, b, i + 0.5, j + 0.5)) { rt = Tile.Cliff; ra = b.top; }
+    if (b && inButte(seed, b, i + 0.5, j + 0.5)) { rt = Tile.Cliff; ra = b.top; relB = b; }
   }
   relT = rt; relA = ra; relUp = up;
 }
@@ -2011,6 +2034,135 @@ function canyonFar(seed: number, face: number, i: number, j: number, h: number, 
 }
 
 // ---- chunks ------------------------------------------------------------------------------
+// ---- rolling ground (Todd 2026-12-24: "Make the landscape more interesting ... valleys, quicksand, hills, deserts") ----
+// Between the ranges the land was nearly flat. A gentle relief is added to the altitude only, never to the
+// tile classes, so no place, camp, road, river or saved spot moves:
+//   hills: rounded, tens of tiles across, highest in the steppe and the high country;
+//   valleys: the hills fall away toward every river and lake, so the water runs along valley floors;
+//   dunes: long crests across the desert with a gentle windward and a steeper lee side.
+// It fades to nothing at the coast, on the ranges (their trails keep their heights), and round every
+// place, camp, spring, formation and home. It only ever adds height, and its slopes stay walkable
+// (tests/landscape.test.ts). Worked out on the terrain lattice, so a tile and its chunk agree.
+/** Hill and dune heights (tiles) per biome palette (BIOME order). */
+const ROLL_HILL = [10, 9, 0, 0, 8, 0, 4, 15, 13, 9, 9, 0, 0, 13, 8];
+const ROLL_DUNE = [0, 0, 8, 0, 1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/** Look weights kept per blend-grid point (aridOf). */
+const LOOK_N = 6;
+/** Distance (tiles) over which the hills rise from a place's or a formation's level ground. */
+const ROLL_FADE = 26;
+const rollCache = new Map<number, number>();
+const HILL_SCALE = 95, DUNE_LEN = 46;
+/** Hill and dune shape (0..1 each) at p. */
+const hillShape = (seed: number, p: V3) => band01((fbm3(seed ^ 0x4111, p[0] * RADIUS / HILL_SCALE, p[1] * RADIUS / HILL_SCALE, p[2] * RADIUS / HILL_SCALE, 2) - 0.36) / 0.26);
+function duneShape(seed: number, p: V3) {
+  const x = p[0] * RADIUS, y = p[1] * RADIUS, z = p[2] * RADIUS;
+  // The wind blows along a fixed slanted axis; the noise bends the crests and breaks them up.
+  const s = (x * 0.62 + y * 0.48 + z * 0.62) / DUNE_LEN + 3 * fbm3(seed ^ 0xd00e, x / 150, y / 150, z / 150, 2), t = s - Math.floor(s);
+  const w = t < 0.62 ? band01(t / 0.62) : 1 - band01((t - 0.62) / 0.38);
+  return w * (0.35 + 0.65 * band01((fbm3(seed ^ 0xd00f, x / 90, y / 90, z / 90, 2) - 0.32) / 0.3));
+}
+/** How much of the relief the land carries by its fields: none at the coast or on a range. */
+const rollLand = (f: ArrayLike<number>, sea: number) => band01((f[0] - sea - 0.012) / 0.035) * (1 - band01((f[1] - 0.5) / 0.2) * band01((f[2] - 0.34) / 0.07));
+const rollF = new Float32Array(NF);
+function rollPoint(seed: number, face: number, li: number, lj: number) {
+  aridCaches(seed);
+  const key = (face * 262144 + li) * 262144 + lj, hit = rollCache.get(key);
+  if (hit !== undefined) return hit;
+  let h = 0;
+  const i = li * LATTICE, j = lj * LATTICE, gi = Math.floor(i / ARID_G), gj = Math.floor(j / ARID_G), u = i / ARID_G - gi, v = j / ARID_G - gj;
+  const a = aridGrid(seed, face, gi, gj), b = u ? aridGrid(seed, face, gi + 1, gj) : a, c = v ? aridGrid(seed, face, gi, gj + 1) : a, d = u && v ? aridGrid(seed, face, gi + 1, gj + 1) : u ? b : c;
+  const look = (k: number) => (a[k] * (1 - u) + b[k] * u) * (1 - v) + (c[k] * (1 - u) + d[k] * u) * v;
+  const hill = look(3), dune = look(4);
+  if (hill + dune > 0.05) {
+    latticeCached(seed, face, li, lj, rollF, 0);
+    let k = rollLand(rollF, planet(seed).seaLevel);
+    if (k > 0) k *= rollOpen(seed, face, i, j);
+    if (k > 0) {
+      const p = fromFace(face, i, j);
+      h = k * ((hill > 0.05 ? hill * hillShape(seed, p) : 0) + (dune > 0.05 ? dune * duneShape(seed, p) : 0));
+    }
+  }
+  if (rollCache.size >= 65536) rollCache.clear();
+  rollCache.set(key, h);
+  return h;
+}
+/** Tiles from face point (i, j) to the nearest kept ground of a place, camp, spring, lair or home (canyonKeeps), less its radius. */
+function keepDist(seed: number, face: number, i: number, j: number) {
+  const a = Math.min(N - 1, i), b = Math.min(N - 1, j), p = tileCenter(face, a, b);
+  let d = Infinity;
+  for (const [q, r] of canyonKeeps(seed, face, Math.floor(a / CHUNK), Math.floor(b / CHUNK))) d = Math.min(d, angle(p, q) * RADIUS - r);
+  return d;
+}
+/** 0 at places, water, formations and quicksand, 1 out in the open. */
+function rollOpen(seed: number, face: number, i: number, j: number) {
+  let k = band01(keepDist(seed, face, i, j) / ROLL_FADE);
+  if (!k) return 0;
+  const cx = Math.min(CHUNKS_PER_FACE - 1, Math.floor(i / CHUNK)), cy = Math.min(CHUNKS_PER_FACE - 1, Math.floor(j / CHUNK));
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    const s = formSpot(seed, face, x, y);
+    if (s) k *= band01((Math.hypot(i - s.i, j - s.j) - FORM_R + 4) / ROLL_FADE);
+  }
+  const qi = Math.floor(i / QUICK_CELL), qj = Math.floor(j / QUICK_CELL);
+  for (let y = qj - 1; y <= qj + 1; y++) for (let x = qi - 1; x <= qi + 1; x++) {
+    const q = quickPool(seed, face, x, y);
+    if (q) k *= band01((Math.hypot(i - q.x, j - q.y) - q.ext - 1) / 14);
+  }
+  // The valleys: as landform() lays the water, its meanders included.
+  const wf = waterOf(seed, face, cx, cy);
+  const x = i + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y = j + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
+  let d = Infinity;
+  for (const l of wf.lakes) d = Math.min(d, Math.hypot(x - l.x, y - l.y) - l.r * 1.2);
+  for (const rv of wf.rivers) {
+    const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, t = Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / (vx * vx + vy * vy || 1)));
+    d = Math.min(d, Math.hypot(x - rv.ax - vx * t, y - rv.ay - vy * t) - rv.w / 2);
+  }
+  return k * band01((d - 2) / 24);
+}
+/** Height (tiles) the rolling ground adds at tile (face, i, j). */
+export function rollAt(seed: number, face: number, i: number, j: number) {
+  const x = (i + 0.5) / LATTICE, y = (j + 0.5) / LATTICE, li = Math.floor(x), lj = Math.floor(y), u = x - li, v = y - lj;
+  return (rollPoint(seed, face, li, lj) * (1 - u) + rollPoint(seed, face, li + 1, lj) * u) * (1 - v)
+    + (rollPoint(seed, face, li, lj + 1) * (1 - u) + rollPoint(seed, face, li + 1, lj + 1) * u) * v;
+}
+/** The rolling ground of the far field (skyCell): the hills, and the dunes' mean height; no valleys or places looked up. */
+function rollFar(seed: number, p: V3, pb: { pal: number; w: number }[], f: ArrayLike<number>, sea: number) {
+  let hill = 0, dune = 0;
+  for (const b of pb) { hill += b.w * ROLL_HILL[b.pal]; dune += b.w * ROLL_DUNE[b.pal]; }
+  if (hill + dune < 0.05) return 0;
+  return rollLand(f, sea) * ((hill > 0.05 ? hill * hillShape(seed, p) : 0) + dune * 0.35);
+}
+
+// Quicksand: now and then a patch of it in the deserts and the fens. Walkable but slow (TILE_SPEED), the
+// party sinks to the waist (water.ts), and the planners would rather go round (path.ts TILE_COST). It never
+// takes a road, and keeps off places as the rolling ground does.
+const QUICK_CELL = 56, QUICK_W = 0.8;
+const QUICK_OK = new Uint8Array(TILE_KINDS);
+for (const t of [Tile.Ground, Tile.Flowers, Tile.Sand, Tile.Marsh]) QUICK_OK[t] = 1;
+const quickCache = new Map<number, Pool | null>();
+function quickPool(seed: number, face: number, ci: number, cj: number): Pool | null {
+  if (ci < 0 || cj < 0) return null;
+  aridCaches(seed);
+  const key = (face * 40000 + ci) * 40000 + cj, hit = quickCache.get(key);
+  if (hit !== undefined) return hit;
+  const h = ihash(seed ^ 0x9c5a, face * 40000 + ci, cj), r01 = (k: number) => u01(ihash(h, k, 0x9c));
+  let q: Pool | null = null;
+  if (r01(1) < 0.8) {
+    const x = (ci + 0.5) * QUICK_CELL + (r01(2) - 0.5) * 24, y = (cj + 0.5) * QUICK_CELL + (r01(3) - 0.5) * 24, a = r01(4) * Math.PI;
+    const half = r01(5) * 2.5, r = 2.6 + r01(6) * 2.2, i = Math.floor(x), j = Math.floor(y);
+    if (i < N && j < N && aridGrid(seed, face, Math.floor(i / ARID_G), Math.floor(j / ARID_G))[5] >= QUICK_W && keepDist(seed, face, i, j) > 10) {
+      q = { x, y, ax: Math.cos(a), ay: Math.sin(a), half, r, ext: half + r * 1.2 + 0.75, salt: h & 0xffffff };
+    }
+  }
+  if (quickCache.size >= 16384) quickCache.clear();
+  quickCache.set(key, q);
+  return q;
+}
+/** Is tile (face, i, j) in a patch of quicksand (where its ground allows)? */
+function quickAt(seed: number, face: number, i: number, j: number) {
+  const q = quickPool(seed, face, Math.floor(i / QUICK_CELL), Math.floor(j / QUICK_CELL));
+  return !!q && inPool(seed, q, i + 0.5, j + 0.5);
+}
+
 export interface Chunk {
   face: number; cx: number; cy: number; tiles: Uint8Array;
   /** Dithered palette per tile (props, tile identity). */
@@ -2149,7 +2301,7 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
   const G = 5, STEP = CHUNK / (G - 1);
   const gw: Map<number, number>[] = [];
   const gn = new Float32Array(G * G);
-  let lavaHere = false, aridHere = false;
+  let lavaHere = false, aridHere = false, rolls = false, quick = false;
   lavaCaches(seed);
   for (let gj = 0; gj < G; gj++) for (let gi = 0; gi < G; gi++) {
     const q = fromFace(face, i0 + gi * STEP, j0 + gj * STEP);
@@ -2160,8 +2312,10 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
     const lw = m.get(BIOME.Lava) ?? 0;
     if ((i0 + gi * STEP) % ARID_G === 0 && (j0 + gj * STEP) % ARID_G === 0) {
       aridCaches(seed);
-      const av = aridOf(paletteBlend(seed, q), new Float32Array(3));
+      const av = aridOf(paletteBlend(seed, q), new Float32Array(LOOK_N));
       if (!aridLow(av)) aridHere = true;
+      if (av[3] + av[4] > 0) rolls = true;
+      if (av[5] >= QUICK_W) quick = true;
       if (aridW.size >= 65536) aridW.clear();
       aridW.set((face * 131072 + (i0 + gi * STEP) / ARID_G) * 131072 + (j0 + gj * STEP) / ARID_G, av);
     }
@@ -2192,11 +2346,14 @@ export function chunkTerrain(seed: number, face: number, cx: number, cy: number)
       let t = landform(seed, classify(seed, pl.seaLevel, f, ds, i0 + i, j0 + j, sl, th === th), f, ds, face, i0 + i, j0 + j, wf, z, keep);
       let lw = landWater;
       if (lavaHere && LAVA_FORM[t] && lavaCore(seed, face, i0 + i, j0 + j)) t = volcanic(seed, t, f[4], face, i0 + i, j0 + j);
-      let ground = th === th ? trailGround(h, th, sl) : h;
+      let ground = th === th ? trailGround(h, th, sl) : h, butte: Butte | null = null;
       if (aridHere && !aridLow(aridAt(seed, face, i0 + i, j0 + j, relW))) {
         relief(seed, face, i0 + i, j0 + j, t, ground, f, du[3], dv[3], pl.seaLevel, sh, true);
         t = relT; ground = relA; if (lw === lw) lw += relUp;
+        butte = relB;
       }
+      if (rolls) ground += butte ? rollAt(seed, face, Math.floor(butte.x), Math.floor(butte.y)) : rollAt(seed, face, i0 + i, j0 + j);
+      if (quick && QUICK_OK[t] && quickAt(seed, face, i0 + i, j0 + j)) t = Tile.Quicksand;
       if (moat) t = moltenSea(seed, tileCenter(face, i0 + i, j0 + j), t);
       const a4 = Math.max(0, Math.min(255, Math.round(ground * 4)));
       alt[j * CHUNK + i] = a4;
@@ -2317,7 +2474,9 @@ export function generateChunk(seed: number, face: number, cx: number, cy: number
   // tiles with the towns and castles stamped but not the landmarks (whose spots are these picks).
   const pois: Poi[] = chunkPicks(seed, face, cx, cy, (i, j) => tiles[j * CHUNK + i], water);
   // The landmarks standing on this chunk (3D, landmark3d.ts), stamped over the rest.
-  const lms = landmarkStructsOfChunk(seed, face, cx, cy);
+  let lms = landmarkStructsOfChunk(seed, face, cx, cy);
+  const fo = formationOfChunk(seed, face, cx, cy);
+  if (fo) lms = [...lms, fo];
   if (lms.length) for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) tiles[j * CHUNK + i] = stampOne(lms, face, i0 + i, j0 + j, tiles[j * CHUNK + i]);
   // Guardian lairs whose tile falls in this chunk.
   for (const id of candidates(pl, tileCenter(face, i0 + CHUNK / 2, j0 + CHUNK / 2))) {
@@ -2467,21 +2626,81 @@ let chunkStructSeed = NaN, chunkStructPins = -1;
 /** Drop the cached lists when the seed or the landmark pins change (a pin can bring a landmark back). */
 function structCaches(seed: number) {
   if (seed !== chunkStructSeed || lmPins.n !== chunkStructPins) {
-    chunkStructs.clear(); catStructs.clear(); lmStructs.clear(); lmOfChunk.clear();
+    chunkStructs.clear(); catStructs.clear(); lmStructs.clear(); lmOfChunk.clear(); formCache.clear();
     chunkStructSeed = seed; chunkStructPins = lmPins.n;
   }
 }
-/** Structures whose raster reaches chunk (face, cx, cy): the catalog's towns, ports, castles and ruins, and the landmarks. */
+/** Structures of the places (the catalog's and the landmarks) on a chunk, without the natural formations. */
+function placedStructsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
+  const cat = catalogStructsOfChunk(seed, face, cx, cy), lm = landmarkStructsOfChunk(seed, face, cx, cy);
+  return lm.length ? [...cat, ...lm] : cat;
+}
+/** Structures whose raster reaches chunk (face, cx, cy): the catalog's towns, ports, castles and ruins, the landmarks, and the natural formations. */
 export function structsOfChunk(seed: number, face: number, cx: number, cy: number): Structure[] {
   structCaches(seed);
   const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy;
   let list = chunkStructs.get(key);
   if (list) return list;
-  const cat = catalogStructsOfChunk(seed, face, cx, cy), lm = landmarkStructsOfChunk(seed, face, cx, cy);
-  list = lm.length ? [...cat, ...lm] : cat;
+  const lm = placedStructsOfChunk(seed, face, cx, cy), fo = formationOfChunk(seed, face, cx, cy);
+  list = fo ? [...lm, fo] : lm;
   if (chunkStructs.size > 4096) chunkStructs.clear();
   chunkStructs.set(key, list);
   return list;
+}
+// ---- natural formations (formations.ts, Todd 2026-12-24) ----------------------------------------------
+// Waterfalls, crags, boulder fields, caves, rock arches, ice and icebergs: built from the landmarks' solids
+// but no places, so they have no name, id in the journal or quest. One candidate chunk per FORM_BLOCK x
+// FORM_BLOCK block, standing at its middle, so it lies wholly inside that chunk. On land it is kept only on
+// open, level, dry ground with a walkable rim all round, clear of places, camps and landmarks: it never cuts
+// anything off. At sea (cold water) it is an iceberg, only drawn, as the other sea sculptures are.
+const FORM_BLOCK = 3;
+/** The formation's spot in chunk (cx, cy), if its block's pick is that chunk (from the hash alone). */
+function formSpot(seed: number, face: number, cx: number, cy: number): { i: number; j: number; h: number } | null {
+  if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) return null;
+  const h = ihash(seed ^ 0xf02a, face * 40000 + Math.floor(cx / FORM_BLOCK), Math.floor(cy / FORM_BLOCK));
+  if (h % FORM_BLOCK !== cx % FORM_BLOCK || (h >>> 5) % FORM_BLOCK !== cy % FORM_BLOCK) return null;
+  return { i: cx * CHUNK + 15 + (h >>> 9) % 4, j: cy * CHUNK + 15 + (h >>> 12) % 4, h };
+}
+const formCache = new Map<number, Structure | null>();
+/** The natural formation standing on chunk (face, cx, cy), or null. */
+export function formationOfChunk(seed: number, face: number, cx: number, cy: number): Structure | null {
+  const s = formSpot(seed, face, cx, cy);
+  if (!s) return null;
+  structCaches(seed);
+  const key = (face * CHUNKS_PER_FACE + cx) * CHUNKS_PER_FACE + cy, hit = formCache.get(key);
+  if (hit !== undefined) return hit;
+  const out = formationAt(seed, face, cx, cy, s);
+  if (formCache.size > 4096) formCache.clear();
+  formCache.set(key, out);
+  return out;
+}
+function formationAt(seed: number, face: number, cx: number, cy: number, s: { i: number; j: number; h: number }): Structure | null {
+  const c = chunkTerrain(seed, face, cx, cy), i0 = cx * CHUNK, j0 = cy * CHUNK, mid = (s.j - j0) * CHUNK + s.i - i0;
+  const p = tileCenter(face, s.i, s.j), pl = planet(seed);
+  const pal = paletteBlend(seed, p)[0].pal, atSea = c.tiles[mid] === Tile.Sea;
+  if (atSea ? !SEA_FORM.has(pal) : BLOCKED[c.tiles[mid]] || WATER[c.tiles[mid]]) return null;
+  let lo = Infinity, hi = -Infinity;
+  for (let j = 0; j < CHUNK; j++) for (let i = 0; i < CHUNK; i++) {
+    const di = i + i0 - s.i, dj = j + j0 - s.j, k = j * CHUNK + i, t = c.tiles[k];
+    if (di * di + dj * dj > FORM_R * FORM_R) continue;
+    if (atSea) { if (t !== Tile.Sea) return null; continue; }
+    if (BLOCKED[t] || WATER[t] || t === Tile.Road || t === Tile.Bridge || t === Tile.Ford || t === Tile.Quicksand) return null;
+    if (c.alt[k] < lo) lo = c.alt[k];
+    if (c.alt[k] > hi) hi = c.alt[k];
+  }
+  if (hi - lo > 14) return null;   // quarter tiles
+  if (keepDist(seed, face, s.i, s.j) < 4 || angle(p, pl.spawn) * RADIUS < 60 || inMoat(seed, p)) return null;
+  const id = `form:${face}:${cx}:${cy}`, reg = pl.regions[regionAt(seed, p)];
+  if (!atSea) for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    if (x < 0 || y < 0 || x >= CHUNKS_PER_FACE || y >= CHUNKS_PER_FACE) continue;
+    const q = landmarkOfChunk(seed, face, x, y)?.p, fc = fieldCampInChunk(seed, face, x, y)?.p;
+    if ((q && angle(p, q) * RADIUS < FORM_R + 14) || (fc && angle(p, fc) * RADIUS < FORM_R + 8)) return null;
+  } else if (chunkPicks(seed, face, cx, cy, (i, j) => c.tiles[j * CHUNK + i], c.water).length) return null;   // a wreck's or a marvel's water
+  const kind = atSea ? 'iceberg' : pickFormation(pal, s.h >>> 16);
+  const look = formationLook(landmarkSpec(seed, id, '', pal, reg?.name ?? ''), kind, c.tiles[mid] === Tile.Snow);
+  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spawn: undefined };
+  if (atSea) { raw.tile = () => Tile.Sea; raw.alt = () => c.alt[mid] / 4; }
+  return structureOf(seed, { id, kind: 'landmark', name: kind, p, look }, raw);
 }
 /**
  * The landmark chunk (face, cx, cy) holds (its spot picked as generateChunk does, from the tiles with the

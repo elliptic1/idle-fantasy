@@ -148,8 +148,13 @@ export function airshipShadow(ctx: Ctx, alt: number) {
 export const waterLine = (depth: number) => Math.round(2 + depth * 11);
 
 /** The water round a wading hero: a translucent band at the line, ripples, and a wake while walking. */
-export function wadeRing(ctx: Ctx, clock: number, depth: number, moving: boolean, i: number) {
+export function wadeRing(ctx: Ctx, clock: number, depth: number, moving: boolean, i: number, sand = false) {
   const y = -waterLine(depth);
+  if (sand) {   // quicksand: a slow, heavy ring, no splashes
+    const r = 8 + Math.round((clock * 2 + i * 3) % 4);
+    oval(ctx, '#a8803f', 0, y + 1, 10, 3); box(ctx, '#e2be7a', -7, y, 14, 1); box(ctx, '#7f5e2c', -r, y + 2, r * 2, 1);
+    return;
+  }
   const s = Math.sin(clock * 3 + i * 1.7);
   ctx.globalAlpha *= 0.85;
   oval(ctx, '#4f8fc0', 0, y + 1, 9, 2);

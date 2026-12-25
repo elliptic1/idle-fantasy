@@ -240,7 +240,7 @@ test('a held heading with no way on (pinned in place): replan, the other side, t
 
 test('combat that catches the party interrupts the hold; afterwards it walks on the steered way (no stuck alarm)', () => {
   const { w, W, g } = setup(7, 8, true);
-  drag(w, 1, 0.5);
+  drag(w, -1, 0.5);   // the open way: a crag (formations.ts) stands on the other, and is walked round
   const n = W.hold.pole as V3;
   for (let f = 0; f < 30 * 10; f++) { w.update(DT, 0); noFoes(W); }
   // A group springs up right on the way, worth a fight (not one far below the party that is swatted).

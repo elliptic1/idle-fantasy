@@ -39,6 +39,10 @@ export const W_STONE = 0, W_HOUSE = 1, W_WOOD = 2, W_LIGHT = 3;
 export const W_BARK = 4, W_LEAF = 5, W_CRYSTAL = 6, W_ROCK = 7, W_ASHLAR = 8, W_GLYPH = 9, W_GLOW = 10, W_WATER = 11, W_BASALT = 12, W_GATE = 13;
 /** Sea landmarks (sea3d.ts): ship's planking, coral, and smooth stuff (bone, bronze, hide, canvas). */
 export const W_PLANK = 14, W_CORAL = 15, W_SMOOTH = 16;
+/** Natural formations (formations.ts): layered crag with a turf or snow top (its roof colour), falling water, glacier ice. */
+export const W_CRAG = 17, W_FALL = 18, W_ICE = 19;
+/** The view's clock (seconds), set by the renderer each frame: falling water moves. */
+export const structClock = { t: 0 };
 
 /** One solid of a structure: a box (any orientation) or an upright cylinder, with a roof. */
 export interface Elem {
@@ -653,6 +657,32 @@ function lmFace(hT: number): number {
       if (hT < 0.45) lmK *= 0.82;
       break;
     }
+    case W_CRAG: {
+      // Layered rock: long uneven beds that dip and pinch out, broken faces lit and shadowed, gullies, no joints (never masonry).
+      const dip = hT + 0.22 * fFu * ((fHs & 3) - 1.5) + 0.3 * Math.sin(fu * 0.9 + (fHs & 7)), bed = Math.floor(dip / 0.7), fy = dip / 0.7 - bed;
+      const gx = fu * 0.9 + 0.5 * Math.sin(hT * 0.8 + (fHs & 15)), bl = cellMemo(1, fHs, Math.floor(gx), Math.floor(hT * 0.55 + 0.4 * frac(gx)));
+      lmK = 0.74 + 0.16 * cellMemo(0, fHs, bed, 11) + 0.24 * bl;
+      if (fy < 0.2 && bl > 0.35) lmK *= 0.84;
+      const g = frac(gx * 0.55);
+      if (g < 0.1) lmK *= 0.74; else if (g < 0.2) lmK *= 1.1;
+      if (fine > 0) lmK *= 1 + (cellMemo(2, fHs ^ 0x55, Math.floor(fu * 5 + hT), Math.floor(hT * 4)) - 0.5) * 0.16 * fine;
+      if (e.roofc !== e.wall && hT > fH - 0.25 - 0.55 * cellMemo(1, fHs ^ 0x31, Math.floor(fu * 2.4), 5)) { lmC = e.roofc; lmK = 0.82 + 0.16 * bl; }
+      break;
+    }
+    case W_ICE: {
+      // Glacier ice: slanting facets, thin pale layers, deep blue low down and in the cracks.
+      const x = fu * 0.8 + hT * 0.35 * ((fHs & 1) * 2 - 1), gx = Math.floor(x), rv = cellMemo(0, fHs, gx, Math.floor(hT * 0.5 + frac(x))), t = fT, c = e.wall * 3;
+      const deep = Math.max(0, 1 - hT / 2.2) * 0.4 + (frac(x) < 0.07 ? 0.3 : 0), k = fK0 * (0.86 + 0.22 * rv) * (frac(hT * 0.8 + fu * 0.1) < 0.12 ? 1.08 : 1);
+      rgbOut[0] = t[c] * k * (1 - deep * 0.75); rgbOut[1] = t[c + 1] * k * (1 - deep * 0.35); rgbOut[2] = t[c + 2] * k * (1 - deep * 0.08);
+      return 0;
+    }
+    case W_FALL: {
+      // Falling water: long bright strands sliding down, breaking into white at the foot.
+      const gx = Math.floor(fu * 3.2), sp = 2.6 + 1.2 * cellMemo(1, 3, gx, 1), rv = cellMemo(0, 5, gx, Math.floor((hT + structClock.t * sp) * 1.1));
+      const foot = Math.max(0, 1 - (hT - e.z0) / 1.3), w = Math.min(1, (rv > 0.62 ? 0.75 : rv > 0.34 ? 0.35 : 0.08) + foot * 0.7), t = fT;
+      for (let k = 0; k < 3; k++) rgbOut[k] = t[C_WATER * 3 + k] * (0.78 + 0.3 * fK0) * (1 - w) + (k === 2 ? 252 : 240) * w;
+      return 0;
+    }
     case W_WATER: {
       lmK = 0.86 + 0.14 * Math.sin(fu * 3.1 + hT * 2);
       break;
@@ -680,6 +710,9 @@ export function topRGB(s: Structure, e: Elem, u: number, v: number, detail: numb
       case W_GLOW: k = 1.1 + 0.15 * n; break;
       case W_WATER: k = 0.9 + 0.12 * Math.sin(u * 2.3 + v * 1.7) + (n > 0.94 ? 0.35 : 0); break;
       case W_BARK: { const rr = Math.hypot(u - e.cx, v - e.cy); k = 0.86 + 0.14 * Math.sin(rr * 9) ; c = e.wall; break; }
+      case W_ICE: k = (0.92 + 0.24 * lit) * (0.94 + 0.1 * n); break;
+      case W_CRAG: c = e.roofc; k = (0.86 + 0.22 * lit) * (0.86 + 0.24 * n); break;
+      case W_FALL: c = C_LIGHT; k = 0.95 + 0.1 * Math.sin(u * 5 + v * 3 + structClock.t * 5); break;
       case W_SMOOTH: k = (0.9 + 0.26 * lit) * (0.97 + 0.06 * n); break;
       case W_PLANK: { const x = (-(u - e.cx) * e.ay + (v - e.cy) * e.ax + 40) / 0.3; k = (0.94 + 0.2 * lit) * (0.93 + 0.12 * cellRnd(7, Math.floor(x), 1)) * (x - Math.floor(x) < 0.16 ? 0.76 : 1); break; }
       default: k = (0.82 + 0.3 * lit) * (0.82 + 0.3 * n);

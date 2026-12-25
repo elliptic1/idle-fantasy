@@ -12,7 +12,7 @@
 // for the direction: the route is an A* over the very tiles the walk uses (gen.ts groundSample), with the
 // walk's own rules (climb costs, blocked terrain, and ocean access), over the whole window. A way
 // that exists inside it is found, and 'nearest' means the goal really is walled in.
-import { altitudeAt, baseTerrain, BLOCKED, CHUNK, elevation, groundChunk, groundSample, partyTile, planet, Tile, TILE_KINDS, WATER } from './gen';
+import { baseTerrain, broadAltitudeAt, BLOCKED, CHUNK, elevation, groundChunk, groundSample, partyTile, planet, Tile, TILE_KINDS, WATER } from './gen';
 import { inMoat, nearMoat } from './ember-isle';
 import { climbCost, cornerOk, flood, planRoute, TILE_COST, tooSteep, type RoutePlan } from './path';
 import { angle, cross, dot, fromFace, N, norm, RADIUS, scale, sub, tangent, tileOf, walk, type V3 } from './sphere';
@@ -108,11 +108,11 @@ export class LongRoute {
   /** `fineSample`: tile class and altitude of a tile for the tile search (gen.groundSample by default; none with a custom `sample` unless given). */
   private readonly corridor: (p: V3) => boolean;
   private readonly fineSample: FineSampler | null;
-  /** `altitude(p)`: altitude (tiles) under p for the climb costs (gen.altitudeAt by default; level with a custom `sample` unless given). */
+  /** `altitude(p)`: altitude (tiles) under p for the climb costs (gen.broadAltitudeAt by default; level with a custom `sample` unless given). */
   private readonly altitude: ((p: V3) => number) | null;
   constructor(readonly seed: number, private readonly sample?: (p: V3) => number, corridor?: (p: V3) => boolean, fineSample?: FineSampler | null, altitude?: ((p: V3) => number) | null) {
     this.made = [seed, sample, corridor, fineSample, altitude];
-    this.altitude = altitude !== undefined ? altitude : sample ? null : p => { const t = tileOf(p); return altitudeAt(seed, t.face, t.i, t.j); };
+    this.altitude = altitude !== undefined ? altitude : sample ? null : p => { const t = tileOf(p); return broadAltitudeAt(seed, t.face, t.i, t.j); };
     this.corridor = corridor ?? (() => false);
     this.chunky = fineSample === undefined && !sample;
     this.fineSample = fineSample !== undefined ? fineSample : sample ? null : (face, i, j, out) => groundSample(seed, face, i, j, out);

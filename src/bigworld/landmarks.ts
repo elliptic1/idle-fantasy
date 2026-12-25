@@ -113,7 +113,7 @@ export interface LandmarkSpec {
   lore: string;
   /** Raw hash for per-pixel detail. */
   hash: number;
-  /** A sea landmark: which one, its own colours per colour slot (structures.ts C_*) and its builder (sea3d.ts). */
+  /** A sculpture with a builder of its own (sea3d.ts, formations.ts): which one, its own colours per colour slot (structures.ts C_*) and its builder (sea3d.ts). */
   sea?: string; tint?: Record<number, number[]>; build?: (k: LmKit, s: LandmarkSpec) => void;
 }
 

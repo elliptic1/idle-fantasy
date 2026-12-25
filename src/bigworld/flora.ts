@@ -12,7 +12,7 @@
 // fords keep a one-tile margin clear. Pure and deterministic from the world seed and tile position
 // (face, i, j), so the same spot always grows the same props for every save; Chart.rebuild runs it
 // once per recentre (about every 16 tiles), never per frame.
-import { Tile } from './gen';
+import { Tile, TILE_KINDS } from './gen';
 import { ihash, vnoise3 } from './noise';
 import { GLOOM_R, pickSpecies, ROCK_TILE, speciesCode, WET_TILE } from './tree-species';
 
@@ -77,8 +77,8 @@ export interface FloraInput {
   biome?: ArrayLike<number>;
 }
 
-const CLEAR = new Uint8Array(16);
-CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = CLEAR[Tile.Wall] = 1;
+const CLEAR = new Uint8Array(TILE_KINDS);
+CLEAR[Tile.Road] = CLEAR[Tile.Bridge] = CLEAR[Tile.Ford] = CLEAR[Tile.Wall] = CLEAR[Tile.Quicksand] = 1;
 
 /**
  * Lay out props for a grid. Writes a Prop per cell into `out` and returns it. Mountains carry none

@@ -7,6 +7,7 @@ import { BLOCKED, SLOPE_MAX, Tile, TILE_KINDS } from './gen';
  */
 export const TILE_COST = new Float32Array(TILE_KINDS).fill(1);
 TILE_COST[Tile.Road] = 0.75;
+TILE_COST[Tile.Quicksand] = 2;
 /**
  * Steepest step between neighbouring tiles that a walk takes (quarter tiles, as chart altitudes):
  * SLOPE_MAX, plus rounding. A switchback's tiers can lie side by side with a wall of rock between

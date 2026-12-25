@@ -17,7 +17,7 @@ import { Prop } from './flora';
 import { calmAt, canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
-import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structTop, topOut, topRGB, type Structure } from './structures';
+import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structClock, structTop, topOut, topRGB, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -42,6 +42,7 @@ BIOMES.forEach(b => {
     [150, 104, 62],                           // Bridge
     [255, 112, 28],                           // Lava
     mix(b.path, [150, 146, 140], 0.6).map(v => v + 6), // Wall: paving round a town's walls and buildings
+    mix(b.sand ?? b.path, [150, 108, 56], 0.45),      // Quicksand
   );
 });
 export const COLOR_FLAT = Int16Array.from(COLORS.flat());
@@ -52,7 +53,7 @@ const STRATA_K = 0.6;
 STRATA.forEach((st, p) => { for (let ch = 0, n = STRATA_N[p]; ch < 3 && n; ch++) { let m = 0; for (let k = 0; k < n; k++) m += st[k * 3 + ch] / n; for (let k = 0; k < n; k++) st[k * 3 + ch] = Math.round(m + (st[k * 3 + ch] - m) * STRATA_K); } });
 /** Land whose borders are drawn as curves between the tile centres, not along the tiles' square edges. */
 const SOFT = new Uint8Array(TILE_KINDS);
-for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Sand, Tile.Marsh, Tile.Mountain, Tile.Cliff]) SOFT[t] = 1;
+for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Sand, Tile.Marsh, Tile.Mountain, Tile.Cliff, Tile.Quicksand]) SOFT[t] = 1;
 /** Palettes whose water is frozen (polar ice). */
 const ICE = Uint8Array.from(BIOMES, b => b.ice ? 1 : 0);
 /** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, cracks that glow, lava (2026-12-12). */
@@ -670,6 +671,7 @@ export class Ground3D {
     const [st, sm, sh] = inp.sky, hz = inp.haze;
     const hr = hz[0], hg = hz[1], hb = hz[2];
     const fogS = inp.fog;
+    structClock.t = inp.clock;
     const clock = inp.clock, ripple = Math.floor(clock * 3);
     const h0 = inp.h0, vz = c.vz, f = c.f, ch = c.h, hy = c.hy;
     const p = inp.p, fw = inp.fwd, rt = inp.right, hf = inp.hf;
@@ -924,6 +926,12 @@ export class Ground3D {
       } else if (t === Tile.Bridge) {
         const rail = fx < 0.14 || fx > 0.86;
         v = rail ? -34 : (sv & 1 ? -10 : 4) + (n % 3);
+        r += v; g += v; b += v;
+      } else if (t === Tile.Quicksand) {
+        // Quicksand (2026-12-24): wet sand turning slowly on itself, with a dull gleam and the odd bubble.
+        const q = vnoise(wx * 0.35 + Math.sin(clock * 0.23) * 0.4, wy * 0.35 + Math.cos(clock * 0.19) * 0.4), ring = Math.sin((q * 9 + clock * 0.35) * 2);
+        v = (n % 5) - 2 + (ring > 0.8 ? 16 : ring < -0.75 ? -14 : 0);
+        if (hash3(tid[idx] ^ Math.floor(clock * 0.7), su >> 1, sv >> 1) % 97 === 0) v += 26;
         r += v; g += v; b += v;
       } else if (t === Tile.Marsh && n % 5 === 0) {
         const iw = (palA[idx] * TILE_KINDS + Tile.River) * 3;

@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -3308,7 +3308,7 @@ export class World {
     const f = tangent(p, [goal[0] - p[0], goal[1] - p[1], goal[2] - p[2]]), seed = this.game.seed;
     let relief = 0, last = NaN;
     for (let t = 0; t <= d; t += 4) {
-      const q = tileOf(walk(p, f, t).p), a = altitudeAt(seed, q.face, q.i, q.j);
+      const q = tileOf(walk(p, f, t).p), a = broadAltitudeAt(seed, q.face, q.i, q.j);
       if (last === last) relief += Math.abs(a - last);
       last = a;
     }
@@ -6287,7 +6287,7 @@ export class World {
               if (lighting() && this.shadowLight) litSprite(ctx, this.shadowLight, g.heroes[i].job, paint);
               else paint(ctx);
             });
-            if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i); }
+            if (wl) { ctx.restore(); wadeRing(ctx, this.clock, this.wade, this.moving, i, this.chart.tileAt(this.pos) === Tile.Quicksand); }
             ctx.globalAlpha = 1;
           }, 0, true, fall || this.wade > 0.03 ? undefined : c => drawHeroShadow(c, g, i, face, still || hop ? 0 : this.walkT + i * 0.031), true,
             { body: 'hero', job: g.heroes[i].job, height: 36, yaw: -beta, stride: still ? 0 : Math.sin(Math.floor((this.walkT+i*.031+i/11)*16)*Math.PI/4), lit: this.partyLv > 0 ? lightKindOf(g.heroes[i].job) : undefined });

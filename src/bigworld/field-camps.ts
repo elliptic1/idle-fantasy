@@ -6,7 +6,7 @@
 //
 // A pure function of the world seed, worked out cell by cell on demand. A camp is placed on the finished
 // ground, so no terrain, place or landmark moves because of it.
-import { CASTLE_A, CASTLE_B, CHUNK, CHUNKS_PER_FACE, danger, displayLevel, dread, landmarkOfChunk, levelOf, offset, planet, rawTileAt, regionAt, Tile, tileAt, wetAt } from './gen';
+import { CASTLE_A, CASTLE_B, CHUNK, CHUNKS_PER_FACE, danger, displayLevel, dread, landmarkOfChunk, levelOf, offset, planet, rawTileAt, regionAt, placedTileAt, Tile, wetAt } from './gen';
 import { inIsle } from '../monsters/isle';
 import { inMoat } from './ember-isle';
 import { ihash } from './noise';
@@ -45,13 +45,13 @@ function siteIn(seed: number, face: number, cx: number, cy: number): V3 | null {
   for (const [a, b] of SPOTS) {
     const i = i0 + a, j = j0 + b;
     // The fire on open ground, with room for the tents round it (trees may stand there).
-    const fits = (tile: typeof tileAt) => {
+    const fits = (tile: typeof placedTileAt) => {
       if (!open(tile(seed, face, i, j))) return false;
       for (let y = -3; y <= 3; y += 3) for (let x = -3; x <= 3; x += 3) { const t = tile(seed, face, i + x, j + y); if (!open(t) && t !== Tile.Forest) return false; }
       return true;
     };
     if (!fits(rawTileAt)) continue;
-    return !landmarkOfChunk(seed, face, cx, cy) && fits(tileAt) ? tileCenter(face, i, j) : null;
+    return !landmarkOfChunk(seed, face, cx, cy) && fits(placedTileAt) ? tileCenter(face, i, j) : null;
   }
   return null;
 }

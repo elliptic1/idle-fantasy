@@ -5,7 +5,7 @@
 import { flightPath, pathTiles } from './airship';
 import type { WorldSave } from './explore';
 import { AIR_SPEED } from './water';
-import { altitudeAt, biomeAt, coarseElevation, danger, PALETTE_SPEED, planet } from './gen';
+import { broadAltitudeAt, biomeAt, coarseElevation, danger, PALETTE_SPEED, planet } from './gen';
 import { slopeCost } from './path';
 import { foeLevel } from '../economy';
 import { travelSpeed } from './level-gap';
@@ -75,7 +75,7 @@ export const daysFor = (tiles: number) => tiles / IDLE_PACE / 86400;
  */
 export function etaVia(seed: number, way: V3[] | null, from: V3, b: V3, maxSamples = 32, lv?: number) {
   if (!way || way.length < 2) return etaSeconds(seed, from, b, maxSamples, lv);
-  const alt = (p: V3) => { const t = tileOf(p); return altitudeAt(seed, t.face, t.i, t.j); };
+  const alt = (p: V3) => { const t = tileOf(p); return broadAltitudeAt(seed, t.face, t.i, t.j); };
   let t = 0, a0 = alt(way[0]);
   for (let k = 1; k < way.length; k++) {
     const d = angle(way[k - 1], way[k]) * RADIUS, a1 = alt(way[k]);

@@ -114,7 +114,8 @@ export function classifyWater(tiles: Uint8Array, size: number, isSea: (i: number
   kind.fill(WaterKind.Land); depth.fill(0);
   for (let i = 0; i < n; i++) {
     const t = tiles[i];
-    if (t === Tile.Marsh) { kind[i] = WaterKind.Shallow; depth[i] = 0.25; }
+    if (t === Tile.Quicksand) { kind[i] = WaterKind.Shallow; depth[i] = 0.9; }
+    else if (t === Tile.Marsh) { kind[i] = WaterKind.Shallow; depth[i] = 0.25; }
     else if (t === Tile.Ford || t === Tile.River) { kind[i] = WaterKind.Shallow; depth[i] = 0.45; }
     else if (WATER[t] && dist[i] <= WADE_RANGE) { kind[i] = WaterKind.Shallow; depth[i] = dist[i] <= 1 ? 0.5 : 0.8; }
   }
@@ -164,7 +165,7 @@ export function walkTiles(tiles: Uint8Array, w: WaterMap, v: Vehicles | undefine
 export const passableWalk = (t: number) => !BLOCKED[t];
 
 /** Ground the airship may set down on: open land (no water, marsh, ford, rock or river). */
-export const landableTile = (t: number) => !BLOCKED[t] && !WATER[t] && t !== Tile.Marsh && t !== Tile.Ford;
+export const landableTile = (t: number) => !BLOCKED[t] && !WATER[t] && t !== Tile.Marsh && t !== Tile.Ford && t !== Tile.Quicksand;
 
 /**
  * Should the party fly (the airship) rather than walk this far? Only with the airship, only for a walk
@@ -197,7 +198,7 @@ export function flyToward(p: V3, to: V3, tiles: number): V3 {
  */
 export function waterKindAt(seed: number, p: V3, tileAt: (q: V3) => number, elevation?: (q: V3) => number): WaterKind {
   const t = tileAt(p);
-  if (t === Tile.Marsh || t === Tile.Ford || t === Tile.River) return WaterKind.Shallow;
+  if (t === Tile.Marsh || t === Tile.Quicksand || t === Tile.Ford || t === Tile.River) return WaterKind.Shallow;
   if (!WATER[t]) return WaterKind.Land;
   const f = tangent(p, Math.abs(p[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
   for (let r = 1; r <= WADE_RANGE; r++) for (let a = 0; a < 8; a++) {

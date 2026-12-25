@@ -283,7 +283,9 @@ export class Chart {
       const k = y * this.n + x;
       const dx = alt[x < this.n - 1 ? k + 1 : k] - alt[x > 0 ? k - 1 : k];
       const dy = alt[y < this.n - 1 ? k + this.n : k] - alt[y > 0 ? k - this.n : k];
-      shade[k] = Math.max(-32, Math.min(32, Math.round(-(dx + dy) * 0.9)));
+      // Gentle ground is lit more strongly than its slope, so hills and dunes read as such (2026-12-24).
+      const lit = -(dx + dy) * 0.9, soft = CLIMB[tiles[k]] ? Math.sign(lit) * Math.min(Math.abs(lit) * 1.6, 9) : 0;
+      shade[k] = Math.max(-32, Math.min(32, Math.round(lit + soft)));
       // Boulders and outcrops on climbable mountainsides (slopes.ts): a steep walkable cell sometimes
       // carries a rock, so the slope reads as rough ground (not up in the snow: no scattered cubes).
       const grade = Math.hypot(dx, dy) / 8;

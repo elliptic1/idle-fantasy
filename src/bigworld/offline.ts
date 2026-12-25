@@ -552,10 +552,10 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             }
             if (!tr && !st && angle(p, to) * RADIUS < shortBy()) { stopShort(p, to); break; }
             if (angle(p, to) * RADIUS < (w.dest!.id.startsWith('explore:') ? 6 : 3) || atWalls(p)) { arrive(p); continue; }
-            // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after three times the
+            // Exploring, a waypoint it cannot get to straight (round a ravine, behind walls): after about twice the
             // straight way, give it up and take the next from here.
             if (exploring()) {
-              if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 3 + 60; }
+              if (legKey !== w.dest!.id) { legKey = w.dest!.id; legWalked = 0; legBudget = angle(p, to) * RADIUS * 1.6 + 20; }
               if (legWalked > legBudget) { arrive(p); continue; }
             }
             const aim = tr || st || exploring() ? to : roundAim(to, out.walked + s);

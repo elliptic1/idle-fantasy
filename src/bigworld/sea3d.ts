@@ -19,7 +19,7 @@ type P3 = [number, number, number];
 const TAU = Math.PI * 2, { sin, cos, max, min, hypot, atan2 } = Math;
 
 /** The builder: LmB with a movable middle and one common ground. */
-class S extends LmB {
+export class Sculptor extends LmB {
   ox = 0; oy = 0;
   constructor(k: LmKit, s: LandmarkSpec, readonly land: boolean) { super(k, s); }
   px(x: number, y: number) { return super.px(x + this.ox, y + this.oy); }
@@ -131,7 +131,7 @@ class S extends LmB {
 }
 
 /** A sea landmark: its colours (by slot) and how it is built. */
-interface Sea { tint?: (r: (n: number) => number) => Record<number, number[]>; build(b: S): void }
+interface Sea { tint?: (r: (n: number) => number) => Record<number, number[]>; build(b: Sculptor): void }
 
 const MARVELS: Record<string, Sea> = {
   // A great bronze bell still hanging in the top of a drowned belfry.
@@ -581,7 +581,7 @@ export function seaLook(base: LandmarkSpec, key: string): LandmarkSpec {
 
 /** Build sea landmark `s` with the kit (structures.ts landmarkLayout). */
 function buildSea(k: LmKit, s: LandmarkSpec) {
-  const land = seaOnLand(s.sea!), b = new S(k, s, land);
+  const land = seaOnLand(s.sea!), b = new Sculptor(k, s, land);
   if (land) {
     // Beside the spot, on the beach: the nearest place round it with dry ground under most of it.
     let best = -1, at = [3.8, 0];
