@@ -13,7 +13,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         try? AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         // Firebase Analytics (GoogleService-Info.plist). Collection is deactivated in Debug builds via Info.plist.
-        if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil { FirebaseApp.configure() }
+        // Simulator / XCTest also force collection off so automated runs never inflate the prod GA4 stream.
+        if Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+            FirebaseApp.configure()
+            AnalyticsPlugin.suppressAnalyticsIfTestEnvironment()
+        }
         return true
     }
 
