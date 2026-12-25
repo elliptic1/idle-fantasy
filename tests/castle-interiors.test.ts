@@ -8,6 +8,8 @@ import { castleOf, REGION_COUNT } from '../src/bigworld/gen';
 import { distances, generateFloor, passable, planInterior, T, type Floor, type InteriorPlan } from '../src/bigworld/interior';
 import { castleTour, castleVisitMax, cryptFight, MAX_CHESTS, openSecret } from '../src/bigworld/castle-gen';
 import { castleDecor, cleanRec, type TownRec } from '../src/bigworld/town-life';
+import { castleMysteries, keepCtx, solvedCount } from '../src/bigworld/castle-life';
+import { spotFound } from '../src/bigworld/explore';
 import { shelvesBy } from '../src/bigworld/books';
 import type { QuestCall } from '../src/bigworld/quest-visit';
 
@@ -57,27 +59,83 @@ test('seeded keeps: the same castle builds the same keep; different castles diff
   assert.equal(layouts.size, list.length, 'every castle has its own layout');
 });
 
-test('big and full: every keep is huge, has its wings, people, chests, towers, a crypt and 1-3 secret rooms', () => {
+test('big and full: every keep is huge, has its wards, wings, cellar and wall-walks, people, chests, towers, a crypt, hidden and locked rooms', () => {
   for (const { plan } of castles(4242)) {
     const f = generateFloor(plan, 0);
-    assert.ok(f.w >= 45 && f.h >= 50 && f.w * f.h >= 2 * 31 * 37, `huge (${f.w}x${f.h})`);
-    assert.ok(f.rooms!.filter(r => !r.hidden).length >= 15, `many rooms (${f.rooms!.length})`);
-    for (const k of ['throne', 'hall', 'treasury', 'kitchen', 'library', 'chapel', 'crypt', 'courtyard', 'gatehouse', 'armory', 'tower'] as const) assert.ok(f.rooms!.some(r => r.kind === k), `room ${k}`);
+    assert.ok(f.w >= 70 && f.h >= 70 && f.w * f.h >= 5 * 31 * 37, `huge (${f.w}x${f.h})`);
+    assert.ok(f.rooms!.filter(r => !r.hidden).length >= 28, `many rooms (${f.rooms!.length})`);
+    for (const k of ['throne', 'hall', 'treasury', 'kitchen', 'library', 'chapel', 'crypt', 'courtyard', 'gatehouse', 'armory', 'tower', 'guard-room', 'undercroft', 'rampart'] as const) assert.ok(f.rooms!.some(r => r.kind === k), `room ${k}`);
+    for (const a of ['keep', 'inner', 'outer', 'gate', 'tower', 'cellar', 'rampart'] as const) assert.ok(f.rooms!.some(r => r.area === a), `a part of the castle: ${a}`);
     const keep = f.keep!;
-    assert.ok(keep.secrets.length >= 1 && keep.secrets.length <= 3, 'secret rooms');
+    // Hidden rooms: sealed vaults, closets behind a wall, a passage with a door at each end, a locked door or two (was 1-3).
+    assert.ok(keep.secrets.length >= 2 && keep.secrets.length <= 9, `secret rooms (${keep.secrets.length})`);
+    assert.ok(keep.secrets.some(sc => !sc.lock), 'a door to find by searching');
+    for (const sc of keep.secrets) {
+      assert.ok(f.rooms![sc.room].hidden, 'a secret door leads to a hidden room');
+      assert.equal(!!f.rooms![sc.room].locked, !!sc.lock && f.rooms![sc.room].kind !== 'secret' || !!f.rooms![sc.room].locked, 'locked rooms say so');
+      if (sc.pass !== undefined) assert.ok(keep.secrets[sc.pass].pass === keep.secrets.indexOf(sc) && keep.secrets[sc.pass].room === sc.room, 'a passage has a door at each end');
+    }
     assert.ok(keep.towers.length >= 2, 'towers to climb');
     assert.ok(keep.crypt && keep.crypt.coffins.length >= 1, 'a crypt with coffins');
-    assert.ok(f.npcs.length >= 20, `people (${f.npcs.length})`);
+    assert.ok(f.npcs.length >= 40, `people (${f.npcs.length})`);
+    assert.ok(f.npcs.every(n => typeof n.who === 'string'), 'everyone has a place in the household');
     assert.ok(f.npcs.filter(n => n.role === 'ruler').length === 1 && f.npcs.filter(n => n.act === 'spar').length === 2);
     assert.ok(f.chests.length >= 2 && f.chests.length <= MAX_CHESTS, `chests ${f.chests.length}`);
-    assert.ok((f.spots ?? []).length <= 30, 'spots fit a 31-bit mask');
+    assert.ok(f.chests.length <= 8, 'a bigger keep holds no more chests than the old one did (3-8)');
+    // One spot per room to explore (any number: explore.ts keeps them in words of 30 bits; it was "at most 30").
+    assert.equal((f.spots ?? []).length, f.rooms!.filter(r => !r.hidden).length, 'a spot per room');
+    assert.equal(new Set(f.spots!.map(sp => sp.room)).size, f.spots!.length);
     assert.ok(keep.relic.length > 8);
     const decor = new Set(castleDecor(f).map(d => d.kind));
-    for (const k of ['banner', 'torch', 'food', 'gold', 'rack', 'shelf', 'ring', 'dummy', 'chest', 'coffin', 'stair', 'crack']) assert.ok(decor.has(k as never), `decor ${k}`);
+    for (const k of ['banner', 'torch', 'food', 'gold', 'rack', 'shelf', 'ring', 'dummy', 'chest', 'coffin', 'stair', 'crack', 'table', 'barrel', 'fireplace', 'merlon', 'fountain']) assert.ok(decor.has(k as never), `decor ${k}`);
+    // Things to do, each with one stop beside it, and the places of 2-4 mysteries.
+    const feats = f.features ?? [];
+    assert.ok(feats.length >= 25, `things to do (${feats.length})`);
+    feats.forEach((x, i) => {
+      assert.equal(f.stops.filter(st => st.kind === 'feature' && st.feature === i).length, 1, `one stop for ${x.kind}`);
+      assert.ok(x.room !== undefined && f.rooms![x.room], `${x.kind} is in a room`);
+    });
+    assert.ok(new Set(feats.map(x => x.kind)).size >= 12, 'many kinds of thing');
+    const links = keep.links ?? [];
+    assert.ok(links.length >= 2 && links.length <= 4, `mysteries (${links.length})`);
+    for (const l of links) for (const e of [l.from, l.to]) {
+      if (e.feature !== undefined) assert.ok(feats[e.feature]);
+      if (e.npc !== undefined) assert.ok(f.npcs[e.npc]);
+      if (e.secret !== undefined) assert.ok(keep.secrets[e.secret]);
+      if (e.room !== undefined) assert.ok(f.rooms![e.room]);
+    }
+    for (const st of f.stops) assert.ok(st.room !== undefined && f.rooms![st.room], `stop ${st.kind} names its room`);
+    for (const st of f.stops) if (st.kind === 'talk') assert.ok(f.npcs[st.npc!], 'a talk stop names its person');
   }
 });
 
-test('no soft-locks in the layout: every room, stop, chest and person reachable (hidden rooms once found)', () => {
+test('no two alike: each castle draws its own rooms from the pool, and every style has rooms only it has', () => {
+  const OWN: Record<string, string[]> = {
+    stone: ['round-table', 'tiltyard'], sand: ['sun-court', 'spice-store'], ice: ['ice-garden', 'hot-spring'],
+    elven: ['moon-pool', 'heart-tree'], dark: ['summoning-circle', 'ossuary'], sea: ['smugglers-dock', 'lighthouse'],
+  };
+  const seen: Record<string, Set<string>> = {}, sets = new Set<string>(), all = new Set<string>();
+  let n = 0;
+  for (const seed of [4242, 7]) for (const { plan } of castles(seed)) {
+    const f = generateFloor(plan, 0), style = f.keep!.style;
+    const kinds = new Set(f.rooms!.map(r => r.kind as string));
+    n++;
+    sets.add([...kinds].sort().join(','));
+    for (const k of kinds) all.add(k);
+    (seen[style] ??= new Set());
+    for (const [st, own] of Object.entries(OWN)) for (const k of own) {
+      if (st !== style) assert.ok(!kinds.has(k), `${k} belongs to ${st} castles, not ${style} (${plan.name})`);
+      else if (kinds.has(k)) seen[style].add(k);
+    }
+    assert.ok(OWN[style].some(k => kinds.has(k)), `${plan.name} (${style}) has a room of its own style`);
+  }
+  for (const st of Object.keys(seen)) assert.equal(seen[st].size, OWN[st].length, `${st}: all its own rooms turn up (${[...seen[st]]})`);
+  assert.ok(Object.keys(seen).length >= 5, `styles (${Object.keys(seen)})`);
+  assert.ok(sets.size >= n - 1, `nearly every castle has its own selection of rooms (${sets.size} of ${n})`);
+  assert.ok(all.size >= 55, `the pool is deep (${all.size} kinds of room)`);
+});
+
+test('no soft-locks in the layout: every room, stop, chest, person and thing reachable (hidden rooms once found)', () => {
   for (const { plan } of castles(4242).concat(castles(99))) {
     const open = generateFloor(plan, 0, 0, { secrets: 0xffff });
     const d = distances(open, open.start);
@@ -88,20 +146,28 @@ test('no soft-locks in the layout: every room, stop, chest and person reachable 
     for (const s of open.stops) assert.ok(near(open, d, s.at), `stop ${s.kind} reachable in ${plan.name}`);
     for (const c of open.chests) assert.ok(near(open, d, c), 'chest reachable');
     for (const n of open.npcs) assert.ok(near(open, d, n.at), `${n.name} reachable`);
+    for (const x of open.features ?? []) assert.ok(x.stand && d[x.stand.y * open.w + x.stand.x] >= 0, `${x.kind}: a place to stand at it`);
+    for (const sp of open.spots ?? []) assert.ok(d[sp.at.y * open.w + sp.at.x] >= 0, `${sp.name}: its spot can be stood on`);
     for (const r of open.rooms!) {
       let n = 0;
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (d[y * open.w + x] >= 0) n++;
-      assert.ok(n >= 4, `${r.name} can be walked into`);
+      assert.ok(n >= (r.hidden ? 2 : 4), `${r.name} can be walked into`);
     }
     // Shut: the hidden rooms are closed off, everything else still reachable.
     const shut = generateFloor(plan, 0);
     const ds = distances(shut, shut.start);
-    for (const s of shut.stops) {
-      const hidden = shut.rooms!.some(r => r.hidden && s.at.x >= r.x && s.at.x < r.x + r.w && s.at.y >= r.y && s.at.y < r.y + r.h);
-      if (!hidden) assert.ok(near(shut, ds, s.at), `stop ${s.kind} reachable with the secrets shut`);
+    const inHidden = (c: { x: number; y: number }) => shut.rooms!.some(r => r.hidden && c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h);
+    for (const s of shut.stops) if (!inHidden(s.at)) assert.ok(near(shut, ds, s.at), `stop ${s.kind} reachable with the secrets shut`);
+    for (const n of shut.npcs) assert.ok(!inHidden(n.at) && near(shut, ds, n.at), `${n.name} is not shut in`);
+    for (let i = 0; i < shut.w * shut.h; i++) {
+      const x = i % shut.w, y = (i - x) / shut.w;
+      if (passable(shut, x, y) && shut.tiles[i] !== T.Up && !inHidden({ x, y })) assert.ok(ds[i] >= 0, `nothing but the hidden rooms is cut off at ${x},${y} in ${plan.name}`);
+      if (inHidden({ x, y }) && passable(shut, x, y)) assert.ok(ds[i] < 0, `a hidden room is shut until found (${x},${y} in ${plan.name})`);
     }
     for (const sec of shut.keep!.secrets) {
-      assert.equal(shut.tiles[sec.door.y * shut.w + sec.door.x], T.Wall, 'secret door shut');
+      // A hidden door is plain wall until found; a locked one is a locked door (new: castles had no locked doors).
+      assert.equal(shut.tiles[sec.door.y * shut.w + sec.door.x], sec.lock ? T.Locked : T.Wall, 'secret door shut');
+      assert.ok(!passable(shut, sec.door.x, sec.door.y));
       assert.ok(ds[sec.front.y * shut.w + sec.front.x] >= 0, 'the spot to search from is reachable');
     }
     openSecret(shut, 0);
@@ -123,12 +189,11 @@ test('the tour: ruler and treasury first, then unexplored rooms; a finished keep
   t0.stops.forEach((s, i) => { if (s.kind === 'secret' && f.keep!.secrets[s.secret!].chest >= 0) assert.equal(t0.stops[i + 1].kind, 'crate'); });
   assert.equal(t0.todo, (f.spots ?? []).length, 'every room to do');
   // Half the rooms explored: those drop out (the court stays).
-  const half = (f.spots ?? []).reduce((m, _, i) => i % 2 ? m | (1 << i) : m, 0);
-  const t1 = castleTour(f, { x: half }, 1);
+  // (Lookups, not 30-bit masks: a keep has more rooms than one mask word holds.)
+  const t1 = castleTour(f, { explored: i => i % 2 === 1 }, 1);
   assert.ok(t1.todo < t0.todo && t1.stops.length < t0.stops.length, 'explored rooms are skipped');
   // Everything done: the court and a stroll through three rooms, no chests or secrets.
-  const all = (1 << (f.spots ?? []).length) - 1;
-  const t2 = castleTour(f, { x: all, cx: 0xffff, c: (1 << f.chests.length) - 1, cv: 0xffff, crypt: true }, 3);
+  const t2 = castleTour(f, { explored: () => true, opened: () => true, cx: 0xffff, cv: 0xffff, crypt: true }, 3);
   assert.equal(t2.todo, 0);
   assert.ok(!t2.stops.some(s => s.kind === 'crate' || s.kind === 'secret'));
   assert.ok(new Set(t2.stops.map(s => s.room)).size <= 2 + 3 + 1);
@@ -175,17 +240,17 @@ test('in game: visits always end (idle or tapping), explore a few rooms each, an
     assert.ok(r.t <= r.cap + 50, `within the failsafe (${r.t.toFixed(0)} s, cap ${r.cap})`);
   }
   const rec = () => g.world!.interiors![c.id] as TownRec & { x?: number; xr?: 1; c: number[] };
-  const bits = (v = 0) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
+  const f = generateFloor(c.plan, 0);
   const r1 = visit(w, W, poiOf(c, w));
   assert.equal(W.inside, null);
-  const n1 = bits(rec().x);
+  const found = () => f.spots!.filter((_, i) => spotFound(rec(), i)).length;   // (any number of rooms: explore.ts keeps them in 30-bit words)
+  const n1 = found();
   assert.ok(n1 >= 4, `the first visit explored several rooms (${n1})`);
   assert.ok(r1.kinds.has('ruler') && r1.kinds.has('treasury'), `audience and treasury (${[...r1.kinds]})`);
-  const f = generateFloor(c.plan, 0);
   const total = f.spots!.length;
   let visits = 1, kinds = new Set(r1.kinds);
-  while (!rec().xr && visits < 12) { const r = visit(w, W, poiOf(c, w)); for (const k of r.kinds) kinds.add(k); visits++; assert.equal(W.inside, null); }
-  assert.equal(bits(rec().x), total, `every room explored after ${visits} visits`);
+  while (!rec().xr && visits < 16) { const r = visit(w, W, poiOf(c, w)); for (const k of r.kinds) kinds.add(k); visits++; assert.equal(W.inside, null); }
+  assert.equal(found(), total, `every room explored after ${visits} visits`);
   assert.ok(visits >= 2, 'too big for one visit');
   for (const k of ['crate', 'secret', 'tower', 'view', 'crypt-fight', 'spar', 'banquet', 'talk']) assert.ok(kinds.has(k), `did: ${k} (${[...kinds]})`);
   assert.ok((rec().cx ?? 0) > 0, 'a secret door was found');
@@ -196,10 +261,13 @@ test('in game: visits always end (idle or tapping), explore a few rooms each, an
 test('reward caps: chests and secrets pay once ever, the crypt once a day; a finished keep pays nothing more today', () => {
   const { g, w, W } = setup();
   const [c] = castles(4242).slice(2);
-  for (let v = 0; v < 12 && !(g.world!.interiors?.[c.id] as { xr?: 1 } | undefined)?.xr; v++) visit(w, W, poiOf(c, w));
+  // Finished: every room explored and every mystery solved (castle-life.ts: each pays once, ever).
+  const f = generateFloor(c.plan, 0), ms = castleMysteries(f, keepCtx(c.plan, f.keep!));
+  const finished = () => { const r = g.world!.interiors?.[c.id] as (TownRec & { xr?: 1 }) | undefined; return !!r?.xr && solvedCount(ms, r.my) === ms.length; };
+  for (let v = 0; v < 16 && !finished(); v++) visit(w, W, poiOf(c, w));
   const rec = g.world!.interiors![c.id] as TownRec & { c: number[]; xr?: 1 };
   assert.ok(rec.xr, 'explored');
-  const f = generateFloor(c.plan, 0);
+  assert.equal(solvedCount(ms, rec.my), ms.length, 'every mystery solved');
   assert.equal(rec.c[0], (1 << f.chests.length) - 1, 'every chest opened, once');
   assert.equal(rec.cf, Math.floor(Date.now() / 86_400_000), 'the crypt paid today');
   rec.rep = 0;   // a stranger: the royal chest stays shut

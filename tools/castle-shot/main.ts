@@ -57,15 +57,21 @@ if (which === 'overview') {
   const wc = document.createElement('canvas');
   const w = new World(wc, g, signals), W = w as unknown as Record<string, any>;
   const DT = 1 / 30;
-  W.enterInterior({ id: p.id, kind: 'castle', name: p.name, region: p.region, p: w.pos });
-  for (let k = 0; k < 30 * 400 && W.inside; k++) {
-    w.update(DT, 0);
-    if (W.battle) W.battle = null;
-    const s = W.inside;
-    const st = s?.map.stops[s.stop];
-    const t = s?.life?.crypt?.t ?? s?.life?.view?.t ?? 0;
-    if (st?.kind === want && s.wait > 0 && (want === 'ruler' || want === 'spar' ? s.wait < 2.5 : t > (want === 'crypt' ? 2.2 : 1.2))) break;
+  // A visit tours a few wings of the keep, not all of it: come back (up to 20 visits) until the
+  // wanted stop is on the tour.
+  let got = false, visits = 0;
+  for (; visits < 20 && !got; visits++) {
+    W.enterInterior({ id: p.id, kind: 'castle', name: p.name, region: p.region, p: w.pos });
+    for (let k = 0; k < 30 * 400 && W.inside; k++) {
+      w.update(DT, 0);
+      if (W.battle) W.battle = null;
+      const s = W.inside;
+      const st = s?.map.stops[s.stop];
+      const t = s?.life?.crypt?.t ?? s?.life?.view?.t ?? 0;
+      if (st?.kind === want && s.wait > 0 && (want === 'ruler' || want === 'spar' ? s.wait < 2.5 : t > (want === 'crypt' ? 2.2 : 1.2))) { got = true; break; }
+    }
   }
+  (window as unknown as { info: string }).info = `${p.name}: ${want} ${got ? `on visit ${visits}` : 'never reached'}`;
   w.draw();
   c.width = 412; c.height = 915;
   out.fillStyle = '#07060c'; out.fillRect(0, 0, 412, 915);

@@ -5,7 +5,7 @@ import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { siteFloor } from './quest-visit';
-import { castleFloor as keepFloor, castleStyle, STYLE_THEME, type Keep, type Say } from './castle-gen';
+import { castleFloor as keepFloor, castleStyle, STYLE_THEME, type Keep, type Say, type Who } from './castle-gen';
 import type { CastleRoom } from './town-life';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
@@ -16,27 +16,55 @@ export const T = {
   Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16,
   // Towns (town-gen.ts): bridges and steps, indoor planks and walls, garden hedges, flowers, fields, a locked door.
   Bridge: 17, Stairs: 18, Plank: 19, BWall: 20, Hedge: 21, Flower: 22, Field: 23, Locked: 24,
+  // 25..44: more town tiles (town-gen.ts), one line per batch.
+  Table: 25, Bed: 26, Shelf: 27, Barrel: 28, Hearth: 29, Rug: 30, Grave: 31, Fence: 32, Statue: 33, Prop: 34, Grate: 35, Sign: 36, Cart: 37, Hay: 38, Bench: 39, Cobble: 40, Path: 41, Secret: 42, Stage: 43, Rubble: 44,
+  // 45..63: more castle tiles (castle-gen.ts), one line per batch.
+  // Castle furniture (solid; castle decor draws what it is), water, cage and cell bars, a lawn.
+  KProp: 45, Pool: 46, Bars: 47, Grass: 48,
 } as const;
 /** Tiles the party cannot stand on (NPCs block separately). */
-export const SOLID = new Uint8Array([1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 1]);
+export const SOLID = new Uint8Array(64);
+for (const t of [T.Wall, T.Throne, T.Pillar, T.Hazard, T.Counter, T.Altar, T.Roof, T.Board, T.Tree, T.BWall, T.Hedge, T.Locked]) SOLID[t] = 1;
+// Solid town tiles (25..44):
+for (const t of [T.Table, T.Bed, T.Shelf, T.Barrel, T.Hearth, T.Grave, T.Fence, T.Statue, T.Prop, T.Sign, T.Cart, T.Hay, T.Bench, T.Rubble]) SOLID[t] = 1;
+// Solid castle tiles (45..63):
+for (const t of [T.KProp, T.Pool, T.Bars]) SOLID[t] = 1;
+
+/**
+ * The layout's revision per kind of place. Raise one when its generator moves rooms, chests or spots: a save's
+ * finds there (bitmasks over the old layout) are then forgotten on the next visit (explore.ts resetLayout).
+ */
+export const LAYOUT_REV = {
+  town: 2,
+  castle: 2,
+};
 
 export interface Cell { x: number; y: number }
 export type NpcRole = 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board'
   // Quest visits (quest-visit.ts): the one the quest is about, a local with word of a real place, a healer.
-  | 'quest' | 'local' | 'healer';
+  | 'quest' | 'local' | 'healer'
+  // More town people (towns add theirs on the next line):
+  | 'barkeep' | 'bard' | 'weaponsmith' | 'wizard' | 'alchemist' | 'baker' | 'guildmaster' | 'banker' | 'stablehand' | 'fortune-teller' | 'jeweler' | 'tailor' | 'actor' | 'gravedigger' | 'beggar' | 'urchin' | 'watchman' | 'fisher' | 'sailor' | 'farmer' | 'child' | 'elder' | 'pilgrim' | 'mystery' | 'vendor' | 'noble' | 'curator' | 'postmaster' | 'herbalist' | 'fishmonger' | 'shipwright' | 'miller' | 'teacher' | 'attendant' | 'mapmaker' | 'mayor' | 'butcher' | 'carpenter' | 'pawnbroker' | 'prisoner' | 'patron'
+  // More castle people (castles add theirs on the next line):
+
+  ;
 export interface Npc { role: NpcRole; name: string; at: Cell;
   /** Castles (town-life.ts): an idle animation: knights sparring in the yard, guests at the banquet. */
   act?: 'spar' | 'feast';
   /** Big castles (castle-gen.ts): what this person talks about. */
-  say?: Say }
+  say?: Say;
+  /** Big castles (castle-plan.ts): who this is in the household ('jester', 'cook', 'astronomer'...); `role` stays the nearest old role. */
+  who?: Who }
 /** A castle visit is a sequence of stops: where to stand, and what happens there. */
 export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel' | 'sage' | 'exit' | 'talk' | 'inn' | 'shop' | 'church' | 'board' | 'hidden'
   // Town life (town-life.ts): a mini-activity (index into the town's activities), the rare merchant, the crier;
   // castles: the banquet, the treasury's royal chest, watching the knights spar.
   | 'activity' | 'rare' | 'banquet' | 'treasury' | 'spar'
   // Big castles (castle-gen.ts): arriving in a room, a chest, a secret door, a tower climb, the crypt.
-  | 'area' | 'crate' | 'secret' | 'tower' | 'crypt';
-  npc?: number; act?: number;
+  | 'area' | 'crate' | 'secret' | 'tower' | 'crypt'
+  // Something to do at a Feature (floor.features[stop.feature]); a town's shop or other venue (floor.buildings[stop.building]).
+  | 'feature' | 'venue';
+  npc?: number; act?: number; feature?: number; building?: number;
   /** Big castles: the room (index into floor.rooms), the chest (floor.chests), the secret door (keep.secrets). */
   room?: number; chest?: number; secret?: number }
 export interface Floor {
@@ -58,14 +86,31 @@ export interface Floor {
   rooms?: CastleRoom[]; royal?: Cell; sparring?: Cell[]; dummies?: Cell[]; beds?: Cell[];
   /** Big castles (castle-gen.ts): style, ruler, secret doors, towers, the crypt; coffins (solid, drawn). */
   keep?: Keep; coffins?: Cell[];
+  /** Things to do and to look at, in towns and castles (the generators place them; town-venues.ts and castle-life.ts say what happens). */
+  features?: Feature[];
 }
+/**
+ * Something to do or to look at: a telescope, a cauldron, a grave, a stage, a caged beast. `at` is the thing (it may be
+ * solid), `stand` where the party stands to use it (default: the open cell beside it nearest the way in).
+ */
+export interface Feature { kind: string; at: Cell; stand?: Cell; name?: string; /** Town: the building it is in. */ building?: number; /** Castle: the room it is in. */ room?: number; /** Who tends it (floor.npcs). */ npc?: number }
 export type TownTier = 'hamlet' | 'town' | 'city';
-export type BuildingKind = 'inn' | 'shop' | 'church' | 'house' | 'armory' | 'library' | 'barn';
-export interface Building { kind: BuildingKind; x: number; y: number; w: number; h: number; door: Cell; enter?: boolean; locked?: boolean; name?: string }
-export type DistrictKind = 'market' | 'residential' | 'inn' | 'temple' | 'docks' | 'castle' | 'outskirts';
+export type BuildingKind = 'inn' | 'shop' | 'church' | 'house' | 'armory' | 'library' | 'barn'
+  // More kinds of building (town-gen.ts):
+  | 'tavern' | 'weapons' | 'magic' | 'alchemist' | 'bakery' | 'guild' | 'bank' | 'stable' | 'bathhouse' | 'jeweler' | 'tailor' | 'fortune' | 'theatre' | 'mage' | 'museum' | 'post' | 'herbalist' | 'fishmonger' | 'shipwright' | 'mill' | 'school' | 'cartographer' | 'hall' | 'watch' | 'butcher' | 'carpenter' | 'curios' | 'warehouse' | 'manor' | 'crypt' | 'lighthouse'
+  ;
+export interface Building { kind: BuildingKind; x: number; y: number; w: number; h: number; door: Cell; enter?: boolean; locked?: boolean; name?: string;
+  /** Towns: the district it stands in (floor.districts), and its keeper (floor.npcs), if it has one. */
+  district?: number; keeper?: number }
+export type DistrictKind = 'market' | 'residential' | 'inn' | 'temple' | 'docks' | 'castle' | 'outskirts' | 'craft' | 'rich' | 'poor' | 'park';
 export interface District { kind: DistrictKind; name: string; x: number; y: number; w: number; h: number }
 export type SpotKind = 'market' | 'fountain' | 'well' | 'garden' | 'secret' | 'rooftop' | 'docks' | 'farm' | 'bridge' | 'cellar' | 'attic'
-  | 'library' | 'armory' | 'inn' | 'shop' | 'church' | 'castle' | 'stairs' | 'lane';
+  | 'library' | 'armory' | 'inn' | 'shop' | 'church' | 'castle' | 'stairs' | 'lane'
+  // More town spots (towns add theirs on the next line):
+  | 'venue' | 'graveyard' | 'park' | 'alley' | 'gate' | 'mill' | 'statue' | 'pond' | 'ruin' | 'shrine' | 'stage' | 'sewer' | 'crypt' | 'tower' | 'lighthouse' | 'orchard' | 'backroom' | 'stable' | 'tavern' | 'wall' | 'hideout'
+  // More castle spots (castles add theirs on the next line):
+
+  ;
 /** A place worth finding in town: where to stand, what it is, its name for toasts and the journal. */
 export interface Spot { at: Cell; kind: SpotKind; name: string; district: number; chest?: number; /** Castles: the room it stands in. */ room?: number }
 export interface InteriorPlan {

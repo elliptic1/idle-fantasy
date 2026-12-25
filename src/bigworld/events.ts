@@ -11,7 +11,7 @@ export interface WorldEvents {
   dungeon_floor: { id: string; floor: number; floors: number };
   castle_visited: { id: string; name: string; regionId: number; ruler: string; first: boolean };
   /** castleId is the interior's POI id (a castle or a town). */
-  npc_met: { castleId: string; role: 'ruler' | 'guard' | 'smith' | 'merchant' | 'sage' | 'villager' | 'innkeeper' | 'shopkeeper' | 'priest' | 'board' | 'quest' | 'local' | 'healer'; name: string };
+  npc_met: { castleId: string; /** interior.ts NpcRole (towns and castles keep adding roles). */ role: string; name: string };
   town_visited: { id: string; name: string; regionId: number; port: boolean };
   wreck_cleared: { id: string; name: string; regionId: number };
   retreat: { id: string };

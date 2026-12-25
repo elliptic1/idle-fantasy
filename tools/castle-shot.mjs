@@ -19,7 +19,8 @@ try {
     await page.goto(`${url}tools/castle-shot/index.html?shot=${shot}`);
     await page.waitForFunction(() => window.done === true, null, { timeout: 120000 });
     await page.locator('#c').screenshot({ path: `${out}/${name}.png` });
-    console.log(`${out}/${name}.png`);
+    const info = await page.evaluate(() => window.info ?? '');
+    console.log(`${out}/${name}.png${info ? `  (${info})` : ''}`);
   }
 } finally {
   await browser.close();

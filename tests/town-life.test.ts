@@ -7,8 +7,9 @@ import * as E from '../src/economy';
 import { castleOf, planet, REGION_COUNT } from '../src/bigworld/gen';
 import { distances, generateFloor, passable, planInterior, T, type Floor, type InteriorPlan } from '../src/bigworld/interior';
 import { armoryStock, autoBuy } from '../src/bigworld/armories';
+import { fixtureTown } from './helpers/town-fixture';
 import {
-  ACTIVITY_DUR, addRep, castleDecor, castleTitle, chatterLine, cleanRec, cleanTownLife, crierNews, DAILY_TOWN_REWARDS, playActivity, rareMerchantChance,
+  ACTIVITY_COUNT, ACTIVITY_DUR, addRep, castleDecor, castleTitle, chatterLine, cleanRec, cleanTownLife, crierNews, DAILY_TOWN_REWARDS, playActivity, rareMerchantChance,
   rareStall, REP_MAX, REP_TIERS, repDiscount, repTier, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep, type TownRec,
 } from '../src/bigworld/town-life';
 
@@ -35,7 +36,7 @@ const castleFloor = (): { f: Floor; plan: InteriorPlan } => {
 };
 const sig = (x: unknown) => JSON.stringify(x);
 
-test('activities: seeded per town, 2 in a hamlet and up to 3 elsewhere, on reachable free cells; ports fish', () => {
+test('activities: seeded per town, 2 in a hamlet and a few more elsewhere, on reachable free cells; ports fish', () => {
   let ports = 0, fish = 0;
   const kinds = new Set<string>();
   for (let k = 0; k < 24; k++) {
@@ -43,7 +44,8 @@ test('activities: seeded per town, 2 in a hamlet and up to 3 elsewhere, on reach
       const plan = townPlan(k, theme), f = generateFloor(plan, 0);
       const a = townActivities(f, plan), b = townActivities(generateFloor({ ...plan }, 0), { ...plan });
       assert.equal(sig(a), sig(b), 'same town, same activities');
-      assert.ok(a.length >= 1 && a.length <= (f.tier === 'hamlet' ? 2 : 3), `${a.length} activities in a ${f.tier}`);
+      // 2026-12-25: bigger towns hold more shows (was 2 / 3 / 3): the count is town-life.ts ACTIVITY_COUNT.
+      assert.ok(a.length >= 1 && a.length <= ACTIVITY_COUNT[f.tier!], `${a.length} activities in a ${f.tier}`);
       const d = distances(f, f.start);
       const cells = new Set<string>();
       for (const x of a) {
@@ -60,11 +62,13 @@ test('activities: seeded per town, 2 in a hamlet and up to 3 elsewhere, on reach
     }
   }
   assert.ok(ports > 0 && fish === ports, `every port with a pier fishes (${fish}/${ports})`);
-  assert.equal(kinds.size, 5, `all five kinds appear somewhere (${[...kinds]})`);
+  // The five open-air shows; the venue games (darts, dice...) come with their buildings and are tested below.
+  for (const k of ['wish', 'wrestle', 'fortune', 'fish', 'dummy']) assert.ok(kinds.has(k), `${k} appears somewhere (${[...kinds]})`);
 });
 
 test('activity results: deterministic per town/day/try, small, and never all wins', () => {
-  for (const kind of ['wish', 'wrestle', 'fortune', 'fish', 'dummy'] as const) {
+  assert.equal(Object.keys(ACTIVITY_DUR).length, 11, 'five open-air shows and six venue games');
+  for (const kind of Object.keys(ACTIVITY_DUR) as (keyof typeof ACTIVITY_DUR)[]) {
     assert.equal(sig(playActivity(kind, 7, 'pl:1', 100, 20)), sig(playActivity(kind, 7, 'pl:1', 100, 20)), `${kind}: same inputs, same result`);
     let wins = 0, lines = new Set<string>();
     for (let d = 0; d < 200; d++) {
@@ -75,6 +79,7 @@ test('activity results: deterministic per town/day/try, small, and never all win
       assert.ok(r.xpMin >= 0 && r.xpMin <= 3, 'xp at most 3 idle minutes');
     }
     assert.ok(lines.size >= 3, `${kind}: varied lines (${lines.size})`);
+    if (['darts', 'dice', 'duel', 'potion'].includes(kind)) assert.ok(wins > 40 && wins < 190, `${kind}: won some, lost some (${wins}/200)`);
     if (kind === 'wrestle') assert.ok(wins > 80 && wins < 190, `arm-wrestling is a contest (${wins}/200 won)`);
     assert.ok(ACTIVITY_DUR[kind] >= 5 && ACTIVITY_DUR[kind] <= 15);
   }
@@ -105,6 +110,80 @@ test('secrets, folk and the rare merchant are seeded and stay on open ground', (
     if (st) assert.ok(passable(f, st.at.x, st.at.y), 'the rare merchant can be walked up to');
   }
   assert.ok(rareMerchantChance(0) < rareMerchantChance(4) && rareMerchantChance(4) <= 20, 'a rare sight, likelier for friends');
+});
+
+test('venue games: darts or dice in the tavern, a taste at the bakery, a duel at the guild, a potion, a song; indoors on free planks', () => {
+  const kinds = new Set<string>();
+  for (let k = 0; k < 12; k++) {
+    const f = fixtureTown({ tier: 'city', venues: ['tavern', 'bakery', 'guild', 'alchemist', 'theatre', 'bank'], features: ['bandstand', 'statue', 'pond'] });
+    const plan = townPlan(k), a = townActivities(f, plan);
+    assert.equal(sig(a), sig(townActivities(f, plan)), 'same town, same games');
+    assert.ok(a.length >= 3 && a.length <= ACTIVITY_COUNT.city, `${a.length} shows in a city`);
+    assert.ok(a.some(x => ['wish', 'wrestle', 'fortune', 'dummy'].includes(x.kind)), 'an open-air show keeps its place');
+    const d = distances(f, f.start), cells = new Set<string>();
+    for (const x of a) {
+      kinds.add(x.kind);
+      assert.ok(passable(f, x.at.x, x.at.y) && d[x.at.y * f.w + x.at.x] > 0, `${x.kind}: the party can stand there`);
+      for (const c of [x.at, x.prop]) {
+        assert.ok(!cells.has(`${c.x},${c.y}`), 'games never overlap'); cells.add(`${c.x},${c.y}`);
+        assert.ok(!f.npcs.some(n => n.at.x === c.x && n.at.y === c.y) && !f.stops.some(s => s.at.x === c.x && s.at.y === c.y), `${x.kind}: clear of people and stops`);
+        assert.notEqual(f.tiles[c.y * f.w + c.x], T.Door, 'never in a doorway');
+      }
+      if (['darts', 'dice', 'taste', 'duel', 'potion'].includes(x.kind)) {
+        const b = f.buildings!.find(o => x.at.x > o.x && x.at.x < o.x + o.w - 1 && x.at.y > o.y && x.at.y < o.y + o.h - 1);
+        assert.ok(b, `${x.kind} is played indoors`);
+        assert.equal(b!.kind, { darts: 'tavern', dice: 'tavern', taste: 'bakery', duel: 'guild', potion: 'alchemist' }[x.kind], `${x.kind} in its own house`);
+      }
+    }
+  }
+  for (const k of ['taste', 'duel', 'potion', 'song']) assert.ok(kinds.has(k), `${k} is played somewhere (${[...kinds]})`);
+  assert.ok(kinds.has('darts') || kinds.has('dice'), 'the tavern has a game');
+});
+
+test('bigger towns: the watch, the baker’s boy, pilgrims, a musician, pigeons and a goose keep their hours and their rounds, and notice the party', () => {
+  const f = fixtureTown({ w: 60, h: 46, tier: 'city', venues: ['tavern', 'bakery', 'guild', 'bank', 'mage', 'stable', 'museum'], features: ['bandstand', 'statue', 'pond', 'shrine'] });
+  const plan = townPlan(3);
+  const open = (x: number, y: number) => { const t = f.tiles[y * f.w + x]; return t !== T.Wall && t !== T.BWall && t !== T.Hazard && t !== T.Up && t !== T.Pillar && t !== T.Counter; };
+  const count = (folk: ReturnType<typeof spawnFolk>, k: string) => folk.filter(p => p.kind === k).length;
+  const noon = spawnFolk(f, plan, 12), night = spawnFolk(f, plan, 23), dawn = spawnFolk(f, plan, 6);
+  assert.equal(sig(noon), sig(spawnFolk(f, plan, 12)), 'same hour, same folk');
+  for (const k of ['watchman', 'runner', 'pilgrim', 'musician', 'pigeon', 'goose', 'kid', 'stroller', 'crier', 'dog']) assert.ok(count(noon, k) >= 1, `a ${k} at noon`);
+  assert.equal(count(night, 'watchman'), 2, 'two of the watch after dark');
+  for (const k of ['pilgrim', 'pigeon', 'goose', 'runner', 'kid', 'crier']) assert.equal(count(night, k), 0, `no ${k} at night`);
+  assert.equal(count(dawn, 'runner'), 1, 'the baker’s boy is up before the town');
+  assert.ok(noon.length > 14 && noon.length <= 40, `a busy town, not a crowd (${noon.length})`);
+  assert.ok(spawnFolk(fixtureTown({ tier: 'hamlet' }), plan, 12).length < noon.length, 'a hamlet is quieter');
+  // A minute and a half alone: everyone on open ground; the watch and the baker's boy have been right round the town.
+  const far = new Map<number, number>(), from = noon.map(p => ({ ...p.cell }));
+  for (let t = 0; t < 900; t++) {
+    stepFolk(f, noon, 0.1);
+    noon.forEach((p, i) => far.set(i, Math.max(far.get(i) ?? 0, Math.abs(p.cell.x - from[i].x) + Math.abs(p.cell.y - from[i].y))));
+  }
+  noon.forEach((p, i) => {
+    assert.ok(open(Math.round(p.x), Math.round(p.y)), `${p.kind} keeps to open ground`);
+    if (p.kind === 'watchman' || p.kind === 'runner') assert.ok(far.get(i)! >= 12, `the ${p.kind} walks a round (${far.get(i)} tiles from where he began)`);
+    if (p.kind === 'musician' || p.kind === 'crier') assert.equal(far.get(i), 0, `the ${p.kind} keeps his pitch`);
+    if (p.kind === 'pigeon' || p.kind === 'goose') assert.ok(far.get(i)! <= 6, `a ${p.kind} stays about its place`);
+  });
+  const lead = noon.findIndex(p => p.kind === 'pilgrim' && p.follow === undefined);
+  for (const p of noon) if (p.follow !== undefined) assert.ok(Math.abs(p.cell.x - noon[lead].cell.x) + Math.abs(p.cell.y - noon[lead].cell.y) <= 8, 'pilgrims keep together');
+  // The party walks up to each of them in turn: pigeons take off and land, a dog tags along, people look up.
+  const seen = new Set<string>();
+  for (const p of noon.slice()) {
+    if (p.kind === 'crier' || p.kind === 'musician') continue;
+    for (let t = 0; t < 40; t++) {
+      const hero = [{ x: p.x + 0.8, y: p.y }];
+      stepFolk(f, noon, 0.1, hero, 3);
+      if (p.fly !== undefined) seen.add('flight');
+      if (p.pal !== undefined && p.pal > 0) seen.add('pal');
+      if (p.emote && p.cool !== undefined && p.cool > 0) seen.add(p.kind);
+    }
+  }
+  assert.ok(seen.has('flight'), 'pigeons scatter');
+  assert.ok(seen.has('pal'), 'a dog takes to the party');
+  for (const k of ['kid', 'stroller', 'watchman']) assert.ok(seen.has(k), `a ${k} notices the party (${[...seen]})`);
+  for (let t = 0; t < 30; t++) stepFolk(f, noon, 0.1);
+  for (const p of noon) { assert.equal(p.fly, undefined, 'every pigeon has landed'); assert.ok(open(Math.round(p.x), Math.round(p.y)), `${p.kind} is on open ground after the fuss`); }
 });
 
 test('reputation: tiers, clamps, once-a-day visit point, discounts and castle titles', () => {
@@ -272,7 +351,10 @@ test('in town: activities play out and pay once a day; prizes stay small; reputa
   const goldGain = g.gold - gold0;
   assert.ok(goldGain <= E.chestGold(g, 0.7) * 3 + E.chestGold(g, 0.6) * 3 + E.chestGold(g, 1 + 30 / 16) + 10, `town gold stays small (${goldGain})`);
   assert.ok(g.xpTotal - xp0 <= E.xpMinutes(g, 3) * 3 + 5, `town XP stays small (${g.xpTotal - xp0})`);
-  assert.ok((rec.rep ?? 0) >= 1 && (rec.rep ?? 0) <= 1 + 3, `a day of visits is worth a little reputation (${rec.rep})`);
+  // 2026-12-25: a town now holds up to ACTIVITY_COUNT shows (was 3), and one venue a day may notice the party (+1):
+  // the day's reputation is still one for the visit, one per show won, and that one.
+  const tier = generateFloor(planInterior(4242, { id: 'pl:901', kind: 'town', name: 'Town 1', region: 0 }, 1, 0)!, 0).tier!;
+  assert.ok((rec.rep ?? 0) >= 1 && (rec.rep ?? 0) <= 1 + ACTIVITY_COUNT[tier] + 1, `a day of visits is worth a little reputation (${rec.rep})`);
 });
 
 test('in a castle: the ruler grants titles by reputation and the royal chest opens for friends, once every three days', () => {

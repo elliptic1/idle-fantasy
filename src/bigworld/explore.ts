@@ -96,8 +96,50 @@ export interface WorldSave {
 /** Town life (town-life.ts TownRec): reputation, activities, secrets, the tavern, castle titles and errands. */
 export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;
+  /** Spots past the 30th (spotFound): 30 bits per entry. The layout revision the finds belong to (interior.ts LAYOUT_REV). */ xw?: number[]; lv?: number;
   /** World rev 7: day a villager here last told of a new place. */ r?: number }
 export const INTERIOR_CAP = 300;
+
+/** Bits per number in a save's wide bitmask (spots, a town's or castle's chests). */
+export const WORD_BITS = 30;
+const word = (i: number) => Math.floor(i / WORD_BITS), bit = (i: number) => 1 << (i % WORD_BITS);
+/** Has spot i of this town or castle been found? (Any number of spots: `x` holds the first 30, `xw` the rest.) */
+export const spotFound = (r: Pick<InteriorProgress, 'x' | 'xw'>, i: number) => i >= 0 && ((i < WORD_BITS ? r.x ?? 0 : r.xw?.[word(i) - 1] ?? 0) & bit(i)) !== 0;
+export function markSpot(r: Pick<InteriorProgress, 'x' | 'xw'>, i: number) {
+  if (i < 0) return;
+  if (i < WORD_BITS) { r.x = (r.x ?? 0) | bit(i); return; }
+  const w = r.xw ??= [], k = word(i) - 1;
+  while (w.length <= k) w.push(0);
+  w[k] |= bit(i);
+}
+/** How many spots are found. */
+export const spotsFound = (r: Pick<InteriorProgress, 'x' | 'xw'>) => [r.x ?? 0, ...(r.xw ?? [])].reduce((n, v) => { for (v >>>= 0; v; v &= v - 1) n++; return n; }, 0);
+/**
+ * Chest i of a one-floor place (a town, a castle) taken? Such a place has no deeper floors, so `c[1]`, `c[2]`...
+ * carry its chests past the 30th. (Dungeons keep one number per floor: c[floor].)
+ */
+export const chestTaken = (r: Pick<InteriorProgress, 'c'>, i: number) => i >= 0 && ((r.c[word(i)] ?? 0) & bit(i)) !== 0;
+export function takeChest(r: Pick<InteriorProgress, 'c'>, i: number) {
+  if (i < 0) return;
+  const k = word(i);
+  while (r.c.length <= k) r.c.push(0);
+  r.c[k] = (r.c[k] ?? 0) | bit(i);
+}
+/**
+ * A town or castle whose layout changed since the party's finds were saved (LAYOUT_REV): the finds are forgotten,
+ * since their numbers now mean other places. Reputation, titles and the days things were last done stay.
+ * Returns true when it reset.
+ */
+export function resetLayout(r: InteriorProgress, rev: number): boolean {
+  if ((r.lv ?? 1) === rev) return false;
+  r.lv = rev;
+  delete r.x; delete r.xw; delete r.xn; delete r.xr; delete r.s; delete r.cx; delete r.cv;
+  // Town venues seen (town-venues.ts): numbered by the old layout's buildings, features and people.
+  delete r.vb; delete r.vf; delete r.vn;
+  delete r.my; delete r.fw; delete r.ra;   // castle life: mystery steps, features seen and rooms toured index the old layout too
+  r.c = [];
+  return true;
+}
 
 /** Progress record for an interior, created on first use; the oldest records drop past INTERIOR_CAP. */
 export function interiorProgress(w: WorldSave, id: string, now = Date.now()): InteriorProgress {

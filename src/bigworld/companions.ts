@@ -73,6 +73,23 @@ const roomHas = (r: RoomRect, c: Cell) => c.x >= r.x && c.x < r.x + r.w && c.y >
 /** The named castle room a cell is in (castles built with rooms; town-life.ts). */
 function roomAt(f: Floor, x: number, y: number) { return f.rooms?.find(r => roomHas(r, { x, y })); }
 
+// --- Towns: which heroes like which of the new venues, street features and people (town block) ---
+const VENUE_SITES: Record<string, string[]> = {
+  weapons: ['shop'], guild: ['shop', 'hall'], stable: ['shop', 'bench'], watch: ['shop'], carpenter: ['shop'], shipwright: ['shop', 'water'],
+  magic: ['books'], mage: ['books', 'elder'], alchemist: ['books'], museum: ['books', 'hall'], school: ['books', 'elder'], cartographer: ['books', 'hall'],
+  tavern: ['tavern'], bank: ['tavern'], jeweler: ['tavern', 'market'], fortune: ['tavern', 'books'], theatre: ['tavern', 'hall'], curios: ['tavern', 'market'],
+  tailor: ['market'], bakery: ['market'], fishmonger: ['market', 'water'], butcher: ['market'], post: ['market', 'hall'], mill: ['market', 'hall'], warehouse: ['hall'],
+  herbalist: ['church'], bathhouse: ['church', 'water'], crypt: ['church'], hall: ['hall', 'elder'], manor: ['hall'], lighthouse: ['hall', 'water'],
+};
+const FEATURE_SITES: Record<string, string[]> = {
+  statue: ['hall', 'bench'], grave: ['church'], shrine: ['church'], bench: ['bench'], pond: ['water', 'bench'], stage: ['tavern'], bandstand: ['tavern'], maypole: ['hall'],
+  stall: ['market'], cart: ['market'], notice: ['market'], cage: ['market'], ruin: ['hall', 'books'], telescope: ['books'], 'crystal-ball': ['books'], cauldron: ['books'],
+  'bounty-board': ['shop'], trophy: ['shop'], beehive: ['bench'], signpost: ['hall'], 'dock-crane': ['water'], 'gallows-tree': ['hall'],
+};
+const ROLE_SITES: Record<string, string> = {
+  elder: 'elder', bard: 'tavern', beggar: 'villager', urchin: 'villager', pilgrim: 'church', farmer: 'villager', fisher: 'water', sailor: 'tavern', child: 'villager', watchman: 'shop', gravedigger: 'church',
+};
+
 /** Interesting places on this floor, by kind. */
 function sites(f: Floor, kind: 'town' | 'castle') {
   const s: Record<string, Site[]> = { shop: [], bench: [], water: [], books: [], elder: [], tavern: [], church: [], villager: [], market: [], hall: [] };
@@ -91,6 +108,16 @@ function sites(f: Floor, kind: 'town' | 'castle') {
       if (n.role === 'sage') s.elder.push({ at: n.at, label: `with ${n.name}`, npc: i });
     });
     if (!s.elder.length && s.villager.length) s.elder.push(s.villager[0]);
+    // The bigger towns (2026-12-25): each kind of hero has places of their own among the venues and the things in
+    // the streets: fighters at the weapon shop, the guild and the stables; mages among books, potions and curios;
+    // rogues where there is drink, money or a show; healers at the herbalist, the baths and the graves.
+    for (const st of f.stops) {
+      if (st.kind !== 'venue' || st.building === undefined) continue;
+      const b = f.buildings?.[st.building];
+      if (b) for (const a of VENUE_SITES[b.kind as string] ?? ['hall']) s[a].push({ at: st.at, label: b.name ? `at ${b.name}` : `at the ${b.kind}`, npc: st.npc });
+    }
+    for (const x of f.features ?? []) for (const a of FEATURE_SITES[x.kind] ?? []) s[a].push({ at: x.stand ?? x.at, label: `by ${x.name ?? `the ${x.kind.replace(/-/g, ' ')}`}` });
+    f.npcs.forEach((n, i) => { const a = ROLE_SITES[n.role as string]; if (a) s[a].push({ at: n.at, label: `with ${n.name}`, npc: i }); });
     if (!s.bench.length) for (let y = 1; y < f.h - 1; y++) for (let x = 1; x < f.w - 1; x++) if (f.tiles[y * f.w + x] === T.Tree && (x + y) % 3 === 0) s.bench.push({ at: { x, y }, label: 'on a bench under a tree' });
   } else if (kind === 'town') {
     for (const b of f.buildings ?? []) {
@@ -181,6 +208,14 @@ export function planVisit(f: Floor, kind: 'town' | 'castle', seed: number, arche
         const fresh = list.filter(x => x.spot !== undefined && !explored(x.spot));
         if (fresh.length) list = fresh;
         if (!list.length) return false;
+        // A big town has many of each: one of the four nearest to where this hero was last, not one across the map.
+        if (list.length > 4) {
+          const from = acts[acts.length - 1]?.at ?? start, far = (x: Site) => Math.abs(x.at.x - from.x) + Math.abs(x.at.y - from.y);
+          const first = list[0];
+          list = list.slice().sort((p, q) => far(p) - far(q)).slice(0, 4);
+          if (kindName === 'shop' && first.spot !== undefined && !list.includes(first)) list.unshift(first);
+          else if (kindName === 'shop') list.sort((p, q) => (q === first ? 1 : 0) - (p === first ? 1 : 0));
+        }
         site = kindName === 'shop' && list[0].spot !== undefined ? list[0] : list[Math.floor(r() * list.length)];
       }
       used.add(`${site.at.x},${site.at.y}`);
@@ -243,6 +278,18 @@ export function regroup(f: Floor, mates: Mate[]) {
     m.k = -1; m.t = 0.15 * j; m.state = 'pause'; m.route = []; m.emote = null;
   });
 }
+
+/**
+ * Towns (the bigger maps): one companion sets off for their gate spot, a little before the visit ends, so nobody
+ * keeps the party waiting at the gate. Seconds they will need (a generous guess from the straight-line way).
+ */
+export function callHome(f: Floor, mates: Mate[], j: number) {
+  const m = mates[j], spot = gateSpots(f, mates.length)[j];
+  if (!m || !spot) return;
+  m.acts = [{ at: spot, face: { x: f.up.x, y: f.up.y - 4 }, pose: 'stand', dur: 1e9, label: 'at the gate' }];
+  m.k = -1; m.t = 0; m.state = 'pause'; m.route = []; m.emote = null;
+}
+export const homeSecs = (f: Floor, m: Mate) => (Math.abs(m.x - f.up.x) + Math.abs(m.y - f.up.y)) * 1.35 / m.pace + 1;
 
 /** True when everyone is standing at their gate spot. */
 export const allHome = (mates: Mate[]) => mates.every(m => m.state === 'home');

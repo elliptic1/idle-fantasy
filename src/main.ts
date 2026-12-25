@@ -108,6 +108,7 @@ import { EXPLORE_GO } from './bigworld/exploremode';
 import { applyHurry, HURRY_GET_GEMS, hurryConfirmText, hurryEta, hurryNeedText, hurryQuotes, hurryTap, type HurryQuote } from './hurry';
 import { HeldCounter } from './heldCounter';
 import './style.css';
+import { spotsFound } from './bigworld/explore';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = byId('game');
@@ -2224,7 +2225,7 @@ function placeRow(j: MapEntry, selected: boolean, eta = etaTo(j)) {
   const town = j.kind === 'town' || j.kind === 'port' || j.kind === 'castle';
   // Towns: how much of the place the party has explored (spots found / spots).
   const ip = game.world?.interiors?.[j.id];
-  const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, popcount(ip.x ?? 0))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
+  const explored = town && ip?.xn ? ` · explored ${Math.min(ip.xn, spotsFound(ip))}/${ip.xn}${ip.xr ? ' ✦' : ''}` : '';
   const threat = tripThreat(j.p, j.danger);
   const what = j.kind === 'town' && j.tier ? TIER_LABEL[j.tier] : KIND_LABEL[j.kind] ?? j.kind;
   const status = j.rumoured ? 'Rumoured' : j.catalog ? 'Visited' : reg?.name ?? '';

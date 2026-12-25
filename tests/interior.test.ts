@@ -113,3 +113,19 @@ test('town visits: seeded town screens are walkable, every stop reachable, villa
   assert.ok(wrap('a b c d e f g h i j k l m n o p q r s t u v w x y z aa bb cc dd ee ff gg hh ii jj kk ll mm nn', 12, 3).length <= 3);
   assert.equal(compass(0), 'north'); assert.equal(compass(Math.PI / 2), 'east'); assert.equal(compass(-Math.PI / 4), 'north-west');
 });
+
+test('finds in a big town or castle: any number of spots and chests, forgotten when the layout changes', async () => {
+  const { chestTaken, markSpot, resetLayout, spotFound, spotsFound, takeChest } = await import('../src/bigworld/explore');
+  const r = { f: 0, c: [5], at: 0, x: 3, rep: 12, cx: 1 } as import('../src/bigworld/explore').InteriorProgress;
+  assert.ok(spotFound(r, 0) && spotFound(r, 1) && !spotFound(r, 2), 'an old save reads as before');
+  assert.ok(chestTaken(r, 0) && !chestTaken(r, 1) && chestTaken(r, 2));
+  for (const i of [29, 30, 31, 64, 95]) { assert.ok(!spotFound(r, i)); markSpot(r, i); assert.ok(spotFound(r, i), `spot ${i}`); takeChest(r, i); assert.ok(chestTaken(r, i), `chest ${i}`); }
+  assert.equal(spotsFound(r), 7);
+  assert.ok(!spotFound(r, 63) && !chestTaken(r, 33));
+  assert.ok(r.x! > 0 && r.xw!.every(v => v >= 0 && v < 2 ** 30), 'every word stays a small positive number');
+  assert.equal(resetLayout(r, 1), false, 'the same layout: nothing forgotten');
+  assert.equal(resetLayout(r, 2), true);
+  assert.equal(spotsFound(r), 0); assert.ok(!chestTaken(r, 0) && r.cx === undefined);
+  assert.equal(r.rep, 12, 'reputation stays');
+  assert.equal(resetLayout(r, 2), false);
+});
