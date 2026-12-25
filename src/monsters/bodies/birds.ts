@@ -139,4 +139,53 @@ export const BIRDS: Record<string, Body> = {
       for (let i = 0; i < 3; i++) b.line(hx - 2.4 + i, hy - 2.4 - i * 0.3, hx + 4.6 + i * 0.5, hy - 4.6 + i * 1.7 + cyc(f) * 0.3, M.G, 2, 0.8);
     },
   },
+
+  // A harpy: a feathered woman-bird that hovers on great fingered wings, wild hair streaming, hooked talons
+  // hanging; she rears up with a shriek, then drops talons first.
+  harpy: {
+    w: 46, h: 42, fast: 6,
+    draw(b, M, f, act) {
+      const fl = act === 2 ? 1 : act === 3 ? -0.5 : act === 1 ? 0.3 + cyc(f) * 0.7 : 0.45 + cyc(f) * 0.45;
+      const dive = act === 3 ? -7 : -4;   // the wings trail behind, so she sits left of centre
+      const cy = -17 + (act === 3 ? 3 : 0) - fl * 1;
+      // A wing: the arm out to the wrist, and a fan of long separate flight feathers off it.
+      const wing = (m: number, sx: number, sy: number, lift: number, len: number) => {
+        const wx = sx + len * 0.5, wy = sy - 2 - lift * 7.5, a0 = Math.atan2(wy - sy, wx - sx);
+        for (let i = 0; i < 7; i++) {
+          const t = i / 6, rx = sx + (wx - sx) * t, ry = sy + (wy - sy) * t, a = a0 + (1 - t) * 1.2 + 0.12, l = len * (0.42 + 0.5 * t);
+          const px = -Math.sin(a) * 1.25, py = Math.cos(a) * 1.25;
+          b.poly([rx - px, ry - py, rx + Math.cos(a) * l * 0.8 - px * 0.9, ry + Math.sin(a) * l * 0.8 - py * 0.9, rx + Math.cos(a) * l, ry + Math.sin(a) * l, rx + px, ry + py], m, 0.5 + (i % 2) * 0.16);
+        }
+        b.limb(sx, sy, wx, wy, 1.3, m);
+      };
+      wing(M.D, 1.6 + dive, cy - 4, fl * 0.85 + 0.2, 14);
+      // Tail fan.
+      b.poly([2.5 + dive, cy + 3, 9.5 + dive, cy + 7.4, 7 + dive, cy + 9.6, 1 + dive, cy + 6.4], M.D, 0.4);
+      // Legs: feathered thighs, scaly shanks and hooked talons (thrown forward on the dive).
+      for (const [i, lx] of [2, -1].entries()) {
+        const kx = lx + dive + (act === 3 ? -2.5 : 0.4), ky = cy + 8.4;
+        const fx = act === 3 ? lx + dive - 8.5 : lx + dive - 0.8, fy = act === 3 ? cy + 9.5 - i : cy + 12.6 - (i ? 0 : 0.8);
+        b.ell(lx + dive, cy + 5.6, 2, 2.9, i ? M.A : M.D);
+        b.line(kx, ky, fx, fy, M.D, 1, 0.9);
+        for (const d of [-1, 0, 1]) b.line(fx, fy, fx - 1.6 + d * 0.3, fy + 1 + d * 1, M.bone, 3, 0.55);
+      }
+      // Body: a slim feathered breast.
+      b.ell(0.6 + dive, cy, 3.5, 5.6, M.A);
+      b.ell(-0.8 + dive, cy - 1.4, 1.9, 2.4, M.B, { rim: false, bias: 0.05 });
+      for (let k = 0; k < 3; k++) b.line(-1.6 + dive, cy + 1 + k * 1.6, 1 + dive, cy + 1.5 + k * 1.6, M.D, 2, 0.4);
+      // Head: wild locks streaming back, a pale sharp face, a shriek.
+      const hx = -2.2 + dive + (act === 3 ? -1 : 0), hy = cy - 8.6, wv2 = cyc(f, 0.3) * 0.9;
+      for (const [k, [lx, ly]] of ([[9.6, -3.6], [10.6, 0.4], [8.4, 4.2], [6.4, -6.2]] as [number, number][]).entries())
+        b.poly([hx + 0.6, hy - 2.6 + k * 0.9, hx + lx, hy + ly + (k % 2 ? wv2 : -wv2), hx + 1.6, hy - 0.2 + k * 0.9], M.G, 0.34 + (k % 2) * 0.14);
+      b.ell(hx + 0.7, hy - 0.7, 3.5, 3.4, M.G, { bias: 0.1 });
+      b.ell(hx - 0.7, hy + 0.5, 2.6, 2.8, M.bone);
+      b.poly([hx - 3.2, hy + 0.2, hx - 4.6, hy + 1.3, hx - 3, hy + 1.5], M.bone, 0.55);
+      b.dot(hx - 1.8, hy + 0.1, M.dark, 0, 1);
+      b.line(hx - 3.2, hy - 1.3, hx - 0.9, hy - 0.6, M.dark, 0, 0.5);
+      if (act >= 2) { b.ell(hx - 1.9, hy + 2.2, 1, 1.2, M.red, { rim: false }); b.dot(hx - 2.2, hy + 1.6, M.white, 4); }
+      else b.line(hx - 2.8, hy + 2.2, hx - 1.3, hy + 2.3, M.dark, 0, 0.5);
+      wing(M.A, -0.2 + dive, cy - 3.4, fl, 18);
+      if (act === 2) for (let k = 0; k < 3; k++) b.line(hx - 6.4 - k * 1.8, hy + 0.8 - k * 1.2, hx - 6.4 - k * 1.8, hy + 3.4 + k * 1.2, M.white, 4, 0.5);
+    },
+  },
 };

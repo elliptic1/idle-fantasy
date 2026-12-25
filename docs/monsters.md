@@ -50,8 +50,8 @@ appear then in the best terrain.
 | Skyspire Steppe | 8 | 3 | 7 | 7 | 1 | 1 | 1 |
 | Starfall Crater | 8 | 3 | 6 | 7 | 0 | 1 | 1 |
 | The Veilward Rim | 8 | 3 | 6 | 7 | 0 | 1 | 1 |
-| Highlands | 11 | 5 | 10 | 10 | 1 | 3 | 0 |
-| Riverbanks | 9 | 4 | 8 | 7 | 0 | 1 | 0 |
+| Highlands | 11 | 8 | 10 | 10 | 1 | 3 | 0 |
+| Riverbanks | 9 | 7 | 8 | 7 | 0 | 1 | 0 |
 | Open Sea | 13 | 9 | 11 | 13 | 1 | 1 | 1 |
 | Mistveil Isle | 4 | 0 | 4 | 4 | 0 | 0 | 1 |
 
@@ -217,14 +217,14 @@ appear then in the best terrain.
 
 | Monster | Id | Category | Family | Look | When |
 | --- | --- | --- | --- | --- | --- |
-| Harpy | `harpy` | Birds and bats | Bat | Bat + wings | Any time |
+| Harpy | `harpy` | Birds and bats | Bat | `harpy` | Any time |
 | Rock Golem | `rock-golem` | Giants and living stone | Golem | Golem + rocks | Any time |
-| Mountain Troll | `mountain-troll` | Giants and living stone | Golem | Golem + moss | Any time |
+| Mountain Troll | `mountain-troll` | Giants and living stone | Golem | `troll` + moss | Any time |
 | Frost Wolf | `frost-wolf` | Beasts | Wolf | Wolf + frost | Any time |
-| Griffon | `griffon` | Birds and bats | Drake | Drake + wings | Any time |
+| Griffon | `griffon` | Birds and bats | Drake | `griffon` | Any time |
 | Wyvern | `wyvern` | Reptiles, toads and drakes | Drake | Drake + spikes | Any time |
 | Elder Wyvern | `elder-wyvern` | Reptiles, toads and drakes | Drake | Drake + crown | Rare |
-| Storm Griffon | `storm-griffon` | Birds and bats | Drake | Drake + crown | Rare |
+| Storm Griffon | `storm-griffon` | Birds and bats | Drake | `griffon` + crown | Rare |
 | Frost Titan | `frost-titan` | Giants and living stone | Golem | Golem + crown | Rare |
 | Frostmane Yeti | `frostmane-yeti` | Giants and living stone | Golem | `yeti` | High on the mountains. Giant, comes alone. |
 | Crag Ram | `crag-ram` | Beasts | Boar | `ram` | Up in the mountains. |
@@ -236,12 +236,12 @@ appear then in the best terrain.
 
 | Monster | Id | Category | Family | Look | When |
 | --- | --- | --- | --- | --- | --- |
-| Giant Frog | `giant-frog` | Reptiles, toads and drakes | Slime | Slime + spots | Any time |
-| Lizardfolk | `lizardfolk` | Reptiles, toads and drakes | Imp | Imp + fins | Any time |
+| Giant Frog | `giant-frog` | Reptiles, toads and drakes | Slime | `hopper` + spots | Any time |
+| Lizardfolk | `lizardfolk` | Reptiles, toads and drakes | Imp | `lizardfolk` | Any time |
 | Shore Crab | `shore-crab` | Sea creatures | Crab | Crab + bubbles | Any time |
 | Water Serpent | `water-serpent` | Reptiles, toads and drakes | Serpent | Serpent + fins | Any time |
-| Bog Wraith | `bog-wraith` | Ghosts and undead | Wisp | Wisp + glow | Any time |
-| Jade Frog | `jade-frog` | Reptiles, toads and drakes | Slime | Slime + crown | Rare |
+| Bog Wraith | `bog-wraith` | Ghosts and undead | Wisp | `ghost` + glow | Any time |
+| Jade Frog | `jade-frog` | Reptiles, toads and drakes | Slime | `hopper` + crown | Rare |
 | Mire Toad | `mire-toad` | Reptiles, toads and drakes | Slime | `hopper` | Any time |
 | Sky Heron | `sky-heron` | Birds and bats | Bat | `heron` | Only by day. |
 | Logjaw | `logjaw` | Reptiles, toads and drakes | Drake | `croc` | Only by day. |
@@ -281,7 +281,7 @@ appear then in the best terrain.
 
 ### Beasts (16)
 
-Bodies in `bodies/beasts.ts`: `cat`, `ram`, `bear`, `mammoth`, `kelpie`, `armadillo`.
+Bodies in `bodies/beasts.ts`: `cat`, `ram`, `bear`, `mammoth`, `kelpie`, `armadillo`, `griffon`.
 
 - **Sunpetal Downs:** Shadow Wolf, Thornhide Boar
 - **Briarwood:** Briar Wolf, Bramble Bear
@@ -295,7 +295,7 @@ Bodies in `bodies/beasts.ts`: `cat`, `ram`, `bear`, `mammoth`, `kelpie`, `armadi
 
 ### Birds and bats (12)
 
-Bodies in `bodies/birds.ts`: `owl`, `heron`, `eagle`, `penguin`.
+Bodies in `bodies/birds.ts`: `owl`, `heron`, `eagle`, `penguin`, `harpy`.
 
 - **Sunpetal Downs:** Petalwing
 - **Briarwood:** Hollow Bat, Gloomhoot
@@ -322,7 +322,7 @@ Bodies in `bodies/bugs.ts`: `spider`, `swarm`, `snail`, `centipede`, `ant`, `wor
 
 ### Reptiles, toads and drakes (20)
 
-Bodies in `bodies/reptiles.ts`: `hopper`, `lizard`, `croc`, `hydra`.
+Bodies in `bodies/reptiles.ts`: `hopper`, `lizard`, `croc`, `hydra`, `lizardfolk`.
 
 - **Amber Dunes:** Dust Adder, Sunscale Frill
 - **Moonfen:** Fen Hydra
@@ -358,7 +358,7 @@ Bodies in `bodies/undead.ts`: `ghost`, `skeleton`, `mummy`, `reaper`.
 
 ### Giants and living stone (12)
 
-Bodies in `bodies/giants.ts`: `elemental`, `yeti`, `cyclops`.
+Bodies in `bodies/giants.ts`: `elemental`, `yeti`, `cyclops`, `troll`.
 
 - **Rimecrest:** Glacier Golem, Frostbound Colossus
 - **Ember Ruins:** Slag Golem, Magma Brute

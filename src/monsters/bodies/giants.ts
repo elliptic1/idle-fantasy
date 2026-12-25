@@ -118,4 +118,58 @@ export const GIANTS: Record<string, Body> = {
       if (act === 3) for (let i = 0; i < 5; i++) b.dot(-21 + i * 2.4, -0.8 - (i % 2) * 2, M.bone, 3, 1);
     },
   },
+
+  // A mountain troll: hunched and long-armed, a great nose, ragged ears and tusks under a tuft of hair. It
+  // heaves a boulder overhead and smashes it down.
+  troll: {
+    w: 44, h: 40,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, br = act === 0 ? cyc(f) * 0.5 : 0;
+      const up = act === 2, slam = act === 3, lean = slam ? -3 : up ? 1.5 : 0;
+      // Legs: short and bowed, on big flat feet.
+      b.limb(6, -9, 7 - st * 1.6, -1.6, 2.4, M.D); b.ell(5.4 - st * 1.6, -0.9, 3.6, 1.2, M.D);
+      b.limb(-0.5, -9, -1.5 + st * 1.6, -1.6, 2.6, M.A); b.ell(-3.2 + st * 1.6, -0.9, 3.9, 1.3, M.A);
+      const rock: [number, number] = up ? [lean - 1, -33] : [-15, -4.4];
+      const arm = (sx: number, sy: number, hx2: number, hy2: number, m: number, r2: number) => {
+        const ex = (sx + hx2) / 2 + (up ? (sx < 2 ? -3.4 : 3.4) : sx < 2 ? -1 : 2.2), ey = (sy + hy2) / 2 + (up ? 0 : 1.4);
+        b.limb(sx, sy, ex, ey, r2, m); b.limb(ex, ey, hx2, hy2, r2 * 0.9, m); b.ell(hx2, hy2, r2 * 1.35, r2 * 1.2, m);
+      };
+      // Far arm.
+      if (up) arm(8 + lean, -22, rock[0] + 3.4, rock[1] + 2.6, M.D, 1.9);
+      else if (slam) arm(7 + lean, -21, rock[0] + 3.6, rock[1] - 3, M.D, 1.9);
+      else arm(9, -21, 11.6 - st * 1.4, -5.4, M.D, 1.9);
+      // A pot belly under a humped back, and a hide kilt.
+      b.ell(3.4 + lean * 0.4, -14, 7.6, 6.4, M.A);
+      b.ell(5 + lean, -21.4 - br, 7.4, 5.8, M.A, { bias: 0.05 });
+      b.ell(0.6 + lean * 0.4, -13.4, 4.4, 4, M.A, { rim: false, bias: 0.16 });
+      b.dot(-0.6 + lean * 0.4, -11.4, M.D, 1, 1);
+      for (const [x, y] of [[6, -26.2], [9.4, -24.6], [11.4, -21.4], [10.2, -17.4]]) b.ell(x + lean, y - br, 1.1, 0.9, M.D, { rim: false });
+      b.poly([-4, -9.8, 10.8, -9.8, 10, -5.4, 6.6, -7.2, 3.4, -4.4, 0, -7.2, -3.4, -5.2], M.D, 0.35);
+      b.line(-4, -9.8, 10.8, -9.8, M.bone, 1, 1);
+      // Head: thrust forward below the shoulders.
+      const hx = -6.4 + lean * 1.4, hy = -25 - br + (up ? -1 : 0);
+      b.poly([hx + 2, hy - 1.6, hx + 8, hy - 5.6, hx + 6.4, hy - 1.4, hx + 3.6, hy + 1.6], M.D, 0.4);
+      b.ell(hx, hy, 4.5, 4.1, M.A);
+      b.ell(hx - 0.8, hy + 2.8, 4.3, 2.3, M.A);
+      b.poly([hx - 2.6, hy - 3.2, hx - 2.2, hy - 7, hx - 0.6, hy - 4.6, hx + 0.6, hy - 8.6, hx + 1.8, hy - 4.6, hx + 3.6, hy - 7.4, hx + 3.8, hy - 2.6], M.G, 0.5);
+      b.poly([hx + 1.6, hy - 1, hx + 6.6, hy - 4.6, hx + 5.4, hy - 0.6, hx + 2.6, hy + 1.4], M.A, 0.55);
+      if (act === 0 && Math.floor(f) === 3) b.line(hx - 2.6, hy - 1.4, hx + 0.4, hy - 1.4, M.dark, 0, 0.6);
+      else { b.ell(hx - 1, hy - 1.4, 1.5, 1.2, M.white, { rim: false, bias: 0.3 }); b.dot(hx - 1.5, hy - 1.4, M.dark, 0, 1); }
+      b.line(hx - 3.4, hy - 3.1, hx + 0.8, hy - 2.7 + (act >= 2 ? 0.7 : 0), M.D, 0, 1.1);
+      b.ell(hx - 4.9, hy + 0.9, 2.5, 2.1, M.A, { bias: 0.2 });
+      b.dot(hx - 5.8, hy + 2.2, M.dark, 0); b.dot(hx - 3.6, hy - 0.2, M.D, 1);
+      if (act >= 2) b.poly([hx - 4.4, hy + 3, hx + 1.4, hy + 3.2, hx - 1.4, hy + 4.8], M.red, 0.15);
+      else b.line(hx - 4.4, hy + 3.4, hx + 1.6, hy + 3.6, M.dark, 0, 0.7);
+      for (const x of [-3.6, 0.6]) b.poly([hx + x - 0.7, hy + 3.9, hx + x, hy + 1.4, hx + x + 0.7, hy + 3.9], M.white, 0.9);
+      // The boulder, then the near arm over it.
+      if (up || slam) {
+        b.ell(rock[0], rock[1], 4.6, 4.1, M.metal, { bias: 0.08 });
+        b.line(rock[0] - 2.4, rock[1] - 1, rock[0] + 0.6, rock[1] + 1.6, M.dark, 0, 0.5); b.line(rock[0] + 0.6, rock[1] + 1.6, rock[0] + 2.6, rock[1] + 0.6, M.dark, 0, 0.5);
+      }
+      if (up) arm(-1.4 + lean, -23, rock[0] - 3.6, rock[1] + 2.4, M.A, 2.1);
+      else if (slam) arm(-1.6 + lean, -20.4, rock[0] + 1, rock[1] - 4, M.A, 2.1);
+      else arm(-1, -20.4, -8.4 + st * 1.4, -3.4, M.A, 2.1);
+      if (slam) { for (let k = 0; k < 6; k++) b.dot(-20.4 + k * 2.3, -0.8 - (k % 3) * 2.2, M.metal, 3, 1); b.line(-19, -0.4, -10, -0.4, M.dark, 0, 0.5); }
+    },
+  },
 };

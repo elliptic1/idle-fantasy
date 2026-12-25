@@ -215,12 +215,15 @@ test('level gap: swatting monsters far below the party works the same for the ne
 const OLD_IDS = ['dewdrop-jelly', 'puffcap', 'petalwing', 'shadow-wolf', 'golden-jelly', 'thornhide-boar', 'mossback', 'thorn-beetle', 'hollow-bat', 'lantern-cap', 'briar-wolf', 'silverbark', 'elder-barkwalker', 'dune-stinger', 'sand-hermit', 'dust-adder', 'sunbaked-ooze', 'glass-scorpion', 'dunestinger-matriarch', 'will-o-lantern', 'fen-eel', 'dusk-moth', 'bog-gloop', 'murk-imp', 'moonlit-moth', 'gloom-moth-queen', 'snowmane', 'rime-shard', 'glacier-golem', 'icewing', 'aurora-shard', 'frostbound-colossus', 'cinder-wisp', 'ash-imp', 'slag-golem', 'ember-drakeling', 'coal-beetle', 'phoenix-wisp', 'cinderwing-drake', 'coral-crab', 'tide-jelly', 'reef-eel', 'sea-glass', 'spray-moth', 'pearl-crab', 'tidecrown-crab', 'gale-bat', 'steppe-wolf', 'kite-imp', 'plains-boar', 'zephyr-wisp', 'thunder-boar', 'skyhorn-charger', 'star-shardling', 'comet-moth', 'glint-wisp', 'meteor-golem', 'nova-drake', 'prismatic-drake', 'prism-heart', 'veil-imp', 'gloam-drake', 'hollow-crystal', 'aurora-moth', 'mistwood', 'void-treant', 'veil-warden', 'jade-frog', 'kraken', 'ghost-ship', 'sea-serpent', 'giant-crab', 'drift-jelly', 'storm-ray', 'reef-golem', 'brine-drake', 'abyssal-ray', 'sea-guardian', 'opal-slime', 'totem-golem', 'sunfeather-drake', 'mist-moth', 'isle-sovereign',
   'harpy', 'rock-golem', 'mountain-troll', 'frost-wolf', 'griffon', 'wyvern', 'giant-frog', 'lizardfolk', 'shore-crab', 'water-serpent', 'bog-wraith', 'elder-wyvern', 'storm-griffon', 'frost-titan'];
 
+const REDRAWN = ['harpy', 'mountain-troll', 'griffon', 'storm-griffon', 'giant-frog', 'jade-frog', 'lizardfolk', 'bog-wraith'];
+
 test('old saves: every species id from before the pass still exists, unchanged in home and rank; a saved bestiary keeps its counts', () => {
   for (const id of OLD_IDS) {
     const s = speciesById(id);
     assert.ok(s, `${id} is gone`);
-    // The sea's own were redrawn as sea creatures (Todd 2026-12-21); the rest look as they did.
-    assert.ok((!s!.body || s!.home === HOME.Sea) && !s!.rule, `${id} changed`);
+    // The sea's own were redrawn as sea creatures (Todd 2026-12-21), and the ones whose family body did not match
+    // their name as what they are called (Todd 2026-12-25); the rest look as they did.
+    assert.ok((!s!.body || s!.home === HOME.Sea || REDRAWN.includes(id)) && !s!.rule, `${id} changed`);
   }
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };

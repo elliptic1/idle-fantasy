@@ -44,10 +44,21 @@ const FAUNA_NOTES: Record<string, string> = {
   'Storm Griffon': 'Rides the thunderheads over the mountains.',
   'Frost Titan': 'A giant of ice that sleeps on the summits.',
 };
+// The altitude and water fauna that are drawn as what their names say (Todd 2026-12-25: a Griffon was a recoloured
+// drake, a Giant Frog a slime). The family stays, so weaknesses, turn speed and kill quests are unchanged.
+const FAUNA_BODY: Record<string, { body: string; attack: string; hue2: number }> = {
+  'Harpy': { body: 'harpy', attack: 'Talon Dive', hue2: 345 },
+  'Mountain Troll': { body: 'troll', attack: 'Boulder Smash', hue2: 28 },
+  'Griffon': { body: 'griffon', attack: 'Rending Talons', hue2: 46 },
+  'Storm Griffon': { body: 'griffon', attack: 'Rending Talons', hue2: 50 },
+  'Giant Frog': { body: 'hopper', attack: 'Tongue Lash', hue2: 50 },
+  'Lizardfolk': { body: 'lizardfolk', attack: 'Spear Thrust', hue2: 22 },
+  'Bog Wraith': { body: 'ghost', attack: 'Bog Chill', hue2: 90 },
+};
 const fauna = (rank: Rank, s: { name: string; archetype: number; hue: number }, trait?: Trait): Entry =>
-  ({ id: slug(s.name), name: s.name, rank, family: s.archetype, hue: s.hue, trait, note: FAUNA_NOTES[s.name] ?? '' });
-const HIGH_TRAIT: Record<string, Trait> = { 'Harpy': 'wings', 'Rock Golem': 'rocks', 'Mountain Troll': 'moss', 'Frost Wolf': 'frost', 'Griffon': 'wings', 'Wyvern': 'spikes' };
-const WET_TRAIT: Record<string, Trait> = { 'Giant Frog': 'spots', 'Lizardfolk': 'fins', 'Shore Crab': 'bubbles', 'Water Serpent': 'fins', 'Bog Wraith': 'glow' };
+  ({ id: slug(s.name), name: s.name, rank, family: s.archetype, hue: s.hue, trait, note: FAUNA_NOTES[s.name] ?? '', ...FAUNA_BODY[s.name] });
+const HIGH_TRAIT: Record<string, Trait> = { 'Rock Golem': 'rocks', 'Mountain Troll': 'moss', 'Frost Wolf': 'frost', 'Wyvern': 'spikes' };
+const WET_TRAIT: Record<string, Trait> = { 'Giant Frog': 'spots', 'Shore Crab': 'bubbles', 'Water Serpent': 'fins', 'Bog Wraith': 'glow' };
 
 
 export const SPECIES: readonly Species[] = [
@@ -212,7 +223,7 @@ export const SPECIES: readonly Species[] = [
   // Rivers, lakes and marshes in any land. The first five come from the wetness table (bigworld/fauna.ts).
   ...land(HOME.Riverbanks, [
     ...WATERSIDE.map(s => fauna('local', s, WET_TRAIT[s.name])),
-    R('jade-frog', 'Jade Frog', 0, 150, 'crown', 'A frog carved from living jade. It croaks in chimes.', 48),
+    { ...R('jade-frog', 'Jade Frog', 0, 150, 'crown', 'A frog carved from living jade. It croaks in chimes.', 48), body: 'hopper', attack: 'Chiming Croak' },
     V('mire-toad', 'Mire Toad', 0, 'hopper', 92, 30, ANY, 'A warty toad the size of a dog. Its tongue is faster than an arrow.', 'Tongue Lash'),
     V('sky-heron', 'Sky Heron', 5, 'heron', 205, 36, DAY, 'Stalks the shallows by day on long legs, stabbing with its bill.', 'Spear Bill'),
     V('logjaw', 'Logjaw', 15, 'croc', 100, 50, DAY, 'It is not a log. It was never a log.', 'Death Roll'),

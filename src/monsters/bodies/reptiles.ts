@@ -155,4 +155,57 @@ export const REPTILES: Record<string, Body> = {
       neck(1); neck(2);
     },
   },
+
+  // A lizardfolk hunter: upright on bent legs, a thick tail for balance, a finned crest and a long-snouted
+  // head; it carries a stone-tipped spear, draws it back and thrusts.
+  lizardfolk: {
+    w: 42, h: 34,
+    draw(b, M, f, act) {
+      const st = act === 1 ? cyc(f) : 0, br = act === 0 ? cyc(f) * 0.4 : 0;
+      const back = act === 2, thrust = act === 3, lean = thrust ? -3 : back ? 1.5 : 0;
+      // Tail: thick at the hip, curving to the ground behind.
+      const sw = cyc(f, 0.25) * (act === 0 ? 1 : 0.6);
+      b.limb(4.4 + lean * 0.3, -9.4, 9.4, -5.4 + sw * 0.3, 2, M.A);
+      b.limb(9.4, -5.4 + sw * 0.3, 14, -2.4 + sw * 0.6, 1.4, M.A);
+      b.limb(14, -2.4 + sw * 0.6, 17.6, -3.4 + sw, 0.8, M.D);
+      const leg = (x: number, ph: number, m: number) => {
+        b.limb(x, -9, x - 2.2 + ph, -5.2, 1.8, m); b.limb(x - 2.2 + ph, -5.2, x + 0.4 + ph * 1.5, -2.6, 1.1, m);
+        b.limb(x + 0.4 + ph * 1.5, -2.6, x - 1.2 + ph * 2, -0.7, 0.9, m); b.ell(x - 2.2 + ph * 2, -0.5, 1.9, 0.7, m);
+      };
+      leg(5, -st, M.D);
+      // The spear, behind the body: upright at rest, levelled to draw back and to thrust.
+      const hand: [number, number] = back ? [3, -18.4] : thrust ? [-10.4, -15] : [-6.2, -13 - br * 0.5];
+      const butt: [number, number] = back ? [15, -17.4] : thrust ? [3, -14.6] : [-4.4, -1];
+      const tip: [number, number] = back ? [-10, -19.4] : thrust ? [-20, -15.4] : [-8.6, -29];
+      const dx = tip[0] - butt[0], dy = tip[1] - butt[1], dl = Math.hypot(dx, dy), ux = dx / dl, uy = dy / dl;
+      b.line(butt[0], butt[1], tip[0] - ux * 3, tip[1] - uy * 3, M.bone, 2, 0.9);
+      b.poly([tip[0], tip[1], tip[0] - ux * 4.4 - uy * 1.6, tip[1] - uy * 4.4 + ux * 1.6, tip[0] - ux * 4.4 + uy * 1.6, tip[1] - uy * 4.4 - ux * 1.6], M.metal, 0.75);
+      b.line(tip[0] - ux * 4.6 - uy * 1, tip[1] - uy * 4.6 + ux * 1, tip[0] - ux * 4.6 + uy * 1, tip[1] - uy * 4.6 - ux * 1, M.G, 3, 0.8);
+      // Torso: leaning forward, a pale plated belly.
+      b.ell(1.6 + lean * 0.5, -13.4 - br * 0.4, 4.6, 6.2, M.A);
+      b.ell(0 + lean * 0.5, -12.6 - br * 0.4, 2.6, 4.6, M.B, { rim: false, bias: 0.1 });
+      for (let k = 0; k < 3; k++) b.line(-2 + lean * 0.5, -15 + k * 2.2, 1.6 + lean * 0.5, -14.6 + k * 2.2, M.D, 2, 0.4);
+      leg(1.4, st, M.A);
+      // Back fins.
+      for (let k = 0; k < 3; k++) { const x = 4.6 + lean * (0.8 - k * 0.2) + k * 0.7, y = -18.6 + k * 3.2; b.poly([x - 0.8, y, x + 3.4, y - 1.4, x + 0.4, y + 2.6], M.G, 0.6); }
+      // Neck and head: a long snout, a crest, a yellow eye.
+      const hx = -3.6 + lean * 1.4, hy = -22.4 - br;
+      b.limb(1 + lean, -18, hx + 1.4, hy + 1, 2, M.A);
+      b.poly([hx - 0.4, hy - 2.4, hx + 4.2, hy - 6.4, hx + 3.4, hy - 0.6], M.G, 0.6);
+      b.ell(hx, hy, 3.3, 2.8, M.A);
+      const open = thrust ? 1.4 : back ? 0.7 : 0;
+      b.poly([hx - 1.6, hy - 2.2, hx - 8.6, hy - 0.6, hx - 8.8, hy + 0.9, hx - 1.6, hy + 1.2], M.A, 0.6);
+      if (open) b.poly([hx - 1.6, hy + 1.2, hx - 8, hy + 1, hx - 1.6, hy + 1.4 + open], M.red, 0.15);
+      b.poly([hx - 1.4, hy + 1.2 + open * 0.4, hx - 7.8, hy + 1.1 + open, hx - 1, hy + 2.8 + open * 0.3], M.B, 0.4);
+      if (open) for (const x of [-6.6, -4.6]) b.dot(hx + x, hy + 1.1, M.white, 4);
+      b.dot(hx - 7.8, hy - 0.4, M.dark, 0);
+      b.ell(hx - 1.4, hy - 0.8, 1.1, 0.95, M.G, { rim: false, bias: 0.4 });
+      b.rect(hx - 1.6, hy - 1.5, 0.45, 1.4, M.dark, 0);
+      b.line(hx - 3, hy - 2.1, hx - 0.2, hy - 1.8, M.D, 0, 0.6);
+      // Near arm on the shaft.
+      const sx = -0.6 + lean, sy = -17.4 - br * 0.4, ex = (sx + hand[0]) / 2 + (thrust ? 0 : 0.6), ey = (sy + hand[1]) / 2 + 2;
+      b.limb(sx, sy, ex, ey, 1.4, M.A); b.limb(ex, ey, hand[0], hand[1], 1.2, M.A); b.ell(hand[0], hand[1], 1.5, 1.4, M.A);
+      if (thrust) for (let k = 0; k < 3; k++) b.line(-13 + k * 3, -12.4 + k * 0.6, -10.6 + k * 3, -12.4 + k * 0.6, M.white, 4, 0.4);
+    },
+  },
 };

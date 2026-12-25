@@ -241,4 +241,66 @@ export const BEASTS: Record<string, Body> = {
       b.ell(hx + 0.8, hy - 1.4, 2.6, 1.5, M.A); b.dot(hx - 0.9, hy + 0.1, M.eye, 4, 2); b.dot(hx - 1.1, hy + 0.1, M.dark, 0, 1);
     },
   },
+
+  // A griffon: a lion behind, an eagle in front. A white hooked head, feathered wings on the shoulders, talons
+  // for forefeet and a tufted tail; it rears with its wings spread, then lunges talons first.
+  griffon: {
+    w: 46, h: 38,
+    draw(b, M, f, act) {
+      const st = act === 1 ? wv(STEP, f) : 0;
+      const rear = act === 2 ? 1 : 0, lunge = act === 3 ? 1 : 0;
+      const by = -11.5, lean = -lunge * 3, up = rear * 3;
+      const fl = act === 2 ? 1 : act === 3 ? 0.1 : act === 1 ? 0.4 + cyc(f) * 0.22 : 0.3 + cyc(f) * 0.1;
+      // Tail: a lion's, with a dark tuft.
+      const sw = Math.sin(f * Math.PI / 2) * (act === 0 ? 1.6 : 1);
+      b.limb(10.5 + lean, by, 15, by - 2 + sw * 0.3, 1, M.A);
+      b.limb(15, by - 2 + sw * 0.3, 17.6 + sw * 0.4, by - 7, 0.8, M.A);
+      b.ell(18 + sw * 0.6, by - 8.8, 1.7, 2.1, M.D);
+      const wing = (m: number, rx: number, ry: number, lift: number, len: number) => {
+        const ex = rx + len * 0.28, ey = ry - 4 - lift * 6, tx = rx + len * (1 - lift * 0.25), ty = ry - 2 - lift * 14;
+        b.poly([rx - 1.4, ry + 0.6, ex - 1, ey - 1, tx, ty, tx + 1.6, ty + 2.6, tx - 0.4, ty + 4.4, ex + 5.4, ey + 7.4 - lift, ex + 2.4, ey + 8.6 - lift, rx + 3.6, ry + 2.4], m,
+          (_x, y) => 0.7 - (y - ey) * 0.035);
+        for (let k = 0; k < 4; k++) { const u = 0.25 + k * 0.22, x = ex + (tx - ex) * u, y = ey + (ty - ey) * u; b.line(x + 0.4, y + 1.6, x + 1.6, y + 5.4 - lift, M.D, 1, 0.5); }
+        b.limb(rx, ry, ex, ey, 1.1, m);
+      };
+      const hind = (x: number, ph: number, m: number) => {
+        const kx = x + 2, ky = by + 6;
+        b.ell(x, by + 1.4, 2.6, 3.2, m);
+        b.limb(x, by + 2, kx, ky, 1.5, m); b.limb(kx, ky, x - 0.4 + ph * 1.8, -1, 1.05, m);
+        b.ell(x - 1.2 + ph * 1.8, -0.6, 1.9, 0.8, m);
+      };
+      // A foreleg is an eagle's: a feathered thigh, a bare shank in the accent, three hooked claws.
+      const fore = (x: number, y: number, fx: number, fy: number, m: number) => {
+        const kx = (x + fx) / 2 - 0.6, ky = (y + fy) / 2;
+        b.limb(x, y, kx, ky, 1.7, m);
+        b.line(kx, ky, fx, fy, M.G, 1, 1.1);
+        for (const d of [-1, 0, 1]) b.line(fx, fy, fx - 1.7 + d * 0.5, fy + 0.7 + d * 0.5, M.bone, 3, 0.5);
+      };
+      wing(M.D, 0.5 + lean, by - 3 - up * 0.6, fl * 0.9 + 0.12, 15);
+      hind(8, st - 0.5, M.D);
+      if (!lunge && !rear) fore(-3.4, by + 1, -4.4 + (0.5 - st) * 1.8, -1, M.D);
+      // Body: a lion's barrel and haunch, a deep feathered chest.
+      b.ell(3.5 + lean, by - up * 0.3, 8.4, 4.3, M.A);
+      b.ell(4 + lean, by + 2.2, 5.6, 1.5, M.B, { rim: false });
+      b.ell(-4.4 + lean, by - 1 - up, 4.9, 5.2, M.A);
+      hind(10 + lean * 0.3, 0.5 - st, M.A);
+      if (lunge) { fore(-5 + lean, by, -17, by - 1.5, M.A); fore(-4.4 + lean, by + 1.6, -16, by + 3, M.A); }
+      else if (rear) { fore(-5, by - 1, -11, by - 7, M.A); fore(-4.6, by + 1.5, -10.5, by - 1.5, M.A); }
+      else fore(-5.4, by + 1, -6.4 + (st - 0.5) * 1.8, -1, M.A);
+      // Neck ruff and the eagle head.
+      const hx = -9.6 + lean * 1.2, hy = by - 7.4 - up * 1.5;
+      b.limb(-5.6 + lean, by - 3.5 - up, hx + 1.4, hy + 1.6, 2.7, M.A);
+      for (let k = 0; k < 4; k++) b.poly([-8.2 + lean + k * 1.5, by - 3.2 - up + k * 0.7, -7.4 + lean + k * 1.5, by - 0.2 - up + k * 0.5, -6.4 + lean + k * 1.5, by - 3 - up + k * 0.7], M.B, 0.7);
+      b.poly([hx + 1.2, hy - 2.2, hx + 4.6, hy - 5.4, hx + 3.2, hy - 1], M.A, 0.45);
+      b.ell(hx, hy, 3.5, 3.2, M.white);
+      b.poly([hx - 0.2, hy - 2.8, hx + 2.4, hy - 6, hx + 2, hy - 2], M.white, 0.7);
+      const open = act >= 2 ? 1.5 : 0;
+      b.poly([hx - 2.4, hy - 1.2, hx - 6.2, hy - 0.4, hx - 7, hy + 1.8, hx - 5.6, hy + 0.9, hx - 2.4, hy + 0.9], M.G, 0.7);
+      if (open) b.poly([hx - 2.4, hy + 1, hx - 5.4, hy + 1.2, hx - 2.6, hy + 2.2], M.red, 0.2);
+      b.poly([hx - 2.4, hy + 1 + open * 0.5, hx - 5.2, hy + 1.4 + open, hx - 2.2, hy + 2.2 + open * 0.6], M.G, 0.45);
+      b.dot(hx - 1.2, hy - 0.7, M.dark, 0, 1);
+      b.line(hx - 2.6, hy - 1.9, hx + 0.4, hy - 1.5, M.D, 0, 0.6);
+      wing(M.A, -2.6 + lean, by - 3.4 - up * 0.6, fl, 17);
+    },
+  },
 };
