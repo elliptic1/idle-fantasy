@@ -19,6 +19,7 @@ import { generateBoard, generateDailies, generateWeeklies, makeQuest } from './g
 import { beat, beatId, MAIN, mainQuest, type Beat, type MainStep } from './story';
 import { ALL_CHAINS, chainByKey, chainKey } from './side';
 import { placeFromLabel } from './cards';
+import { nameKnown, unknownPhrase } from '../bigworld/known-names';
 import { earnGems } from '../gems';
 import { onQuestJobsBridge, questJobsBridge } from './jobs-bridge';
 import {
@@ -88,9 +89,24 @@ export function loadQuestSave(game: Game, now: number): QuestSave {
   // First install: an away summary from before quests existed is never credited.
   if (fresh && game.pending) st.off = { kills: Math.floor(game.pending.kills) || 0, walked: Math.floor(game.pending.walked ?? 0) || 0 };
   const out = sanitize(st, now);
+  hideSights(game, out.quests);
   // Landmarks were thinned (gen.ts landmarkKept): one an unfinished quest points at stays in the world.
   pinLandmarks(out.quests.filter(q => q.state !== 'claimed').flatMap(q => q.steps).flatMap(o => o.kind === 'landmark' && o.targetId ? [o.targetId] : []));
   return out;
+}
+
+/** Quests taken before 2026-12-24 name the landmark they send the party to: unname those not found yet. */
+function hideSights(game: Game, quests: Quest[]) {
+  for (const q of quests) {
+    if (q.source !== 'board') continue;
+    const o = q.steps.find(s => s.kind === 'landmark' && s.targetId);
+    const name = o && /^(?:Reach|Escort the pilgrim to) (?!an unknown )(.+)$/.exec(o.label)?.[1];
+    if (!o || !name || nameKnown(game, o.targetId!)) continue;
+    // The save keeps no kind: the sea's sights read well enough as landmarks.
+    const hide = (s: string) => s.replaceAll(name, unknownPhrase('landmark')).replaceAll(name.replace(/^The /, 'the '), unknownPhrase('landmark'));
+    q.title = hide(q.title); q.blurb = hide(q.blurb);
+    for (const s of q.steps) s.label = hide(s.label);
+  }
 }
 
 /** Migrations from older quest-save versions (v1 is the first; future versions add cases here). */

@@ -32,6 +32,7 @@ import { track } from './bigworld/track';
 import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
+import { isUnknownName, nameKnown, shownName } from './bigworld/known-names';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
@@ -1682,7 +1683,7 @@ export class World {
       }
     }
     // A newly spotted chest (any spawn path) bumps the cue, once per chest.
-    if (this.treasure && this.treasure !== this.cueOf) { this.cueSeq++; this.cueLabel = this.treasure.site ? siteCue(this.treasure.site) : this.boat ? 'Floating crate nearby' : 'Treasure nearby'; }
+    if (this.treasure && this.treasure !== this.cueOf) { this.cueSeq++; this.cueLabel = this.treasure.site ? siteCue(this.treasure.site, this.treasure.site.kind === 'stash' || nameKnown(this.game, this.treasure.site.poi)) : this.boat ? 'Floating crate nearby' : 'Treasure nearby'; }
     this.cueOf = this.treasure;
   }
 
@@ -2168,6 +2169,8 @@ export class World {
     const stalled = left >= near && this.nearStalled(d.id, left);
     if (stalled) this.decide('dest', `no closer to ${d.name} for ${left <= NEAR_GOAL ? NEAR_STALL : FAR_STALL} s at ${left.toFixed(1)} tiles: arrived`);
     const there = left < near || stalled;
+    // Sent here before its name was known (known-names.ts): arriving, or word of it on the way, gives it.
+    if (isUnknownName(d.name) && (there || nameKnown(this.game, d.id))) d.name = this.poiById(d.id)?.name ?? d.name;
     // A held stop at a dungeon (main story's boss step) just left unbeaten, or already cleared: the
     // party trains round about (no steering at the door, no banner) until it can go back in.
     if (this.destParked(d, left)) { this.nearGoal = null; return; }
@@ -3522,6 +3525,8 @@ export class World {
     const last = ex.found[q.id] ?? 0;
     const isNew = !ex.known(q.id);
     const entry = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now };
+    const dest = g.world!.dest;
+    if (dest?.id === q.id && isUnknownName(dest.name)) dest.name = q.name;   // headed here before its name was known
     const r = rates(g);
     // XP in minutes of the current idle rate (XP_MINUTES); gold in seconds of the live chest rate.
     // First visits and discoveries go through findMinutes (finds close together pay less).
@@ -4282,6 +4287,7 @@ export class World {
         .sort((a, b) => angle(a.p, ship) - angle(b.p, ship))
         .find(q => planTrip(this.game.seed, this.pos, q.p, ship, w.vehicles, false).fly);
     if (!next) return false;
+    const name = 'kind' in next ? shownName(this.game, next) : next.name;   // a place picked for the party may be news to it
     this.endHold('returning to the airship');
     this.manualUntil = 0;
     this.enemy = null; this.treasure = null; this.endDetour();
@@ -4290,10 +4296,10 @@ export class World {
       // If the interruption left only a short walk, keep that errand after the flight.
       const then = onward ? [{ id: onward.id, name: onward.name, p: onward.p, hold: onward.hold,
         vehicle: onward.vehicle, armory: onward.armory }, ...onward.then ?? []] : undefined;
-      this.setDestination({ id: next.id, name: next.name, p: next.p, then });
+      this.setDestination({ id: next.id, name, p: next.p, then });
     }
     this.steerToDest(true);
-    if (!this.flight) this.signals.toast({ title: 'Back to the airship', detail: `The party will board and fly to ${next.name}.`, tone: 'region' });
+    if (!this.flight) this.signals.toast({ title: 'Back to the airship', detail: `The party will board and fly to ${name}.`, tone: 'region' });
     return true;
   }
 
@@ -5982,7 +5988,7 @@ export class World {
         this.arrivalAt = { x: s.x, y: s.y - (lmH + 8) * pk - 4 };
       }
       // Up high (t419u): towns and landmarks get floating labels.
-      if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: poi.name, x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: shownName(this.game, poi), x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
       // Landmarks already visited wear a small name label when near (t400u).
       if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - lmH * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
       const ar = !here && this.arena && this.arenaT > 0 && this.clears(s.x, s.y) ? arenaLook(this.arenaT) : null;   // t401u
@@ -6612,7 +6618,7 @@ export class World {
       const pal = this.planet.regions[q.region]?.palette ?? this.palette;
       const hz = 1 - Math.exp(-Math.max(0, cd - 16) / 420);
       this.marks.push({ lm: q, d: cd, box: { x: x - Math.max(4, 16 * k), y: yb - Math.max(6, 34 * k), w: Math.max(8, 32 * k), h: Math.max(6, 34 * k) } });
-      if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: q.name, x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2 });
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: shownName(g, q), x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2 });
       const kk = Math.max(0.16, k);
       if (this.shadowLight) this.casters.push({ x, y: yb, d: cd, k: kk, clip: true, draw: c => poiSprite(c, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id), this.lmSpec(q)) });
       objs.push({ d: cd, draw: () => {
@@ -6633,7 +6639,7 @@ export class World {
       const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id) ?? lm;
       if (!q) continue;
       this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: (this.onFoot ? b.foot : b.y1) - b.y0 } });
-      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: q.name, x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
+      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: shownName(g, q), x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
     }
     for (const s of this.markList) {
       // Castles, ruins and cities are real structures now (the far pass draws them, or will once laid out).
@@ -6655,7 +6661,7 @@ export class World {
       // Haze, held back a little so the boosted silhouette still reads against the sky.
       const k = 0.8 * (1 - Math.exp(-Math.max(0, cd - 16) / 260));
       this.marks.push({ lm: s.lm, d: cd, box: { x: x - w / 2, y: yb - hpx, w, h: hpx } });
-      if (this.scout.overlay > 0) this.scoutCands.push({ text: s.lm.name, x, y: yb - hpx - 2, d: cd, prio: 1 });
+      if (this.scout.overlay > 0) this.scoutCands.push({ text: shownName(g, s.lm), x, y: yb - hpx - 2, d: cd, prio: 1 });
       objs.push({ d: cd, draw: () => {
         ctx.save();
         if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
@@ -6741,6 +6747,11 @@ export class World {
     this.signals.walkSet?.();
   }
 
+  /** What to call a tapped place (known-names.ts: its name only once the party knows it). */
+  private markName(q: { id?: string; kind?: string; name: string }) {
+    return q.id && q.kind ? shownName(this.game, { id: q.id, kind: q.kind, name: q.name }) : q.name;
+  }
+
   /** The ground point under screen (x, y) in the current view, or null (sky, the party's own spot). */
   private groundAt(x: number, y: number): V3 | null {
     const hit = this.g3.pick(x, y);
@@ -6762,7 +6773,7 @@ export class World {
     const hits = this.marks.filter(({ box }) => x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
-      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p);
       return true;
     }
     if (y < 44) return false;
@@ -6917,7 +6928,7 @@ export class World {
       if (m) {
         const q = m.lm as { id?: string; p: V3; name: string };
         this.ripples.push({ x, y, t: 0, color: RING.place });
-        this.headToward(q.p, q.name, false, { to: true, sea: q.id });
+        this.headToward(q.p, this.markName(q), false, { to: true, sea: q.id });
         return true;
       }
     }
@@ -6930,10 +6941,10 @@ export class World {
     if (m && this.onFoot) {
       this.ripples.push({ x, y, t: 0, color: RING.place });
       this.signals.sound('select');
-      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), m.lm.name, m.lm.p);
+      this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p);
       return true;
     }
-    if (m) { this.headToward(m.lm.p, m.lm.name, false, { to: true }); return true; }
+    if (m) { this.headToward(m.lm.p, this.markName(m.lm), false, { to: true }); return true; }
     // Up high (t419u): a tap on the ground sets the walk target there, like a tap on the Map.
     if (this.scout.level > 0.5) return this.scoutTap(x, y);
     if (this.flight) return this.airshipTap(x, y);

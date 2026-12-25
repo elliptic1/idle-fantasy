@@ -39,6 +39,7 @@ import { MAP_BACK, MAP_EXIT } from './bigworld/maphandoff';
 import { REVEAL_ZOOM_FROM, revealSize, revealZoom, Warmer, warmMapView, warmReveal } from './bigworld/globe-warm';
 import { DANGER_COLOR, dangerTier, drawGlyph, drawSilhouette, glyphName, pixelRing } from './bigworld/glyphs';
 import { cloudFog, GLOW_RADIUS } from './bigworld/cloudfog';
+import { isUnknownName, shownName } from './bigworld/known-names';
 import { placeById, placeDanger, placesOf, STARFORGE_ID, type PlaceTier } from './bigworld/places';
 import { airshipEta, etaSeconds, etaVia, formatEta, roadPace } from './bigworld/travel';
 import { northAt, sideOf } from './bigworld/north';
@@ -1378,7 +1379,7 @@ function mapSights(entries: MapEntry[]): MapEntry[] {
     if (have.has(q.id)) continue;
     const seen = ex.regionSeen(q.region);
     if (!seen && (q.story === 'final' || !(TALL.has(q.kind) || q.tier === 'city'))) continue;
-    out.push({ id: q.id, name: q.name, kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited: false, rumoured: false, catalog: true, danger: placeDanger(seed, q), sighted: seen, shrouded: !seen });
+    out.push({ id: q.id, name: shownName(game, q), kind: q.kind, tier: q.tier, p: q.p, region: q.region, visited: false, rumoured: false, catalog: true, danger: placeDanger(seed, q), sighted: seen, shrouded: !seen });
   }
   return out;
 }
@@ -2157,13 +2158,13 @@ function placeDetails(j: MapEntry) {
   const shrouded = !j.visited && underCloud(j.p, j.region);
   const place = j.catalog ? placeById(game.seed, j.id) : undefined;
   const card = node('div', 'map-card map-details px-panel');
-  card.append(node('small', 'map-details-head', `About ${j.name}`));
+  card.append(node('small', 'map-details-head', isUnknownName(j.name) ? 'About this place' : `About ${j.name}`));
   // t391u: been there or not, and why go.
   card.append(node('small', j.visited ? 'map-visited' : 'map-new', j.visited ? visitedText(j.at, Date.now()) : j.rumoured ? 'Not yet explored · heard of in town' : 'Not yet explored'));
   for (const w of whyGo(j.id, j.p, mapReasons())) card.append(node('small', 'map-why', `! ${w.text}`));
   const beasts = unmet(j); // [t416u] the region's Bestiary page
   if (beasts) card.append(node('small', 'map-beasts', beasts.unseen ? `Monsters met here: ${beasts.met} of ${beasts.total} · ${beasts.unseen} still unknown` : `Monsters met here: all ${beasts.total}`));
-  if (place) card.append(node('p', 'map-lore', shrouded ? 'Only a rumour so far. Unexplored, shrouded in cloud: go and see.' : j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
+  if (place) card.append(node('p', 'map-lore', isUnknownName(j.name) ? 'Spotted from afar. Go there, or ask around in town, to learn its name.' : shrouded ? 'Only a rumour so far. Unexplored, shrouded in cloud: go and see.' : j.rumoured ? `Only a rumour so far. ${placeLore(game.seed, place)}` : placeLore(game.seed, place)));
   if (j.kind === 'camp') card.append(...campLines(j));
   const services = place && !shrouded ? placeServices(game.seed, place) : [];
   if (services.length) card.append(node('small', 'map-services', services.join(' · ')));

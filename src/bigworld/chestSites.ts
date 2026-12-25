@@ -22,6 +22,7 @@
 // islands and sea marvels hold none, and a stash in the wilds is a rare find (STASH_CHANCE). Dungeons and
 // castles keep their own chests inside.
 // Pure: no DOM, no World (world.ts spawns, draws and opens them).
+import { unknownPhrase } from './known-names';
 import { ihash } from './noise';
 import { angle, fromFace, N, RADIUS, tileOf, type V3 } from './sphere';
 import { offset, terrain, Tile, type PoiKind } from './gen';
@@ -165,7 +166,7 @@ export function sanitizeSiteChests(v: unknown): Record<string, number> {
   return out;
 }
 
-/** What the "treasure nearby" cue says for a site. */
-export function siteCue(s: ChestSite) {
-  return s.kind === 'stash' ? `Treasure by ${STASH_LABEL[s.prop]}` : `Treasure at ${s.name.replace(/^The /, 'the ')}`;
+/** What the "treasure nearby" cue says for a site (`named`: the party knows the place's name, known-names.ts). */
+export function siteCue(s: ChestSite, named = true) {
+  return s.kind === 'stash' ? `Treasure by ${STASH_LABEL[s.prop]}` : !named ? `Treasure at ${unknownPhrase(s.poiKind)}` : `Treasure at ${s.name.replace(/^The /, 'the ')}`;
 }

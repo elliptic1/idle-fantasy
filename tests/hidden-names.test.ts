@@ -1,0 +1,125 @@
+// A landmark's name stays unknown until the party has been there or heard of it (Todd 2026-12-24:
+// "Landmark names shouldn't be known until I discover them in the game").
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as E from '../src/economy';
+import { nameKnown, shownName, unknownPhrase } from '../src/bigworld/known-names';
+import { freshWorld } from '../src/bigworld/migrate';
+import { siteCue, siteOfPoi } from '../src/bigworld/chestSites';
+import { placesOf } from '../src/bigworld/places';
+import { armoryAt } from '../src/bigworld/armories';
+import type { Poi } from '../src/bigworld/gen';
+import { generateBoard, makeQuest } from '../src/quests/generate';
+import { loadQuestSave } from '../src/quests/engine';
+import { norm } from '../src/bigworld/sphere';
+
+const SEED = 7, noop = () => {};
+const newGame = () => { const g = E.newGame(0, SEED); g.world = freshWorld(SEED); return g; };
+const entry = (q: { id: string; kind: string; name: string; region: number; p: Poi['p'] }) => ({ id: q.id, kind: q.kind as Poi['kind'], name: q.name, region: q.region, p: q.p, at: 1 });
+const LM: Poi = { id: '0:3:1:0', kind: 'landmark', p: norm([1, -0.01, 0.2]), name: 'The Weeping Stone', region: 0 };
+const TOWER = placesOf(SEED).find(q => q.kind === 'tower')!;
+const TOWN = placesOf(SEED).filter(q => q.kind === 'town' && !armoryAt(SEED, q.id)).at(-1)!;
+
+test('an undiscovered place shows only what it is; reaching it gives the name', () => {
+  const g = newGame();
+  assert.equal(shownName(g, LM), 'Unknown landmark');
+  assert.equal(shownName(g, { ...TOWER }), 'Unknown tower');
+  // The skyline calls ruins and walled cities "castle": the label says what the place really is.
+  const ruin = placesOf(SEED).find(q => q.kind === 'ruins')!;
+  assert.equal(shownName(g, { id: ruin.id, kind: 'castle', name: ruin.name }), 'Unknown ruins');
+  g.world!.journal = [entry(LM), entry(TOWER)];
+  assert.equal(shownName(g, LM), LM.name);
+  assert.equal(shownName(g, TOWER), TOWER.name);
+});
+
+test('a place heard of, or named by an accepted quest, has its name; a sight quest gives nothing away', () => {
+  const g = newGame();
+  assert.equal(nameKnown(g, TOWN.id), false);
+  g.world!.rumored = [TOWN.id];
+  assert.equal(nameKnown(g, TOWN.id), true);
+  g.world!.rumored = [];
+  const st = loadQuestSave(g, 0);
+  st.quests.push(makeQuest('b:1', 'board', 'deliver', 'Letters', '', 1, [{ kind: 'town', count: 1, targetId: TOWN.id, label: 'x' }], { xpMin: 1, goldMin: 1 }),
+    makeQuest('b:2', 'board', 'explore', 'Sight', '', 1, [{ kind: 'landmark', count: 1, targetId: LM.id, label: 'x' }], { xpMin: 1, goldMin: 1 }));
+  assert.equal(nameKnown(g, TOWN.id), true);
+  assert.equal(nameKnown(g, LM.id), false);
+});
+
+test('quest boards do not name an undiscovered landmark, and do name a discovered one', () => {
+  const region = { id: 0, p: LM.p, level: 1, sea: false, palette: 0, name: 'Land', guardian: 'G' };
+  const world = (known: boolean) => ({ seed: SEED, regions: [region], levelAt: () => 1, poisNear: () => [{ ...LM }], isKnown: () => known });
+  const town = { townId: 't', name: 'T', regionId: 0, p: LM.p, port: false };
+  let seen = 0;
+  for (let d = 0; d < 60; d++) {
+    const text = (known: boolean) => JSON.stringify(generateBoard(world(known) as never, town as never, d));
+    assert.ok(!text(false).includes('Weeping Stone'), text(false));
+    if (text(false).includes('unknown landmark')) { seen++; assert.ok(text(true).includes('Weeping Stone')); }
+  }
+  assert.ok(seen > 5);
+});
+
+test('a quest accepted before this change loses the name too', () => {
+  const make = () => {
+    const g = newGame();
+    loadQuestSave(g, 0).quests.push(
+      makeQuest('b:1', 'board', 'explore', `Visit ${LM.name}`, `Is ${LM.name} still there?`, 1, [{ kind: 'landmark', count: 1, targetId: LM.id, label: `Reach ${LM.name}` }], { xpMin: 1, goldMin: 1 }),
+      makeQuest('b:2', 'board', 'escort', 'See the Pilgrim to the Weeping Stone', '', 1, [{ kind: 'landmark', count: 1, targetId: LM.id, label: `Escort the pilgrim to ${LM.name}` }], { xpMin: 1, goldMin: 1 }));
+    return g;
+  };
+  const hidden = loadQuestSave(make(), 0).quests;
+  assert.ok(!/weeping stone/i.test(JSON.stringify(hidden)), JSON.stringify(hidden));
+  assert.equal(hidden[0].title, 'Visit an unknown landmark');
+  const g = make();
+  g.world!.journal = [entry(LM)];
+  assert.equal(loadQuestSave(g, 0).quests[0].title, `Visit ${LM.name}`);
+});
+
+test('the treasure cue does not name it', () => {
+  const g = newGame();
+  const cave = placesOf(SEED).filter(q => q.kind === 'cave').find(q => siteOfPoi(SEED, q) && !nameKnown(g, q.id))!;
+  const site = siteOfPoi(SEED, cave)!;
+  assert.equal(siteCue(site, nameKnown(g, cave.id)), 'Treasure at an unknown cave');
+  assert.ok(siteCue(site, true).includes(cave.name.replace(/^The /, '')));
+});
+
+test('unknownPhrase reads well', () => {
+  assert.equal(unknownPhrase('landmark'), 'an unknown landmark');
+  assert.equal(unknownPhrase('ruins'), 'unknown ruins');
+});
+
+test('in the world: a tap says what it is, and discovering it puts the name on the destination', async () => {
+  const ctx: unknown = new Proxy({}, {
+    get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop, set: () => true,
+  });
+  const g0 = globalThis as unknown as { document?: unknown; ImageData?: unknown };
+  g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+  const { World } = await import('../src/world');
+  const g = newGame(), toasts: string[] = [];
+  const w = new World({ getContext: () => ctx } as never, g, new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string }) => toasts.push(n.title) : noop }) as never);
+  const W = w as unknown as Record<string, any>;
+  W.tapBoxes = [];
+  W.marks = [{ lm: LM, d: 30, box: { x: 88, y: 100, w: 20, h: 20 } }];
+  assert.equal(W.tapView(98, 108, 2), true);
+  assert.equal(toasts.at(-1), 'Heading for Unknown landmark');
+  W.scoutTap(98, 108);
+  assert.equal(g.world!.dest!.name, 'Unknown landmark');
+  W.discover({ ...LM, cx: 0, cy: 0 }, Date.now());
+  assert.equal(g.world!.dest!.name, LM.name);
+
+  // Told of the place on the way there: the destination takes its name; not told, it stays unknown.
+  w.walkTo(TOWER.id, shownName(g, TOWER), TOWER.p);
+  W.steerToDest(true);
+  assert.equal(g.world!.dest!.name, 'Unknown tower');
+  g.world!.rumored = [TOWER.id];
+  W.steerToDest(true);
+  assert.equal(g.world!.dest!.name, TOWER.name);
+
+  // Arriving counts as finding out, even before the discovery itself.
+  g.world!.rumored = [];
+  const at = { id: TOWER.id, name: 'Unknown tower', p: w.pos };
+  g.world!.dest = at;
+  toasts.length = 0;
+  W.steerToDest(true);
+  assert.ok(toasts.includes(`Arrived at ${TOWER.name}`), toasts.join(' | '));
+});

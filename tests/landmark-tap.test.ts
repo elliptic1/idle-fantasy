@@ -9,6 +9,7 @@ import { BLOCKED, CHUNK, landmarkOfChunk, structureStep, terrain, WATER, type Po
 import { errandId, errandTown } from '../src/bigworld/vehicle-quests';
 import { worldAdapter } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
+import { unknownName } from '../src/bigworld/known-names';
 import { homeOf, placesOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { peekStructure } from '../src/bigworld/structures';
@@ -261,7 +262,8 @@ test('up high at sea or in the air, a tapped mark is a plain Walk there, as befo
     (by === 'voyage' ? s.g.world as any : s.W)[by] = {};
     assert.equal(s.W.onFoot, false);
     assert.equal(s.W.scoutTap(b.x + b.w / 2, b.y + b.h / 2), true);
-    assert.deepEqual(s.w.destination, { id: q.id, name: q.name, p: q.p }, by);
+    // Not found yet, so not named yet (known-names.ts).
+    assert.deepEqual(s.w.destination, { id: q.id, name: unknownName(q.kind), p: q.p }, by);
     assert.equal(s.walks(), 0, by);
   }
 });

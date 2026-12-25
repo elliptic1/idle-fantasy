@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { floats, alongside } from '../src/bigworld/pilot';
+import { unknownName } from '../src/bigworld/known-names';
 import { freshWorld } from '../src/bigworld/migrate';
 import { generateChunk, type Poi } from '../src/bigworld/gen';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
@@ -61,7 +62,7 @@ test('a tapped sea landmark: the ship goes alongside, finds it, and sails on wit
       W.marks = [{ lm: q, d: 30, box: { x: 88, y: 100, w: 4, h: 6 } }];
       W.tapBoxes = [];
       assert.equal(W.tapView(98, 108, 2), true);
-      assert.equal(toasts.at(-1), `Sailing to ${q.name}`);
+      assert.equal(toasts.at(-1), `Sailing to ${unknownName(q.kind)}`);   // its name is learned on finding it
       let n = 0;
       for (; n < 1200 && !W.explorer.known(q.id) && !W.inside; n++) w.update(0.1, 0);
       assert.ok(W.explorer.known(q.id), `${q.kind} ${q.name} found (${tiles(g.world!.p, q.p).toFixed(1)} tiles off)`);

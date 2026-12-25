@@ -11,6 +11,7 @@ import { crossesMoat, isleDistance, ISLE_R, MOAT_NAME, MOAT_OUT, MOAT_W, onForge
 import { AT_SHIP, bestLanding, flightPath, parkNear, planTrip, type Trip } from './airship';
 import { refloatVoyage } from './pilot';
 import { AT_DOCK, berth, dockedAt, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, sailOn, seaOpts, settleShip, voyageOf, type SeaPlan, type SeaTries } from './ports';
+import { isUnknownName } from './known-names';
 import { pickRumour, placeById, placesOf } from './places';
 import { CAMP_DETOUR, campsBeside, campsOf, unlockCamp, wakeCamp } from './camps';
 import { interiorProgress } from './explore';
@@ -434,6 +435,8 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   };
   const arrive = (q: V3) => {
     const d = w.dest!;
+    // Sent here before its name was known (known-names.ts): the party reads it on arrival.
+    if (isUnknownName(d.name)) d.name = placeById(seed, d.id)?.name ?? w.journal?.find(j => j.id === d.id)?.name ?? d.name;
     w.flight = undefined;   // the airship sets down at the destination
     if (d.id === EXPLORE_GO && w.explore) {
       // Explore This Area: the trip there ends and the roaming starts, as it does live (the next waypoint).

@@ -6,6 +6,7 @@ import { familyOf } from '../palettes';
 import { ARCHETYPES } from '../art';
 import { homeFamilies } from '../monsters/species';
 import type { Poi } from '../bigworld/gen';
+import { unknownPhrase } from '../bigworld/known-names';
 import { angle, dot, RADIUS, type V3 } from '../bigworld/sphere';
 import type { QuestWorld } from './adapter';
 import { periodSeed, rng, type Rng } from './rng';
@@ -127,6 +128,8 @@ interface OfferCtx {
 function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null {
   const { town, tier } = c;
   const home = c.world.regions[town.regionId];
+  // A sight the party has not found yet stays unnamed: finding it is the quest (Todd 2026-12-24).
+  const sight = (s: Poi) => c.world.isKnown?.(s.id) ? s.name : unknownPhrase(s.kind);
   switch (kind) {
     case 'hunt': {
       const t = r.pick(c.roster);
@@ -139,8 +142,8 @@ function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null 
     case 'explore': {
       const s = c.take(c.sights);
       if (s) {
-        return quest(id, 'board', 'explore', `Visit ${s.name}`, fill(r.pick(EXPLORE_BLURBS), { P: s.name }), tier,
-          [{ kind: 'landmark', count: 1, targetId: s.id, label: `Reach ${s.name}`, p: s.p }], R.explore(), town);
+        return quest(id, 'board', 'explore', `Visit ${sight(s)}`, fill(r.pick(EXPLORE_BLURBS), { P: sight(s) }), tier,
+          [{ kind: 'landmark', count: 1, targetId: s.id, label: `Reach ${sight(s)}`, p: s.p }], R.explore(), town);
       }
       const g = c.neighbour();
       if (!g) return null;
@@ -160,9 +163,9 @@ function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null 
       const s = c.take(c.sights);
       if (!s) return null;
       const n = 4 + r.int(0, 3);
-      return quest(id, 'board', 'escort', `See the Pilgrim to ${s.name.replace(/^The /, 'the ')}`,
-        `A pilgrim with a very large hat wants to see ${s.name} before they die. They are thirty-one. Keep them safe there and on the road after.`, tier,
-        [{ kind: 'landmark', count: 1, targetId: s.id, label: `Escort the pilgrim to ${s.name}`, p: s.p },
+      return quest(id, 'board', 'escort', `See the Pilgrim to ${sight(s).replace(/^The /, 'the ')}`,
+        `A pilgrim with a very large hat wants to see ${sight(s)} before they die. They are thirty-one. Keep them safe there and on the road after.`, tier,
+        [{ kind: 'landmark', count: 1, targetId: s.id, label: `Escort the pilgrim to ${sight(s)}`, p: s.p },
           { kind: 'kill', count: n, label: `Defeat ${n} foes on the road` }], R.escort(), town);
     }
     case 'deliver': {
