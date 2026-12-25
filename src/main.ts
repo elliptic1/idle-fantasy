@@ -1654,7 +1654,7 @@ function showMap() {
     return { t: Math.ceil(top * k) + 2, r: col ? Math.ceil((cr.right - col.left) * k) + 2 : 0, b: 4, l: 4 };
   };
   const routeView = (): RouteView => ({ project: p => projectGlobe(view, p), w: viewW(view), h: viewH(view), k: viewK(view), c: view.c, u: view.u, safe: routeSafe() });
-  // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves, lava and the pulse.
+  // Redraw while the Map is open: on changes at once, as the marker moves, and ~8 fps for waves and the pulse.
   const loop = (now: number) => {
     if (!canvas.isConnected) return;
     const ride = Math.min(0.1, (now - frameAt) / 1000), party = marker.step(world.pos, ride);

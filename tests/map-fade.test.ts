@@ -140,3 +140,19 @@ test('IDLE-128: only zooming in on the party turns the map into the game, not on
   for (let i = 0; i < 30; i++) assert.deepEqual(h.mapZoom(1000, 1300, 1000, 1, Infinity), { zoom: 1000, exit: false });
   assert.equal(h.mapZoom(1000, 1300, 1000, 1).exit, false, 'nothing saved up for when the party is back');
 });
+
+test('world map lava keeps its color across the full animation cycle', () => {
+  const terrain = new GlobeTerrain(1337);
+  terrain.at = (_face, _a, _b, level) => ({ v: 5 * 16 + 4, k: level });
+  const explorer = new Explorer(1337, { p: P, f: UP } as never);
+  const view: GlobeView = { c: P, u: UP, zoom: 24 };
+  const scene: GlobeScene = { explorer, terrain, party: P, heading: UP, pole: UP, spawn: P, markers: [], time: 0 };
+  const first = { data: new Uint8ClampedArray(viewW(view) * viewH(view) * 4) };
+  const frame = { data: new Uint8ClampedArray(first.data.length) };
+  renderTerrain(first, view, scene);
+  assert.ok(first.data.some((red, i) => i % 4 === 0 && red > 220 && first.data[i + 2] < 50), 'lava is visible');
+  for (let i = 1; i <= 13; i++) {
+    renderTerrain(frame, view, { ...scene, time: i / 4 });
+    assert.deepEqual(frame.data, first.data, `animation frame ${i}`);
+  }
+});

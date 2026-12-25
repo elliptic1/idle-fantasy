@@ -60,7 +60,7 @@ export interface GlobeScene {
   ship?: V3;
   /** The airship or ship picked on the Map (2026-12-20): ringed like a selected place. */
   vehicle?: V3;
-  /** Animation clock (seconds) for waves, lava and the selection pulse. */
+  /** Animation clock (seconds) for waves and the selection pulse. */
   time: number;
   /** 2026-12-10: the cloud layer over the lands not yet visited (updated by the caller). */
   fog?: CloudFog;
@@ -350,8 +350,8 @@ export function mapColor(v: number, h: number, textured: boolean): number[] {
 
 /**
  * Per-pixel geometry, base colour and animation hints for one view (rebuilt only when the view, the
- * fog, the clouds or the terrain detail change). Frames then only add the moving bits (wave glints,
- * lava, the red glow's beat), which keeps spinning and zooming smooth on a phone.
+ * fog, the clouds or the terrain detail change). Frames then only add the moving bits (wave glints and
+ * the red glow's beat), which keeps spinning and zooming smooth on a phone.
  * kind: 0 space, 1 rim, 2 terrain cell, 3 explored fog cell.
  */
 interface PixCache {
@@ -367,7 +367,7 @@ interface PixCache {
   footHidden?: Set<string>;
   /** Cloud opacity (0..1) and the red glow's strength (0..1). */
   cloud: Float32Array; glow: Float32Array;
-  /** 1 open water (glints), 2 lava. */
+  /** 1 open water (glints). */
   anim: Uint8Array;
   /** Detail mode (mapdetail.ts): class, painted-flags and biome of a pixel; the road field and altitude (tiles). */
   cls: Uint8Array; flag: Uint8Array; biome: Uint8Array; road: Float32Array; alt: Float32Array;
@@ -497,7 +497,7 @@ function* pixelSteps(v: GlobeView, s: GlobeScene, key: string, into: PixCache | 
         const turf = (MAP_BIOME[cell.palette] ?? MAP_BIOME[0]) as unknown as number[];
         col = cell.lava ? LAVA : cell.water ? SHALLOW : cell.blocked ? (h % 4 === 0 ? [96, 92, 104] : [128, 124, 136]) : (h % 7 === 0 ? mul(turf, 0.86) : turf);
         if (cell.dread) col = [col[0] * 0.5 + 110, col[1] * 0.5 + 20, col[2] * 0.5 + 30];
-        if (cell.water) { c.anim[o] = 1; sea[o] = 1; } else if (cell.lava) c.anim[o] = 2;
+        if (cell.water) { c.anim[o] = 1; sea[o] = 1; }
         c.biome[o] = cell.palette;
         // Ordinary explored ground looks like the unexplored (the detail mode draws it); water, rock and dread stay as walked.
         if (field && !cell.water && !cell.blocked && !cell.dread) { c.kind[o] = 2; col = mul(mix(turf, fieldColor(fcls, turf, flift, falt, 1), fw), lit); }
@@ -514,8 +514,9 @@ function* pixelSteps(v: GlobeView, s: GlobeScene, key: string, into: PixCache | 
         // Detail mode: the band comes from the real fields (coast, peaks), the colour from the class.
         if (field && fw >= 0.5) bnd = fcls <= 2 ? fcls : fcls === K.PEAK || fcls === K.SNOW ? 11 : fcls === K.ROCK ? 9 : Math.min(8, 3 + Math.floor(Math.max(0, flift) / 0.03));
         c.band[o] = bnd;
-        if (bnd <= 2) { sea[o] = 1; c.anim[o] = 1; } else if (biome === 5 && hh % 16 < 2) c.anim[o] = 2;
-        if (field && c.anim[o] !== 2) {
+        if (bnd <= 2) { sea[o] = 1; c.anim[o] = 1; }
+        const lava = bnd > 2 && biome === 5 && hh % 16 < 2;
+        if (field && !lava) {
           const tone = 1 + (vn2(seed ^ 0x70, fc.a / tw, fc.b / tw) - 0.5) * 0.14 + (((h >>> 4) & 7) / 7 - 0.5) * 0.04;
           const fc3 = fieldColorShared(fcls, (MAP_BIOME[biome] ?? MAP_BIOME[0]) as unknown as number[], flift, falt, tone);
           col = fw >= 0.999 ? [fc3[0], fc3[1], fc3[2]] : mix(mapColor(at.v - (at.v & 15) + bnd, hh, textured), fc3, fw);
@@ -635,7 +636,7 @@ export function* terrainSteps(img: { data: Uint8ClampedArray }, v: GlobeView, s:
   }
 }
 
-/** The pixels with the moving bits of this frame added: wave glints, lava, the red glow's beat. */
+/** The pixels with the moving bits of this frame added: wave glints and the red glow's beat. */
 function shadePixels(data: Uint8ClampedArray, c: PixCache, s: GlobeScene, frame: number) {
   const rgb = c.rgb, PIX = c.kind.length;
   const beat = glowPulse(s.time);
@@ -649,11 +650,9 @@ function shadePixels(data: Uint8ClampedArray, c: PixCache, s: GlobeScene, frame:
       const an = c.anim[o];
       if (an) {
         const h = c.h[o], open = 1 - c.cloud[o];
-        if (an === 1) {
-          // Waves glint and move (only where the sea shows).
-          const t = ((h >>> 3) + frame) % 97 === 0 ? 0.5 : ((h >>> 9) + frame * 2) % 151 === 0 ? 0.3 : 0;
-          if (t) { const w = t * open; r += (235 - r) * w; g += (245 - g) * w; b += (255 - b) * w; }
-        } else if (((h >>> 5) + frame) % 13 === 0) { r = r * 0.6; g = g * 0.6; b = b * 0.6; }   // lava cracks flicker
+        // Waves glint and move (only where the sea shows).
+        const t = ((h >>> 3) + frame) % 97 === 0 ? 0.5 : ((h >>> 9) + frame * 2) % 151 === 0 ? 0.3 : 0;
+        if (t) { const w = t * open; r += (235 - r) * w; g += (245 - g) * w; b += (255 - b) * w; }
       }
     }
     const gw = c.glow[o];
