@@ -16,7 +16,7 @@ const pad = (s: string | number, n: number) => String(s).padStart(n);
 
 export function stage(g: E.Game) {
   const r = E.rates(g), day = dayIncome(g);
-  const idleXpH = r.xpRaw * 3600, liveXpH = idleXpH * E.LIVE_XP_MULT, liveGoldH = r.gold * 3600 * E.ACTIVE_BONUS;
+  const idleXpH = r.xpRaw * 3600, liveXpH = idleXpH * E.LIVE_XP_MULT, liveGoldH = r.gold * 3600 * E.PLAY_GOLD;
   return {
     lv: E.partyLevel(g), renown: g.renown, idleXpH, liveXpH, liveGoldH, day,
     level: E.partyLevelCost(g), unit: E.goldUnit(g), chest: E.chestGold(g), boss: E.bossGold(g), room: toCap(g).gold,

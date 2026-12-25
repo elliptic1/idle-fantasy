@@ -500,6 +500,16 @@ export const CHEST_SHARE = 0.35;
 /** Seconds of live walking per overworld chest (world.ts spawns one ~55 s after the last). */
 export const CHEST_SECONDS = 60;
 /**
+ * The share of rates().gold a party really earns while it plays. rates().gold is the old pace of a
+ * chest a minute; since chests moved to ruins, dungeons and lairs (2026-12-14) gold comes from those,
+ * rares, guardians, steals and salvage instead. Measured 2026-12-25 (tools/econ-sim.ts gold, the headless
+ * World for an hour on the day-3 and day-7 saves): 0.29 and 0.18 in the party's own lands, 0.25 and 0.36
+ * back home, 0.27 on average; quest and story-boss gold, which that walk does not claim, add a little.
+ * Free play and the pacing sims (tools/progress.ts) do not use this. It is the yardstick for gold that is
+ * SOLD by the hour (gems.ts GOLD_OFFERS, iap/packs.ts GOLD_HOURS), so "an hour of gold" is an hour of play.
+ */
+export const PLAY_GOLD = 0.3;
+/**
  * Chests hold no experience (Todd, 2026-12-10: "This shouldn't be finding experience points in
  * treasure chests"). A gold chest opened in the world pays this much more gold instead (the 5 / 3
  * idle minutes of XP it used to hold went to fights: XP_MINUTES.fight). Applied where a chest is

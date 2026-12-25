@@ -104,7 +104,8 @@ test('gold packs are hours of gold income (2026-12-25): a $0.99 Gold Sack is man
   const chest = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.chest', 1, 'gold', false, 0);
   const vault = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.vault', 2, 'gold', false, 0);
   // Todd 2026-12-10: "60 gems for 100 gold is a bad deal, I get that from one boss fight". The old sack was a third of one.
-  assert.ok(sack.gold >= 30 * E.bossGold(g), `sack ${sack.gold} vs a boss fight ${E.bossGold(g)}`);
+  // Four hours of play (2026-12-25: an hour of gold is an hour of play, 3.6 boss fights' worth), so 14 boss fights.
+  assert.ok(sack.gold >= 14 * E.bossGold(g), `sack ${sack.gold} vs a boss fight ${E.bossGold(g)}`);
   assert.ok(chest.gold > 3 * sack.gold && vault.gold > 1.6 * chest.gold, `${sack.gold} / ${chest.gold} / ${vault.gold}`);
   // Per real dollar (a $0.99 Pouch is 80 gems) no gem offer beats the $0.99 Gold Sack.
   for (const o of GOLD_OFFERS) {

@@ -20,10 +20,10 @@ const day = (d: number) => structuredClone(saves.get(d)!);
 const [offer1h, offer4h] = G.GOLD_OFFERS;
 
 // ---- gold offers ---------------------------------------------------------------------------------
-test('gold offers: hours of the live gold income, so they grow with the party', () => {
+test('gold offers: hours of the gold the party really earns, so they grow with the party', () => {
   const early = day(1), mid = day(7);
   for (const g of [early, mid]) {
-    const perHour = E.rates(g).gold * 3600;
+    const perHour = E.rates(g).gold * 3600 * E.PLAY_GOLD;   // an hour of play, not of a chest a minute (2026-12-25)
     const q1 = goldOffer({ game: g }, offer1h), q4 = goldOffer({ game: g }, offer4h);
     assert.equal(q1.basis, 'income');
     assert.ok(Math.abs(q1.gold - perHour) <= perHour * 0.01 + 5, `1 h: ${q1.gold} vs ${perHour}/h`);
@@ -50,7 +50,7 @@ test('gold offers: always beat a boss fight (several), and a brand-new party sti
 
 test('gold offers: never a worse deal than Haste; the same dollar as a Gold Sack buys no less', () => {
   const g = day(7);
-  const perHour = E.rates(g).gold * 3600;
+  const perHour = E.rates(g).gold * 3600 * E.PLAY_GOLD;   // an hour of play, not of a chest a minute (2026-12-25)
   // Haste: 30 gems for an hour of double gold = one extra hour of income, only if you play that hour.
   const hasteGoldPerGem = perHour / G.HASTE.gems;
   const sack = makeQuote({ game: g }, 'com.tbse.idlefantasy.gold.sack', 0, 'gold', false, 0);

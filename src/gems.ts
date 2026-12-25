@@ -37,17 +37,19 @@ export const HASTE = { gems: 30, ms: 3600_000, mult: 2 } as const;
 export const RALLY_GEMS = 5;
 /**
  * Gem -> gold offers (Todd, 2026-12-10: "60 gems for 100 gold is a bad deal, I get that from one boss
- * fight"). Each sells hours of the party's own live gold income, so it means the same early and late,
- * and always pays at least `bosses` boss fights at the current level (iap/packs.ts goldOffer). An
- * hour for 25 gems beats Haste (30 gems: an hour of double gold, only while you play); four hours
- * cost one Pouch of Gems (80).
+ * fight"). Each sells hours of the party's own gold income, so it means the same early and late, and
+ * always pays at least `bosses` boss fights at the current level (iap/packs.ts goldOffer). An hour
+ * for 25 gems beats Haste (30 gems: an hour of double gold, only while you play); four hours cost one
+ * Pouch of Gems (80). 2026-12-25: an hour is an hour of play (economy.PLAY_GOLD: 3.6 boss fights), which
+ * is also what Clash of Clans charges for an hour (20 gems, at the same 80 gems for $0.99). Until then
+ * it was an hour of a chest a minute, three to four hours of play, with floors of 8 and 30 boss fights.
  */
 export const GOLD_OFFERS = [
-  { id: 'gems.gold.hour', hours: 1, bosses: 8, gems: 25, label: 'An hour of gold' },
-  { id: 'gems.gold.4h', hours: 4, bosses: 30, gems: 80, label: 'Four hours of gold' },
+  { id: 'gems.gold.hour', hours: 1, bosses: 3, gems: 25, label: 'An hour of gold' },
+  { id: 'gems.gold.4h', hours: 4, bosses: 12, gems: 80, label: 'Four hours of gold' },
 ] as const;
 export type GoldOffer = (typeof GOLD_OFFERS)[number];
-/** The least an offer pays per hour it sells (a brand-new party earns ~1.4K gold an hour). */
+/** The least an offer pays per hour it sells (a brand-new party earns about 400 gold in an hour of play). */
 export const GOLD_OFFER_MIN_PER_HOUR = 500;
 
 // ---- Hurry: skip travel time on a "Walk there" journey ----------------------------------

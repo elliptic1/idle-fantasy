@@ -22,7 +22,7 @@
 // than its price buys as Purple Gems (gems.ts GOLD_OFFERS).
 import {
   ACTIVE_BONUS, awayCap, bossGold, chestGold, format, effectiveSeconds, OFFLINE_CHESTS, levelCap, levelCost, loot, MAX_TIER, partyPower, rates,
-  LIVE_XP_MULT, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
+  LIVE_XP_MULT, PLAY_GOLD, rowCap, tierCap, tierPrice, upgradeCost, earnGold, earnXp, type Game, type IapQuote, type PurchaseGrant,
 } from '../economy';
 import { GOLD_OFFER_MIN_PER_HOUR } from '../gems';
 
@@ -169,8 +169,12 @@ export const GOLD_HOURS = [4, 13, 24, 96] as const;
  */
 const LEAN_GOLD: Record<Lean, number> = { gold: 1, mix: 0.5, xp: 0.02 };
 const LEAN_XP: Record<Lean, number> = { gold: 0, mix: 0.5, xp: 1 };
-/** One hour of the party's gold income (the live chest rate, the one Haste doubles), at least the early-game floor. */
-export const goldHour = (g: Game) => Math.max(rates(g).gold * 3600, GOLD_OFFER_MIN_PER_HOUR);
+/**
+ * One hour of the party's gold as it really earns it while playing (economy.PLAY_GOLD of the old
+ * chest-a-minute rate; the gold Haste doubles), at least the early-game floor. Until 2026-12-25 an
+ * "hour" was the full chest-a-minute rate: three to four hours of real play.
+ */
+export const goldHour = (g: Game) => Math.max(rates(g).gold * 3600 * PLAY_GOLD, GOLD_OFFER_MIN_PER_HOUR);
 
 /**
  * The pack grant for a tier: tier.days x tier.bonus units of need as XP and GOLD_HOURS hours of gold,
@@ -214,13 +218,13 @@ export interface GoldOfferQuote {
 }
 
 /**
- * Gem -> gold (Todd, 2026-12-10): the larger of `hours` of the party's live gold income (chests while
- * walking, the same rate Haste doubles) and `bosses` boss fights at the current level, at least
+ * Gem -> gold (Todd, 2026-12-10): the larger of `hours` of the party's gold income as it is really
+ * earned (goldHour, the gold Haste doubles) and `bosses` boss fights at the current level, at least
  * GOLD_OFFER_MIN_PER_HOUR an hour, and never more than the Armory can still use beyond the gold on hand.
  * 0 when there is nothing left to buy.
  */
 export function goldOffer(s: PackState, offer: { hours: number; bosses: number }, ctx = packContext(s)): GoldOfferQuote {
-  const g = s.game, perHour = rates(g).gold * 3600, boss = bossGold(g);
+  const g = s.game, perHour = rates(g).gold * 3600 * PLAY_GOLD, boss = bossGold(g);
   const income = perHour * offer.hours, fights = boss * offer.bosses, floor = GOLD_OFFER_MIN_PER_HOUR * offer.hours;
   let gold = Math.max(income, fights, floor);
   let basis: GoldOfferQuote['basis'] = gold === income ? 'income' : gold === fights ? 'boss' : 'min';
