@@ -394,6 +394,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
       return box;
     }
     if (!b.offers.length) box.append(el('p', 'panel-meta', 'Nothing here for your party today. New notices at midnight.'));
+    sys.readNotices();
     for (const o of b.offers) {
       const m = cardModel(o);
       const steps = o.steps.length > 1 ? [o.steps.map(s => s.label).join(' → ')] : [];

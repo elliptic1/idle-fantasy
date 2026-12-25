@@ -47,7 +47,7 @@ test('a place heard of, or named by an accepted quest, has its name; a sight que
 
 test('quest boards do not name an undiscovered landmark, and do name a discovered one', () => {
   const region = { id: 0, p: LM.p, level: 1, sea: false, palette: 0, name: 'Land', guardian: 'G' };
-  const world = (known: boolean) => ({ seed: SEED, regions: [region], levelAt: () => 1, poisNear: () => [{ ...LM }], isKnown: () => known });
+  const world = (known: boolean) => ({ seed: SEED, regions: [region], levelAt: () => 1, poisNear: () => [{ ...LM }], nameKnown: () => known });
   const town = { townId: 't', name: 'T', regionId: 0, p: LM.p, port: false };
   let seen = 0;
   for (let d = 0; d < 60; d++) {
@@ -122,4 +122,53 @@ test('in the world: a tap says what it is, and discovering it puts the name on t
   toasts.length = 0;
   W.steerToDest(true);
   assert.ok(toasts.includes(`Arrived at ${TOWER.name}`), toasts.join(' | '));
+});
+
+// Todd 2026-12-25: "You should be able to know about the names of things if somebody tells you about it in
+// the town ... or if it's already written on a map that you find ... or you read it in books or maps".
+async function newWorld() {
+  const ctx: unknown = new Proxy({}, {
+    get: (_t, k) => k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : noop, set: () => true,
+  });
+  const g0 = globalThis as unknown as { document?: unknown; ImageData?: unknown };
+  g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  g0.ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+  const { World } = await import('../src/world');
+  const g = newGame(), toasts: { title: string; detail: string }[] = [];
+  const w = new World({ getContext: () => ctx } as never, g, new Proxy({}, { get: (_t, k) => k === 'toast' ? (n: { title: string; detail: string }) => toasts.push(n) : noop }) as never);
+  return { g, w, W: w as unknown as Record<string, any>, toasts };
+}
+
+test('a name said out loud is known from then on; one not said is not', async () => {
+  const { g, W } = await newWorld();
+  const both = [{ id: TOWER.id, name: TOWER.name }, { id: LM.id, name: LM.name }];
+  W.hear(`Lights were moving in ${TOWER.name} last night.`, both);
+  assert.equal(shownName(g, TOWER), TOWER.name);
+  assert.equal(shownName(g, LM), 'Unknown landmark');
+});
+
+test('villagers talk about nearby landmarks, and what they say sticks', async () => {
+  const { g, W } = await newWorld();
+  const { villagerLine } = await import('../src/bigworld/town-talk');
+  assert.ok(W.enterInterior({ id: 'town:testford', kind: 'town', name: 'Testford', region: 0, p: W.pos }));
+  W.walkChart.pois.push({ ...LM, p: norm([W.pos[0] + 0.0005, W.pos[1], W.pos[2]]), cx: 0, cy: 0 });
+  const ctx = W.talkContext();
+  assert.ok(ctx.places.some((q: { id: string }) => q.id === LM.id), 'a landmark nearby is worth talking about');
+  const only = { ...ctx, places: ctx.places.filter((q: { id: string }) => q.id === LM.id), shard: undefined };
+  const line = Array.from({ length: 60 }, (_, d) => villagerLine(SEED, 1, 1, d, only)).find(l => l.includes(LM.name))!;
+  assert.ok(line);
+  W.hear(line, ctx.places);
+  assert.equal(shownName(g, LM), LM.name);
+});
+
+test('a library book names a landmark nearby, or else a place further out', async () => {
+  const { g, W, toasts } = await newWorld();
+  assert.ok(W.enterInterior({ id: 'town:testford', kind: 'town', name: 'Testford', region: 0, p: W.pos }));
+  W.walkChart.pois.push({ ...LM, p: norm([W.pos[0] + 0.0005, W.pos[1], W.pos[2]]), cx: 0, cy: 0 });
+  for (let k = 0; k < 40 && !nameKnown(g, LM.id); k++) W.readBook();   // (the chart may hold other landmarks nearer by)
+  assert.equal(shownName(g, LM), LM.name);
+  assert.ok(toasts.some(t => t.title.includes(LM.name) && /book/i.test(t.title + t.detail)));
+  const before = g.world!.rumored!.length;
+  for (let k = 0; k < 40 && g.world!.rumored!.length === before; k++) W.readBook();
+  assert.ok(g.world!.rumored!.length > before, 'with no landmark left to read of, a book tells of somewhere further out');
 });

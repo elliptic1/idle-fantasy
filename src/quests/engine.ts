@@ -734,6 +734,13 @@ export class QuestSystem {
     return { town: b, offers, distance, inRange: distance <= BOARD_RANGE, full: this.activeOf('board').length >= MAX_BOARD_ACTIVE };
   }
 
+  /** The party reads the notices on the board (the Quests panel shows them): places they name are known by name. */
+  readNotices() {
+    const b = this.board();
+    if (!b?.inRange) return;
+    for (const o of b.offers.flatMap(q => q.steps)) if (o.targetId && o.kind !== 'landmark') this.world.heardOf?.(o.targetId);
+  }
+
   accept(offerId: string) {
     const b = this.board();
     const offer = b?.offers.find(o => o.id === offerId);

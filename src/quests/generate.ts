@@ -12,7 +12,7 @@ import type { QuestWorld } from './adapter';
 import { periodSeed, rng, type Rng } from './rng';
 import type { BoardTown, Objective, Quest, QuestSource, Reward } from './types';
 
-export type BoardWorld = Pick<QuestWorld, 'seed' | 'regions' | 'levelAt' | 'poisNear'> & Partial<Pick<QuestWorld, 'isKnown'>>;
+export type BoardWorld = Pick<QuestWorld, 'seed' | 'regions' | 'levelAt' | 'poisNear'> & Partial<Pick<QuestWorld, 'isKnown' | 'nameKnown'>>;
 
 export const plural = (n: number, s: string) => n === 1 ? s : s.endsWith('y') ? s.slice(0, -1) + 'ies' : s.endsWith('s') || s.endsWith('sh') ? s + 'es' : s.endsWith('Wolf') ? s.slice(0, -1) + 'ves' : s + 's';
 
@@ -128,8 +128,8 @@ interface OfferCtx {
 function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null {
   const { town, tier } = c;
   const home = c.world.regions[town.regionId];
-  // A sight the party has not found yet stays unnamed: finding it is the quest (Todd 2026-12-24).
-  const sight = (s: Poi) => c.world.isKnown?.(s.id) ? s.name : unknownPhrase(s.kind);
+  // A sight the party has neither found nor heard of stays unnamed (Todd 2026-12-24).
+  const sight = (s: Poi) => c.world.nameKnown?.(s.id) ? s.name : unknownPhrase(s.kind);
   switch (kind) {
     case 'hunt': {
       const t = r.pick(c.roster);

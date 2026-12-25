@@ -4756,12 +4756,12 @@ export class World {
   /** [fieldtap] The nearest town or port within `tiles`, with its compass direction from the party. */
   private nearTown(tiles: number) {
     const p = this.pos;
-    let best: { name: string; dir: string } | null = null, bd = tiles;
+    let best: { id: string; name: string; dir: string } | null = null, bd = tiles;
     for (const q of this.walkChart.pois) {
       if (q.kind !== 'town' && q.kind !== 'port') continue;
       const d = angle(q.p, p) * RADIUS;
       if (d >= bd) continue;
-      bd = d; best = { name: q.name, dir: compass(bearingBetween(p, q.p, this.planet.spawn)) };
+      bd = d; best = { id: q.id, name: q.name, dir: compass(bearingBetween(p, q.p, this.planet.spawn)) };
     }
     return best;
   }
@@ -4774,7 +4774,11 @@ export class World {
     n.to = null; n.pause = Math.max(n.pause, 4);   // stops to talk
     stopForTalk(n, this.pos);   // [lively] drops the work or the chat and faces the party
     const rare = raresOf(familyOf(this.palette))[0]?.name;
-    const line = npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, home: placeById(g.seed, n.id.split('#')[0])?.name, dest: w.dest?.name, town: this.nearTown(60) ?? undefined, rare, level: g.level }, n.talked++);
+    const home = placeById(g.seed, n.id.split('#')[0]), town = this.nearTown(60) ?? undefined;
+    // Folk know their own country: they call the place the party is bound for by its name, and then so does the party.
+    const goal = w.dest && isUnknownName(w.dest.name) ? this.poiById(w.dest.id) : null;
+    const line = this.hear(npcLine(g.seed, n.n, n.spec.kind, { area: this.placeName, home: home?.name, dest: goal?.name ?? w.dest?.name, town, rare, level: g.level }, n.talked++),
+      [home, town, goal].filter(q => !!q));
     const lines = wrap(line, 30, 7), said = [line];
     let gift = false;
     if (n.talked === 1 && npcGift(Date.now(), w.npcGift, g.seed, n.n)) {
@@ -7521,7 +7525,8 @@ export class World {
     const near = placesOf(g.seed).filter(q => q.id !== s.plan.id && angle(q.p, from) * RADIUS > 4)
       .map(q => ({ q, d: angle(q.p, from) })).sort((a, b) => a.d - b.d).slice(0, 4);
     const q = near[hash(g.seed, hashId(npc.name), day) % Math.max(1, near.length)]?.q;
-    return q ? this.rumourText(q, from) : villagerLine(g.seed, hashId(s.plan.id), 0, day, this.talkContext());
+    const ctx = this.talkContext();
+    return q ? this.hear(this.rumourText(q, from), [q]) : this.hear(villagerLine(g.seed, hashId(s.plan.id), 0, day, ctx), ctx.places);
   }
 
   /** Walk into a castle or dungeon. Returns false when there is nothing to enter (or it is cleared). */
@@ -8014,7 +8019,7 @@ export class World {
         const base = npc.say && c ? castleLine(npc.say, s.plan.name, c.title, hc)
           : hc % 100 < 50 ? chatterLine(s.life?.ctx ?? this.chatCtx(s), hc) : villagerLine(g.seed, town, stop.npc!, day, this.talkContext());
         const { line } = talk(npc.role, base, npc);
-        say(npc.at, line);
+        say(npc.at, this.hear(line, this.talkContext().places));
         s.wait = 3.2;
         break;
       }
@@ -8271,6 +8276,7 @@ export class World {
       if (q) {
         this.signals.toast({ title: `${who} heard of ${q.name}`, detail: `${npc.name}: "${this.rumourText(q, s.poi.p)}" · added to the Map`, tone: 'region' });
       } else {
+        this.hear(line, this.talkContext().places);
         this.signals.toast({ title: `${who} heard a rumour`, detail: `${npc.name}: "${line}"`, tone: 'region' });
         const log = w.rumours ?? (w.rumours = []);
         log.push({ text: line, who: npc.name, place: s.plan.name, at: Date.now() });
@@ -8304,6 +8310,7 @@ export class World {
       const n = spots.filter((_, j) => (prog.x! >> j) & 1).length;
       const name = heroNames[who.i] ?? 'The party';
       s.note = { text: `${name}: ${sp.name}`, t: 3 };
+      if (sp.kind === 'library') this.readBook();
       this.events.emit('npc_met', { castleId: s.plan.id, role: 'villager', name: sp.name });
       if (sp.chest !== undefined) {
         const bits = prog.c[0] ?? 0;
@@ -8367,16 +8374,37 @@ export class World {
     return t;
   }
 
+  /** Someone said this to the party: every one of `places` it names is known by name from now on (known-names.ts). */
+  private hear(line: string, places: readonly { id: string; name: string }[]) {
+    let news = false;
+    for (const q of places) if (line.includes(q.name) && this.explorer.addRumour(q.id)) news = true;
+    if (news) this.signals.save();
+    return line;
+  }
+
+  /** A book off a town's or castle's library shelf (once per library): it names the nearest landmark the party does not know, or a place further out. */
+  private readBook() {
+    const s = this.inside!, from = s.poi.p;
+    const dir = (q: V3) => compass(bearingBetween(from, q, this.planet.spawn));
+    const near = this.walkChart.pois.filter(q => q.kind === 'landmark' && !nameKnown(this.game, q.id))
+      .sort((a, b) => angle(a.p, from) - angle(b.p, from))[0];
+    const q = near ?? this.revealRumours(from, 1, `a book in ${s.plan.name}`)[0];
+    if (!q) return;
+    if (near) this.explorer.addRumour(near.id);
+    this.signals.toast({ title: `A book tells of ${q.name}`, detail: near ? `A landmark ${dir(q.p)} of ${s.plan.name}.` : `It lies ${dir(q.p)} of ${s.plan.name} · added to the Map`, tone: 'region' });
+  }
+
   /** What villagers can gossip about: places in view with a compass direction, a shard if one is near. */
   private talkContext() {
     const s = this.inside!, p = s.poi.p;
     const dirTo = (q: V3) => compass(bearingBetween(p, q, this.planet.spawn));
-    const places: { name: string; kind: TalkContext['places'][number]['kind']; dir: string }[] = [];
+    const places: { id: string; name: string; kind: TalkContext['places'][number]['kind']; dir: string }[] = [];
     let shard: string | undefined;
     for (const q of this.walkChart.pois) {
       if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
       if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
-      else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ name: q.name, kind: q.kind, dir: dirTo(q.p) });
+      else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ id: q.id, name: q.name, kind: q.kind, dir: dirTo(q.p) });
+      else if (q.kind === 'landmark' && !this.explorer.known(q.id)) places.push({ id: q.id, name: q.name, kind: 'wonder', dir: dirTo(q.p) });
     }
     // [t416u] Port folk hint at the secret isle (until the party has found it).
     const hint = s.plan.theme === 'port' && !this.explorer.known(ISLE_ID) ? isleHint(this.game.seed, p) : null;

@@ -6,6 +6,7 @@ import type { JournalEntry } from '../bigworld/explore';
 import type { EventBus } from '../bigworld/events';
 import { tileOf, type V3 } from '../bigworld/sphere';
 import { grantGear, grantGold, grantXp, rates, tierCap, type Game } from '../economy';
+import { nameKnown } from '../bigworld/known-names';
 import type { VehicleId } from '../bigworld/water';
 import type { QuestCall } from '../bigworld/quest-visit';
 /** Share of a minute of chest gold a quest pays per reward minute (t423u: gold is mostly chests). */
@@ -24,6 +25,10 @@ export interface QuestWorld {
   journal(): readonly JournalEntry[];
   /** Already in the journal (discovered / looted). */
   isKnown?(id: string): boolean;
+  /** The party knows its name: been there, or told of it (bigworld/known-names.ts). */
+  nameKnown?(id: string): boolean;
+  /** The party was told of a place (a notice it read): its name is known from now on. */
+  heardOf?(id: string): void;
   readonly events: Pick<EventBus, 'on'>;
   getBias(): V3 | null;
   setBias(p: V3 | null): void;
@@ -78,7 +83,7 @@ export interface WorldLike {
   readonly region: number;
   readonly planet: { regions: Region[]; spawn: V3 };
   readonly chart: { chunk(face: number, cx: number, cy: number): Chunk };
-  readonly explorer: { journal: JournalEntry[]; known(id: string): boolean };
+  readonly explorer: { journal: JournalEntry[]; known(id: string): boolean; addRumour?(id: string): boolean };
   readonly events: EventBus;
   bias: V3 | null;
   fastTravel(id: string): boolean;
@@ -101,6 +106,8 @@ export function worldAdapter(w: WorldLike): QuestWorld {
     poisNear: (p, r) => poisAround(seed, p, r, (f, x, y) => w.chart.chunk(f, x, y)),
     journal: () => w.explorer.journal,
     isKnown: id => w.explorer.known(id),
+    nameKnown: id => nameKnown(w.game, id),
+    heardOf: id => { w.explorer.addRumour?.(id); },
     events: w.events,
     getBias: () => w.bias,
     setBias: p => { w.bias = p; },

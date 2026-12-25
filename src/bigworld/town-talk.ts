@@ -5,7 +5,7 @@ import { ihash } from './noise';
 export interface TalkContext {
   region: string;
   /** Nearby places worth a rumour, with a compass direction from the town. */
-  places: { name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair' | 'wonder'; dir: string }[];
+  places: { id?: string; name: string; kind: 'dungeon' | 'castle' | 'wreck' | 'lair' | 'wonder'; dir: string }[];
   /** Direction to a Star Shard in view, if any. */
   shard?: string;
   port: boolean;
