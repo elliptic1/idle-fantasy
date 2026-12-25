@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { BLOCKED, CHUNK, landmarkOfChunk, structureStep, terrain, WATER, type Poi } from '../src/bigworld/gen';
+import { BLOCKED, CHUNK, landmarkOfChunk, structsOfChunk, structureStep, terrain, WATER, type Poi } from '../src/bigworld/gen';
 import { errandId, errandTown } from '../src/bigworld/vehicle-quests';
 import { worldAdapter } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
@@ -50,7 +50,9 @@ const landmark = (name: string) => { const q = landmarks.find(x => x.name === na
 function spotOff(q: Place, d: number, clear: number): V3 {
   for (let a = 0; a < 16; a++) {
     const f = turn(q.p, tangent(q.p, [0.3, 0.2, 0.9]), a * Math.PI / 8);
-    let ok = true;
+    // Nor a waterfall or cave rising between the camera (behind the party) and the landmark.
+    const back = walk(q.p, f, d + 16).p, bt = tileOf(back);
+    let ok = !structsOfChunk(SEED, bt.face, Math.floor(bt.i / CHUNK), Math.floor(bt.j / CHUNK)).some(x => x.id.startsWith('form:') && tiles(x.p, back) < 16);
     for (let e = clear; e <= d + 4 && ok; e++) { const t = terrain(SEED, walk(q.p, f, e).p); ok = !BLOCKED[t] && !WATER[t]; }
     if (ok) return walk(q.p, f, d).p;
   }
@@ -100,10 +102,10 @@ for (const [name, d] of [["The Giant's Chair", 22], ['The Lone Willow', 25], ['T
 }
 
 test('a finger\'s width off a small landmark still counts (near in the wide view, and far off)', () => {
-  for (const [name, d, zoom] of [["The Giant's Chair", 25, 1], ['The Lone Willow', 72, 0]] as const) {
+  for (const [name, d, zoom] of [["The Queen's Throne", 42, 1], ["The Queen's Throne", 84, 0]] as const) {
     const q = landmark(name), s = scene(q, d, 9, zoom), at = s.seen(), b = s.mark()?.box;
     assert.ok(b, `${d} tiles off: it has a tap box`);
-    assert.ok(Math.abs(b.x + b.w / 2 - at.x) < 4 && b.y < at.mid && b.y + b.h > at.mid, 'the box is where it stands');
+    assert.ok(Math.abs(b.x + b.w / 2 - at.x) < b.w / 3 && b.y < at.mid && b.y + b.h > at.mid, 'the box is where it stands');
     assert.ok(b.w * CSS < 48, `it is small: ${(b.w * CSS).toFixed(0)} CSS px`);
     const x = b.x + b.w / 2 + 24 / CSS - 1;
     walksTo(s, q, x, b.y + b.h / 2, `${((x - b.x - b.w) * CSS).toFixed(0)} CSS px beside it, ${d} tiles off`);

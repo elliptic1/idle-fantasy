@@ -87,7 +87,7 @@ function plantChest(W: Record<string, any>) {
 }
 
 test('without a steer the party goes for a chest beside it (the pull a steer must resist)', () => {
-  const { g, w, W } = setup(7);
+  const { g, w, W } = setup(7, 1, true);
   W.treasure = { p: W.ahead(-2, 5), tier: 1 };
   const chests = g.chests;
   for (let f = 0; f < 30 * 20 && g.chests === chests; f++) { w.update(DT, 0); noFoes(W); }
@@ -151,7 +151,7 @@ test('a tiny drag (a tap\'s jitter) is no steer', () => {
 });
 
 test('cancel: a tap on the party (or the indicator) lets go, and the autopilot takes over at once', () => {
-  const { g, w, W } = setup(7);
+  const { g, w, W } = setup(7, 1, true);
   // No hold: a tap on the party does nothing (as before).
   assert.equal(w.tap(90, 240), false);
   drag(w, 1, 0.5);

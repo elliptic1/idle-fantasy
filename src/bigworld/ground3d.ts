@@ -17,7 +17,7 @@ import { Prop } from './flora';
 import { calmAt, canopyAt, CROWN_FOOT, crownRadius, crownTop, domeAt, farCanopy, farRise, FAR_RISE_FROM, PROP_FULL, PX_FADE_HI, structBoost } from './horizon';
 import { leafRamp, SPECIES } from './trees';
 import { SPECIES_LIST, speciesCode } from './tree-species';
-import { enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structClock, structTop, topOut, topRGB, type Structure } from './structures';
+import { hit, enterElem, faceAt, faceBegin, faceRGB, liftAbs, ray, rgbOut, structClock, structTop, topOut, topRGB, type Structure } from './structures';
 
 // Ground colours per (palette, tile type).
 const mix = (a: number[], b: number[], k: number) => a.map((v, i) => Math.round(v * (1 - k) + b[i] * k));
@@ -1776,7 +1776,7 @@ export class Ground3D {
     };
     // Per column state shared by the helpers.
     let X = 0, col = 0, ax = 0, ay = 0, ytop = HH, fTop = HH, ghostCol = false, gb = 0, gn = 0, ge = 0, j = -1, nP = 0, lastRow = VH + 1;
-    let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0;
+    let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0, sPart = 0, sNx = 0, sNy = 0, sSl = 0;
     /** Some structure here has parts hanging over open ground: every write keeps off pixels already drawn. */
     const chk = act.some(st => st.s.lifted);
     /** The top row of the last hanging part drawn in this column (its samples step by their own rise, not ytop's). */
@@ -1799,7 +1799,7 @@ export class Ground3D {
         const e = structTop(st.s, u, v);
         if (e < 0) continue;
         const el = st.s.elems[e], H = el.base + topOut.h * ivz;
-        if (H > best) { best = H; sS = a; sE = e; sU = u; sV = v; sTopT = topOut.h; }
+        if (H > best) { best = H; sS = a; sE = e; sU = u; sV = v; sTopT = topOut.h; sPart = hit.part; sNx = hit.nx; sNy = hit.ny; sSl = hit.slope; }
       }
       if (sS < 0) return HH + 1;
       return probed(t);
@@ -1816,7 +1816,7 @@ export class Ground3D {
     const probeBelow = (a: number, t: number, cap: number) => {
       const e = structTop(act[a].s, sU, sV, cap);
       if (e < 0) { sS = -1; return HH + 1; }
-      sS = a; sE = e; sTopT = topOut.h;
+      sS = a; sE = e; sTopT = topOut.h; sPart = hit.part; sNx = hit.nx; sNy = hit.ny; sSl = hit.slope;
       return probed(t);
     };
     /** Paint the probed sample at depth t (hi-res top row yi), down to its foot or what is drawn in front; ev: its event, or -1. */
@@ -1824,7 +1824,8 @@ export class Ground3D {
       const faint = t < tF, top0 = faint ? fTop : ytop;
       const l0 = terr(t) * HI_Q, lim = top0 < l0 ? top0 : l0;
       const st = act[sS].s, el = st.elems[sE], up = el.z0 > 0;
-      if (yi >= lim) { if (up) return; if (faint) { if (yi < fTop) fTop = yi; } else if (yi < ytop) ytop = yi; return; }
+      // (Hidden, hanging or not, it still sets the row the next step is measured from, or the march creeps along behind it.)
+      if (yi >= lim) { if (up) { lastUp = yi; return; } if (faint) { if (yi < fTop) fTop = yi; } else if (yi < ytop) ytop = yi; return; }
       let yf = Math.round(pFoot * HI_Q);
       if (yf > lim) yf = lim;
       const ppt = f / t, det = ppt <= 1.6 ? 0 : ppt >= 5.1 ? 1 : (ppt - 1.6) / 3.5, pph = ppt * HI_Q, ys = pYs * HI_Q;
@@ -1833,13 +1834,15 @@ export class Ground3D {
       let tr = 0, tg = 0, tb = 0;
       if (face) faceBegin(st, el, evNx[ev], evNy[ev], evFu[ev], evFh[ev], det, pph);
       else {
-        if (nAct > 1) structTop(st, sU, sV);   // restores hit (part, normal) for this point
+        hit.part = sPart; hit.nx = sNx; hit.ny = sNy; hit.slope = sSl;   // of this very layer, not another structure's or the one hanging above
         topRGB(st, el, sU, sV, det, pph);
         tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2];
       }
       const gh = faint || (ghostCol && t < gD), span = yf - yi;
       let cc = 0, w = 0;
       for (let row = yi, o = yi * HW + X; row < yf; row++, o += HW) {
+        // Already drawn by what is in front: not worth shading.
+        if (chk && rs === 1 && hiPx[o] && (!gh || frontPx[o])) continue;
         if (rs === 1 || row === yi || (row & 1) === 0) {
         let r: number, g: number, b: number;
         w = 0;

@@ -1,5 +1,6 @@
 // t395u: the party marker on the World Map follows the live party as it walks (gliding, not
 // jumping) and holds still while the party fights; follow keeps it centred.
+import { openGround } from './open-ground';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
@@ -21,6 +22,7 @@ const signals = new Proxy({}, { get: () => noop }) as never;
 test('Map marker: glides after the walking party, holds still in a fight', () => {
   const g = E.newGame(0, 4242);
   g.heroes.forEach(h => { h.level = 30; });
+  openGround(g);   // away from the home town, whose walls no monster comes inside
   // Stay outdoors: no armory step calls the party into a town mid-test. (Until 2026-12-11 the
   // start-area guardian's boss fight held it at the start; that lair is now far from the start.)
   E.armoryState(g).visited = E.MAX_TIER;

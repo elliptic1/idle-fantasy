@@ -6,12 +6,12 @@
 // is drawn big on the horizon and grows on every step toward it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BLOCKED, CHUNK, chunkTerrain, generateChunk, offset, planet, structureAt, terrain, Tile, tileAt, WATER } from '../src/bigworld/gen';
+import { BLOCKED, CHUNK, chunkTerrain, generateChunk, offset, planet, rawTileAt, structureAt, terrain, Tile, tileAt, WATER } from '../src/bigworld/gen';
 import { homeOf, placesOf, type Place } from '../src/bigworld/places';
 import { flood } from '../src/bigworld/path';
 import { rescueParty } from '../src/bigworld/migrate';
 import { angle, RADIUS, tileCenter, tileOf, type V3 } from '../src/bigworld/sphere';
-import { CODE_SOLID, CODE_STREET, STRUCT_KINDS, type Structure } from '../src/bigworld/structures';
+import { CODE_SOLID, CODE_STREET, STRUCT_KINDS, W_CANVAS, W_CHAPEL, W_HOUSE, W_LAMP, W_PLANK, type Structure } from '../src/bigworld/structures';
 import { STRUCT_MAX_BOOST, structBoost } from '../src/bigworld/horizon';
 import { CLOSE, pxAt } from '../src/bigworld/view3d';
 import type { WorldSave } from '../src/bigworld/explore';
@@ -283,4 +283,40 @@ test('near a town: walls and roofs drawn in the hi-res layer, sprites behind the
     for (let k = 0; k < g3.hiPx.length; k++) if (g3.hiPx[k]) cols.add(g3.hiPx[k]);
     assert.ok(cols.size > 400, `step ${step}: ${cols.size} distinct colours`);
   }
+});
+
+test('towns are worth walking into: gate arches over open road, clocks, stalls and lamps, piers at a port, and no two alike (Todd 2026-12-24)', () => {
+  const seed = 7, all = placesOf(seed).filter(q => q.kind === 'town' || q.kind === 'port');
+  const pick = (kind: string, tier: string) => all.filter(q => q.kind === kind && (q.tier ?? 'town') === tier).slice(0, 3);
+  let arches = 0, piers = 0;
+  for (const [kind, tier] of [['town', 'hamlet'], ['town', 'town'], ['town', 'city'], ['port', 'town'], ['port', 'city']]) {
+    const looks = new Set<string>(), qs = pick(kind, tier);
+    for (const q of qs) {
+      const s = structureAt(seed, q)!, S = 2 * s.ext + 1, codeOf = (u: number, v: number) => s.code[(Math.round(v) + s.ext) * S + Math.round(u) + s.ext];
+      const n = (pat: number) => s.elems.filter(e => e.pat === pat).length;
+      assert.ok(n(W_HOUSE) >= (tier === 'hamlet' ? 5 : 20), `${q.name}: ${n(W_HOUSE)} house parts`);
+      assert.ok(n(W_CHAPEL) >= 1, `${q.name}: a church`);
+      assert.ok(n(W_CANVAS) >= 3, `${q.name}: ${n(W_CANVAS)} awnings and banners`);
+      assert.ok(n(W_LAMP) >= 3, `${q.name}: ${n(W_LAMP)} lamps`);
+      for (const e of s.elems) {
+        if (e.z0 > 0) assert.ok(e.open, `${q.name}: what hangs never blocks the way`);
+        assert.ok(e.h > e.z0 && e.h < 25, `${q.name}: a part ${e.z0} to ${e.h}`);
+      }
+      for (const g of s.gates) {
+        // The road through the gate is open, whatever stands over it, with room for the party below the arch.
+        for (let r = s.R - 3; r <= s.R + 3; r++) assert.notEqual(codeOf(g.dx * r, g.dy * r), CODE_SOLID, `${q.name}: a gate is open`);
+        const over = s.elems.filter(e => e.z0 > 0 && Math.abs((e.cx - g.u) * g.dy - (e.cy - g.v) * g.dx) < 0.1 && Math.hypot(e.cx - g.u, e.cy - g.v) < 4);
+        if (over.length) arches++;
+        for (const e of over) assert.ok(e.z0 >= 3, `${q.name}: ${e.z0} tiles under the arch`);
+      }
+      // Piers and ships lie on the water, open: they never become walls.
+      if (kind === 'port' && s.elems.some(e => e.pat === W_PLANK && e.open && WATER[rawTileAt(seed, s.face, s.i + Math.round(e.cx), s.j + Math.round(e.cy))])) piers++;
+      const by: Record<string, number> = {};
+      for (const e of s.elems) { const k = `${e.pat}/${e.wall}`; by[k] = (by[k] ?? 0) + 1; }
+      looks.add(JSON.stringify(Object.entries(by).sort()));
+    }
+    assert.equal(looks.size, qs.length, `${kind} ${tier}: each has its own make-up`);
+  }
+  assert.ok(arches >= 20, `${arches} gate arches`);
+  assert.ok(piers >= 4, `${piers} of 6 ports have a pier`);
 });

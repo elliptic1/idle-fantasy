@@ -10,6 +10,7 @@ import { BLOCKED, WATER, offset, terrain } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { placesOf, type Place } from '../src/bigworld/places';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { CASTLE_TIERS } from '../src/bigworld/structures';
 import { vitalsOf } from '../src/vitals';
 import { CASTLE_ART_H, CASTLE_NEAR_K, CASTLE_TILES, landmarkBoost } from '../src/bigworld/horizon';
 import { castleWalls, CASTLE_GATE_HALF } from '../src/bigworld/landmarks';
@@ -103,8 +104,8 @@ for (const seed of [7, 4242]) {
 test('a passed-up monster beside the castle does not keep the party out', () => {
   const seed = 7, L = live(seed);
   const q = dawnhold(placesOf(seed))!;
-  // Start outside the castle's walls (the huge castle is ~22 tiles in radius; no monsters spawn inside them).
-  const s = startNear(seed, q.p, 40)!;
+  // Start 20 tiles outside the castle's walls (no monsters spawn inside them; the walk there must be long enough to meet one).
+  const s = startNear(seed, q.p, CASTLE_TIERS[0].R + 20)!;
   L.g.world!.p = s; L.W.jump(s, [0, 0, 1]);
   L.W.setDestination({ id: q.id, name: q.name, p: q.p });
   let ignored = 0, entered = false;

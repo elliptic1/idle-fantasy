@@ -2599,14 +2599,18 @@ export function rawTerrain(seed: number): RawTerrain {
       keep: (p, tiles) => {
         const t = tileOf(p), out: V3[] = [];
         for (const q of keepClear(seed, t.face, t.i, t.j)) if (angle(q, p) * RADIUS < tiles) out.push(q);
-        const r2 = Math.ceil(tiles / CHUNK);
+        out.push(...r!.spots!(p, tiles));
+        for (const q of trailFeet(seed, t.face, t.i, t.j, tiles)) out.push(q);
+        return out;
+      },
+      spots: (p, tiles) => {
+        const t = tileOf(p), out: V3[] = [], r2 = Math.ceil(tiles / CHUNK);
         for (let dj = -r2; dj <= r2; dj++) for (let di = -r2; di <= r2; di++) {
           const cx = Math.floor(t.i / CHUNK) + di, cy = Math.floor(t.j / CHUNK) + dj;
           if (cx < 0 || cy < 0 || cx >= CHUNKS_PER_FACE || cy >= CHUNKS_PER_FACE) continue;
           for (const c of campsInChunk(seed, t.face, cx, cy)) if (angle(c.p, p) * RADIUS < tiles) out.push(c.p);
           for (const s of springsInChunk(seed, t.face, cx, cy)) if (angle(s.p, p) * RADIUS < tiles) out.push(s.p);
         }
-        for (const q of trailFeet(seed, t.face, t.i, t.j, tiles)) out.push(q);
         return out;
       },
       palette: p => familyOf(planet(seed).regions[regionAt(seed, p)]?.palette ?? 0),   // climates: towns keep their family's colours and layout
@@ -2698,7 +2702,7 @@ function formationAt(seed: number, face: number, cx: number, cy: number, s: { i:
   } else if (chunkPicks(seed, face, cx, cy, (i, j) => c.tiles[j * CHUNK + i], c.water).length) return null;   // a wreck's or a marvel's water
   const kind = atSea ? 'iceberg' : pickFormation(pal, s.h >>> 16);
   const look = formationLook(landmarkSpec(seed, id, '', pal, reg?.name ?? ''), kind, c.tiles[mid] === Tile.Snow);
-  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spawn: undefined };
+  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spots: undefined, spawn: undefined };
   if (atSea) { raw.tile = () => Tile.Sea; raw.alt = () => c.alt[mid] / 4; }
   return structureOf(seed, { id, kind: 'landmark', name: kind, p, look }, raw);
 }
@@ -2756,7 +2760,7 @@ export function seaStructure(seed: number, q: Pick<Poi, 'id' | 'kind' | 'name' |
   if (have !== undefined) return have;
   const reg = planet(seed).regions[q.region], key = seaKey(q, !!reg?.sea);
   if (!key) return null;
-  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spawn: undefined };
+  const raw: RawTerrain = { ...rawTerrain(seed), keep: () => [], spots: undefined, spawn: undefined };
   if (!seaOnLand(key)) {
     // On the water: one level (the sea's, or its lake's), no ground to read.
     const t = tileOf(q.p), c = chunkTerrain(seed, t.face, Math.floor(t.i / CHUNK), Math.floor(t.j / CHUNK)), k = (t.j % CHUNK) * CHUNK + t.i % CHUNK;

@@ -415,7 +415,7 @@ export class Lighting {
             y = surface(cam, p.d, e.base - h0);
           const w = 2 * (e.shape ? e.r : e.hl),
             d = 2 * (e.shape ? e.r : e.hw);
-          this.part(e.shape ? 'round' : 'box', p.lat, y + e.h / 2, -p.d, w, e.h, d, yaw, 0, true);
+          this.part(e.shape ? 'round' : 'box', p.lat, y + (e.z0 + e.h) / 2, -p.d, w, e.h - e.z0, d, yaw, 0, true);   // from its underside: a hanging part casts no curtain
           if (e.rh > 0) {
             const roof = e.roof === GABLE ? 'gable' : e.roof === HIP ? 'hip' : e.roof === DOME ? 'oval' : 'cone';
             this.part(roof, p.lat, y + e.h + e.rh / 2, -p.d, w, e.rh, d, yaw, 0, true);

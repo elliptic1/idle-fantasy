@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { ageOpenChests, OPEN_CHEST_FADE, OPEN_CHEST_LIFE, OPEN_CHEST_MAX, openChestAlpha, openChestNear, openChestsShown, recordOpenChest, sanitizeOpenChests } from '../src/bigworld/openChests';
 import { angle, RADIUS, type V3 } from '../src/bigworld/sphere';
+import { openGround } from './open-ground';
 
 const noop = () => {};
 // A canvas stand-in deep enough for World.draw() (as in tap-foe.test.ts): every call returns a chainable stub.
@@ -28,6 +29,7 @@ const { World } = await import('../src/world');
 /** A world whose party is standing on a chest; returns once it has been opened. */
 function openOne() {
   const g = E.newGame(0, 4242);
+  openGround(g);   // away from the home town: a party that strolls in stops the world's clock
   const w = new World({ width: 0, height: 0, getContext: () => fakeCtx } as never, g, new Proxy({}, { get: () => noop }) as never);
   const W = w as unknown as Record<string, any>;
   W.nextEnemy = 1e9; W.nextChest = 1e9;
