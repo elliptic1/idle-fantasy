@@ -16,6 +16,11 @@ const fakeCtx: unknown = new Proxy({}, {
 const g0 = globalThis as unknown as { document?: unknown };
 g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }) };
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
+// The sim plans long walks and builds charts for a few milliseconds of performance.now() a frame, so on a loaded
+// machine the plan came later, the party walked elsewhere (into a town, where nothing attacks) and no fight
+// started. A fake clock that ticks 0.02 ms per read makes those budgets fixed work (as steer-hold.test.ts).
+let fakeMs = 0;
+performance.now = () => (fakeMs += 0.02);
 const { World } = await import('../src/world');
 const signals = new Proxy({}, { get: () => noop }) as never;
 
