@@ -122,6 +122,20 @@ test('walking into armory N: visited, armory N+1 heard of (rumour, journal note,
   assert.equal(E.armoryState(g).seen, 2);
 });
 
+test('time at the open shop is not taken from the visit, and the party walks on as soon as it closes', () => {
+  const { w, W, shops } = world();
+  assert.ok(enter(W, 7, 2));
+  for (let f = 0; f < 30 * 90 && !shops.length; f++) w.update(1 / 30, 0);
+  const s = W.inside, stop = s.stop, left = s.visitMax - s.time;
+  for (let f = 0; f < 30 * 60; f++) w.update(1 / 30, 0);
+  assert.equal(s.stop, stop, 'at the counter');
+  assert.ok(Math.abs(s.visitMax - s.time - left) < 1, `${left.toFixed(1)} s were left, now ${(s.visitMax - s.time).toFixed(1)}`);
+  W.shopHold = 0;   // the player closes the shop (main.ts)
+  let t = 0;
+  for (; t < 60 && W.inside === s && s.stop === stop; t += 1 / 30) w.update(1 / 30, 0);
+  assert.ok(t < 5, `walked on after ${t.toFixed(1)} s`);
+});
+
 test('with auto-buy on, the party buys what it can afford at the counter instead of opening the shop', () => {
   const { g, w, W, shops } = world();
   const st = E.armoryState(g);

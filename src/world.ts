@@ -7743,7 +7743,8 @@ export class World {
     if (this.resting || this.opening) return;   // a treasure reveal holds the party
     if (s.wait > 0) {
       // t381u: the party waits at the counter while the armory shop is open.
-      if (this.shopHold > 0) { this.shopHold -= dt; return; }
+      // Shopping is not taken from the visit: the library and the rest are still to come.
+      if (this.shopHold > 0) { this.shopHold -= dt; s.visitMax += dt; return; }
       s.wait -= dt;
       if (s.wait <= 0) { s.offer = null; s.goal = null; if (s.advance) s.stop++; }
       return;
@@ -8496,9 +8497,9 @@ export class World {
       return;
     }
     tele.armoryVisit(g, tier, first ? 'shop_first' : 'shop');   // [analytics]
-    this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first, discount: disc });
-    s.wait = ARMORY_HOLD;
+    s.wait = 1;   // then on, once the shop is closed
     this.shopHold = this.signals.armoryShop ? ARMORY_HOLD : 0;
+    this.signals.armoryShop?.({ tier, town: s.plan.name, keeper: keeper.name, line, first, discount: disc });   // (nobody playing: main.ts ends the hold)
   }
 
   private buyOffer() {
