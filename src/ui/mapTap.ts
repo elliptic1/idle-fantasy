@@ -29,8 +29,8 @@ export function tapCardLayout(pinY: number | null, globeH: number, cardH: number
   return { side: 'bottom', nudge: (globeH - cardH) / 2 - pinY };
 }
 
-/** "1,234 tiles away" / "here", for the card's distance line. */
+/** "1,234 paces away" / "here", for the card's distance line. */
 export function tilesAway(tiles: number): string {
   if (tiles < 3) return 'You are here';
-  return `${Math.round(tiles).toLocaleString('en-US')} tiles away`;
+  return `${Math.round(tiles).toLocaleString('en-US')} paces away`;
 }

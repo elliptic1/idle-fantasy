@@ -343,7 +343,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     w.airship = undefined;
     out.flights = (out.flights ?? 0) + 1;
     const walkIn = Math.round(angle(tr.land!, dest()!) * RADIUS);
-    note(`Took the airship toward ${w.dest!.name}${walkIn > 8 ? `; no clear ground right by it, so it sets down ${walkIn} tiles out` : ''}.`);
+    note(`Took the airship toward ${w.dest!.name}${walkIn > 8 ? `; no clear ground right by it, so it sets down ${walkIn} paces out` : ''}.`);
   };
   // [ports] The ship (ports.ts), planned as live play plans it: walk to where it is docked, board, sail
   // to the harbour by the destination (no fights at sea in this walk, as in the air), dock it there and
@@ -383,7 +383,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     w.voyage = voyageOf(seed, st.plan);
     w.ship = undefined;
     out.voyages = (out.voyages ?? 0) + 1;
-    note(`Boarded the ship at ${st.plan.board.name}, bound for ${st.plan.land.name} (about ${Math.round(routeTiles(p, st.plan.route))} tiles of sea).`);
+    note(`Boarded the ship at ${st.plan.board.name}, bound for ${st.plan.land.name} (about ${Math.round(routeTiles(p, st.plan.route))} paces of sea).`);
   };
   /** One stretch of sailing (no fights); true once docked (the ship stays at that harbour). */
   const sailOff = (tiles: number) => {
@@ -431,7 +431,7 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (route.length) return false;
     p = fl.land; w.airship = { p: fl.land }; w.flight = undefined;
     const walkIn = to ? Math.round(angle(p, to) * RADIUS) : 0;
-    note(`The airship set down on clear ground${to ? ` near ${w.dest!.name}` : ''}${walkIn > 8 ? `; ${walkIn} tiles on foot from there` : ''}.`);
+    note(`The airship set down on clear ground${to ? ` near ${w.dest!.name}` : ''}${walkIn > 8 ? `; ${walkIn} paces on foot from there` : ''}.`);
     return true;
   };
   const arrive = (q: V3) => {

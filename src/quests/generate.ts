@@ -197,8 +197,8 @@ function makeOffer(kind: string, id: string, r: Rng, c: OfferCtx): Quest | null 
     }
     case 'voyage': {
       const d = 120 + r.int(0, 4) * 20;
-      return quest(id, 'board', 'voyage', 'Carry the Mail Across', `A mail sack for any port across the water. "Across" means at least ${d} tiles of open sea.`, tier,
-        [{ kind: 'ocean', count: 1, minDistance: d, label: `Cross ${d}+ tiles of ocean` },
+      return quest(id, 'board', 'voyage', 'Carry the Mail Across', `A mail sack for any port across the water. "Across" means at least ${d} paces of open sea.`, tier,
+        [{ kind: 'ocean', count: 1, minDistance: d, label: `Cross ${d}+ paces of ocean` },
           { kind: 'town', count: 1, port: true, notId: town.townId, label: 'Arrive at another port' }], R.voyage(), town);
     }
   }
@@ -210,7 +210,7 @@ interface Template { type: string; active: boolean; make: (r: Rng) => { title: s
 
 const DAILY: Template[] = [
   { type: 'slayer', active: false, make: r => { const n = 20 + r.int(0, 4) * 5; return { title: 'Daily: Busy Blades', blurb: 'Keep the roads safe.', step: { kind: 'kill', count: n, label: `Defeat ${n} foes` } }; } },
-  { type: 'wanderer', active: false, make: r => { const n = 300 + r.int(0, 3) * 100; return { title: 'Daily: Long Walk', blurb: 'Stretch those legs.', step: { kind: 'travel', count: n, label: `Travel ${n} tiles` } }; } },
+  { type: 'wanderer', active: false, make: r => { const n = 300 + r.int(0, 3) * 100; return { title: 'Daily: Long Walk', blurb: 'Stretch those legs.', step: { kind: 'travel', count: n, label: `Travel ${n} paces` } }; } },
   { type: 'discoverer', active: false, make: r => { const n = 2 + r.int(0, 2); return { title: 'Daily: New Horizons', blurb: 'Find places you have never been.', step: { kind: 'discover', count: n, label: `Discover ${n} new places` } }; } },
   { type: 'townsfolk', active: false, make: r => { const n = 2 + r.int(0, 1); return { title: 'Daily: Pass the Gossip', blurb: 'Fast travel counts. Gossip is gossip.', step: { kind: 'town', count: n, distinct: true, label: `Visit ${n} different towns or ports` } }; } },
   { type: 'delver', active: true, make: () => ({ title: 'Daily: Down and Back', blurb: 'Any dungeon or wreck will do.', step: { kind: 'clear', count: 1, label: 'Clear a dungeon or a wreck' } }) },
@@ -218,10 +218,10 @@ const DAILY: Template[] = [
 ];
 const WEEKLY: Template[] = [
   { type: 'slayer', active: false, make: r => { const n = 250 + r.int(0, 4) * 50; return { title: 'Weekly: The Long Hunt', blurb: 'A week of honest work.', step: { kind: 'kill', count: n, label: `Defeat ${n} foes` } }; } },
-  { type: 'wanderer', active: false, make: r => { const n = 2500 + r.int(0, 5) * 250; return { title: 'Weekly: Around the Bend', blurb: 'Then the next bend.', step: { kind: 'travel', count: n, label: `Travel ${n} tiles` } }; } },
+  { type: 'wanderer', active: false, make: r => { const n = 2500 + r.int(0, 5) * 250; return { title: 'Weekly: Around the Bend', blurb: 'Then the next bend.', step: { kind: 'travel', count: n, label: `Travel ${n} paces` } }; } },
   { type: 'discoverer', active: false, make: r => { const n = 10 + r.int(0, 4); return { title: 'Weekly: Fill the Map', blurb: 'Pell will be delighted.', step: { kind: 'discover', count: n, label: `Discover ${n} new places` } }; } },
   { type: 'guardian', active: true, make: () => ({ title: 'Weekly: Giant Slayer', blurb: 'Every region has one. Pick a fair fight.', step: { kind: 'boss', count: 1, label: 'Defeat a guardian' } }) },
-  { type: 'voyager', active: true, make: r => { const d = 150 + r.int(0, 3) * 50; return { title: 'Weekly: Over the Horizon', blurb: 'Leave the coast behind.', step: { kind: 'ocean', count: 1, minDistance: d, label: `Cross ${d}+ tiles of ocean` } }; } },
+  { type: 'voyager', active: true, make: r => { const d = 150 + r.int(0, 3) * 50; return { title: 'Weekly: Over the Horizon', blurb: 'Leave the coast behind.', step: { kind: 'ocean', count: 1, minDistance: d, label: `Cross ${d}+ paces of ocean` } }; } },
   { type: 'delver', active: true, make: () => ({ title: 'Weekly: Treasure Rooms', blurb: 'Dungeons or wrecks, three of them.', step: { kind: 'clear', count: 3, label: 'Clear 3 dungeons or wrecks' } }) },
 ];
 

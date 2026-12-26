@@ -596,6 +596,21 @@ test('review fixes: overnight offline credit lands on today\'s dailies; first in
   assert.deepEqual(loadQuestSave(g, 0).off, { kills: 999, walked: 600 });
 });
 
+test('old saves: travel and ocean quests in "tiles" load reading "paces"', () => {
+  const q = (id: string, kind: string, label: string, blurb: string) => ({ id, source: 'board', type: 't', title: 'T', blurb, steps: [{ kind, count: 1, label }], step: 0, have: 0, state: 'active', reward: { xpMin: 1, goldMin: 1 } });
+  const g = E.newGame(0, 9);
+  g.modules = { quests: { version: 1, quests: [
+    q('t', 'travel', 'Travel 300 tiles', 'Stretch those legs.'),
+    q('o', 'ocean', 'Cross 200+ tiles of ocean', '"Across" means at least 200 tiles of open sea.'),
+    q('k', 'kill', 'k', 'Count the warm tiles.'),
+  ] } };
+  const [t, o, k] = loadQuestSave(g, 0).quests;
+  assert.equal(t.steps[0].label, 'Travel 300 paces');
+  assert.equal(o.steps[0].label, 'Cross 200+ paces of ocean');
+  assert.equal(o.blurb, '"Across" means at least 200 paces of open sea.');
+  assert.equal(k.blurb, 'Count the warm tiles.');
+});
+
 test('review fixes: malformed side map and objectives are repaired on load', () => {
   const g = E.newGame(0, 9);
   const side0 = { id: 'side:0', source: 'side', type: 'side', title: 'S', steps: [{ kind: 'kill', count: 3, label: 'k' }], step: 0, have: 0, state: 'active', reward: { xpMin: 1, goldMin: 1 } };

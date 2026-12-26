@@ -184,11 +184,11 @@ export class MapRoute {
 
 // ---- words --------------------------------------------------------------------------------------
 
-/** "1 tile", "1,240 tiles", "48,200 tiles", "312k tiles". */
+/** "1 pace", "1,240 paces", "48,200 paces", "312k paces" (a pace is one grid tile). */
 export function formatTiles(n: number) {
   const r = Math.max(0, Math.round(n));
-  if (r >= 100_000) return `${Math.round(r / 1000).toLocaleString('en-US')}k tiles`;
-  return `${r.toLocaleString('en-US')} tile${r === 1 ? '' : 's'}`;
+  if (r >= 100_000) return `${Math.round(r / 1000).toLocaleString('en-US')}k paces`;
+  return `${r.toLocaleString('en-US')} pace${r === 1 ? '' : 's'}`;
 }
 
 /** A compact ETA for the chip and the flag: "<1m", "~12m", "~3h", "~19d". */
@@ -207,7 +207,7 @@ export const routeEta = (straightSec: number, routeTiles: number, straightTiles:
   straightSec * (straightTiles > 1 ? Math.max(1, routeTiles / straightTiles) : 1);
 
 export const NO_DEST = 'No destination: tap a place to travel';
-/** The chip over the map: "Heading to Brookmere · 1,240 tiles · ~40m", or the no-destination line. */
+/** The chip over the map: "Heading to Brookmere · 1,240 paces · ~40m", or the no-destination line. */
 export function chipText(dest: { name: string } | null, routeTiles = 0, etaSec = 0) {
   return dest ? `Heading to ${dest.name} · ${formatTiles(routeTiles)} · ${shortEta(etaSec)}` : NO_DEST;
 }

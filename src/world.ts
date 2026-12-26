@@ -2087,7 +2087,7 @@ export class World {
         const p = this.pos, f = tangent(p, [d.p[0] - p[0], d.p[1] - p[1], d.p[2] - p[2]]);
         this.pole = norm(cross(p, f)); this.game.world!.pole = this.pole;
       }
-      this.signals.toast({ title: `Arrived near ${tr.name}`, detail: far > 30 ? `The last ${Math.round(far).toLocaleString('en-US')} tiles are walked: the party heads in on foot.` : 'The party walks the last few steps in.', tone: 'region' });
+      this.signals.toast({ title: `Arrived near ${tr.name}`, detail: far > 30 ? `The last ${Math.round(far).toLocaleString('en-US')} paces are walked: the party heads in on foot.` : 'The party walks the last few steps in.', tone: 'region' });
       tr.phase = 'in'; tr.t = 0;
     } else if (tr.phase === 'out' && tr.t >= TRAVEL_OUT) {
       // Arrive 6 tiles before the town, facing it, already walking in.
@@ -3961,7 +3961,7 @@ export class World {
         heardOfPorts(this.explorer, plan);
         const walkTo = Math.round(angle(this.pos, harbourAt(seed, plan.board).p) * RADIUS);
         this.decide('sea', `to ${d.name ?? d.id} by sea: walk ${walkTo} tiles to the ship at ${plan.board.name}, sail ${Math.round(routeTiles(harbourAt(seed, plan.board).p, plan.route))} tiles to ${plan.land.name}`);
-        if (walkTo > 20) this.signals.toast({ title: 'To the ship', detail: `${d.name ?? 'The destination'} lies across the water. The party walks ${walkTo} tiles to the ship at ${plan.board.name}, then sails to ${plan.land.name}.`, tone: 'region' });
+        if (walkTo > 20) this.signals.toast({ title: 'To the ship', detail: `${d.name ?? 'The destination'} lies across the water. The party walks ${walkTo} paces to the ship at ${plan.board.name}, then sails to ${plan.land.name}.`, tone: 'region' });
       } else this.decide('sea', `to ${d.name ?? d.id}: ${plan.why}`);
     }
     const pl = this.sea.plan;
@@ -3994,7 +3994,7 @@ export class World {
     this.signals.sound('embark');
     const sea = Math.round(routeTiles(w.p, w.voyage.route));
     this.decide('sea', `boarded at ${plan.board.name}: sail ${sea} tiles to ${plan.land.name}`);
-    this.signals.toast({ title: 'All aboard', detail: `The ship sails from ${plan.board.name} to ${plan.land.name} (about ${sea} tiles of sea), on the way to ${d.name}.`, tone: 'region' });
+    this.signals.toast({ title: 'All aboard', detail: `The ship sails from ${plan.board.name} to ${plan.land.name} (about ${sea} paces of sea), on the way to ${d.name}.`, tone: 'region' });
     this.signals.save();
   }
 
@@ -4175,7 +4175,7 @@ export class World {
     const walkIn = d && Array.isArray(d.p) ? Math.round(angle(w.p, d.p) * RADIUS) : 0;
     if (d && this.sailForce?.id === d.id) dockedAt(this.sailForce, walkIn);
     this.decide('sea', `docked at ${v.name}`);
-    this.signals.toast({ title: `Docked at ${v.name}`, detail: `The ship ties up here and waits for the party.${walkIn > 8 ? ` On foot to ${d!.name}: ${walkIn} tiles.` : ''}`, tone: 'region' });
+    this.signals.toast({ title: `Docked at ${v.name}`, detail: `The ship ties up here and waits for the party.${walkIn > 8 ? ` On foot to ${d!.name}: ${walkIn} paces.` : ''}`, tone: 'region' });
     this.signals.save();
   }
 
@@ -4260,7 +4260,7 @@ export class World {
     if (this.trip?.key !== key) {
       this.trip = { key, plan: planTrip(this.game.seed, this.pos, d.p, ship, v, false) };
       const t = this.trip.plan;
-      if (t.fly && t.legs[0].mode === 'walk' && t.legs[0].tiles > 20) this.signals.toast({ title: 'Back to the airship', detail: `The party walks ${Math.round(t.legs[0].tiles)} tiles back to where the airship is parked, then flies on toward ${(d as { name?: string }).name ?? 'the next stop'}.`, tone: 'region' });
+      if (t.fly && t.legs[0].mode === 'walk' && t.legs[0].tiles > 20) this.signals.toast({ title: 'Back to the airship', detail: `The party walks ${Math.round(t.legs[0].tiles)} paces back to where the airship is parked, then flies on toward ${(d as { name?: string }).name ?? 'the next stop'}.`, tone: 'region' });
     }
     return this.trip.plan;
   }
@@ -4356,7 +4356,7 @@ export class World {
     this.enemy = null; this.treasure = null; this.path = []; this.endDetour();
     this.signals.sound('embark');
     const walkIn = Math.round(angle(land, to) * RADIUS);
-    this.signals.toast({ title: 'All aboard the airship', detail: `Flying to ${name}. Nothing reaches you up here.${walkIn > 8 ? ` No clear ground right by it: the airship sets down ${walkIn} tiles out and the party walks in.` : ''}`, tone: 'region' });
+    this.signals.toast({ title: 'All aboard the airship', detail: `Flying to ${name}. Nothing reaches you up here.${walkIn > 8 ? ` No clear ground right by it: the airship sets down ${walkIn} paces out and the party walks in.` : ''}`, tone: 'region' });
   }
   /** Re-aim a flight at a new landing (a new destination, or none: set down near here). */
   private reroute(target: V3, name: string) {
@@ -4469,7 +4469,7 @@ export class World {
       this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
-      if (!d?.stop || d.stop.walk !== undefined) this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
+      if (!d?.stop || d.stop.walk !== undefined) this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} paces on foot from here.` : ''}`, tone: 'region' });
       this.signals.save();
       return;
     }
@@ -8679,7 +8679,8 @@ export class World {
     if (next && st.known < tier + 1) {
       st.known = tier + 1;
       this.explorer.addRumour(next.place.id);
-      const text = `The armory at ${next.place.name} sells Tier ${tier + 1} gear, about ${Math.round(angle(this.pos, next.place.p) * RADIUS).toLocaleString('en-US')} tiles from here.`;
+      const away = Math.round(angle(this.pos, next.place.p) * RADIUS);
+      const text = `The armory at ${next.place.name} sells Tier ${tier + 1} gear, about ${away.toLocaleString('en-US')} pace${away === 1 ? '' : 's'} from here.`;
       const log = w.rumours ?? (w.rumours = []);
       log.push({ text, who: 'the smith', place: this.inside?.plan.name ?? this.placeName, at: Date.now() });
       if (log.length > 12) log.splice(0, log.length - 12);

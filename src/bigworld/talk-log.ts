@@ -49,6 +49,17 @@ export function logNote(g: Game, e: { name: string; kind: string; where: string;
   if (list.length > TALK_LOG_MAX) list.length = TALK_LOG_MAX;
 }
 
+/** Notes and rumours saved before 2026-12-26 give distances in "tiles"; players read "paces" now. Speech is left alone. */
+export function notesInPaces(g: Game) {
+  const fix = (list: unknown, ours: (l: any) => boolean = () => true) => {
+    if (Array.isArray(list)) for (const l of list) if (typeof l?.text === 'string' && ours(l)) l.text = l.text.replace(/(\d) tile(s?)\b/g, '$1 pace$2');
+  };
+  fix(g.world?.rumours);
+  fix(g.pending?.journal);
+  const log = (g.modules?.talkLog as { list?: unknown } | undefined)?.list;
+  if (Array.isArray(log)) for (const e of log) fix(e?.lines, l => l.who === '');
+}
+
 /** "just now", "5 min ago", "2 h ago", "3 days ago". */
 export function talkAgo(at: number, now = Date.now()) {
   const s = Math.max(0, (now - at) / 1000);

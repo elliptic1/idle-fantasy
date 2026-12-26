@@ -382,7 +382,7 @@ export function mountQuestUi(sys: QuestSystem, host: QuestHost) {
     box.append(h);
     if (!b) { box.append(el('p', 'panel-meta', 'Visit a town to see its board.')); return box; }
     if (!b.inRange) {
-      const { row, body, actions } = cardShell(`board:${b.town.townId}`, '⚑', `${b.distance.toLocaleString('en-US')} tiles away`,
+      const { row, body, actions } = cardShell(`board:${b.town.townId}`, '⚑', `${b.distance.toLocaleString('en-US')} pace${b.distance === 1 ? '' : 's'} away`,
         `${b.town.name}'s board`, ['Boards can be read in town.', TRAVEL.warp.hint]);
       body.append(el('small', 'q-sub', 'Board is in town'));
       const warp = btn(travelLabel('warp', warpGems(b.distance)), 'buy travel-btn', () => { if (host.travel(b.town.townId)) host.save(); });

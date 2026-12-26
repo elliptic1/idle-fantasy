@@ -161,16 +161,16 @@ test('far destinations: planned legs, then the course on to it', () => {
 });
 
 test('distance and ETA wording', () => {
-  assert.equal(formatTiles(1), '1 tile');
-  assert.equal(formatTiles(0.2), '0 tiles');
-  assert.equal(formatTiles(1240.4), '1,240 tiles');
-  assert.equal(formatTiles(48200), '48,200 tiles');
-  assert.equal(formatTiles(312_400), '312k tiles');
+  assert.equal(formatTiles(1), '1 pace');
+  assert.equal(formatTiles(0.2), '0 paces');
+  assert.equal(formatTiles(1240.4), '1,240 paces');
+  assert.equal(formatTiles(48200), '48,200 paces');
+  assert.equal(formatTiles(312_400), '312k paces');
   assert.equal(shortEta(20), '<1m');
   assert.equal(shortEta(12 * 60), '~12m');
   assert.equal(shortEta(3 * 3600), '~3h');
   assert.equal(shortEta(19 * 86400), '~19d');
-  assert.equal(chipText({ name: 'Brookmere' }, 1240, 40 * 60), 'Heading to Brookmere · 1,240 tiles · ~40m');
+  assert.equal(chipText({ name: 'Brookmere' }, 1240, 40 * 60), 'Heading to Brookmere · 1,240 paces · ~40m');
   // The ETA follows the route's length, never shorter than the straight line's.
   assert.equal(routeEta(600, 150, 100), 900);
   assert.equal(routeEta(600, 90, 100), 600);

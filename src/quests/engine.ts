@@ -90,6 +90,7 @@ export function loadQuestSave(game: Game, now: number): QuestSave {
   if (fresh && game.pending) st.off = { kills: Math.floor(game.pending.kills) || 0, walked: Math.floor(game.pending.walked ?? 0) || 0 };
   const out = sanitize(st, now);
   hideSights(game, out.quests);
+  inPaces(out.quests);
   // Landmarks were thinned (gen.ts landmarkKept): one an unfinished quest points at stays in the world.
   pinLandmarks(out.quests.filter(q => q.state !== 'claimed').flatMap(q => q.steps).flatMap(o => o.kind === 'landmark' && o.targetId ? [o.targetId] : []));
   return out;
@@ -106,6 +107,15 @@ function hideSights(game: Game, quests: Quest[]) {
     const hide = (s: string) => s.replaceAll(name, unknownPhrase('landmark')).replaceAll(name.replace(/^The /, 'the '), unknownPhrase('landmark'));
     q.title = hide(q.title); q.blurb = hide(q.blurb);
     for (const s of q.steps) s.label = hide(s.label);
+  }
+}
+
+/** Quests taken before 2026-12-26 give their distances in "tiles"; players read "paces". */
+function inPaces(quests: Quest[]) {
+  for (const q of quests) {
+    if (!q.steps.some(s => s.kind === 'travel' || s.kind === 'ocean')) continue;
+    for (const s of q.steps) s.label = s.label.replace(/^(Travel \d+|Cross \d+\+) tiles\b/, '$1 paces');
+    q.blurb = q.blurb.replace(/\b(at least \d+) tiles of open sea/, '$1 paces of open sea');
   }
 }
 

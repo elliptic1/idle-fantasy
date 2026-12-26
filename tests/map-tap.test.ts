@@ -33,5 +33,5 @@ test('far side or not yet laid out: keep the current edge', () => {
 
 test('distance line', () => {
   assert.equal(tilesAway(1), 'You are here');
-  assert.equal(tilesAway(40586.7), '40,587 tiles away');
+  assert.equal(tilesAway(40586.7), '40,587 paces away');
 });

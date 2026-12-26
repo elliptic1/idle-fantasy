@@ -24,7 +24,7 @@ import { startTitleMusic } from './titleMusic';
 import { weatherDebugButtons } from './bigworld/weather-debug';
 import { musicContextOf } from './bigworld/music-context';
 import { offlineWalk } from './bigworld/offline';
-import { logNote, talkAgo, talkLog } from './bigworld/talk-log';
+import { logNote, notesInPaces, talkAgo, talkLog } from './bigworld/talk-log';
 import { playPrologue, showTitle } from './intro';
 import { finishHometown, hometownPending, settleAway, worldRuns, type TownHero } from './hometown/plan';   // hometown opening
 import { playHometown, type HometownOpts, type HometownScene } from './hometown/scene';
@@ -142,6 +142,7 @@ const storage = {
 };
 // 1.0 saves are backed up once to idle-fantasy.v2.bak, then migrated (party placed on the planet).
 const game = loadSave(storage, Date.now(), (region, seed) => ({ ...placeForRegion(seed, region) }));
+notesInPaces(game);
 // World rev 7 (design §11.8): new games and older worlds start at home on the big planet; heroes,
 // gold, renown and purchases are kept.
 const worldMigrated = migrateWorld(game);
@@ -265,7 +266,7 @@ function gemTravelButton(id: string, name: string, p: V3) {
   b.disabled = !!world.gemTravelBlocker();
   if (plan.ok && gemCount(game) < plan.gems) b.classList.add('short');
   const note = plan.ok && plan.note && plan.walkIn > 30
-    ? node('small', 'map-note', `\u26A1 lands ${Math.round(plan.walkIn).toLocaleString('en-US')} tiles out (${plan.note}), then walks in.`)
+    ? node('small', 'map-note', `\u26A1 lands ${Math.round(plan.walkIn).toLocaleString('en-US')} paces out (${plan.note}), then walks in.`)
     : null;
   return { button: b, note };
 }
@@ -518,7 +519,7 @@ const shop = new Shop(game, {
   granted: (p, r) => {
     sfx('loot');
     const extra = r.loot.find(l => l.equipped);
-    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools${r.walked ? ` · walked ${r.walked} tiles` : ''}`, gear: extra?.slot, tone: 'loot' });
+    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools${r.walked ? ` · walked ${r.walked} pace${r.walked === 1 ? '' : 's'}` : ''}`, gear: extra?.slot, tone: 'loot' });
     if (r.walked) world.resync();
     refreshHud();
     if (panel === 'shop') showShop(true);
@@ -1827,7 +1828,7 @@ function showMap() {
   const known = entries.filter(e => e.catalog), visited = known.filter(e => e.visited).length;
   const fromHome = Math.round(angle(world.pos, world.planet.spawn) * RADIUS);
   const meta = node('p', 'panel-meta',
-    `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} tiles from home · ` +
+    `${world.placeName} · Lv ${displayLevel(world.placeLevel)} · ${fromHome.toLocaleString('en-US')} pace${fromHome === 1 ? '' : 's'} from home · ` +
     `Places known ${known.length} (visited ${visited}) · Regions explored ${ex.regionCount} · Shards ${ex.shards}/25`);
   // The globe and the card for what was tapped or picked from the list (2026-12-10, Todd: the card
   // used to lie over the globe and hide the place). The card sits beside the globe where the panel
@@ -2764,7 +2765,7 @@ function showSettings() {
 /** The trip, as the old window told it, into the journal (the talk-log button). */
 function journalAway(p: NonNullable<typeof game.pending>) {
   const lines = [`Away ${duration(p.seconds)}: ${xpFloatText(game, p.xp, format)}, +${format(p.gold)} G, ${format(p.kills)} foes defeated.`];
-  if (p.walked) lines.push(`Walked ${p.walked.toLocaleString('en-US')} tiles.`);
+  if (p.walked) lines.push(`Walked ${p.walked.toLocaleString('en-US')} pace${p.walked === 1 ? '' : 's'}.`);
   if (p.passed?.length) lines.push(`Passed ${p.passed.join(', ')}.`);
   const dest = game.world?.dest;
   if (p.arrived && dest?.hold && dest.armory && dest.name === p.arrived) lines.push(`Reached ${p.arrived}: tier ${dest.armory} gear waits at the armory.`);

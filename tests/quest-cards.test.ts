@@ -82,7 +82,7 @@ test('placeFromLabel: the named place in an objective sentence, or null', () => 
   assert.equal(placeFromLabel('Escort the pilgrim to The Moon Well'), 'The Moon Well');
   assert.equal(placeFromLabel('Clear the dungeon beneath the roots'), null);
   assert.equal(placeFromLabel('Defeat 20 foes'), null);
-  assert.equal(placeFromLabel('Travel 300 tiles'), null);
+  assert.equal(placeFromLabel('Travel 300 paces'), null);
 });
 
 test('closestQuest: the active quest furthest along its current step; ready and claimed ones do not count', () => {
