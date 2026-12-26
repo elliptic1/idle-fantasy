@@ -559,7 +559,7 @@ export function rates(g: Game, region = g.level) {
 
 // ---- XP economy (Todd, 2026-12-10: "a landmark gave 16 XP next to +30 XP/min idle") ----------
 /**
- * Raw idle XP (the HUD's XP/min, offline time, purchased hours) relative to the old curve. Live
+ * Raw idle XP (offline time, purchased hours; never paid during live play) relative to the old curve. Live
  * rewards below are now worth many minutes of it, so the idle rate is lowered to keep the FF pacing
  * table (tools/progress.ts) on target. Idle stays meaningful: about a third of a casual day's XP
  * (two 30-min sessions), and all of it for days the game is not opened.

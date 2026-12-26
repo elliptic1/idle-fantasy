@@ -38,7 +38,7 @@ try {
     // The tightest line: a danger warning, the goal, its travel time and Hurry together.
     const tight = await page.evaluate(() => {
       const g = document.getElementById('gate'); g.hidden = false; g.dataset.danger = 'high'; g.textContent = 'Dangerous';
-      document.getElementById('xp-rate').textContent = '+950 XP/min';
+      document.getElementById('no-xp').hidden = false;
       const d = document.getElementById('dest'); d.hidden = false;
       const x = e => e.getBoundingClientRect();
       return { name: Math.round(x(d.querySelector('span')).width), spill: Math.round(x(d.querySelector('.dest-eta')).right - x(d).right), overlap: x(g).right > x(d).left || x(d).right > x(document.getElementById('hurry')).left };

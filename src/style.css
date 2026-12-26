@@ -83,15 +83,15 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   font-size: var(--fs-s); line-height: 1.2; text-shadow: var(--text-shadow); white-space: nowrap;
 }
 /* Walking somewhere: the goal takes the whole line (long names stay readable). The region name and
-   XP rate step aside; a danger warning stays, small, at the left. Tap the goal to open the Map. */
+   "No XP here" step aside; a danger warning stays, small, at the left. Tap the goal to open the Map. */
 .journey:has(#dest:not([hidden])) > div { display: none; }
 .journey:has(#dest:not([hidden])):has(#gate:not([hidden])) > div { display: flex; flex: 0 0 auto; }
-.journey:has(#dest:not([hidden])) :is(#biome, #xp-rate) { display: none; }
+.journey:has(#dest:not([hidden])) :is(#biome, #no-xp) { display: none; }
 .journey .dest-row { flex: 1 1 auto; justify-content: flex-start; }
 .journey .dest-row:not(:has(> :not([hidden]))) { display: none; }
 .journey > div > span:last-child { display: flex; gap: .8em; min-width: 0; }
 #biome { color: var(--gold); font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-#xp-rate { font-style: normal; color: var(--xp); }
+#no-xp { font-style: normal; color: var(--xp); }
 #gate { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 #gate[data-danger="mid"] { color: var(--warn); }
 #gate[data-danger="high"] { color: var(--danger); }

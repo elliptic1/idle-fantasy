@@ -674,7 +674,8 @@ function refreshHud() {
   showGold();
   byId('gem-count').textContent = format(gemCount(game));
   // Todd 2026-12-11: no idle XP where the lands are far below the party (no level cap: the falloff).
-  { const perMin = rates(game).xp * 60; byId('xp-rate').textContent = perMin > 0 ? `+${format(perMin)} XP/min` : 'No XP here'; }
+  // The idle rate only pays for time away, so it is not shown as if it were being earned now (Todd 2026-12-26).
+  byId('no-xp').hidden = rates(game).xp > 0;
   byId('biome').textContent = `${world.placeName} · Lv ${displayLevel(world.placeLevel)}`;
   hudDest();
   // Danger here vs party power (design §4.2): green = comfortable, yellow = tough, red = too much.
