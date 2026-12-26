@@ -614,8 +614,7 @@ export class Ground3D {
   }
   /** dS: the depth the towns and castles are read at (default d). */
   private occCol(x: number, d: number, k: number, dS = d) {
-    const s = this.step;
-    const col = Math.min(VW - s, Math.max(0, Math.floor(x / s) * s));
+    const col = Math.min(VW - 1, Math.max(0, Math.floor(x)));
     let o = k >= 0 ? this.occ[col * NB + k] : VH;
     if (this.spOn) {
       const X0 = Math.max(0, Math.min(HW - HI_Q, Math.floor(x) * HI_Q));
@@ -1560,7 +1559,15 @@ export class Ground3D {
     }
     this.smoothSkyline(step);
     hf.frame++;
-    if (step > 1) this.blendColumns(step);
+    if (step > 1) {
+      this.blendColumns(step);
+      // Terrain shares a ray across each group, but distant buildings cast a ray per pixel.
+      // Give each pixel its own depth bins so a wall cannot clip the next column of itself.
+      for (let x = 0; x < VW; x += step) {
+        const start = x * NB;
+        for (let dx = 1; dx < step && x + dx < VW; dx++) occ.copyWithin(start + dx * NB, start, start + NB);
+      }
+    }
     this.nearMax = nearMax;
     // ---- towns and castles past the blocks: the far pass ----
     const t0 = performance.now();
@@ -1602,7 +1609,7 @@ export class Ground3D {
     }
     if (x1 < 0 || x0 >= VW) return;
     x0 = Math.max(0, x0); x1 = Math.min(VW - 1, x1);
-    const px = this.px, occ = this.occ, emit = this.emit, top = this.top, step = this.step, colMask = this.colMask;
+    const px = this.px, occ = this.occ, emit = this.emit, top = this.top, colMask = this.colMask;
     const ox = fs.ox * iB, oy = fs.oy * iB, alt0 = s.alt0;
     const base0 = (alt0 - h0) * vz, ch = c.h, hy = c.hy;
     const evT = this.evD, evE = this.evK, evN = this.evT, evNx = this.evNx, evNy = this.evNy, evFu = this.evFu, evFh = this.evFh;
@@ -1640,7 +1647,7 @@ export class Ground3D {
         while (j >= 0 && evT[j] > tv) { evT[j + 1] = evT[j]; evE[j + 1] = evE[j]; evN[j + 1] = evN[j]; evNx[j + 1] = evNx[j]; evNy[j + 1] = evNy[j]; evFu[j + 1] = evFu[j]; evFh[j + 1] = evFh[j]; j--; }
         evT[j + 1] = tv; evE[j + 1] = ev; evN[j + 1] = nv; evNx[j + 1] = nx; evNy[j + 1] = ny; evFu[j + 1] = fu; evFh[j + 1] = fh;
       }
-      const col = Math.min(VW - step, Math.floor(sx / step) * step), ob = col * NB;
+      const ob = sx * NB;
       let ytop = VH, tFirst = -1, bin = 0;
       /** Rows at or below this are ground nearer than depth t. */
       const occAtT = (t: number) => {

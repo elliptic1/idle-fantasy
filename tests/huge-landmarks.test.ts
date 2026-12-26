@@ -195,18 +195,19 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
   const cam = CLOSE;
   const base = { cam, chart, hf, p, fwd: up, right, h0: s.alt0, sky: [[120, 160, 220], [150, 190, 230], [190, 210, 235]], haze: [190, 210, 235], fog: 600, clock: 0, step: 1, far: 700 } as never as Parameters<typeof g3.render>[0];
   /** Rows the castle covers drawn straight ahead at camera depth cd (pixels changed against no castle). */
-  const rows = (cd: number) => {
-    g3.structMode = 0; g3.render(base);
+  const rows = (cd: number, step = 1) => {
+    g3.structMode = 0; g3.render({ ...base, step });
     const before = g3.px.slice();
     g3.structMode = 2;
     // The castle's own axes lined up with the camera: forward is +v, right is +u.
-    g3.render({ ...base, farStructs: [{ s, ox: 0, oy: -cd, fwx: 0, fwy: 1, rtx: 1, rty: 0, cd, lat: 0 }] } as never);
-    let y0 = 320, y1 = -1, x0 = 180, x1 = -1;
+    g3.render({ ...base, step, farStructs: [{ s, ox: 0, oy: -cd, fwx: 0, fwy: 1, rtx: 1, rty: 0, cd, lat: 0 }] } as never);
+    let y0 = 320, y1 = -1, x0 = 180, x1 = -1, pixels = 0;
     for (let k = 0; k < before.length; k++) if (before[k] !== g3.px[k]) {
+      pixels++;
       const y = Math.floor(k / 180), x = k % 180;
       if (y < y0) y0 = y; if (y > y1) y1 = y; if (x < x0) x0 = x; if (x > x1) x1 = x;
     }
-    return { h: y1 - y0 + 1, w: x1 - x0 + 1, top: y0 };
+    return { h: y1 - y0 + 1, w: x1 - x0 + 1, top: y0, pixels };
   };
   // Enter a fight next to a castle with another on the horizon, then resume travel.
   g3.render(base);
@@ -227,6 +228,11 @@ test('far pass: the castle is drawn on the horizon at that size, grows on approa
   const far = rows(700);
   assert.ok(far.h >= 18, `drawn ${far.h} px tall at 700 tiles`);
   assert.ok(far.w >= 30, `drawn ${far.w} px wide at 700 tiles`);
+  // Even at reduced terrain quality, the castle fills its silhouette without vertical gaps.
+  for (const step of [2, 3]) {
+    const r = rows(700, step);
+    assert.ok(r.pixels >= far.pixels * 0.95, `step ${step}: castle covers ${r.pixels} px vs ${far.pixels} at full quality`);
+  }
   let last = 0;
   for (const cd of [700, 550, 420, 320, 240, 180, 140, 110, 95]) {
     const r = rows(cd);
