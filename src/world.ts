@@ -98,7 +98,7 @@ import { logTalk } from './bigworld/talk-log';
 import { castingLight, drawLightMap, drawShadows, LAMP_H, partyLightLevel, type Caster, type Light as ShadowLight } from './bigworld/shadows';
 import { findLights, lightKindOf, litPoints, quietly, setPartyLights } from './lights';
 import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NPC_NEAR, talkedTo, TalkScene, TALK_OUT, TALK_REACH } from './bigworld/npc-talk';
-import { bounce, drawRing, drawRipples, drawTag, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
+import { bounce, drawRing, drawRipples, drawTag, AIR_TAP_CSS, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
   attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, livePain, landGoldShare, earnGold, earnXp, encounterLevel, interval, loot,
@@ -766,6 +766,8 @@ export class World {
   private mapGround: { el: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array } | null = null;
   /** Label candidates gathered while drawing the scout view this frame. */
   private scoutCands: LabelIn[] = [];
+  /** The scout view's place labels as drawn: a tap on one is a tap on its place. */
+  private labelMarks: World['marks'] = [];
   private courseAt = 0;
   private aim: V3 | null = null;
   private aimAt = 0;
@@ -1536,7 +1538,10 @@ export class World {
     this.updateTravel(dt);
 
     const stop = w.dest?.stop;
-    if (stop && !this.flight && !steer && this.canBoard() && (stop.seconds -= dt) <= 0) {
+    if (stop?.walk !== undefined) {
+      // Still on the way to the tapped place: the stop's own time starts there, or where the way ran out.
+      if (!this.flight && !steer && this.canBoard() && (stop.walk -= dt) <= 0) { this.decide('dest', `no way found to ${w.dest!.name}: exploring here`); this.advanceDest(w.dest!); }
+    } else if (stop && !this.flight && !steer && this.canBoard() && (stop.seconds -= dt) <= 0) {
       if (!this.returnToAirship()) this.setDestination(stop.onward);
     }
 
@@ -1868,7 +1873,7 @@ export class World {
       this.explorer.mark(camp.id, Date.now());
       // A Walk there into lands far beyond the party would only lead it back to the same death: drop it.
       const dest = w.dest;
-      if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = undefined;
+      if (dest && !dest.story && Array.isArray(dest.p) && danger(g.seed, dest.p, this.planet.spawn) > dangerLimit(power, false)) w.dest = dest.stop?.onward;   // (a stop on a flight: the trip goes on)
       d.respawned = true; d.name = camp.name;
       tele.revive('camp');   // [analytics]
       const where = `${camp.name} (Lv ${camp.shown} camp)`;
@@ -2174,7 +2179,7 @@ export class World {
   /** Re-aim at the "Walk there" destination each second (idle only), and notice arrival. */
   private steerToDest(idle: boolean) {
     const w = this.game.world!, d = w.dest;
-    if (d?.stop) return;  // wander until the stop timer calls the party back
+    if (d?.stop && d.stop.walk === undefined) return;  // wander until the stop timer calls the party back
     if (!d || !Array.isArray(d.p) || this.campDetour || this.healGoal) { this.nearGoal = null; return; }
     const p = this.pos, left = angle(p, d.p) * RADIUS;
     // Arrived (Todd 2026-12-13): at the place, or as close as the ground lets the party get (no closer
@@ -2203,7 +2208,7 @@ export class World {
     if (d.vehicle && there) { this.startVehicleScene(d.vehicle, d.name); return; }
     // The airship (airship.ts, Final Fantasy rules): walk to where it is parked, board, fly, set down
     // on clear ground near the destination and walk in. Only when that beats walking all the way.
-    const ship = this.flight ? null : this.parkedShip();
+    const ship = this.flight || d.stop ? null : this.parkedShip();   // (a stop's place is walked to from where it landed)
     if (ship) {
       const trip = this.tripTo(d, ship);
       if (trip.fly && trip.land) {
@@ -2223,7 +2228,7 @@ export class World {
     }
     // [ports] Across the water (ports.ts): walk to where the ship is docked, board, sail to the harbour by
     // the destination and walk in from there.
-    const sea = this.flight ? null : this.seaTrip(d);
+    const sea = this.flight || d.stop ? null : this.seaTrip(d);
     if (sea) {
       const at = harbourAt(this.game.seed, sea.board).p, toShip = angle(p, at) * RADIUS;
       if (toShip <= AT_DOCK * 2 || this.dockStalled(sea.board.id, toShip)) {
@@ -2237,7 +2242,7 @@ export class World {
       }
       return;
     }
-    this.acrossOnFoot(d, left, idle);
+    if (!d.stop) this.acrossOnFoot(d, left, idle);
     // A boss door (the story's dungeon step): walk straight in; the dungeon takes it from here.
     if (d.hold && there) { this.enterDest(d.id); return; }
     // Explore This Area, the trip there: arriving starts the roaming (the next waypoint, inside the area).
@@ -2258,7 +2263,7 @@ export class World {
       this.decide('dest', `arrived at ${d.name}${next ? `, on to ${next.name}` : ''}`);
       this.arrivedAt = { id: d.id, until: this.clock + DEST_GRACE };
       this.advanceDest(d);
-      this.signals.toast({ title: `Arrived at ${d.name}`, detail: next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
+      this.signals.toast({ title: `Arrived at ${d.name}`, detail: d.stop ? 'The party explores here for 45 seconds, then flies on.' : next ? `On toward ${next.name}.` : 'The party will carry on exploring from here.', tone: 'region' });
       // A place to go into (a dungeon at the end of a Walk there): in now, wherever the ground stopped the party.
       if (stalled) this.enterDest(d.id);
       return;
@@ -2272,9 +2277,10 @@ export class World {
     }
   }
 
-  /** The destination is reached: the chained walk's next place, or none. */
+  /** The destination is reached: the chained walk's next place, or none; a stop's place: its time there starts. */
   private advanceDest(d: NonNullable<WorldSave['dest']>) {
     const w = this.game.world!, next = d.then?.[0];
+    if (d.stop) { w.dest = { id: 'airship-stop', name: d.name, p: this.pos, stop: { seconds: d.stop.seconds, onward: d.stop.onward } }; return; }
     w.dest = next ? { ...next, ...(d.story ? { story: true } : {}), ...(d.then!.length > 1 ? { then: d.then!.slice(1) } : {}) } : undefined;
   }
 
@@ -2702,7 +2708,7 @@ export class World {
   private restBack = false;
   /** Resting in an explored area and free to roam near its heart (not walking back to it): see REST_ROAM. */
   private restRoaming(d: NonNullable<WorldSave['dest']>) {
-    if (d.stop) return true;  // the timer, not distance from the landing, ends this walk
+    if (d.stop && d.stop.walk === undefined) return true;  // the timer, not distance from the landing, ends this walk
     if (d.id !== 'explore:rest' || !Array.isArray(d.p)) return false;
     const left = angle(d.p, this.pos) * RADIUS;
     if (left > REST_ROAM) { if (!this.restBack) this.wander = null; this.restBack = true; }
@@ -3517,6 +3523,7 @@ export class World {
   private checkPlaces() {
     const now = Date.now();
     for (const q of this.walkChart.pois) {
+      if (this.flight && this.game.world!.dest?.stop && this.seeking(q.id)) continue;   // about to land by it: it is found on foot, not from the air
       const l = this.local(q.p);
       // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
       const foot = this.footOf(q);
@@ -3961,8 +3968,8 @@ export class World {
     return pl.sail ? pl : null;
   }
   /** Where the walk to d goes first when the way there is by sea: the ship's harbour, else null. */
-  private seaGoal(d: { id: string; p: V3 }): V3 | null {
-    if (this.flight || this.aboard) return null;
+  private seaGoal(d: { id: string; p: V3; stop?: unknown }): V3 | null {
+    if (this.flight || this.aboard || d.stop) return null;
     const t = this.seaTrip(d);
     return t ? harbourAt(this.game.seed, t.board).p : null;
   }
@@ -4258,8 +4265,8 @@ export class World {
     return this.trip.plan;
   }
   /** Where the walk to d goes first: the parked airship when the trip there flies (tripTo), else null. */
-  private shipGoal(d: { id: string; p: V3 }): V3 | null {
-    const ship = this.flight ? null : this.parkedShip();
+  private shipGoal(d: { id: string; p: V3; stop?: unknown }): V3 | null {
+    const ship = this.flight || d.stop ? null : this.parkedShip();
     if (!ship) return null;
     const t = this.tripTo(d, ship);
     return t.fly && t.land ? ship : null;
@@ -4271,26 +4278,43 @@ export class World {
     this.airshipStop(q);
     return true;
   }
-  private airshipStop(asked: V3) {
+  /** A tap on a landmark, town or castle in flight: land by it, walk there, look round, then fly on. */
+  private airshipVisit(q: { id?: string; kind?: string; name: string; p: V3 }) {
+    const id = q.id ?? spotId(q.p), name = this.markName(q), w = this.game.world!, d = w.dest;
+    if (d && (d.stop?.onward ?? d).id === id) {   // where the flight goes anyway: straight on
+      if (d.stop) this.setDestination(d.stop.onward);
+      this.signals.toast({ title: `Heading for ${name}`, detail: 'The airship is on its way there.' });
+      return;
+    }
+    // Out at sea there is no walking to it: the shore by it.
+    this.airshipStop(q.p, WATER[this.chart.tileAt(q.p)] ? undefined : { id, name });
+  }
+  /** Set down by `asked`; with `place`, off its walls, and the party walks to it before it explores. */
+  private airshipStop(asked: V3, place?: { id: string; name: string }) {
     const w = this.game.world!, fl = this.flight!, seed = this.game.seed;
-    // Already descending: onto the confirmed ground.
-    const land = fl.phase === 2 ? fl.land! : stopLanding(seed, asked);
+    // Already descending: onto the confirmed ground (for a tapped place it climbs again and goes there).
+    const land = fl.phase === 2 && !place ? fl.land! : stopLanding(seed, asked, place ? Math.ceil(peekStructure(seed, place.id)?.R ?? 8) + 6 : 0);
     if (!land) {
       this.signals.toast({ title: 'Nowhere to land there', detail: 'The airship needs a clear patch of open ground. It flies on: tap again over open land.' });
       return;
     }
     const onward = w.dest?.stop?.onward ?? w.explore?.after ?? w.dest
       ?? { id: spotId(fl.to), name: fl.name, p: fl.to };
-    const spot = spotAt(seed, land), name = spot ? spotName(spot) : 'open ground';
+    const spot = place ? null : spotAt(seed, land), name = place?.name ?? (spot ? spotName(spot) : 'open ground');
+    const to = place ? asked : land;
     w.explore = undefined;
-    w.dest = { id: 'airship-stop', name, p: land, stop: { seconds: 45, onward } };
+    w.dest = place ? { ...place, p: asked, stop: { seconds: 45, walk: 90 + 4 * angle(land, asked) * RADIUS / SPEED, onward } }
+      : { id: 'airship-stop', name, p: land, stop: { seconds: 45, onward } };
     fl.manual = false; fl.idle = false;
+    if (place && fl.phase === 2) fl.phase = 0;
     if (fl.phase !== 2) {
-      fl.to = land; fl.name = name; fl.land = land; fl.route = flightPath(seed, this.pos, land); fl.checked = false;
-      w.flight = { to: land, name, land, route: fl.route };
+      fl.land = land; fl.route = flightPath(seed, this.pos, land); fl.checked = false;
     }
+    fl.to = to; fl.name = name;
+    w.flight = { to, name, land, route: fl.route };
     const secs = Math.round(pathTiles(this.pos, fl.route) / (SPEED * AIR_SPEED));
-    this.signals.toast({ title: 'Stopping to explore', detail: `${secs > 10 ? `Landing in about ${secs} seconds. ` : ''}The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.` });
+    if (place) this.signals.toast({ title: `Stopping at ${name}`, detail: `${secs > 10 ? `Landing in about ${secs} seconds. ` : ''}The party walks over to explore it, then flies on. Tap the airship to leave sooner.` });
+    else this.signals.toast({ title: 'Stopping to explore', detail: `${secs > 10 ? `Landing in about ${secs} seconds. ` : ''}The party will explore for 45 seconds, then fly on. Tap the airship to leave sooner.` });
   }
 
   /** Resume a flight if possible. With no long journey, fly on to a nearby place. */
@@ -4438,14 +4462,14 @@ export class World {
       const land = fl.land!;
       this.flight = null; w.flight = undefined;
       w.airship = { p: land };
-      if (d?.stop) d.p = land;
+      if (d?.stop && d.stop.walk === undefined) d.p = land;
       this.trip = null;
       this.boat = false; this.boatT = 0; this.wade = 0;
       if (!this.peacefulView) this.scout.set('walk');
       this.sidestep.reset(); this.haulRig.release(); this.shove = null;
       this.signals.sound('land');
       const walkIn = d ? Math.round(angle(land, d.p) * RADIUS) : 0;
-      if (!d?.stop) this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
+      if (!d?.stop || d.stop.walk !== undefined) this.signals.toast({ title: 'Landed', detail: `The airship sets down on clear ground${d ? ` near ${d.name}` : ''} and waits here.${walkIn > 8 ? ` ${walkIn} tiles on foot from here.` : ''}`, tone: 'region' });
       this.signals.save();
       return;
     }
@@ -5903,6 +5927,7 @@ export class World {
     haze.rgb = mix(haze.rgb, sky[2], Math.max(this.light.night * 0.75, this.light.warm * 0.4));   // dusk and night hazes
     ({ sky, haze: haze.rgb } = moonlight(sky, haze.rgb, this.light, this.highUp));
     // Nearly at the map: its terrain covers the whole view, so the world under it needn't be drawn.
+    this.labelMarks = [];
     if (this.scout.fade >= 1 && !this.inside && groundDepth(cam, 0) > 0 && this.drawMapGround(cam, up, h0)) { this.scoutCands = []; return; }
     const sl = this.scout.level, reach = scoutReach(sl, this.perf.far, haze.dist);
     // Far cells computed per frame (~10-20 us each on a phone): a 2000-tile view fills in about half a
@@ -6009,7 +6034,7 @@ export class World {
         this.arrivalAt = { x: s.x, y: s.y - (lmH + 8) * pk - 4 };
       }
       // Up high (t419u): towns and landmarks get floating labels.
-      if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: shownName(this.game, poi), x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2 });
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(poi.kind)) this.scoutCands.push({ text: shownName(this.game, poi), x: s.x, y: s.y - 30 * pk, d: s.d, prio: poi.kind === 'landmark' ? 1 : 2, lm: poi });
       // Landmarks already visited wear a small name label when near (t400u).
       if (!here && spec && s.d < 26 && this.explorer.known(poi.id) && !this.scout.up) labels.push({ name: poi.name, x: s.x, y: s.y - lmH * pk - 3, a: clamp((26 - s.d) / 6, 0, 1) });
       const ar = !here && this.arena && this.arenaT > 0 && this.clears(s.x, s.y) ? arenaLook(this.arenaT) : null;   // t401u
@@ -6639,7 +6664,7 @@ export class World {
       const pal = this.planet.regions[q.region]?.palette ?? this.palette;
       const hz = 1 - Math.exp(-Math.max(0, cd - 16) / 420);
       this.marks.push({ lm: q, d: cd, box: { x: x - Math.max(4, 16 * k), y: yb - Math.max(6, 34 * k), w: Math.max(8, 32 * k), h: Math.max(6, 34 * k) } });
-      if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: shownName(g, q), x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2 });
+      if (this.scout.overlay > 0 && SCOUT_LABEL.has(q.kind)) this.scoutCands.push({ text: shownName(g, q), x, y: yb - Math.max(6, 34 * k) - 2, d: cd, prio: q.kind === 'landmark' ? 1 : 2, lm: q });
       const kk = Math.max(0.16, k);
       if (this.shadowLight) this.casters.push({ x, y: yb, d: cd, k: kk, clip: true, draw: c => poiSprite(c, q.kind as PoiKind, pal, this.clock, this.explorer.known(q.id), this.lmSpec(q)) });
       objs.push({ d: cd, draw: () => {
@@ -6655,12 +6680,12 @@ export class World {
     }
     // Towns and castles drawn by the far pass: tap boxes and scout labels where they landed.
     for (const b of g3.farBoxes) {
-      // On foot the chart's 3D landmarks too (not in the catalog); near ones have their scout label from the near loop.
-      const lm = this.onFoot ? this.chart.pois.find(x => x.id === b.id) : undefined;
+      // On foot and from the airship the chart's 3D landmarks too (not in the catalog); near ones have their scout label from the near loop.
+      const lm = !this.aboard ? this.chart.pois.find(x => x.id === b.id) : undefined;
       const q = placeById(g.seed, b.id) ?? this.seaPlaces.find(x => x.id === b.id) ?? lm;
       if (!q) continue;
-      this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: (this.onFoot ? b.foot : b.y1) - b.y0 } });
-      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: shownName(g, q), x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2 });
+      this.marks.push({ lm: q, d: b.d, box: { x: b.x0, y: b.y0, w: b.x1 - b.x0 + 1, h: (!this.aboard ? b.foot : b.y1) - b.y0 } });
+      if (this.scout.overlay > 0 && !(q === lm && g3.toCam(lm.cx, lm.cy).d <= cam.dp + 50)) this.scoutCands.push({ text: shownName(g, q), x: (b.x0 + b.x1) / 2, y: b.y0 - 2, d: b.d, prio: q.kind === 'castle' ? 1 : 2, lm: q });
     }
     for (const s of this.markList) {
       // Castles, ruins and cities are real structures now (the far pass draws them, or will once laid out).
@@ -6682,7 +6707,7 @@ export class World {
       // Haze, held back a little so the boosted silhouette still reads against the sky.
       const k = 0.8 * (1 - Math.exp(-Math.max(0, cd - 16) / 260));
       this.marks.push({ lm: s.lm, d: cd, box: { x: x - w / 2, y: yb - hpx, w, h: hpx } });
-      if (this.scout.overlay > 0) this.scoutCands.push({ text: shownName(g, s.lm), x, y: yb - hpx - 2, d: cd, prio: 1 });
+      if (this.scout.overlay > 0) this.scoutCands.push({ text: shownName(g, s.lm), x, y: yb - hpx - 2, d: cd, prio: 1, lm: s.lm });
       objs.push({ d: cd, draw: () => {
         ctx.save();
         if (occ < yb) { ctx.beginPath(); ctx.rect(0, 0, W, Math.ceil(occ)); ctx.clip(); }
@@ -6698,12 +6723,11 @@ export class World {
 
   /**
    * Tap boxes of the places on the near ground (queueLandmarks boxes those past it). Under sail: the
-   * sea's landmarks. On foot: every place in view that the far pass has not boxed already, down to
+   * sea's landmarks. On foot and from the airship: every place in view that the far pass has not boxed already, down to
    * where nearer ground hides it.
    */
   private markNear(cam: Cam, proj: (cx: number, cy: number) => { d: number; x: number; y: number; k: number } | null) {
-    if (this.flight) return;
-    const g3 = this.g3, foot = this.onFoot, boxed = foot ? new Set(this.marks.map(m => (m.lm as { id?: string }).id)) : null;
+    const g3 = this.g3, foot = !this.aboard, boxed = foot ? new Set(this.marks.map(m => (m.lm as { id?: string }).id)) : null;
     for (const poi of this.chart.pois) {
       if (foot ? boxed!.has(poi.id) : !SEA_MARKS.has(poi.kind)) continue;
       const s = proj(poi.cx, poi.cy);
@@ -6752,8 +6776,8 @@ export class World {
   }
 
   /** The mark within a finger's width of a tap (fieldtap.ts), or undefined. */
-  private fingerMark(marks: typeof this.marks, x: number, y: number, cssPerUnit: number) {
-    const hit = hitTest(marks.map(({ d, box }, k) => ({ kind: 'place' as const, id: `${k}`, x: box.x + box.w / 2, y: box.y + box.h, w: box.w, h: box.h, d })), x, y, cssPerUnit);
+  private fingerMark(marks: typeof this.marks, x: number, y: number, cssPerUnit: number, minCss?: number) {
+    const hit = hitTest(marks.map(({ d, box }, k) => ({ kind: 'place' as const, id: `${k}`, x: box.x + box.w / 2, y: box.y + box.h, w: box.w, h: box.h, d })), x, y, cssPerUnit, minCss);
     return hit ? marks[+hit.id] : undefined;
   }
 
@@ -6794,6 +6818,7 @@ export class World {
     const hits = this.marks.filter(({ box }) => x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4);
     if (hits.length) {
       const m = hits.sort((a, b) => a.d - b.d)[0];
+      if (this.flight) { this.airshipVisit(m.lm); return true; }
       this.tapWalk((m.lm as { id?: string }).id ?? spotId(m.lm.p), this.markName(m.lm), m.lm.p);
       return true;
     }
@@ -6826,6 +6851,7 @@ export class World {
       const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44);
       ctx.textAlign = 'center';
       for (const l of lab) {
+        if (l.lm) this.labelMarks.push({ lm: l.lm as World['marks'][number]['lm'], d: l.d, box: { x: l.x - l.w / 2, y: l.y - 8, w: l.w, h: 13 } });
         ctx.globalAlpha = ov;
         box(ctx, 'rgba(20,16,32,0.78)', Math.round(l.x - l.w / 2), Math.round(l.y - 8), Math.round(l.w), 10);
         box(ctx, l.color ?? '#9ff0c8', Math.round(l.x) - 1, Math.round(l.y) + 2, 2, 3);
@@ -6956,9 +6982,17 @@ export class World {
     // A tap on the party itself lets go of a held heading (steerhold.ts); on foot it never goes to a landmark behind it.
     const onParty = Math.abs(x - VIEW_X) <= 26 && y >= PARTY_Y - 34 && y <= PARTY_Y + 14;
     const marks = onParty && this.onFoot && this.scout.level <= 0.5 ? [] : this.marks;
-    // The landmark right under the finger (the nearest one), else on foot one a finger's width off.
-    const m = marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3).sort((a, b) => a.d - b.d)[0]
-      ?? (this.onFoot ? this.fingerMark(marks, x, y, cssPerUnit) : undefined);
+    // A place's name label, else the landmark right under the finger (the nearest one), else one a finger's width off (wider from the air).
+    const m = (this.aboard ? [] : this.labelMarks).find(({ box }) => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h)
+      ?? marks.filter(({ box }) => x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3).sort((a, b) => a.d - b.d)[0]
+      // (a tap on the airship itself lands right here: airshipTap)
+      ?? (this.onFoot ? this.fingerMark(marks, x, y, cssPerUnit) : this.flight && !onParty ? this.fingerMark([...marks, ...this.labelMarks], x, y, cssPerUnit, AIR_TAP_CSS) : undefined);
+    if (m && this.flight) {
+      this.ripples.push({ x, y, t: 0, color: RING.place });
+      this.signals.sound('select');
+      this.airshipVisit(m.lm);
+      return true;
+    }
     if (m && this.onFoot) {
       this.ripples.push({ x, y, t: 0, color: RING.place });
       this.signals.sound('select');

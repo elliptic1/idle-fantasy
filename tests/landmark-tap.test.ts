@@ -257,11 +257,11 @@ test('the party itself tapped, no heading held: not a landmark behind it, and th
   assert.equal(s.walks(), 0);
 });
 
-test('up high at sea or in the air, a tapped mark is a plain Walk there, as before', () => {
-  for (const by of ['voyage', 'flight']) {
+test('up high at sea, a tapped mark is a plain Walk there, as before (in the air: air-landmark.test.ts)', () => {
+  for (const by of ['voyage']) {
     const q = landmark("The Giant's Chair"), s = scene(q, 40), b = s.mark()!.box;
     s.w.setDestination({ id: q.id, name: q.name, p: q.p, story: true });
-    (by === 'voyage' ? s.g.world as any : s.W)[by] = {};
+    (s.g.world as any)[by] = {};
     assert.equal(s.W.onFoot, false);
     assert.equal(s.W.scoutTap(b.x + b.w / 2, b.y + b.h / 2), true);
     // Not found yet, so not named yet (known-names.ts).

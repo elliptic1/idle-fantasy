@@ -176,7 +176,7 @@ export const eyeHeight = (walk: Cam, level: number) => scoutCamera(walk, level).
 
 // ---- labels up high -------------------------------------------------------------------------
 
-export interface LabelIn { text: string; x: number; y: number; d: number; prio: number; color?: string }
+export interface LabelIn { text: string; x: number; y: number; d: number; prio: number; color?: string; /** The place it names: a tap on the label is a tap on it. */ lm?: { id?: string; kind?: string; name: string; p: import('./sphere').V3 } }
 export interface LabelOut extends LabelIn { w: number }
 /**
  * Floating labels that don't overlap: highest priority first (the destination, then towns, then

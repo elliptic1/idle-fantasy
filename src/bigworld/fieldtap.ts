@@ -21,6 +21,8 @@ export interface TapBox { kind: TapKind; id: string; x: number; y: number; w: nu
 
 /** Smallest hit area in CSS pixels (Android's 48dp / Apple's 44pt guidance). */
 export const MIN_TAP_CSS = 48;
+/** Landmarks seen from the airship, which drift by under the finger: a tap this wide (CSS px) goes to them, not to the ground beside. */
+export const AIR_TAP_CSS = 88;
 /**
  * Monsters answer a much wider tap (Todd, 2026-12-10: "I can't tap on monsters to fight them"): they
  * walk, sit half behind trees and shrink in the wide and hilltop views, so a sprite-sized target is
@@ -49,10 +51,10 @@ export function hitRect(b: TapBox, cssPerUnit: number, minCss = MIN_TAP_CSS) {
  * The box under a tap at (x, y), or null. Overlapping boxes: the one whose middle is closest to
  * the finger wins, nearer things breaking ties (a traveller in front of a monster group).
  */
-export function hitTest(boxes: readonly TapBox[], x: number, y: number, cssPerUnit: number): TapBox | null {
+export function hitTest(boxes: readonly TapBox[], x: number, y: number, cssPerUnit: number, minCss = MIN_TAP_CSS): TapBox | null {
   let best: TapBox | null = null, bestScore = Infinity;
   for (const b of boxes) {
-    const r = hitRect(b, cssPerUnit);
+    const r = hitRect(b, cssPerUnit, minCss);
     if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) continue;
     const score = Math.hypot(x - b.x, y - (b.y - b.h / 2)) + b.d * 0.01;
     if (score < bestScore) { bestScore = score; best = b; }

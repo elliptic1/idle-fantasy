@@ -524,6 +524,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     note(`Stuck${near ? ` near ${near}` : ''}: the lands ahead are too strong. The party farms the last safe ground until you upgrade.`);
   };
 
+  // A stop at a tapped place (airshipStop) the party has yet to reach: it walks there, then takes up the trip again.
+  if (w.dest?.stop?.walk !== undefined) {
+    const { id, name, p: at, stop: { onward } } = w.dest, { then = [], story: _s, stop: _t, ...next } = onward;
+    w.dest = { id, name, p: at, then: [next, ...then] };
+  }
   // Spend only the remaining stop time ashore, then let the normal trip planner board.
   const finishStop = () => {
     const stop = w.dest?.stop;
