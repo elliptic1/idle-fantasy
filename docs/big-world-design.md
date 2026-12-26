@@ -886,6 +886,10 @@ stays open for free roaming: every place, board and side quest remains.
   s; stops (`via`) about 35 degrees apart keep the walk on the path, and the giver is the last of them
   (report-back legs: the town nearest the site). Armories take the road's own towns where one fits.
   Half the land lies within ~20 degrees of the road, all of it within ~55. Stops are places of the catalog.
+- **The last quest goes round the big towns by the Starforge first** (Todd, 2026-12-26; story-route.ts
+  `forgeTowns`, `RouteLeg.ring`): every town, city and port (no hamlets) within 30 degrees of it, at least the
+  nearest 3, in a short order, flown by airship. Older saves on that quest get them on load. Armories are
+  picked without them (`roadStops`), so they stay where saves know them.
 - The road is ~3 times the straight way, so the away walk follows it `ROAD_PACE` (2.1) times as fast
   (ETAs and Hurry too): seeds 7 / 1337 / 42 / 99 finish on days ~27-32.
 - `straightRoute` is the road of before; only the ring camps (camps.ts) are still laid along it, as saves

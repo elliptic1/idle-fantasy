@@ -9,7 +9,7 @@
 import { buyAt, MAX_TIER, tierCap, tierCost, uneff, type Game } from '../economy';
 import { homeOf, placeDanger, placesOf, storyPath, type Place } from './places';
 import { planet } from './gen';
-import { legStops, storyRoute } from './story-route';
+import { roadStops, storyRoute } from './story-route';
 import { angle, type V3 } from './sphere';
 
 export interface Armory { tier: number; place: Place }
@@ -29,7 +29,7 @@ export function armoriesOf(seed: number): Armory[] {
   const all = placesOf(seed).filter(shops), home = homeOf(seed), spawn = planet(seed).spawn;
   // How far off the story's road a town lies (radians, at its own distance from home): none for one of the
   // road's own stops, past the last tier's (the road comes to the tiers in order).
-  const stops = new Map(storyRoute(seed).flatMap(legStops).map((q, i) => [q.id, i]));
+  const stops = new Map(storyRoute(seed).flatMap(roadStops).map((q, i) => [q.id, i]));
   let reached = -1;
   const off = (q: Place) => (stops.get(q.id) ?? -1) > reached ? 0 : 0.4 + 2 * angle(q.p, storyPath(seed, angle(q.p, spawn) / Math.PI));
   const used = new Set<string>();

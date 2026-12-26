@@ -9,9 +9,9 @@ import { EventBus } from '../src/bigworld/events';
 import { coarseElevation, danger, planet, randomUnit } from '../src/bigworld/gen';
 import { freshWorld } from '../src/bigworld/migrate';
 import { ihash } from '../src/bigworld/noise';
-import { STARFORGE_ID, STORY_TURNS, storyPath } from '../src/bigworld/places';
+import { placeById, placesOf, STARFORGE_ID, STORY_TURNS, storyPath } from '../src/bigworld/places';
 import { angle, norm, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
-import { legStops, storyRoute, straightRoute, wayRound } from '../src/bigworld/story-route';
+import { FORGE_TOWNS_MIN, FORGE_TOWNS_R, forgeTowns, legStops, storyRoute, straightRoute, wayRound } from '../src/bigworld/story-route';
 import type { QuestWorld, StoryDest } from '../src/quests/adapter';
 import { QuestSystem } from '../src/quests/engine';
 import { MAIN } from '../src/quests/story';
@@ -128,5 +128,52 @@ test('a save at the old dungeon, or nearly there, finishes that quest first', ()
     sys.claim(q.id);
     assert.equal(sys.st.story.road, STORY_ROAD, 'the next quest is on the new road');
     assert.ok(sys.mainQuest!.steps.some(o => o.targetId === storyRoute(seed)[6].site.id));
+  }
+});
+
+// ---- the big towns round the Starforge (Todd 2026-12-26: "visiting all the big towns around the Star forge before we go to it")
+test('every big town round the Starforge is a stop on the road before it', () => {
+  for (const seed of [...SEEDS, 7919, 15838, 31676]) {
+    const forge = placeById(seed, STARFORGE_ID)!, stops = storyRoute(seed).flatMap(legStops).map(q => q.id);
+    const big = placesOf(seed).filter(q => (q.kind === 'town' || q.kind === 'port') && q.tier !== 'hamlet' && angle(q.p, forge.p) <= FORGE_TOWNS_R);
+    for (const q of big) assert.ok(stops.includes(q.id), `seed ${seed}: ${q.name}`);
+    assert.ok(forgeTowns(seed).length >= Math.max(FORGE_TOWNS_MIN, big.length));
+    for (const q of forgeTowns(seed)) assert.ok(stops.indexOf(q.id) >= 0 && stops.indexOf(q.id) < stops.indexOf(STARFORGE_ID));
+  }
+});
+
+test('the last quest goes round those towns before the forge, and only then plays its scenes', () => {
+  for (const seed of SEEDS) {
+    const leg = storyRoute(seed)[8], start = storyRoute(seed)[7].site.p;
+    const { sys, world } = system(save(seed, 8, { road: STORY_ROAD }, [], start), start);
+    const q = sys.mainQuest!;
+    assert.deepEqual([...new Set(q.steps.map(o => o.targetId))], legStops(leg).map(p => p.id));
+    for (const t of leg.ring!) {
+      while (q.steps[q.step].targetId !== t.id) { world.at = q.steps[q.step].p!; sys.tick(); }
+      assert.ok(!sys.st.pendingBeats.includes('m9:s0'));
+      world.at = t.p; sys.tick();
+    }
+    while (q.steps[q.step].kind === 'reach') { world.at = q.steps[q.step].p!; sys.tick(); }
+    assert.equal(q.steps[q.step].targetId, STARFORGE_ID);
+    assert.ok(sys.st.pendingBeats.includes('m9:s0') && sys.st.pendingBeats.includes('m9:s1'));
+  }
+});
+
+test('a save already on the last quest gets the towns once, before the forge; one at its door is left alone', () => {
+  const seed = 7, leg = storyRoute(seed)[8], ring = leg.ring!.map(t => t.id), m = MAIN[8], start = storyRoute(seed)[7].site.p;
+  const old = (step: number): Quest => ({
+    id: 'main:9', source: 'story', type: 'story', title: m.title, blurb: m.blurb, tier: 1, step, have: 0, reward: { ...m.reward }, state: 'active', acceptedAt: 0,
+    steps: m.steps.map(s => { const p = s.role === 'giver' ? leg.giver : leg.site; return { kind: s.role === 'boss' ? 'dungeon' : 'reach', count: 1, targetId: p.id, p: p.p, label: s.label }; }),
+  });
+  for (const [step, at] of [[0, start], [1, leg.giver.p]] as [number, V3][]) {
+    const g = save(seed, 8, { road: STORY_ROAD }, [old(step)], at), q = system(g, at).sys.mainQuest!;
+    assert.equal(q.step, step);
+    assert.deepEqual(q.steps.slice(step, step + ring.length).map(o => o.targetId), ring);
+    const before = JSON.stringify(q.steps);
+    assert.equal(JSON.stringify(system(E.readSave(JSON.stringify(g), 1e12), at).sys.mainQuest!.steps), before, 'loading again adds nothing');
+  }
+  const near = walk(leg.site.p, tangent(leg.site.p, start), 20_000).p;
+  for (const [step, at] of [[1, near], [2, leg.site.p]] as [number, V3][]) {
+    assert.equal(system(save(seed, 8, { road: STORY_ROAD }, [old(step)], at), at).sys.mainQuest!.steps.length, 3);
   }
 });

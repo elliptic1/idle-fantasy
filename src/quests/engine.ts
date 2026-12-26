@@ -257,7 +257,7 @@ export class QuestSystem {
     this.ensureStory();
     this.layRoad();
     if (this.mainQuest) this.dropMovedArmories(this.mainQuest);
-    if (this.mainQuest && this.st.story.road === STORY_ROAD) { this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
+    if (this.mainQuest && this.st.story.road === STORY_ROAD) { this.forgeTownSteps(this.mainQuest); this.armorySteps(this.mainQuest); this.vehicleSteps(this.mainQuest); }
     this.syncArmory();
     this.syncVehicles();
     if (!this.st.side['0']) this.st.side['0'] = 'offered';
@@ -383,6 +383,26 @@ export class QuestSystem {
   }
 
   /**
+   * The big towns round the Starforge (Todd 2026-12-26: "visiting all the big towns around the Star forge
+   * before we go to it"): stops of the last quest, before its last town, or before the forge itself for a
+   * save already past that town. Idempotent: an active quest from an older save gets the ones it lacks on
+   * load, unless it is past the last town and nearly at the forge.
+   */
+  private forgeTownSteps(q: Quest) {
+    const leg = this.route[mainN(q) - 1];
+    if (q.source !== 'story' || q.state !== 'active' || !leg?.ring) return;
+    const missing = leg.ring.filter(t => !q.steps.some(o => o.targetId === t.id));
+    if (!missing.length) return;
+    let at = q.steps.findIndex((o, k) => k >= q.step && o.targetId === leg.giver.id);
+    if (at < 0) {
+      at = q.steps.findIndex((o, k) => k >= q.step && o.kind === 'reach' && o.targetId === leg.site.id);
+      if (at < 0 || angle(this.world.pos(), leg.site.p) * RADIUS < NEARLY_THERE) return;
+    }
+    q.steps.splice(at, 0, ...missing.map((t): Objective => ({ kind: 'reach', count: 1, targetId: t.id, p: t.p, label: `Visit ${t.name}, near the Starforge`, via: true })));
+    if (at === q.step) { q.have = 0; q.milestone = 0; }
+  }
+
+  /**
    * Saves from when the story ran straight to the antipode (before 2026-12-22): the main quest under way
    * is laid again on the road round the globe, keeping the steps already done and leaving out stops nearer
    * home than the party is. One at its site, on the way back, or nearly there is finished where it was;
@@ -414,6 +434,7 @@ export class QuestSystem {
     const tier = Math.max(0, Math.floor(this.world.levelAt(leg.site.p)));
     const q = makeQuest(`main:${m.n}`, 'story', 'story', m.title, m.blurb, tier, [...this.viaSteps(leg), ...m.steps.map(st => this.mainStep(st, leg))], { ...m.reward });
     s.road = STORY_ROAD;
+    this.forgeTownSteps(q);
     this.armorySteps(q);
     this.vehicleSteps(q);
     s.from = this.world.pos();

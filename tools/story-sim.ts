@@ -51,7 +51,7 @@ export function simulateStory(seed: number, days = 34, mode: SimMode = 'normal',
   const arms = storyArmories(seed, route.map(l => legStops(l).map(q => q.p)));
   type SimStep = { role: StepRole; at: { id: string; name: string; p: V3 } };
   const plan: SimStep[][] = route.map((l, i) => {
-    const out: SimStep[] = [...l.via.map(at => ({ role: 'via' as const, at })),
+    const out: SimStep[] = [...[...l.via, ...(l.ring ?? [])].map(at => ({ role: 'via' as const, at })),
       ...MAIN[i].steps.map(x => ({ role: x.role, at: x.role === 'giver' || x.role === 'return' ? l.giver : l.site }))];
     for (const t of arms[i]) {
       const at = armoryOf(seed, t)!.place;

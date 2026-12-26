@@ -12,6 +12,8 @@ export interface RouteLeg {
   spec: LegSpec;
   /** Places the road leads through on the way to the giver and the site (the leg's first stops). */
   via: Place[];
+  /** The last leg only: the big towns round the Starforge (forgeTowns), walked after via and before the giver. */
+  ring?: Place[];
   site: Place; giver: Place;
 }
 
@@ -100,6 +102,41 @@ function pathLength(seed: number, a: number, b: number) {
   return l;
 }
 
+/** Big towns this near the Starforge (radians) are all visited before it, and never fewer than FORGE_TOWNS_MIN of the nearest. */
+export const FORGE_TOWNS_R = 30 * Math.PI / 180, FORGE_TOWNS_MIN = 3;
+
+/** The big towns round the Starforge (Todd 2026-12-26): towns, cities and ports, not hamlets, nearest first. */
+export function forgeTowns(seed: number): Place[] {
+  const all = placesOf(seed), forge = all.find(q => q.id === STARFORGE_ID)!;
+  return all.filter(q => (q.kind === 'town' || q.kind === 'port') && q.tier !== 'hamlet' && !q.home && !q.story)
+    .map(q => ({ q, d: angle(q.p, forge.p) }))
+    .sort((a, b) => a.d - b.d)
+    .filter((x, i) => i < FORGE_TOWNS_MIN || x.d <= FORGE_TOWNS_R)
+    .map(x => x.q);
+}
+
+/** The towns in a short walking order from `from` to `to`: nearest first, then untangled (2-opt). */
+function tour(towns: Place[], from: V3, to: V3): Place[] {
+  const left = [...towns], out: Place[] = [];
+  for (let at = from; left.length;) {
+    let k = 0;
+    for (let j = 1; j < left.length; j++) if (angle(at, left[j].p) < angle(at, left[k].p)) k = j;
+    out.push(...left.splice(k, 1));
+    at = out[out.length - 1].p;
+  }
+  for (let better = true; better;) {
+    better = false;
+    for (let i = 0; i < out.length - 1; i++) for (let j = i + 1; j < out.length; j++) {
+      const a = i ? out[i - 1].p : from, b = j < out.length - 1 ? out[j + 1].p : to;
+      if (angle(a, out[j].p) + angle(out[i].p, b) < angle(a, out[i].p) + angle(out[j].p, b) - 1e-9) {
+        out.splice(i, j - i + 1, ...out.slice(i, j + 1).reverse());
+        better = true;
+      }
+    }
+  }
+  return out;
+}
+
 /** The story's stops for a world, along the spiral from home to the Starforge (places.ts storyPath). */
 export function storyRoute(seed: number): RouteLeg[] {
   const hit = routes.get(seed);
@@ -144,7 +181,13 @@ export function storyRoute(seed: number): RouteLeg[] {
       lo = Math.max(lo, sOf(q));
     }
     giver ??= nearest(TOWN_KINDS, site.p, Math.max(prevS, end - 0.05), end + 0.08) ?? home;
-    out.push({ spec, via, site, giver });
+    const leg: RouteLeg = { spec, via, site, giver };
+    if (spec.site === 'final') {
+      // Any big town an earlier leg stops at has been visited by now.
+      const prev = out[out.length - 1], from = via[via.length - 1] ?? (prev?.spec.ret ? prev.giver : prev?.site) ?? home;
+      leg.ring = tour(forgeTowns(seed).filter(q => !used.has(q.id)), from.p, giver.p);
+    }
+    out.push(leg);
     prevS = Math.max(prevS, end);
   }
   routes.set(seed, out);
@@ -152,7 +195,9 @@ export function storyRoute(seed: number): RouteLeg[] {
 }
 
 /** Where a leg's road goes, in walking order: the stops on the way, its giver and its site (the giver last on a report-back leg). */
-export const legStops = (l: RouteLeg): Place[] => l.spec.ret ? [...l.via, l.site, l.giver] : [...l.via, l.giver, l.site];
+export const legStops = (l: RouteLeg): Place[] => l.spec.ret ? [...l.via, l.site, l.giver] : [...l.via, ...(l.ring ?? []), l.giver, l.site];
+/** The same without the round of towns by the Starforge: what the armories are picked by (armories.ts), so theirs stay where saves know them. */
+export const roadStops = (l: RouteLeg): Place[] => legStops({ ...l, ring: undefined });
 
 /** Fraction of the way to the antipode (0 home … 1 antipode) of a point. */
 export const wayRound = (seed: number, p: V3) => angle(planet(seed).spawn, p) / Math.PI;
