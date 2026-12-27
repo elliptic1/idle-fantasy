@@ -1308,8 +1308,8 @@ let mapView: GlobeView | null = null;
 let mapRoute: { seed: number; r: MapRoute } | null = null;
 const theMapRoute = () => (mapRoute?.seed === game.seed ? mapRoute : (mapRoute = { seed: game.seed, r: new MapRoute(() => coarsePlanner(game.seed)) })).r;
 let mapFrameNext = false;
-/** The destination the route goes to (none while resting in an explored area). */
-const routeDest = () => { const d = game.world?.dest; return d && Array.isArray(d.p) && d.id !== 'explore:rest' ? { id: d.id, name: d.name, p: d.p as V3 } : null; };
+/** The destination the route goes to (none while resting in an explored area, or looking round an airship stop). */
+const routeDest = () => { const d = world.lookingRound ? null : game.world?.dest; return d && Array.isArray(d.p) && d.id !== 'explore:rest' ? { id: d.id, name: d.name, p: d.p as V3 } : null; };
 /** Fit the party, the destination and the route ahead in the view (with room for the labels). */
 function frameMapRoute(view: GlobeView) {
   const d = routeDest();
@@ -1861,6 +1861,12 @@ function showMap() {
     info.append(node('strong', '', xp.done ? `Explored ${xp.name}` : `Exploring ${xp.name}`),
       node('small', '', xp.done ? `${pct}% charted · the party rests here` : `${pct}% charted · the party roams until most of it is · it keeps going while you are away`));
     d.append(info, button('Stop', 'buy', () => { world.stopExplore(); save(); showMap(); }));
+    content.append(d);
+  } else if (dest && world.lookingRound) {
+    // Already there: no walk to tell of, only the look round before the airship flies on.
+    const d = node('div', 'map-row here'), info = node('div', 'row-info');
+    info.append(node('strong', '', `Exploring around ${dest.name}`), node('small', '', 'The airship flies on soon'));
+    d.append(info, button('Stop', 'buy', () => { world.clearDestination(); save(); showMap(); }));
     content.append(d);
   } else if (dest) {
     const level = partyLevel(game);

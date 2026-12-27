@@ -2428,15 +2428,23 @@ export class World {
     return Date.now() - last < REENTER * 1000;
   }
 
+  /** At an airship stop: the place is reached, and the party looks round it until the stop's time is up. */
+  get lookingRound() {
+    const st = this.game.world!.dest?.stop;
+    return !this.flight && !!st && st.walk === undefined;
+  }
+
   /**
    * Where the travel banner says the party is walking (main.ts hudDest): the destination, except
-   * while inside it or held near a dungeon it cannot go back into yet (destParked).
+   * while inside it, held near a dungeon it cannot go back into yet (destParked), or already there
+   * and looking round before the airship flies on (lookingRound).
    */
   get travelDest() {
     const d = this.game.world!.dest;
     if (!d || !Array.isArray(d.p)) return d ?? null;
     if (this.inside?.plan.id === d.id) return null;
     if (!this.inside && this.destParked(d)) return null;
+    if (this.lookingRound) return null;
     return d;
   }
 
@@ -7276,7 +7284,7 @@ export class World {
       const gh = proj ? this.hf.sample(q)?.h ?? h0 : h0;
       return { d: cd, x: colAt(cam, cd, lat), y: rowAt(cam, cd, gh - h0) };
     };
-    const dest = this.game.world!.dest;
+    const dest = this.lookingRound ? null : this.game.world!.dest;
     const { lift, scale } = this.airFrame();
     if (ov > 0 && dest) {
       // Dotted path: dots every few tiles along the way, marching toward the destination. [mountains-wide]
