@@ -137,3 +137,15 @@ export function questWants(g: Game, types: string[], family: number, atSea: bool
   }
   return false;
 }
+
+/**
+ * [fight-pace] Whether the party is out hunting: an active quest step names a kind of monster from these
+ * lands, or wants sea monsters while at sea. "Defeat 30 foes" is no hunt: any fight on the way counts.
+ */
+export function onHunt(g: Game, family: number, atSea: boolean) {
+  const qs = (g.modules as Record<string, { quests?: unknown }> | undefined)?.quests?.quests;
+  return Array.isArray(qs) && (qs as { state?: string; step?: number; steps?: { kind?: string; monsterType?: string; family?: number }[] }[]).some(q => {
+    const o = q?.state === 'active' ? q.steps?.[q.step ?? 0] : undefined;
+    return !!o && (o.kind === 'sea_kill' ? atSea : o.kind === 'kill' && !!o.monsterType && (o.family === undefined || o.family === family));
+  });
+}

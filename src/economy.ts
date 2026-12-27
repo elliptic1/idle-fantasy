@@ -569,6 +569,7 @@ export const IDLE_XP = 0.5;
  * One-off XP rewards, in minutes of the CURRENT idle rate (so they grow with level). Measured live
  * (headless World, tests/xp-economy.test.ts) the party meets ~3-5 fights and ~1 chest a minute;
  * exploring pays ~10-15x the idle rate. Chests pay gold or gear only, never XP.
+ * (2026-12-27: about one wild fight a minute or less, each paying fight-pace.ts WILD_XP times this, so the hour pays the same.)
  */
 export const XP_MINUTES = {
   /**

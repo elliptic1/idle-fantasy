@@ -6,7 +6,7 @@ import { castScene, shadowSwing } from './party';
 import { followAt, followSnap, followStep, type Follow } from './bigworld/camfollow';
 import { weakFoesHint, WEAK_FOES_HINT, xpFloatText } from './xphint';
 import { HOLD_ARRIVE, holdView, newHold, STEER_MIN_TURN, tickHold, type HoldView, type SteerHold } from './bigworld/steerhold';
-import { easeSpeed, hintDue, landGapOf, levelGapOf, NUISANCE_S, passThrough, strideRate, SWAT_NEXT, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
+import { easeSpeed, hintDue, landGapOf, levelGapOf, NUISANCE_S, passThrough, strideRate, travelSpeedAt, zoneHintFor } from './bigworld/level-gap';
 import { earnGems, hasteMult } from './gems';
 import { gemTravelBlocker, planGemTravel } from './gemtravel';
 import { armoryAt, armoryOf, armoryStock, autoBuy, keeperLine } from './bigworld/armories';
@@ -88,7 +88,7 @@ import {
 import { drawActivity, drawEmote, drawFolk, drawFx, drawGlint, drawRareStall, drawSmoke, drawSpark, drawTorchGlow, sparLunge } from './bigworld/town-life-draw';
 import { markSeen, settleVenue, STRANGER_STOP, strangerSpot, visitStop, whereIn, type Perk, type VenueOut } from './bigworld/town-venues';
 import { townTour, type TourExtra } from './bigworld/town-tour';
-import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, type FoeTraits, type Pick } from './bigworld/engage';
+import { ambushed, chase, foeTraits, nextNeed, partyPace, pickBattle, provoked, questWants, onHunt, type FoeTraits, type Pick } from './bigworld/engage';
 import { chestTaken, Explorer, interiorProgress, markSpot, resetLayout, SHARD_CAP, spotFound, takeChest, type WorldSave } from './bigworld/explore';
 import { EventBus, type WorldEvents } from './bigworld/events';
 import { RoadFolk, stopForTalk, type Folk } from './bigworld/roadfolk';
@@ -103,8 +103,8 @@ import { FOE_CLOSE, markTalked, npcDetour, NPC_CONE, NPC_BESIDE, NPC_GIVE_UP, NP
 import { bounce, drawRing, drawRipples, drawTag, AIR_TAP_CSS, engageOnTap, giftLine, GOLDEN_JELLY, hitTest, npcGift, npcLine, npcOf, pullsParty, rareBounty, rareFlees, RING, type TapBox } from './bigworld/fieldtap';
 import type { ChartPoi } from './bigworld/stream';
 import {
-  attack, BIG_CHANCE, BOSS_TIME, combatLevel, homeHp, normalPain, dungeonLevel, livePain, landGoldShare, earnGold, earnXp, encounterLevel, interval, loot,
-  XP_MINUTES, xpGap, xpMinutes, xpMinutesHere, earnXpFrac, bossGold, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
+  attack, BOSS_TIME, combatLevel, homeHp, homeShare, normalPain, dungeonLevel, livePain, landGoldShare, earnGold, earnXp, encounterLevel, interval, loot,
+  XP_MINUTES, xpGap, xpMinutes, xpMinutesHere, earnXpFrac, bossGold, capOneOff, chestGold, tierCost, partyLevel, CHEST_GOLD_BONUS, GEM_CHEST_CHANCE, format, gearCap, heroHp, tierPrice, lootTier, monsterGold, monsterHp, monsterXp, partyHp, partyPower, perk, rates, recordKill, spells, tierCap,
   REGEN, REST_AT, REST_RATE, REST_UNTIL, RESPAWN_HP, TOWN_RATE, slots, type Game, armoryState, MAX_TIER,
   partyDps, gearLevel, gearType, heroNames, powerRatio, WALL_RATIO,
   BOSS_AOE, BOSS_BIG, BOSS_ENRAGE, ONE_SHOT_CAP, ONE_SHOT_RATIO,
@@ -119,6 +119,7 @@ import { ADD_HIT, BOSS_ROUNDS, bossMove, type BossMove, attackName, fightXpExact
 import { bulkOf, groupSize, layoutGroup, countByKind, guardianAdds, HERO_LINE, MAX_GROUP } from './foe-group';
 import { groundAt, logical, stageFeet, stagePx, setBase, BASE, STAGE_BOTTOM, STAGE_TOP, type MiniStage } from './projection';
 import { arenaLook, arenaMask, arenaStep, cleared, type ArenaMask } from './bigworld/arena';
+import { lull, LULL_ARRIVE, WILD_GREAT, WILD_LOOT, wildMore, wildPain, WILD_XP } from './bigworld/fight-pace';
 import { addTrail, dangerLimit, FARM_RADIUS, farming, recordWipe, respawnPoint } from './bigworld/offline';
 import { CAMP_DETOUR, CAMP_HEAR, campAt, campById, campsBeside, campsNear, campUnlocked, ensureCamps, fallbackCamp, HEARTH_ID, isCampId, unlockCamp, type Camp } from './bigworld/camps';
 import type { Sfx, Track } from './audio';
@@ -1132,7 +1133,7 @@ export class World {
     for (const t of [this.revealHeld, ...this.revealQueue.map(r => r.held ?? 0)]) if (t) this.signals.unhold?.(t);
     this.revealHeld = 0;
     this.revealQueue = [];
-    this.nextEnemy = this.clock + 2;
+    this.nextEnemy = this.clock + LULL_ARRIVE;
   }
 
   /** After the save moved the party (offline walk, time skip): rebuild around the new spot. */
@@ -1717,6 +1718,8 @@ export class World {
 
     if (this.battle) this.fight(dt);
     else if (!this.travel && !this.resting && !this.opening && !this.flight && !this.vscene) this.explore(dt);   // no random fights in the air (FF classic)
+    // [fight-pace] The quiet after a fight is road to walk: resting, looting, flying and stops do not use it up.
+    if (!this.battle && !this.enemy && (this.travel || this.resting || this.opening || this.flight || this.vscene || this.clock < this.pauseUntil)) this.nextEnemy += dt;
     if (!this.inside) this.updateRoad(dt);
     this.emitPlace();
 
@@ -4746,10 +4749,12 @@ export class World {
       const sea = this.chart.water(p);
       // [groups] 1-6 monsters (foe-group.ts groupSize); the danger level stands in for 1.0's region.
       const lvl = g.level;
-      const n = Math.min(MAX_GROUP, groupSize(Math.min(9, Math.floor(lvl)), lvl - Math.floor(lvl), hash(g.seed, this.spawnCount, 913), g.totalKills < 6));
+      // [fight-pace] Fewer fights, bigger ones: one more monster than the lands' usual group (not in the home lands).
+      const fresh = g.totalKills < 6;
+      const n = Math.min(MAX_GROUP, groupSize(Math.min(9, Math.floor(lvl)), lvl - Math.floor(lvl), hash(g.seed, this.spawnCount, 913), fresh) + (fresh ? 0 : wildMore(homeShare(lvl))));
       // A Great monster leads groups of up to five (six never leaves room for its size).
       const gentle = gentleFight(g.totalKills);   // lookout.ts: a new party's first fights are plain ones
-      const size = boss ? 3 : !gentle && n <= 5 && (roll >>> 8) % 100 < BIG_CHANCE * 100 ? 2 : 1;
+      const size = boss ? 3 : !gentle && n <= 5 && (roll >>> 8) % 100 < WILD_GREAT * 100 ? 2 : 1;
       // [t416u] Every wild fight is a species of the home under the spawn (monsters/species.ts): the
       // isle's mist, the sea, the high or wet ground (fauna.ts), else the biome; about 2% are its rare.
       const isle = !sea && inIsle(g.seed, p);
@@ -4795,7 +4800,7 @@ export class World {
       if (e.rare && rareFlees(this.clock - (e.born ?? this.clock), !!e.tapped)) {
         this.heroFloats.push({ text: `${e.name} hopped away!`, color: '#ffd27a', age: 0, x: 0, y: -12 });
         this.events.emit('encounter', { name: e.name, choice: e.pick?.choice ?? 'fight', outcome: 'fled', text: `${e.name} slipped away.` });
-        this.enemy = null; this.nextEnemy = this.clock + 2;
+        this.enemy = null; this.quiet('passed');
         return;
       }
       // Enemies are solid: the party may dodge round a group, never walk through it. Touching is a fight.
@@ -5029,7 +5034,7 @@ export class World {
     this.finish(true);
     this.heroFloats.push({ text: 'swat!', color: '#ffd27a', age: 0, x: 0, y: -12 });
     this.signals.sound('hit');
-    this.nextEnemy = this.clock + SWAT_NEXT;
+    this.quiet('passed');
   }
 
   /**
@@ -5051,10 +5056,18 @@ export class World {
     this.signals.toast({ title: h.title, detail: h.detail, tone: 'region' });
   }
 
-  /** Forget the current wild group (well off screen): a short lull before the next. */
+  /** [fight-pace] Nothing new springs up for a while: a stretch of road to walk and look around (bigworld/fight-pace.ts). */
+  private quiet(kind: 'fight' | 'passed') {
+    const g = this.game;
+    this.nextEnemy = this.clock + lull(kind, {
+      roll: hash(g.seed, this.spawnCount, 27), gentle: gentleFight(g.totalKills), hunt: onHunt(g, familyOf(this.palette), this.boat),
+    });
+  }
+
+  /** Forget the current wild group (well off screen): a lull before the next. */
   private dropFoe(why: string) {
     if (this.enemy) this.decide('foe', `${this.enemy.name}: dropped, ${why}`);
-    this.enemy = null; this.nextEnemy = this.clock + 0.8;
+    this.enemy = null; this.quiet('passed');
   }
 
   /** [t399u] A wild group the party chose not to fight (and has not been run down by yet). */
@@ -5473,7 +5486,7 @@ export class World {
     const guardian = b.foe.boss && j === 0;
     const scale = b.foe.boss ? (guardian ? 1 : ADD_HIT) : groupHitScale(b.foes.length);
     // Ordinary foes hit harder (economy.normalPain, Todd 2026-12-10); bosses keep their own calibration.
-    let pain = livePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw));
+    let pain = livePain(g, lvl, m.look.size) * scale * painScaleClamped(jb.painScale()) * (b.foe.boss ? 1 : normalPain(raw)) * (this.wildFight(b) ? wildPain(homeShare(raw)) : 1);
     // No one-shot from full HP unless the party is far underpowered (economy.ONE_SHOT_RATIO).
     const cap = powerRatio(partyPower(g), lvl) >= ONE_SHOT_RATIO ? ONE_SHOT_CAP : 1;
     if (guardian) {
@@ -5518,6 +5531,9 @@ export class World {
       { blocked: hit.blocked, covered: hit.covered });
   }
 
+  /** [fight-pace] A wild fight on the road (not a dungeon, a guardian or anything boss-sized, or a swat in passing). */
+  private wildFight(b: Battle) { return !b.foe.boss && b.foe.look.size < 3 && !b.foe.interior && !b.swat && !gentleFight(this.game.totalKills); }
+
   private finish(won: boolean, why?: 'fled' | 'wiped') {
     const g = this.game;
     const b = this.battle!;
@@ -5541,7 +5557,7 @@ export class World {
       return;
     }
     if (!won && !b.foe.boss) {
-      this.nextEnemy = this.clock + 4;
+      this.quiet('fight');
       this.signals.toast(why === 'fled'
         ? { title: 'The party slips away', detail: `Your thief led everyone clear of the ${b.foe.name}. Level up or steer for safer lands.`, tone: 'boss' }
         : why === 'wiped'
@@ -5567,7 +5583,10 @@ export class World {
     // Todd 2026-12-11 (no level cap): the share is paid exactly (earnXpFrac), so a trickle in nearly outgrown lands adds up.
     // lookout.ts: a new party's first fights pay extra (they replace the start-area guardian's XP).
     // 2026-12-11 (FF rules): KO'd heroes earn no XP: the fight pays the standing heroes' share (xpShare).
-    const xp = earnXpFrac(g, fightXpExact(g, lvl, sizes, hasteMult(g, Date.now()) * firstFightXp(g.totalKills)) * restMult(g.world?.rested, Date.now()) * xpShare(g), 'battle');
+    // [fight-pace] Wild fights are far fewer, so each pays more (never more than a one-off reward may).
+    const wild = this.wildFight(b), base = fightXpExact(g, lvl, sizes);
+    const fightPay = wild ? Math.max(base, Math.min(base * WILD_XP, capOneOff(g, base * WILD_XP))) : base;
+    const xp = earnXpFrac(g, fightPay * hasteMult(g, Date.now()) * firstFightXp(g.totalKills) * restMult(g.world?.rested, Date.now()) * xpShare(g), 'battle');
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
     } else if (!b.swat && weakFoesHint(g, this.clock, this.weakHintAt)) {
@@ -5578,14 +5597,14 @@ export class World {
     // Foes far below the party pay nothing: a short grey line instead of "+0 XP".
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
     if (xp > 0) this.signals.sound('xp');
-    this.nextEnemy = this.clock + (size > 1 || n > 2 ? 4 : 2.4);
+    if (!b.swat) this.quiet('fight');   // (a swat sets its own)
     const by = n > 1 ? `the ${b.foes[0].name}'s group` : `the ${b.foe.name}`;
     if (b.foe.interior && this.inside) {
       this.interiorWon(b, lvl);
     } else if (b.foe.rare) {
       this.rareBounty(b.foe);
       this.dropLoot(Math.max(1, tierCap(lvl)), 'Treasure of the ' + b.foes[0].name);
-    } else if (hash(g.seed, g.totalKills, 77) % 1000 < 10 * (0.75 + 0.5 * perk(g, 2)) * (1 + 0.25 * (n - 1))) {
+    } else if (hash(g.seed, g.totalKills, 77) % 1000 < 10 * (0.75 + 0.5 * perk(g, 2)) * (1 + 0.25 * (n - 1)) * (wild ? WILD_LOOT : 1)) {
       // FF pacing: found gear is rare (0.75% a battle, +0.5% per loot perk); the Armory is the main source.
       // A bigger group is likelier to drop something (+25% per extra member).
       this.dropLoot(lootTier(lvl, hash(g.seed, g.totalKills, 3)), `Dropped by ${by}`);
@@ -7921,7 +7940,7 @@ export class World {
     this.explorer.mark(s.poi.id, Date.now());
     const out = walk(s.entry.p, s.entry.f, 2.5);
     this.jump(this.chart.blocked(out.p) ? s.entry.p : out.p, s.entry.f);
-    this.nextEnemy = this.clock + 3;
+    this.nextEnemy = this.clock + LULL_ARRIVE;
     this.manualUntil = 0;
     this.signals.save();
   }
