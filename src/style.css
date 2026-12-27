@@ -53,8 +53,7 @@ h1, h2, p { margin: 0; }
   white-space: nowrap;
 }
 .stat strong { font: 700 var(--fs-m)/1 var(--font); letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; min-width: 0; }
-.xp-cell strong { color: var(--xp); }
-.stat:not(.xp-cell) strong { color: var(--gold); }
+.stat strong { color: var(--gold); }
 /* Purple Gems (t378u): a compact counter that opens the gem shop. */
 :root { --gem: #c89cff; }
 button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: inherit; color: inherit; }

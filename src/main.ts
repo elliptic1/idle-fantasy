@@ -676,7 +676,6 @@ function hudDest() {
 function refreshHud() {
   analytics.tick(world.cameraMode);   // [analytics] playtime, rollups, snapshots (cheap; throttled inside)
   noteLevelUps();
-  byId('xp').textContent = format(game.xpTotal);
   showGold();
   byId('gem-count').textContent = format(gemCount(game));
   // Todd 2026-12-11: no idle XP where the lands are far below the party (no level cap: the falloff).
@@ -2797,7 +2796,6 @@ function collectAway() {
   banner.addEventListener('animationend', () => {
     banner.remove();
     if (held) { hudGold.release(held, performance.now(), game.gold); showGold(); }
-    pulseStat('xp');
     if (p.gold > 0 || found.length) pulseStat('gold');
   }, { once: true });
 }
