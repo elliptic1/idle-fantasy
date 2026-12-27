@@ -25,7 +25,7 @@ function settle(b: P.BattleView) { for (let k = 0; k < 240; k++) tick(b); }
 
 type Panel = { label: string; b: P.BattleView | null; mark?: number };
 let shot = 0;
-const COLS = 3, ROWS = sheet === 'lantern' ? 5 : 4;
+const COLS = 3, ROWS = sheet === 'lantern' ? 5 : sheet === 'ready' ? 7 : 4;
 const c = document.getElementById('c') as HTMLCanvasElement;
 c.width = COLS * PW * 2 * S; c.height = ROWS * (PH + 12) * 2 * S;
 const out = c.getContext('2d')!;
@@ -92,6 +92,20 @@ if (sheet === 'lantern') {
     for (let i = 0; i < 4; i++) { ctx.setTransform(3, 0, 0, 3, 60 + i * 80, 460); setBase(ctx, 2); P.drawHeroFacing(ctx as never, g, i, i === 3 ? 'up' : i === 2 ? 'left' : i === 1 && face === 'down' ? 'right' : face, 1); }
     out.drawImage(off, 0, TOP * 2, PW * 2, PH * 2, cx, cy + 24 * S, PW * 2 * S, PH * 2 * S);
     out.fillStyle = '#fff'; out.fillText(`walking: ${face}`, cx + 6 * S, cy + 16 * S);
+  }
+} else if (sheet === 'ready') {
+  // Todd 2026-12-27: weapons held out beside the body, ready to fight, not lying across the back
+  const trio = (): P.BattleView => ({ ...lone(), foes: [-1, 0, 1].map(side => ({ look: { size: 2, seed: 7, hue: 260, archetype: 3 }, hp: 90, max: 100, side, fwd: 1.95 })) } as P.BattleView);
+  for (const [jobs, cls] of [[[0, 2, 4, 3], 'a'], [[1, 7, 5, 8], 'b']] as const) {
+    jobs.forEach((j, i) => { g.heroes[i].job = j; });
+    const b = trio(); settle(b);
+    snap({ label: `${cls} ready`, b });
+    for (const hero of [0, 1, 2, 3]) for (const at of hero === 0 || cls === 'a' ? [0.29, 0.36, 0.47] : [0.36]) {
+      const f = trio(); settle(f);
+      P.queueTurn(f, hero, 10, false, null, null, 0);
+      let t = 0; while (t < at) { tick(f); t += DT; }
+      snap({ label: `${name(hero)} +${at}`, b: f });
+    }
   }
 } else if (sheet === 'turn') {
   for (const hero of [1, 2, 3]) for (const [at, what] of [[0.02, 'turning out'], [0.2, 'running home'], [0.42 + 0.03, 'turning in'], [0.42 + 0.12, 'turning in, late']] as const) {

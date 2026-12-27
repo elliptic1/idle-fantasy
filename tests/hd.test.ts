@@ -23,6 +23,13 @@ test('hi-res poses: every id maps to a 1.0 pose, walk has 8 frames, grips stay n
   assert.equal(hdHand(POSE.STRIKE, true)[1], hdHand(POSE.STRIKE)[1] - 3);
 });
 
+test('battle stance: the weapon hand is out beside the body, clear of the widest cloak', () => {
+  for (let i = 0; i < 4; i++) {
+    assert.ok(hdHand(POSE.GUARD + i)[0] >= 7.5);
+    assert.equal(legacyPose(POSE.GUARD + i), 0);
+  }
+});
+
 test('forge: hand-held gear carries hi-res design parameters, the rest does not', () => {
   for (const type of TYPES) for (const level of [1, 9, 60, 300, 1500]) for (const tier of [1, 4, 8]) {
     const it = generate(`hd:${type}`, type, level, tier);

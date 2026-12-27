@@ -60,13 +60,15 @@ export const POSE = {
   /** Ship crew (bigworld/deck.ts): hands on the wheel (and a turn either way); hauling a line hand over
    * hand (2 frames); trimming the sheet (2); a telescope or a sextant to the eye; paddling (4, seated). */
   HELM: 36, HELM_L: 37, HELM_R: 38, HAUL: 39, TRIM: 41, SCOPE: 43, SEXTANT: 44, PADDLE: 45,
+  /** Battle stance (4 breathing frames): feet apart, the weapon arm out beside the body, clear of cape and robe. */
+  GUARD: 49,
 } as const;
 
 /** The 1.0 pose (0-5) closest to any pose id, for the classic 1x sprites. */
 export function legacyPose(p: number): number {
   if (p >= 0 && p <= 5) return p;
   if (p >= POSE.WALK && p < POSE.WALK + 8) return (p - POSE.WALK) >> 1;
-  if (p >= POSE.IDLE && p < POSE.IDLE + 4) return 0;
+  if (p >= POSE.IDLE && p < POSE.IDLE + 4 || p >= POSE.GUARD && p < POSE.GUARD + 4) return 0;
   if (p === POSE.WIND || p === POSE.VICTORY || p === POSE.CHEER) return 4;
   if (p === POSE.HAUL || p === POSE.HAUL + 1 || p === POSE.SCOPE) return 4;
   if (p === POSE.KO || (p >= POSE.SIT && p <= POSE.PADDLE + 3)) return 0;
@@ -120,7 +122,15 @@ function idlePose(i: number): HdPose {
   return P;
 }
 
+function guardPose(i: number): HdPose {
+  const P = idlePose(i);
+  P.fl = { x: -2.8, fwd: 0.5, lift: 0 }; P.fr = { x: 2.8, fwd: -0.3, lift: 0 };
+  P.hr = [8.4, -10.4]; P.hl = [-6.6, -9.6];
+  return P;
+}
+
 function makePose(p: number): HdPose {
+  if (p >= POSE.GUARD && p < POSE.GUARD + 4) return guardPose(p - POSE.GUARD);
   if (p >= POSE.WALK && p < POSE.WALK + 8) return walkPose(p - POSE.WALK);
   if (p >= POSE.IDLE && p < POSE.IDLE + 4) return idlePose(p - POSE.IDLE);
   if (p >= 0 && p <= 3) {
@@ -145,7 +155,7 @@ function makePose(p: number): HdPose {
       break;
     case POSE.STRIKE:
       P.lean = -0.5; P.hdy = -0.5; P.fr = { x: 2.4, fwd: 1, lift: 0.5 }; P.fl = { x: -2.4, fwd: -0.8, lift: 0 };
-      P.hr = [4.6, -15.5]; P.hl = [-6.2, -9.5]; P.sway = 2; P.flare = 1; P.hair = -1.2;
+      P.hr = [7.6, -15]; P.hl = [-6.2, -9.5]; P.sway = 2; P.flare = 1; P.hair = -1.2;
       break;
     case POSE.FOLLOW:
       // the blade has swept through to the low right: body twisted after it, weight on the front foot
@@ -154,7 +164,7 @@ function makePose(p: number): HdPose {
       break;
     case POSE.THRUST:
       P.hdy = -0.5; P.fr = { x: 2.4, fwd: 1, lift: 0 }; P.fl = { x: -2.4, fwd: -0.8, lift: 0 };
-      P.hr = [4.6, -14.5]; P.hl = [-6, -10]; P.sway = 1.5; P.flare = 0.5; P.hair = -1; P.lean = 0.5;
+      P.hr = [7.8, -14.5]; P.hl = [-6, -10]; P.sway = 1.5; P.flare = 0.5; P.hair = -1; P.lean = 0.5;
       break;
     case POSE.FLINCH:
       P.bob = 1; P.lean = 0.5; P.hdx = 0.5; P.hdy = 0.5; P.fl = { x: -2.6, fwd: 0, lift: 0.5 };

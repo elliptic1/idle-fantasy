@@ -481,7 +481,7 @@ export function setVictory(on: boolean) { victoryOn = on; }
 const idleFrame = (t: number) => [0, 1, 2, 1][Math.floor(Math.max(0, t) * 1.6) % 4];
 /** Hi-res body pose for attack progress m of weapon style w (wind-up W, strike S fractions). */
 function attackPose(w: string, m: number, W: number, S: number, throwing: boolean) {
-  if (m >= 0.8) return POSE.IDLE + 1;
+  if (m >= 0.8) return POSE.GUARD + 1;
   switch (w) {
     case 'shoot': case 'strum': return POSE.CAST;
     case 'staff': return m < 0.3 ? POSE.CAST : POSE.THRUST;
@@ -1074,7 +1074,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   let p: number;
   const walkP = (t: number) => hd ? POSE.WALK + walkFrame(t) : Math.floor(Math.max(0, t) * 8) % 4;
-  const idleP = hd ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : 0;
+  const idleP = hd ? (b ? POSE.GUARD : POSE.IDLE) + idleFrame(lastClock + i * 0.37) : 0;
   const cheering = (victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine;
   if (portraitP >= 0) p = portraitP;   // the Hero status screen picks the pose
   else if (portraitP === -2) p = idleP;
@@ -1089,56 +1089,12 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (m >= W && m < 0.6) ctx.translate(0, -1);
   if (i === reachHero && reachK >= 0.95 && !hd) ctx.translate(0, 2);   // kneel at the chest (the hi-res kneel pose lowers itself)
 
-  heroBody(ctx, job, p, dress, false, adult);
-  // Cloak stirring while the party waits in battle: a hem corner lifts now and then.
-  if ((b || portraitP === -2) && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4)) && !reduceMotion) {
-    const hem = cloakHem(dress, job);
-    if (hem) {
-      const ph = Math.sin(clock * 2.3 + i * 1.9);
-      if (ph > 0.55) box(ctx, hem.color, hem.w, hem.bot - 2, 1, 1);
-      else if (ph < -0.55) box(ctx, hem.color, -hem.w - 1, hem.bot - 2, 1, 1);
-    }
-  }
-  // Armour / helm taking a blow: a glint runs across the struck plate.
-  if (flinch && hGuard[i] >= 2) {
-    const u = 1 - r, top = hGuard[i] === 3 ? -22 : -14;
-    ctx.globalAlpha = 0.85 * r;
-    for (let yy = 0; yy < 7; yy++) { const xx = Math.round(-6 + u * 14 - yy * 0.6); if (xx >= -4 && xx < 4) box(ctx, hShine[i], xx, top + yy, 1, 1); }
-    ctx.globalAlpha = 1;
-  }
-  const shieldImg = hasShield ? itemHD(g, i * 3 + 1, res) : null;
-  if (shieldImg && !blocking) {
-    ctx.imageSmoothingEnabled = false;
-    if (hd) {
-      // strapped to the off forearm: it follows the arm through every pose, 1:1 hi-res pixels
-      const [ox, oy] = heroOffHand(p, adult);
-      const u = lamp.at === null ? 1 : ease(clamp((lamp.k - SWAP.shield) / (1 - SWAP.shield), 0, 1));
-      if (u >= 1) ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
-      else {
-        // on the back while the hand holds the lantern, then out round the shoulder onto the arm
-        const by = -7 + (adult ? -3 : 0) + heroBob(p, res), s = 12 + 4 * u, out = Math.sin(u * Math.PI);
-        ctx.drawImage(shieldImg, (ox - 2.5) * u - out * 5 - s / 2, by + (oy - 2.6 - by) * u - out * 5 - s / 2, s, s);
-      }
-    } else ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
-  }
-  // the ring (trinket row) on the off hand, as the walker shows it from every side (2026-12-14)
-  const gem = hd && !shieldImg ? ringGem(g, i) : null;
-  if (gem) { const [ox, oy] = heroOffHand(p, adult); box(ctx, gem, ox - 0.5, oy - 0.5, 1, 1); }
-  // [lights] a lantern in the off hand after dark (the magicians light their staffs instead)
-  const light = lightKindOf(job);
-  if (lamp.at === 'hand' && !blocking) {
-    const [ox, oy] = hd ? heroOffHand(p, adult) : [-9, -13];
-    const u = ease(clamp((lamp.k - SWAP.kneel) / (SWAP.stands - SWAP.kneel), 0, 1));   // down to the ground as the hero kneels
-    drawLantern(ctx, ox + (GROUND_LANTERN[0] - ox) * u, oy + 1 + (GROUND_LANTERN[1] - 6 - oy - 1) * u, clock);
-  }
-  if (dress.rank >= 5) {
-    const tw = Math.floor(clock * 6 + i * 3) % 12;
-    if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);
-  }
-
   // ---- weapon ----
   const [hx, hy] = heroHand(p, adult, res);
-  let angle = 0, offX = 0, offY = 0, show = !prop, smearFrom = 0, smearTo = 0;
+  const guard = p >= POSE.GUARD && p < POSE.GUARD + 4;
+  const pole = !prop && (gearType(g, i * 3) === 'staff' || gearType(g, i * 3) === 'spear');
+  const ready = pole ? -0.42 : -0.3;   // battle stance: a pole nearly upright, a blade angled up and out
+  let angle = guard ? ready : 0, offX = 0, offY = 0, show = !prop, smearFrom = 0, smearTo = 0;
   const tierGlow = TIER_GLOW[clamp(g.gear[i * 3].tier, 1, 7)];
   if (c >= 0) {
     angle = -Math.PI / 4;
@@ -1185,40 +1141,109 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       const A = wf ? wf.arc : 1, back = -2.1 * A, fwd = Math.min(2.1, 1.7 * A);
       if (m < W) angle = back * ease(m / W);
       else if (m < W + S) { const u = snapEase((m - W) / S); angle = back + (fwd - back) * u; smearFrom = back; smearTo = angle; }
-      else angle = fwd - (fwd - 0.2) * ease((m - W - S) / (1 - W - S));
+      else angle = fwd - (fwd - ready) * ease((m - W - S) / (1 - W - S));
       if (wType === 'axe' && m >= W) offY = 1;
       if (wType === 'axe' && m < W) offY = -Math.round(3 * ease(m / W));   // [jobs] overhead wind-up
     }
   } else if (blocking) angle = 0.5;
   else if (p === POSE.VICTORY || p === POSE.CHEER || (cheering && p === 4)) angle = -Math.PI / 4 + (p === POSE.CHEER ? 0.3 : 0);   // blade to the sky
+  // A jab reaches further than the grip slides: the hero lunges the rest of the way with it, so the weapon never leaves the fist.
+  if (b && hd && m >= 0 && (wType === 'spear' || wType === 'dagger' || wType === 'flurry')) {
+    const lunge = Math.min(0, offY + (pole ? 5 : 1));
+    ctx.translate(0, lunge); offY -= lunge;
+  }
+  // Facing the foe the weapon is held out in front: it goes behind the body and the fist closes over
+  // the grip (Todd 2026-12-27). Only a wind-up, tipped back over the shoulder, crosses in front of us.
+  const under = b !== null && hd && angle > -1.2 && angle < 2.1;
+  const light = lightKindOf(job);
+  const drawWeapon = () => {
+    // Hi-res smear frame: the arc the blade sweeps during the strike, in its metal and trail colours.
+    if (hd && show && smearTo > smearFrom) {
+      const trail = wf ? wf.trail : 2;
+      const cols = wf ? (trail >= 2 ? [wf.metal[1], wf.metal[2], wf.trailColor, wf.trailCore] : wf.metal) : ['#6a7896', '#a8b6cc', '#eef4fa', '#ffffff'];
+      ctx.globalAlpha = trail === 0 ? 0.45 : 0.8;
+      smear(ctx, hx + offX, hy + offY, smearFrom, smearTo, cols, wf ? Math.min(1.2, 0.85 + 0.15 * wf.arc) : 1);
+      ctx.globalAlpha = 1;
+    }
+    if (show) {
+      ctx.save();
+      ctx.translate(hx + offX, hy + offY);
+      ctx.rotate(angle);
+      ctx.imageSmoothingEnabled = false;
+      const slide = guard && pole ? 3 : 0;   // a pole is held up the shaft, the butt below the hand
+      ctx.drawImage(weaponImg, -4 - slide, -12 + slide, 16, 16);   // 16 local: a 32 / 48 px hi-res raster (1:1 at hero scale 1 / 1.5), or the 24 px icon
+      if (light === 'staff') drawStaffLight(ctx, 10 - slide, -10 + slide, clock);   // [lights] the staff's head burns after dark
+      ctx.restore();
+    } else if (prop) {
+      // [jobs] bow / harp in hand; the bowstring pulls back during the shot
+      const pull = wType === 'shoot' && m >= 0 && m < 0.45 ? ease(m / 0.45) : 0;
+      drawProp(ctx, prop, hx - 2 + offX, hy + (guard && prop === 'bow' ? 8 : 2) + offY, tierGlow, pull);
+      if (wType === 'strum' && (m >= 0 || c >= 0)) {
+        const u = m >= 0 ? m : c;
+        for (let k = 0; k < 3; k++) {
+          const ny = hy - 14 - ((u * 30 + k * 8) % 18);
+          box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 4 + k * 3, ny, 2, 2);
+          box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 5 + k * 3, ny - 3, 1, 3);
+        }
+      }
+    }
+  };
+  if (under) drawWeapon();
 
-  // Hi-res smear frame: the arc the blade sweeps during the strike, in its metal and trail colours.
-  if (hd && show && smearTo > smearFrom) {
-    const trail = wf ? wf.trail : 2;
-    const cols = wf ? (trail >= 2 ? [wf.metal[1], wf.metal[2], wf.trailColor, wf.trailCore] : wf.metal) : ['#6a7896', '#a8b6cc', '#eef4fa', '#ffffff'];
-    ctx.globalAlpha = trail === 0 ? 0.45 : 0.8;
-    smear(ctx, hx + offX, hy + offY, smearFrom, smearTo, cols, wf ? Math.min(1.2, 0.85 + 0.15 * wf.arc) : 1);
+  heroBody(ctx, job, p, dress, false, adult);
+  // Cloak stirring while the party waits in battle: a hem corner lifts now and then.
+  if ((b || portraitP === -2) && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4) || (p >= POSE.GUARD && p < POSE.GUARD + 4)) && !reduceMotion) {
+    const hem = cloakHem(dress, job);
+    if (hem) {
+      const ph = Math.sin(clock * 2.3 + i * 1.9);
+      if (ph > 0.55) box(ctx, hem.color, hem.w, hem.bot - 2, 1, 1);
+      else if (ph < -0.55) box(ctx, hem.color, -hem.w - 1, hem.bot - 2, 1, 1);
+    }
+  }
+  // Armour / helm taking a blow: a glint runs across the struck plate.
+  if (flinch && hGuard[i] >= 2) {
+    const u = 1 - r, top = hGuard[i] === 3 ? -22 : -14;
+    ctx.globalAlpha = 0.85 * r;
+    for (let yy = 0; yy < 7; yy++) { const xx = Math.round(-6 + u * 14 - yy * 0.6); if (xx >= -4 && xx < 4) box(ctx, hShine[i], xx, top + yy, 1, 1); }
     ctx.globalAlpha = 1;
   }
-  if (show) {
-    ctx.save();
-    ctx.translate(hx + offX, hy + offY);
-    ctx.rotate(angle);
+  const shieldImg = hasShield ? itemHD(g, i * 3 + 1, res) : null;
+  if (shieldImg && !blocking) {
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(weaponImg, -4, -12, 16, 16);   // 16 local: a 32 / 48 px hi-res raster (1:1 at hero scale 1 / 1.5), or the 24 px icon
-    if (light === 'staff') drawStaffLight(ctx, 10, -10, clock);   // [lights] the staff's head burns after dark
-    ctx.restore();
-  } else if (prop) {
-    // [jobs] bow / harp in hand; the bowstring pulls back during the shot
-    const pull = wType === 'shoot' && m >= 0 && m < 0.45 ? ease(m / 0.45) : 0;
-    drawProp(ctx, prop, hx - 2 + offX, hy + 2 + offY, tierGlow, pull);
-    if (wType === 'strum' && (m >= 0 || c >= 0)) {
-      const u = m >= 0 ? m : c;
-      for (let k = 0; k < 3; k++) {
-        const ny = hy - 14 - ((u * 30 + k * 8) % 18);
-        box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 4 + k * 3, ny, 2, 2);
-        box(ctx, k % 2 ? '#fff4c8' : jobs[job].color, hx + 5 + k * 3, ny - 3, 1, 3);
+    if (hd) {
+      // strapped to the off forearm: it follows the arm through every pose, 1:1 hi-res pixels
+      const [ox, oy] = heroOffHand(p, adult);
+      const u = lamp.at === null ? 1 : ease(clamp((lamp.k - SWAP.shield) / (1 - SWAP.shield), 0, 1));
+      if (u >= 1) ctx.drawImage(shieldImg, ox - 10.5, oy - 10.6, 16, 16);
+      else {
+        // on the back while the hand holds the lantern, then out round the shoulder onto the arm
+        const by = -7 + (adult ? -3 : 0) + heroBob(p, res), s = 12 + 4 * u, out = Math.sin(u * Math.PI);
+        ctx.drawImage(shieldImg, (ox - 2.5) * u - out * 5 - s / 2, by + (oy - 2.6 - by) * u - out * 5 - s / 2, s, s);
       }
+    } else ctx.drawImage(shieldImg, -16, -19 - (adult ? 3 : 0) + (p < 4 ? (p & 1) : 0), 16, 16);   // 16 local = 1:1 icon pixels at HERO_SCALE 1.5
+  }
+  // the ring (trinket row) on the off hand, as the walker shows it from every side (2026-12-14)
+  const gem = hd && !shieldImg ? ringGem(g, i) : null;
+  if (gem) { const [ox, oy] = heroOffHand(p, adult); box(ctx, gem, ox - 0.5, oy - 0.5, 1, 1); }
+  // [lights] a lantern in the off hand after dark (the magicians light their staffs instead)
+  if (lamp.at === 'hand' && !blocking) {
+    const [ox, oy] = hd ? heroOffHand(p, adult) : [-9, -13];
+    const u = ease(clamp((lamp.k - SWAP.kneel) / (SWAP.stands - SWAP.kneel), 0, 1));   // down to the ground as the hero kneels
+    drawLantern(ctx, ox + (GROUND_LANTERN[0] - ox) * u, oy + 1 + (GROUND_LANTERN[1] - 6 - oy - 1) * u, clock);
+  }
+  if (dress.rank >= 5) {
+    const tw = Math.floor(clock * 6 + i * 3) % 12;
+    if (tw < 3) box(ctx, '#ffffff', -5 + tw * 4, -16 + tw, 1, 1);
+  }
+
+  if (!under) {
+    drawWeapon();
+    // wound back over the shoulder: the fist still closes over the grip
+    if (b && hd) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(hx + offX - 1.4, hy + offY - 1.2, 2.8, 2.8); ctx.clip();
+      heroBody(ctx, job, p, dress, false, adult);
+      ctx.restore();
     }
   }
   if (wType === 'iai' && m >= 0.3 && m < 0.5) {
