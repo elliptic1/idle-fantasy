@@ -11,6 +11,7 @@ import { fixtureTown } from './helpers/town-fixture';
 import {
   ACTIVITY_COUNT, ACTIVITY_DUR, addRep, castleDecor, castleTitle, chatterLine, cleanRec, cleanTownLife, crierNews, DAILY_TOWN_REWARDS, playActivity, rareMerchantChance,
   rareStall, REP_MAX, REP_TIERS, repDiscount, repTier, restMult, spawnFolk, stepFolk, takeDaily, townActivities, townSecrets, visitRep, type TownRec,
+  REP_GAIN,
 } from '../src/bigworld/town-life';
 
 const noop = () => {};
@@ -366,16 +367,19 @@ test('in a castle: the ruler grants titles by reputation and the royal chest ope
   runVisit(w, W, poi!);
   const rec = g.world!.interiors![poi!.id] as TownRec;
   assert.equal(rec.rc, undefined, 'locked for strangers');
-  assert.ok(rec.rep! <= 1);
-  // A friend: titled, and the chest pays once.
+  assert.ok(rec.rep! <= REP_GAIN.visit + 1, `one for the visit, at most one from a venue a day (${rec.rep})`);
+  // A friend: titled, and the chest pays once. Its own gold is counted: other finds in the castle vary by day.
+  let royal = 0, asked = 0;
+  const open = W.royalChest;
+  W.royalChest = () => { const before = g.gold; asked++; open.call(w); royal += g.gold - before; };
   rec.rep = 16;
-  const gold0 = g.gold;
   runVisit(w, W, poi!);
   assert.equal(rec.tt, 2, 'named Friend of the Crown');
   assert.equal(rec.rc, Math.floor(Date.now() / 86_400_000), 'the chest was opened today');
-  const gold1 = g.gold;
-  assert.ok(gold1 > gold0, 'the royal chest paid');
+  assert.ok(royal > 0, 'the royal chest paid');
+  royal = asked = 0;
   runVisit(w, W, poi!);
-  assert.ok(g.gold - gold1 < (gold1 - gold0) * 0.6, 'and not again the same day');
+  assert.ok(asked > 0, 'the party went by the chest again');
+  assert.equal(royal, 0, 'and not again the same day');
   assert.ok(rec.er || rec.ed !== undefined, 'the ruler gave a royal errand');
 });
