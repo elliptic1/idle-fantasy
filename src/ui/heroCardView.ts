@@ -1,11 +1,9 @@
 // DOM for the chosen hero's card on the Heroes screen (t387u; one at a time above their gear since
-// 2026-12-27). The content comes from heroCards.ts (pure); main.ts passes the action. Layout (2026-12-10: the last line has its own row,
-// so it never covers the HP number or the stats, down to 360 px):
+// 2026-12-27). The content comes from heroCards.ts (pure); main.ts passes the action. Layout (2026-12-27: as few lines as fit, so the
+// Heroes screen never scrolls):
 //   Name  Warrior         Details ›
-//   ♥ ▬▬▬▬▬▬▬▬▬ 52
-//   ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6
-//   Next level  45 / 120 XP   ★ Next ability
-//   ▬▬▬▬▬▬▬▬                   Lv 5: Sunder
+//   ♥ ▬▬▬▬▬▬ 52    ▬▬▬▬ 45 / 120 XP
+//   ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6    ★ Lv 5: Sunder      (the ability wraps to its own line on a narrow phone)
 // Tapping the card opens the Hero detail sheet with every stat and text.
 import { PixelBar, PixelIcon } from './pixel';
 import type { HeroCardModel, HeroXp } from './heroCards';
@@ -21,11 +19,11 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
   return e;
 };
 
-/** "Next level", the XP toward it and its bar. */
+/** The XP toward the next level: its bar and the numbers. */
 function xpMeter(xp: HeroXp, id: string) {
   const box = el('div', 'hc-xp');
   box.id = id;
-  box.append(el('span', 'hc-next-k', 'Next level'), el('span', 'hc-xp-num'), PixelBar('hc-xpbar', 'xp').el);
+  box.append(PixelBar('hc-xpbar', 'xp').el, el('span', 'hc-xp-num'));
   setXpMeter(box, xp);
   return box;
 }
@@ -68,22 +66,20 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
     chip.append(PixelIcon(s.icon), el('b', '', s.text));
     stats.append(chip);
   }
-  body.append(head, hp, stats);
-
-  const acts = el('div', 'hc-acts');
-  // Beside the XP: the next job ability and the level that teaches it.
+  // After the stats: the next job ability and the level that teaches it.
   const next = el('div', 'hc-next');
   next.id = `next-${m.i}`;
   if (m.next) {
     next.title = m.next.label;
     next.setAttribute('aria-label', m.next.label);
-    const words = el('span', 'hc-next-words');
-    words.append(el('span', 'hc-next-k', 'Next ability'), el('span', 'hc-next-v', `${m.next.lv}: ${m.next.name}`));
-    next.append(PixelIcon('star'), words);
+    next.append(PixelIcon('star'), el('span', 'hc-next-v', `${m.next.lv}: ${m.next.name}`));
   } else {
     next.append(el('span', 'hc-next-k', 'All job abilities learned'));
   }
-  acts.append(xpMeter(m.xp, `xp-${m.i}`), next);
-  card.append(body, acts);
+  const meters = el('div', 'hc-meters'), line = el('div', 'hc-line');
+  meters.append(hp, xpMeter(m.xp, `xp-${m.i}`));
+  line.append(stats, next);
+  body.append(head, meters, line);
+  card.append(body);
   return card;
 }

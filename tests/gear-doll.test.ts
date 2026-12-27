@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
-import { dollSlots, dollSpot, slotButton, dollLayout } from '../src/ui/gearDoll';
+import { dollSlots, dollSpot, slotButton } from '../src/ui/gearDoll';
 
 test('every hero shows three slots, each placed by what it is', () => {
   const g = E.newGame(0, 7);
@@ -47,23 +47,4 @@ test('Max at the level cap; found loot offers Equip T<n>', () => {
   g.stash[1] = 4;
   const e = slotButton(g, 1);
   assert.deepEqual([e.kind, e.text, e.disabled], ['equip', 'Equip T4', false]);
-});
-
-test('gear doll: layout packs items beside the hero with no holes', () => {
-  // Weapon + armour + ring: weapon alone on the left (full height), two on the right.
-  const a = dollLayout(['weapon', 'torso', 'accessory']);
-  assert.equal(a.rows, 2);
-  assert.deepEqual(a.cells, [{ col: 1, row: 1, span: 2 }, { col: 3, row: 1, span: 1 }, { col: 3, row: 2, span: 1 }]);
-  // Weapon + cloak on the left (cloak above), helmet alone on the right.
-  const b = dollLayout(['weapon', 'head', 'back']);
-  assert.deepEqual(b.cells, [{ col: 1, row: 2, span: 1 }, { col: 3, row: 1, span: 2 }, { col: 1, row: 1, span: 1 }]);
-  // Every row of every side is covered exactly once.
-  for (const spots of [['weapon', 'offhand', 'back'], ['weapon', 'head', 'torso'], ['weapon', 'offhand', 'accessory']] as const) {
-    const { rows, cells } = dollLayout([...spots]);
-    for (const col of [1, 3]) {
-      const mine = cells.filter(c => c.col === col);
-      if (!mine.length) continue;
-      assert.equal(mine.reduce((n, c) => n + c.span, 0), rows);
-    }
-  }
 });

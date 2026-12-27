@@ -183,7 +183,7 @@ const HINTS_KEY = 'idle-fantasy.hints';
 // Tabs and the page each one selects. The world view is selected whenever no sheet is open.
 const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', map: 'map', quests: 'quests-tab', shop: 'shop', settings: 'settings' };
 const SUBTITLES: Record<string, string> = {
-  heroes: 'Pick a hero to see and upgrade',
+  heroes: '',
   map: 'Places you know of: tap one to find it, then walk or warp',
   quests: 'Story, dailies and the town boards',
   bestiary: 'Every monster you have met, land by land',

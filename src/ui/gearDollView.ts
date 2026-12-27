@@ -1,12 +1,12 @@
 // DOM for the Heroes screen's paper doll (t397u; Heroes and Gear are one screen since 2026-12-27). Pick a
-// hero, read their card, upgrade what they wear. Per hero: the hero in the middle column, items packed down
-// both sides (gearDoll.ts dollLayout).
+// hero, read their card, upgrade what they wear. Per hero: one row, the hero and then their three items, so
+// the whole screen fits a phone without scrolling (Todd 2026-12-27; tools/heroes-fit.mjs measures it).
 // Hero tabs (portraits) on top; swipe the doll left/right to switch heroes. Each slot is a big
 // item picture with its tier ("T3") and level, and one compact button under it: ▲ + gold cost
 // (greyed when unaffordable), "Max", or "Equip T4" for found loot. Tapping the picture opens the
 // item's detail sheet (main.ts).
 import { PixelButton, PixelIcon } from './pixel';
-import { dollLayout, dollSlots, type DollCell, type DollSlot } from './gearDoll';
+import { dollSlots, type DollSlot } from './gearDoll';
 import type { Game } from '../economy';
 
 export interface GearDollDeps {
@@ -34,11 +34,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') 
   return e;
 };
 
-function slotEl(s: DollSlot, at: DollCell, d: GearDollDeps) {
+function slotEl(s: DollSlot, d: GearDollDeps) {
   const box = el('div', `doll-slot doll-${s.spot}`);
   box.id = `row-${s.row}`;
-  box.style.gridColumn = String(at.col);
-  box.style.gridRow = `${at.row} / span ${at.span}`;
   const name = d.gearName(s.row);
   const pic = el('button', 'doll-pic');
   pic.type = 'button';
@@ -80,10 +78,7 @@ export function gearDoll(d: GearDollDeps, hero = current): HTMLElement {
   const me = el('div', 'doll-hero');
   me.append(d.portrait(current));
   doll.append(me);
-  const worn = dollSlots(g, current), lay = dollLayout(worn.map(s => s.spot));
-  me.style.gridColumn = '2';
-  me.style.gridRow = `1 / span ${lay.rows}`;
-  worn.forEach((s, k) => doll.append(slotEl(s, lay.cells[k], d)));
+  doll.append(...dollSlots(g, current).map(s => slotEl(s, d)));
 
   // Swipe to switch heroes (a clear horizontal drag; taps still reach the slots).
   let x0 = 0, y0 = 0, down = false;

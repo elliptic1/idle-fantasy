@@ -37,12 +37,13 @@ test('XP toward the next level, "Max level" at the bound; no level button (Todd 
   assert.deepEqual([heroCardModel(g, 0).xp.text, heroCardModel(g, 0).xp.frac], ['Max level', 1]);
 });
 
-test('Todd 2026-12-10: the XP and next ability sit in their own row (never over the HP or stats)', async () => {
+test('the card is text only: HP and XP share a row, the next ability wraps under the stats when narrow', async () => {
   const { readFileSync } = await import('node:fs');
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
   const rule = (sel: string) => css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
   assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: minmax\(0, 1fr\);/, 'text only (the portrait is on the doll under it), no button column');
-  assert.match(rule('.hc-acts'), /grid-column: 1 \/ -1/, 'the row spans the card under the text');
+  assert.match(rule('.hc-meters'), /grid-template-columns: 1fr 1fr/);
+  assert.match(rule('.hc-line'), /flex-wrap: wrap/, 'never over the stats');
   const ui = readFileSync(new URL('../src/jobs/ui.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(ui, /Job level cap|JL \$\{|Job level up/, 'no job-level chips or buttons (job milestones)');
   assert.match(ui, /PixelModal\('Levels and jobs'\)/);
