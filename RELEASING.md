@@ -30,6 +30,13 @@ Idle Fantasy uses two long-lived release branches:
 5. **App Store: the daily batch.** The iOS build waits in App Store Connect. Every hour on `main`, `scripts/apple-queue.py` checks for the newest succeeded `main` release tag (`build:<code>` / succeeded `release.yml` run on `main`, so `develop` TestFlight builds are never picked) and submits one batch a day at **8 pm New York** once Apple has approved the previous batch.
 6. **Retries.** Every hour, `scripts/store-sync.py` checks the canonical `vX.Y.Z` run on `main` and re-runs failed jobs if needed (up to 24 attempts).
 
+## Browser version
+
+Every push to `main` also publishes the same code to GitHub Pages (`.github/workflows/pages.yml`):
+`docs/` as it is, plus a fresh `npm run build` in `play/` (https://elliptic1.github.io/idle-fantasy/play/).
+The built game is no longer committed under `docs/play`. Pages is set to "GitHub Actions" in the repo
+settings. To republish by hand: `gh workflow run pages.yml --ref main`.
+
 ## Where to look
 
 - GitHub → Actions → **Release**: each run's summary shows whether it is **Internal testing (`develop`)** or **Releasing (`main`)**, its version, build number, and "What's new" text.
