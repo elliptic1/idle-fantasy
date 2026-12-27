@@ -152,7 +152,7 @@ export function jobsStrip(ui: JobsUi): HTMLElement {
     // (No icon: the sparkle read as a "+" next to the number.)
     node('span', 'stat-chip icon-chip', shardText(shardsAvailable(g))),
   );
-  if (at.ok) strip.append(node('span', 'stat-chip on', `Jobs · ${at.town[0].toUpperCase()}${at.town.slice(1)}`));
+  if (at.ok) strip.append(node('span', 'stat-chip jobs-here on', `Jobs · ${at.town[0].toUpperCase()}${at.town.slice(1)}`));
   const help = button('?', 'chip', () => infoDialog(ui));
   help.classList.add('jobs-help');
   help.setAttribute('aria-label', 'What are levels and jobs?');

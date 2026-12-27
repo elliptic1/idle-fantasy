@@ -867,7 +867,7 @@ strong.tappable:hover { color: var(--gold-hi); }
   -webkit-tap-highlight-color: transparent;
 }
 .hero-card:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
-.hc-more { margin-left: auto; flex: none; font: 700 var(--fs-s)/1 var(--font); color: var(--gold-hi); }
+.hc-more { margin-left: auto; flex: none; align-self: stretch; padding: 0 calc(4 * var(--px)); border: 0; background: none; font: 700 var(--fs-s)/1 var(--font); color: var(--gold-hi); text-shadow: var(--text-shadow); cursor: pointer; }
 .hc-body { display: grid; gap: calc(1.5 * var(--px)); min-width: 0; }
 .hc-head { display: flex; align-items: baseline; gap: calc(3 * var(--px)); min-width: 0; }
 .hc-name { font: 700 var(--fs-l)/1.1 var(--font); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -898,26 +898,34 @@ strong.tappable:hover { color: var(--gold-hi); }
 #sheet[data-panel="heroes"] .sheet-head { padding-block: var(--px); }
 #sheet[data-panel="heroes"] #sheet-content { padding-bottom: calc(2 * var(--px)); }
 #sheet[data-panel="heroes"] .pool-bar { margin-bottom: calc(2 * var(--px)); padding-block: var(--px); }
-#sheet[data-panel="heroes"] .armory-banner { grid-template-columns: minmax(0, 1fr) auto; align-items: center; margin: 0 0 calc(2 * var(--px)); padding: 0 0 0 calc(2 * var(--px)); line-height: 1.15; }
-#sheet[data-panel="heroes"] .armory-banner .small { grid-area: 1 / 2 / span 2; padding-inline: calc(3 * var(--px)); }
-#sheet[data-panel="heroes"] .armory-banner strong { font-size: var(--fs-s); }
-#sheet[data-panel="heroes"] .jobs-strip { margin: 0; }
-/* Shorter phones: the armory line without its explanation. */
-@media (max-height: 930px) { #sheet[data-panel="heroes"] .armory-banner small { display: none; } }
+#sheet[data-panel="heroes"] .jobs-strip { margin: 0; gap: calc(1.5 * var(--px)); }
+/* The class-change line shares its row with the "?", cut short if it must be (its window says it all). */
+#sheet[data-panel="heroes"] .cc-chip { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet[data-panel="heroes"] .jobs-help ~ .cc-chip { flex: 1 1 200px; max-width: max-content; }
+/* The hero's picture takes the height that is left. */
+#sheet[data-panel="heroes"] { height: 100%; }
+#sheet[data-panel="heroes"] #sheet-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#sheet[data-panel="heroes"] #sheet-content > * { flex: none; }
+#sheet[data-panel="heroes"] #sheet-content > .doll-wrap { flex: 1 0 auto; }
 @media (max-height: 760px) and (orientation: portrait) {
   #sheet[data-panel="heroes"] .jobs-strip { gap: var(--px) calc(2 * var(--px)); }
-  #sheet[data-panel="heroes"] .doll-tab, #sheet[data-panel="heroes"] .doll-btn { min-height: 38px; }
+  #sheet[data-panel="heroes"] .doll-tab { min-height: 38px; }
 }
 /* The shortest: gold and "Upgrade best" take the title's row (the tab bar already says Heroes), beside the close button. */
-@media (max-height: 700px) and (orientation: portrait) {
+@media (max-height: 760px) and (orientation: portrait) {
   #sheet[data-panel="heroes"] .sheet-head { position: absolute; z-index: 4; top: 0; right: 0; padding: var(--px) calc(4 * var(--px)); border: 0; box-shadow: none; }
   #sheet[data-panel="heroes"] .sheet-titles { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #sheet[data-panel="heroes"] .pool-bar { padding-right: calc(4 * var(--px) + 44px + 3 * var(--px)); }
 }
-/* 640 px tall: no "how much this land teaches" chip (a message says so when the party outgrows a land). */
-@media (max-height: 650px) and (orientation: portrait) { #sheet[data-panel="heroes"] .jobs-strip .icon-chip:first-child { display: none; } }
-/* t397u: the paper doll on the Heroes screen (ui/gearDollView.ts). Hero tabs, the hero's card, then the items where worn. */
-.doll-wrap { margin-bottom: calc(2 * var(--px)); }
+/* Short phones: no "how much this land teaches" chip (a message says so when the party outgrows a
+   land) and no next ability (it is on the hero's own page): the hero needs the room. */
+@media (max-height: 760px) and (orientation: portrait) {
+  #sheet[data-panel="heroes"] .jobs-strip .icon-chip:has(.px-icon), #sheet[data-panel="heroes"] .jobs-here { display: none; }
+  .hc-next { display: none; }
+  #sheet[data-panel="heroes"] .doll-hero { flex-basis: 180px; }
+}
+/* The Heroes screen (ui/gearDollView.ts): hero tabs, the big hero with a tag per item, the picked item's bar, the numbers. */
+.doll-wrap { display: flex; flex-direction: column; min-width: 0; }
 .doll-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(2 * var(--px)); margin-bottom: calc(2 * var(--px)); }
 /* The portrait with the name and level beside it. */
 .doll-tab {
@@ -931,34 +939,37 @@ strong.tappable:hover { color: var(--gold-hi); }
 .doll-tab small { font: inherit; white-space: nowrap; color: var(--xp); font-variant-numeric: tabular-nums; }
 .doll-tab.on { background: #ffd04a22; border-color: var(--gold); color: var(--gold-hi); }
 .doll-tab:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
-.doll {
-  display: grid; gap: calc(2 * var(--px)); touch-action: pan-y;
-  grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center;
-  padding: calc(2 * var(--px)); border: var(--px) solid var(--ink); background: #00000030;
-  box-shadow: inset var(--px) var(--px) 0 #00000055, inset calc(-1 * var(--px)) calc(-1 * var(--px)) 0 #ffffff22;
+.doll-hero {
+  position: relative; flex: 1 0 200px; overflow: hidden; touch-action: pan-y; user-select: none; cursor: pointer;
+  border: var(--px) solid var(--ink); background: #10121e;
 }
-.doll-hero { display: grid; justify-items: center; align-content: center; gap: var(--px); text-align: center; min-width: 0; }
-.doll-hero .portrait { width: 100%; height: auto; aspect-ratio: 1; }
-.doll-slot { display: grid; align-content: start; gap: var(--px); min-width: 0; }
-.doll-pic {
-  position: relative; display: grid; place-items: center; padding: var(--px); aspect-ratio: 1;
-  border: var(--px) solid var(--rar, var(--ink)); background: #10121e99; cursor: pointer;
-  box-shadow: inset 0 0 0 var(--px) #00000066; -webkit-tap-highlight-color: transparent;
+.hs-scene { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.doll-hero .hc-head { position: absolute; z-index: 1; inset: 0 0 auto; padding: 0 0 0 calc(3 * var(--px)); align-items: center; min-height: 32px; background: #0a0c28c0; cursor: default; }
+/* An item's tag, tied by a line to where it is worn (heroStage.ts places it). */
+.doll-slot {
+  position: absolute; z-index: 1; display: grid; justify-items: center; align-content: center; min-width: 48px; min-height: 44px; padding: 0 var(--px);
+  border: var(--px) solid var(--rar, var(--ink)); background: #10121ee0; color: var(--white); cursor: pointer;
+  font: 700 var(--fs-xs)/1.1 var(--font); font-variant-numeric: tabular-nums; -webkit-tap-highlight-color: transparent;
 }
-.doll-pic:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
-.doll-pic .gear { width: 100%; height: auto; aspect-ratio: 1; border: 0; }
-.doll-tier, .doll-lv {
-  position: absolute; padding: 0 var(--px); background: #10121ecc; font: 700 var(--fs-xs)/1.1 var(--font);
-  text-shadow: var(--text-shadow); font-variant-numeric: tabular-nums;
+.doll-slot b { color: var(--rar, var(--white)); }
+.doll-slot .px-icon { display: none; position: absolute; top: calc(-2 * var(--px)); right: calc(-1 * var(--px)); width: calc(5 * var(--px)); height: calc(5 * var(--px)); }
+.doll-slot.can .px-icon { display: block; }
+.doll-slot.on { border-color: var(--gold); background: #5a4a14f0; }
+.doll-slot:focus-visible, .doll-info:focus-visible, .hc-more:focus-visible { outline: var(--px) solid var(--gold); outline-offset: var(--px); }
+.doll-slot.just-forged { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold); }
+/* The picked item: its name opens the details, the button upgrades it. */
+.doll-bar { display: flex; align-items: stretch; gap: calc(2 * var(--px)); margin: calc(2 * var(--px)) 0; }
+.doll-info {
+  flex: 1; display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; padding: 0 calc(2 * var(--px)) 0 0; text-align: left;
+  border: var(--px) solid var(--rar, var(--ink)); background: #10121e99; color: var(--white); cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
-.doll-tier { top: var(--px); left: var(--px); color: var(--rar, var(--white)); }
-.doll-lv { bottom: var(--px); right: var(--px); color: var(--white); }
-.doll-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: var(--px); width: 100%; min-width: 0;
-  padding-inline: var(--px); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums;
-}
-.doll-btn .px-icon { flex: none; width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
-.doll-slot.just-forged .doll-pic { animation: temper .6s steps(4); }
+.doll-info .gear { flex: none; width: 44px; height: 44px; border: 0; }
+.doll-words { display: grid; min-width: 0; }
+.doll-words strong { font: 700 var(--fs-s)/1.2 var(--font); color: var(--rar, var(--white)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doll-words small { font: 400 var(--fs-xs)/1.2 var(--font); color: var(--text-dim); white-space: nowrap; }
+.doll-btn { flex: none; display: grid; justify-items: center; align-content: center; min-width: 88px; min-height: 48px; padding: 0 calc(2 * var(--px)); white-space: nowrap; }
+.doll-cost { display: inline-flex; align-items: center; gap: var(--px); font-size: var(--fs-xs); }
+.doll-cost .px-icon { width: calc(4 * var(--px)); height: calc(4 * var(--px)); }
 .gear-detail .gd-top { display: flex; gap: calc(4 * var(--px)); align-items: center; margin-bottom: calc(3 * var(--px)); }
 .gear-detail .gd-top .gear { flex: none; width: calc(32 * var(--px)); height: calc(32 * var(--px)); border: var(--px) solid var(--ink); }
 .gear-detail .gd-words { display: grid; gap: var(--px); min-width: 0; }
@@ -1074,7 +1085,6 @@ body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opaci
 .fg-stat.same { color: var(--text-dim); }
 .fg-equip { min-width: calc(18 * var(--px)); font-size: var(--fs-xs); }
 .fg-more { justify-self: center; font-size: var(--fs-xs); }
-.doll-hero { position: relative; }
 .fg-pop { position: absolute; left: 50%; top: 20%; z-index: 2; display: grid; justify-items: center; gap: var(--px); transform: translateX(-50%); pointer-events: none; }
 .fg-pop .fg-stat { padding: 0 calc(2 * var(--px)); background: #10121ecc; font-size: var(--fs-s); animation: fg-pop 1.5s steps(8) both; }
 @keyframes fg-pop { 0% { transform: translateY(calc(4 * var(--px))) scale(.6); opacity: 0; } 20% { transform: translateY(0) scale(1.25); opacity: 1; }
@@ -1085,7 +1095,6 @@ body.map-leaving #sheet, body.map-leaving .scrim { opacity: 0; transition: opaci
 .best-note { margin: 0 0 calc(2 * var(--px)); padding: calc(1.5 * var(--px)) calc(2 * var(--px)); border: var(--px) solid var(--gold); background: #ffd04a22;
   font: 700 var(--fs-s)/1.15 var(--font); color: var(--gold-hi); text-align: center; }
 .best-note.same { border-color: var(--ink); background: #00000038; color: var(--text-dim); }
-.doll-slot.just-forged .doll-pic { box-shadow: 0 0 0 calc(2 * var(--px)) var(--gold), inset 0 0 0 var(--px) #00000066; }
 
 /* In-game Update pill (Todd 2026-12-12, Play in-app updates): a small gold pill just under the HUD,
    on the left, below the travel row (where Full Heal / Rally and the goal pins live) and well above

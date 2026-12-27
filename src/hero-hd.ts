@@ -33,6 +33,10 @@ export interface Dress {
   armor?: null | { style: 'chain' | 'scale' | 'plate'; pads: RGB[]; gem: RGB[] | null; spikes: boolean };
   /** Outfit dye (Purple Gems cosmetic, gems.ts DYES): replaces the job's main and accent colours. */
   dye?: { main: string; accent: string };
+  /** The Heroes screen's big picture: the trinket cloak in every job at any tier, wide enough to see from the front. */
+  showCloak?: boolean;
+  /** The same picture, for a hero whose armour slot is a helmet: that helmet (front view) instead of the job's hood or hat. */
+  helm?: boolean;
   /** The Armor row's tier (art.ts heroDress): picks the outfit stage (outfit.ts). Left out: rank does. */
   tier?: number;
   /** Draw the job's finished outfit whatever the rank (NPCs, the title splash): outfit.ts heroLook. */
@@ -384,7 +388,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   // drives the job-specific touches and is -1 until the hero dresses as the job.
   const O = heroLook(realJob, dress);
   const L: JobLook = O.look, job = O.idJob;
-  dress = O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak };
+  if (!dress.showCloak) dress = O.cloak === dress.cloak ? dress : { ...dress, cloak: O.cloak };
   const P = viewPose(p, view);
   const front = view === 'front' || view === 'front3';
   const yaw = yawOf(view), turned = yaw.s !== 0;
@@ -476,7 +480,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
   if (P.ko) { drawKo(); return sprite(b); }
 
   // ---- cape back layer when it billows outward (lining shows behind the body)
-  const cl = dress.cloak && (job === 0 || job === 2) ? dress.cloak : null;
+  const cl = dress.cloak && (dress.showCloak || job === 0 || job === 2) ? dress.cloak : null;
   const hasCape = !!cl || !!L.cape;
   // GB-135: the side view is its own layering (cape and far limbs behind, near limbs in front)
   if (view === 'side') { drawSide(); return sprite(b); }
@@ -1003,9 +1007,9 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   // ================================================================ GB-135 front and side views
 
-  /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals, a 2 px mouth 3 px below. */
+  /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals (the same size on the body at 3x and up), a 2 px mouth 3 px below. */
   function face(cx: number, ey: number, gap: number, mouth = true, one = false) {
-    const ew = (k >= 3 ? 3 : 2) / k, eh = (k >= 3 ? 4 : 3) / k, z0 = b.z;
+    const ew = (k >= 3 ? k : 2) / k, eh = (k >= 3 ? Math.round(k * 4 / 3) : 3) / k, z0 = b.z;
     // 3/4 front: the face sits forward on the turned head; the far eye (screen-right) foreshortens
     b.z = turned ? ZF : z0;
     const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;
@@ -1031,8 +1035,8 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     b.z = ZK;   // all of it hangs behind: turned, it shows beside the body on the side the back faces
     if (hasCape) {
       const body = cl ? b.mat(cl.body) : capeMat;
-      const w = (cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2) + 0.4;
-      const bot = Math.min(-1.6, cl ? T + cl.len + (job === 2 ? 0 : 1) : T + 10.5 + (adult ? 1 : 0));
+      const w = (cl ? (cl.wide ? 6 : job === 2 ? 4.2 : 5.2) : 5.2) + (dress.showCloak && cl ? 2.4 : 0.4);
+      const bot = Math.min(-1.6, dress.showCloak && cl ? T + Math.max(9, cl.len + 1) : cl ? T + cl.len + (job === 2 ? 0 : 1) : T + 10.5 + (adult ? 1 : 0));
       const pts = [-4.4 + lx, T - 0.4, 4.4 + lx, T - 0.4];
       for (let i = 0; i <= 6; i++) { const u = i / 6; pts.push(w - u * w * 2 - P.sway * 0.6, bot + Math.sin(u * Math.PI * 3 + ph) * 0.4 - Math.abs(u - 0.5) * 0.6); }
       b.poly(pts, body, (x, y) => 0.32 - x * 0.04 - (y - T) * 0.01);
@@ -1115,6 +1119,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
     const sw = P.hair, up = P.hairUp;
     const skull = () => b.ell(hx, hy + 0.2, 3.9, 3.9, skin, { bias: 0.08 });
     const eyes = () => face(hx, hy + 1.2, 2.8);
+    if (dress.helm) { helmFront(hx, hy, metal); return; }
     switch (L.head) {
       case 'hair':
         skull(); hairFront(hx, hy, hk === 'none' ? 'spiky' : hk); eyes();

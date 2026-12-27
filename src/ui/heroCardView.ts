@@ -1,7 +1,6 @@
-// DOM for the chosen hero's card on the Heroes screen (t387u; one at a time above their gear since
-// 2026-12-27). The content comes from heroCards.ts (pure); main.ts passes the action. Layout (2026-12-27: as few lines as fit, so the
-// Heroes screen never scrolls):
-//   Name  Warrior         Details ›
+// DOM for the chosen hero's numbers on the Heroes screen (t387u): the banner over their picture and the
+// card under it. The content comes from heroCards.ts (pure); main.ts passes the action.
+//   Mira  Warrior                    Details ›     (banner)
 //   ♥ ▬▬▬▬▬▬ 52    ▬▬▬▬ 45 / 120 XP
 //   ⚔ 6   ⛨ 10   ⏵ 0.91   ◆ 6    ★ Lv 5: Sunder      (the ability wraps to its own line on a narrow phone)
 // Tapping the card opens the Hero detail sheet with every stat and text.
@@ -36,6 +35,19 @@ export function setXpMeter(box: HTMLElement, xp: HeroXp) {
   bar.setAttribute('aria-label', xp.label);
 }
 
+/** The stage's top line: name, job, KO, and the way to the hero's own page. */
+export function heroBanner(m: HeroCardModel, d: HeroCardDeps) {
+  const head = el('div', 'hc-head');
+  head.append(el('strong', 'hc-name', m.name), el('span', 'hc-jobname', m.job));   // (the level is on the hero's tab)
+  if (m.ko) head.append(el('span', 'hc-ko', 'KO'));
+  const more = el('button', 'hc-more', 'Details ›');
+  more.type = 'button';
+  more.setAttribute('aria-label', `${m.name}'s details`);
+  more.addEventListener('click', () => d.open(m.i));
+  head.append(more);
+  return head;
+}
+
 export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   const card = el('div', 'hero-card');
   card.id = `hero-${m.i}`;
@@ -47,11 +59,6 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   card.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); d.open(m.i); } });
 
   const body = el('div', 'hc-body');
-  const head = el('div', 'hc-head');
-  head.append(el('strong', 'hc-name', m.name), el('span', 'hc-jobname', m.job));   // (the level is on the hero's tab)
-  if (m.ko) head.append(el('span', 'hc-ko', 'KO'));
-  head.append(el('span', 'hc-more', 'Details ›'));
-
   const hp = el('div', 'hc-hp');
   const bar = PixelBar('hc-hpbar', 'hp');
   bar.set(m.hp.frac);
@@ -79,7 +86,7 @@ export function heroCard(m: HeroCardModel, d: HeroCardDeps) {
   const meters = el('div', 'hc-meters'), line = el('div', 'hc-line');
   meters.append(hp, xpMeter(m.xp, `xp-${m.i}`));
   line.append(stats, next);
-  body.append(head, meters, line);
+  body.append(meters, line);
   card.append(body);
   return card;
 }

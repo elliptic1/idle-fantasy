@@ -16,7 +16,7 @@ let bad = 0;
 const SIZES = [[448, 997, 52, 24], [412, 915, 48, 24], [390, 844, 47, 34], [360, 740, 24, 24], [360, 640, 24, 0], [375, 667, 20, 0]];
 try {
   const one = async ([width, height, top, bottom]) => {
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2, reducedMotion: height > 950 ? 'reduce' : 'no-preference' });
     page.on('pageerror', e => { bad++; console.error('page error:', e.message); });
     await page.goto(server.resolvedUrls.local[0] + '?qa&hour=12&weather=clear', { timeout: 240000 });
     await page.waitForFunction(() => window.__idle, null, { timeout: 240000 });
@@ -37,7 +37,7 @@ try {
     for (let h = 0; h < 4; h++) {
       await page.locator('.doll-tab').nth(h).click(); await page.waitForTimeout(100);
       await measure('#sheet-content', `Heroes, hero ${h}`);
-      if (!h) await page.screenshot({ path: `${out}/${width}x${height}-heroes.png` });
+      if (!h || process.env.ALL) await page.screenshot({ path: `${out}/${width}x${height}-heroes${h || ''}.png` });
     }
     for (let h = 0; h < 4; h++) {
       await page.locator('.doll-tab').nth(h).click(); await page.locator('.hero-card').click(); await page.waitForTimeout(300);
@@ -45,6 +45,12 @@ try {
       if (!h) await page.screenshot({ path: `${out}/${width}x${height}-details.png` });
       await page.click('.hv-back'); await page.waitForTimeout(200);
     }
+    // An upgrade shows on the hero: the picked item's bar buys it, its tag and picture change.
+    await page.locator('.doll-tab').nth(0).click(); await page.locator('.doll-slot').nth(1).click();
+    const lv = () => page.evaluate(() => window.__idle.game.gear[1].level), was = await lv();
+    await page.click('#buy-1'); await page.waitForTimeout(200);
+    await page.screenshot({ path: `${out}/${width}x${height}-upgraded.png` });
+    if (await lv() !== was + 1 || !await page.locator('#row-1.on.just-forged').count()) { bad++; console.log('BAD ', `${width}x${height}`, 'the picked armor was not upgraded'); }
     // The widest texts: high levels and tiers, big costs, found gear waiting. Found cards may scroll on a short phone.
     await page.evaluate(() => {
       const g = window.__idle.game; g.gold = 123456789;
@@ -53,9 +59,24 @@ try {
     });
     await page.click('#close-sheet'); await page.waitForTimeout(200); await page.click('#heroes'); await page.waitForTimeout(400);
     await page.locator('.doll-tab').nth(0).click(); await page.waitForTimeout(200);
-    if (height > 900) await measure('#sheet-content', 'Heroes, late game with found gear');
+    if (height > 950) await measure('#sheet-content', 'Heroes, late game with found gear');
     for (const sel of ['.doll-tab', '.doll-btn', '.hc-meters', '.hc-line', '.pool-bar']) for (const n of await page.locator(sel).evaluateAll(es => es.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent))) { bad++; console.log('BAD ', `${width}x${height}`, sel, 'cut off:', n); }
+    if (process.env.ALL) for (let h = 1; h < 4; h++) { await page.locator('.doll-tab').nth(h).click(); await page.waitForTimeout(150); await page.screenshot({ path: `${out}/${width}x${height}-late${h}.png` }); }
+    await page.locator('.doll-tab').nth(0).click(); await page.waitForTimeout(150);
     await page.screenshot({ path: `${out}/${width}x${height}-late.png` });
+    // What they wear is on the picture: another tier of any item changes it (no breathing: reduced motion).
+    await page.addStyleTag({ content: '#sheet[data-panel="heroes"] { height: 700px !important; max-height: none !important; }' });
+    if (height > 950) for (let i = 0; i < 12; i++) {
+      const look = async tier => {
+        await page.evaluate(([i, tier]) => { window.__idle.game.gear[i].tier = tier; }, [i, tier]);
+        await page.locator('.doll-tab').nth(Math.floor(i / 3)).click(); 
+        // Painted (a new canvas is 300 wide until then), at the fixed panel height set above (it moves with the HUD behind it).
+        await page.waitForFunction(() => document.querySelector('.hs-scene').width !== 300);
+        return page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelector('.hs-scene').toDataURL())))));
+      };
+      const a = await look(2), same = a === await look(2), b = await look(7);
+      if (!same || a === b) { bad++; console.log('BAD ', `gear ${i}: tier 7 looks like tier 2 on the hero`, { same }); }
+    }
     await page.close();
   };
   // Three phones at a time.

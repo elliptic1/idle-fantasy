@@ -71,7 +71,7 @@ function ellipse(c: CanvasRenderingContext2D, cx: number, cy: number, rx: number
  * The stage backdrop at sprite-pixel resolution (lw x lh), themed by the job colour: a dark hall
  * with an arched, lit window behind the hero, pillars, hanging banners, a tiled floor and a pedestal.
  */
-function paintBackdrop(c: CanvasRenderingContext2D, lw: number, lh: number, cx: number, floor: number, heroW: number, jc: string) {
+export function paintBackdrop(c: CanvasRenderingContext2D, lw: number, lh: number, cx: number, floor: number, heroW: number, jc: string) {
   const horizon = floor - Math.max(10, Math.round(lh * 0.12));
   // Wall: 8 hard bands, darkest at the top (the FF window gradient, tinted by the job).
   for (let b = 0; b < 8; b++) {

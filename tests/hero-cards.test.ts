@@ -41,7 +41,7 @@ test('the card is text only: HP and XP share a row, the next ability wraps under
   const { readFileSync } = await import('node:fs');
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
   const rule = (sel: string) => css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
-  assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: minmax\(0, 1fr\);/, 'text only (the portrait is on the doll under it), no button column');
+  assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: minmax\(0, 1fr\);/, 'text only (the hero is above it), no button column');
   assert.match(rule('.hc-meters'), /grid-template-columns: 1fr 1fr/);
   assert.match(rule('.hc-line'), /flex-wrap: wrap/, 'never over the stats');
   const ui = readFileSync(new URL('../src/jobs/ui.ts', import.meta.url), 'utf8');

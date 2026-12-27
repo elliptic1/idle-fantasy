@@ -69,7 +69,7 @@ const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undef
 import { iconChip, jobsStrip, openJobPicker, refreshJobsWindow, type JobsUi } from './jobs/ui';
 import { mergeLevelUps, type LevelUp } from './levelFloat';
 import { heroCardModel, heroXp } from './ui/heroCards';
-import { heroCard, setXpMeter } from './ui/heroCardView';
+import { heroBanner, heroCard, setXpMeter } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
 import { foundCards, statDeltas } from './ui/foundGear';
 import { applyBestStep, partyLevel, planBestParty } from './economy';
@@ -883,13 +883,6 @@ function setPool(id: string, value: number) {
 }
 
 // ---- Heroes ----------------------------------------------------------------------
-/** One Heroes-screen card (t387u). */
-function heroCardEl(i: number): HTMLElement {
-  return heroCard(heroCardModel(game, i), {
-    open: k => openHero(k),
-  });
-}
-
 /** Redraw the open Heroes screen, and the Hero screen over it, where they are. */
 function redrawHeroes() {
   if (panel === 'heroes') {
@@ -986,8 +979,8 @@ function updateHeroes() {
 }
 
 // ---- Gear (spend gold) -------------------------------------------------------------
-// t397u: a paper doll per hero (ui/gearDollView.ts): items where they are worn, a compact level-up
-// button each (tiers are bought at the armories, t381u); tap an item for its detail sheet.
+// t397u: a big picture per hero (ui/gearDollView.ts), items where they are worn: pick one, upgrade it
+// (tiers are bought at the armories, t381u); its name opens the detail sheet.
 function upgradeRow(i: number) {
   const row = game.gear[i];
   const look = gearLevel(row), from = { ...row }, cost = upgradeCost(i, row);
@@ -1055,7 +1048,8 @@ function dollDeps(): GearDollDeps {
   return {
     game,
     heroName: h => heroNames[h],
-    card: heroCardEl,
+    card: h => heroCard(heroCardModel(game, h), { open: openHero }),
+    banner: h => heroBanner(heroCardModel(game, h), { open: openHero }),
     portrait: heroPortrait,
     gearPicture: i => gearPicture(i),
     gearName: i => gearName(i),
@@ -1089,17 +1083,16 @@ function gearDetail(i: number) {
 }
 
 // ---- t381u: armories are real town shops (bigworld/armories.ts) ----------------------------------
-/** The Heroes screen's pointer to the next armory: where, how far, Tier what. */
-function armoryHint() {
+/** The Heroes screen's pointer to the next armory: a chip that finds it on the map (the walk is in its label). */
+function armoryChip() {
   const next = world.nextArmory();
-  const box = node('div', 'armory-banner');
-  // "Tier 3 armory: Duskport, 2 days' walk" (Todd, 2026-12-11: the main quest leads past each one).
-  const hint = armoryHintText(next, next ? etaSeconds(game.seed, world.pos, next.place.p, 10, partyLevel(game)) : 0);
-  box.append(node('strong', '', hint.title), node('small', '', hint.detail));
-  if (!next) return box;
-  const find = button('Find on Map', 'small', () => { mapSelected = next.place.id; showMap(); });
-  box.append(find);
-  return box;
+  if (!next) return null;
+  const hint = armoryHintText(next, etaSeconds(game.seed, world.pos, next.place.p, 10, partyLevel(game)));
+  const chip = button(`Tier ${next.tier} armory: ${next.place.name} ›`, 'chip', () => { mapSelected = next.place.id; showMap(); });
+  chip.classList.add('stat-chip', 'cc-chip');
+  chip.title = `${hint.title}. ${hint.detail}`;
+  chip.setAttribute('aria-label', `${chip.title} Find on Map`);
+  return chip;
 }
 
 /** Armory shop sheet (FF-style): the keeper's line, NEW on a first visit, Tier N stock for every hero. */
@@ -1157,7 +1150,9 @@ function updateGear() {
   game.gear.forEach((_, i) => {
     const b = document.getElementById(`buy-${i}`) as HTMLButtonElement | null;
     if (b) b.disabled = slotButton(game, i).disabled;
-    document.getElementById(`row-${i}`)?.classList.toggle('best', i === best);
+    const tag = document.getElementById(`row-${i}`);
+    tag?.classList.toggle('best', i === best);
+    tag?.classList.toggle('can', !slotButton(game, i).disabled);
   });
   byId<HTMLButtonElement>('upgrade-best').disabled = bestRun !== null || (best < 0 && !stashed(game).length);
 }
@@ -1270,12 +1265,13 @@ function showHeroes() {
   content.append(top);
   const foundSec = foundGear(foundDeps());   // 2026-12-12: one card per found item (what, who, stat changes)
   if (foundSec) content.append(foundSec);
-  content.append(gearDoll(dollDeps()));   // one hero at a time: the card, then the gear where it is worn
-  content.append(armoryHint());   // t381u: tiers are bought at the armories now
+  content.append(gearDoll(dollDeps()));   // one hero at a time, big, with the gear where it is worn
   // Star Shards, class change and the "?" about levels and jobs. The first chip says how much the lands
   // here still teach (Todd 2026-12-11: no level cap, a falloff).
   const strip = jobsStrip(jobsUi()), here = xpHereInfo(game);
-  strip.prepend(iconChip({ node }, 'up', here.short, here.hint));
+  strip.firstElementChild!.after(iconChip({ node }, 'up', here.short, here.hint));
+  const armory = armoryChip();   // t381u: tiers are bought at the armories now
+  if (armory) strip.prepend(armory);
   content.append(strip);
   updateGear();
   close.focus();
