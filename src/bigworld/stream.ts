@@ -29,8 +29,13 @@ const RECENTER = 16;
  * (a warp, the World Map) rebuilds at once.
  */
 const BG_START = 12, BG_NOW = 32;
-/** Milliseconds of background building per update, so a recentre never stalls a frame. */
-const BUILD_MS = 3;
+/**
+ * Milliseconds of background building per update, so a recentre never stalls a frame. A caller short of frame
+ * time passes less (world.ts: the build then takes more frames); past BG_HURRY it gets this much regardless,
+ * so it is done before BG_NOW would finish it in one long frame.
+ */
+export const BUILD_MS = 3;
+const BG_HURRY = 22;
 const CACHE_MAX = 72;
 
 export interface ChartOptions {
@@ -167,7 +172,7 @@ export class Chart {
         this.back ??= new Chart(this.seed, { size: this.n, props: this.withProps, owner: this.owner ?? this });
         this.next = this.back.steps(p);
       }
-      if (this.next) { this.buildSome(budgetMs); return; }
+      if (this.next) { this.buildSome(off > BG_HURRY ? Math.max(budgetMs, BUILD_MS) : budgetMs); return; }
     }
     const t = tileOf(p);
     const cx = Math.floor(t.i / CHUNK), cy = Math.floor(t.j / CHUNK);

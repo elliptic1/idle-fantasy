@@ -29,7 +29,7 @@ import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type Town
 import { compass, farWords, KIND_WORD, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
 import { track } from './bigworld/track';
-import { Chart, PLAN_WIN, WIN } from './bigworld/stream';
+import { BUILD_MS, Chart, PLAN_WIN, WIN } from './bigworld/stream';
 import { pickFauna, type FaunaPick } from './bigworld/fauna';
 import { placeForRegion } from './bigworld/place';
 import { bookLine, BOOKS_PER_VISIT, READ_SECS, shelvesBy } from './bigworld/books';
@@ -37,7 +37,7 @@ import { isUnknownName, nameKnown, shownName } from './bigworld/known-names';
 import { boatBack, boatFront, drawLandmark, peak, poiSprite, reeds, seaMonster } from './bigworld/sprites';
 import { Heightfield, bearingOf, LANDMARK_VIEW, visibleLandmarks, type SkyLandmark } from './bigworld/skyline';
 import { Ground3D, HI_Q, HW, HH, type FarStruct } from './bigworld/ground3d';
-import { LADDER, newQuality, tuneQuality } from './bigworld/quality';
+import { FRAME_LO, newQuality, tuneQuality } from './bigworld/quality';
 import { seaKey, SEA_KINDS } from './bigworld/sea3d';
 import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, moonlight, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
@@ -1579,7 +1579,9 @@ export class World {
     if (this.opening && this.signals.touchHold) for (const t of [this.revealHeld, ...this.revealQueue.map(r => r.held ?? 0)]) if (t) this.signals.touchHold(t);
     const focus = this.chartFocus();
     this.walkChart.update(focus);
-    this.chart.update(focus);
+    // The next chart is built in the frame's spare time: 3 ms on top of a frame already near its limit dropped it,
+    // about one frame in eight on a walk (Todd 2026-12-27).
+    this.chart.update(focus, this.inside || !(this.perf.peak > FRAME_LO) ? BUILD_MS : 1);
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { if (this.arrival) this.endArrival(); this.updateInside(dt); return; }
     if (!steer) this.arrivalSteered = false;
@@ -6288,7 +6290,7 @@ export class World {
     // second after a turn or a jump, nearer cells first (ground3d.ts FAR_RESERVE_D), each fading in.
     // Only the slowest phones (the last quality rung) compute half as many per frame: a short budget
     // leaves far forest filling in at the horizon as the party walks.
-    this.hf.budget = (sl > 0.05 ? 160 : 96) >> (this.perf.lvl >= LADDER.length - 1 ? 1 : 0);
+    this.hf.budget = (sl > 0.05 ? 160 : 96) >> (this.perf.lvl >= 3 ? 1 : 0);
     reach.far = Math.min(reach.far, 2600);   // the scout camera's extra reach, within the heightfield cache
     this.lively.sync(chart);   // [lively] farms clear their ground before the ground and the props are drawn
     const t0 = performance.now();
@@ -6740,7 +6742,7 @@ export class World {
       if (renderer) try {
         renderer.draw(ctx, { field: { g: g3, chart, cam, h0, structures: !hideStructures, cloud: this.weather.cloud, rain: this.weather.precip === 'snow' ? 0 : this.weather.wet, back: cam.dp - this.levelCamera.dp },
           // Each lantern and staff where it is this frame (findLights); a crew's or a fight's, drawn later, from the last.
-          actors: this.casters, light: this.shadowLight, clock: this.clock, quality: this.perf.lvl, lamps: (litPoints.length ? litPoints : this.lastLit).map(l => lampSpot(cam, l)) });
+          actors: this.casters, light: this.shadowLight, clock: this.clock, quality: Math.min(3, this.perf.lvl), lamps: (litPoints.length ? litPoints : this.lastLit).map(l => lampSpot(cam, l)) });
         shaded = true;
       } catch (err) { fallback(err); }
       if (!shaded) {
@@ -7788,7 +7790,7 @@ export class World {
     const flat = (at: { x: number; y: number }) => [{ x: (at.x - 90) / 18, y: LAMP_H, z: (at.y - 160) / 18 }];
     if (gpu) try {
       const m = logical(ctx);
-      gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:this.perf.lvl, 
+      gpu.draw(ctx,{ battle:true, actors, light, clock:this.clock, quality:Math.min(3, this.perf.lvl), 
         lamps: spell ? flat(spell.ground) : litPoints.length > firstLight ? litPoints.slice(firstLight).map(l => stageLamp(m, l)) : flat({ x: 90, y: 225 }) });
     } catch (err) { fallback(err); }
     if (berth) objs.push({ y: deckY + 0.5, draw: () => fightDeck(true) });   // what swims on this side of the vessel is before it
@@ -9876,7 +9878,7 @@ export class World {
         const at = screen(t.at.x,t.at.y);
         consider(at.x,at.y);
       }
-      try { gpu.draw(ctx,{ actors,light,clock:this.clock,quality:this.perf.lvl,lamps:[{ x:(lamp.x-90)/18, y:LAMP_H, z:(lamp.y-160)/18 }] }); }
+      try { gpu.draw(ctx,{ actors,light,clock:this.clock,quality:Math.min(3, this.perf.lvl),lamps:[{ x:(lamp.x-90)/18, y:LAMP_H, z:(lamp.y-160)/18 }] }); }
       catch (err) { fallback(err); }
       ctx.restore();
     }
