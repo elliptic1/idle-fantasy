@@ -7,8 +7,10 @@ import { BACK, clearance, LookAround, lookCam, lookSky, PITCH_DOWN, PITCH_UP, ra
 import { skyPoint, type SkyView } from '../src/bigworld/celestial';
 import { globePoint, globeView } from '../src/bigworld/starglobe';
 import { LEVEL, scoutCamera } from '../src/bigworld/scoutcam';
+import { freshWorld } from '../src/bigworld/migrate';
+import { harbourAt, harbourById, settleShip } from '../src/bigworld/ports';
 import { camAt, CLOSE, colAt, CX, PARTY_Y, rowAt, VH, VW, ZOOM_CHASE, type Cam } from '../src/bigworld/view3d';
-import { dot, norm, tangent, turn, type V3 } from '../src/bigworld/sphere';
+import { angle, dot, norm, RADIUS, tangent, turn, walk, type V3 } from '../src/bigworld/sphere';
 
 const DEG = Math.PI / 180, DT = 1 / 60;
 const run = (l: LookAround, secs: number, ok = true, each?: () => void) => { for (let t = 0; t < secs; t += DT) { l.step(DT, ok); each?.(); } };
@@ -172,13 +174,34 @@ test('the ground renderer copes with every tilt; looking right up there is only 
   }
 });
 
-test('looking around never turns the party or the camera that follows it', () => {
+for (const how of ['on foot', 'at sea', 'in the airship'] as const) test(`looking around never turns the party or the camera that follows it: ${how}`, () => {
   const walkOf = (looks: boolean) => {
     fakeMs = 0;
     const g = E.newGame(0, 4242);
     E.armoryState(g).visited = E.MAX_TIER;
     const w = new World({ getContext: () => fakeCtx } as never, g, new Proxy({}, { get: () => noop }) as never), W = w as unknown as Record<string, any>;
     W.lastTownVisit = 0;
+    if (how === 'at sea') {   // on the way between two docks (ships-and-ports.test.ts), out of sight of land
+      const seed = 7, a = harbourAt(seed, harbourById(seed, 'dock:100451:100452')!), b = harbourById(seed, 'dock:100453:100452')!, B = harbourAt(seed, b).p;
+      const g7 = E.newGame(0, seed);
+      E.armoryState(g7).visited = E.MAX_TIER;
+      g7.world = freshWorld(seed);
+      g7.world.vehicles = { m: 1, canoe: 1, ship: 1 };
+      const sea = settleShip(seed, walk(a.p, tangent(a.p, B), angle(a.p, B) * RADIUS / 2).p, true, B);
+      assert.ok(sea && 'voyage' in sea, 'at sea');
+      g7.world.p = walk(a.p, tangent(a.p, B), angle(a.p, B) * RADIUS / 2).p; g7.world.f = tangent(g7.world.p, B);
+      g7.world.voyage = sea.voyage; g7.world.dest = { id: 'test:dest', name: 'the island', p: B };
+      return track(new World({ getContext: () => fakeCtx } as never, g7, new Proxy({}, { get: () => noop }) as never), looks);
+    }
+    if (how === 'in the airship') {
+      const to = walk(w.pos, w.heading, 4000).p;
+      g.world!.vehicles = { ...g.world!.vehicles, m: 1, airship: 1 };
+      W.flight = { to, name: 'afar', phase: 1, alt: 1, land: to, route: [to] };
+    }
+    return track(w, looks);
+  };
+  const track = (w: InstanceType<typeof World>, looks: boolean) => {
+    const W = w as unknown as Record<string, any>, from = w.pos;
     const out: number[] = [];
     let drawn = 0, may = 0;
     for (let i = 0; i < 30 * 40; i++) {
@@ -194,6 +217,8 @@ test('looking around never turns the party or the camera that follows it', () =>
       }
       out.push(...w.pos, ...w.heading, ...W.camUp, ...W.bodyUp);
     }
+    assert.ok(how === 'on foot' || (how === 'at sea' ? w.aboard : W.flight), `still ${how}`);
+    assert.ok(angle(from, w.pos) * RADIUS > 5, 'and under way');
     if (looks) assert.ok(may > 600 && drawn >= may - 5, `looked around whenever it may (${drawn} of ${may} frames)`);
     return out;
   };
