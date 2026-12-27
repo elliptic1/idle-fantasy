@@ -1761,7 +1761,7 @@ export class Ground3D {
     const f = c.f, vz = c.vz, ch = c.h, hy = c.hy, ivz = 1 / vz, step = this.step;
     // Adaptive quality: a struggling device draws every 2nd or 3rd hi-res column (still finer than the
     // march's), and at the last rung shades every 2nd row.
-    const hs = step < 3 ? step : 3, rs = step < 3 ? 1 : 2;
+    const rs = step < 3 ? 1 : 2;
     const camX = this.camX, camY = this.camY, fx = this.fx, fy = this.fy, rx = this.rx, ry = this.ry;
     const kD = this.kD, kN = this.kN, gTop = this.gTop, gN = this.gN, gEnd = this.gEnd;
     const hiPx = this.hiPx, frontPx = this.frontPx, hbx = this.hiBox, fbx = this.frontBox, emit = this.emit, px = this.px;
@@ -1770,7 +1770,18 @@ export class Ground3D {
     const nearMax = kD[kN - 1];
     // The highest top of any of them (rows above it are clear past where the column's top already is).
     let topRel = -1e9;
-    for (const st of act) for (const el of st.s.elems) topRel = Math.max(topRel, (el.base - h0) * vz + el.h + el.rh + 1);
+    let closeCanopy = false;
+    for (const st of act) for (const el of st.s.elems) {
+      topRel = Math.max(topRel, (el.base - h0) * vz + el.h + el.rh + 1);
+      if (step !== 1 || closeCanopy || !ghost || st.s.kind !== 'landmark' || el.z0 <= 0) continue;
+      const { d, lat } = this.toCam(st.ox + el.cx, st.oy + el.cy);
+      // A broad overhang in front of the party can make hundreds of rays walk the same
+      // stack of crown and branch surfaces. Use one ray per ground pixel in this view.
+      closeCanopy = d + el.bound > 0 && d - el.bound < ghost.d
+        && (Math.abs(lat) - el.bound) * f < Math.max(d, 0) * (VW / 2)
+        && 2 * el.bound * f > Math.max(d, 0) * (VW / 2);
+    }
+    const hs = closeCanopy ? HI_Q : Math.min(step, 3);
     // Rays start where the tallest of them can first show above the screen's bottom, not where the ground
     // does (kD[0]): a castle wall between the camera and the party rises into view from nearer than the
     // ground, and starting at kD[0] sliced it off there (Todd 2026-12-16: "the camera slices them").
@@ -1792,6 +1803,10 @@ export class Ground3D {
     let sS = -1, sE = -1, sU = 0, sV = 0, sTopT = 0, pYs = 0, pFoot = 0, sPart = 0, sNx = 0, sNy = 0, sSl = 0;
     /** Some structure here has parts hanging over open ground: every write keeps off pixels already drawn. */
     const chk = act.some(st => st.s.lifted);
+    // Overlapping branches revisit long spans that have already been painted. Track coverage
+    // in 32-row blocks so they can jump directly to the next pixel that needs shading.
+    const blocks = Math.ceil(HH / 32);
+    const hiRows = new Uint32Array(blocks), frontRows = new Uint32Array(blocks), ghostRows = new Uint32Array(blocks);
     /** The top row of the last hanging part drawn in this column (its samples step by their own rise, not ytop's). */
     let lastUp = HH;
     /** Rows (logical) the near march's ground covers in front of depth t in this column. */
@@ -1852,34 +1867,51 @@ export class Ground3D {
         tr = rgbOut[0]; tg = rgbOut[1]; tb = rgbOut[2];
       }
       const gh = faint || (ghostCol && t < gD), span = yf - yi;
-      let cc = 0, w = 0;
+      let cc = 0, w = 0, shadedRow = -1;
       for (let row = yi, o = yi * HW + X; row < yf; row++, o += HW) {
-        // Already drawn by what is in front: not worth shading.
-        if (chk && rs === 1 && hiPx[o] && (!gh || frontPx[o])) continue;
-        if (rs === 1 || row === yi || (row & 1) === 0) {
-        let r: number, g: number, b: number;
-        w = 0;
-        if (face) {
-          const h = sTopT - (row + 0.5 - ys) / pph;
-          w = faceAt(h < 0 ? 0 : h);
-          r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
-          if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
-          if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
-          else if (w === 2) { const q = 0.12 + 0.3 * lit; r += (255 - r) * q; g += (255 - g) * q; b += (255 - b) * q; }
-        } else {
-          const k = span > 6 ? 1 - 0.12 * (row - yi) / span : 1;
-          r = tr * k; g = tg * k; b = tb * k;
+        if (chk) {
+          // The ellipse can send adjacent rows to different layers.
+          const block = row >>> 5, mask = faint ? -1 : gh ? ghostRows[block] : 0;
+          const covered = (frontRows[block] & mask) | (hiRows[block] & ~mask);
+          if (covered & (1 << (row & 31))) {
+            const free = ~covered & (-1 << (row & 31));
+            const next = (block << 5) + (free ? 31 - Math.clz32(free & -free) : 32);
+            if (next >= yf) break;
+            o += (next - row - 1) * HW;
+            row = next - 1;
+            continue;
+          }
         }
-        if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
-        cc = pack(r, g, b);
+        // Each pair at reduced quality shares a colour, even if its first row was covered.
+        const sampleRow = rs === 1 ? row : Math.max(yi, row & ~1);
+        if (sampleRow !== shadedRow) {
+          shadedRow = sampleRow;
+          let r: number, g: number, b: number;
+          w = 0;
+          if (face) {
+            const h = sTopT - (sampleRow + 0.5 - ys) / pph;
+            w = faceAt(h < 0 ? 0 : h);
+            r = rgbOut[0]; g = rgbOut[1]; b = rgbOut[2];
+            if (h < 0) { r *= 0.8; g *= 0.8; b *= 0.8; }
+            if (w === 1 && lit > 0) { r += (255 - r) * lit; g += (206 - g) * lit; b += (120 - b) * lit; }
+            else if (w === 2) { const q = 0.12 + 0.3 * lit; r += (255 - r) * q; g += (255 - g) * q; b += (255 - b) * q; }
+          } else {
+            const k = span > 6 ? 1 - 0.12 * (sampleRow - yi) / span : 1;
+            r = tr * k; g = tg * k; b = tb * k;
+          }
+          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
+          cc = pack(r, g, b);
         }
         // (A part hanging over open ground is drawn first: what is under it, or behind it, keeps off it.)
-        if (gh && (faint || ghostAt(X, row))) {
-          if (chk && frontPx[o]) continue;
+        const front = gh && (faint || (chk
+          ? !!(ghostRows[row >>> 5] & (1 << (row & 31)))
+          : ghostAt(X, row)));
+        if (front) {
           frontPx[o] = cc;
           for (let kk = 1; kk < hs; kk++) frontPx[o + kk] = cc;
           if (X < fbx.x0) fbx.x0 = X; if (X + hs > fbx.x1) fbx.x1 = X + hs; if (row < fbx.y0) fbx.y0 = row; if (row >= fbx.y1) fbx.y1 = row + 1;
-        } else { if (chk && hiPx[o]) continue; hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
+        } else { hiPx[o] = cc; for (let kk = 1; kk < hs; kk++) hiPx[o + kk] = cc; }
+        if (chk) (front ? frontRows : hiRows)[row >>> 5] |= 1 << (row & 31);
         if (w && lit > 0.05) {
           // The night glow pass (world.ts drawLavaGlow) reads the ground buffer: the lit pane goes there too.
           const lo = (row / HI_Q | 0) * VW + col, m = (150 * lit * (1 - fk)) | 0;
@@ -1931,6 +1963,16 @@ export class Ground3D {
       gb = mc * KM; gn = gN[mc]; ge = gEnd[mc]; j = -1;
       ytop = HH; fTop = HH; nP = 0; lastRow = VH + 1; lastUp = HH;
       ghostCol = gD > 0 && Math.abs(X + 0.5 - gX) < gRX * 1.27 + 1;
+      if (chk) {
+        hiRows.fill(0);
+        frontRows.fill(0);
+        if (ghostCol) {
+          ghostRows.fill(0);
+          const y0 = Math.max(0, Math.floor(gY - gRY * 1.27));
+          const y1 = Math.min(HH, Math.ceil(gY + gRY * 1.27));
+          for (let row = y0; row < y1; row++) if (ghostAt(X, row)) ghostRows[row >>> 5] |= 1 << (row & 31);
+        }
+      }
       if (inside) {
         // The ray starts inside a footprint (the camera stands in a wall or house): its cut is a face toward the camera, not its roof colour down to the ground.
         const yi = probe(t00);
