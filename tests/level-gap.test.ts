@@ -176,7 +176,8 @@ test('a Lv 18 party in the Lv 1 lands walks on: contacts are "too easy" walk-pas
   assert.ok(r.maxMul > 2 && r.maxMul <= LG.SPEED_MAX + 1e-9, `walk multiplier ${r.maxMul}`);
   assert.equal(r.battleFrames, 0, 'no frame is spent in a stopping fight (rares aside)');
   // Todd 2026-12-13: no XP in it, so no fight and no kill: the party walks past ("too easy").
-  assert.ok(r.easy >= 3, `contacts are walked past as too easy (${r.easy})`);
+  // (At least two in 150 s: wild groups are fewer and further apart since 2026-12-27, it was three.)
+  assert.ok(r.easy >= 2, `contacts are walked past as too easy (${r.easy})`);
   assert.ok(r.fightsStarted - r.swats <= r.rares, `no non-rare fight starts (${r.fightsStarted} started, ${r.swats} nuisance swats, ${r.rares} rares)`);
   assert.ok(r.swats <= Math.ceil(r.easy / 2), `only nuisances are swatted (${r.swats} of ${r.easy})`);
   assert.ok(r.kills >= r.swats, 'a nuisance swat still counts as a kill (quests, bestiary, achievements)');
