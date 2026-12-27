@@ -36,8 +36,12 @@ export class ScoutCam {
   idle = 0;
   private quiet = 0;
   private held = false;
+  /** Levels the airship's altitude holds the view up (0 on foot): zooming in stops here, and the stops count from it. */
+  floor = 0;
+  /** Levels the last rise lost at the high stop, given back on the way down (raise). */
+  private over = 0;
   private mapAsk = false;
-  /** Where the player had the camera before something brought it down (0: nothing to go back to). */
+  /** Where the player had the camera (levels over `floor`) before something brought it down (0: nothing to go back to). */
   private resume = 0;
   private resumeT = 0;
   private busySeen = false;
@@ -53,6 +57,22 @@ export class ScoutCam {
   get stop(): ScoutStop { return this.level < 0.5 ? 'walk' : this.level < 1.5 ? 'hill' : this.level < 2.5 ? 'bird' : this.level < 3.5 ? 'sky' : this.level < 4.5 ? 'high' : 'map'; }
   /** True while the view is off the walking stop (labels, path, beacon fade in from here). */
   get up() { return this.level > 0.02 || this.goal > 0; }
+  /** Levels the view is pulled out past the airship's own altitude (on foot: the level itself). */
+  get above() { return Math.max(0, this.level - this.floor); }
+  /** True while the view is pulled out past that altitude. */
+  get pulledOut() { return this.above > 0.02 || this.goal > this.floor + 0.02; }
+
+  /** The airship climbs or sinks to `floor` levels: the view goes with it and keeps its distance to the ship. */
+  raise(floor: number) {
+    const d = floor - this.floor;
+    if (!d) return;
+    this.floor = floor;
+    if (this.mapAsk || this.goal > LEVEL.high) return;   // on its way to the map
+    const want = this.goal + this.over + d;
+    this.goal = Math.max(floor, Math.min(LEVEL.high, want));
+    this.over = Math.max(0, want - LEVEL.high);
+    this.level = Math.max(0, Math.min(Math.max(LEVEL.high, this.level), this.level + d));
+  }
   /** 0..1: how much of the hilltop overlays (labels, dotted path) to show. */
   get overlay() { return Math.max(0, Math.min(1, (this.level - 0.55) / 0.4)); }
   /** 0..1: how far the map's terrain has faded in over the world past the high stop (mapfade.ts). */
@@ -62,7 +82,7 @@ export class ScoutCam {
   nudge(delta: number, held = true) {
     if (this.lock > 0) return;
     this.mapAsk = false;   // asked again when the fingers lift
-    this.goal = Math.max(0, Math.min(LEVEL.map, this.goal + delta));
+    this.goal = Math.max(this.floor, Math.min(LEVEL.map, this.goal + delta)); this.over = 0;
     this.idle = 0; this.quiet = 0; this.held = held; this.resume = 0;   // the player's own choice now
   }
   /** A pinch spread change, as the chase zoom reads it (`f` < 1 fingers together = pull out = climb). */
@@ -71,20 +91,22 @@ export class ScoutCam {
   release() { this.held = false; this.settle(); }
   /** Go straight to a stop (tests, the map's return). */
   set(stop: ScoutStop, instant = false) {
-    this.goal = LEVEL[stop]; this.idle = 0; this.held = false;
+    this.goal = Math.max(this.floor, LEVEL[stop]); this.over = 0; this.idle = 0; this.held = false; this.mapAsk = false;
     if (instant) this.level = this.goal;
   }
 
   /** Down to walking for something the player should watch (a charge, a scene); back up once it is over. */
   dropFor() {
-    if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal))); this.resumeT = 0; this.busySeen = false; }
+    if (this.goal > this.floor) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal) - this.floor)); this.resumeT = 0; this.busySeen = false; }
     this.set('walk');
   }
 
   private settle() {
     if (this.handoff.wantsMap(this.goal)) { this.goal = LEVEL.map; this.mapAsk = true; }
-    else this.goal = Math.round(Math.min(LEVEL.high, this.goal));
+    else this.goal = this.settled();
   }
+  /** The stop nearest the goal; in the airship the stops count up from its altitude. */
+  private settled() { return this.goal >= LEVEL.high ? LEVEL.high : Math.min(LEVEL.high, this.floor + Math.round(this.goal - this.floor)); }
 
   /**
    * Advance by dt. `battle`: a fight is on (the view drops back to walking). `steering`: the player
@@ -93,14 +115,14 @@ export class ScoutCam {
   step(dt: number, o: { battle?: boolean; steering?: boolean } = {}) {
     this.lock = Math.max(0, this.lock - dt);
     if (o.battle) {
-      if (this.goal > 0) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal))); this.goal = 0; this.mapAsk = false; this.held = false; }
+      if (this.goal > this.floor) { this.resume = Math.max(this.resume, Math.round(Math.min(LEVEL.high, this.goal) - this.floor)); this.goal = this.floor; this.mapAsk = false; this.held = false; }
       this.busySeen = true; this.resumeT = 0;
     } else if (this.resume > 0 && (this.busySeen || (this.resumeT += dt) >= RESUME_WAIT)) {
-      this.goal = this.resume; this.resume = 0; this.busySeen = false; this.idle = 0;
+      this.goal = Math.min(LEVEL.high, this.floor + this.resume); this.resume = 0; this.busySeen = false; this.idle = 0;
     }
     if (!this.held) {
       this.quiet += dt;
-      if (this.quiet >= SETTLE && !this.mapAsk && (this.goal !== Math.round(this.goal) || this.goal === LEVEL.map)) this.settle();
+      if (this.quiet >= SETTLE && !this.mapAsk && (this.goal !== this.settled() || this.goal === LEVEL.map)) this.settle();
     }
     if (this.level >= 0.5 && !this.held && !o.steering && !this.mapAsk) this.idle += dt; else this.idle = 0;
     if (this.hold > 0) { this.hold -= dt; return; }

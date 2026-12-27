@@ -427,16 +427,46 @@ test('zooming in during flight brings the crew closer and stays below scout view
   W.takeOff(to, 'Far Meadow', to, [to]);
   w.update(0.25, 0);
   assert.equal(W.scout.goal, 1);
-  const farScale = W.airFrame(0.42).scale;
+  for (let i = 0; i < 16; i++) w.update(0.25, 0);
+  const farScale = W.airFrame().scale;
 
   w.zoomBy(8, true);
   w.scoutRelease();
   for (let i = 0; i < 10; i++) w.update(0.25, 0);
   w.draw();
-  assert.equal(W.scout.goal, 0);
-  assert.ok(W.airFrame(w.camera.heroScale).scale >= farScale * 2);
+  assert.ok(W.scout.goal === W.scout.floor && W.scout.above < 0.01, 'down to the ship, which keeps its altitude');
+  assert.ok(W.airFrame().scale >= farScale * 2);
   for (const hero of W.heroAt) {
     assert.ok(hero.x > 12 && hero.x < 168 && hero.y > 80 && hero.y < 290, 'crew stays inside the close view');
   }
   assert.equal(w.zoomLevel, 0, 'airship zoom leaves the walking preference alone');
+});
+
+test('the altitude slider: higher shrinks the land and not the ship, pinching leaves it alone, landing comes back down', () => {
+  const { g, w, W } = liveWorld();
+  assert.equal(w.altitude, null, 'nothing to set on foot');
+  const to = walk(w.pos, w.heading, 1800).p;
+  g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
+  W.takeOff(to, 'Far Meadow', to, [to]);
+  const at = (a: number) => {
+    w.setAltitude(a);
+    for (let i = 0; i < 30; i++) w.update(0.25, 0);
+    w.draw();
+    return { px: w.camera.f / w.camera.dp, ...W.airFrame(), paces: w.altitude!.paces };
+  };
+  const low = at(0), usual = at(0.4), high = at(1);
+  assert.ok(low.px > usual.px * 2 && usual.px > high.px * 2, 'the land falls away');
+  assert.ok(low.paces * 2 < usual.paces && usual.paces * 2 < high.paces, `${low.paces} < ${usual.paces} < ${high.paces} paces`);
+  assert.ok(Math.abs(high.scale - low.scale) < 0.01, 'the ship keeps its size');
+  assert.ok(high.lift > low.lift && high.shadowScale < low.shadowScale / 2, 'far over its little shadow');
+  w.zoomBy(4, true); w.scoutRelease();
+  assert.equal(w.altitude!.paces, high.paces);
+  at(1);
+  assert.ok(Math.abs(W.scout.level - W.scout.floor) < 0.01 && W.scout.floor === 3, 'zooming in never lowers it');
+  W.flight.land = w.pos; W.flight.route = [w.pos]; W.flight.checked = true; W.flight.phase = 2;
+  for (let i = 0; i < 40; i++) { W.nextEnemy = 1e9; w.update(0.25, 0); W.battle = null; }
+  assert.equal(W.flight, null);
+  assert.equal(w.altitude, null);
+  assert.equal(W.scout.floor, 0);
+  assert.equal(W.scout.goal, 0, 'the walking view again');
 });

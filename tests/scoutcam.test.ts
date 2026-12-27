@@ -132,3 +132,28 @@ test('leaving the map any way but the pinch back in: the walking view at once, n
   s.step(1 / 60);
   assert.equal(s.level, 0); assert.equal(s.up, false);
 });
+
+test('the airship\'s altitude lifts the view, keeps its distance to the ship, and gives it all back on landing', () => {
+  const s = new ScoutCam();
+  s.set('hill', true);
+  s.raise(1.2);
+  assert.ok(Math.abs(s.level - 2.2) < 1e-9 && Math.abs(s.above - 1) < 1e-9);
+  run(s, 2);
+  assert.ok(Math.abs(s.level - 2.2) < 1e-9, 'an altitude between two stops holds');
+  s.nudge(-3); s.release(); run(s, 3);
+  assert.equal(s.level, 1.2, 'zooming in stops at the ship\'s own altitude');
+  s.nudge(2); s.release(); run(s, 3);
+  s.raise(3); run(s, 1);
+  assert.equal(s.level, 4, 'never past the high stop');
+  assert.equal(s.takeMap(), false, 'and climbing never opens the map');
+  s.raise(0); run(s, 3);
+  assert.equal(s.level, 2, 'back to the view it had');
+});
+
+test('touching down while a pinch asks for the map: the camera still comes all the way down', () => {
+  const s = new ScoutCam();
+  s.raise(1.2); s.nudge(4); s.release(); run(s, 0.1);
+  s.raise(0.3); s.set('walk');   // landed; the last of the altitude eases off after
+  s.raise(0.1); s.raise(0); run(s, 3);
+  assert.equal(s.goal, 0); assert.equal(s.level, 0);
+});
