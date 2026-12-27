@@ -22,7 +22,7 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
 import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
@@ -139,6 +139,7 @@ import { JOBS } from './jobs/data';
 import { allHome, archeOf, callHome, homeSecs, planVisit, regroup, stepMates, type FindEvent, type Mate } from './bigworld/companions';
 import { Drift, Squad } from './bigworld/squad';
 import { CHEST_R, footprint, Sidestep, type Obstacle, type Pt } from './bigworld/sidestep';
+import { LavaBank } from './bigworld/lava-bank';
 import { HaulRig, type HaulPose } from './bigworld/haul';
 import { HULL, Seaway, type Hazard } from './bigworld/seaway';
 import { alongside, atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
@@ -892,6 +893,8 @@ export class World {
   private readonly feet: Obstacle[] = [];
   private readonly stepBase: Pt[] = [0, 1, 2, 3].map(() => ({ x: 0, y: 0 }));
   private readonly stepAt: Pt[] = [];
+  /** Keeps the heroes on the party's side of a lava bank (lava-bank.ts). */
+  private readonly lavaBank = new LavaBank();
   /** When the heroes' feet (stepAt) were last placed (clock), for the contact rule (contact.ts). */
   private stepAtT = -1;
   private readonly bodies: Obstacle[] = [];
@@ -3947,7 +3950,12 @@ export class World {
     const i = this.cellOf(p);
     return i < 0 ? WaterKind.Land : this.waterNow().map.kind[i] as WaterKind;
   }
-  private depthAt(p: V3) { const i = this.cellOf(p); return i < 0 ? 0 : this.waterNow().map.depth[i]; }
+  private depthAt(p: V3) {
+    const i = this.cellOf(p), wc = this.walkChart;
+    // A ford in the lava fields is a causeway of cooled basalt (ground3d.ts): nothing to wade in.
+    if (i < 0 || (wc.tiles[i] === Tile.Ford && wc.palA[i] === BIOME.Lava)) return 0;
+    return this.waterNow().map.depth[i];
+  }
   private get lakeBoat() { return has(this.vehicles, 'canoe') || has(this.vehicles, 'ship'); }
 
   /** Open ocean at p that the party cannot sail across yet. */
@@ -5852,7 +5860,7 @@ export class World {
   private glowCanvas: HTMLCanvasElement | null = null;
   private glowImg: ImageData | null = null;
   /**
-   * Lava fields (2026-12-12): the night tint dims everything, but lava and glowing fissures give off
+   * Lava fields (2026-12-12): the night tint dims everything, but lava and its banks give off
    * light. Their pixels (Ground3D.emit) are added back over the tint, so lava glows in the dark and
    * lights whatever stands in front of it. Nothing to do by day or with no lava in view.
    */
@@ -6645,6 +6653,8 @@ export class World {
             this.sidestep.off[i].x = feetAt[i].x - this.stepBase[i].x; this.sidestep.off[i].y = feetAt[i].y - this.stepBase[i].y;
           });
         } else this.haulRig.release();
+        // Nobody walks on lava: the heroes, and the sled's front, keep to the party's side of its bank.
+        this.lavaBank.hold(pull.length ? [...feetAt, this.haulPose.front] : feetAt, pc.x, pc.y, hx, hy, dt, this.lavaNear(pc), this.lavaAt);
         // Arrival (t400u): the heroes walk to their spots before the landmark, fixed in the world, and turn to it.
         const site = arr ? this.arrivalSite : null, gather = site ? arr!.gather : 0, mid = site ? chart.toChart(site.p) : null;
         const strolling = gather > 0.01 && gather < 0.99;
@@ -10306,6 +10316,14 @@ export class World {
         ctx.globalAlpha = 1;
       } });
     }
+  }
+
+  /** Lava at a chart point (lava-bank.ts). */
+  private readonly lavaAt = (x: number, y: number) => x >= 0 && y >= 0 && x < WIN && y < WIN && this.chart.tiles[(y | 0) * WIN + (x | 0)] === Tile.Lava;
+  /** Any lava within the heroes' reach of the party? */
+  private lavaNear(pc: { x: number; y: number }) {
+    for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (this.lavaAt(pc.x + x, pc.y + y)) return true;
+    return false;
   }
 
   /**

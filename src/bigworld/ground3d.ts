@@ -56,7 +56,7 @@ const SOFT = new Uint8Array(TILE_KINDS);
 for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Sand, Tile.Marsh, Tile.Mountain, Tile.Cliff, Tile.Quicksand]) SOFT[t] = 1;
 /** Palettes whose water is frozen (polar ice). */
 const ICE = Uint8Array.from(BIOMES, b => b.ice ? 1 : 0);
-/** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, cracks that glow, lava (2026-12-12). */
+/** The lava fields' palette (gen.ts BIOME.Lava): volcanic ground, dark cracks, lava (2026-12-12). */
 const LAVA_PAL = BIOME.Lava;
 /** Rock for the ground texture's rock/scree blend: impassable tiles, but not lava (its banks are ash, not scree). */
 const ROCKY = Uint8Array.from(BLOCKED, (b, t) => t === Tile.Lava || t === Tile.Wall ? 0 : b);
@@ -351,7 +351,7 @@ export class Ground3D {
   readonly img: ImageData;
   readonly px: Uint32Array;
   /**
-   * Per pixel glow 0..255 of the last frame's near ground (lava, glowing fissures, lava banks): the
+   * Per pixel glow 0..255 of the last frame's near ground (lava, lava banks): the
    * World draws it again over the night tint so lava keeps glowing in the dark. emitN: pixels set.
    */
   readonly emit = new Uint8Array(VW * VH);
@@ -901,10 +901,11 @@ export class Ground3D {
         tEmit = Math.round(255 * (1 - crust) * (0.55 + 0.45 * Math.min(1, heat)));
         fk *= 0.35;
       } else if (t === Tile.Ford && palA[idx] === LAVA_PAL) {
-        // A ford of a lava river: stepping stones of cooled basalt with lava glowing between them.
+        // A ford of a lava river: a causeway of cooled basalt, solid all over (Todd 2026-12-27: with lava
+        // glowing between its stones the party seemed to walk on the lava). Only lava itself is orange.
         const st = vnoise(wx * 2.2, wy * 2.2);
-        if (st > 0.47) { v = (n % 5) - 2 + (st > 0.62 ? 8 : 0); r = 58 + v; g = 50 + v; b = 50 + v; }
-        else { const k = 0.5 + 0.5 * Math.sin(clock * 2 + wx + wy); r = 236; g = 70 + 50 * k; b = 18; tEmit = 150; }
+        v = (n % 5) - 2 + (st > 0.62 ? 12 : st > 0.42 ? 4 : -14);
+        r = 74 + v; g = 66 + v; b = 66 + v;
       } else if (ICE[palA[idx]] && (t === Tile.Shallows || t === Tile.Sea)) {
         // Polar ice (climates, 2026-12-14): frozen lakes and shallows, pack ice floes on the open sea,
         // dark water between them. World-anchored and still.
@@ -1089,16 +1090,15 @@ export class Ground3D {
             tEmit = Math.round(70 * k);
           }
           if (d < 40 && t !== Tile.Road && mixc[idx] < 160) {
-            // Fissures: the 0.5 contour of smooth noise (lines, not dots), wide enough to read from the
-            // chase camera, glowing in their middle; only where a broad patch field allows.
+            // Fissures: the 0.5 contour of smooth noise (lines, not dots), only where a broad patch field
+            // allows. The party walks over them, so they are dark cracks with a dull ember deep down: glowing
+            // orange they passed for lava streams with the party on top (Todd 2026-12-27).
             const cw = Math.abs(vnoise(wx * 0.19 + 3.7, wy * 0.19 - 1.9) - 0.5);
             // A finer field breaks the lines into cracks with gaps, so they never read as lava streams.
-            if (cw < 0.042 && vnoise(wx * 0.06 + 11.3, wy * 0.06 + 5.1) > 0.5 && vnoise(wx * 0.5 - 7.1, wy * 0.5 + 2.3) > 0.38) {
-              if (cw < 0.02) {
-                const k = 0.72 + 0.28 * Math.sin(clock * 2.1 + wx * 0.4 - wy * 0.3), hot = 1 - cw / 0.02;
-                r = 210 + 45 * k * hot; g = 70 + 90 * k * hot; b = 22 + 30 * hot;
-                tEmit = Math.max(tEmit, Math.round((120 + 110 * hot) * k));
-                fk *= 0.5;
+            if (cw < 0.03 && vnoise(wx * 0.06 + 11.3, wy * 0.06 + 5.1) > 0.5 && vnoise(wx * 0.5 - 7.1, wy * 0.5 + 2.3) > 0.38) {
+              if (cw < 0.009) {
+                const k = 0.72 + 0.28 * Math.sin(clock * 2.1 + wx * 0.4 - wy * 0.3);
+                r = 84 * k; g = 26 * k; b = 20 * k;
               } else { r *= 0.5; g *= 0.45; b *= 0.45; }
             }
           }
@@ -1115,7 +1115,7 @@ export class Ground3D {
     /** Rock share of the last texel's look (0 grass .. 1 bare rock), and how much of a ledge's rock shows. */
     let tShare = 1, kRock = 0;
     let tFace = false, tH = 0, tPal = 0, tFk = 0, tTid = 0, tRock = false, tRoad = false, tD = 0, tWx = 0, tWy = 0, tHs = 0;
-    /** The last texel's glow (0..255): lava, a glowing fissure, a lava bank (night glow pass). */
+    /** The last texel's glow (0..255): lava, a lava bank (night glow pass). */
     let tEmit = 0;
     /** The last texel's snow rule (line, jitter, floor) and snow colour, for the face painted below it. */
     let tSnow = false, tLine = 0, tJit = 0, tSnowMin = 0, tSr = 0, tSg = 0, tSb = 0;
