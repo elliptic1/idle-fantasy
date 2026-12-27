@@ -1,6 +1,6 @@
-// Front-facing heroes (docs/art-style.md): the party as they look at the camera, for the title
-// splash, the Heroes list portraits and the Hero status screen. The overworld and battles keep
-// the back view (hero-hd.ts); this file never draws a hero from behind.
+// Front-facing heroes (docs/art-style.md) for the title splash sheet (tools/hero-front-sheet.ts).
+// The Heroes screen, the Details page and the portraits draw the world's own hero up close instead
+// (ui/heroFigure.ts, 2026-12-27).
 //
 // The style, in short: chunky 16-bit chibi. A big round head (about as tall as the body below
 // it), solid 2x3 dark eyes, a 2-pixel mouth and no nose, brows or blush. Every part is a flat
@@ -728,69 +728,4 @@ export function buildFront(realJob: number, o: FrontOpts = {}): FrontImage {
   void hop; void sway; void crimson; void cloak;
 
   return { w: R.w, h: R.h, ox: R.ox, oy: R.oy, rgba: R.finish(), hand: hR, off: hL, tip, headY: cy };
-}
-
-// ---------------------------------------------------------------- canvas helpers (browser)
-
-const canvasCache = new Map<string, HTMLCanvasElement>();
-const imageCache = new Map<string, FrontImage>();
-const optKey = (job: number, o: FrontOpts) => [job, o.frame ?? 0, o.blink ? 1 : 0, o.pose ?? 'idle', o.nod ?? 0, o.crouch ?? 0, o.adult ? 1 : 0, o.dress?.key ?? '-', o.weapon ?? '-', o.shield ? 1 : 0].join('|');
-
-/** buildFront, cached. */
-export function frontImage(job: number, o: FrontOpts = {}): FrontImage {
-  const key = optKey(job, o);
-  let img = imageCache.get(key);
-  if (!img) {
-    img = buildFront(job, o);
-    if (imageCache.size > 160) imageCache.delete(imageCache.keys().next().value!);
-    imageCache.set(key, img);
-  }
-  return img;
-}
-
-/** The front sprite as a canvas (cached). Draw it with its feet at (ox, oy). */
-export function frontCanvas(job: number, o: FrontOpts = {}): HTMLCanvasElement {
-  const key = optKey(job, o);
-  let c = canvasCache.get(key);
-  if (c) return c;
-  const img = frontImage(job, o);
-  c = document.createElement('canvas');
-  c.width = img.w; c.height = img.h;
-  const ctx = c.getContext('2d')!;
-  const id = ctx.createImageData(img.w, img.h);
-  id.data.set(img.rgba);
-  ctx.putImageData(id, 0, 0);
-  if (canvasCache.size > 160) canvasCache.delete(canvasCache.keys().next().value!);
-  canvasCache.set(key, c);
-  return c;
-}
-
-/** Bounding box (sprite pixels) of everything drawn, for framing portraits. */
-export function frontBounds(img: FrontImage) {
-  let x0 = img.w, y0 = img.h, x1 = -1, y1 = -1;
-  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) if (img.rgba[(y * img.w + x) * 4 + 3]) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  return { x0, y0, x1, y1 };
-}
-
-/**
- * Paint a hero portrait canvas facing the camera. 'full': the figure in a 48x48 canvas, feet on
- * the bottom row (tall hats and plumes may be cropped at the top). 'bust': head and shoulders in 32x32 (dialogue boxes).
- */
-export function paintFrontPortrait(c: HTMLCanvasElement, job: number, o: FrontOpts = {}, crop: 'full' | 'bust' = 'full') {
-  const img = frontImage(job, o), src = frontCanvas(job, o);
-  const ctx = c.getContext('2d');
-  if (crop === 'bust') {
-    c.width = c.height = 32;
-    if (!ctx) return c;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(src, img.ox - 16, img.oy + img.headY - 15, 32, 32, 0, 0, 32, 32);
-  } else {
-    c.width = c.height = 48;
-    if (!ctx) return c;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(src, 24 - img.ox, 47 - img.oy);
-  }
-  return c;
 }

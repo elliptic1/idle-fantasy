@@ -1,22 +1,18 @@
 // The big hero on the Heroes screen (Todd 2026-12-27: "a big, detailed picture of my hero ... showing me
 // the armor and the weapon and the helmet on them"). The hero faces us wearing what they have equipped,
-// drawn by the world's own renderer (art.ts walker) at RES pixels per unit, then scaled by a whole number
-// so it stays crisp. Each item has a tag (gearDollView.ts) tied by a line to where it is worn; tapping the
+// drawn by heroFigure.ts, then scaled in half steps
+// (whole ones made one hero half the size of the next). Each item has a tag (gearDollView.ts) tied by a line to where it is worn; tapping the
 // tag or the item on the hero picks it, and a change to an item flashes there.
-import { heroDress, heroKit, POSE, walker } from '../art';
-import { gearType, type Game } from '../economy';
-import { hdOffGrip, hdGrip } from '../hero-hd';
+import type { Game } from '../economy';
+import { hdOffGrip, hdGrip, POSE } from '../hero-hd';
 import { jobOf } from '../jobs/data';
 import { isPromoted } from '../jobs/state';
-import { setBase } from '../projection';
 import type { DollSpot } from './gearDoll';
+import { drawFigure, figureSpace, RES } from './heroFigure';
 import { sparkAt, sparkBurst, type Spark } from './heroReveal';
 import { stageScale } from './heroStats';
-import { rarityOf } from '../treasure';
 import { paintBackdrop } from './heroView';
 
-/** Backing pixels per sprite unit (the world draws heroes at 2, fights at 3). */
-const RES = 4;
 /** The sprite canvas in units, and where the feet sit in it. */
 const W = 52, H = 54, FX = 26, FY = 50;
 const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -46,23 +42,7 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
   const art = mk(W * RES, H * RES), wash = mk(W * RES, H * RES);
   const adult = isPromoted(g, i), job = g.heroes[i].job, spots = tags.map(t => wornAt(t.spot, adult));
 
-  const worn = heroDress(g, i), dress = { ...worn, key: `${worn.key}|stage`, showCloak: true, helm: gearType(g, i * 3 + 1) === 'helmet' && !worn.santa };
-  const kit = { ...heroKit(g, i), light: undefined }, band = rarityOf(g.gear[i * 3 + 2].tier).color;   // (no lantern: it would hang over the off hand's item)
-  const drawHero = (frame: number) => {
-    const c = art.getContext('2d', { willReadFrequently: true })!;
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.clearRect(0, 0, art.width, art.height);
-    c.setTransform(RES, 0, 0, RES, FX * RES, FY * RES);
-    setBase(c, RES);
-    walker(c, job, 'down', null, { ...kit, dress, adult, pose: POSE.IDLE + frame });
-    if (kit.ring) {
-      // The world's ring is one speck of gem; up close it is a band in its rarity's colour with the gem on it.
-      const [x, y] = hdOffGrip(POSE.IDLE + frame, adult, 'front');
-      for (const [color, dx, dy, w, h] of [['#10121e', -1.25, -0.5, 2.5, 1.25], [band, -1, -0.25, 2, 0.75], ['#10121e', -0.75, -1, 1.5, 1.75], [kit.ring, -0.5, -0.75, 1, 1.25]] as const) {
-        c.fillStyle = color; c.fillRect(x + dx, y + dy, w, h);
-      }
-    }
-  };
+  const drawHero = (frame: number) => drawFigure(figureSpace(art, FX, FY), g, i, frame);
   drawHero(0);
   // The drawn bounds size and centre the hero.
   let x0 = art.width, y0 = art.height, x1 = 0;
@@ -78,7 +58,7 @@ export function heroStage(stage: HTMLElement, g: Game, i: number, tags: StageTag
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     // The name sits above the hero, the tags beside them.
     const heroH = FY * RES - y0, mid = (x0 + x1) / 2 - FX * RES;
-    k = stageScale(canvas.width, canvas.height - 34 * dpr, x1 - x0, heroH, 0.84, 0.93);
+    k = stageScale(canvas.width, canvas.height - 34 * dpr, x1 - x0, heroH, 0.84, 0.93, 0.5);
     lw = Math.ceil(canvas.width / k); lh = Math.ceil(canvas.height / k);
     const cx = Math.round(lw / 2 - mid * 0.8);   // the weapon reaches out to the left: the body stands right of the middle
     ox = cx - FX * RES;

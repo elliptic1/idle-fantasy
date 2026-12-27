@@ -3,10 +3,10 @@
 // style: a Dragoon leaps off the stage, a thief vanishes in smoke, a bard plays. The first tap shows the
 // signature; after that a shuffled deck plays every move once before any comes round again.
 //
-// Pure (no canvas): moveAt() is the body at time t, moveFx() the little pixels around it. party.ts
-// drawHeroPortrait draws the body, heroView.ts places it on the stage and draws the pixels.
+// Pure (no canvas): moveAt() is the body at time t, moveFx() the little pixels around it. ui/heroFigure.ts
+// draws the body, heroView.ts places it on the stage and draws the pixels.
 import type { Anim } from '../jobs/data';
-import type { FrontPose } from '../hero-front';
+import type { MovePose } from '../hero-hd';
 import type { Sfx } from '../audio';
 
 export type SharedMove = 'attack' | 'victory' | 'wave' | 'jump' | 'twirl' | 'bow' | 'dance' | 'laugh' | 'flex' | 'doze' | 'toss' | 'baton' | 'love';
@@ -14,7 +14,7 @@ export type MoveId = SharedMove | `job:${Anim}`;
 
 /** The body for one frame. Distances in sprite px. */
 export interface MoveFrame {
-  pose: FrontPose;
+  pose: MovePose;
   /** Idle-breath frame (0-3): cloth and hair sway. */
   frame: number;
   /** Eyes closed. */
@@ -48,7 +48,7 @@ interface Move {
 }
 
 /** Bend, spring to `h`, bend on landing. */
-const hop = (t: number, h: number, pose: FrontPose): Partial<MoveFrame> => {
+const hop = (t: number, h: number, pose: MovePose): Partial<MoveFrame> => {
   if (t < 0.2) return { crouch: Math.round(3 * span(t, 0, 0.15)) };
   if (t < 0.75) return { pose, stow: true, angle: UP, lift: Math.round(arc(span(t, 0.2, 0.75)) * h) };
   return { crouch: Math.round(3 * (1 - span(t, 0.8, 1))) };

@@ -2,8 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GLYPHS, MOVE_IDS, MoveDeck, moveAt, moveFx, movesFor, moveSounds, moveTime } from '../src/ui/heroMoves';
-import { buildFront } from '../src/hero-front';
 import { JOBS } from '../src/jobs/data';
+
+// Pix.canvas() draws through a 2D canvas: a stand-in that keeps the ImageData.
+(globalThis as any).document ??= { createElement: () => { const c: any = { width: 0, height: 0, getContext: () => ({ createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }), putImageData: (img: any) => { c.img = img; } }) }; return c; } };
+const { buildHeroHD, movePose } = await import('../src/hero-hd');
+const { JOB_OUTFIT_GIRL } = await import('../src/art');
 
 const steps = Array.from({ length: 101 }, (_, k) => k / 100);
 const seeded = (s: number) => () => (s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9 >>> 0) / 4294967296;
@@ -51,11 +55,17 @@ test('effects use known glyphs and sane opacity; reduced motion keeps the hero i
   }
 });
 
-test('no pose a move uses runs off the sprite, for any job, child or grown-up', () => {
-  const poses = new Map(MOVE_IDS.flatMap(id => steps.map(t => { const { pose, nod, crouch } = moveAt(id, t); return [`${pose}|${nod}|${crouch}`, { pose, nod, crouch }] as const; })));
-  for (let j = 0; j < JOBS.length; j++) for (const adult of [false, true]) for (const o of poses.values()) {
-    const img = buildFront(j, { ...o, adult, weapon: JOBS[j].look.prop ?? null });
-    for (let y = 0; y < img.h; y++) for (const x of [0, img.w - 1]) assert.equal(img.rgba[(y * img.w + x) * 4 + 3], 0, `${JOBS[j].name} ${JSON.stringify(o)}`);
-    for (let x = 0; x < img.w; x++) assert.equal(img.rgba[x * 4 + 3], 0, `${JOBS[j].name} ${JSON.stringify(o)}`);
+test('no pose a move uses runs off the sprite, for any job, child or grown-up, and each looks different', () => {
+  const poses = new Set(MOVE_IDS.flatMap(id => steps.map(t => movePose(moveAt(id, t)))));
+  for (let j = 0; j < JOBS.length; j++) for (const adult of [false, true]) {
+    const seen = new Set<string>();
+    for (const p of poses) {
+      const { width: w, height: h, data } = (buildHeroHD(j, p, JOB_OUTFIT_GIRL, adult, 2, 'front') as any).c.img;
+      const ink = (x: number, y: number) => data[(y * w + x) * 4 + 3];
+      for (let y = 0; y < h; y++) assert.ok(!ink(0, y) && !ink(w - 1, y), `${JOBS[j].name} pose ${p}: off the side`);
+      for (let x = 0; x < w; x++) assert.ok(!ink(x, 0), `${JOBS[j].name} pose ${p}: off the top`);
+      seen.add(data.join());
+    }
+    assert.ok(seen.size > poses.size * 0.8, `${JOBS[j].name}: ${seen.size} pictures for ${poses.size} poses`);
   }
 });

@@ -66,7 +66,53 @@ export const POSE = {
   HELM: 36, HELM_L: 37, HELM_R: 38, HAUL: 39, TRIM: 41, SCOPE: 43, SEXTANT: 44, PADDLE: 45,
   /** Battle stance (4 breathing frames): feet apart, the weapon arm out beside the body, clear of cape and robe. */
   GUARD: 49,
+  /** From here up: the Heroes screens' tap moves (movePose below packs pose, sway, blink, nod and crouch into the id). */
+  MOVE: 64,
 } as const;
+
+/**
+ * Where the hands go in a tap move (ui/heroMoves.ts), facing the camera: the weapon hand (screen-left)
+ * and the off hand, in units from the feet; `wide`: feet apart. Hands stay inside the sprite (13 units each way).
+ */
+const MOVE_HANDS = {
+  idle: { w: [-5.4, -8.6], o: [5.5, -8.4] },
+  raise: { w: [-7.6, -18.5], o: [5.5, -8.4] },
+  strike: { w: [-7.8, -8.5], o: [5.8, -9.5], wide: true },
+  cheer: { w: [-7, -21], o: [7, -21] },
+  wave: { w: [-5.4, -8.6], o: [6.8, -21] },
+  waveOut: { w: [-5.4, -8.6], o: [9.2, -18.5] },
+  wide: { w: [-9.8, -12], o: [9.8, -12] },
+  clasp: { w: [-1.3, -9.6], o: [1.3, -9.6] },
+  strum: { w: [-2.8, -10.4], o: [2.6, -7.6] },
+  /** The same two with a bow or harp in hand: it stays at the side, clear of the face, and the free hand plucks it. */
+  pluck: { w: [-6.4, -8.6], o: [-1, -10] },
+  pluckLow: { w: [-6.4, -8.6], o: [0.4, -7.4] },
+  flex: { w: [-8.2, -16], o: [8.2, -16], wide: true },
+  danceL: { w: [-8.2, -18.5], o: [8, -8.5], wide: true },
+  danceR: { w: [-8, -8.5], o: [8.2, -18.5], wide: true },
+  punchL: { w: [-2.8, -10.4], o: [10.5, -11.8], wide: true },
+  punchR: { w: [-10.5, -11.8], o: [2.8, -10.4], wide: true },
+} satisfies Record<string, { w: [number, number]; o: [number, number]; wide?: boolean }>;
+export type MovePose = keyof typeof MOVE_HANDS;
+const MOVE_NAMES = Object.keys(MOVE_HANDS) as MovePose[];
+
+/** The pose id of one frame of a tap move: `nod` 0-5 (head lowered), `crouch` 0-3 (knees bent), `frame` 0-3 (cloth and hair sway). */
+export function movePose(o: { pose: MovePose; frame: number; blink: boolean; nod: number; crouch: number }): number {
+  return POSE.MOVE + (((MOVE_NAMES.indexOf(o.pose) * 4 + o.frame) * 2 + (o.blink ? 1 : 0)) * 6 + o.nod) * 4 + o.crouch;
+}
+function unpackMove(id: number): HdPose {
+  const take = (n: number) => { const v = id % n; id = Math.floor(id / n); return v; };
+  const crouch = take(4), nod = take(6), blink = take(2), frame = take(4), name = MOVE_NAMES[id];
+  const h: { w: [number, number]; o: [number, number]; wide?: boolean } = MOVE_HANDS[name];
+  // still poses breathe; the big ones only sway
+  const P = idlePose(frame), down = crouch * 0.75;
+  if (name !== 'idle') P.breath = 0;
+  P.bob = down; P.hdy = nod * 0.6; P.blink = blink === 1;
+  if (h.wide || crouch) { P.fl = { x: -2.8, fwd: 0, lift: 0 }; P.fr = { x: 2.8, fwd: 0, lift: 0 }; }
+  // poses are kept as seen from behind (viewPose mirrors them): the weapon hand is on the right there
+  P.hr = [-h.w[0], h.w[1] + down]; P.hl = [-h.o[0], h.o[1] + down];
+  return P;
+}
 
 /** The 1.0 pose (0-5) closest to any pose id, for the classic 1x sprites. */
 export function legacyPose(p: number): number {
@@ -92,6 +138,8 @@ export interface HdPose {
   /** Secondary motion: cape hem sideways / lift, hair and tails sideways / lift. */
   sway: number; flare: number; hair: number; hairUp: number;
   kneel: boolean; ko: boolean;
+  /** Eyes closed. */
+  blink?: boolean;
 }
 
 const r2 = (v: number) => Math.round(v * 2) / 2;
@@ -134,6 +182,7 @@ function guardPose(i: number): HdPose {
 }
 
 function makePose(p: number): HdPose {
+  if (p >= POSE.MOVE) return unpackMove(p - POSE.MOVE);
   if (p >= POSE.GUARD && p < POSE.GUARD + 4) return guardPose(p - POSE.GUARD);
   if (p >= POSE.WALK && p < POSE.WALK + 8) return walkPose(p - POSE.WALK);
   if (p >= POSE.IDLE && p < POSE.IDLE + 4) return idlePose(p - POSE.IDLE);
@@ -1009,7 +1058,7 @@ export function buildHeroHD(realJob: number, p: number, dress: Dress, adult: boo
 
   /** Eyes and mouth (docs/art-style.md faces): 2 x 3 dark ovals (the same size on the body at 3x and up), a 2 px mouth 3 px below. */
   function face(cx: number, ey: number, gap: number, mouth = true, one = false) {
-    const ew = (k >= 3 ? k : 2) / k, eh = (k >= 3 ? Math.round(k * 4 / 3) : 3) / k, z0 = b.z;
+    const ew = (k >= 3 ? k : 2) / k, eh = P.blink ? 1 / k : (k >= 3 ? Math.round(k * 4 / 3) : 3) / k, z0 = b.z;
     // 3/4 front: the face sits forward on the turned head; the far eye (screen-right) foreshortens
     b.z = turned ? ZF : z0;
     const wOf = (s: number) => (turned && s > 0 ? Math.max(1 / k, ew - 1 / k) : ew) / b.yc;

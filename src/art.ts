@@ -695,9 +695,9 @@ export const walkerPose = (phase: number | null, clock = 0) => phase === null ? 
  * The weapon stays in the hero's right hand: in front from the front and the right, behind the
  * body (on the far side) when walking left.
  */
-export function walker(ctx: Context, job: number, face: Facing, phase: number | null, o: WalkerKit & { dress?: Dress; adult?: boolean; clock?: number; pose?: number } = {}) {
+export function walker(ctx: Context, job: number, face: Facing, phase: number | null, o: WalkerKit & { dress?: Dress; adult?: boolean; clock?: number; pose?: number; /** Raster (default: from the transform, up to 3). */ res?: number } = {}) {
   const j = jobKey(job), adult = !!o.adult, dress = o.dress ?? JOB_OUTFIT;
-  const res = Math.max(2, resOf(ctx));
+  const res = o.res ?? Math.max(2, resOf(ctx));
   const { view, flip } = viewOf(face);
   const p = o.pose ?? walkerPose(phase, o.clock ?? 0);   // pose: any body pose (battle runs, the victory dance)
   const s = heroSprite(j, p, dress, adult, res, view);
@@ -708,11 +708,11 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     walkerGrip.x = flip ? -at[0] : at[0]; walkerGrip.y = at[1];
     if (!o.gear && !o.prop) return;
     ctx.save();
-    ctx.translate(at[0], at[1]);
+    ctx.translate(at[0], at[1] - (sw?.toss ?? 0));
     if (mirror && !o.prop) ctx.scale(-1, 1);   // a bow / harp is held string-out whichever way
     ctx.imageSmoothingEnabled = false;
     if (sw && !o.prop) { sw.trail?.(ctx); ctx.rotate(sw.angle + sw.aim * AIM[view] * (mirror ? -1 : 1)); ctx.translate(-sw.slide, sw.slide); }
-    if (o.prop) drawProp(ctx, o.prop, -2, 6, '#fff6d0', sw?.pull ?? 0);   // carried low, clear of the face
+    if (o.prop) drawProp(ctx, o.prop, o.res && o.prop === 'harp' ? -5 : -2, o.res && o.prop === 'harp' ? 9 : 6, '#fff6d0', sw?.pull ?? 0);   // carried low, clear of the face (the big harp further out in the close-ups)
     else if (sw && !sw.show) { ctx.restore(); return; }
     else ctx.drawImage(gearHD(o.gear!, res, 18), -4.5, -13.5, 18, 18);
     if (o.light === 'staff' && !o.prop) drawStaffLight(ctx, 11, -11, o.clock ?? 0);   // [lights] the staff's head burns after dark
@@ -804,7 +804,7 @@ export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElemen
  * straight thrust it is (`aim` 1: the point goes toward the foe, whichever way that is on screen), how far up
  * the shaft it is held, whether it is in the hand at all, the bowstring's pull, and its trail, drawn at the grip.
  */
-export interface Swing { angle: number; aim: number; slide: number; show: boolean; pull: number; trail?: (ctx: Context) => void }
+export interface Swing { angle: number; aim: number; slide: number; show: boolean; pull: number; /** How far above the hand it flies (a tossed weapon). */ toss?: number; trail?: (ctx: Context) => void }
 /** How far the way a hero faces is turned from straight up the screen, in each view (before mirroring). */
 const AIM: Record<View, number> = { back: 0, back3: -Math.PI / 4, side: Math.PI / 2, front3: Math.PI * 0.75, front: Math.PI };
 /** Where the last walker drawn held its weapon (its own units, feet at the origin). */

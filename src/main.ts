@@ -1,7 +1,7 @@
 import { cycleLight } from './dimensional/mode';
 import { Capacitor } from '@capacitor/core';
 import { xpHereInfo, xpFloatText } from './xphint';
-import { paintFrontPortrait } from './hero-front';
+import { paintJobPortrait, paintPortrait } from './ui/heroFigure';
 import { App } from '@capacitor/app';
 import { cancelAll as cancelNotifications, maybeAsk as askNotifications, notifyState, reschedule as rescheduleNotifications } from './notify';
 import { mainN } from './quests/engine';
@@ -313,14 +313,13 @@ function gearPicture(i: number, row?: Row) {
 }
 
 /**
- * A hero (job) portrait facing the camera (hero-front.ts), feet to head in a 48x48 canvas. dress:
- * the hero's heroDress, so the picture wears what their gear earns (GB-134); left out (the job
- * picker), the job's finished outfit.
+ * A job's portrait facing the camera (the job picker): its finished outfit, or the girls' (`dress`).
  */
 function portrait(job: number, adult = false, dress?: Dress) {
-  return paintFrontPortrait(node('canvas', 'portrait'), job, { adult, dress });
+  return paintJobPortrait(node('canvas', 'portrait'), job, adult, dress);
 }
-const heroPortrait = (h: number) => portrait(game.heroes[h].job, isPromoted(game, h), heroDress(game, h));
+/** Hero h's head and shoulders, wearing what they have equipped. */
+const heroPortrait = (h: number) => paintPortrait(node('canvas', 'portrait'), game, h);
 
 function showNotice(n: Notice) {
   const shown = notices.push(n, performance.now());

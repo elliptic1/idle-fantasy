@@ -440,6 +440,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
   flex: 0 0 auto; width: calc(24 * var(--px)); height: calc(24 * var(--px)); image-rendering: pixelated;
   border: var(--px) solid var(--ink); background: #10143a;
 }
+.portrait:not(.q-portrait) { image-rendering: auto; }   /* drawn at 4x detail, shown smaller */
 .party-row .portrait { height: auto; }
 .row-info { min-width: 0; flex: 1; }
 .row-info small { overflow-wrap: anywhere; }

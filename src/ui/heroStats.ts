@@ -44,7 +44,7 @@ export const bestTier = (g: Game, i: number) => Math.max(...[0, 1, 2].map(k => g
  * Stage layout (device px): the integer scale k (device px per sprite backing px) that makes the
  * hero's drawn bounds ~`widthShare` of the stage width, never taller than `heightShare` of it.
  */
-export function stageScale(stageW: number, stageH: number, boxW: number, boxH: number, widthShare = 0.66, heightShare = 0.78) {
-  const k = Math.floor(Math.min(stageW * widthShare / Math.max(1, boxW), stageH * heightShare / Math.max(1, boxH)));
+export function stageScale(stageW: number, stageH: number, boxW: number, boxH: number, widthShare = 0.66, heightShare = 0.78, step = 1) {
+  const k = step * Math.floor(Math.min(stageW * widthShare / Math.max(1, boxW), stageH * heightShare / Math.max(1, boxH)) / step);
   return Math.max(1, k);
 }

@@ -45,8 +45,6 @@ import type { Sfx } from './audio';
 import type { SpellPlan } from './jobs/vfx/gen';
 import { castFocus, drawOver, drawScorch, drawUnder, PHASE, zoomOf, type CastScene, type P } from './jobs/vfx/render';
 import { PIXEL_FONT } from './ui/font';
-import { frontCanvas, frontImage } from './hero-front';
-import type { MoveFrame } from './ui/heroMoves';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
 import { COMPASS, facingAngle, type Facing } from './walk-facing';
 import { spriteFacing } from './bigworld/facing';
@@ -957,51 +955,6 @@ let tipX = 0, tipY = 0;                   // weapon-tip scratch (hero-local px)
 const P_ARM_L = (p: number) => p === 5 ? 1 : p === 4 ? -6 : [1, 0, -1, 0][p] ?? 0;
 
 // ---- hero ------------------------------------------------------------------------------------
-/** Pose forced by drawHeroPortrait (-1: the normal battle / walk logic; -2: the hi-res idle breath). */
-let portraitP = -1;
-/** Size of the box drawHeroPortrait fills, in sprite px, and where the feet sit inside it. */
-export const PORTRAIT_BOX = { w: 64, h: 64, footX: 32, footY: 58 } as const;
-/**
- * Hero i for the Hero status screen, facing the camera (hero-front.ts, docs/art-style.md): the
- * job's look, armour rank, dye and cloak from heroDress, the equipped weapon and shield icons in
- * hand (bow / harp jobs hold their prop). Draw at the feet origin (PORTRAIT_BOX.footX/footY in a
- * PORTRAIT_BOX-sized canvas at BASE pixels per unit: one sprite pixel per backing pixel). `m` is
- * the frame of a tapped move (ui/heroMoves.ts; the stage applies its lift and dx); without one the hero
- * breathes and blinks.
- */
-export function drawHeroPortrait(ctx: Ctx, g: Game, i: number, clock: number, m: MoveFrame | null = null) {
-  const job = g.heroes[i].job, adult = isPromoted(g, i), dress = heroDress(g, i);
-  const prop = jobOf(job).look.prop ?? null;
-  const shield = gearType(g, i * 3 + 1) === 'shield' && !m?.stow;
-  const still = reduceMotion || !!m;
-  const frame = m ? m.frame : still ? 0 : Math.floor(((clock / 2.2 + i * 0.27) % 1) * 4);
-  const blink = m ? m.blink : !still && (clock + i * 1.3) % 3.7 < 0.13;
-  const opts = { frame, blink, pose: m?.pose, nod: m?.nod, crouch: m?.crouch, adult, dress, weapon: prop, shield: false };
-  const img = frontImage(job, opts), body = frontCanvas(job, opts);
-  const r = resOf(ctx);
-  ctx.save();
-  ctx.scale(1 / r, 1 / r);   // sprite pixels from here on
-  ctx.imageSmoothingEnabled = false;
-  if (!m?.lift) box(ctx, '#00000038', -12, -2, 24, 4);
-  // a turning body, never quite edge-on (it would vanish for a frame)
-  if (m && m.turn !== 1) ctx.scale(Math.abs(m.turn) < 0.2 ? (m.turn < 0 ? -0.2 : 0.2) : m.turn, 1);
-  // the weapon icon behind the body so the fist closes over the grip; mirrored, blade outward
-  if (!prop) {
-    const w = itemHD(g, i * 3, 2);
-    ctx.save();
-    ctx.translate(img.hand[0], img.hand[1] - (m?.toss ?? 0));
-    ctx.scale(-1, 1);
-    ctx.rotate(m?.angle ?? 0);
-    ctx.drawImage(w, -8, -24, 32, 32);
-    ctx.restore();
-  }
-  ctx.drawImage(body, -img.ox, -img.oy);
-  if (shield) {
-    const s = itemHD(g, i * 3 + 1, 2);
-    ctx.drawImage(s, img.off[0] - 14, img.off[1] - 22, 32, 32);
-  }
-  ctx.restore();
-}
 /**
  * The overworld party seen from any side (Todd 2026-12-12, loose camera): `face` is how the hero sits
  * from the camera ('up' = from behind, the usual chase view; 'down' = facing us; 'left' / 'right' side-on,
@@ -1020,7 +973,7 @@ export function probeHero(ctx: Ctx, g: Game, i: number, b: BattleView, clock: nu
   try { drawHero(ctx, g, i, b, clock); } finally { shadowPass = false; }
 }
 export function drawHeroFacing(ctx: Ctx, g: Game, i: number, face: Facing, clock: number) {
-  if (face === 'up' || victoryOn || i === reachHero || portraitP !== -1) { drawHero(ctx, g, i, null, clock); return; }
+  if (face === 'up' || victoryOn || i === reachHero) { drawHero(ctx, g, i, null, clock); return; }
   const adult = isPromoted(g, i), dress = heroDress(g, i);
   const pose = idleOn[i] || clock === 0 ? POSE.IDLE + idleFrame(lastClock + i * 0.37) : POSE.WALK + walkFrame(clock + i / 11);
   box(ctx, '#00000038', -6, -1, 12, 3);
@@ -1064,7 +1017,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   box(ctx, '#00000038', -6, -1, 12, 3);
   if (b && (hpShown <= 0 || (heroDown[i] && heroPending[i] <= 0))) { drawKo(ctx, job, dress, i, adult, weaponImg); return; }
   // GB-136: running to the foe and home again, and the victory dance, turn the hero round.
-  if (hd && portraitP === -1 && i !== reachHero) {
+  if (hd && i !== reachHero) {
     const act = (b || retAge[i] >= 0 ? runAct(i, wType) : null) ?? ((victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine && !swapping ? danceAct(i) : null);
     if (act) {
       drawTurned(ctx, g, i, act, adult, dress, headH);
@@ -1088,9 +1041,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   const walkP = (t: number) => hd ? POSE.WALK + walkFrame(t) : Math.floor(Math.max(0, t) * 8) % 4;
   const idleP = hd ? (b ? POSE.GUARD : POSE.IDLE) + idleFrame(lastClock + i * 0.37) : 0;
   const cheering = (victoryOn || (!!b && b.done > 0 && !turnsBusy(b))) && !mine;
-  if (portraitP >= 0) p = portraitP;   // the Hero status screen picks the pose
-  else if (portraitP === -2) p = idleP;
-  else if (c >= 0) p = 4;
+  if (c >= 0) p = 4;
   else if (m >= 0) p = hd ? attackPose(wType, m, W, S, throwing)
     : wType === 'shoot' || wType === 'strum' ? 4 : m < W && wType !== 'spear' && wType !== 'dagger' && wType !== 'iai' ? 4 : m < 0.8 ? 5 : 0;
   else if (blocking || flinch) p = hd ? (blocking ? POSE.BLOCK : POSE.FLINCH) : 5;
@@ -1223,7 +1174,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
 
   heroBody(ctx, job, p, dress, false, adult);
   // Cloak stirring while the party waits in battle: a hem corner lifts now and then.
-  if ((b || portraitP === -2) && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4) || (p >= POSE.GUARD && p < POSE.GUARD + 4)) && !reduceMotion) {
+  if (b && (p === 0 || (p >= POSE.IDLE && p < POSE.IDLE + 4) || (p >= POSE.GUARD && p < POSE.GUARD + 4)) && !reduceMotion) {
     const hem = cloakHem(dress, job);
     if (hem) {
       const ph = Math.sin(clock * 2.3 + i * 1.9);

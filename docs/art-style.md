@@ -1,5 +1,8 @@
 # Hero art style: front-facing chibi
 
+> Since 2026-12-27 the Heroes screen, the Details page and all portraits draw the world's own hero up
+> close (`src/ui/heroFigure.ts`), wearing the equipped gear. What follows now applies to the title splash.
+
 One style for every hero that looks at the camera: the title splash, the Heroes list portraits,
 the Hero status (detail) screen and quest dialogue portraits. All of them are drawn by one
 renderer, `src/hero-front.ts`, so they cannot drift apart. The overworld and battles keep the back

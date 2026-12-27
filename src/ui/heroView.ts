@@ -1,8 +1,8 @@
 // Hero status screen (Todd: "a status screen like the FF menus"; t295u: "the character bigger, more
 // detail, fill out the empty space"). A full-screen 16-bit window:
 //  - a framed stage filling the top ~45%: a job-themed backdrop (arched window, pillars, tiled floor,
-//    a stone pedestal and floor shadow) with the hero LARGE (~2/3 of the stage width) at an integer
-//    scale of the 2x-backing sprite (party.ts drawHeroPortrait: the same hi-res renderer as the world,
+//    a stone pedestal and floor shadow) with the hero LARGE (~2/3 of the stage width) at a crisp
+//    scale of a 4x sprite (heroFigure.ts, the same picture as the Heroes screen,
 //    so the equipped procedural weapon, shield, helmet, armor, cape and ring all show), a rarity glow
 //    from the best equipped tier and, for Epic and Legendary gear, a shimmer and sparkles. Idle
 //    breathing and cloak stir; tap for a move (heroMoves.ts: the job's signature, then a
@@ -13,15 +13,14 @@
 //    the XP toward the next level (heroes level up by themselves, 2026-12-27), and Change job in a
 //    bar under the scrolling body (v3: always on screen with the hero); after a level or job change the body scrolls back to the stage and heroReveal.ts plays.
 // Everything on the stage is drawn at one pixel grid: the backdrop at sprite-pixel resolution, then
-// the whole stage scaled by the same integer k with nearest-neighbour sampling.
+// the whole stage scaled by the same k (half steps) with nearest-neighbour sampling.
 import { format, heroNames, slots, type Game } from '../economy';
-import { drawHeroPortrait, PORTRAIT_BOX } from '../party';
+import { drawFigure, figureSpace, OLD_PX, RES } from './heroFigure';
 import type { Sfx } from '../audio';
 import { jobOf, rankedName } from '../jobs/data';
 import { isPromoted } from '../jobs/state';
 import { jobTitle, learnedAbilities, milestoneText, upcomingAbilities } from '../jobs/progression';
 import { rarityOf } from '../treasure';
-import { BASE, setBase } from '../projection';
 import { PixelBar, PixelButton, PixelPanel } from './pixel';
 import { heroXp } from './heroCards';
 import { bestTier, heroStats, stageScale } from './heroStats';
@@ -46,8 +45,9 @@ export interface HeroViewDeps {
 }
 
 /** Sprite canvas (backing px) and where the feet sit in it. */
-const AW = PORTRAIT_BOX.w * BASE, AH = PORTRAIT_BOX.h * BASE;
-const FOOT_X = PORTRAIT_BOX.footX * BASE, FOOT_Y = PORTRAIT_BOX.footY * BASE;
+const AW = 56 * RES, AH = 72 * RES, FOOT_X = 28 * RES, FOOT_Y = 68 * RES;   // (room above for a tossed weapon)
+/** Backing px per px of the tap moves' distances, and per dot of their little bitmaps and sparks. */
+const MOVE = RES / OLD_PX, DOT = Math.round(MOVE), GLOW = 2;
 const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---- colour helpers ----------------------------------------------------------------------------
@@ -57,6 +57,12 @@ const mix = (a: string, b: string, t: number) => {
   return '#' + x.map((v, k) => Math.round(v + (y[k] - v) * t).toString(16).padStart(2, '0')).join('');
 };
 const hash = (a: number, b: number) => { let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35); h ^= h >>> 15; return (Math.imul(h, 0x2c1b3c6d) >>> 0) % 1000 / 1000; };
+
+/** A twinkle: one dot, or a small cross. */
+function star(c: CanvasRenderingContext2D, x: number, y: number, cross: boolean) {
+  c.fillRect(x, y, DOT, DOT);
+  if (cross) { c.fillRect(x, y - DOT, DOT, 3 * DOT); c.fillRect(x - DOT, y, 3 * DOT, DOT); }
+}
 
 /** A filled pixel ellipse (row by row, so the edge stays crisp). */
 function ellipse(c: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, color: string) {
@@ -184,14 +190,9 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
   let backKey = '';
 
   const drawSprite = (clock: number, m: MoveFrame | null) => {
-    const a = art.getContext('2d')!;
-    a.setTransform(1, 0, 0, 1, 0, 0);
-    a.clearRect(0, 0, AW, AH);
-    a.setTransform(BASE, 0, 0, BASE, 0, 0);
-    setBase(a, BASE);
-    a.imageSmoothingEnabled = false;
-    a.translate(PORTRAIT_BOX.footX, PORTRAIT_BOX.footY);
-    drawHeroPortrait(a, g, i, clock, m);
+    // At rest the hero breathes and blinks.
+    const frame = reduceMotion ? 0 : Math.floor(((clock / 2.2 + i * 0.27) % 1) * 4);
+    drawFigure(figureSpace(art, FOOT_X / RES, FOOT_Y / RES), g, i, frame, m, !reduceMotion && (clock + i * 1.3) % 3.7 < 0.13);
   };
 
   /** The hero's drawn bounds (backing px) in the idle pose: sets the scale and centring. */
@@ -215,7 +216,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     canvas.style.width = `${devW / dpr}px`; canvas.style.height = `${devH / dpr}px`;
     const heroW = bbox.x1 - bbox.x0, heroH = FOOT_Y - bbox.y0;
     // Leave the banner band at the top and the dots / pedestal at the bottom.
-    k = stageScale(devW, devH * 0.74, heroW, heroH, 0.68, 1);
+    k = stageScale(devW, devH * 0.74, heroW, heroH, 0.68, 1, 0.5);
     lw = Math.ceil(devW / k); lh = Math.ceil(devH / k);
     cx = Math.floor(lw / 2); floor = Math.min(lh - 6, Math.round(lh * 0.86));
     back = mk(lw, lh); comp = mk(lw, lh);
@@ -245,15 +246,15 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       const on = (clock * 0.7 + hash(s, 3)) % 1 < 0.35;
       if (!on) continue;
       c.fillStyle = s % 2 ? '#ffffff' : '#fff1b8';
-      const sx = Math.round(cx + (hash(s, 1) - 0.5) * (bbox.x1 - bbox.x0) * 1.3), sy = Math.round(floor - 10 - hash(s, 2) * (floor - 20) - (clock * 3 * (1 + hash(s, 4))) % 18);
-      c.fillRect(sx, sy, 1, 1);
+      const sx = Math.round(cx + (hash(s, 1) - 0.5) * (bbox.x1 - bbox.x0) * 1.3), sy = Math.round(floor - 10 - hash(s, 2) * (floor - 20) - (clock * 3 * (1 + hash(s, 4))) % 18 * MOVE);
+      star(c, sx, sy, false);
     }
     // Floor shadow under the feet.
-    const mx0 = cx + (m?.dx ?? 0), lift = m?.lift ?? 0;
-    const ox = m?.hidden ? -9999 : mx0 - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y - (fx?.hop ?? 0) - lift;
+    const mx0 = cx + Math.round((m?.dx ?? 0) * MOVE), lift = Math.round((m?.lift ?? 0) * MOVE);
+    const ox = m?.hidden ? -9999 : mx0 - Math.round((bbox.x0 + bbox.x1) / 2), oy = floor - FOOT_Y - Math.round((fx?.hop ?? 0) * MOVE) - lift;
     // It shrinks as a leap takes the hero up.
-    const sw = Math.round((bbox.x1 - bbox.x0) * 0.36 * Math.max(0.35, 1 - lift / 90));
-    if (!m?.hidden) ellipse(c, mx0, floor, sw, 2, 'rgba(8,8,24,0.45)');
+    const sw = Math.round((bbox.x1 - bbox.x0) * 0.36 * Math.max(0.35, 1 - lift / (90 * MOVE)));
+    if (!m?.hidden) ellipse(c, mx0, floor, sw, 5, 'rgba(8,8,24,0.45)');
     // Rarity glow: the silhouette in the best gear's rarity colour, a pixel out all round.
     const tier = bestTier(g, i), rar = rarityOf(tier);
     const sc = sil.getContext('2d')!;
@@ -261,8 +262,8 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     sc.globalCompositeOperation = 'source-in'; sc.fillStyle = rar.color; sc.fillRect(0, 0, AW, AH);
     const pulse = reduceMotion ? 0.55 : 0.42 + 0.22 * Math.sin(clock * 2.4);
     c.globalAlpha = tier >= 3 ? pulse : pulse * 0.6;
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) c.drawImage(sil, ox + dx, oy + dy);
-    if (tier >= 5) { c.globalAlpha = pulse * 0.4; for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx, oy + dy); }
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) c.drawImage(sil, ox + dx * GLOW, oy + dy * GLOW);
+    if (tier >= 5) { c.globalAlpha = pulse * 0.4; for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx * GLOW, oy + dy * GLOW); }
     c.globalAlpha = 1;
     c.drawImage(art, ox, oy);
     if (fx && fx.flash > 0) {
@@ -270,7 +271,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, AW, AH); sc.drawImage(art, 0, 0);
       sc.globalCompositeOperation = 'source-in'; sc.fillStyle = '#fff3b0'; sc.fillRect(0, 0, AW, AH);
       c.globalAlpha = 0.8 * fx.flash;
-      for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx, oy + dy);
+      for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-1, -1], [1, -1], [-1, 1], [1, 1]]) c.drawImage(sil, ox + dx * GLOW, oy + dy * GLOW);
       sc.globalCompositeOperation = 'source-in'; sc.fillStyle = '#ffffff'; sc.fillRect(0, 0, AW, AH);
       c.globalAlpha = 0.9 * fx.flash; c.drawImage(sil, ox, oy);
       c.globalAlpha = 0.28 * fx.flash; c.fillStyle = '#fff6d8'; c.fillRect(0, 0, lw, lh);
@@ -278,10 +279,10 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     }
     // The move's own pixels: notes, hearts, dust, the trail of a cut.
     for (const b of bits) {
-      const rows = GLYPHS[b.g], bx = Math.round(cx + b.x - rows[0].length / 2), by = Math.round(floor + b.y - rows.length / 2);
+      const rows = GLYPHS[b.g], bx = Math.round(cx + b.x * MOVE - rows[0].length * DOT / 2), by = Math.round(floor + b.y * MOVE - rows.length * DOT / 2);
       c.globalAlpha = b.a;
       c.fillStyle = b.color;
-      rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '#') c.fillRect(bx + x, by + y, 1, 1); });
+      rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '#') c.fillRect(bx + x * DOT, by + y * DOT, DOT, DOT); });
     }
     c.globalAlpha = 1;
     if (fx && sparks.length && fx.sparkT >= 0) {
@@ -289,10 +290,10 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       for (const p of sparks) {
         const q = sparkAt(p, fx.sparkT);
         if (!q) continue;
-        const sx = Math.round(mx + q.x), sy = Math.round(my + q.y);
+        const sx = Math.round(mx + q.x * MOVE), sy = Math.round(my + q.y * MOVE);
         c.globalAlpha = Math.min(1, q.a * 1.4);
         c.fillStyle = q.a > 0.7 ? '#ffffff' : p.color;
-        if (p.size > 1) { c.fillRect(sx, sy - 1, 1, 3); c.fillRect(sx - 1, sy, 3, 1); } else c.fillRect(sx, sy, 1, 1);
+        star(c, sx, sy, p.size > 1);
       }
       c.globalAlpha = 1;
     }
@@ -305,7 +306,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
         sh.globalCompositeOperation = 'source-atop';
         sh.fillStyle = tier >= 7 ? 'rgba(255,226,150,0.7)' : 'rgba(255,255,255,0.6)';
         const pos = bbox.x0 - 20 + (bbox.x1 - bbox.x0 + 40) * (ph / 0.4);
-        for (let y = bbox.y0; y < bbox.y1; y++) sh.fillRect(Math.round(pos - (y - bbox.y0) * 0.5), y, 3, 1);
+        for (let y = bbox.y0; y < bbox.y1; y++) sh.fillRect(Math.round(pos - (y - bbox.y0) * 0.5), y, 3 * DOT, 1);
         c.drawImage(shim, ox, oy);
       }
       for (let s = 0; s < 3; s++) {
@@ -314,7 +315,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
         const sx = ox + bbox.x0 + Math.round(hash(s, Math.floor(clock * 0.9 + s / 3)) * (bbox.x1 - bbox.x0));
         const sy = oy + bbox.y0 + Math.round(hash(s + 7, Math.floor(clock * 0.9 + s / 3)) * (bbox.y1 - bbox.y0) * 0.8);
         c.fillStyle = t < 0.15 ? '#ffffff' : rar.color;
-        c.fillRect(sx, sy - 1, 1, 3); c.fillRect(sx - 1, sy, 3, 1);
+        star(c, sx, sy, true);
       }
     }
     const v = canvas.getContext('2d')!;
@@ -382,7 +383,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     setBanner();
     banner.classList.remove('hv-banner-pop'); void banner.offsetWidth; banner.classList.add('hv-banner-pop');
     const jc = jobOf(g.heroes[i].job).color;
-    sparks = reduceMotion ? [] : sparkBurst(26, bbox.x1 - bbox.x0, FOOT_Y - bbox.y0, ['#fff1a0', '#ffd34a', jc, '#a8e8ff'], (rev.t0 | 0) + i);
+    sparks = reduceMotion ? [] : sparkBurst(26, (bbox.x1 - bbox.x0) / MOVE, (FOOT_Y - bbox.y0) / MOVE, ['#fff1a0', '#ffd34a', jc, '#a8e8ff'], (rev.t0 | 0) + i);
     stage.classList.add('hv-revealing');
   };
   /** One frame of the reveal: scroll -> flash -> swap / hop -> sparkles -> words. */
