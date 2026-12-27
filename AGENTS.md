@@ -25,7 +25,7 @@ How to finish a task, on any machine (Mac or Linux):
 
 - `npm test`: only the tests your branch can affect. `npm test -- tests/x.test.ts`: just that file.
   `npm test -- --all`: everything. You don't need `--all` to ship; `promote.sh` runs it before the stores.
-- Test runs and ships take turns, one at a time per machine. "waiting for my turn" is normal, not a hang: run
+- Test runs and ships take turns, two at a time per machine (scripts/test-lock.sh, Todd 2026-12-27). "waiting for my turn" is normal, not a hang: run
   `ship.sh` and long test runs in the background, and don't kill and restart them (that loses your place).
 - `ship.sh` runs the tests itself. Don't run the same ones just before it.
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Ship the committed work in a worktree to develop (internal testing: Play internal track + TestFlight).
 # Usage: scripts/ship.sh [worktree]   (default: the current directory). Works on Mac and Linux.
-# Waits its turn (one ship or test run at a time per machine), rebases onto origin/develop, typechecks,
+# Waits its turn (two ships or test runs at a time per machine), rebases onto origin/develop, typechecks,
 # runs the tests the change can affect (scripts/related-tests.mjs), pushes HEAD to develop, and verifies the internal
 # testing Release run starts. To release tested develop commits to Play production & the App Store, run
 # scripts/promote.sh when Todd asks.
