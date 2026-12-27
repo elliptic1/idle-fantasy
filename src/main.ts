@@ -1189,6 +1189,12 @@ const bestWait = (run: NonNullable<typeof bestRun>, ms: number) => run.skip ? Pr
   const t = setTimeout(res, ms);
   run.wake = () => { clearTimeout(t); res(); };
 });
+/** Do every step still to come now, without the show (a tap, the Gear screen closing, the app going away). */
+function finishBestRun() {
+  if (!bestRun) return;
+  bestRun.skip = true;
+  bestRun.wake?.();
+}
 
 function refreshFound() {
   const sec = document.querySelector('.found-gear'), next = foundGear(foundDeps());
@@ -1212,8 +1218,10 @@ async function runBestParty() {
   const run = { skip: false, wake: null as (() => void) | null };
   bestRun = run;
   let spentTotal = 0, upgradesTotal = 0, equippedTotal = 0;
-  const onDown = () => {
-    run.skip = true; run.wake?.();
+  const onDown = (e: Event) => {
+    finishBestRun();
+    // A tap that closes the screen (X, outside it, the World tab) closes it at once; the upgrades still land.
+    if (e.target instanceof Element && e.target.closest('#close-sheet, #' + scrim.id + ', #world-tab')) closeSheet();
     // The tap that skips must not also press whatever is under it.
     const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
     document.addEventListener('click', stop, { capture: true, once: true });
@@ -1228,7 +1236,7 @@ async function runBestParty() {
   try {
     let paged = false;
     for (const step of steps) {
-      if (panel !== 'gear') run.skip = true;   // they left the screen: finish quietly
+      if (panel !== 'gear' || !sheet.open) run.skip = true;   // they left the screen: finish quietly
       const hero = step.hero, name = heroNames[hero], did = step.equips.length + step.levels.length > 0;
       if (!run.skip) {
         if (paged) { document.querySelector('.doll-wrap')?.replaceWith(gearDoll(dollDeps(), hero)); updateGear(); await bestWait(run, BEST_PAGE_MS); }
@@ -1261,7 +1269,7 @@ async function runBestParty() {
     note.remove();
     save();
     refreshHud();
-    if (panel === 'gear') { gearDoll(dollDeps(), steps[steps.length - 1].hero); showGear(); }   // stays on the last hero
+    if (panel === 'gear' && sheet.open) { gearDoll(dollDeps(), steps[steps.length - 1].hero); showGear(); }   // stays on the last hero
     if (upgradesTotal || equippedTotal) {
       sfx('upgrade');
       const parts = [equippedTotal ? equippedTotal + ' found item' + (equippedTotal > 1 ? 's' : '') + ' equipped' : '', upgradesTotal ? upgradesTotal + ' upgrade' + (upgradesTotal > 1 ? 's' : '') + ' forged' : ''].filter(Boolean);
@@ -3050,6 +3058,7 @@ window.addEventListener('resize', () => {
 });
 sheet.addEventListener('close', () => {
   if (sheet.open) return;
+  finishBestRun();
   world.scout.handoff.closed();   // the world is showing again (a no-op after the pinch back in)
   mapHoming = false;
   if (mapFull) setMapFull(false);
@@ -3311,7 +3320,7 @@ function syncNotifications(foreground: boolean) {
 // could throw, and listens to every away signal (see src/audioLifecycle.ts).
 const audioLife = new AudioLifecycle(setAppBackground, document.hidden);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) audioLife.set('hidden', true);
+  if (document.hidden) { audioLife.set('hidden', true); finishBestRun(); }
   else audioLife.foreground(native ? ['inactive', 'paused'] : []);
   updateActivity();
 });
@@ -3349,7 +3358,7 @@ if (native) {
   void App.addListener('appStateChange', state => { if (state.isActive) void appUpdate.check('resume'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void appUpdate.check('resume'); });
 }
-window.addEventListener('pagehide', () => { heartbeat(); audioLife.set('pagehide', true); hudGold.flush(); world.suspend(); if (active) save(); analytics.appBackground(); });
+window.addEventListener('pagehide', () => { heartbeat(); finishBestRun(); audioLife.set('pagehide', true); hudGold.flush(); world.suspend(); if (active) save(); analytics.appBackground(); });
 window.addEventListener('pageshow', () => audioLife.set('pagehide', false));
 document.addEventListener('freeze', () => audioLife.set('frozen', true));
 document.addEventListener('resume', () => audioLife.set('frozen', false));
