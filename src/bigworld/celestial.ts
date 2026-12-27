@@ -9,6 +9,7 @@
 // and the sun and moon ride the day-night arc (rainbow.ts sunPosition) rather than a fixed screen spot.
 // Pure math, for tests.
 
+import { smooth } from './sky';
 import { wrapDeg, type SunPos } from './rainbow';
 
 const DEG = Math.PI / 180;
@@ -69,6 +70,18 @@ export const MOON_LOW = -8, MOON_HIGH = -0.6;
 export function moonPosition(sun: SunPos): SunPos {
   const s = -sun.elev / 18;   // 0 at sunset and sunrise, 1 at the bottom of the sun's night arc
   return { az: (sun.az + 180) % 360, elev: MOON_LOW + (MOON_HIGH - MOON_LOW) * s };
+}
+
+/**
+ * Where the sun is drawn. The skyline lies well under eye level (MOON_LOW), so a low sun is lowered to
+ * meet it: it comes up out of the hills at sunrise, sinks into them at sunset, and in the hours between
+ * stands whole in the open sky under the HUD. High up it is where sunPosition puts it. Only the picture
+ * moves: light, shadows and the rainbow keep the true height.
+ */
+export function sunShown({ az, elev: e }: SunPos): SunPos {
+  // Quickly under the hills before the stars come out; -9 at sunrise, slowing toward -0.7 (the highest that clears the HUD at every zoom), then up to its true height.
+  const low = e < 0 ? -9 + e * 5 : -0.7 - 8.3 * Math.exp(-e / 5), k = smooth(12, 35, e);
+  return { az, elev: low + (e - low) * k };
 }
 
 /** Unwrapped change of bearing from `prev` to `az` (degrees, the short way round). */

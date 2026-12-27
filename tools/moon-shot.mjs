@@ -1,8 +1,8 @@
 // The moon in the night sky (Todd 2026-12-12: "Put the moon lower in the night sky because it's right at
 // the top of my screen and it's hard to see."): boots the real game at phone size (412x915, a 48 px top
 // safe-area inset like a phone's status bar), forces a clear night at a few hours (moonrise, evening,
-// midnight, late night, moonset) with the camera turned to face the moon, then every phase at midnight and today's real one, and saves screenshots. Also one
-// daytime shot facing the sun. Logs the moon's screen spot against the HUD's bottom edge.
+// midnight, late night, moonset) with the camera turned to face the moon, then every phase at midnight and today's real one, and saves screenshots. Also the
+// sun, an hour before sunset, at sunrise and at sunset. Logs the moon's screen spot against the HUD's bottom edge.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/moon-shot.mjs [outdir] [prefix]
 //   ZOOM=-1 (the low chase camera) .. 0 (default close view) .. 1 (wide)
 //   ONLY=<regex> takes just the shots whose names match (run two at once to go faster)
@@ -66,14 +66,14 @@ try {
   ];
   const shoot = async (name, hour, body, moon) => {
     const info = await page.evaluate(async ({ hour, body, moon }) => {
-      const { moonPosition } = await import('/src/bigworld/celestial.ts');
-      const { MOON_R: R } = await import('/src/bigworld/moon.ts');
+      const { moonPosition, sunShown } = await import('/src/bigworld/celestial.ts');
+      const R = body === 'sun' ? (await import('/src/bigworld/sun.ts')).SUN_R : (await import('/src/bigworld/moon.ts')).MOON_R;
       const { camAt } = await import('/src/bigworld/view3d.ts');
       localStorage.setItem('idle-fantasy.weather-debug', JSON.stringify({ kind: 'clear', hour, moon }));
       const w = window.__idle.world;
       w.skyAt = 0; w.enemy = null; w.nextEnemy = 1e12;
       await new Promise(r => setTimeout(r, 300));
-      const sun = w.sun, m = body === 'sun' ? sun : moonPosition(sun);
+      const sun = w.sun, m = body === 'sun' ? sunShown(sun) : moonPosition(sun);
       window.__faceAz = m.az;
       await new Promise(r => setTimeout(r, 1500));
       w.enemy = null; w.nextEnemy = 1e12;
@@ -98,7 +98,7 @@ try {
     console.log(`${p}  hour ${info.hour.toFixed(2)}  ${body} elev ${info.elev.toFixed(1)}° az ${info.az.toFixed(0)}°  centre y ${info.cssY.toFixed(0)} css px (row ${info.row.toFixed(1)}), top ${top.toFixed(0)}, HUD bottom ${info.hudBottom.toFixed(0)}, eye-level ${info.horizonCss.toFixed(0)}; skyline ${info.skyline.toFixed(0)}, phase ${info.phase.toFixed(0)}°  ${top > info.hudBottom ? 'clear of HUD' : 'UNDER HUD'}`);
   };
   for (const [name, h, moon] of moments) if (only.test(name)) await shoot(name, h, 'moon', moon);
-  if (only.test('6-day-sun')) await shoot('6-day-sun', hours.set - 1, 'sun');
+  for (const [name, h] of [['6-day-sun', hours.set - 1], ['7-sunrise', hours.rise + 0.35], ['8-sunset', hours.set - 0.3], ['9-dusk', hours.set]]) if (only.test(name)) await shoot(name, h, 'sun');
 } finally {
   await browser.close(); await server.close();
 }

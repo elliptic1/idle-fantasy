@@ -9,7 +9,8 @@
 //   drawFlash      lightning, last.
 
 import { smooth, type DayLight } from './sky';
-import { skyPoint, type SkyView } from './celestial';
+import { skyPoint, sunShown, type SkyView } from './celestial';
+import { SUN_R, type SunDisc } from './sun';
 import type { BowView, SunPos } from './rainbow';
 
 type Ctx = CanvasRenderingContext2D;
@@ -108,42 +109,29 @@ export class Precip {
 /**
  * The sun and the rainbow in the open sky. Each is fixed to a world direction and put
  * on screen through the camera (celestial.ts skyPoint, `view`), so they turn together with the
- * land; the sun follows the day (`sun`, rainbow.ts sunPosition). The rainbow (`bow`) is placed
+ * land; the sun follows the day (`sun`, rainbow.ts sunPosition; `disc` draws it, sun.ts). The rainbow (`bow`) is placed
  * by the caller the same way; `bowA` is its 0..1 strength. `skyTop(x)` is the skyline row.
  */
-export function drawSkyLayer(ctx: Ctx, W: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos) {
+export function drawSkyLayer(ctx: Ctx, W: number, H: number, L: DayLight, cloud: number, bow: BowView | null, bowA: number, skyTop: (x: number) => number, view: SkyView, sun: SunPos, disc: SunDisc, round: number, clock: number) {
   const tops: number[] = [];
   for (let x = 0; x < W; x += 4) tops.push(skyTop(x));
   const topAt = (x: number) => tops[Math.max(0, Math.min(tops.length - 1, Math.floor(x / 4)))];
   ctx.save();
-  // The sun: a low sun sits on the hills at dawn and dusk; at midday it is above the view.
-  const sunA = smooth(-4, 1, sun.elev) * (1 - cloud * 0.85);
-  const sp = sunA > 0.02 ? skyPoint(sun.az, sun.elev, view) : null;
-  if (sp && sp.x > -16 && sp.x < W + 16 && sp.y > -16) {
-    clipSky(ctx, W, topAt);
-    const warm = Math.max(L.warm, 1 - smooth(4, 14, sun.elev));
-    const glow = ctx.createRadialGradient(sp.x, sp.y, 3, sp.x, sp.y, 16);
-    glow.addColorStop(0, warm > 0.5 ? 'rgba(255,190,120,0.55)' : 'rgba(255,244,200,0.5)');
-    glow.addColorStop(1, 'rgba(255,220,160,0)');
-    ctx.globalAlpha = sunA;
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = warm > 0.5 ? '#ffc070' : '#fff4c8';
-    ctx.beginPath(); ctx.arc(Math.round(sp.x), Math.round(sp.y), 4.5, 0, Math.PI * 2); ctx.fill();
+  // The sun rises from and sets behind the hills; at midday it is above the view.
+  const at = sunShown(sun), sunA = smooth(-4, -1, sun.elev) * (1 - cloud * 0.85), far = SUN_R * 4.2;
+  const sp = sunA > 0.02 ? skyPoint(at.az, at.elev, view) : null;
+  if (sp && sp.x > -far * round && sp.x < W + far * round && sp.y > -far && sp.y < H + far) {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let x = 0; x < W; x++) { const y = skyTop(x); ctx.lineTo(x, y); ctx.lineTo(x + 1, y); }
+    ctx.lineTo(W, 0);
+    ctx.closePath();
+    ctx.clip();
+    disc.draw(ctx, sp.x, sp.y, sunA, Math.max(L.warm, 1 - smooth(1, 14, sun.elev)), round, clock);
     ctx.restore(); ctx.save();
   }
   if (bow && bowA > 0.01) drawBow(ctx, W, bow, bowA, topAt);
   ctx.restore();
-}
-
-/** Clip to the open sky above the skyline. */
-function clipSky(ctx: Ctx, W: number, topAt: (x: number) => number) {
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  for (let x = 0; x <= W; x += 4) ctx.lineTo(x, topAt(x));
-  ctx.lineTo(W, 0);
-  ctx.closePath();
-  ctx.clip();
 }
 
 // Primary bow colours, inside (violet) to outside (red); the secondary reverses them.

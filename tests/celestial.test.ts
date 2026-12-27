@@ -1,12 +1,13 @@
 // The sky turns as one (Todd, 2026-12-10: "The moon in the sky doesn't move with the sky.").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bearingStep, MOON_LOW, moonPosition, skyPoint, type SkyView } from '../src/bigworld/celestial.ts';
+import { bearingStep, MOON_LOW, moonPosition, skyPoint, sunShown, type SkyView } from '../src/bigworld/celestial.ts';
 import { bowView, sunPosition } from '../src/bigworld/rainbow.ts';
 import { MOON_R, moonFace, moonLit, moonPhase } from '../src/bigworld/moon.ts';
+import { SUN_R, SUN_REACH, sunFace } from '../src/bigworld/sun.ts';
 import { cross, type V3 } from '../src/bigworld/sphere.ts';
 import { GLOBE, globePoint, globeView } from '../src/bigworld/starglobe.ts';
-import { sunTimes } from '../src/bigworld/sky.ts';
+import { dayLight, sunTimes } from '../src/bigworld/sky.ts';
 import { camAt, CLOSE, CX, VH, VW } from '../src/bigworld/view3d.ts';
 
 const DEC10 = 343;
@@ -86,6 +87,42 @@ test('the moon face is lit on the right waxing, on the left waning, and all over
   assert.ok(Math.abs(half(180, true) / half(180, false) - 1) < 0.15, 'full');
   assert.ok(half(0, true) < half(180, true) / 4, 'new');
   assert.deepEqual([0, 90, 180].map(p => +moonLit(p).toFixed(3)), [0, 0.5, 1]);
+});
+
+// Todd, 2026-12-27: "The sun should be bigger and more detailed like the moon".
+test('the sun rises out of the hills, stands whole under the HUD for a while, and only ever climbs before noon', () => {
+  const SKYLINE = 5.5, HUD = 170 * VH / 915;
+  for (const doy of [DEC10, 80, 172]) for (const zoom of [-1, 0, 1]) {
+    const { rise } = sunTimes(doy), cam = camAt(zoom), hills = cam.hy + cam.f * Math.tan(SKYLINE * Math.PI / 180);
+    const row = (h: number) => cam.hy - cam.f * Math.tan(sunShown(sunPosition(h, doy)).elev * Math.PI / 180);
+    assert.ok(row(rise) > hills, `day ${doy}, zoom ${zoom}: behind the hills at sunrise`);
+    // On a flat horizon (sea), lower than the hills, it has gone before the stars show.
+    for (let h = rise - 2; h < rise; h += 0.05) if (dayLight(h, doy).stars > 0.03 && sunPosition(h, doy).elev > -4) assert.ok(row(h) - SUN_R > 112 + (cam.hy - 74), `day ${doy}, zoom ${zoom}, ${h.toFixed(2)} h: under the horizon by starlight`);
+    let whole = 0, last = Infinity;
+    for (let h = rise; h < 12.5; h += 0.05) {
+      const y = row(h);
+      assert.ok(y < last, `day ${doy}, ${h.toFixed(2)} h: climbing`);
+      last = y;
+      if (y - SUN_R > HUD && y + SUN_R * 0.8 < hills) whole += 0.05;
+    }
+    assert.ok(whole > 0.2, `day ${doy}, zoom ${zoom}: in the open for ${whole.toFixed(2)} h`);
+  }
+  assert.equal(sunShown({ az: 180, elev: 50 }).elev, 50);
+});
+
+test('the sun is bigger than the moon, with a detailed face that reddens low down', () => {
+  assert.ok(SUN_R > MOON_R);
+  const N = 88, mean = (px: Uint8ClampedArray, n: number) => { let t = 0, k = 0; for (let i = 0; i < px.length; i += 4) if (px[i + 3]) { t += px[i + n]; k++; } return t / k; };
+  const high = sunFace(0, N), low = sunFace(1, N);
+  assert.ok(mean(low, 1) < mean(high, 1) - 30, 'less green on the hills');
+  const tones = new Set<number>(), r = N / 2 / SUN_REACH;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (Math.hypot(i + 0.5 - N / 2, j + 0.5 - N / 2) < r - 1) {
+    const o = (j * N + i) * 4;
+    assert.equal(high[o + 3], 255, 'a solid disc');
+    tones.add(high[o + 1]);
+  }
+  assert.ok(tones.size >= 6, `${tones.size} tones`);
+  assert.equal(high[3], 0, 'clear corners');
 });
 
 test('in the daytime the moon is well below the hills', () => {
