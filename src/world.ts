@@ -283,6 +283,8 @@ const ENTERABLE: ReadonlySet<string> = new Set(['wreck', 'dungeon', 'castle', 'w
 const SEA_MARKS: ReadonlySet<string> = new Set([...SEA_KINDS, 'shard']);
 /** How far off (tiles) a sea landmark is seen; half the width of a wreck or sea marvel as drawn; places the ship need not go round (walls and land); those found from alongside. */
 const SEA_VIEW = 170, SEA_PLACE_R = 1.6, SEA_PASS = new Set(['town', 'port', 'castle']), SEA_FINDS = new Set(['wreck', 'marvel', 'island', 'shard']);
+/** A Star Shard is picked up from a few steps off (Todd 2026-12-27: walked through, nothing happened). */
+const SHARD_REACH = 4;
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
@@ -2636,7 +2638,7 @@ export class World {
     const drift = this.boat ? isleDrift(seed, p, this.explorer.known(ISLE_ID)) : null;
     if (drift) return { p: drift, label: 'the mist', feature: false, until: this.clock + 40 / SPEED * 2 + 6 };
     for (const q of chart.pois) {
-      if (q.kind === 'lair' || q.kind === 'shard' && this.explorer.found[q.id]) continue;
+      if (q.kind === 'lair' || this.shardTaken(q)) continue;
       const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
       if (d < 3 || d > 45 || a > 1.9 || recent(q.p) || astray(q.p)) continue;
       const known = this.explorer.known(q.id);
@@ -3681,9 +3683,13 @@ export class World {
     return this.game.world!.dest?.id === id || (this.arrivedAt?.id === id && this.clock < this.arrivedAt.until);
   }
 
+  /** A Star Shard already picked up: gone from the world (not drawn, not tapped, not sought). */
+  private shardTaken(q: { kind: string; id: string }) { return q.kind === 'shard' && (this.explorer.known(q.id) || !!this.explorer.found[q.id]); }
+
   private checkPlaces() {
     const now = Date.now();
     for (const q of this.walkChart.pois) {
+      if (this.shardTaken(q)) continue;
       if (this.flight && this.game.world!.dest?.stop && this.seeking(q.id)) continue;   // about to land by it: it is found on foot, not from the air
       const l = this.local(q.p);
       // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
@@ -3692,7 +3698,7 @@ export class World {
       // ground (checkRegion's 7 tiles) still walks it in once the way is clear (within DEST_GRACE).
       const reach = this.arrivedAt?.id === q.id && this.clock < this.arrivedAt.until ? Math.max(ARRIVED_REACH, this.arrivedAt.reach ?? 0) : this.seeking(q.id) ? DEST_REACH
         // The ship passes wrecks and marvels at a distance: they are found from alongside.
-        : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + Math.max(0, SEA_PLACE_R - foot) + 1.2 : PLACE_REACH;
+        : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + Math.max(0, SEA_PLACE_R - foot) + 1.2 : q.kind === 'shard' ? SHARD_REACH : PLACE_REACH;
       if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
@@ -6425,6 +6431,7 @@ export class World {
     this.scoutCands = [];
     this.arrivalAt = null;
     if (!hideStructures) for (const poi of chart.pois) {
+      if (this.shardTaken(poi)) continue;
       const s = proj(poi.cx, poi.cy);
       if (!s || s.d > cam.dp + 50) continue;
       const pal = this.planet.regions[poi.region]?.palette ?? this.palette;
@@ -6833,7 +6840,7 @@ export class World {
     this.drawLavaGlow();
     this.drawEmbers(dt, !!b);
     drawNightLamps(ctx, this.lamps, this.light, this.clock);
-    for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night); }   // after the tint: they glow
+    for (let i = 0; i < this.wildGlows; i++) { const q = this.glows[i]; drawFireflies(ctx, q.x, q.y, q.k, this.clock, q.h, this.light.night, !!this.flight); }   // after the tint: they glow
     drawFlash(ctx, W, H, this.weather.flash);
     // Keep stage coordinates local to the party, including projectiles and spell effects.
     const distant = b || this.campScene.shown ? this.mini : null;
@@ -7077,6 +7084,7 @@ export class World {
       }).map(q => ({ ...q, cx: 0, cy: 0 }));
     }
     for (const q of this.farPlaces) {
+      if (this.shardTaken(q)) continue;
       const { bearing, d } = bearingOf(p, up, q.p);
       const cd = d * Math.cos(bearing) + cam.dp, lat = d * Math.sin(bearing);
       if (cd < 30 + cam.dp - 12 || d > 170 + (cam.dp - 12) * 2) continue;
@@ -7156,7 +7164,7 @@ export class World {
   private markNear(cam: Cam, proj: (cx: number, cy: number) => { d: number; x: number; y: number; k: number } | null) {
     const g3 = this.g3, foot = !this.aboard, boxed = foot ? new Set(this.marks.map(m => (m.lm as { id?: string }).id)) : null;
     for (const poi of this.chart.pois) {
-      if (foot ? boxed!.has(poi.id) : !SEA_MARKS.has(poi.kind)) continue;
+      if (foot ? boxed!.has(poi.id) : !SEA_MARKS.has(poi.kind) || this.shardTaken(poi)) continue;
       const s = proj(poi.cx, poi.cy);
       if (!s || (s.d > cam.dp + 50 && !(foot && g3.voxel.has(poi.id)))) continue;   // blocks are drawn farther out than sprites
       const st = foot ? peekStructure(this.game.seed, poi.id) ?? null : this.sculpture(poi);
@@ -9159,7 +9167,7 @@ export class World {
     let shard: string | undefined;
     for (const q of this.walkChart.pois) {
       if (q.id === s.poi.id || angle(q.p, p) * RADIUS < 3) continue;
-      if (q.kind === 'shard' && !this.explorer.found[q.id]) shard = dirTo(q.p);
+      if (q.kind === 'shard' && !this.shardTaken(q)) shard = dirTo(q.p);
       else if ((q.kind === 'dungeon' || q.kind === 'castle' || q.kind === 'wreck' || q.kind === 'lair') && !this.game.world!.interiors?.[q.id]?.b) places.push({ id: q.id, name: q.name, kind: q.kind, dir: dirTo(q.p) });
       else if (q.kind === 'landmark' && !this.explorer.known(q.id)) places.push({ id: q.id, name: q.name, kind: 'wonder', dir: dirTo(q.p) });
     }

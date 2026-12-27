@@ -175,9 +175,10 @@ export function wildShadow(c: Ctx, w: number, a = 0.22) {
 
 /**
  * Fireflies (after the night tint, so they glow): a few warm dots drifting round (x, y) on screen,
- * blinking out of step. Pure in time: nothing to keep per dot.
+ * blinking out of step. Pure in time: nothing to keep per dot. From the airship (`aloft`): single faint
+ * pixels, no halo, so they don't read as loot on the ground (Todd 2026-12-27).
  */
-export function drawFireflies(c: Ctx, x: number, y: number, k: number, time: number, seed: number, night: number) {
+export function drawFireflies(c: Ctx, x: number, y: number, k: number, time: number, seed: number, night: number, aloft = false) {
   for (let i = 0; i < 7; i++) {
     const ph = (seed % 97) * 0.13 + i * 1.7;
     const blink = 0.5 + 0.5 * Math.sin(time * (1.3 + (i % 3) * 0.4) + ph);
@@ -185,9 +186,11 @@ export function drawFireflies(c: Ctx, x: number, y: number, k: number, time: num
     const dx = Math.sin(time * 0.6 + ph) * 18 * k + Math.cos(time * 0.23 + i) * 6 * k;
     const dy = -6 * k - (i % 4) * 4 * k + Math.sin(time * 0.9 + ph * 2) * 5 * k;
     const px = Math.round(x + dx), py = Math.round(y + dy);
-    c.globalAlpha = blink * night * 0.35;
-    box(c, '#c8ff60', px - 1, py - 1, 3, 3);
-    c.globalAlpha = blink * night;
+    if (!aloft) {
+      c.globalAlpha = blink * night * 0.35;
+      box(c, '#c8ff60', px - 1, py - 1, 3, 3);
+    }
+    c.globalAlpha = blink * night * (aloft ? 0.4 : 1);
     box(c, '#f4ffb0', px, py, 1, 1);
   }
   c.globalAlpha = 1;
