@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Balance Lab · Idle Fantasy</title>
+<style>@@css@@</style>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="46" height="46" aria-hidden="true" shape-rendering="crispEdges">
+      <path fill="#24384c" d="M4 0H28V4H32V28H28V32H4V28H0V4H4Z"/>
+      <path fill="#fac174" d="M21 4H26V6H28V11H26V13H21V11H19V6H21Z"/>
+      <path fill="#368780" d="M3 24H6V19H9V14H12V9H15V6H17V10H19V14H22V18H25V21H28V24H30V27H3Z"/>
+      <path fill="#76e8c3" d="M3 24H6V19H9V14H12V9H15V6H17V14H15V18H12V22H9V27H3Z"/>
+      <path fill="#e4fff6" d="M9 14H12V9H15V6H17V10H19V14H16V12H14V15H12V17H9Z"/>
+      <path fill="#101e2b" d="M0 26H7V24H13V27H24V24H32V28H28V30H4V28H0Z"/>
+    </svg>
+    <div><div class="eyebrow">Idle Fantasy</div><h1>Balance Lab</h1></div>
+  </div>
+  <div class="actions"><button id="model" class="quiet">How it works</button><button id="load">Load run</button><input type="file" id="upload" accept=".json" hidden>
+  <button id="save"><span aria-hidden="true">↓ </span>Export JSON</button></div>
+</div></header>
+<main class="wrap">
+  <form id="controls" class="panel">
+    <fieldset id="fields">
+      <div class="line"><h2>Experiment</h2><button type="button" class="quiet" id="reset">Reset</button></div>
+      <div class="pair">
+        <label>Days<input type="number" id="days" min="1" max="365" required></label>
+        <label>Party pairs<input type="number" id="parties" min="1" max="1000" required></label>
+      </div>
+      <label>Daily play<select id="schedule"></select></label>
+      <div class="pair">
+        <label>First seed<input type="number" id="seed" min="0" max="4294967295" required></label>
+        <label>Final boss<select id="bossLevel"><option value="0">Matched</option></select></label>
+      </div>
+      <hr>
+      <div class="line"><h2 class="amber">Variant</h2><button type="button" class="quiet" id="match">Match baseline</button></div>
+      <div id="knobs"></div>
+      <details id="lineup"><summary>Party jobs <span id="changed"></span></summary>
+        <div id="jobs" class="pair"></div>
+        <p>Selected jobs start at level 1, including locked jobs.</p>
+      </details>
+    </fieldset>
+    <button id="run" class="primary" type="submit">Run comparison</button>
+    <progress id="progress" hidden></progress><div role="status" id="status"></div>
+  </form>
+  <section class="results">
+    <div class="line headline"><div><h2 id="title">Progression comparison</h2><div class="muted" id="context"></div></div>
+    <div class="legend"><span class="mint">Baseline</span><span class="amber">Variant</span></div></div>
+    <div id="cards"></div>
+    <section class="panel plot">
+      <div class="line plotHead"><h3>Daily progression</h3><select id="metric" aria-label="Chart metric"></select></div>
+      <div id="chart" role="img"></div>
+      <div class="readout"><b id="cursor"></b><span id="before" class="mint"></span><span id="after" class="amber"></span><span id="diff"></span></div>
+      <input id="scrub" aria-label="Inspect day" type="range" min="1" value="1">
+      <div id="description" class="muted"></div>
+    </section>
+    <div class="findings" id="findings"></div>
+    <div class="split">
+      <section class="panel"><h3>Level milestones</h3><p>Median day among parties that made it · share reached</p><table>
+        <thead><tr><th>Hero level</th><th class="mint">Baseline</th><th class="amber">Variant</th></tr></thead><tbody id="milestones"></tbody>
+      </table></section>
+      <section class="panel"><h3>Boss challenge</h3><p id="bossInfo"></p><table>
+        <thead><tr><th>Result</th><th class="mint">Baseline</th><th class="amber">Variant</th></tr></thead><tbody id="boss"></tbody>
+      </table></section>
+    </div>
+    <details class="panel" id="summary"><summary>Full results &amp; daily data</summary>
+      <div class="line"><p id="scenario"></p><button id="csv">Daily CSV</button></div>
+      <table><thead><tr><th>Final day</th><th class="mint">Baseline</th><th class="amber">Variant</th><th>Change</th></tr></thead><tbody id="all"></tbody></table>
+    </details>
+    <footer>Local simulation · Estimated travel and encounter rates · No player data</footer>
+  </section>
+</main>
+<dialog id="help">
+  <div class="line"><h2>How it works</h2><form method="dialog"><button>Close</button></form></div>
+  <h3>Paired runs</h3><p>Each pair starts from a fresh game with the same seed and schedule. The baseline uses the starter jobs and 100% settings. Only the variant receives your changes. Figures are averages across parties unless otherwise marked.</p>
+  <h3>Walking and rewards</h3><p>This is a free-roaming estimate. Parties move outward through the game's danger rings with a seeded speed and a power limit. A wall means the limit interrupted travel that day. The model uses five-minute play steps, capped offline rewards and automatic gear spending. The first day begins at the first visit. Each day ends after the last visit.</p>
+  <p>Enemy HP scales fight time for XP and the boss's health. Gold scales modeled play and away payouts, leaving salvage alone. Boss damage applies only to the final challenge. The model omits individual map obstacles, travel deaths, story content, purchases and promotions.</p>
+  <h3>One boss per party</h3><p>Both parties face the same single Beast at full health. Matched uses the baseline party's final power for each pair. A fixed level uses the corresponding world ring. The game’s job AI, speed order, abilities and ten-round limit decide the outcome. No reward feeds back into progression.</p>
+  <h3>Reading the results</h3><p>The shaded bands on the level chart span the 10th to 90th percentiles. The milestone table counts each party's first day at or above that level. Export JSON saves the settings and report. Load run restores the settings for a new comparison using this build.</p>
+</dialog>
+<!-- Embedded font licenses
+@@licenses@@
+-->
+<script type="application/json" id="example">@@example@@</script>
+<script type="text/plain" id="worker">@@worker@@</script>
+<script>@@ui@@</script>
+</body>
+</html>
