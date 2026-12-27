@@ -5,6 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 
+// Always midday here: the strollers on screen follow the hour, and the pilgrims (the one look the priest, sage and
+// elder share) are home from 20:00 to 7:00, so by night nobody with that body was in view and this failed.
+const RealDate = Date, noon = new RealDate().setHours(12, 0, 0, 0) - RealDate.now();
+globalThis.Date = class extends RealDate {
+  constructor(...a: []) { super(...(a.length ? a : [RealDate.now() + noon]) as []); }
+  static now() { return RealDate.now() + noon; }
+} as DateConstructor;
+
 const noop = () => {};
 const drawn = new Set<unknown>();
 let m = [1, 0, 0, 1, 0, 0];
