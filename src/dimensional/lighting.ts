@@ -15,6 +15,8 @@ export interface Field {
   structures: boolean;
   cloud: number;
   rain: number;
+  /** How much farther off the look-around has moved the camera (tiles): the light's reach goes along with it. */
+  back?: number;
 }
 interface Frame {
   field?: Field;
@@ -464,7 +466,7 @@ export class Lighting {
     // blob round every hero's feet: there they lean in halfway to the party's middle, and the shadows fall outward.
     const PULL = field ? 0 : 0.5;
     this.spots = held.map(q => ({ x: q.x + (mx - q.x) * PULL, y: castFrom(q), z: q.z + (mz - q.z) * PULL }));
-    const middle = this.uniforms.source.value.set(0, 0, 0);
+    const middle = this.uniforms.source.value.set(0, 0, local ? 0 : -(field?.back ?? 0));
     this.lamps.forEach((lamp, i) => {
       const s = this.spots[i];
       lamp.visible = local;

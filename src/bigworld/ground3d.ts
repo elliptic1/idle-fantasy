@@ -441,7 +441,7 @@ export class Ground3D {
     this.kCam = c; this.kH0 = h0; this.kFogS = fogS; this.kD00 = d00;
     // Rows under the bottom bar (about row 296 down) are hidden: flat ground starts just above it (dB),
     // ground rising beside the lens nearer still (d00, nearStart).
-    const dB = depthOfRow(c, VH - 20);
+    const dB = Math.min(depthOfRow(c, VH - 20), c.dp);   // (tilted up, flat ground is below the screen: from the party on)
     // The samples from dB on are the same whatever d00 is (shifting them all made far pixels blink as
     // d00 changed under a walking party): the nearer ones step back from dB.
     let near = 0;
@@ -490,7 +490,10 @@ export class Ground3D {
    * Quantized so the step tables are not rebuilt every frame.
    */
   private nearStart(chart: Chart, c: Cam, h0: number) {
-    const dB = depthOfRow(c, VH - 20);
+    const dB = Math.min(depthOfRow(c, VH - 20), c.dp);
+    // Looking up (lookaround.ts), the horizon itself is below the screen: only ground above the lens shows,
+    // and the nearer it is the higher it stands.
+    const over = c.hy >= VH - 20;
     let top = -Infinity;
     for (let d = 0.5; d < dB; d += 0.75) {
       const w = (CX + 4) * d / c.f + 1;
@@ -498,7 +501,9 @@ export class Ground3D {
         const q = this.toChart(d, lat);
         top = Math.max(top, this.altAt(chart, q.x, q.y));
       }
+      if (over && (top - h0) * c.vz > c.h) return Math.max(0.4, Math.floor((d - 0.75) * 4) / 4);
     }
+    if (over) return dB;
     const d = c.f * (c.h - (top - h0) * c.vz) / (VH - 20 - c.hy);
     return Math.min(dB, Math.max(0.4, Math.floor(d * 4) / 4));
   }
@@ -688,7 +693,7 @@ export class Ground3D {
     };
 
     // Sky rows: top -> middle -> horizon colour, reaching the horizon a little below the flat line.
-    const skyEnd = hy + 40;
+    const skyEnd = Math.max(1, hy + 40);   // (looking down, the horizon is far above the screen)
     for (let y = 0; y < VH; y++) {
       const t = Math.min(1, y / skyEnd);
       let r: number, g: number, b: number;
@@ -1515,7 +1520,8 @@ export class Ground3D {
         while (d < far) {
           while (bin < NB && BD[bin] <= d) { occ[sx * NB + bin] = ytop; bin++; }
           const s = sampleAt(d) ?? (lastH < 0 ? { h: h0, c: null } : null);
-          const stepD = Math.max(1, Math.min(d * 0.045, FAR_STEP_MAX) * farK);
+          // Looking down (lookaround.ts), the far ground is stretched over many rows: about three to a sample, or it shows as terraces.
+          const stepD = Math.max(1, Math.min(Math.min(d * 0.045, FAR_STEP_MAX) * farK, hy < 0 ? 3 * d * d / (f * ch) : Infinity));
           if (s && !s.c) {
             // Far cells still loading: a hazy plain to the horizon rather than a gap of sky.
             const ys = hy + f * (ch + drop(c, d)) / d, yi = ys < 0 ? 0 : Math.round(ys);
@@ -1768,7 +1774,7 @@ export class Ground3D {
     // Rays start where the tallest of them can first show above the screen's bottom, not where the ground
     // does (kD[0]): a castle wall between the camera and the party rises into view from nearer than the
     // ground, and starting at kD[0] sliced it off there (Todd 2026-12-16: "the camera slices them").
-    const t00 = Math.min(kD[0], Math.max(0.4, f * (ch - topRel) / (VH - hy)));
+    const t00 = hy >= VH ? topRel > ch ? 0.4 : kD[0] : Math.min(kD[0], Math.max(0.4, f * (ch - topRel) / (VH - hy)));
     // Nearer than tF (a share of the way to the party) they go faint (the front layer) and hide nothing:
     // a tower roof beside the lens would otherwise fill half the screen. Their own top is fTop.
     const tF = 0.3 * c.dp;

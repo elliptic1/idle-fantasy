@@ -21,6 +21,18 @@ export interface SkyView {
   f: number; hy: number;
   /** Screen column of the view's centre line. */
   cx: number;
+  /** The view tilted up (lookaround.ts): the sky goes through this camera instead of `f` and `hy`. */
+  tilt?: Tilt;
+}
+
+/** A pinhole tilted up by `pitch` (radians): its focal length (px) and the screen row it looks straight at. */
+export interface Tilt { f: number; py: number; pitch: number }
+
+/** Screen spot of a direction (`a` ahead along the ground, `r` right, `u` up) through a tilted pinhole, or null behind it or well off the side. */
+export function tiltPoint(a: number, r: number, u: number, t: Tilt, cx: number): { x: number; y: number } | null {
+  const c = Math.cos(t.pitch), s = Math.sin(t.pitch), z = a * c + u * s;
+  if (z < 0.5) return null;
+  return { x: cx + t.f * r / z, y: t.py - t.f * (u * c - a * s) / z };
 }
 
 /**
@@ -29,6 +41,10 @@ export interface SkyView {
  */
 export function skyPoint(az: number, elev: number, v: SkyView, maxRel = 70): { x: number; y: number; rel: number } | null {
   const rel = wrapDeg(az - v.az);
+  if (v.tilt) {
+    const ce = Math.cos(elev * DEG), p = tiltPoint(ce * Math.cos(rel * DEG), ce * Math.sin(rel * DEG), Math.sin(elev * DEG), v.tilt, v.cx);
+    return p && { ...p, rel };
+  }
   if (Math.abs(rel) > maxRel) return null;
   const c = Math.cos(rel * DEG);
   return { x: v.cx + v.f * Math.tan(rel * DEG), y: v.hy - v.f * Math.tan(elev * DEG) / c, rel };

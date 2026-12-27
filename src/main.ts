@@ -3190,6 +3190,38 @@ for (const name of ['pointerup', 'pointercancel'] as const) zoomThumb.addEventLi
 });
 zoomThumb.addEventListener('click', () => { if (thumbMoved <= 4 && !world.interior) world.toggleZoom(); thumbMoved = 0; });
 
+// Look around (Todd 2026-12-26): hold and drag to turn and tilt the view while the party keeps its way
+// (lookaround.ts); let go and the view swings back behind it. A tap says how.
+const lookThumb = byId('look-around');
+let looking: { id: number; x: number; y: number; moved: number } | null = null, lookMoved = 0;
+lookThumb.addEventListener('pointerdown', e => {
+  if (world.interior || looking) return;
+  e.preventDefault();
+  try { lookThumb.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
+  looking = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+  lookMoved = 0;
+  lookThumb.classList.add('held');
+  world.lookPress();
+});
+lookThumb.addEventListener('pointermove', e => {
+  if (!looking || e.pointerId !== looking.id) return;
+  const dx = e.clientX - looking.x, dy = e.clientY - looking.y;
+  looking.x = e.clientX; looking.y = e.clientY; looking.moved += Math.abs(dx) + Math.abs(dy);
+  world.lookDrag(dx, dy);
+});
+function endLook() {
+  if (!looking) return;
+  lookMoved = looking.moved;
+  looking = null;
+  lookThumb.classList.remove('held');
+  world.lookRelease();
+}
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) lookThumb.addEventListener(name, e => { if (e.pointerId === looking?.id) endLook(); });
+lookThumb.addEventListener('click', () => {
+  if (lookMoved <= 4) showNotice({ title: 'Look around', detail: 'Hold this button and drag: all the way round, up to the sky or down. The party keeps its way.' });
+  lookMoved = 0;
+});
+
 function showTalkLog() {
   const m = PixelModal('Journal', { className: 'talk-log' });
   const list = talkLog(game), now = Date.now();
@@ -3240,7 +3272,7 @@ window.addEventListener('keydown', e => {
   }
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); steer = 0; dragging = undefined; });
+window.addEventListener('blur', () => { keys.clear(); steer = 0; dragging = undefined; endLook(); });
 
 let previous = performance.now();
 function updateActivity() {
@@ -3267,6 +3299,7 @@ function updateActivity() {
     keys.clear();
     steer = 0;
     dragging = undefined;
+    endLook();
     // A town or castle visit ends when the app goes away: offline time is never spent standing in town.
     world.suspend();
     hiddenAt = Date.now();
@@ -3477,7 +3510,8 @@ function frame(now: number) {
     syncDoor();
     syncAltitude();
     steerBar.style.visibility = inside || world.fighting || !showDragHint(game) || !holdChip.hidden ? 'hidden' : '';
-    peacefulView.hidden = zoomThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
+    peacefulView.hidden = zoomThumb.hidden = lookThumb.hidden = inside;   // [talk-zoom] interiors keep their own camera
+    if (inside) endLook();
     measureWorldChrome();
     // Biome crossfades (design §2.8) through the music director.
     if (playing) setMusicContext({ ...musicContextOf(world.ambience), peacefulView: world.peacefulView });

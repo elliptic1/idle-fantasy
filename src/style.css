@@ -245,7 +245,8 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .hud-tool::after { content: ''; position: absolute; inset: 0 -14px 0 -20px; }
 .hud-tool[hidden] { display: none; }
 #peaceful-view { color: #aab4dc; }
-#share-x, #audio-mix { color: #aab4dc; }
+#look-around, #share-x, #audio-mix { color: #aab4dc; }
+#look-around.held { color: #ffe38b; }
 #audio-mix[aria-expanded="true"] { color: #ffe38b; background: var(--win-gold); }
 /* The airship's altitude slider (ui/altitude.ts), on the left edge while flying. */
 .altitude {
@@ -263,7 +264,7 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 .altitude output { color: var(--gold-hi); font: 700 var(--fs-s)/1.2 var(--font); font-variant-numeric: tabular-nums; }
 /* The volume sliders open beside the strip, level with their button and below the encounter label. */
 .audio-mixer {
-  position: absolute; top: 82px; right: calc(100% + 2 * var(--px)); z-index: 1; width: 200px;
+  position: absolute; top: 123px; right: calc(100% + 2 * var(--px)); z-index: 1; width: 200px;
   padding: calc(2 * var(--px)) calc(4 * var(--px)); pointer-events: auto;
 }
 .audio-mixer[hidden] { display: none; }

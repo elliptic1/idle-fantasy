@@ -7,6 +7,7 @@
 //
 // Star-globe axes: z toward home (the Home Star), x and y round the equator.
 
+import { tiltPoint, type Tilt } from './celestial';
 import { cross, dot, norm, type V3 } from './sphere';
 
 const DEG = Math.PI / 180;
@@ -122,7 +123,8 @@ export function globeView(p: V3, fwd: V3, right: V3, home: V3, hour: number): Gl
 }
 
 /** Screen spot of globe direction `v` (the same pinhole projection as celestial.ts skyPoint), or null when it is behind or well off the side. */
-export function globePoint(v: V3, g: GlobeView, f: number, hy: number, cx: number): { x: number; y: number } | null {
+export function globePoint(v: V3, g: GlobeView, f: number, hy: number, cx: number, tilt?: Tilt): { x: number; y: number } | null {
+  if (tilt) return tiltPoint(dot(v, g.f), dot(v, g.r), dot(v, g.u), tilt, cx);
   const d = dot(v, g.f);
   if (d < 0.6) return null;
   return { x: cx + f * dot(v, g.r) / d, y: hy - f * dot(v, g.u) / d };

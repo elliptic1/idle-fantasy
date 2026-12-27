@@ -98,8 +98,8 @@ export class NightSky {
 
   private paint(c: Ctx, n: NightFrame, a: number, low: number) {
     const { W } = this, { view: v, globe: g, clock } = n;
-    const at = (d: [number, number, number]) => globePoint(d, g, v.f, v.hy, v.cx);
-    const pxDeg = v.f * Math.PI / 180;
+    const at = (d: [number, number, number]) => globePoint(d, g, v.f, v.hy, v.cx, v.tilt);
+    const pxDeg = (v.tilt?.f ?? v.f) * Math.PI / 180;
     c.imageSmoothingEnabled = false;
     for (const p of GLOBE.glows) {
       const s = at(p.v), r = p.r * pxDeg;
