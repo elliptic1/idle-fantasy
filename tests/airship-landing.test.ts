@@ -7,6 +7,7 @@ import * as E from '../src/economy';
 import { BIOME, biomeAt, planet, terrain, Tile, WATER } from '../src/bigworld/gen';
 import { homeOf, placesOf, STARFORGE_ID } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, walk, type V3 } from '../src/bigworld/sphere';
+import { horizonRow, PARTY_Y } from '../src/bigworld/view3d';
 import { freshWorld } from '../src/bigworld/migrate';
 import {
   AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, NEVER_BIOMES, parkNear, pathTiles, planTrip, STOP_RANGE, stopLanding, STORM_MARGIN, stormAt, storms,
@@ -440,6 +441,38 @@ test('zooming in during flight brings the crew closer and stays below scout view
     assert.ok(hero.x > 12 && hero.x < 168 && hero.y > 80 && hero.y < 290, 'crew stays inside the close view');
   }
   assert.equal(w.zoomLevel, 0, 'airship zoom leaves the walking preference alone');
+});
+
+test('zoomed all the way in, the view is on deck at any altitude: same ship, crew in view, horizon over the bow', () => {
+  const { g, w, W } = liveWorld();
+  const to = walk(w.pos, w.heading, 1800).p;
+  g.world!.dest = { id: 'far', name: 'Far Meadow', p: to };
+  W.takeOff(to, 'Far Meadow', to, [to]);
+  const frames = [0, 0.4, 1].map(alt => {
+    w.setAltitude(alt);
+    for (let i = 0; i < 30; i++) w.update(0.25, 0);
+    w.zoomBy(64, true); w.scoutRelease();
+    for (let i = 0; i < 20; i++) w.update(0.25, 0);
+    W.zoom = W.flight.zoom;   // (eased over drawn frames)
+    w.draw();
+    const f = W.airFrame(), c = w.camera, horizon = horizonRow(c), deckRow = PARTY_Y - f.lift * f.scale;
+    for (const hero of W.heroAt) assert.ok(hero.x > 20 && hero.x < 160 && hero.y > 130 && hero.y < 275, `altitude ${alt}: a hero at ${hero.x}, ${hero.y}`);
+    assert.ok(horizon > 85 && horizon < deckRow - 48 * f.scale + 20, `altitude ${alt}: horizon at row ${horizon}`);
+    assert.ok(W.overDeck(W.heroAt[0].x, W.heroAt[0].y - 10) && !W.overDeck(90, 100), 'the crew is on the ship, the sky is not');
+    const row = W.heroAt[0].y, h0 = W.h0;
+    W.h0 = h0 - 6; w.draw();   // the ground under the ship steps up
+    assert.ok(Math.abs(W.heroAt[0].y - row) < 6, `altitude ${alt}: a cliff underneath moves the crew from ${row} to ${W.heroAt[0].y}`);
+    return { scale: f.scale, deckRow, px: c.f / c.dp };
+  });
+  for (const f of frames) {
+    assert.ok(Math.abs(f.scale - frames[0].scale) < 0.02, 'the ship is the same size');
+    assert.ok(Math.abs(f.deckRow - frames[0].deckRow) < 1, 'and in the same place');
+  }
+  assert.ok(frames[0].px > frames[1].px * 2 && frames[1].px > frames[2].px * 2, 'while the land below falls away');
+  w.zoomBy(1 / 4, true); w.scoutRelease();
+  for (let i = 0; i < 20; i++) w.update(0.25, 0);
+  W.zoom = W.flight.zoom;
+  assert.equal(W.onDeck, 0, 'pinching out shows the whole airship again');
 });
 
 test('the altitude slider: higher shrinks the land and not the ship, pinching leaves it alone, landing comes back down', () => {

@@ -187,6 +187,17 @@ export function scoutCamera(walk: Cam, level: number, aspect = 1): Cam {
   return camOf(px, lerp(a.hero, b.hero, s), lerp(a.pitch, b.pitch, s), lerp(a.hy, b.hy, s), lerp(a.vz, b.vz, s));
 }
 
+/**
+ * The view from the airship's deck: out over the bow, the horizon between the bow and the balloon. The land under
+ * the ship keeps its size, which is what tells the altitude. `k` 0 (`c` as it is) .. 1 (on deck).
+ */
+const DECK = { pitch: 24, hy: 100, flat: 3 };
+export function deckCamera(c: Cam, k: number): Cam {
+  if (k <= 0) return c;
+  const flat = c.rv / (520 * (c.h / 10.1));
+  return camOf(pxOf(c), c.heroScale, lerp(Math.atan2(c.h, c.dp) * 180 / Math.PI, DECK.pitch, k), lerp(c.hy, DECK.hy, k), c.vz, lerp(flat, DECK.flat, k));
+}
+
 /** Far-field distance, fog distance and far step for a scout level (detail drops with distance). */
 export function scoutReach(level: number, far: number, fog: number) {
   const k = Math.max(0, Math.min(4, level));

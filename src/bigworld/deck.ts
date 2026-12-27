@@ -422,6 +422,17 @@ export function crewSpots(s: DeckScene, out: { x: number; y: number }[]) {
   return out;
 }
 
+/** Is a screen offset from the airship's waterline (vessel px, y down) on its deck, or on the crew standing on it? */
+export function onShip(yaw: number, x: number, y: number) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (let up = 0; up <= 30; up += 6) {
+    const Y = -(y + up + SHIP.deck) / K, sx = x * c - Y * s, sy = x * s + Y * c;
+    // The hull and its deck reach to the bow; the crew stand further in.
+    if (Math.abs(sx) <= (up ? 24 : 31) && sy >= (up ? -44 : SHIP.stern - 6) && sy <= (up ? 38 : SHIP.bow)) return true;
+  }
+  return false;
+}
+
 /** A hand in screen offsets from the hero's feet: the near (weapon) hand or the other one. */
 function hand(p: number, f: Facing, adult: boolean, near: boolean): [number, number] {
   const face = toCardinal(f);

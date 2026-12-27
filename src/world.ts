@@ -72,7 +72,7 @@ import { makerLines, migrateVehicles, unlock, vehicleQuest, MAKERS } from './big
 import { AT_SHIP, bestLanding, flightPath, LAND_TILES, landingVeto, parkNear, pathTiles, planTrip, stopLanding, stormAt, type Trip } from './bigworld/airship';
 import { heardOfPorts, anchorage, atSea, AT_DOCK, berth, dockedAt, landOf, seaGridReady, freeSail, harbourAt, harbourOf, nextSeaTry, planSea, routeTiles, seaOpts, seaRoute, settleShip, voyageOf, type Harbour, type SeaPlan, type SeaTries } from './bigworld/ports';
 import { crossesMoat, inMoat, isleCentre, isleDistance, MOAT_NAME, MOAT_OUT, onForgeIsle } from './bigworld/ember-isle';
-import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, berthAt, type DeckScene } from './bigworld/deck';
+import { crewRoles, crewSpots, drawDeck, drawFightDeck, fightSpot, berthAt, onShip, type DeckScene } from './bigworld/deck';
 import { airshipShadow, canoeBack, canoeFront, makerPortrait, shipBack, shipFront, wadeRing, waterLine } from './bigworld/vehicle-art';
 import { LongRoute, type RouteWater } from './bigworld/route';
 import { contactLine, HEALER_LINES, MERCHANT_LINES, questCast, QUEST_VISIT_MAX, type QuestCall } from './bigworld/quest-visit';
@@ -146,7 +146,7 @@ import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bi
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { calmAt, CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
-import { layoutLabels, LEVEL, ScoutCam, scoutCamera, scoutReach, type LabelIn } from './bigworld/scoutcam';
+import { deckCamera, layoutLabels, LEVEL, ScoutCam, scoutCamera, scoutReach, type LabelIn } from './bigworld/scoutcam';
 import { groundDepth, paintSheets, type Sheet } from './bigworld/mapfade';
 import { FIRST_FIGHT_DELAY, firstFightXp, gentleFight, guardianAllowed, lookoutEmote, lookoutHigh, lookoutYaw, LOOKOUT_SECONDS, startCalm, type Lookout } from './bigworld/lookout';
 import { spotAt, spotId, spotName } from './bigworld/atlas';
@@ -178,6 +178,13 @@ const ALTITUDE_KEY = 'idle-fantasy.altitude';
 const ALTITUDE_DEFAULT = 0.4;
 /** Scout camera levels between the lowest flight and the highest. */
 const AIR_LEVELS = 3;
+/** On deck: screen px per tile the party's lamps reach by. */
+const DECK_LAMP_PX = 22;
+/**
+ * On deck (Todd 2026-12-27: the closest zoom shows the characters on the ship "no matter where the airship is in
+ * altitude"): the ship's waterline row and scale there. It is held on the screen and no longer floats over its shadow.
+ */
+const ON_DECK = { y: 224, scale: 1.7 };
 /** [talk-zoom] A slide along an obstacle needs at least this much of the walk gate (facing.ts walkGate). */
 const SLIDE_GATE = 0.05;
 /** Places that get floating labels up high (t419u). */
@@ -5916,8 +5923,10 @@ export class World {
       // [lights] After dark the party's lanterns and staffs light the ground round them (and ahead).
       this.lightMap ??= Object.assign(document.createElement('canvas'), { width: W, height: H });
       // From the airship the light falls on the ground below, where the shadows run out from, not on the deck's spot on screen.
-      const cam = this.camera, feetY = this.flight ? rowAt(cam, cam.dp) : stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
-      drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, lit, feetY, pxAt(cam, cam.dp), this.staffBeam(cam, lit));
+      // (Zoomed in to stand on the deck, the lamps light the deck: its row and its size, whatever the altitude.)
+      const cam = this.camera, deck = this.onDeck, crewY = stand.reduce((t, h) => t + (h?.y ?? 0), 0) / stand.filter(Boolean).length;
+      const land = this.flight ? rowAt(cam, cam.dp) : crewY, feetY = land + (crewY - land) * deck, px = pxAt(cam, cam.dp);
+      drawLightMap(this.lightMap.getContext('2d')!, W, H, tr, this.partyLv, lit, feetY, px + (DECK_LAMP_PX - px) * deck, this.staffBeam(cam, lit));
       ctx.drawImage(this.lightMap, 0, 0, W, H);
     } else {
       ctx.fillStyle = `rgb(${tr.join(',')})`;
@@ -6033,10 +6042,10 @@ export class World {
     return ring && this.look.yaw ? backed(c, ring.c * c.dp, ring.r * c.dp, smooth(0, 1.2, Math.abs(wrapRad(this.look.yaw))) * this.stageK) : c;
   }
   private get chaseCamera(): Cam {
-    if (this.peacefulView) return this.peacefulCam(this.zoom, this.inside ? 0 : ease01(this.fightT));
+    if (this.peacefulView) return deckCamera(this.peacefulCam(this.zoom, this.inside ? 0 : ease01(this.fightT)), this.onDeck);
     const walk = camAt(this.zoom, (1 + (STAGE_CLOSER - 1) * this.stageK) * (this.inside ? 1 : 1 + (CAMP_CLOSER - 1) * this.campScene.k) * (this.arrival && !this.inside ? this.arrival.zoom : 1) * (this.chat && !this.inside ? this.chat.zoom : 1));
     if (this.inside) return walk;
-    const cam = this.scout.camera(walk), shot = this.arrival?.shot;
+    const cam = deckCamera(this.scout.camera(walk), this.onDeck), shot = this.arrival?.shot;
     return shot ? mixCam(cam, shot.cam, this.arrival!.pose.w) : cam;
   }
 
@@ -6743,8 +6752,8 @@ export class World {
       ctx.globalAlpha = 1;
       this.grit = this.grit.filter(q => q.t < q.life);
     }
-    for (const l of labels) if (!b) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
-    if (!b) for (const t of tags) drawTag(ctx, PIXEL_FONT, t.text, t.x, t.y, t.color, t.a * (1 - sf));
+    for (const l of labels) if (!b && !this.overDeck(l.x, l.y)) drawNameLabel(ctx, PIXEL_FONT, l.name, l.x, l.y, l.a);
+    if (!b) for (const t of tags) if (!this.overDeck(t.x, t.y)) drawTag(ctx, PIXEL_FONT, t.text, t.x, t.y, t.color, t.a * (1 - sf));
     if (this.scout.up) this.drawScout(cam, proj, up, h0);
 
     // Intended heading: a soft chevron on the ground ahead while the player steers (and briefly after),
@@ -6756,7 +6765,7 @@ export class World {
       ctx.globalAlpha = this.clock < this.manualUntil - IDLE_AUTOPILOT + 2.5 ? 0.85 : 0.3 + 0.45 * held;
       for (let k = 0; k < 3; k++) {
         const r = 2.4 + k * 0.6, s = proj(pc.x + g3.fx * Math.cos(a) * r + g3.rx * Math.sin(a) * r, pc.y + g3.fy * Math.cos(a) * r + g3.ry * Math.sin(a) * r);
-        if (s) box(ctx, '#fff6c2', Math.round(s.x) - 1, Math.round(s.y) - 1, 3, 2);
+        if (s && !this.overDeck(s.x, s.y)) box(ctx, '#fff6c2', Math.round(s.x) - 1, Math.round(s.y) - 1, 3, 2);
       }
       ctx.globalAlpha = 1;
     }
@@ -7209,8 +7218,9 @@ export class World {
     if (ov > 0) {
       ctx.font = `bold 7px ${PIXEL_FONT}`;
       // Keep clear of the party's beacon.
-      const feet = this.feetRow(cam), cands = this.scoutCands.filter(c => Math.abs(c.x - CX) > 26 || c.y < feet - 60 || c.y > feet + 12);
-      const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44);
+      const feet = this.feetRow(cam), cands = this.scoutCands.filter(c => Math.abs(c.x - CX) > 26 || c.y < feet - 60 || c.y > feet + 12)
+      const lab = layoutLabels(cands, t => Math.ceil(ctx.measureText(t).width), 9, W, 44)
+        .filter(l => ![-0.5, 0, 0.5].some(k => this.overDeck(l.x + k * l.w, l.y - 3)));   // (where they end up) nor over the crew
       ctx.textAlign = 'center';
       for (const l of lab) {
         if (l.lm) this.labelMarks.push({ lm: l.lm as World['marks'][number]['lm'], d: l.d, box: { x: l.x - l.w / 2, y: l.y - 8, w: l.w, h: 13 } });
@@ -7222,7 +7232,7 @@ export class World {
       }
       ctx.globalAlpha = 1;
     }
-    this.drawScoutBeacon(cam, Math.min(1, sc.level * 1.5) * (1 - (this.arrival?.shot ? this.arrival.pose.w : 0)));
+    this.drawScoutBeacon(cam, Math.min(1, sc.level * 1.5) * (1 - this.onDeck) * (1 - (this.arrival?.shot ? this.arrival.pose.w : 0)));
     // The look-around (lookout.ts): one hero at a time reacts to the view.
     const em = this.lookout ? lookoutEmote(this.lookout.t) : null;
     if (em) drawEmote(ctx, CX + (em.hero - 1.5) * 9 * cam.heroScale, this.feetRow(cam) - 30 * cam.heroScale - 4, em.text);
@@ -7263,8 +7273,9 @@ export class World {
         if (!q) break;
         const s = spotOf(q);
         if (!s || s.y < 40 || s.y > H || s.x < 0 || s.x > W) continue;
-        if (ship && Math.abs(s.x - ship.x) <= 125 * scale + 3 &&
-            s.y >= shipY - 212 * scale - 3 && s.y <= shipY + 42 * scale + 3) continue;
+        // (On deck the ship fills the screen: only its hull, crew and balloon hide the way.)
+        if (ship && (this.onDeck >= 0.5 ? s.y < shipY - 66 * scale || this.overDeck(s.x, s.y)
+          : Math.abs(s.x - ship.x) <= 125 * scale + 3 && s.y >= shipY - 212 * scale - 3 && s.y <= shipY + 42 * scale + 3)) continue;
         const r = s.d < cam.dp + 30 ? 2 : 1;
         box(ctx, ink, Math.round(s.x) - r, Math.round(s.y) - r, r * 2 + 1, r * 2 + 1);
         box(ctx, '#ffe066', Math.round(s.x) - r + 1, Math.round(s.y) - r + 1, r * 2 - 1, r * 2 - 1);
@@ -7329,6 +7340,8 @@ export class World {
       const hull = dx <= 78 * k + pad && h >= -10 * k - pad && h <= 123 * k + pad;
       if (balloon || hull) return this.returnToAirship();
     }
+    // On the deck: a tap on the ship lands right here, never at something hidden behind it.
+    if (this.flight && this.overDeck(x, y)) { this.signals.sound('select'); this.airshipStop(this.pos); return true; }
     // [fieldtap] Monsters, travellers and chests first; anything else falls through as before.
     if (this.tapField(x, y, cssPerUnit, this.scout.up)) return true;
     // Under sail the sea's landmarks answer a finger-sized tap and the ship goes there; the open water behind them only turns it.
@@ -7569,19 +7582,35 @@ export class World {
   /** How high above the ground the party's lights are (tiles): in the hand, or up on the airship's deck. */
   private lampHeight(cam: Cam) {
     if (!this.flight) return LAMP_H;
-    const { lift, scale } = this.airFrame();
-    return LAMP_H + lift * scale / pxAt(cam, cam.dp);
+    return LAMP_H + this.airFrame().over / pxAt(cam, cam.dp);
   }
 
+  /** 0..1: how far the player has zoomed in past the whole airship to stand on its deck. */
+  private get onDeck() {
+    if (!this.flight) return 0;
+    const t = clamp(-this.zoom, 0, 1) * (1 - clamp(this.scout.above, 0, 1)) * this.flight.alt;
+    return t * t * (3 - 2 * t);
+  }
+  /** Zoomed in on the deck, is this spot of the screen on the ship or its crew (and not the land behind them)? */
+  private overDeck(x: number, y: number) {
+    if (this.onDeck < 0.5) return false;
+    const { lift, scale } = this.airFrame();
+    return onShip(this.deck?.yaw ?? 0, (x - CX) / scale, (y - this.feetRow()) / scale + lift);
+  }
   // Keep the full balloon in view until the player zooms in on the deck.
   // The camera climbs with the ship, so the ship keeps its size while its shadow shrinks with the land below.
   private airFrame() {
-    const alt = this.flight?.alt ?? 0, lift = Math.round(35 + (this.airLift(this.scout.floor / AIR_LEVELS) - 35) * alt);
+    const alt = this.flight?.alt ?? 0, float = Math.round(35 + (this.airLift(this.scout.floor / AIR_LEVELS) - 35) * alt);
     const cam = this.camera, near = scoutCamera(camAt(this.zoom), Math.min(this.scout.above, 4)), hs = near.heroScale;
-    const overview = Math.min(hs * 1.14, (PARTY_Y - 58) / (lift + 212));
-    // Below the close chase view, frame the deck and let the balloon extend above it.
-    const close = clamp(-this.zoom, 0, 1) * (1 - clamp(this.scout.above, 0, 1));
-    return { lift, scale: overview + (1.24 - overview) * close, shadowScale: overview * Math.sqrt(Math.min(1, pxAt(cam, cam.dp) / pxAt(near, near.dp))) }   // (its true size would be a dot);
+    const overview = Math.min(hs * 1.14, (PARTY_Y - 58) / (float + 212)), deck = this.onDeck;
+    // On deck the row is set on the screen, whatever the altitude: the balloon extends above it.
+    const scale = overview + (ON_DECK.scale - overview) * deck, rise = float * overview * (1 - deck) + (PARTY_Y - ON_DECK.y) * deck;
+    return {
+      lift: rise / scale, scale,
+      /** Screen px the ship is over its shadow away from the deck view: how high its lamps are. */
+      over: float * overview,
+      shadowScale: overview * Math.sqrt(Math.min(1, pxAt(cam, cam.dp) / pxAt(near, near.dp))),   // (its true size would be a dot)
+    };
   }
   /** Sprite px the ship floats over its shadow at altitude `at` (0..1). */
   private airLift(at: number) { return 81 + 80 * at; }
@@ -7591,14 +7620,17 @@ export class World {
     const fl = this.flight!, ctx = this.ctx;
     const { lift, scale, shadowScale } = this.airFrame();
     const scene = this.deck ?? this.deckScene(0), spots = crewSpots(scene, this.deckSpots);
+    // On deck the ship holds its row: a cliff passing underneath doesn't jolt it.
+    const ground = bs;
+    if (bs) bs = { ...bs, y: bs.y + (this.feetRow() - bs.y) * this.onDeck };
     if (bs) for (let i = 0; i < 4; i++) {
       this.heroAt[i] = { x: bs.x + spots[i].x * scale, y: bs.y + (spots[i].y - lift) * scale, d: bs.d };
     }
-    at(bs ? { ...bs, d: bs.d + 0.2 } : null, shadowScale, () => airshipShadow(ctx, fl.alt), 0, true);
+    at(ground ? { ...ground, d: ground.d + 0.2 } : null, shadowScale, () => airshipShadow(ctx, fl.alt), 0, true);
     at(bs, scale, () => {
       ctx.translate(0, -lift);
       drawDeck(ctx, scene);
-    }, 0, true, undefined, false, undefined, 212 + lift);   // looking up, the balloon still shows after the ground under it has gone
+    }, (bs?.d ?? 0) * this.onDeck, true, undefined, false, undefined, 212 + lift);   // on deck nothing on the land stands in front of it; looking up, the balloon still shows after the ground under it has gone
   }
 
   /**
