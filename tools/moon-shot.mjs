@@ -1,10 +1,11 @@
 // The moon in the night sky (Todd 2026-12-12: "Put the moon lower in the night sky because it's right at
 // the top of my screen and it's hard to see."): boots the real game at phone size (412x915, a 48 px top
 // safe-area inset like a phone's status bar), forces a clear night at a few hours (moonrise, evening,
-// midnight, late night, moonset) with the camera turned to face the moon, and saves screenshots. Also one
+// midnight, late night, moonset) with the camera turned to face the moon, then every phase at midnight and today's real one, and saves screenshots. Also one
 // daytime shot facing the sun. Logs the moon's screen spot against the HUD's bottom edge.
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tools/moon-shot.mjs [outdir] [prefix]
 //   ZOOM=-1 (the low chase camera) .. 0 (default close view) .. 1 (wide)
+//   ONLY=<regex> takes just the shots whose names match (run two at once to go faster)
 //   SPOT=seed:region (default 4242:67, open Sunpetal Downs meadow) so every run stands in the same place
 import { createServer } from 'vite';
 import { mkdirSync } from 'node:fs';
@@ -19,7 +20,7 @@ const server = await createServer({ root: new URL('..', import.meta.url).pathnam
 await server.listen();
 const url = server.resolvedUrls.local[0];
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
-const INSET = 48;
+const INSET = 48, only = new RegExp(process.env.ONLY ?? '');
 try {
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, hasTouch: true });
   const page = await ctx.newPage();
@@ -51,25 +52,24 @@ try {
     const d = new Date(), doy = Math.floor((d - new Date(d.getFullYear(), 0, 1)) / 864e5);
     const { rise, set } = sunTimes(doy);
     const w = window.__idle.world;
-    w.cameraUp = function () {
-      const p = this.pos, a = (window.__faceAz ?? 0) * Math.PI / 180;
-      const z = [0, 0, 1], d = p[2];
-      let n = [z[0] - p[0] * d, z[1] - p[1] * d, z[2] - p[2] * d]; const l = Math.hypot(...n); n = n.map(v => v / l);
-      const e = [n[1] * p[2] - n[2] * p[1], n[2] * p[0] - n[0] * p[2], n[0] * p[1] - n[1] * p[0]];
-      return [0, 1, 2].map(i => Math.cos(a) * n[i] + Math.sin(a) * e[i]);
-    };
+    const N = await import('/src/bigworld/north.ts'), S = await import('/src/bigworld/sphere.ts');
+    w.cameraUp = function () { return S.turn(this.pos, N.northAt(this.pos, this.planet.spawn), (window.__faceAz ?? 0) * Math.PI / 180); };
     return { rise, set, night: 24 - (set - rise) };
   });
   console.log(`sunset ${hours.set.toFixed(2)} h, sunrise ${hours.rise.toFixed(2)} h`);
   const at = f => (hours.set + f * hours.night) % 24;
+  // [name, hour, phase in degrees]: the night's arc under a full moon, then the phases at midnight.
   const moments = [
-    ['1-moonrise', at(0.1)], ['2-evening', at(0.3)], ['3-midnight', at(0.5)], ['4-late-night', at(0.7)], ['5-moonset', at(0.9)],
+    ['1-moonrise', at(0.1), 180], ['2-evening', at(0.25), 180], ['3-midnight', at(0.5), 180], ['5-moonset', at(0.9), 180],
+    ['p000-new', at(0.5), 0], ['p045-crescent', at(0.5), 45], ['p090-first-quarter', at(0.5), 90], ['p135-gibbous', at(0.5), 135], ['p270-last-quarter', at(0.5), 270], ['p320-old', at(0.5), 320],
+    ['today', at(0.5), undefined],
   ];
-  const shoot = async (name, hour, body) => {
-    const info = await page.evaluate(async ({ hour, body }) => {
+  const shoot = async (name, hour, body, moon) => {
+    const info = await page.evaluate(async ({ hour, body, moon }) => {
       const { moonPosition } = await import('/src/bigworld/celestial.ts');
+      const { MOON_R: R } = await import('/src/bigworld/moon.ts');
       const { camAt } = await import('/src/bigworld/view3d.ts');
-      localStorage.setItem('idle-fantasy.weather-debug', JSON.stringify({ kind: 'clear', hour }));
+      localStorage.setItem('idle-fantasy.weather-debug', JSON.stringify({ kind: 'clear', hour, moon }));
       const w = window.__idle.world;
       w.skyAt = 0; w.enemy = null; w.nextEnemy = 1e12;
       await new Promise(r => setTimeout(r, 300));
@@ -85,20 +85,20 @@ try {
       for (const el of document.querySelectorAll('#game *')) {
         if (el.id === 'world' || el.closest('.tabs')) continue;
         const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-        if (r.width < 1 || r.height < 1 || r.top > 400 || r.bottom > 450 || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+        if (r.width < 1 || r.height < 1 || r.top > 400 || r.left > canvas.width / 2 + R * k || r.right < canvas.width / 2 - R * k || r.bottom > 450 || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
         hudBottom = Math.max(hudBottom, r.bottom);
       }
       const hud = { bottom: hudBottom };
-      return { hour, elev: m.elev, az: m.az, zoom: w.zoom, row, cssY: canvas.top + row * k, radiusCss: 6 * k, hudBottom: hud.bottom, horizonCss: canvas.top + cam.hy * k };
-    }, { hour, body });
+      return { hour, elev: m.elev, az: m.az, zoom: w.zoom, row, cssY: canvas.top + row * k, radiusCss: R * k, skyline: canvas.top + Math.max(...Array.from({ length: 180 }, (_, x) => w.g3.skyTop(x))) * k, phase: w.moon, hudBottom: hud.bottom, horizonCss: canvas.top + cam.hy * k };
+    }, { hour, body, moon });
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const p = `${out}/${prefix}${name}.png`;
     await page.screenshot({ path: p, timeout: 180000 });
     const top = info.cssY - info.radiusCss;
-    console.log(`${p}  hour ${info.hour.toFixed(2)}  ${body} elev ${info.elev.toFixed(1)}° az ${info.az.toFixed(0)}°  centre y ${info.cssY.toFixed(0)} css px (row ${info.row.toFixed(1)}), top ${top.toFixed(0)}, HUD bottom ${info.hudBottom.toFixed(0)}, eye-level ${info.horizonCss.toFixed(0)}  ${top > info.hudBottom ? 'clear of HUD' : 'UNDER HUD'}`);
+    console.log(`${p}  hour ${info.hour.toFixed(2)}  ${body} elev ${info.elev.toFixed(1)}° az ${info.az.toFixed(0)}°  centre y ${info.cssY.toFixed(0)} css px (row ${info.row.toFixed(1)}), top ${top.toFixed(0)}, HUD bottom ${info.hudBottom.toFixed(0)}, eye-level ${info.horizonCss.toFixed(0)}; skyline ${info.skyline.toFixed(0)}, phase ${info.phase.toFixed(0)}°  ${top > info.hudBottom ? 'clear of HUD' : 'UNDER HUD'}`);
   };
-  for (const [name, h] of moments) await shoot(name, h, 'moon');
-  await shoot('6-day-sun', hours.set - 1, 'sun');
+  for (const [name, h, moon] of moments) if (only.test(name)) await shoot(name, h, 'moon', moon);
+  if (only.test('6-day-sun')) await shoot('6-day-sun', hours.set - 1, 'sun');
 } finally {
   await browser.close(); await server.close();
 }

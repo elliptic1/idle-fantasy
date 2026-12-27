@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bearingStep, MOON_LOW, moonPosition, skyPoint, type SkyView } from '../src/bigworld/celestial.ts';
 import { bowView, sunPosition } from '../src/bigworld/rainbow.ts';
+import { MOON_R, moonFace, moonLit, moonPhase } from '../src/bigworld/moon.ts';
 import { cross, type V3 } from '../src/bigworld/sphere.ts';
 import { GLOBE, globePoint, globeView } from '../src/bigworld/starglobe.ts';
 import { sunTimes } from '../src/bigworld/sky.ts';
@@ -42,7 +43,8 @@ test('the moon rides an arc opposite the sun: rises at dusk, highest at midnight
 // Shop, the destination strip and the quest chip, under a status-bar inset) reaches ~162 css px down
 // on a 412x915 phone (tools/moon-shot.mjs measures it). Taller phones give the HUD fewer view rows.
 test('the moon stays below the HUD and above the horizon all night, at every zoom, on tall phones', () => {
-  const MOON_R = 6;   // nightsky.ts moon: the crescent's radius in view rows
+  // The planet's curve drops the skyline this far below eye level (tools/moon-shot.mjs logs it).
+  const SKYLINE = 5.5;
   const HUD_CSS = 170;   // HUD bottom with a little margin
   for (const doy of [DEC10, 80, 172]) {
     const { rise, set } = sunTimes(doy), night = 24 - (set - rise);
@@ -56,13 +58,34 @@ test('the moon stays below the HUD and above the horizon all night, at every zoo
           const q = skyPoint(m.az, m.elev, { ...v, az: m.az })!;
           peak = Math.min(peak, q.y);
           assert.ok(q.y - MOON_R > hudRow, `day ${doy}, ${cssH} px tall, zoom ${zoom}, ${(nt * 100).toFixed(0)}% through the night: top row ${(q.y - MOON_R).toFixed(1)} under the HUD (${hudRow.toFixed(1)})`);
-          if (nt > 0.3 && nt < 0.7) assert.ok(q.y < cam.hy, `day ${doy}, zoom ${zoom}: moon centre ${q.y.toFixed(1)} below eye level ${cam.hy} in the middle of the night`);
         }
-        assert.ok(peak + MOON_R < cam.hy, `day ${doy}, zoom ${zoom}: at its highest the whole moon stands above eye level (${peak.toFixed(1)})`);
-        assert.ok(cam.hy - peak > 7, `day ${doy}, zoom ${zoom}: the moon climbs clear of the hills, not just along them (${peak.toFixed(1)} vs eye level ${cam.hy})`);
+        const skyline = cam.hy + cam.f * Math.tan(SKYLINE * Math.PI / 180);
+        assert.ok(peak + MOON_R < skyline, `day ${doy}, zoom ${zoom}: at its highest the whole moon stands clear of the hills (${peak.toFixed(1)} vs skyline ${skyline.toFixed(1)})`);
+        const up = skyPoint(0, MOON_LOW, v)!.y;
+        assert.ok(up > skyline && up - MOON_R < skyline + 8, `day ${doy}, zoom ${zoom}: at sunset it is just coming up (${up.toFixed(1)} vs skyline ${skyline.toFixed(1)})`);
       }
     }
   }
+});
+
+// Todd, 2026-12-27: "give it phases so it's in the same phase as in the real world".
+test('the moon phase matches the almanac', () => {
+  const off = (iso: string, want: number) => Math.abs(((moonPhase(Date.parse(iso)) - want + 540) % 360) - 180);
+  for (const [iso, want] of [['2000-01-06T18:14Z', 0], ['2024-01-25T17:54Z', 180], ['2024-04-08T18:21Z', 0], ['2025-03-14T06:55Z', 180], ['2026-08-12T17:37Z', 0]] as const)
+    assert.ok(off(iso, want) < 1, `${iso}: ${off(iso, want).toFixed(2)}° off`);
+});
+
+test('the moon face is lit on the right waxing, on the left waning, and all over when full', () => {
+  const N = 60, half = (phase: number, right: boolean) => {
+    const px = moonFace(phase, N); let t = 0;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if ((i >= N / 2) === right) t += px[(j * N + i) * 4];
+    return t;
+  };
+  assert.ok(half(90, true) > half(90, false) * 2, 'first quarter');
+  assert.ok(half(270, false) > half(270, true) * 2, 'last quarter');
+  assert.ok(Math.abs(half(180, true) / half(180, false) - 1) < 0.15, 'full');
+  assert.ok(half(0, true) < half(180, true) / 4, 'new');
+  assert.deepEqual([0, 90, 180].map(p => +moonLit(p).toFixed(3)), [0, 0.5, 1]);
 });
 
 test('in the daytime the moon is well below the hills', () => {

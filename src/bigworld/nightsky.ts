@@ -9,6 +9,7 @@
 
 import { smooth, type DayLight } from './sky';
 import { MOON_LOW, moonPosition, skyPoint, type SkyView } from './celestial';
+import { moonFace, moonLit, MOON_R } from './moon';
 import { wrapDeg, type SunPos } from './rainbow';
 import { GLOBE, globePoint, GLOW_COLORS, STAR_COLORS, type GlobeView } from './starglobe';
 
@@ -23,6 +24,10 @@ export interface NightFrame {
   /** Skyline row at a column. */
   skyTop: (x: number) => number;
   view: SkyView; globe: GlobeView; sun: SunPos;
+  /** The real moon's phase, degrees 0..360 (moon.ts moonPhase). */
+  moon: number;
+  /** Width over height, in view px, of a shape that looks round on screen (the view is stretched over the phone). */
+  round: number;
   /** Climate latitude 0..1 (gen.ts climateLat): northern lights near the cold poles, and the bearing of the nearer one. */
   lat: number; poleAz: number;
 }
@@ -32,6 +37,7 @@ export class NightSky {
   private under: HTMLCanvasElement;
   private glow: HTMLCanvasElement[] = [];
   private curtain: HTMLCanvasElement | null = null;
+  private disc: { key: string; img: HTMLCanvasElement } | null = null;
   private on = false;
 
   /** `q`: canvas pixels per view pixel. */
@@ -137,25 +143,58 @@ export class NightSky {
     this.moon(c, n, a);
   }
 
-  /** A crescent moon, opposite the sun's arc (celestial.ts moonPosition); it sets behind the hills. */
+  /** The moon in its real phase, opposite the sun's arc (celestial.ts moonPosition); it rises from and sets behind the hills. */
   private moon(c: Ctx, n: NightFrame, a: number) {
     const m = moonPosition(n.sun), ma = Math.min(1, a * 1.2) * smooth(MOON_LOW - 4, MOON_LOW, m.elev);
-    const p = ma > 0.02 ? skyPoint(m.az, m.elev, n.view) : null;
-    if (!p || p.x < -24 || p.x > this.W + 24) return;
-    const x = Math.round(p.x), y = Math.round(p.y);
+    const p = ma > 0.02 ? skyPoint(m.az, m.elev, n.view) : null, lit = moonLit(n.moon), R = MOON_R;
+    const disc = this.discOf(n.moon, n.round), rx = disc.width / this.q / 2, wide = rx / R;
+    const glow = R * (2.2 + 1.8 * lit);
+    if (!p || p.x < -glow * wide || p.x > this.W + glow * wide || p.y < -glow || p.y > this.H + glow) return;
+    const x = Math.round(p.x * 2) / 2, y = Math.round(p.y * 2) / 2;
     c.save();
-    // No stars show through its dark side.
+    // Its light drowns the stars close by.
     c.globalCompositeOperation = 'destination-out';
-    c.beginPath(); c.arc(x, y, 6.5, 0, Math.PI * 2); c.fill();
+    c.globalAlpha = ma * (0.4 + 0.6 * lit);
+    for (let i = 0; i < 2; i++) c.drawImage(this.bloomOf(1), x - glow * wide, y - glow, glow * wide * 2, glow * 2);
+    // Moonlight on the air: a wide cool bloom and a tight warm one, both stronger the fuller it is.
+    c.globalCompositeOperation = 'lighter';
+    for (const [r, k, i] of [[glow, 0.2 + 0.4 * lit, 0], [R * 1.7, 0.12 + 0.5 * lit, 1]]) {
+      c.globalAlpha = ma * k;
+      c.drawImage(this.bloomOf(i), x - r * wide, y - r, r * wide * 2, r * 2);
+    }
+    // No stars show through its dark side.
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'destination-out';
+    c.beginPath(); c.ellipse(x, y, rx - 0.5, R - 0.5, 0, 0, Math.PI * 2); c.fill();
     c.globalCompositeOperation = 'source-over';
-    const halo = c.createRadialGradient(x, y, 5, x, y, 20);
-    halo.addColorStop(0, 'rgba(255,240,200,0.28)'); halo.addColorStop(1, 'rgba(255,240,200,0)');
-    c.globalAlpha = ma; c.fillStyle = halo;
-    c.fillRect(x - 20, y - 20, 40, 40);
-    c.fillStyle = '#fff2c8';
-    c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.clip();
-    c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.moveTo(x + 8.4, y - 2); c.arc(x + 3, y - 2, 5.4, 0, Math.PI * 2); c.fill('evenodd');
+    c.globalAlpha = ma;
+    c.drawImage(disc, x - rx, y - R, rx * 2, R * 2);
     c.restore();
+  }
+
+  /** The moon's face, drawn again only when the phase has moved a degree (about two hours). */
+  private discOf(phase: number, round: number) {
+    const deg = Math.round(phase), h = MOON_R * 2 * this.q, w = Math.round(MOON_R * round * this.q) * 2, key = `${deg},${w}`;
+    if (this.disc?.key !== key) {
+      const img = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const c = img.getContext('2d')!, d = c.createImageData(w, h);
+      d.data.set(moonFace(deg, w, h));
+      c.putImageData(d, 0, 0);
+      this.disc = { key, img };
+    }
+    return this.disc.img;
+  }
+
+  private blooms: HTMLCanvasElement[] = [];
+  /** A smooth round glow: 0 cool and wide, 1 warm and tight. */
+  private bloomOf(i: number) {
+    return this.blooms[i] ??= (() => {
+      const N = 128, e = Object.assign(document.createElement('canvas'), { width: N, height: N }), c = e.getContext('2d')!;
+      const g = c.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2), rgb = i ? '255,236,190' : '120,150,230';
+      for (let k = 0; k <= 8; k++) g.addColorStop(k / 8, `rgba(${rgb},${((1 - k / 8) ** 2).toFixed(3)})`);
+      c.fillStyle = g; c.fillRect(0, 0, N, N);
+      return e;
+    })();
   }
 
   /** Northern lights: slow curtains over the bearing of the nearer cold pole. */

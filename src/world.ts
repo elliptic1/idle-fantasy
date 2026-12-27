@@ -42,6 +42,7 @@ import { seaKey, SEA_KINDS } from './bigworld/sea3d';
 import { CODE_SOLID, peekStructure, STRUCT_KINDS, type Structure } from './bigworld/structures';
 import { dayLight, dayLightNow, dayOfYear, moonlight, sceneTint, skyGradient, smooth, tintMul, TOWN_WINDOWS, type DayLight } from './bigworld/sky';
 import { readForced, WeatherState, type Forced } from './bigworld/weather';
+import { moonPhase } from './bigworld/moon';
 import { NightSky } from './bigworld/nightsky';
 import { globeView } from './bigworld/starglobe';
 import { drawFlash, drawNightLamps, drawSkyLayer, Precip } from './bigworld/precip';
@@ -955,6 +956,9 @@ export class World {
   /** ?skydebug: print the sun, antisolar and view bearings over the sky. */
   private skyDebug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('skydebug');
   private skyTint = [255, 255, 255];
+  private moon = moonPhase(Date.now());
+  /** How much wider than tall, in view px, a shape must be to look round (the view is stretched over the screen). */
+  private round = 1;
   private nightSky = new NightSky(W, H, BASE);
   private lamps: { x: number; y: number; k: number }[] = [];
   private skyAt = -1;
@@ -5750,6 +5754,9 @@ export class World {
       const d = new Date(now);
       this.light = forced.hour !== undefined ? dayLight(forced.hour, dayOfYear(d)) : dayLightNow(d);
       this.sun = sunPosition(this.light.hour, dayOfYear(d));
+      this.moon = forced.moon ?? moonPhase(now);
+      const { clientWidth: cw, clientHeight: ch } = this.ctx.canvas;
+      this.round = cw && ch ? clamp((ch / H) / (cw / W), 0.5, 2) : 1;
     }
     this.weather.update(dt, { seed: this.game.seed, region: Math.max(0, this.region), palette: this.palette, alt, ms: now, forced: this.forced });
     const indoors = !!this.inside && this.inside.plan.kind !== 'town';
@@ -6117,7 +6124,7 @@ export class World {
     const skyView = { az: viewAz, f: cam.f, hy: cam.hy, cx: CX, tilt: lookSky(this.levelCamera, this.look.pitch) };
     drawSkyLayer(ctx, W, this.light, this.weather.cloud, bow, bowA, x => g3.skyTop(x), skyView, this.sun);
     const axis = climateAxis(g.seed, this.planet.spawn), lat = dot(p, axis);
-    this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.skyTop(x), view: skyView, sun: this.sun,
+    this.nightSky.open(ctx, { light: this.light, cloud: this.weather.cloud, clock: this.clock, skyTop: x => g3.skyTop(x), view: skyView, sun: this.sun, moon: this.moon, round: this.round,
       globe: globeView(p, up, right, this.planet.spawn, this.light.hour),
       lat: Math.abs(lat), poleAz: compassBearing(p, tangent(p, scale(axis, lat < 0 ? -1 : 1)), this.planet.spawn) });
     // Near towns and castles: the hi-res layer over the ground (and over the sun and moon behind them).

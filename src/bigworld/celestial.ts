@@ -51,14 +51,14 @@ export function skyPoint(az: number, elev: number, v: SkyView, maxRel = 70): { x
 }
 
 /**
- * The moon's arc, degrees of elevation: it comes up out of the hills (MOON_LOW, just under eye level,
- * where the planet's curve has dropped the skyline) and tops out at MOON_HIGH around midnight.
+ * The moon's arc, degrees of elevation: it comes up out of the hills (MOON_LOW: the planet's curve drops
+ * the skyline well under eye level) and tops out at MOON_HIGH around midnight.
  * Todd, 2026-12-12: "Put the moon lower in the night sky because it's right at the top of my screen
- * and it's hard to see." The old arc peaked at 18°, the very top row of the close view, under the
- * HUD; now its highest point sits in the band of open sky between the HUD (resource bar, destination
- * and quest chips, ~160 css px on a 412x915 phone) and the skyline, in every zoom.
+ * and it's hard to see." At its highest the whole disc (moon.ts MOON_R, bigger since 2026-12-27) sits in
+ * the band of open sky between the HUD (resource bar, destination and quest chips, ~160 css px on a
+ * 412x915 phone) and the skyline, in every zoom.
  */
-export const MOON_LOW = -3, MOON_HIGH = 2;
+export const MOON_LOW = -8, MOON_HIGH = -0.6;
 
 /**
  * Where the moon stands: a full-moon-like arc opposite the sun, so it rises in the east as the sun sets

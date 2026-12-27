@@ -81,13 +81,13 @@ export function rainThemeDay(seed: number, region: number, day: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Debug override: ?weather=rain|rainsong|snow|storm|clear|rainbow and ?hour=19.5 (or the debug settings
+// Debug override: ?weather=rain|rainsong|snow|storm|clear|rainbow and ?hour=19.5 and ?moon=180 (phase, degrees; or the debug settings
 // button, kept in localStorage) so the rain can be heard and screenshots pinned.
 // ---------------------------------------------------------------------------
 
 /** 'rainsong' is rain with the rain theme; plain 'rain' is rain alone. */
 export type ForceKind = 'rain' | 'rainsong' | 'storm' | 'snow' | 'clear' | 'rainbow';
-export interface Forced { kind?: ForceKind; hour?: number }
+export interface Forced { kind?: ForceKind; hour?: number; moon?: number }
 const FORCE_KEY = 'idle-fantasy.weather-debug';
 
 export function readForced(): Forced {
@@ -102,6 +102,8 @@ export function readForced(): Forced {
     if (k && ['rain', 'rainsong', 'storm', 'snow', 'clear', 'rainbow'].includes(k)) f.kind = k as ForceKind;
     const h = q.get('hour');
     if (h !== null && Number.isFinite(+h)) f.hour = +h;
+    const m = q.get('moon');
+    if (m !== null && Number.isFinite(+m)) f.moon = +m;
   } catch { /* none */ }
   return f;
 }
