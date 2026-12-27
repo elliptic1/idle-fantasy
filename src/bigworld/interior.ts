@@ -5,12 +5,15 @@ import { STARFORGE_THREAT } from './pacing';
 import { ihash } from './noise';
 import { townFloor } from './town-gen';
 import { siteFloor } from './quest-visit';
+import { hallFloor, hallFor, HALL_THEME, type Hall, type HallFloor } from './landmark-interior';
 import { castleFloor as keepFloor, castleStyle, STYLE_THEME, type Keep, type Say, type Who } from './castle-gen';
 import type { CastleRoom } from './town-life';
 import { WONDER_BY_PAL, type Castle, type PoiKind, type WonderKind } from './gen';
 
 export type Theme = 'cave' | 'ruins' | 'ice' | 'volcano' | 'tower' | 'wreck' | 'haunted' | 'castle' | 'town' | 'port' | 'shrine' | 'grove'
   // Big castles (castle-gen.ts): one style per region (stone is 'castle').
+  // Inside landmarks (landmark-interior.ts): a hollow tree, a dwarven hall, a lighthouse, a drowned temple.
+  | 'hollow' | 'dwarf' | 'lamp' | 'temple'
   | 'keep_sand' | 'keep_ice' | 'keep_elven' | 'keep_dark' | 'keep_sea';
 export const T = {
   Wall: 0, Floor: 1, Up: 2, Down: 3, Chest: 4, Throne: 5, Carpet: 6, Pillar: 7, Hazard: 8, Portal: 9, Counter: 10, Altar: 11, Road: 12, Roof: 13, Door: 14, Board: 15, Tree: 16,
@@ -21,6 +24,8 @@ export const T = {
   // 45..63: more castle tiles (castle-gen.ts), one line per batch.
   // Castle furniture (solid; castle decor draws what it is), water, cage and cell bars, a lawn.
   KProp: 45, Pool: 46, Bars: 47, Grass: 48,
+  // Inside landmarks (landmark-interior.ts): the stone a chest stands on, a table with a map on it, a lamp to light.
+  Plinth: 49, MapTable: 50, Lamp: 51,
 } as const;
 /** Tiles the party cannot stand on (NPCs block separately). */
 export const SOLID = new Uint8Array(64);
@@ -28,7 +33,7 @@ for (const t of [T.Wall, T.Throne, T.Pillar, T.Hazard, T.Counter, T.Altar, T.Roo
 // Solid town tiles (25..44):
 for (const t of [T.Table, T.Bed, T.Shelf, T.Barrel, T.Hearth, T.Grave, T.Fence, T.Statue, T.Prop, T.Sign, T.Cart, T.Hay, T.Bench, T.Rubble]) SOLID[t] = 1;
 // Solid castle tiles (45..63):
-for (const t of [T.KProp, T.Pool, T.Bars]) SOLID[t] = 1;
+for (const t of [T.KProp, T.Pool, T.Bars, T.Plinth, T.MapTable, T.Lamp]) SOLID[t] = 1;
 
 /**
  * The layout's revision per kind of place. Raise one when its generator moves rooms, chests or spots: a save's
@@ -63,7 +68,9 @@ export interface Stop { at: Cell; kind: 'ruler' | 'smith' | 'merchant' | 'chapel
   // Big castles (castle-gen.ts): arriving in a room, a chest, a secret door, a tower climb, the crypt.
   | 'area' | 'crate' | 'secret' | 'tower' | 'crypt'
   // Something to do at a Feature (floor.features[stop.feature]); a town's shop or other venue (floor.buildings[stop.building]).
-  | 'feature' | 'venue';
+  | 'feature' | 'venue'
+  // Inside a landmark (landmark-interior.ts): a look round a room; the chest, the map or the person that claims it.
+  | 'look' | 'aim';
   npc?: number; act?: number; feature?: number; building?: number;
   /** Big castles: the room (index into floor.rooms), the chest (floor.chests), the secret door (keep.secrets). */
   room?: number; chest?: number; secret?: number }
@@ -88,6 +95,8 @@ export interface Floor {
   keep?: Keep; coffins?: Cell[];
   /** Things to do and to look at, in towns and castles (the generators place them; town-venues.ts and castle-life.ts say what happens). */
   features?: Feature[];
+  /** Inside a landmark (landmark-interior.ts): its rooms and what claims it. */
+  hall?: HallFloor;
 }
 /**
  * Something to do or to look at: a telescope, a cauldron, a grave, a stage, a caged beast. `at` is the thing (it may be
@@ -125,6 +134,8 @@ export interface InteriorPlan {
   tier?: TownTier;
   /** t381u: this town holds armory N (bigworld/armories.ts): it always has an armory building, visited first. */
   armory?: number;
+  /** Inside a landmark (landmark-interior.ts): what it is, and what the party has to do in there to claim it. */
+  hall?: Hall;
 }
 
 export const THEMES: Record<Theme, { wall: string; top: string; floor: string; floor2: string; accent: string; hazard: string; label: string }> = {
@@ -141,6 +152,11 @@ export const THEMES: Record<Theme, { wall: string; top: string; floor: string; f
   // Quest sites (quest-visit.ts): a shrine's hall, and the grounds round a landmark (open air).
   shrine: { wall: '#9a8a70', top: '#d8c8a4', floor: '#4a4250', floor2: '#524a58', accent: '#ffe066', hazard: '#4a9ac8', label: 'Shrine' },
   grove: { wall: '#3c5a34', top: '#5a8a48', floor: '#5c9a48', floor2: '#64a24e', accent: '#ffe066', hazard: '#3a88c0', label: 'Landmark' },
+  // Inside landmarks (landmark-interior.ts).
+  hollow: { wall: '#5a3e26', top: '#8a6238', floor: '#4a3522', floor2: '#523b26', accent: '#a8e07a', hazard: '#3a7a5a', label: 'Hollow tree' },
+  dwarf: { wall: '#565a66', top: '#868c9a', floor: '#33353f', floor2: '#3a3c47', accent: '#ffb040', hazard: '#c85a20', label: 'Dwarven hall' },
+  lamp: { wall: '#a8a49c', top: '#e4e0d4', floor: '#6a4c32', floor2: '#745438', accent: '#ffe066', hazard: '#3a78b8', label: 'Lighthouse' },
+  temple: { wall: '#4a7078', top: '#86b0b0', floor: '#28444c', floor2: '#2e4c54', accent: '#7ae0d0', hazard: '#2a7ca0', label: 'Drowned temple' },
   // Big castles (castle-gen.ts): sandstone, ice, elven white-and-green, dark basalt, sea-white.
   keep_sand: { wall: '#a8885a', top: '#e0c890', floor: '#7a6448', floor2: '#826a4e', accent: '#d8802c', hazard: '#3a9ac8', label: 'Sandstone castle' },
   keep_ice: { wall: '#7a98b8', top: '#d8ecf8', floor: '#4a5c74', floor2: '#52647c', accent: '#9fe0ff', hazard: '#6ac0f0', label: 'Ice castle' },
@@ -161,6 +177,9 @@ export function planInterior(seed: number, poi: { id: string; kind: PoiKind; nam
     return { ...base, kind: 'castle', theme: STYLE_THEME[castleStyle(seed, poi.id, palette)], floors: 1, castle };
   }
   if (poi.kind === 'town' || poi.kind === 'port') return { ...base, kind: 'town', theme: poi.kind, floors: 1, ...(tier ? { tier } : {}) };
+  // Landmarks (and natural caves) with a way in: the party goes inside to claim them (landmark-interior.ts).
+  const hall = hallFor(seed, poi);
+  if (hall) return { ...base, kind: 'site', theme: HALL_THEME[hall.kind], floors: 1, hall };
   // Quest sites (quest-visit.ts): entered only while a quest step points at them.
   if (poi.kind === 'shrine') return { ...base, kind: 'site', theme: 'shrine', floors: 1 };
   if (poi.kind === 'landmark') return { ...base, kind: 'site', theme: 'grove', floors: 1 };
@@ -244,6 +263,7 @@ const center = (r: Room): Cell => ({ x: r.x + (r.w >> 1), y: r.y + (r.h >> 1) })
 export function generateFloor(plan: InteriorPlan, floor: number, day = 0, opts: { unlocked?: boolean; secrets?: number } = {}): Floor {
   if (plan.kind === 'castle') return keepFloor(plan, { secrets: opts.secrets });
   if (plan.kind === 'town') return townFloor(plan, day, !!opts.unlocked);
+  if (plan.hall) return hallFloor(plan);
   if (plan.kind === 'site') return siteFloor(plan);
   const rnd = (() => { let k = 0; const base = ihash(plan.seed ^ 0xd00d, hashId(plan.id), floor); return () => ihash(base, k++, 7); })();
   const tower = plan.theme === 'tower';

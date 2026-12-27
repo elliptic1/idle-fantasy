@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/economy';
+import { hallFor } from '../src/bigworld/landmark-interior';
 import { fightXp } from '../src/combat';
 import { LIVE_XP_MULT, simulate } from '../tools/progress';
 
@@ -86,9 +87,12 @@ test('discovering a landmark pays ~30 idle minutes (first time, by the lands\' l
   const { w, W } = world(g);
   W.nextEnemy = 1e9; W.nextChest = 1e9;
   // A streamed landmark if one is near, else one made up beside the party (discover() needs only these fields).
-  const near = W.chart.pois.find((q: { id: string; kind: string }) => q.kind === 'landmark' && !W.explorer.known(q.id));
+  const near = W.chart.pois.find((q: { id: string; kind: string }) => q.kind === 'landmark' && !W.explorer.known(q.id) && !hallFor(g.seed, q as never));   // (one to go into pays the same inside: landmark-interior-live.test.ts)
   const any = W.chart.pois[0];
-  const poi = near ?? { ...any, id: 'test:landmark', kind: 'landmark', name: 'The Test Stone', p: w.pos };
+  const made = (n: number) => ({ ...any, id: `test:landmark${n}`, kind: 'landmark', name: 'The Test Stone', p: w.pos });
+  let n = 0;
+  while (hallFor(g.seed, made(n))) n++;
+  const poi = near ?? made(n);
   assert.ok(poi && !W.explorer.known(poi.id), 'an undiscovered landmark');
   const want = E.xpMinutesHere(g, E.XP_MINUTES.first), xp0 = g.xpTotal;
   toasts.length = 0;

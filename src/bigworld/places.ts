@@ -40,6 +40,8 @@ const CAVE_B = ['Cave', 'Grotto', 'Hollow', 'Deep', 'Caverns', 'Tunnels'];
 const TOWER_N = ['Spire', 'Tower', 'Needle', 'Watch', 'Belfry', 'Lantern'];
 const SHRINE_A = ['Dawn', 'the Tide', 'the Wanderer', 'Embers', 'the Moon', 'Quiet Waters', 'the Old Oak', 'Stars', 'the First Bell', 'Mercy'];
 
+/** A natural cave's name (landmark-interior.ts), as the catalog's caves are named. */
+export const caveName = (h: number) => `${word(h)} ${CAVE_B[(h >>> 8) % CAVE_B.length]}`;
 function nameFor(kind: PlaceKind, h: number, tier?: PlaceTier): string {
   switch (kind) {
     case 'town': return `${TOWN_A[h % 16]}${TOWN_B[(h >>> 4) % 12]}${tier === 'city' && (h >>> 9) % 3 === 0 ? ' City' : ''}`;
@@ -47,7 +49,7 @@ function nameFor(kind: PlaceKind, h: number, tier?: PlaceTier): string {
     case 'castle': return `Castle ${CASTLE_A[h % 16]}${CASTLE_B[(h >>> 4) % 8]}`;
     case 'ruins': return `Ruins of ${CASTLE_A[h % 16]}${CASTLE_B[(h >>> 4) % 8]}`;
     case 'dungeon': return `The ${DUNGEON_A[h % DUNGEON_A.length]} ${DUNGEON_B[(h >>> 4) % DUNGEON_B.length]}`;
-    case 'cave': return `${word(h)} ${CAVE_B[(h >>> 8) % CAVE_B.length]}`;
+    case 'cave': return caveName(h);
     case 'tower': return (h >>> 7) % 2 ? `Tower of ${word(h)}` : `The ${CASTLE_A[h % 16]} ${TOWER_N[(h >>> 4) % TOWER_N.length]}`;
     case 'shrine': return `Shrine of ${SHRINE_A[h % SHRINE_A.length]}`;
     case 'volcano': return (h >>> 6) % 2 ? WONDER_NAMES.volcano[h % 6] : `Mount ${word(h)}`;

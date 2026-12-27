@@ -165,7 +165,7 @@ test('the party gets there: found, and the destination is done', t => {
     let found = -1, done = -1, looking = 0, f = 0;
     for (; f < 30 * 120 && (found < 0 || done < 0); f++) {
       s.w.update(DT, 0); s.quiet();
-      if (s.W.arrival) looking += DT;   // stood admiring it (arrival.ts)
+      if (s.W.arrival || s.W.inside) looking += DT;   // stood admiring it (arrival.ts), or in there finding what claims it (landmark-interior.ts)
       if (found < 0 && s.W.explorer.known(q.id)) found = f * DT;
       if (done < 0 && !s.w.destination) done = f * DT;
     }
@@ -174,7 +174,7 @@ test('the party gets there: found, and the destination is done', t => {
     assert.ok(found >= 0, `${name} found`);
     assert.ok(done >= 0, `${name}: arrived`);
     // At its foot, not after pacing round it for a way to its middle.
-    assert.ok(done - found > -3 && done - found - looking < 3, `${name}: found at ${found.toFixed(1)} s but arrived at ${done.toFixed(1)} s`);
+    assert.ok(Math.abs(done - found) - looking < 3, `${name}: found at ${found.toFixed(1)} s but arrived at ${done.toFixed(1)} s`);
     assert.ok(off < R + 8, `${name}: ${off.toFixed(1)} tiles off`);
   }
 });

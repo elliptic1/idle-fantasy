@@ -3,7 +3,7 @@
 // resting when low), crossing water by boat and bending around mountains. Fights hurt; a wipe sends
 // the party back to a camp, and repeated wipes without new power switch on farm mode. Without
 // spending, party power never rises, so idling stalls at the frontier.
-import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER } from './gen';
+import { biomeAt, BLOCKED, CHUNK, danger, dangerAt, elevation, mountainTrailAt, nearestLand, partyTile, planet, structureAt, structsOfChunk, terrain, Tile, WATER, type PoiKind } from './gen';
 import { STRUCT_KINDS } from './structures';
 import { LongRoute } from './route';
 import { AIR_SPEED, allowed, crossesOcean, flyToward, has, oceanAt, waterKindAt, WaterKind } from './water';
@@ -22,6 +22,7 @@ import { Explorer, type WorldSave } from './explore';
 import { Chart } from './stream';
 import { advanceExplore, EXPLORE_FINE_TILES, EXPLORE_GO, exploreDone, type ExploreEnv } from './exploremode';
 import { offlineEncounter } from './engage';
+import { caveOfChunk, doneText, HALL_SECS, hallFor } from './landmark-interior';
 import { ARRIVAL_SECS, arrivalSeen, markArrival } from './arrival';
 import { SPEED } from './seek';
 import { angle, bearingTo, cross, dot, norm, RADIUS, tangent, tileOf, turn, walk, type V3 } from './sphere';
@@ -190,6 +191,14 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
   if (!w || seconds <= 0) return out;
   // Inside a castle or dungeon the party camps there: no walking offline (design §2.10). A dungeon's
   // time is played live on the next start instead (world.ts catchUpInterior): the boss is fought.
+  // Inside a landmark (landmark-interior.ts) there is no camping: time away finishes the visit, then walks on from its door.
+  if (w.inside && hallFor(g.seed, w.inside)) {
+    const { floor: _f, entry, ...q } = w.inside;
+    w.p = entry.p; w.f = entry.f; w.inside = undefined;
+    if (!w.journal?.some(j => j.id === q.id)) w.hall = q; else if (w.interiors) delete w.interiors[q.id];
+  }
+  // Away for less than that: still in there (world.ts hallAgain takes it up again).
+  if (w.hall && !w.hall.due && seconds < HALL_SECS) return out;
   if (w.inside) {
     if (!INSIDE_PASSIVE.has(w.inside.kind)) w.insideAway = Math.min(86_400, (w.insideAway ?? 0) + seconds);
     return out;
@@ -560,6 +569,22 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
     if (stop.seconds <= 0) w.dest = stop.onward;
   };
   finishStop();
+  /** A landmark (or natural cave) with an inside: the party goes in, does what claims it and comes out, as it does live. */
+  const goInside = (q: { id: string; kind: string; name: string; region: number; p: V3 }): boolean => {
+    const hall = hallFor(seed, q);
+    // (Its arrival mark outlives the journal's oldest lines: a place claimed long ago is not visited again.)
+    if (!hall || ex.known(q.id) || arrivalSeen(g, q.id)) return false;
+    ex.record({ id: q.id, kind: q.kind as PoiKind, name: q.name, region: q.region, p: q.p, at: now });
+    out.found.push(q.name);
+    if (w.interiors) delete w.interiors[q.id];
+    t += HALL_SECS;
+    markArrival(g, q.id);
+    if (q.kind === 'landmark') { t += ARRIVAL_SECS; out.arrivals = (out.arrivals ?? 0) + 1; }
+    note(`Went inside ${q.name}: ${doneText(hall.aim)}.`);
+    return true;
+  };
+  // A visit the app was closed on is finished first; it was the player's own find, so it pays in full on return (world.ts hallAgain).
+  if (w.hall && !w.hall.due) { if (goInside(w.hall)) w.hall.due = 1; else w.hall = undefined; }
   while (t < seconds && cycle < 20000 && out.walked < fine && !w.flight && !w.voyage) {
     // Parked at the destination (a boss door, a town): the party camps there, safe, until you come.
     if (parked) break;
@@ -635,8 +660,11 @@ export function offlineWalk(g: Game, seconds: number, now: number, maxTiles = In
             care.camp += restoreParty(g, { revive: true }).length;
             w.lastCamp = c.id;
           }
+          const here = tileOf(p), cave = caveOfChunk(seed, here.face, Math.floor(here.i / CHUNK), Math.floor(here.j / CHUNK));
+          if (cave && angle(p, cave.p) * RADIUS <= cave.R + 3) goInside(cave);   // at its foot, looked for every 6 tiles
           for (const q of chart.globalTile(p).chunk.pois) {
             if (!PASSIVE.has(q.kind) || angle(p, q.p) * RADIUS > 4) continue;
+            if (hallFor(seed, q)) { goInside(q); continue; }
             // A spring on the way (springs.ts): revive and heal when needed.
             if (q.kind === 'spring' && (koCount(g) || livingHp(g) < 0.9) && !springDry(w, q.id, at(), SPRING_COOLDOWN)) { useSpring(w, q.id, at()); care.spring += restoreParty(g, { revive: true }).length; }
             if (ex.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now })) {

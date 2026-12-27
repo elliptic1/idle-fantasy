@@ -95,11 +95,15 @@ test('dungeons on or next to blocked terrain: a held walk there always ends insi
       const { g, world, w, step } = makeWorld(seed, openNear(new Chart(seed), p.p, 30));
       world.setDestination(holdTo(p));
       // The quest keeps the walk set (a "No way through" clear is undone at once, as steerStory does).
-      let t = -1;
-      for (let s = 0; s < 150 && t < 0; s++) {
+      // A cave or landmark right by the way is gone into first (landmark-interior.ts): out again by itself, and on.
+      let t = -1, side = 0;
+      for (let s = 0; s < 150 + side && t < 0; s++) {
+        if (w.inside?.hall || w.arrival) side++;
         if (!w.inside && !g.world!.dest) world.setDestination(holdTo(p));
-        t = step(1, () => !!w.inside);
+        t = step(1, () => w.inside?.plan.id === p.id);
       }
+      assert.ok(side < 150, `${side} s in places by the way`);
+      if (side) console.log(`seed ${seed} ${p.name}: ${side} s in ${w.explorer.journal.map((j: { name: string }) => j.name)}`);
       assert.ok(w.inside?.plan.id === p.id, `seed ${seed} ${p.name} (${rock} rocky samples): inside (now ${(angle(world.pos, p.p) * RADIUS).toFixed(1)} tiles off)`);
       assert.equal(world.travelDest, null);
     }

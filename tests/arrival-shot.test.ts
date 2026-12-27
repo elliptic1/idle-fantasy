@@ -3,7 +3,7 @@
 // whole landmark in view under the card, no jumps (tapped away or not), and the party itself never moved by it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, SEED, tiles } from './air-landmark-scene';
+import { openAir as open, SEED, tiles } from './air-landmark-scene';
 import * as E from '../src/economy';
 import { Arrival, ARRIVAL_SECS, BACK_SECS, clearSweep, FIGHT_SECS, FRAME_TOP, framed, ORBIT, partyInView, PITCHES, shotCam, sizeOf, SKIP_SECS, spriteSize, TURN_SECS, type Shot } from '../src/bigworld/arrival';
 import { CHUNK, landmarkOfChunk, landmarkStructsOfChunk, type Poi } from '../src/bigworld/gen';

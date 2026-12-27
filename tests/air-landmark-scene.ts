@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as E from '../src/economy';
 import { BLOCKED, CHUNK, landmarkOfChunk, structsOfChunk, structureStep, terrain, WATER, type Poi } from '../src/bigworld/gen';
 import { canLand, flightPath } from '../src/bigworld/airship';
+import { hallFor } from '../src/bigworld/landmark-interior';
 import { homeOf, placesOf } from '../src/bigworld/places';
 import { angle, RADIUS, tangent, tileOf, turn, walk, type V3 } from '../src/bigworld/sphere';
 import { peekStructure } from '../src/bigworld/structures';
@@ -57,11 +58,13 @@ export const far = placesOf(SEED).filter(x => x.kind === 'town').sort((a, b) => 
 
 /** Landmarks with clear ground close by (not in a lair's or dungeon's walk-only approach), nearest home first. */
 export const open: Place[] = [];
+/** Of those, the ones that stand in the open (claimed at their foot, not gone into: landmark-interior.ts). */
+export const openAir: Place[] = [];
 for (const q of landmarks.sort((a, b) => tiles(a.p, home) - tiles(b.p, home))) {
-  if (open.length === 4) break;
+  if (open.length === 4 && openAir.length >= 3) break;
   const f = tangent(q.p, [0.3, 0.2, 0.9]);
   if (![...Array(8).keys()].some(k => canLand(SEED, walk(q.p, turn(q.p, f, k * Math.PI / 4), 20).p))) continue;
-  try { spotOff(q, 45, 14); open.push(q); } catch { /* no open way to it */ }
+  try { spotOff(q, 45, 14); if (open.length < 4) open.push(q); if (!hallFor(SEED, q)) openAir.push(q); } catch { /* no open way to it */ }
 }
 assert.equal(open.length, 4);
 

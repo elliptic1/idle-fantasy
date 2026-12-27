@@ -22,9 +22,9 @@ import { BIOMES, familyOf } from './palettes';
 import { ADJECTIVES, REGIONS, isMagic, type Element } from './content';
 import { generate } from './sprite-forge.js';
 import { TreasureReveal, rarityOf, type TreasureReward } from './treasure';
-import { altitudeAt, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
+import { altitudeAt, CHUNK, BIOME, broadAltitudeAt, climateAxis, seaStructure, structureStep, BLOCKED, castleOf, wonderOf, danger, dread, elevation, mountainTrailAt, nearestLand, partyTile, planet, regionAt, regionBlend, SLOPE_MAX, Tile, TILE_KINDS, TILE_SPEED, PALETTE_SPEED, displayLevel, ALT_MAX, WATER, type Planet, type Poi, type PoiKind } from './bigworld/gen';
 import { generateFloor, hashId, LAYOUT_REV, passable, pathTo, planInterior, T, THEMES, type Cell, type Floor, type InteriorPlan, type NpcRole, type Stop } from './bigworld/interior';
-import { drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
+import { drawLamp, drawLive, renderFloor, renderRoofs, TILE, type Roof } from './bigworld/interior-draw';
 import { drawTownLampPosts, drawTownNight, townLightLevel, townLights, type TownLight } from './bigworld/town-night';
 import { compass, farWords, KIND_WORD, placeLine, rumourLine, villagerLine, wrap, type TalkContext } from './bigworld/town-talk';
 import { daysFor, etaSeconds, formatEta } from './bigworld/travel';
@@ -146,6 +146,7 @@ import { HaulRig, type HaulPose } from './bigworld/haul';
 import { HULL, Seaway, type Hazard } from './bigworld/seaway';
 import { alongside, atEnds, floats, PILOT_EVERY, pilotSteps, refloat, refloatVoyage } from './bigworld/pilot';
 import { ARRIVE, reached, seek, SPEED, STUCK, TURN_BOOST, TURN_RATE } from './bigworld/seek';
+import { aimText, caveById, caveOfChunk, claimedText, HALL_AGAIN, HALL_MAX, hallFor, hallKeeperLine, isCaveId, type Aim, type Hall } from './bigworld/landmark-interior';
 import { castleWalls, PLACE_PX, placeObstacles, specOfPoi, type LandmarkSpec } from './bigworld/landmarks';
 import { calmAt, CASTLE_NEAR_K, landmarkBoost, nextReach, PROP_END, propFade } from './bigworld/horizon';
 import { foeBodies, touching } from './bigworld/contact';
@@ -289,6 +290,8 @@ const SHARD_REACH = 4;
 const PLACE_REACH = 1.6, DEST_REACH = 4.5, DEST_GRACE = 25;
 /** Reach (tiles) for a place just arrived at (arrivedAt), within DEST_GRACE: its own ground. */
 const ARRIVED_REACH = 7;
+/** Inside landmarks: gold of a chest in there (s of the live chest rate); how far off a visit cut short is still taken up again (tiles). */
+const HALL_GOLD_SECS = 60, HALL_NEAR = 20;
 /** Seconds a logged speech bubble stays up past its usual time, before it flies into the HUD tools' ⋯ button (Todd 2026-12-15). */
 export const TALK_LINGER = 2;
 /** Interior speech bubbles keep below this (logical px): the HUD stats, place and quest lines sit above. */
@@ -438,7 +441,7 @@ export interface Ambience {
   /** 0..1 how dark it is (light.night): region music turns to its night version. */
   night: number;
   /** Inside a castle, and the interior's theme, floor (0-based), depth and whether the boss is near (design §2.10). */
-  inCastle: boolean; interior: { theme: string; floor: number; depth: number; boss: boolean } | null;
+  inCastle: boolean; interior: { theme: string; floor: number; depth: number; boss: boolean; /** Inside a shrine or a landmark: quiet, no monsters. */ site?: boolean } | null;
   /** Foe size (1 normal, 2 great, 3 guardian) when in battle. */
   foeSize: number;
 }
@@ -541,6 +544,8 @@ interface Inside {
   quest: QuestVisit | null;
   /** Town and castle life (town-life.ts): activities, secrets, folk, the crier, the rare merchant, castle decor. */
   life: Life | null;
+  /** Inside a landmark (landmark-interior.ts): its aim reached (claimed); what claiming it this visit paid, for the moment outside. */
+  hall: { done: boolean; reward?: string } | null;
 }
 /** What makes a town or castle visit lively (town-life.ts); rebuilt with each floor, nothing here is saved. */
 interface Life {
@@ -1089,7 +1094,12 @@ export class World {
     if (inside) {
       game.world!.inside = undefined;
       // Towns and castles end when the app closes (design §2.11): back outside the gate.
-      if (inside.kind === 'town' || inside.kind === 'port' || inside.kind === 'shrine' || inside.kind === 'landmark' || (inside.kind === 'castle' && !castleOf(game.seed, inside.region)?.ruined)) {
+      if (hallFor(game.seed, inside)) {
+        // Inside a landmark: back at its door, and in again to finish what it came for (hallAgain).
+        if (this.hallClaimed(inside.id)) delete game.world!.interiors?.[inside.id];
+        else game.world!.hall = { id: inside.id, kind: inside.kind, name: inside.name, region: inside.region, p: inside.p };
+        try { this.jump(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f)); } catch (err) { console.error('could not leave the landmark', err); }
+      } else if (inside.kind === 'town' || inside.kind === 'port' || inside.kind === 'shrine' || inside.kind === 'landmark' || (inside.kind === 'castle' && !castleOf(game.seed, inside.region)?.ruined)) {
         try {
           const out = walk(norm(inside.entry.p), tangent(norm(inside.entry.p), inside.entry.f), 2.5);
           this.jump(this.chart.blocked(out.p) ? norm(inside.entry.p) : out.p, tangent(norm(inside.entry.p), inside.entry.f));
@@ -1103,6 +1113,8 @@ export class World {
     }
   }
 
+  /** Inside a landmark or a natural cave (landmark-interior.ts). */
+  get inHall() { return !!this.inside?.hall; }
   get pos(): V3 { return this.game.world!.p; }
   /** The chart is centred ahead of the party, where the chase camera looks (the party stays well inside it). */
   private chartFocus(): V3 {
@@ -1398,7 +1410,7 @@ export class World {
     return {
       seen: p => { const t = tileOf(p); return !!ex.cell(t.face, t.i, t.j); },
       passable: p => { const t = chart.globalTile(p).tile; return !chart.partyBlocked(p) && !WATER[t]; },
-      pois: chart.pois.filter(q => !ex.known(q.id)).map(q => q.p),
+      pois: chart.pois.filter(q => !ex.known(q.id) && !this.hallLeft(q.id)).map(q => q.p),
       rnd: Math.random,
     };
   }
@@ -1599,6 +1611,8 @@ export class World {
     // about one frame in eight on a walk (Todd 2026-12-27).
     // (The airship crosses it in under two seconds: there it always gets its time, or it ends in one long frame.)
     this.chart.update(focus, this.flight ? 5 : this.inside || !(this.perf.peak > FRAME_LO) ? BUILD_MS : 1);
+    // A landmark to go into, held off by a fight or a rest at its door: the wait for it does not run out meanwhile.
+    if (this.arrivedAt && this.clock < this.arrivedAt.until && (this.battle || this.resting) && this.poiHall(this.arrivedAt.id)) this.arrivedAt.until += dt;
     if (this.defeat) { this.updateDefeat(dt); return; }
     if (this.inside) { if (this.arrival) this.endArrival(); this.updateInside(dt); return; }
     if (!steer) this.arrivalSteered = false;
@@ -2153,7 +2167,7 @@ export class World {
       night: Math.round(this.light.night * 100) / 100,
       foeSize: b?.foe.look.size ?? 0,
       inCastle: this.inside?.plan.kind === 'castle',
-      interior: this.inside ? { theme: this.inside.plan.theme, floor: this.inside.floor, depth: this.inside.plan.floors, boss: this.inside.atBoss || b?.foe.interior === 'boss' } : null,
+      interior: this.inside ? { theme: this.inside.plan.theme, floor: this.inside.floor, depth: this.inside.plan.floors, boss: this.inside.atBoss || b?.foe.interior === 'boss', site: this.inside.plan.kind === 'site' } : null,
     };
   }
 
@@ -2423,7 +2437,7 @@ export class World {
   private enterDest(id: string): boolean {
     if (this.inside || this.battle || this.travel || this.defeat || this.flight || this.vscene || this.opening || this.resting) return false;
     const q = this.walkChart.pois.find(x => x.id === id);
-    if (!q || !ENTERABLE.has(q.kind)) return false;
+    if (!q || !ENTERABLE.has(q.kind) && !this.hallAt(q)) return false;
     this.discover(q, Date.now());
     return !!this.inside;
   }
@@ -2641,14 +2655,15 @@ export class World {
     // [t416u] In the secret isle's mist the idle boat drifts toward it until it is found.
     const drift = this.boat ? isleDrift(seed, p, this.explorer.known(ISLE_ID)) : null;
     if (drift) return { p: drift, label: 'the mist', feature: false, until: this.clock + 40 / SPEED * 2 + 6 };
-    for (const q of chart.pois) {
-      if (q.kind === 'lair' || this.shardTaken(q)) continue;
+    // (Natural caves too, until they have been explored.)
+    for (const q of [...chart.pois, ...this.cavesNear().filter(c => !this.hallClaimed(c.id))]) {
+      if (q.kind === 'lair' || this.shardTaken(q) || this.hallLeft(q.id)) continue;
       const d = angle(q.p, p) * RADIUS, a = Math.abs(rel(q.p));
       if (d < 3 || d > 45 || a > 1.9 || recent(q.p) || astray(q.p)) continue;
-      const known = this.explorer.known(q.id);
+      const known = this.hallClaimed(q.id);
       if (danger(seed, q.p, this.planet.spawn) > limit) continue;
       // A 3D landmark's middle is solid monument: go to its edge on the party's side (inside its discovery reach).
-      const lm3 = this.sculpture(q), k = lm3 ? Math.min(1, (lm3.R + 1.2) / d) : 0;
+      const foot = this.footOf(q), k = foot ? Math.min(1, (foot + 1.2) / d) : 0;
       const qp = k ? norm([q.p[0] + (p[0] - q.p[0]) * k, q.p[1] + (p[1] - q.p[1]) * k, q.p[2] + (p[2] - q.p[2]) * k] as V3) : q.p;
       if (!this.reachable(qp, 1.8)) continue;
       offer(qp, q.name, false, (known ? 1.5 : 8) - a * 1.5 - d * 0.04 + (hash(seed, n, d | 0) % 100) / 60);
@@ -3473,7 +3488,7 @@ export class World {
     return q.kind === 'landmark' || SEA_KINDS.has(q.kind) ? peekStructure(this.game.seed, q.id) ?? null : null;
   }
   /** How far a sculpture's solid foot reaches from its spot (tiles); an isle's stands to one side of it. */
-  private footOf(q: { kind: string; id: string }) { return q.kind === 'island' ? 0 : this.sculpture(q)?.R ?? 0; }
+  private footOf(q: { kind: string; id: string }) { return q.kind === 'island' ? 0 : isCaveId(q.id) ? caveById(this.game.seed, q.id)?.R ?? 0 : this.sculpture(q)?.R ?? 0; }
   /** A place that has a sea sculpture (laid out already or not). */
   private hasSeaArt(q: { kind: string; name: string; region: number }) { return SEA_KINDS.has(q.kind) && !!seaKey(q, !!this.planet.regions[q.region]?.sea); }
   /** Procedural look of a chunk landmark (t396u); other places keep their fixed sprites. */
@@ -3497,7 +3512,10 @@ export class World {
   }
 
   /** Over, or cut short: the party's stop ends with it. */
-  private endArrival() { this.pauseUntil = Math.min(this.pauseUntil, this.clock); this.arrival = null; this.arrivalSite = null; this.shotBox = []; }
+  private endArrival() {
+    if (this.arrival && this.arrivedAt?.id === this.arrival.id) this.nextReveal = this.clock;   // a landmark to go into: now
+    this.pauseUntil = Math.min(this.pauseUntil, this.clock); this.arrival = null; this.arrivalSite = null; this.shotBox = [];
+  }
 
   /** Begin the arrival moment at landmark q: plan the camera's look round it and the heroes' spots before it. */
   private startArrival(q: ChartPoi, reward: string) {
@@ -3690,11 +3708,150 @@ export class World {
   /** A Star Shard already picked up: gone from the world (not drawn, not tapped, not sought). */
   private shardTaken(q: { kind: string; id: string }) { return q.kind === 'shard' && (this.explorer.known(q.id) || !!this.explorer.found[q.id]); }
 
+  // ---- landmarks with an inside (landmark-interior.ts) ---------------------------------------
+
+  /** The inside of an unclaimed landmark (or natural cave), or null: remembered, a look costs a spec. */
+  private hallAt(q: { id: string; kind: string; name: string; region: number }): Hall | null {
+    if (q.kind !== 'landmark' && !isCaveId(q.id)) return null;
+    let h = this.hallMemo.get(q.id);
+    if (h === undefined) {
+      h = hallFor(this.game.seed, q);
+      if (this.hallMemo.size > 128) this.hallMemo.clear();
+      this.hallMemo.set(q.id, h);
+    }
+    return h;
+  }
+  private hallMemo = new Map<string, Hall | null>();
+  /** Natural caves (formations.ts) on the party's chunk and the ones round it. */
+  private cavesNear() {
+    const { face, i, j } = tileOf(this.pos), cx = Math.floor(i / CHUNK), cy = Math.floor(j / CHUNK), key = `${face}:${cx}:${cy}`;
+    if (this.caves.key !== key) {
+      const list = [];
+      for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) { const c = caveOfChunk(this.game.seed, face, x, y); if (c) list.push(c); }
+      this.caves = { key, list };
+    }
+    return this.caves.list;
+  }
+  private caves: { key: string; list: NonNullable<ReturnType<typeof caveOfChunk>>[] } = { key: '', list: [] };
+  /** Walked out of lately with its aim not reached (Leave): not gone into again on its own for HALL_AGAIN, unless the party is sent there. */
+  private hallLeft(id: string) {
+    const at = this.explorer.found[id];
+    return at !== undefined && Date.now() - at < HALL_AGAIN && !this.seeking(id) && !this.hallClaimed(id) && this.poiHall(id);
+  }
+  /** Claimed: in the journal, or (its oldest lines are dropped in a long game) its arrival marked as seen. */
+  private hallClaimed(id: string) { return this.explorer.known(id) || arrivalSeen(this.game, id); }
+  private poiHall(id: string) { const q = this.walkChart.pois.find(x => x.id === id) ?? this.cavesNear().find(x => x.id === id); return !!q && !!this.hallAt(q); }
+
+  /**
+   * At the door of a landmark with an inside, not claimed yet: the party goes in (what it does in there claims
+   * it). Not from the air or the deck of a ship, and not with a fight coming: that is fought first, and the
+   * party keeps the place in mind for DEST_GRACE s so it does not walk on past it.
+   */
+  private enterHall(q: PoiRef): boolean {
+    if (this.inside || this.flight || this.aboard || this.shipAfloat || this.travel || this.defeat || this.vscene || this.opening || this.hallLeft(q.id)) return false;
+    if (this.battle || this.resting || this.foeHolds(q.id)) {
+      if (!this.arrivedAt || this.clock >= this.arrivedAt.until) this.arrivedAt = { id: q.id, until: this.clock + DEST_GRACE };
+      return false;
+    }
+    return this.enterInterior(q);
+  }
+
+  /**
+   * First time at the foot of a landmark with an inside: its arrival moment plays out here, before the party
+   * goes in (Todd 2026-12-27). True while there is still something to look at; the party goes in once it is over.
+   * Not marked as seen (that counts as claimed: hallClaimed) until the landmark is claimed.
+   */
+  private hallArrival(q: PoiRef): boolean {
+    if (this.arrival) return true;
+    if (q.kind !== 'landmark' || this.hallShown.has(q.id)) return false;
+    this.hallShown.add(q.id);
+    const poi = this.walkChart.pois.find(x => x.id === q.id) ?? this.chart.pois.find(x => x.id === q.id);
+    if (!poi) return false;
+    this.startArrival(poi, '');
+    if (!this.arrival) return false;
+    this.arrivedAt = { id: q.id, until: this.clock + (this.arrival as Arrival).left + DEST_GRACE };
+    this.signals.sound('region');
+    return true;
+  }
+  private readonly hallShown = new Set<string>();
+
+  /** A visit the app was closed on (suspend, a reload): straight back in, or forgotten once claimed or far behind. */
+  private hallAgain() {
+    const w = this.game.world!, h = w.hall;
+    if (!h) return;
+    if (h.due) {
+      // Finished while the app was away (offline.ts): paid now, once.
+      const hall = hallFor(this.game.seed, h);
+      w.hall = undefined;
+      if (!hall) return;
+      const b = this.payHall(h, hall.aim);
+      this.signals.toast({ title: `Discovered ${h.name}`, detail: `${claimedText(hall.aim)} First discovery · ${xpFloatText(this.game, b.xp, format)}`, tone: 'region' });
+      this.signals.save();
+      return;
+    }
+    if (this.hallClaimed(h.id) || !Array.isArray(h.p) || angle(h.p, this.pos) * RADIUS > HALL_NEAR || !hallFor(this.game.seed, h)) { w.hall = undefined; return; }
+    this.hallShown.add(h.id);   // looked at before it was gone into
+    this.enterHall(h);
+  }
+
+  /**
+   * The aim is reached: the landmark is the party's. It goes into the journal and pays its discovery, as a
+   * landmark without an inside does at its foot; its arrival moment has played before the party went in.
+   */
+  private claimHall(s: Inside) {
+    const hall = s.hall;
+    if (!hall || hall.done) return;
+    hall.done = true;
+    const g = this.game, q = s.poi, now = Date.now();
+    this.explorer.record({ id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now }); this.explorer.mark(q.id, now);
+    this.events.emit('landmark_reached', { id: q.id, kind: 'landmark', name: q.name, regionId: q.region });
+    markArrival(g, q.id);
+    const b = this.payHall(q, s.plan.hall!.aim);
+    hall.reward = `First discovery · ${xpFloatText(g, b.xp, format)}`;
+    s.note = { text: claimedText(s.plan.hall!.aim), t: 5 };
+    this.signals.sound('victory');
+    this.signals.save();
+  }
+
+  /** What claiming pays. A natural cave is a discovery like any cave; a landmark pays what it always has; a chest a little gold. */
+  private payHall(q: { kind: string }, aim: Aim) {
+    return this.payFind(this.findShare(q.kind === 'landmark' ? XP_MINUTES.first : XP_MINUTES.discover), aim === 'chest' ? HALL_GOLD_SECS : 0);
+  }
+
+  /** At a stop inside a landmark: a look round a room, or what claims the place. */
+  private hallStop(s: Inside, stop: Stop) {
+    const g = this.game, hf = s.map.hall!, aim = s.plan.hall!.aim, prog = this.progress(), h = hash(g.seed, hashId(s.plan.id), 77);
+    if (stop.kind === 'look') {
+      const bit = 1 << (stop.room ?? 0);
+      if (!((prog.hr ?? 0) & bit)) { prog.hr = (prog.hr ?? 0) | bit; this.signals.sound('select'); }
+      s.wait = 1.1;
+      if (aim === 'rooms' && hf.rooms.every((_, i) => (prog.hr ?? 0) & (1 << i))) { this.claimHall(s); s.wait = 1.8; }
+      return;
+    }
+    if (aim === 'chest') {
+      s.wait = 1.8;
+      if (s.hall!.done) return;
+      this.signals.sound('chest');
+    } else {
+      // Word of a place further out, as a shrine's keeper gives: on the map piece, or from whoever lives here.
+      const npc = s.map.npcs[0], from = s.poi.p, map = aim === 'map';
+      const [q] = s.hall!.done ? [] : this.revealRumours(from, 1, map ? `a map found in ${s.plan.name}` : npc.name);
+      const word = q ? `${q.name} lies ${compass(bearingBetween(from, q.p, this.planet.spawn))}, ${farWords(daysFor(angle(from, q.p) * RADIUS))}.` : '';
+      const line = map ? (word ? `A piece of a map! ${word}` : 'A piece of a map: roads the party has already walked.') : `${hallKeeperLine(h)}${word ? ` ${word}` : ''}`;
+      s.wait = 4;
+      s.bubble = { at: hf.aim!, lines: wrap(line, 27, 6), t: s.wait };
+      if (!map) { this.events.emit('npc_met', { castleId: s.plan.id, role: npc.role, name: npc.name }); this.heard(npc.name, npc.role, [line]); }
+    }
+    this.claimHall(s);
+  }
+
   private checkPlaces() {
     // Passing over a place in the airship is not being there: places are found on foot or by ship (Todd 2026-12-27).
     if (this.flight) return;
     const now = Date.now();
-    for (const q of this.walkChart.pois) {
+    this.hallAgain();
+    if (this.inside) return;
+    for (const q of [...this.walkChart.pois, ...this.cavesNear()]) {
       if (this.shardTaken(q)) continue;
       const l = this.local(q.p);
       // A 3D landmark is reached at its foot, not at its middle (where its trunk or tower stands).
@@ -3705,6 +3862,9 @@ export class World {
         // The ship passes wrecks and marvels at a distance: they are found from alongside.
         : this.shipAfloat && SEA_FINDS.has(q.kind) ? HULL + Math.max(0, SEA_PLACE_R - foot) + 1.2 : q.kind === 'shard' ? SHARD_REACH : PLACE_REACH;
       if (Math.hypot(l.side, l.fwd) > reach + foot) continue;
+      // (A landmark to go into may have to wait at the door, for a foe to be fought or because it was left early:
+      // the party is never held there for it.)
+      if (this.hallAt(q) || !('cx' in q)) { if (!this.hallClaimed(q.id) && this.enterHall(q)) return; continue; }
       if (!this.explorer.known(q.id)) this.pauseUntil = this.clock + 1.2;
       this.discover(q, now);
     }
@@ -3714,32 +3874,40 @@ export class World {
     wreck: 'Shipwreck', dungeon: 'Dungeon', wonder: 'Wonder', cave: 'Cave', tower: 'Tower', volcano: 'Volcano', ruins: 'Ruins',
   };
 
+  /**
+   * XP in minutes of the current idle rate (XP_MINUTES); gold in seconds of the live chest rate.
+   * First visits and discoveries go through findShare (finds close together pay less).
+   */
+  private findShare(minutes: number) {
+    const k = clamp((this.clock - this.lastFind) / (XP_MINUTES.findGap * 60), XP_MINUTES.findFloor, 1);
+    this.lastFind = this.clock;
+    return minutes * k;
+  }
+  /**
+   * XP fades with the lands' level gap (xpMinutesHere), first finds too (Todd 2026-12-15: "if it's so easy
+   * for you to survive because you're so much more powerful than the monsters, then you shouldn't really
+   * get that much experience points for finding the landmarks"). `again`: a repeat visit (resting,
+   * praying) pays its gold faded too.
+   */
+  private payFind(minutes: number, goldSec = 0, again = false) {
+    const g = this.game, xp = xpMinutesHere(g, minutes), gd = goldSec ? Math.ceil(rates(g).gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
+    earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
+    // Inside a landmark the bar and the toast on the way out say it: no label over the party in there.
+    if (this.inside?.hall) return { xp, gd };
+    this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
+    if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
+    return { xp, gd };
+  }
+
   private discover(q: ChartPoi, now: number) {
     const g = this.game, ex = this.explorer;
+    if (this.hallAt(q)) { if (!this.hallClaimed(q.id)) this.enterHall(q); return; }
     const last = ex.found[q.id] ?? 0;
     const isNew = !ex.known(q.id);
     const entry = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p, at: now };
     const dest = g.world!.dest;
     if (dest?.id === q.id && isUnknownName(dest.name)) dest.name = q.name;   // headed here before its name was known
-    const r = rates(g);
-    // XP in minutes of the current idle rate (XP_MINUTES); gold in seconds of the live chest rate.
-    // First visits and discoveries go through findMinutes (finds close together pay less).
-    const find = (minutes: number) => {
-      const k = clamp((this.clock - this.lastFind) / (XP_MINUTES.findGap * 60), XP_MINUTES.findFloor, 1);
-      this.lastFind = this.clock;
-      return minutes * k;
-    };
-    // XP fades with the lands' level gap (xpMinutesHere), first finds too (Todd 2026-12-15: "if it's so easy
-    // for you to survive because you're so much more powerful than the monsters, then you shouldn't really
-    // get that much experience points for finding the landmarks"). `again`: a repeat visit (resting,
-    // praying) pays its gold faded too.
-    const burst = (minutes: number, goldSec = 0, again = false) => {
-      const xp = xpMinutesHere(g, minutes), gd = goldSec ? Math.ceil(r.gold * goldSec * (again ? landGoldShare(g) : 1)) : 0;
-      earnXp(g, xp, 'discovery'); if (gd) earnGold(g, gd, 'discovery');
-      this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 });
-      if (gd) this.rewardFloats.push({ text: `+${format(gd)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
-      return { xp, gd };
-    };
+    const find = (minutes: number) => this.findShare(minutes), burst = (minutes: number, goldSec = 0, again = false) => this.payFind(minutes, goldSec, again);
     switch (q.kind) {
       case 'town':
       case 'port': {
@@ -7981,6 +8149,8 @@ export class World {
   private poiById(id: string): PoiRef | null {
     const pl = placeById(this.game.seed, id);
     if (pl) return { id: pl.id, kind: pl.kind as PoiKind, name: pl.name, region: pl.region, p: pl.p };
+    const cave = caveById(this.game.seed, id);
+    if (cave) return { id, kind: cave.kind, name: cave.name, region: cave.region, p: cave.p };
     const m = /^(\d+):(\d+):(\d+):\d+$/.exec(id);
     if (!m) return null;
     try {
@@ -8115,8 +8285,10 @@ export class World {
     const { castle, plan } = this.planFor(q);
     if (!plan) return false;
     const calls = this.questCallsAt(q.id);
-    // Shrines and landmarks are entered only for a quest.
-    if (plan.kind === 'site' && !calls.length) return false;
+    // Shrines and open-air landmarks are entered only for a quest; a landmark with an inside, to claim it as well.
+    const claimed = this.hallClaimed(q.id);
+    if (plan.kind === 'site' && !calls.length && (!plan.hall || claimed)) return false;
+    if (plan.hall && !claimed && !resume && this.hallArrival(q)) return false;
     // A quest visit counts as this place's visit: no second, ordinary visit on the way back out.
     if (calls.length) this.lastTownVisit = this.clock;
     // t381u: an armory town: its armory building, visited first; walking in counts as visiting it.
@@ -8130,8 +8302,10 @@ export class World {
     const entry = { p: w.p, f: w.f };
     if (!resume) this.snapshot();
     this.enemy = null; this.treasure = null; this.path = []; this.resting = false; this.battle = null; this.folk.clear(); this.talk = null; this.wildOf?.clear();
+    this.heroFloats = []; this.rewardFloats = [];   // the overworld's own labels stay out there
     const at = { x: 0, y: 0 };
-    if (this.hold) this.endHold(`went into ${plan.name}`);
+    // (A landmark on a steered course is a stop on the way: the course is taken up again after, unless it led here.)
+    if (this.hold && (!plan.hall || this.hold.to && angle(this.hold.to, q.p) * RADIUS < HOLD_ARRIVE)) this.endHold(`went into ${plan.name}`);
     // Indoors no frame of the overworld eases a look around back: it ends here, not after coming out.
     if (this.deck && this.look.yaw) this.deck.yaw = wrapRad(this.deck.yaw + this.look.yaw);
     this.look.drop(); this.lookTurn = false;
@@ -8144,7 +8318,10 @@ export class World {
       poi: { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p }, entry,
       quest: calls.length ? { calls, floor: -1, contact: -1, local: -1, extra: -1, extraRole: null, order: [], talked: [], done: false, only } : null,
       life: null,
+      hall: plan.hall ? { done: claimed } : null,
     };
+    if (w.hall?.id === q.id && !w.hall.due) w.hall = undefined;   // taken up again
+    if (this.arrivedAt?.id === q.id) this.arrivedAt = null;   // in: nothing left to keep in mind at its door
     w.inside = { ...this.inside.poi, floor: 0, entry };
     // Reached (Todd 2026-12-13): the walk to this place ends at its door, and the banner with it.
     if (w.dest?.id === q.id) { this.decide('dest', `into ${q.name}: walk there done`); this.advanceDest(w.dest); }
@@ -8155,7 +8332,9 @@ export class World {
     // Town life: the first visit of the day here is worth a point of reputation.
     if (!resume && (plan.kind === 'town' || plan.kind === 'castle')) this.gainRep(REP_GAIN.visit, 'visit');
     if (!resume) {
-      if (plan.kind === 'site') {
+      if (plan.hall) {
+        this.inside.note = { text: `${THEMES[plan.theme].label} · ${calls[0]?.label ?? (claimed ? 'a quiet visit' : aimText(plan.hall, 0, this.inside.map.hall!.rooms.length))}`, t: ARRIVAL_NOTE_S };
+      } else if (plan.kind === 'site') {
         this.signals.toast({ title: q.name, detail: `${THEMES[plan.theme].label} · ${calls[0]?.label ?? ''}`, tone: 'region' });
       } else if (plan.kind === 'town') {
         if (arm) this.visitArmory(arm.tier);
@@ -8247,15 +8426,34 @@ export class World {
   }
 
   /** Back on the overworld, a couple of tiles past the entrance, facing on. */
-  private exitInterior() {
+  private exitInterior(away = false) {
     const s = this.inside!, w = this.game.world!;
     this.inside = null;
     w.inside = undefined;
+    if (s.hall) { this.exitHall(s, away); return; }
     this.explorer.mark(s.poi.id, Date.now());
     const out = walk(s.entry.p, s.entry.f, 2.5);
     this.jump(this.chart.blocked(out.p) ? s.entry.p : out.p, s.entry.f);
     this.nextEnemy = this.clock + LULL_ARRIVE;
     this.manualUntil = 0;
+    this.signals.save();
+  }
+
+  /** Back out of a landmark, at its door: claimed, its arrival moment plays now (the look round it from outside). */
+  private exitHall(s: Inside, away: boolean) {
+    const g = this.game, w = g.world!, q = s.poi, hall = s.hall!;
+    this.jump(s.entry.p, s.entry.f);
+    if (this.hold) { this.pole = this.hold.pole; w.pole = this.pole; }
+    this.nextEnemy = this.clock + LULL_ARRIVE;
+    this.manualUntil = 0;
+    if (hall.done) {
+      // Claimed is the journal's to keep: no progress record (they are capped, and dungeons need theirs).
+      if (w.interiors) delete w.interiors[q.id];
+      if (hall.reward) {
+        if (!away) this.signals.toast({ title: `Discovered ${q.name}`, detail: `${THEMES[s.plan.theme].label} · ${hall.reward}`, tone: 'region' });
+      }
+    } else if (away && s.fade?.kind !== 'out') w.hall = { id: q.id, kind: q.kind, name: q.name, region: q.region, p: q.p };
+    else this.explorer.mark(q.id, Date.now());   // left early (Leave): not claimed, and not gone straight back into (hallLeft)
     this.signals.save();
   }
 
@@ -8314,6 +8512,8 @@ export class World {
     if (s.life && !this.battle) this.lifeTick(s, dt);
     // Failsafe (town fun): no town or castle visit outlasts its budget by more than 45 s, whatever happens inside.
     if ((s.plan.kind === 'town' || s.plan.kind === 'castle') && s.time > s.visitMax + 45 && !this.battle && this.shopHold <= 0) { this.leaveInterior(undefined, true); return; }
+    // A landmark: past its time the aim counts as reached and the party heads out, so nothing in there can keep it.
+    if (s.hall && s.time > HALL_MAX + (s.quest ? QUEST_VISIT_MAX : 0) && !this.battle) { this.claimHall(s); this.leaveInterior(undefined, true); return; }
     if (this.battle) { this.fight(dt); return; }
     this.recover(dt);
     this.moving = false;
@@ -8418,8 +8618,18 @@ export class World {
       }
       // An armory town carries on to its counter (the armory is visited first); anywhere else, out.
       // A castle: the report is in; now the keep is the party's to explore (its tour carries on).
-      if (s.plan.kind !== 'dungeon' && s.plan.kind !== 'castle' && !s.plan.armory) return { kind: 'exit', at: m.up };
+      // (A landmark not claimed yet: on to its aim.)
+      if (s.plan.kind !== 'dungeon' && s.plan.kind !== 'castle' && !s.plan.armory && (!s.hall || s.hall.done)) return { kind: 'exit', at: m.up };
       if (qv.only) return null;
+    }
+    if (s.hall) {
+      // Round the rooms not looked into yet, to the aim, and out.
+      const seen = this.progress().hr ?? 0;
+      while (!s.hall.done && m.stops[s.stop]?.kind === 'look' && seen & (1 << m.stops[s.stop].room!)) s.stop++;
+      const st = s.hall.done ? undefined : m.stops[s.stop];
+      // (Out of stops and still not claimed, which the aims never leave it: it is claimed on the way out.)
+      if (!st || st.kind === 'exit') { this.claimHall(s); return { kind: 'exit', at: m.up }; }
+      return { kind: 'stop', at: st.at, index: s.stop };
     }
     if (s.plan.kind !== 'dungeon') {
       if (s.reads?.length && s.time < s.visitMax) return { kind: 'shelf', at: s.reads[0] };
@@ -8541,6 +8751,7 @@ export class World {
       const who = s.map.npcs.find(x => x.at === at || (x.at.x === at.x && x.at.y === at.y));
       if (who) this.heard(who.name, who.role, [line]);   // [talk-zoom] the talk log (not the quest board)
     };
+    if (s.hall && (stop.kind === 'look' || stop.kind === 'aim' || stop.npc === 0 && s.plan.hall!.aim === 'talk')) { this.hallStop(s, stop); return; }
     const day = DAY(), town = hashId(s.plan.id);
     // Towns (town-venues.ts): a venue, a feature, a tradesperson or a story's next step plays its own scene.
     if (s.plan.kind === 'town' && this.townScene(stop)) return;
@@ -9106,7 +9317,7 @@ export class World {
   suspend() {
     const s = this.inside;
     if (!s || s.plan.kind === 'dungeon' || this.battle) return;
-    this.exitInterior();
+    this.exitInterior(true);
   }
 
   /** Inside a dungeon (or a fight in one): the visit catchUpInterior plays on while the app is away. */
@@ -9770,7 +9981,7 @@ export class World {
     if (near) {
       const vw = W / Z, mw = m.w * TILE, mh = m.h * TILE, band = IN_VIEW_BOTTOM - IN_VIEW_TOP;
       ox = mw <= vw ? (vw - mw) / 2 : clamp(vw / 2 - (s.camX + 0.5) * TILE, vw - mw, 0);
-      oy = mh <= band ? IN_VIEW_TOP + (band - mh) / 2 : clamp(IN_VIEW_TOP + band * 0.62 - (s.camY + 0.5) * TILE, IN_VIEW_BOTTOM - mh, IN_VIEW_TOP);
+      oy = mh <= band ? IN_VIEW_TOP + (band - mh) / 2 : clamp(IN_VIEW_TOP + band * 0.62 - (s.camY + 0.5) * TILE, IN_VIEW_BOTTOM - mh, s.hall ? IN_VIEW_BOTTOM : IN_VIEW_TOP);   // (a landmark's innermost room is at the top: scrolled down, clear of the HUD, with room for a bubble over the speaker)
       ox = Math.round(ox); oy = Math.round(oy);
     } else {
       ox = Math.round(90 - (s.x + 0.5) * TILE); oy = Math.round(212 - (s.y + 0.5) * TILE);
@@ -9811,7 +10022,7 @@ export class World {
       ctx.restore();
     } });
     const heroK = near ? 0.67 : 0.55, npcK = near ? 0.6 : 0.5;
-    m.chests.forEach((c, i) => { if (c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= x0 + W / Z / TILE + 3 && c.y <= y0 + H / Z / TILE + 4) at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, oneFloor ? chestTaken(prog, i) : !!(bits & 1 << i), 1 + s.floor, true)); });
+    m.chests.forEach((c, i) => { if (c.x >= x0 - 1 && c.y >= y0 - 1 && c.x <= x0 + W / Z / TILE + 3 && c.y <= y0 + H / Z / TILE + 4) at(c.x, c.y, near ? 0.5 : 0.45, () => chest(ctx, s.hall ? s.hall.done : oneFloor ? chestTaken(prog, i) : !!(bits & 1 << i), 1 + s.floor, true)); });
     const qv = s.quest;
     const ring = m.sparring?.[0];
     // GB-135: townsfolk face the camera, and turn to the party when it comes over (or is talking to them).
@@ -9845,6 +10056,15 @@ export class World {
     });
     if (m.miniBoss && !prog.m && !this.battle) { const c = m.miniBoss, look = this.bossLook('mini'); at(c.x, c.y, 0.38, () => foe(ctx, look, this.clock, false)); }
     if (m.boss && !prog.b && !this.battle) { const c = m.boss, look = this.bossLook('boss'); at(c.x, c.y, 0.3, () => foe(ctx, look, this.clock, false)); }
+    if (m.hall && !this.battle) {
+      // A lamp lit in every room looked round, and a bobbing "!" over what claims the place.
+      m.hall.rooms.forEach((o, i) => { const c = o.lamp; if (c && (s.hall!.done || (prog.hr ?? 0) & (1 << i))) objs.push({ y: c.y + 0.1, draw: () => drawLamp(ctx, ox + c.x * TILE, oy + c.y * TILE, this.clock) }); });
+      const c = m.hall.aim;
+      if (c && !s.hall!.done && !s.bubble) objs.push({ y: m.h, draw: () => {
+        const px = ox + c.x * TILE + 4, py = oy + c.y * TILE - (s.plan.hall!.aim === 'talk' ? 24 : 17) + Math.round(Math.sin(this.clock * 4) * 1.2);
+        box(ctx, ink, px, py, 5, 9); box(ctx, '#ffe066', px + 1, py + 1, 3, 4); box(ctx, '#ffe066', px + 1, py + 6, 3, 2);
+      } });
+    }
     if (m.hidden && prog.h !== DAY()) {
       const c = m.hidden, tw = Math.floor(this.clock * 4) % 4;
       objs.push({ y: c.y - 0.5, draw: () => {
@@ -10018,7 +10238,7 @@ export class World {
         const bl = s.bubble, lines = bl.lines;
         ctx.font = `bold 7px ${PIXEL_FONT}`;
         const bw = Math.min(W - 8, Math.max(...lines.map(l => Math.ceil(ctx.measureText(l).width))) + 8), bh = lines.length * 8 + 6;
-        const ax = Math.round((ox + (bl.at.x + 0.5) * TILE) * Z), ay = Math.round((oy + bl.at.y * TILE - 12) * Z);
+        const ax = Math.round((ox + (bl.at.x + 0.5) * TILE) * Z), ay = Math.round((oy + bl.at.y * TILE - (s.hall && s.plan.hall!.aim === 'map' ? 2 : 12)) * Z);
         // Clear of the HUD and quest line at the top: a speaker high on screen (a ruler on the throne) talks from below.
         const above = ay - bh - 4 >= BUBBLE_TOP;
         const feet = Math.round((oy + (bl.at.y + 1) * TILE + 3) * Z);
@@ -10026,8 +10246,8 @@ export class World {
         this.said = bl; this.saidRect = { x: bx - 1, y: by - 1, w: bw + 2, h: bh + 2 }; this.saidAt = performance.now(); this.saidIn = this.inside;
         box(ctx, ink, bx - 1, by - 1, bw + 2, bh + 2);
         box(ctx, '#fbf8ef', bx, by, bw, bh);
-        const tx = clamp(ax, bx + 3, bx + bw - 3);
-        if (above) { box(ctx, ink, tx - 2, by + bh + 1, 4, 1); box(ctx, ink, tx - 1, by + bh + 2, 2, 2); box(ctx, '#fbf8ef', tx - 1, by + bh, 2, 2); }
+        const tx = clamp(ax, bx + 6, bx + bw - 6);
+        if (above) for (let k = 0; k < 5; k++) { box(ctx, ink, tx - 5 + k, by + bh + k, 10 - k * 2, 1); if (k < 4) box(ctx, '#fbf8ef', tx - 4 + k, by + bh + k, 8 - k * 2, 1); }
         else { box(ctx, ink, tx - 2, by - 2, 4, 1); box(ctx, ink, tx - 1, by - 4, 2, 2); box(ctx, '#fbf8ef', tx - 1, by - 2, 2, 2); }
         ctx.textAlign = 'left';
         ctx.fillStyle = '#2a2438';
@@ -10150,6 +10370,10 @@ export class World {
     if (s.regroup) { sub = 'Everyone to the gate…'; subColor = '#c8e0ff'; }
     else if (s.note) sub = s.note.text;
     else if (qv && !qv.done) { sub = `Quest: ${qv.calls[0].label}`; subColor = '#ffe066'; }
+    else if (s.hall && !s.hall.done) {
+      const o = m.hall!, n = o.rooms.filter((_, i) => (this.progress().hr ?? 0) & (1 << i)).length;
+      sub = aimText(s.plan.hall!, n, o.rooms.length);
+    } else if (s.hall) sub = `${tierName} · claimed`;
     else if (s.plan.kind === 'site') sub = `${tierName} · a quiet visit`;
     else if (spots) {
       const found = m.spots!.filter((_, i) => this.isExplored(i)).length, rt = repTier(this.townRec().rep);

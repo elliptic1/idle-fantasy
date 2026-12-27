@@ -72,6 +72,11 @@ export interface WorldSave {
   /** Set while the party is inside a castle or dungeon, so a reload resumes there. */
   inside?: { id: string; kind: PoiKind; name: string; region: number; p: V3; floor: number; entry: { p: V3; f: V3 } };
   /**
+   * A landmark the party was inside of, its aim not reached yet, when the app went away (landmark-interior.ts):
+   * time away finishes the visit (offline.ts), a short break and the party walks straight back in (world.ts).
+   */
+  hall?: { id: string; kind: PoiKind; name: string; region: number; p: V3; /** Finished while away: in the journal, its reward still to be paid. */ due?: 1 };
+  /**
    * Seconds away (the app closed) spent inside a dungeon, not yet played: the offline walk adds them
    * (it never walks from inside), the next start plays them live (main.ts catchUpDungeon). Away
    * rewards for that time are paid as usual; the boss and the way out come on top.
@@ -98,7 +103,8 @@ export interface WorldSave {
 export interface InteriorProgress extends TownRec { f: number; c: number[]; m?: 1; b?: number; o?: number; bought?: number; at: number; /** Town: day the hidden find was taken. */ h?: number;
   /** Town exploration: found spots (bitmask), how many there are, full-exploration reward taken. */ x?: number; xn?: number; xr?: 1;
   /** Spots past the 30th (spotFound): 30 bits per entry. The layout revision the finds belong to (interior.ts LAYOUT_REV). */ xw?: number[]; lv?: number;
-  /** World rev 7: day a villager here last told of a new place. */ r?: number }
+  /** World rev 7: day a villager here last told of a new place. */ r?: number;
+  /** Inside a landmark not claimed yet (landmark-interior.ts): the rooms looked into (bits). Dropped once it is claimed. */ hr?: number }
 export const INTERIOR_CAP = 300;
 
 /** Bits per number in a save's wide bitmask (spots, a town's or castle's chests). */

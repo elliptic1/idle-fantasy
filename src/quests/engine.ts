@@ -1248,7 +1248,7 @@ export class QuestSystem {
     }
     const counted = new Set(st.counted);
     const fresh = this.world.journal()
-      .filter(j => j.at > st.journalMark && PASSIVE_PLACES.has(j.kind) && !counted.has(j.id))
+      .filter(j => j.at > st.journalMark && (PASSIVE_PLACES.has(j.kind) || j.id.startsWith('form:')) && !counted.has(j.id))   // (form: a natural cave)
       .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
       .slice(0, OFFLINE_PLACES_CAP);
     for (const j of fresh) {
