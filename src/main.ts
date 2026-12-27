@@ -3203,7 +3203,7 @@ function endLook() {
 }
 for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) lookThumb.addEventListener(name, e => { if (e.pointerId === looking?.id) endLook(); });
 lookThumb.addEventListener('click', () => {
-  if (lookMoved <= 4) showNotice({ title: 'Look around', detail: 'Hold this button and drag: all the way round, up to the sky or down. The party keeps its way.' });
+  if (lookMoved <= 4) showNotice({ title: 'Look around', detail: 'Hold this button and drag: all the way round, up to the sky or down. The party keeps its way. In a fight the view circles the fight; in Peaceful View it looks anywhere.' });
   lookMoved = 0;
 });
 

@@ -1,5 +1,6 @@
 // Pixel sprites for the planet: mountain peaks, the party's boat and places of interest.
 // Origin is the ground contact point; sprites draw upward (negative y). Original art.
+import { monsterTurn, TURN_STEPS } from '../monsters/turned';
 import { box, ink } from '../art';
 import { BIOMES } from '../palettes';
 import { WONDER_BY_PAL, type PoiKind, type WonderKind } from './gen';
@@ -371,10 +372,15 @@ export function drawLandmark(ctx: Ctx, kind: WonderKind | 'castle', x: number, y
 }
 
 /** Sea monsters drawn by hand (not from the monster forge): a kraken and a ghost whale. */
-export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, clock: number, flash: boolean) {
+export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, clock: number, flash: boolean, view = 0) {
   const k = size === 3 ? 1.7 : size === 2 ? 1.3 : 1;
   ctx.save();
   ctx.scale(k, k);
+  if (view && kind === 'ghost') {
+    // Seen from round the fight: broadside to the party's view, then turning to face the party (monsters/turned.ts monsterTurn).
+    const side = Math.cos(monsterTurn(view, false) / TURN_STEPS * Math.PI * 2);
+    ctx.scale((side < 0 ? -1 : 1) * Math.max(0.45, Math.abs(side)), 1);
+  }
   const bob = Math.round(Math.sin(clock * 2.4) * 1.5);
   if (kind === 'kraken') {
     const body = flash ? '#ffffff' : '#7a3c8c', dark = flash ? '#e8e0f0' : '#4e2260', lite = flash ? '#ffffff' : '#a860b8';
@@ -396,9 +402,13 @@ export function seaMonster(ctx: Ctx, kind: 'kraken' | 'ghost', size: 1 | 2 | 3, 
       box(ctx, dark, -half, -y - 1 + bob, Math.max(1, Math.round(half * 0.5)), 1);
     }
     const blink = Math.floor(clock * 1.3) % 7 === 0;
-    box(ctx, '#ffe066', -7, -9 + bob, 4, blink ? 1 : 3);
-    box(ctx, '#ffe066', 3, -9 + bob, 4, blink ? 1 : 3);
-    if (!blink) { box(ctx, ink, -6, -8 + bob, 2, 2); box(ctx, ink, 4, -8 + bob, 2, 2); }
+    for (const x of [-7, 3]) {
+      // From the side the eyes slide round the head, and from behind there are none.
+      const a = (x + 2) / 11 + view, ex = view ? Math.round(Math.sin(a) * 11) - 2 : x;
+      if (view && Math.cos(a) < 0.2) continue;
+      box(ctx, '#ffe066', ex, -9 + bob, 4, blink ? 1 : 3);
+      if (!blink) box(ctx, ink, ex + 1, -8 + bob, 2, 2);
+    }
   } else {
     // Ghost whale: a pale translucent sperm whale breaking the surface, facing the party on the left.
     ctx.globalAlpha *= 0.85 + Math.sin(clock * 1.7) * 0.1;

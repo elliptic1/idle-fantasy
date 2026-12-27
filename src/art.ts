@@ -17,6 +17,7 @@ import { bulkOf } from './foe-group';
 import { drawTrait, TRAIT_HEADROOM } from './monsters/traits';
 import { bodyOf, type Body, type BodyMats } from './monsters/bodies';
 import type { Trait } from './monsters/species';
+import { FRONTAL, lift, looksFrontal, monsterTurn, paintTurned, Recorder, TURN_STEPS, type Op } from './monsters/turned';
 export { POSE } from './hero-hd';
 export { resOf } from './pix';
 import { blitAt, hexRgb, resOf, BARK, BONE, CRIMSON, EYES, GOLD, LEATHER, METAL, Pix, SKIN, type Sprite, WHITE, blit, clamp, ramp, rampFrom, rampHex, remember, rgbHsl, rng, sprite, toward } from './pix';
@@ -702,13 +703,17 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   const s = heroSprite(j, p, dress, adult, res, view);
   const bob = view === 'back' || view === 'back3' ? 0 : hdPose(p).bob;
   // the weapon (or the job's bow / harp) in the right hand; mirror: blade pointing outward
+  const sw = o.swing;
   const weapon = (at: [number, number], mirror: boolean) => {
+    walkerGrip.x = flip ? -at[0] : at[0]; walkerGrip.y = at[1];
     if (!o.gear && !o.prop) return;
     ctx.save();
     ctx.translate(at[0], at[1]);
     if (mirror && !o.prop) ctx.scale(-1, 1);   // a bow / harp is held string-out whichever way
     ctx.imageSmoothingEnabled = false;
-    if (o.prop) drawProp(ctx, o.prop, -2, 6, '#fff6d0', 0);   // carried low, clear of the face
+    if (sw && !o.prop) { sw.trail?.(ctx); ctx.rotate(sw.angle + sw.aim * AIM[view] * (mirror ? -1 : 1)); ctx.translate(-sw.slide, sw.slide); }
+    if (o.prop) drawProp(ctx, o.prop, -2, 6, '#fff6d0', sw?.pull ?? 0);   // carried low, clear of the face
+    else if (sw && !sw.show) { ctx.restore(); return; }
     else ctx.drawImage(gearHD(o.gear!, res, 18), -4.5, -13.5, 18, 18);
     if (o.light === 'staff' && !o.prop) drawStaffLight(ctx, 11, -11, o.clock ?? 0);   // [lights] the staff's head burns after dark
     ctx.restore();
@@ -729,7 +734,7 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   const lantern = (at: [number, number]) => { if (o.light === 'lantern') drawLantern(ctx, at[0], at[1] + 1, o.clock ?? 0); };
   const top = adult ? -3 : 0;
   // a hand holding a lantern has no room for a shield: it rides on the back until a fight (party.ts lantern swap)
-  const slung = o.light === 'lantern' && lightsOut();
+  const slung = o.light === 'lantern' && lightsOut() && !sw;
   const armShield = (at: [number, number], squash: number) => { if (!slung) shield(at, squash); };
   const backShield = (x: number, squash: number) => { if (slung) shield([x, -7 + top + bob], squash); };
   ctx.save();
@@ -780,7 +785,8 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
     if (view === 'back3') {
       if (wFar) weapon(wAt, wSide < 0);
       blitAt(ctx, s, res);
-      shield([yawOf(view).s * -2.6, -7 + top + bob], 0.85);   // across the back, which turns toward the camera's side
+      if (sw) { if (o.shield) shield([offAt[0] + (wSide > 0 ? -0.5 : 0.5), offAt[1] + 1], 0.75); }
+      else shield([yawOf(view).s * -2.6, -7 + top + bob], 0.85);   // across the back, which turns toward the camera's side
       if (wFar) { ring(offAt); lantern(offAt); } else weapon(wAt, wSide < 0);   // the off hand is the near one when the weapon is far
     } else {
       backShield(yawOf(view).s * -2.6, 0.85);
@@ -792,7 +798,17 @@ export function walker(ctx: Context, job: number, face: Facing, phase: number | 
   ctx.restore();
 }
 /** What a hero walks about with: the weapon icon (or the job's bow / harp) and a shield if one is equipped. */
-export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string; /** [lights] what the hero lights after dark (lights.ts). */ light?: LightKind }
+export interface WalkerKit { gear?: HTMLCanvasElement; shield?: HTMLCanvasElement; prop?: 'bow' | 'harp'; ring?: string; /** [lights] what the hero lights after dark (lights.ts). */ light?: LightKind; swing?: Swing }
+/**
+ * The weapon in a fight seen from any side (party.ts): its angle as the back view swings it, how much of a
+ * straight thrust it is (`aim` 1: the point goes toward the foe, whichever way that is on screen), how far up
+ * the shaft it is held, whether it is in the hand at all, the bowstring's pull, and its trail, drawn at the grip.
+ */
+export interface Swing { angle: number; aim: number; slide: number; show: boolean; pull: number; trail?: (ctx: Context) => void }
+/** How far the way a hero faces is turned from straight up the screen, in each view (before mirroring). */
+const AIM: Record<View, number> = { back: 0, back3: -Math.PI / 4, side: Math.PI / 2, front3: Math.PI * 0.75, front: Math.PI };
+/** Where the last walker drawn held its weapon (its own units, feet at the origin). */
+export const walkerGrip = { x: 0, y: 0 };
 /** Hero i's walking kit from its gear rows (weapon row 0, a shield on the armour row), the same as the overworld party. */
 export function heroKit(g: Game, i: number): WalkerKit {
   const prop = jobOf(g.heroes[i].job).look.prop;
@@ -1330,13 +1346,18 @@ function buildMonster(arch: number, hue: number, k: number, f: number, seed: num
     x.fillRect(0, 0, c.width, c.height);
     return { c, ox: base.ox, oy: base.oy };
   }
+  return sprite(drawMonster(Pix, arch, hue, k, f, seed, res, trait, hue2, bodyId, act));
+}
+
+/** A monster's drawing in its pixel grid, before the outline. `Grid`: Pix, or the Recorder that keeps its shapes (monsters/turned.ts). */
+function drawMonster<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, arch: number, hue: number, k: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, bodyId: string | undefined, act: number, extra = 0): P {
   const body = bodyOf(bodyId);
-  if (body) return buildBody(body, hue, k, f, seed, res, trait, hue2, act);
+  if (body) return drawBody(Grid, body, hue, k, f, seed, res, trait, hue2, act, extra);
   // res > 1: the same design rasterized at res pixels per unit (drawn back at 1/res): smoother
   // curves, finer dithering and tweened in-between frames, one pixel per backing pixel.
   // The Shadow Wolf's long snout and tail need a wider canvas (t403u).
-  const W = (Math.ceil((arch === 3 ? 42 : 32) * k) + 4) * res, H = (Math.ceil((28 + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
-  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  const W = (Math.ceil(((arch === 3 ? 42 : 32) + extra) * k) + 4) * res, H = (Math.ceil((28 + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
+  const b = new Grid(W, H, Math.floor(W / 2), H - 3 * res, k * res);
   b.ds = res;
   const r = rng(seed * 7919 + arch * 131 + 17);
   // t403u: the Shadow Wolf's hide is charcoal-indigo whatever the land (the hue only tints it a
@@ -1368,14 +1389,14 @@ function buildMonster(arch: number, hue: number, k: number, f: number, seed: num
   };
   MONSTERS[arch](b, M, f, r);
   if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);   // t416u: the species' own look
-  return sprite(b);
+  return b;
 }
 
-/** Monster variety: a body plan's sprite (monsters/bodies.ts), with the species' accent and trait. */
-function buildBody(body: Body, hue: number, size: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number): Sprite {
+/** Monster variety: a body plan's drawing (monsters/bodies.ts), with the species' accent and trait. */
+function drawBody<P extends Pix>(Grid: new (w: number, h: number, ox: number, oy: number, k: number) => P, body: Body, hue: number, size: number, f: number, seed: number, res: number, trait: Trait | undefined, hue2: number, act: number, extra: number): P {
   const k = size * (body.scale ?? 1);
-  const W = (Math.ceil((body.w ?? 32) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
-  const b = new Pix(W, H, Math.floor(W / 2), H - 3 * res, k * res);
+  const W = (Math.ceil(((body.w ?? 32) + extra) * k) + 4) * res, H = (Math.ceil(((body.h ?? 28) + (trait ? TRAIT_HEADROOM : 0)) * k) + 6) * res;
+  const b = new Grid(W, H, Math.floor(W / 2), H - 3 * res, k * res);
   b.ds = res;
   const r = rng(seed * 7919 + hue * 131 + 29);
   const M: BodyMats = {
@@ -1392,7 +1413,24 @@ function buildBody(body: Body, hue: number, size: number, f: number, seed: numbe
   };
   body.draw(b, M, f, act, r);
   if (trait) drawTrait(b, trait, hue, hue2, f, r, M.eye);
-  return sprite(b);
+  return b;
+}
+
+/** Whether each design is drawn from the front or in profile (measured once, without its trait), and its shapes with their depths. */
+const frontalOf = new Map<string, boolean>(), solids = new Map<string, { grid: Recorder; ops: Op[] }>();
+/** Turned frames (monsters/turned.ts), beside the plain ones. */
+const turnedCache = new Map<string, Sprite>();
+export function monsterFrontal(arch: number, bodyId?: string) {
+  return remember(frontalOf, bodyId ?? String(arch), 400, () => FRONTAL[bodyId ?? arch] ?? looksFrontal(drawMonster(Pix, arch, 0, 1, 0, 0, 1, undefined, 0, bodyId, 0)));
+}
+function turnedMonster(turn: number, frontal: boolean, key: string, make: () => Recorder): Sprite {
+  return remember(turnedCache, `${key}|${turn}`, 320, () => {
+    const { grid, ops } = remember(solids, key, 64, () => { const g = make(); return { grid: g, ops: lift(g.ops, frontal) }; });
+    const b = new Pix(grid.w, grid.h, grid.ox, grid.oy, grid.k);
+    b.ds = grid.ds; b.pal = grid.pal;
+    paintTurned(b, ops, turn / TURN_STEPS * Math.PI * 2);
+    return sprite(b);
+  });
 }
 
 const monsterKey = (arch: number, hue: number, size: number, f: number, seed: number, flash: boolean, res: number, trait: Trait | undefined, hue2: number, body: string | undefined, act: number) =>
@@ -1404,9 +1442,10 @@ export const ACT = { Idle: 0, Walk: 1, Windup: 2, Strike: 3 } as const;
 /**
  * Draw a monster with its feet at the origin, facing left. `act` (ACT) picks the pose: body plans
  * (monsters/bodies.ts) have their own idle, walk and attack frames; the classic family bodies keep
- * their one cycle and squash and stretch into an attack.
+ * their one cycle and squash and stretch into an attack. `view`: how far the camera has swung round the
+ * fight from the party's side (radians, monsters/turned.ts).
  */
-export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean, act = 0) {
+export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: boolean, act = 0, view = 0) {
   const arch = ((Math.floor(kind.archetype) % 16) + 16) % 16;
   const hue = ((Math.round(kind.hue / 10) * 10) % 360 + 360) % 360;
   const size = SIZE_K[kind.size === 2 || kind.size === 3 ? kind.size : 1] * bulkOf(kind);
@@ -1425,7 +1464,10 @@ export function monster(ctx: Context, kind: MonsterLook, phase: number, flash: b
     const fast = arch === 5 || arch === 12 || arch === 15 ? 9 : 5;
     f = res > 1 ? (Math.floor(Math.max(0, phase) * fast * 2) % 8) / 2 : Math.floor(Math.max(0, phase) * fast) % 4;
   }
-  const s = remember(res > 1 ? monsterHdCache : monsterCache, monsterKey(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a), res > 1 ? 240 : 640,
+  const frontal = view !== 0 && monsterFrontal(arch, bodyId), turn = view === 0 ? 0 : monsterTurn(view, frontal);
+  if (turn) f = Math.floor(f);   // every side is built afresh: no in-between frames
+  const s = turn ? turnedMonster(turn, frontal, monsterKey(arch, hue, size, f, seed, false, res, trait, hue2, bodyId, a),
+    () => drawMonster(Recorder, arch, hue, size, f, seed, res, trait, hue2, bodyId, a, 6)) : remember(res > 1 ? monsterHdCache : monsterCache, monsterKey(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a), res > 1 ? 240 : 640,
     () => buildMonster(arch, hue, size, f, seed, flash, res, trait, hue2, bodyId, a));
   if (!body && act >= 2) {
     // Classic bodies: gather (wide and low) for the wind-up, stretch tall into the strike.

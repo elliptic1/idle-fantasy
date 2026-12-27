@@ -46,6 +46,8 @@ export class LookAround {
   private fromYaw = 0;
   private fromPitch = 0;
   private blocked = false;
+  /** How far up it may tilt now: the sky, or level during a fight it circles (eased, so a fight brings the view down gently). */
+  private top = PITCH_UP;
 
   /** The view is off the chase view (at rest nothing about the camera changes). */
   get on() { return this.yaw !== 0 || this.pitch !== 0 || this.lift !== 1; }
@@ -56,16 +58,18 @@ export class LookAround {
     if (!this.held || this.blocked) return;
     if (this.back >= 0) this.stay();
     this.toYaw += dx * YAW_PX;
-    this.toPitch = Math.max(PITCH_DOWN, Math.min(PITCH_UP, this.toPitch - dy * PITCH_PX));
+    this.toPitch = Math.max(PITCH_DOWN, Math.min(this.top, this.toPitch - dy * PITCH_PX));
   }
   release() { this.held = false; this.goBack(); }
 
   /** Back at rest at once, the button let go: the overworld is not drawn from here on (an interior). */
   drop() { this.held = false; this.yaw = this.pitch = 0; this.lift = 1; this.stay(); }
 
-  /** One frame. `allowed`: the view is the player's now (no staged fight, scene or interior). */
-  step(dt: number, allowed: boolean) {
+  /** One frame. `allowed`: the view is the player's now (no scene or interior). `top`: the highest it may tilt. */
+  step(dt: number, allowed: boolean, top = PITCH_UP) {
     this.blocked = !allowed;
+    this.top = top >= this.top ? top : Math.max(top, Math.min(this.top, Math.max(this.pitch, top)) - dt * 2.5);
+    this.toPitch = Math.min(this.toPitch, this.top);
     if (!allowed) this.goBack();
     if (this.back >= 0) {
       this.back += dt;

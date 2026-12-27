@@ -32,7 +32,7 @@ import { logical } from './projection';
 // casting; rings glow on the hand at cast; cloaks flare on the swing and stir while waiting.
 //
 // No per-frame allocations beyond the canvas API: all scratch state is preallocated.
-import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroBob, heroOffHand, smear, glintHD, drawProp, walker, heroKit, ringGem } from './art';
+import { BEASTS, box, heroBody, heroDress, type Dress, heroHand, ink, item, spellFx, cloakHem, itemHD, resOf, POSE, walkFrame, heroBob, heroOffHand, smear, glintHD, drawProp, walker, walkerGrip, heroKit, ringGem } from './art';
 import { gearLevel, gearType, jobs, type Game } from './economy';
 import { gearFeel, guardOf, type Feel } from './gear-fx';
 import { burst, drawFx, guardFx, impactFx, P as PK, setReducedFx, stepFx, trailFx } from './battle-fx';
@@ -48,7 +48,8 @@ import { PIXEL_FONT } from './ui/font';
 import { frontCanvas, frontImage } from './hero-front';
 import type { MoveFrame } from './ui/heroMoves';
 import { RUN_BACK, RUN_RATE, TURN_IN, TURN_OUT, shortestTurnSteps, turnFacingAt, danceAt, danceSeed, makeDance, runFacing, type DanceFrame, type DanceStep } from './battle-moves';
-import type { Facing } from './walk-facing';
+import { COMPASS, facingAngle, type Facing } from './walk-facing';
+import { spriteFacing } from './bigworld/facing';
 
 type Ctx = CanvasRenderingContext2D;
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
@@ -122,6 +123,16 @@ export function boatPose(i: number) {
   boatOut.y = -5 - Math.abs(i - 1.5) * 2.5 * blend - stepOf(i) * 10;
   return boatOut;
 }
+
+// Seen from any side (Todd 2026-12-27: "looking around during a fight was being able to see the fight from
+// any angle"): world.ts turns the spots, this turns the heroes. 0 is the party's own view, from behind it.
+let viewFace: Facing = 'up';
+/** How far the camera has swung round the fight (radians, + = to the right), for everything drawn until it is set back to 0. */
+export function setFightView(a: number) { viewFace = a ? spriteFacing(-a, viewFace) : 'up'; }
+/** A facing in the party's own view, as this view shows it. */
+const seen = (f: Facing): Facing => viewFace === 'up' ? f : COMPASS[(COMPASS.indexOf(f) + COMPASS.indexOf(viewFace)) % 8];
+/** Which way "toward the foe" is on screen (unit, y down). */
+const ahead = () => { const a = facingAngle(viewFace); return { x: Math.sin(a), y: -Math.cos(a) }; };
 
 let blend = 0;           // 0 = walking formation, 1 = fighting arc (or the group line)
 let groupMode = false;   // the last battle was a group fight (kept while the party walks off)
@@ -1091,7 +1102,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   if (i === reachHero && reachK >= 0.95 && !hd) ctx.translate(0, 2);   // kneel at the chest (the hi-res kneel pose lowers itself)
 
   // ---- weapon ----
-  const [hx, hy] = heroHand(p, adult, res);
+  let [hx, hy] = heroHand(p, adult, res);
   const guard = p >= POSE.GUARD && p < POSE.GUARD + 4;
   const pole = !prop && (gearType(g, i * 3) === 'staff' || gearType(g, i * 3) === 'spear');
   const ready = pole ? -0.42 : -0.3;   // battle stance: a pole nearly upright, a blade angled up and out
@@ -1148,8 +1159,12 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     }
   } else if (blocking) angle = 0.5;
   else if (p === POSE.VICTORY || p === POSE.CHEER || (cheering && p === 4)) angle = -Math.PI / 4 + (p === POSE.CHEER ? 0.3 : 0);   // blade to the sky
+  // Seen from another side the walker's own bodies stand in, with the same pose and the same swing.
+  const turned = b !== null && hd && viewFace !== 'up', thrust = wType === 'spear' || wType === 'dagger' || wType === 'flurry';
+  if (turned && m >= 0 && thrust && offY < 0) { const f = ahead(); ctx.translate(-f.x * offY, -f.y * offY); offY = 0; }
+  if (turned) offX = 0;
   // A jab reaches further than the grip slides: the hero lunges the rest of the way with it, so the weapon never leaves the fist.
-  if (b && hd && m >= 0 && (wType === 'spear' || wType === 'dagger' || wType === 'flurry')) {
+  if (b && hd && !turned && m >= 0 && thrust) {
     const lunge = Math.min(0, offY + (pole ? 5 : 1));
     ctx.translate(0, lunge); offY -= lunge;
   }
@@ -1189,6 +1204,21 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       }
     }
   };
+  const shieldImg = hasShield ? itemHD(g, i * 3 + 1, res) : null;
+  if (turned) {
+    const kit = heroKit(g, i);
+    if (lamp.at === 'ground') kit.light = undefined;
+    walker(ctx, job, viewFace, null, { ...kit, dress, adult, clock, pose: p, swing: {
+      angle, aim: m >= 0 && thrust ? 1 : 0, slide: guard && pole ? 3 : 0, show, pull: wType === 'shoot' && m >= 0 && m < 0.45 ? ease(m / 0.45) : 0,
+      trail: show && smearTo > smearFrom ? c => {
+        const cols = wf ? (wf.trail >= 2 ? [wf.metal[1], wf.metal[2], wf.trailColor, wf.trailCore] : wf.metal) : ['#6a7896', '#a8b6cc', '#eef4fa', '#ffffff'];
+        c.globalAlpha = wf?.trail === 0 ? 0.45 : 0.8;
+        smear(c, 0, 0, smearFrom, smearTo, cols, wf ? Math.min(1.2, 0.85 + 0.15 * wf.arc) : 1);
+        c.globalAlpha = 1;
+      } : undefined,
+    } });
+    hx = walkerGrip.x; hy = walkerGrip.y;
+  } else {
   if (under) drawWeapon();
 
   heroBody(ctx, job, p, dress, false, adult);
@@ -1208,7 +1238,6 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     for (let yy = 0; yy < 7; yy++) { const xx = Math.round(-6 + u * 14 - yy * 0.6); if (xx >= -4 && xx < 4) box(ctx, hShine[i], xx, top + yy, 1, 1); }
     ctx.globalAlpha = 1;
   }
-  const shieldImg = hasShield ? itemHD(g, i * 3 + 1, res) : null;
   if (shieldImg && !blocking) {
     ctx.imageSmoothingEnabled = false;
     if (hd) {
@@ -1247,6 +1276,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       ctx.restore();
     }
   }
+  }
   if (wType === 'iai' && m >= 0.3 && m < 0.5) {
     ctx.globalAlpha = 0.8;
     box(ctx, '#ffffff', -10, hy - 18, 34, 1);
@@ -1255,7 +1285,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
   // Swing trail, by material: wood/flint none, soft metal/iron a thin glint at the tip, steel and
   // up a metal arc, enchanted gear an element-coloured arc that sheds particles.
-  if (smearTo > smearFrom) {
+  if (smearTo > smearFrom && !turned) {
     const tip = (a: number) => { tipX = hx + Math.cos(a - Math.PI / 4) * 10.4 + 3.5; tipY = hy + Math.sin(a - Math.PI / 4) * 11.6 - 2; };
     const trail = wf ? wf.trail : 2;
     if (trail === 1) {
@@ -1273,7 +1303,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     if (trail === 3 && wf && !shadowPass) { tip(smearTo); const t = anchor(ctx); trailFx(wf, t.a * tipX + t.c * tipY + t.e, t.b * tipX + t.d * tipY + t.f); }
   }
   // Spear thrust and dagger stab: a short streak behind the point (none for wood).
-  if (wf && wf.trail > 0 && m >= W && m < W + S && (wType === 'spear' || (wType === 'dagger' && !throwing))) {
+  if (!turned && wf && wf.trail > 0 && m >= W && m < W + S && (wType === 'spear' || (wType === 'dagger' && !throwing))) {
     const tx = hx + offX + (wType === 'dagger' ? 6 : 0), ty = hy + offY + (wType === 'dagger' ? -10 : -16);
     const len = Math.min(8, 2 + wf.trailLen);
     ctx.globalAlpha = 0.55;
@@ -1282,7 +1312,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
     if (wf.trail === 3 && !shadowPass) { const t = anchor(ctx); trailFx(wf, t.a * tx + t.c * ty + t.e, t.b * tx + t.d * ty + t.f); }
   }
   // Spear point glint at full reach (wooden spears just stop; metal ones catch the light).
-  if (wType === 'spear' && m >= W + S * 0.7 && m < W + S + 0.08 && (!wf || wf.trail > 0)) {
+  if (!turned && wType === 'spear' && m >= W + S * 0.7 && m < W + S + 0.08 && (!wf || wf.trail > 0)) {
     const tx = hx + offX, ty = hy + offY - 16, col = wf ? wf.trailColor : tierGlow;
     box(ctx, col, tx - 3, ty, 7, 1);
     box(ctx, col, tx, ty - 3, 1, 7);
@@ -1325,7 +1355,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
   }
   // Ring glow on the off hand while casting (and as a melee hero winds up): gem-coloured,
   // brighter rings shed a mote or two.
-  if (b && (c >= 0 || (m >= 0 && m < W))) {
+  if (b && !turned && (c >= 0 || (m >= 0 && m < W))) {
     const rf = gearType(g, i * 3 + 2) === 'ring' ? feelOf(i, 2) : null;
     if (rf) {
       const k = c >= 0 ? c : m / W, env = Math.sin(Math.PI * Math.min(1, k));
@@ -1339,7 +1369,7 @@ export function drawHero(ctx: Ctx, g: Game, i: number, b: BattleView | null, clo
       ctx.globalAlpha = 1;
     }
   }
-  if (shieldImg && blocking) {
+  if (shieldImg && blocking && !turned) {
     // Block: the raised shield with a glint sweeping across its face (clipped to the shield),
     // while battle-fx deflects sparks in its metal colour from the contact point.
     glintHD(ctx, shieldImg, -10, -27, 16, 1 - r, hShine[i], 0.8);
@@ -1398,7 +1428,7 @@ function drawTurned(ctx: Ctx, g: Game, i: number, a: DanceFrame, adult: boolean,
   ctx.translate(a.dx, -a.lift);
   const kit = heroKit(g, i);
   if (lanternState(i).at === 'ground') kit.light = undefined;   // it stands on the ground: the shield is on the arm
-  walker(ctx, g.heroes[i].job, a.face, null, { ...kit, dress, adult, pose: a.pose });
+  walker(ctx, g.heroes[i].job, seen(a.face), null, { ...kit, dress, adult, pose: a.pose });
   const t = anchor(ctx);
   headX[i] = t.c * headH + t.e; headY[i] = t.d * headH + t.f;
   bodyX[i] = t.c * -11 + t.e; bodyY[i] = t.d * -11 + t.f;
@@ -1486,8 +1516,9 @@ export function foePose(ctx: Ctx, b: BattleView, j = 0) {
     // Quick ease out (first 30%), slow ease back: no oscillation, one push per recoil.
     const u = recoilAge[j] / RECOIL_TIME;
     const k = u < 0.3 ? ease(u / 0.3) : 1 - ease((u - 0.3) / 0.7);
-    dy -= recoilPx[j] * k;
-    dx += recoilDir[j] * recoilPx[j] * 0.5 * k;
+    const back = ahead(), side = recoilDir[j] * recoilPx[j] * 0.5 * k;   // away from the party, and a little aside
+    dx += back.x * recoilPx[j] * k - back.y * side;
+    dy += back.y * recoilPx[j] * k + back.x * side;
   }
   let squash = 0, poof = 0;
   if (mine && koStarted[j] && beastAt(b, j)) {

@@ -547,6 +547,8 @@ export function drawDeck(ctx: Ctx, s: DeckScene, occupied = true) {
 // side is drawn again over their feet, so they stand in the boat and not on it.
 /** Stage placement (canvas px): the waterline's centre, the scale, and the height the feet are at. */
 const BERTH = { ship: { x: 86, y: 242, k: 1.4, z: SHIP.deck }, canoe: { x: 90, y: 243, k: 2, z: CANOE.deck - 3 } } as const;
+/** Where the vessel's waterline centre lies on the stage (canvas px). */
+export const berthAt = (kind: Vessel): { x: number; y: number } => BERTH[kind];
 const hullOf = (kind: Vessel) => kind === 'ship' ? SHIP : CANOE;
 const fightBob = (kind: Vessel, clock: number) => Math.round(Math.sin(clock * (kind === 'ship' ? 1.7 : 2.6)));
 /** The hull's half width at y along the keel. */
@@ -559,25 +561,42 @@ function halfAt(h: Hull, y: number) {
   return 0;
 }
 /** A battle spot (canvas px) kept on the deck of the vessel, riding its bob. */
-export function fightSpot(kind: Vessel, x: number, y: number, clock: number) {
+export function fightSpot(kind: Vessel, x: number, y: number, clock: number, view?: { yaw: number; x: number; y: number; k: number }): { x: number; y: number; k?: number } {
   const b = BERTH[kind], h = hullOf(kind), end = 9;
   const along = Math.min(h.bow - end, Math.max(h.stern + end, (x - b.x) / b.k));
   const half = Math.max(0, halfAt(h, along) - 3) * K, mid = b.y - b.z * b.k;
+  if (view) {   // the deck seen from another side: the same place on it, nearer the middle end-on (clear of the rail)
+    const a = (18 - Math.round(view.yaw / YAW_STEP)) * YAW_STEP;
+    V.c = Math.cos(a); V.s = Math.sin(a);
+    const q = pj(Math.max(-half, Math.min(half, (y - mid) / b.k)) / K * (1 - 0.6 * Math.abs(V.c)), along, b.z), k = b.k * view.k;
+    return { x: view.x + q.x * k, y: view.y + q.y * k + fightBob(kind, clock), k: view.k };
+  }
   return { x: Math.round(b.x + along * b.k), y: Math.round(Math.min(mid + half * b.k, Math.max(mid - half * b.k, y))) + fightBob(kind, clock) };
 }
 /** The vessel under the battle party (`near`: only its near side, drawn after the heroes), in canvas px. */
-export function drawFightDeck(ctx: Ctx, kind: Vessel, clock: number, night: boolean, near: boolean) {
-  const b = BERTH[kind], h = hullOf(kind);
+export function drawFightDeck(ctx: Ctx, kind: Vessel, clock: number, night: boolean, near: boolean, view?: { yaw: number; x: number; y: number; k: number }) {
+  const b = BERTH[kind], h = hullOf(kind), yb = 18 - (view ? Math.round(view.yaw / YAW_STEP) : 0);
   V.c = 0; V.s = 1;   // broadside, the bow to the right
+  if (yb !== 18) { V.c = Math.cos(yb * YAW_STEP); V.s = Math.sin(yb * YAW_STEP); }
   ctx.save();
-  ctx.translate(b.x, b.y + fightBob(kind, clock));
-  ctx.scale(b.k, b.k);
-  if (near) {
+  ctx.translate(view?.x ?? b.x, (view?.y ?? b.y) + fightBob(kind, clock));
+  ctx.scale(b.k * (view?.k ?? 1), b.k * (view?.k ?? 1));
+  if (near && yb !== 18) {
+    // Turned: everything below the near edge of the rail, whichever side of the hull that is.
+    const edge = new Map<number, number>();
+    for (let y = h.stern; y <= h.bow; y += 0.5) for (const s of [-1, 1]) { const q = pj(s * halfAt(h, y), y, h.rail + 1), x = Math.round(q.x); edge.set(x, Math.max(edge.get(x) ?? -Infinity, q.y)); }
+    for (let t = -1; t <= 1; t += 0.05) { const q = pj(t * halfAt(h, h.stern), h.stern, h.rail + 1), x = Math.round(q.x); edge.set(x, Math.max(edge.get(x) ?? -Infinity, q.y)); }   // the flat stern
+    const xs = [...edge.keys()].sort((p, q) => p - q);
+    ctx.beginPath();
+    ctx.moveTo(xs[xs.length - 1] + 4, 60); ctx.lineTo(xs[0] - 4, 60);
+    for (const x of xs) ctx.lineTo(x, edge.get(x)!);
+    ctx.closePath(); ctx.clip();
+  } else if (near) {
     ctx.beginPath();
     ctx.moveTo(h.bow + 4, 40); ctx.lineTo(h.stern - 4, 40);
     for (let y = h.stern; y <= h.bow; y += 2) ctx.lineTo(y, halfAt(h, y) * K - h.rail - 1);
     ctx.closePath(); ctx.clip();
   } else wake(ctx, h, clock, false);
-  cached(ctx, `hull|${kind}|18|${night ? 1 : 0}`, -90, -70, 180, 110, c => hull(c, h, night));
+  cached(ctx, `hull|${kind}|${yb}|${night ? 1 : 0}`, -90, -70, 180, 110, c => hull(c, h, night));
   ctx.restore();
 }
