@@ -54,5 +54,6 @@ for (const kind of ['town', 'shrine', 'camp'] as const) {
 test('collecting the away haul puts up no "Pools refilled" notice', () => {
   const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.ok(!/title: 'Pools refilled'/.test(src));
-  assert.match(src, /pulseStat\('xp'\)/, 'the XP counter pulses instead');
+  // No XP total on the HUD any more (Todd 2026-12-27): the gold counter pulses instead.
+  assert.match(src, /pulseStat\('gold'\)/, 'the gold counter pulses instead');
 });
