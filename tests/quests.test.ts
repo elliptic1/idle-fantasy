@@ -193,7 +193,7 @@ test('main quest 1: walking there completes the step, beats queue, ready (not au
   world.at = q.steps[1].p!;
   sys.tick();
   assert.equal(q.state, 'ready');
-  assert.equal(game.xp, 0, 'nothing is auto-claimed');
+  assert.equal(game.xpTotal, 0, 'nothing is auto-claimed');
   assert.ok(sys.badge);
   const gold0 = game.gold;
   const r = sys.claim('main:1')!;
@@ -374,7 +374,7 @@ test('offline: capped deterministic credit for hunts/travel/places, active-only 
   assert.equal(disc.state, 'ready', 'places from the offline walk count (old journal entries do not)');
   assert.equal(dung.have, 0, 'dungeons need active play');
   assert.equal(sea.have, 0, 'sea monsters need active play');
-  assert.equal(game.xp, 0, 'never auto-claimed');
+  assert.equal(game.xpTotal, 0, 'never auto-claimed');
   sys.syncOffline();
   assert.equal(kills.have, 100, 'the same away summary is credited once');
   game.pending = away(800, 300);

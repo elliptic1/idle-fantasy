@@ -13,7 +13,7 @@ while (t < 60 * 3600) {
   const dt = 1 / r.kps; t += dt; dist += dt * 2.25 * 0.4; // ~40% of the time spent walking outward
   E.earnXp(g, r.xp * dt); E.earnGold(g, r.gold * dt); E.recordKill(g, g.level);
   if (t - chestT > 75) { chestT = t; chestN++; if (chestN % 3 === 0) E.loot(g, chestN % 12, E.lootTier(g.level, chestN)); }
-  if (t - lastBuy > 60) { lastBuy = t; E.levelAll(g); E.upgradeBest(g); }
+  if (t - lastBuy > 60) { lastBuy = t; E.upgradeBest(g); }
   const whole = Math.floor(P);
   if (whole >= 1 && !marks.has(whole)) marks.set(whole, `P${whole} at ${(t / 3600).toFixed(2)}h  L=${g.level.toFixed(2)} renown=${g.renown} lv=${g.heroes.map(h => h.level)} caps=${E.levelCap(g)}/${E.gearCap(g)} dist=${Math.round(dist)} xp/min=${E.format(r.xp * 60)}`);
 }

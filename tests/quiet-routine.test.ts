@@ -41,10 +41,10 @@ for (const kind of ['town', 'shrine', 'camp'] as const) {
     const t0 = Date.now();
     W.discover(q, t0);
     assert.ok(toasts.length > 0, 'the first visit says something');
-    const n = toasts.length, xp = g.xp;
+    const n = toasts.length, xp = g.xpTotal;
     g.hp = 0.5;
     W.discover(q, t0 + 31 * 60_000);   // past the 30 min window: the rest / prayer pays again
-    assert.ok(g.xp > xp || (g.hp ?? 1) === 1, 'the revisit still pays');
+    assert.ok(g.xpTotal > xp || (g.hp ?? 1) === 1, 'the revisit still pays');
     const extra = toasts.slice(n);
     assert.ok(!extra.some(t => /^(Rested|Prayed) at /.test(t.title) && !/heard of/.test(t.detail)), JSON.stringify(extra));
     assert.ok(!extra.some(t => t.title === q.name), 'no name card either');

@@ -1,12 +1,12 @@
 // Heroes screen cards (t387u, Todd: "only show this information for each character once").
 // One card per hero merges the old level rows and the old Jobs rows: portrait, name, job + level,
-// an HP bar and four key stats as icon + number, and a button row in plain words (Todd,
-// 2026-12-10: "I don't know what the arrow or star options are"): Level up + cost, and beside it
+// an HP bar and four key stats as icon + number, and a row in plain words: the XP toward the next
+// level (heroes level up by themselves since 2026-12-27), and beside it
 // the next job ability and the hero level that teaches it ("Lv 10: Brace"). There are no job
 // levels (2026-12-10: "Just keep level up and the job happens at certain levels").
 // Spells, abilities and the long texts live in the Hero detail sheet (ui/heroView.ts), opened by
 // tapping the card. Pure (no DOM): tests check the content; main.ts renders it.
-import { canLevel, format, heroNames, levelCap, levelCost, type Game } from '../economy';
+import { format, heroNames, levelCap, levelCost, type Game } from '../economy';
 import { jobTitle, nextAbility } from '../jobs/progression';
 import { vitalsOf } from '../vitals';
 import { heroStats, type StatKey } from './heroStats';
@@ -20,15 +20,18 @@ export const CARD_STATS: readonly { key: Exclude<StatKey, 'HP'>; icon: IconName;
   { key: 'MAG', icon: 'crystal', name: 'Magic' },
 ];
 
-export interface CardButton {
-  /** What the button does, in plain words ("Level up"). */
-  what: string;
-  /** The XP cost ("1,360 XP"), or "Max" at the cap. */
+/** A hero's XP toward the next level. */
+export interface HeroXp {
+  /** "340 / 1,360 XP", or "Max level" at the engine bound. */
   text: string;
   /** What a screen reader hears. */
   label: string;
-  disabled: boolean;
-  capped: boolean;
+  frac: number;
+}
+export function heroXp(g: Game, i: number): HeroXp {
+  const h = g.heroes[i], need = levelCost(h.level), have = h.xp ?? 0;
+  if (h.level >= levelCap(g)) return { text: 'Max level', label: `${heroNames[i]} is at the highest level.`, frac: 1 };
+  return { text: `${format(have)} / ${format(need)} XP`, label: `${format(have)} of ${format(need)} XP to level ${h.level + 1}`, frac: have / need };
 }
 
 export interface HeroCardModel {
@@ -42,7 +45,7 @@ export interface HeroCardModel {
   /** Knocked out (vitals.ts): the card is greyed with a KO badge until the hero is revived. */
   ko: boolean;
   stats: { icon: IconName; text: string; label: string }[];
-  levelBtn: CardButton;
+  xp: HeroXp;
 }
 
 export function heroCardModel(g: Game, i: number): HeroCardModel {
@@ -58,20 +61,13 @@ export function heroCardModel(g: Game, i: number): HeroCardModel {
     const s = all.find(x => x.key === c.key)!;
     return { icon: c.icon, text: c.key === 'SPD' ? s.value.toFixed(2) : s.text, label: `${c.name} ${s.text}` };
   });
-  const lvCapped = h.level >= levelCap(g);
-  const lvCost = levelCost(h.level);
   const nx = nextAbility(g, i);
   return {
     i, name, job, level: h.level,
     next: nx ? { lv: `Lv ${nx.lv}`, name: nx.name, label: `Next ability: ${nx.name} at level ${nx.lv}` } : null,
     hp: { now: Math.round(hpMax * frac), max: hpMax, frac }, ko,
     stats,
-    levelBtn: {
-      what: 'Level up',
-      text: lvCapped ? 'Max' : `${format(lvCost)} XP`,
-      label: lvCapped ? `${name} is at the highest level.` : `Level up ${name} to ${h.level + 1} for ${format(lvCost)} XP`,
-      disabled: !canLevel(g, i), capped: lvCapped,
-    },
+    xp: heroXp(g, i),
   };
 }
 

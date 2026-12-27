@@ -115,9 +115,8 @@ test('Todd 2026-12-10: a chest never pays XP, only gold (x CHEST_GOLD_BONUS) or 
   for (const r of g.gear) r.tier = 1;
   g.stash = Array(12).fill(0);
   for (let k = 0; k < 30; k++) {
-    const xp0 = g.xp, xt0 = g.xpTotal, floats0 = W.rewardFloats.length;
+    const xt0 = g.xpTotal, floats0 = W.rewardFloats.length;
     W.openChest(3, null);
-    assert.equal(g.xp, xp0, 'no XP into the pool');
     assert.equal(g.xpTotal, xt0, 'no XP earned');
     for (const f of W.rewardFloats.slice(floats0)) assert.doesNotMatch(f.text, /XP/, 'no XP float');
   }

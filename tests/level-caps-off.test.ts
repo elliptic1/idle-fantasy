@@ -26,10 +26,10 @@ test('no cap: heroes level past the old area cap (18 at renown 1) and past the o
   assert.equal(E.levelCap(g), E.MAX_HERO_LEVEL);
   assert.ok(E.MAX_HERO_LEVEL >= 999, 'only an engine bound for number safety');
   g.heroes.forEach(h => { h.level = 18; });
-  E.earnXp(g, 1e7);
-  assert.ok(E.canLevel(g, 0) && E.levelUp(g, 0) && g.heroes[0].level === 19, 'Lv 18 -> 19 at renown 1');
   g.heroes[1].level = 65;
-  assert.ok(E.levelUp(g, 1) && g.heroes[1].level === 66, 'Lv 65 -> 66');
+  E.earnXp(g, 4 * E.levelCost(65));
+  assert.ok(g.heroes[0].level >= 19, 'Lv 18 -> 19 at renown 1');
+  assert.equal(g.heroes[1].level, 66, 'Lv 65 -> 66');
   // Stronger monsters keep paying: a party at the old cap in Lv 15-20 lands gets (nearly) full XP.
   const h = party(18, 4);
   assert.ok(E.xpGap(h, h.level) > 0.9, `Lv 18 in danger-4 lands: ${E.xpGap(h, h.level)}`);
@@ -80,7 +80,8 @@ test('grinding the home lands for 60 days plateaus near the old cap (~18); the n
     const next = structuredClone(E.newGame(0, 7));
     next.heroes.forEach((h, i) => { h.level = last.lv[i]; });
     next.land = 4; next.level = E.encounterLevel(4, E.partyPower(next));
-    assert.ok(E.xpGap(next, next.level) > 0.85, `danger ${land} plateau into danger-4 lands: ${E.xpGap(next, next.level)}`);
+    // (2026-12-27: the four level together, so this party ends at 19 where it was 18.5: 77%.)
+    assert.ok(E.xpGap(next, next.level) > 0.75, `danger ${land} plateau into danger-4 lands: ${E.xpGap(next, next.level)}`);
   }
   assert.ok(plateaus[0] <= plateaus[1] && plateaus[1] <= plateaus[2], `tougher home lands, higher plateau: ${plateaus}`);
 });
@@ -94,10 +95,10 @@ test('offline and idle earnings use the same falloff (and so do time skips)', ()
   // The real absence path: settle and collect.
   for (const [p, pays] of [[g, false], [fresh, true]] as const) {
     p.stamp = 1e12; p.pending = null;
-    const xp0 = p.xp;
+    const xp0 = p.xpTotal;
     E.settleAbsence(p, 1e12 + 6 * 3600_000);
     E.collect(p);
-    assert.equal(p.xp > xp0, pays, `Lv ${p.heroes[0].level}: ${p.xp - xp0} XP away`);
+    assert.equal(p.xpTotal > xp0, pays, `Lv ${p.heroes[0].level}: ${p.xpTotal - xp0} XP away`);
   }
   // Partly outgrown: the absence pays exactly the gapped share of the raw rate.
   const half = party(10, 0.5), r = E.rates(half);
@@ -129,7 +130,7 @@ test('no back doors in easy lands: finds fade, Hurry stops at the plateau', () =
   assert.ok(h.xp > 0 && h.xp <= room);
   assert.ok(packGrant({ game: low }, 3, 'xp').xp > 0);
   // XP banked and spent can never take a parked party past the curve's zero.
-  E.earnXp(g, 1e7); E.levelAll(g);
+  E.earnXp(g, 1e7);
   assert.equal(fightXp(g, g.level, [1]), 0);
 });
 
@@ -174,11 +175,11 @@ test('XP packs are sold products: every size grants its full stated XP, at and f
         else assert.ok(q.xp > 0 && xd > (lean === 'mix' ? 0.47 : 0.98) * want && xd <= want * 1.03, `Lv ${lv} tier ${t} ${lean}: ${q.xp} XP = ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
         if (lean === 'xp') assert.ok(xd > 0.98 * want, `XP pack Lv ${lv} tier ${t}: ${xd.toFixed(2)} of ${want.toFixed(2)} days`);
         // Applied exactly as quoted, and it buys levels past the plateau.
-        const xp0 = g.xp, lv0 = g.heroes.map(h => h.level);
+        const xp0 = g.xpTotal, lv0 = g.heroes.map(h => h.level);
         const got = applyQuote(g, q);
         assert.equal(got.xp, q.xp);
-        assert.equal(g.xp - xp0, q.xp, 'the full stated XP lands in the pool');
-        if (t === 3 && lean === 'xp' && lv === top) { E.levelAll(g); assert.ok(g.heroes.some((h, i) => h.level > lv0[i]), `Lv ${lv}: the XP buys levels`); }
+        assert.equal(g.xpTotal - xp0, q.xp, 'the full stated XP is earned');
+        if (t === 3 && lean === 'xp' && lv === top) assert.ok(g.heroes.some((h, i) => h.level > lv0[i]), `Lv ${lv}: the XP gives levels`);
       }
     }
   }

@@ -420,7 +420,6 @@ button.gem-cell { pointer-events: auto; flex: 0 0 auto; cursor: pointer; font: i
 }
 .pool strong { font: 700 var(--fs-l)/1 var(--font); font-variant-numeric: tabular-nums; }
 .pool small { color: var(--text-dim); font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; }
-.pool.xp-pool { color: var(--xp); }
 .pool-bar .px-btn { white-space: normal; flex: 0 1 auto; line-height: 1.1; }
 .pool-bar .pool { flex: 1 1 auto; }
 .forge-summary { display: flex; justify-content: space-between; align-items: center; gap: var(--px); margin-bottom: calc(3 * var(--px)); }
@@ -504,7 +503,7 @@ button.stat-chip.cc-chip.on { color: #2a1808; }
 .job-card { align-items: flex-start; }
 .job-side { display: flex; flex-direction: column; align-items: center; gap: var(--px); flex: none; }
 .job-btn { min-height: 28px; width: 100%; padding-inline: calc(2 * var(--px)); font-size: var(--fs-xs); }
-.job-card .xp-buy, .job-card > .px-btn:last-child { align-self: center; }
+.job-card > .px-btn:last-child { align-self: center; }
 .tappable { cursor: pointer; }
 .portrait.tappable:hover, .portrait.tappable:focus-visible { border-color: var(--gold); outline: none; }
 strong.tappable:hover { color: var(--gold-hi); }
@@ -619,8 +618,6 @@ strong.tappable:hover { color: var(--gold-hi); }
   min-width: 0; min-height: 48px; padding: var(--px) calc(2 * var(--px));
   display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; white-space: normal;
 }
-.hv-act-top { font-size: var(--fs-xs); font-weight: 700; }
-.hv-act-cost { font-size: var(--fs-s); }
 /* The reveal (src/ui/heroReveal.ts): floating words over the hero, the banner pops. */
 .hv-float {
   position: absolute; left: 50%; top: 22%; z-index: 2; translate: -50% 0; pointer-events: none; white-space: nowrap;
@@ -890,14 +887,13 @@ strong.tappable:hover { color: var(--gold-hi); }
 .hc-stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: var(--px) calc(4 * var(--px)); }
 .hc-stat { display: inline-flex; align-items: center; gap: var(--px); font: 700 var(--fs-s)/1.2 var(--font); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hc-stat .px-icon { width: calc(6 * var(--px)); height: calc(6 * var(--px)); }
-/* 2026-12-10: the two buttons get their own full-width row under the stats (never over the text). */
+/* 2026-12-10: the XP and the next ability get their own full-width row under the stats (never over the text). */
 .hc-acts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: calc(2 * var(--px)); }
-.hc-btn { display: flex; align-items: center; justify-content: flex-start; gap: calc(2 * var(--px)); min-width: 0; min-height: 44px; padding-inline: calc(3 * var(--px)); text-align: left; }
-.hc-btn .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
-.hc-btn-words { display: grid; min-width: 0; line-height: 1.15; }
-.hc-btn-what, .hc-btn-cost { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hc-btn-cost { font-size: var(--fs-s); opacity: .9; font-variant-numeric: tabular-nums; }
-/* Job milestones (2026-12-10): beside Level up, the next job ability and its level. */
+/* The XP toward the next level (heroes level up by themselves, 2026-12-27). */
+.hc-xp { display: grid; align-content: center; gap: var(--px); min-width: 0; }
+.hc-xp-num { font: 700 var(--fs-s)/1.2 var(--font); color: var(--xp); font-variant-numeric: tabular-nums; }
+.hc-xpbar { height: calc(4 * var(--px)); }
+/* Job milestones (2026-12-10): beside it, the next job ability and its level. */
 .hc-next { display: flex; align-items: center; gap: calc(2 * var(--px)); min-width: 0; padding-inline: calc(2 * var(--px)); }
 .hc-next .px-icon { width: calc(5 * var(--px)); height: calc(5 * var(--px)); flex: none; }
 .hc-next-words { display: grid; min-width: 0; line-height: 1.15; }

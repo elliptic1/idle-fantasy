@@ -10,8 +10,8 @@
 //  - the job / level banner built into the stage frame;
 //  - big equipment icons (tap one for its details), HP / ATK / DEF / SPD / MAG pixel stat bars, abilities and the ones still
 //    to come by hero level ("Lv 20: Twin Cleave"; job milestones, 2026-12-10),
-//    Change job / Level up in a bar under the scrolling body (v3: always on screen
-//    with the hero); after any of them the body scrolls back to the stage and heroReveal.ts plays.
+//    the XP toward the next level (heroes level up by themselves, 2026-12-27), and Change job in a
+//    bar under the scrolling body (v3: always on screen with the hero); after a level or job change the body scrolls back to the stage and heroReveal.ts plays.
 // Everything on the stage is drawn at one pixel grid: the backdrop at sprite-pixel resolution, then
 // the whole stage scaled by the same integer k with nearest-neighbour sampling.
 import { format, heroNames, slots, type Game } from '../economy';
@@ -23,6 +23,7 @@ import { jobTitle, learnedAbilities, milestoneText, upcomingAbilities } from '..
 import { rarityOf } from '../treasure';
 import { BASE, setBase } from '../projection';
 import { PixelBar, PixelButton, PixelPanel } from './pixel';
+import { heroXp } from './heroCards';
 import { bestTier, heroStats, stageScale } from './heroStats';
 import { pushBack } from './backstack';
 import { GLYPHS, MoveDeck, moveAt, moveFx, movesFor, moveSounds, moveTime, type FxBit, type MoveFrame, type MoveId } from './heroMoves';
@@ -36,10 +37,6 @@ export interface HeroViewDeps {
   gearPicture: (row: number) => HTMLCanvasElement;
   /** Open the detail sheet for gear row `row`. */
   gearDetail: (row: number) => void;
-  /** Hero level-up: label for the button, whether it is affordable, and the action. */
-  levelLabel: (i: number) => string;
-  canLevel: (i: number) => boolean;
-  levelUp: (i: number) => void;
   /** Open the job picker for hero i. */
   changeJob: (i: number) => void;
   /** t387u: the spells the old rows listed (optional). */
@@ -416,14 +413,6 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     );
   }
 
-  /** A two-line action label: "Level up" over "620 XP" (the full words stay in the label). */
-  const actionLabel = (b: HTMLButtonElement, text: string) => {
-    const [top, cost] = text.split(' \u00b7 ');
-    b.setAttribute('aria-label', text);
-    if (!cost) { b.textContent = text; return; }
-    b.replaceChildren(d.node('span', 'hv-act-top', top), d.node('b', 'hv-act-cost', cost));
-  };
-
   function render() {
     const h = g.heroes[i], job = jobOf(h.job);
     // Did this hero just level up, change job or grow up? Then celebrate it on the stage.
@@ -457,6 +446,11 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
     // Stat bars, two columns.
     const statWin = PixelPanel('hv-statwin');
     statWin.append(d.node('p', 'hv-role', `${job.role}${isPromoted(g, i) ? ' · grown up' : ''} · ${job.perk}`));
+    const xp = heroXp(g, i), xpLine = d.node('div', 'hv-stat'), xpBar = PixelBar('hv-bar', 'xp');
+    xpBar.set(xp.frac);
+    xpBar.el.setAttribute('aria-label', xp.label);
+    xpLine.append(d.node('span', 'hv-stat-k', 'XP'), xpBar.el, d.node('span', 'hv-stat-v', xp.text));
+    statWin.append(xpLine);
     const grid = d.node('div', 'hv-stat-grid');
     statWin.append(grid);
     for (const s of heroStats(g, i)) {
@@ -497,10 +491,7 @@ export function openHeroView(d: HeroViewDeps, start: number, host: HTMLElement =
       if (sp.next) abil.append(d.node('small', 'next', sp.next));
     }
     const job2 = d.button('Change job', 'chip', () => d.changeJob(i));
-    const lv = d.button(d.levelLabel(i), 'buy xp-buy', () => { d.levelUp(i); render(); });
-    actionLabel(lv, d.levelLabel(i));
-    lv.disabled = !d.canLevel(i);
-    acts.replaceChildren(job2, lv);
+    acts.replaceChildren(job2);
     info.replaceChildren(gear, statWin, abil);
     measure();
     layout();

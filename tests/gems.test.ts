@@ -152,9 +152,9 @@ test('a gem grant that cannot be saved is rolled back and paid on the retry', as
 test('existing packs still go through the frozen-quote path untouched', async () => {
   const g = E.readSave(null, Date.now()); delete g.gems;
   const { s } = shopFor(g);
-  const gold0 = g.gold, xp0 = g.xp;
+  const gold0 = g.gold, xp0 = g.xpTotal;
   await run(s, [buy('pack-tok', 'com.tbse.idlefantasy.gold.sack')]);
-  assert.ok(g.gold > gold0 || g.xp > xp0);
+  assert.ok(g.gold > gold0 || g.xpTotal > xp0);
   assert.equal(G.gemCount(g), 0, 'packs never pay gems');
 });
 

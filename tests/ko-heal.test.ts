@@ -100,7 +100,7 @@ test('a hero KO\'d in a fight stays KO\'d after it, through a long walk, and ear
   run(w, 90);
   assert.equal(v.ko[1], true, 'still down after 90 s of walking');
   assert.equal(v.hp[1], 0);
-  assert.equal(V.xpShare(g), 0.75, 'three of four earn XP');
+  assert.deepEqual(V.livingOf(g), [0, 2, 3], 'the three standing share a fight\'s XP');
   // The next fight starts with that hero down.
   jb.begin(g, { boss: false, guardian: false, size: 1, family: 'Slime', level: 0, seed: 2, biome: 0, atSea: false });
   assert.equal(jb.down[1], true);

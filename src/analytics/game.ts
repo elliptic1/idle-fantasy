@@ -336,7 +336,7 @@ export class GameAnalytics {
 
   // ---- progression ----------------------------------------------------------------------------
   /** One level_up per hero that gained levels; flushes the XP window (XP per level window). */
-  levelUps(before: readonly number[], after: readonly number[], jobNames: readonly string[], method: 'single' | 'all', xpSpent: number) {
+  levelUps(before: readonly number[], after: readonly number[], jobNames: readonly string[], method: 'single' | 'all' | 'auto', xpSpent: number) {
     let n = 0;
     const party_level = M.partyLevel(after);
     after.forEach((lv, i) => {

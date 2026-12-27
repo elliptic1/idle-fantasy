@@ -40,7 +40,7 @@ function infoDialog(ui: JobsUi) {
   const m = PixelModal('Levels and jobs');
   const shards = shardsAvailable(g);
   m.body.append(
-    node('p', '', `↑ Level up: spends XP on the hero's level. More HP, attack and defense. ${NO_CAP_HINT}`),
+    node('p', '', `↑ Levels: everyone still standing at the end of a fight shares its XP, and heroes level up on their own. More HP, attack and defense. ${NO_CAP_HINT}`),
     node('p', '', '★ Each job teaches its abilities at set levels (Lv 1, 5, 10, 20, 30; grown-up forms at 25, 35, 45). Heroes use them on their own in battle.'),
     node('p', 'panel-meta', `Change jobs in any town: the new job's abilities up to the hero's level come at once, and nothing learned is lost. Rare jobs unlock on their own: when a job's needs are met, the party spends Star Shards found around the world (you have ${shards}).`),
     button('All jobs', 'chip', () => { m.close(); allJobsDialog(ui); }),

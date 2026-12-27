@@ -17,7 +17,7 @@ Status: rev 2, 2026-12-06, branch `big-world`. **This replaces rev 1** (infinite
 - New: towns and ports (free fast travel), dungeons, landmarks, islands, wrecks, rare Star Shards, fog of war, a **globe map** and a journal of discovered places.
 
 Unchanged from 1.0:
-- The XP and gold pools, tap-to-spend, Level all / Upgrade best, and auto-equipping loot.
+- The gold pool, tap-to-spend, Upgrade best (XP levels heroes by itself since 2026-12-27), and auto-equipping loot.
 - The 8 IAP products and their purchase handling.
 - No ads, analytics, network use or new permissions.
 

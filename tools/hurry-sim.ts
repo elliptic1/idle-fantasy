@@ -36,41 +36,39 @@ export function simulateHurry(seed: number, old = false, offlineHours?: number) 
         E.recordKill(g, g.level);
         E.armoryState(g).visited = E.tierCap(g.level);
         const r = E.rates(g);
-        g.xp += r.xp * 300 * E.LIVE_XP_MULT;
+        E.earnXp(g, r.xp * 300 * E.LIVE_XP_MULT);
         g.gold += r.gold * 300 * E.ACTIVE_BONUS;
-        E.levelAll(g);
         E.buyTiers(g);
         E.upgradeBest(g);
       }
-      const before = levelAt(E.partyPower(g));
+      const before = levelAt(E.partyPower(g)), lv0 = E.partyLevel(g);
       let q: { xp: number; gold: number } | undefined;
       let left: number | undefined;
       if (offlineHours) {
         E.settleAbsence(g, g.stamp + offlineHours * 3600000);
         left = Math.round(angle(w.p, p.p) * RADIUS);
-        const xp = g.xp, gold = g.gold;
+        const xp = g.xpTotal, gold = g.gold;
         E.collect(g);
         for (const i of E.stashed(g)) E.equipFound(g, i);
-        q = { xp: g.xp - xp, gold: g.gold - gold };
+        q = { xp: g.xpTotal - xp, gold: g.gold - gold };
       } else {
         const offer = hurryQuotes(g).at(-1);
         q = old && offer ? hurryRewards({ ...g, world: undefined }, offer.secs) : offer;
-        g.xp += q?.xp ?? 0;
+        E.earnXp(g, q?.xp ?? 0);
         g.gold += q?.gold ?? 0;
       }
       w.p = p.p;
       g.land = d;
       g.level = E.encounterLevel(d, E.partyPower(g));
-      const levels = E.levelAll(g), tiers = E.buyTiers(g), upgrades = E.upgradeBest(g);
+      const levels = (E.partyLevel(g) - lv0) * g.heroes.length, tiers = E.buyTiers(g), upgrades = E.upgradeBest(g);
       const { level, party, label } = placeThreat(d, E.partyPower(g));
       rows.push({ ...(left === undefined ? {} : { left }), quest: quest.n, stop: p.name, level, sessions, before: +before.toFixed(1),
         xp: q?.xp, gold: q?.gold, levels, tiers, upgrades, party, label, gap: +landGapOf(g, d).toFixed(1) });
       E.recordKill(g, g.level);
     }
     const pm = economyAdapter.perMinute(g, Math.max(g.level - 1, danger(seed, leg.site.p, planet(seed).spawn)));
-    g.xp += E.capOneOff(g, Math.max(1, Math.floor(pm.xp * E.questXpMinutes(quest.reward.xpMin))));
+    E.earnXp(g, E.capOneOff(g, Math.max(1, Math.floor(pm.xp * E.questXpMinutes(quest.reward.xpMin)))));
     g.gold += Math.max(1, Math.floor(pm.gold * quest.reward.goldMin));
-    E.levelAll(g);
     E.upgradeBest(g);
   }
   return rows;

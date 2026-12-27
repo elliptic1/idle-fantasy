@@ -24,7 +24,6 @@ function road() {
 function spend(g: E.Game) {
   E.collect(g);
   for (const i of E.stashed(g)) E.equipFound(g, i);
-  E.levelAll(g);
   E.buyTiers(g);
   E.upgradeBest(g);
 }
@@ -38,7 +37,9 @@ test('offline destination stays Fair after a long absence or repeated check-ins 
       spend(g);
     }
     assert.ok(angle(w.p, p.p) * RADIUS < 100, 'waiting on the final approach');
-    assert.ok(g.xpTotal > 0 && g.goldTotal > 0 && E.partyPower(g) > before);
+    assert.ok(g.xpTotal > 0 && g.goldTotal > 0 && E.partyPower(g) >= before);
+    // Even shares: all four stop just short of the level that would make the destination easy.
+    assert.ok(g.heroes.every(h => h.level > 47 || h.xp! > 0), 'the absence still counts toward a level');
     assert.equal(placeThreat(land, E.partyPower(g)).label, 'Fair');
     assert.ok(landGapOf(g, land) < 0);
   }
@@ -46,7 +47,7 @@ test('offline destination stays Fair after a long absence or repeated check-ins 
 
 test('a set destination counts unclaimed rewards, savings and equipment without taking them away', () => {
   const { g, land } = road();
-  g.xp = E.levelCost(47);
+  for (const h of g.heroes) h.xp = E.levelCost(47) / 2;
   g.gold = 500;
   let care = 0;
   setLedgerSink((currency, delta, tag) => {
@@ -60,7 +61,7 @@ test('a set destination counts unclaimed rewards, savings and equipment without 
   } finally { setLedgerSink(null); }
   assert.ok(g.pending!.xp >= first.xp && g.pending!.gold >= first.gold);
   assert.deepEqual(g.pending!.loot.slice(0, first.loot.length), first.loot);
-  assert.equal(g.xp, E.levelCost(47));
+  assert.ok(g.heroes.every(h => h.level === 47 && h.xp === E.levelCost(47) / 2));
   assert.equal(g.gold, 500 - care);
   spend(g);
   assert.ok(landGapOf(g, land) < 0);

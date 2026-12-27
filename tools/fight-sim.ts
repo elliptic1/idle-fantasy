@@ -63,7 +63,7 @@ export function wipeThenPlay(minutes = 4, seed = 3) {
   const camp = w.game.world?.camp, k0 = g.totalKills, x0 = g.xpTotal;
   w.nextEnemy = w.clock + 5;
   let minHp = 1;
-  for (let f = 0; f < minutes * 60 * 30; f++) { w.update(1 / 30, 0); if (!w.defeat) minHp = Math.min(minHp, g.hp ?? 1); if (f % 300 === 0) { E.levelAll(g); E.upgradeBest(g); } }
+  for (let f = 0; f < minutes * 60 * 30; f++) { w.update(1 / 30, 0); if (!w.defeat) minHp = Math.min(minHp, g.hp ?? 1); if (f % 300 === 0) { E.upgradeBest(g); } }
   return { wiped, respawned, camp: !!camp, kills: g.totalKills - k0, xp: g.xpTotal - x0, hp: g.hp ?? 1, minHp };
 }
 

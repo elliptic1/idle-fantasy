@@ -51,30 +51,43 @@ test('forge: no level cap; names stay unique far past 1000', () => {
   assert.equal(generate('hi', 'sword', 5e9).level, 1e9);
 });
 
-test('XP levels heroes only when tapped; gold upgrades items only when tapped', () => {
+test('XP is divided evenly and levels heroes by itself (Todd 2026-12-27); gold upgrades items only when tapped', () => {
   const g = E.newGame(0, 1);
-  E.earnXp(g, 10_000); E.earnGold(g, 10_000);
-  assert.equal(g.heroes[0].level, 1, 'earning never auto-levels');
-  assert.equal(g.gear[0].level, 1, 'earning never auto-upgrades');
   const cost = E.levelCost(1);
-  assert.ok(E.levelUp(g, 0));
-  assert.equal(g.heroes[0].level, 2);
-  assert.equal(g.xp, 10_000 - cost);
-  assert.equal(g.gold, 10_000, 'levelling spends XP, not gold');
+  E.earnXp(g, 4 * cost - 4); E.earnGold(g, 10_000);
+  assert.deepEqual(g.heroes.map(h => [h.level, h.xp]), Array(4).fill([1, cost - 1]), 'one short of a level each');
+  E.earnXp(g, 40);
+  assert.deepEqual(g.heroes.map(h => [h.level, h.xp]), Array(4).fill([2, 9]), 'the rest counts toward the next level');
+  assert.equal(g.xp, 0, 'nothing waits in a pool');
+  assert.equal(g.xpTotal, 4 * cost + 36);
+  assert.equal(g.gold, 10_000, 'levelling costs no gold');
+  assert.equal(g.gear[0].level, 1, 'gold is never auto-spent');
   const gc = E.upgradeCost(0, g.gear[0]);
   assert.ok(E.upgrade(g, 0));
   assert.equal(g.gold, 10_000 - gc);
   assert.equal(g.gear[0].level, 2);
 });
 
-test('Level all and Upgrade best drain pools but respect renown caps', () => {
+test('fight XP is divided among the heroes still standing: the fallen get none, the others more', () => {
+  const g = E.newGame(0, 1);
+  E.earnXp(g, 90, 'battle', [0, 2, 3]);
+  assert.deepEqual(g.heroes.map(h => h.xp ?? 0), [30, 0, 30, 30]);
+});
+
+test('an older save: its unspent XP pool is shared out once', () => {
+  const g = E.newGame(0, 1);
+  g.xp = 4 * E.levelCost(1);
+  E.shareOldPool(g); E.shareOldPool(g);
+  assert.equal(g.xp, 0);
+  assert.deepEqual(g.heroes.map(h => [h.level, h.xp]), Array(4).fill([2, 0]));
+});
+
+test('XP stops at the engine bound; Upgrade best drains gold but respects renown caps', () => {
   const g = E.newGame(0, 2);
   E.earnXp(g, 1e9); E.earnGold(g, 1e9);
-  assert.ok(E.levelAll(g) > 0);
   assert.ok(g.heroes.every(h => h.level === E.levelCap(g)));
   assert.ok(E.upgradeBest(g) > 0);
   assert.ok(g.gear.every(r => r.level === E.gearCap(g)));
-  assert.equal(E.levelAll(g), 0);
   assert.equal(E.upgradeBest(g), 0);
 });
 
@@ -102,7 +115,7 @@ test('renown: watched wins raise the gear cap (hero level has none); levels are 
   assert.ok(E.monsterHp(2.5, 1) > E.monsterHp(2, 1) && E.monsterHp(2.5, 1) < E.monsterHp(3, 1));
   assert.ok(E.monsterHp(30, 3) < Number.MAX_SAFE_INTEGER, 'deep levels stay finite');
   // Party power: a normal foe at level P falls in about 4 s.
-  E.earnXp(g, 1e7); E.levelAll(g);
+  E.earnXp(g, 1e7);
   const P = E.partyPower(g);
   assert.ok(Math.abs(E.monsterHp(P, 1) / E.partyDps(g) - 4) < 0.05);
 });
@@ -118,7 +131,7 @@ test('offline (t423u, tapered 2026-12-10): full 2 h, then 0.4 rate, credit stops
   assert.equal(E.effectiveSeconds(15 * 24 * H), E.effectiveSeconds(48 * H));
 });
 
-test('15 days away never raises renown or applies levels; pools are added on collect', () => {
+test('15 days away never raises renown; its XP reaches the heroes on collect, once', () => {
   const g = E.newGame(0, 4);
   g.renown = 3;   // past the early-game 4-hour cap
   const day = 86_400_000;
@@ -132,9 +145,10 @@ test('15 days away never raises renown or applies levels; pools are added on col
   const loaded = E.readSave(JSON.stringify(g), 15 * day);
   assert.deepEqual(loaded.pending, g.pending);
   assert.ok(E.collect(loaded));
-  assert.equal(loaded.xp, xp);
+  assert.equal(loaded.xpTotal, xp);
+  assert.ok(loaded.heroes.every(h => h.level > 1 && h.level === loaded.heroes[0].level), 'all four level alike');
   assert.equal(E.collect(loaded), null);
-  assert.deepEqual(loaded.heroes.map(h => h.level), [1, 1, 1, 1]);
+  assert.equal(loaded.xpTotal, xp);
 });
 
 test('repeated peeks cannot reset the offline taper', () => {
@@ -205,7 +219,7 @@ test('format abbreviates six-digit values without scientific notation or roundin
   assert.equal(E.format(1_000_000), '1M');
 });
 
-test('IAP: grants fill pools only, never spend, never pass gates; tokens grant once', async () => {
+test('IAP: grants never spend gold, never pass gates; tokens grant once', async () => {
   const { PRODUCTS } = await import('../src/iap/catalog');
   assert.equal(new Set(PRODUCTS.map(p => p.id)).size, PRODUCTS.length);
   assert.ok(PRODUCTS.every(p => p.id.startsWith('com.tbse.idlefantasy.')));
@@ -215,8 +229,8 @@ test('IAP: grants fill pools only, never spend, never pass gates; tokens grant o
   const tome = E.applyGrant(g, { xpHours: 8 }); // legacy hours grant (the shop now sells packs: iap/packs.ts)
   assert.equal(tome.xp, Math.floor(8 * 3600 * before.xp));
   assert.equal(tome.gold, 0);
-  assert.equal(g.xp, tome.xp);
-  assert.deepEqual(g.heroes.map(h => h.level), [1, 1, 1, 1], 'purchased XP is not auto-spent');
+  assert.equal(g.xpTotal, tome.xp);
+  assert.equal(new Set(g.heroes.map(h => `${h.level} ${h.xp}`)).size, 1, 'purchased XP goes to all four alike');
   for (let i = 0; i < 20; i++) E.applyGrant(g, { skipHours: 4 });
   assert.equal(g.renown, 0, 'time skips never raise renown');
   assert.ok(g.gear.every(r => r.tier <= E.tierCap(0)), 'loot from skips respects tier caps');
@@ -354,7 +368,7 @@ test('module hooks: event bus isolates handlers, rewards and versioned module st
 
   const g = E.newGame(0, 5);
   E.grantXp(g, 10.7); E.grantGold(g, -5);
-  assert.equal(g.xp, 10); assert.equal(g.gold, 0);
+  assert.equal(g.xpTotal, 10); assert.equal(g.gold, 0);
   const r = E.grantGear(g, 99);
   assert.ok(r.equipped || r.gold >= 0);
 

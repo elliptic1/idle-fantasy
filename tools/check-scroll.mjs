@@ -14,7 +14,7 @@ const page = await ctx.newPage();
 await page.goto('http://localhost:5199/');
 const json = await page.evaluate(async () => {
   const E = await import('/src/economy.ts');
-  const g = E.newGame(Date.now(), 99); g.introSeen = true; g.gold = 1e9; g.xp = 1e9; g.goldTotal = 1e9; g.xpTotal = 1e9;
+  const g = E.newGame(Date.now(), 99); g.introSeen = true; g.gold = 1e9; g.goldTotal = 1e9; g.xpTotal = 1e9;
   return JSON.stringify(g);
 });
 await ctx.addInitScript(([json]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('idle-fantasy.v2', json); localStorage.setItem('idle-fantasy.hints', JSON.stringify({ heroes: true, gear: true, map: true, world: true })); } }, [json]);
@@ -28,7 +28,6 @@ async function check(label, act) { await p.waitForTimeout(150); const before = a
 // Heroes: pick a job for the last hero.
 await p.click('#heroes');
 await check('Heroes job pick', async () => { const sel = p.locator('#sheet-content select').last(); const opts = await sel.locator('option').allTextContents(); const cur = await sel.inputValue(); const other = (await sel.locator('option').evaluateAll(os => os.map(o => o.value))).find(v => v !== cur); await sel.selectOption(other); });
-await check('Heroes level button', async () => { await p.locator('[id^="level-"]:not([disabled]):not(#level-all)').last().click(); });
 await p.click('#gear');
 await check('Gear item upgrade', async () => { await p.locator('[id^="row-"] button:not([disabled])').last().click(); });
 await check('Gear Upgrade best', async () => { await p.click('#upgrade-best'); });

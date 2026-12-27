@@ -35,7 +35,7 @@ try {
       const film = (job, picks) => {
         const g = newGame(Date.now(), 7);
         g.heroes[0].job = job;
-        const v = openHeroView({ game: g, node, button: (l, c) => node('button', c, l), gearName: () => 'Gear', gearPicture: () => node('canvas'), levelLabel: () => 'Level up', canLevel: () => false, levelUp() {}, changeJob() {}, sound() {}, onClose() {} }, 0);
+        const v = openHeroView({ game: g, node, button: (l, c) => node('button', c, l), gearName: () => 'Gear', gearPicture: () => node('canvas'), changeJob() {}, sound() {}, onClose() {} }, 0);
         const stage = document.querySelector('.hv-stage'), cv = document.querySelector('.hv-scene');
         step(16);
         for (const id of picks) {

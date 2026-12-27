@@ -14,7 +14,7 @@ export const isMagic = (el: Element | null | undefined) => !!el && !PHYSICAL.inc
 /** Jobs allowed to cast magic (index into SPELLS). */
 export const MAGIC_JOBS: readonly number[] = [3];
 
-/** Weapon skills (Warrior, Knight, Rogue) and spells (Arcanist only) each job learns as heroes level up (levels are bought with XP). */
+/** Weapon skills (Warrior, Knight, Rogue) and spells (Arcanist only) each job learns as heroes level up (on their own, as they earn XP). */
 export const SPELLS: Spell[][] = [
   [ // Warrior
     { name: 'Cleave', level: 3, power: 1.8, element: 'slash' },

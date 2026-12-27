@@ -8,7 +8,7 @@ import { mainN } from './quests/engine';
 import { avatar, camp, heroDress, heroKit, item, type Dress } from './art';
 import {
   bestUpgrade, collect, duration, format, gearCap, gearLevel, gearType, grantGold, heroNames,
-  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, levelAll, skillList, stashed, levelCap, levelCost, levelUp, loadSave, MAX_EFFECTIVE_HOURS, rates,
+  ACTIVE_BONUS, partyPower, EARLY_MAX_HOURS, EARLY_RENOWN, armoryState, buyAt, moduleState, equipFound, jobs, shareOldPool, skillList, stashed, levelCost, loadSave, MAX_EFFECTIVE_HOURS, rates,
   SAVE_KEY, slots, upgrade, upgradeBest, upgradeCost, type Row,
 } from './economy';
 import { generate } from './sprite-forge.js';
@@ -68,8 +68,8 @@ import { gamesServices, playGamesRow } from './games'; // [play-games]
 const PLAY_GAMES_ENABLED = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLAY_GAMES === '1';
 import { iconChip, jobsStrip, openJobPicker, refreshJobsWindow, type JobsUi } from './jobs/ui';
 import { levelUpDetail } from './ui/levelToast';
-import { heroCardModel } from './ui/heroCards';
-import { heroCard } from './ui/heroCardView';
+import { heroCardModel, heroXp } from './ui/heroCards';
+import { heroCard, setXpMeter } from './ui/heroCardView';
 import { slotButton } from './ui/gearDoll';
 import { foundCards, statDeltas } from './ui/foundGear';
 import { applyBestStep, partyLevel, planBestParty } from './economy';
@@ -144,6 +144,10 @@ const storage = {
 // 1.0 saves are backed up once to idle-fantasy.v2.bak, then migrated (party placed on the planet).
 const game = loadSave(storage, Date.now(), (region, seed) => ({ ...placeForRegion(seed, region) }));
 notesInPaces(game);
+// The hero levels already announced (noteLevelUps). Taken before an older save's unspent XP is shared
+// out (Todd 2026-12-27: XP levels heroes by itself), so the levels that gives are announced too.
+let toldLevels = game.heroes.map(h => h.level);
+shareOldPool(game);
 // World rev 7 (design §11.8): new games and older worlds start at home on the big planet; heroes,
 // gold, renown and purchases are kept.
 const worldMigrated = migrateWorld(game);
@@ -178,7 +182,7 @@ const HINTS_KEY = 'idle-fantasy.hints';
 // Tabs and the page each one selects. The world view is selected whenever no sheet is open.
 const TABS: Record<string, string> = { world: 'world-tab', heroes: 'heroes', gear: 'gear', map: 'map', quests: 'quests-tab', shop: 'shop', settings: 'settings' };
 const SUBTITLES: Record<string, string> = {
-  heroes: 'Spend XP to level up your party',
+  heroes: 'Heroes earn XP together and level up on their own',
   gear: 'Spend gold to upgrade each item',
   map: 'Places you know of: tap one to find it, then walk or warp',
   quests: 'Story, dailies and the town boards',
@@ -520,7 +524,7 @@ const shop = new Shop(game, {
   granted: (p, r) => {
     sfx('loot');
     const extra = r.loot.find(l => l.equipped);
-    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold added to your pools${r.walked ? ` · walked ${r.walked} pace${r.walked === 1 ? '' : 's'}` : ''}`, gear: extra?.slot, tone: 'loot' });
+    showNotice({ title: `${p.name} received!`, detail: `+${format(r.xp)} XP · +${format(r.gold)} gold${r.walked ? ` · walked ${r.walked} pace${r.walked === 1 ? '' : 's'}` : ''}`, gear: extra?.slot, tone: 'loot' });
     if (r.walked) world.resync();
     refreshHud();
     if (panel === 'shop') showShop(true);
@@ -620,7 +624,7 @@ function pulseStat(id: string) {
   el.classList.add('got');
   setTimeout(() => el.classList.remove('got'), 700);
 }
-/** A tab with something to do: yellow label (.ready), "Level up! 8" as its title and aria-label. */
+/** A tab with something to do: yellow label (.ready), "Upgrade! 8" as its title and aria-label. */
 function setReady(id: string, name: string, text: string | null) {
   const el = byId(id);
   el.classList.toggle('ready', !!text);
@@ -672,7 +676,8 @@ function hudDest() {
 }
 function refreshHud() {
   analytics.tick(world.cameraMode);   // [analytics] playtime, rollups, snapshots (cheap; throttled inside)
-  byId('xp').textContent = format(game.xp);
+  noteLevelUps();
+  byId('xp').textContent = format(game.xpTotal);
   showGold();
   byId('gem-count').textContent = format(gemCount(game));
   // Todd 2026-12-11: no idle XP where the lands are far below the party (no level cap: the falloff).
@@ -713,11 +718,9 @@ function refreshHud() {
   // checks the buttons use). Farm mode never fakes a ready label.
   const need = world.needsUpgrades;
   const can = affordable(game);
-  const levelReady = can.heroes > 0, foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
-  setReady('heroes', 'Heroes', badgeText('heroes', can));
-  setReady('gear', 'Gear', badgeText('gear', can));
-  if (levelReady) maybeHint('xp', 'heroes', 'You have XP to spend! Tap Heroes to level up.');
-  else if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
+  const foundReady = can.equip.some(Boolean), gearReady = can.gear > 0;
+  setReady('gear', 'Gear', badgeText(can));
+  if (gearReady) maybeHint('gold', 'gear', foundReady ? 'You found gear! Tap Gear to equip it.' : 'Enough gold for an upgrade! Tap Gear.');
   if (hintTimer && performance.now() > hintTimer) hideHint();
   if (need && playing && !s.label) { encounter.hidden = false; encounter.textContent = 'Your heroes need upgrades'; encounter.classList.add('boss'); }
   // [jobs] unlocks as soon as they are met, spending Star Shards where a job costs any
@@ -865,12 +868,12 @@ function maybeHint(key: string, tabId: string, text: string) {
  * Pinned pool header (sticky at the top of the sheet while its list scrolls): icon + abbreviated
  * number + label, styled like the slim HUD. Returns the bar; the number lives in #<id>.
  */
-function poolBar(id: string, kind: 'xp' | 'gold', label: string) {
+function poolBar(id: string, label: string) {
   const top = node('div', 'pool-bar');
-  const pool = node('div', `pool ${kind === 'xp' ? 'xp-pool' : ''}`);
-  const num = node('strong', '', format(kind === 'xp' ? game.xp : game.gold));
+  const pool = node('div', 'pool');
+  const num = node('strong', '', format(game.gold));
   num.id = id;
-  pool.append(PixelIcon(kind === 'xp' ? 'gem' : 'coin'), num, node('small', '', label));
+  pool.append(PixelIcon('coin'), num, node('small', '', label));
   pool.setAttribute('aria-live', 'polite');
   top.append(pool);
   return top;
@@ -883,37 +886,47 @@ function setPool(id: string, value: number) {
   if (el.textContent !== text) el.textContent = text;
 }
 
-// ---- Heroes (spend XP) ----------------------------------------------------------
+// ---- Heroes ----------------------------------------------------------------------
 /** One Heroes-screen card (t387u). */
 function heroCardEl(i: number): HTMLElement {
   return heroCard(heroCardModel(game, i), {
     portrait: heroPortrait,
     open: k => openHero(k),
-    levelUp: k => {
-      if (!heroLevelUp(k)) return;
-      const fresh = heroCardEl(k);
-      fresh.classList.add('just-forged');
-      document.getElementById(`hero-${k}`)?.replaceWith(fresh);
-      updateHeroes();
-    },
   });
 }
 
-/** One hero level (Heroes list and Hero screen share it). */
-function heroLevelUp(i: number) {
-  const h = game.heroes[i];
-  const before = game.heroes.map(x => x.level), xp0 = game.xp;
-  if (!levelUp(game, i)) return false;
-  analytics.levelUps(before, game.heroes.map(x => x.level), game.heroes.map(x => jobs[x.job].name), 'single', xp0 - game.xp);
-  const learned = skillList(h.job).find(s => s.level === h.level);
-  // Job milestones (2026-12-10): one "Level up!" toast; a milestone adds "New ability: X".
-  const got = afterLevelUp(game, i);
-  moments.note(say.levelUp(heroNames[i], h.level), Date.now(), 'minor', 'level_up');   // [share]
+/** Redraw the open Heroes screen, and the Hero screen over it, where they are. */
+function redrawHeroes() {
+  if (panel === 'heroes') {
+    const top = content.scrollTop;
+    showHeroes();
+    content.scrollTop = top;
+  }
+  heroView?.refresh();
+}
+
+/**
+ * One "Level up!" toast for every hero who levelled since the last look, wherever the XP came from
+ * (a fight, a quest, time away, a pack: economy.shareXp). A job milestone adds "New ability: X".
+ */
+function noteLevelUps() {
+  if (!playing || game.heroes.every((h, i) => h.level === toldLevels[i])) return;
+  const before = toldLevels;
+  toldLevels = game.heroes.map(h => h.level);
+  const ups = game.heroes.map((h, i) => ({
+    who: heroNames[i], level: h.level, from: before[i],
+    abilities: afterLevelUp(game, i).map(a => a.name), grown: spellRankUps(game, i, before[i]),
+    spell: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name).join(', ') || undefined,
+  })).filter(u => u.level > u.from);
+  if (!ups.length) return;
+  let cost = 0;
+  for (const u of ups) for (let l = u.from; l < u.level; l++) cost += levelCost(l);
+  analytics.levelUps(before, toldLevels, game.heroes.map(h => jobs[h.job].name), 'auto', cost);
+  moments.note(ups.length === 1 ? say.levelUp(ups[0].who, ups[0].level) : say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
   sfx('levelup');
-  showNotice({ title: 'Level up!', detail: levelUpDetail([{ who: heroNames[i], level: h.level, abilities: got.map(a => a.name), spell: learned?.name, grown: spellRankUps(game, i, before[i]) }]), tone: 'level' });
+  showNotice({ title: 'Level up!', detail: levelUpDetail(ups), tone: 'level' });
   save();
-  refreshHud();
-  return true;
+  redrawHeroes();
 }
 
 /** The Jobs section's helpers (also used by the Hero screen's job picker). */
@@ -946,9 +959,6 @@ function openHero(i: number) {
     gearName: k => gearName(k),
     gearPicture: k => gearPicture(k),
     gearDetail,
-    levelLabel: k => game.heroes[k].level >= levelCap(game) ? 'Max level' : `Level up \u00b7 ${format(levelCost(game.heroes[k].level))} XP`,
-    canLevel: k => affordable(game).level[k],
-    levelUp: k => { heroLevelUp(k); },
     changeJob: k => openJobPicker(jobsUi(), k),
     spellText: k => {
       const h = game.heroes[k], known = skillList(h.job).filter(s => s.level <= h.level), next = skillList(h.job).find(s => s.level > h.level);
@@ -960,48 +970,27 @@ function openHero(i: number) {
   sfx('select');
 }
 
+let heroXpShown = 0;   // game.xpTotal the open Heroes / Hero screens show
 function updateHeroes() {
-  if (!document.getElementById('pool-xp')) return;
-  setPool('pool-xp', game.xp);
-  const can = affordable(game);
+  if (heroXpShown === game.xpTotal) return;
+  heroXpShown = game.xpTotal;
   game.heroes.forEach((_, i) => {
-    const b = document.getElementById(`level-${i}`) as HTMLButtonElement | null;
-    if (b) b.disabled = !can.level[i];
+    const box = document.getElementById(`xp-${i}`);
+    if (box) setXpMeter(box, heroXp(game, i));
   });
-  byId<HTMLButtonElement>('level-all').disabled = !can.level.some(Boolean);
+  heroView?.refresh();
 }
 
 function showHeroes() {
   showSheet('heroes', 'Heroes');
-  const top = poolBar('pool-xp', 'xp', 'XP to spend');
-  const all = button('Level all', 'gold-button small', () => {
-    const before = game.heroes.map(h => h.level), xp0 = game.xp;
-    const n = levelAll(game);
-    if (!n) return;
-    analytics.levelUps(before, game.heroes.map(h => h.level), game.heroes.map(h => jobs[h.job].name), 'all', xp0 - game.xp);
-    sfx('levelup');
-    const ups = game.heroes.map((h, i) => ({
-      who: heroNames[i], level: h.level, from: before[i],
-      abilities: afterLevelUp(game, i).map(a => a.name), grown: spellRankUps(game, i, before[i]),
-      spells: skillList(h.job).filter(s => s.level > before[i] && s.level <= h.level).map(s => s.name),
-    })).filter(u => u.level > u.from);
-    moments.note(say.levelUp(), Date.now(), 'minor', 'level_up');   // [share]
-    showNotice({ title: 'Level up!', detail: levelUpDetail(ups.map(u => ({ who: u.who, level: u.level, abilities: u.abilities, spell: u.spells.join(', ') || undefined, grown: u.grown }))), tone: 'level' });
-    save();
-    showHeroes();
-  });
-  all.id = 'level-all';
-  all.title = 'Spend XP on hero levels, cheapest first (job abilities come at set levels)';
-  top.append(all);
   // t387u: one card per hero (level + job merged; ui/heroCardView.ts); a slim strip for the caps,
   // Star Shards and class change; the long texts live in the Hero sheet and the "?" dialog.
   const strip = jobsStrip(jobsUi());
   // Todd 2026-12-11: no level cap. The chip says how much the lands here still teach (the level-gap falloff).
   const here = xpHereInfo(game);
   strip.prepend(iconChip({ node }, 'up', here.short, here.hint));
-  content.append(top, strip);
+  content.append(strip);
   game.heroes.forEach((_, i) => content.append(heroCardEl(i)));
-  updateHeroes();
   close.focus();
 }
 
@@ -1130,7 +1119,7 @@ function showArmory(shop = armoryOpen) {
   showSheet('armory', `${shop.town} Armory`);
   const head = node('div', `armory-banner${shop.first ? ' fresh' : ''}`);
   head.append(node('strong', '', `${shop.first ? 'NEW! ' : ''}Tier ${shop.tier} gear${shop.discount ? ` · ${Math.round(shop.discount * 100)}% off for friends` : ''}`), node('small', '', `${shop.keeper}: \u201c${shop.line}\u201d`));
-  content.append(poolBar('pool-gold', 'gold', 'gold to spend'), head);
+  content.append(poolBar('pool-gold', 'gold to spend'), head);
   const stock = armoryStock(game, shop.tier, shop.discount ?? 0);
   game.heroes.forEach((h, hero) => {
     const label = node('h2', 'hero-label', heroNames[hero]);
@@ -1281,7 +1270,7 @@ async function runBestParty() {
 
 function showGear() {
   showSheet('gear', 'Gear');
-  const top = poolBar('pool-gold', 'gold', 'gold to spend');
+  const top = poolBar('pool-gold', 'gold to spend');
   const best = button('Upgrade best', 'gold-button small', () => { void runBestParty(); });
   best.id = 'upgrade-best';
   top.append(best);
@@ -2284,7 +2273,7 @@ function showShop(refreeze = panel !== 'shop') {
     : shop.state === 'connecting' ? `Connecting to ${storeName}…`
     : shop.state === 'unavailable' ? `${storeName === 'Google Play' ? 'Google Play' : 'The App Store'} is not available right now. Try again later.`
     : 'Optional boosts if you would rather not wait. Each pack skips time: XP packs are days of XP, gold packs are hours of gold, both sized to your party right now. Gold your Armory cannot use yet comes as XP instead. It goes into your XP and gold pools, and never skips a boss.';
-  content.append(poolBar('pool-shop', 'gold', 'gold'), node('p', 'panel-meta shop-intro', intro));
+  content.append(poolBar('pool-shop', 'gold'), node('p', 'panel-meta shop-intro', intro));
   if (refreeze || !shop.offers.size) {
     const st = packState(), ctx = packContext(st);
     shop.setOffers(PRODUCTS.map(p => makeQuote(st, p.id, p.pack.tier, p.pack.lean, !!p.pack.gear, Date.now(), ctx)));
@@ -2750,7 +2739,7 @@ function showSettings() {
     // again without changing the save.
     ...(DEV_TOOLS || shop.dev ? [button('Replay hometown (dev)', 'nav-action', () => { sheet.close(); startHometown(true); })] : []),
     ...(PLAY_GAMES_ENABLED ? [playGamesRow()] : []),
-    node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Spend XP on heroes and gold on gear whenever you like. Change jobs on the Heroes screen.'),
+    node('p', 'panel-meta', 'Your party explores, fights and loots on its own. Drag or use ← / → to nudge them. Heroes still standing after a fight share its XP and level up on their own. Spend gold on gear whenever you like. Change jobs on the Heroes screen.'),
     node('p', 'panel-meta', `While you're away, the party earns at full rate for 8 hours, then less, up to ${MAX_EFFECTIVE_HOURS.toFixed(1)} hours' worth within 48 hours (${EARLY_MAX_HOURS} hours' worth until the party beats a Lv ${milestoneFoeLevel(EARLY_RENOWN)} foe), and earns ${Math.round((ACTIVE_BONUS - 1) * 100)}% more while you watch, and keeps walking toward the next story place, or onward when there is none, in real time (it stops where the lands get too strong). Bosses, dungeons, wrecks, Star Shards and guardians wait for you.`),
     ...(native ? [node('p', 'panel-meta', 'Travel notifications are scheduled on this device only (none between 10pm and 8am): when the party reaches a place, waits at a boss door, or needs upgrades.')] : []),
   );

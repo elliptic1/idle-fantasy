@@ -109,11 +109,11 @@ for (const how of ['finished', 'skipped'] as const) {
     assert.deepEqual(g.world!.p, p0, 'no walking while the story is open');
     assert.equal(W.clock, c0, 'world clock stopped');
     // The app is closed for three hours mid-story: nothing accrues.
-    const xp = g.xp, gold = g.gold;
+    const xp = g.xpTotal, gold = g.gold;
     settleAway(g, g.stamp + 3 * 3600_000);
     assert.equal(hometownPending(E.readSave(JSON.stringify(g), g.stamp + 3 * 3600_000)), true);
     assert.equal(g.pending, null, 'no time away credited');
-    assert.equal(g.xp, xp); assert.equal(g.gold, gold);
+    assert.equal(g.xpTotal, xp); assert.equal(g.gold, gold);
     assert.deepEqual(g.world!.p, p0);
     // The story ends (${how}: main.ts runs the same onDone) and the hometown scene plays: still frozen.
     g.introSeen = true;

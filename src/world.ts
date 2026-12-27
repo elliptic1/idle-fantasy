@@ -157,7 +157,7 @@ import { HOME, isNight, localsOf, NEAR_RADIUS, nearKinds, raresOf, speciesById, 
 import { inIsle, isleDrift, isleHint, ISLE_ID, ISLE_LAIR_ID } from './monsters/isle';
 import { sparkle } from './monsters/sparkle';
 // KO and healing between fights (2026-12-11, Todd: FF rules): vitals.ts rules, the KO sled, springs.
-import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingHp, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, WIPE_HP, xpShare, type CareEvent } from './vitals';
+import { badlyHurt, bagOf, campRest, church, dragSpeed, fieldCare, koCount, livingHp, livingOf, needsCare, needsRest, newCareClock, restock, restoreParty, SPRING_COOLDOWN, syncPool, vitalsOf, wipePenalty, WIPE_HP, type CareEvent } from './vitals';
 import { drawRope, drawSled, fitSled, sledPlan, sledScreenBox, SLED_GAP, SLED_MARGIN, type Band } from './sled';
 import { springDry, useSpring } from './bigworld/springs';
 
@@ -4874,7 +4874,7 @@ export class World {
     const g = this.game, r = rareBounty(foe.look.species, hash(g.seed, g.totalKills, 419));
     const jelly = foe.look.species === GOLDEN_JELLY;
     const gold = liveGold(g, chestGold(g, r.chests)), xp = Math.round(xpMinutes(g, jelly ? XP_MINUTES.jelly : XP_MINUTES.rare) * xpGap(g, foe.level ?? g.level));
-    earnGold(g, gold, 'rare_bounty'); earnXp(g, xp, 'rare_bounty');
+    earnGold(g, gold, 'rare_bounty'); earnXp(g, xp, 'rare_bounty', livingOf(g));
     if (r.gems) earnGems(g, r.gems, 'rare_bounty');
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: -0.1, x: 0, y: -10 });
     this.rewardFloats.push({ text: `+${format(gold)} gold`, color: '#ffe066', age: -0.2, x: 0, y: 10 });
@@ -5582,11 +5582,11 @@ export class World {
     // Town life: well rested at an inn (town-life.ts restMult): a little more for a while.
     // Todd 2026-12-11 (no level cap): the share is paid exactly (earnXpFrac), so a trickle in nearly outgrown lands adds up.
     // lookout.ts: a new party's first fights pay extra (they replace the start-area guardian's XP).
-    // 2026-12-11 (FF rules): KO'd heroes earn no XP: the fight pays the standing heroes' share (xpShare).
+    // 2026-12-11 (FF rules): KO'd heroes earn no XP. Todd 2026-12-27: the whole amount is divided among those still standing.
     // [fight-pace] Wild fights are far fewer, so each pays more (never more than a one-off reward may).
     const wild = this.wildFight(b), base = fightXpExact(g, lvl, sizes);
     const fightPay = wild ? Math.max(base, Math.min(base * WILD_XP, capOneOff(g, base * WILD_XP))) : base;
-    const xp = earnXpFrac(g, fightPay * hasteMult(g, Date.now()) * firstFightXp(g.totalKills) * restMult(g.world?.rested, Date.now()) * xpShare(g), 'battle');
+    const xp = earnXpFrac(g, fightPay * hasteMult(g, Date.now()) * firstFightXp(g.totalKills) * restMult(g.world?.rested, Date.now()), 'battle', livingOf(g));
     if (recordKill(g, lvl, n)) {
       this.signals.toast({ title: 'Tougher foes beaten!', detail: `Gear can now be upgraded to Lv ${gearCap(g)}.`, tone: 'level' });
     } else if (!b.swat && weakFoesHint(g, this.clock, this.weakHintAt)) {
@@ -5624,8 +5624,8 @@ export class World {
       return;
     }
     const r = rates(g);
-    const xp = Math.round(xpMinutes(g, XP_MINUTES.guardian) * xpGap(g, b.foe.level ?? g.level) * xpShare(g)), gold = Math.ceil(r.gold * 600);
-    earnXp(g, xp, 'guardian'); earnGold(g, gold, 'guardian');
+    const xp = Math.round(xpMinutes(g, XP_MINUTES.guardian) * xpGap(g, b.foe.level ?? g.level)), gold = Math.ceil(r.gold * 600);
+    earnXp(g, xp, 'guardian', livingOf(g)); earnGold(g, gold, 'guardian');
     this.explorer.mark(id, Date.now());
     this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0, x: 0, y: 0 }, { text: `+${format(gold)} G`, color: '#ffd76a', age: -0.15, x: 0, y: 9 });
     this.signals.toast({ title: `${b.foe.name} defeated!`, detail: `Guardian reward: +${format(xp)} XP, +${format(gold)} gold`, tone: 'region' });
@@ -9035,7 +9035,7 @@ export class World {
     if (b.foe.interior === 'mini') {
       prog.m = 1;
       const gold = liveGold(g, chestGold(g, 1.2)), xp = Math.round(xpMinutes(g, XP_MINUTES.miniBoss) * xpGap(g, lvl));
-      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
+      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon', livingOf(g));
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
       this.rewardFloats.push({ text: `+${format(gold)} G`, color: '#ffd76a', age: 0.3, x: 0, y: 18 });
     } else if (b.foe.interior === 'boss') {
@@ -9043,7 +9043,7 @@ export class World {
       s.atBoss = false; s.goal = null;
       this.signals.music('overworld');
       const gold = liveGold(g, bossGold(g)), xp = Math.round(xpMinutes(g, XP_MINUTES.dungeonBoss) * xpGap(g, lvl));
-      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon');
+      earnGold(g, gold, 'dungeon'); earnXp(g, xp, 'dungeon', livingOf(g));
       g.chests++;
       this.rewardFloats.push({ text: xpFloatText(g, xp, format), color: xp > 0 ? '#9ff0c8' : '#b8b8c8', age: 0.15, x: 0, y: 9 });
       this.dropLoot(Math.max(1, tierCap(lvl)), `Treasure of ${s.plan.name}`);

@@ -81,14 +81,14 @@ test('Hurry a skip on the trip: walks on, spends the quoted gems like Go Here, s
   const [skip] = hurryQuotes(g), [skipT] = hurryQuotes(twin);
   assert.equal(skip.gems, skipT.gems);
   G.earnGems(g, 100); G.earnGems(twin, 100);
-  const gems0 = G.gemCount(g), xp0 = g.xp, gold0 = g.gold;
+  const gems0 = G.gemCount(g), xp0 = g.xpTotal, gold0 = g.gold;
   const r = applyHurry(g, skip, 1e12), rt = applyHurry(twin, skipT, 1e12);
   assert.ok(r.ok && rt.ok, !r.ok ? r.reason : '');
   if (!r.ok || !rt.ok) return;
   assert.equal(r.arrived, false);
   assert.equal(G.gemCount(g), gems0 - skip.gems);
   assert.equal(G.gemCount(g), G.gemCount(twin), 'the same gems spent as Go Here');
-  assert.equal(g.xp, xp0 + skip.xp);
+  assert.equal(g.xpTotal, xp0 + skip.xp);
   assert.equal(g.gold, gold0 + skip.gold);
   assert.equal(g.world!.dest?.id, EXPLORE_GO, 'still on the way to the area');
   assert.equal(g.world!.explore?.name, name);

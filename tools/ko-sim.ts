@@ -70,7 +70,7 @@ export async function koGame(hours = 3, seed = 7, every = 15, fps = 15): Promise
         }
         if (!now.some((k, i) => ko[i] && !k)) { /* keep the source for a later rising edge */ } else lastReviveSource = null;
         ko = now.slice();
-        if (f % (5 * fps) === 0) { E.levelAll(g); E.upgradeBest?.(g); }
+        if (f % (5 * fps) === 0) { E.upgradeBest?.(g); }
       }
       if (process.env.DIAG) console.error(m, 'pos', W.pos?.map((x: number) => x.toFixed(4)).join(','), 'hp', g.hp?.toFixed(2), 'ko', V.koCount(g), 'battle', !!W.battle, 'inside', !!W.interior || !!W.inside, 'town', W.town?.name ?? W.inTown ?? '', 'heal', W.healGoal?.name ?? '', 'dest', W.dest ? 'y' : '', 'defeat', !!W.defeat, 'arrival', !!W.arrival, 'pause', ((W.pauseUntil ?? 0) - W.clock).toFixed(1), 'kills', g.totalKills, 'enemy', !!W.enemy, 'next', ((W.nextEnemy ?? 0) - W.clock).toFixed(0));
       const here = String(W.pos);

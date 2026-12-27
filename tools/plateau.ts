@@ -8,7 +8,6 @@ import * as E from '../src/economy';
 /** progress.spendAll, but only the home lands' armory: the party never walks into a farther town. */
 export function spendHome(g: E.Game, danger: number) {
   for (const s of E.stashed(g)) E.equipFound(g, s);
-  E.levelAll(g);
   const st = E.armoryState(g); st.visited = Math.max(st.visited, E.tierCap(danger));
   E.buyTiers(g);
   E.upgradeBest(g);

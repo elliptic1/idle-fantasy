@@ -73,13 +73,13 @@ test('time away at mid game: XP with diminishing returns after 2 h, capped at 8 
     // The day-7 party (Lv 35) walks into Lv ~27 lands while away, which the level gap pays nothing for;
     // this is about the taper and the caps, so it is held at Lv 25 (no gap wherever the walk goes).
     for (const h of g.heroes) h.level = 25;
-    const gold0 = g.gold, xp0 = g.xp;
+    const gold0 = g.gold, xp0 = g.xpTotal;
     g.stamp = 1e12; g.pending = null;
     E.settleAbsence(g, 1e12 + hours * 3600_000);
     const effective = g.pending?.effective ?? 0, chests = g.pending?.gold ?? 0;
     E.collect(g);
     // Chest gold is what the summary pays; found duplicates sell for a little more on collect.
-    return { g, gold: g.gold - gold0, xp: g.xp - xp0, effective, chests };
+    return { g, gold: g.gold - gold0, xp: g.xpTotal - xp0, effective, chests };
   };
   const h1 = away(1), h8 = away(8), d3 = away(72);
   const chest = E.chestGold(mid());   // (before the found gear is equipped)

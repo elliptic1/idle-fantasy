@@ -35,7 +35,7 @@ async function buildSave(page) {
     const lv = lvs;
     g.heroes.forEach((h, i) => { h.level = lv[i]; });
     g.gear.forEach((s, i) => { s.tier = [4, 3, 4, 3][i % 4]; s.level = 4 + (i % 5); });
-    g.xp = 18250; g.gold = 12780; g.xpTotal = 2.4e6; g.goldTotal = 1.1e6; g.totalKills = 1873; g.chests = 214;
+    g.gold = 12780; g.xpTotal = 2.4e6; g.goldTotal = 1.1e6; g.totalKills = 1873; g.chests = 214;
     g.distance = 61000;
     const pl = G.planet(seed), home = pl.spawn; explore *= S.RADIUS;
     // Regions within `explore` tiles of home, as the bitset explore.ts keeps.

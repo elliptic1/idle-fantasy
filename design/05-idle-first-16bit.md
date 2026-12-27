@@ -21,6 +21,8 @@ What the player **does** tap — and these taps should feel good, not like a cho
 - **Gold / money** comes from fights and loot. The player taps to **spend gold to upgrade items**: weapons, armor, and accessories (procedural gear art still changes as an item is upgraded).
 - Offer simple convenience actions such as **Level all** (spend XP across the party in a sensible order) and **Upgrade best** (spend gold on the best available item upgrade). The player can still level or upgrade one thing at a time.
 
+> **Superseded for XP (Todd, 2026-12-27):** there is no XP pool to spend. A fight's XP is divided among the heroes still standing, all other XP among all four, and heroes level up by themselves. No Level all. Gold is unchanged.
+
 Do **not** auto-spend XP or gold, and do not auto-level heroes or auto-upgrade items in the shop. Unspent pools just grow until the player spends them (subject to the offline cap on how fast they accrue).
 
 Optional light control besides spending: pick a destination or target on the planet map, maybe choose a spell or override auto-equip. If the player goes away, roaming, fighting, and loot/XP/gold accrual keep running (subject to the offline cap below); levels and item upgrades wait for a tap.

@@ -180,7 +180,7 @@ test('progress metric: monotonic over play, region dominates, safe integer', () 
     E.earnXp(g, 10 ** (i / 10));
     E.earnGold(g, 10 ** (i / 12));
     if (i % 25 === 24 && g.unlocked < REGIONS.length - 1) { g.region = g.unlocked; E.defeatBoss(g); }
-    E.levelAll(g); E.upgradeBest(g); // spending never lowers progress
+    E.upgradeBest(g); // spending never lowers progress
     const p = progressMetric(g);
     assert.ok(p >= last, `step ${i}`);
     assert.ok(Number.isSafeInteger(p));

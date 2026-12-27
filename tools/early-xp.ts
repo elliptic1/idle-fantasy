@@ -15,7 +15,7 @@ g0.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () =>
 (globalThis as unknown as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} };
 
 export type Source = 'fight' | 'landmark' | 'wander' | 'quest' | 'rare' | 'boss' | 'other';
-export interface EarlyRow { minute: number; levels: number[]; xp: number; xpTotal: number; perMin: number; renown: number; by: Record<Source, number> }
+export interface EarlyRow { minute: number; levels: number[]; xpTotal: number; perMin: number; renown: number; by: Record<Source, number> }
 
 const classify = (stack: string): Source => {
   if (/\bfinish\b/.test(stack)) return 'fight';
@@ -66,14 +66,14 @@ export async function earlyGame(minutes = 30, seed = 7): Promise<EarlyRow[]> {
         qs.tick();
         for (const q of qs.quests.filter(q => q.state === 'ready')) qs.claim(q.id);
       }
-      if (f % (5 * FPS) === 0) { E.levelAll(g); E.upgradeBest?.(g); }
+      if (f % (5 * FPS) === 0) { E.upgradeBest?.(g); }
     }
     // A real player steers a party that has stopped (the headless World can stall on a destination it cannot reach).
     const W = w as unknown as Record<string, any>, here = String(W.pos);
     if (here === lastPos) W.setDestination?.(null);
     lastPos = here;
     if (process.env.DIAG) { console.error(m, 'pos', W.pos?.map((x: number) => x.toFixed(3)).join(','), 'hp', g.hp?.toFixed(2), 'battle', !!W.battle, 'interior', !!W.interior || !!W.inside, 'resting', W.resting, 'arrival', !!W.arrival, 'pause', (W.pauseUntil - W.clock).toFixed(1), 'kills', g.totalKills, 'lvl', g.level.toFixed(2)); }
-    rows.push({ minute: m, levels: g.heroes.map(h => h.level), xp: Math.floor(g.xp), xpTotal: Math.floor(total), perMin: E.idleXpPerMin(g), renown: g.renown, by: { ...by } });
+    rows.push({ minute: m, levels: g.heroes.map(h => h.level), xpTotal: Math.floor(total), perMin: E.idleXpPerMin(g), renown: g.renown, by: { ...by } });
   }
   return rows;
   } finally { Date.now = realNow; }

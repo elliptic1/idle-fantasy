@@ -1,5 +1,5 @@
 // t387u: the Heroes screen shows each hero once, on one card: name, job, level, HP bar, four
-// icon stats, the Level up button (cost, Max, greyed when unaffordable) and, since the job
+// icon stats, the XP toward the next level and, since the job
 // milestones (2026-12-10), the next job ability by level instead of a job-level button.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,33 +25,24 @@ test('one card per hero, each with name, job, level, HP and four icon stats', ()
   assert.equal(half.hp.now, Math.round(half.hp.max / 2));
 });
 
-test('Level up button: cost text, greyed when unaffordable, Max at the cap; no job-level button', () => {
-  const g = E.newGame(0, 7);
-  g.xp = 0;
-  const poor = heroCardModel(g, 0);
-  assert.equal(poor.levelBtn.text, `${E.format(E.levelCost(1))} XP`);
-  assert.equal(poor.levelBtn.what, 'Level up');
-  assert.equal(poor.levelBtn.disabled, true);
-  assert.equal('jobBtn' in poor, false, 'no Job level up button');
-  assert.equal('jl' in poor, false, 'no job level on the card');
-  assert.match(poor.levelBtn.label, /^Level up Mira to 2 for .* XP$/);
-  g.xp = 1_000_000;
-  const rich = heroCardModel(g, 0);
-  assert.equal(rich.levelBtn.disabled, false);
+test('XP toward the next level, "Max level" at the bound; no level button (Todd 2026-12-27)', () => {
+  const g = E.newGame(0, 7), need = E.levelCost(1);
+  assert.equal(heroCardModel(g, 0).xp.text, `0 / ${E.format(need)} XP`, 'a save without hero XP reads as 0');
+  E.earnXp(g, need * 2);   // half a level each
+  const half = heroCardModel(g, 0);
+  assert.deepEqual([half.level, half.xp.frac, half.xp.text], [1, 0.5, `${E.format(need / 2)} / ${E.format(need)} XP`]);
+  assert.match(half.xp.label, /XP to level 2$/);
+  assert.equal('levelBtn' in half, false);
   g.heroes[0].level = E.levelCap(g);
-  const capped = heroCardModel(g, 0);
-  assert.equal(capped.levelBtn.text, 'Max');
-  assert.equal(capped.levelBtn.capped, true);
-  assert.equal(capped.levelBtn.disabled, true);
+  assert.deepEqual([heroCardModel(g, 0).xp.text, heroCardModel(g, 0).xp.frac], ['Max level', 1]);
 });
 
-test('Todd 2026-12-10: card buttons sit in their own row (never over the HP or stats) and say what they do', async () => {
+test('Todd 2026-12-10: the XP and next ability sit in their own row (never over the HP or stats)', async () => {
   const { readFileSync } = await import('node:fs');
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
   const rule = (sel: string) => css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
   assert.match(css, /\.hero-card \{\s*display: grid; grid-template-columns: auto minmax\(0, 1fr\);/, 'two columns: portrait and text, no button column');
-  assert.match(rule('.hc-acts'), /grid-column: 1 \/ -1/, 'the buttons span the card under the text');
-  assert.match(rule('.hc-btn'), /min-height: 44px/, 'big tap targets');
+  assert.match(rule('.hc-acts'), /grid-column: 1 \/ -1/, 'the row spans the card under the text');
   const ui = readFileSync(new URL('../src/jobs/ui.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(ui, /Job level cap|JL \$\{|Job level up/, 'no job-level chips or buttons (job milestones)');
   assert.match(ui, /PixelModal\('Levels and jobs'\)/);

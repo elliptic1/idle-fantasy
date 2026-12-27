@@ -12,17 +12,9 @@ import { angle, RADIUS } from '../src/bigworld/sphere';
 
 export interface Milestone { day: number; renown: number; cap: number; lv: number[]; P: number; s: number; danger: number; tiers: string; wipes: number }
 
-/** Spend everything like an engaged player: XP on the cheapest hero level (job abilities come with levels), gold on Armory tiers and upgrades. */
+/** Spend everything like an engaged player (heroes level up by themselves): gold on Armory tiers and upgrades. */
 export function spendAll(g: E.Game) {
   for (const s of E.stashed(g)) E.equipFound(g, s);
-  for (let k = 0; k < 20000; k++) {
-    let best: { cost: number; buy: () => unknown } | null = null;
-    g.heroes.forEach((h, i) => {
-      if (E.canLevel(g, i) && (!best || E.levelCost(h.level) < best.cost)) best = { cost: E.levelCost(h.level), buy: () => E.levelUp(g, i) };
-    });
-    if (!best) break;
-    (best as { buy: () => unknown }).buy();
-  }
   // t381u: armories are town shops; the party walks into armory N as it reaches the tier-N lands
   // (bigworld/armories.ts puts it there, on the way out), so the sim marks it visited then.
   const st = E.armoryState(g); st.visited = Math.max(st.visited, E.tierCap(g.level));

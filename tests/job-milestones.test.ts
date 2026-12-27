@@ -16,7 +16,7 @@ import { levelUpDetail } from '../src/ui/levelToast';
 
 const fresh = () => { const g = E.newGame(0, 42); g.totalKills = 0; return g; };
 const ids = (xs: { id: string }[]) => xs.map(a => a.id);
-const levelTo = (g: E.Game, i: number, lv: number) => { g.renown = Math.max(g.renown, 10); E.earnXp(g, 1e12); while (g.heroes[i].level < lv) assert.ok(E.levelUp(g, i)); };
+const levelTo = (g: E.Game, i: number, lv: number) => { g.renown = Math.max(g.renown, 10); while (g.heroes[i].level < lv) E.earnXp(g, E.levelCost(g.heroes[i].level), 'test', [i]); };
 
 test('one hero level, no cap (Todd 2026-12-11; was 65); every milestone is well below the antipode\'s Lv ~65 foes', () => {
   assert.ok(E.MAX_HERO_LEVEL >= 999, 'only an engine bound');
@@ -49,10 +49,8 @@ test('levelling up teaches each job ability exactly at its milestone, once', () 
   assert.deepEqual(ids(learnedAbilities(g, 0)), ['power_slash']);
   assert.equal(nextAbility(g, 0)!.id, 'sunder');
   const got: string[] = [];
-  E.earnXp(g, 1e12);
   for (let lv = 2; lv <= 30; lv++) {
-    assert.ok(E.levelUp(g, 0) || g.heroes[0].level >= E.levelCap(g));
-    if (g.heroes[0].level < lv) { g.renown += 1; assert.ok(E.levelUp(g, 0)); }
+    levelTo(g, 0, lv);
     const fresh = afterLevelUp(g, 0);
     for (const a of fresh) { assert.equal(a.lv, lv, `${a.name} comes at Lv ${a.lv}`); got.push(a.id); }
   }

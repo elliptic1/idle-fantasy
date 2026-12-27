@@ -31,7 +31,7 @@ async function newWorld(seed = 7, returning = true) {
   let ticks = 0;
   // main.ts frame(): the world steps only when worldRuns() says so (20 frames a second here).
   const run = (seconds: number) => { for (let k = 0; k < seconds * 20; k++) if (worldRuns(g, state)) { w.update(0.05, 0); ticks++; } };
-  const snap = () => JSON.stringify({ p: g.world!.p, gold: g.gold, xp: g.xp, clock: W.clock, ticks, enemy: W.enemy ? { hp: W.enemy.hp } : null, fighting: w.fighting, heroes: g.heroes.map(h => h.hp ?? null) });
+  const snap = () => JSON.stringify({ p: g.world!.p, gold: g.gold, xp: g.xpTotal, clock: W.clock, ticks, enemy: W.enemy ? { hp: W.enemy.hp } : null, fighting: w.fighting, heroes: g.heroes.map(h => h.hp ?? null) });
   return { g, w, W, state, run, snap, calls, ticks: () => ticks };
 }
 

@@ -19,9 +19,10 @@ import { sanitizeBag, sanitizeVitals, STARTER_FEATHERS, STARTER_POTIONS, type Ba
 
 // ---------------------------------------------------------------------------
 // Idle Fantasy economy (design/05-idle-first-16bit.md, design/01-core-loop-economy.md)
-//  - Experience (XP) is the hero pool: tap to level heroes (stats, skills, spells).
+//  - Experience (XP) is shared out as it is earned and heroes level up by themselves (Todd 2026-12-27):
+//    a fight's XP goes to everyone still standing at its end, any other XP to all four (earnXp).
 //  - Gold is the item pool: tap to upgrade weapon / armor / trinket.
-//  - Nothing is auto-spent and nothing levels by itself: found loot waits in a stash until the
+//  - Gold is never auto-spent: found loot waits in a stash until the
 //    player equips it (design §4.5). Paid grants equip directly.
 //  - Offline: full rate 8 h, 60% for the next 16 h, 30% for the next 24 h, nothing
 //    after 48 h away -> hard cap of 24.8 equivalent hours.
@@ -43,7 +44,8 @@ export const MAX_AWAY_HOURS = 48;
 const TIER_FLOORS = [1, 5, 10, 25, 50, 100, 200, 500];
 
 export interface Row { level: number; tier: number }
-export interface Hero { job: number; level: number }
+/** `xp`: earned toward the next level (missing = 0). */
+export interface Hero { job: number; level: number; xp?: number }
 export interface Away {
   seconds: number; effective: number; xp: number; gold: number; kills: number;
   loot: { slot: number; tier: number }[]; level: number; capped: boolean;
@@ -67,6 +69,7 @@ export interface Legacy { region: number; unlocked: number; kills: number[]; x: 
 export interface Game {
   version: 4;
   seed: number;
+  /** Unspent XP of a save from before 2026-12-27, when XP was a pool to spend: shareOldPool hands it out. 0 since. */
   xp: number; gold: number; xpTotal: number; goldTotal: number;
   distance: number;
   heroes: Hero[];
@@ -215,7 +218,7 @@ export function legacyLevelCost(level: number) {
 }
 /** Casual pacing (two short sessions a day) is kept although offline XP now stops at 8 h of credit. */
 export const XP_PACE = 1.9;
-/** Level the party's XP goes to next: its lowest hero still under the cap (or the lowest). */
+/** The level XP rewards are sized by: the lowest hero still under the cap (or the lowest). */
 export function xpRefLevel(g: Game) {
   const cap = levelCap(g);
   let lo = Infinity;
@@ -665,14 +668,14 @@ export const PLATEAU_SHARE = 0.05;
  * XP packs are not (a sold product grants its full stated XP, iap/packs.ts).
  */
 export const plateauLevel = (g: Game) => Math.max(1, Math.ceil(foeLevel(xpFoeLevel(g, g.level)) + gapAt(PLATEAU_SHARE)));
-/** XP to bring every hero up to the plateau here (0 when the party is there already). */
+/** XP to bring every hero up to the plateau here, less what they have toward it (0 when the party is there already). */
 export function xpToPlateau(g: Game) {
   const top = Math.min(MAX_HERO_LEVEL, plateauLevel(g));
   let xp = 0;
-  for (const h of g.heroes) for (let l = h.level; l < top; l++) xp += levelCost(l);
-  return xp;
+  for (const h of g.heroes) if (h.level < top) { xp -= h.xp ?? 0; for (let l = h.level; l < top; l++) xp += levelCost(l); }
+  return Math.max(0, xp);
 }
-/** XP for one level of every hero still under the cap (what "Level all" needs for one round). */
+/** XP for one level of every hero still under the cap (one round of levels). */
 export function partyLevelCost(g: Game) {
   const cap = levelCap(g), open = g.heroes.filter(h => h.level < cap);
   return (open.length ? open : g.heroes).reduce((t, h) => t + levelCost(h.level), 0);
@@ -718,16 +721,42 @@ export const bossGold = (g: Game) => Math.ceil(rates(g).gold * BOSS_GOLD_SECONDS
 
 // ---- earning & spending ------------------------------------------------------
 // [analytics] `source` tags the income for the economy rollups (src/analytics/ledger.ts).
-export function earnXp(g: Game, n: number, source = 'other') { g.xp += n; g.xpTotal += n; ledger('xp', n, source, g.xp); }
+/** Everyone: XP that is not from a fight (finds, quests, time away, packs) goes to all four heroes. */
+const PARTY: readonly number[] = [0, 1, 2, 3];
+/**
+ * Divide `n` XP evenly among heroes `who`; each levels up as soon as they have enough (Todd 2026-12-27:
+ * "the characters just get the experience automatically, and then they just level up automatically too").
+ * main.ts noteLevelUps shows the "Level up!" toast.
+ */
+export function shareXp(g: Pick<Game, 'heroes'>, n: number, who = PARTY) {
+  if (!(n > 0) || !who.length) return;
+  for (const i of who) {
+    const h = g.heroes[i];
+    h.xp = (h.xp ?? 0) + n / who.length;
+    while (h.level < MAX_HERO_LEVEL && h.xp >= levelCost(h.level)) h.xp -= levelCost(h.level++);
+  }
+}
+/** Earn `n` XP, divided among heroes `who`: a won fight passes the ones still standing (vitals.livingOf). */
+export function earnXp(g: Game, n: number, source = 'other', who = PARTY) {
+  shareXp(g, n, who);
+  g.xpTotal += n;
+  ledger('xp', n, source, g.xpTotal);
+}
+/** Hand out the unspent pool of a save from before XP was shared out by itself (once: it is 0 after). */
+export function shareOldPool(g: Game) {
+  const n = g.xp;
+  g.xp = 0;
+  shareXp(g, n);
+}
 /**
  * Earn a possibly fractional amount (a fight's share in nearly outgrown lands, e.g. 0.4 XP): the
  * whole part now, the rest kept in g.xpFrac for the next one, so a trickle is not rounded to 0.
  * Returns the whole XP earned.
  */
-export function earnXpFrac(g: Game, n: number, source = 'other') {
+export function earnXpFrac(g: Game, n: number, source = 'other', who = PARTY) {
   const t = Math.max(0, n) + (Number.isFinite(g.xpFrac) ? g.xpFrac! : 0), whole = Math.floor(t + 1e-9);
   g.xpFrac = Math.max(0, t - whole);
-  if (whole > 0) earnXp(g, whole, source);
+  if (whole > 0) earnXp(g, whole, source, who);
   return whole;
 }
 export function earnGold(g: Game, n: number, source = 'other') { g.gold += n; g.goldTotal += n; ledger('gold', n, source, g.gold); }
@@ -758,34 +787,6 @@ export function moduleState<T extends object>(g: Game, key: string, version: num
   }
   g.modules[key] = st;
   return st;
-}
-
-export function canLevel(g: Game, i: number) {
-  const h = g.heroes[i];
-  return !!h && h.level < levelCap(g) && g.xp >= levelCost(h.level);
-}
-
-export function levelUp(g: Game, i: number, report = ledger) {
-  if (!canLevel(g, i)) return false;
-  const h = g.heroes[i];
-  const cost = levelCost(h.level);
-  g.xp -= cost;
-  report('xp', -cost, 'hero_level', g.xp);
-  h.level++;
-  return true;
-}
-
-/** Spend the XP pool, always buying the cheapest available level. Returns levels bought. */
-export function levelAll(g: Game, report = ledger) {
-  let bought = 0;
-  for (;;) {
-    let best = -1;
-    g.heroes.forEach((h, i) => {
-      if (canLevel(g, i) && (best < 0 || h.level < g.heroes[best].level)) best = i;
-    });
-    if (best < 0 || !levelUp(g, best, report)) return bought;
-    bought++;
-  }
 }
 
 /**
@@ -1106,8 +1107,8 @@ function sanitizeQuotes(v: unknown): Record<string, IapQuote> | undefined {
 export interface PurchaseGrant { xp: number; gold: number; kills: number; loot: { slot: number; tier: number; equipped: boolean; gold: number }[]; walked?: number; found?: string[]; wipes?: number }
 
 /**
- * Apply a paid grant (hours of the current-region idle rate). XP and gold go into the pools;
- * nothing is spent. A time skip is extra idle progress through idleRewards(), so it obeys the
+ * Apply a paid grant (hours of the current-region idle rate). XP is shared among the heroes, gold goes
+ * into the pool. A time skip is extra idle progress through idleRewards(), so it obeys the
  * same region gates and loot-tier caps as offline time. Not subject to the offline taper.
  */
 export function applyGrant(g: Game, grant: { xpHours?: number; goldHours?: number; skipHours?: number }): PurchaseGrant {
@@ -1146,15 +1147,15 @@ export function markGranted(g: Game, token: string) {
 interface TravelBudget { power: number; heroes: number }
 // A quote must never emit analytics for hypothetical purchases.
 const silent = () => {};
-/** Level all and Upgrade best on a private copy, with and without buying available tiers first.
+/** The XP shared out and Upgrade best on a private copy, with and without buying available tiers first.
  * The map rates 1..4 levels behind as Fair. Also check hero levels independently, since those
  * decide whether a wild encounter is walked past even when the party has poor equipment. */
 function fitsTravelBudget(g: Game, target: TravelBudget, xp: number, gold: number) {
   const sim = { ...g, heroes: g.heroes.map(h => ({ ...h })), gear: g.gear.map(r => ({ ...r })),
-    stash: g.stash?.slice(), xp: g.xp + xp, gold: g.gold + gold };
+    stash: g.stash?.slice(), gold: g.gold + gold };
   for (const i of stashed(sim)) equipFound(sim, i);
   if (levelOf(partyPower(sim)) > target.power) return false;
-  levelAll(sim, silent);
+  shareXp(sim, xp);
   if (partyLevel(sim) > target.heroes || levelOf(partyPower(sim)) > target.power) return false;
   const shop = { ...sim, gear: sim.gear.map(r => ({ ...r })) };
   if (buyTiers(shop, silent)) {
@@ -1210,7 +1211,8 @@ function balanceAway(g: Game, a: Away, prior: Away | null, land: number) {
   const target = travelBudget(land);
   target.power = Math.max(target.power, levelOf(partyPower(g)));
   target.heroes = Math.max(target.heroes, partyLevel(g));
-  const sim = { ...g, xp: g.xp + (prior?.xp ?? 0), gold: g.gold + (prior?.gold ?? 0), stash: g.stash?.slice() };
+  const sim = { ...g, heroes: g.heroes.map(h => ({ ...h })), gold: g.gold + (prior?.gold ?? 0), stash: g.stash?.slice() };
+  shareXp(sim, g.xp + (prior?.xp ?? 0));
   const kept: Away['loot'] = [];
   for (const item of a.loot) {
     const next = { ...sim, stash: sim.stash?.slice() };
@@ -1299,7 +1301,7 @@ export function settleAbsence(g: Game, now: number) {
   finish(g.pending);
 }
 
-/** Add the away rewards to the pools (nothing is spent) and equip any upgrades found. */
+/** Pay the away rewards (XP to all four heroes, gold to the pool) and equip any upgrades found. */
 export function collect(g: Game) {
   const p = g.pending;
   if (!p) return null;

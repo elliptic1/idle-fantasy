@@ -185,14 +185,14 @@ test('Hurry: skipping walks the party on, pays the quoted XP and gold, and charg
   const { g, t } = journey(10 * 3600, 30 * 3600);
   const [skip] = hurryQuotes(g);
   G.earnGems(g, 100);
-  const gems0 = G.gemCount(g), xp0 = g.xp, gold0 = g.gold;
+  const gems0 = G.gemCount(g), xp0 = g.xpTotal, gold0 = g.gold;
   const before = angle(g.world!.p, t.p) * RADIUS;
   const r = applyHurry(g, skip, 1e12);
   assert.ok(r.ok, !r.ok ? r.reason : '');
   if (!r.ok) return;
   assert.equal(r.arrived, false);
   assert.equal(G.gemCount(g), gems0 - skip.gems);
-  assert.equal(g.xp, xp0 + skip.xp);
+  assert.equal(g.xpTotal, xp0 + skip.xp);
   assert.equal(g.gold, gold0 + skip.gold);
   const after = angle(g.world!.p, t.p) * RADIUS;
   assert.ok(after < before * 0.9, `${Math.round(before)} -> ${Math.round(after)} tiles left`);

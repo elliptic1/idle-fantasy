@@ -138,9 +138,6 @@ export function campRest(g: Game, dt: number): boolean {
 /** Worn enough to make camp (and someone is standing to make it). */
 export const needsRest = (g: Game) => livingOf(g).length > 0 && livingHp(g) < REST_AT;
 
-/** Share of a fight's XP the party earns: KO'd heroes earn none. */
-export const xpShare = (g: Game) => livingOf(g).length / 4;
-
 /** Walking speed with `ko` heroes on the sled behind `living` haulers (1 = no sled). */
 export function dragSpeed(ko: number, living = 4 - ko) {
   if (ko <= 0) return 1;

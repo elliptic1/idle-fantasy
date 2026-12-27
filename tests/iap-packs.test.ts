@@ -89,11 +89,11 @@ test('gold respects the caps; XP is never cut (packs always grant their full sta
   rich.gold = toCap(rich).gold;
   assert.equal(packGrant({ game: rich }, 0, 'gold').gold, 0);
   assert.ok(packGrant({ game: rich }, 0, 'gold').xp > 0);
-  // Applying a grant never raises renown or the caps, and spends nothing.
+  // Applying a grant never raises renown or the caps; its XP levels the heroes (Todd 2026-12-27).
   const s = at(7), lv = s.heroes.map(h => h.level), renown = s.renown;
   const q = makeQuote({ game: s }, 'x', 3, 'mix', true, 0);
   applyQuote(s, q);
-  assert.deepEqual(s.heroes.map(h => h.level), lv);
+  assert.ok(s.heroes.every((h, i) => h.level > lv[i]), 'the pack\'s XP levels every hero');
   assert.equal(s.renown, renown);
   if (q.gear) assert.ok(q.gear.tier < E.tierCap(s.level) || q.gear.tier === 1, 'gear item a tier under the cap');
 });
@@ -125,10 +125,10 @@ test('the amount frozen when the shop opened is applied exactly, even if the par
   // The party changes a lot before Play confirms.
   g.heroes.forEach(h => { h.level += 5; });
   g.renown += 1;
-  const xp0 = g.xp, gold0 = g.gold;
+  const xp0 = g.xpTotal, gold0 = g.gold;
   await process(s, [purchase('tok-A', id)]);
   assert.equal(granted.length, 1);
-  assert.equal(g.xp - xp0, offer.xp);
+  assert.equal(g.xpTotal - xp0, offer.xp);
   assert.equal(g.gold - gold0, offer.gold);
   assert.equal(g.iap.quotes?.[id], undefined, 'the frozen offer is used up');
   // The frozen offer survives a reload (a purchase confirmed after a restart).
@@ -144,13 +144,13 @@ test('no double grant on token replay; a purchase without a frozen offer gets a 
   const g = at(7);
   const { s, granted } = shop(g);
   const id = 'com.tbse.idlefantasy.gold.vault';
-  const xp0 = g.xp, gold0 = g.gold;
+  const xp0 = g.xpTotal, gold0 = g.gold;
   await process(s, [purchase('tok-B', id)]);
   await process(s, [purchase('tok-B', id)]);
   const back = shop(E.readSave(JSON.stringify(g), Date.now()));
   await process(back.s, [purchase('tok-B', id)]);
   assert.equal(granted.length + back.granted.length, 1, 'granted once');
-  assert.ok(g.gold > gold0 || g.xp > xp0);
+  assert.ok(g.gold > gold0 || g.xpTotal > xp0);
   // The one-time bundle grants once and shows as owned.
   await process(s, [purchase('tok-C', 'com.tbse.idlefantasy.bundle.starter')]);
   await process(s, [purchase('tok-C', 'com.tbse.idlefantasy.bundle.starter')]);

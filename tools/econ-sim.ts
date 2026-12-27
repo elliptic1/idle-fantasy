@@ -125,7 +125,7 @@ export function goldRun(base: any, minutes: number, home: boolean): GoldRun {
       if (w.battle) { minHp = Math.min(minHp, g.hp ?? 1); ko = Math.max(ko, w.jobs.down.filter(Boolean).length); }
       if (!w.battle && inFight) { inFight = false; run.fights.push({ lost: Math.max(0, hp0 - minHp), ko, level: flvl }); }
       if (w.defeat && !run.wipes) run.wipes++;
-      if (f % (120 * fps) === 0) { E.levelAll(g); run.upgrades += E.upgradeBest(g); }
+      if (f % (120 * fps) === 0) { run.upgrades += E.upgradeBest(g); }
     }
   } finally { Date.now = realNow; L.setLedgerSink(null); }
   run.p1 = E.partyPower(g);

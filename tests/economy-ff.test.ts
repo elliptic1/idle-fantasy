@@ -116,5 +116,5 @@ test('afford (t381u): Armory tiers never badge the Gear tab (they are bought in 
   E.armoryState(g).visited = 8;
   g.gear.forEach((r, i) => { r.level = E.rowCap(g, i); });   // no upgrades possible
   assert.equal(affordable(g).gear, 0);
-  assert.equal(badgeText('gear', affordable(g)), null);
+  assert.equal(badgeText(affordable(g)), null);
 });

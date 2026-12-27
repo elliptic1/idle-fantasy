@@ -223,8 +223,8 @@ test('migration: a v4 save with a damaged jobs block loads and stays playable', 
     const loaded = E.readSave(JSON.stringify(g), 1);
     assert.equal(loaded.version, 4);
     assert.doesNotThrow(() => refreshUnlocks(loaded));
-    E.earnXp(loaded, 1e9);
-    assert.ok(E.levelUp(loaded, 0));
+    E.earnXp(loaded, 1e5);
+    assert.ok(loaded.heroes[0].level > 1);
     assert.ok(learnedAbilities(loaded, 0).length >= 1);
     assert.equal(changeJob(loaded, 0, 'monk', { inTown: true }).ok, true);
   }
@@ -268,8 +268,7 @@ test('job change: party of 4 kept, town gate, locked refused, abilities follow t
     assert.deepEqual(Object.keys(change[1]).sort(), ['from_job', 'hero', 'hero_level', 'to_job', 'town']);
     assert.equal(change[1].town, 'Mossgate');
     // Lv 6 -> 10 as a Black Mage: Stone Spike (Lv 8) and Bolt (Lv 10) are milestones.
-    E.earnXp(g, 1e9);
-    while (g.heroes[0].level < 10) E.levelUp(g, 0);
+    while (g.heroes[0].level < 10) E.earnXp(g, E.levelCost(g.heroes[0].level), 'test', [0]);
     assert.deepEqual(afterLevelUp(g, 0).map(a => a.id), ['stone_spike', 'bolt']);
     assert.ok(events.some(e => e[0] === 'job_ability' && e[1].job === 'blackmage' && e[1].ability === 'bolt' && e[1].hero_level === 10));
   } finally {

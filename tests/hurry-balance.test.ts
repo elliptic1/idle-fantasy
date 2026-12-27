@@ -44,12 +44,13 @@ test('Hurry counts savings without spending them, then pays the frozen quote on 
   assert.equal(writes, 0);
   assert.deepEqual(g, before);
   assert.ok(q.xp > 0 && q.gold > 0);
-  const banked = hurryQuotes({ ...g, xp: q.xp, gold: q.gold }).at(-1)!;
+  const paid = structuredClone(g);
+  E.earnXp(paid, q.xp); paid.gold = q.gold;
+  const banked = hurryQuotes(paid).at(-1)!;
   assert.ok(banked.xp < q.xp && banked.gold <= q.gold);
   const result = applyHurry(g, q, 1e12);
   assert.ok(result.ok && result.arrived);
-  assert.deepEqual([g.xp, g.gold], [q.xp, q.gold]);
-  E.levelAll(g);
+  assert.deepEqual([g.xpTotal, g.gold], [q.xp, q.gold]);
   E.upgradeBest(g);
   const land = danger(7, w.p, home);
   // The destination is still ahead of the party (never Easy). 2026-12-25: "Upgrade best" spends part of the

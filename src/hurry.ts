@@ -46,7 +46,7 @@ function landingDanger(g: Game, secs: number, eta: number) {
 export function hurryRewards(g: Game, secs: number, eta = hurryEta(g)) {
   const chests = Math.max(1, Math.min(HURRY_CHESTS, Math.round(secs / 3600)));
   const xp = Math.min(Math.floor(Math.min(Math.max(0, secs), awayCap(g)) * rates(g).xpRaw),
-    Math.max(0, Math.floor(xpToPlateau(g) - g.xp)));
+    Math.floor(xpToPlateau(g)));
   const perChest = chestGold(g);
   const reward = travelRewards(g, landingDanger(g, secs, eta), xp, chests, perChest);
   return { xp: reward.xp, gold: reward.units * perChest, chests: reward.units };
