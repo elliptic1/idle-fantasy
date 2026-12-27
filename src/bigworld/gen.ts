@@ -1273,7 +1273,7 @@ export function skyCell(seed: number, face: number, ci: number, cj: number): Sky
   if (cw >= PLATEAU_W) h += canyonFar(seed, face, ci * SKY_CELL, cj * SKY_CELL, h, cw);
   h += rollFar(seed, p, pb, skyOne, pl.seaLevel);
   const snow = h > snowLine(climateLat(seed, p), moist);
-  const forest = !mountain && !snow && moist > 0.575;
+  const forest = !mountain && !snow && moist > (palA === BIOME.Lava ? 0.7 : 0.575);   // (volcanic() thins the ash fields' woods)
   if (forest) h += 4;
   return { h, water: false, mountain, forest, snow, palA, palB, mix };
 }
@@ -1296,11 +1296,18 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
   const key = `${seed}:${face}:${bx}:${by}`;
   const hit = hydroCache.get(key);
   if (hit) { hydroCache.delete(key); hydroCache.set(key, hit); return hit; }
+  const steps = hydroSteps(seed, face, bx, by);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+/** The making of a hydrology block in slices of a millisecond or so (the far lava asks for it frames ahead). */
+function* hydroSteps(seed: number, face: number, bx: number, by: number): Generator<void, HydroBlock, void> {
+  const key = `${seed}:${face}:${bx}:${by}`;
   const pl = planet(seed);
   const x0 = bx * HBLOCK, y0 = by * HBLOCK, x1 = Math.min(CELLS, x0 + HBLOCK), y1 = Math.min(CELLS, y0 + HBLOCK);
   const w = x1 - x0, h = y1 - y0, n = w * h;
   const alt = new Float32Array(n), rain = new Float32Array(n), down = new Int32Array(n), acc = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if ((x & 31) === 0) yield;
     // Cell centre on the lattice (cell size 64 = 16 lattice steps).
     latticePoint(seed, face, (x0 + x) * (HC / LATTICE) + HC / LATTICE / 2, (y0 + y) * (HC / LATTICE) + HC / LATTICE / 2, hydroOne, 0);
     const k = y * w + x;
@@ -1337,7 +1344,9 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
     if (alt[k] < 0) { down[k] = -2; level[k] = -1; closed[k] = 1; push(k); }
     else if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { down[k] = -3; level[k] = alt[k]; closed[k] = 1; push(k); }
   }
+  let popped = 0;
   while (heap.length) {
+    if ((++popped & 1023) === 0) yield;
     const c = pop(), cx = c % w, cy = (c - cx) / w;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const xx = cx + dx, yy = cy + dy;
@@ -1351,6 +1360,7 @@ function hydroBlock(seed: number, face: number, bx: number, by: number): HydroBl
     }
   }
   // Drainage: high to low on the filled surface, each cell passes its catchment downstream.
+  yield;
   const order = Array.from({ length: n }, (_, k) => k).filter(k => alt[k] >= 0).sort((a, b) => level[b] - level[a] || a - b);
   for (const k of order) {
     acc[k] += rain[k];
@@ -1519,11 +1529,13 @@ function landform(seed: number, base: Tile, f: ArrayLike<number>, ds: number, fa
 // Inside a lava region (BIOME.Lava, away from its blend band) the land is volcanic:
 //   - its rivers run with lava (Tile.Lava where Tile.River was: the same tiles, so exactly as
 //     impassable as before; fords and bridges stay the crossings, fords drawn as cooled crust);
-//   - lava pools and short flows lie on the open ground, one candidate per POOL_CELL tiles, each a
-//     blob (a capsule with a noisy edge) that is kept only where it can never cut anything off:
-//     every tile within POOL_MARGIN of it is open, flat, walkable ground (no road, water, river, ford,
-//     cliff, mountain or range flank), no catalog place, lair, camp or spring is within
-//     POOL_PLACE_CLEAR tiles, and no ground in its box is enclosed (flood-fill check). So any walk
+//   - lava lakes, pools, winding flows and small vents lie on the open ground, crowded in eruptive zones
+//     with bare ash between (poolShape: from the airship the old one-per-cell pools, all alike in the
+//     middle of their cells, stood in rows and columns, Todd 2026-12-27). Each is a blob (a bent capsule
+//     with a noisy edge) that is kept only where it can never cut anything off: every tile within
+//     POOL_MARGIN of it is open, flat, walkable ground (no road, water, river, ford, cliff, mountain,
+//     range flank or other pool), no catalog place, lair, camp or spring is within POOL_PLACE_CLEAR
+//     tiles, and no ground in its box is enclosed (flood-fill check). So any walk
 //     that would have crossed a pool can go round it on the ring, and the long-range planner and the
 //     offline walk (baseTerrain, which never has lava) stay right;
 //   - the dead woods thin out into open ash (most Forest tiles become Ground) and nothing flowers.
@@ -1535,13 +1547,15 @@ for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Marsh, Tile.River]
 /** Tiles a pool's ring and box may hold: open walkable ground. */
 const RING_OK = new Uint8Array(TILE_KINDS);
 for (const t of [Tile.Ground, Tile.Flowers, Tile.Forest, Tile.Marsh, Tile.Snow]) RING_OK[t] = 1;
-/** Pool candidates: one per POOL_CELL x POOL_CELL tiles of face coordinates. */
+/** Pool candidates: at most one per POOL_CELL x POOL_CELL tiles of face coordinates, anywhere in its cell. */
 export const POOL_CELL = 26;
 /** Open, flat, walkable ground kept all round a pool (tiles). */
 export const POOL_MARGIN = 4;
+/** A pool's lava reaches at most this far from its middle (under a cell, and two pools' under two cells). */
+const POOL_REACH = 22;
 /** No pool within this many tiles of a place, lair, camp or spring (castles are ~19 tiles across). */
 export const POOL_PLACE_CLEAR = 34;
-/** Steepest step between neighbouring tiles of a pool's box (tiles of height). */
+/** Steepest step between neighbouring tiles of a pool and its ring (tiles of height). */
 const POOL_FLAT = 0.6;
 /** Lava palette weight that counts as the core of a lava region. */
 export const LAVA_CORE = 0.98;
@@ -1549,9 +1563,11 @@ export const LAVA_CORE = 0.98;
 const LAVA_G = 8;
 const lavaW = new Map<number, number>();
 const poolCache = new Map<number, Pool | null>();
+/** Candidates that won their ground from their neighbours (poolPick), and those only looked at from afar (poolLikely). */
+const pickCache = new Map<number, Pool | null>(), likelyCache = new Map<number, boolean>();
 let lavaSeed = NaN;
 function lavaCaches(seed: number) {
-  if (seed !== lavaSeed) { lavaW.clear(); poolCache.clear(); lavaSeed = seed; }
+  if (seed !== lavaSeed) { lavaW.clear(); poolCache.clear(); pickCache.clear(); likelyCache.clear(); lavaSeed = seed; }
 }
 /** Lava palette weight at blend-grid point (gi, gj) of a face (generateChunk's grid: the same numbers). */
 function lavaWeightAt(seed: number, face: number, gi: number, gj: number) {
@@ -1573,55 +1589,108 @@ export function lavaCore(seed: number, face: number, i: number, j: number) {
     && lavaWeightAt(seed, face, gi, gj + 1) >= LAVA_CORE && lavaWeightAt(seed, face, gi + 1, gj + 1) >= LAVA_CORE;
 }
 
-interface Pool { x: number; y: number; ax: number; ay: number; half: number; r: number; ext: number; salt: number }
-/** The candidate pool of cell (ci, cj): a round pool or an elongated flow, or null (no pool there). */
+interface Pool { x: number; y: number; ax: number; ay: number; half: number; r: number; /** sideways bend of a flow: tiles, per tile along it, phase */ bend: number; turn: number; ph: number; ext: number; salt: number; /** higher ground claim wins (poolPick) */ rank: number }
+/** How volcanic the ground is here, 0..1: eruptive zones a hundred tiles or two across, bare ash between. */
+const vigor = (seed: number, x: number, y: number) => vn2(seed ^ 0x1a7b1, x / 62, y / 62) * 0.55 + vn2(seed ^ 0x1a7b2, x / 170, y / 170) * 0.45;
+/** The candidate pool of cell (ci, cj): a lake, a round pool, a winding flow or a small vent, or null (none there). */
 function poolShape(seed: number, face: number, ci: number, cj: number): Pool | null {
-  const h = ihash(seed ^ 0x1a7a5, face * 40000 + ci, cj);
-  if (u01(h) >= 0.85) return null;
-  // Half round pools, half flows. Extent (ext) at most POOL_CELL / 2 - 4: with the centre's jitter of
-  // 2, a pool's lava stays 2 tiles inside its cell, so no pool's ring ever holds another pool's lava.
-  const flow = (ihash(h, 7, 3) & 3) < 2, a = u01(ihash(h, 11, 5)) * Math.PI;
-  const half = flow ? 3 + u01(ihash(h, 13, 1)) * 2 : u01(ihash(h, 13, 1)) * 1.2;
-  const r = flow ? 1.4 + u01(ihash(h, 17, 2)) * 0.8 : 3 + u01(ihash(h, 17, 2)) * 2.4;
-  const x = ci * POOL_CELL + POOL_CELL / 2 + (u01(ihash(h, 19, 4)) - 0.5) * 4;
-  const y = cj * POOL_CELL + POOL_CELL / 2 + (u01(ihash(h, 23, 6)) - 0.5) * 4;
-  return { x, y, ax: Math.cos(a), ay: Math.sin(a), half, r, ext: half + r * 1.2 + 0.75, salt: h & 0xffffff };
+  const h = ihash(seed ^ 0x1a7a5, face * 40000 + ci, cj), u = (a: number, b: number) => u01(ihash(h, a, b));
+  // Anywhere in the cell, so no row or column of cells shows.
+  const x = (ci + u(19, 4)) * POOL_CELL, y = (cj + u(23, 6)) * POOL_CELL, v = vigor(seed, x, y);
+  if (u01(h) >= (v - 0.2) * 4) return null;
+  const kind = u(7, 3), a = u(11, 5) * Math.PI, big = u(13, 1), wide = u(17, 2);
+  let half: number, r: number, bend = 0, turn = 0;
+  if (v < 0.38 || kind < 0.16) { half = big * 1.5; r = 1.5 + wide * 1.3; }                       // a vent
+  else if (kind < 0.64) {                                                                          // a flow
+    half = 6 + big * 9; r = 1.7 + wide * 1.5;
+    turn = (1.4 + u(29, 7) * 1.8) / half; bend = Math.min(5, 1.1 / turn) * (0.5 + 0.5 * u(31, 8));
+  } else if (kind < 0.84 || v < 0.46) { half = big * 3; r = 2.8 + wide * 2.4; }                    // a pool
+  else { half = 2 + big * 5; r = 4.5 + wide * 4.5; turn = 1.6 / half; bend = Math.min(3, 0.8 / turn) * u(31, 8); }   // a lake
+  const ext = Math.min(POOL_REACH, half + r * 1.2 + bend + 0.75);
+  return { x, y, ax: Math.cos(a), ay: Math.sin(a), half, r, bend, turn, ph: u(37, 9) * Math.PI * 2, ext, salt: h & 0xffffff, rank: r + u(41, 2) };
 }
+/** Sideways offset of a flow's spine t tiles along it (0 at its middle). */
+const spineOff = (pl: Pool, t: number) => pl.bend ? pl.bend * (Math.sin(t * pl.turn + pl.ph) - Math.sin(pl.ph)) * 0.5 : 0;
 /**
  * Is face point (px, py) inside pool pl? A capsule round a spine whose radius varies with the
  * direction from the spine only (never with the distance), so the blob has no holes: every point
- * outside it leaves along its own ray.
+ * outside it leaves along its own ray. A flow's bend shears the capsule sideways, which opens none.
  */
 function inPool(seed: number, pl: Pool, px: number, py: number) {
   const dx = px - pl.x, dy = py - pl.y;
-  let t = dx * pl.ax + dy * pl.ay;
-  t = t < -pl.half ? -pl.half : t > pl.half ? pl.half : t;
-  const ex = dx - pl.ax * t, ey = dy - pl.ay * t, d2 = ex * ex + ey * ey;
+  if (dx * dx + dy * dy > pl.ext * pl.ext) return false;
+  const al = dx * pl.ax + dy * pl.ay, ac = dy * pl.ax - dx * pl.ay - spineOff(pl, al);
+  const t = al < -pl.half ? -pl.half : al > pl.half ? pl.half : al, ea = al - t;
+  const d2 = ea * ea + ac * ac;
   if (d2 > (pl.r * 1.2) ** 2) return false;
   const d = Math.sqrt(d2) || 1;
   const taper = pl.half > 0 ? 1 - 0.3 * (t / pl.half) ** 2 : 1;
-  // Noise along the spine and around it (the unit direction), not out along the ray.
-  const rr = pl.r * taper * (0.85 + 0.35 * vn2(seed ^ pl.salt, t / 2.2 + ex / d * 1.3 + 50, ey / d * 1.3 + 50));
+  // Noise along the spine and around it (the unit direction), not out along the ray; broader on a lake.
+  const g = 1.3 * Math.max(1, pl.r / 4);
+  const rr = pl.r * taper * (0.8 + 0.4 * vn2(seed ^ pl.salt, t / 2.2 + ea / d * g + 50, ac / d * g + 50));
   return d2 < rr * rr;
 }
-/**
- * The pool of cell (ci, cj) if it is kept (see the section comment): the ring and box checks, the
- * places, camps and springs around, and a flood fill that every non-lava tile of the box reaches
- * the box's edge. Cached per cell.
- */
-function poolAt(seed: number, face: number, ci: number, cj: number): Pool | null {
+/** Do two candidates come closer than the open ring each needs? Their spines, a point every few tiles. */
+function poolsClash(a: Pool, b: Pool) {
+  const gap = (a.r + b.r) * 1.2 + POOL_MARGIN + 3;
+  if (Math.hypot(a.x - b.x, a.y - b.y) > a.ext + b.ext + POOL_MARGIN + 3) return false;
+  const na = Math.ceil(a.half / 2), nb = Math.ceil(b.half / 2);
+  for (let m = -na; m <= na; m++) {
+    const t = na ? a.half * m / na : 0, s = spineOff(a, t), x = a.x + a.ax * t - a.ay * s, y = a.y + a.ay * t + a.ax * s;
+    for (let k = -nb; k <= nb; k++) {
+      const t2 = nb ? b.half * k / nb : 0, s2 = spineOff(b, t2), ex = b.x + b.ax * t2 - b.ay * s2 - x, ey = b.y + b.ay * t2 + b.ax * s2 - y;
+      if (ex * ex + ey * ey < gap * gap) return true;
+    }
+  }
+  return false;
+}
+const poolKey = (face: number, ci: number, cj: number) => (face * 40000 + ci) * 40000 + cj;
+/** The candidate of cell (ci, cj) unless a bigger one near by claims its ground (so no pool's ring holds another's lava). */
+function poolPick(seed: number, face: number, ci: number, cj: number): Pool | null {
   lavaCaches(seed);
-  const key = (face * 40000 + ci) * 40000 + cj;
-  const hit = poolCache.get(key);
+  if (ci < 0 || cj < 0 || ci * POOL_CELL >= N || cj * POOL_CELL >= N) return null;
+  const key = poolKey(face, ci, cj), hit = pickCache.get(key);
   if (hit !== undefined) return hit;
   let pl = poolShape(seed, face, ci, cj);
-  if (pl && !poolOk(seed, face, pl)) pl = null;
+  for (let dy = -2; dy <= 2 && pl; dy++) for (let dx = -2; dx <= 2; dx++) {
+    if (!dx && !dy) continue;
+    const o = poolShape(seed, face, ci + dx, cj + dy);
+    if (o && (o.rank > pl.rank || (o.rank === pl.rank && o.salt > pl.salt)) && poolsClash(pl, o)) { pl = null; break; }
+  }
+  if (pickCache.size >= 16384) pickCache.clear();
+  pickCache.set(key, pl);
+  return pl;
+}
+/**
+ * The pool of cell (ci, cj) if it is kept (see the section comment): the ring check, the places,
+ * camps and springs around, and a flood fill that every non-lava tile of the box reaches the box's
+ * edge. Cached per cell.
+ */
+function poolAt(seed: number, face: number, ci: number, cj: number): Pool | null {
+  let pl = poolPick(seed, face, ci, cj);
+  if (!pl) return null;
+  const key = poolKey(face, ci, cj), hit = poolCache.get(key);
+  if (hit !== undefined) return hit;
+  if (!poolOk(seed, face, pl)) pl = null;
   if (poolCache.size >= 16384) poolCache.clear();
   poolCache.set(key, pl);
   return pl;
 }
-function poolOk(seed: number, face: number, pl: Pool) {
-  const R = pl.ext + POOL_MARGIN;
+/** Is the pool of this cell there, as far as a look from afar tells? The full check's answer once it is known. */
+function poolLikely(seed: number, face: number, ci: number, cj: number, pl: Pool) {
+  const key = poolKey(face, ci, cj), sure = poolCache.get(key);
+  if (sure !== undefined) return !!sure;
+  let ok = likelyCache.get(key);
+  if (ok === undefined) {
+    ok = poolOk(seed, face, pl, true);
+    if (likelyCache.size >= 16384) likelyCache.clear();
+    likelyCache.set(key, ok);
+  }
+  return ok;
+}
+/** The full check; `quick`: only the places round it and a few tiles of its ring (for the far view). */
+function poolOk(seed: number, face: number, pl: Pool, quick = false) {
+  const R = pl.ext + POOL_MARGIN + 1;
   const i0 = Math.floor(pl.x - R), i1 = Math.floor(pl.x + R), j0 = Math.floor(pl.y - R), j1 = Math.floor(pl.y + R);
   if (i0 < 1 || j0 < 1 || i1 > N - 2 || j1 > N - 2) return false;
   const mi = Math.floor(pl.x), mj = Math.floor(pl.y);
@@ -1639,13 +1708,12 @@ function poolOk(seed: number, face: number, pl: Pool) {
     }
   }
   for (const q of keepClear(seed, face, mi, mj)) if (angle(pc, q) < clear) return false;
-  // The box: open, flat, walkable ground only, classified exactly as tileAt does (before lava). Only
-  // the disc within R + 1 of the middle is classified (the corners are outside the ring); a few
-  // probe tiles first, so most refused candidates stop early.
+  // The pool and its ring: open, flat, walkable ground only, classified exactly as tileAt does (before
+  // lava); a few probe tiles first, so most refused candidates stop early.
   const pln = planet(seed), sea = pln.seaLevel, w = i1 - i0 + 1, hgt = j1 - j0 + 1;
   const alt = new Float32Array(w * hgt), lava = new Uint8Array(w * hgt), done = new Uint8Array(w * hgt);
+  const blob = new Uint8Array(w * hgt), ring = new Uint8Array(w * hgt);
   const per = new Map<number, [WaterFeatures, number, V3[]]>();
-  const R2 = (R + 1) * (R + 1);
   /** Classify tile (i, j) of the box: false if it may not be in a pool's box. */
   const look = (i: number, j: number) => {
     const k = (j - j0) * w + (i - i0);
@@ -1663,18 +1731,34 @@ function poolOk(seed: number, face: number, pl: Pool) {
     const t = landform(seed, classify(seed, sea, f, 1e9, i, j, sl, th === th), f, 1e9, face, i, j, c[0], c[1], c[2]);
     if (!RING_OK[t]) return false;
     alt[k] = th === th ? trailGround(hh, th, sl) : hh;
-    if (LAVA_FORM[t] && inPool(seed, pl, i + 0.5, j + 0.5) && lavaCore(seed, face, i, j)) lava[k] = 1;
+    if (blob[k] && LAVA_FORM[t] && lavaCore(seed, face, i, j)) lava[k] = 1;
     return true;
   };
   if (!look(mi, mj)) return false;
-  for (let a = 0; a < 12; a++) {
-    const i = Math.floor(pl.x + Math.cos(a * Math.PI / 6) * R), j = Math.floor(pl.y + Math.sin(a * Math.PI / 6) * R);
-    if (!look(i, j)) return false;
+  const nt = Math.ceil(pl.half / 5);
+  for (let a = -nt; a <= nt; a++) for (let side = -1; side <= 1; side += 2) {
+    // Along both banks, and round the two ends.
+    const t = nt ? pl.half * a / nt : 0, o = side * (pl.r + POOL_MARGIN), s = spineOff(pl, t) + o;
+    if (!look(Math.floor(pl.x + pl.ax * t - pl.ay * s), Math.floor(pl.y + pl.ay * t + pl.ax * s))) return false;
+    if (a === 0) {
+      const e = side * (pl.half + pl.r + POOL_MARGIN - 1), q = spineOff(pl, e);
+      const ei = Math.floor(pl.x + pl.ax * e - pl.ay * q), ej = Math.floor(pl.y + pl.ay * e + pl.ax * q);
+      if (ei >= i0 && ei <= i1 && ej >= j0 && ej <= j1 && !look(ei, ej)) return false;
+    }
   }
+  if (quick) return true;
+  const M = POOL_MARGIN, M2 = (M + 0.5) ** 2;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    if (!inPool(seed, pl, i + 0.5, j + 0.5)) continue;
+    const k = (j - j0) * w + (i - i0);
+    blob[k] = 1;
+    for (let dy = -M; dy <= M; dy++) for (let dx = -M; dx <= M; dx++) if (dx * dx + dy * dy <= M2) ring[k + dy * w + dx] = 1;
+  }
+  done.fill(0);   // the probes were read before the blob was known
   let any = false;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const k = (j - j0) * w + (i - i0), ddx = i + 0.5 - pl.x, ddy = j + 0.5 - pl.y;
-    if (ddx * ddx + ddy * ddy > R2) continue;
+    const k = (j - j0) * w + (i - i0);
+    if (!ring[k]) continue;
     if (!look(i, j)) return false;
     if (lava[k]) any = true;
   }
@@ -1701,22 +1785,92 @@ function poolOk(seed: number, face: number, pl: Pool) {
   for (let k = 0; k < w * hgt; k++) if (!lava[k] && !seen[k]) return false;
   return true;
 }
+/** Is tile (i, j) of a lava core in a kept pool? */
+function inAnyPool(seed: number, face: number, i: number, j: number) {
+  const ci = Math.floor(i / POOL_CELL), cj = Math.floor(j / POOL_CELL);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const pl = poolPick(seed, face, ci + dx, cj + dy);
+    if (pl && inPool(seed, pl, i + 0.5, j + 0.5) && poolAt(seed, face, ci + dx, cj + dy)) return true;
+  }
+  return false;
+}
 /**
  * Volcanic form of tile (face, i, j) of type t (after landform) in a lava region's core: rivers run
  * with lava, the dead woods thin into ash, and kept pools are lava. `moist` is the tile's moisture field.
  */
 function volcanic(seed: number, t: Tile, moist: number, face: number, i: number, j: number): Tile {
   if (t === Tile.River) return Tile.Lava;
-  const pl = poolAt(seed, face, Math.floor(i / POOL_CELL), Math.floor(j / POOL_CELL));
-  if (pl && inPool(seed, pl, i + 0.5, j + 0.5)) return Tile.Lava;
+  if (inAnyPool(seed, face, i, j)) return Tile.Lava;
   if ((t === Tile.Forest && moist < 0.7) || t === Tile.Flowers) return Tile.Ground;   // no flowers in the ash
   return t;
 }
 /** Is tile (face, i, j) lava from a pool or flow (not a lava river)? For tests and the Map. */
 export function lavaPoolAt(seed: number, face: number, i: number, j: number) {
-  if (!lavaCore(seed, face, i, j)) return false;
-  const pl = poolAt(seed, face, Math.floor(i / POOL_CELL), Math.floor(j / POOL_CELL));
-  return !!pl && inPool(seed, pl, i + 0.5, j + 0.5);
+  return lavaCore(seed, face, i, j) && inAnyPool(seed, face, i, j);
+}
+
+/** Side of a far lava block (tiles): one hydro cell, so one waterOf serves it. */
+export const LAVA_BLOCK = HC;
+/** Lava of a block of ground as seen from afar: 1 per lava tile. `guess`: pools in it not fully checked yet. */
+export interface LavaBlock { mask: Uint8Array; any: boolean; guess: number[] }
+/**
+ * Where the lava of block (bx, by) of a face lies, without generating its chunks (Todd 2026-12-27: from the
+ * airship the lava stopped at the chart's edge): the same pools, lava rivers and Molten Sea as the tiles.
+ * Pools no chunk has checked are looked at quickly (poolLikely) and listed in `guess`.
+ */
+export function lavaBlock(seed: number, face: number, bx: number, by: number): LavaBlock {
+  const steps = lavaBlockSteps(seed, face, bx, by);
+  for (;;) { const s = steps.next(); if (s.done) return s.value; }
+}
+/** lavaBlock in slices (a pool, a few rows of river each), to spread over frames. */
+export function* lavaBlockSteps(seed: number, face: number, bx: number, by: number): Generator<void, LavaBlock, void> {
+  lavaCaches(seed);
+  const B = LAVA_BLOCK, x0 = bx * B, y0 = by * B, mask = new Uint8Array(B * B), out: LavaBlock = { mask, any: false, guess: [] };
+  const set = (i: number, j: number) => { mask[(j - y0) * B + i - x0] = 1; out.any = true; };
+  const mid = tileCenter(face, x0 + B / 2, y0 + B / 2);
+  if (nearMoat(seed, mid, B)) for (let j = y0; j < y0 + B; j++) for (let i = x0; i < x0 + B; i++) if (inMoat(seed, tileCenter(face, i, j))) set(i, j);
+  let core = false;
+  for (let gj = 0; gj <= B && !core; gj += LAVA_G * 2) for (let gi = 0; gi <= B; gi += LAVA_G * 2) if (lavaWeightAt(seed, face, (x0 + gi) / LAVA_G, (y0 + gj) / LAVA_G) >= LAVA_CORE) { core = true; break; }
+  if (!core) return out;
+  // The hydrology everything below reads (rivers, and the ground under the pools) first, a slice at a time:
+  // a block of it takes a third of a second. The pools' rings reach a cell past the block, waterOf one more.
+  for (const cj of [by - 2, by + 2]) for (const ci of [bx - 2, bx + 2]) {
+    const i = Math.max(0, Math.min(CELLS - 1, ci)), j = Math.max(0, Math.min(CELLS - 1, cj));
+    if (!hydroReady(seed, face, i, j)) yield* hydroSteps(seed, face, Math.floor(i / HBLOCK), Math.floor(j / HBLOCK));
+  }
+  const c0 = Math.floor((x0 - POOL_REACH) / POOL_CELL), c1 = Math.floor((x0 + B + POOL_REACH) / POOL_CELL), d0 = Math.floor((y0 - POOL_REACH) / POOL_CELL), d1 = Math.floor((y0 + B + POOL_REACH) / POOL_CELL);
+  for (let cj = d0; cj <= d1; cj++) for (let ci = c0; ci <= c1; ci++) {
+    yield;
+    const pl = poolPick(seed, face, ci, cj);
+    if (!pl || pl.x + pl.ext < x0 || pl.x - pl.ext > x0 + B || pl.y + pl.ext < y0 || pl.y - pl.ext > y0 + B || !poolLikely(seed, face, ci, cj, pl)) continue;
+    const key = poolKey(face, ci, cj);
+    if (!poolCache.has(key)) out.guess.push(key);
+    for (let j = Math.max(y0, Math.floor(pl.y - pl.ext)); j < Math.min(y0 + B, pl.y + pl.ext); j++) for (let i = Math.max(x0, Math.floor(pl.x - pl.ext)); i < Math.min(x0 + B, pl.x + pl.ext); i++) {
+      if (inPool(seed, pl, i + 0.5, j + 0.5) && lavaCore(seed, face, i, j)) set(i, j);
+    }
+  }
+  // Lava rivers, as landform draws them: wandering, open water where they are wide or run through a lake, cold at the fords.
+  const wf = waterOf(seed, face, Math.floor(x0 / CHUNK), Math.floor(y0 / CHUNK));
+  if (wf.rivers.some(r => r.w < 3)) for (let j = y0; j < y0 + B; j++) for (let i = x0; i < x0 + B; i++) {
+    if (i === x0 && (j & 7) === 0) yield;
+    const x = i + 0.5 + (vn2(seed ^ 0x51, i / 28, j / 28) - 0.5) * 14, y = j + 0.5 + (vn2(seed ^ 0x52, i / 28, j / 28) - 0.5) * 14;
+    if (wf.lakes.some(l => (x - l.x) ** 2 + (y - l.y) ** 2 < (l.r * (0.8 + 0.4 * vn2(seed ^ 0x1a, i / 6, j / 6))) ** 2)) continue;
+    for (const rv of wf.rivers) {
+      const vx = rv.bx - rv.ax, vy = rv.by - rv.ay, t = Math.max(0, Math.min(1, ((x - rv.ax) * vx + (y - rv.ay) * vy) / (vx * vx + vy * vy)));
+      if ((x - rv.ax - vx * t) ** 2 + (y - rv.ay - vy * t) ** 2 >= Math.max(0.75, rv.w / 2) ** 2) continue;
+      if (rv.w < 3 && !(rv.ford && t > 0.35 && t < 0.65) && lavaCore(seed, face, i, j)) set(i, j);
+      break;
+    }
+  }
+  return out;
+}
+/** Has a chunk's full check refused a pool this block guessed at? Then it is to be made again. */
+export function lavaBlockStale(seed: number, b: LavaBlock) {
+  if (!b.guess.length || seed !== lavaSeed) return false;
+  let left = 0;
+  for (const key of b.guess) { const v = poolCache.get(key); if (v === null) return true; if (v === undefined) b.guess[left++] = key; }
+  b.guess.length = left;
+  return false;
 }
 
 // ---- climates: canyons and red rock (Todd 2026-12-14: "the Grand Canyon, the tall red rocks in Arizona") ----
@@ -2138,14 +2292,26 @@ function rollFar(seed: number, p: V3, pb: { pal: number; w: number }[], f: Array
 const QUICK_CELL = 56, QUICK_W = 0.8;
 const QUICK_OK = new Uint8Array(TILE_KINDS);
 for (const t of [Tile.Ground, Tile.Flowers, Tile.Sand, Tile.Marsh]) QUICK_OK[t] = 1;
-const quickCache = new Map<number, Pool | null>();
-function quickPool(seed: number, face: number, ci: number, cj: number): Pool | null {
+interface Patch { x: number; y: number; ax: number; ay: number; half: number; r: number; ext: number; salt: number }
+const quickCache = new Map<number, Patch | null>();
+/** Is face point (px, py) inside a patch: a capsule whose radius varies with the direction from its spine. */
+function inPatch(seed: number, pl: Patch, px: number, py: number) {
+  const dx = px - pl.x, dy = py - pl.y;
+  let t = dx * pl.ax + dy * pl.ay;
+  t = t < -pl.half ? -pl.half : t > pl.half ? pl.half : t;
+  const ex = dx - pl.ax * t, ey = dy - pl.ay * t, d2 = ex * ex + ey * ey;
+  if (d2 > (pl.r * 1.2) ** 2) return false;
+  const d = Math.sqrt(d2) || 1, taper = pl.half > 0 ? 1 - 0.3 * (t / pl.half) ** 2 : 1;
+  const rr = pl.r * taper * (0.85 + 0.35 * vn2(seed ^ pl.salt, t / 2.2 + ex / d * 1.3 + 50, ey / d * 1.3 + 50));
+  return d2 < rr * rr;
+}
+function quickPool(seed: number, face: number, ci: number, cj: number): Patch | null {
   if (ci < 0 || cj < 0) return null;
   aridCaches(seed);
   const key = (face * 40000 + ci) * 40000 + cj, hit = quickCache.get(key);
   if (hit !== undefined) return hit;
   const h = ihash(seed ^ 0x9c5a, face * 40000 + ci, cj), r01 = (k: number) => u01(ihash(h, k, 0x9c));
-  let q: Pool | null = null;
+  let q: Patch | null = null;
   if (r01(1) < 0.8) {
     const x = (ci + 0.5) * QUICK_CELL + (r01(2) - 0.5) * 24, y = (cj + 0.5) * QUICK_CELL + (r01(3) - 0.5) * 24, a = r01(4) * Math.PI;
     const half = r01(5) * 2.5, r = 2.6 + r01(6) * 2.2, i = Math.floor(x), j = Math.floor(y);
@@ -2160,7 +2326,7 @@ function quickPool(seed: number, face: number, ci: number, cj: number): Pool | n
 /** Is tile (face, i, j) in a patch of quicksand (where its ground allows)? */
 function quickAt(seed: number, face: number, i: number, j: number) {
   const q = quickPool(seed, face, Math.floor(i / QUICK_CELL), Math.floor(j / QUICK_CELL));
-  return !!q && inPool(seed, q, i + 0.5, j + 0.5);
+  return !!q && inPatch(seed, q, i + 0.5, j + 0.5);
 }
 
 export interface Chunk {

@@ -138,10 +138,17 @@ test('every place in a lava region reaches all the ground it reached without the
       const d0 = reach(before, b.alt, b.size, s % b.size, Math.floor(s / b.size));
       const d1 = reach(b.tiles, b.alt, b.size, s % b.size, Math.floor(s / b.size));
       let lost = 0, open0 = 0;
+      const cut: number[] = [];
       for (let k = 0; k < d0.length; k++) {
         if (d0[k] < Infinity) open0++;
-        if (d0[k] < Infinity && b.tiles[k] !== Tile.Lava && !(d1[k] < Infinity)) lost++;
+        if (d0[k] < Infinity && b.tiles[k] !== Tile.Lava && !(d1[k] < Infinity)) cut.push(k);
       }
+      // A pool lying across the box's edge parts a corner there from the rest of the box: its way round is just
+      // outside. Only ground that cannot reach the edge either is walled in.
+      const edge = cut.length ? cut.filter(k => { const x = k % b.size, y = Math.floor(k / b.size); return x === 0 || y === 0 || x === b.size - 1 || y === b.size - 1; }) : [];
+      const out = edge.map(k => reach(b.tiles, b.alt, b.size, k % b.size, Math.floor(k / b.size)));
+      lost = cut.filter(k => !out.some(d => d[k] < Infinity)).length;
+      assert.ok(cut.length < 400, `seed ${seed} ${q.name}: only slivers at the edge are parted (${cut.length})`);
       assert.equal(lost, 0, `seed ${seed} ${q.kind} ${q.name}: ${lost} of ${open0} reachable tiles cut off by lava`);
       checked++;
       if (lava > 0) withLava++;

@@ -66,7 +66,8 @@ export class Chart {
   tsize!: Uint8Array;
   /** Tree species code per cell (tree-species.ts speciesCode, 0: none), laid out with the props. */
   tspec!: Uint8Array;
-  private cFace!: Uint8Array;
+  /** Cube face and face tile of each cell. */
+  cFace!: Uint8Array;
   cI!: Int32Array;
   cJ!: Int32Array;
   /** Altitude × 4 per cell (design §2.5.2). */

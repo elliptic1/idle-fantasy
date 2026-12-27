@@ -5861,6 +5861,8 @@ export class World {
   }
   private glowCanvas: HTMLCanvasElement | null = null;
   private glowImg: ImageData | null = null;
+  /** Where the airship was drawn this frame (the canvas's transform), null on the ground. */
+  private shipAt: DOMMatrix | null = null;
   /**
    * Lava fields (2026-12-12): the night tint dims everything, but lava and its banks give off
    * light. Their pixels (Ground3D.emit) are added back over the tint, so lava glows in the dark and
@@ -5881,7 +5883,18 @@ export class World {
       const c = src[k], s = m / 255;
       out[k] = (255 << 24 | ((c >>> 16 & 255) * s) << 16 | ((c >>> 8 & 255) * s) << 8 | (c & 255) * s) >>> 0;
     }
-    this.glowCanvas.getContext('2d')!.putImageData(this.glowImg!, 0, 0);
+    const glow = this.glowCanvas.getContext('2d')!;
+    glow.putImageData(this.glowImg!, 0, 0);
+    // The lava is far below the airship: its glow is seen past the ship, never through its hull and crew.
+    const m = this.flight && this.shipAt, scene = this.deck;
+    if (m && scene) {
+      glow.save();
+      glow.setTransform(m.a / BASE, m.b / BASE, m.c / BASE, m.d / BASE, m.e / BASE, m.f / BASE);
+      glow.globalCompositeOperation = 'destination-out';
+      quietly(() => drawDeck(glow, scene));
+      glow.restore();
+    }
+    this.shipAt = null;   // set again when the ship is next drawn
     const ctx = this.ctx;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -5897,7 +5910,7 @@ export class World {
     if (g3.emitN > 0 && !battle && this.embers.length < 48) {
       for (let k = 0; k < 4; k++) {
         const i = (Math.random() * W * H) | 0;
-        if (e[i] > 170) this.embers.push({ x: i % W, y: (i / W) | 0, vx: (Math.random() - 0.5) * 6, vy: -(7 + Math.random() * 14), t: 0, life: 0.6 + Math.random() * 1.2 });
+        if (e[i] > 170 && this.camera.f / depthOfRow(this.camera, (i / W) | 0) > 2.5) this.embers.push({ x: i % W, y: (i / W) | 0, vx: (Math.random() - 0.5) * 6, vy: -(7 + Math.random() * 14), t: 0, life: 0.6 + Math.random() * 1.2 });
       }
     }
     if (!this.embers.length) return;
@@ -7641,6 +7654,7 @@ export class World {
     at(ground ? { ...ground, d: ground.d + 0.2 } : null, shadowScale, () => airshipShadow(ctx, fl.alt), 0, true);
     at(bs, scale, () => {
       ctx.translate(0, -lift);
+      this.shipAt = ctx.getTransform?.() ?? null;
       drawDeck(ctx, scene);
     }, (bs?.d ?? 0) * this.onDeck, true, undefined, false, undefined, 212 + lift);   // on deck nothing on the land stands in front of it; looking up, the balloon still shows after the ground under it has gone
   }

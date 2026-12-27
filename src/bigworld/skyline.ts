@@ -1,6 +1,6 @@
 // A real, reachable horizon (design §3.2). Pure projection and sampling shared by the renderer,
 // tap picking and tests: everything on the skyline comes from world data in that direction.
-import { allLandmarks, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
+import { allLandmarks, BIOME, planet, SKY_CELL, skyCell, type Landmark, type SkyCell } from './gen';
 import { angle, cross, dot, FACES, faceOf, N, norm, RADIUS, tangent, type V3 } from './sphere';
 import { FLORA_DENSITY, zonesAt } from './flora';
 
@@ -45,7 +45,7 @@ export function pointAt(p: V3, up: V3, b: number, d: number): V3 {
 }
 
 /** A heightfield sample: height, nearest cell, and the four surrounding cells with their weights. */
-export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array; /** face grid position in tiles (world-anchored) */ x: number; y: number; /** newest of the four cells' frames */ born: number }
+export interface SkySample { h: number; c: SkyCell; cells: SkyCell[]; wt: Float32Array; /** face grid position in tiles (world-anchored) */ x: number; y: number; face: number; /** newest of the four cells' frames */ born: number }
 
 /**
  * Cached low-res heightfield (design §3.2): cells computed on demand within a per-frame budget.
@@ -90,7 +90,7 @@ export class Heightfield {
     const a = this.cell(face, ci, cj, reserve), b = this.cell(face, ci + 1, cj, reserve), c = this.cell(face, ci, cj + 1, reserve), d = this.cell(face, ci + 1, cj + 1, reserve);
     if (!a || !b || !c || !d) return null;
     const out = this.out;
-    out.x = fx * SKY_CELL; out.y = fy * SKY_CELL;
+    out.face = face; out.x = fx * SKY_CELL; out.y = fy * SKY_CELL;
     // Smoothstep weights, not plain bilinear: a lone high cell rises as a rounded summit instead of
     // a four-sided pyramid, so far ridges read as hills rather than saw teeth (t382u). Heights at the
     // cell centres are unchanged.
@@ -104,7 +104,7 @@ export class Heightfield {
     out.wt[0] = (1 - su) * (1 - sv); out.wt[1] = su * (1 - sv); out.wt[2] = (1 - su) * sv; out.wt[3] = su * sv;
     return out;
   }
-  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4), x: 0, y: 0, born: -1e9 };
+  private out: SkySample = { h: 0, c: null as unknown as SkyCell, cells: [], wt: new Float32Array(4), x: 0, y: 0, face: 0, born: -1e9 };
 
   get size() { return this.cells.size; }
 }
@@ -118,7 +118,7 @@ export function groveOf(seed: number, face: number, ci: number, cj: number, c: S
   const z = zonesAt(seed, face, ci * SKY_CELL, cj * SKY_CELL);
   const dens = FLORA_DENSITY[c.palA] + (FLORA_DENSITY[c.palB] - FLORA_DENSITY[c.palA]) * c.mix;
   const g = z.grove * Math.min(1.2, dens);
-  return Math.min(1, c.forest ? Math.max(g, 0.8) : g);
+  return Math.min(1, c.forest && c.palA !== BIOME.Lava ? Math.max(g, 0.8) : g);   // (the ash fields' dead woods stand thin)
 }
 
 export interface SkyLandmark { lm: Landmark; bearing: number; d: number; x: number; scale: number }

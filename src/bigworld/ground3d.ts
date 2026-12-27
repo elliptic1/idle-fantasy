@@ -11,6 +11,8 @@ import { BIOME, BLOCKED, climateLat, NO_LEVEL, snowLine as climateSnow, TILE_KIN
 import type { Heightfield, SkySample } from './skyline';
 import { RADIUS, type V3 } from './sphere';
 import { WIN, type Chart } from './stream';
+import { LavaFar, LAVA_FADE, LAVA_FAR } from './lava-far';
+import { ISLE_R, isleDistance } from './ember-isle';
 import { CX, VH, VW, drop, depthOfRow, stepAt, type Cam } from './view3d';
 import { ledgeHeight, ledgeWobble, snowCover, stepPhase, terraceAt, terraceField, TREAD } from './slopes';
 import { Prop } from './flora';
@@ -62,6 +64,29 @@ const LAVA_PAL = BIOME.Lava;
 const ROCKY = Uint8Array.from(BLOCKED, (b, t) => t === Tile.Lava || t === Tile.Wall ? 0 : b);
 /** Lava's colour ramp by heat (0 dark crust red .. 1 yellow-white), 8 steps x RGB. */
 const LAVA_RAMP = [[96, 18, 10], [150, 30, 12], [200, 52, 14], [236, 86, 18], [255, 124, 26], [255, 166, 44], [255, 208, 92], [255, 238, 164]];
+
+/**
+ * Lava on a pixel of ground that covers many tiles (LavaFar): its share of lava over the ground's colour,
+ * hot in the middle of a pool and dull red along its shore, in slow broad patches of crust, and the warm light
+ * it throws on the ash round it. Written to lavaRGB with the glow (0..255) last.
+ */
+const lavaRGB = [0, 0, 0, 0];
+function lavaOver(r: number, g: number, b: number, share: number, halo: number, wx: number, wy: number, fp: number, clock: number, haze: number, hz: number[]) {
+  const warm = Math.min(0.42, halo * 1.5) * (1 - haze);
+  r += (196 - r) * warm; g += (70 - g) * warm * 0.7; b += (30 - b) * warm * 0.6;
+  let e = 90 * warm;
+  if (share > 0.004) {
+    // Crust plates a few tiles across, drifting slowly; they even out once a pixel covers them.
+    const fl = clock * 0.12, n1 = vnoise(wx * 0.42 + fl, wy * 0.42 - fl * 0.7) - 0.5, n2 = vnoise(wx * 0.15 - fl * 0.5 + 9.3, wy * 0.15 + fl * 0.4) - 0.5;
+    const heat = 0.3 + 0.42 * Math.min(1, share * 1.1) + n1 * 0.7 * Math.max(0, 1 - fp / 2.5) + n2 * 0.5 * Math.max(0, 1 - fp / 9);
+    const hv = Math.max(0, Math.min(0.999, heat)) * 7, i0 = hv | 0, u = hv - i0, ca = LAVA_RAMP[i0], cb = LAVA_RAMP[i0 < 7 ? i0 + 1 : 7];
+    const k = Math.min(1, share * 1.25), f = haze * 0.45;
+    const lr = ca[0] + (cb[0] - ca[0]) * u, lg = ca[1] + (cb[1] - ca[1]) * u, lb = ca[2] + (cb[2] - ca[2]) * u;
+    r += (lr + (hz[0] - lr) * f - r) * k; g += (lg + (hz[1] - lg) * f - g) * k; b += (lb + (hz[2] - lb) * f - b) * k;
+    e += (255 * (0.5 + 0.5 * Math.min(1, heat)) * (1 - f) - e) * k;
+  }
+  lavaRGB[0] = r; lavaRGB[1] = g; lavaRGB[2] = b; lavaRGB[3] = e;
+}
 
 /** Occlusion depth bins (tiles): geometric, 4 .. ~1300. */
 export const NB = 40;
@@ -356,6 +381,8 @@ export class Ground3D {
    */
   readonly emit = new Uint8Array(VW * VH);
   emitN = 0;
+  /** The lava of the ground in view past what single tiles show (lava-far.ts). */
+  lavaFar: LavaFar | null = null;
   /**
    * Towns and castles drawn as blocks in the march this frame (huge landmarks, structures.ts): those wholly
    * inside the chart and the near field. The World draws the others as far impostors.
@@ -674,6 +701,11 @@ export class Ground3D {
     if (this.emitN) { emit.fill(0); this.emitN = 0; }
     const tiles = chart.tiles, palA = chart.palA, palB = chart.palB, mixc = chart.mix, tid = chart.tid, alt = chart.alt, wl = chart.wl, shade = chart.shade;
     const CF = COLOR_FLAT;
+    if (this.lavaFar?.seed !== chart.seed) this.lavaFar = new LavaFar(chart.seed);
+    const lava = this.lavaFar!, lavaNew = lava.size === 0;
+    lava.begin();
+    // Near the Molten Sea lava may lie on any land (elsewhere only in the lava fields' palette).
+    const isle = isleDistance(chart.seed, inp.p) - ISLE_R, moat = isle > -LAVA_FAR && isle < LAVA_FAR;
     const [st, sm, sh] = inp.sky, hz = inp.haze;
     const hr = hz[0], hg = hz[1], hb = hz[2];
     const fogS = inp.fog;
@@ -705,7 +737,7 @@ export class Ground3D {
     this.tables(c, h0, fogS, this.nearStart(chart, c, h0));
     const kFog = this.kFog;
     const snowAlt = this.snowDrawn(chart, clock);
-    const cI = chart.cI, cJ = chart.cJ, path = chart.path;
+    const cF = chart.cFace, cI = chart.cI, cJ = chart.cJ, path = chart.path;
     // The last heightAt sample on a climbable slope (slopes.ts): terrace weight, raw height and
     // ledge wobble. Read by texel right after it samples the height.
     let sK = 0, sRaw = 0, sWob = 0;
@@ -1104,6 +1136,22 @@ export class Ground3D {
           }
         }
       }
+      // Lava past the range where a pixel shows one tile: its share of the pixel, as the far field draws it, so
+      // pools neither sparkle nor change at the chart's edge.
+      const fpD = d * d / (f * ch), fpW = d / f, kl = (Math.max(fpW, fpD) - 0.45) / 0.5;
+      if (kl > 0 && (t0 === Tile.Lava || ((palA[idx] === LAVA_PAL || moat) && !WATER[t] && t !== Tile.Bridge && t !== Tile.Road && t !== Tile.Ford)) && lava.ready(cF[idx], cI[idx], cJ[idx])) {
+        let br = r, bg = g, bb = b;
+        const fg = t === Tile.Lava ? fk / 0.35 : fk;
+        if (t === Tile.Lava) { const ig = (palA[idx] * TILE_KINDS + Tile.Ground) * 3; br = CF[ig]; bg = CF[ig + 1]; bb = CF[ig + 2]; }
+        br += (hr - br) * fg; bg += (hg - bg) * fg; bb += (hb - bb) * fg;
+        const ha = lava.halo(cF[idx], wx, wy, d), sh = ha > 0 || fpD > 8 ? lava.share(cF[idx], wx, wy, fpW, fpD, fd.x, fd.y, d) : 0;
+        if (sh > 0 || ha > 0 || t === Tile.Lava) {
+          const q = kl < 1 ? kl : 1;
+          if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; fk = 0; }
+          lavaOver(br, bg, bb, sh, ha, wx, wy, Math.max(fpW, fpD), clock, fg, hz);
+          r += (lavaRGB[0] - r) * q; g += (lavaRGB[1] - g) * q; b += (lavaRGB[2] - b) * q; tEmit = Math.round(tEmit + (lavaRGB[3] - tEmit) * q);
+        }
+      }
       // Haze with distance.
       if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
       // What a tall span painted from this texel is (paint): a rock face (impassable rock, a ledge's
@@ -1380,7 +1428,7 @@ export class Ground3D {
       if (ytop > 0 && step === 1 && (sx & 1)) {
         const lb = (sx - 1) * NB;
         while (bin < NB) { const o = occ[lb + bin]; occ[sx * NB + bin] = o < ytop ? o : ytop; bin++; }
-        for (let row = 0, o = sx; row < ytop; row++, o += VW) px[o] = px[o - 1];
+        for (let row = 0, o = sx; row < ytop; row++, o += VW) { px[o] = px[o - 1]; emit[o] = emit[o - 1]; }
         this.top[sx] = Math.min(ytop, this.top[sx - 1]);
         continue;
       }
@@ -1469,6 +1517,24 @@ export class Ground3D {
           const k0 = 1 - Math.exp(-Math.max(0, dd - 16) / fogS), k = k0 * (1 - HAZE_EASE * k0 * k0);
           r += (hr - r) * k; g += (hg - g) * k; b += (hb - b) * k;
           const col = pack(r, g, b), span = ytop - yi;
+          // Lava: each row's own spot on the ground, as the leaves' (none on bare rock).
+          let molten = 0;
+          if (dd < LAVA_FAR && !sm.c.water) {
+            if (moat) molten = 1; else for (let i = 0; i < 4; i++) if (sm.cells[i].palA === LAVA_PAL) molten += sm.wt[i];
+            const t = Math.max(0, (dd - LAVA_FADE) / (LAVA_FAR - LAVA_FADE));
+            molten = Math.min(1, molten * 2) * (1 - rock) * (1 - t * t * (3 - 2 * t));
+          }
+          const lw = dd / f, ll = Math.hypot(dx, dy), le = ll || 1, lr = Math.max(ll / gapY, lw * 0.5);
+          /** Lava over row `row` of colour cc; its glow goes to the night pass. */
+          const lavaAt = (row: number, cc: number) => {
+            const t = Math.max(0, Math.min(1, (row + 0.5 - ys) / gapY)), wx = sx0 + dx * t, wy = sy0 + dy * t;
+            const ha = lava.halo(sm.face, wx, wy, dd) * molten, s = ha > 0 || lr > 8 ? lava.share(sm.face, wx, wy, lw, lr, dx / le, dy / le, dd) * molten : 0;
+            if (s <= 0.002 && ha <= 0.002) return cc;
+            lavaOver(cc & 255, cc >>> 8 & 255, cc >>> 16 & 255, s, ha, wx, wy, Math.max(lw, lr), clock, k, hz);
+            const e = lavaRGB[3] * (1 - toSky);
+            if (e > 1) { for (let kk = 0, o = row * VW + sx; kk < step && sx + kk < VW; kk++, o++) emit[o] = e; this.emitN++; }
+            return pack(lavaRGB[0], lavaRGB[1], lavaRGB[2]);
+          };
           if (span > 4) {
             // A tall rise (the first far sample behind the near field's edge, or a near face): shade it
             // as a face, lit along its top and darkening down, not one flat block of colour.
@@ -1489,6 +1555,7 @@ export class Ground3D {
                 const sh = Math.min(0.8, below / Math.max(2, hc * rpt * 0.6)) * (1 - k) * under;
                 cc = pack(cr + (UNDER[0] - cr) * sh, cg + (UNDER[1] - cg) * sh, cb + (UNDER[2] - cb) * sh);
               }
+              if (molten > 0) cc = lavaAt(row, cc);
               if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
@@ -1504,6 +1571,7 @@ export class Ground3D {
               let cc: number;
               if (hc > 0) { leafAt(row, 1); cc = pack(leaf[0], leaf[1], leaf[2]); }
               else cc = pack(r0 + dr * t, g0 + dg * t, b0 + db * t);
+              if (molten > 0) cc = lavaAt(row, cc);
               if (toSky > 0) cc = skyMix(cc, row, toSky);
               let o = row * VW + sx;
               for (let kk = 0; kk < step && sx + kk < VW; kk++, o++) px[o] = cc;
@@ -1564,6 +1632,7 @@ export class Ground3D {
       }
     }
     this.smoothSkyline(step);
+    lava.build(lavaNew ? 8 : undefined, lavaNew);
     hf.frame++;
     if (step > 1) {
       this.blendColumns(step);
@@ -1702,7 +1771,7 @@ export class Ground3D {
           }
           if (fk > 0) { r += (hr - r) * fk; g += (hg - g) * fk; b += (hb - b) * fk; }
           px[o] = pack(r, g, b);
-          if (w && lit > 0.05) { emit[o] = (150 * lit * (1 - fk)) | 0; this.emitN++; }
+          if (w && lit > 0.05) { emit[o] = (150 * lit * (1 - fk)) | 0; this.emitN++; } else emit[o] = 0;
         }
         if (up) { cap = liftAbs(el); continue; }
         if (yi < ytop) ytop = yi;
@@ -2156,10 +2225,10 @@ export class Ground3D {
    * silhouette top is interpolated between the marched neighbours instead of repeating as blocks.
    */
   private smoothSkyline(step: number) {
-    const px = this.px, top = this.top, nearTop = this.nearTop, sky = this.skyRow;
+    const px = this.px, emit = this.emit, top = this.top, nearTop = this.nearTop, sky = this.skyRow;
     const fill = (x: number, from: number, tgt: number, src: number, ceil: number) => {
-      if (tgt < from) for (let row = Math.max(0, tgt); row < from; row++) px[row * VW + x] = px[row * VW + src];
-      else for (let row = from, end = Math.min(tgt, ceil); row < end; row++) px[row * VW + x] = sky[row];
+      if (tgt < from) for (let row = Math.max(0, tgt); row < from; row++) { px[row * VW + x] = px[row * VW + src]; emit[row * VW + x] = emit[row * VW + src]; }
+      else for (let row = from, end = Math.min(tgt, ceil); row < end; row++) { px[row * VW + x] = sky[row]; emit[row * VW + x] = 0; }
     };
     if (step === 1) {
       for (let x = 1; x < VW - 1; x += 2) {
@@ -2190,8 +2259,8 @@ export class Ground3D {
       if (tg === t) continue;
       if (tg < t) {
         const src = x === 0 ? 1 : x === VW - 1 ? VW - 2 : top[x - 1] <= top[x + 1] ? x - 1 : x + 1;
-        for (let row = Math.max(0, tg); row < t; row++) px[row * VW + x] = px[row * VW + src];
-      } else for (let row = t; row < tg; row++) px[row * VW + x] = sky[row];
+        for (let row = Math.max(0, tg); row < t; row++) { px[row * VW + x] = px[row * VW + src]; emit[row * VW + x] = emit[row * VW + src]; }
+      } else for (let row = t; row < tg; row++) { px[row * VW + x] = sky[row]; emit[row * VW + x] = 0; }
     }
   }
 
