@@ -4,7 +4,7 @@
 // message's clock stops. The real-DOM check (tools/overlay-shot/run.mjs) is tests/overlay-dom.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ModalQueue, freeBands, holdsPopups, holdsToasts, intersects, placeBand, placeCard, sheetReserve, surfaceOf, type Rect } from '../src/ui/overlayLayout';
+import { ModalQueue, freeBands, holdsPopups, holdsToasts, intersects, placeBand, placeCard, sheetNaturalHeight, sheetReserve, surfaceOf, type Rect } from '../src/ui/overlayLayout';
 import { NoticeQueue } from '../src/notices';
 import { CARD_MS, LootCards } from '../src/ui/lootCard';
 
@@ -65,6 +65,51 @@ test('a tall panel shrinks from its top edge by exactly the missing height', () 
   const top = hudBottom + 8 + r;
   const placed = placeBand({ lo: hudBottom, hi: 915, blockers: [rect(top, 827), rect(835, 903)], h, gap: 4 });
   assert.ok(placed.top !== null && placed.top + h <= top - 4);
+});
+
+/**
+ * The host's toast-room loop, as overlayHost.ts runs it every 150 ms: measure the open panel, work out
+ * the reserve, set --toast-reserve (the panel's cap drops by it), lay out again. `content` is how tall
+ * the panel's rows want to be; a stretching panel (Heroes) grows to whatever cap it is given.
+ */
+function runReserveLoop(o: { content: number; stretch: boolean; steps?: number }): number[] {
+  const hudBottom = 60, toastH = 60, tabsTop = 827;
+  const fullCap = tabsTop - (hudBottom + 8);   // 100% - --nav-h - --top-h
+  let reserve = 0;
+  const seen: number[] = [];
+  for (let i = 0; i < (o.steps ?? 12); i++) {
+    const cap = fullCap - reserve;
+    const height = o.stretch ? cap : Math.min(o.content, cap);
+    const clientH = height, scrollH = o.stretch ? height : Math.max(o.content, height);
+    const natural = sheetNaturalHeight({ height, clientH, scrollH, cap, fullCap });
+    reserve = Math.round(sheetReserve(hudBottom, tabsTop - Math.min(natural, fullCap), toastH));
+    seen.push(tabsTop - (o.stretch ? fullCap - reserve : Math.min(o.content, fullCap - reserve)));   // the panel's top edge
+  }
+  return seen;
+}
+
+test('a panel that fills its window does not grow and shrink while a toast is up (Todd 2026-12-27)', () => {
+  // The Heroes panel after a gear upgrade: its hero picture takes all the room it gets. Before the
+  // fix the reserve read its shrunken height as "short panel", dropped, and the panel flashed.
+  const tops = runReserveLoop({ content: 0, stretch: true });
+  assert.equal(new Set(tops).size, 1, `panel top moved: ${tops.join(', ')}`);
+  assert.ok(tops[0] >= 60 + 60 + 4, 'and the toast has room above it');
+});
+
+test('panels that do not stretch keep their sizes too: short ones untouched, tall ones give way once', () => {
+  const short = runReserveLoop({ content: 300, stretch: false });
+  assert.deepEqual(new Set(short), new Set([827 - 300]), 'a short panel never shrinks');
+  const tall = runReserveLoop({ content: 2000, stretch: false });
+  assert.equal(new Set(tall).size, 1, `tall panel moved: ${tall.join(', ')}`);
+  // A panel exactly as tall as its window is taken to want it all: it gives way and stays put.
+  const exact = runReserveLoop({ content: 827 - 68, stretch: false });
+  assert.equal(new Set(exact).size, 1, `exact-fit panel moved: ${exact.join(', ')}`);
+});
+
+test('sheetNaturalHeight: overflow is measured; a panel at its cap wants the whole window', () => {
+  assert.equal(sheetNaturalHeight({ height: 300, clientH: 250, scrollH: 250, cap: 700, fullCap: 760 }), 300);
+  assert.equal(sheetNaturalHeight({ height: 700, clientH: 650, scrollH: 900, cap: 700, fullCap: 760 }), 950);
+  assert.equal(sheetNaturalHeight({ height: 700, clientH: 650, scrollH: 650, cap: 700, fullCap: 760 }), 760);
 });
 
 test('the item card takes the free band nearest its usual spot and keeps off buttons', () => {

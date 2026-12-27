@@ -98,6 +98,21 @@ export function sheetReserve(hudBottom: number, sheetTop: number, h: number, gap
   return sheetTop >= needed ? 0 : needed - (hudBottom + cssGap);
 }
 
+/**
+ * How tall an open panel would be with no toast above it (the input to sheetReserve), from what can
+ * be measured while it is open: its height now, its content's visible and full heights, and the cap
+ * it is held to now (CSS max-height, already lowered by any reserve). A panel that stretches to fill
+ * its window (the Heroes panel: the hero's picture takes the spare room) has no overflow to measure,
+ * so its height only ever says how tall it is allowed to be: shrinking it for a toast would read as
+ * "short panel, no toast room needed", the reserve would go, it would grow back, and so on, flashing
+ * bigger and smaller for as long as the toast stayed (Todd 2026-12-27). A panel at its cap is taken
+ * to want the whole window (fullCap), which holds the reserve steady.
+ */
+export function sheetNaturalHeight(m: { height: number; clientH: number; scrollH: number; cap: number; fullCap: number }): number {
+  const natural = m.height - m.clientH + m.scrollH;
+  return m.height >= m.cap - 1 ? Math.max(natural, m.fullCap) : natural;
+}
+
 /** The kinds of screen takeover; which of them hold a message back or let it through. */
 export type Surface = 'world' | 'sheet' | 'hero' | 'map-full' | 'modal' | 'blocking';
 

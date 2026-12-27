@@ -248,9 +248,27 @@ async function negativeControl() {
   } finally { await ctx.close(); }
 }
 
+// A toast over a panel must not make the panel flash bigger and smaller (Todd 2026-12-27: after a gear
+// upgrade the Heroes panel grew and shrank over and over). Its top edge is sampled every frame for 2 s.
+async function panelsHoldStill() {
+  for (const [id, name] of [['heroes', 'heroes'], ['quests-tab', 'quests']]) {
+    const { page, ctx } = await boot({});
+    try {
+      await tab(page, id); await settle(page, 500);
+      await fire(page, toast('Upgraded!', 'Drakecall of the Quiet Wood is now Lv 42', 'loot'));
+      await settle(page, 400);
+      const tops = await page.evaluate(() => new Promise(res => { const s = document.getElementById('sheet'); const out = []; const t0 = performance.now(); const f = () => { out.push(Math.round(s.getBoundingClientRect().top)); if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(out); }; f(); }));
+      const moves = tops.filter((v, i) => i && v !== tops[i - 1]).length;
+      if (moves) { failures.push(`30-${name}-panel-steady-under-toast: panel top moved ${moves} times in 2 s (${[...new Set(tops)].join(', ')})`); console.log('FAIL', `30-${name}-panel-steady-under-toast`); }
+      else console.log('ok  ', `30-${name}-panel-steady-under-toast`);
+    } finally { await ctx.close(); }
+  }
+}
+
 try {
   const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
   if (!only) await negativeControl();
+  if (!only || only.test('30-panel-steady')) await panelsHoldStill();
 for (const [name, fn] of SCENES) if (!only || only.test(name)) await runScene(name, {}, fn);
   for (const [name, opts, fn] of EXTRA) if (!only || only.test(name)) await runScene(name, opts, fn);
 } finally { await browser.close(); await server.close(); }

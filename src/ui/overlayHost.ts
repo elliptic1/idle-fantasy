@@ -11,7 +11,7 @@
 // behind every panel too. Elements can opt in as obstacles with data-overlay="avoid"; things painted
 // on the world canvas (the interior action bar and its Leave button) are reported by their owner
 // through setCanvasBlockers, in screen px.
-import { type Rect, type Surface, holdsPopups, holdsToasts, intersects, placeBand, placeCard, rectH, sheetReserve, surfaceOf } from './overlayLayout';
+import { type Rect, type Surface, holdsPopups, holdsToasts, intersects, placeBand, placeCard, rectH, sheetNaturalHeight, sheetReserve, surfaceOf } from './overlayLayout';
 
 export interface OverlayState { surface: Surface; toastsHeld: boolean; popupsHeld: boolean }
 export interface OverlayHost {
@@ -162,7 +162,8 @@ export function installOverlayHost(root: HTMLElement): OverlayHost {
           // The panel is bottom anchored; its top edge gives way when no band above it is tall enough.
           const sb = sheet.getBoundingClientRect();
           const maxH0 = frame.bottom - frame.top - px(root.style.getPropertyValue('--nav-h') || '96') - px(root.style.getPropertyValue('--top-h') || '80');
-          const natural = sheet.offsetHeight - content.clientHeight + content.scrollHeight;
+          const cap = px(getComputedStyle(sheet).maxHeight) || maxH0 - reserve;
+          const natural = sheetNaturalHeight({ height: sheet.offsetHeight, clientH: content.clientHeight, scrollH: content.scrollHeight, cap, fullCap: maxH0 });
           const naturalTop = sb.bottom - Math.min(natural, maxH0);
           wantReserve = Math.round(sheetReserve(mast.bottom, naturalTop, h));
         }
